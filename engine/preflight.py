@@ -81,14 +81,19 @@ def check_ffmpeg_features():
     return out
 
 
+# Fix strings are carried on PASSING checks too, not only failing ones. Visionary learned this:
+# a row whose shape changes with its outcome leaves the UI with a blank remedy the one time it is
+# needed, and a test that pins "every failable check offers a fix" catches it immediately.
+WORKER_FIX = ("cd ~/discretion/worker && uv venv --python %s .venv && "
+              "uv pip install --python .venv/bin/python -r requirements.txt"
+              % versions.WORKER_PYTHON)
+
+
 def check_worker():
     """The inference venv. A missing import here is the difference between a working detector and a
     stage that fails on the first film of an overnight batch."""
     if not os.path.exists(WORKER_PY):
-        return [_check("worker:venv", False, "no venv at %s" % WORKER_PY,
-                       "cd ~/discretion/worker && uv venv --python %s .venv && "
-                       "uv pip install --python .venv/bin/python -r requirements.txt"
-                       % versions.WORKER_PYTHON)]
+        return [_check("worker:venv", False, "no venv at %s" % WORKER_PY, WORKER_FIX)]
     probe = ("import json;"
              "m={};"
              "exec('for n in (\"numpy\",\"onnxruntime\",\"cv2\",\"nudenet\",\"Vision\"):\\n"
@@ -98,9 +103,8 @@ def check_worker():
         r = subprocess.run([WORKER_PY, "-c", probe], capture_output=True, text=True, timeout=120)
         mods = json.loads(r.stdout or "{}")
     except (subprocess.SubprocessError, OSError, ValueError) as e:
-        return [_check("worker:venv", False, "probe failed: %s" % e,
-                       "recreate the worker venv from worker/requirements.txt")]
-    out = [_check("worker:venv", True, WORKER_PY)]
+        return [_check("worker:venv", False, "probe failed: %s" % e, WORKER_FIX)]
+    out = [_check("worker:venv", True, WORKER_PY, WORKER_FIX)]
     for name, val in sorted(mods.items()):
         out.append(_check("worker:" + name, val is True,
                           "importable" if val is True else str(val)[:120],
