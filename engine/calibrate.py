@@ -188,6 +188,132 @@ def best_floor(curve, min_positive_kept=80.0):
     return max(eligible, key=lambda r: r["threshold"]) if eligible else None
 
 
+# ---- reporting from the cache, without re-running inference -----------------------------
+
+def cached_sets(root):
+    """[(kind, name, detections, frames)] for every scan already on disk under `root`.
+
+    A directory named `pos_*` or `positive_*` is a POSITIVE set, anything else is CLEAN. The naming
+    convention is the label — it is the one thing a scan directory cannot derive for itself, and
+    asking the caller to re-state it on every report is how a clean set gets counted as a positive
+    once and never noticed."""
+    import frames as frames_mod
+    out = []
+    if not os.path.isdir(root):
+        return out
+    for name in sorted(os.listdir(root)):
+        d = os.path.join(root, name)
+        djson = os.path.join(d, "detections.json")
+        fdir = os.path.join(d, "frames")
+        if not (os.path.isdir(d) and os.path.exists(djson)):
+            continue
+        try:
+            with open(djson) as f:
+                doc = json.load(f)
+        except (OSError, ValueError):
+            continue
+        n = len([x for x in os.listdir(fdir)]) if os.path.isdir(fdir) else 0
+        if not n:
+            n = doc.get("frames") or 0
+        kind = "positive" if name.startswith(("pos_", "positive_")) else "clean"
+        out.append((kind, name, doc.get("detections") or [], int(n)))
+    return out
+
+
+def firings(detections, floors, tier=None, default_floor=None):
+    """PURE. {label: count} of detections that clear their floor.
+
+    With `tier`, only labels that tier would actually MASK are counted — which is the number that
+    describes Adam's review load, as opposed to the detector's raw chatter. Without it, every label
+    with a severity above zero counts."""
+    import nudity_labels
+    default_floor = nudity_labels.DEFAULT_SCORE_FLOOR if default_floor is None else default_floor
+    out = {}
+    for d in detections or []:
+        label, score = d["label"], float(d["score"])
+        if tier is None:
+            if nudity_labels.severity(label) <= 0:
+                continue
+        elif not nudity_labels.masked_at(label, tier):
+            continue
+        if score < floors.get(label, default_floor):
+            continue
+        out[label] = out.get(label, 0) + 1
+    return out
+
+
+def compare_floors(sets, before, after):
+    """PURE. What changing the floors does, per tier and per label, from cached detections alone.
+
+    This is the whole storage layout's promise made usable: raw per-frame detections are the durable
+    artefact, so a floor change is answered by arithmetic rather than by twenty minutes of inference
+    per title."""
+    import nudity_labels
+    clean = [(n, d, f) for k, n, d, f in sets if k == "clean"]
+    pos = [(n, d, f) for k, n, d, f in sets if k == "positive"]
+    cf = sum(f for _n, _d, f in clean)
+    pf = sum(f for _n, _d, f in pos)
+    report = {"clean_frames": cf, "positive_frames": pf,
+              "clean_titles": [n for n, _d, _f in clean],
+              "positive_titles": [n for n, _d, _f in pos],
+              "tiers": {}, "labels": {}}
+    for tier in nudity_labels.TIER_THRESHOLD:
+        row = {}
+        for tag, floors in (("before", before), ("after", after)):
+            c = sum(sum(firings(d, floors, tier).values()) for _n, d, _f in clean)
+            p = sum(sum(firings(d, floors, tier).values()) for _n, d, _f in pos)
+            cper = (1000.0 * c / cf) if cf else 0.0
+            pper = (1000.0 * p / pf) if pf else 0.0
+            row[tag] = {"clean": c, "positive": p,
+                        "clean_per_1000": round(cper, 2), "positive_per_1000": round(pper, 2),
+                        "separation": round(pper / cper, 1) if cper else None}
+        report["tiers"][tier] = row
+    labels = set()
+    for _k, _n, d, _f in [(k, n, d, f) for k, n, d, f in sets]:
+        labels.update(x["label"] for x in d or [])
+    for label in sorted(labels):
+        if nudity_labels.severity(label) <= 0:
+            continue
+        ent = {"severity": nudity_labels.severity(label),
+               "floor_before": before.get(label, nudity_labels.DEFAULT_SCORE_FLOOR),
+               "floor_after": after.get(label, nudity_labels.DEFAULT_SCORE_FLOOR)}
+        for tag, floors in (("before", before), ("after", after)):
+            ent["clean_" + tag] = sum(firings(d, floors).get(label, 0) for _n, d, _f in clean)
+            ent["positive_" + tag] = sum(firings(d, floors).get(label, 0) for _n, d, _f in pos)
+        report["labels"][label] = ent
+    return report
+
+
+def format_comparison(report):
+    """PURE. The comparison as text, because a table is how a threshold decision gets made."""
+    L = []
+    L.append("cached sets: %d clean title(s), %d frames | %d positive title(s), %d frames"
+             % (len(report["clean_titles"]), report["clean_frames"],
+                len(report["positive_titles"]), report["positive_frames"]))
+    L.append("  clean:    " + ", ".join(report["clean_titles"] or ["(none)"]))
+    L.append("  positive: " + ", ".join(report["positive_titles"] or ["(none)"]))
+    L.append("")
+    L.append("review load per tier (only labels that tier actually masks)")
+    L.append("  %-6s %-28s %-28s %s" % ("tier", "before", "after", "change"))
+    for tier in ("G", "PG", "PG-13"):
+        r = report["tiers"].get(tier) or {}
+        b, a = r.get("before") or {}, r.get("after") or {}
+        L.append("  %-6s clean %6.2f/1000 sep %5s   clean %6.2f/1000 sep %5s   FPs %d -> %d"
+                 % (tier, b.get("clean_per_1000", 0), b.get("separation"),
+                    a.get("clean_per_1000", 0), a.get("separation"),
+                    b.get("clean", 0), a.get("clean", 0)))
+    L.append("")
+    L.append("per label (raw firings, any tier)")
+    L.append("  %-26s %3s  %-11s  %-15s  %s" % ("label", "sev", "floor", "clean FP", "positive"))
+    for label, e in sorted(report["labels"].items(),
+                           key=lambda kv: -kv[1]["clean_before"]):
+        L.append("  %-26s %3d  %.2f->%.2f  %6d -> %-6d  %6d -> %-6d"
+                 % (label, e["severity"], e["floor_before"], e["floor_after"],
+                    e["clean_before"], e["clean_after"],
+                    e["positive_before"], e["positive_after"]))
+    return "\n".join(L)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description="Measure false positives against content known to contain NO nudity")
@@ -198,7 +324,32 @@ def main(argv=None):
     ap.add_argument("--size", type=int, default=None)
     ap.add_argument("--fps", type=float, default=2.0)
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--report", metavar="DIR", default=None,
+                    help="report from ALREADY-SCANNED sets under DIR without running any inference. "
+                         "A subdirectory named pos_* or positive_* is a positive set; anything else "
+                         "is clean.")
+    ap.add_argument("--floors", metavar="JSON", default=None,
+                    help="with --report: a JSON object of {label: floor} to compare the shipped "
+                         "floors against. Defaults to comparing nudenet's own 0.25 for everything.")
     a = ap.parse_args(argv)
+
+    if a.report:
+        # The storage layout's promise, made usable: raw per-frame detections are the durable
+        # artefact, so a floor change is answered by arithmetic instead of twenty minutes of
+        # inference per title.
+        import nudity_labels
+        sets = cached_sets(a.report)
+        if not sets:
+            print("no scanned sets under %s" % a.report)
+            return 1
+        if a.floors:
+            before = json.loads(a.floors) if a.floors.strip().startswith("{") \
+                else json.load(open(a.floors))
+        else:
+            before = {lb: 0.25 for lb in nudity_labels.ORDER}
+        rep = compare_floors(sets, before, nudity_labels.SCORE_FLOOR)
+        print(json.dumps(rep, indent=1) if a.json else format_comparison(rep))
+        return 0
 
     def run_set(sources, kind):
         dets_all, frames_all, titles = [], 0, []
