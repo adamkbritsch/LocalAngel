@@ -38,19 +38,6 @@ def _say(msg):
     print(msg, flush=True)
 
 
-def _cropdetect(src, stride, hdr, width, height, ffmpeg=versions.FFMPEG, samples=200):
-    """Active picture area, accumulated across many samples.
-
-    Per-frame cropdetect is NOT trustworthy — one sampled frame reported a phantom 214 px crop from
-    a dark scene while the next reported the true full width. Takes the maximum extent."""
-    cmd = frames_mod.build_cropdetect_command(ffmpeg, src, stride, hdr, samples)
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
-    except (subprocess.SubprocessError, OSError):
-        return (width, height, 0, 0)
-    return frames_mod.accumulate_crop(r.stderr or "", width, height)
-
-
 def _to_active(box, frame_w, frame_h, active):
     """PURE. A box normalised to the FRAME -> normalised to the ACTIVE PICTURE AREA.
 
@@ -143,8 +130,11 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     audio_streams = probe.audio_streams(j)
     aidx = probe.pick_english_audio(audio_streams)
     t0 = time.time()
+    cuts_file = os.path.join(out_dir, "cuts.txt")
+    crop_file = os.path.join(out_dir, "crop.txt")
     ok, why = frames_mod.extract(source, fdir, proxy, wav, rate, hdr, stride=stride,
-                                 audio_index=aidx or 0, with_audio=aidx is not None)
+                                 audio_index=aidx or 0, with_audio=aidx is not None,
+                                 cuts_file=cuts_file, crop_file=crop_file)
     if not ok:
         return None, {"error": why}
     consistent, cwhy = frames_mod.sample_consistency(fdir, stride, rate, tb)
@@ -159,23 +149,35 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                         "tonemap": frames_mod.tonemap_chain() if hdr else None,
                         "infer_size": size or None}
 
-    # --- geometry and structure -------------------------------------------------------------
+    # --- geometry and structure (read off the SAME decode, no extra passes) --------------------
     t0 = time.time()
-    active = _cropdetect(source, stride * 8, hdr, width, height)
+    proxy_h = frames_mod.PROXY_HEIGHT
+    proxy_w = int(round(width * proxy_h / float(height))) if height else 0
+    crop_text = open(crop_file).read() if os.path.exists(crop_file) else ""
+    active = frames_mod.accumulate_crop_metadata(crop_text, width, height, proxy_w, proxy_h)
     sm["media"]["active_area"] = list(active)
-    cuts = shots_mod.detect(source, rate, tb, vs.get("start_time") or 0)
-    shot_list = shots_mod.shots_from_cuts(shots_mod.cuts_at(cuts, shots_mod.SHOT_THRESHOLD),
-                                          total_frames)
+
+    cut_text = open(cuts_file).read() if os.path.exists(cuts_file) else ""
+    cuts = shots_mod.parse_cuts(cut_text, rate, tb, vs.get("start_time") or 0)
+    # The threshold comes from THIS film's score distribution, not a constant: the scale is
+    # content-dependent, and an inherited 0.40 found zero cuts on a 4K DV sitcom (3 shots for a
+    # whole minute) because its scores never exceeded 0.27.
+    shot_cut_frames = shots_mod.shot_cuts(cuts)
+    shot_list = shots_mod.shots_from_cuts(shot_cut_frames, total_frames)
     if not shot_list:
         return None, {"error": "no shots derived from %d frames — the shot lookup would discard "
                                "every detection" % total_frames}
     sm["cuts"] = [[f, s] for f, s in cuts]
     sm["shots"] = [[a, b] for a, b in shot_list]
     report["stages"]["structure"] = {"seconds": round(time.time() - t0, 1),
-                                     "cuts": len(cuts), "shots": len(shot_list),
-                                     "active_area": list(active)}
-    _say("structure: %d cuts, %d shots, active %dx%d+%d+%d in %.0fs" %
-         (len(cuts), len(shot_list), active[0], active[1], active[2], active[3], time.time() - t0))
+                                     "scored_frames": len(cuts), "cuts": len(shot_cut_frames),
+                                     "shots": len(shot_list), "active_area": list(active),
+                                     "threshold": round(shots_mod.natural_threshold(
+                                         [sc for _f, sc in cuts]), 3)}
+    _say("structure: %d frames scored -> %d cuts, %d shots (threshold %.2f), active %dx%d+%d+%d "
+         "in %.0fs" % (len(cuts), len(shot_cut_frames), len(shot_list),
+                       shots_mod.natural_threshold([sc for _f, sc in cuts]),
+                       active[0], active[1], active[2], active[3], time.time() - t0))
 
     new_moments = []
 

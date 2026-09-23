@@ -26,28 +26,88 @@ import versions
 
 FFMPEG = versions.FFMPEG
 
-DETECT_THRESHOLD = 0.10       # low: catch everything, re-threshold later from the cached scores
-SHOT_THRESHOLD = 0.25         # what counts as a shot boundary for moments and tracking
-STRONG_THRESHOLD = 0.40       # what is trusted as an encode segment boundary (Visionary's value)
+# THE THRESHOLD IS FOUND PER FILM, NOT FIXED. Measured 2026-09-23 on a 4K DV sitcom excerpt: the
+# `select` filter's `scene` variable never exceeded 0.2678 on that content, so Visionary's inherited
+# 0.40 "strong cut" constant found ZERO cuts and the film collapsed to 3 shots. The scale is
+# content-dependent — it depends on resolution, tonemapping and how much the material moves — so any
+# fixed constant is tuned to one library and wrong on the next.
+#
+# scdet separates far better and is what we use. On the same film its scores showed a clean
+# bimodality: everything below 1.194, then a 6.047-wide gap, then the real cuts from 7.241 to 10.459.
+# Taking the largest gap in the upper tail found 23 cuts = 24 shots = 2.5 s mean shot, and an
+# independent check confirmed them — mean luma difference across a detected cut was 28.18 against
+# 1.16 for mid-shot control pairs, a 24x separation.
+SCDET_FLOOR = 0.0             # scdet emits a score for every frame; we keep them all and re-derive
+TAIL_SAMPLE = 60              # how far into the upper tail to look for the natural break
+MIN_GAP_RATIO = 2.0           # the break must be this many times the tail's typical step to count
+FALLBACK_PERCENTILE = 0.98    # when no clean break exists (a film with dissolves, not hard cuts)
+MIN_SHOT_FRAMES = 4           # two "cuts" closer than this are one cut plus a flash
+
 SEG_SECONDS = 300             # ~5-minute resumable encode segments, as dvcap.SEG_SECONDS
 
 _PTS_RE = re.compile(r"\bpts:(\d+)")
-_SCORE_RE = re.compile(r"lavfi\.scene_score=([0-9.]+)")
+_SCORE_RE = re.compile(r"lavfi\.(?:scd\.score|scene_score)=([0-9.]+)")
 
 
-def build_detect_command(ffmpeg, src, threshold=DETECT_THRESHOLD):
-    """PURE. Decode-only scene scan emitting one two-line record per candidate cut.
+def build_detect_command(ffmpeg, src, out_file="-"):
+    """PURE. Decode-only scene scan emitting a score for EVERY frame.
 
-    The record looks like:
+    scdet rather than select='gt(scene,X)': it passes every frame through with
+    `lavfi.scd.score`, so the threshold can be chosen afterwards from the distribution instead of
+    being baked into the scan. It also means re-thresholding never re-decodes.
+
+    Each record is two lines:
         frame:0    pts:1001    pts_time:1.001
-        lavfi.scene_score=1.000000
+        lavfi.scd.score=8.766
 
-    `frame:` is the OUTPUT index after select (0,1,2,...), NOT the source frame — reading it is
-    the classic mistake. `pts:` is the source timestamp and is what we convert."""
+    `frame:` is the filter's own output index, NOT the source frame. `pts:` is the source
+    timestamp and is what gets converted."""
     return [ffmpeg, "-nostdin", "-hide_banner", "-v", "error",
             "-i", src,
-            "-vf", "select='gt(scene,%s)',metadata=print:file=-" % threshold,
+            "-vf", "scdet=threshold=0,metadata=print:file=%s" % out_file,
             "-an", "-sn", "-dn", "-f", "null", "-"]
+
+
+def natural_threshold(scores, tail=TAIL_SAMPLE, min_gap_ratio=MIN_GAP_RATIO,
+                      fallback_percentile=FALLBACK_PERCENTILE):
+    """PURE. The score above which a frame is a real cut, found from THIS film's distribution.
+
+    Hard cuts separate cleanly from motion: on a sitcom excerpt everything below 1.194, a 6.047
+    gap, then cuts from 7.241 up. So take the largest gap in the upper tail and cut above it.
+
+    A film of dissolves and pans has no such gap, and forcing one would invent cuts. When the
+    largest gap is not at least `min_gap_ratio` times the tail's typical step, fall back to a
+    percentile — fewer, more confident cuts rather than a fabricated boundary."""
+    vals = sorted(float(v) for v in (scores or []))
+    if len(vals) < 8:
+        return float("inf")
+    window = vals[-min(tail, len(vals)):]
+    steps = [window[i + 1] - window[i] for i in range(len(window) - 1)]
+    if not steps:
+        return float("inf")
+    biggest = max(steps)
+    typical = sorted(steps)[len(steps) // 2] or 1e-9
+    if biggest >= typical * min_gap_ratio:
+        return window[steps.index(biggest) + 1]
+    return vals[min(len(vals) - 1, int(len(vals) * fallback_percentile))]
+
+
+def dedupe_cuts(cuts, min_frames=MIN_SHOT_FRAMES):
+    """PURE. Collapse cuts closer together than `min_frames`, keeping the higher-scoring one.
+
+    A camera flash or a one-frame white frame scores like a cut twice, a frame apart, and would
+    otherwise produce a shot too short to hold a moment.
+
+    Keeps the EARLIEST frame of a cluster, carrying the cluster's highest score. Earliest is the
+    safe direction for a shot boundary: a mask that starts one frame late leaves the first frame of
+    the new shot uncovered, which is exactly the bleed the shot structure exists to prevent."""
+    out = []
+    for frame, score in sorted(cuts or []):
+        if out and frame - out[-1][0] < min_frames:
+            out[-1] = (out[-1][0], max(out[-1][1], score))
+            continue
+        out.append((frame, score))
+    return out
 
 
 def parse_cuts(text, rate, time_base, start_time=0):
@@ -81,6 +141,13 @@ def cuts_at(cuts, threshold):
     return [f for f, s in (cuts or []) if s >= threshold]
 
 
+def shot_cuts(cuts, threshold=None):
+    """PURE. The frame numbers that actually bound shots, using this film's own threshold."""
+    if threshold is None:
+        threshold = natural_threshold([s for _f, s in (cuts or [])])
+    return [f for f, _s in dedupe_cuts([(f, s) for f, s in (cuts or []) if s >= threshold])]
+
+
 def shots_from_cuts(cut_frames, total_frames):
     """PURE. Cut frames -> contiguous [(start, end)] shot ranges covering [0, total_frames).
 
@@ -111,13 +178,18 @@ def shot_index_for_frame(shots, frame):
     return None
 
 
-def segment_boundaries(cuts, total_frames, rate, seg_seconds=SEG_SECONDS,
-                       strong=STRONG_THRESHOLD, max_factor=2.0):
-    """PURE. Encode-segment END frames, aligned to strong cuts wherever possible.
+def segment_boundaries(cut_frames, total_frames, rate, seg_seconds=SEG_SECONDS,
+                       max_factor=2.0):
+    """PURE. Encode-segment END frames, aligned to shot cuts wherever possible.
 
-    Groups strong cuts so each segment runs at least `seg_seconds`. The INVARIANT this buys: every
-    segment boundary is a shot cut, and every moment is confined to one shot, therefore no moment
-    ever spans a segment boundary and each segment's sendcmd script is self-contained.
+    Takes the SAME cut frames that bound shots, not a separately-thresholded set. That is what makes
+    the invariant hold by construction: every segment boundary is a shot cut, every moment lives
+    inside one shot, therefore no moment ever spans a segment boundary and each segment's sendcmd
+    script is self-contained.
+
+    (This used to use a second, stricter threshold on the theory that segments want precision where
+    shots want recall. With the threshold now found from each film's own distribution there is one
+    confident cut set, and two knobs would only be two things to mis-tune.)
 
     `max_factor` is the escape hatch: a single shot longer than seg_seconds * max_factor is split
     mid-shot rather than producing one enormous unresumable segment. That is the only case where a
@@ -127,14 +199,13 @@ def segment_boundaries(cuts, total_frames, rate, seg_seconds=SEG_SECONDS,
         return []
     target = max(1, int(round(float(r) * seg_seconds)))
     hard_max = max(target, int(round(target * max_factor)))
-    strong_cuts = sorted({int(f) for f in cuts_at(cuts, strong) if 0 < int(f) < total_frames})
+    cuts = sorted({int(f) for f in (cut_frames or []) if 0 < int(f) < total_frames})
 
     ends, last = [], 0
-    for c in strong_cuts:
+    for c in cuts:
         if c - last >= target:
             ends.append(c)
             last = c
-    # Split any stretch that ran past the hard ceiling without offering a cut.
     filled, prev = [], 0
     for e in ends + [total_frames]:
         while e - prev > hard_max:
@@ -146,12 +217,11 @@ def segment_boundaries(cuts, total_frames, rate, seg_seconds=SEG_SECONDS,
     return [e for e in filled if 0 < e <= total_frames]
 
 
-def detect(src, rate, time_base, start_time=0, ffmpeg=FFMPEG,
-           threshold=DETECT_THRESHOLD, timeout=None):
-    """Run the scan. Returns [(frame, score)]; [] on any failure, which the caller must treat as
-    'one big segment and no shot structure' rather than as success."""
+def detect(src, rate, time_base, start_time=0, ffmpeg=FFMPEG, timeout=None):
+    """Run the scan. Returns [(frame, score)] for EVERY frame; [] on any failure, which the caller
+    must treat as 'no shot structure' rather than as success."""
     try:
-        r = subprocess.run(build_detect_command(ffmpeg, src, threshold),
+        r = subprocess.run(build_detect_command(ffmpeg, src),
                            capture_output=True, text=True, timeout=timeout)
     except (subprocess.SubprocessError, OSError):
         return []

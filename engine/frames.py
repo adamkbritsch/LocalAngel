@@ -30,6 +30,8 @@ INFER_WIDTH = 640             # what the detectors see; NudeNet re-crops per per
 INFER_HEIGHT = 360
 PROXY_HEIGHT = 480            # the review proxy: AVPlayer-safe H.264, since AVFoundation cannot open MKV
 PROXY_FRAME_DIVISOR = 2       # proxy keeps every 2nd frame (~12 fps). See build_filter_complex.
+CROP_SAMPLE_DIVISOR = 12      # cropdetect on every 12th surviving frame: letterboxing is a
+                              # property of the whole film and one frame's answer is unreliable
 PROXY_CRF = 23
 ASR_RATE = 16000
 TARGET_SAMPLE_FPS = 2.0
@@ -61,52 +63,69 @@ def tonemap_chain(npl=NOMINAL_PEAK_NITS, tonemap="hable", desat=0):
 
 
 def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,
-                         proxy_h=PROXY_HEIGHT, hwaccel=True, proxy_div=PROXY_FRAME_DIVISOR):
-    """PURE. One decode, ONE tonemap, on the FEWEST frames that serve both consumers.
+                         proxy_h=PROXY_HEIGHT, hwaccel=True, proxy_div=PROXY_FRAME_DIVISOR,
+                         cuts_file=None, crop_file=None, crop_div=CROP_SAMPLE_DIVISOR):
+    """PURE. ONE decode feeding everything Pass 1 needs.
 
-    MEASURED 2026-09-22 (docs/MEASUREMENTS.md): the CPU tonemap at full frame rate is ~85% of
-    extraction's cost — there is no libplacebo here, so it is zimg and scales with pixels x frames.
-    The encode is nearly free (x264 adds 2.3 s; hardware encoding saves only 1.7 s), so the only
-    real levers are resolution and frame count.
+    Pass 1 used to decode the film THREE times — once to extract, once for cropdetect, once for
+    scene scores — and the two structure passes cost more than the extraction they followed
+    (measured 38-47 s against 15 s). They are all the same decode, so they are now branches of it.
 
-    The proxy may be decimated; the inference branch may NEVER be. The proxy is for human
-    scrubbing and needs no frame-index fidelity, while every detection downstream is anchored to
-    exact source frame numbers.
-
-    So: decimate FIRST to `proxy_div`, tonemap once at proxy height, then split. The inference
-    branch selects every `stride // proxy_div`-th of the surviving frames — `n` is each filter's
-    OWN input counter, so after the first select it counts survivors, and the composition lands on
-    exactly every `stride`-th source frame. Requires stride % proxy_div == 0; the caller falls back
-    to independent branches otherwise.
-
-    Deliberately NO setpts: the proxy keeps the source timestamps so its timeline matches the
-    film's. A `setpts=0.5*PTS` would halve its duration and make every coverage-strip position
-    point at the wrong moment."""
+    Placement is not arbitrary:
+      - `scdet` sits on the FULL-RATE, PRE-tonemap branch. Full rate because a cut frame must be
+        exact and decimation would put it within +-1 frame; pre-tonemap because it only needs luma
+        differences and tonemapping first would cost the thing this change exists to save.
+      - `cropdetect` sits AFTER the tonemap, because it looks for BLACK bars and in PQ "black" is
+        Y=64 rather than 0, which its 8-bit-scaled `limit` does not expect. It is also heavily
+        decimated: letterboxing is a property of the whole film, and one frame's answer is not
+        trustworthy anyway.
+      - the proxy and inference branches split after the single tonemap, as before."""
     if proxy_div < 1 or stride % proxy_div:
         proxy_div = 1
     inner = stride // proxy_div
 
     head = "[0:v:0]"
-    if proxy_div > 1:
-        head += "select='not(mod(n,%d))'," % proxy_div
     if hwaccel:
         head += "scale_vt=w=-2:h=%d,hwdownload,format=p010le" % proxy_h
     else:
         head += "scale=w=-2:h=%d" % proxy_h
-    head += ("," + tonemap_chain()) if hdr else ",format=yuv420p"
-    head += "[sdr];[sdr]split=2[p][i]"
+    chains = []
 
-    proxy = "[p]null[proxy]"
-    if inner > 1:
-        infer = "[i]select='not(mod(n,%d))',scale=w=%d:h=%d[infer]" % (inner, infer_w, infer_h)
+    if cuts_file:
+        chains.append(head + "[dec]")
+        chains.append("[dec]split=2[scd][tm]")
+        chains.append("[scd]scdet=threshold=0,metadata=print:file=%s[scdout]" % cuts_file)
+        tm_in = "[tm]"
     else:
-        infer = "[i]scale=w=%d:h=%d[infer]" % (infer_w, infer_h)
-    return ";".join([head, proxy, infer])
+        chains.append(head + "[tm]")
+        tm_in = "[tm]"
+
+    tm = tm_in
+    if proxy_div > 1:
+        tm += "select='not(mod(n,%d))'," % proxy_div
+    else:
+        tm += ""
+    tm += (tonemap_chain() if hdr else "format=yuv420p") + "[sdr]"
+    chains.append(tm)
+
+    if crop_file:
+        chains.append("[sdr]split=3[p][i][c]")
+        chains.append("[c]select='not(mod(n,%d))',cropdetect=limit=24:round=2:reset=0,"
+                      "metadata=print:file=%s[cropout]" % (max(1, crop_div), crop_file))
+    else:
+        chains.append("[sdr]split=2[p][i]")
+    chains.append("[p]null[proxy]")
+    if inner > 1:
+        chains.append("[i]select='not(mod(n,%d))',scale=w=%d:h=%d[infer]" % (inner, infer_w, infer_h))
+    else:
+        chains.append("[i]scale=w=%d:h=%d[infer]" % (infer_w, infer_h))
+    return ";".join(chains)
 
 
 def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
                           stride, hdr, audio_index=0, hwaccel=True, with_audio=True,
-                          infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT, proxy_h=PROXY_HEIGHT):
+                          infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT, proxy_h=PROXY_HEIGHT,
+                          cuts_file=None, crop_file=None):
     """PURE. The single-decode command: inference JPEGs + review proxy + ASR audio in one pass.
 
     `-frame_pts 1` names each JPEG by its SOURCE pts, which is the whole point: combined with
@@ -123,7 +142,8 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
     if hwaccel:
         cmd += ["-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"]
     cmd += ["-i", src,
-            "-filter_complex", build_filter_complex(stride, hdr, infer_w, infer_h, proxy_h, hwaccel)]
+            "-filter_complex", build_filter_complex(stride, hdr, infer_w, infer_h, proxy_h, hwaccel,
+                                                    cuts_file=cuts_file, crop_file=crop_file)]
     # inference frames
     cmd += ["-map", "[infer]", "-fps_mode", "passthrough", "-frame_pts", "1", "-q:v", "3",
             os.path.join(frames_dir, "%d.jpg")]
@@ -140,6 +160,11 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
     if with_audio:
         cmd += ["-map", "0:a:%d" % audio_index, "-vn", "-ac", "1", "-ar", str(ASR_RATE),
                 "-c:a", "pcm_s16le", audio_path]
+    # The analysis branches produce metadata files, not media; they still need a mapped sink.
+    if cuts_file:
+        cmd += ["-map", "[scdout]", "-f", "null", "-"]
+    if crop_file:
+        cmd += ["-map", "[cropout]", "-f", "null", "-"]
     return cmd
 
 
@@ -159,6 +184,48 @@ def build_cropdetect_command(ffmpeg, src, stride, hdr, samples=200, hwaccel=True
 
 
 _CROP_RE = re.compile(r"crop=(\d+):(\d+):(\d+):(\d+)")
+_CROP_META_RE = re.compile(r"lavfi\.cropdetect\.(x1|x2|y1|y2|w|h|x|y)=(-?\d+)")
+
+
+def accumulate_crop_metadata(text, full_w, full_h, sample_w, sample_h):
+    """PURE. cropdetect METADATA records -> (w, h, x, y) in SOURCE pixels.
+
+    The folded graph runs cropdetect on the 480p tone-mapped branch, so its numbers are in that
+    frame's coordinates and have to be scaled back. Letterbox bars scale proportionally, so this is
+    exact up to the sample grid — and with `round=2` the residual is a couple of source pixels,
+    which is nothing against a box that gets 35% padding.
+
+    Takes the MAXIMUM extent across all records, never a single frame's answer: one sampled frame
+    once reported a phantom 214 px crop from a dark scene while the very next reported the true full
+    width. A too-TIGHT crop is the dangerous direction — it shrinks the active area and shifts every
+    normalised box."""
+    best = None
+    cur = {}
+    for m in _CROP_META_RE.finditer(text or ""):
+        cur[m.group(1)] = int(m.group(2))
+        if {"w", "h", "x", "y"} <= set(cur):
+            w, h, x, y = cur["w"], cur["h"], cur["x"], cur["y"]
+            cur = {}
+            if w <= 0 or h <= 0:
+                continue
+            if best is None:
+                best = [w, h, x, y]
+                continue
+            right = max(best[2] + best[0], x + w)
+            bottom = max(best[3] + best[1], y + h)
+            best[2] = min(best[2], x)
+            best[3] = min(best[3], y)
+            best[0] = right - best[2]
+            best[1] = bottom - best[3]
+    if best is None or not sample_w or not sample_h:
+        return (full_w, full_h, 0, 0)
+    sx = full_w / float(sample_w)
+    sy = full_h / float(sample_h)
+    w = min(full_w, int(round(best[0] * sx)))
+    h = min(full_h, int(round(best[1] * sy)))
+    x = max(0, int(round(best[2] * sx)))
+    y = max(0, int(round(best[3] * sy)))
+    return (w, h, x, y)
 
 
 def accumulate_crop(stderr_text, full_w, full_h):
@@ -244,7 +311,8 @@ def sample_consistency(frames_dir, stride, rate=None, time_base=None):
 
 
 def extract(src, frames_dir, proxy_path, audio_path, rate, hdr, stride=None,
-            audio_index=0, hwaccel=True, with_audio=True, ffmpeg=FFMPEG, timeout=None):
+            audio_index=0, hwaccel=True, with_audio=True, ffmpeg=FFMPEG, timeout=None,
+            cuts_file=None, crop_file=None):
     """Run the single decode. Returns (ok, reason)."""
     if stride is None:
         stride = timing.sample_stride(rate, TARGET_SAMPLE_FPS)
@@ -252,7 +320,8 @@ def extract(src, frames_dir, proxy_path, audio_path, rate, hdr, stride=None,
         return False, "unusable frame rate — refusing to sample"
     os.makedirs(frames_dir, exist_ok=True)
     cmd = build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
-                                stride, hdr, audio_index, hwaccel, with_audio)
+                                stride, hdr, audio_index, hwaccel, with_audio,
+                                cuts_file=cuts_file, crop_file=crop_file)
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except (subprocess.SubprocessError, OSError) as e:
