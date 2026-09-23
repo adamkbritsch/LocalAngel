@@ -150,5 +150,23 @@ class EdlTests(unittest.TestCase):
         self.assertEqual(sidecars.build_edl([], "24/1"), "")
 
 
+
+class BurnSeekTests(unittest.TestCase):
+    def test_a_seeked_burn_keeps_absolute_timestamps(self):
+        """Without -copyts, input -ss rebases output pts to ~0 while the ASS events carry ABSOLUTE
+        times — so a burn of a moment at 31:12 showed the film's FIRST moment painted over the
+        picture at 31:12, and nothing where the moment under test was. Measured: a track meant for
+        frames 12..17 landed on 24..29 when seeked, and exactly on 12..17 with -copyts."""
+        cmd = sidecars.build_burn_command("ffmpeg", "in.mkv", "m.ass", "out.mp4", seek=1.5)
+        self.assertIn("-copyts", cmd)
+        self.assertLess(cmd.index("-copyts"), cmd.index("-ss"))
+        self.assertLess(cmd.index("-ss"), cmd.index("-i"))
+
+    def test_an_unseeked_burn_does_not_need_copyts(self):
+        cmd = sidecars.build_burn_command("ffmpeg", "in.mkv", "m.ass", "out.mp4")
+        self.assertNotIn("-copyts", cmd)
+        self.assertNotIn("-ss", cmd)
+
+
 if __name__ == "__main__":
     unittest.main()

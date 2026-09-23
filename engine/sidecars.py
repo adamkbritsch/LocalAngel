@@ -194,7 +194,13 @@ def build_burn_command(ffmpeg, src, ass_path, out_path, frames=None, seek=None):
     the point is to see exactly what the file says."""
     cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
     if seek is not None:
-        cmd += ["-ss", "%.6f" % seek]
+        # `-copyts` BEFORE the seek, and it is load-bearing. Without it, input -ss rebases output pts
+        # to ~0 while the ASS events carry ABSOLUTE times — so a burn of a moment at 31:12 showed
+        # whichever event sits near t=0 in the script, painted over the picture at 31:12, and showed
+        # nothing where the moment under test actually was (measured 2026-09-23: a track meant for
+        # frames 12..17 landed on 24..29 when seeked, and exactly on 12..17 with -copyts). Drawing
+        # the wrong conclusion from the only frame-exact instrument is worse than not having one.
+        cmd += ["-copyts", "-ss", "%.6f" % seek]
     cmd += ["-i", src]
     if frames:
         cmd += ["-frames:v", str(frames)]

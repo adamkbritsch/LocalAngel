@@ -64,9 +64,9 @@ def scan(source, out_dir, size=None, target_fps=2.0):
     `source` must be a LOCAL path. Measured 2026-09-23: decoding a 29 GB 4K DV episode straight off
     an SMB mount yielded 35 frames in 13 minutes against ~7,400 expected. Copy first, scan, delete —
     which is also what the pipeline itself does."""
-    if source.startswith("/Volumes/"):
-        return None, {"error": "refusing to scan %s directly off a network mount — copy it local "
-                               "first (35 frames in 13 minutes, measured)" % source}
+    ok, why = probe.require_local(source)
+    if not ok:
+        return None, {"error": why}
     os.makedirs(out_dir, exist_ok=True)
     j = probe.probe(source)
     vs = probe.video_stream(j)

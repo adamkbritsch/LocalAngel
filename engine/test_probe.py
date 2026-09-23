@@ -181,5 +181,34 @@ class KeyframeTests(unittest.TestCase):
         self.assertEqual(probe.parse_keyframes("N/A\nnope\n", "24000/1001", "1/1000"), [])
 
 
+
+class RequireLocalTests(unittest.TestCase):
+    """One rule, one place. It was written in two entry points and MISSING from the third — pass1,
+    the very decode the SMB measurement was taken on."""
+
+    def test_a_volumes_path_is_refused(self):
+        ok, why = probe.require_local("/Volumes/Media/Movies/a.mkv")
+        self.assertFalse(ok)
+        self.assertIn("35 frames in 13 MINUTES", why)
+
+    def test_a_local_path_passes(self):
+        self.assertTrue(probe.require_local("/Users/me/scratch/a.mkv")[0])
+        self.assertTrue(probe.require_local("/private/tmp/a.mkv")[0])
+
+    def test_none_and_empty_are_local(self):
+        self.assertTrue(probe.require_local(None)[0])
+        self.assertTrue(probe.require_local("")[0])
+
+    def test_every_decoding_entry_point_calls_it(self):
+        """A duplicated rule is a rule with a hole in it, so this asserts the callers exist."""
+        import inspect
+        import calibrate
+        import pass1
+        import pass2
+        for mod, fn in ((pass1, pass1.run), (pass2, pass2.run), (calibrate, calibrate.scan)):
+            self.assertIn("probe.require_local", inspect.getsource(fn),
+                          "%s does not guard against a network source" % mod.__name__)
+
+
 if __name__ == "__main__":
     unittest.main()

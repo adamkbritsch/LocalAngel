@@ -307,6 +307,22 @@ def sampled_frames(frames_dir, stride):
     return [(k * stride, path) for k, (_pts, path) in enumerate(pairs)]
 
 
+def expected_samples(total_frames, stride):
+    """PURE. How many frames `select='not(mod(n,stride))'` must emit for a film this long.
+
+    Frames 0, stride, 2*stride, ... strictly below total_frames — so the count is the ceiling of
+    total/stride, spelled without floats.
+
+    This exists as its own function because the check it feeds is the one place Pass 1 has to fail
+    closed. A decode that dies partway and still exits 0 leaves a correct PREFIX: every name is
+    exactly k*stride, so sample_consistency passes, and Pass 1 reports success having looked at a
+    fraction of the film. Nothing downstream can notice — Pass 2's gates are all frame-count
+    identities between source, RPU and output, and a short SCAN disturbs none of them."""
+    if total_frames <= 0 or stride <= 0:
+        return 0
+    return (int(total_frames) - 1) // int(stride) + 1
+
+
 def sample_consistency(frames_dir, stride, rate=None, time_base=None):
     """(ok, reason). Confirms the filenames agree with the ordinal rule under SOME interpretation.
 

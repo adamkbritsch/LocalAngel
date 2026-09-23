@@ -230,7 +230,7 @@ class LoadContractTests(unittest.TestCase):
     def test_a_network_source_is_refused_first_of_all(self):
         out, rep = pass2.run(self.path, "/Volumes/Media/Movies/a.mkv")
         self.assertIsNone(out)
-        self.assertIn("copy the film local first", rep["error"])
+        self.assertIn("copy it local first", rep["error"])
 
 
 class SegdirTests(unittest.TestCase):
@@ -504,6 +504,189 @@ class CleanupOrderTests(unittest.TestCase):
         self.assertLess(gate, wipe, "cleanup must come after the ship gate")
         # And the rejection path unlinks the output rather than keeping a bad file.
         self.assertIn("os.unlink(out_path)", src)
+
+
+
+class DvAllowListTests(unittest.TestCase):
+    """The ship gate used to verify what x265 was TOLD, not what the source was. A gate that
+    verifies its own instruction verifies nothing."""
+
+    def test_8_1_is_the_only_acceptable_profile_8(self):
+        import probe
+        self.assertTrue(probe.maskable_verdict(8, 1, "smpte2084")[0])
+        for compat in (0, 2, 4, 6):
+            ok, why = probe.maskable_verdict(8, compat, "smpte2084")
+            self.assertFalse(ok, "profile 8 compat %d must be refused" % compat)
+            self.assertIn("not 8.1", why)
+
+    def test_profile_7_converts(self):
+        import probe
+        ok, why = probe.maskable_verdict(7, 6, "smpte2084")
+        self.assertTrue(ok)
+        self.assertIn("converts to 8.1", why)
+
+    def test_hlg_and_sdr_bases_are_refused_not_re_tagged(self):
+        """8.4's base is HLG. build_x265_command hardcodes --transfer smpte2084, so shipping it
+        would be a whole-film tone-curve error with correctly placed black boxes."""
+        import probe
+        self.assertFalse(probe.maskable_verdict(8, 4, "arib-std-b67")[0])
+        self.assertFalse(probe.maskable_verdict(8, 2, "bt709")[0])
+
+    def test_profile_5_is_still_refused_for_its_own_reason(self):
+        import probe
+        ok, why = probe.maskable_verdict(5, 0, "smpte2084")
+        self.assertFalse(ok)
+        self.assertIn("black would not be black".replace("black would not be black",
+                                                         "black rectangle would not be black"), why)
+
+    def test_unlisted_profiles_are_refused(self):
+        import probe
+        for prof in (4, 9, 10):
+            self.assertFalse(probe.maskable_verdict(prof, 1, "smpte2084")[0])
+
+    def test_a_non_pq_transfer_is_refused_even_at_8_1(self):
+        """The hardcoded colour flags in build_x265_command become a CHECKED assumption here."""
+        import probe
+        ok, why = probe.maskable_verdict(8, 1, "arib-std-b67")
+        self.assertFalse(ok)
+        self.assertIn("smpte2084", why)
+
+    def test_no_dolby_vision_is_refused(self):
+        import probe
+        self.assertFalse(probe.maskable_verdict(None, None, "smpte2084")[0])
+
+    def test_versions_is_the_single_source_of_truth(self):
+        import probe
+        import versions
+        self.assertIs(probe.DV_SUPPORTED, versions.DV_PROFILES_SUPPORTED)
+        self.assertIs(probe.DV_REFUSED, versions.DV_PROFILES_REFUSED)
+
+
+class RpuCacheTests(unittest.TestCase):
+    def test_the_scratch_directory_is_keyed_by_fingerprint(self):
+        """It used to be one directory for every film, so film B reused film A's rpu.bin whenever A
+        had left one behind — and the only thing between that and a shipped file was an equal frame
+        count, which two episodes or a film and its extended cut can easily have."""
+        import inspect
+        src = inspect.getsource(pass2.run)
+        self.assertIn('os.path.join(SCRATCH, "pass2", sm["fingerprint"])', src)
+
+    def test_an_rpu_is_only_reused_when_its_sidecar_matches(self):
+        import inspect
+        src = inspect.getsource(pass2.run)
+        self.assertIn("rpu.json", src)
+        self.assertIn("have_meta != want_meta", src)
+        self.assertIn("os.unlink(rpu)", src)
+
+
+class AudioGateTests(unittest.TestCase):
+    """Built against real muxed files, because the whole point is that an exit code of 0 lies."""
+
+    @classmethod
+    def setUpClass(cls):
+        import subprocess
+        import versions
+        cls.tmp = tempfile.mkdtemp()
+        cls.ok_path = os.path.join(cls.tmp, "full.mkv")
+        cls.short_path = os.path.join(cls.tmp, "short.mkv")
+        cls.silent_path = os.path.join(cls.tmp, "silent.mkv")
+        def make(path, audio_seconds):
+            cmd = [versions.FFMPEG, "-nostdin", "-v", "error", "-y",
+                   "-f", "lavfi", "-i", "color=c=black:s=64x64:r=24:d=10"]
+            if audio_seconds is not None:
+                cmd += ["-f", "lavfi", "-i",
+                        "sine=frequency=440:duration=%s" % audio_seconds, "-c:a", "eac3"]
+            else:
+                cmd += ["-an"]
+            cmd += ["-c:v", "libx264", path]
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+            if r.returncode != 0:
+                raise RuntimeError((r.stderr or "").strip()[:200])
+
+        cls.made, cls.why = True, ""
+        try:
+            make(cls.ok_path, 10)
+            make(cls.short_path, 6)
+            make(cls.silent_path, None)
+        except Exception as e:
+            cls.made, cls.why = False, "%s: %s" % (type(e).__name__, e)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        if not self.made:
+            self.fail("could not build the audio fixtures: %s" % self.why)
+
+    def test_a_matching_track_passes(self):
+        ok, why = render.verify_audio(self.ok_path, 10.0, 1)
+        self.assertTrue(ok, why)
+
+    def test_a_track_that_stops_early_is_rejected(self):
+        """The exact failure: an encode exits 0 having written a track that ends before the picture,
+        mkvmerge warns and exits 1, and nothing looked at the audio."""
+        ok, why = render.verify_audio(self.short_path, 10.0, 1)
+        self.assertFalse(ok)
+        self.assertIn("content is missing", why)
+
+    def test_a_missing_track_is_rejected(self):
+        ok, why = render.verify_audio(self.silent_path, 10.0, 1)
+        self.assertFalse(ok)
+        self.assertIn("audio track", why)
+
+    def test_an_extra_track_is_rejected_because_one_unfiltered_track_is_a_hole(self):
+        ok, why = render.verify_audio(self.ok_path, 10.0, 0)
+        self.assertFalse(ok)
+        self.assertIn("hole in the filter", why)
+
+    def test_tolerance_allows_framing_but_not_content(self):
+        self.assertGreater(render.AUDIO_TOLERANCE_S, 0.032, "one E-AC3 frame is 32 ms")
+        self.assertLess(render.AUDIO_TOLERANCE_S, 0.2)
+
+    def test_the_encoded_track_is_gated_before_the_mux(self):
+        import inspect
+        src = inspect.getsource(pass2.run)
+        enc = src.index("audio encode failed")
+        gate = src.index("refusing to mux")
+        mux = src.index("build_mux_command")
+        self.assertLess(enc, gate)
+        self.assertLess(gate, mux, "the duration gate must precede the mux, not follow it")
+
+    def test_mkvmerge_warnings_are_recorded_not_swallowed(self):
+        import inspect
+        self.assertIn("mux_warnings", inspect.getsource(pass2.run))
+
+    def test_a_late_starting_source_track_is_refused_not_shifted(self):
+        import inspect
+        src = inspect.getsource(pass2.run)
+        self.assertIn("start_time", src)
+        self.assertIn("slides every mute by it", src)
+
+    def test_the_output_audio_gate_runs_and_can_reject(self):
+        import inspect
+        src = inspect.getsource(pass2.run)
+        self.assertIn("render.verify_audio", src)
+        # And a rejection deletes the file rather than leaving a bad one behind.
+        self.assertEqual(src.count("os.unlink(out_path)"), 2)
+
+
+class MuteSelectorTests(unittest.TestCase):
+    def test_a_mute_on_a_nudity_moment_is_not_rendered_as_an_audio_mute(self):
+        """Live-caught: approved_visual filtered on category and approved_mutes did not, so a mute
+        written onto a nudity moment silenced 16.7 s of dialogue and left the nudity visible."""
+        sm = {"moments": [_m("a", "nudity", "FEMALE_BREAST_EXPOSED", 1000, 1400, "mute")]}
+        self.assertEqual(pass2.approved_visual(sm), [])
+        self.assertEqual(pass2.approved_mutes(sm), [])
+        self.assertEqual(pass2.mute_spans(pass2.approved_mutes(sm), "24000/1001"), [])
+
+    def test_a_black_box_on_a_language_moment_is_inert_and_caught(self):
+        sm = {"tier": "PG", "moments": [_m("a", "language", "profanity", 10, 20, "black_box")]}
+        self.assertEqual(pass2.approved_visual(sm), [])
+        self.assertEqual(pass2.approved_mutes(sm), [])
+        ok, why = segmap.ready_for_pass2(sm)
+        self.assertFalse(ok, "an inert decision must not satisfy the gate")
+        self.assertIn("renders nothing", why)
 
 
 if __name__ == "__main__":

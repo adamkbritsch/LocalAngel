@@ -223,5 +223,36 @@ class TestCropAccumulation(unittest.TestCase):
         self.assertLessEqual(h, 2160)
 
 
+
+class ExpectedSamplesTests(unittest.TestCase):
+    """The coverage arithmetic behind Pass 1's one fail-closed gate."""
+
+    def test_exact_multiple(self):
+        self.assertEqual(frames.expected_samples(120, 12), 10)   # 0,12,...,108
+
+    def test_not_a_multiple_rounds_up(self):
+        self.assertEqual(frames.expected_samples(121, 12), 11)   # ...,120
+
+    def test_one_frame_film(self):
+        self.assertEqual(frames.expected_samples(1, 12), 1)
+
+    def test_stride_one(self):
+        self.assertEqual(frames.expected_samples(1460, 1), 1460)
+
+    def test_a_real_film(self):
+        # 115 minutes at 24000/1001 sampled every 12th frame
+        self.assertEqual(frames.expected_samples(165434, 12), 13787)
+
+    def test_degenerate_inputs_are_zero_not_an_exception(self):
+        self.assertEqual(frames.expected_samples(0, 12), 0)
+        self.assertEqual(frames.expected_samples(-5, 12), 0)
+        self.assertEqual(frames.expected_samples(100, 0), 0)
+
+    def test_a_truncated_prefix_would_be_caught(self):
+        """The failure this gate exists for: ffmpeg dies after 40 frames and exits 0. Every name is
+        still exactly k*stride, so consistency passes — only the COUNT reveals it."""
+        self.assertNotEqual(40, frames.expected_samples(12000, 12))
+
+
 if __name__ == "__main__":
     unittest.main()

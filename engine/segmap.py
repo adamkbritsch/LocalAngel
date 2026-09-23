@@ -166,14 +166,64 @@ def carry_decisions(old_moments, new_moments, min_overlap=0.5):
     return out, carried, decided - carried
 
 
+# Which decisions actually DO something for each category. A decision outside its category's set is
+# accepted by the schema, satisfies a naive gate, and then renders nothing — which is worse than
+# leaving the moment pending, because pending is visible and this is not.
+#
+# live-caught 2026-09-23: `mute` written onto a nudity moment was dropped by the mask selector (not
+# a mask decision) and ACCEPTED by the mute selector (which had no category filter), so 16.7 seconds
+# of dialogue and score were silenced while the nudity stayed fully visible — and the film reported
+# ready. The mirror case, `black_box` on a language moment, shipped the profanity unmuted.
+DECISIONS_FOR_CATEGORY = {
+    "language": ("mute", "bleep", "skip", "doesnt_count"),
+    "nudity": ("black_box", "blackout", "skip", "doesnt_count"),
+    "violence": ("black_box", "blackout", "skip", "doesnt_count"),
+    "sexual": ("black_box", "blackout", "skip", "doesnt_count"),
+}
+
+
+def decision_fits(category, decision):
+    """PURE. Does `decision` render anything for a moment of `category`?
+
+    `pending` fits nothing on purpose — it is the absence of a decision, not a decision."""
+    allowed = DECISIONS_FOR_CATEGORY.get(category)
+    if allowed is None:
+        return decision in DECISIONS
+    return decision in allowed
+
+
 def ready_for_pass2(segmap):
-    """PURE. (ok, reason). A film is only ready when every moment in high_confidence and review has
-    a decision. low_confidence is collapsed by default and deliberately does NOT gate."""
-    pending = [m for m in segmap.get("moments") or []
-               if m.get("bucket") in ("high_confidence", "review")
-               and m.get("decision", "pending") == "pending"]
+    """PURE. (ok, reason). A film is only ready when every gating moment has a decision.
+
+    Gating means: in high_confidence or review, OR severe enough that this film's tier would mask it
+    whatever bucket it landed in. The second clause is deliberate redundancy with moments.bucket_for
+    — a bucketing change must not be able to re-open the hole where a severity-5 detection at 0.20
+    confidence was filed as low_confidence and so never had to be decided at all (found 2026-09-23).
+
+    A decision that is INERT for its category also fails the gate. "Decided but renders nothing" is
+    indistinguishable in the UI from "reviewed and approved", and it is the more dangerous of the
+    two: `mute` on a nudity moment left the nudity visible while silencing sixteen seconds of
+    dialogue, and the gate called the film ready."""
+    import nudity_labels
+    tier = segmap.get("tier") or "PG"
+    threshold = nudity_labels.TIER_THRESHOLD.get(tier, nudity_labels.TIER_THRESHOLD["PG"])
+    pending, inert = [], []
+    for m in segmap.get("moments") or []:
+        decision = m.get("decision", "pending")
+        severe = int(m.get("severity") or 0) >= threshold and m.get("category") != "language"
+        gating = m.get("bucket") in ("high_confidence", "review") or severe
+        if not gating:
+            continue
+        if decision == "pending":
+            pending.append(m)
+        elif not decision_fits(m.get("category"), decision):
+            inert.append(m)
     if pending:
         return False, "%d moment(s) still undecided" % len(pending)
+    if inert:
+        return False, ("%d moment(s) carry a decision that does nothing for their category (e.g. %s "
+                       "on a %s moment) — that reads as reviewed but renders nothing"
+                       % (len(inert), inert[0].get("decision"), inert[0].get("category")))
     return True, "all gating moments decided"
 
 

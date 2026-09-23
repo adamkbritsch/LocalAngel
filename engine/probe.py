@@ -14,6 +14,10 @@ import versions
 
 FFPROBE = versions.FFPROBE
 
+# Aliases so the allow-list below reads locally; versions.py stays the single source of truth.
+DV_SUPPORTED = versions.DV_PROFILES_SUPPORTED
+DV_REFUSED = versions.DV_PROFILES_REFUSED
+
 # Rate-lie thresholds, carried over from Visionary's topaz.py with its reasoning intact.
 RATE_SNAP_TOLERANCE = 2e-4     # how close a measured cadence must sit to a standard rate
 RATE_MIN_SPAN_SECS = 10.0      # shorter and a millisecond of timestamp rounding outweighs the check
@@ -23,6 +27,24 @@ _DOVI = "DOVI configuration record"
 
 
 # ---- pure command builders --------------------------------------------------------------
+
+LOCAL_ONLY_REASON = ("refusing to decode %s directly off a network mount — copy it local first. "
+                     "Measured 2026-09-23: extracting frames from a 29 GB 4K Dolby Vision episode "
+                     "over SMB produced 35 frames in 13 MINUTES against ~7,400 expected, and the "
+                     "dangerous branch is worse than the slow one — when the SMB session drops, "
+                     "ffmpeg treats the truncated read as EOF and exits 0")
+
+
+def require_local(path):
+    """(ok, reason). ONE place, called by every entry point that decodes.
+
+    This rule was written in two entry points and missing from the third — pass1, the very decode the
+    SMB measurement was taken on (found 2026-09-23). A duplicated rule is a rule with a hole in it,
+    so the check lives here and a fourth decode site cannot be added without it."""
+    if str(path or "").startswith("/Volumes/"):
+        return False, LOCAL_ONLY_REASON % path
+    return True, "local path"
+
 
 def build_probe_command(ffprobe, path):
     """PURE. Full stream+format JSON, including side data (where the DOVI record lives)."""
@@ -64,6 +86,48 @@ def dv_info(video_stream):
                     bool(sd.get("el_present_flag", 0)),
                     bool(sd.get("rpu_present_flag", 0)))
     return None
+
+
+def maskable_verdict(profile, compat_id, color_transfer=None):
+    """(ok, reason). Can Discretion paint a black rectangle into this stream and re-ship it as 8.1?
+
+    THE ALLOW-LIST HAS TO BE LOAD-BEARING, and it was not: only Profile 5 was refused, so a
+    Profile 8.4 source sailed through (found 2026-09-23). 8.4's base layer is HLG-graded, and
+    build_x265_command hardcodes `--transfer smpte2084 --colorprim bt2020` because that is what an
+    8.1 stream is. So HLG luma would ship declared as PQ — a whole-film tone-curve error that looks
+    like a dark, crushed, wrongly saturated copy of the movie with correctly placed black boxes.
+
+    The ship gate could not catch it either, because it reads the DV record back out of the
+    container and finds "8.1" — which is simply what x265 was told to write. A gate that verifies
+    its own instruction verifies nothing.
+
+    So: Profile 8 is accepted ONLY with bl_signal_compatibility_id 1 (that is what 8.1 means, and it
+    is the only profile-8 flavour whose base layer is PQ/BT.2020). Profile 7 is accepted because its
+    base layer IS an HDR10 picture and dovi_tool -m 2 converts its RPU honestly. Everything else is
+    refused rather than re-tagged: Profile 5's base is IPTPQc2 (black is not black), 8.2's is SDR,
+    8.4's is HLG, and Profile 9's is 8-bit BT.709."""
+    if profile is None:
+        return False, "no Dolby Vision in the source — nothing to carry through"
+    profile = int(profile)
+    if profile in DV_REFUSED:
+        return False, ("Dolby Vision Profile %d is refused — its base layer is not PQ/BT.2020, so a "
+                       "black rectangle would not be black and the stream cannot honestly be "
+                       "re-tagged as 8.1" % profile)
+    if profile not in DV_SUPPORTED:
+        return False, ("Dolby Vision Profile %d is not supported — only 8.1 and 7 have a PQ/BT.2020 "
+                       "base layer that can be masked and re-shipped as 8.1" % profile)
+    if profile == 8 and int(compat_id or 0) != 1:
+        return False, ("Dolby Vision Profile 8 with base-layer compatibility id %s is not 8.1 "
+                       "(8.2 is SDR, 8.4 is HLG). Its base layer is not PQ, and the encoder would "
+                       "stamp it smpte2084 anyway — refusing rather than shipping a whole-film "
+                       "tone-curve error" % compat_id)
+    if color_transfer is not None and str(color_transfer) != "smpte2084":
+        # The hardcoded colour flags in build_x265_command are an ASSUMPTION; this is where it
+        # becomes a checked one.
+        return False, ("source colour transfer is %s, not smpte2084 — the encoder tags the output "
+                       "PQ unconditionally, so this would ship mis-described" % color_transfer)
+    return True, "Profile %d%s, PQ base layer" % (profile,
+                                                  ".1" if profile == 8 else " (converts to 8.1)")
 
 
 def is_refused_profile(profile):

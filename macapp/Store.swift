@@ -14,6 +14,13 @@ final class AppStore: ObservableObject {
     /// SwiftUI view is recreated on tab switch and would lose it (Visionary learned this the hard
     /// way with its mode views).
     @Published var cursor: Int = 0
+    // Which review tab is showing. This lives here rather than in ReviewScreen because the key
+    // handler is at the ROOT and cannot see a child's @State — and when it could not, it indexed
+    // the visual list unconditionally. Pressing `m` on the fourth flagged WORD wrote a mute onto
+    // the fourth NUDITY moment: sixteen seconds of dialogue silenced, the nudity left visible, and
+    // the film reporting ready for render (found 2026-09-23). The engine now refuses an inert
+    // decision outright, but the tab still has to be knowable from where the keys are read.
+    @Published var showLanguage = false
 
     private let base = "http://127.0.0.1:8766"
     private var polling = false

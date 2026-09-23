@@ -107,5 +107,45 @@ class TestCarryOver(unittest.TestCase):
         self.assertEqual(masks.carry_over([track("a", 0, 150)], 200), [])
 
 
+
+class CarryOverDuplicationTests(unittest.TestCase):
+    """A track straddling segment_start satisfied both the `inside` filter and carry_over, so it was
+    added twice and got two drawbox instances drawing identical geometry. The pixels agreed, so the
+    only symptom was that the mid-shot-split path had never been exercised as designed."""
+
+    def _track(self, a, b):
+        return {"id": "t", "label": "X", "start_frame": a, "end_frame": b,
+                "keyframes": [{"frame": f, "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2}
+                              for f in range(a, b, 20)],
+                "escalated_to_blackout": False}
+
+    def test_a_straddling_track_gets_exactly_one_instance(self):
+        import tempfile, os
+        tmp = tempfile.mkdtemp()
+        script = os.path.join(tmp, "s.sendcmd")
+        chain, _cmds = masks.build_mask_filter([self._track(100, 400)], (3840, 2160, 0, 0),
+                                               "24/1", 200, 300, script)
+        self.assertEqual(chain.count("drawbox@"), 1,
+                         "one straddling track must not allocate two drawbox instances")
+
+    def test_a_track_beginning_inside_the_segment_is_still_included(self):
+        import tempfile, os
+        tmp = tempfile.mkdtemp()
+        script = os.path.join(tmp, "s.sendcmd")
+        chain, cmds = masks.build_mask_filter([self._track(210, 260)], (3840, 2160, 0, 0),
+                                              "24/1", 200, 300, script)
+        self.assertEqual(chain.count("drawbox@"), 1)
+        self.assertTrue(cmds)
+
+    def test_a_track_entirely_outside_the_segment_is_excluded(self):
+        import tempfile, os
+        tmp = tempfile.mkdtemp()
+        script = os.path.join(tmp, "s.sendcmd")
+        chain, cmds = masks.build_mask_filter([self._track(500, 600)], (3840, 2160, 0, 0),
+                                              "24/1", 200, 300, script)
+        self.assertEqual(chain, "")
+        self.assertEqual(cmds, [])
+
+
 if __name__ == "__main__":
     unittest.main()

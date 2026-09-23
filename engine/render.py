@@ -301,6 +301,95 @@ def hevc_frame_count(path, ffprobe=FFPROBE):
     return probe.first_int_field(r.stdout)
 
 
+def build_audio_span_command(ffprobe, path, index=0):
+    """PURE. Every audio packet's pts and duration, in time_base ticks, plus the time_base.
+
+    NOT `stream=duration`, and NOT `format=duration`. Measured 2026-09-23 on a Matroska file whose
+    audio ends four seconds before the picture:
+
+        stream=duration  ->  N/A          (the muxer does not write it)
+        format=duration  ->  10.000000    (the CONTAINER's length, i.e. the video's)
+        last packet      ->  6.019        (the truth)
+
+    `format=duration` is the dangerous one: it reports the longest stream, which is precisely the
+    number a short audio track hides behind. A packet scan is the only honest reading, and it is a
+    parse rather than a decode."""
+    return [ffprobe, "-v", "error", "-select_streams", "a:%d" % index,
+            "-show_entries", "stream=time_base:packet=pts,duration", "-of", "csv=p=0", path]
+
+
+def parse_audio_span(text):
+    """PURE. ffprobe's audio packet dump -> end time in SECONDS, or None.
+
+    Integer ticks times the rational time_base, never the float `pts_time` column — the same rule
+    the video path follows, for the same reason. The end of the track is the last packet's start
+    plus its own duration; a packet's pts alone understates it by one packet."""
+    from fractions import Fraction
+    tb = None
+    last = None
+    for line in str(text or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if "/" in line.split(",")[0]:
+            try:
+                tb = Fraction(line.split(",")[0])
+            except (ValueError, ZeroDivisionError):
+                tb = None
+            continue
+        fields = line.split(",")
+        try:
+            pts = int(fields[0])
+            dur = int(fields[1]) if len(fields) > 1 and fields[1].lstrip("-").isdigit() else 0
+        except (ValueError, IndexError):
+            continue
+        last = pts + dur
+    if tb is None or last is None:
+        return None
+    return float(Fraction(last) * tb)
+
+
+def audio_duration(path, ffprobe=FFPROBE, index=0, timeout=600):
+    """End time of one audio stream in seconds, or None on anything unreadable."""
+    try:
+        r = subprocess.run(build_audio_span_command(ffprobe, path, index),
+                           capture_output=True, text=True, timeout=timeout)
+    except (subprocess.SubprocessError, OSError):
+        return None
+    return parse_audio_span(r.stdout)
+
+
+# One E-AC3 frame is 1536 samples; at 48 kHz that is 32 ms, and the encoder can only end on a frame
+# boundary. Anything beyond that is a real difference in content, not framing.
+AUDIO_TOLERANCE_S = 0.05
+
+
+def verify_audio(path, expected_seconds, expected_tracks, ffprobe=FFPROBE):
+    """(ok, reason). The gate CLAUDE.md asks for and nothing implemented.
+
+    An E-AC3 encode can exit 0 having written a short track — a truncated source stream, an encoder
+    EOF on a damaged tail — and mkvmerge then warns and exits 1, which was accepted. The result is an
+    MKV whose audio stops before the picture does. verify_output looks only at video packets, the RPU
+    and the DV record, so every gate passed and the file shipped (found 2026-09-23)."""
+    import probe
+    j = probe.probe(path, ffprobe)
+    streams = probe.audio_streams(j)
+    if len(streams) != expected_tracks:
+        return False, ("output carries %d audio track(s), expected %d — the filtered edition ships "
+                       "exactly one, because an unfiltered track is a hole in the filter"
+                       % (len(streams), expected_tracks))
+    if not expected_tracks:
+        return True, "no audio expected, none present"
+    got = audio_duration(path, ffprobe)
+    if got is None:
+        return False, "output audio duration unreadable — refusing to ship an unverifiable track"
+    if abs(got - expected_seconds) > AUDIO_TOLERANCE_S:
+        return False, ("audio is %.3fs against %.3fs of picture — a difference of %.3fs, beyond one "
+                       "E-AC3 frame of framing slack, means content is missing"
+                       % (got, expected_seconds, got - expected_seconds))
+    return True, "audio %.3fs matches the picture within %.0f ms" % (got, AUDIO_TOLERANCE_S * 1000)
+
+
 def verify_output(out_path, source_frames, rpu_frames, ffprobe=FFPROBE):
     """(ok, reason). The ship gate. Inherited verbatim in spirit from Visionary's contract: there is
     NO degraded success. Any mismatch fails the stage and ships nothing, because a misaligned file

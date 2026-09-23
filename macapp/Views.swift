@@ -141,19 +141,19 @@ private struct QueueRow: View {
 
 struct ReviewScreen: View {
     @ObservedObject var store: AppStore
-    @State private var showLanguage = false
+
 
     private var shown: [MomentDTO] {
-        showLanguage ? store.languageMoments : store.visualMoments
+        store.showLanguage ? store.languageMoments : store.visualMoments
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 TabButton(title: "Visual (\(store.visualMoments.count))",
-                          on: !showLanguage) { showLanguage = false; store.cursor = 0 }
+                          on: !store.showLanguage) { store.showLanguage = false; store.cursor = 0 }
                 TabButton(title: "Language (\(store.languageMoments.count))",
-                          on: showLanguage) { showLanguage = true; store.cursor = 0 }
+                          on: store.showLanguage) { store.showLanguage = true; store.cursor = 0 }
                 Spacer()
                 DecisionPalette()
             }
@@ -314,7 +314,8 @@ struct RootView: View {
     }
 
     private func handle(_ key: String) {
-        let list = store.visualMoments
+        // The ACTIVE tab's list, not always the visual one — see AppStore.showLanguage.
+        let list = store.showLanguage ? store.languageMoments : store.visualMoments
         switch key {
         case "\u{F701}", "j": store.moveCursor(1, within: list.count)
         case "\u{F700}", "k": store.moveCursor(-1, within: list.count)

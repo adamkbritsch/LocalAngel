@@ -94,17 +94,31 @@ def apply_decision(fingerprint, decision, moment_id=None, label=None, scope=None
         sm, why = segmap.load(path)
         if not sm:
             return False, why, 0
-        changed = 0
+        changed, rejected = 0, []
         for m in sm.get("moments") or []:
             hit = (m.get("id") == moment_id) if scope != "label" else (m.get("label") == label)
             if not hit:
+                continue
+            # REFUSED AT THE SEAM, so no client can create the state at all. The schema alone
+            # accepted `mute` on a nudity moment, and a UI bug made exactly that reachable: the
+            # Language tab's keys indexed the visual list, so silencing a word wrote a mute onto a
+            # nudity moment instead (found 2026-09-23). Validating the decision against the
+            # MOMENT's category, here, means the fix does not depend on every client being correct.
+            if not segmap.decision_fits(m.get("category"), decision):
+                rejected.append(m.get("id"))
                 continue
             m["decision"] = decision
             m["decision_source"] = "bulk_rule" if scope == "label" else "me"
             changed += 1
         if changed:
             segmap.save(sm, path)
-    return (changed > 0), ("%d moment(s) updated" % changed), changed
+    if rejected and not changed:
+        return False, ("%r does nothing for those moment(s) — refused rather than written, because "
+                       "a decision that renders nothing reads in review as one that was made"
+                       % decision), 0
+    return (changed > 0), ("%d moment(s) updated%s"
+                           % (changed, (", %d refused as inert" % len(rejected)) if rejected
+                              else "")), changed
 
 
 class Handler(BaseHTTPRequestHandler):

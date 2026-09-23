@@ -84,9 +84,15 @@ def approved_mutes(sm):
     """PURE. Moments Adam approved for silencing, in frame order.
 
     `bleep` is accepted and rendered as a mute: a tone would have to be mixed at the source's
-    sample rate and channel layout, and a mute is the behaviour that was actually specified."""
+    sample rate and channel layout, and a mute is the behaviour that was actually specified.
+
+    The category guard is not symmetry for its own sake — it is the other half of a live-caught
+    failure. approved_visual filtered on category and this did not, so a `mute` written onto a
+    nudity moment was dropped by the mask path and accepted here: 16.7 seconds of dialogue silenced,
+    the nudity fully visible, and the film reporting ready (found 2026-09-23)."""
     return sorted([m for m in sm.get("moments") or []
-                   if m.get("decision") in MUTE_DECISIONS],
+                   if m.get("category") == "language"
+                   and m.get("decision") in MUTE_DECISIONS],
                   key=lambda m: int(m["start_frame"]))
 
 
@@ -191,14 +197,32 @@ def decisions_digest(sm):
 
     Deliberately excludes buckets, confidences and notes: re-running Pass 1 with a different
     threshold changes all three without changing a single approved mask, and a digest that moved
-    would throw away hours of finished segments for nothing."""
+    would throw away hours of finished segments for nothing.
+
+    It must INCLUDE the geometry, and it did not. Found 2026-09-23: moment ids are positional and
+    spans come from shot bounds, so re-scanning a film at a different inference resolution — or
+    cropdetect resolving a different active area — left id, category, decision, start_frame and
+    end_frame byte-identical while every observation moved. The digest did not budge, resume
+    reported the segment directory reusable, and segments already on disk kept masks built from the
+    OLD boxes while the rest were built from the new ones. The concat frame count was right, the RPU
+    count was right, the ship gate passed. That is exactly the file this module's own docstring says
+    the manifest exists to prevent: "correct for 90 minutes and wrong for ten".
+
+    Observations and coarse boxes are already rounded to 5 dp upstream, so they are stable strings
+    rather than float repr."""
     parts = []
     for m in sorted(sm.get("moments") or [], key=lambda x: str(x.get("id"))):
         if m.get("decision", "pending") == "pending":
             continue
         parts.append("%s|%s|%s|%d|%d" % (m.get("id"), m.get("category"), m.get("decision"),
                                          int(m["start_frame"]), int(m["end_frame"])))
+        for row in m.get("observations") or []:
+            parts.append("  o|" + "|".join(str(v) for v in row))
+        for box in m.get("coarse_boxes") or []:
+            parts.append("  c|" + "|".join(str(v) for v in box))
         for k in (m.get("tracks") or {}).get("keyframes") or []:
+            # Manual keyframes are Adam's edits; the rest are derived from the observations above,
+            # which are already in the digest.
             if k.get("manual"):
                 parts.append("  k|%s|%s|%s|%s|%s" % (k.get("frame"), k.get("x"), k.get("y"),
                                                      k.get("w"), k.get("h")))
@@ -212,12 +236,20 @@ def manifest_identity(sm, source_frames, rpu_frames, plan=None):
     frames than seg0007 under another, so reusing files across a plan change would silently splice
     two renders together — and every frame-count gate would still pass, because the totals would
     still add up."""
+    media = sm.get("media") or {}
     return {"schema": segmap.SCHEMA_VERSION,
             "fingerprint": sm.get("fingerprint"),
             "tier": sm.get("tier"),
             "source_frames": int(source_frames),
             "rpu_frames": int(rpu_frames),
             "decisions": decisions_digest(sm),
+            # Every one of these three turns a stored number into a different pixel or a different
+            # timestamp, and none is covered by the content fingerprint: active_area converts a
+            # normalised box to pixels, rate converts a frame to a sendcmd time, and stride is what
+            # densify interpolates across.
+            "active_area": list(media.get("active_area") or []),
+            "rate": str(media.get("rate")),
+            "stride": int((sm.get("extraction") or {}).get("stride") or 0),
             "plan": [[k, int(a), int(b)] for k, a, b in (plan or [])]}
 
 
@@ -455,12 +487,9 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     t_start = time.time()
     report = {"map": map_path, "source": source, "stages": {}}
 
-    if source.startswith("/Volumes/"):
-        # Measured 2026-09-23: decoding over SMB produced 35 frames in 13 minutes against ~7,400
-        # expected. Pass 2 decodes the film TWICE the length of Pass 1's sample; over the network
-        # it would not finish this week.
-        return None, {"error": "refusing to render from %s — copy the film local first, this "
-                               "decodes every frame" % source}
+    ok, why = probe.require_local(source)
+    if not ok:
+        return None, {"error": why}
 
     sm, load_why = segmap.load(map_path)
     if not sm:
@@ -491,21 +520,49 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                                "changed under the review" % (actual, total_frames)}
 
     dv = probe.dv_info(vs)
-    if not dv:
-        return None, {"error": "no Dolby Vision in the source — nothing to carry through"}
-    if probe.is_refused_profile(dv[0]):
-        return None, {"error": "Dolby Vision Profile %d is refused" % dv[0]}
+    ok, why = probe.maskable_verdict(dv[0] if dv else None, dv[1] if dv else None,
+                                     vs.get("color_transfer"))
+    if not ok:
+        return None, {"error": why}
+    source_dv = probe.dv_profile_string(dv[0], dv[1])
+    # The ship gate must compare the output to the INPUT, not to the constant Discretion itself
+    # chose. Checking the map's record too catches a source swapped between the two passes.
+    mapped = (sm["media"] or {}).get("dv_profile")
+    if mapped and mapped != source_dv:
+        return None, {"error": "source is DV %s but the map was built against DV %s — the file "
+                               "changed under the review" % (source_dv, mapped)}
+    report["source_dv"] = source_dv
     # Profile 7 is dual-layer and x265 has no enhancement-layer encoder, so the RPU is rewritten
     # to 8.1 on extraction. The base layer alone is a correct HDR10 picture (Dolby calls P7
     # "dual-layer Blu-ray HDR10 compatible") — the loss is the EL refinement, not correctness.
     rpu_mode = 2 if dv[0] == 7 else None
+    _say("source: DV %s -> 8.1%s (%s)" % (source_dv, " via dovi_tool -m 2" if rpu_mode else "", why))
 
-    out_dir = out_dir or os.path.join(SCRATCH, "pass2")
+    # KEYED BY FINGERPRINT. The default used to be one directory shared by every film, so film B
+    # reused film A's rpu.bin whenever A had left one behind, and the ONLY thing between that and a
+    # shipped file was an equal frame count — which two episodes, or a film and its extended cut,
+    # can easily have. Every Dolby Vision payload in B's output would have belonged to A: wrong L1
+    # brightness and wrong L2/L3/L4 trims for the whole runtime, with DV present, the profile
+    # spelling 8.1, and the RPU count matching (found 2026-09-23).
+    out_dir = out_dir or os.path.join(SCRATCH, "pass2", sm["fingerprint"])
     os.makedirs(out_dir, exist_ok=True)
 
     # --- RPU ---------------------------------------------------------------------------------
     t0 = time.time()
     rpu = os.path.join(out_dir, "rpu.bin")
+    rpu_meta = os.path.join(out_dir, "rpu.json")
+    want_meta = {"fingerprint": sm["fingerprint"], "mode": rpu_mode, "source_dv": source_dv}
+    have_meta = None
+    if os.path.exists(rpu_meta):
+        try:
+            with open(rpu_meta) as f:
+                have_meta = json.load(f)
+        except (OSError, ValueError):
+            have_meta = None
+    if os.path.exists(rpu) and have_meta != want_meta:
+        # Belt and braces beside the per-fingerprint directory: an RPU is only reusable if it was
+        # extracted from THIS film at THIS mode, and nothing else may vouch for it.
+        os.unlink(rpu)
     if not os.path.exists(rpu):
         part = rpu + ".part"
         # Atomic: a truncated rpu.bin is reused verbatim by resume and yields wrong DV slices for
@@ -516,6 +573,10 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         if r.returncode != 0 or not os.path.exists(part):
             return None, {"error": "RPU extract failed: %s" % (r.stderr or "").strip()[:300]}
         os.replace(part, rpu)
+        tmp = rpu_meta + ".part"
+        with open(tmp, "w") as f:
+            json.dump(want_meta, f, sort_keys=True)
+        os.replace(tmp, rpu_meta)
     rpu_frames = render.rpu_frame_count(rpu)
     if rpu_frames != total_frames:
         return None, {"error": "RPU/source frame mismatch: rpu %d != source %d — the RPU donor is "
@@ -619,8 +680,31 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                            capture_output=True, text=True)
         if r.returncode != 0:
             return None, {"error": "audio encode failed: %s" % (r.stderr or "").strip()[:300]}
+        # Gate the encoded track BEFORE muxing, on its duration rather than its exit code — the exit
+        # code is 0 for a track that stopped twenty minutes early.
+        picture_seconds = timing.frames_to_seconds(total_frames, rate) or 0.0
+        got = render.audio_duration(audio_path)
+        if got is None or abs(got - picture_seconds) > render.AUDIO_TOLERANCE_S:
+            return None, {"error": "filtered audio is %s against %.3fs of picture — refusing to mux "
+                                   "a track that does not cover the film"
+                                   % ("unreadable" if got is None else "%.3fs" % got,
+                                      picture_seconds)}
+        # A source whose audio stream starts late would lose that delay in a plain re-encode, and
+        # every mute is timed from the VIDEO's frame numbers — so the whole track, mutes included,
+        # would slide by it. Refused rather than silently shifted. `aidx` indexes the audio streams,
+        # which is the same ordering `-map 0:a:N` uses.
+        astreams = probe.audio_streams(j)
+        src_start = astreams[aidx].get("start_time") if aidx < len(astreams) else None
+        try:
+            if src_start is not None and abs(float(src_start)) > 0.001:
+                return None, {"error": "source audio stream starts at %ss, not 0 — a plain re-encode "
+                                       "drops that offset and slides every mute by it"
+                                       % src_start}
+        except (TypeError, ValueError):
+            pass
         report["stages"]["audio"] = {"seconds": round(time.time() - t0, 1),
                                      "mutes": len(spans),
+                                     "duration_s": round(got, 3),
                                      "muted_seconds": round(sum(h - l for l, h in spans), 2)}
         _say("audio: E-AC3 640k with %d mute(s), %.1fs silenced, in %.0fs" %
              (len(spans), sum(h - l for l, h in spans), time.time() - t0))
@@ -634,11 +718,21 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode not in (0, 1) or not os.path.exists(out_path):
         return None, {"error": "mux failed: %s" % (r.stdout or r.stderr or "").strip()[:300]}
+    if r.returncode == 1:
+        # mkvmerge's rc=1 is "warnings"; it is accepted, but only AFTER the gates below, and the
+        # text is recorded either way rather than swallowed.
+        report["mux_warnings"] = (r.stdout or "").strip()[-500:]
 
     ok, why = render.verify_output(out_path, total_frames, rpu_frames)
     if not ok:
         os.unlink(out_path)
         return None, {"error": "output rejected: %s (shipped nothing)" % why}
+    aok, awhy = render.verify_audio(out_path, timing.frames_to_seconds(total_frames, rate) or 0.0,
+                                    1 if audio_path else 0)
+    if not aok:
+        os.unlink(out_path)
+        return None, {"error": "output rejected: %s (shipped nothing)" % awhy}
+    why = why + "; " + awhy
 
     report["output"] = out_path
     report["verify"] = why

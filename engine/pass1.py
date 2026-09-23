@@ -43,6 +43,9 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         target_fps=TARGET_FPS):
     """Scan one film. Returns (segmap_dict, report_dict)."""
     t_start = time.time()
+    ok, why = probe.require_local(source)
+    if not ok:
+        return None, {"error": why}
     out_dir = out_dir or os.path.join(SCRATCH, "pass1")
     os.makedirs(out_dir, exist_ok=True)
     report = {"source": source, "stages": {}}
@@ -60,11 +63,12 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     dv_profile = None
     if dv:
         dv_profile = probe.dv_profile_string(dv[0], dv[1])
-        if probe.is_refused_profile(dv[0]):
-            # A P5 base layer is IPTPQc2: a BT.2020 "black" triple is not black in P5, so the mask
-            # would draw as a coloured rectangle and this build has no libplacebo to map it.
-            return None, {"error": "Dolby Vision Profile %d is refused — a black mask would not be "
-                                   "black in its colour space" % dv[0]}
+        # Mirrored from Pass 2 so a film Pass 2 will refuse is declined BEFORE half an hour of
+        # scanning and a review Adam cannot use. A non-DV source is allowed here — Pass 1 only
+        # reads pixels — so the verdict is only consulted when the file claims Dolby Vision.
+        ok, why = probe.maskable_verdict(dv[0], dv[1], vs.get("color_transfer"))
+        if not ok:
+            return None, {"error": why}
 
     total_frames = probe.packet_frame_count(source)
     if total_frames <= 0:
@@ -118,6 +122,18 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     if not consistent:
         return None, {"error": "sampled frame numbering is untrustworthy: %s" % cwhy}
     sampled = frames_mod.sampled_frames(fdir, stride)
+    # COVERAGE, not just consistency. A decode that dies partway through and still exits 0 leaves a
+    # correct PREFIX — every sampled name is exactly k*stride, so the consistency check passes — and
+    # Pass 1 then reports success having looked at the first few percent of the film. Nothing
+    # downstream can catch it: Pass 2's gates are all frame-count identities between the source, the
+    # RPU and the output, and a short SCAN disturbs none of them. The film ships full length with
+    # everything after the truncation point unmasked (found 2026-09-23).
+    expected = frames_mod.expected_samples(total_frames, stride)
+    if len(sampled) != expected:
+        return None, {"error": "extraction is short: %d sampled frames, expected %d for %d source "
+                               "frames at stride %d — refusing to review a fraction of the film "
+                               "and call it scanned" % (len(sampled), expected, total_frames,
+                                                        stride)}
     report["stages"]["extract"] = {"seconds": round(time.time() - t0, 1),
                                    "frames": len(sampled), "consistency": cwhy}
     _say("extract: %d frames in %.0fs (%s)" % (len(sampled), time.time() - t0, cwhy))
@@ -195,7 +211,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                  tracks.to_active(tuple(d["box"]), width, height, active))
                 for d in doc.get("detections") or []]
         vis = moments_mod.group_detections(dets, shot_list, stride, tier)
-        vis = moments_mod.merge_same_shot_labels(vis)
+        vis = moments_mod.merge_same_shot_labels(vis, tier=tier)
         new_moments += vis
         report["stages"]["detect"] = {"seconds": round(time.time() - t0, 1),
                                       "raw_detections": len(dets), "moments": len(vis),

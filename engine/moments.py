@@ -79,16 +79,31 @@ def big_enough(box, min_fraction=MIN_BOX_FRACTION):
     return min(w, h) >= min_fraction
 
 
-def bucket_for(confidence, sev):
+def bucket_for(confidence, sev, label=None, tier="PG"):
     """PURE. high_confidence | review | low_confidence | None (not offered at all).
 
     Only nudity at severity 4+ can be auto-accepted. Violence and non-nude sexual content never
-    reach high_confidence — the spec is explicit that they land in `review` at best."""
+    reach high_confidence — the spec is explicit that they land in `review` at best.
+
+    `low_confidence` IS NEVER RETURNED FOR SOMETHING THE TIER WOULD MASK, and that clause is the
+    whole reason this function takes a label. The bug it closes, found 2026-09-23: the 0.25 test
+    used to be applied before severity was consulted, so a FEMALE_GENITALIA_EXPOSED detection at
+    0.20 — above its deliberately permissive 0.15 floor — was filed as low_confidence.
+    ready_for_pass2 only gates on high_confidence and review, and the queue card counts the same
+    two, so the moment was never offered, never decided, never blocked, Submit succeeded, and the
+    family copy shipped with it fully visible. Every gate green.
+
+    The permissive floors in nudity_labels exist precisely because "the errors worth making there
+    are false positives, which cost a dismissed card, not misses, which cost the whole point of the
+    tool" — and the old bucketing then routed exactly those detections into the one bucket that is
+    collapsed in review and does not gate. A cheap card is the intended cost; a miss is not."""
     if confidence < LOW_CONFIDENCE_FLOOR:
         return None
     if confidence >= HIGH_CONFIDENCE and sev >= 4:
         return "high_confidence"
-    if confidence >= LOW_CONFIDENCE_FLOOR and confidence < 0.25:
+    if confidence < 0.25:
+        if label is not None and nudity_labels.masked_at(label, tier):
+            return "review"
         return "low_confidence"
     return "review"
 
@@ -140,7 +155,7 @@ def group_detections(detections, shots, stride, tier="PG", propagate_to_shot=Tru
     for t in tracks:
         sev = nudity_labels.severity(t["label"])
         conf = max(t["confs"])
-        bucket = bucket_for(conf, sev)
+        bucket = bucket_for(conf, sev, t["label"], tier)
         if bucket is None:
             continue
         a, b = t["frames"][0], t["frames"][-1] + stride
@@ -175,7 +190,7 @@ def group_detections(detections, shots, stride, tier="PG", propagate_to_shot=Tru
     return sorted(out, key=lambda m: (m["start_frame"], m["label"]))
 
 
-def merge_same_shot_labels(moments, min_iou=0.6):
+def merge_same_shot_labels(moments, min_iou=0.6, tier="PG"):
     """PURE. Collapse moments in the same shot whose boxes describe the same subject.
 
     NudeNet fires several labels on one person — BREAST_EXPOSED and BELLY_EXPOSED and ARMPITS — and
@@ -208,6 +223,15 @@ def merge_same_shot_labels(moments, min_iou=0.6):
             host["observations"] = sorted((host.get("observations") or []) +
                                           (m.get("observations") or []),
                                           key=lambda o: o[0])
+            # RE-BUCKET from the merged evidence. The host is chosen by severity, so a sev-4 host at
+            # 0.245 could swallow a 0.85 review moment and the merged finding stayed filed as
+            # low_confidence — the same hole as above, reached from the other side (found
+            # 2026-09-23). Confidence is the maximum of what was merged, because that is what the
+            # merged region's best evidence actually is.
+            host["confidence"] = max(host["confidence"], m["confidence"])
+            rebucketed = bucket_for(host["confidence"], host["severity"], host["label"], tier)
+            if rebucketed is not None:
+                host["bucket"] = rebucketed
     return sorted(out, key=lambda m: (m["start_frame"], m["label"]))
 
 

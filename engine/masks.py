@@ -153,8 +153,13 @@ def build_mask_filter(tracks, active, rate, segment_start, segment_end, script_p
 
     Returns an empty filter when nothing is masked in this segment, so a clean segment costs no
     filter at all rather than an idle drawbox on every frame."""
+    # Tracks that BEGIN inside this segment. A track that straddles segment_start is excluded here
+    # and re-added by carry_over below — it used to satisfy both, so it was added twice and got two
+    # drawbox instances drawing identical geometry. The pixels happened to agree, so the only symptom
+    # was that the mid-shot-split path had never actually been exercised as designed (found
+    # 2026-09-23).
     inside = [t for t in (tracks or [])
-              if int(t["end_frame"]) > segment_start and int(t["start_frame"]) < segment_end]
+              if segment_start <= int(t["start_frame"]) < segment_end]
     inside = inside + carry_over(tracks, segment_start)
     if not inside:
         return "", []

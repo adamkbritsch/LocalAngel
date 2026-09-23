@@ -225,5 +225,53 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual(out[0]["also"], [])
 
 
+
+class BucketingTests(unittest.TestCase):
+    """The hole that most directly defeated the tool: a severity-5 detection that never had to be
+    decided, in a film that then shipped with it fully visible and every gate green."""
+
+    def test_a_masked_label_below_025_goes_to_review_not_low_confidence(self):
+        self.assertEqual(moments.bucket_for(0.20, 5, "FEMALE_GENITALIA_EXPOSED", "PG"), "review")
+        self.assertEqual(moments.bucket_for(0.20, 4, "BUTTOCKS_EXPOSED", "PG"), "review")
+
+    def test_a_label_the_tier_ignores_may_still_be_low_confidence(self):
+        # FEET_EXPOSED is severity 1 and masked at no tier; a cheap card for it is pure noise.
+        self.assertEqual(moments.bucket_for(0.20, 1, "FEET_EXPOSED", "PG"), "low_confidence")
+
+    def test_the_tier_decides_what_counts_as_masked(self):
+        # FEMALE_BREAST_COVERED is severity 2: masked at G, ignored at PG.
+        self.assertEqual(moments.bucket_for(0.20, 2, "FEMALE_BREAST_COVERED", "G"), "review")
+        self.assertEqual(moments.bucket_for(0.20, 2, "FEMALE_BREAST_COVERED", "PG"),
+                         "low_confidence")
+
+    def test_below_the_offer_floor_is_still_nothing(self):
+        self.assertIsNone(moments.bucket_for(0.05, 5, "FEMALE_GENITALIA_EXPOSED", "PG"))
+
+    def test_high_confidence_is_unchanged(self):
+        self.assertEqual(moments.bucket_for(0.80, 4, "BUTTOCKS_EXPOSED", "PG"), "high_confidence")
+        self.assertEqual(moments.bucket_for(0.80, 2, "FEMALE_BREAST_COVERED", "G"), "review")
+
+    def test_grouping_passes_the_label_and_tier_through(self):
+        dets = [(0, "FEMALE_GENITALIA_EXPOSED", 0.20, (0.4, 0.4, 0.1, 0.1))]
+        out = moments.group_detections(dets, [(0, 100)], 12, "PG")
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["bucket"], "review")
+
+    def test_a_merge_rebuckets_from_the_best_evidence(self):
+        """The same hole from the other side: the host is chosen by severity, so a sev-4 host at
+        0.245 swallowed a 0.85 review moment and the merged finding stayed filed as low_confidence."""
+        host = {"category": "nudity", "label": "BUTTOCKS_EXPOSED", "start_frame": 0,
+                "end_frame": 100, "shot_id": 0, "severity": 4, "confidence": 0.245,
+                "bucket": "low_confidence", "sources": ["nudenet"],
+                "coarse_boxes": [(0.3, 0.3, 0.3, 0.3)], "frames": [0],
+                "observations": [[0, 0.3, 0.3, 0.3, 0.3]], "suggested_decision": "black_box"}
+        other = dict(host, label="BELLY_EXPOSED", severity=1, confidence=0.85, frames=[12],
+                     observations=[[12, 0.31, 0.31, 0.3, 0.3]])
+        out = moments.merge_same_shot_labels([host, other], tier="PG")
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["confidence"], 0.85)
+        self.assertEqual(out[0]["bucket"], "high_confidence")
+
+
 if __name__ == "__main__":
     unittest.main()

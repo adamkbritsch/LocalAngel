@@ -227,8 +227,6 @@ class TestPersistence(unittest.TestCase):
         self.assertEqual(os.path.basename(segmap.map_path("/c", "abc123")), "abc123.json")
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class TestStateTransitionsAreCheckedByCallers(unittest.TestCase):
@@ -254,3 +252,67 @@ class TestStateTransitionsAreCheckedByCallers(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("illegal transition", why)
         self.assertEqual(m["state"], "unscanned", "a refused transition must not mutate the state")
+
+
+class GateSeverityTests(unittest.TestCase):
+    """ready_for_pass2 is deliberately redundant with moments.bucket_for, so a future bucketing
+    change cannot re-open the hole on its own."""
+
+    def _m(self, **kw):
+        m = {"id": "a", "category": "nudity", "label": "X", "start_frame": 10, "end_frame": 20,
+             "severity": 5, "bucket": "low_confidence", "decision": "pending"}
+        m.update(kw)
+        return {"tier": kw.pop("tier", "PG"), "moments": [m]}
+
+    def test_a_severe_undecided_moment_gates_whatever_its_bucket(self):
+        ok, why = segmap.ready_for_pass2(self._m())
+        self.assertFalse(ok)
+        self.assertIn("undecided", why)
+
+    def test_a_trivial_low_confidence_moment_still_does_not_gate(self):
+        ok, _why = segmap.ready_for_pass2(self._m(severity=1))
+        self.assertTrue(ok)
+
+    def test_the_tier_sets_what_counts_as_severe(self):
+        # severity 2 gates at G (threshold 2) and not at PG (threshold 4)
+        g = {"tier": "G", "moments": [dict(self._m(severity=2)["moments"][0])]}
+        pg = {"tier": "PG", "moments": [dict(self._m(severity=2)["moments"][0])]}
+        self.assertFalse(segmap.ready_for_pass2(g)[0])
+        self.assertTrue(segmap.ready_for_pass2(pg)[0])
+
+    def test_language_is_not_judged_by_visual_severity(self):
+        sm = {"tier": "PG", "moments": [{"id": "a", "category": "language", "severity": 5,
+                                         "bucket": "low_confidence", "decision": "pending"}]}
+        self.assertTrue(segmap.ready_for_pass2(sm)[0])
+
+
+class DecisionFitTests(unittest.TestCase):
+    def test_language_takes_mutes_not_boxes(self):
+        self.assertTrue(segmap.decision_fits("language", "mute"))
+        self.assertTrue(segmap.decision_fits("language", "bleep"))
+        self.assertFalse(segmap.decision_fits("language", "black_box"))
+        self.assertFalse(segmap.decision_fits("language", "blackout"))
+
+    def test_visual_categories_take_boxes_not_mutes(self):
+        for cat in ("nudity", "violence", "sexual"):
+            self.assertTrue(segmap.decision_fits(cat, "black_box"))
+            self.assertTrue(segmap.decision_fits(cat, "blackout"))
+            self.assertFalse(segmap.decision_fits(cat, "mute"))
+            self.assertFalse(segmap.decision_fits(cat, "bleep"))
+
+    def test_doesnt_count_and_skip_fit_everything(self):
+        for cat in ("language", "nudity", "violence", "sexual"):
+            self.assertTrue(segmap.decision_fits(cat, "doesnt_count"))
+            self.assertTrue(segmap.decision_fits(cat, "skip"))
+
+    def test_pending_fits_nothing_because_it_is_the_absence_of_a_decision(self):
+        for cat in ("language", "nudity"):
+            self.assertFalse(segmap.decision_fits(cat, "pending"))
+
+    def test_an_unknown_category_falls_back_to_the_schema(self):
+        self.assertTrue(segmap.decision_fits("something_new", "mute"))
+        self.assertFalse(segmap.decision_fits("something_new", "nonsense"))
+
+
+if __name__ == "__main__":
+    unittest.main()
