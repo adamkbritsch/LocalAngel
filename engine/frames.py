@@ -1,0 +1,263 @@
+"""Pass 1's single decode: one pass over the film producing every downstream artifact.
+
+Decoding a 4K HEVC 10-bit film is the expensive thing, so it happens ONCE and fans out into the
+720p review proxy, the SDR inference frames, and the 16 kHz mono audio for ASR.
+
+Every choice below was MEASURED on this machine on 2026-09-22 against a real 21-minute 4K DV file:
+
+  - VideoToolbox decode is 184 fps on 0.4 cores vs 47.8 fps on 4.3 cores in software. The option
+    value is `videotoolbox_vld`; the natural spelling `videotoolbox` fails with a confusing
+    format-negotiation error rather than a clear one.
+  - Downscale BEFORE tonemapping: 2.4x faster on CPU scale, 4.4x with GPU scale_vt, at 57.9 dB
+    PSNR — no measurable quality cost. There is no libplacebo in this ffmpeg, so tonemapping is
+    CPU zimg and its cost scales with pixel count.
+  - Sequential decode beats per-frame seeking by 13.6-34x (each input seek costs 1.412 s).
+  - JPEG, never PNG: PNG cost 265 s / 449 MB against mjpeg's 105 s / 44.5 MB — 2.5x the entire
+    rest of the pipeline.
+  - The whole measured chain ran the film at 12.16x realtime.
+"""
+
+import os
+import re
+import subprocess
+
+import timing
+import versions
+
+FFMPEG = versions.FFMPEG
+
+INFER_WIDTH = 640             # what the detectors see; NudeNet re-crops per person at native res
+INFER_HEIGHT = 360
+PROXY_HEIGHT = 480            # the review proxy: AVPlayer-safe H.264, since AVFoundation cannot open MKV
+PROXY_FRAME_DIVISOR = 2       # proxy keeps every 2nd frame (~12 fps). See build_filter_complex.
+PROXY_CRF = 23
+ASR_RATE = 16000
+TARGET_SAMPLE_FPS = 2.0
+NOMINAL_PEAK_NITS = 100       # npl for the linear-light stage
+
+_FRAME_FILE_RE = re.compile(r"(\d+)\.jpe?g$", re.IGNORECASE)
+
+
+def is_hdr(color_transfer):
+    """PURE. True when the stream needs tonemapping before an SDR-trained model sees it."""
+    return (color_transfer or "").lower() in ("smpte2084", "arib-std-b67", "smpte428")
+
+
+def tonemap_chain(npl=NOMINAL_PEAK_NITS, tonemap="hable", desat=0):
+    """PURE. PQ/BT.2020 -> SDR BT.709. THE ORDER IS NOT NEGOTIABLE.
+
+    tonemap only operates on linear light, so the stream must be linearized (zscale t=linear) and
+    converted to float (gbrpf32le) first, then re-tagged afterwards. A plain scale+format leaves
+    the frame still tagged smpte2084/bt2020 and hands the detector washed-out, wrong-hued garbage
+    — which fails as unexplained misses, never as an error."""
+    return ",".join([
+        "zscale=tin=smpte2084:pin=bt2020:min=bt2020nc:rin=tv:t=linear:npl=%d" % npl,
+        "format=gbrpf32le",
+        "zscale=p=bt709",
+        "tonemap=tonemap=%s:desat=%d" % (tonemap, desat),
+        "zscale=t=bt709:m=bt709:r=tv",
+        "format=yuv420p",
+    ])
+
+
+def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,
+                         proxy_h=PROXY_HEIGHT, hwaccel=True, proxy_div=PROXY_FRAME_DIVISOR):
+    """PURE. One decode, ONE tonemap, on the FEWEST frames that serve both consumers.
+
+    MEASURED 2026-09-22 (docs/MEASUREMENTS.md): the CPU tonemap at full frame rate is ~85% of
+    extraction's cost — there is no libplacebo here, so it is zimg and scales with pixels x frames.
+    The encode is nearly free (x264 adds 2.3 s; hardware encoding saves only 1.7 s), so the only
+    real levers are resolution and frame count.
+
+    The proxy may be decimated; the inference branch may NEVER be. The proxy is for human
+    scrubbing and needs no frame-index fidelity, while every detection downstream is anchored to
+    exact source frame numbers.
+
+    So: decimate FIRST to `proxy_div`, tonemap once at proxy height, then split. The inference
+    branch selects every `stride // proxy_div`-th of the surviving frames — `n` is each filter's
+    OWN input counter, so after the first select it counts survivors, and the composition lands on
+    exactly every `stride`-th source frame. Requires stride % proxy_div == 0; the caller falls back
+    to independent branches otherwise.
+
+    Deliberately NO setpts: the proxy keeps the source timestamps so its timeline matches the
+    film's. A `setpts=0.5*PTS` would halve its duration and make every coverage-strip position
+    point at the wrong moment."""
+    if proxy_div < 1 or stride % proxy_div:
+        proxy_div = 1
+    inner = stride // proxy_div
+
+    head = "[0:v:0]"
+    if proxy_div > 1:
+        head += "select='not(mod(n,%d))'," % proxy_div
+    if hwaccel:
+        head += "scale_vt=w=-2:h=%d,hwdownload,format=p010le" % proxy_h
+    else:
+        head += "scale=w=-2:h=%d" % proxy_h
+    head += ("," + tonemap_chain()) if hdr else ",format=yuv420p"
+    head += "[sdr];[sdr]split=2[p][i]"
+
+    proxy = "[p]null[proxy]"
+    if inner > 1:
+        infer = "[i]select='not(mod(n,%d))',scale=w=%d:h=%d[infer]" % (inner, infer_w, infer_h)
+    else:
+        infer = "[i]scale=w=%d:h=%d[infer]" % (infer_w, infer_h)
+    return ";".join([head, proxy, infer])
+
+
+def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
+                          stride, hdr, audio_index=0, hwaccel=True, with_audio=True,
+                          infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT, proxy_h=PROXY_HEIGHT):
+    """PURE. The single-decode command: inference JPEGs + review proxy + ASR audio in one pass.
+
+    `-frame_pts 1` names each JPEG by its SOURCE pts, which is the whole point: combined with
+    `-fps_mode passthrough` the sampled frames keep their native timebase, so the filename converts
+    straight back to a source frame index. NEVER use the `fps` filter here — MEASURED, it rewrites
+    the timebase to 1/N and the source index becomes unrecoverable.
+
+    `with_audio=False` drops the ASR output and the proxy's audio map entirely. A `0:a:0?` optional
+    map is NOT sufficient on its own: when the source has no audio the WAV output ends up with zero
+    streams and ffmpeg fails the WHOLE command with "Output file does not contain any stream"
+    (live-caught 2026-09-22 on a video-only DV excerpt). Silent films, video-only remuxes and
+    Visionary's own DV masters all hit this."""
+    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y"]
+    if hwaccel:
+        cmd += ["-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"]
+    cmd += ["-i", src,
+            "-filter_complex", build_filter_complex(stride, hdr, infer_w, infer_h, proxy_h, hwaccel)]
+    # inference frames
+    cmd += ["-map", "[infer]", "-fps_mode", "passthrough", "-frame_pts", "1", "-q:v", "3",
+            os.path.join(frames_dir, "%d.jpg")]
+    # review proxy (video from the shared decode, audio re-encoded alongside when present)
+    cmd += ["-map", "[proxy]"]
+    if with_audio:
+        cmd += ["-map", "0:a:%d" % audio_index]
+    cmd += ["-fps_mode", "passthrough",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", str(PROXY_CRF), "-pix_fmt", "yuv420p"]
+    if with_audio:
+        cmd += ["-c:a", "aac", "-b:a", "128k"]
+    cmd += ["-movflags", "+faststart", proxy_path]
+    # ASR audio — omitted entirely when there is none, never emitted as an empty output
+    if with_audio:
+        cmd += ["-map", "0:a:%d" % audio_index, "-vn", "-ac", "1", "-ar", str(ASR_RATE),
+                "-c:a", "pcm_s16le", audio_path]
+    return cmd
+
+
+def build_cropdetect_command(ffmpeg, src, stride, hdr, samples=200, hwaccel=True):
+    """PURE. Letterbox detection, sampled and accumulated.
+
+    Per-frame cropdetect is NOT trustworthy — MEASURED: one sampled frame reported w=3626 x=214,
+    a phantom 214 px crop from a dark scene, with the very next frame reporting the true
+    w=3840 x=0. The caller must take the MAXIMUM extent across many samples, never a single frame.
+    Runs at full resolution, because cropping is a property of the source geometry."""
+    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-v", "info", "-y"]
+    if hwaccel:
+        cmd += ["-hwaccel", "videotoolbox"]
+    vf = "select='not(mod(n,%d))',cropdetect=limit=24:round=2:reset=0" % stride
+    cmd += ["-i", src, "-vf", vf, "-frames:v", str(samples), "-an", "-sn", "-f", "null", "-"]
+    return cmd
+
+
+_CROP_RE = re.compile(r"crop=(\d+):(\d+):(\d+):(\d+)")
+
+
+def accumulate_crop(stderr_text, full_w, full_h):
+    """PURE. Widest crop seen across all samples -> (w, h, x, y), or the full frame.
+
+    Takes the MAXIMUM extent rather than the last or most common value, because a dark scene
+    produces a spuriously tight crop and a spurious crop that is too TIGHT is the one that hurts:
+    it would shrink the active picture area and shift every normalised box."""
+    best = None
+    for m in _CROP_RE.finditer(stderr_text or ""):
+        w, h, x, y = (int(g) for g in m.groups())
+        if w <= 0 or h <= 0:
+            continue
+        if best is None:
+            best = [w, h, x, y]
+            continue
+        right = max(best[2] + best[0], x + w)
+        bottom = max(best[3] + best[1], y + h)
+        best[2] = min(best[2], x)
+        best[3] = min(best[3], y)
+        best[0] = right - best[2]
+        best[1] = bottom - best[3]
+    if best is None:
+        return (full_w, full_h, 0, 0)
+    w, h, x, y = best
+    return (min(w, full_w), min(h, full_h), max(0, x), max(0, y))
+
+
+def pts_from_filename(name):
+    """PURE. '12012.jpg' -> 12012. None when the name is not a `-frame_pts` filename."""
+    m = _FRAME_FILE_RE.search(os.path.basename(name or ""))
+    return int(m.group(1)) if m else None
+
+
+def sampled_frames(frames_dir, stride):
+    """[(source_frame, path)] for every extracted JPEG, ascending.
+
+    The ORDINAL is authoritative, not the filename. `select='not(mod(n,stride))'` selects source
+    frames 0, stride, 2*stride, ... deterministically, so the k-th file in numeric order IS source
+    frame k*stride.
+
+    The filename is only a cross-check. `-frame_pts 1` writes the pts in the FILTER GRAPH's output
+    timebase, and that varies with the graph — live-caught 2026-09-22: the same stride-12 sampling
+    produced filenames 0,12012,24024 (native 1/24000) through a plain -vf on a .mov, but 0,12,24
+    (pts already equal to the frame index) through the split filter_complex on an .mkv. Deriving
+    the index by dividing would have been right in one case and 1001x wrong in the other, silently."""
+    try:
+        names = os.listdir(frames_dir)
+    except OSError:
+        return []
+    pairs = []
+    for n in names:
+        pts = pts_from_filename(n)
+        if pts is not None:
+            pairs.append((pts, os.path.join(frames_dir, n)))
+    pairs.sort()
+    return [(k * stride, path) for k, (_pts, path) in enumerate(pairs)]
+
+
+def sample_consistency(frames_dir, stride, rate=None, time_base=None):
+    """(ok, reason). Confirms the filenames agree with the ordinal rule under SOME interpretation.
+
+    Accepts either spelling seen in the wild: the pts IS the frame index, or the pts converts to it
+    via the container timebase. Disagreement means the graph did something unexpected to the
+    timebase and the frame mapping cannot be trusted — which must fail loudly, because every
+    detection downstream is anchored to these indices."""
+    try:
+        names = sorted(p for p in (pts_from_filename(n) for n in os.listdir(frames_dir))
+                       if p is not None)
+    except OSError:
+        return False, "frames directory unreadable"
+    if not names:
+        return False, "no sampled frames were written"
+    as_index = all(pts == k * stride for k, pts in enumerate(names))
+    if as_index:
+        return True, "pts is the frame index"
+    if rate and time_base:
+        converted = [timing.pts_to_frame(p, rate, time_base) for p in names]
+        if all(c == k * stride for k, c in enumerate(converted) if c is not None):
+            return True, "pts converts to the frame index via the container timebase"
+    return False, ("sampled frame numbering is inconsistent: first pts %s with stride %d"
+                   % (names[:4], stride))
+
+
+def extract(src, frames_dir, proxy_path, audio_path, rate, hdr, stride=None,
+            audio_index=0, hwaccel=True, with_audio=True, ffmpeg=FFMPEG, timeout=None):
+    """Run the single decode. Returns (ok, reason)."""
+    if stride is None:
+        stride = timing.sample_stride(rate, TARGET_SAMPLE_FPS)
+    if not stride:
+        return False, "unusable frame rate — refusing to sample"
+    os.makedirs(frames_dir, exist_ok=True)
+    cmd = build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
+                                stride, hdr, audio_index, hwaccel, with_audio)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except (subprocess.SubprocessError, OSError) as e:
+        return False, "extract failed to start: %s" % e
+    if r.returncode != 0:
+        tail = "\n".join((r.stderr or "").splitlines()[-6:])
+        return False, "extract failed: %s" % tail
+    return True, "extracted"
