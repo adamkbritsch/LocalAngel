@@ -137,7 +137,11 @@ def build_mux_command(mkvmerge, hevc, audio, out, subs_from=None, fps=None):
     cmd = [mkvmerge, "-o", out]
     if fps:
         cmd += ["--default-duration", "0:%sfps" % fps]
-    cmd += [hevc, audio]
+    cmd += [hevc]
+    # A source with no audio track at all is rare but real (silent-era, some extras), and it must
+    # mux rather than putting a literal None on the command line.
+    if audio:
+        cmd += [audio]
     if subs_from:
         cmd += ["--no-video", "--no-audio", subs_from]
     return cmd
@@ -150,6 +154,93 @@ def edition_name(source_name, tier):
     indistinguishable in the client, and Adam can legitimately want both a G and a PG-13 copy."""
     stem, ext = os.path.splitext(os.path.basename(source_name))
     return "%s {edition-Filtered %s}%s" % (stem, tier, ext or ".mkv")
+
+
+# ---- HDR10 mastering carry-through ------------------------------------------------------
+
+def _frac_num(value, denom):
+    """PURE. ffprobe spells mastering values as FRACTIONS ("34000/50000"); x265 wants the numerator
+    at its own fixed denominator.
+
+    Rescaled rather than split-and-take-the-numerator, because the denominator ffprobe chooses is
+    the one in the bitstream and is not guaranteed to be the one x265 expects. A bare number is
+    passed through as already being in x265's units — that is the only reading that round-trips a
+    value this function itself produced."""
+    s = str(value if value is not None else "").strip()
+    if not s:
+        return None
+    if "/" in s:
+        a, b = s.split("/", 1)
+        try:
+            a, b = float(a), float(b)
+        except ValueError:
+            return None
+        return None if b == 0 else int(round(a / b * denom))
+    try:
+        return int(round(float(s)))
+    except ValueError:
+        return None
+
+
+def mastering_to_x265(side_data):
+    """PURE. ffprobe's "Mastering display metadata" -> x265's --master-display string, or None.
+
+    None rather than a partial string: an incomplete mastering block is how a display ends up being
+    told the content peaks at 0 nits, and the fallback constant is a correct BT.2020/1000-nit
+    description where a half-built one is not."""
+    if not side_data:
+        return None
+    keys = ("green_x", "green_y", "blue_x", "blue_y",
+            "red_x", "red_y", "white_point_x", "white_point_y")
+    chroma = [_frac_num(side_data.get(k), 50000) for k in keys]
+    lmax = _frac_num(side_data.get("max_luminance"), 10000)
+    lmin = _frac_num(side_data.get("min_luminance"), 10000)
+    if any(v is None for v in chroma) or lmax is None or lmin is None:
+        return None
+    return "G(%d,%d)B(%d,%d)R(%d,%d)WP(%d,%d)L(%d,%d)" % (tuple(chroma) + (lmax, lmin))
+
+
+def content_light_to_x265(side_data):
+    """PURE. ffprobe's "Content light level metadata" -> x265's --max-cll string, or None."""
+    if not side_data:
+        return None
+    try:
+        return "%d,%d" % (int(side_data.get("max_content")), int(side_data.get("max_average")))
+    except (TypeError, ValueError):
+        return None
+
+
+def build_mastering_probe_command(ffprobe, path):
+    """PURE. Read side data off the FIRST FRAME, not the stream.
+
+    The stream entry is empty for HEVC in Matroska in this ffmpeg build, so a stream-level query
+    returns nothing and the fallback silently replaces the film's real mastering display."""
+    return [ffprobe, "-v", "error", "-select_streams", "v:0",
+            "-read_intervals", "%+#1", "-show_frames",
+            "-show_entries", "frame_side_data=side_data_type,red_x,red_y,green_x,green_y,"
+                             "blue_x,blue_y,white_point_x,white_point_y,min_luminance,"
+                             "max_luminance,max_content,max_average",
+            "-of", "json", path]
+
+
+def source_mastering(path, ffprobe=FFPROBE):
+    """(master_display, max_cll) for x265, falling back to the constant when the source carries
+    no mastering block."""
+    try:
+        r = subprocess.run(build_mastering_probe_command(ffprobe, path),
+                           capture_output=True, text=True, timeout=120)
+        doc = json.loads(r.stdout or "{}")
+    except (subprocess.SubprocessError, OSError, ValueError):
+        return FALLBACK_MASTER_DISPLAY, None
+    md = cll = None
+    for frame in doc.get("frames") or []:
+        for sd in frame.get("side_data_list") or []:
+            kind = (sd.get("side_data_type") or "").lower()
+            if "mastering" in kind:
+                md = md or mastering_to_x265(sd)
+            elif "content light" in kind:
+                cll = cll or content_light_to_x265(sd)
+    return md or FALLBACK_MASTER_DISPLAY, cll
 
 
 # ---- verification ----------------------------------------------------------------------

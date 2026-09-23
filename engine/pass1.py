@@ -27,6 +27,7 @@ import probe
 import segmap
 import shots as shots_mod
 import timing
+import tracks
 import versions
 import worker
 
@@ -36,31 +37,6 @@ TARGET_FPS = 2.0
 
 def _say(msg):
     print(msg, flush=True)
-
-
-def _to_active(box, frame_w, frame_h, active):
-    """PURE. A box normalised to the FRAME -> normalised to the ACTIVE PICTURE AREA.
-
-    Everything downstream is expressed against the active area, so a letterboxed film's boxes map
-    correctly onto the full-resolution source and onto any output resolution. The extracted frame is
-    a uniform scale of the whole source frame, bars included, so normalised frame coordinates are
-    already normalised source coordinates — only the crop offset has to be taken out.
-
-    Clamped to the active area: a detection that straddles the letterbox bar would otherwise produce
-    a mask rectangle partly in the black, which is harmless to look at and wrong to store."""
-    aw, ah, ax, ay = active
-    if not aw or not ah:
-        return box
-    x, y, w, h = box
-    x0 = (x * frame_w - ax) / float(aw)
-    y0 = (y * frame_h - ay) / float(ah)
-    x1 = ((x + w) * frame_w - ax) / float(aw)
-    y1 = ((y + h) * frame_h - ay) / float(ah)
-    x0 = max(0.0, min(1.0, x0))
-    y0 = max(0.0, min(1.0, y0))
-    x1 = max(0.0, min(1.0, x1))
-    y1 = max(0.0, min(1.0, y1))
-    return (x0, y0, max(0.0, x1 - x0), max(0.0, y1 - y0))
 
 
 def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=False,
@@ -216,7 +192,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         with open(djson) as f:
             doc = json.load(f)
         dets = [(d["frame"], d["label"], d["score"],
-                 _to_active(tuple(d["box"]), width, height, active))
+                 tracks.to_active(tuple(d["box"]), width, height, active))
                 for d in doc.get("detections") or []]
         vis = moments_mod.group_detections(dets, shot_list, stride, tier)
         vis = moments_mod.merge_same_shot_labels(vis)
