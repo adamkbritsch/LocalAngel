@@ -1,0 +1,151 @@
+"""Tests for probe.py. Pure parsers and argv builders only — no subprocess, no network."""
+import unittest
+
+import probe
+import versions
+
+
+def _vs(side_data=None, **kw):
+    s = {"codec_type": "video", "codec_name": "hevc"}
+    s.update(kw)
+    if side_data is not None:
+        s["side_data_list"] = side_data
+    return s
+
+
+DOVI_81 = [{"side_data_type": "DOVI configuration record", "dv_profile": 8,
+            "dv_bl_signal_compatibility_id": 1, "el_present_flag": 0, "rpu_present_flag": 1}]
+DOVI_7 = [{"side_data_type": "DOVI configuration record", "dv_profile": 7,
+           "dv_bl_signal_compatibility_id": 6, "el_present_flag": 1, "rpu_present_flag": 1}]
+DOVI_5 = [{"side_data_type": "DOVI configuration record", "dv_profile": 5,
+           "dv_bl_signal_compatibility_id": 0, "el_present_flag": 0, "rpu_present_flag": 1}]
+
+
+class TestDolbyVision(unittest.TestCase):
+    def test_profile_81_single_layer(self):
+        """The easy case, and the shape of Discretion's own output."""
+        self.assertEqual(probe.dv_info(_vs(DOVI_81)), (8, 1, False, True))
+        self.assertEqual(probe.dv_profile_string(8, 1), "8.1")
+
+    def test_profile_7_dual_layer_is_detected_as_el_present(self):
+        """1917 in the real library. The EL cannot survive a masked re-encode (x265 has no
+        enhancement-layer encoder), so the caller must know to convert to 8.1."""
+        profile, compat, el, rpu = probe.dv_info(_vs(DOVI_7))
+        self.assertEqual((profile, compat), (7, 6))
+        self.assertTrue(el, "el_present_flag must be surfaced or P7 silently loses its EL")
+
+    def test_profile_5_is_refused(self):
+        """A P5 base layer is IPTPQc2: the YUV triple meaning black in BT.2020 is NOT black in P5,
+        so the mask would draw as a coloured rectangle and this build has no libplacebo to map it."""
+        profile, _, _, _ = probe.dv_info(_vs(DOVI_5))
+        self.assertTrue(probe.is_refused_profile(profile))
+
+    def test_supported_profiles_are_not_refused(self):
+        for p in versions.DV_PROFILES_SUPPORTED:
+            self.assertFalse(probe.is_refused_profile(p))
+
+    def test_no_dolby_vision_is_none_not_a_crash(self):
+        """Plain HDR10 has no DOVI record at all; that is normal, not an error."""
+        self.assertIsNone(probe.dv_info(_vs()))
+        self.assertIsNone(probe.dv_info({}))
+
+
+class TestAudioSelection(unittest.TestCase):
+    def test_rejects_commentary_by_disposition_and_by_title(self):
+        """1917 carries TrueHD Atmos, AC3 5.1 and TWO director commentaries. An unfiltered
+        commentary track shipped in a filtered edition is a hole in the filter."""
+        streams = [
+            {"tags": {"language": "eng", "title": "TrueHD Atmos 7.1"}, "disposition": {"default": 1}},
+            {"tags": {"language": "eng"}, "disposition": {}},
+            {"tags": {"language": "eng", "title": "Commentary by Sam Mendes"}, "disposition": {}},
+            {"tags": {"language": "eng"}, "disposition": {"comment": 1}},
+        ]
+        self.assertEqual(probe.pick_english_audio(streams), 0)
+
+    def test_prefers_default_disposition_over_track_order(self):
+        streams = [
+            {"tags": {"language": "fre"}, "disposition": {}},
+            {"tags": {"language": "eng"}, "disposition": {"default": 1}},
+        ]
+        self.assertEqual(probe.pick_english_audio(streams), 1)
+
+    def test_falls_back_to_language_tag_then_first_track(self):
+        self.assertEqual(probe.pick_english_audio(
+            [{"tags": {"language": "fre"}, "disposition": {}},
+             {"tags": {"language": "eng"}, "disposition": {}}]), 1)
+        self.assertEqual(probe.pick_english_audio(
+            [{"tags": {}, "disposition": {}}, {"tags": {}, "disposition": {}}]), 0)
+
+    def test_all_commentary_returns_none_rather_than_shipping_one(self):
+        streams = [{"tags": {"title": "Commentary"}, "disposition": {"comment": 1}}]
+        self.assertIsNone(probe.pick_english_audio(streams))
+
+
+class TestRateVerdict(unittest.TestCase):
+    def test_sharkboy_lie_is_caught(self):
+        """The real incident: a Matroska DefaultDuration rounded to 42 ms declares 500/21 while the
+        frames run at 24000/1001. Over a feature that is hundreds of frames of drift."""
+        frames, span = 172800, 172800 / (24000 / 1001)
+        got = probe.rate_verdict("500/21", frames, span)
+        self.assertIsNotNone(got, "the declared-rate lie must be caught")
+        self.assertEqual(got[1], "24000/1001")
+
+    def test_same_rate_spelled_differently_is_not_a_lie(self):
+        """'2997/125' is 23.976 — an odd spelling, not a lie. A false positive here would refuse
+        perfectly good films."""
+        frames = 172800
+        self.assertIsNone(probe.rate_verdict("24000/1001", frames, frames / (24000 / 1001)))
+
+    def test_short_clip_gives_no_verdict(self):
+        """Under RATE_MIN_SPAN_SECS a millisecond of timestamp rounding outweighs the check."""
+        self.assertIsNone(probe.rate_verdict("500/21", 120, 5.0))
+
+    def test_a_cadence_matching_no_standard_rate_gives_no_verdict(self):
+        """CONSERVATIVE: any doubt returns None, preserving the behaviour that predates the check."""
+        self.assertIsNone(probe.rate_verdict("24000/1001", 1000, 137.0))
+
+    def test_unreadable_inputs_give_no_verdict(self):
+        self.assertIsNone(probe.rate_verdict(None, 1000, 100.0))
+        self.assertIsNone(probe.rate_verdict("0/0", 1000, 100.0))
+        self.assertIsNone(probe.rate_verdict("24/1", 0, 100.0))
+        self.assertIsNone(probe.rate_verdict("24/1", 1000, None))
+
+
+class TestParseSpan(unittest.TestCase):
+    def test_mp4_track_duration(self):
+        self.assertAlmostEqual(
+            probe.parse_span({"streams": [{"duration": "1274.940333"}]}), 1274.940333)
+
+    def test_matroska_duration_tag(self):
+        """Matroska has no stream duration; mkvmerge/ffmpeg write a DURATION statistics tag."""
+        j = {"streams": [{"tags": {"DURATION": "01:59:02.123000000"}}]}
+        self.assertAlmostEqual(probe.parse_span(j), 7142.123, places=3)
+
+    def test_unknown_span_is_none(self):
+        self.assertIsNone(probe.parse_span({"streams": [{}]}))
+        self.assertIsNone(probe.parse_span({}))
+
+
+class TestCommandBuilders(unittest.TestCase):
+    def test_packet_count_uses_count_packets_not_a_decode(self):
+        """Matroska never carries nb_frames and NUMBER_OF_FRAMES is an mkvmerge-only tag, so the
+        fallback must be a demux scan. A full decode timed out on a 54 GB feature five times."""
+        cmd = probe.build_packet_count_command("ffprobe", "/x.mkv")
+        self.assertIn("-count_packets", cmd)
+        self.assertIn("nb_read_packets", " ".join(cmd))
+        self.assertNotIn("-count_frames", cmd)
+
+    def test_probe_command_requests_side_data(self):
+        """Without stream_side_data there is no DOVI record and every film looks like plain HDR10."""
+        self.assertIn("stream_side_data", probe.build_probe_command("ffprobe", "/x.mkv"))
+
+    def test_builders_put_the_path_last(self):
+        for cmd in (probe.build_probe_command("ffprobe", "/x.mkv"),
+                    probe.build_packet_count_command("ffprobe", "/x.mkv"),
+                    probe.build_span_command("ffprobe", "/x.mkv")):
+            self.assertEqual(cmd[-1], "/x.mkv")
+            self.assertEqual(cmd[0], "ffprobe")
+
+
+if __name__ == "__main__":
+    unittest.main()
