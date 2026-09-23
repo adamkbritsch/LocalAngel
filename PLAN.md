@@ -35,7 +35,13 @@ deliverable; sidecars are a QC instrument and an interchange format.
    `asr.require_dtw` fails loudly if it is ever omitted.
 2. **NudeNet throughput on person crops is the one unmeasured number** in the whole throughput
    table. CPU-only (its `providers` argument is dead code). Measured first in Phase 1.
-3. **Recall on out-of-focus background nudity.** Mitigated by Vision person-crops at native
+3. **Recall on out-of-focus background nudity.** The Vision half is now **verified working**
+   (2026-09-23): `VNDetectHumanRectanglesRequest`, `VNDetectHumanBodyPoseRequest` and
+   `VNGeneratePersonInstanceMaskRequest` all run from an ad-hoc-signed, non-GUI python subprocess
+   with no NSApplication, in-process, never touching WindowServer — so no Swift helper is needed.
+   Measured 78 fps end-to-end at 640x360 including JPEG decode, 57 fps at 4K; pose 110 fps; instance
+   masks 59 fps and **capped at 4 instances**. Whether the crop actually recovers small-subject
+   recall is still being measured. Mitigated by Vision person-crops at native
    resolution, pose landmarks, shot-level propagation and an optional `SensitiveContentAnalysis`
    second opinion — but it cannot be made perfect. The design guarantee is "never SILENTLY miss":
    uncertainty escalates to blackout or to a review card, and the coverage strip catches the rest.
@@ -49,8 +55,14 @@ deliverable; sidecars are a QC instrument and an interchange format.
 
 ## Open questions
 
-- Does `SensitiveContentAnalysis` work under a self-signed identity, or does its entitlement require
-  a provisioning profile? If it needs one, SCA is skipped — it is a bonus signal, never a dependency.
+- ~~Does `SensitiveContentAnalysis` work under a self-signed identity?~~ **SETTLED 2026-09-23: NO.
+  Do not revisit.** Two gates. The policy gate (`analysisPolicy == 0`) is a user setting and could
+  be flipped. The entitlement gate is fatal: a binary that merely CLAIMS
+  `com.apple.developer.sensitivecontentanalysis.client` under an ad-hoc signature is **SIGKILLed by
+  AMFI before `main()`** (4/4 launches, "adhoc signed but contains restricted entitlements" /
+  "Unable to retrieve certificate chain"). Without it, `analyzeCGImage` errors 30/30 with
+  `MADService request has failed`. It needs a paid Apple Developer account and a provisioning
+  profile, which Discretion's self-signed identity cannot carry. SCA is out.
 - Whisper's behaviour on profanity, per risk 1.
 - The Radarr full-library pull is cached — how often does it need refreshing in practice?
 - Does the household actually want a `G` tier, or are `PG` and `PG-13` the real working set?
