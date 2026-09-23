@@ -51,8 +51,14 @@ class TestCheckShape(unittest.TestCase):
 class TestExitCodes(unittest.TestCase):
     def test_contract(self):
         """0 all pass, 1 hard failure, 2 warnings only — same as Visionary's, so the same scripts
-        and the same agent loop work against both."""
-        self.assertEqual(preflight.main(["--json"]), 0)
+        and the same agent loop work against both. Output is captured: a test that prints its
+        subject's stdout into the suite's makes a green run unreadable."""
+        import contextlib, io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = preflight.main(["--json"])
+        self.assertEqual(rc, 0)
+        self.assertIn("hard_ok", buf.getvalue())
 
 
 if __name__ == "__main__":
