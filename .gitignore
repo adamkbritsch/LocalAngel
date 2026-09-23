@@ -1,0 +1,17 @@
+# Built bundle + releases
+Discretion.app/
+dist/
+
+# Local config and secrets — never committed
+.env
+*.pyc
+__pycache__/
+.serena/
+
+# Worker venv and models are created on the user's machine, never vendored
+worker/.venv/
+worker/models/
+
+# Scratch
+*.part
+.DS_Store
