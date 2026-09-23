@@ -1,0 +1,178 @@
+"""The hand-picked work list, and the rule for what gets worked on next.
+
+NOT `queue.py`. That name would shadow the standard library's `queue` module for every module in
+this directory, and the failure would be at import time in something unrelated.
+
+WHAT MAKES THIS DIFFERENT FROM VISIONARY. Visionary is an appliance: it picks its own work and runs
+until told to stop. Discretion is the opposite — Adam hand-picks at most five films and a human
+decision sits in the middle of the pipeline, so it can never be unattended end to end. MAX_QUEUE is
+therefore a CONSTANT and not a setting, the same call Visionary made for WARMUP_VIDEOS: the
+architecture does not need to scale past five and deliberately does not try to.
+
+THE ORDERING RULE, which is the whole design in one sentence: Pass 1 drains the entire queue before
+any Pass 2 work is picked up, and after that a submitted review is rendered immediately
+(user-dictated). That gives the batch its shape — five scans overnight, then review, with each
+film's render happening while Adam reviews the next one. The overlap is free because reviewing is
+human time during which the machine is idle.
+
+ONE UNIT OF WORK AT A TIME, enforced structurally rather than by a lock: `next_work` returns a single
+item and the supervisor that calls it has one thread. Pass 1 and Pass 2 each want the whole machine —
+extraction is IO-and-decode bound and the render is eight cores of x265 — so two of them running
+together is slower than either alone plus a laptop that is unusable.
+
+RESUME IS DERIVED, NOT RECORDED. A film's state lives in its segment map, which is the same file the
+review UI reads and Pass 2 renders from, so there is no second source of truth to fall out of step.
+The work list holds only the ordering and the per-film tier.
+"""
+
+import json
+import os
+
+import segmap
+
+MAX_QUEUE = 5
+
+# What a film in the list can be doing, in the order work is taken.
+PASS1_READY = ("unscanned", "pass1_queued")
+PASS2_READY = ("ready_for_pass_2", "pass2_queued")
+TERMINAL = ("done", "failed")
+
+SCHEMA_VERSION = 1
+
+
+def new_list():
+    """PURE."""
+    return {"schema": SCHEMA_VERSION, "items": []}
+
+
+def new_item(path, tier="PG", fingerprint=None):
+    """PURE. One hand-picked film.
+
+    `path` is the film's location on the NAS, not locally: the laptop holds one film at a time and
+    the work list outlives every local copy."""
+    return {"remote_path": path, "tier": tier if tier in segmap.TIERS else "PG",
+            "fingerprint": fingerprint, "added": None, "note": ""}
+
+
+def add(wl, path, tier="PG"):
+    """Mutates. (ok, reason). Refuses a sixth film and a duplicate."""
+    items = wl.setdefault("items", [])
+    if any(i.get("remote_path") == path for i in items):
+        return False, "already in the queue"
+    if len(items) >= MAX_QUEUE:
+        return False, ("the queue holds %d films and that is a constant, not a setting — finish or "
+                       "remove one first" % MAX_QUEUE)
+    items.append(new_item(path, tier))
+    return True, "added"
+
+
+def remove(wl, path):
+    """Mutates. (ok, reason)."""
+    items = wl.setdefault("items", [])
+    before = len(items)
+    wl["items"] = [i for i in items if i.get("remote_path") != path]
+    return (len(wl["items"]) < before), ("removed" if len(wl["items"]) < before else "not queued")
+
+
+def set_tier(wl, path, tier):
+    """Mutates. (ok, reason). The tier is per film, because a film is filtered TO a target tier —
+    which is also how the same source can yield both a G and a PG-13 copy."""
+    if tier not in segmap.TIERS:
+        return False, "unknown tier %r" % tier
+    for i in wl.get("items") or []:
+        if i.get("remote_path") == path:
+            i["tier"] = tier
+            return True, "tier set to %s" % tier
+    return False, "not queued"
+
+
+def state_of(item, maps):
+    """PURE. The film's state, read from its segment map, or `unscanned` when it has none.
+
+    Read rather than stored. A second copy of this would be a second thing that can disagree with
+    the file the review UI shows and Pass 2 renders from."""
+    fp = item.get("fingerprint")
+    sm = maps.get(fp) if fp else None
+    return (sm or {}).get("state", "unscanned")
+
+
+def next_work(wl, maps):
+    """PURE. (kind, item) for the single next unit of work, or (None, None).
+
+    Pass 1 first, for EVERY film, before any Pass 2 — that is the user-dictated batch shape, and it
+    is what makes the review queue open all at once instead of trickling."""
+    items = wl.get("items") or []
+    for item in items:
+        if state_of(item, maps) in PASS1_READY:
+            return "pass1", item
+    for item in items:
+        if state_of(item, maps) in PASS2_READY:
+            return "pass2", item
+    return None, None
+
+
+def counts(wl, maps):
+    """PURE. {state: n} across the list, for the queue card."""
+    out = {}
+    for item in wl.get("items") or []:
+        s = state_of(item, maps)
+        out[s] = out.get(s, 0) + 1
+    return out
+
+
+def awaiting_review(wl, maps):
+    """PURE. The films Adam can review right now, in queue order."""
+    return [i for i in (wl.get("items") or []) if state_of(i, maps) == "awaiting_review"]
+
+
+def is_idle(wl, maps):
+    """PURE. Nothing left to do without a human."""
+    return next_work(wl, maps) == (None, None)
+
+
+def prune_finished(wl, maps):
+    """Mutates. Drop films that are done, so the five slots mean five films still in flight.
+
+    `failed` is NOT pruned: a film that failed is the one thing Adam most needs to still see, and
+    silently freeing its slot would hide it."""
+    keep, dropped = [], []
+    for i in wl.get("items") or []:
+        if state_of(i, maps) == "done":
+            dropped.append(i)
+        else:
+            keep.append(i)
+    wl["items"] = keep
+    return dropped
+
+
+# ---- persistence ----------------------------------------------------------------------------
+
+def list_path(state_dir):
+    """PURE."""
+    return os.path.join(state_dir, "queue.json")
+
+
+def save(wl, path, now=None):
+    """Atomic. A truncated work list loses films Adam chose by hand."""
+    wl["schema"] = SCHEMA_VERSION
+    wl["updated"] = now or wl.get("updated")
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".part"
+    with open(tmp, "w") as f:
+        json.dump(wl, f, indent=1, sort_keys=True)
+    os.replace(tmp, path)
+    return path
+
+
+def load(path):
+    """(worklist, reason). An empty list on anything unreadable — never a partial one."""
+    try:
+        with open(path) as f:
+            doc = json.load(f)
+    except (OSError, ValueError) as e:
+        return new_list(), "starting empty: %s" % e
+    if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
+        return new_list(), "not a work list"
+    if doc.get("schema") != SCHEMA_VERSION:
+        return new_list(), "schema %s (expected %s)" % (doc.get("schema"), SCHEMA_VERSION)
+    return doc, "loaded"

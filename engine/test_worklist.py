@@ -1,0 +1,189 @@
+"""The work list and the ordering rule. The ordering IS the batch's shape, so it is tested directly."""
+
+import json
+import os
+import shutil
+import tempfile
+import unittest
+
+import worklist
+
+
+def _maps(**states):
+    """{fingerprint: segmap-ish} for the states under test."""
+    return {fp: {"state": s} for fp, s in states.items()}
+
+
+def _wl(*specs):
+    wl = worklist.new_list()
+    for path, fp, tier in specs:
+        worklist.add(wl, path, tier)
+        wl["items"][-1]["fingerprint"] = fp
+    return wl
+
+
+class CapacityTests(unittest.TestCase):
+    def test_a_sixth_film_is_refused_and_says_why(self):
+        """MAX_QUEUE is a constant, not a setting — the same call Visionary made for WARMUP_VIDEOS."""
+        wl = worklist.new_list()
+        for i in range(worklist.MAX_QUEUE):
+            self.assertTrue(worklist.add(wl, "/Media/Movies/f%d.mkv" % i)[0])
+        ok, why = worklist.add(wl, "/Media/Movies/sixth.mkv")
+        self.assertFalse(ok)
+        self.assertIn("constant, not a setting", why)
+
+    def test_a_duplicate_is_refused(self):
+        wl = worklist.new_list()
+        worklist.add(wl, "/Media/Movies/a.mkv")
+        self.assertEqual(worklist.add(wl, "/Media/Movies/a.mkv"), (False, "already in the queue"))
+
+    def test_removing_frees_a_slot(self):
+        wl = worklist.new_list()
+        for i in range(worklist.MAX_QUEUE):
+            worklist.add(wl, "/f%d.mkv" % i)
+        self.assertTrue(worklist.remove(wl, "/f0.mkv")[0])
+        self.assertTrue(worklist.add(wl, "/new.mkv")[0])
+
+    def test_removing_something_absent_is_a_clean_no(self):
+        self.assertEqual(worklist.remove(worklist.new_list(), "/nope.mkv"),
+                         (False, "not queued"))
+
+
+class TierTests(unittest.TestCase):
+    def test_the_tier_is_per_film(self):
+        """A film is filtered TO a target tier, which is also how one source yields both a G and a
+        PG-13 copy."""
+        wl = worklist.new_list()
+        worklist.add(wl, "/a.mkv", "G")
+        worklist.add(wl, "/b.mkv", "PG-13")
+        self.assertEqual([i["tier"] for i in wl["items"]], ["G", "PG-13"])
+
+    def test_an_unknown_tier_falls_back_rather_than_being_stored(self):
+        wl = worklist.new_list()
+        worklist.add(wl, "/a.mkv", "NC-17")
+        self.assertEqual(wl["items"][0]["tier"], "PG")
+
+    def test_set_tier_refuses_an_unknown_one(self):
+        wl = _wl(("/a.mkv", "f1", "PG"))
+        self.assertFalse(worklist.set_tier(wl, "/a.mkv", "R")[0])
+        self.assertEqual(wl["items"][0]["tier"], "PG")
+
+
+class OrderingTests(unittest.TestCase):
+    """Pass 1 drains the ENTIRE queue before any Pass 2 is picked up. That is what makes the review
+    queue open all at once instead of trickling (user-dictated)."""
+
+    def test_pass1_comes_before_pass2_even_when_pass2_is_earlier_in_the_list(self):
+        wl = _wl(("/a.mkv", "f1", "PG"), ("/b.mkv", "f2", "PG"))
+        maps = _maps(f1="ready_for_pass_2", f2="unscanned")
+        kind, item = worklist.next_work(wl, maps)
+        self.assertEqual(kind, "pass1")
+        self.assertEqual(item["remote_path"], "/b.mkv")
+
+    def test_pass2_is_taken_only_once_no_film_needs_pass1(self):
+        wl = _wl(("/a.mkv", "f1", "PG"), ("/b.mkv", "f2", "PG"))
+        maps = _maps(f1="ready_for_pass_2", f2="awaiting_review")
+        kind, item = worklist.next_work(wl, maps)
+        self.assertEqual(kind, "pass2")
+        self.assertEqual(item["remote_path"], "/a.mkv")
+
+    def test_a_film_with_no_map_is_unscanned_and_so_needs_pass1(self):
+        wl = _wl(("/a.mkv", None, "PG"))
+        kind, _i = worklist.next_work(wl, {})
+        self.assertEqual(kind, "pass1")
+
+    def test_a_film_awaiting_review_is_not_work(self):
+        """It is waiting on a human, which is the one thing the runner cannot supply."""
+        wl = _wl(("/a.mkv", "f1", "PG"))
+        self.assertEqual(worklist.next_work(wl, _maps(f1="awaiting_review")), (None, None))
+        self.assertTrue(worklist.is_idle(wl, _maps(f1="awaiting_review")))
+
+    def test_a_running_film_is_not_offered_again(self):
+        """Otherwise a supervisor restart would start a second render of the same film."""
+        wl = _wl(("/a.mkv", "f1", "PG"))
+        for running in ("pass1_running", "pass2_running"):
+            self.assertEqual(worklist.next_work(wl, _maps(f1=running)), (None, None))
+
+    def test_a_requeued_film_is_picked_up_again(self):
+        wl = _wl(("/a.mkv", "f1", "PG"))
+        self.assertEqual(worklist.next_work(wl, _maps(f1="pass1_queued"))[0], "pass1")
+        self.assertEqual(worklist.next_work(wl, _maps(f1="pass2_queued"))[0], "pass2")
+
+    def test_terminal_films_are_not_work(self):
+        wl = _wl(("/a.mkv", "f1", "PG"))
+        for s in ("done", "failed"):
+            self.assertEqual(worklist.next_work(wl, _maps(f1=s)), (None, None))
+
+
+class ReviewQueueTests(unittest.TestCase):
+    def test_awaiting_review_keeps_queue_order(self):
+        wl = _wl(("/a.mkv", "f1", "PG"), ("/b.mkv", "f2", "PG"), ("/c.mkv", "f3", "PG"))
+        maps = _maps(f1="awaiting_review", f2="done", f3="awaiting_review")
+        self.assertEqual([i["remote_path"] for i in worklist.awaiting_review(wl, maps)],
+                         ["/a.mkv", "/c.mkv"])
+
+    def test_counts_are_by_state(self):
+        wl = _wl(("/a.mkv", "f1", "PG"), ("/b.mkv", "f2", "PG"))
+        self.assertEqual(worklist.counts(wl, _maps(f1="done", f2="done")), {"done": 2})
+
+
+class PruneTests(unittest.TestCase):
+    def test_done_films_free_their_slot(self):
+        wl = _wl(("/a.mkv", "f1", "PG"), ("/b.mkv", "f2", "PG"))
+        dropped = worklist.prune_finished(wl, _maps(f1="done", f2="awaiting_review"))
+        self.assertEqual([d["remote_path"] for d in dropped], ["/a.mkv"])
+        self.assertEqual(len(wl["items"]), 1)
+
+    def test_a_failed_film_is_NOT_pruned(self):
+        """It is the one thing Adam most needs to still see; freeing its slot would hide it."""
+        wl = _wl(("/a.mkv", "f1", "PG"))
+        worklist.prune_finished(wl, _maps(f1="failed"))
+        self.assertEqual(len(wl["items"]), 1)
+
+
+class PersistenceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_round_trip(self):
+        wl = _wl(("/a.mkv", "f1", "G"))
+        p = worklist.list_path(self.tmp)
+        worklist.save(wl, p, now="2026-09-23T00:00:00Z")
+        back, why = worklist.load(p)
+        self.assertEqual(why, "loaded")
+        self.assertEqual(back["items"][0]["tier"], "G")
+
+    def test_a_truncated_list_starts_empty_rather_than_partial(self):
+        p = worklist.list_path(self.tmp)
+        with open(p, "w") as f:
+            f.write('{"items": [{"remote')
+        wl, why = worklist.load(p)
+        self.assertEqual(wl["items"], [])
+        self.assertIn("starting empty", why)
+
+    def test_a_foreign_json_is_rejected(self):
+        p = worklist.list_path(self.tmp)
+        with open(p, "w") as f:
+            json.dump({"hello": 1}, f)
+        self.assertEqual(worklist.load(p)[0]["items"], [])
+
+    def test_a_missing_file_is_an_empty_list_not_an_error(self):
+        wl, _why = worklist.load(os.path.join(self.tmp, "nope.json"))
+        self.assertEqual(wl["items"], [])
+
+    def test_saving_is_atomic(self):
+        import inspect
+        self.assertIn("os.replace", inspect.getsource(worklist.save))
+
+    def test_the_module_is_not_called_queue(self):
+        """`queue.py` here would shadow the standard library's queue module for every sibling, and
+        the failure would surface at import time in something unrelated."""
+        self.assertFalse(os.path.exists(os.path.join(os.path.dirname(worklist.__file__),
+                                                     "queue.py")))
+
+
+if __name__ == "__main__":
+    unittest.main()

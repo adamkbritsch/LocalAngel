@@ -1,0 +1,283 @@
+"""The supervisor. Every side effect is injected, so these tests exercise the real ordering and
+failure handling without a NAS, a film, or forty minutes of encoding."""
+
+import os
+import shutil
+import tempfile
+import unittest
+
+import runners
+import segmap
+import worklist
+
+
+class Harness(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.maps_dir = os.path.join(self.tmp, "maps")
+        os.makedirs(self.maps_dir)
+        self.events = []
+        self.downloads = []
+        self.scans = []
+        self.renders = []
+        self.uploads = []
+        self.leases = []
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _map(self, fp, state, moments=None):
+        sm = segmap.new_map(fp, "%s.mkv" % fp, 100.0, "24000/1001", 3840, 2160)
+        sm["media"]["total_frames"] = 2400
+        sm["moments"] = moments or []
+        sm["state"] = state
+        segmap.save(sm, segmap.map_path(self.maps_dir, fp), "2026-09-23T00:00:00Z")
+        return sm
+
+    def _queue(self, *specs):
+        wl = worklist.new_list()
+        for path, fp, tier in specs:
+            worklist.add(wl, path, tier)
+            wl["items"][-1]["fingerprint"] = fp
+        worklist.save(wl, worklist.list_path(self.tmp), "2026-09-23T00:00:00Z")
+        return wl
+
+    def _sup(self, scan=None, render=None, download=True, **kw):
+        def _download(path, into):
+            self.downloads.append(path)
+            os.makedirs(into, exist_ok=True)
+            local = os.path.join(into, os.path.basename(path))
+            with open(local, "w") as f:
+                f.write("x" * 1024)
+            return True, local, "downloaded"
+
+        def _scan(local, tier):
+            self.scans.append((local, tier))
+            sm = self._map("newfp", "awaiting_review")
+            return sm, {"ok": True}
+
+        def _render(local, sm, remote_dir):
+            self.renders.append((local, sm["fingerprint"], remote_dir))
+            return "/out/a {edition-Filtered PG}.mkv", {"ok": True}
+
+        return runners.Supervisor(
+            state_dir=self.tmp, scratch=os.path.join(self.tmp, "scratch"),
+            download=_download if download else None,
+            upload=lambda kind, sm, rep: self.uploads.append(kind),
+            scan=scan or _scan, render=render or _render,
+            take_lease=lambda why: (self.leases.append(("take", why)) or (True, "held")),
+            release_lease=lambda why: (self.leases.append(("release", why)) or (True, "freed")),
+            now=lambda: "2026-09-23T00:00:00Z",
+            on_event=lambda k, d: self.events.append((k, d)),
+            sleep=lambda _s: None, **kw)
+
+
+class OrderingTests(Harness):
+    def test_pass1_is_taken_before_pass2(self):
+        self._map("f1", "ready_for_pass_2")
+        self._map("f2", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"), ("/Media/b.mkv", "f2", "PG"))
+        kind, _d = self._sup().tick()
+        self.assertEqual(kind, "pass1")
+        self.assertEqual(self.scans[0][1], "PG")
+
+    def test_an_idle_queue_does_nothing_and_says_so(self):
+        self._map("f1", "awaiting_review")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        self.assertEqual(self._sup().tick(), (None, "idle"))
+
+    def test_the_tier_reaches_the_scan(self):
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "G"))
+        self._sup().tick()
+        self.assertEqual(self.scans[0][1], "G")
+
+
+class Pass1Tests(Harness):
+    def test_the_source_is_deleted_as_soon_as_the_stage_ends(self):
+        """The laptop holds one film at a time, and a 33 GB source cannot sit waiting for a human."""
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup()
+        s.tick()
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "scratch", "in", "a.mkv")))
+        self.assertTrue(any(k == "cleanup" for k, _d in self.events))
+
+    def test_the_fingerprint_is_written_back_onto_the_queue_item(self):
+        """It is what ties the film to its map from then on; without it the next tick rescans."""
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        self._sup().tick()
+        wl, _w = worklist.load(worklist.list_path(self.tmp))
+        self.assertEqual(wl["items"][0]["fingerprint"], "newfp")
+
+    def test_a_failed_scan_records_the_reason_on_the_queue_item(self):
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup(scan=lambda local, tier: (None, {"error": "container declares 500/21"}))
+        kind, detail = s.tick()
+        self.assertEqual(kind, "pass1")
+        self.assertIn("500/21", detail)
+        wl, _w = worklist.load(worklist.list_path(self.tmp))
+        self.assertIn("500/21", wl["items"][0]["note"])
+
+    def test_a_failed_download_does_not_scan(self):
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup()
+        s._download = lambda p, into: (False, os.path.join(into, "a.mkv"), "PARTIAL download")
+        kind, detail = s.tick()
+        self.assertIn("PARTIAL", detail)
+        self.assertEqual(self.scans, [])
+
+    def test_the_lease_is_taken_and_always_released(self):
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        self._sup(scan=lambda l, t: (None, {"error": "boom"})).tick()
+        kinds = [k for k, _w in self.leases]
+        self.assertEqual(kinds, ["take", "release"])
+
+
+class Pass2Tests(Harness):
+    def _ready_map(self, fp="f1"):
+        m = {"id": "m0", "category": "nudity", "label": "X", "start_frame": 10, "end_frame": 20,
+             "shot_id": 0, "severity": 4, "bucket": "review", "decision": "black_box"}
+        return self._map(fp, "ready_for_pass_2", [m])
+
+    def test_a_ready_film_renders_into_its_originals_directory(self):
+        """Plex groups editions by location, so the filtered copy has to land beside the original."""
+        self._ready_map()
+        self._queue(("/Media/Movies/a.mkv", "f1", "PG"))
+        kind, detail = self._sup().tick()
+        self.assertEqual(kind, "pass2")
+        self.assertIn("rendered", detail)
+        self.assertEqual(self.renders[0][2], "/Media/Movies")
+
+    def test_an_unready_film_is_refused_before_anything_is_downloaded(self):
+        m = {"id": "m0", "category": "nudity", "label": "X", "start_frame": 10, "end_frame": 20,
+             "shot_id": 0, "severity": 4, "bucket": "review", "decision": "pending"}
+        self._map("f1", "ready_for_pass_2", [m])
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        kind, detail = self._sup().tick()
+        self.assertIn("not ready", detail)
+        self.assertEqual(self.downloads, [])
+
+    def test_a_film_whose_map_vanished_is_rescanned_rather_than_stalling(self):
+        """No map means no state, and no state means unscanned — which is the right answer: the map
+        is the only record, so if it is gone the film has effectively not been scanned."""
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        self._map("f1", "ready_for_pass_2")
+        s = self._sup()
+        os.unlink(segmap.map_path(self.maps_dir, "f1"))
+        self.assertEqual(s.tick()[0], "pass1")
+
+    def test_pass2_with_no_map_reports_rather_than_crashing(self):
+        """Reachable if the map is deleted between the state read and the render — a race, but the
+        handler must not raise into the worker thread."""
+        item = {"remote_path": "/Media/a.mkv", "fingerprint": "gone", "tier": "PG"}
+        kind, detail = self._sup()._run_pass2(item, {})
+        self.assertEqual(kind, "pass2")
+        self.assertIn("no segment map", detail)
+        self.assertEqual(self.downloads, [])
+
+    def test_the_source_is_deleted_after_a_render_too(self):
+        self._ready_map()
+        self._queue(("/Media/Movies/a.mkv", "f1", "PG"))
+        self._sup().tick()
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "scratch", "in", "a.mkv")))
+
+
+class ReconcileTests(Harness):
+    def test_a_film_left_running_is_requeued(self):
+        """`*_running` means the process that was working on it is gone. Respecting that state would
+        idle forever; ignoring it would start a second render beside the first."""
+        self._map("f1", "pass1_running")
+        self._map("f2", "pass2_running")
+        s = self._sup()
+        self.assertEqual(sorted(s.reconcile()), ["f1", "f2"])
+        maps = s.load_maps()
+        self.assertEqual(maps["f1"]["state"], "pass1_queued")
+        self.assertEqual(maps["f2"]["state"], "pass2_queued")
+
+    def test_reconcile_says_why_on_the_film(self):
+        self._map("f1", "pass1_running")
+        s = self._sup()
+        s.reconcile()
+        self.assertIn("the runner that held it is gone",
+                      s.load_maps()["f1"]["state_detail"])
+
+    def test_states_that_are_not_running_are_untouched(self):
+        for state in ("unscanned", "awaiting_review", "ready_for_pass_2", "done", "failed"):
+            self._map("s_" + state, state)
+        s = self._sup()
+        self.assertEqual(s.reconcile(), [])
+
+    def test_a_requeued_film_is_then_picked_up(self):
+        self._map("f1", "pass1_running")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup()
+        self.assertEqual(s.tick(), (None, "idle"), "running must not be work")
+        s.reconcile()
+        self.assertEqual(s.tick()[0], "pass1")
+
+
+class CrashTests(Harness):
+    def test_an_exception_in_a_stage_marks_the_film_failed_rather_than_killing_the_thread(self):
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+
+        def boom(local, tier):
+            raise RuntimeError("videotoolbox surface exhausted")
+        s = self._sup(scan=boom)
+        kind, detail = s.tick()
+        self.assertEqual(kind, "pass1")
+        self.assertIn("videotoolbox", detail)
+        self.assertEqual(s.load_maps()["f1"]["state"], "failed")
+        self.assertTrue(any(k == "error" for k, _d in self.events))
+
+    def test_the_traceback_is_kept_but_bounded(self):
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup(scan=lambda l, t: (_ for _ in ()).throw(ValueError("x")))
+        s.tick()
+        err = [d for k, d in self.events if k == "error"][0]
+        self.assertIn("ValueError", err["error"])
+        self.assertLessEqual(len(err["traceback"]), 2000)
+
+
+class LeaseTests(Harness):
+    def test_a_missing_visionary_is_not_an_error(self):
+        """Discretion must not refuse to work because its sibling is absent. A missing lease is a
+        scheduling inefficiency, not a failure."""
+        self.assertEqual(runners._noop_lease("why")[0], True)
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = runners.Supervisor(state_dir=self.tmp, scratch=os.path.join(self.tmp, "scratch"),
+                               download=None,
+                               scan=lambda l, t: (self._map("newfp", "awaiting_review"), {}),
+                               render=None, now=lambda: "t", sleep=lambda s: None)
+        self.assertEqual(s.tick()[0], "pass1")
+
+
+class ThreadTests(Harness):
+    def test_start_is_idempotent_and_stop_joins(self):
+        self._map("f1", "awaiting_review")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup()
+        self.assertTrue(s.start())
+        self.assertFalse(s.start(), "a second start must not spawn a second worker")
+        self.assertTrue(s.running())
+        self.assertTrue(s.stop(timeout=5))
+        self.assertFalse(s.running())
+
+    def test_starting_reconciles_before_taking_work(self):
+        self._map("f1", "pass1_running")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup()
+        s.start()
+        s.stop(timeout=5)
+        self.assertTrue(any(k == "reconciled" for k, _d in self.events))
+
+
+if __name__ == "__main__":
+    unittest.main()
