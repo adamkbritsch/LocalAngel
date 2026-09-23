@@ -1,0 +1,45 @@
+"""Tests for worker.py — the engine side of the process boundary."""
+import unittest
+
+import worker
+
+
+class TestCommand(unittest.TestCase):
+    def test_invokes_the_worker_venv_not_the_engine_python(self):
+        """The quarantine is the point: the engine stays 3.9-compatible and free of the ML tree."""
+        cmd = worker.build_detect_command("/f", "/o.json", 12)
+        self.assertIn("worker/.venv/bin/python", cmd[0])
+        self.assertIn("run_detect.py", cmd[1])
+
+    def test_passes_the_stride_because_the_ordinal_is_authoritative(self):
+        """The worker derives the source frame as k*stride; the filename cannot be trusted, since
+        -frame_pts is written in the filter graph's timebase."""
+        cmd = worker.build_detect_command("/f", "/o.json", 12)
+        self.assertEqual(cmd[cmd.index("--stride") + 1], "12")
+
+    def test_size_and_cpu_are_optional(self):
+        self.assertNotIn("--size", worker.build_detect_command("/f", "/o", 12))
+        self.assertIn("--size", worker.build_detect_command("/f", "/o", 12, size=960))
+        self.assertIn("--cpu", worker.build_detect_command("/f", "/o", 12, cpu=True))
+
+
+class TestMarkers(unittest.TestCase):
+    def test_progress(self):
+        self.assertEqual(worker.parse_marker("PROGRESS 50/122"), ("progress", (50, 122)))
+
+    def test_detections_path_may_contain_spaces(self):
+        kind, val = worker.parse_marker("DETECTIONS /a b/c.json")
+        self.assertEqual((kind, val), ("detections", "/a b/c.json"))
+
+    def test_error(self):
+        self.assertEqual(worker.parse_marker("ERR session: boom"), ("error", "session: boom"))
+
+    def test_unrecognised_lines_are_ignored_not_misread(self):
+        """The worker's stdout also carries library chatter; a loose parser would turn a CoreML
+        warning into a fake progress event."""
+        for line in ("", "   ", "E5RT encountered an STL exception", "PROGRESS", "random"):
+            self.assertEqual(worker.parse_marker(line), (None, None))
+
+
+if __name__ == "__main__":
+    unittest.main()

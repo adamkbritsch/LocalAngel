@@ -1,0 +1,293 @@
+"""Pass 1: scan one film and fill its segment map. Unattended, high recall, resumable.
+
+Runs the whole front half of the pipeline on a single title and leaves behind everything Adam needs
+to review it later with nothing local: the segment map, the review assets, and the proxy.
+
+Pass 1 is EXTRACTION-BOUND, measured — 27.4 min/film against ~18 min of detection at 960 — so the
+detector runs at a higher inference resolution than the model was exported at. It costs nothing in
+wall clock and raises small-subject recall everywhere.
+"""
+
+from __future__ import print_function
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+
+import asr
+import assets
+import frames as frames_mod
+import lexicon
+import models
+import moments as moments_mod
+import probe
+import segmap
+import shots as shots_mod
+import timing
+import versions
+import worker
+
+SCRATCH = os.path.expanduser("~/discretion-scratch")
+TARGET_FPS = 2.0
+
+
+def _say(msg):
+    print(msg, flush=True)
+
+
+def _cropdetect(src, stride, hdr, width, height, ffmpeg=versions.FFMPEG, samples=200):
+    """Active picture area, accumulated across many samples.
+
+    Per-frame cropdetect is NOT trustworthy — one sampled frame reported a phantom 214 px crop from
+    a dark scene while the next reported the true full width. Takes the maximum extent."""
+    cmd = frames_mod.build_cropdetect_command(ffmpeg, src, stride, hdr, samples)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+    except (subprocess.SubprocessError, OSError):
+        return (width, height, 0, 0)
+    return frames_mod.accumulate_crop(r.stderr or "", width, height)
+
+
+def _to_active(box, frame_w, frame_h, active):
+    """PURE. A box normalised to the FRAME -> normalised to the ACTIVE PICTURE AREA.
+
+    Everything downstream is expressed against the active area, so a letterboxed film's boxes map
+    correctly onto the full-resolution source and onto any output resolution. The extracted frame is
+    a uniform scale of the whole source frame, bars included, so normalised frame coordinates are
+    already normalised source coordinates — only the crop offset has to be taken out.
+
+    Clamped to the active area: a detection that straddles the letterbox bar would otherwise produce
+    a mask rectangle partly in the black, which is harmless to look at and wrong to store."""
+    aw, ah, ax, ay = active
+    if not aw or not ah:
+        return box
+    x, y, w, h = box
+    x0 = (x * frame_w - ax) / float(aw)
+    y0 = (y * frame_h - ay) / float(ah)
+    x1 = ((x + w) * frame_w - ax) / float(aw)
+    y1 = ((y + h) * frame_h - ay) / float(ah)
+    x0 = max(0.0, min(1.0, x0))
+    y0 = max(0.0, min(1.0, y0))
+    x1 = max(0.0, min(1.0, x1))
+    y1 = max(0.0, min(1.0, y1))
+    return (x0, y0, max(0.0, x1 - x0), max(0.0, y1 - y0))
+
+
+def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=False,
+        target_fps=TARGET_FPS):
+    """Scan one film. Returns (segmap_dict, report_dict)."""
+    t_start = time.time()
+    out_dir = out_dir or os.path.join(SCRATCH, "pass1")
+    os.makedirs(out_dir, exist_ok=True)
+    report = {"source": source, "stages": {}}
+
+    # --- probe and gate -------------------------------------------------------------------
+    j = probe.probe(source)
+    vs = probe.video_stream(j)
+    if not vs:
+        return None, {"error": "no video stream in %s" % source}
+    rate = vs.get("r_frame_rate")
+    tb = vs.get("time_base")
+    width, height = int(vs.get("width") or 0), int(vs.get("height") or 0)
+    hdr = frames_mod.is_hdr(vs.get("color_transfer"))
+    dv = probe.dv_info(vs)
+    dv_profile = None
+    if dv:
+        dv_profile = probe.dv_profile_string(dv[0], dv[1])
+        if probe.is_refused_profile(dv[0]):
+            # A P5 base layer is IPTPQc2: a BT.2020 "black" triple is not black in P5, so the mask
+            # would draw as a coloured rectangle and this build has no libplacebo to map it.
+            return None, {"error": "Dolby Vision Profile %d is refused — a black mask would not be "
+                                   "black in its colour space" % dv[0]}
+
+    total_frames = probe.packet_frame_count(source)
+    if total_frames <= 0:
+        # Without a frame count there are no shots, and without shots every visual detection is
+        # dropped by the shot lookup — Pass 1 would report success having been structurally
+        # incapable of producing a single visual moment (live-caught 2026-09-23).
+        return None, {"error": "could not read a frame count from %s — refusing to scan, because "
+                               "zero frames means zero shots and every detection would be "
+                               "silently discarded" % os.path.basename(source)}
+    lie = probe.rate_verdict(rate, total_frames, probe.video_span(source))
+    if lie:
+        # Every frame number downstream is derived from the rate; a wrong one drifts with runtime.
+        return None, {"error": "container declares %s but the frames run at %s — refusing to scan "
+                               "until the rate is corrected" % lie}
+
+    stride = timing.sample_stride(rate, target_fps)
+    _say("probe: %dx%d %s fps, %d frames, hdr=%s dv=%s, sampling every %d" %
+         (width, height, rate, total_frames, hdr, dv_profile, stride))
+    report["stages"]["probe"] = {"rate": str(rate), "frames": total_frames,
+                                 "hdr": hdr, "dv": dv_profile, "stride": stride}
+
+    fp = probe.fingerprint(source)
+    sm = segmap.new_map(fp, os.path.basename(source),
+                        timing.frames_to_seconds(total_frames, rate) or 0.0,
+                        rate, width, height, tb, dv_profile, tier)
+    sm["media"]["total_frames"] = total_frames
+    # Through pass1_queued, not straight to pass1_running: the machine refuses
+    # unscanned -> pass1_running, and set_state returns (ok, reason) rather than raising — so
+    # ignoring it left the film in `unscanned` with a fully populated map (live-caught 2026-09-23).
+    for state in ("pass1_queued", "pass1_running"):
+        ok, why = segmap.set_state(sm, state)
+        if not ok:
+            return None, {"error": "state machine refused %s: %s" % (state, why)}
+
+    # --- one decode, three artifacts -------------------------------------------------------
+    fdir = os.path.join(out_dir, "frames")
+    proxy = os.path.join(out_dir, "proxy.mp4")
+    wav = os.path.join(out_dir, "audio.wav")
+    audio_streams = probe.audio_streams(j)
+    aidx = probe.pick_english_audio(audio_streams)
+    t0 = time.time()
+    ok, why = frames_mod.extract(source, fdir, proxy, wav, rate, hdr, stride=stride,
+                                 audio_index=aidx or 0, with_audio=aidx is not None)
+    if not ok:
+        return None, {"error": why}
+    consistent, cwhy = frames_mod.sample_consistency(fdir, stride, rate, tb)
+    if not consistent:
+        return None, {"error": "sampled frame numbering is untrustworthy: %s" % cwhy}
+    sampled = frames_mod.sampled_frames(fdir, stride)
+    report["stages"]["extract"] = {"seconds": round(time.time() - t0, 1),
+                                   "frames": len(sampled), "consistency": cwhy}
+    _say("extract: %d frames in %.0fs (%s)" % (len(sampled), time.time() - t0, cwhy))
+
+    sm["extraction"] = {"stride": stride, "target_fps": target_fps, "hdr": hdr,
+                        "tonemap": frames_mod.tonemap_chain() if hdr else None,
+                        "infer_size": size or None}
+
+    # --- geometry and structure -------------------------------------------------------------
+    t0 = time.time()
+    active = _cropdetect(source, stride * 8, hdr, width, height)
+    sm["media"]["active_area"] = list(active)
+    cuts = shots_mod.detect(source, rate, tb, vs.get("start_time") or 0)
+    shot_list = shots_mod.shots_from_cuts(shots_mod.cuts_at(cuts, shots_mod.SHOT_THRESHOLD),
+                                          total_frames)
+    if not shot_list:
+        return None, {"error": "no shots derived from %d frames — the shot lookup would discard "
+                               "every detection" % total_frames}
+    sm["cuts"] = [[f, s] for f, s in cuts]
+    sm["shots"] = [[a, b] for a, b in shot_list]
+    report["stages"]["structure"] = {"seconds": round(time.time() - t0, 1),
+                                     "cuts": len(cuts), "shots": len(shot_list),
+                                     "active_area": list(active)}
+    _say("structure: %d cuts, %d shots, active %dx%d+%d+%d in %.0fs" %
+         (len(cuts), len(shot_list), active[0], active[1], active[2], active[3], time.time() - t0))
+
+    new_moments = []
+
+    # --- language ---------------------------------------------------------------------------
+    if not skip_asr and aidx is not None and os.path.exists(wav):
+        t0 = time.time()
+        words, why = asr.transcribe(wav, os.path.join(out_dir, "transcript"))
+        if words is None:
+            _say("asr: FAILED — %s" % why)
+            report["stages"]["asr"] = {"error": why}
+        else:
+            lx, lwhy = lexicon.load(os.path.expanduser("~/.discretion/lexicon.json"))
+            flagged = lx.flagged(words, tier)
+            lang = moments_mod.language_moments(flagged, rate, shot_list)
+            new_moments += lang
+            report["stages"]["asr"] = {"seconds": round(time.time() - t0, 1),
+                                       "words": len(words), "flagged": len(flagged),
+                                       "lexicon": lwhy}
+            _say("asr: %d words, %d flagged at %s in %.0fs" %
+                 (len(words), len(flagged), tier, time.time() - t0))
+    else:
+        _say("asr: skipped (%s)" % ("no audio track" if aidx is None else "--skip-asr"))
+
+    # --- nudity ------------------------------------------------------------------------------
+    if not skip_detect:
+        ok, why = models.verify("nudenet-640m")
+        if not ok:
+            return None, {"error": "detector model unusable: %s" % why}
+        t0 = time.time()
+        djson = os.path.join(out_dir, "detections.json")
+        ok, why = worker.run_detect(fdir, djson, stride, size=size,
+                                    on_progress=lambda d, t: None)
+        if not ok:
+            return None, {"error": "detection failed: %s" % why}
+        with open(djson) as f:
+            doc = json.load(f)
+        dets = [(d["frame"], d["label"], d["score"],
+                 _to_active(tuple(d["box"]), width, height, active))
+                for d in doc.get("detections") or []]
+        vis = moments_mod.group_detections(dets, shot_list, stride, tier)
+        vis = moments_mod.merge_same_shot_labels(vis)
+        new_moments += vis
+        report["stages"]["detect"] = {"seconds": round(time.time() - t0, 1),
+                                      "raw_detections": len(dets), "moments": len(vis),
+                                      "worker_seconds": doc.get("seconds")}
+        _say("detect: %d raw detections -> %d moments in %.0fs" %
+             (len(dets), len(vis), time.time() - t0))
+
+    # --- assemble, assets, save ---------------------------------------------------------------
+    t0 = time.time()
+    adir = os.path.join(out_dir, "assets")
+    built = []
+    for i, m in enumerate(sorted(new_moments, key=lambda x: x["start_frame"])):
+        mid = "m%04d" % i
+        mm = segmap.new_moment(
+            mid, m["category"], m["label"], m["start_frame"], m["end_frame"], m.get("shot_id"),
+            severity=m.get("severity", 1), confidence=m.get("confidence", 0.0),
+            bucket=m.get("bucket", "review"), sources=m.get("sources"),
+            coarse_boxes=m.get("coarse_boxes"), suggested=m.get("suggested_decision", "pending"))
+        # Left PENDING deliberately: suggested_decision is what the card opens showing, and a
+        # pre-filled decision would make segmap.ready_for_pass2 think Adam had reviewed it.
+        if m.get("text"):
+            mm["text"] = m["text"]
+        if m.get("also"):
+            mm["also"] = m["also"]
+        if m.get("shot_extended"):
+            mm["shot_extended"] = True
+        mm["peak_frame"] = (m.get("frames") or [m["start_frame"]])[0]
+        a, _cmds = assets.build_moment_assets(mm, sampled, adir, rate, proxy=proxy,
+                                              active=active, frame_size=(width, height))
+        mm["review_assets"] = a
+        built.append(mm)
+    sm["moments"] = built
+    ok, why = segmap.set_state(sm, "awaiting_review")
+    if not ok:
+        return None, {"error": "state machine refused awaiting_review: %s" % why}
+    report["stages"]["assets"] = {"seconds": round(time.time() - t0, 1), "moments": len(built)}
+
+    map_dir = os.path.join(out_dir, "maps")
+    path = segmap.map_path(map_dir, fp)
+    segmap.save(sm, path)
+
+    report["counts"] = segmap.counts_by_bucket(sm)
+    report["map"] = path
+    report["total_seconds"] = round(time.time() - t_start, 1)
+    return sm, report
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Discretion Pass 1 — scan one film")
+    ap.add_argument("source")
+    ap.add_argument("--out", default=None)
+    ap.add_argument("--tier", default="PG", choices=["G", "PG", "PG-13"])
+    ap.add_argument("--size", type=int, default=None, help="detector inference resolution")
+    ap.add_argument("--fps", type=float, default=TARGET_FPS)
+    ap.add_argument("--skip-asr", action="store_true")
+    ap.add_argument("--skip-detect", action="store_true")
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args(argv)
+
+    sm, report = run(a.source, a.out, a.tier, a.size, a.skip_asr, a.skip_detect, a.fps)
+    if a.json:
+        print(json.dumps(report, indent=1))
+    elif sm is None:
+        print("FAILED: %s" % report.get("error"))
+    else:
+        print("\n--- Pass 1 complete in %.0fs ---" % report["total_seconds"])
+        for b, c in report["counts"].items():
+            print("  %-16s %d moment(s)" % (b, c["total"]))
+        print("  map: %s" % report["map"])
+    return 0 if sm is not None else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

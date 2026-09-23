@@ -229,3 +229,28 @@ class TestPersistence(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestStateTransitionsAreCheckedByCallers(unittest.TestCase):
+    """Regression: pass1 called set_state(sm, "pass1_running") straight from "unscanned", which the
+    machine refuses, and ignored the (ok, reason) it got back. The film finished a full scan with a
+    populated map still marked `unscanned` — so nothing downstream would have offered it for
+    review."""
+
+    def test_unscanned_cannot_jump_to_running(self):
+        self.assertFalse(segmap.can_transition("unscanned", "pass1_running"))
+
+    def test_the_legal_route_is_through_queued(self):
+        m = segmap.new_map("f", "s.mkv", 1.0, "24/1", 1920, 1080)
+        self.assertTrue(segmap.set_state(m, "pass1_queued")[0])
+        self.assertTrue(segmap.set_state(m, "pass1_running")[0])
+        self.assertEqual(m["state"], "pass1_running")
+
+    def test_set_state_reports_refusal_rather_than_raising(self):
+        """It returns (False, reason) so a caller CAN ignore it — which is exactly what happened,
+        so every caller must check."""
+        m = segmap.new_map("f", "s.mkv", 1.0, "24/1", 1920, 1080)
+        ok, why = segmap.set_state(m, "pass1_running")
+        self.assertFalse(ok)
+        self.assertIn("illegal transition", why)
+        self.assertEqual(m["state"], "unscanned", "a refused transition must not mutate the state")

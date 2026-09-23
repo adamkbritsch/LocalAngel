@@ -193,13 +193,28 @@ def probe(path, ffprobe=FFPROBE, timeout=120):
         return {}
 
 
+def first_int_field(text):
+    """PURE. The first integer in a CSV-ish ffprobe line, or 0.
+
+    live-caught 2026-09-23: with `-of csv=p=0`, a stream that also carries side data emits a
+    TRAILING COMMA — a Dolby Vision file answers "1460," where a plain HDR10 file answers "1456".
+    int("1460,") raises, and the old handler swallowed it and returned 0. That meant the frame count
+    silently read as zero for exactly the files this app exists to process, which then produced zero
+    shots, which dropped every visual detection. Pass 1 reported success the whole way."""
+    for field in str(text or "").replace("\n", ",").split(","):
+        field = field.strip()
+        if field.isdigit():
+            return int(field)
+    return 0
+
+
 def packet_frame_count(path, ffprobe=FFPROBE, timeout=1800):
     """Exact video frame count. 0 when unreadable."""
     try:
         r = subprocess.run(build_packet_count_command(ffprobe, path),
                            capture_output=True, text=True, timeout=timeout)
-        return int((r.stdout or "0").strip() or 0)
-    except (subprocess.SubprocessError, ValueError, OSError):
+        return first_int_field(r.stdout)
+    except (subprocess.SubprocessError, OSError):
         return 0
 
 
