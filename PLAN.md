@@ -23,10 +23,16 @@ deliverable; sidecars are a QC instrument and an interchange format.
 
 ## Risks, highest first
 
-1. **Whisper may silently sanitize profanity.** The entire language feature assumes the ASR emits
-   the exact word. A word never transcribed is muted by nothing, with no error — the worst failure
-   mode for this product and the closest to its core promise. **Phase 1 tests this explicitly
-   before the lexicon is trusted at all.** Unresolved.
+1. ~~**Whisper may silently sanitize profanity.**~~ **RESOLVED and REFRAMED 2026-09-22.** Tested
+   against nine ground-truth clips: whisper.cpp large-v3-turbo transcribed 8 of 9 exactly, and the
+   ninth was not censorship — "Damn it" came back as the single token "Dammit", and `damn`
+   (d-a-m-**n**) is not a substring of `dammit` (d-a-m-**m**-i-t). The real risk is
+   **lexicon-vs-ASR orthography**, which every entry now covers with explicit fused and elided
+   variants. Caveat: the test used synthetic TTS, so it is necessary-not-sufficient — confirm
+   against real film audio in Phase 4, where music, effects and overlapping dialogue apply.
+   A NEW risk surfaced in its place: **flash attention is ON by default in whisper.cpp 1.9.4 and
+   silently zeroes every DTW timestamp** (`t_dtw = -1`, no warning at all). `-nfa` is mandatory and
+   `asr.require_dtw` fails loudly if it is ever omitted.
 2. **NudeNet throughput on person crops is the one unmeasured number** in the whole throughput
    table. CPU-only (its `providers` argument is dead code). Measured first in Phase 1.
 3. **Recall on out-of-focus background nudity.** Mitigated by Vision person-crops at native
