@@ -118,23 +118,33 @@ def mute_spans(moments, rate):
     return out
 
 
-def samples_for(moment, detections):
-    """PURE. [(frame, [box, ...])] — this moment's own detections, grouped by frame.
+def samples_for(moment, detections=None):
+    """PURE. [(frame, [box, ...])] — the boxes belonging to THIS moment, grouped by frame.
 
-    Restricted by span AND by label, including the labels merged into it as `also`: those describe
-    the same subject, so their boxes belong in the same track, while a different subject detected
-    in the same frames must not be pulled into this moment's box."""
-    labels = {moment.get("label")} | set(moment.get("also") or [])
+    Read from the moment's own `observations`, which Pass 1 recorded per track. Association is NOT
+    re-derived here, and that is the whole point.
+
+    live-caught 2026-09-23: this function used to select by label and span. Two subjects in one shot
+    produce two moments carrying the SAME label over the SAME frames, so every box went to both
+    moments and their union spanned the full frame width — two people a room apart came out masked
+    as one 3840-pixel band. Nothing failed: the boxes were plausible, the count was right, and the
+    area stayed under the blackout-escalation threshold. Association belongs to the pass that saw
+    the detections arrive in order, and it belongs in the file.
+
+    `detections` is accepted and ignored so older callers keep working; a map without observations
+    falls back to its coarse box in track_for rather than to a re-derivation."""
     lo, hi = int(moment["start_frame"]), int(moment["end_frame"])
     by_frame = {}
-    for frame, label, _score, box in detections or []:
-        if label not in labels or not (lo <= int(frame) < hi):
+    for row in moment.get("observations") or []:
+        frame = int(row[0])
+        if not (lo <= frame < hi):
             continue
-        by_frame.setdefault(int(frame), []).append(tuple(box))
+        by_frame.setdefault(frame, []).append((float(row[1]), float(row[2]),
+                                               float(row[3]), float(row[4])))
     return sorted(by_frame.items())
 
 
-def track_for(moment, detections, rate, stride):
+def track_for(moment, rate, stride):
     """One moment -> one mask track, with the blackout fallback where localisation is not real.
 
     A `blackout` decision is honoured directly. A `black_box` with no detections in its span has
@@ -146,7 +156,7 @@ def track_for(moment, detections, rate, stride):
                 "end_frame": int(moment["end_frame"]),
                 "keyframes": [], "escalated_to_blackout": True,
                 "escalation_reason": "blacked out in review"}
-    samples = samples_for(moment, detections)
+    samples = samples_for(moment)
     if not samples:
         coarse = moment.get("coarse_boxes") or []
         if not coarse:
@@ -160,7 +170,7 @@ def track_for(moment, detections, rate, stride):
     return tracks_mod.build_track(moment, samples, rate, stride)
 
 
-def build_tracks(sm, detections, stride):
+def build_tracks(sm, stride):
     """PURE-ish. Every approved visual moment's track, with manual keyframe edits preserved.
 
     A track already stored on the moment with `manual: true` keyframes is NOT rebuilt — Adam's
@@ -172,7 +182,7 @@ def build_tracks(sm, detections, stride):
         if existing and any(k.get("manual") for k in (existing.get("keyframes") or [])):
             out.append(existing)
             continue
-        out.append(track_for(m, detections, rate, stride))
+        out.append(track_for(m, rate, stride))
     return out
 
 
@@ -195,14 +205,20 @@ def decisions_digest(sm):
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
-def manifest_identity(sm, source_frames, rpu_frames):
-    """PURE. What a segment directory is allowed to be reused for. Any difference wipes it."""
+def manifest_identity(sm, source_frames, rpu_frames, plan=None):
+    """PURE. What a segment directory is allowed to be reused for. Any difference wipes it.
+
+    The PLAN is part of the identity. seg0007 under one copy/encode split is a different range of
+    frames than seg0007 under another, so reusing files across a plan change would silently splice
+    two renders together — and every frame-count gate would still pass, because the totals would
+    still add up."""
     return {"schema": segmap.SCHEMA_VERSION,
             "fingerprint": sm.get("fingerprint"),
             "tier": sm.get("tier"),
             "source_frames": int(source_frames),
             "rpu_frames": int(rpu_frames),
-            "decisions": decisions_digest(sm)}
+            "decisions": decisions_digest(sm),
+            "plan": [[k, int(a), int(b)] for k, a, b in (plan or [])]}
 
 
 def plan_segments(cut_frames, total_frames, rate, seg_seconds=shots_mod.SEG_SECONDS):
@@ -216,6 +232,101 @@ def plan_segments(cut_frames, total_frames, rate, seg_seconds=shots_mod.SEG_SECO
     if prev < total_frames:
         out.append((prev, total_frames))
     return out
+
+
+def mask_spans(tracks):
+    """PURE. Merged [(start_frame, end_frame)] that any approved mask touches."""
+    spans = sorted((int(t["start_frame"]), int(t["end_frame"])) for t in tracks or [])
+    out = []
+    for a, b in spans:
+        if b <= a:
+            continue
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
+def _floor_kf(frame, keyframes):
+    """PURE. Largest keyframe <= frame, or 0."""
+    best = 0
+    for k in keyframes:
+        if k <= frame:
+            best = k
+        else:
+            break
+    return best
+
+
+def _ceil_kf(frame, keyframes, total_frames):
+    """PURE. Smallest keyframe >= frame, or the end of the film."""
+    for k in keyframes:
+        if k >= frame:
+            return k
+    return total_frames
+
+
+def plan_render(spans, keyframes, cut_frames, total_frames, rate,
+                seg_seconds=shots_mod.SEG_SECONDS, allow_copy=True):
+    """PURE. The ordered render plan: [("copy"|"encode", start_frame, end_frame)].
+
+    THE IDEA, and it is the difference between 20 minutes and six hours. Masking touches a few
+    percent of a film. Every frame outside a mask can be handed through as the source's own
+    packets — which is not merely faster but strictly BETTER, because re-encoding at CRF 16 changes
+    every pixel of a two-hour film in order to blacken a rectangle in four minutes of it. The stated
+    goal is to leave every unmasked pixel alone, and only a stream copy actually does that.
+
+    Measured on this machine 2026-09-23, 4K DV: copying 1,440 frames took 0.09 s, re-encoding them
+    183 s. The spliced output verified at 1,460/1,460 frames, 1,460/1,460 RPU frames, DV 8.1
+    present, and the mask landing on exactly the intended frame across the copy/encode boundary.
+
+    A copy region must BEGIN at a source keyframe, so each mask span is widened outward to the
+    keyframes around it; what remains between those widened regions is keyframe-aligned by
+    construction. Encode regions are then split at shot cuts near `seg_seconds` so a long one stays
+    resumable — encode boundaries need no keyframe, because a decode seek can start anywhere.
+
+    Falls back to re-encoding the whole film when there is no usable keyframe structure (empty
+    list, or a first keyframe that is not frame 0). That is always correct and merely slower, which
+    is the right direction for a fallback to fail in."""
+    if total_frames <= 0:
+        return []
+    if not allow_copy or not keyframes or keyframes[0] != 0:
+        return [("encode", 0, total_frames)]
+    if not spans:
+        return [("copy", 0, total_frames)]
+
+    regions = []
+    for a, b in spans:
+        lo = _floor_kf(a, keyframes)
+        hi = _ceil_kf(b, keyframes, total_frames)
+        if regions and lo <= regions[-1][1]:
+            regions[-1] = (regions[-1][0], max(regions[-1][1], hi))
+        else:
+            regions.append((lo, hi))
+
+    plan, prev = [], 0
+    for lo, hi in regions:
+        if lo > prev:
+            plan.append(("copy", prev, lo))
+        for a, b in _split_encode(lo, hi, cut_frames, rate, seg_seconds):
+            plan.append(("encode", a, b))
+        prev = hi
+    if prev < total_frames:
+        plan.append(("copy", prev, total_frames))
+    return plan
+
+
+def _split_encode(lo, hi, cut_frames, rate, seg_seconds):
+    """PURE. One encode region -> resumable sub-segments, cut at shot boundaries where possible."""
+    inner = [c for c in (cut_frames or []) if lo < c < hi]
+    subs = plan_segments(inner, hi - lo, rate, seg_seconds)
+    return [(lo + a, lo + b) for a, b in subs]
+
+
+def copy_frames_planned(plan):
+    """PURE. How many frames the plan hands through untouched — the headline number for a run."""
+    return sum(b - a for kind, a, b in plan or [] if kind == "copy")
 
 
 # ---- resumable segment directory ---------------------------------------------------------
@@ -298,6 +409,30 @@ def encode_segment(source, a, b, seg_rpu, out_hevc, rate, mask_filter,
     return True, "%d frames" % n
 
 
+def copy_segment(source, a, b, out_hevc, rate):
+    """Hand [a, b) through as the source's own packets. (ok, reason).
+
+    `a` must be a source keyframe; the planner guarantees it and the frame count verifies it. The
+    copy carries the source's in-band Dolby Vision RPU NALs with it, so these frames need no RPU
+    slice at all — which is also why the output's total RPU count still matches the source's."""
+    part = out_hevc + ".part"
+    cmd = render.build_seg_copy_command(versions.FFMPEG, source,
+                                        timing.copy_seek_seconds(a, rate) if a > 0 else None,
+                                        b - a, part)
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0 or not os.path.exists(part):
+        return False, "copy failed: %s" % (r.stderr or "").strip()[:300]
+    n = render.hevc_frame_count(part)
+    if n != b - a:
+        os.unlink(part)
+        # The overwhelmingly likely cause is a seek that landed on the previous keyframe, which
+        # produces a perfectly valid file of the wrong length and would otherwise ship.
+        return False, ("copied %d frames, expected %d — frame %d is not a source keyframe"
+                       % (n, b - a, a))
+    os.replace(part, out_hevc)
+    return True, "%d frames copied" % n
+
+
 def concat_segments(paths, out_path):
     """Byte-concatenate the segments.
 
@@ -314,8 +449,8 @@ def concat_segments(paths, out_path):
 
 # ---- the driver ---------------------------------------------------------------------------
 
-def run(map_path, source, out_dir=None, detections_path=None,
-        seg_seconds=shots_mod.SEG_SECONDS, upload_to=None):
+def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
+        upload_to=None, allow_copy=True):
     """Render one approved film. Returns (out_path, report). out_path is None on any failure."""
     t_start = time.time()
     report = {"map": map_path, "source": source, "stages": {}}
@@ -327,9 +462,13 @@ def run(map_path, source, out_dir=None, detections_path=None,
         return None, {"error": "refusing to render from %s — copy the film local first, this "
                                "decodes every frame" % source}
 
-    sm = segmap.load(map_path)
+    sm, load_why = segmap.load(map_path)
     if not sm:
-        return None, {"error": "could not load segment map %s" % map_path}
+        return None, {"error": "could not load segment map %s: %s" % (map_path, load_why)}
+    if load_why != "loaded":
+        # A map from an older schema still parses. Rendering from one would apply decisions whose
+        # meaning may have changed, so it is refused rather than migrated in the render path.
+        return None, {"error": "segment map needs migrating: %s" % load_why}
     ok, why = segmap.ready_for_pass2(sm)
     if not ok:
         return None, {"error": "not ready: %s" % why}
@@ -388,28 +527,22 @@ def run(map_path, source, out_dir=None, detections_path=None,
                                         time.time() - t0))
 
     # --- tracks ------------------------------------------------------------------------------
+    # THE MAP IS SELF-CONTAINED. Pass 2 reads the source and the map, and nothing else — no
+    # detections.json, no Pass 1 scratch. That is a requirement rather than a convenience: Pass 1
+    # deletes its 33 GB source and moves to the next film the moment it finishes, so anything the
+    # renderer might need later has to already be in the map.
     t0 = time.time()
-    detections = []
-    detections_path = detections_path or os.path.join(os.path.dirname(map_path) or ".",
-                                                      "..", "detections.json")
-    detections_path = os.path.normpath(detections_path)
     active = tuple(sm["media"].get("active_area") or
                    (sm["media"]["width"], sm["media"]["height"], 0, 0))
     stride = int((sm.get("extraction") or {}).get("stride") or 1)
-    if os.path.exists(detections_path):
-        with open(detections_path) as f:
-            doc = json.load(f)
-        w, h = int(sm["media"]["width"]), int(sm["media"]["height"])
-        detections = [(d["frame"], d["label"], d["score"],
-                       tracks_mod.to_active(tuple(d["box"]), w, h, active))
-                      for d in doc.get("detections") or []]
-    track_list = build_tracks(sm, detections, stride)
+    track_list = build_tracks(sm, stride)
     escalated = [t for t in track_list if t.get("escalated_to_blackout")]
+    observed = sum(len(m.get("observations") or []) for m in approved_visual(sm))
     report["stages"]["tracks"] = {"seconds": round(time.time() - t0, 1),
                                   "tracks": len(track_list), "blackouts": len(escalated),
-                                  "detections": len(detections)}
-    _say("tracks: %d track(s), %d escalated to blackout, from %d cached detections" %
-         (len(track_list), len(escalated), len(detections)))
+                                  "observations": observed}
+    _say("tracks: %d track(s), %d escalated to blackout, from %d recorded observation(s)" %
+         (len(track_list), len(escalated), observed))
     for t in escalated:
         _say("  blackout %s: %s" % (t.get("id"), t.get("escalation_reason")))
 
@@ -417,21 +550,42 @@ def run(map_path, source, out_dir=None, detections_path=None,
     # Re-derived from the CACHED scores, not re-detected: the whole storage layout
     # exists so a threshold change never re-runs anything.
     cut_frames = shots_mod.shot_cuts([(f, s) for f, s in (sm.get("cuts") or [])])
-    segments = plan_segments(cut_frames, total_frames, rate, seg_seconds)
+    t0 = time.time()
+    kf = probe.keyframes(source, rate, sm["media"].get("time_base") or "1/1000",
+                         vs.get("start_time") or 0) if allow_copy else []
+    spans = mask_spans(track_list)
+    plan = plan_render(spans, kf, cut_frames, total_frames, rate, seg_seconds, allow_copy)
+    copied = copy_frames_planned(plan)
+    report["stages"]["plan"] = {"seconds": round(time.time() - t0, 1), "keyframes": len(kf),
+                                "segments": len(plan), "copy_frames": copied,
+                                "encode_frames": total_frames - copied}
+    _say("keyframes: %d found in %.0fs" % (len(kf), time.time() - t0))
+
     segdir, reused = ensure_segdir(os.path.join(out_dir, "segments"),
-                                   manifest_identity(sm, total_frames, rpu_frames))
-    master_display, max_cll = render.source_mastering(source)
-    _say("segments: %d planned%s, cap %d Mbps, master-display %s" %
-         (len(segments), " (resuming)" if reused else "", VIDEO_CAP_MBPS,
-          "from source" if master_display != render.FALLBACK_MASTER_DISPLAY else "fallback"))
+                                   manifest_identity(sm, total_frames, rpu_frames, plan))
+    master_display, max_cll, md_from_source = render.source_mastering(source)
+    _say("plan: %d segment(s)%s — %d frames copied untouched (%.1f%%), %d re-encoded; "
+         "cap %d Mbps, master-display %s, max-cll %s" %
+         (len(plan), " (resuming)" if reused else "", copied,
+          100.0 * copied / total_frames, total_frames - copied, VIDEO_CAP_MBPS,
+          "read from source" if md_from_source else "FALLBACK (source carries none)",
+          max_cll or "none"))
 
     t0 = time.time()
     seg_paths = []
-    for i, (a, b) in enumerate(segments):
+    for i, (kind, a, b) in enumerate(plan):
         seg_hevc = os.path.join(segdir, "seg%04d.hevc" % i)
         seg_paths.append(seg_hevc)
         if os.path.exists(seg_hevc) and render.hevc_frame_count(seg_hevc) == b - a:
-            _say("  seg %d/%d [%d,%d) already done" % (i + 1, len(segments), a, b))
+            _say("  seg %d/%d %-6s [%d,%d) already done" % (i + 1, len(plan), kind, a, b))
+            continue
+        st = time.time()
+        if kind == "copy":
+            ok, why = copy_segment(source, a, b, seg_hevc, rate)
+            if not ok:
+                return None, {"error": "segment %d (copy): %s" % (i, why)}
+            _say("  seg %d/%d copy   [%d,%d) %d frames untouched, %.1fs" %
+                 (i + 1, len(plan), a, b, b - a, time.time() - st))
             continue
         seg_rpu = os.path.join(segdir, "seg%04d.rpu" % i)
         ok, why = slice_rpu(rpu, a, b, rpu_frames, seg_rpu)
@@ -439,15 +593,13 @@ def run(map_path, source, out_dir=None, detections_path=None,
             return None, {"error": "segment %d RPU: %s" % (i, why)}
         script = os.path.join(segdir, "seg%04d.sendcmd" % i)
         mask_filter, cmds = masks.build_mask_filter(track_list, active, rate, a, b, script)
-        st = time.time()
         ok, why = encode_segment(source, a, b, seg_rpu, seg_hevc, rate, mask_filter,
                                  master_display, max_cll)
         if not ok:
             return None, {"error": "segment %d: %s" % (i, why)}
-        _say("  seg %d/%d [%d,%d) %d frames, %d mask command(s), %.0fs" %
-             (i + 1, len(segments), a, b, b - a, len(cmds), time.time() - st))
-    report["stages"]["encode"] = {"seconds": round(time.time() - t0, 1),
-                                  "segments": len(segments)}
+        _say("  seg %d/%d encode [%d,%d) %d frames, %d mask command(s), %.0fs" %
+             (i + 1, len(plan), a, b, b - a, len(cmds), time.time() - st))
+    report["stages"]["encode"] = {"seconds": round(time.time() - t0, 1), "segments": len(plan)}
 
     bl = concat_segments(seg_paths, os.path.join(out_dir, "masked.hevc"))
     n = render.hevc_frame_count(bl)
@@ -492,6 +644,25 @@ def run(map_path, source, out_dir=None, detections_path=None,
     report["verify"] = why
     _say("verified: %s" % why)
 
+    # --- reclaim the intermediates -------------------------------------------------------------
+    # Only AFTER the gate. Until the output is verified these are the resumable work; once it is,
+    # they are two more copies of a 30 GB film on a laptop that holds one film at a time. The
+    # segments plus the concatenated elementary stream are about twice the source's size, so a
+    # five-film batch that kept them would fill the disk on film three.
+    freed = 0
+    for junk in (bl,):
+        if os.path.exists(junk):
+            freed += os.path.getsize(junk)
+            os.unlink(junk)
+    if os.path.isdir(segdir):
+        for name in os.listdir(segdir):
+            f = os.path.join(segdir, name)
+            if os.path.isfile(f):
+                freed += os.path.getsize(f)
+        shutil.rmtree(segdir, ignore_errors=True)
+    report["stages"]["cleanup"] = {"freed_bytes": freed}
+    _say("cleanup: %.1f GB of intermediates released" % (freed / 1e9))
+
     # --- sidecars ------------------------------------------------------------------------------
     # Written AFTER the gate, never before: a sidecar describing a file that was rejected is a
     # sidecar that outlives the reason it was wrong.
@@ -523,15 +694,18 @@ def main(argv=None):
     ap.add_argument("map", help="path to the film's segment map JSON")
     ap.add_argument("source", help="LOCAL path to the source film")
     ap.add_argument("--out", default=None)
-    ap.add_argument("--detections", default=None, help="Pass 1's detections.json")
     ap.add_argument("--seg-seconds", type=int, default=shots_mod.SEG_SECONDS)
+    ap.add_argument("--no-copy", action="store_true",
+                    help="re-encode every frame instead of copying the unmasked ones. Slower and "
+                         "lossier; use only if a player rejects the spliced stream")
     ap.add_argument("--upload", default=None,
                     help="remote directory to push the finished edition to (the ORIGINAL's own "
                          "directory — Plex groups editions by location)")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
 
-    out, report = run(a.map, a.source, a.out, a.detections, a.seg_seconds, a.upload)
+    out, report = run(a.map, a.source, a.out, a.seg_seconds, a.upload,
+                      allow_copy=not a.no_copy)
     if a.json:
         print(json.dumps(report, indent=1))
     elif out is None:

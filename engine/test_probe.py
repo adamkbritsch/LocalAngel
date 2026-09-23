@@ -147,5 +147,39 @@ class TestCommandBuilders(unittest.TestCase):
             self.assertEqual(cmd[0], "ffprobe")
 
 
+
+class KeyframeTests(unittest.TestCase):
+    """Keyframe discovery is what makes a stream copy possible, and a wrong frame number here
+    produces a valid file of the wrong length rather than an error."""
+
+    def test_the_command_asks_for_integer_pts_never_pts_time(self):
+        cmd = probe.build_keyframe_command("ffprobe", "/tmp/a.mkv")
+        self.assertIn("-skip_frame", cmd)
+        self.assertEqual(cmd[cmd.index("-skip_frame") + 1], "nokey")
+        self.assertIn("frame=pts", cmd)
+        self.assertNotIn("frame=pts_time", " ".join(cmd))
+
+    def test_pts_become_exact_frame_numbers(self):
+        # A real 4K DV file: keyframes every 1.001 s on a 1/1000 timebase at 24000/1001.
+        text = "0\n1001\n2002\n3003\n"
+        self.assertEqual(probe.parse_keyframes(text, "24000/1001", "1/1000"), [0, 24, 48, 72])
+
+    def test_blank_lines_are_not_read_as_frame_zero(self):
+        # csv=p=0 emits an empty line for a frame with no pts. Claiming a keyframe that is not
+        # there means a copy segment that silently starts in the wrong place.
+        self.assertEqual(probe.parse_keyframes("\n\n1001\n", "24000/1001", "1/1000"), [24])
+
+    def test_trailing_csv_fields_are_tolerated(self):
+        self.assertEqual(probe.parse_keyframes("1001,,,\n2002,,,\n", "24000/1001", "1/1000"),
+                         [24, 48])
+
+    def test_duplicates_collapse_and_output_is_sorted(self):
+        self.assertEqual(probe.parse_keyframes("2002\n0\n2002\n", "24000/1001", "1/1000"),
+                         [0, 48])
+
+    def test_garbage_yields_no_keyframes_rather_than_guesses(self):
+        self.assertEqual(probe.parse_keyframes("N/A\nnope\n", "24000/1001", "1/1000"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

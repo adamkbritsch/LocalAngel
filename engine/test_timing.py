@@ -117,12 +117,41 @@ class TestSeekSeconds(unittest.TestCase):
 
 
 class TestSendcmdSeconds(unittest.TestCase):
-    def test_is_segment_relative_because_ss_rebases_pts(self):
-        """-ss before -i rebases output pts to ~0, so a command for film-frame 1012 inside a
-        segment starting at film-frame 1000 must be timed as frame 12."""
+    def test_it_subtracts_exactly_what_was_seeked_by(self):
+        """`-ss` rebases the SEEK TARGET to 0, not the segment's first frame.
+
+        The seek target is itself a midpoint, half a frame before the first frame, so the whole
+        segment sits half a frame later than a naive `midpoint(frame - start)` assumes. Timing a
+        command that way aimed it at the PREVIOUS frame's pts, and sendcmd fires at the first frame
+        whose pts >= T — one frame early. Measured 2026-09-23 on a real render: a blackout meant for
+        frame 738 began at 737 while a box meant for 555 was exactly right, because Matroska's 1 ms
+        pts grid happened to round one below T and the other above."""
         got = timing.sendcmd_seconds(1012, NTSC, segment_start_frame=1000)
-        want = timing.frame_midpoint_seconds(12, NTSC)
-        self.assertEqual(got, want)
+        want = timing.frame_midpoint_seconds(1012, NTSC) - timing.seek_seconds(1000, NTSC)
+        self.assertAlmostEqual(got, want, places=12)
+
+    def test_a_seeked_segment_lands_on_the_frame_boundary_not_the_midpoint(self):
+        """With a seek the safe offset window is (-0.5, +0.5] frames and the rule returns 0.0 —
+        the centre. Measured: offset -0.5 fired one frame EARLY; -0.25, 0, +0.25, +0.5 were correct;
+        +0.75 fired one frame late."""
+        fps = 24000 / 1001.0
+        got = timing.sendcmd_seconds(738, NTSC, segment_start_frame=720)
+        self.assertAlmostEqual(got * fps - 18, 0.0, places=9)
+
+    def test_an_unseeked_segment_keeps_the_half_frame_midpoint(self):
+        """With no seek the window is (-1.0, 0.0] and the rule returns -0.5 — again the centre.
+        Measured: offset -0.5 and 0.0 correct, +0.25 one frame late."""
+        fps = 24000 / 1001.0
+        got = timing.sendcmd_seconds(18, NTSC, segment_start_frame=0)
+        self.assertAlmostEqual(got * fps - 18, -0.5, places=9)
+
+    def test_both_cases_sit_half_a_frame_from_either_edge_of_their_window(self):
+        """This is the property that makes it immune to the millisecond rounding that hid the bug:
+        in both cases the chosen timestamp has half a frame of slack on each side."""
+        fps = 24000 / 1001.0
+        seeked = timing.sendcmd_seconds(738, NTSC, 720) * fps - 18
+        plain = timing.sendcmd_seconds(18, NTSC, 0) * fps - 18
+        self.assertAlmostEqual(seeked - plain, 0.5, places=9)
 
     def test_first_frame_of_a_segment_is_zero(self):
         self.assertEqual(timing.sendcmd_seconds(1000, NTSC, segment_start_frame=1000), 0.0)

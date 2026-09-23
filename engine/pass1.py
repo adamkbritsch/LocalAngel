@@ -220,6 +220,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             mm["text"] = m["text"]
         if m.get("also"):
             mm["also"] = m["also"]
+        if m.get("observations"):
+            mm["observations"] = m["observations"]
         if m.get("shot_extended"):
             mm["shot_extended"] = True
         mm["peak_frame"] = (m.get("frames") or [m["start_frame"]])[0]

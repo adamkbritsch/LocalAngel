@@ -99,16 +99,35 @@ TIER_THRESHOLD = {"G": 2, "PG": 4, "PG-13": 4}
 # Per-class detection floors. nudenet hardcodes one 0.25 score threshold for all 18 classes pooled
 # into a single NMS call; a content filter needs the opposite — high recall on the few labels that
 # matter and no output at all on the rest.
+# MEASURED, not chosen. Every number below the first three comes from calibrate.py run on 6,756
+# frames of known-clean television (Phineas and Ferb, Brooklyn Nine-Nine, Parks and Recreation) and
+# 7,393 frames of a known-positive episode, 2026-09-23. The floor for each class is set just above
+# the median score of that class's false positives on the clean set, which is the point where the
+# bulk of them fall away.
+#
+# What the old floors cost, measured: 381 false positives = 56.39 per 1,000 clean frames, of which
+# FEMALE_BREAST_COVERED alone was 270 — 71% of every wrong card Adam would have had to dismiss.
+# Two of the worst were classes masked at EVERY tier: BUTTOCKS_EXPOSED (24) and
+# MALE_GENITALIA_EXPOSED (17), both firing on fully-clothed children's television.
+#
+# The three classes with no measurement keep their original permissive floors deliberately. They
+# never fired once on the clean set, so there is nothing to tune, and they are the highest-severity
+# classes in the table — the errors worth making there are false positives, which cost a dismissed
+# card, not misses, which cost the whole point of the tool.
+#
+# Re-derivable for free: raw per-frame detections are the durable artefact, so changing any number
+# here re-groups moments from cache and never re-runs inference.
 SCORE_FLOOR = {
-    "FEMALE_GENITALIA_EXPOSED": 0.15,
-    "MALE_GENITALIA_EXPOSED": 0.15,
-    "ANUS_EXPOSED": 0.15,
-    "FEMALE_BREAST_EXPOSED": 0.18,
-    "BUTTOCKS_EXPOSED": 0.18,
-    "FEMALE_GENITALIA_COVERED": 0.30,
-    "ANUS_COVERED": 0.30,
-    "FEMALE_BREAST_COVERED": 0.35,
-    "BUTTOCKS_COVERED": 0.35,
+    "FEMALE_GENITALIA_EXPOSED": 0.15,   # no clean-set firings — unmeasured, left permissive
+    "ANUS_EXPOSED": 0.15,               # no clean-set firings — unmeasured, left permissive
+    "ANUS_COVERED": 0.30,               # no clean-set firings — unmeasured, left permissive
+    "MALE_GENITALIA_EXPOSED": 0.36,     # was 0.15; 17 FPs, median 0.345
+    "BUTTOCKS_EXPOSED": 0.30,           # was 0.18; 24 FPs, median 0.285
+    "FEMALE_BREAST_EXPOSED": 0.24,      # was 0.18;  3 FPs, median 0.221
+    "FEMALE_GENITALIA_COVERED": 0.59,   # was 0.30;  2 FPs, median 0.574
+    "FEMALE_BREAST_COVERED": 0.50,      # was 0.35; 270 FPs, median 0.479 — the dominant source
+    "BUTTOCKS_COVERED": 0.43,           # was 0.35; 17 FPs, median 0.406
+    "FEET_EXPOSED": 0.45,               # was 0.40; 48 FPs, median 0.429 (severity 1, never masked)
 }
 DEFAULT_SCORE_FLOOR = 0.40      # everything else, including the anatomical labels
 

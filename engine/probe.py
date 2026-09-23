@@ -183,6 +183,47 @@ def rate_verdict(declared, frames, span):
 
 # ---- runners ----------------------------------------------------------------------------
 
+def build_keyframe_command(ffprobe, path):
+    """PURE. Integer pts of every keyframe, in display order.
+
+    `-skip_frame nokey` is what makes this affordable: it decodes nothing but IRAPs and measured
+    48.5x realtime on this machine, against a full decode. `frame=pts` asks for the INTEGER tick
+    count, never `pts_time` — the float is the declared-rate lie's favourite entry point."""
+    return [ffprobe, "-v", "error", "-select_streams", "v:0", "-skip_frame", "nokey",
+            "-show_entries", "frame=pts", "-of", "csv=p=0", path]
+
+
+def parse_keyframes(text, rate, time_base, start_time=0):
+    """PURE. ffprobe keyframe output -> sorted, de-duplicated keyframe FRAME numbers.
+
+    Blank lines are skipped rather than read as pts 0: with `-of csv=p=0` a frame whose pts is
+    unset emits an empty line, and treating that as frame 0 would claim a keyframe that is not
+    there — which for a stream copy means a segment that silently starts in the wrong place."""
+    import timing
+    out = set()
+    for line in str(text or "").splitlines():
+        field = line.split(",")[0].strip()
+        if not field.lstrip("-").isdigit():
+            continue
+        frame = timing.pts_to_frame(int(field), rate, time_base, start_time)
+        if frame is not None and frame >= 0:
+            out.add(int(frame))
+    return sorted(out)
+
+
+def keyframes(path, rate, time_base, start_time=0, ffprobe=FFPROBE, timeout=1800):
+    """Keyframe frame numbers for `path`, or [] on any failure.
+
+    [] must be read as "no copyable structure known", never as "no keyframes exist" — the caller
+    falls back to re-encoding everything, which is always correct and merely slower."""
+    try:
+        r = subprocess.run(build_keyframe_command(ffprobe, path),
+                           capture_output=True, text=True, timeout=timeout)
+    except (subprocess.SubprocessError, OSError):
+        return []
+    return parse_keyframes(r.stdout, rate, time_base, start_time)
+
+
 def probe(path, ffprobe=FFPROBE, timeout=120):
     """Full probe JSON as a dict, or {} on any failure."""
     try:

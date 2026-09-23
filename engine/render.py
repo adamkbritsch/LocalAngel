@@ -34,7 +34,13 @@ X265 = versions.X265
 DOVI_TOOL = versions.DOVI_TOOL
 MKVMERGE = versions.MKVMERGE
 
-X265_PRESET = "slow"
+# Visionary's measured setting for 4K10 on this exact machine, not a guess — quality is carried by
+# CRF plus a generous VBV rather than by preset. Measured here 2026-09-23 on a 4K DV clip:
+#   preset fast   7.88 fps  -> 5.8 h for a 115-minute film
+#   preset medium 6.70 fps  -> 6.9 h
+# `slow` was in this slot for one afternoon and was my own invention; it made the first end-to-end
+# render take 1,193 s for 61 seconds of video. Copying Visionary's proven number is the whole point.
+X265_PRESET = "fast"
 X265_CRF = 16
 AUDIO_BITRATE = "640k"          # E-AC3, the one filtered track (user-dictated)
 FALLBACK_MASTER_DISPLAY = "G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1)"
@@ -82,6 +88,25 @@ def build_seg_decode_command(ffmpeg, src, seek_seconds, frames, mask_filter=None
     if mask_filter:
         cmd += ["-vf", mask_filter]
     cmd += ["-pix_fmt", "yuv420p10le", "-strict", "-1", "-f", "yuv4mpegpipe", "-"]
+    return cmd
+
+
+def build_seg_copy_command(ffmpeg, src, copy_seek, frames, out_hevc):
+    """PURE. Copy `frames` packets of the source's own bitstream, starting at a keyframe.
+
+    No decode, no encode, no filter — the packets that come out are byte-for-byte the packets that
+    went in, carrying the source's own in-band Dolby Vision RPU NALs with them. Measured 2026-09-23:
+    copying 1,440 frames of 4K DV took 0.09 s against 183 s to re-encode them, and the spliced
+    result reported 1,460 of 1,460 RPU frames with DV 8.1 intact.
+
+    `copy_seek` MUST come from timing.copy_seek_seconds, not seek_seconds — ffmpeg copies from the
+    keyframe at or BEFORE the timestamp, so a decode-style midpoint starts a keyframe early and
+    yields a valid file of the wrong length (measured: 1,004 frames where 980 were asked for)."""
+    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
+    if copy_seek is not None:
+        cmd += ["-ss", "%.6f" % copy_seek]
+    cmd += ["-i", src, "-map", "0:v:0", "-c", "copy", "-frames:v", str(frames),
+            "-f", "hevc", out_hevc]
     return cmd
 
 
@@ -224,14 +249,19 @@ def build_mastering_probe_command(ffprobe, path):
 
 
 def source_mastering(path, ffprobe=FFPROBE):
-    """(master_display, max_cll) for x265, falling back to the constant when the source carries
-    no mastering block."""
+    """(master_display, max_cll, from_source) for x265.
+
+    `from_source` is returned rather than inferred by comparing against the constant, because a
+    BT.2020/1000-nit master IS the constant — the first real clip this ran on carried a mastering
+    block identical to the fallback, and a caller that compared strings reported "no mastering
+    metadata" about a file that had it (caught 2026-09-23). Provenance is a fact about where the
+    value came from, not about what it says."""
     try:
         r = subprocess.run(build_mastering_probe_command(ffprobe, path),
                            capture_output=True, text=True, timeout=120)
         doc = json.loads(r.stdout or "{}")
     except (subprocess.SubprocessError, OSError, ValueError):
-        return FALLBACK_MASTER_DISPLAY, None
+        return FALLBACK_MASTER_DISPLAY, None, False
     md = cll = None
     for frame in doc.get("frames") or []:
         for sd in frame.get("side_data_list") or []:
@@ -240,7 +270,7 @@ def source_mastering(path, ffprobe=FFPROBE):
                 md = md or mastering_to_x265(sd)
             elif "content light" in kind:
                 cll = cll or content_light_to_x265(sd)
-    return md or FALLBACK_MASTER_DISPLAY, cll
+    return (md or FALLBACK_MASTER_DISPLAY), cll, md is not None
 
 
 # ---- verification ----------------------------------------------------------------------

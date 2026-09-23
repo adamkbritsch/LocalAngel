@@ -65,45 +65,66 @@ class MuteSpanTests(unittest.TestCase):
 
 
 class SampleTests(unittest.TestCase):
-    def test_samples_are_filtered_by_label_and_span(self):
-        m = _m("a", "nudity", "BUTTOCKS_EXPOSED", 100, 200, "black_box")
-        dets = [(100, "BUTTOCKS_EXPOSED", 0.9, (0.1, 0.1, 0.2, 0.2)),
-                (112, "FEET_EXPOSED", 0.9, (0.5, 0.5, 0.1, 0.1)),     # wrong label
-                (300, "BUTTOCKS_EXPOSED", 0.9, (0.1, 0.1, 0.2, 0.2)),  # outside the span
-                (112, "BUTTOCKS_EXPOSED", 0.8, (0.11, 0.1, 0.2, 0.2))]
-        s = pass2.samples_for(m, dets)
-        self.assertEqual([f for f, _b in s], [100, 112])
+    def test_samples_come_from_the_moments_own_observations(self):
+        m = _m("a", "nudity", "BUTTOCKS_EXPOSED", 100, 200, "black_box",
+               observations=[[100, 0.1, 0.1, 0.2, 0.2], [112, 0.11, 0.1, 0.2, 0.2]])
+        self.assertEqual([f for f, _b in pass2.samples_for(m)], [100, 112])
 
-    def test_also_labels_join_the_same_track(self):
-        m = _m("a", "nudity", "FEMALE_BREAST_EXPOSED", 0, 100, "black_box",
-               also=["BELLY_EXPOSED"])
-        dets = [(0, "BELLY_EXPOSED", 0.7, (0.2, 0.4, 0.2, 0.2))]
-        self.assertEqual(len(pass2.samples_for(m, dets)), 1)
+    def test_observations_outside_the_span_are_dropped(self):
+        m = _m("a", "nudity", "X", 100, 200, "black_box",
+               observations=[[100, 0.1, 0.1, 0.2, 0.2], [300, 0.9, 0.9, 0.05, 0.05]])
+        self.assertEqual([f for f, _b in pass2.samples_for(m)], [100])
 
-    def test_multiple_boxes_on_one_frame_stay_together(self):
-        m = _m("a", "nudity", "X", 0, 100, "black_box")
-        dets = [(12, "X", 0.9, (0.1, 0.1, 0.1, 0.1)), (12, "X", 0.8, (0.6, 0.1, 0.1, 0.1))]
-        s = pass2.samples_for(m, dets)
+    def test_two_boxes_on_one_frame_stay_together(self):
+        m = _m("a", "nudity", "X", 0, 100, "black_box",
+               observations=[[12, 0.1, 0.1, 0.1, 0.1], [12, 0.6, 0.1, 0.1, 0.1]])
+        s = pass2.samples_for(m)
         self.assertEqual(len(s), 1)
         self.assertEqual(len(s[0][1]), 2)
+
+    def test_two_subjects_in_one_shot_do_not_share_boxes(self):
+        """The bug this field exists to prevent, live-caught 2026-09-23.
+
+        Two moments, same label, same frames, boxes at opposite sides of the picture. The old
+        label+span selection handed each moment BOTH boxes, and build_track unioned them into a
+        single full-width band — two people a room apart masked as one 3840-pixel rectangle, in a
+        file that passed every gate."""
+        left = _m("a", "nudity", "FEMALE_BREAST_COVERED", 555, 644, "black_box",
+                  observations=[[560, 0.00, 0.52, 0.20, 0.22], [572, 0.01, 0.52, 0.20, 0.22]])
+        right = _m("b", "nudity", "FEMALE_BREAST_COVERED", 555, 644, "black_box",
+                   observations=[[560, 0.70, 0.49, 0.20, 0.31], [572, 0.71, 0.49, 0.20, 0.31]])
+        sm = {"media": {"rate": "24000/1001"}, "moments": [left, right]}
+        ta, tb = pass2.build_tracks(sm, 12)
+        wa = max(k["w"] for k in ta["keyframes"])
+        wb = max(k["w"] for k in tb["keyframes"])
+        # 0.20 wide plus 35% padding per side is ~0.34; a union of both subjects would exceed 0.85.
+        self.assertLess(wa, 0.45, "left track swallowed the right subject")
+        self.assertLess(wb, 0.45, "right track swallowed the left subject")
+        # And they must still be on opposite sides.
+        self.assertLess(ta["keyframes"][0]["x"], 0.2)
+        self.assertGreater(tb["keyframes"][0]["x"], 0.5)
+
+    def test_a_moment_with_no_observations_yields_nothing_rather_than_guessing(self):
+        m = _m("a", "nudity", "X", 0, 100, "black_box")
+        self.assertEqual(pass2.samples_for(m), [])
 
 
 class TrackFallbackTests(unittest.TestCase):
     def test_blackout_decision_is_honoured_directly(self):
-        t = pass2.track_for(_m("a", "nudity", "X", 10, 20, "blackout"), [], "24/1", 12)
+        t = pass2.track_for(_m("a", "nudity", "X", 10, 20, "blackout"), "24/1", 12)
         self.assertTrue(t["escalated_to_blackout"])
         self.assertEqual(t["keyframes"], [])
 
     def test_box_with_no_detections_and_no_coarse_box_blacks_out(self):
         # The spec's rule: fall back to blackout where localisation is not real, NEVER to a guess.
-        t = pass2.track_for(_m("a", "nudity", "X", 10, 20, "black_box"), [], "24/1", 12)
+        t = pass2.track_for(_m("a", "nudity", "X", 10, 20, "black_box"), "24/1", 12)
         self.assertTrue(t["escalated_to_blackout"])
         self.assertIn("nothing was localised", t["escalation_reason"])
 
     def test_box_with_no_detections_falls_back_to_its_coarse_box(self):
         m = _m("a", "nudity", "X", 10, 30, "black_box",
                coarse_boxes=[(0.3, 0.3, 0.1, 0.1)], peak_frame=12)
-        t = pass2.track_for(m, [], "24/1", 12)
+        t = pass2.track_for(m, "24/1", 12)
         self.assertFalse(t["escalated_to_blackout"])
         self.assertTrue(t["keyframes"])
 
@@ -114,7 +135,7 @@ class TrackFallbackTests(unittest.TestCase):
                   "escalated_to_blackout": False}
         sm = {"media": {"rate": "24/1"},
               "moments": [_m("a", "nudity", "X", 10, 20, "black_box", tracks=edited)]}
-        out = pass2.build_tracks(sm, [], 12)
+        out = pass2.build_tracks(sm, 12)
         self.assertEqual(out[0]["keyframes"][0]["x"], 0.5)
 
 
@@ -171,6 +192,45 @@ class PlanTests(unittest.TestCase):
         segs = pass2.plan_segments([], 30000, "24/1", seg_seconds=300)
         self.assertEqual(segs[0][0], 0)
         self.assertEqual(segs[-1][1], 30000)
+
+
+class LoadContractTests(unittest.TestCase):
+    """segmap.load returns (map, reason). Unpacking it wrong crashed the driver on the first real
+    map it was pointed at — caught 2026-09-23, before any encode had been started."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.path = os.path.join(self.tmp, "m.json")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _write(self, doc):
+        with open(self.path, "w") as f:
+            json.dump(doc, f)
+
+    def test_a_missing_map_is_an_error_not_a_crash(self):
+        out, rep = pass2.run(os.path.join(self.tmp, "nope.json"), "/local/a.mkv")
+        self.assertIsNone(out)
+        self.assertIn("could not load", rep["error"])
+
+    def test_an_old_schema_is_refused_rather_than_rendered(self):
+        self._write({"fingerprint": "x", "schema": segmap.SCHEMA_VERSION + 99, "moments": []})
+        out, rep = pass2.run(self.path, "/local/a.mkv")
+        self.assertIsNone(out)
+        self.assertIn("migrating", rep["error"])
+
+    def test_an_undecided_map_is_refused_before_anything_is_probed(self):
+        self._write({"fingerprint": "x", "schema": segmap.SCHEMA_VERSION,
+                     "moments": [_m("a", "nudity", "X", 1, 2)]})
+        out, rep = pass2.run(self.path, "/local/a.mkv")
+        self.assertIsNone(out)
+        self.assertIn("undecided", rep["error"])
+
+    def test_a_network_source_is_refused_first_of_all(self):
+        out, rep = pass2.run(self.path, "/Volumes/Media/Movies/a.mkv")
+        self.assertIsNone(out)
+        self.assertIn("copy the film local first", rep["error"])
 
 
 class SegdirTests(unittest.TestCase):
@@ -238,6 +298,15 @@ class MasteringTests(unittest.TestCase):
                          "1000,400")
         self.assertIsNone(render.content_light_to_x265({"max_content": None}))
 
+    def test_provenance_is_reported_not_inferred_from_the_value(self):
+        """A BT.2020/1000-nit master IS the fallback constant, so comparing strings reports "no
+        mastering metadata" about a file that has it — which is exactly what the first real clip
+        did (caught 2026-09-23)."""
+        self.assertEqual(render.mastering_to_x265(self.SD), render.FALLBACK_MASTER_DISPLAY)
+        import inspect
+        src = inspect.getsource(render.source_mastering)
+        self.assertIn("md is not None", src)
+
     def test_probe_reads_frames_not_streams(self):
         cmd = render.build_mastering_probe_command("ffprobe", "/tmp/a.mkv")
         self.assertIn("-show_frames", cmd)
@@ -301,6 +370,140 @@ class EditionNameTests(unittest.TestCase):
         a = render.edition_name("A (2016).mkv", "G")
         b = render.edition_name("A (2016).mkv", "PG-13")
         self.assertNotEqual(a, b)
+
+
+
+class CopyPlanTests(unittest.TestCase):
+    """The copy/encode split. Measured 2026-09-23: copying 1,440 frames of 4K DV took 0.09 s
+    against 183 s to re-encode them, and the spliced file verified at 1,460/1,460 frames with
+    1,460/1,460 RPU frames and DV 8.1 present."""
+
+    KF = list(range(0, 1464, 24))          # keyframe every 24 frames, as measured on a real file
+    CUTS = list(range(100, 1460, 100))
+
+    def _plan(self, spans, **kw):
+        return pass2.plan_render(spans, kw.pop("kf", self.KF), self.CUTS, 1460, "24000/1001",
+                                 kw.pop("seg", 300), **kw)
+
+    def test_plan_tiles_the_film_with_no_gap_or_overlap(self):
+        plan = self._plan([(555, 644), (738, 912)])
+        self.assertEqual(plan[0][1], 0)
+        self.assertEqual(plan[-1][2], 1460)
+        for (_k, _a, b), (_k2, c, _d) in zip(plan, plan[1:]):
+            self.assertEqual(b, c)
+
+    def test_every_copy_region_begins_at_a_source_keyframe(self):
+        """The one hard requirement. ffmpeg copies from the keyframe at or before the seek, so a
+        copy starting off a keyframe yields a valid file of the WRONG LENGTH (measured: 1,004
+        frames where 980 were asked for)."""
+        for spans in ([(555, 644)], [(0, 30)], [(1450, 1460)], [(100, 200), (900, 1000)]):
+            for kind, a, _b in self._plan(spans):
+                if kind == "copy":
+                    self.assertIn(a, self.KF, "copy starting at %d is not a keyframe" % a)
+
+    def test_every_masked_frame_lands_inside_an_encode_region(self):
+        spans = [(555, 644), (738, 912)]
+        plan = self._plan(spans)
+        encoded = set()
+        for kind, a, b in plan:
+            if kind == "encode":
+                encoded.update(range(a, b))
+        for lo, hi in spans:
+            for f in range(lo, hi):
+                self.assertIn(f, encoded, "masked frame %d would have been copied" % f)
+
+    def test_no_masks_means_the_whole_film_is_copied(self):
+        self.assertEqual(self._plan([]), [("copy", 0, 1460)])
+
+    def test_a_mask_at_frame_zero_still_plans(self):
+        plan = self._plan([(0, 10)])
+        self.assertEqual(plan[0][0], "encode")
+        self.assertEqual(plan[0][1], 0)
+
+    def test_a_mask_at_the_very_end_reaches_the_last_frame(self):
+        plan = self._plan([(1455, 1460)])
+        self.assertEqual(plan[-1], ("encode", 1440, 1460))
+
+    def test_overlapping_expansions_merge_into_one_region(self):
+        # Two masks 12 frames apart share a keyframe interval and must not produce a zero-length
+        # copy between them.
+        plan = self._plan([(100, 110), (115, 130)])
+        self.assertFalse(any(b <= a for _k, a, b in plan))
+        self.assertEqual(len([1 for k, _a, _b in plan if k == "encode"]), 1)
+
+    def test_no_keyframes_falls_back_to_encoding_everything(self):
+        self.assertEqual(self._plan([(100, 200)], kf=[]), [("encode", 0, 1460)])
+
+    def test_a_first_keyframe_that_is_not_frame_zero_falls_back(self):
+        # The head could not be copied, and half-copying is not worth the special case.
+        self.assertEqual(self._plan([(100, 200)], kf=[12, 36, 60]), [("encode", 0, 1460)])
+
+    def test_allow_copy_false_encodes_everything(self):
+        self.assertEqual(self._plan([(100, 200)], allow_copy=False), [("encode", 0, 1460)])
+
+    def test_a_long_encode_region_is_split_for_resume(self):
+        plan = pass2.plan_render([(0, 1460)], self.KF, self.CUTS, 1460, "24000/1001", 10)
+        self.assertGreater(len([1 for k, _a, _b in plan if k == "encode"]), 2)
+        self.assertEqual(sum(b - a for _k, a, b in plan), 1460)
+
+    def test_copy_frames_planned_counts_only_copies(self):
+        plan = self._plan([(555, 644), (738, 912)])
+        self.assertEqual(pass2.copy_frames_planned(plan),
+                         sum(b - a for k, a, b in plan if k == "copy"))
+        self.assertGreater(pass2.copy_frames_planned(plan), 1000)
+
+    def test_the_plan_is_part_of_the_resume_identity(self):
+        """seg0007 under one split is a different frame range than under another. Reusing files
+        across a plan change would splice two renders and every frame-count gate would still pass."""
+        sm = {"fingerprint": "x", "tier": "PG", "moments": []}
+        a = pass2.manifest_identity(sm, 1460, 1460, [("copy", 0, 1460)])
+        b = pass2.manifest_identity(sm, 1460, 1460, [("encode", 0, 1460)])
+        self.assertNotEqual(a, b)
+
+
+class CopySeekTests(unittest.TestCase):
+    def test_a_copy_seeks_AFTER_the_keyframe_not_before_it(self):
+        """The one place the shared midpoint rule inverts. A decode seek wants a time inside
+        (pts(k-1), pts(k)]; a copy seek wants [pts(k), pts(next keyframe)). Measured: the decode
+        midpoint started the copy 24 frames early and produced a valid file of the wrong length."""
+        import timing
+        rate = "24000/1001"
+        exact = 480 * 1001 / 24000.0
+        self.assertLess(timing.seek_seconds(480, rate), exact)
+        self.assertGreater(timing.copy_seek_seconds(480, rate), exact)
+
+    def test_the_copy_seek_stays_inside_the_keyframe_interval(self):
+        import timing
+        rate, kf, nxt = "24000/1001", 480, 504
+        t = timing.copy_seek_seconds(kf, rate)
+        self.assertGreaterEqual(t, kf * 1001 / 24000.0)
+        self.assertLess(t, nxt * 1001 / 24000.0)
+
+    def test_frame_zero_needs_no_seek_at_all(self):
+        import inspect
+        self.assertIn("if a > 0 else None", inspect.getsource(pass2.copy_segment))
+
+    def test_the_copy_command_decodes_nothing(self):
+        cmd = render.build_seg_copy_command("ffmpeg", "in.mkv", 20.04, 980, "out.hevc")
+        self.assertEqual(cmd[cmd.index("-c") + 1], "copy")
+        self.assertNotIn("-vf", cmd)
+        self.assertNotIn("-pix_fmt", cmd)
+        self.assertEqual(cmd[cmd.index("-frames:v") + 1], "980")
+
+
+
+class CleanupOrderTests(unittest.TestCase):
+    def test_intermediates_are_released_only_after_the_gate(self):
+        """The segments are the resumable work until the output is verified, and about twice the
+        source's size afterwards. Deleting them before the gate would mean a failed verify had
+        nothing to resume from; keeping them after would fill the disk on film three of five."""
+        import inspect
+        src = inspect.getsource(pass2.run)
+        gate = src.index("render.verify_output")
+        wipe = src.index("shutil.rmtree(segdir")
+        self.assertLess(gate, wipe, "cleanup must come after the ship gate")
+        # And the rejection path unlinks the output rather than keeping a bad file.
+        self.assertIn("os.unlink(out_path)", src)
 
 
 if __name__ == "__main__":

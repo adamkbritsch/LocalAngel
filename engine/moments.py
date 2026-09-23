@@ -160,6 +160,15 @@ def group_detections(detections, shots, stride, tier="PG", propagate_to_shot=Tru
             "coarse_boxes": [pad_box(union_box(t["boxes"]))],
             "suggested_decision": nudity_labels.suggested_decision(t["label"], tier),
             "frames": list(t["frames"]),
+            # THE DURABLE ARTEFACT. This track's own per-frame boxes, not the union — Pass 2 builds
+            # its mask from these and must never re-derive the association from label and span.
+            # live-caught 2026-09-23: two subjects in one shot produce two moments with the SAME
+            # label over the SAME frames, so a label+span filter handed both moments every box and
+            # their union spanned the full frame width. Two people a room apart were masked as one
+            # 3840-pixel band, and nothing failed — the boxes were plausible and the area was under
+            # the blackout-escalation threshold.
+            "observations": [[int(f), round(b[0], 5), round(b[1], 5), round(b[2], 5),
+                              round(b[3], 5)] for f, b in zip(t["frames"], t["boxes"])],
             "shot_extended": bool(propagate_to_shot and
                                   (a, b) != (t["frames"][0], t["frames"][-1] + stride)),
         })
@@ -186,11 +195,19 @@ def merge_same_shot_labels(moments, min_iou=0.6):
             m["also"] = []
             out.append(m)
         else:
-            host.setdefault("also", []).append(m["label"])
+            # Only a DIFFERENT label is worth recording: "also FEMALE_BREAST_COVERED" on a
+            # FEMALE_BREAST_COVERED moment told Adam nothing and looked like a bug in review.
+            if m["label"] != host["label"] and m["label"] not in host.setdefault("also", []):
+                host["also"].append(m["label"])
             host["start_frame"] = min(host["start_frame"], m["start_frame"])
             host["end_frame"] = max(host["end_frame"], m["end_frame"])
             host["coarse_boxes"] = [union_box([host["coarse_boxes"][0], m["coarse_boxes"][0]])]
             host["frames"] = sorted(set(host.get("frames", []) + m.get("frames", [])))
+            # The observations merge too: these two moments were judged to be one subject, so their
+            # boxes belong in one track. Sorted by frame because densify assumes ascending order.
+            host["observations"] = sorted((host.get("observations") or []) +
+                                          (m.get("observations") or []),
+                                          key=lambda o: o[0])
     return sorted(out, key=lambda m: (m["start_frame"], m["label"]))
 
 

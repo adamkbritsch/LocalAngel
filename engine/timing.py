@@ -121,15 +121,70 @@ def seek_seconds(frame, rate):
     return frame_midpoint_seconds(frame, rate)
 
 
-def sendcmd_seconds(frame, rate, segment_start_frame=0):
-    """PURE. sendcmd timestamp that applies from `frame`, expressed SEGMENT-RELATIVE.
+def copy_seek_seconds(frame, rate):
+    """PURE. Input-seek timestamp for a STREAM COPY that must begin at keyframe `frame`.
 
-    `-ss` before `-i` rebases output pts to ~0, so a command inside a segment must be timed from
-    the segment's first frame, not from the film's."""
+    (frame + 0.5) / rate — the midpoint AFTER the frame, not before it. This is the one place the
+    shared midpoint rule inverts, and the asymmetry is real rather than stylistic:
+
+      - a DECODE seek wants a time inside (pts(k-1), pts(k)], because ffmpeg decodes from the
+        preceding keyframe and discards frames until the timestamp is reached;
+      - a COPY seek wants a time inside [pts(k), pts(next keyframe)), because ffmpeg copies from the
+        keyframe at or BEFORE the timestamp.
+
+    Measured 2026-09-23 on a 4K DV clip with keyframes every 24 frames: seeking a copy of frame 480
+    at the decode midpoint 19.999146 s produced 1,004 frames instead of 980 — it silently started at
+    keyframe 456, 24 frames early, and the output was a perfectly valid file of the wrong length.
+    19.999146 (before), 20.020000 (exact), 20.030427 (+1/4) and 20.040854 (+1/2) were all tested;
+    every value at or after the keyframe's own pts gave exactly 980.
+
+    Returns None for a negative frame; frame 0 needs no seek at all and the caller omits -ss."""
+    r = parse_rate(rate)
+    if r is None or frame < 0:
+        return None
+    return float((Fraction(int(frame)) + Fraction(1, 2)) / r)
+
+
+def sendcmd_seconds(frame, rate, segment_start_frame=0):
+    """PURE. sendcmd timestamp that applies from `frame`, in the seeked segment's own clock.
+
+    THE RULE: the frame's own midpoint timestamp MINUS the timestamp we seeked by. Both are
+    absolute times on the same clock, and rebasing is subtraction — nothing more.
+
+    This looked like it should be `frame_midpoint_seconds(frame - segment_start)`, and that was
+    wrong, and the way it was wrong is the reason this docstring is long. `-ss` before `-i` does not
+    rebase the segment's first frame to pts 0; it rebases the SEEK TARGET to 0. The seek target is
+    itself a midpoint, half a frame before the first frame, so the first frame lands at +0.5/fps and
+    every frame in the segment is half a frame later than the naive formula assumes. A command aimed
+    at frame k therefore landed exactly on frame k-1's pts, and `sendcmd` applies at the first frame
+    whose pts >= T — so it fired ONE FRAME EARLY.
+
+    Not always, which is what made it dangerous. Matroska stores pts on a 1 ms grid, so each frame's
+    real timestamp is its exact time rounded to a millisecond, and whether the early frame's rounded
+    pts landed above or below T depended on the frame number. In one render, measured 2026-09-23, a
+    box mask at frame 555 was exactly right while a blackout at frame 738 began at 737 — same code,
+    same helper, same film. Every frame-count gate passed. The only way to see it was to read the
+    pixels.
+
+    Measured offset windows for the firing frame, with a target 18 frames into a segment at
+    24000/1001, sweeping T = (rel + offset)/fps:
+
+        with a midpoint -ss    offset -0.5 fires EARLY; -0.25, 0.0, +0.25, +0.5 correct; +0.75 late
+        with no -ss at all     offset -0.5 and 0.0 correct; +0.25 late
+
+    The rule below returns offset 0.0 in the first case and -0.5 in the second — the centre of each
+    measured window, with half a frame of slack on either side, which is what makes it immune to the
+    millisecond rounding that hid the bug.
+
+    Frame 0 of an unseeked segment returns 0.0: there is no earlier frame to be ambiguous with."""
     rel = int(frame) - int(segment_start_frame)
     if rel <= 0:
         return 0.0
-    return frame_midpoint_seconds(rel, rate)
+    mine = frame_midpoint_seconds(int(frame), rate)
+    seeked = seek_seconds(int(segment_start_frame), rate)
+    if mine is None:
+        return None
+    return mine - (seeked or 0.0)
 
 
 def frames_to_seconds(frames, rate):

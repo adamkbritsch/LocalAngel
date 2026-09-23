@@ -167,5 +167,63 @@ class TestMergeSameShot(unittest.TestCase):
         self.assertEqual(len(moments.merge_same_shot_labels(ms)), 2)
 
 
+
+class ObservationTests(unittest.TestCase):
+    """Per-track observations are what Pass 2 renders from, so their association is load-bearing."""
+
+    SHOTS = [(0, 100), (100, 200)]
+
+    def test_two_subjects_in_one_shot_keep_separate_observations(self):
+        dets = []
+        for f in (0, 12, 24):
+            dets.append((f, "FEMALE_BREAST_COVERED", 0.8, (0.02, 0.5, 0.2, 0.25)))
+            dets.append((f, "FEMALE_BREAST_COVERED", 0.7, (0.70, 0.5, 0.2, 0.25)))
+        out = moments.group_detections(dets, self.SHOTS, 12, "G")
+        self.assertEqual(len(out), 2, "two separated subjects must be two moments")
+        for m in out:
+            xs = [o[1] for o in m["observations"]]
+            self.assertEqual(len(m["observations"]), 3)
+            self.assertLess(max(xs) - min(xs), 0.1, "one track's boxes must not span both subjects")
+        lefts = sorted(min(o[1] for o in m["observations"]) for m in out)
+        self.assertLess(lefts[0], 0.1)
+        self.assertGreater(lefts[1], 0.5)
+
+    def test_observations_carry_the_frame_and_the_box(self):
+        dets = [(0, "FEMALE_BREAST_COVERED", 0.8, (0.1, 0.2, 0.3, 0.4))]
+        out = moments.group_detections(dets, self.SHOTS, 12, "G")
+        self.assertEqual(out[0]["observations"], [[0, 0.1, 0.2, 0.3, 0.4]])
+
+    def test_observations_are_the_raw_boxes_not_the_padded_union(self):
+        # coarse_boxes is padded for display; observations must stay raw so tracks.build_track can
+        # merge, smooth and pad in its own order. Padding twice is how a mask grows without reason.
+        dets = [(0, "FEMALE_BREAST_COVERED", 0.8, (0.4, 0.4, 0.1, 0.1))]
+        out = moments.group_detections(dets, self.SHOTS, 12, "G")
+        self.assertEqual(out[0]["observations"][0][3], 0.1)
+        self.assertGreater(out[0]["coarse_boxes"][0][2], 0.1)
+
+    def test_merging_two_labels_concatenates_their_observations_in_frame_order(self):
+        a = {"category": "nudity", "label": "FEMALE_BREAST_EXPOSED", "start_frame": 0,
+             "end_frame": 100, "shot_id": 0, "severity": 4, "confidence": 0.9, "bucket": "review",
+             "sources": ["nudenet"], "coarse_boxes": [(0.3, 0.3, 0.2, 0.2)], "frames": [24],
+             "observations": [[24, 0.3, 0.3, 0.2, 0.2]], "suggested_decision": "black_box"}
+        b = dict(a, label="BELLY_EXPOSED", severity=1, confidence=0.5, frames=[0],
+                 observations=[[0, 0.31, 0.31, 0.2, 0.2]])
+        out = moments.merge_same_shot_labels([a, b])
+        self.assertEqual(len(out), 1)
+        self.assertEqual([o[0] for o in out[0]["observations"]], [0, 24])
+        self.assertEqual(out[0]["also"], ["BELLY_EXPOSED"])
+
+    def test_a_merge_never_records_the_hosts_own_label_as_also(self):
+        # "also FEMALE_BREAST_COVERED" on a FEMALE_BREAST_COVERED card told Adam nothing and read
+        # as a bug in review (seen on a real map 2026-09-23).
+        a = {"category": "nudity", "label": "FEMALE_BREAST_COVERED", "start_frame": 0,
+             "end_frame": 100, "shot_id": 0, "severity": 2, "confidence": 0.9, "bucket": "review",
+             "sources": ["nudenet"], "coarse_boxes": [(0.3, 0.3, 0.3, 0.3)], "frames": [24],
+             "observations": [[24, 0.3, 0.3, 0.3, 0.3]], "suggested_decision": "black_box"}
+        b = dict(a, confidence=0.6, frames=[36], observations=[[36, 0.31, 0.31, 0.3, 0.3]])
+        out = moments.merge_same_shot_labels([a, b])
+        self.assertEqual(out[0]["also"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
