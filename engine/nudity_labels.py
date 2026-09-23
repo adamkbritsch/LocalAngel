@@ -64,6 +64,31 @@ SEVERITY = {
     "ARMPITS_COVERED": 0,
 }
 
+# Label pairs that describe the SAME anatomy in mutually exclusive states. Per-class NMS keeps both
+# — live-caught 2026-09-23, it returned FACE_FEMALE and FACE_MALE on the IDENTICAL box (128,86,70,70)
+# — which would become two moments for one subject. Class-agnostic NMS (what nudenet does) avoids
+# that but lets a face suppress a body label we care about, which is the reason per-class NMS exists
+# at all. So: per-class NMS first, then suppress within these groups only.
+MUTUALLY_EXCLUSIVE = (
+    ("FACE_MALE", "FACE_FEMALE"),
+    ("FEMALE_BREAST_EXPOSED", "FEMALE_BREAST_COVERED"),
+    ("FEMALE_GENITALIA_EXPOSED", "FEMALE_GENITALIA_COVERED"),
+    ("BUTTOCKS_EXPOSED", "BUTTOCKS_COVERED"),
+    ("ANUS_EXPOSED", "ANUS_COVERED"),
+    ("BELLY_EXPOSED", "BELLY_COVERED"),
+    ("FEET_EXPOSED", "FEET_COVERED"),
+    ("ARMPITS_EXPOSED", "ARMPITS_COVERED"),
+)
+
+
+def exclusive_group(label):
+    """PURE. The mutually exclusive peers of `label`, including itself, or () if it has none."""
+    for group in MUTUALLY_EXCLUSIVE:
+        if label in group:
+            return group
+    return ()
+
+
 # Labels that mean "a person is here" — used to seed a crop or a fallback region, never flagged.
 PERSON_CONTEXT = ("FACE_FEMALE", "FACE_MALE", "BELLY_COVERED", "BELLY_EXPOSED",
                   "ARMPITS_COVERED", "ARMPITS_EXPOSED")

@@ -33,8 +33,9 @@ deliverable; sidecars are a QC instrument and an interchange format.
    A NEW risk surfaced in its place: **flash attention is ON by default in whisper.cpp 1.9.4 and
    silently zeroes every DTW timestamp** (`t_dtw = -1`, no warning at all). `-nfa` is mandatory and
    `asr.require_dtw` fails loudly if it is ever omitted.
-2. **NudeNet throughput on person crops is the one unmeasured number** in the whole throughput
-   table. CPU-only (its `providers` argument is dead code). Measured first in Phase 1.
+2. ~~NudeNet throughput on person crops~~ **MEASURED 2026-09-23, and it killed the crop design.**
+   See "Per-person crops are out" below. Whole-frame CoreML measured 35.6 ms/frame at 640 and
+   77.1 ms at 960 on a quiet machine.
 3. **Recall on out-of-focus background nudity.** The Vision half is now **verified working**
    (2026-09-23): `VNDetectHumanRectanglesRequest`, `VNDetectHumanBodyPoseRequest` and
    `VNGeneratePersonInstanceMaskRequest` all run from an ad-hoc-signed, non-GUI python subprocess
@@ -66,6 +67,35 @@ deliverable; sidecars are a QC instrument and an interchange format.
 - Whisper's behaviour on profanity, per risk 1.
 - The Radarr full-library pull is cached — how often does it need refreshing in practice?
 - Does the household actually want a `G` tier, or are `PG` and `PG-13` the real working set?
+
+## Per-person crops are out of Pass 1 (2026-09-23)
+
+The plan committed to Vision person-crops at native resolution. The underlying theory is CORRECT
+and the effect is large — recall is a clean monotone function of subject height in MODEL-INPUT
+pixels (reliable above ~32 px, coin-flip at ~21 px, dead below 12 px), and feeding the same pixels
+in a 640 window instead of the whole 4K frame took recall from 0/13 to 13/13 on subjects 65-95 px
+tall. Three measured findings killed it anyway:
+
+1. **Nothing can propose the crop where it pays.** Vision returns 0 humans at 70 px subject height
+   and 0 humans / 0 faces at 35 px — exactly the band where the crop wins. Seeding from a
+   whole-frame 640m pass is worse. Both winning crop conditions were centred on ground truth; they
+   were oracles, and the oracle is the whole problem.
+2. **A tight crop loses detections the whole frame already gets** — FACE_MALE 0/21,
+   FEMALE_BREAST_COVERED 0/14, FEET_COVERED 0/7 against whole-frame's 5/21, 4/14, 1/7. Those labels
+   need the body context the crop cuts away.
+3. **A crop costs full price.** 95% of per-frame cost is the fixed forward pass, so N crops cost
+   N x a whole frame.
+
+**Instead: whole frames at 960.** It is the cheaper lever, it applies everywhere rather than only
+where a proposer looked, and it is effectively FREE — Pass 1 is **extraction-bound** (27.4 min/film)
+not inference-bound (8 min at 640, 18 min at 960), so 960 hides entirely under extraction. Every
+agent assumed the opposite before the numbers came in.
+
+Vision is still used, just not to propose crops: person-instance masks remain the fallback masking
+region when something is detected but cannot be localised, and pose gives torso geometry.
+
+The crop idea moves to **Pass 2**, as an escalation on the small set of moments Pass 1 already
+flagged — there the proposer problem is gone, because Pass 1 has said where to look.
 
 ## Settled, do not re-litigate
 
