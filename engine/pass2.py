@@ -44,6 +44,7 @@ import probe
 import render
 import segmap
 import shots as shots_mod
+import sidecars
 import timing
 import tracks as tracks_mod
 import versions
@@ -313,7 +314,8 @@ def concat_segments(paths, out_path):
 
 # ---- the driver ---------------------------------------------------------------------------
 
-def run(map_path, source, out_dir=None, detections_path=None, seg_seconds=shots_mod.SEG_SECONDS):
+def run(map_path, source, out_dir=None, detections_path=None,
+        seg_seconds=shots_mod.SEG_SECONDS, upload_to=None):
     """Render one approved film. Returns (out_path, report). out_path is None on any failure."""
     t_start = time.time()
     report = {"map": map_path, "source": source, "stages": {}}
@@ -488,8 +490,31 @@ def run(map_path, source, out_dir=None, detections_path=None, seg_seconds=shots_
 
     report["output"] = out_path
     report["verify"] = why
-    report["total_seconds"] = round(time.time() - t_start, 1)
     _say("verified: %s" % why)
+
+    # --- sidecars ------------------------------------------------------------------------------
+    # Written AFTER the gate, never before: a sidecar describing a file that was rejected is a
+    # sidecar that outlives the reason it was wrong.
+    stem = os.path.splitext(out_path)[0]
+    side = {"ass": sidecars.write_ass(stem + ".ass", track_list, active, rate,
+                                      int(sm["media"]["width"]), int(sm["media"]["height"]))}
+    mutes = approved_mutes(sm)
+    if mutes:
+        side["edl"] = sidecars.write_edl(stem + ".edl", mutes, rate)
+    report["sidecars"] = side
+
+    # --- upload --------------------------------------------------------------------------------
+    if upload_to:
+        import transfer
+        t0 = time.time()
+        ok, remote, uwhy = transfer.upload(out_path, upload_to)
+        if not ok:
+            return None, {"error": "upload failed: %s" % uwhy, "output": out_path}
+        report["stages"]["upload"] = {"seconds": round(time.time() - t0, 1), "remote": remote,
+                                      "detail": uwhy}
+        _say("upload: %s" % uwhy)
+
+    report["total_seconds"] = round(time.time() - t_start, 1)
     return out_path, report
 
 
@@ -500,10 +525,13 @@ def main(argv=None):
     ap.add_argument("--out", default=None)
     ap.add_argument("--detections", default=None, help="Pass 1's detections.json")
     ap.add_argument("--seg-seconds", type=int, default=shots_mod.SEG_SECONDS)
+    ap.add_argument("--upload", default=None,
+                    help="remote directory to push the finished edition to (the ORIGINAL's own "
+                         "directory — Plex groups editions by location)")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
 
-    out, report = run(a.map, a.source, a.out, a.detections, a.seg_seconds)
+    out, report = run(a.map, a.source, a.out, a.detections, a.seg_seconds, a.upload)
     if a.json:
         print(json.dumps(report, indent=1))
     elif out is None:

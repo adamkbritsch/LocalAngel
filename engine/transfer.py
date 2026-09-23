@@ -1,0 +1,275 @@
+"""FTP to the NAS, ported from Visionary's transfer.py — deliberately without its destructive half.
+
+Visionary's module is the proven one: it has been moving 30 GB masters to this exact NAS for
+months, and every comment below records a failure it actually hit. What is NOT ported is
+`replace_original` and `delete_tree`. Visionary's job ends with the upscale standing in for the
+source, so overwriting an original is correct there. Discretion's first hard rule is that an
+original is never modified or overwritten — so the capability is absent rather than unused. A
+function that cannot be called cannot be called by mistake.
+
+Discretion only ever writes a NEW file: `<name> {edition-Filtered <tier>}.mkv`, into the directory
+the original already lives in, which is also what Plex's edition grouping requires.
+"""
+
+import ftplib
+import json
+import os
+
+CONFIG_FILE = os.path.expanduser("~/.discretion/config.json")
+
+# What smbftpd yields automatically (user gid 10 + umask 007) — Plex-readable with no chown.
+MEDIA_OWNER = "1000:10"
+TRANSFER_TIMEOUT = 300
+
+
+def _config():
+    try:
+        with open(CONFIG_FILE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def nas_hosts():
+    """The NAS host(s) to try IN ORDER — from env/config ONLY, no baked-in defaults.
+
+    A repo that ships someone's LAN address is a repo that quietly tries to reach it on a stranger's
+    machine. `DISCRETION_NAS_FTP_HOST` forces a single host; config `ftp_hosts` sets the list."""
+    forced = os.environ.get("DISCRETION_NAS_FTP_HOST") or _config().get("ftp_host")
+    if forced:
+        return [forced]
+    return list(_config().get("ftp_hosts") or [])
+
+
+def ftp_settings():
+    """Port/user/password from env first, then ~/.discretion/config.json. Never committed."""
+    c = _config()
+    return {"port": int(os.environ.get("DISCRETION_NAS_FTP_PORT") or c.get("ftp_port") or 21),
+            "user": os.environ.get("DISCRETION_NAS_FTP_USER") or c.get("ftp_user") or "",
+            "passwd": os.environ.get("DISCRETION_NAS_FTP_PASS") or c.get("ftp_pass") or ""}
+
+
+def to_wire(s):
+    """A path built from real Unicode -> the form connect()'s latin-1 encoding puts on the wire.
+
+    latin-1 round-trips any BYTE but cannot ENCODE above U+00FF, so one en dash in a path made
+    every command touching it raise UnicodeEncodeError and took down Visionary's whole state poll
+    (live-caught 2026-08-20). ASCII and already-wire strings pass through untouched."""
+    if not s or not isinstance(s, str):
+        return s
+    try:
+        s.encode("latin-1")
+        return s
+    except UnicodeEncodeError:
+        pass
+    for enc in ("utf-8", "gb18030"):
+        try:
+            return s.encode(enc).decode("latin-1")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            continue
+    return s
+
+
+def display_name(s):
+    """Human-readable form of a wire name, FOR DISPLAY ONLY.
+
+    NEVER feed this back into a path: RETR/STOR/SIZE need the exact wire bytes, and the disk's
+    clean UTF-8 name is not what smbftpd answers to."""
+    if not s or not isinstance(s, str):
+        return s
+    try:
+        b = s.encode("latin-1")
+    except UnicodeEncodeError:
+        return s
+    for enc in ("utf-8", "gb18030"):
+        try:
+            return b.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return s
+
+
+class _WireFTP(ftplib.FTP):
+    """FTP that can carry a path containing real Unicode. Everything else is unchanged."""
+
+    def putcmd(self, line):
+        super().putcmd(to_wire(line))
+
+
+def connect(timeout=15):
+    """Open an FTP connection, trying each host in order."""
+    s = ftp_settings()
+    hosts = nas_hosts()
+    if not hosts:
+        raise ftplib.error_perm(
+            "no NAS FTP host configured — set `ftp_host` (or `ftp_hosts`) in "
+            "~/.discretion/config.json, or export DISCRETION_NAS_FTP_HOST")
+    last = None
+    for host in hosts:
+        try:
+            ftp = _WireFTP()
+            # latin-1 decodes ANY byte 0-255 and round-trips it exactly, so a filename carrying a
+            # stray non-UTF-8 byte cannot crash a listing, and RETR/STOR still send the original
+            # bytes back. The default utf-8 raises on 0xa1.
+            ftp.encoding = "latin-1"
+            ftp.connect(host, s["port"], timeout=timeout)
+            ftp.login(s["user"], s["passwd"])
+            # ASK FOR UTF-8 EXPLICITLY. ftplib only sends this when its own encoding is utf-8, and
+            # ours is deliberately latin-1 — so Visionary never asked, smbftpd fell back to its
+            # legacy codepage and transcoded every non-ASCII filename to GB18030 on the wire. A
+            # name looked up by its real spelling then never matched, and one channel sat
+            # unprocessed for EIGHT DAYS reporting zero pending work (live-caught 2026-08-29).
+            try:
+                ftp.sendcmd("OPTS UTF8 ON")
+            except ftplib.all_errors:
+                pass
+            ftp.set_pasv(True)
+            return ftp
+        except ftplib.all_errors as e:
+            last = e
+    raise last or ftplib.error_temp("no FTP host reachable")
+
+
+def remote_size(ftp, path):
+    """Size in bytes, or None. None means UNKNOWN and must never be read as zero."""
+    try:
+        ftp.voidcmd("TYPE I")
+        return ftp.size(path)
+    except ftplib.all_errors:
+        return None
+
+
+def ftp_listdir(ftp, path):
+    """Entry basenames in one FTP dir (MLSD preferred, NLST fallback)."""
+    try:
+        return [n for n, _f in ftp.mlsd(path) if n not in (".", "..")]
+    except ftplib.all_errors:
+        try:
+            return [p.rsplit("/", 1)[-1] for p in ftp.nlst(path)]
+        except ftplib.all_errors:
+            return []
+
+
+def ftp_listdir_sized(ftp, path):
+    """[(basename, bytes)] — MLSD already carries the size fact, so a listing that had to happen
+    anyway also answers "how big is it" with no extra round trip."""
+    try:
+        out = []
+        for name, facts in ftp.mlsd(path):
+            if name in (".", ".."):
+                continue
+            try:
+                out.append((name, int(facts.get("size") or 0)))
+            except (TypeError, ValueError):
+                out.append((name, 0))
+        return out
+    except ftplib.all_errors:
+        return [(n, 0) for n in ftp_listdir(ftp, path)]
+
+
+class _Aborted(Exception):
+    """Raised from the transfer callback so a blocking RETR/STOR returns at once when the run is
+    stopped, instead of finishing a 30 GB file nobody is waiting for."""
+
+
+def download(remote_path, local_dir, timeout=None, on_progress=None, abort=None):
+    """Pull one film from the NAS. Returns (ok, local_path, reason).
+
+    The size verify is not optional. A dropped data connection can end RETR cleanly with a PARTIAL
+    file, and an unverified short download surfaces much later as a corrupt decode — Visionary shipped
+    an episode that way before this check existed."""
+    os.makedirs(local_dir, exist_ok=True)
+    local = os.path.join(local_dir, os.path.basename(remote_path))
+    try:
+        ftp = connect(timeout=timeout or TRANSFER_TIMEOUT)
+    except ftplib.all_errors as e:
+        return False, local, "FTP connect/login failed: %s" % e
+    try:
+        total = remote_size(ftp, remote_path)
+        done = [0]
+        with open(local, "wb") as f:
+            def _write(block):
+                if abort is not None and abort.is_set():
+                    raise _Aborted()
+                f.write(block)
+                done[0] += len(block)
+                if on_progress and total:
+                    on_progress(done[0], total)
+            ftp.retrbinary("RETR " + remote_path, _write)
+        lsz = os.path.getsize(local)
+        if total is None:
+            return False, local, "size unverifiable (SIZE failed); got %d bytes — rejecting" % lsz
+        if total != lsz:
+            return False, local, "PARTIAL download: remote %d != local %d bytes" % (total, lsz)
+        return True, local, "downloaded %d bytes (size-verified)" % lsz
+    except _Aborted:
+        return False, local, "aborted mid-download"
+    except ftplib.all_errors as e:
+        return False, local, "download failed: %s" % e
+    finally:
+        try:
+            ftp.quit()
+        except ftplib.all_errors:
+            pass
+
+
+def makedirs(ftp, remote_dir):
+    """mkdir -p over FTP: create each component, ignoring 'already exists'."""
+    cur = ""
+    for part in remote_dir.strip("/").split("/"):
+        cur += "/" + part
+        try:
+            ftp.mkd(cur)
+        except ftplib.all_errors:
+            pass
+
+
+def upload(local_file, remote_dir, timeout=None, on_progress=None, make_dirs=False):
+    """Push the filtered edition to the NAS. Returns (ok, remote_path, reason).
+
+    smbftpd writes it as uid 1000 / gid 10 (umask 007), which is Plex-readable with no chown.
+
+    The delete-before-STOR branch only ever touches THIS file's own target name, which by
+    construction carries `{edition-Filtered ...}` and therefore can never be an original."""
+    final = remote_dir.rstrip("/") + "/" + os.path.basename(local_file)
+    lsz = os.path.getsize(local_file)
+    try:
+        ftp = connect(timeout=timeout or TRANSFER_TIMEOUT)
+    except ftplib.all_errors as e:
+        return False, final, "FTP connect/login failed: %s" % e
+    try:
+        if make_dirs:
+            makedirs(ftp, remote_dir)
+        # ALREADY SHIPPED? An upload cut after its last byte leaves a complete file at the target;
+        # re-STORing it can be refused outright (553 on an existing file, observed live) and even
+        # when allowed it re-sends gigabytes for nothing. Presence-at-exact-size IS the same
+        # verification the fresh path requires below.
+        rs = remote_size(ftp, final)
+        if rs == lsz:
+            return True, final, "already on the NAS at %d bytes (size-verified) — STOR skipped" % lsz
+        if rs is not None:
+            try:
+                ftp.delete(final)
+            except ftplib.all_errors:
+                pass
+        done = [0]
+
+        def _sent(block):
+            done[0] += len(block)
+            if on_progress and lsz:
+                on_progress(done[0], lsz)
+        with open(local_file, "rb") as f:
+            ftp.storbinary("STOR " + final, f, callback=_sent)
+        rs = remote_size(ftp, final)
+        if rs is None:
+            return False, final, "upload size unverifiable (SIZE failed) — rejecting %d bytes" % lsz
+        if rs != lsz:
+            return False, final, "size mismatch after upload: remote %d != local %d" % (rs, lsz)
+        return True, final, "uploaded %d bytes (FTP -> owner %s)" % (lsz, MEDIA_OWNER)
+    except ftplib.all_errors as e:
+        return False, final, "upload failed: %s" % e
+    finally:
+        try:
+            ftp.quit()
+        except ftplib.all_errors:
+            pass
