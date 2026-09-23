@@ -1,0 +1,253 @@
+"""Ground truth: what is ACTUALLY in a film, recorded by hand, against which the detector is scored.
+
+Phase 4 exists this early for one reason: every threshold, padding and grouping change after this
+point is an opinion until it is measured, and the thing worth measuring is per-category RECALL —
+because a false positive costs Adam one keystroke and a miss costs the whole point of the tool.
+
+THE CENTRAL HONESTY PROBLEM, and the reason this file is not just a list of boxes. Nobody is going
+to hand-tag 165,000 frames of a feature film. So truth is always PARTIAL, and a harness that does
+not know which frames were examined will report every untagged frame as either a miss or a false
+positive — a number that looks like a measurement and is noise. `examined` therefore records the
+frame spans a human actually looked at, and every metric is computed only inside them. A film with
+no examined spans scores nothing at all rather than scoring zero.
+
+TWO PROVENANCES, kept distinct because they have different biases:
+
+  - `hand`: someone scrubbed the proxy and marked a region. Expensive and unbiased.
+  - `review`: imported from a submitted review, where each moment Adam confirmed becomes a truth
+    region. Nearly free, since the review has to happen anyway — but it can only contain what the
+    DETECTOR showed him, so recall measured against it is an upper bound and says nothing about what
+    Pass 1 never surfaced. The report prints the split rather than averaging it away, because
+    "96% recall" derived entirely from review-provenance truth means "96% of what we already found,
+    we found".
+
+Boxes are normalised to the ACTIVE PICTURE AREA, the same space moments and tracks use, so nothing
+has to be converted at comparison time — and a letterboxed film's truth does not silently drift
+against its detections.
+"""
+
+import json
+import os
+
+SCHEMA_VERSION = 1
+
+CATEGORIES = ("nudity", "violence", "sexual", "language")
+PROVENANCE = ("hand", "review")
+
+
+def new_truth(fingerprint, source_name, rate, total_frames, active_area=None):
+    """PURE. An empty truth file for one film."""
+    return {
+        "schema": SCHEMA_VERSION,
+        "fingerprint": fingerprint,
+        "source_name": source_name,
+        "rate": str(rate),
+        "total_frames": int(total_frames or 0),
+        "active_area": list(active_area) if active_area else None,
+        # Frame spans a human actually examined. Metrics live only inside these.
+        "examined": [],
+        "regions": [],
+        "created": None,
+        "updated": None,
+    }
+
+
+def new_region(rid, category, start_frame, end_frame, label=None, boxes=None,
+               provenance="hand", note=""):
+    """PURE. One thing that is really there, over a frame span.
+
+    `boxes` is [[frame, x, y, w, h], ...] — sparse, in active-area coordinates, interpolated
+    linearly between entries by the metrics. An empty list means "present but not localised", which
+    is a legitimate and important kind of truth: it is exactly what a blackout is the right answer
+    for, and scoring it as if a box had been given would punish the correct behaviour."""
+    return {
+        "id": rid,
+        "category": category,
+        "label": label,
+        "start_frame": int(start_frame),
+        "end_frame": int(end_frame),
+        "boxes": [[int(b[0])] + [round(float(v), 5) for v in b[1:5]] for b in (boxes or [])],
+        "provenance": provenance if provenance in PROVENANCE else "hand",
+        "note": note or "",
+    }
+
+
+# ---- examined spans -------------------------------------------------------------------------
+
+def merge_spans(spans):
+    """PURE. Sorted, non-overlapping [(a, b)]. Half-open, like every frame range in the project."""
+    out = []
+    for a, b in sorted((int(x[0]), int(x[1])) for x in spans or []):
+        if b <= a:
+            continue
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
+def add_examined(truth, a, b):
+    """Mutates. Record that frames [a, b) were looked at."""
+    truth["examined"] = [list(s) for s in merge_spans((truth.get("examined") or []) + [[a, b]])]
+    return truth["examined"]
+
+
+def examined_frames(truth):
+    """PURE. How many frames a human actually examined."""
+    return sum(b - a for a, b in merge_spans(truth.get("examined") or []))
+
+
+def inside_examined(truth, start_frame, end_frame):
+    """PURE. The part of [start, end) that was examined, as spans.
+
+    Used to clip both truth and detections before anything is counted — a detection half outside the
+    examined region is judged only on the half that can be judged."""
+    out = []
+    for a, b in merge_spans(truth.get("examined") or []):
+        lo, hi = max(a, int(start_frame)), min(b, int(end_frame))
+        if hi > lo:
+            out.append((lo, hi))
+    return out
+
+
+def overlaps_examined(truth, start_frame, end_frame):
+    """PURE. Did any examined frame fall inside this span?"""
+    return bool(inside_examined(truth, start_frame, end_frame))
+
+
+# ---- geometry over time ---------------------------------------------------------------------
+
+def box_at(boxes, frame):
+    """PURE. The region's box on `frame`, linearly interpolated, or None if it has none.
+
+    Before the first box and after the last, the nearest box is held — a hand-tagger marks the box
+    where it is clearest, not on every frame, and extending the nearest one is the reading that
+    matches what they meant."""
+    rows = sorted(boxes or [], key=lambda b: int(b[0]))
+    if not rows:
+        return None
+    if frame <= int(rows[0][0]):
+        return tuple(float(v) for v in rows[0][1:5])
+    if frame >= int(rows[-1][0]):
+        return tuple(float(v) for v in rows[-1][1:5])
+    lo = max((r for r in rows if int(r[0]) <= frame), key=lambda r: int(r[0]))
+    hi = min((r for r in rows if int(r[0]) > frame), key=lambda r: int(r[0]))
+    span = int(hi[0]) - int(lo[0])
+    t = 0.0 if span <= 0 else (frame - int(lo[0])) / float(span)
+    return tuple(float(a) + t * (float(b) - float(a))
+                 for a, b in zip(lo[1:5], hi[1:5]))
+
+
+def intersect_area(a, b):
+    """PURE. Area of the intersection of two normalised (x, y, w, h) boxes."""
+    if not a or not b:
+        return 0.0
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    ix = max(0.0, min(ax + aw, bx + bw) - max(ax, bx))
+    iy = max(0.0, min(ay + ah, by + bh) - max(ay, by))
+    return ix * iy
+
+
+def box_area(b):
+    """PURE."""
+    return float(b[2]) * float(b[3]) if b else 0.0
+
+
+def frame_overlap(a0, a1, b0, b1):
+    """PURE. Number of frames two half-open ranges share."""
+    return max(0, min(int(a1), int(b1)) - max(int(a0), int(b0)))
+
+
+# ---- import from a reviewed map --------------------------------------------------------------
+
+REVIEW_COUNTS = ("black_box", "blackout", "mute", "bleep", "skip")
+
+
+def from_segmap(sm, rid_prefix="r"):
+    """PURE. (truth, stats) — a reviewed segment map turned into truth, provenance `review`.
+
+    Every moment Adam decided as counting becomes a region; every moment he marked `doesnt_count`
+    becomes an EXAMINED span with no region, which is just as informative — it says "a human looked
+    here and there was nothing to mask", and that is what makes a false positive measurable.
+
+    The bias is structural and is recorded rather than hidden: this can only contain what the
+    detector put in front of him, so recall against it cannot see anything Pass 1 never surfaced.
+    `evaluate` prints the provenance split for exactly that reason."""
+    media = sm.get("media") or {}
+    truth = new_truth(sm.get("fingerprint"), sm.get("source_name"), media.get("rate"),
+                      media.get("total_frames"), media.get("active_area"))
+    counted = ignored = 0
+    for i, m in enumerate(sorted(sm.get("moments") or [],
+                                 key=lambda x: (int(x["start_frame"]), str(x.get("id"))))):
+        decision = m.get("decision", "pending")
+        if decision == "pending":
+            continue
+        add_examined(truth, int(m["start_frame"]), int(m["end_frame"]))
+        if decision not in REVIEW_COUNTS:
+            ignored += 1
+            continue
+        counted += 1
+        boxes = [[int(row[0])] + list(row[1:5]) for row in (m.get("observations") or [])]
+        if not boxes and m.get("coarse_boxes"):
+            peak = int(m.get("peak_frame", m["start_frame"]))
+            boxes = [[peak] + list(m["coarse_boxes"][0])]
+        truth["regions"].append(new_region(
+            "%s%04d" % (rid_prefix, i), m.get("category"), m["start_frame"], m["end_frame"],
+            label=m.get("label"), boxes=boxes, provenance="review",
+            note="imported from a submitted review (decision %s)" % decision))
+    return truth, {"counted": counted, "ignored": ignored,
+                   "examined_frames": examined_frames(truth)}
+
+
+# ---- persistence ----------------------------------------------------------------------------
+
+def truth_path(truth_dir, fingerprint):
+    """PURE. Keyed by content fingerprint, so a rename or a move does not orphan it."""
+    return os.path.join(truth_dir, "%s.json" % fingerprint)
+
+
+def save(truth, path, now=None):
+    """Atomic. A half-written truth file would silently change every number measured against it."""
+    truth["schema"] = SCHEMA_VERSION
+    truth["updated"] = now or truth.get("updated")
+    truth["created"] = truth.get("created") or truth["updated"]
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".part"
+    with open(tmp, "w") as f:
+        json.dump(truth, f, indent=1, sort_keys=True)
+    os.replace(tmp, path)
+    return path
+
+
+def load(path):
+    """(truth, reason). None on anything unreadable — never a partial truth."""
+    try:
+        with open(path) as f:
+            doc = json.load(f)
+    except (OSError, ValueError) as e:
+        return None, "unreadable: %s" % e
+    if not isinstance(doc, dict) or "fingerprint" not in doc:
+        return None, "not a truth file"
+    if doc.get("schema") != SCHEMA_VERSION:
+        return doc, "schema %s (expected %s) — migrate before scoring" % (doc.get("schema"),
+                                                                         SCHEMA_VERSION)
+    return doc, "loaded"
+
+
+def merge(base, other):
+    """PURE. Two truth files for the same film, combined.
+
+    Hand-tagging one span at a time and importing a review are both partial, and neither should
+    overwrite the other. Regions are concatenated (they are observations, not assertions about what
+    is absent) and examined spans are unioned."""
+    if base.get("fingerprint") != other.get("fingerprint"):
+        return None
+    out = dict(base)
+    out["examined"] = [list(s) for s in merge_spans((base.get("examined") or []) +
+                                                    (other.get("examined") or []))]
+    seen = {r["id"] for r in base.get("regions") or []}
+    extra = [r for r in other.get("regions") or [] if r["id"] not in seen]
+    out["regions"] = list(base.get("regions") or []) + extra
+    return out

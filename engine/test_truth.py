@@ -1,0 +1,195 @@
+"""The ground-truth model. Its whole job is to make a number honest, so the tests are about the
+ways a number here can quietly stop being one."""
+
+import json
+import os
+import shutil
+import tempfile
+import unittest
+
+import truth
+
+
+class SpanTests(unittest.TestCase):
+    def test_spans_merge_and_sort(self):
+        self.assertEqual(truth.merge_spans([[100, 200], [0, 50], [150, 300]]),
+                         [(0, 50), (100, 300)])
+
+    def test_touching_spans_merge(self):
+        self.assertEqual(truth.merge_spans([[0, 100], [100, 200]]), [(0, 200)])
+
+    def test_empty_and_inverted_spans_are_dropped(self):
+        self.assertEqual(truth.merge_spans([[10, 10], [50, 20]]), [])
+
+    def test_examined_frames_counts_the_union_not_the_sum(self):
+        t = truth.new_truth("f", "a.mkv", "24/1", 1000)
+        truth.add_examined(t, 0, 100)
+        truth.add_examined(t, 50, 150)
+        self.assertEqual(truth.examined_frames(t), 150)
+
+
+class ExaminedGateTests(unittest.TestCase):
+    """The central honesty property: a frame nobody looked at scores nothing, in either direction."""
+
+    def setUp(self):
+        self.t = truth.new_truth("f", "a.mkv", "24/1", 10000)
+        truth.add_examined(self.t, 1000, 2000)
+
+    def test_a_span_entirely_outside_is_not_scored(self):
+        self.assertFalse(truth.overlaps_examined(self.t, 5000, 6000))
+        self.assertEqual(truth.inside_examined(self.t, 5000, 6000), [])
+
+    def test_a_span_partly_inside_is_clipped_to_what_can_be_judged(self):
+        self.assertEqual(truth.inside_examined(self.t, 1900, 2500), [(1900, 2000)])
+
+    def test_a_film_with_nothing_examined_scores_nothing(self):
+        empty = truth.new_truth("f", "a.mkv", "24/1", 10000)
+        self.assertEqual(truth.examined_frames(empty), 0)
+        self.assertFalse(truth.overlaps_examined(empty, 0, 10000))
+
+
+class BoxInterpolationTests(unittest.TestCase):
+    BOXES = [[100, 0.1, 0.1, 0.2, 0.2], [200, 0.5, 0.1, 0.2, 0.2]]
+
+    def test_between_boxes_it_interpolates(self):
+        b = truth.box_at(self.BOXES, 150)
+        self.assertAlmostEqual(b[0], 0.3, places=6)
+
+    def test_before_the_first_box_the_first_is_held(self):
+        """A hand-tagger marks the box where it is clearest, not on every frame; extending the
+        nearest one is the reading that matches what they meant."""
+        self.assertEqual(truth.box_at(self.BOXES, 0)[0], 0.1)
+
+    def test_after_the_last_box_the_last_is_held(self):
+        self.assertEqual(truth.box_at(self.BOXES, 9999)[0], 0.5)
+
+    def test_no_boxes_means_no_box_not_a_zero_box(self):
+        """Present-but-unlocalised is a legitimate kind of truth — it is what blackout is for — and
+        a (0,0,0,0) box would score the correct answer as a total miss."""
+        self.assertIsNone(truth.box_at([], 100))
+
+    def test_out_of_order_boxes_are_sorted(self):
+        b = truth.box_at(list(reversed(self.BOXES)), 150)
+        self.assertAlmostEqual(b[0], 0.3, places=6)
+
+
+class GeometryTests(unittest.TestCase):
+    def test_intersection_area(self):
+        self.assertAlmostEqual(truth.intersect_area((0, 0, 0.5, 0.5), (0.25, 0.25, 0.5, 0.5)),
+                               0.0625, places=6)
+
+    def test_disjoint_boxes_have_no_intersection(self):
+        self.assertEqual(truth.intersect_area((0, 0, 0.1, 0.1), (0.9, 0.9, 0.1, 0.1)), 0.0)
+
+    def test_a_missing_box_intersects_nothing(self):
+        self.assertEqual(truth.intersect_area(None, (0, 0, 1, 1)), 0.0)
+
+    def test_frame_overlap_is_half_open(self):
+        self.assertEqual(truth.frame_overlap(0, 100, 100, 200), 0)
+        self.assertEqual(truth.frame_overlap(0, 100, 99, 200), 1)
+
+
+class FromSegmapTests(unittest.TestCase):
+    def _sm(self, decisions):
+        return {"fingerprint": "f", "source_name": "a.mkv",
+                "media": {"rate": "24/1", "total_frames": 5000, "active_area": [3840, 2160, 0, 0]},
+                "moments": [
+                    {"id": "m0", "category": "nudity", "label": "X", "start_frame": 100,
+                     "end_frame": 200, "decision": decisions[0],
+                     "observations": [[112, 0.1, 0.1, 0.2, 0.2]], "coarse_boxes": []},
+                    {"id": "m1", "category": "nudity", "label": "Y", "start_frame": 300,
+                     "end_frame": 400, "decision": decisions[1],
+                     "observations": [], "coarse_boxes": [[0.4, 0.4, 0.1, 0.1]],
+                     "peak_frame": 312},
+                    {"id": "m2", "category": "language", "label": "profanity",
+                     "start_frame": 900, "end_frame": 910, "decision": decisions[2],
+                     "observations": [], "coarse_boxes": []}]}
+
+    def test_counted_decisions_become_regions(self):
+        t, stats = truth.from_segmap(self._sm(["black_box", "blackout", "mute"]))
+        self.assertEqual(stats["counted"], 3)
+        self.assertEqual(len(t["regions"]), 3)
+        self.assertTrue(all(r["provenance"] == "review" for r in t["regions"]))
+
+    def test_doesnt_count_becomes_an_examined_span_with_no_region(self):
+        """Just as informative: a human looked here and there was nothing to mask, which is what
+        makes a false positive measurable at all."""
+        t, stats = truth.from_segmap(self._sm(["doesnt_count", "doesnt_count", "doesnt_count"]))
+        self.assertEqual(stats["counted"], 0)
+        self.assertEqual(stats["ignored"], 3)
+        self.assertEqual(t["regions"], [])
+        self.assertTrue(truth.overlaps_examined(t, 100, 200))
+
+    def test_pending_moments_are_not_examined(self):
+        t, _s = truth.from_segmap(self._sm(["pending", "pending", "pending"]))
+        self.assertEqual(truth.examined_frames(t), 0)
+
+    def test_observations_become_the_boxes(self):
+        t, _s = truth.from_segmap(self._sm(["black_box", "doesnt_count", "doesnt_count"]))
+        self.assertEqual(t["regions"][0]["boxes"], [[112, 0.1, 0.1, 0.2, 0.2]])
+
+    def test_a_moment_with_only_a_coarse_box_uses_it_at_the_peak_frame(self):
+        t, _s = truth.from_segmap(self._sm(["doesnt_count", "black_box", "doesnt_count"]))
+        self.assertEqual(t["regions"][0]["boxes"], [[312, 0.4, 0.4, 0.1, 0.1]])
+
+
+class PersistenceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_round_trip(self):
+        t = truth.new_truth("abc", "a.mkv", "24000/1001", 1000)
+        truth.add_examined(t, 0, 500)
+        t["regions"].append(truth.new_region("h0001", "nudity", 10, 20))
+        p = truth.truth_path(self.tmp, "abc")
+        truth.save(t, p, now="2026-09-23T00:00:00Z")
+        back, why = truth.load(p)
+        self.assertEqual(why, "loaded")
+        self.assertEqual(back["regions"][0]["id"], "h0001")
+        self.assertEqual(back["examined"], [[0, 500]])
+
+    def test_a_truncated_file_is_none_not_a_partial_truth(self):
+        p = os.path.join(self.tmp, "x.json")
+        with open(p, "w") as f:
+            f.write("{truncated")
+        doc, why = truth.load(p)
+        self.assertIsNone(doc)
+        self.assertIn("unreadable", why)
+
+    def test_a_foreign_json_is_rejected(self):
+        p = os.path.join(self.tmp, "x.json")
+        with open(p, "w") as f:
+            json.dump({"hello": 1}, f)
+        self.assertIsNone(truth.load(p)[0])
+
+    def test_saving_is_atomic(self):
+        import inspect
+        self.assertIn("os.replace", inspect.getsource(truth.save))
+
+
+class MergeTests(unittest.TestCase):
+    def _t(self, rid, span):
+        t = truth.new_truth("f", "a.mkv", "24/1", 1000)
+        truth.add_examined(t, *span)
+        t["regions"].append(truth.new_region(rid, "nudity", span[0], span[1]))
+        return t
+
+    def test_regions_concatenate_and_spans_union(self):
+        m = truth.merge(self._t("a", (0, 100)), self._t("b", (200, 300)))
+        self.assertEqual([r["id"] for r in m["regions"]], ["a", "b"])
+        self.assertEqual(m["examined"], [[0, 100], [200, 300]])
+
+    def test_a_duplicate_id_is_not_added_twice(self):
+        m = truth.merge(self._t("a", (0, 100)), self._t("a", (0, 100)))
+        self.assertEqual(len(m["regions"]), 1)
+
+    def test_two_different_films_do_not_merge(self):
+        other = truth.new_truth("OTHER", "b.mkv", "24/1", 1000)
+        self.assertIsNone(truth.merge(self._t("a", (0, 100)), other))
+
+
+if __name__ == "__main__":
+    unittest.main()
