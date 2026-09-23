@@ -15,6 +15,19 @@ Visionary is fully automatic. Discretion is not: Adam hand-picks at most **5 fil
 review step sits in the middle of the pipeline. Pass 1 drains the whole queue, then review opens;
 submitting one film's review starts its Pass 2 while he reviews the next.
 
+## Working with NAS media
+
+**Copy a file locally before testing it, and delete it when the test is done.** Never point a
+decode at `/Volumes/...` directly. Measured 2026-09-23: extracting frames from a 29 GB 4K Dolby
+Vision episode over SMB produced **35 frames in 13 minutes** against ~7,400 expected — a 40-hour
+run — while a straight `cp` of the same file moves at tens of MB/s and the local decode then runs
+at full speed. Random-access decode over SMB is not the same workload as a sequential read, and
+the sequential number is not a guide to it.
+
+This is also the shape the pipeline itself uses (download -> process -> upload -> cleanup), so a
+test that copies first is testing what production does. Delete afterwards: the laptop holds one
+film at a time by design, and a 29 GB leftover per test fills 740 GB quickly.
+
 ## Hard rules (do NOT)
 
 - **Never modify or overwrite an original media file.** Every output is a new file or a sidecar.
