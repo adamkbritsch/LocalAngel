@@ -217,7 +217,10 @@ def uncertainty_order(scores):
     This is what replaces zero-shot prompt ranking for deciding which frames Adam labels next, and
     it is a better question to ask: the most informative frame is the one the current probe cannot
     call, not the one a sentence happened to match."""
-    return [i for i, _d in sorted(((i, abs(float(s) - 0.5)) for i, s in enumerate(scores or [])),
+    # `scores` arrives from linearhead.score, which returns a numpy array — so this must never be
+    # `scores or []`, whose truthiness raises on any array with more than one element.
+    rows = [] if scores is None else list(scores)
+    return [i for i, _d in sorted(((i, abs(float(s) - 0.5)) for i, s in enumerate(rows)),
                                   key=lambda p: p[1])]
 
 

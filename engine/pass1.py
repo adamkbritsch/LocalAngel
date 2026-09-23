@@ -19,6 +19,7 @@ import time
 
 import asr
 import assets
+import audioset
 import concepts
 import frames as frames_mod
 import lexicon
@@ -221,6 +222,29 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         _say("detect: %d raw detections -> %d moments in %.0fs" %
              (len(dets), len(vis), time.time() - t0))
 
+    # --- audio events, for the concepts whose visual half needs corroboration -----------------
+    audio_matrix = None
+    if not skip_probe and aidx is not None and os.path.exists(wav):
+        ok, cwhy = models.verify("ced-base")
+        if not ok:
+            _say("audio: CED unavailable (%s) — `fighting` cannot be corroborated and so will not "
+                 "be reported" % cwhy)
+        else:
+            t0 = time.time()
+            enpz = os.path.join(out_dir, "audio_events.npz")
+            ok, ewhy = worker.run_audio(wav, models.model_path("ced-base"), enpz)
+            if not ok:
+                _say("audio: FAILED — %s" % ewhy)
+                report["stages"]["audio_events"] = {"error": ewhy}
+            else:
+                import numpy as _np
+                audio_matrix = _np.load(enpz)["events"]
+                report["stages"]["audio_events"] = {
+                    "seconds": round(time.time() - t0, 1),
+                    "windows": int(audio_matrix.shape[0])}
+                _say("audio: %d window(s) tagged in %.0fs" % (audio_matrix.shape[0],
+                                                             time.time() - t0))
+
     # --- violence and sexual content, only if a probe has been trained and proven -------------
     # Nothing here runs on a film unless a head exists for the concept AND that head cleared the AUC
     # floor when it was trained (train_probe refuses to save one that did not). An untrained concept
@@ -256,9 +280,20 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                         continue
                     scores = linearhead.score(head, V)
                     spans = concepts.spans_above(eframes, scores, thr, stride=stride)
-                    spans = concepts.fuse(spans, [],
-                                          concepts.CONCEPTS[name].get("needs_audio"))
+                    needs = concepts.CONCEPTS[name].get("needs_audio")
+                    if needs and audio_matrix is None:
+                        # No corroboration available means no report, not an unverified one. This is
+                        # the two-modality rule; relaxing it when one modality is missing would be
+                        # relaxing it exactly when it matters.
+                        _say("probes: %s skipped — no audio to corroborate with" % name)
+                        continue
+                    heard = audioset.spans_for(name, audio_matrix, rate) if needs else []
+                    spans = concepts.fuse(spans, heard, needs)
                     cm = concepts.moments_from_spans(name, spans, shot_list, tier)
+                    if needs:
+                        detail = audioset.heard_in(name, audio_matrix)
+                        for mm in cm:
+                            mm["audio_events"] = detail
                     new_moments += cm
                     found[name] = len(cm)
                 report["stages"]["probes"] = {"seconds": round(time.time() - t0, 1),

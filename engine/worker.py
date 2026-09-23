@@ -11,10 +11,12 @@ import subprocess
 WORKER_PY = os.path.expanduser("~/discretion/worker/.venv/bin/python")
 RUN_DETECT = os.path.expanduser("~/discretion/worker/lib/run_detect.py")
 RUN_EMBED = os.path.expanduser("~/discretion/worker/lib/run_embed.py")
+RUN_AUDIO = os.path.expanduser("~/discretion/worker/lib/run_audio.py")
 
 _PROGRESS = re.compile(r"^PROGRESS (\d+)/(\d+)")
 _DETECTIONS = re.compile(r"^DETECTIONS (.+)$")
 _EMBEDDINGS = re.compile(r"^EMBEDDINGS (.+)$")
+_AUDIO = re.compile(r"^AUDIO_EVENTS (.+)$")
 _ERR = re.compile(r"^ERR (.+)$")
 
 
@@ -41,6 +43,9 @@ def parse_marker(line):
     m = _EMBEDDINGS.match(line)
     if m:
         return ("embeddings", m.group(1))
+    m = _AUDIO.match(line)
+    if m:
+        return ("audio_events", m.group(1))
     m = _ERR.match(line)
     if m:
         return ("error", m.group(1))
@@ -100,4 +105,38 @@ def run_embed(frames_dir, out_npz, revision=2, on_progress=None, timeout=None):
     p.wait(timeout=timeout)
     if p.returncode != 0 or not produced:
         return False, last_err or "embedding worker exited %s" % p.returncode
+    return True, produced
+
+
+def build_audio_command(wav, model, out_npz, window=2.0, hop=1.0, python=WORKER_PY,
+                        script=RUN_AUDIO):
+    """PURE. Tag a 16 kHz mono WAV with CED.
+
+    The window is explicit because it is a measured choice, not a default: CED's scores hold at 2 s
+    and above (0.77-0.78 on the same speech at 2/3/5/10 s) and collapse below it (0.60 at 1 s, 0.21
+    at 0.5 s), so a caller that shortened it would quietly get a weaker detector."""
+    return [python, script, "--wav", wav, "--model", model, "--out", out_npz,
+            "--window", str(window), "--hop", str(hop)]
+
+
+def run_audio(wav, model, out_npz, window=2.0, hop=1.0, on_progress=None, timeout=None):
+    """(ok, reason). Runs the audio event worker as a subprocess."""
+    try:
+        p = subprocess.Popen(build_audio_command(wav, model, out_npz, window, hop),
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             bufsize=1)
+    except OSError as e:
+        return False, "could not start the audio worker: %s" % e
+    last_err, produced = None, None
+    for line in p.stdout:
+        kind, payload = parse_marker(line)
+        if kind == "progress" and on_progress:
+            on_progress(*payload)
+        elif kind == "audio_events":
+            produced = payload
+        elif kind == "error":
+            last_err = payload
+    p.wait(timeout=timeout)
+    if p.returncode != 0 or not produced:
+        return False, last_err or "audio worker exited %s" % p.returncode
     return True, produced

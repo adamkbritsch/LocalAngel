@@ -32,6 +32,11 @@ REGISTRY = {
         [("url", "https://huggingface.co/zhangsongbo365/nudenet_onnx/resolve/main/640m.onnx"),
          ("gh", "notAI-tech/NudeNet", "v3.4-weights", "640m.onnx")],
     ),
+    "ced-base": (
+        "ced-base.onnx", 86870208,
+        "1cb33c4300b6c52ae099a5af72058982e673ec79862855961b8b8c10eeaba74c",
+        [("url", "https://huggingface.co/mispeech/ced-base/resolve/main/model.onnx")],
+    ),
     "whisper-large-v3-turbo": (
         "ggml-large-v3-turbo.bin", 1624555275,
         "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
