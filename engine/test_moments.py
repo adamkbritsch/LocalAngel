@@ -1,0 +1,171 @@
+"""Tests for moments.py — the grouping that decides how big Adam's review queue is."""
+import unittest
+
+import moments
+
+SHOTS = [(0, 120), (120, 400), (400, 900)]
+STRIDE = 12
+
+
+def det(frame, label, conf, box):
+    return (frame, label, conf, box)
+
+
+class TestGeometry(unittest.TestCase):
+    def test_iou_basics(self):
+        a = (0.0, 0.0, 0.2, 0.2)
+        self.assertEqual(moments.iou(a, a), 1.0)
+        self.assertEqual(moments.iou(a, (0.5, 0.5, 0.2, 0.2)), 0.0)
+
+    def test_iou_of_degenerate_boxes_does_not_divide_by_zero(self):
+        self.assertEqual(moments.iou((0, 0, 0, 0), (0, 0, 0, 0)), 0.0)
+
+    def test_padding_grows_the_box(self):
+        x, y, w, h = moments.pad_box((0.4, 0.4, 0.1, 0.1), 0.35)
+        self.assertLess(x, 0.4)
+        self.assertGreater(w, 0.1)
+
+    def test_padding_clamps_at_the_frame_edge(self):
+        """A subject at the edge would otherwise get a negative origin, which drawbox silently
+        treats as 0 — shifting the mask off the thing it covers."""
+        x, y, w, h = moments.pad_box((0.0, 0.0, 0.1, 0.1), 0.5)
+        self.assertGreaterEqual(x, 0.0)
+        self.assertGreaterEqual(y, 0.0)
+        self.assertLessEqual(x + w, 1.0)
+        self.assertLessEqual(y + h, 1.0)
+
+    def test_padding_is_generous_by_default(self):
+        """user-dictated 30-40%: 640m on a letterboxed 2160p frame is a ~6x downscale and its boxes
+        are coarse, so over-coverage is the correct bias."""
+        self.assertGreaterEqual(moments.PAD_FRACTION, 0.30)
+        self.assertLessEqual(moments.PAD_FRACTION, 0.40)
+
+    def test_union_box_contains_its_inputs(self):
+        u = moments.union_box([(0.1, 0.1, 0.1, 0.1), (0.5, 0.5, 0.1, 0.1)])
+        self.assertEqual(u, (0.1, 0.1, 0.5, 0.5))
+
+    def test_union_of_nothing_is_none(self):
+        self.assertIsNone(moments.union_box([]))
+
+    def test_tiny_boxes_are_rejected_as_noise(self):
+        self.assertFalse(moments.big_enough((0.5, 0.5, 0.001, 0.001)))
+        self.assertTrue(moments.big_enough((0.5, 0.5, 0.2, 0.2)))
+
+
+class TestBucketing(unittest.TestCase):
+    def test_only_high_severity_and_high_score_auto_accepts(self):
+        self.assertEqual(moments.bucket_for(0.9, 5), "high_confidence")
+        self.assertEqual(moments.bucket_for(0.9, 2), "review")
+        self.assertEqual(moments.bucket_for(0.3, 5), "review")
+
+    def test_a_weak_detection_lands_in_low_confidence(self):
+        self.assertEqual(moments.bucket_for(0.18, 4), "low_confidence")
+
+    def test_below_the_floor_is_not_offered_at_all(self):
+        self.assertIsNone(moments.bucket_for(0.05, 5))
+
+
+class TestGrouping(unittest.TestCase):
+    def test_bridges_a_gap_where_the_detector_lost_confidence(self):
+        """THE out-of-focus case. At 2 fps a body present all shot is only detectable in some
+        frames; a track that broke on every gap would produce a card per fragment."""
+        dets = [det(12, "FEMALE_BREAST_EXPOSED", 0.7, (0.2, 0.3, 0.12, 0.16)),
+                det(48, "FEMALE_BREAST_EXPOSED", 0.6, (0.23, 0.31, 0.12, 0.16))]
+        got = moments.group_detections(dets, SHOTS, STRIDE)
+        self.assertEqual(len(got), 1, "the gap should not have split the track")
+
+    def test_the_tolerance_boundary_is_exactly_where_the_constant_says(self):
+        """MAX_MISSED_SAMPLES once read as "2 missed samples" while the arithmetic tolerated only 1.
+        This pins the boundary so the name and the behaviour cannot drift apart again."""
+        def n_moments(gap):
+            dets = [det(12, "FEMALE_BREAST_EXPOSED", 0.7, (0.2, 0.3, 0.12, 0.16)),
+                    det(12 + gap, "FEMALE_BREAST_EXPOSED", 0.6, (0.2, 0.3, 0.12, 0.16))]
+            return len(moments.group_detections(dets, [(0, 400)], STRIDE, propagate_to_shot=False))
+        tolerated = (moments.MAX_MISSED_SAMPLES + 1) * STRIDE
+        self.assertEqual(n_moments(tolerated), 1, "at the tolerance the track must bridge")
+        self.assertEqual(n_moments(tolerated + STRIDE), 2, "one sample past it, the track splits")
+
+    def test_two_subjects_in_one_shot_are_two_moments(self):
+        """A shot with two people must not collapse into one card, or one decision would silently
+        cover a subject Adam never looked at."""
+        dets = [det(12, "FEMALE_BREAST_EXPOSED", 0.7, (0.1, 0.3, 0.1, 0.15)),
+                det(12, "FEMALE_BREAST_EXPOSED", 0.6, (0.7, 0.3, 0.1, 0.15))]
+        got = moments.group_detections(dets, SHOTS, STRIDE)
+        self.assertEqual(len(got), 2)
+
+    def test_a_track_never_crosses_a_shot_boundary(self):
+        """The invariant the whole segment design rests on."""
+        dets = [det(108, "FEMALE_BREAST_EXPOSED", 0.7, (0.2, 0.3, 0.1, 0.15)),
+                det(120, "FEMALE_BREAST_EXPOSED", 0.7, (0.2, 0.3, 0.1, 0.15))]
+        got = moments.group_detections(dets, SHOTS, STRIDE, propagate_to_shot=False)
+        self.assertEqual(len(got), 2)
+        self.assertNotEqual(got[0]["shot_id"], got[1]["shot_id"])
+
+    def test_anatomical_detections_never_become_moments(self):
+        dets = [det(12, "FACE_FEMALE", 0.99, (0.2, 0.1, 0.1, 0.1)),
+                det(12, "BELLY_COVERED", 0.95, (0.2, 0.4, 0.2, 0.2))]
+        self.assertEqual(moments.group_detections(dets, SHOTS, STRIDE), [])
+
+    def test_a_detection_below_its_class_floor_is_dropped(self):
+        dets = [det(12, "FEMALE_BREAST_COVERED", 0.20, (0.2, 0.3, 0.1, 0.15))]
+        self.assertEqual(moments.group_detections(dets, SHOTS, STRIDE), [])
+
+    def test_shot_propagation_extends_the_moment_to_the_whole_shot(self):
+        """user-dictated: the region is present all shot, only the confidence flickered."""
+        dets = [det(24, "FEMALE_BREAST_EXPOSED", 0.7, (0.2, 0.3, 0.1, 0.15))]
+        got = moments.group_detections(dets, SHOTS, STRIDE, propagate_to_shot=True)[0]
+        self.assertEqual((got["start_frame"], got["end_frame"]), SHOTS[0])
+        self.assertTrue(got["shot_extended"])
+
+    def test_propagation_can_be_turned_off_and_then_bounds_follow_the_detections(self):
+        dets = [det(24, "FEMALE_BREAST_EXPOSED", 0.7, (0.2, 0.3, 0.1, 0.15))]
+        got = moments.group_detections(dets, SHOTS, STRIDE, propagate_to_shot=False)[0]
+        self.assertEqual(got["start_frame"], 24)
+        self.assertFalse(got["shot_extended"])
+
+    def test_boxes_are_padded_and_unioned_across_the_track(self):
+        dets = [det(12, "FEMALE_BREAST_EXPOSED", 0.7, (0.20, 0.30, 0.10, 0.10)),
+                det(24, "FEMALE_BREAST_EXPOSED", 0.7, (0.26, 0.30, 0.10, 0.10))]
+        box = moments.group_detections(dets, SHOTS, STRIDE)[0]["coarse_boxes"][0]
+        self.assertLess(box[0], 0.20, "should be padded outward")
+        self.assertGreater(box[2], 0.16, "should span both detections")
+
+    def test_a_detection_outside_every_shot_is_dropped(self):
+        dets = [det(5000, "FEMALE_BREAST_EXPOSED", 0.7, (0.2, 0.3, 0.1, 0.15))]
+        self.assertEqual(moments.group_detections(dets, SHOTS, STRIDE), [])
+
+    def test_empty_input(self):
+        self.assertEqual(moments.group_detections([], SHOTS, STRIDE), [])
+        self.assertEqual(moments.group_detections(None, SHOTS, STRIDE), [])
+
+
+class TestMergeSameShot(unittest.TestCase):
+    def test_collapses_several_labels_on_one_subject(self):
+        """NudeNet fires BREAST and BELLY and ARMPITS on one person; three cards for one subject is
+        how a review queue becomes unusable."""
+        ms = [{"label": "FEMALE_BREAST_EXPOSED", "shot_id": 0, "severity": 4, "confidence": 0.8,
+               "start_frame": 0, "end_frame": 120, "coarse_boxes": [(0.2, 0.2, 0.2, 0.3)], "frames": [12]},
+              {"label": "BELLY_EXPOSED", "shot_id": 0, "severity": 1, "confidence": 0.7,
+               "start_frame": 0, "end_frame": 120, "coarse_boxes": [(0.21, 0.22, 0.2, 0.3)], "frames": [12]}]
+        got = moments.merge_same_shot_labels(ms)
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["label"], "FEMALE_BREAST_EXPOSED", "the severe label must host")
+        self.assertIn("BELLY_EXPOSED", got[0]["also"])
+
+    def test_keeps_distinct_subjects_apart(self):
+        ms = [{"label": "FEMALE_BREAST_EXPOSED", "shot_id": 0, "severity": 4, "confidence": 0.8,
+               "start_frame": 0, "end_frame": 120, "coarse_boxes": [(0.05, 0.2, 0.15, 0.3)], "frames": []},
+              {"label": "FEMALE_BREAST_EXPOSED", "shot_id": 0, "severity": 4, "confidence": 0.7,
+               "start_frame": 0, "end_frame": 120, "coarse_boxes": [(0.75, 0.2, 0.15, 0.3)], "frames": []}]
+        self.assertEqual(len(moments.merge_same_shot_labels(ms)), 2)
+
+    def test_does_not_merge_across_shots(self):
+        ms = [{"label": "A", "shot_id": 0, "severity": 4, "confidence": 0.8, "start_frame": 0,
+               "end_frame": 120, "coarse_boxes": [(0.2, 0.2, 0.2, 0.3)], "frames": []},
+              {"label": "A", "shot_id": 1, "severity": 4, "confidence": 0.8, "start_frame": 120,
+               "end_frame": 400, "coarse_boxes": [(0.2, 0.2, 0.2, 0.3)], "frames": []}]
+        self.assertEqual(len(moments.merge_same_shot_labels(ms)), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

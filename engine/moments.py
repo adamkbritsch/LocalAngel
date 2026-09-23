@@ -1,0 +1,227 @@
+"""Turning sparse per-frame detections into reviewable moments.
+
+A moment is ONE detected subject or flagged span within ONE shot. That definition does the work:
+because a moment never crosses a cut, and because every encode-segment boundary is a shot cut, no
+moment ever spans a segment boundary and each Pass 2 segment's sendcmd script is self-contained.
+
+Detections arrive only on sampled frames — every 12th at 2 fps — so the grouping has to bridge the
+gaps. Association is (same label) AND (same shot) AND (boxes overlap), walking forward in sampled
+order. A single shot yields MULTIPLE moments when two subjects are present, which is why
+association is per-track rather than per-label-per-shot.
+
+SHOT-LEVEL PROPAGATION (user-dictated 2026-09-22) is the cheapest recall win available. At 2 fps a
+body present for a whole shot is only DETECTABLE in some of its frames — which is exactly what "out
+of focus" looks like to a detector. So a moment extends to its shot's bounds, with the box tracked
+and interpolated through the frames where confidence dropped. The region does not flicker in and
+out; only the detector's confidence does.
+"""
+
+import nudity_labels
+
+# How many CONSECUTIVE MISSED samples a track tolerates before it is closed, even inside one shot.
+# This is the out-of-focus tolerance: at 2 fps a subject that goes soft for a beat produces exactly
+# this pattern, and a track that broke on every gap would yield a card per fragment.
+# Two missed samples spans (2+1)*stride source frames — 36 frames, ~1.5 s at 23.976. Beyond that a
+# reappearance is more likely a different subject than the same one.
+MAX_MISSED_SAMPLES = 2
+
+# Box padding, as a fraction of each side. 30-40% (user-dictated) — roughly double the spec's 15%,
+# because 640m on a letterboxed 2160p frame is a ~6x downscale and its boxes are correspondingly
+# coarse. A box slightly too large is acceptable; a box that misses is a failure.
+PAD_FRACTION = 0.35
+
+MIN_BOX_FRACTION = 0.02        # of the active area's shorter side; smaller is noise, not a subject
+
+# Confidence -> bucket. A moment lands in `review` unless it is both high-scoring and high-severity.
+HIGH_CONFIDENCE = 0.55
+LOW_CONFIDENCE_FLOOR = 0.12    # below this a detection is not even offered
+
+
+def iou(a, b):
+    """PURE. Intersection over union of two normalised (x, y, w, h) boxes."""
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    ix = max(0.0, min(ax + aw, bx + bw) - max(ax, bx))
+    iy = max(0.0, min(ay + ah, by + bh) - max(ay, by))
+    inter = ix * iy
+    union = aw * ah + bw * bh - inter
+    return (inter / union) if union > 0 else 0.0
+
+
+def pad_box(box, fraction=PAD_FRACTION):
+    """PURE. Grow a normalised box by `fraction` of its own size per side, clamped to [0, 1].
+
+    Clamping matters: a subject at the frame edge would otherwise get a box with a negative origin,
+    which drawbox silently treats as 0 and which would shift the mask."""
+    x, y, w, h = box
+    dx, dy = w * fraction, h * fraction
+    nx, ny = max(0.0, x - dx), max(0.0, y - dy)
+    nw = min(1.0 - nx, w + 2 * dx)
+    nh = min(1.0 - ny, h + 2 * dy)
+    return (nx, ny, nw, nh)
+
+
+def union_box(boxes):
+    """PURE. Smallest normalised box containing all of `boxes`."""
+    if not boxes:
+        return None
+    x0 = min(b[0] for b in boxes)
+    y0 = min(b[1] for b in boxes)
+    x1 = max(b[0] + b[2] for b in boxes)
+    y1 = max(b[1] + b[3] for b in boxes)
+    return (x0, y0, x1 - x0, y1 - y0)
+
+
+def big_enough(box, min_fraction=MIN_BOX_FRACTION):
+    """PURE. Is the box worth masking at all? Filters detector noise, not small subjects — the
+    person-crop path is what recovers those, at native resolution."""
+    _x, _y, w, h = box
+    return min(w, h) >= min_fraction
+
+
+def bucket_for(confidence, sev):
+    """PURE. high_confidence | review | low_confidence | None (not offered at all).
+
+    Only nudity at severity 4+ can be auto-accepted. Violence and non-nude sexual content never
+    reach high_confidence — the spec is explicit that they land in `review` at best."""
+    if confidence < LOW_CONFIDENCE_FLOOR:
+        return None
+    if confidence >= HIGH_CONFIDENCE and sev >= 4:
+        return "high_confidence"
+    if confidence >= LOW_CONFIDENCE_FLOOR and confidence < 0.25:
+        return "low_confidence"
+    return "review"
+
+
+def group_detections(detections, shots, stride, tier="PG", propagate_to_shot=True):
+    """PURE. Sampled detections -> moment dicts, ungrouped by category.
+
+    `detections` is [(source_frame, label, confidence, box)] with `box` normalised to the ACTIVE
+    AREA. `shots` is [(start_frame, end_frame)]. Returns a list of dicts carrying the fields
+    segmap.new_moment needs, plus `frames` (the sampled frames that contributed) so the review
+    assets know which frames to pull.
+
+    Detections whose label is anatomical (severity 0) are dropped here, not earlier: the person-crop
+    stage uses them to locate a subject, and only this step decides what Adam sees."""
+    import shots as shots_mod
+
+    tracks = []          # open tracks: {label, shot, frames[], boxes[], confs[]}
+    for frame, label, conf, box in sorted(detections or [], key=lambda d: (d[0], d[1])):
+        sev = nudity_labels.severity(label)
+        if sev <= 0:
+            continue
+        if conf < nudity_labels.score_floor(label):
+            continue
+        if not big_enough(box):
+            continue
+        shot = shots_mod.shot_index_for_frame(shots, frame)
+        if shot is None:
+            continue
+
+        best, best_iou = None, 0.0
+        for t in tracks:
+            if t["closed"] or t["label"] != label or t["shot"] != shot:
+                continue
+            if (frame - t["frames"][-1]) > (MAX_MISSED_SAMPLES + 1) * stride:
+                t["closed"] = True
+                continue
+            ov = iou(box, t["boxes"][-1])
+            if ov > best_iou:
+                best, best_iou = t, ov
+        if best is not None and best_iou > 0.0:
+            best["frames"].append(frame)
+            best["boxes"].append(box)
+            best["confs"].append(conf)
+        else:
+            tracks.append({"label": label, "shot": shot, "closed": False,
+                           "frames": [frame], "boxes": [box], "confs": [conf]})
+
+    out = []
+    for t in tracks:
+        sev = nudity_labels.severity(t["label"])
+        conf = max(t["confs"])
+        bucket = bucket_for(conf, sev)
+        if bucket is None:
+            continue
+        a, b = t["frames"][0], t["frames"][-1] + stride
+        if propagate_to_shot:
+            # The region is present for the whole shot; only the detector's confidence flickered.
+            a, b = shots[t["shot"]]
+        out.append({
+            "category": "nudity",
+            "label": t["label"],
+            "start_frame": int(a),
+            "end_frame": int(b),
+            "shot_id": t["shot"],
+            "severity": sev,
+            "confidence": float(conf),
+            "bucket": bucket,
+            "sources": ["nudenet"],
+            "coarse_boxes": [pad_box(union_box(t["boxes"]))],
+            "suggested_decision": nudity_labels.suggested_decision(t["label"], tier),
+            "frames": list(t["frames"]),
+            "shot_extended": bool(propagate_to_shot and
+                                  (a, b) != (t["frames"][0], t["frames"][-1] + stride)),
+        })
+    return sorted(out, key=lambda m: (m["start_frame"], m["label"]))
+
+
+def merge_same_shot_labels(moments, min_iou=0.6):
+    """PURE. Collapse moments in the same shot whose boxes describe the same subject.
+
+    NudeNet fires several labels on one person — BREAST_EXPOSED and BELLY_EXPOSED and ARMPITS — and
+    showing Adam three cards for one subject is how a review queue becomes unusable. Keeps the most
+    severe label and records the rest in `also`."""
+    out = []
+    for m in sorted(moments, key=lambda x: (-x["severity"], -x["confidence"])):
+        host = None
+        for h in out:
+            if h["shot_id"] != m["shot_id"]:
+                continue
+            if iou(h["coarse_boxes"][0], m["coarse_boxes"][0]) >= min_iou:
+                host = h
+                break
+        if host is None:
+            m = dict(m)
+            m["also"] = []
+            out.append(m)
+        else:
+            host.setdefault("also", []).append(m["label"])
+            host["start_frame"] = min(host["start_frame"], m["start_frame"])
+            host["end_frame"] = max(host["end_frame"], m["end_frame"])
+            host["coarse_boxes"] = [union_box([host["coarse_boxes"][0], m["coarse_boxes"][0]])]
+            host["frames"] = sorted(set(host.get("frames", []) + m.get("frames", [])))
+    return sorted(out, key=lambda m: (m["start_frame"], m["label"]))
+
+
+def language_moments(flagged, rate, shots, stride=1):
+    """PURE. Lexicon hits -> language moments, one per flagged word.
+
+    Language is not localised in space, so these carry no boxes and default to `mute`. They are
+    NOT shot-propagated: a word occupies its own span and nothing is gained by widening it to a cut.
+    """
+    import asr
+    import shots as shots_mod
+    out = []
+    for _i, word, cat, sev in flagged or []:
+        lo_cs, hi_cs = asr.mute_span_cs(word)
+        frames = asr.spans_to_frames([(lo_cs, hi_cs)], rate)
+        if not frames:
+            continue
+        a, b = frames[0]
+        out.append({
+            "category": "language",
+            "label": cat,
+            "start_frame": int(a),
+            "end_frame": int(max(b, a + 1)),
+            "shot_id": shots_mod.shot_index_for_frame(shots, a),
+            "severity": int(sev),
+            "confidence": float(word.get("prob") or 0.0),
+            "bucket": "review",
+            "sources": ["asr"],
+            "coarse_boxes": [],
+            "suggested_decision": "mute",
+            "text": word.get("text"),
+            "frames": [],
+        })
+    return out
