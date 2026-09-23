@@ -72,7 +72,7 @@ def scan(source, out_dir, size=None, target_fps=2.0):
     fdir = os.path.join(out_dir, "frames")
     ok, why = frames_mod.extract(source, fdir, os.path.join(out_dir, "proxy.mp4"),
                                  os.path.join(out_dir, "a.wav"), rate, hdr, stride=stride,
-                                 with_audio=False)
+                                 with_audio=False, pix_fmt=vs.get("pix_fmt"))
     if not ok:
         return None, {"error": why}
     djson = os.path.join(out_dir, "detections.json")

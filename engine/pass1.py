@@ -134,7 +134,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     crop_file = os.path.join(out_dir, "crop.txt")
     ok, why = frames_mod.extract(source, fdir, proxy, wav, rate, hdr, stride=stride,
                                  audio_index=aidx or 0, with_audio=aidx is not None,
-                                 cuts_file=cuts_file, crop_file=crop_file)
+                                 cuts_file=cuts_file, crop_file=crop_file,
+                                 pix_fmt=vs.get("pix_fmt"))
     if not ok:
         return None, {"error": why}
     consistent, cwhy = frames_mod.sample_consistency(fdir, stride, rate, tb)

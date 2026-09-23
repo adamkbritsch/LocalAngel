@@ -21,6 +21,34 @@ class TestHdrDetection(unittest.TestCase):
             self.assertFalse(frames.is_hdr(t))
 
 
+class TestHwDownloadFormat(unittest.TestCase):
+    def test_follows_the_source_bit_depth(self):
+        """hwdownload cannot convert — the format must match the surface. Getting it wrong is a
+        hard failure that takes the whole extraction with it: live-caught 2026-09-23, an 8-bit
+        h264 title produced 0 frames with "Invalid output format p010le for hwframe download"."""
+        self.assertEqual(frames.hw_download_format("yuv420p10le"), "p010le")
+        self.assertEqual(frames.hw_download_format("yuv422p10le"), "p010le")
+        self.assertEqual(frames.hw_download_format("yuv420p"), "nv12")
+
+    def test_unknown_falls_to_the_librarys_dominant_case(self):
+        """96% of the library is 10-bit HEVC. Guessing 8-bit on a probe failure would break the
+        common case silently; guessing 10-bit fails loudly on the rare 8-bit one instead."""
+        self.assertEqual(frames.hw_download_format(None), "p010le")
+        self.assertEqual(frames.hw_download_format(""), "p010le")
+
+    def test_the_graph_uses_it_rather_than_a_hardcoded_format(self):
+        self.assertIn("format=nv12", frames.build_filter_complex(12, False, pix_fmt="yuv420p"))
+        self.assertIn("format=p010le",
+                      frames.build_filter_complex(12, True, pix_fmt="yuv420p10le"))
+
+    def test_never_emits_a_format_list(self):
+        """MEASURED: `format=p010le|nv12` is worse than the bug it appears to fix — 6 frames from
+        an 8-bit source, ZERO from a 10-bit one, exit code 0 either way. It would have silently
+        broken every 10-bit title in the library while reporting success."""
+        for pf in ("yuv420p", "yuv420p10le"):
+            self.assertNotIn("|", frames.build_filter_complex(12, True, pix_fmt=pf))
+
+
 class TestTonemapChain(unittest.TestCase):
     def test_linearizes_before_tonemapping_and_retags_after(self):
         """tonemap only operates on linear light. A plain scale+format leaves the frame still

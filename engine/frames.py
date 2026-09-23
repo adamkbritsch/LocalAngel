@@ -40,6 +40,26 @@ NOMINAL_PEAK_NITS = 100       # npl for the linear-light stage
 _FRAME_FILE_RE = re.compile(r"(\d+)\.jpe?g$", re.IGNORECASE)
 
 
+def hw_download_format(pix_fmt):
+    """PURE. The format a VideoToolbox surface must be downloaded AS, for this source.
+
+    `hwdownload` cannot convert: the format has to match the surface's actual bit depth, so a
+    10-bit source downloads as p010le and an 8-bit one as nv12. Getting it wrong is a hard failure
+    ("Invalid output format p010le for hwframe download") that takes the whole extraction with it.
+
+    DO NOT "fix" this with a format list. `format=p010le|nv12` looks like the general answer and is
+    worse than the bug: measured 2026-09-23 it produces 6 frames from an 8-bit source and ZERO from
+    a 10-bit one, while still exiting 0. That would have silently broken 96% of the library — every
+    10-bit HEVC title — in a way that reports success.
+
+    An UNKNOWN pix_fmt falls to p010le, not nv12. 96% of this library is 10-bit HEVC, so guessing
+    8-bit on a probe failure would break the common case; guessing 10-bit fails loudly on the rare
+    8-bit one instead, which is the right direction to be wrong in."""
+    if not pix_fmt:
+        return "p010le"
+    return "nv12" if "10" not in pix_fmt else "p010le"
+
+
 def is_hdr(color_transfer):
     """PURE. True when the stream needs tonemapping before an SDR-trained model sees it."""
     return (color_transfer or "").lower() in ("smpte2084", "arib-std-b67", "smpte428")
@@ -64,7 +84,8 @@ def tonemap_chain(npl=NOMINAL_PEAK_NITS, tonemap="hable", desat=0):
 
 def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,
                          proxy_h=PROXY_HEIGHT, hwaccel=True, proxy_div=PROXY_FRAME_DIVISOR,
-                         cuts_file=None, crop_file=None, crop_div=CROP_SAMPLE_DIVISOR):
+                         cuts_file=None, crop_file=None, crop_div=CROP_SAMPLE_DIVISOR,
+                         pix_fmt="yuv420p10le"):
     """PURE. ONE decode feeding everything Pass 1 needs.
 
     Pass 1 used to decode the film THREE times — once to extract, once for cropdetect, once for
@@ -86,7 +107,7 @@ def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,
 
     head = "[0:v:0]"
     if hwaccel:
-        head += "scale_vt=w=-2:h=%d,hwdownload,format=p010le" % proxy_h
+        head += "scale_vt=w=-2:h=%d,hwdownload,format=%s" % (proxy_h, hw_download_format(pix_fmt))
     else:
         head += "scale=w=-2:h=%d" % proxy_h
     chains = []
@@ -125,7 +146,7 @@ def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,
 def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
                           stride, hdr, audio_index=0, hwaccel=True, with_audio=True,
                           infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT, proxy_h=PROXY_HEIGHT,
-                          cuts_file=None, crop_file=None):
+                          cuts_file=None, crop_file=None, pix_fmt="yuv420p10le"):
     """PURE. The single-decode command: inference JPEGs + review proxy + ASR audio in one pass.
 
     `-frame_pts 1` names each JPEG by its SOURCE pts, which is the whole point: combined with
@@ -143,7 +164,8 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
         cmd += ["-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"]
     cmd += ["-i", src,
             "-filter_complex", build_filter_complex(stride, hdr, infer_w, infer_h, proxy_h, hwaccel,
-                                                    cuts_file=cuts_file, crop_file=crop_file)]
+                                                    cuts_file=cuts_file, crop_file=crop_file,
+                                                    pix_fmt=pix_fmt)]
     # inference frames
     cmd += ["-map", "[infer]", "-fps_mode", "passthrough", "-frame_pts", "1", "-q:v", "3",
             os.path.join(frames_dir, "%d.jpg")]
@@ -312,7 +334,7 @@ def sample_consistency(frames_dir, stride, rate=None, time_base=None):
 
 def extract(src, frames_dir, proxy_path, audio_path, rate, hdr, stride=None,
             audio_index=0, hwaccel=True, with_audio=True, ffmpeg=FFMPEG, timeout=None,
-            cuts_file=None, crop_file=None):
+            cuts_file=None, crop_file=None, pix_fmt="yuv420p10le"):
     """Run the single decode. Returns (ok, reason)."""
     if stride is None:
         stride = timing.sample_stride(rate, TARGET_SAMPLE_FPS)
@@ -321,7 +343,7 @@ def extract(src, frames_dir, proxy_path, audio_path, rate, hdr, stride=None,
     os.makedirs(frames_dir, exist_ok=True)
     cmd = build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
                                 stride, hdr, audio_index, hwaccel, with_audio,
-                                cuts_file=cuts_file, crop_file=crop_file)
+                                cuts_file=cuts_file, crop_file=crop_file, pix_fmt=pix_fmt)
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except (subprocess.SubprocessError, OSError) as e:
