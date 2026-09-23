@@ -19,8 +19,10 @@ import time
 
 import asr
 import assets
+import concepts
 import frames as frames_mod
 import lexicon
+import linearhead
 import models
 import moments as moments_mod
 import probe
@@ -40,7 +42,7 @@ def _say(msg):
 
 
 def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=False,
-        target_fps=TARGET_FPS):
+        target_fps=TARGET_FPS, skip_probe=False, embed_revision=2):
     """Scan one film. Returns (segmap_dict, report_dict)."""
     t_start = time.time()
     ok, why = probe.require_local(source)
@@ -219,6 +221,51 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         _say("detect: %d raw detections -> %d moments in %.0fs" %
              (len(dets), len(vis), time.time() - t0))
 
+    # --- violence and sexual content, only if a probe has been trained and proven -------------
+    # Nothing here runs on a film unless a head exists for the concept AND that head cleared the AUC
+    # floor when it was trained (train_probe refuses to save one that did not). An untrained concept
+    # contributes nothing rather than guessing, which is the only honest default: the published
+    # detectors this replaces scored 53.16 AUC against a 50.00 chance line while looking like they
+    # worked.
+    if not skip_probe:
+        heads_dir = os.path.expanduser("~/.discretion/heads")
+        trained = [c for c in sorted(concepts.CONCEPTS)
+                   if os.path.exists(concepts.head_path(heads_dir, c, embed_revision))]
+        if not trained:
+            _say("probes: none trained yet — violence and sexual content not scored")
+        else:
+            t0 = time.time()
+            npz = os.path.join(out_dir, "embeddings.npz")
+            ok, why = worker.run_embed(fdir, npz, embed_revision)
+            if not ok:
+                _say("probes: embedding FAILED — %s" % why)
+                report["stages"]["probes"] = {"error": why}
+            else:
+                import train_probe
+                V, eframes = train_probe.load_embeddings(npz)
+                found = {}
+                for name in trained:
+                    head, hwhy = linearhead.load(concepts.head_path(heads_dir, name,
+                                                                    embed_revision))
+                    if not head:
+                        _say("probes: %s head unusable — %s" % (name, hwhy))
+                        continue
+                    thr = head.get("threshold")
+                    if thr is None:
+                        _say("probes: %s head has no threshold — skipped" % name)
+                        continue
+                    scores = linearhead.score(head, V)
+                    spans = concepts.spans_above(eframes, scores, thr, stride=stride)
+                    spans = concepts.fuse(spans, [],
+                                          concepts.CONCEPTS[name].get("needs_audio"))
+                    cm = concepts.moments_from_spans(name, spans, shot_list, tier)
+                    new_moments += cm
+                    found[name] = len(cm)
+                report["stages"]["probes"] = {"seconds": round(time.time() - t0, 1),
+                                             "trained": trained, "moments": found}
+                _say("probes: %s in %.0fs" % (found or "nothing above threshold",
+                                              time.time() - t0))
+
     # --- assemble, assets, save ---------------------------------------------------------------
     t0 = time.time()
     adir = os.path.join(out_dir, "assets")
@@ -270,10 +317,14 @@ def main(argv=None):
     ap.add_argument("--fps", type=float, default=TARGET_FPS)
     ap.add_argument("--skip-asr", action="store_true")
     ap.add_argument("--skip-detect", action="store_true")
+    ap.add_argument("--skip-probe", action="store_true",
+                    help="do not score violence or sexual content even if a head is trained")
+    ap.add_argument("--embed-revision", type=int, default=2)
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
 
-    sm, report = run(a.source, a.out, a.tier, a.size, a.skip_asr, a.skip_detect, a.fps)
+    sm, report = run(a.source, a.out, a.tier, a.size, a.skip_asr, a.skip_detect,
+                     a.fps, a.skip_probe, a.embed_revision)
     if a.json:
         print(json.dumps(report, indent=1))
     elif sm is None:
