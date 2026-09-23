@@ -77,3 +77,16 @@ submitting one film's review starts its Pass 2 while he reviews the next.
 - Build: `bash macapp/build.sh` (verify it prints `built:`).
 - Preflight: `python3 engine/preflight.py --json` (exit 0 pass, 1 hard fail, 2 warnings).
 - The app runs the engine from the built bundle — repo edits do nothing until a deploy.
+
+## The app
+
+- `bash macapp/build.sh` must print `built:`. It compiles five Swift files with a bare `swiftc`
+  (no Xcode project), assembles the bundle by hand, and signs.
+- **`-target` is explicit and load-bearing.** `swiftc` otherwise defaults the deployment target to
+  the HOST OS, which is how Visionary ended up with a binary stamped minos 16.0 while its own
+  Info.plist advertises macOS 13. Adding `-target` here immediately proved the point: at 13.0 the
+  build fails on `onChange(of:initial:_:)`, a macOS 14 API used by the `SteelBar` lifted from
+  Visionary — so Visionary's app would not launch on the OS it claims to support. 14.0 is this
+  code's real floor.
+- `Design.swift` is Visionary's design system lifted verbatim and recoloured. The steel ramp stays
+  MONOCHROME; only the accent and stage moved to violet.

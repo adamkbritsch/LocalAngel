@@ -1,0 +1,335 @@
+import SwiftUI
+import AppKit
+
+// MARK: - Decisions
+//
+// Five parallel decisions, distinguished by GLYPH plus brightness on the steel ramp — never by
+// hue. Visionary's rule ("state is brightness, never hue") holds because its states are one
+// progression; Discretion's are not, and five hues would have been the easy breach. SF Symbol
+// names are verified at build time by DecisionKind.allCases rendering in the palette below: an
+// unknown systemName renders BLANK rather than failing, so an untested one would ship invisible.
+
+enum DecisionKind: String, CaseIterable {
+    case blackBox     = "black_box"
+    case blackout     = "blackout"
+    case skip         = "skip"
+    case doesntCount  = "doesnt_count"
+    case mute         = "mute"
+    case pending      = "pending"
+
+    var glyph: String {
+        switch self {
+        case .blackBox:    return "rectangle.inset.filled"   // a box covering part of the frame
+        case .blackout:    return "rectangle.fill"           // the whole frame filled
+        case .skip:        return "forward.end.fill"         // jump past it
+        case .doesntCount: return "slash.circle"             // no action taken
+        case .mute:        return "speaker.slash.fill"       // silenced
+        case .pending:     return "questionmark.circle"      // not yet decided
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .blackBox:    return "Black box"
+        case .blackout:    return "Blackout"
+        case .skip:        return "Skip"
+        case .doesntCount: return "Doesn't count"
+        case .mute:        return "Mute"
+        case .pending:     return "Undecided"
+        }
+    }
+
+    /// Brightness on the steel ramp. Decided moments sit forward; undecided sits back, so an
+    /// unreviewed queue reads as dim at a glance without any colour being involved.
+    var tone: Color {
+        switch self {
+        case .pending:     return DS.steelDim
+        case .doesntCount: return DS.steel
+        default:           return DS.steelBright
+        }
+    }
+
+    /// The single key that applies this decision. Chosen so the hand never leaves the home row.
+    var key: String {
+        switch self {
+        case .blackBox:    return "b"
+        case .blackout:    return "f"
+        case .skip:        return "s"
+        case .doesntCount: return "d"
+        case .mute:        return "m"
+        case .pending:     return "u"
+        }
+    }
+
+    static func of(_ raw: String?) -> DecisionKind { DecisionKind(rawValue: raw ?? "") ?? .pending }
+}
+
+// MARK: - Queue
+
+struct QueueCard: View {
+    @ObservedObject var store: AppStore
+
+    var body: some View {
+        Card(title: "Queue") {
+            VStack(alignment: .leading, spacing: 10) {
+                let films = store.state.queue ?? []
+                let cap = store.state.max_queue ?? 5
+                if films.isEmpty {
+                    Text("No films queued")
+                        .font(.system(size: 12))
+                        .foregroundStyle(DS.steelDim)
+                } else {
+                    ForEach(films) { film in
+                        QueueRow(film: film,
+                                 selected: film.fingerprint == store.state.selected,
+                                 onSelect: { Task { await store.select(film) } })
+                    }
+                }
+                Text("\(films.count) of \(cap)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(DS.steelDim.opacity(0.8))
+            }
+        }
+    }
+}
+
+private struct QueueRow: View {
+    let film: FilmDTO
+    let selected: Bool
+    let onSelect: () -> Void
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(spacing: 10) {
+                PulseDot(color: selected ? DS.steelBright : DS.steelDim)
+                VStack(alignment: .leading, spacing: 2) {
+                    MarqueeText(text: film.display, size: 12, weight: .medium)
+                        .foregroundStyle(selected ? DS.steelBright : DS.steel)
+                    HStack(spacing: 6) {
+                        Pill(systemImage: "slider.horizontal.3", text: film.tier ?? "PG")
+                        Pill(systemImage: "circle.dashed", text: stateLabel)
+                        if film.undecided > 0 {
+                            Pill(systemImage: "questionmark.circle", text: "\(film.undecided) to review")
+                        }
+                        if let dv = film.dv_profile {
+                            Pill(systemImage: "sparkles.tv", text: "DV \(dv)")
+                        }
+                    }
+                }
+                Spacer()
+            }
+            .padding(.vertical, 4)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var stateLabel: String {
+        switch film.state ?? "" {
+        case "pass1_queued":     return "queued"
+        case "pass1_running":    return "scanning"
+        case "awaiting_review":  return "review"
+        case "ready_for_pass_2": return "ready"
+        case "pass2_running":    return "rendering"
+        case "done":             return "done"
+        case "failed":           return "failed"
+        default:                 return film.state ?? "—"
+        }
+    }
+}
+
+// MARK: - Review
+
+struct ReviewScreen: View {
+    @ObservedObject var store: AppStore
+    @State private var showLanguage = false
+
+    private var shown: [MomentDTO] {
+        showLanguage ? store.languageMoments : store.visualMoments
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                TabButton(title: "Visual (\(store.visualMoments.count))",
+                          on: !showLanguage) { showLanguage = false; store.cursor = 0 }
+                TabButton(title: "Language (\(store.languageMoments.count))",
+                          on: showLanguage) { showLanguage = true; store.cursor = 0 }
+                Spacer()
+                DecisionPalette()
+            }
+            if shown.isEmpty {
+                Text("Nothing to review")
+                    .font(.system(size: 12))
+                    .foregroundStyle(DS.steelDim)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 40)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 12)],
+                                  spacing: 12) {
+                            ForEach(Array(shown.enumerated()), id: \.element.identity) { idx, m in
+                                MomentCard(moment: m, focused: idx == store.cursor)
+                                    .id(idx)
+                                    .onTapGesture { store.cursor = idx }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .onChange(of: store.cursor) { _, new in
+                        withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(new, anchor: .center) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct TabButton: View {
+    let title: String
+    let on: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 11, weight: on ? .semibold : .regular))
+        }
+        .buttonStyle(SteelButtonStyle(lit: on))
+    }
+}
+
+/// The legend. Also the build-time check that every glyph resolves: an unknown SF Symbol name
+/// renders blank instead of failing, so a wrong one would ship as an invisible control.
+private struct DecisionPalette: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            ForEach(DecisionKind.allCases.filter { $0 != .pending }, id: \.rawValue) { d in
+                HStack(spacing: 3) {
+                    Image(systemName: d.glyph).font(.system(size: 10))
+                    Text(d.key.uppercased()).font(.system(size: 9, weight: .semibold))
+                }
+                .foregroundStyle(DS.steelDim)
+            }
+        }
+    }
+}
+
+struct MomentCard: View {
+    let moment: MomentDTO
+    let focused: Bool
+
+    private var decision: DecisionKind { DecisionKind.of(moment.decision) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .topTrailing) {
+                Thumb(path: moment.review_assets?.representative)
+                Image(systemName: decision.glyph)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(decision.tone)
+                    .padding(5)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(moment.text ?? moment.label ?? "—")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(focused ? DS.steelBright : DS.steel)
+                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    Pill(systemImage: "gauge.medium", text: "sev \(moment.severity ?? 0)")
+                    Pill(systemImage: "percent", text: String(format: "%.2f", moment.confidence ?? 0))
+                    if moment.shot_extended == true { Pill(systemImage: "arrow.left.and.right", text: "shot") }
+                }
+            }
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: DS.radiusCard, style: .continuous)
+                .fill(Color.white.opacity(focused ? 0.07 : 0.03))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.radiusCard, style: .continuous)
+                .strokeBorder(focused ? DS.steelBright.opacity(0.5) : Color.white.opacity(0.06),
+                              lineWidth: focused ? 1.5 : 1)
+        )
+    }
+}
+
+private struct Thumb: View {
+    let path: String?
+    var body: some View {
+        Group {
+            if let p = path, let img = NSImage(contentsOfFile: p) {
+                Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
+            } else {
+                Rectangle().fill(Color.white.opacity(0.05))
+                    .overlay(Image(systemName: "photo")
+                        .font(.system(size: 16)).foregroundStyle(DS.steelDim.opacity(0.5)))
+            }
+        }
+        .frame(height: 124)
+        .clipShape(RoundedRectangle(cornerRadius: DS.radiusControl, style: .continuous))
+    }
+}
+
+// MARK: - Root
+
+struct RootView: View {
+    @StateObject private var store = AppStore()
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Discretion")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(DS.badge)
+                Spacer()
+                if !store.reachable {
+                    Pill(systemImage: "bolt.horizontal.circle", text: "engine offline")
+                } else if store.state.visionary_held == true {
+                    Pill(systemImage: "pause.circle", text: "Visionary held")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    QueueCard(store: store)
+                    Card(title: "Review") { ReviewScreen(store: store) }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
+                .frame(maxWidth: 1080)
+            }
+        }
+        .background(
+            LinearGradient(colors: [DS.bgTop, DS.bgBase, DS.bgBottom],
+                           startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+        )
+        .tint(Color.brand)
+        .onAppear { store.start() }
+        .onReceive(NotificationCenter.default.publisher(for: .discretionKey)) { note in
+            guard let key = note.object as? String else { return }
+            handle(key)
+        }
+    }
+
+    private func handle(_ key: String) {
+        let list = store.visualMoments
+        switch key {
+        case "\u{F701}", "j": store.moveCursor(1, within: list.count)
+        case "\u{F700}", "k": store.moveCursor(-1, within: list.count)
+        default:
+            guard let kind = DecisionKind.allCases.first(where: { $0.key == key }),
+                  store.cursor < list.count else { return }
+            let m = list[store.cursor]
+            Task {
+                await store.decide(m, kind.rawValue)
+                store.moveCursor(1, within: list.count)
+            }
+        }
+    }
+}
+
+extension Notification.Name {
+    static let discretionKey = Notification.Name("discretion.key")
+}

@@ -1,0 +1,62 @@
+#!/bin/bash
+set -e
+# Forked from Visionary's macapp/build.sh. Same shape — compile to a temp path first so a build
+# error never wrecks the working app, assemble the bundle by hand, sign with a STABLE self-signed
+# identity so TCC grants survive rebuilds — with one correction: an explicit -target.
+#
+# Visionary's binary is stamped minos 16.0 against a 15.5 SDK while its own Info.plist claims
+# LSMinimumSystemVersion 13.0, because swiftc defaults the deployment target to the HOST OS. On a
+# newer Mac that produces a binary the plist says will run on machines it cannot.
+#
+# Adding -target immediately proved the point: at 13.0 the build FAILS on
+# onChange(of:initial:_:), which is macOS 14+ and is used by the SteelBar lifted from Visionary.
+# So Visionary's own app would not launch on the macOS 13 its plist advertises. 14.0 is the real
+# floor for this code, and declaring it is the honest fix rather than letting the host decide.
+ROOT="${DISCRETION_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+APP="$ROOT/Discretion.app"
+TMP="$(mktemp -d)"
+BIN="$TMP/Discretion"
+[ -f "$ROOT/.env" ] && . "$ROOT/.env"
+BUNDLE_ID="${BUNDLE_ID:-com.adambritsch.discretion}"
+MIN_MACOS="${MIN_MACOS:-14.0}"
+VERSION="${DISCRETION_VERSION:-0.1}"
+
+swiftc \
+  "$ROOT/macapp/Models.swift" \
+  "$ROOT/macapp/Store.swift" \
+  "$ROOT/macapp/Design.swift" \
+  "$ROOT/macapp/Views.swift" \
+  "$ROOT/macapp/main.swift" \
+  -target "arm64-apple-macosx$MIN_MACOS" \
+  -o "$BIN" -framework AppKit -framework SwiftUI
+
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/engine"
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>Discretion</string>
+  <key>CFBundleDisplayName</key><string>Discretion</string>
+  <key>CFBundleExecutable</key><string>Discretion</string>
+  <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>LSMinimumSystemVersion</key><string>$MIN_MACOS</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+PLIST
+
+rsync -a --exclude __pycache__ --exclude '*.pyc' "$ROOT/engine/" "$APP/Contents/Resources/engine/"
+cp "$BIN" "$APP/Contents/MacOS/Discretion"
+
+IDENTITY="${SIGN_IDENTITY:-Discretion Local Signing}"
+if codesign --force --deep -s "$IDENTITY" --timestamp=none "$APP" 2>/dev/null; then
+  echo "signed with stable identity ($IDENTITY)"
+else
+  echo "WARN: '$IDENTITY' not found — ad-hoc fallback. Run macapp/setup-signing-cert.sh"
+  codesign --force --deep -s - "$APP" 2>/dev/null || true
+fi
+rm -rf "$TMP"
+# The verification string deploy scripts grep for.
+echo "built: $APP"
