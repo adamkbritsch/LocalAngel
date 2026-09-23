@@ -1,0 +1,13 @@
+# Worker venv. Pinned to the satisfiable core established in Phase 0 (see the plan's
+# "One environment, and what it cannot contain"). Deliberately ABSENT and why:
+#   whisperx        pins torch~=2.8.0 against the 2.12 the vision stack needs, and is CPU-only on Mac
+#   numba/librosa   cap numpy at <2.6 permanently; nothing here needs them
+#   decord          has NO macOS arm64 wheel at any Python version
+#   optimum-onnx    pins transformers<4.58; bare onnxruntime is sufficient
+#   ultralytics     AGPL-3.0
+numpy>=2.1,<2.6
+onnxruntime>=1.23
+opencv-python-headless>=4.10
+nudenet==3.4.2
+pyobjc-framework-Vision>=10.3
+pyobjc-framework-Quartz>=10.3
