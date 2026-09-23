@@ -41,11 +41,20 @@ RUNNING_TO_QUEUED = {"pass1_running": "pass1_queued", "pass2_running": "pass2_qu
 
 
 def _noop_lease(*_a, **_k):
-    """The default yield lease: do nothing, successfully.
+    """A yield lease that does nothing, successfully. Used when coexistence is switched off.
 
     Visionary may not be installed, and Discretion must not refuse to work because its sibling is
     absent. A missing lease is a scheduling inefficiency, not an error."""
     return True, "no lease taken"
+
+
+def default_lease_pair(enabled=True):
+    """The real (take, release) pair, talking to Visionary on loopback.
+
+    Both directions fail benign: visionary.take returns ok even when Visionary is absent, refuses, or
+    predates the endpoint, because the only thing worse than not getting the lease is not running."""
+    import visionary
+    return visionary.lease_pair(enabled=enabled)
 
 
 class Supervisor(object):
@@ -53,13 +62,15 @@ class Supervisor(object):
 
     def __init__(self, state_dir=STATE_DIR, scratch=SCRATCH, download=None, upload=None,
                  scan=None, render=None, take_lease=None, release_lease=None, now=None,
-                 on_event=None, sleep=None):
+                 on_event=None, sleep=None, yield_to_visionary=True):
         self.state_dir = state_dir
         self.scratch = scratch
         self._download = download
         self._upload = upload
         self._scan = scan
         self._render = render
+        if take_lease is None and release_lease is None:
+            take_lease, release_lease = default_lease_pair(yield_to_visionary)
         self._take_lease = take_lease or _noop_lease
         self._release_lease = release_lease or _noop_lease
         self._now = now or (lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
