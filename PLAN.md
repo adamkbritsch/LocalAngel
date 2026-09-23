@@ -97,6 +97,33 @@ region when something is detected but cannot be localised, and pose gives torso 
 The crop idea moves to **Pass 2**, as an escalation on the small set of moments Pass 1 already
 flagged — there the proposer problem is gone, because Pass 1 has said where to look.
 
+## Calibration: both halves, because neither alone is enough (2026-09-23)
+
+Thresholds are calibrated against real footage from Adam's own library rather than reasoned about,
+using two sets he can label with a sentence instead of frame by frame:
+
+- **Clean** — episodes known to contain no nudity (Phineas and Ferb, Avatar, Brooklyn Nine-Nine,
+  Parks and Recreation; ~60 min across animation and live action). Every content-label firing here
+  is by definition a false positive.
+- **Positive** — Game of Thrones, which contains nudity. Firings here are the signal that must
+  survive.
+
+**Why both.** Clean content can only ever say "fire less", and the metric improves right up until
+the detector stops working — tuning on it alone would drive every floor to 1.0 and report perfect
+precision on a filter that never fires. Positive content can only ever say "fire more". Together
+they give an operating curve, and `calibrate.best_floor` picks the highest threshold that still
+keeps 80% of positive firings rather than the one with the best ratio, precisely so recall stays in
+the objective.
+
+**What this still is not.** Without frame-level labels a firing on positive content is "fired", not
+"correctly fired" — there is no way to know which GoT frames actually contain nudity. So this is a
+SEPARATION measure, not precision and recall. Real recall needs the hand-tagged ground truth in
+Phase 4. Floors are capped at 0.60 until then.
+
+`MALE_BREAST_EXPOSED` is excluded from the false-positive count: a shirtless character in Avatar is
+a correct detection that is never masked at any tier, and scoring it as an error would tune the
+detector against right behaviour.
+
 ## Settled, do not re-litigate
 
 - **Resolve is not in the render path.** It cannot re-inject an existing RPU at all: no UI import
