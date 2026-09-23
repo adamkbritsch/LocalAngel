@@ -16,8 +16,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import runners  # noqa: E402
 import segmap  # noqa: E402
 import versions  # noqa: E402
+import worklist  # noqa: E402
 
 STATE_DIR = os.path.expanduser("~/.discretion")
 MAPS_DIR = os.path.join(STATE_DIR, "maps")
@@ -26,6 +28,53 @@ _LOOPBACK = ("127.0.0.1", "::1", "localhost")
 
 _LOCK = threading.Lock()          # segment maps are read-modify-written by several handlers
 _SELECTED = {"fingerprint": None}
+
+# The supervisor is created here and started by /api/automation, never at import: importing this
+# module must not begin downloading a 33 GB film. Visionary learned the same lesson — a module that
+# does work on import cannot be tested, and cannot be imported by a tool that only wants to read.
+_SUP = {"supervisor": None, "events": []}
+MAX_EVENTS = 200
+
+
+def supervisor():
+    """The one supervisor, created lazily."""
+    with _LOCK:
+        if _SUP["supervisor"] is None:
+            _SUP["supervisor"] = runners.Supervisor(state_dir=STATE_DIR, on_event=_record_event)
+        return _SUP["supervisor"]
+
+
+def _record_event(kind, detail):
+    """A bounded ring of what the runner did, so the UI can show a reason rather than a spinner."""
+    _SUP["events"].append({"kind": kind, "detail": detail})
+    if len(_SUP["events"]) > MAX_EVENTS:
+        del _SUP["events"][:-MAX_EVENTS]
+
+
+def _worklist_view():
+    """POLL-SAFE. The queue card's data: local files only, never the NAS."""
+    wl, _why = worklist.load(worklist.list_path(STATE_DIR))
+    maps = {}
+    for row in _maps():
+        fp = row.get("fingerprint")
+        if fp:
+            maps[fp] = row
+    items = []
+    for i in wl.get("items") or []:
+        fp = i.get("fingerprint")
+        sm = maps.get(fp) or {}
+        items.append({"remote_path": i.get("remote_path"),
+                      "name": os.path.basename(i.get("remote_path") or ""),
+                      "tier": i.get("tier"), "fingerprint": fp,
+                      "note": i.get("note") or "",
+                      "state": sm.get("state", "unscanned"),
+                      "state_detail": sm.get("state_detail", ""),
+                      "counts": sm.get("counts")})
+    sup = _SUP["supervisor"]
+    return {"max": worklist.MAX_QUEUE, "items": items,
+            "running": bool(sup and sup.running()),
+            "current": list(sup.current) if (sup and sup.current) else None,
+            "last_error": sup.last_error if sup else None}
 
 
 def _maps():
@@ -150,7 +199,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "unauthorized"}, 403)
             return
         if self.path.startswith("/api/state"):
-            self._json(build_state())
+            state = build_state()
+            state["queue"] = _worklist_view()
+            state["events"] = _SUP["events"][-25:]
+            self._json(state)
         elif self.path.startswith("/healthz"):
             self._json({"ok": True, "service": "discretion"})
         else:
@@ -192,6 +244,37 @@ class Handler(BaseHTTPRequestHandler):
                 if ok:
                     segmap.save(sm, path)
             self._json({"ok": ok, "reason": moved})
+        elif self.path.startswith("/api/queue"):
+            action = (body.get("action") or "").strip()
+            path = worklist.list_path(STATE_DIR)
+            with _LOCK:
+                wl, _why = worklist.load(path)
+                if action == "add":
+                    ok, why = worklist.add(wl, (body.get("remote_path") or "").strip(),
+                                           body.get("tier") or "PG")
+                elif action == "remove":
+                    ok, why = worklist.remove(wl, (body.get("remote_path") or "").strip())
+                elif action == "tier":
+                    ok, why = worklist.set_tier(wl, (body.get("remote_path") or "").strip(),
+                                                body.get("tier") or "PG")
+                else:
+                    ok, why = False, "unknown action %r" % action
+                if ok:
+                    worklist.save(wl, path)
+            self._json({"ok": ok, "reason": why, "queue": _worklist_view()},
+                       200 if ok else 400)
+        elif self.path.startswith("/api/automation"):
+            # Arming STARTS the supervisor; disarming stops it at the end of the current unit of
+            # work rather than mid-render, which is the same courtesy Visionary's pause extends.
+            want = bool(body.get("enabled"))
+            sup = supervisor()
+            if want:
+                started = sup.start()
+                self._json({"ok": True, "running": sup.running(), "started": started})
+            else:
+                sup.stop(timeout=0)      # signal only; the worker finishes its current item
+                self._json({"ok": True, "running": sup.running(),
+                            "reason": "will stop after the current unit of work"})
         else:
             self._json({"error": "not found"}, 404)
 

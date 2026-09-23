@@ -10,7 +10,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import segmap  # noqa: E402
-import server  # noqa: E402
+import server
+import worklist  # noqa: E402
 
 
 class _Maps(unittest.TestCase):
@@ -111,6 +112,57 @@ class TestSubmitGate(_Maps):
             server.apply_decision("fp1", dec, moment_id=mid)
         sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
         self.assertTrue(segmap.ready_for_pass2(sm)[0])
+
+
+
+class QueueEndpointTests(unittest.TestCase):
+    """The queue card's surface. All of it is local-file work, because /api/state is polled every
+    1.5 s and a cold NAS cache on that path would hang every poll for the length of an outage."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.olds = server.STATE_DIR, server.MAPS_DIR
+        server.STATE_DIR = self.tmp
+        server.MAPS_DIR = os.path.join(self.tmp, "maps")
+        os.makedirs(server.MAPS_DIR, exist_ok=True)
+        server._SUP["supervisor"] = None
+        server._SUP["events"] = []
+
+    def tearDown(self):
+        server.STATE_DIR, server.MAPS_DIR = self.olds
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_the_view_is_empty_before_anything_is_queued(self):
+        v = server._worklist_view()
+        self.assertEqual(v["items"], [])
+        self.assertEqual(v["max"], worklist.MAX_QUEUE)
+        self.assertFalse(v["running"])
+
+    def test_a_queued_film_with_no_map_shows_as_unscanned(self):
+        wl = worklist.new_list()
+        worklist.add(wl, "/Media/Movies/Arrival (2016).mkv", "PG-13")
+        worklist.save(wl, worklist.list_path(self.tmp))
+        v = server._worklist_view()
+        self.assertEqual(v["items"][0]["state"], "unscanned")
+        self.assertEqual(v["items"][0]["tier"], "PG-13")
+        self.assertEqual(v["items"][0]["name"], "Arrival (2016).mkv")
+
+    def test_the_event_ring_is_bounded(self):
+        """An unbounded log on a long overnight batch is a memory leak in a process that has to
+        survive until morning."""
+        for i in range(server.MAX_EVENTS + 50):
+            server._record_event("tick", {"i": i})
+        self.assertEqual(len(server._SUP["events"]), server.MAX_EVENTS)
+        self.assertEqual(server._SUP["events"][-1]["detail"]["i"], server.MAX_EVENTS + 49)
+
+    def test_the_supervisor_is_not_created_at_import(self):
+        """Importing this module must not begin downloading a 33 GB film."""
+        self.assertIsNone(server._SUP["supervisor"])
+
+    def test_the_supervisor_is_created_lazily_and_only_once(self):
+        a = server.supervisor()
+        b = server.supervisor()
+        self.assertIs(a, b)
 
 
 if __name__ == "__main__":
