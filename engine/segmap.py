@@ -1,0 +1,239 @@
+"""The per-movie segment map: the one durable record of what was found and what Adam decided.
+
+Human-readable JSON, keyed by CONTENT FINGERPRINT so a rename or a move on the NAS does not
+invalidate it. Diff-friendly on purpose — the arrays a human would read live here, while bulk
+artifacts (review JPEGs, the proxy, raw per-frame detections, track keyframes) live in a cache
+directory referenced by path.
+
+The load-bearing requirement, from the spec: changing a threshold, padding, smoothing or word list
+must NOT re-run inference. It re-derives moments from cached detections — and must PRESERVE the
+decisions Adam already made wherever a moment still matches. `carry_decisions` is that, and it is
+the reason a moment needs an identity independent of its exact frame bounds.
+"""
+
+import json
+import os
+import time
+
+SCHEMA_VERSION = 1
+
+# The movie state machine. Pass 1 drains the whole queue, then review opens; submitting one film's
+# review moves it to ready_for_pass_2 and the Pass 2 daemon picks it up while Adam reviews the next.
+STATES = ("unscanned", "pass1_queued", "pass1_running", "awaiting_review",
+          "ready_for_pass_2", "pass2_queued", "pass2_running", "awaiting_mask_qc",
+          "done", "failed")
+
+_TRANSITIONS = {
+    "unscanned": ("pass1_queued", "failed"),
+    "pass1_queued": ("pass1_running", "unscanned", "failed"),
+    "pass1_running": ("awaiting_review", "pass1_queued", "failed"),
+    "awaiting_review": ("ready_for_pass_2", "pass1_queued", "failed"),
+    "ready_for_pass_2": ("pass2_queued", "awaiting_review", "failed"),
+    "pass2_queued": ("pass2_running", "ready_for_pass_2", "failed"),
+    "pass2_running": ("awaiting_mask_qc", "done", "pass2_queued", "failed"),
+    "awaiting_mask_qc": ("done", "pass2_running", "failed"),
+    "done": ("pass1_queued",),          # a re-run starts over deliberately
+    "failed": ("pass1_queued", "ready_for_pass_2", "unscanned"),
+}
+
+CATEGORIES = ("nudity", "violence", "sexual", "language")
+BUCKETS = ("high_confidence", "review", "low_confidence")
+DECISIONS = ("pending", "black_box", "blackout", "skip", "mute", "bleep", "doesnt_count")
+ACTIONS = ("none", "mute", "bleep", "black_box", "blackout", "skip")
+TIERS = ("G", "PG", "PG-13")
+
+
+def can_transition(old, new):
+    """PURE. Is `old -> new` a legal move? An illegal transition means a bug in the runner, and
+    silently allowing it is how a film ends up rendering from an un-reviewed map."""
+    if old == new:
+        return True
+    return new in _TRANSITIONS.get(old, ())
+
+
+def new_map(fingerprint, source_name, duration_s, rate, width, height,
+            time_base=None, dv_profile=None, tier="PG"):
+    """PURE. A fresh map for a film. `rate` is kept as the exact rational STRING ('24000/1001'),
+    never a float — every frame number downstream is derived from it."""
+    return {
+        "schema": SCHEMA_VERSION,
+        "fingerprint": fingerprint,
+        "source_name": source_name,
+        "ids": {},                       # tmdb / imdb, resolved from Radarr
+        "state": "unscanned",
+        "state_detail": "",
+        "tier": tier if tier in TIERS else "PG",
+        "media": {
+            "duration_s": duration_s,
+            "rate": str(rate),
+            "time_base": str(time_base) if time_base else None,
+            "width": width,
+            "height": height,
+            "dv_profile": dv_profile,
+            "active_area": None,         # (w, h, x, y) from accumulated cropdetect
+            "total_frames": None,
+        },
+        "extraction": {},                # the exact chain used, so a threshold stays comparable
+        "shots": [],                     # [[start_frame, end_frame], ...]
+        "cuts": [],                      # [[frame, score], ...] — cached so re-thresholding is free
+        "moments": [],
+        "overrides": {},                 # per-movie threshold and action overrides
+        "created": None,
+        "updated": None,
+    }
+
+
+def new_moment(mid, category, label, start_frame, end_frame, shot_id,
+               severity=1, confidence=0.0, bucket="review", sources=None,
+               coarse_boxes=None, suggested="pending", note=""):
+    """PURE. One reviewable finding. Frame bounds are inclusive-exclusive [start, end)."""
+    return {
+        "id": mid,
+        "category": category,
+        "label": label,
+        "start_frame": int(start_frame),
+        "end_frame": int(end_frame),
+        "shot_id": shot_id,
+        "severity": int(severity),
+        "confidence": float(confidence),
+        "bucket": bucket,
+        "sources": list(sources or []),
+        "coarse_boxes": list(coarse_boxes or []),   # normalised to the ACTIVE AREA, not the frame
+        "review_assets": {},
+        "suggested_decision": suggested,
+        "decision": "pending",
+        "decision_source": None,          # profile | me | bulk_rule
+        "note": note,
+        "tracks": None,                   # Pass 2 fills this
+    }
+
+
+def moment_identity(moment):
+    """PURE. What makes a moment "the same moment" across a re-derivation.
+
+    Deliberately NOT the frame bounds: changing a threshold moves them, and that is exactly when a
+    decision must survive. Identity is the category, the label and the shot — a shot is the natural
+    unit because a moment never spans one."""
+    return (moment.get("category"), moment.get("label"), moment.get("shot_id"))
+
+
+def overlap_fraction(a, b):
+    """PURE. Overlap of two [start, end) frame ranges as a fraction of the SHORTER one.
+
+    Shorter, not union: a re-derivation that widens a moment should still be recognised as the same
+    moment, and an IoU would drop below any sane threshold when one range grows a lot."""
+    a0, a1 = int(a["start_frame"]), int(a["end_frame"])
+    b0, b1 = int(b["start_frame"]), int(b["end_frame"])
+    inter = max(0, min(a1, b1) - max(a0, b0))
+    shorter = min(max(1, a1 - a0), max(1, b1 - b0))
+    return inter / float(shorter)
+
+
+def carry_decisions(old_moments, new_moments, min_overlap=0.5):
+    """PURE. Copy decisions from `old_moments` onto `new_moments` where they still describe the
+    same finding. Returns (moments, carried_count, dropped_count).
+
+    `dropped` is the number of DECIDED old moments that found no home — the number Adam cares about,
+    because it is how much of his review a threshold change just cost him. A silent zero here would
+    let a config tweak quietly discard an evening of work."""
+    by_identity = {}
+    for m in old_moments or []:
+        if m.get("decision") in (None, "pending"):
+            continue
+        by_identity.setdefault(moment_identity(m), []).append(m)
+
+    carried, used = 0, set()
+    out = []
+    for m in new_moments or []:
+        m = dict(m)
+        candidates = by_identity.get(moment_identity(m)) or []
+        best, best_ov = None, 0.0
+        for c in candidates:
+            if id(c) in used:
+                continue
+            ov = overlap_fraction(m, c)
+            if ov > best_ov:
+                best, best_ov = c, ov
+        if best is not None and best_ov >= min_overlap:
+            m["decision"] = best.get("decision")
+            m["decision_source"] = best.get("decision_source")
+            m["note"] = best.get("note") or m.get("note") or ""
+            used.add(id(best))
+            carried += 1
+        out.append(m)
+
+    decided = sum(len(v) for v in by_identity.values())
+    return out, carried, decided - carried
+
+
+def ready_for_pass2(segmap):
+    """PURE. (ok, reason). A film is only ready when every moment in high_confidence and review has
+    a decision. low_confidence is collapsed by default and deliberately does NOT gate."""
+    pending = [m for m in segmap.get("moments") or []
+               if m.get("bucket") in ("high_confidence", "review")
+               and m.get("decision", "pending") == "pending"]
+    if pending:
+        return False, "%d moment(s) still undecided" % len(pending)
+    return True, "all gating moments decided"
+
+
+def counts_by_bucket(segmap):
+    """PURE. {bucket: {"total": n, "decided": n}} for the queue card."""
+    out = {b: {"total": 0, "decided": 0} for b in BUCKETS}
+    for m in segmap.get("moments") or []:
+        b = m.get("bucket")
+        if b not in out:
+            continue
+        out[b]["total"] += 1
+        if m.get("decision", "pending") != "pending":
+            out[b]["decided"] += 1
+    return out
+
+
+def set_state(segmap, state, detail=""):
+    """Mutates. (ok, reason) — refuses an illegal transition rather than corrupting the machine."""
+    old = segmap.get("state", "unscanned")
+    if state not in STATES:
+        return False, "unknown state %r" % state
+    if not can_transition(old, state):
+        return False, "illegal transition %s -> %s" % (old, state)
+    segmap["state"] = state
+    segmap["state_detail"] = detail or ""
+    return True, "%s -> %s" % (old, state)
+
+
+def map_path(cache_dir, fingerprint):
+    """PURE. Where a film's map lives. Fingerprint-named, so a rename cannot orphan it."""
+    return os.path.join(cache_dir, "%s.json" % fingerprint)
+
+
+def save(segmap, path, now=None):
+    """Atomic write. A hard kill mid-save must never leave a truncated map, because the map IS the
+    record of Adam's review — losing it costs him the whole film again."""
+    segmap["schema"] = SCHEMA_VERSION
+    stamp = now if now is not None else time.time()
+    segmap["created"] = segmap.get("created") or stamp
+    segmap["updated"] = stamp
+    tmp = path + ".part"
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(tmp, "w") as f:
+        json.dump(segmap, f, indent=1, sort_keys=True)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    return path
+
+
+def load(path):
+    """(segmap, reason). None on anything unreadable — never a partial map, because a caller that
+    treats a half-map as authoritative would re-derive over Adam's decisions."""
+    try:
+        with open(path) as f:
+            doc = json.load(f)
+    except (OSError, ValueError) as e:
+        return None, "unreadable: %s" % e
+    if not isinstance(doc, dict) or "fingerprint" not in doc:
+        return None, "not a segment map"
+    if doc.get("schema") != SCHEMA_VERSION:
+        return doc, "schema %s (expected %s) — migrate before writing" % (doc.get("schema"), SCHEMA_VERSION)
+    return doc, "loaded"
