@@ -1,0 +1,614 @@
+"""Reading the shipped pixels back, because every count can be right and the mask still wrong.
+
+THE FRAME THIS GATE EXISTS FOR IS 737. Measured 2026-09-23 and written up in `timing.sendcmd_seconds`:
+in one render a box mask at frame 555 was exactly right while a blackout at frame 738 began at 737 —
+same code, same helper, same film. The frame-count gate passed, the RPU-count gate passed, the DV
+record was intact, the audio matched the picture. Every number the pipeline knew how to check was
+correct, and the file still masked a frame nobody approved. The only way to see it was to read the
+pixels, so that is what this module does.
+
+WHAT IT PROVES, EXACTLY: that at the frames it looked at, the sample values inside the approved box
+are limited-range black, and the sample values just outside it are not. Nothing more. It is a spot
+check by construction — a 115-minute film is 165,000 frames and a gate that decoded all of them would
+cost more than the encode it is checking — so `bleed_check` carries the part that CAN be checked
+exhaustively for free, because the keyframe plan is already in memory: no mask keyframe may fall
+outside its moment's own shot. The pixel probe then confirms that the plan is what actually reached
+the file. Plan-correct-but-rendered-wrong is the class of bug frame 737 was in, and it is invisible
+to every other gate in the repo.
+
+THE ENDS OF EVERY MOMENT ARE ALWAYS PROBED, never left to the random sample. The target in PLAN.md is
+"5 random masked frames confirm the mask covers the approved region; no mask bleeds across a shot
+boundary by even one frame" — and a one-frame boundary error is, arithmetically, the defect a purely
+random interior sample misses every single time. On a 300-frame moment, five random frames have about
+a 3% chance of including either end. So the plan is: both end frames, the frame before the first and
+the frame after the last, and the random interior frames on top.
+
+AND CONTROL PROBES OUTSIDE THE BOX, because "everything is black" must not pass a mask check. A
+render that lost its geometry and blacked out the whole picture satisfies every interior probe
+perfectly; a gate that only asks "is the approved region black" would pass it and ship a film that is
+one long black frame. The naive version of this module has that hole. `control_points` closes it.
+
+MEASURED ON THIS MACHINE, and the reason `is_black` can be strict rather than statistical:
+
+    drawbox color=black:t=fill -> yuv420p10le    Y=64, Cb=512, Cr=512, EXACTLY, every sample
+    the same box through libx265 -crf 16          Y=64, Cb=512, Cr=512, still exact in the interior
+    drawbox color=black:t=fill -> yuv420p          Y=16, Cb=128, Cr=128
+
+So the tolerance is headroom for a lower-quality encode and for a probe that lands near a moving
+edge, not a fudge factor the values actually need today.
+
+WHERE IT RUNS: `segmap.STATES` already routes `pass2_running -> awaiting_mask_qc -> done`, which is
+this gate's slot. A failure here is not a crash, it is a film that waits for a human — which is the
+only honest outcome, because the one benign explanation for a control probe reading black (the
+content there really is black) can be settled by looking at the frame and by nothing else.
+"""
+
+import hashlib
+import os
+import random
+import subprocess
+
+import shots as shots_mod
+import timing
+import versions
+
+FFMPEG = versions.FFMPEG
+
+# Limited-range black, per depth. Verified above; not derived from a formula, because the formula
+# would also happily produce a plausible wrong answer for full-range or for IPTPQc2.
+BLACK = {8: (16, 128, 128), 10: (64, 512, 512)}
+
+# In 10-bit code values, scaled down for 8-bit input. 8 of a 64..940 luma range is under 1% of the
+# coded range: far below anything a viewer would call detail, far above the 0 the encoder actually
+# measured. A tolerance large enough to accept a dark-but-lit patch would defeat the gate, so this
+# is deliberately the smaller mistake.
+TOLERANCE = 8
+
+# Masked frames probed per moment, including both ends. PLAN.md says five.
+DEFAULT_PER_MOMENT = 5
+
+# Moments given the pixel treatment when a film has more than this. Every moment is still
+# bleed-checked; this caps DECODES, which are the whole cost.
+DEFAULT_MAX_MOMENTS = 8
+
+# Interior probe offsets from the box centre, as a fraction of the box. +-0.3 puts each point at 20%
+# and 80% of the box's own width and height, which is chosen against two failure modes pulling in
+# opposite directions:
+#
+#   - OUT, because a mask half the approved size — what a box normalised against the frame instead of
+#     the active area produces — spans the box's middle 25% to 75% and covers anything closer to the
+#     centre than that. +-0.25 sits exactly on its edge and never fires. (Caught by this module's own
+#     test, which is why the number is 0.3 and not the 0.25 it started as.)
+#   - IN, because the painted box steps between keyframes rather than interpolating, with the step
+#     bounded by tracks.KEYFRAME_TOLERANCE (0.004 normalised). 20% of a box keeps the probe clear of
+#     that for any box wider than 0.02 — and tracks.MIN_BOX is 0.02, so at the very smallest possible
+#     box the margin EQUALS the tolerance. On a minimum-size fast-moving mask an inset can therefore
+#     false-alarm; the centre probe cannot, and a false alarm here routes a film to a human rather
+#     than shipping one.
+INSETS = ((-0.3, -0.3), (0.3, -0.3), (-0.3, 0.3), (0.3, 0.3))
+
+# How far outside the box a control probe sits, in active-area units.
+CONTROL_GAP = 0.06
+
+# The decisions that paint pixels. A `mute` is the audio gate's business and has nothing to check
+# here; `skip` and `doesnt_count` paint nothing by design.
+MASK_DECISIONS = ("black_box", "blackout")
+
+
+# ---- pure: what black is ---------------------------------------------------------------------
+
+def is_black(y, cb, cr, tolerance=TOLERANCE, depth=10):
+    """PURE. Is this YUV triple limited-range black at `depth` bits?
+
+    ASSUMES LIMITED RANGE ("tv"), which is what the render path produces: the mask is painted by
+    drawbox into yuv420p10le and measured above at exactly Y=64, Cb=Cr=512. `depth=8` exists for
+    reading the review proxy, where the same black is 16/128/128 — the tolerance is expressed in
+    10-bit codes and divided by four for 8-bit, so one number means one thing at both depths rather
+    than being four times stricter on the proxy by accident.
+
+    All three components are checked, not just luma. A Y of 64 with chroma off black is not black,
+    it is a saturated dark colour, and it is exactly what a mask painted in the wrong colour space
+    would look like — the Profile 5 hazard CLAUDE.md refuses sources over."""
+    ref = BLACK.get(int(depth))
+    if ref is None or y is None or cb is None or cr is None:
+        return False
+    tol = max(1, int(round(float(tolerance) / (4.0 if int(depth) == 8 else 1.0))))
+    return all(abs(int(v) - r) <= tol for v, r in zip((y, cb, cr), ref))
+
+
+# ---- pure: what the renderer actually paints -------------------------------------------------
+
+def box_at_frame(keyframes, frame):
+    """PURE. The box the RENDER holds at `frame`, or None before the first keyframe.
+
+    IT HOLDS, IT DOES NOT INTERPOLATE, and that is not a simplification — it is what the file
+    contains. `tracks.keyframes` reads as though the renderer tweens between entries, but `drawbox`
+    rejects `n` in its expressions ("Undefined constant ... 'n'", recorded in masks.py), so
+    `masks.commands_for` emits one absolute sendcmd per keyframe and the box simply steps. A probe
+    point computed from an interpolated box would sit outside the painted rectangle wherever the
+    subject moves fastest, and the gate would report a bleed that is really its own arithmetic.
+
+    The step error is bounded by `tracks.KEYFRAME_TOLERANCE` (0.004 normalised), which is why the
+    interior probes sit a quarter of the box in rather than near an edge."""
+    held = None
+    for k in sorted(keyframes or [], key=lambda k: int(k["frame"])):
+        if int(k["frame"]) > int(frame):
+            break
+        held = k
+    if held is None:
+        return None
+    return (float(held["x"]), float(held["y"]), float(held["w"]), float(held["h"]))
+
+
+def interior_points(box, insets=INSETS):
+    """PURE. [(role, (x, y))] inside `box`: the centre plus `insets` corners of its inner half.
+
+    Several points rather than one because a mask that is present but the wrong SIZE — a box half as
+    wide as approved, which is what a normalisation-space mistake produces — covers the centre
+    perfectly. One probe cannot tell that from a correct mask. See INSETS for why the offset is 0.3:
+    at 0.25 the inset lands exactly on a half-sized mask's edge and the check is decorative."""
+    x, y, w, h = [float(v) for v in box]
+    cx, cy = x + w / 2.0, y + h / 2.0
+    out = [("centre", (cx, cy))]
+    for i, (dx, dy) in enumerate(insets or ()):
+        out.append(("inset%d" % i, (cx + dx * w, cy + dy * h)))
+    return out
+
+
+def control_points(box, gap=CONTROL_GAP):
+    """PURE. [(role, (x, y))] just OUTSIDE `box`, which must not be black.
+
+    THIS IS THE ANTI-BLACKOUT CHECK. A render that dropped its geometry and painted the whole frame
+    satisfies every interior probe there is, so a gate built only from interior probes passes a film
+    that is one long black frame — which is the failure mode of the naive version of this module, and
+    the most visible possible defect in the finished file.
+
+    A point that would fall outside the picture is omitted rather than clamped: clamping would slide
+    it back inside the mask and turn the control into a second interior probe, which is a control
+    that can never fail. A box hard against the frame edge therefore contributes fewer controls, and
+    `judge` reports how many it actually had."""
+    x, y, w, h = [float(v) for v in box]
+    cx, cy = x + w / 2.0, y + h / 2.0
+    cand = [("control_left", (x - gap, cy)), ("control_right", (x + w + gap, cy)),
+            ("control_top", (cx, y - gap)), ("control_bottom", (cx, y + h + gap))]
+    return [(role, p) for role, p in cand
+            if 0.01 <= p[0] <= 0.99 and 0.01 <= p[1] <= 0.99]
+
+
+# ---- pure: which frames, which moments -------------------------------------------------------
+
+def interior_frames(mid, a, b, count):
+    """PURE. `count` frames strictly inside [a, b), chosen randomly but REPRODUCIBLY.
+
+    Seeded from the moment's own identity and span, not from process state. A gate whose sample
+    cannot be reproduced cannot be argued with: when it fails, the next question is always "show me
+    that frame", and an unseeded `random` makes the answer unrecoverable the moment the process
+    exits."""
+    lo, hi = int(a) + 1, int(b) - 1
+    room = list(range(lo, hi))
+    if count <= 0 or not room:
+        return []
+    if count >= len(room):
+        return room
+    seed = int(hashlib.sha256(("%s|%d|%d" % (mid, int(a), int(b))).encode("utf-8")).hexdigest()[:8], 16)
+    return sorted(random.Random(seed).sample(room, count))
+
+
+def choose_moments(moments, limit=DEFAULT_MAX_MOMENTS):
+    """PURE. Up to `limit` masked moments, SPREAD across the film rather than the first `limit`.
+
+    A prefix would probe the first reel and nothing else, and the sendcmd rebasing that produced
+    frame 737 is a per-segment error — the first segment starts at frame 0, where the rebasing is
+    trivially correct and the bug cannot show. Taking the head of the list is therefore the one
+    sampling strategy guaranteed to miss it."""
+    masked = [m for m in (moments or []) if m.get("decision") in MASK_DECISIONS]
+    masked.sort(key=lambda m: int(m.get("start_frame") or 0))
+    if limit is None or limit <= 0 or len(masked) <= limit:
+        return masked
+    step = (len(masked) - 1) / float(limit - 1) if limit > 1 else 0
+    idx = sorted({int(round(i * step)) for i in range(limit)})
+    return [masked[i] for i in idx]
+
+
+def attach_tracks(moments, tracks):
+    """PURE. Copies of `moments` with each one's built track joined on by id.
+
+    Pass 2 holds the track list beside the map for the length of a render and only writes it back
+    afterwards, so the moments handed to this gate may not carry their own tracks yet. Joining by id
+    rather than by position: ids are what `masks` and `tracks` agree on, and a positional join would
+    silently pair a moment with another moment's geometry."""
+    by_id = {}
+    for t in tracks or []:
+        by_id[t.get("id")] = t
+    out = []
+    for m in moments or []:
+        m = dict(m)
+        if m.get("id") in by_id:
+            m["tracks"] = by_id[m["id"]]
+        out.append(m)
+    return out
+
+
+def sample_plan(moments, per_moment=DEFAULT_PER_MOMENT, rate=None, insets=INSETS,
+                control_gap=CONTROL_GAP, total_frames=None):
+    """PURE. The probe list: every row carries enough to reproduce the read by hand.
+
+    A row is {moment, frame, when, role, point, expect_masked, box, seconds}. `point` is normalised
+    to the ACTIVE PICTURE AREA — the same space `tracks` and `moments` use, so a letterboxed film
+    needs no conversion here and cannot drift against its own keyframes. `seconds` is
+    `timing.seek_seconds`, the repo's one decode-seek rounding rule, so the reader can re-run the
+    exact ffmpeg command the gate ran.
+
+    Frames per moment: the first, the last, `per_moment - 2` random interior ones, plus the frame
+    BEFORE the first and the frame AFTER the last, which are expected NOT to be masked. Those two
+    are the whole point — see the module docstring on frame 737.
+
+    A masked moment with no usable track emits a single row with `point: None`. That row can never
+    be satisfied, so it fails the gate through the ordinary "no reading is not a pass" rule instead
+    of needing a second mechanism. An approved mask with no geometry is not a moment to skip; it is
+    a region nobody verified.
+
+    `total_frames` suppresses the after-the-end probe for a mask that runs to the last frame of the
+    film, where there is no next frame to read and the gate would otherwise fail the one legitimate
+    case."""
+    probes = []
+    for m in moments or []:
+        if m.get("decision") not in MASK_DECISIONS:
+            continue
+        mid = m.get("id")
+        track = m.get("tracks") or {}
+        keys = track.get("keyframes") or []
+        blackout = (m.get("decision") == "blackout") or bool(track.get("escalated_to_blackout"))
+        if not keys and not blackout:
+            probes.append({"moment": mid, "frame": int(m.get("start_frame") or 0),
+                           "when": "first", "role": "none", "point": None,
+                           "expect_masked": True, "box": None, "seconds": None})
+            continue
+
+        a = int(track.get("start_frame", m.get("start_frame") or 0))
+        b = int(track.get("end_frame", m.get("end_frame") or (a + 1)))
+        if b <= a:
+            b = a + 1
+        ends = [a] if b - 1 <= a else [a, b - 1]
+        inner = interior_frames(mid, a, b, max(0, int(per_moment) - len(ends)))
+        masked_frames = [(f, "first" if f == a else ("last" if f == b - 1 else "interior"))
+                         for f in sorted(set(ends + inner))]
+
+        for frame, when in masked_frames:
+            # A blackout is the full picture, which is what masks.commands_for paints for it
+            # (w=0:h=0 means full width/height in drawbox) — not the track's rectangle.
+            box = (0.0, 0.0, 1.0, 1.0) if blackout else box_at_frame(keys, frame)
+            if box is None:
+                continue
+            points = interior_points(box, insets)
+            for role, p in points:
+                probes.append(_row(mid, frame, when, role, p, True, box, rate))
+            for role, p in control_points(box, control_gap):
+                # On a blackout the whole frame IS approved black, so a control outside the
+                # rectangle is expected black too and proves nothing about geometry. It is still
+                # read, because it is free on a frame already being decoded, and it still fails if
+                # the blackout is missing.
+                probes.append(_row(mid, frame, when, role, p, blackout, box, rate))
+
+        edge = (0.0, 0.0, 1.0, 1.0) if blackout else box_at_frame(keys, a)
+        if edge is not None and a - 1 >= 0:
+            cx, cy = edge[0] + edge[2] / 2.0, edge[1] + edge[3] / 2.0
+            probes.append(_row(mid, a - 1, "before_start", "centre", (cx, cy), False, edge, rate))
+        last_box = (0.0, 0.0, 1.0, 1.0) if blackout else box_at_frame(keys, b - 1)
+        if last_box is not None and (total_frames is None or b < int(total_frames)):
+            cx, cy = last_box[0] + last_box[2] / 2.0, last_box[1] + last_box[3] / 2.0
+            probes.append(_row(mid, b, "after_end", "centre", (cx, cy), False, last_box, rate))
+    return probes
+
+
+def _row(mid, frame, when, role, point, expect_masked, box, rate):
+    """PURE. One probe row, with its seek timestamp resolved once."""
+    return {"moment": mid, "frame": int(frame), "when": when, "role": role,
+            "point": (round(float(point[0]), 5), round(float(point[1]), 5)),
+            "expect_masked": bool(expect_masked),
+            "box": tuple(round(float(v), 5) for v in box) if box else None,
+            "seconds": timing.seek_seconds(int(frame), rate) if rate else None}
+
+
+def probe_key(probe):
+    """PURE. The key a reading is filed under. Unique per (moment, frame, role) by construction."""
+    return "%s|%d|%s" % (probe.get("moment"), int(probe.get("frame", -1)), probe.get("role"))
+
+
+# ---- pure: geometry and buffer arithmetic ----------------------------------------------------
+
+def point_to_pixels(point, active, width, height):
+    """PURE. An active-area normalised point -> integer pixel coordinates in the FULL frame.
+
+    Takes the active area rather than the frame for the same reason `masks.to_pixels` does: on a
+    letterboxed film a point normalised to the picture lands in the bars if the offset is dropped,
+    and a probe in the letterbox bar reads black no matter what the mask did — which would turn
+    every control probe on a scope film into a false failure."""
+    aw, ah, ax, ay = [float(v) for v in active]
+    px = int(round(ax + float(point[0]) * aw))
+    py = int(round(ay + float(point[1]) * ah))
+    return (max(0, min(int(width) - 1, px)), max(0, min(int(height) - 1, py)))
+
+
+def sample_points(raw, width, height, points_px, depth=10):
+    """PURE. Planar yuv420p[10le] bytes -> [(y, cb, cr)] at each pixel, or None on a short buffer.
+
+    ONE SAMPLE PER POINT, never an average of a patch. Averaging is how a region that is masked in
+    three quarters of its area reads as fully masked, and partial coverage is a real failure mode —
+    a box scaled against the frame instead of the active area is exactly that shape.
+
+    A buffer of the wrong length returns None rather than indexing into whatever arrived. A truncated
+    rawvideo pipe is the normal symptom of a decode that failed halfway, and reading black out of the
+    tail of a short buffer would report a pass."""
+    bps = 2 if int(depth) > 8 else 1
+    w, h = int(width), int(height)
+    cw, ch = (w + 1) // 2, (h + 1) // 2
+    need = (w * h + 2 * cw * ch) * bps
+    if raw is None or len(raw) != need:
+        return None
+    y_end = w * h * bps
+    u_end = y_end + cw * ch * bps
+
+    def at(base, index):
+        off = base + index * bps
+        return int.from_bytes(raw[off:off + bps], "little")
+
+    out = []
+    for px, py in points_px:
+        px = max(0, min(w - 1, int(px)))
+        py = max(0, min(h - 1, int(py)))
+        ci = (py // 2) * cw + (px // 2)
+        out.append((at(0, py * w + px), at(y_end, ci), at(u_end, ci)))
+    return out
+
+
+# ---- pure: the verdicts ----------------------------------------------------------------------
+
+def judge(probes, readings, tolerance=TOLERANCE, depth=10):
+    """PURE. Per-moment and overall pass/fail, with a message per failure.
+
+    FOUR WAYS TO FAIL, and the third is the one that keeps the gate honest:
+      - a probe with no reading fails. An unreadable frame is not a skip. A decode that could not
+        produce the frame is a fact about the shipped file, and "we could not check" shipping as
+        "checked" is the whole class of bug this module exists to close.
+      - a probe expecting black that is not black: the approved region is uncovered.
+      - a probe expecting NOT-black that is black: either a mask covers frames nobody approved, or
+        the content there is genuinely black. Both are reported as a failure, because only a human
+        looking at the frame can tell them apart and the state machine has a place for exactly that
+        (`awaiting_mask_qc`). Guessing here in either direction would be worse: guessing "bleed"
+        cries wolf on night scenes, and guessing "dark content" reinstates frame 737.
+      - an empty plan fails. Nothing verified is not a pass.
+
+    The whole-frame-blackout diagnosis is separate from the per-probe failures it implies: when every
+    control reads black the individual messages are all true and all misleading, and the useful
+    sentence is the one naming the real defect."""
+    report = {"ok": True, "probes": len(probes or []), "read": 0, "controls": 0,
+              "moments": {}, "failures": [], "whole_frame_blackout": False, "verdict": ""}
+    if not probes:
+        report["ok"] = False
+        report["verdict"] = ("mask QC: no probes were planned, so nothing was verified — an "
+                             "unverified mask is not a verified one (shipped nothing)")
+        report["failures"].append(report["verdict"])
+        return report
+
+    controls_black, controls_read = 0, 0
+    for p in probes:
+        mid = p.get("moment")
+        slot = report["moments"].setdefault(mid, {"ok": True, "probes": 0, "read": 0,
+                                                  "failures": []})
+        slot["probes"] += 1
+        key = probe_key(p)
+        reading = (readings or {}).get(key)
+        is_control = str(p.get("role") or "").startswith("control")
+        if is_control:
+            report["controls"] += 1
+
+        if p.get("point") is None:
+            _fail(report, slot, "mask QC: moment %s frame %d has an approved mask decision and no "
+                                "track geometry to probe — an approved region with no mask to check "
+                                "is not a checked region (shipped nothing)"
+                  % (mid, int(p.get("frame", -1))))
+            continue
+        if reading is None:
+            _fail(report, slot, "mask QC: moment %s frame %d probe %s at (%.4f, %.4f) has no "
+                                "reading — an unreadable frame fails the gate rather than being "
+                                "skipped (shipped nothing)"
+                  % (mid, int(p["frame"]), p.get("role"), p["point"][0], p["point"][1]))
+            continue
+
+        y, cb, cr = reading
+        report["read"] += 1
+        slot["read"] += 1
+        black = is_black(y, cb, cr, tolerance, depth)
+        if is_control and not p.get("expect_masked"):
+            controls_read += 1
+            controls_black += 1 if black else 0
+        if p.get("expect_masked") and not black:
+            _fail(report, slot,
+                  "mask QC: moment %s frame %d (%s) probe %s at (%.4f, %.4f) reads Y=%d Cb=%d "
+                  "Cr=%d, not black within %d code(s) of %s — the approved region is not covered on "
+                  "that frame (shipped nothing)"
+                  % (mid, int(p["frame"]), p.get("when"), p.get("role"), p["point"][0],
+                     p["point"][1], y, cb, cr, tolerance, BLACK.get(int(depth))))
+        elif not p.get("expect_masked") and black:
+            _fail(report, slot,
+                  "mask QC: moment %s frame %d (%s) probe %s at (%.4f, %.4f) reads Y=%d Cb=%d "
+                  "Cr=%d, which is black where nothing was approved — the mask covers a frame or a "
+                  "region outside the moment, or the content there is genuinely black; look at the "
+                  "frame (shipped nothing)"
+                  % (mid, int(p["frame"]), p.get("when"), p.get("role"), p["point"][0],
+                     p["point"][1], y, cb, cr))
+
+    if controls_read and controls_black == controls_read:
+        report["whole_frame_blackout"] = True
+        report["failures"].insert(0, "mask QC: all %d control probe(s) outside the approved boxes "
+                                     "read black — the render covered the whole picture rather than "
+                                     "the approved regions (shipped nothing)" % controls_read)
+        report["ok"] = False
+
+    failed = [mid for mid, s in report["moments"].items() if not s["ok"]]
+    if report["ok"]:
+        report["verdict"] = ("mask QC: %d probe(s) across %d moment(s) confirm the mask covers the "
+                            "approved region and nothing outside it"
+                            % (report["probes"], len(report["moments"])))
+    else:
+        report["verdict"] = ("mask QC failed: %d of %d probe(s) disagree with the approved mask "
+                            "across %d of %d moment(s) — %s"
+                            % (len(report["failures"]), report["probes"], len(failed),
+                               len(report["moments"]),
+                               report["failures"][0] if report["failures"] else ""))
+    return report
+
+
+def _fail(report, slot, message):
+    report["ok"] = False
+    slot["ok"] = False
+    slot["failures"].append(message)
+    report["failures"].append(message)
+
+
+def bleed_check(tracks, shots):
+    """PURE. (ok, problems). No mask keyframe may fall outside its own moment's shot.
+
+    The exhaustive half of the gate, and it is free: the keyframes are already in memory, so this
+    runs over every track on the film while the pixel probe can only afford a handful. A mask that
+    crosses a cut covers a shot nobody reviewed — a different room, a different person — and
+    `shots.py` says in its own docstring that this is the expensive error, which is why cut detection
+    is tuned for recall.
+
+    The anchor is the shot containing the track's FIRST frame, not the moment's stored `shot_id`. The
+    two should agree; deriving it from the geometry means a wrong `shot_id` cannot excuse a bleed,
+    and a track whose first frame is in no shot at all is itself reported rather than skipped.
+
+    Blackout tracks are checked too. A blackout that runs one frame past a cut blacks out a frame of
+    the next shot, which is more visible than a box doing the same thing, not less."""
+    problems = []
+    for t in tracks or []:
+        tid = t.get("id")
+        a = int(t.get("start_frame") or 0)
+        b = int(t.get("end_frame") or (a + 1))
+        anchor = shots_mod.shot_index_for_frame(shots or [], a)
+        if anchor is None:
+            problems.append("mask bleed: track %s starts at frame %d, which falls in no shot at all "
+                            "— its extent cannot be checked against a cut (shipped nothing)"
+                            % (tid, a))
+            continue
+        lo, hi = shots[anchor]
+        for frame, what in ([(a, "start")] + [(int(k["frame"]), "keyframe")
+                                              for k in (t.get("keyframes") or [])]
+                            + [(b - 1, "last masked frame")]):
+            if lo <= frame < hi:
+                continue
+            problems.append("mask bleed: track %s %s at frame %d is outside its own shot "
+                            "[%d, %d) — the mask crosses a cut into footage that was never "
+                            "reviewed (shipped nothing)" % (tid, what, frame, lo, hi))
+    return (not problems), problems
+
+
+# ---- impure: the read ------------------------------------------------------------------------
+
+def build_frame_read_command(ffmpeg, path, seconds, depth=10):
+    """PURE. Decode exactly one frame to planar rawvideo on stdout.
+
+    WHOLE FRAME, one decode per frame, every probe on that frame read out of the one buffer. The
+    obvious alternative — crop a tiny patch per probe — multiplies the ffmpeg invocations by the
+    number of points, and the seek is the expensive part: a 4K Dolby Vision frame is 25 MB of raw
+    planes and a random-access seek into a 30 GB file is seconds. Forty-odd probes per moment become
+    seven decodes this way.
+
+    `-ss` is omitted entirely when `seconds` is None, which `timing.seek_seconds` returns for frame 0
+    — the case where there is no earlier frame to be ambiguous with and Visionary's double-count bug
+    lives. No `-hwaccel`: the point is to read the sample values the file contains, and a hardware
+    path that returns a converted surface would be reading something else."""
+    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-v", "error"]
+    if seconds is not None and float(seconds) > 0:
+        cmd += ["-ss", "%.6f" % float(seconds)]
+    cmd += ["-i", path, "-frames:v", "1", "-an", "-sn",
+            "-pix_fmt", "yuv420p10le" if int(depth) > 8 else "yuv420p",
+            "-f", "rawvideo", "-"]
+    return cmd
+
+
+def read_probes(path, probes, active, width, height, ffmpeg=FFMPEG, depth=10, timeout=120):
+    """{probe_key: (y, cb, cr)} for every probe that could be read. Absent means unread.
+
+    Never raises and never guesses: a frame that fails to decode simply contributes no readings, and
+    `judge` fails those probes. That split is deliberate — this function decides nothing, so a
+    change to what counts as a pass cannot hide in the I/O."""
+    out = {}
+    if not os.path.exists(path):
+        return out
+    by_frame = {}
+    for p in probes or []:
+        if p.get("point") is None:
+            continue
+        if int(p.get("frame", -1)) > 0 and p.get("seconds") is None:
+            # No timestamp means the film's rate was unusable. Reading frame 0 instead would answer
+            # a question nobody asked.
+            continue
+        by_frame.setdefault(int(p["frame"]), []).append(p)
+
+    for frame in sorted(by_frame):
+        group = by_frame[frame]
+        cmd = build_frame_read_command(ffmpeg, path, group[0].get("seconds"), depth)
+        try:
+            r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               timeout=timeout)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if r.returncode != 0:
+            continue
+        px = [point_to_pixels(p["point"], active, width, height) for p in group]
+        vals = sample_points(r.stdout, width, height, px, depth)
+        if vals is None:
+            continue
+        for p, v in zip(group, vals):
+            out[probe_key(p)] = v
+    return out
+
+
+def check(path, sm, tracks=None, per_moment=DEFAULT_PER_MOMENT, limit=DEFAULT_MAX_MOMENTS,
+          ffmpeg=FFMPEG, depth=10, tolerance=TOLERANCE):
+    """(ok, report) for a rendered file against the map it was rendered from.
+
+    Reads the geometry out of the map rather than taking it as arguments, because the active area is
+    the one number that must match what the render used: `pass2.decisions_digest` records an incident
+    where a re-derived active area moved every box while every id and frame number stayed
+    byte-identical, and every gate passed.
+
+    A film with no mask decisions passes without probing, and says so. A film WITH mask decisions and
+    an empty plan fails — that combination means the planner dropped something, and it is the one
+    case where "no probes" must not read as "nothing to check"."""
+    media = sm.get("media") or {}
+    width = int(media.get("width") or 0)
+    height = int(media.get("height") or 0)
+    active = tuple(media.get("active_area") or (width, height, 0, 0))
+    rate = media.get("rate")
+    total = media.get("total_frames")
+    moments = attach_tracks(sm.get("moments") or [], tracks) if tracks else (sm.get("moments") or [])
+
+    report = {"ok": True, "error": None, "bleed": [], "judge": None,
+              "moments_masked": 0, "moments_probed": 0}
+    bok, problems = bleed_check(tracks or [m.get("tracks") for m in moments if m.get("tracks")],
+                               [tuple(s) for s in (sm.get("shots") or [])])
+    report["bleed"] = problems
+    masked = [m for m in moments if m.get("decision") in MASK_DECISIONS]
+    report["moments_masked"] = len(masked)
+    if not masked:
+        report["ok"] = bok
+        report["error"] = None if bok else problems[0]
+        report["verdict"] = ("mask QC: no moment carries a mask decision — there is no mask to "
+                             "verify" if bok else problems[0])
+        return report["ok"], report
+
+    chosen = choose_moments(moments, limit)
+    report["moments_probed"] = len(chosen)
+    probes = sample_plan(chosen, per_moment, rate, total_frames=total)
+    readings = read_probes(path, probes, active, width, height, ffmpeg, depth)
+    verdict = judge(probes, readings, tolerance, depth)
+    report["judge"] = verdict
+    report["ok"] = bool(bok and verdict["ok"])
+    report["verdict"] = verdict["verdict"]
+    if not report["ok"]:
+        report["error"] = problems[0] if problems else verdict["verdict"]
+    return report["ok"], report
