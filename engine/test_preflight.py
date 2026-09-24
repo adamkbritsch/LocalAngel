@@ -123,3 +123,33 @@ class PolicySubstanceTests(unittest.TestCase):
         import lexicon
         lx = lexicon.Lexicon([("x", "not_a_category", 3, [])])
         self.assertEqual(lx.categories(), {})
+
+
+class LexiconSourceTests(unittest.TestCase):
+    def test_an_unreadable_lexicon_warns_instead_of_passing_silently(self):
+        """lexicon.load falls back to the built-in defaults when a file exists and cannot be
+        parsed, so Adam's own edits are ignored while the app reports a filtered film — the same
+        silent-fallback shape as an unreadable calibration."""
+        import os
+        import shutil
+        import tempfile
+        import preflight as pf
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "lexicon.json")
+        with open(p, "w") as fh:
+            fh.write("{ not json")
+        real = os.path.expanduser
+        pf.os.path.expanduser = lambda x: p if x.endswith("lexicon.json") else real(x)
+        try:
+            rows = {c["id"]: c for c in pf.check_policy()}
+        finally:
+            pf.os.path.expanduser = real
+            shutil.rmtree(d, ignore_errors=True)
+        self.assertFalse(rows["lexicon:source"]["ok"])
+        self.assertTrue(rows["lexicon:source"]["fix"])
+
+    def test_the_built_in_defaults_are_not_reported_as_a_problem(self):
+        """Running without a lexicon file is the normal case, not a fault."""
+        import preflight as pf
+        rows = {c["id"]: c for c in pf.check_policy()}
+        self.assertTrue(rows["lexicon:source"]["ok"])

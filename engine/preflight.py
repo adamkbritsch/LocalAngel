@@ -178,7 +178,13 @@ def check_policy():
     # entries" for a lexicon containing none — a check that could not fail, which is the exact
     # failure it was written to catch.
     counts = lx.categories()
-    out.append(_check("lexicon:source", True, why, ""))
+    # Not merely informational. lexicon.load falls back to the built-in defaults when a file exists
+    # and cannot be parsed, which means Adam's own edits are being ignored while the app reports a
+    # filtered film — the same silent-fallback shape as an unreadable calibration.
+    out.append(_check("lexicon:source", not why.startswith("lexicon at"), why,
+                      "fix the JSON at ~/.discretion/lexicon.json, or delete it to use the "
+                      "built-in defaults deliberately rather than by accident",
+                      severity="warn"))
     for cat in ("slur", "profanity", "deity", "sexual", "crude"):
         n = counts.get(cat, 0)
         out.append(_check(
