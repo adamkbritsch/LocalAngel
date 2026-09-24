@@ -219,7 +219,6 @@ struct FilmCard: View {
                 HStack(spacing: 8) {
                     if let film = store.selectedFilm {
                         FilmControls(film: film,
-                                     onRemove: { Task { await store.removeFilm(film) } },
                                      onTier: { t in Task { await store.setTier(film, t) } })
                     }
                     if films.count < cap {
@@ -248,37 +247,58 @@ struct FilmCard: View {
         HStack(spacing: 4) {
             ForEach(films) { film in
                 let on = film.fingerprint != nil && film.fingerprint == store.state.selected
-                Button {
-                    if !on { Task { await store.select(film) } }
-                } label: {
-                    HStack(spacing: 6) {
-                        PulseDot(color: film.isFailed ? DS.fault
-                                 : (on ? DS.steelBright : DS.steelDim.opacity(DS.dotQuiet)))
-                        Text(film.shortTitle)
-                            .font(.system(size: 12, weight: .semibold))
-                            .lineLimit(1).truncationMode(.tail)
-                        if film.undecided > 0 {
-                            Text("\(film.undecided)")
-                                .font(.system(size: 10, weight: .medium)).monospacedDigit()
-                                .foregroundStyle(on ? DS.steel : DS.steelDim)
+                // TWO controls sharing one chip, as SIBLINGS rather than a button inside a button:
+                // nesting them makes the outer one swallow the inner one's hits on AppKit, so the
+                // x would select the film instead of removing it. The background sits on the HStack
+                // so both read as one chip.
+                HStack(spacing: 6) {
+                    Button {
+                        if !on { Task { await store.select(film) } }
+                    } label: {
+                        HStack(spacing: 6) {
+                            PulseDot(color: film.isFailed ? DS.fault
+                                     : (on ? DS.steelBright : DS.steelDim.opacity(DS.dotQuiet)))
+                            Text(film.shortTitle)
+                                .font(.system(size: 12, weight: .semibold))
+                                .lineLimit(1).truncationMode(.tail)
+                            if film.undecided > 0 {
+                                Text("\(film.undecided)")
+                                    .font(.system(size: 10, weight: .medium)).monospacedDigit()
+                                    .foregroundStyle(on ? DS.steel : DS.steelDim)
+                            }
                         }
+                        .foregroundStyle(on ? DS.steelBright : DS.steelDim)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    .foregroundStyle(on ? DS.steelBright : DS.steelDim)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6).padding(.horizontal, 8)
-                    .background {
-                        if on {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(DS.bg3)
-                                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .strokeBorder(DS.lineStrong, lineWidth: 1))
-                                .matchedGeometryEffect(id: "filmChip", in: chipNS)
+                    .buttonStyle(.plain)
+                    .help(film.display)
+
+                    // Hidden while a pass is running, not greyed: removing a film mid-render would
+                    // orphan the work in flight, and the house rule is to hide an inert control.
+                    if !["pass1_running", "pass2_running"].contains(film.state ?? "") {
+                        Button { store.confirmingRemoval = film } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(on ? DS.steel : DS.muted)
+                                .padding(3)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .help("Remove \(film.shortTitle) from the queue")
                     }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .help(film.display)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6).padding(.horizontal, 8)
+                .background {
+                    if on {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(DS.bg3)
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(DS.lineStrong, lineWidth: 1))
+                            .matchedGeometryEffect(id: "filmChip", in: chipNS)
+                    }
+                }
             }
         }
         .padding(4)
@@ -357,7 +377,6 @@ private struct StageStrip: View {
 /// orphan the work in flight.
 private struct FilmControls: View {
     let film: FilmDTO
-    let onRemove: () -> Void
     let onTier: (String) -> Void
 
     var body: some View {
@@ -367,13 +386,6 @@ private struct FilmControls: View {
                     ForEach(["G", "PG", "PG-13"], id: \.self) { t in Button(t) { onTier(t) } }
                 } label: { Text("tier").font(.system(size: 10)) }
                 .menuStyle(.borderlessButton).fixedSize()
-            }
-            if !["pass1_running", "pass2_running"].contains(film.state ?? "") {
-                Button(action: onRemove) {
-                    Image(systemName: "minus.circle").font(.system(size: 11))
-                }
-                .buttonStyle(SteelButtonStyle(lit: false))
-                .help("Remove from the queue")
             }
         }
     }
@@ -453,6 +465,14 @@ struct ReviewScreen: View {
         }
         .sheet(isPresented: $store.addingFilm) {
             AddFilmSheet(store: store) { store.addingFilm = false }
+        }
+        .sheet(item: $store.confirmingRemoval) { film in
+            RemoveFilmSheet(film: film,
+                            onCancel: { store.confirmingRemoval = nil },
+                            onConfirm: {
+                                store.confirmingRemoval = nil
+                                Task { await store.removeFilm(film) }
+                            })
         }
         .sheet(isPresented: Binding(get: { store.addingAt != nil },
                                     set: { if !$0 { store.addingAt = nil } })) {

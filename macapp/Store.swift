@@ -62,6 +62,11 @@ final class AppStore: ObservableObject {
     @Published var bulkPreviewResult: BulkPreviewDTO?
     @Published var editing: MomentDTO?
     @Published var addingFilm = false
+    /// The film whose removal is waiting on a confirmation. Held here rather than in FilmCard for
+    /// the same reason the bulk predicate is: the card is rebuilt on every 1.5 s poll, and a
+    /// confirmation that reset itself mid-read would either vanish under the pointer or, worse,
+    /// re-target whichever film happened to be first.
+    @Published var confirmingRemoval: FilmDTO?
     /// Header popover, like Visionary's gear: a way IN, never an action competing on the bar.
     @Published var showCalibration = false
     /// The bulk bar is a disclosure. It is what you use BEFORE working through the moments, and a
