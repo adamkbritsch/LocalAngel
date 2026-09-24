@@ -169,6 +169,21 @@ extracted frames, `detections.json` and `audio_events.npz` survive in scratch an
 from a film scanned weeks ago. The cost of that is disk — on the order of half a gigabyte of JPEGs per
 film at 2 fps, which is an estimate rather than a measurement.
 
+Each judgement now records **which view of the frame saw the detection** — `frame` or `person` — because
+the only reason to re-judge anything is that the detector changed, and without that field a re-judging
+pass could be done in full and still not answer the question it was done for. `verify.py coverage` keeps
+the tiers apart and says so out loud when a store holds nothing but whole-frame judgements, which is
+what the one in this repo holds today:
+
+```
+label                        true  false   sets  by tier
+FEMALE_BREAST_EXPOSED          47    154     14  frame 47/154
+BUTTOCKS_EXPOSED               43     57     11  frame 43/57
+...
+EVERY judgement here came from a whole frame. The person-crop tier has never been judged, so nothing
+in this store says anything about what it finds.
+```
+
 `verify.py record` writes into `engine/judged_labels.json`, the store this repo already carries,
 so a session of judging shows up in `git diff`. An index nobody names stays **unjudged** — not
 judged false — because a frame nobody looked at must never become a negative. `verify.py coverage`

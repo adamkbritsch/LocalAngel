@@ -167,6 +167,14 @@ def build_sheet(set_dir, set_name, label, out_path, per_label=DEFAULT_PER_LABEL,
                   fill=(235, 235, 235))
         cells.append({"index": i + 1, "id": detection_id(set_name, d),
                       "frame": int(d.get("frame", 0)), "score": round(float(d.get("score") or 0.0), 4),
+                      # WHICH VIEW SAW IT. A detection from the person-crop tier and one from the whole
+                      # frame are different evidence about the same detector, and the judged store had
+                      # no way to tell them apart — so a re-judging pass could not answer the question
+                      # it exists to answer ("did the crop tier change anything?") even after somebody
+                      # had done the work. worker/lib/persons.py tags every detection with its tier;
+                      # this carries the tag the rest of the way. Absent means "frame", which is what
+                      # every judgement made before the tier existed was.
+                      "tier": d.get("tier") or "frame",
                       "box": [round(float(v), 4) for v in (d.get("box") or [])]})
     sheet.save(out_path, quality=88)
     return {"path": out_path, "cells": cells,
@@ -203,7 +211,8 @@ def record(store, set_name, label, cells, verdicts):
             unknown.append(i)
             continue
         store[c["id"]] = {"true": bool(v), "set": set_name, "label": label,
-                          "frame": c["frame"], "score": c["score"], "box": c.get("box") or []}
+                          "frame": c["frame"], "score": c["score"], "box": c.get("box") or [],
+                          "tier": c.get("tier") or "frame"}
         recorded += 1
     return store, recorded, sorted(unknown)
 
@@ -226,16 +235,25 @@ def label_rows(store, label=None):
 
 
 def coverage(store, sets, labels=JUDGED_LABELS):
-    """PURE. {label: {"sets": n, "true": n, "false": n}} — what has actually been judged.
+    """PURE. {label: {"sets": n, "true": n, "false": n, "by_tier": {...}}} — what has been judged.
 
     Reported per label AND per set count, because 400 judgements spread over 4 films is a different
-    claim from 400 over 300, and only the second one generalises."""
+    claim from 400 over 300, and only the second one generalises.
+
+    AND PER TIER, because the whole reason to re-judge anything is that the detector changed. Every
+    judgement in the store today came from a whole frame letterboxed to 640 px, before the person-crop
+    tier existed; a count that pools the two would make the new evidence invisible inside the old."""
     out = {}
     for lab in labels:
         rows = [v for v in (store or {}).values() if v.get("label") == lab]
+        by_tier = {}
+        for v in rows:
+            t = by_tier.setdefault(v.get("tier") or "frame", {"true": 0, "false": 0})
+            t["true" if v.get("true") else "false"] += 1
         out[lab] = {"sets": len({v.get("set") for v in rows}),
                     "true": sum(1 for v in rows if v.get("true")),
-                    "false": sum(1 for v in rows if not v.get("true"))}
+                    "false": sum(1 for v in rows if not v.get("true")),
+                    "by_tier": by_tier}
     out["_sets_available"] = len(sets or [])
     return out
 
@@ -496,17 +514,29 @@ def main(argv=None):
     sets = sorted({v.get("set") for v in store.values() if v.get("set")})
     cov = coverage(store, sets)
     print("%d judgement(s) over %d set(s) in %s" % (len(store), len(sets), a.store))
-    print("%-26s %6s %6s %6s" % ("label", "true", "false", "sets"))
+    print("%-26s %6s %6s %6s  %s" % ("label", "true", "false", "sets", "by tier"))
     for lb in JUDGED_LABELS:
         row = cov.get(lb) or {}
-        print("%-26s %6d %6d %6d" % (lb, row.get("true", 0), row.get("false", 0), row.get("sets", 0)))
+        print("%-26s %6d %6d %6d  %s" % (lb, row.get("true", 0), row.get("false", 0),
+                                         row.get("sets", 0), _tier_text(row.get("by_tier"))))
     other = sorted({v.get("label") for v in store.values()} - set(JUDGED_LABELS) - {None})
     for lb in other:
         rows = [v for v in store.values() if v.get("label") == lb]
-        print("%-26s %6d %6d %6d" % (lb, sum(1 for v in rows if v.get("true")),
-                                     sum(1 for v in rows if not v.get("true")),
-                                     len({v.get("set") for v in rows})))
+        sub = coverage(store, sets, labels=[lb])[lb]
+        print("%-26s %6d %6d %6d  %s" % (lb, sub["true"], sub["false"], sub["sets"],
+                                         _tier_text(sub["by_tier"])))
+    if all((cov.get(lb) or {}).get("by_tier", {}).get("person") is None for lb in JUDGED_LABELS):
+        print("\nEVERY judgement here came from a whole frame. The person-crop tier has never been "
+              "judged, so nothing in this store says anything about what it finds.")
     return 0
+
+
+def _tier_text(by_tier):
+    """PURE. "frame 47/154, person 12/3" — true/false per tier, or a dash."""
+    if not by_tier:
+        return "-"
+    return ", ".join("%s %d/%d" % (t, v.get("true", 0), v.get("false", 0))
+                     for t, v in sorted(by_tier.items()))
 
 
 if __name__ == "__main__":

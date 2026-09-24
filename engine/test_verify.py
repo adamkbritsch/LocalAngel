@@ -225,9 +225,17 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(cov["_sets_available"], 3)
 
     def test_an_unjudged_label_reports_zero_rather_than_being_absent(self):
+        """A label missing from the report is indistinguishable from one measured and found empty, and
+        only one of those is a reason to go and judge some frames.
+
+        REWRITTEN 2026-09-24: it asserted the row's exact dict, so adding the per-tier split broke it
+        even though the guarantee held. The guarantee is that the row is PRESENT and reads zero — not
+        that it has exactly three keys."""
         cov = verify.coverage({}, [])
         for lab in verify.JUDGED_LABELS:
-            self.assertEqual(cov[lab], {"sets": 0, "true": 0, "false": 0})
+            self.assertIn(lab, cov)
+            self.assertEqual((cov[lab]["sets"], cov[lab]["true"], cov[lab]["false"]), (0, 0, 0))
+            self.assertEqual(cov[lab]["by_tier"], {})
 
 
 if __name__ == "__main__":
@@ -467,3 +475,61 @@ class JudgingCliTests(unittest.TestCase):
         self.assertIn("sheet_pos_film_gore.jpg", made)
         self.assertIn("sheet_pos_film_BUTTOCKS_EXPOSED.jpg", made)
         self.assertNotIn("sheet_pos_film_FACE_FEMALE.jpg", made)
+
+
+class TierProvenanceTests(unittest.TestCase):
+    """Which view of the frame saw a detection, carried all the way into the judged store.
+
+    THE WHOLE REASON TO RE-JUDGE ANYTHING is that the detector changed: every judgement in the store
+    today was made on a whole frame letterboxed to 640 px, and a person-crop tier now runs NudeNet at
+    native resolution on each person. Without this field a re-judging pass could be done in full and
+    still not answer the question it was done for, because the new evidence would be pooled invisibly
+    with the old."""
+
+    CELLS = [{"index": 1, "id": "a", "frame": 0, "score": 0.9, "box": [], "tier": "person"},
+             {"index": 2, "id": "b", "frame": 12, "score": 0.8, "box": []}]
+
+    def test_the_tier_reaches_the_store(self):
+        store, _r, _u = verify.record({}, "pos_x", "BUTTOCKS_EXPOSED", self.CELLS,
+                                      {1: True, 2: False})
+        self.assertEqual(store["a"]["tier"], "person")
+
+    def test_an_untagged_detection_reads_as_the_whole_frame(self):
+        """Absent means "frame", which is what every judgement made before the tier existed was — so
+        the 363 already in the store keep meaning exactly what they meant."""
+        store, _r, _u = verify.record({}, "pos_x", "BUTTOCKS_EXPOSED", self.CELLS,
+                                      {1: True, 2: False})
+        self.assertEqual(store["b"]["tier"], "frame")
+        self.assertEqual(verify.coverage({"z": {"label": "BUTTOCKS_EXPOSED", "true": True}},
+                                         [])["BUTTOCKS_EXPOSED"]["by_tier"], {"frame": {"true": 1,
+                                                                                       "false": 0}})
+
+    def test_coverage_keeps_the_tiers_apart(self):
+        """A pooled count is how the new evidence would disappear into the old. 12 true out of 15 on
+        person crops and 47 out of 201 on whole frames are different claims about the same detector."""
+        store, _r, _u = verify.record({}, "pos_x", "BUTTOCKS_EXPOSED", self.CELLS,
+                                      {1: True, 2: False})
+        cov = verify.coverage(store, ["pos_x"])["BUTTOCKS_EXPOSED"]
+        self.assertEqual(cov["by_tier"], {"person": {"true": 1, "false": 0},
+                                          "frame": {"true": 0, "false": 1}})
+        self.assertEqual((cov["true"], cov["false"]), (1, 1))
+
+    def test_a_sheet_carries_the_tier_from_the_detection_it_showed(self):
+        """The cell index is what the verdict is applied against, so the tier has to be in it — the
+        detections file is not re-read at record time and could have been re-scanned since."""
+        from PIL import Image
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "frames"))
+        Image.new("RGB", (320, 180), (30, 30, 30)).save(os.path.join(d, "frames", "0.jpg"))
+        with open(os.path.join(d, "detections.json"), "w") as fh:
+            json.dump({"detections": [{"frame": 0, "label": "BUTTOCKS_EXPOSED", "score": 0.7,
+                                       "box": [0.2, 0.2, 0.3, 0.3], "tier": "person"}]}, fh)
+        rep = verify.build_sheet(d, "pos_x", "BUTTOCKS_EXPOSED", os.path.join(d, "s.jpg"))
+        self.assertEqual(rep["cells"][0]["tier"], "person")
+        shutil.rmtree(d, ignore_errors=True)
+
+    def test_the_tier_line_reads_as_a_sentence(self):
+        self.assertEqual(verify._tier_text({"frame": {"true": 47, "false": 154},
+                                            "person": {"true": 12, "false": 3}}),
+                         "frame 47/154, person 12/3")
+        self.assertEqual(verify._tier_text({}), "-")
