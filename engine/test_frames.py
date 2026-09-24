@@ -145,9 +145,22 @@ class TestExtractCommand(unittest.TestCase):
         self.assertIn(str(frames.ASR_RATE), cmd)
 
     def test_asr_audio_is_mono(self):
+        """Scoped to the WAV output's OWN options.
+
+        Taking the first `-ac` in the command found the PROXY's downmix once the proxy was made
+        stereo, so this passed or failed depending on argument order rather than on what the WAV is."""
         cmd = frames.build_extract_command("ffmpeg", "/s.mkv", "/d", "/p.mp4", "/a.wav", 12, True)
-        self.assertIn("-ac", cmd)
-        self.assertEqual(cmd[cmd.index("-ac") + 1], "1")
+        tail = cmd[cmd.index("/a.wav") - 14:cmd.index("/a.wav")]
+        self.assertIn("-ac", tail)
+        self.assertEqual(tail[tail.index("-ac") + 1], "1")
+
+    def test_the_review_proxy_audio_is_stereo(self):
+        """A 6-channel AAC with an unknown layout cannot be re-encoded, and every preview cut from
+        the proxy came out 0 bytes because of it."""
+        cmd = frames.build_extract_command("ffmpeg", "/s.mkv", "/d", "/p.mp4", "/a.wav", 12, True)
+        head = cmd[:cmd.index("/p.mp4")]
+        self.assertIn("-ac", head)
+        self.assertEqual(head[head.index("-ac") + 1], "2")
 
 
 class TestFrameIndexing(unittest.TestCase):

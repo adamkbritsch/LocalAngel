@@ -19,6 +19,19 @@ sys.path.insert(0, os.path.expanduser("~/discretion/engine"))
 import cv2                      # noqa: E402
 import detect_nudity as dn      # noqa: E402
 import nudity_labels as nl      # noqa: E402
+import persons as pp            # noqa: E402
+
+# Vision is imported lazily: the person tier is optional, and a PyObjC import failure must degrade to
+# the whole-frame tier with a warning rather than taking the whole scan down.
+vp = None
+
+
+def _load_vision():
+    global vp
+    if vp is None:
+        import vision_person
+        vp = vision_person
+    return vp
 
 
 def main(argv=None):
@@ -29,7 +42,27 @@ def main(argv=None):
     ap.add_argument("--size", type=int, default=dn.INFERENCE_RESOLUTION)
     ap.add_argument("--cpu", action="store_true", help="force the CPU provider")
     ap.add_argument("--progress-every", type=int, default=50)
+    ap.add_argument("--detail", default=None,
+                    help="directory of DETAIL frames; enables the person-crop tier. Cropping the "
+                         "640px inference frames would recover no resolution, so without this the "
+                         "tier cannot run and is not offered.")
+    ap.add_argument("--no-persons", action="store_true",
+                    help="whole-frame tier only, even with --detail (for measuring the tier's "
+                         "contribution against the same frames)")
+    ap.add_argument("--person-limit", type=int, default=pp.MAX_PERSONS)
+    ap.add_argument("--person-pad", type=float, default=pp.CROP_PAD)
     a = ap.parse_args(argv)
+
+    use_persons = bool(a.detail) and not a.no_persons
+    if use_persons:
+        if not os.path.isdir(a.detail):
+            print("ERR detail dir missing: %s" % a.detail, flush=True)
+            return 1
+        try:
+            _load_vision()
+        except Exception as e:
+            print("WARN vision unavailable, whole-frame tier only: %s" % e, flush=True)
+            use_persons = False
 
     try:
         sess = dn.make_session(coreml=not a.cpu)
@@ -47,31 +80,63 @@ def main(argv=None):
         return 1
 
     out, t0 = [], time.time()
+    crops_run, people_seen, missing_detail = 0, 0, 0
     for k, (_pts, path) in enumerate(names):
         # The ORDINAL is authoritative for the source frame index, not the filename — the
         # -frame_pts value is written in the filter graph's output timebase, which varies.
         source_frame = k * a.stride
-        img = cv2.imread(path)
+        # Both tiers read the SAME image, because a merge needs one pixel space and because the
+        # whole-frame pass is no worse from the detail frame: NudeNet letterboxes to 640 either way.
+        detail_path = os.path.join(a.detail, os.path.basename(path)) if use_persons else None
+        if detail_path and os.path.exists(detail_path):
+            img = cv2.imread(detail_path)
+        else:
+            if detail_path:
+                missing_detail += 1
+            detail_path = None
+            img = cv2.imread(path)
         if img is None:
             continue
         h, w = img.shape[:2]
-        for d in dn.detect(sess, img, nl.ORDER, nl.score_floor, a.size,
-                           exclusive_group=nl.exclusive_group):
+        found = dn.detect(sess, img, nl.ORDER, nl.score_floor, a.size,
+                          exclusive_group=nl.exclusive_group)
+        if detail_path:
+            cgimg = vp.cgimage_from_file(detail_path)
+            people = vp.detect_people(cgimg) if cgimg is not None else []
+            people_seen += len(people)
+            crop_dets, ran = pp.detect_persons(
+                sess, img, people, dn.detect, vp.crop_pixels, nl.ORDER, nl.score_floor, a.size,
+                pad=a.person_pad, limit=a.person_limit, exclusive_group=nl.exclusive_group)
+            crops_run += ran
+            # Merge in PIXELS, then suppress across tiers: a crop can return FEMALE_BREAST_EXPOSED
+            # over a region the whole frame called COVERED, and only a cross-tier pass sees the pair.
+            found = dn.suppress_exclusive(pp.merge_tiers(found, crop_dets), nl.exclusive_group)
+        else:
+            found = [dict(d, tier="frame") for d in found]
+        for d in found:
             bx, by, bw, bh = d["box"]
             out.append({
                 "frame": source_frame,
                 "label": d["class"],
                 "score": d["score"],
+                "tier": d.get("tier") or "frame",
                 # normalised to the FRAME here; the engine re-normalises to the active area, which
                 # is the only place that knows the letterbox geometry.
                 "box": [bx / float(w), by / float(h), bw / float(w), bh / float(h)],
             })
         if a.progress_every and (k + 1) % a.progress_every == 0:
             print("PROGRESS %d/%d" % (k + 1, total), flush=True)
+    if missing_detail:
+        print("WARN %d of %d sampled frames had no detail frame — the person tier did not run on "
+              "them" % (missing_detail, total), flush=True)
 
     with open(a.out, "w") as f:
         json.dump({"stride": a.stride, "size": a.size, "frames": total,
-                   "seconds": round(time.time() - t0, 2), "detections": out}, f)
+                   "seconds": round(time.time() - t0, 2),
+                   "tiers": {"persons": bool(use_persons), "crops": crops_run,
+                             "people": people_seen, "missing_detail": missing_detail,
+                             "by_tier": pp.tier_counts(out)},
+                   "detections": out}, f)
     print("PROGRESS %d/%d" % (total, total), flush=True)
     print("DETECTIONS %s" % a.out, flush=True)
     return 0

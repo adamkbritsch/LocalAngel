@@ -26,8 +26,18 @@ import versions
 
 FFMPEG = versions.FFMPEG
 
-INFER_WIDTH = 640             # what the detectors see; NudeNet re-crops per person at native res
+INFER_WIDTH = 640             # what the WHOLE-FRAME detector sees
 INFER_HEIGHT = 360
+
+# The DETAIL stream: full-resolution sampled frames for the person-crop tier. 0 means do not scale,
+# and that is a MEASURED requirement rather than a preference. On 1,439 real frames of dense content,
+# explicit-nudity detections went 3 (whole frame at 640) -> 4 (720p detail) -> 6 (1080p) -> 64
+# (native). The curve is that sharp because resolution gates the tier TWICE: Vision itself found 1,086
+# people at native against ~485 at 1080, so at reduced detail half the subjects never produce a crop
+# at all, and each crop that does carries a quarter of the linear detail. The comment this replaces
+# claimed NudeNet "re-crops per person at native res" — nothing did, and nothing could have, because
+# the graph's first filter discarded the resolution before any branch could see it.
+DETAIL_HEIGHT = 0
 PROXY_HEIGHT = 480            # the review proxy: AVPlayer-safe H.264, since AVFoundation cannot open MKV
 PROXY_FRAME_DIVISOR = 2       # proxy keeps every 2nd frame (~12 fps). See build_filter_complex.
 CROP_SAMPLE_DIVISOR = 12      # cropdetect on every 12th surviving frame: letterboxing is a
@@ -85,7 +95,7 @@ def tonemap_chain(npl=NOMINAL_PEAK_NITS, tonemap="hable", desat=0):
 def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,
                          proxy_h=PROXY_HEIGHT, hwaccel=True, proxy_div=PROXY_FRAME_DIVISOR,
                          cuts_file=None, crop_file=None, crop_div=CROP_SAMPLE_DIVISOR,
-                         pix_fmt="yuv420p10le"):
+                         pix_fmt="yuv420p10le", detail=False, detail_h=DETAIL_HEIGHT):
     """PURE. ONE decode feeding everything Pass 1 needs.
 
     Pass 1 used to decode the film THREE times — once to extract, once for cropdetect, once for
@@ -105,12 +115,31 @@ def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,
         proxy_div = 1
     inner = stride // proxy_div
 
-    head = "[0:v:0]"
+    chains = []
+    src_label = "[0:v:0]"
+    if detail:
+        # The detail branch is taken BEFORE the downscale, because that downscale is what threw the
+        # resolution away. It is DECIMATED FIRST so the GPU scale, the hwdownload and the tonemap all
+        # run only on sampled frames — at the library's 2 fps that is 12x less work than the proxy
+        # branch does, and at stride 1 it is the same either way.
+        chains.append("[0:v:0]split=2[dsrc][vmain]")
+        src_label = "[vmain]"
+        dchain = "[dsrc]"
+        if stride > 1:
+            dchain += "select='not(mod(n,%d))'," % stride
+        if hwaccel:
+            dchain += ("scale_vt=w=-2:h=%d," % detail_h if detail_h else "")
+            dchain += "hwdownload,format=%s," % hw_download_format(pix_fmt)
+        elif detail_h:
+            dchain += "scale=w=-2:h=%d," % detail_h
+        dchain += (tonemap_chain() if hdr else "format=yuv420p") + "[detail]"
+        chains.append(dchain)
+
+    head = src_label
     if hwaccel:
         head += "scale_vt=w=-2:h=%d,hwdownload,format=%s" % (proxy_h, hw_download_format(pix_fmt))
     else:
         head += "scale=w=-2:h=%d" % proxy_h
-    chains = []
 
     if cuts_file:
         chains.append(head + "[dec]")
@@ -146,7 +175,8 @@ def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,
 def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
                           stride, hdr, audio_index=0, hwaccel=True, with_audio=True,
                           infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT, proxy_h=PROXY_HEIGHT,
-                          cuts_file=None, crop_file=None, pix_fmt="yuv420p10le"):
+                          cuts_file=None, crop_file=None, pix_fmt="yuv420p10le",
+                          detail_dir=None, detail_h=DETAIL_HEIGHT):
     """PURE. The single-decode command: inference JPEGs + review proxy + ASR audio in one pass.
 
     `-frame_pts 1` names each JPEG by its SOURCE pts, which is the whole point: combined with
@@ -165,10 +195,17 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
     cmd += ["-i", src,
             "-filter_complex", build_filter_complex(stride, hdr, infer_w, infer_h, proxy_h, hwaccel,
                                                     cuts_file=cuts_file, crop_file=crop_file,
-                                                    pix_fmt=pix_fmt)]
+                                                    pix_fmt=pix_fmt, detail=bool(detail_dir),
+                                                    detail_h=detail_h)]
     # inference frames
     cmd += ["-map", "[infer]", "-fps_mode", "passthrough", "-frame_pts", "1", "-q:v", "3",
             os.path.join(frames_dir, "%d.jpg")]
+    # detail frames for the person-crop tier. The SAME -frame_pts naming as the inference stream,
+    # which is what lets the two be joined by basename — both branches are decimated by the same
+    # stride off the same decode, so a sampled frame has one name in both directories.
+    if detail_dir:
+        cmd += ["-map", "[detail]", "-fps_mode", "passthrough", "-frame_pts", "1", "-q:v", "3",
+                os.path.join(detail_dir, "%d.jpg")]
     # review proxy (video from the shared decode, audio re-encoded alongside when present)
     cmd += ["-map", "[proxy]"]
     if with_audio:
@@ -176,12 +213,21 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
     cmd += ["-fps_mode", "passthrough",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", str(PROXY_CRF), "-pix_fmt", "yuv420p"]
     if with_audio:
-        cmd += ["-c:a", "aac", "-b:a", "128k"]
+        # STEREO. A 5.1 source with no channel-layout tag produces an AAC track ffmpeg labels
+        # "unknown / 6 channels", and its own native aac DECODER-side encoder then refuses to
+        # re-encode it — which made every review preview clip cut from this proxy 0 bytes. A review
+        # proxy has no use for surround, and stereo is also what AVPlayer wants.
+        cmd += ["-ac", "2", "-c:a", "aac", "-b:a", "128k"]
     cmd += ["-movflags", "+faststart", proxy_path]
     # ASR audio — omitted entirely when there is none, never emitted as an empty output
     if with_audio:
+        # `first_pts=0` pads the head with silence so the WAV's sample 0 IS container time 0. Raw PCM
+        # has nowhere to record a start offset, so without this a source whose audio stream starts
+        # late (3.000 s on a real release here) yields a transcript on a clock shifted by exactly that
+        # much, and every mute in the film is placed that far from its word with nothing to show it.
+        # On the common case — audio already starting at 0 — it pads nothing and is a no-op.
         cmd += ["-map", "0:a:%d" % audio_index, "-vn", "-ac", "1", "-ar", str(ASR_RATE),
-                "-c:a", "pcm_s16le", audio_path]
+                "-af", "aresample=async=1:first_pts=0", "-c:a", "pcm_s16le", audio_path]
     # The analysis branches produce metadata files, not media; they still need a mapped sink.
     if cuts_file:
         cmd += ["-map", "[scdout]", "-f", "null", "-"]
@@ -350,16 +396,19 @@ def sample_consistency(frames_dir, stride, rate=None, time_base=None):
 
 def extract(src, frames_dir, proxy_path, audio_path, rate, hdr, stride=None,
             audio_index=0, hwaccel=True, with_audio=True, ffmpeg=FFMPEG, timeout=None,
-            cuts_file=None, crop_file=None, pix_fmt="yuv420p10le"):
+            cuts_file=None, crop_file=None, pix_fmt="yuv420p10le", detail_dir=None):
     """Run the single decode. Returns (ok, reason)."""
     if stride is None:
         stride = timing.sample_stride(rate, TARGET_SAMPLE_FPS)
     if not stride:
         return False, "unusable frame rate — refusing to sample"
     os.makedirs(frames_dir, exist_ok=True)
+    if detail_dir:
+        os.makedirs(detail_dir, exist_ok=True)
     cmd = build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
                                 stride, hdr, audio_index, hwaccel, with_audio,
-                                cuts_file=cuts_file, crop_file=crop_file, pix_fmt=pix_fmt)
+                                cuts_file=cuts_file, crop_file=crop_file, pix_fmt=pix_fmt,
+                                detail_dir=detail_dir)
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except (subprocess.SubprocessError, OSError) as e:

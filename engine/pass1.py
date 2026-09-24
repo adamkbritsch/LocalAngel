@@ -47,7 +47,7 @@ def _say(msg):
 
 def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=False,
         target_fps=TARGET_FPS, skip_probe=False, embed_revision=2, skip_faces=False,
-        no_calibration=False):
+        no_calibration=False, persons=True, person_limit=None):
     """Scan one film. Returns (segmap_dict, report_dict)."""
     t_start = time.time()
     ok, why = probe.require_local(source)
@@ -112,6 +112,10 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
 
     # --- one decode, three artifacts -------------------------------------------------------
     fdir = os.path.join(out_dir, "frames")
+    # THE PERSON-CROP TIER'S INPUT. Full-resolution sampled frames, written by the same single decode.
+    # Measured on real dense content: the whole-frame pass at 640 found 3 explicit detections where
+    # the person tier at native resolution found 64 — the same model, at the resolution it needs.
+    ddir = os.path.join(out_dir, "detail") if persons else None
     proxy = os.path.join(out_dir, "proxy.mp4")
     wav = os.path.join(out_dir, "audio.wav")
     audio_streams = probe.audio_streams(j)
@@ -122,7 +126,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     ok, why = frames_mod.extract(source, fdir, proxy, wav, rate, hdr, stride=stride,
                                  audio_index=aidx or 0, with_audio=aidx is not None,
                                  cuts_file=cuts_file, crop_file=crop_file,
-                                 pix_fmt=vs.get("pix_fmt"))
+                                 pix_fmt=vs.get("pix_fmt"), detail_dir=ddir)
     if not ok:
         return None, {"error": why}
     consistent, cwhy = frames_mod.sample_consistency(fdir, stride, rate, tb)
@@ -143,7 +147,15 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                                                         stride)}
     report["stages"]["extract"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
                                    "frames": len(sampled), "consistency": cwhy}
-    _say("extract: %d frames in %.0fs (%s)" % (len(sampled), time.time() - t0, cwhy))
+    ndetail = len([n for n in os.listdir(ddir) if n.endswith(".jpg")]) if ddir and os.path.isdir(ddir) else 0
+    if ddir and ndetail != len(sampled):
+        # Reported, not fatal: the whole-frame tier still works and is what the pipeline had before.
+        # Silently running the person tier over a fraction of the film is the thing to avoid.
+        _say("extract: WARNING %d detail frames against %d sampled — the person tier can only run on "
+             "the ones that exist" % (ndetail, len(sampled)))
+    report["stages"]["extract"]["detail_frames"] = ndetail
+    _say("extract: %d frames%s in %.0fs (%s)"
+         % (len(sampled), " + %d detail" % ndetail if ddir else "", time.time() - t0, cwhy))
 
     sm["extraction"] = {"stride": stride, "target_fps": target_fps, "hdr": hdr,
                         "tonemap": frames_mod.tonemap_chain() if hdr else None,
@@ -209,7 +221,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         t0, _load0 = time.time(), batch.load_average()
         djson = os.path.join(out_dir, "detections.json")
         ok, why = worker.run_detect(fdir, djson, stride, size=size,
-                                    on_progress=lambda d, t: None)
+                                    on_progress=lambda d, t: None,
+                                    detail_dir=ddir, person_limit=person_limit)
         if not ok:
             return None, {"error": "detection failed: %s" % why}
         with open(djson) as f:
@@ -419,25 +432,9 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     adir = os.path.join(out_dir, "assets")
     built = []
     for i, m in enumerate(sorted(new_moments, key=lambda x: x["start_frame"])):
-        mid = "m%04d" % i
-        mm = segmap.new_moment(
-            mid, m["category"], m["label"], m["start_frame"], m["end_frame"], m.get("shot_id"),
-            severity=m.get("severity", 1), confidence=m.get("confidence", 0.0),
-            bucket=m.get("bucket", "review"), sources=m.get("sources"),
-            coarse_boxes=m.get("coarse_boxes"), suggested=m.get("suggested_decision", "pending"))
-        # Left PENDING deliberately: suggested_decision is what the card opens showing, and a
-        # pre-filled decision would make segmap.ready_for_pass2 think Adam had reviewed it.
-        if m.get("text"):
-            mm["text"] = m["text"]
-        if m.get("also"):
-            mm["also"] = m["also"]
-        if m.get("observations"):
-            mm["observations"] = m["observations"]
-        if m.get("character"):
-            mm["character"] = m["character"]
-        if m.get("shot_extended"):
-            mm["shot_extended"] = True
-        mm["peak_frame"] = (m.get("frames") or [m["start_frame"]])[0]
+        # Decisions are left PENDING deliberately: suggested_decision is what the card opens showing,
+        # and a pre-filled decision would make segmap.ready_for_pass2 think Adam had reviewed it.
+        mm = segmap.shape_moment("m%04d" % i, m)
         a, _cmds = assets.build_moment_assets(mm, sampled, adir, rate, proxy=proxy,
                                               active=active, frame_size=(width, height))
         mm["review_assets"] = a
@@ -474,12 +471,19 @@ def main(argv=None):
                     help="do not identify who is under each box")
     ap.add_argument("--no-calibration", action="store_true",
                     help="ignore the calibration and use the built-in floors (maximum recall)")
+    ap.add_argument("--no-persons", action="store_true",
+                    help="skip the person-crop tier. It is the recall path — measured 64 explicit "
+                         "detections against the whole frame's 3 on the same footage — so this is "
+                         "for measuring its contribution, not a speed setting to reach for.")
+    ap.add_argument("--person-limit", type=int, default=None,
+                    help="crops per frame, largest first (default %d)" % 8)
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
 
     sm, report = run(a.source, a.out, a.tier, a.size, a.skip_asr, a.skip_detect,
                      a.fps, a.skip_probe, a.embed_revision, a.skip_faces,
-                     a.no_calibration)
+                     a.no_calibration, persons=not a.no_persons,
+                     person_limit=a.person_limit)
     if a.json:
         print(json.dumps(report, indent=1))
     elif sm is None:

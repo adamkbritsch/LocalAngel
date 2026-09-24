@@ -23,13 +23,22 @@ _ERR = re.compile(r"^ERR (.+)$")
 
 
 def build_detect_command(frames_dir, out_json, stride, size=None, cpu=False,
-                         python=WORKER_PY, script=RUN_DETECT):
-    """PURE."""
+                         python=WORKER_PY, script=RUN_DETECT, detail_dir=None,
+                         person_limit=None):
+    """PURE.
+
+    `detail_dir` turns on the person-crop tier. It is a directory rather than a flag because the tier
+    cannot run against the inference frames at all: cropping a person out of a 640-wide frame recovers
+    no resolution, so without full-resolution frames to crop there is nothing to offer."""
     cmd = [python, script, "--frames", frames_dir, "--out", out_json, "--stride", str(stride)]
     if size:
         cmd += ["--size", str(size)]
     if cpu:
         cmd += ["--cpu"]
+    if detail_dir:
+        cmd += ["--detail", detail_dir]
+    if person_limit:
+        cmd += ["--person-limit", str(person_limit)]
     return cmd
 
 
@@ -57,9 +66,11 @@ def parse_marker(line):
     return (None, None)
 
 
-def run_detect(frames_dir, out_json, stride, size=None, cpu=False, on_progress=None, timeout=None):
+def run_detect(frames_dir, out_json, stride, size=None, cpu=False, on_progress=None, timeout=None,
+               detail_dir=None, person_limit=None):
     """(ok, reason). Streams the worker's markers so the UI can show progress live."""
-    cmd = build_detect_command(frames_dir, out_json, stride, size, cpu)
+    cmd = build_detect_command(frames_dir, out_json, stride, size, cpu,
+                              detail_dir=detail_dir, person_limit=person_limit)
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     except OSError as e:
