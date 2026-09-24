@@ -46,7 +46,8 @@ def _say(msg):
 
 
 def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=False,
-        target_fps=TARGET_FPS, skip_probe=False, embed_revision=2, skip_faces=False):
+        target_fps=TARGET_FPS, skip_probe=False, embed_revision=2, skip_faces=False,
+        no_calibration=False):
     """Scan one film. Returns (segmap_dict, report_dict)."""
     t_start = time.time()
     ok, why = probe.require_local(source)
@@ -219,7 +220,16 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         # THE CALIBRATION, if one exists. Loaded here rather than at import so a tool that only
         # wants to read this module does no disk I/O, and reported out loud: a run that silently
         # disabled two labels would be indistinguishable from one that simply found nothing.
-        cal, cal_why = calibration.load(calibration.calibration_path(os.path.expanduser("~/.discretion")))
+        # THE CALIBRATION IS A REVIEW-LOAD OPTIMISATION, and there are runs where that is the wrong
+        # trade. It turns a label off when the evidence says it produces nothing — which is right
+        # across a normal library and is a bet, and on content far denser than anything it was
+        # measured against the honest thing is to be able to take the bet off. --no-calibration
+        # falls back to the built-in floors, which are the maximum-recall setting.
+        if no_calibration:
+            cal, cal_why = None, "ignored by request — using the built-in floors (maximum recall)"
+        else:
+            cal, cal_why = calibration.load(
+                calibration.calibration_path(os.path.expanduser("~/.discretion")))
         _say("calibration: %s" % (calibration.summary(cal) if cal else cal_why))
         report["stages"]["calibration"] = {"applied": bool(cal), "detail": cal_why}
         vis = moments_mod.group_detections(dets, shot_list, stride, tier, cal=cal)
@@ -462,11 +472,14 @@ def main(argv=None):
     ap.add_argument("--embed-revision", type=int, default=2)
     ap.add_argument("--skip-faces", action="store_true",
                     help="do not identify who is under each box")
+    ap.add_argument("--no-calibration", action="store_true",
+                    help="ignore the calibration and use the built-in floors (maximum recall)")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
 
     sm, report = run(a.source, a.out, a.tier, a.size, a.skip_asr, a.skip_detect,
-                     a.fps, a.skip_probe, a.embed_revision, a.skip_faces)
+                     a.fps, a.skip_probe, a.embed_revision, a.skip_faces,
+                     a.no_calibration)
     if a.json:
         print(json.dumps(report, indent=1))
     elif sm is None:

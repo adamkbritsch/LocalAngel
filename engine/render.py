@@ -124,11 +124,18 @@ def build_x265_command(x265, rpu, out_hevc, cap_mbps, master_display=None, max_c
     cmd = [x265, "--y4m", "-", "--output", out_hevc,
            "--preset", preset, "--crf", str(crf), "--output-depth", "10",
            "--vbv-maxrate", str(cap_kbps), "--vbv-bufsize", str(cap_kbps),
-           "--repeat-headers", "--aud", "--hrd",
-           "--dolby-vision-profile", "8.1", "--dolby-vision-rpu", rpu,
-           "--range", "limited", "--colorprim", "bt2020",
-           "--transfer", "smpte2084", "--colormatrix", "bt2020nc",
-           "--master-display", master_display or FALLBACK_MASTER_DISPLAY]
+           "--repeat-headers", "--aud", "--hrd"]
+    # NO RPU MEANS NO DOLBY VISION FLAGS, and this is the whole of the difference. A library is not
+    # uniformly Dolby Vision — this one has HDR10-only files that the renderer refused outright on
+    # the grounds that there was "nothing to carry through", which confused an ABSENT enhancement
+    # with an unusable one. An HDR10 source needs no RPU: the mastering display and MaxCLL below
+    # are what carry its grade, and they were already here. Passing --dolby-vision-profile with no
+    # RPU would produce a file that CLAIMS Dolby Vision and has none, which is worse than either.
+    if rpu:
+        cmd += ["--dolby-vision-profile", "8.1", "--dolby-vision-rpu", rpu]
+    cmd += ["--range", "limited", "--colorprim", "bt2020",
+            "--transfer", "smpte2084", "--colormatrix", "bt2020nc",
+            "--master-display", master_display or FALLBACK_MASTER_DISPLAY]
     if max_cll:
         cmd += ["--max-cll", max_cll]
     return cmd
@@ -411,7 +418,7 @@ def verify_audio(path, expected_seconds, expected_tracks, ffprobe=FFPROBE):
     return True, "audio %.3fs matches the picture within %.0f ms" % (got, AUDIO_TOLERANCE_S * 1000)
 
 
-def verify_output(out_path, source_frames, rpu_frames, ffprobe=FFPROBE):
+def verify_output(out_path, source_frames, rpu_frames, ffprobe=FFPROBE, expect_dv=True):
     """(ok, reason). The ship gate. Inherited verbatim in spirit from Visionary's contract: there is
     NO degraded success. Any mismatch fails the stage and ships nothing, because a misaligned file
     IS the broken file."""
@@ -428,6 +435,15 @@ def verify_output(out_path, source_frames, rpu_frames, ffprobe=FFPROBE):
         return False, ("RPU/output frame mismatch: rpu %d != output %d — the RPU donor is not "
                        "frame-aligned with the shipped video (shipped nothing)" % (rpu_frames, n))
     dv = probe.dv_info(vs)
+    if not expect_dv:
+        # AN HDR10 RENDER MUST NOT CLAIM DOLBY VISION. This is not a skipped check, it is the
+        # mirror of the one above: a file that arrived without an RPU and leaves declaring 8.1
+        # would tell every player to look for an enhancement that is not there. x265 is given
+        # neither flag, and this is what proves it was given neither.
+        if dv and dv[0] is not None:
+            return False, ("the source had no Dolby Vision and the output declares Profile %s — "
+                           "a file that claims DV it does not carry (shipped nothing)" % dv[0])
+        return True, "verified %d frames, HDR10 (no Dolby Vision, as the source)" % n
     if not dv:
         return False, "Dolby Vision lost in the render"
     profile, compat, _el, _rpu = dv

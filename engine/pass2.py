@@ -579,44 +579,73 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     os.makedirs(out_dir, exist_ok=True)
 
     # --- RPU ---------------------------------------------------------------------------------
+    #
+    # SKIPPED ENTIRELY ON AN HDR10 SOURCE. A library is not uniformly Dolby Vision, and the renderer
+    # used to refuse anything that was not — confusing an ABSENT enhancement layer with an unusable
+    # one. An HDR10 file has no RPU to carry and needs none: its grade lives in the mastering-display
+    # and MaxCLL metadata the encoder already carries through, and x265 is simply not given the
+    # Dolby Vision flags (passing the profile with no RPU would ship a file that CLAIMS Dolby Vision
+    # and has none, which is worse than either).
+    #
+    # What the RPU was genuinely load-bearing for is the FRAME-COUNT GROUND TRUTH — container
+    # nb_frames over-reports, and planning against it caused a permanent park — so without one that
+    # number comes from a packet scan of the source, which is exact because every HEVC frame here
+    # carries an access-unit delimiter.
     t0, _load0 = time.time(), batch.load_average()
-    rpu = os.path.join(out_dir, "rpu.bin")
-    rpu_meta = os.path.join(out_dir, "rpu.json")
-    want_meta = {"fingerprint": sm["fingerprint"], "mode": rpu_mode, "source_dv": source_dv}
-    have_meta = None
-    if os.path.exists(rpu_meta):
-        try:
-            with open(rpu_meta) as f:
-                have_meta = json.load(f)
-        except (OSError, ValueError):
-            have_meta = None
-    if os.path.exists(rpu) and have_meta != want_meta:
-        # Belt and braces beside the per-fingerprint directory: an RPU is only reusable if it was
-        # extracted from THIS film at THIS mode, and nothing else may vouch for it.
-        os.unlink(rpu)
-    if not os.path.exists(rpu):
-        part = rpu + ".part"
-        # Atomic: a truncated rpu.bin is reused verbatim by resume and yields wrong DV slices for
-        # every segment after the truncation point, silently.
-        r = subprocess.run(render.build_rpu_extract_command(versions.DOVI_TOOL, source, part,
-                                                            rpu_mode),
-                           capture_output=True, text=True)
-        if r.returncode != 0 or not os.path.exists(part):
-            return None, {"error": "RPU extract failed: %s" % (r.stderr or "").strip()[:300]}
-        os.replace(part, rpu)
-        tmp = rpu_meta + ".part"
-        with open(tmp, "w") as f:
-            json.dump(want_meta, f, sort_keys=True)
-        os.replace(tmp, rpu_meta)
-    rpu_frames = render.rpu_frame_count(rpu)
-    if rpu_frames != total_frames:
-        return None, {"error": "RPU/source frame mismatch: rpu %d != source %d — the RPU donor is "
-                               "not frame-aligned with the video (shipped nothing)"
-                               % (rpu_frames, total_frames)}
-    report["stages"]["rpu"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1), "frames": rpu_frames,
-                               "mode": rpu_mode}
-    _say("rpu: %d frames%s in %.0fs" % (rpu_frames, " (P7 -> 8.1)" if rpu_mode else "",
-                                        time.time() - t0))
+    has_dv = bool(dv) and dv[0] is not None
+    rpu = None
+    if not has_dv:
+        rpu_frames = render.count_hevc_frames(source)
+        if rpu_frames is None:
+            return None, {"error": "could not count the source's frames and there is no RPU to "
+                                   "count instead (shipped nothing)"}
+        if rpu_frames != total_frames:
+            return None, {"error": "source is %d frames but the map says %d — the file changed "
+                                   "under the review (shipped nothing)"
+                                   % (rpu_frames, total_frames)}
+        report["stages"]["rpu"] = {"load_start": _load0, "load_end": batch.load_average(),
+                                   "seconds": round(time.time() - t0, 1),
+                                   "frames": rpu_frames, "mode": None,
+                                   "skipped": "no Dolby Vision in the source"}
+        _say("rpu: none needed — HDR10 source, %d frames verified" % rpu_frames)
+    else:
+        rpu = os.path.join(out_dir, "rpu.bin")
+        rpu_meta = os.path.join(out_dir, "rpu.json")
+        want_meta = {"fingerprint": sm["fingerprint"], "mode": rpu_mode, "source_dv": source_dv}
+        have_meta = None
+        if os.path.exists(rpu_meta):
+            try:
+                with open(rpu_meta) as f:
+                    have_meta = json.load(f)
+            except (OSError, ValueError):
+                have_meta = None
+        if os.path.exists(rpu) and have_meta != want_meta:
+            # Belt and braces beside the per-fingerprint directory: an RPU is only reusable if it was
+            # extracted from THIS film at THIS mode, and nothing else may vouch for it.
+            os.unlink(rpu)
+        if not os.path.exists(rpu):
+            part = rpu + ".part"
+            # Atomic: a truncated rpu.bin is reused verbatim by resume and yields wrong DV slices for
+            # every segment after the truncation point, silently.
+            r = subprocess.run(render.build_rpu_extract_command(versions.DOVI_TOOL, source, part,
+                                                                rpu_mode),
+                               capture_output=True, text=True)
+            if r.returncode != 0 or not os.path.exists(part):
+                return None, {"error": "RPU extract failed: %s" % (r.stderr or "").strip()[:300]}
+            os.replace(part, rpu)
+            tmp = rpu_meta + ".part"
+            with open(tmp, "w") as f:
+                json.dump(want_meta, f, sort_keys=True)
+            os.replace(tmp, rpu_meta)
+        rpu_frames = render.rpu_frame_count(rpu)
+        if rpu_frames != total_frames:
+            return None, {"error": "RPU/source frame mismatch: rpu %d != source %d — the RPU donor is "
+                                   "not frame-aligned with the video (shipped nothing)"
+                                   % (rpu_frames, total_frames)}
+        report["stages"]["rpu"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1), "frames": rpu_frames,
+                                   "mode": rpu_mode}
+        _say("rpu: %d frames%s in %.0fs" % (rpu_frames, " (P7 -> 8.1)" if rpu_mode else "",
+                                            time.time() - t0))
 
     # --- tracks ------------------------------------------------------------------------------
     # THE MAP IS SELF-CONTAINED. Pass 2 reads the source and the map, and nothing else — no
@@ -679,10 +708,14 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             _say("  seg %d/%d copy   [%d,%d) %d frames untouched, %.1fs" %
                  (i + 1, len(plan), a, b, b - a, time.time() - st))
             continue
-        seg_rpu = os.path.join(segdir, "seg%04d.rpu" % i)
-        ok, why = slice_rpu(rpu, a, b, rpu_frames, seg_rpu)
-        if not ok:
-            return None, {"error": "segment %d RPU: %s" % (i, why)}
+        # No RPU on an HDR10 source: there is no payload to slice and x265 is not told about
+        # Dolby Vision at all. seg_rpu stays None and build_x265_command omits both flags.
+        seg_rpu = None
+        if rpu:
+            seg_rpu = os.path.join(segdir, "seg%04d.rpu" % i)
+            ok, why = slice_rpu(rpu, a, b, rpu_frames, seg_rpu)
+            if not ok:
+                return None, {"error": "segment %d RPU: %s" % (i, why)}
         script = os.path.join(segdir, "seg%04d.sendcmd" % i)
         # The moments go in as well as the tracks, because the caption is composed from the
         # EVIDENCE on the moment — its label, how many subjects share the shot, who was identified
@@ -800,7 +833,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         # text is recorded either way rather than swallowed.
         report["mux_warnings"] = (r.stdout or "").strip()[-500:]
 
-    ok, why = render.verify_output(out_path, total_frames, rpu_frames)
+    ok, why = render.verify_output(out_path, total_frames, rpu_frames, expect_dv=has_dv)
     if not ok:
         os.unlink(out_path)
         return None, {"error": "output rejected: %s (shipped nothing)" % why}

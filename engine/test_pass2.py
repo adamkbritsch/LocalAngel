@@ -551,9 +551,45 @@ class DvAllowListTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("smpte2084", why)
 
-    def test_no_dolby_vision_is_refused(self):
+    def test_an_HDR10_source_with_no_dolby_vision_is_ACCEPTED(self):
+        """This test asserted the refusal, and the refusal was wrong. It confused an ABSENT
+        enhancement layer with an unusable one: a library is not uniformly Dolby Vision, and an
+        HDR10 file has no RPU to carry and needs none — its grade lives in the mastering-display
+        and MaxCLL metadata the encoder already carries through. The Herogasm episode, 3840x1600
+        HDR10 with no DV, was refused outright by this rule."""
         import probe
-        self.assertFalse(probe.maskable_verdict(None, None, "smpte2084")[0])
+        ok, why = probe.maskable_verdict(None, None, "smpte2084")
+        self.assertTrue(ok, why)
+        self.assertIn("HDR10", why)
+
+    def test_a_source_whose_curve_is_not_PQ_is_still_refused(self):
+        """For exactly the reason Profile 8.4 is: build_x265_command hardcodes
+        `--transfer smpte2084 --colorprim bt2020`, so shipping HLG or SDR would declare the wrong
+        tone curve over correctly placed boxes."""
+        import probe
+        for tx in ("arib-std-b67", "bt709", "bt2020-10"):
+            self.assertFalse(probe.maskable_verdict(None, None, tx)[0], tx)
+
+    def test_an_unknown_curve_is_refused_rather_than_guessed(self):
+        import probe
+        self.assertFalse(probe.maskable_verdict(None, None, None)[0])
+        self.assertFalse(probe.maskable_verdict(None, None, "")[0])
+
+    def test_the_encoder_omits_both_dolby_vision_flags_without_an_rpu(self):
+        """Passing the profile with no RPU would ship a file that CLAIMS Dolby Vision and carries
+        none, which is worse than either."""
+        import render
+        cmd = render.build_x265_command("x265", None, "out.hevc", 72)
+        self.assertNotIn("--dolby-vision-profile", cmd)
+        self.assertNotIn("--dolby-vision-rpu", cmd)
+        self.assertIn("--master-display", cmd)
+        self.assertIn("smpte2084", cmd)
+
+    def test_the_encoder_still_carries_them_with_an_rpu(self):
+        import render
+        cmd = render.build_x265_command("x265", "/tmp/rpu.bin", "out.hevc", 72)
+        self.assertIn("--dolby-vision-rpu", cmd)
+        self.assertEqual(cmd[cmd.index("--dolby-vision-rpu") + 1], "/tmp/rpu.bin")
 
     def test_versions_is_the_single_source_of_truth(self):
         import probe

@@ -107,7 +107,23 @@ def maskable_verdict(profile, compat_id, color_transfer=None):
     refused rather than re-tagged: Profile 5's base is IPTPQc2 (black is not black), 8.2's is SDR,
     8.4's is HLG, and Profile 9's is 8-bit BT.709."""
     if profile is None:
-        return False, "no Dolby Vision in the source — nothing to carry through"
+        # NO DOLBY VISION IS NOT THE SAME AS UNUSABLE DOLBY VISION, and treating them alike refused
+        # a large part of a real library. An HDR10 file has no RPU to carry and needs none: its
+        # grade lives in the mastering-display and MaxCLL metadata, which the encoder already
+        # carries through. What matters is the same thing that matters for every other verdict
+        # here — whether the base layer is PQ/BT.2020, because that is what build_x265_command
+        # declares and what makes a black rectangle actually black.
+        tx = (color_transfer or "").lower()
+        if tx in ("smpte2084", "smpte-2084", "pq"):
+            return True, "HDR10 without Dolby Vision — re-encoded as HDR10, no RPU to carry"
+        if not tx:
+            return False, ("no Dolby Vision and no colour transfer recorded — refusing rather than "
+                           "guessing at the base layer's curve")
+        # HLG and SDR are refused for exactly the reason Profile 8.4 is: the encoder hardcodes
+        # `--transfer smpte2084 --colorprim bt2020`, so shipping either would declare the wrong
+        # tone curve over correctly placed boxes — a dark, crushed copy of the film.
+        return False, ("source transfer is %s, not PQ — the renderer declares smpte2084/bt2020, so "
+                       "this would ship the wrong tone curve" % tx)
     profile = int(profile)
     if profile in DV_REFUSED:
         return False, ("Dolby Vision Profile %d is refused — its base layer is not PQ/BT.2020, so a "
