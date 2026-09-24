@@ -281,3 +281,106 @@ class ThreadTests(Harness):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MeasurementTests(Harness):
+    """Phase 7's numbers have to come from the runs that HAPPENED, not from a run staged to be
+    measured — a harness that fires only when somebody switches it on measures the careful runs and
+    misses every ordinary one, and the ordinary ones are the schedule."""
+
+    import batch as _batch
+
+    def _record(self, sup):
+        run, why = self._batch.load(self._batch.batch_path(self.tmp, sup._batch_id))
+        self.assertIsNotNone(run, why)
+        return run
+
+    def test_a_pass1_scan_writes_its_timings_without_being_asked(self):
+        def _scan(local, tier):
+            sm = self._map("newfp", "awaiting_review")
+            return sm, {"stages": {"extract": {"seconds": 610.0, "load_start": 2.0,
+                                               "load_end": 3.0}}}
+        self._map("f2", "unscanned")
+        self._queue(("/Media/b.mkv", "f2", "PG"))
+        sup = self._sup(scan=_scan)
+        sup.tick()
+        rows = self._batch.rows_for(self._record(sup), stage="extract")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["seconds"], 610.0)
+        self.assertEqual(rows[0]["film"], "b.mkv")
+
+    def test_the_source_runtime_comes_from_the_map_so_the_rate_is_comparable(self):
+        """Wall clock does not transfer between films of different length; seconds per source
+        minute is the only figure that does."""
+        def _scan(local, tier):
+            sm = self._map("newfp", "awaiting_review")      # duration_s is 100.0 -> 1.667 min
+            return sm, {"stages": {"extract": {"seconds": 100.0, "load_start": 1.0,
+                                               "load_end": 1.0}}}
+        self._map("f2", "unscanned")
+        self._queue(("/Media/b.mkv", "f2", "PG"))
+        sup = self._sup(scan=_scan)
+        sup.tick()
+        row = self._batch.rows_for(self._record(sup), stage="extract")[0]
+        self.assertEqual(row["runtime_minutes"], 1.67)
+        self.assertEqual(row["seconds_per_source_minute"], 59.88)
+
+    def test_a_FAILED_scan_is_still_measured(self):
+        """A batch that only records successes reports itself as faster than it was."""
+        def _scan(local, tier):
+            return None, {"error": "probe failed",
+                          "stages": {"extract": {"seconds": 12.0, "error": "probe failed",
+                                                 "load_start": 1.0, "load_end": 1.0}}}
+        self._map("f2", "unscanned")
+        self._queue(("/Media/b.mkv", "f2", "PG"))
+        sup = self._sup(scan=_scan)
+        sup.tick()
+        rows = self._batch.rows_for(self._record(sup), stage="extract", ok_only=False)
+        self.assertEqual(len(rows), 1)
+        self.assertFalse(rows[0]["ok"])
+
+    def test_a_render_is_measured_too_and_kept_apart_from_pass1(self):
+        """A human review sits between the passes, so summing them would describe a schedule nobody
+        runs."""
+        m = segmap.new_moment("m0", "nudity", "X", 0, 10, 0)
+        m["decision"] = "black_box"
+        self._map("f1", "ready_for_pass_2", [m])
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+
+        def _render(local, sm, remote_dir):
+            return "/out/a.mkv", {"stages": {"render": {"seconds": 2400.0, "load_start": 2.0,
+                                                        "load_end": 2.0}}}
+        sup = self._sup(render=_render)
+        sup.tick()
+        f = self._batch.per_film(self._record(sup))["a.mkv"]
+        self.assertEqual(f["pass2_seconds"], 2400.0)
+        self.assertEqual(f["pass1_seconds"], 0.0)
+
+    def test_several_films_accumulate_into_ONE_batch_record(self):
+        """The runner restarts whenever the app does, and a batch that reset on restart would report
+        a five-film night as five one-film batches and lose every cross-film median."""
+        def _scan_a(local, tier):
+            sm = self._map("fa", "awaiting_review")
+            return sm, {"stages": {"extract": {"seconds": 100.0, "load_start": 1.0, "load_end": 1.0}}}
+        self._map("f2", "unscanned")
+        self._queue(("/Media/b.mkv", "f2", "PG"))
+        sup = self._sup(scan=_scan_a)
+        sup.tick()
+        # A SECOND supervisor, as after an app restart, with the same batch id.
+        self._map("f3", "unscanned")
+        self._queue(("/Media/c.mkv", "f3", "PG"))
+        sup2 = self._sup(scan=_scan_a)
+        sup2.tick()
+        run = self._record(sup2)
+        self.assertEqual(len({r["film"] for r in run["stages"]}), 2)
+
+    def test_a_broken_measurement_never_fails_the_film(self):
+        """The numbers are for a table. Losing the table is not a reason to lose a render that
+        already succeeded."""
+        def _scan(local, tier):
+            sm = self._map("newfp", "awaiting_review")
+            return sm, {"stages": {"extract": "not a dict at all"}}
+        self._map("f2", "unscanned")
+        self._queue(("/Media/b.mkv", "f2", "PG"))
+        kind, detail = self._sup(scan=_scan).tick()
+        self.assertEqual(kind, "pass1")
+        self.assertIn("scanned", detail)

@@ -27,6 +27,7 @@ import threading
 import time
 import traceback
 
+import batch
 import segmap
 import worklist
 
@@ -61,6 +62,7 @@ class Supervisor(object):
     """Drains the work list. Survives restart. Never runs two stages at once."""
 
     def __init__(self, state_dir=STATE_DIR, scratch=SCRATCH, download=None, upload=None,
+                 batch_id=None,
                  scan=None, render=None, take_lease=None, release_lease=None, now=None,
                  on_event=None, sleep=None, yield_to_visionary=True):
         self.state_dir = state_dir
@@ -79,6 +81,11 @@ class Supervisor(object):
         self._thread = None
         self._stop = threading.Event()
         self._lock = threading.Lock()
+        # One batch record per calendar day. Not per supervisor start: the runner is restarted
+        # whenever the app is, and a batch that reset on restart would report a five-film night as
+        # five separate one-film batches and lose every cross-film median.
+        self._batch_id = batch_id or time.strftime("%Y-%m-%d", time.localtime())
+        self._batch = None
         self.last_error = None
         self.current = None                 # (kind, remote_path) while working
 
@@ -169,6 +176,36 @@ class Supervisor(object):
         self._on_event("lease", {"ok": ok, "detail": detail, "why": why})
         return ok
 
+    def _batch_run(self):
+        """The batch record this supervisor is measuring into, created on first use.
+
+        Phase 7's numbers have to come from the RUNS THAT HAPPENED, not from a run staged to be
+        measured. A measurement harness that only fires when somebody remembers to switch it on
+        measures the careful runs and misses every ordinary one, and the ordinary ones are the
+        schedule. So it is always on, and the load flag is what distinguishes a figure taken on a
+        quiet machine from one taken while Visionary had six cores."""
+        if self._batch is None:
+            path = batch.batch_path(self.state_dir, self._batch_id)
+            run, _why = batch.load(path)
+            self._batch = run or batch.new_run(self._batch_id)
+        return self._batch
+
+    def _measure(self, film, report, sm=None):
+        """Fold a finished pass's report into the batch record and persist it.
+
+        Wrapped so a failure here can never fail the film: the numbers are for a table, and losing
+        the table is not a reason to lose a render that already succeeded."""
+        try:
+            minutes = None
+            if sm:
+                dur = (sm.get("media") or {}).get("duration_s")
+                minutes = round(float(dur) / 60.0, 2) if dur else None
+            run = self._batch_run()
+            batch.absorb(run, film, report or {}, runtime_minutes=minutes)
+            batch.save(run, batch.batch_path(self.state_dir, self._batch_id))
+        except Exception as e:
+            self._on_event("measure_failed", {"film": film, "error": str(e)[:200]})
+
     def _run_pass1(self, item):
         """Download, scan, upload the review assets, delete the local source."""
         path = item["remote_path"]
@@ -181,6 +218,7 @@ class Supervisor(object):
                 if not ok:
                     return "pass1", "download failed: %s" % why
             sm, report = self._scan(local or path, item.get("tier") or "PG")
+            self._measure(os.path.basename(path), report, sm)
             if sm is None:
                 self._on_event("pass1_failed", {"path": path, "error": report.get("error")})
                 wl = self.load_list()
@@ -224,6 +262,7 @@ class Supervisor(object):
                 if not ok:
                     return "pass2", "download failed: %s" % dwhy
             out, report = self._render(local or path, sm, os.path.dirname(path))
+            self._measure(os.path.basename(path), report, sm)
             if not out:
                 self._on_event("pass2_failed", {"path": path, "error": report.get("error")})
                 return "pass2", "render failed: %s" % report.get("error")
