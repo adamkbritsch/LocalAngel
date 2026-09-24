@@ -189,6 +189,9 @@ struct ReviewScreen: View {
         .sheet(item: $store.editing) { m in
             BoxEditor(moment: m, store: store) { store.editing = nil }
         }
+        .sheet(isPresented: $store.addingFilm) {
+            AddFilmSheet(store: store) { store.addingFilm = false }
+        }
         .sheet(isPresented: Binding(get: { store.addingAt != nil },
                                     set: { if !$0 { store.addingAt = nil } })) {
             if let at = store.addingAt {
@@ -356,6 +359,20 @@ struct RootView: View {
             // its card and the strip is pinned to the bottom of the window, always visible.
             VStack(alignment: .leading, spacing: 14) {
                 QueueCard(store: store)
+                    .overlay(alignment: .topTrailing) {
+                        // Hidden at five, not disabled: worklist refuses a sixth and an inert
+                        // control that looks live is the house rule's specific complaint.
+                        if (store.state.queue?.count ?? 0) < (store.state.max_queue ?? 5) {
+                            Button { store.addingFilm = true } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "plus").font(.system(size: 10))
+                                    Text("add a film").font(.system(size: 10))
+                                }
+                            }
+                            .buttonStyle(SteelButtonStyle(lit: true))
+                            .padding(14)
+                        }
+                    }
                 CalibrationCard(calibration: store.state.calibration)
                     .padding(.horizontal, 2)
                 Card(title: "Review") { ReviewScreen(store: store) }

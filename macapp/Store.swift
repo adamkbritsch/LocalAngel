@@ -34,6 +34,7 @@ final class AppStore: ObservableObject {
     @Published var bulkPending: String?
     @Published var bulkPreviewResult: BulkPreviewDTO?
     @Published var editing: MomentDTO?
+    @Published var addingFilm = false
     @Published var addingAt: (Int, Int)?
 
     var undoAvailable: Int { state.undo_depth ?? 0 }
@@ -182,6 +183,31 @@ final class AppStore: ObservableObject {
     func clearBulkPreview() {
         bulkPending = nil
         bulkPreviewResult = nil
+    }
+
+    // MARK: - the queue
+    //
+    // The engine has enforced a five-slot limit and accepted add/remove/tier since Phase 6, and
+    // nothing here called any of it — so the queue card displayed a queue there was no way to fill.
+
+    func browseLibrary(path: String) async -> LibraryDTO? {
+        await postJSON("/api/library", ["action": "browse", "path": path], as: LibraryDTO.self)
+    }
+
+    /// The tier travels WITH the film, because it is a property of this copy rather than a global
+    /// setting: the same source can legitimately yield a G and a PG-13 edition.
+    func addFilm(path: String, tier: String) async {
+        await post("/api/queue", ["action": "add", "remote_path": path, "tier": tier])
+    }
+
+    func removeFilm(_ film: FilmDTO) async {
+        guard let p = film.source_name else { return }
+        await post("/api/queue", ["action": "remove", "remote_path": p])
+    }
+
+    func setTier(_ film: FilmDTO, _ tier: String) async {
+        guard let p = film.source_name else { return }
+        await post("/api/queue", ["action": "tier", "remote_path": p, "tier": tier])
     }
 
     // MARK: - box editing and manual moments

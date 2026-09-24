@@ -457,12 +457,67 @@ class Handler(BaseHTTPRequestHandler):
                 sup.stop(timeout=0)      # signal only; the worker finishes its current item
                 self._json({"ok": True, "running": sup.running(),
                             "reason": "will stop after the current unit of work"})
+        elif self.path.startswith("/api/library"):
+            self._json(*_library_action(body))
         elif self.path.startswith("/api/bulk"):
             self._json(*_bulk_action(body))
         elif self.path.startswith("/api/box"):
             self._json(*_box_action(body))
         else:
             self._json({"error": "not found"}, 404)
+
+
+# The browsed listing, kept in memory between calls. NOT on the poll path and never rebuilt by one:
+# /api/state must never touch the NAS, because a cold cache during an outage would hang every poll
+# for the duration of the outage — which Visionary live-caught and this server's own module
+# docstring warns about. The browse is an explicit user action, so it is allowed to be slow and
+# allowed to fail.
+_LIBRARY = {"path": None, "rows": [], "error": None}
+
+VIDEO_EXT = (".mkv", ".mp4", ".m4v", ".ts", ".mov")
+
+
+def _library_action(body):
+    """Browse a remote directory so a film can be added to the queue. (payload, status).
+
+    THE APP COULD NOT ADD A FILM TO ITS OWN QUEUE before this existed. worklist enforced a five-slot
+    limit, /api/queue accepted add/remove/tier, and nothing in the UI called any of it — so the
+    queue card displayed a queue there was no way to populate, which is the whole tool.
+
+    Directories are returned alongside files so the caller can walk down into a library rather than
+    having to know the full path of a film in advance."""
+    action = (body.get("action") or "browse").strip()
+    if action == "cached":
+        return {"path": _LIBRARY["path"], "rows": _LIBRARY["rows"],
+                "error": _LIBRARY["error"]}, 200
+    path = (body.get("path") or "").strip()
+    if not path:
+        return {"error": "need a remote path to browse"}, 400
+    try:
+        import transfer
+        ftp = transfer.connect()
+        try:
+            rows = transfer.ftp_listdir_typed(ftp, path)
+        finally:
+            try:
+                ftp.quit()
+            except Exception:
+                pass
+    except Exception as e:
+        _LIBRARY.update({"path": path, "rows": [], "error": str(e)[:300]})
+        return {"path": path, "rows": [], "error": str(e)[:300]}, 200
+
+    out = []
+    for name, size, is_dir in rows:
+        if name.startswith("."):
+            continue                       # ._ resource forks and dotfiles are never media
+        if not is_dir and not name.lower().endswith(VIDEO_EXT):
+            continue
+        out.append({"name": name, "size": int(size or 0), "dir": bool(is_dir),
+                    "path": path.rstrip("/") + "/" + name})
+    out.sort(key=lambda r: (not r["dir"], r["name"].lower()))
+    _LIBRARY.update({"path": path, "rows": out, "error": None})
+    return {"path": path, "rows": out, "error": None}, 200
 
 
 def _bulk_action(body):

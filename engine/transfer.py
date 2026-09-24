@@ -167,6 +167,32 @@ def ftp_listdir_sized(ftp, path):
         return [(n, 0) for n in ftp_listdir(ftp, path)]
 
 
+def ftp_listdir_typed(ftp, path):
+    """[(basename, bytes, is_dir)] — MLSD already knows which entries are directories.
+
+    ftp_listdir_sized throws that fact away, which is fine for a caller that knows what it is
+    looking at and useless for one BROWSING: a library is a tree, and telling a folder from a film
+    by guessing at its size or its extension gets both wrong (a directory named "Movie.mkv" exists
+    on somebody's disk, and an extensionless file is not a folder).
+
+    Falls back to a plain NLST with is_dir unknown-as-False, the same shape ftp_listdir_sized falls
+    back to, because a server without MLSD should still list."""
+    try:
+        out = []
+        for name, facts in ftp.mlsd(path):
+            if name in (".", ".."):
+                continue
+            kind = (facts.get("type") or "").lower()
+            try:
+                size = int(facts.get("size") or 0)
+            except (TypeError, ValueError):
+                size = 0
+            out.append((name, size, kind == "dir"))
+        return out
+    except ftplib.all_errors:
+        return [(n, 0, False) for n in ftp_listdir(ftp, path)]
+
+
 class _Aborted(Exception):
     """Raised from the transfer callback so a blocking RETR/STOR returns at once when the run is
     stopped, instead of finishing a 30 GB file nobody is waiting for."""
