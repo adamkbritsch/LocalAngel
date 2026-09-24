@@ -209,7 +209,6 @@ struct PipelineCard: View {
 
 struct FilmCard: View {
     @ObservedObject var store: AppStore
-    @Namespace private var chipNS
 
     var body: some View {
         let films = store.state.queue ?? []
@@ -247,11 +246,14 @@ struct FilmCard: View {
         HStack(spacing: 4) {
             ForEach(films) { film in
                 let on = film.fingerprint != nil && film.fingerprint == store.state.selected
-                // TWO controls sharing one chip, as SIBLINGS rather than a button inside a button:
-                // nesting them makes the outer one swallow the inner one's hits on AppKit, so the
-                // x would select the film instead of removing it. The background sits on the HStack
-                // so both read as one chip.
-                HStack(spacing: 6) {
+                // A PLAIN ROW OF TWO BUTTONS. Everything clever here was removed after the x
+                // refused to work: the chip used to be an animated, matchedGeometryEffect
+                // container with the x as an overlay inside it, and a click on the x reached a
+                // button but never presented anything. The sliding-chip flourish is also the sort
+                // of thing the flat language explicitly bans, so it went rather than being
+                // debugged — the selected chip is now just a filled rectangle, which is what a
+                // flat UI wanted anyway.
+                HStack(spacing: 0) {
                     Button {
                         if !on { Task { await store.select(film) } }
                     } label: {
@@ -266,8 +268,11 @@ struct FilmCard: View {
                                     .font(.system(size: 10, weight: .medium)).monospacedDigit()
                                     .foregroundStyle(on ? DS.steel : DS.steelDim)
                             }
+                            Spacer(minLength: 6)
                         }
                         .foregroundStyle(on ? DS.steelBright : DS.steelDim)
+                        .padding(.leading, 8)
+                        .padding(.vertical, 7)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                     }
@@ -277,11 +282,13 @@ struct FilmCard: View {
                     // Hidden while a pass is running, not greyed: removing a film mid-render would
                     // orphan the work in flight, and the house rule is to hide an inert control.
                     if !["pass1_running", "pass2_running"].contains(film.state ?? "") {
-                        Button { store.confirmingRemoval = film } label: {
+                        Button {
+                            store.confirmingRemoval = film
+                        } label: {
                             Image(systemName: "xmark")
-                                .font(.system(size: 9, weight: .semibold))
+                                .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(on ? DS.steel : DS.muted)
-                                .padding(3)
+                                .frame(width: 30, height: 30)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -289,21 +296,13 @@ struct FilmCard: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 6).padding(.horizontal, 8)
-                .background {
-                    if on {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(DS.bg3)
-                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(DS.lineStrong, lineWidth: 1))
-                            .matchedGeometryEffect(id: "filmChip", in: chipNS)
-                    }
-                }
+                .background(on ? DS.bg3 : Color.clear)
+                .overlay(Rectangle().strokeBorder(on ? DS.lineStrong : Color.clear, lineWidth: 1)
+                    .allowsHitTesting(false))
             }
         }
         .padding(4)
         .panel(DS.radiusControl, inset: true)
-        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: store.state.selected)
     }
 }
 
@@ -465,14 +464,6 @@ struct ReviewScreen: View {
         }
         .sheet(isPresented: $store.addingFilm) {
             AddFilmSheet(store: store) { store.addingFilm = false }
-        }
-        .sheet(item: $store.confirmingRemoval) { film in
-            RemoveFilmSheet(film: film,
-                            onCancel: { store.confirmingRemoval = nil },
-                            onConfirm: {
-                                store.confirmingRemoval = nil
-                                Task { await store.removeFilm(film) }
-                            })
         }
         .sheet(isPresented: Binding(get: { store.addingAt != nil },
                                     set: { if !$0 { store.addingAt = nil } })) {
@@ -759,6 +750,19 @@ struct RootView: View {
         // captured too, so the miniature in the Dock and in Mission Control is of the covered grid.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willMiniaturizeNotification)) { _ in
             store.coverAll()
+        }
+        // PRESENTED FROM RootView, not from ReviewScreen where the other three live. SwiftUI honours
+        // ONE sheet modifier per view: ReviewScreen already stacks the box editor, the add-a-film
+        // browser and the manual-moment form, and a fourth simply never appeared. The x's action ran
+        // — verified by temporarily pointing it at select(), which moved the selection — so the
+        // button was never the problem; the presentation was.
+        .sheet(item: $store.confirmingRemoval) { film in
+            RemoveFilmSheet(film: film,
+                            onCancel: { store.confirmingRemoval = nil },
+                            onConfirm: {
+                                store.confirmingRemoval = nil
+                                Task { await store.removeFilm(film) }
+                            })
         }
     }
 
