@@ -2,10 +2,12 @@
 
 The numbers in these fixtures are the ones measured on this library, not invented ones."""
 
+import json
 import unittest
 
 import calibrate
 import floors
+import nudity_labels
 
 
 def curve(pairs, clean_frames=100000, positive_frames=20000):
@@ -449,3 +451,244 @@ class JudgedDemotionTests(unittest.TestCase):
         out = floors.prefer_judged(floors.solve(rate), {"X": [(0.4, False)] * 3},
                                    {"X": ["a", "b", "c"]})
         self.assertNotEqual(out["X"]["verdict"], "off")
+
+
+class ModeIsSwitchableTests(unittest.TestCase):
+    """The old posture must survive the new one. It is the right calibration for a different job —
+    measuring precision, or a run nobody is going to adjudicate — and deleting it would also delete
+    the only way to reproduce the numbers already recorded in this repo."""
+
+    MEASURED = MaleGenitaliaTests.MEASURED
+
+    def test_the_default_is_still_the_budget_posture(self):
+        """A caller that has not been told about modes must get exactly what it got before, or the
+        change is a rewrite pretending to be an option."""
+        self.assertEqual(floors.solve_label("MALE_GENITALIA_EXPOSED", self.MEASURED)["verdict"],
+                         "off")
+        self.assertEqual(
+            floors.solve_label("MALE_GENITALIA_EXPOSED", self.MEASURED,
+                               mode=floors.MODE_BUDGET),
+            floors.solve_label("MALE_GENITALIA_EXPOSED", self.MEASURED))
+
+    def test_an_unknown_mode_raises_rather_than_falling_back_to_budget(self):
+        """A typo must not silently restore the goal recall-first exists to replace. The only symptom
+        of a silent fallback would be a label quietly turning itself off again."""
+        with self.assertRaises(ValueError):
+            floors.solve_label("X", self.MEASURED, mode="recall-first")
+        with self.assertRaises(ValueError):
+            floors.judged_support([], [], mode="")
+
+
+class RecallFirstRateTests(unittest.TestCase):
+    """Under recall-first a false negative is the only real failure, so no rate may turn a label off
+    and no rate may promote one to mask."""
+
+    MEASURED = MaleGenitaliaTests.MEASURED
+    BREAST = BreastLabelTests.MEASURED if hasattr(BreastLabelTests, "MEASURED") else None
+
+    def test_the_label_the_budget_posture_turns_off_still_raises_a_card(self):
+        """This is the whole point. An off label produces no moment, so there is no card to reject,
+        nothing in the segment map and no coverage hole — a miss nobody can ever notice. A card
+        nobody wanted costs one keystroke."""
+        got = floors.solve_label("MALE_GENITALIA_EXPOSED", self.MEASURED, mode=floors.MODE_RECALL)
+        self.assertEqual(got["verdict"], "review")
+        self.assertIn("off label produces no card", got["why"])
+
+    def test_it_does_not_raise_the_floor_to_compensate_either(self):
+        """Raising a floor because a label fires on clean content is the trade recall-first refuses:
+        it buys a shorter queue with misses. The label keeps its built-in floor, and floor None is
+        how calibration.floor_for says so."""
+        got = floors.solve_label("MALE_GENITALIA_EXPOSED", self.MEASURED, mode=floors.MODE_RECALL)
+        self.assertIsNone(got["floor"])
+
+    def test_no_budget_however_tight_turns_a_label_off(self):
+        for b in (0.0001, 0.001, 0.5, 5.0):
+            v = floors.solve_label("MALE_GENITALIA_EXPOSED", self.MEASURED,
+                                   budget_per_1000=b, mode=floors.MODE_RECALL)
+            self.assertNotEqual(v["verdict"], "off", b)
+
+    def test_a_rate_alone_never_promotes_a_label_to_mask(self):
+        """"mask" pre-decides a black box with nobody looking. A rate says the detector speaks more
+        often on content that should provoke it; it cannot say any individual firing is right, which
+        is exactly the distinction the judged half of this module exists to supply."""
+        curve_ok = curve([(0.20, 1, 900, 100.0), (0.30, 0, 700, 78.0)])
+        self.assertEqual(floors.solve_label("FEMALE_BREAST_EXPOSED", curve_ok)["verdict"], "mask")
+        self.assertEqual(floors.solve_label("FEMALE_BREAST_EXPOSED", curve_ok,
+                                            mode=floors.MODE_RECALL)["verdict"], "review")
+
+    def test_the_budget_chooses_among_floors_that_give_nothing_up(self):
+        """The budget may still buy a shorter queue — but only out of thresholds that keep every
+        positive firing. Here 0.20 and 0.30 both keep 100%, and 0.30 is the cheaper of the two."""
+        c = curve([(0.20, 900, 900, 100.0), (0.30, 40, 700, 100.0), (0.40, 10, 560, 62.0)])
+        self.assertEqual(floors.recall_rate_floor(c, budget_per_1000=0.5)["threshold"], 0.30)
+
+    def test_an_unaffordable_label_keeps_the_floor_that_keeps_everything(self):
+        """"may never be the reason a label stops firing" — when no full-recall row is within budget,
+        the review load is what it is. budget_floor returns None here and a None floor is how a label
+        stops shipping."""
+        c = curve([(0.20, 900, 900, 100.0), (0.30, 800, 700, 100.0), (0.40, 10, 560, 62.0)])
+        self.assertIsNone(floors.budget_floor(c, budget_per_1000=0.5, max_floor=0.30))
+        self.assertEqual(floors.recall_rate_floor(c, budget_per_1000=0.5,
+                                                 max_floor=0.30)["threshold"], 0.20)
+
+
+class RecallFirstJudgedTests(unittest.TestCase):
+    """The judged floor, anchored on what it must not lose instead of on what it must not admit."""
+
+    # FEMALE_BREAST_EXPOSED as judged: true 0.46-0.87 with three below 0.60, false 0.24-0.79.
+    TRUE = [0.46, 0.49, 0.58] + [round(0.60 + 0.006 * i, 3) for i in range(44)]
+    FALSE = [round(0.24 + 0.0036 * i, 3) for i in range(154)]
+    ROWS = [(s, True) for s in TRUE] + [(s, False) for s in FALSE]
+    TITLES = ["t%d" % i for i in range(14)]
+
+    def test_the_floor_loses_no_judged_true_detection(self):
+        """The one guarantee of the posture. 0.60 keeps 94% of these and the missing 6% are three
+        real detections that became no card on any film scanned since."""
+        j = floors.recall_floor_from_judged(self.ROWS)
+        self.assertEqual(j["true_kept"], j["true_total"])
+        self.assertEqual(j["recall"], 1.0)
+
+    def test_the_floor_sits_below_the_lowest_judged_true_detection(self):
+        """Headroom, because candidates are chosen highest-score-first: the lowest judged true score
+        is an optimistic estimate of the lowest true score in the wild, so a floor placed exactly at
+        it is calibrated to the sampling rather than to the detector."""
+        j = floors.recall_floor_from_judged(self.ROWS)
+        self.assertLess(j["threshold"], min(self.TRUE))
+        self.assertEqual(j["headroom"], floors.RECALL_MARGIN)
+
+    def test_it_reports_what_the_chosen_floor_admits_not_what_a_tighter_one_would(self):
+        """A floor that reports the tighter row's false count understates its own review load, which
+        is the number the owner is being asked to accept."""
+        j = floors.recall_floor_from_judged(self.ROWS)
+        at_floor = sum(1 for s in self.FALSE if s >= j["threshold"])
+        self.assertEqual(j["false_admitted"], at_floor)
+
+    def test_no_true_side_means_no_recall_first_floor_rather_than_a_confident_one(self):
+        """With nothing to protect there is no recall-first floor. Inventing one from false positives
+        alone would be the budget posture wearing this function's name."""
+        self.assertIsNone(floors.recall_floor_from_judged([(0.4, False), (0.5, False)]))
+
+    def test_overwhelming_judged_evidence_still_masks(self):
+        """The posture makes mask rarer, not impossible: a label that keeps every true detection and
+        admits nothing false at that floor has earned a pre-decided box."""
+        rows = [(0.70 + 0.004 * i, True) for i in range(30)] + [(0.20 + 0.01 * i, False)
+                                                                for i in range(20)]
+        v = floors.judged_verdict("X", rows, ["a", "b", "c"], mode=floors.MODE_RECALL)
+        self.assertEqual(v["verdict"], "mask")
+
+    def test_a_label_that_cannot_separate_at_full_recall_is_review_not_mask(self):
+        """FEMALE_BREAST_EXPOSED at the floor that keeps all 47 of its judged true detections admits
+        74 of its 154 judged false ones, precision 0.39. That is a card, not a black box."""
+        v = floors.judged_verdict("FEMALE_BREAST_EXPOSED", self.ROWS, self.TITLES,
+                                  mode=floors.MODE_RECALL)
+        self.assertEqual(v["verdict"], "review")
+        self.assertLess(v["judged_floor"]["precision"], floors.RECALL_MASK_PRECISION)
+
+    def test_zero_true_across_several_titles_does_NOT_turn_the_label_off(self):
+        """The same evidence that earns "off" under the budget posture means something different
+        here, because of HOW it was collected: every judgement was made on a whole frame at 640 px,
+        and the person-crop tier that now runs has never been judged."""
+        rows = [(0.3 + 0.01 * i, False) for i in range(32)]
+        v = floors.judged_verdict("MALE_GENITALIA_EXPOSED", rows, ["a", "b", "c"],
+                                  mode=floors.MODE_RECALL)
+        self.assertEqual(v["verdict"], "review")
+        self.assertIn("person-crop tier", v["why"])
+        budget = floors.judged_verdict("MALE_GENITALIA_EXPOSED", rows, ["a", "b", "c"])
+        self.assertEqual(budget["verdict"], "off")
+
+    def test_support_needs_only_the_side_the_posture_protects(self):
+        """A recall-first floor is placed below the lowest judged TRUE detection, so the false side
+        cannot move it. Demanding both sides would leave the floor wherever the rate put it."""
+        rows = [(0.8, True)] * 10 + [(0.3, False)] * 2
+        self.assertFalse(floors.judged_support(rows, ["a", "b", "c"])["ok"])
+        self.assertTrue(floors.judged_support(rows, ["a", "b", "c"],
+                                              mode=floors.MODE_RECALL)["ok"])
+        self.assertFalse(floors.judged_support([(0.3, False)] * 20, ["a", "b", "c"],
+                                              mode=floors.MODE_RECALL)["ok"])
+
+
+class RealJudgedStoreTests(unittest.TestCase):
+    """Against engine/judged_labels.json itself — 363 detections judged by eye across 22 sets.
+
+    This is the only frame-level ground truth in the project, it is checked into the repo, and until
+    these tests existed nothing read it: the file had no reader at all and `floors` had no importer
+    outside its own tests, so the repo could not reproduce the calibration it ships."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(floors.DEFAULT_JUDGED) as fh:
+            store = json.load(fh)
+        cls.by, cls.titles, cls.n = floors.judged_store_rows(store)
+
+    def comparison(self):
+        """Priced at the floor each label will ACTUALLY run at. A label whose verdict carries no floor
+        of its own runs at the built-in one in nudity_labels.SCORE_FLOOR, so leaving the fallback out
+        would silently drop MALE_GENITALIA_EXPOSED and FEMALE_GENITALIA_EXPOSED out of the review-load
+        total — the two labels recall-first re-arms, and the entire cost of doing so."""
+        return floors.mode_comparison(self.by, self.titles,
+                                      labels=sorted(set(self.by) | {"ANUS_EXPOSED"}),
+                                      floor_fallback=nudity_labels.score_floor)
+
+    def test_the_store_is_the_one_these_numbers_were_measured_on(self):
+        """A fixture that drifts from the measurement stops testing the finding it was built for —
+        and this one is not a fixture, it is the evidence."""
+        self.assertEqual(self.n, 363)
+        self.assertEqual(sum(1 for rows in self.by.values() for _s, t in rows if t), 90)
+        self.assertEqual(sum(len(rows) for rows in self.by.values()), 363)
+
+    def test_recall_first_loses_none_of_the_90_judged_true_detections(self):
+        """The guarantee, priced on real evidence: budget-first keeps 84 of 90 and turns two labels
+        off; recall-first keeps 90 of 90 and turns nothing off. The six it recovers are three
+        FEMALE_BREAST_EXPOSED detections below 0.60 and three BUTTOCKS_EXPOSED below 0.35."""
+        rows = self.comparison()
+        totals = floors.mode_totals(rows)
+        self.assertEqual(totals[floors.MODE_RECALL]["true_lost"], 0)
+        self.assertEqual(totals[floors.MODE_RECALL]["true_kept"], 90)
+        self.assertEqual(totals[floors.MODE_BUDGET]["true_lost"], 6)
+        self.assertEqual(totals[floors.MODE_BUDGET]["true_kept"], 84)
+
+    def test_and_it_costs_what_it_costs(self):
+        """The honest other half. On this evidence recall-first admits 183 of the 273 judged false
+        detections against budget-first's 66 — 2.8x the review load — and the gain is six moments.
+        The store cannot show the other side of the trade: every judgement was made on a whole frame
+        at 640 px, so the person-crop tier's detections are not in it at all."""
+        rows = self.comparison()
+        totals = floors.mode_totals(rows)
+        self.assertEqual(totals[floors.MODE_BUDGET]["false_admitted"], 66)
+        self.assertEqual(totals[floors.MODE_RECALL]["false_admitted"], 183)
+
+    def test_no_label_is_off_under_recall_first_and_two_are_under_budget(self):
+        for mode, off in ((floors.MODE_BUDGET, 2), (floors.MODE_RECALL, 0)):
+            sol = floors.solve_judged(self.by, self.titles, mode=mode)
+            self.assertEqual(sum(1 for v in sol.values() if v["verdict"] == "off"), off, mode)
+
+    def test_an_off_label_is_priced_as_losing_everything_not_as_admitting_nothing(self):
+        """Regression: the comparison used to fill an off label's floor in from the built-in table,
+        which credited "off" with admitting 52 false positives it will never see AND hid that it
+        loses every true one. Off fires nothing at all."""
+        rows = [r for r in self.comparison() if r["verdict"] == "off"]
+        self.assertTrue(rows)
+        for r in rows:
+            self.assertEqual((r["true_kept"], r["false_admitted"]), (0, 0), r["label"])
+            self.assertEqual(r["true_lost"], r["true_total"], r["label"])
+            self.assertIsNone(r["effective_floor"], r["label"])
+
+    def test_the_live_mask_verdict_no_longer_survives_its_own_evidence(self):
+        """FEMALE_BREAST_EXPOSED masks at 0.60 on Adam's machine, decided when 70 detections had been
+        judged and 0.60 admitted none of the 23 false ones. With 154 judged false detections on that
+        label, 0.60 admits 16 and precision is 0.73 — under MIN_JUDGED_PRECISION — so even the budget
+        posture demotes it to review today. The calibration is stale against its own store, before
+        anything is said about the detector."""
+        v = floors.solve_judged(self.by, self.titles)["FEMALE_BREAST_EXPOSED"]
+        self.assertEqual(v["verdict"], "review")
+        self.assertEqual(v["floor"], 0.60)
+        self.assertEqual(v["judged_floor"]["false_admitted"], 16)
+        self.assertLess(v["judged_floor"]["precision"], floors.MIN_JUDGED_PRECISION)
+
+    def test_a_label_nobody_has_judged_says_so_instead_of_being_absent(self):
+        """ANUS_EXPOSED has never been judged. Silence and "measured and found nothing" are different
+        claims, and calibration.entry reads silence as "keep the built-in floor" — a third claim."""
+        sol = floors.solve_judged(self.by, self.titles, mode=floors.MODE_RECALL,
+                                  labels=["ANUS_EXPOSED"])
+        self.assertEqual(sol["ANUS_EXPOSED"]["verdict"], "unmeasured")
+        self.assertIn("never judged", sol["ANUS_EXPOSED"]["why"])

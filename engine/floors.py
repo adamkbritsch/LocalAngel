@@ -33,6 +33,11 @@ tell why. `solve_label` returns "off" for it, and "off" means the label contribu
 false-positive rate is not thrown away. It still raises a moment; the moment just cannot be
 auto-approved. That is exactly the disposition the plan already gives violence."""
 
+import argparse
+import json
+import os
+import sys
+
 # THE BUDGET IS REVIEW LOAD, NOT SHIPPED MASKS, and getting that wrong made this module give the
 # wrong answer the first time it was run on real data. Nothing in this pipeline masks unasked: every
 # moment becomes a card and a person confirms it. So a false positive does not cost a wrong black
@@ -53,6 +58,56 @@ DEFAULT_BUDGET_PER_1000 = 3.0
 MIN_POSITIVE_KEPT = 70.0
 MAX_FLOOR = 0.60
 MIN_SEPARATION = 1.5
+
+# ---- the posture: budget-first and recall-first (user-dictated 2026-09-24) --------------------
+#
+# EVERYTHING ABOVE THIS LINE ANSWERS ONE QUESTION — how many spurious cards will a person tolerate
+# — and that was the right question while the review queue was an evening of Adam's time. The goal
+# changed, in his words: "it's semi-automatic, which means it just needs to present its findings to
+# the user, which also means it needs to find every single nudity or violence moment, no mistakes,
+# but it can make mistakes on whether something not graphic is graphic, it just needs to show the
+# information to me (or you) so we can decide."
+#
+# Under that goal the two errors stop being comparable. A false positive costs one adjudication. A
+# false negative ships nudity into a family's living room AND NOBODY EVER LEARNS IT HAPPENED. Of the
+# four verdicts, "off" is the only one that destroys information rather than ranking it: an off label
+# produces no moment, so there is no card to reject, no entry in the segment map, and nothing for the
+# coverage strip to draw a hole around. It is the correct move under the old goal and the worst move
+# available under the new one.
+#
+# SO THE MODE IS EXPLICIT AND BOTH MODES STAY. Rewriting solve_label in place would have deleted a
+# calibration that is still right for a different job — measuring precision, or a run nobody is going
+# to adjudicate — and left no way to reproduce the numbers already recorded in this repo. MODE_BUDGET
+# reproduces every verdict above exactly; MODE_RECALL is the new posture and changes three things:
+# no label may resolve to "off", a floor may never be raised past what keeps every judged true
+# positive, and "mask" needs overwhelming judged evidence rather than merely affordable evidence.
+#
+# WHY THE TWO "off" VERDICTS ON ADAM'S MACHINE ARE STALE RATHER THAN WRONG, which is recorded nowhere
+# else in this repo yet. All 363 judgements in engine/judged_labels.json were made on WHOLE FRAMES
+# letterboxed to 640 px, where NudeNet downscales a 3840-wide frame about six times and a body part
+# becomes a few dozen pixels. The genitalia labels really were pure noise under that condition — 0
+# true of 32 and 0 of 30. A person-crop tier has since landed in worker/lib/persons.py: Apple Vision
+# finds people at native resolution and NudeNet runs on each person CROP. MEASURED on 1,439 frames of
+# real dense content, explicit-nudity detections by detail resolution went 640 whole-frame 3, 720p 4,
+# 1080p 6, NATIVE 64, and Vision itself found 1,086 people at native against ~485 at 1080. So the
+# calibration is stale RELATIVE TO THE DETECTOR: it judges a detector that no longer runs, and the
+# two labels it turns off are exactly the ones whose evidence was collected under the condition the
+# new tier removes. Under "miss nothing", an off label is a guaranteed miss and a stale off label is
+# a guaranteed miss nobody has even measured.
+MODE_BUDGET = "budget"
+MODE_RECALL = "recall"
+MODES = (MODE_BUDGET, MODE_RECALL)
+
+
+def check_mode(mode):
+    """PURE. Validate a posture, loudly.
+
+    An unknown mode must never fall back to the budget posture. A typo in a caller would then
+    silently restore the goal MODE_RECALL exists to replace, and the only symptom would be a label
+    quietly turning itself off again."""
+    if mode not in MODES:
+        raise ValueError("unknown mode %r — one of %s" % (mode, ", ".join(MODES)))
+    return mode
 
 
 def minutes_per_false_box(rate_per_1000, sample_fps=2.0):
@@ -106,6 +161,40 @@ def budget_floor(curve, budget_per_1000=DEFAULT_BUDGET_PER_1000, max_floor=MAX_F
     return min(ok, key=lambda r: float(r["threshold"])) if ok else None
 
 
+def recall_rate_floor(curve, budget_per_1000=DEFAULT_BUDGET_PER_1000, max_floor=MAX_FLOOR,
+                      min_positive_kept=100.0):
+    """PURE. The cheapest floor among the rows that lose NO positive firing. Never None.
+
+    This is budget_floor with the two anchors swapped. budget_floor asks "what is the lowest floor I
+    can afford", and if nothing is affordable it returns None and the caller ends up with a label that
+    does not ship. Recall-first cannot end there: the budget may choose BETWEEN floors that all keep
+    the whole positive signal, but it may never be the reason a label stops firing.
+
+    So: take the rows that keep `min_positive_kept`% of the positive firings, which at 100 means every
+    threshold where nothing measured has been given up yet. Among those prefer the HIGHEST — the
+    cheapest review load at no measured cost in recall — and only among the ones inside the budget. If
+    none of them is inside the budget, take the lowest full-recall row anyway and let the review load
+    be what it is. That is the one place where the two postures actually disagree about arithmetic
+    rather than about wording.
+
+    `positive_kept` is a share of FIRINGS on positive content, not of true positives — a rate cannot
+    tell those apart, which is the whole reason the judged-evidence half of this module exists. It is
+    used here as the conservative proxy: a threshold that keeps every firing cannot have dropped a
+    true one."""
+    rows = [r for r in (curve or []) if r.get("threshold") is not None
+            and float(r["threshold"]) <= max_floor]
+    if not rows:
+        return None
+    full = [r for r in rows if float(r.get("positive_kept") or 0.0) >= min_positive_kept]
+    if not full:
+        # Every row has already given something up, so the lowest one is the most recall there is.
+        return min(rows, key=lambda r: float(r["threshold"]))
+    afford = [r for r in full if float(r.get("clean_per_1000") or 0.0) <= budget_per_1000]
+    if afford:
+        return max(afford, key=lambda r: float(r["threshold"]))
+    return min(full, key=lambda r: float(r["threshold"]))
+
+
 def separates(curve, min_separation=MIN_SEPARATION):
     """PURE. Does this label EVER fire more on positive content than on clean, by a real margin?
 
@@ -127,7 +216,8 @@ def separates(curve, min_separation=MIN_SEPARATION):
 
 def solve_label(label, curve, budget_per_1000=DEFAULT_BUDGET_PER_1000,
                 min_positive_kept=MIN_POSITIVE_KEPT, max_floor=MAX_FLOOR,
-                min_separation=MIN_SEPARATION, sample_fps=2.0, positive_sets=None):
+                min_separation=MIN_SEPARATION, sample_fps=2.0, positive_sets=None,
+                mode=MODE_BUDGET):
     """PURE. {label, verdict, floor, why, ...} — what to do with one detector label.
 
     verdict is one of:
@@ -136,28 +226,75 @@ def solve_label(label, curve, budget_per_1000=DEFAULT_BUDGET_PER_1000,
                   floor exists. Raises a moment that cannot be auto-approved.
       "off"       fires as often or more on certified-clean content at every threshold. Contributes
                   nothing. This is the verdict MALE_GENITALIA_EXPOSED earns on measured data.
-      "unmeasured" no positive evidence at all. Never shipped on an assumption either way."""
+      "unmeasured" no positive evidence at all. Never shipped on an assumption either way.
+
+    `mode` picks the posture. MODE_BUDGET is the ladder above, unchanged. MODE_RECALL never returns
+    "off" — the floor of the ladder becomes "review" — and never returns "mask" from rate evidence
+    alone, because a rate cannot tell a correct firing from an incorrect one and "mask" under
+    recall-first is a claim that a black box is right with nobody looking. "unmeasured" survives in
+    both modes: it is an admission, it drops nothing, and dressing it up as "review" would invent
+    evidence that does not exist."""
+    check_mode(mode)
+    recall_first = (mode == MODE_RECALL)
     rows = list(curve or [])
     out = {"label": label, "floor": None, "verdict": "unmeasured", "why": "",
            "clean_per_1000": None, "positive_per_1000": None, "positive_kept": None,
-           "minutes_per_false_box": None, "positive_sets": positive_sets}
+           "minutes_per_false_box": None, "positive_sets": positive_sets, "mode": mode}
+    # UNMEASURED IS NOT OFF, and the sentence saying so belongs in the calibration a person reads,
+    # not only in this module's docstring. The label keeps its built-in floor and still raises a card.
+    still_fires = (" — it still fires at its built-in floor and still raises a card, because "
+                   "unmeasured is not off" if recall_first else "")
 
     if not rows:
-        out["why"] = "no operating curve — the label was never scanned"
+        out["why"] = "no operating curve — the label was never scanned" + still_fires
         return out
     if not any(float(r.get("positive_per_1000") or 0.0) > 0.0 for r in rows):
         out["why"] = ("never fired on positive content at any threshold, so there is nothing to "
-                      "separate from the clean rate")
+                      "separate from the clean rate") + still_fires
         return out
 
     if not separates(rows, min_separation):
         worst = max(rows, key=lambda r: float(r.get("clean_per_1000") or 0.0))
-        out["verdict"] = "off"
         out["clean_per_1000"] = worst.get("clean_per_1000")
         out["positive_per_1000"] = worst.get("positive_per_1000")
+        if not recall_first:
+            out["verdict"] = "off"
+            out["why"] = ("fires as often on content certified to contain no nudity as on content "
+                          "that should provoke it (never reaches %.1fx at any threshold) — no floor "
+                          "repairs that, so the label contributes nothing" % min_separation)
+            return out
+        # RECALL-FIRST KEEPS IT ON, and deliberately does NOT raise its floor to compensate. Raising
+        # a floor because a label fires on clean content is the exact trade this posture refuses:
+        # it buys a shorter queue with misses nobody can see. The base rate is still true and still
+        # printed, so the card can be judged in the knowledge that this label is often wrong.
+        out["verdict"] = "review"
+        out["floor"] = None
         out["why"] = ("fires as often on content certified to contain no nudity as on content that "
-                      "should provoke it (never reaches %.1fx at any threshold) — no floor repairs "
-                      "that, so the label contributes nothing" % min_separation)
+                      "should provoke it (never reaches %.1fx at any threshold), which is what turns "
+                      "the label off under the budget posture — recall-first keeps it firing at its "
+                      "built-in floor instead, because an off label produces no card at all and a "
+                      "card nobody wanted costs one keystroke" % min_separation)
+        return out
+
+    if recall_first:
+        row = recall_rate_floor(rows, budget_per_1000, max_floor)
+        out["floor"] = row.get("threshold")
+        out["clean_per_1000"] = row.get("clean_per_1000")
+        out["positive_per_1000"] = row.get("positive_per_1000")
+        out["positive_kept"] = row.get("positive_kept")
+        out["minutes_per_false_box"] = minutes_per_false_box(row.get("clean_per_1000"), sample_fps)
+        # NEVER "mask" FROM A RATE. A rate says the detector speaks more often on content that should
+        # provoke it; it cannot say that any individual firing is right, and "mask" pre-decides a
+        # black box with nobody looking. Under recall-first that claim needs judged evidence, which
+        # is what prefer_judged and solve_judged supply.
+        out["verdict"] = "review"
+        mins = out["minutes_per_false_box"]
+        out["why"] = ("%.2f keeps %.1f%% of positive firings at %s — recall-first floors stop at the "
+                      "last threshold that gives nothing up, and a rate alone may not promote a "
+                      "label to mask"
+                      % (float(row["threshold"]), float(row.get("positive_kept") or 0.0),
+                         "no measured false positives" if mins is None
+                         else "about one review card per %.1f minutes of clean film" % mins))
         return out
 
     row = budget_floor(rows, budget_per_1000, max_floor, min_separation)
@@ -241,7 +378,13 @@ def review_only(solution):
 
 
 def disabled(solution):
-    """PURE. Labels that contribute nothing, with the reason, for the UI to state out loud."""
+    """PURE. Labels that contribute nothing, with the reason, for the UI to state out loud.
+
+    Read this carefully under MODE_RECALL, where "off" cannot occur and only "unmeasured" can appear
+    here. An unmeasured label is NOT disabled: it fires at its built-in floor and raises a card, and
+    all "unmeasured" says is that no evidence stands behind the floor it is using. A UI that prints
+    this list as "not looking for" would be lying about it, which is the same failure this function
+    was written to prevent, pointed the other way."""
     return sorted((k, v.get("why") or "") for k, v in (solution or {}).items()
                   if v.get("verdict") in ("off", "unmeasured"))
 
@@ -268,6 +411,40 @@ def disabled(solution):
 MIN_JUDGED_PER_SIDE = 8
 MIN_JUDGED_TITLES = 3
 TARGET_RECALL = 0.90
+
+# RECALL-FIRST KEEPS EVERY JUDGED TRUE POSITIVE, not nine in ten of them. TARGET_RECALL = 0.90 is the
+# old goal speaking: at 0.90 a label may lose one judged true detection in ten and still be called
+# calibrated. MEASURED on this repo's own judged store, that tenth is not hypothetical —
+# FEMALE_BREAST_EXPOSED ships at 0.60 on Adam's machine while three of its 47 judged true detections
+# score 0.46, 0.49 and 0.58, so those three became no card on any film scanned since, and nothing
+# anywhere says they were dropped.
+RECALL_TARGET = 1.0
+
+# One grid step of headroom BELOW the lowest judged true positive. The judged sample is chosen
+# highest-score-first (verify.candidates spreads it across the film, but it still takes the top
+# scores), so low-scoring true detections are systematically under-represented and the lowest judged
+# true score is an OPTIMISTIC estimate of the lowest true score in the wild. A floor placed exactly at
+# it is calibrated to the sampling rather than to the detector. 0.05 is the judged_curve grid step; a
+# finer margin would claim a resolution this evidence does not have.
+RECALL_MARGIN = 0.05
+
+# Never below this, in either direction of argument. 0.15 is the most permissive floor in
+# nudity_labels.SCORE_FLOOR and it is there for the reason it is the bound here: below it the
+# detector's output is dominated by boxes with no subject, and a card on every frame is not recall,
+# it is noise that hides recall.
+RECALL_MIN_FLOOR = 0.15
+
+# Under recall-first "mask" means the tier pre-decides a black box with nobody looking, and the new
+# goal hands that decision to Adam or to an adjudicating AI. So the bar rises from "affordable" to
+# "overwhelming, on enough evidence to say so": precision at the chosen floor, no judged false
+# positive admitted at all, and enough judged true detections that the claim is about the label rather
+# than about a handful of frames.
+# MEASURED on engine/judged_labels.json, NOTHING clears this, and that is the honest answer rather
+# than a bug: FEMALE_BREAST_EXPOSED at the floor that keeps all 47 of its judged true detections
+# admits 74 of its 154 judged false ones, precision 0.39. A recall-first calibration derived today
+# therefore masks nothing and reviews everything.
+RECALL_MASK_PRECISION = 0.98
+RECALL_MASK_MIN_TRUE = 25
 
 # Precision at the shipping floor, measured on judged detections. Below this the label may raise a
 # moment but may not place a box unasked. 0.95 rather than something laxer because the cost is
@@ -339,82 +516,442 @@ def floor_from_judged(rows, target_recall=TARGET_RECALL):
                 compromised="keeps only %.0f%% of judged true detections" % (100 * (row["recall"] or 0)))
 
 
-def judged_support(rows, titles):
+def recall_floor_from_judged(rows, margin=RECALL_MARGIN, min_floor=RECALL_MIN_FLOOR,
+                             target_recall=RECALL_TARGET):
+    """PURE. The floor that keeps EVERY judged true positive, with one grid step of headroom.
+
+    The mirror image of floor_from_judged. That function anchors on "admit no judged false positive"
+    and gives up recall to get there; this one anchors on "lose no judged true positive" and pays for
+    it in review load. Both are honest; they answer different questions, and the question changed.
+
+    Highest-then-step-down, rather than simply the lowest threshold available: among the thresholds
+    that give nothing up, the highest admits the fewest false positives, so it is the cheapest floor
+    that costs no measured recall. The step down by `margin` is the correction for the sampling bias
+    — see RECALL_MARGIN — and is the only part of this that is a judgement rather than arithmetic.
+
+    Returns a judged_curve row AT THE CHOSEN FLOOR, so `false_admitted` is what the floor actually
+    costs and not what the tighter row would have cost. None when there is no true side at all: with
+    nothing to protect there is no recall-first floor to place, and inventing one from false positives
+    alone would be the budget posture wearing this function's name."""
+    curve = judged_curve(rows)
+    if not curve or not curve[0]["true_total"]:
+        return None
+    keeping = [r for r in curve if (r["recall"] or 0.0) >= target_recall]
+    if keeping:
+        tight = max(keeping, key=lambda r: float(r["threshold"]))
+        want = max(float(min_floor), round(float(tight["threshold"]) - float(margin), 4))
+        basis = ("the highest threshold that keeps every judged true detection, less %.2f of headroom "
+                 "for the highest-score-first sampling" % float(margin))
+        tight_at = float(tight["threshold"])
+    else:
+        # Even the lowest measured threshold has already lost one. The grid starts at 0.20, so this is
+        # a label whose true detections run below the range anybody judged: drop to the bound and say
+        # so, rather than reporting a floor that silently loses something.
+        want = float(min_floor)
+        basis = ("every measured threshold already loses a judged true detection, so the floor falls "
+                 "to the %.2f bound" % float(min_floor))
+        tight_at = None
+    row = judged_curve(rows, floors=[round(want, 4)])[0]
+    return dict(row, basis=basis, compromised=None, tight_threshold=tight_at,
+                headroom=float(margin))
+
+
+def judged_support(rows, titles, mode=MODE_BUDGET):
     """PURE. Is there enough judged evidence to prefer it over the rate-derived floor?
 
     Requires both sides AND several titles, for the reason grouped cross-validation exists: forty
     judgements from one film measure that film. The threshold is deliberately low — this evidence is
-    much stronger per item than a rate — but it is not zero."""
+    much stronger per item than a rate — but it is not zero.
+
+    RECALL-FIRST NEEDS ONLY THE SIDE IT PROTECTS. A recall-first floor is placed below the lowest
+    judged TRUE detection, so the false side does not move it at all and only decides whether the
+    label could ever be promoted to "mask". A label judged 30 true and 2 false across five titles is
+    ample support for a recall-first floor and none at all for a budget one, and demanding both sides
+    there would leave the floor whereever the rate happened to put it."""
+    check_mode(mode)
     rows = list(rows or [])
     t = sum(1 for _s, x in rows if x)
     f = len(rows) - t
     n_titles = len(set(titles or []))
-    ok = (t >= MIN_JUDGED_PER_SIDE and f >= MIN_JUDGED_PER_SIDE
-          and n_titles >= MIN_JUDGED_TITLES)
-    return {"ok": ok, "true": t, "false": f, "titles": n_titles,
-            "why": ("%d true / %d false across %d title(s)" % (t, f, n_titles)
-                    + ("" if ok else " — not enough to override the rate-derived floor"))}
+    counted = "%d true / %d false across %d title(s)" % (t, f, n_titles)
+    if mode == MODE_RECALL:
+        ok = (t >= MIN_JUDGED_PER_SIDE and n_titles >= MIN_JUDGED_TITLES)
+        why = counted + ("" if ok else
+                         " — not enough judged true detections to place a recall-first floor")
+    else:
+        ok = (t >= MIN_JUDGED_PER_SIDE and f >= MIN_JUDGED_PER_SIDE
+              and n_titles >= MIN_JUDGED_TITLES)
+        why = counted + ("" if ok else " — not enough to override the rate-derived floor")
+    return {"ok": ok, "true": t, "false": f, "titles": n_titles, "why": why}
 
 
-def prefer_judged(solution, judged_by_label, titles_by_label, target_recall=TARGET_RECALL):
-    """PURE. A solution with each label's floor replaced by the judged one where support allows.
+def blank_verdict(label, mode=MODE_BUDGET):
+    """PURE. The verdict dict every solver in this module returns, before any evidence is read."""
+    return {"label": label, "floor": None, "verdict": "unmeasured", "why": "",
+            "clean_per_1000": None, "positive_per_1000": None, "positive_kept": None,
+            "minutes_per_false_box": None, "positive_sets": None, "mode": mode}
 
-    The rate-derived verdict is KEPT when it is "off": a label that fires as often on certified-clean
-    content as on positive content is not rescued by a floor that happens to separate the handful of
-    detections somebody looked at. Judged evidence refines a floor; it does not overturn a base rate."""
-    out = {}
-    for label, verdict in (solution or {}).items():
-        rows = judged_by_label.get(label) or []
-        sup = judged_support(rows, titles_by_label.get(label))
-        v = dict(verdict, judged=sup)
 
-        # ZERO TRUE IS EVIDENCE, and it is the strongest kind available here. A label with nothing
-        # real among a dozen judged detections across three titles is producing nothing, whatever
-        # its firing rate says — and the rate WILL disagree, because more positive titles add more
-        # firings and every one of them counts as signal to a statistic that cannot look at them.
-        # MALE_GENITALIA_EXPOSED drifted from "off" to "review" on exactly that arithmetic while
-        # its judged record stayed 0 true out of 12.
-        if (sup["true"] == 0 and sup["false"] >= MIN_JUDGED_FALSE_FOR_OFF
-                and sup["titles"] >= MIN_JUDGED_TITLES):
-            # judged_support says "not enough to override the rate-derived floor" because it is
-            # asking whether there is enough to pick a FLOOR, which needs both sides. Turning the
-            # label off needs only one. Leaving its message attached here reported the opposite of
-            # what had just happened.
-            v["judged"] = dict(sup, why=("%d true / %d false across %d title(s) — enough to turn "
-                                         "the label off, not enough to place a floor"
-                                         % (sup["true"], sup["false"], sup["titles"])))
-            v["rate_floor"] = verdict.get("floor")
+def judged_verdict(label, rows, titles, mode=MODE_BUDGET, target_recall=None, base=None):
+    """PURE. What the judged detections say about one label, on top of `base` if a rate solved one.
+
+    `base is None` means NO RATE EVIDENCE EXISTS — the caller is solving from judged detections alone.
+    That distinction is load-bearing. The rule that a rate-derived "off" is never overturned by judged
+    evidence only makes sense when there is a rate verdict to defend; applying it to a judged-only
+    solve would pin every label at "unmeasured" for ever, which is how this module would have gone on
+    being unable to reproduce the calibration the repo ships."""
+    check_mode(mode)
+    recall_first = (mode == MODE_RECALL)
+    if target_recall is None:
+        target_recall = RECALL_TARGET if recall_first else TARGET_RECALL
+    rows = list(rows or [])
+    sup = judged_support(rows, titles, mode)
+    v = dict(base if base is not None else blank_verdict(label, mode), judged=sup)
+    v["label"] = label
+    v["mode"] = mode
+    base_verdict = (base or {}).get("verdict")
+
+    # ZERO TRUE IS EVIDENCE, and under the budget posture it is the strongest kind available here. A
+    # label with nothing real among a dozen judged detections across three titles is producing
+    # nothing, whatever its firing rate says — and the rate WILL disagree, because more positive
+    # titles add more firings and every one of them counts as signal to a statistic that cannot look
+    # at them. MALE_GENITALIA_EXPOSED drifted from "off" to "review" on exactly that arithmetic while
+    # its judged record stayed 0 true out of 12.
+    if (sup["true"] == 0 and sup["false"] >= MIN_JUDGED_FALSE_FOR_OFF
+            and sup["titles"] >= MIN_JUDGED_TITLES):
+        # judged_support says "not enough to override the rate-derived floor" because it is asking
+        # whether there is enough to pick a FLOOR, which needs both sides. Turning the label off needs
+        # only one. Leaving its message attached here reported the opposite of what had just happened.
+        v["judged"] = dict(sup, why=("%d true / %d false across %d title(s) — enough to turn "
+                                     "the label off, not enough to place a floor"
+                                     % (sup["true"], sup["false"], sup["titles"])))
+        if not recall_first:
+            v["rate_floor"] = (base or {}).get("floor")
             v["floor"] = None
             v["verdict"] = "off"
             v["why"] = ("%d detection(s) judged by eye across %d title(s) and not one was real — "
                         "the label produces nothing, whatever its firing rate suggests"
                         % (sup["false"], sup["titles"]))
-            out[label] = v
-            continue
+            return v
+        # AND THE SAME EVIDENCE MEANS SOMETHING ELSE UNDER RECALL-FIRST, because of how it was
+        # collected rather than because zero is arguable. Every one of these judgements was made on a
+        # whole frame letterboxed to 640 px, where a 3840-wide frame is downscaled about six times and
+        # a body part is a few dozen pixels. The person-crop tier in worker/lib/persons.py now runs
+        # NudeNet on Vision person crops at native resolution and took explicit-nudity detections from
+        # 3 to 64 on 1,439 frames of dense content. So "0 of 32 were real" is a true statement about a
+        # detector that no longer runs, and an off label cannot be corrected by anybody: it produces no
+        # card, so nobody learns it was wrong.
+        v["judged"] = dict(v["judged"],
+                           why=("%d true / %d false across %d title(s) — enough to turn the label off "
+                                "under the budget posture, and collected before the person-crop tier "
+                                "existed" % (sup["true"], sup["false"], sup["titles"])))
+        v["verdict"] = "review"
+        v["why"] = ("%d detection(s) judged by eye across %d title(s) and not one was real, which is "
+                    "what turns this label off under the budget posture — recall-first keeps it firing "
+                    "because every one of those judgements was made on a whole frame at 640 px, the "
+                    "person-crop tier that now runs has never been judged, and an off label produces "
+                    "no card for anyone to correct" % (sup["false"], sup["titles"]))
+        return v
 
-        if not sup["ok"] or verdict.get("verdict") in ("off", "unmeasured"):
-            out[label] = v
-            continue
-        j = floor_from_judged(rows, target_recall)
-        if j is None:
-            out[label] = v
-            continue
-        v["rate_floor"] = verdict.get("floor")
-        v["floor"] = j["threshold"]
-        v["judged_floor"] = j
-        precision = j.get("precision")
-        # DIRECT EVIDENCE DEMOTES AS WELL AS PROMOTES. An earlier version only ever raised a label
-        # to "mask" and otherwise left the rate verdict alone, so BUTTOCKS_EXPOSED shipped as a
-        # masking label at a floor its own judged record showed admitting 11 false positives out of
-        # 51. Evidence that can only ever improve a verdict is not evidence, it is advocacy.
-        if precision is not None and precision < MIN_JUDGED_PRECISION:
-            v["verdict"] = "review"
-        elif j["false_admitted"] == 0:
-            v["verdict"] = "mask"
-        v["why"] = ("%.2f from %s: keeps %d of %d judged true detection(s) and admits %d judged "
-                    "false one(s), precision %s (%s)"
+    if not sup["ok"] or (base is not None and base_verdict in ("off", "unmeasured")):
+        return v
+
+    j = (recall_floor_from_judged(rows, target_recall=target_recall) if recall_first
+         else floor_from_judged(rows, target_recall))
+    if j is None:
+        return v
+    v["rate_floor"] = (base or {}).get("floor")
+    v["floor"] = j["threshold"]
+    v["judged_floor"] = j
+    precision = j.get("precision")
+    if recall_first:
+        # OVERWHELMING, OR REVIEW. See RECALL_MASK_PRECISION: "mask" pre-decides a black box with
+        # nobody looking, and the new goal gives that decision to a person or to an adjudicating AI.
+        overwhelming = (precision is not None and precision >= RECALL_MASK_PRECISION
+                        and int(j["true_kept"] or 0) >= RECALL_MASK_MIN_TRUE
+                        and int(j["false_admitted"] or 0) == 0)
+        v["verdict"] = "mask" if overwhelming else "review"
+        v["why"] = ("%.2f from %s: keeps %d of %d judged true detection(s) and admits %d of %d judged "
+                    "false one(s), precision %s (%s) — %s"
                     % (j["threshold"], sup["why"], j["true_kept"], j["true_total"],
-                       j["false_admitted"],
-                       "-" if precision is None else "%.2f" % precision, j["basis"]))
-        out[label] = v
+                       j["false_admitted"], j["false_total"],
+                       "-" if precision is None else "%.2f" % precision, j["basis"],
+                       "overwhelming enough to pre-decide a box"
+                       if overwhelming else
+                       "enough to raise a card, not enough to place a box unasked, so the "
+                       "adjudicator decides"))
+        return v
+    # DIRECT EVIDENCE DEMOTES AS WELL AS PROMOTES. An earlier version only ever raised a label to
+    # "mask" and otherwise left the rate verdict alone, so BUTTOCKS_EXPOSED shipped as a masking label
+    # at a floor its own judged record showed admitting 11 false positives out of 51. Evidence that can
+    # only ever improve a verdict is not evidence, it is advocacy.
+    if precision is not None and precision < MIN_JUDGED_PRECISION:
+        v["verdict"] = "review"
+    elif j["false_admitted"] == 0:
+        v["verdict"] = "mask"
+    v["why"] = ("%.2f from %s: keeps %d of %d judged true detection(s) and admits %d judged "
+                "false one(s), precision %s (%s)"
+                % (j["threshold"], sup["why"], j["true_kept"], j["true_total"],
+                   j["false_admitted"],
+                   "-" if precision is None else "%.2f" % precision, j["basis"]))
+    return v
+
+
+def prefer_judged(solution, judged_by_label, titles_by_label, target_recall=None,
+                  mode=MODE_BUDGET):
+    """PURE. A solution with each label's floor replaced by the judged one where support allows.
+
+    The rate-derived verdict is KEPT when it is "off": a label that fires as often on certified-clean
+    content as on positive content is not rescued by a floor that happens to separate the handful of
+    detections somebody looked at. Judged evidence refines a floor; it does not overturn a base rate.
+    Under MODE_RECALL there is no "off" to defend, and the judged record's own zero-true case is
+    answered in judged_verdict."""
+    check_mode(mode)
+    return {label: judged_verdict(label, judged_by_label.get(label) or [],
+                                  titles_by_label.get(label), mode=mode,
+                                  target_recall=target_recall, base=verdict)
+            for label, verdict in (solution or {}).items()}
+
+
+def solve_judged(judged_by_label, titles_by_label, mode=MODE_BUDGET, labels=None,
+                 target_recall=None):
+    """PURE. A solution from judged detections ALONE, with no rate sweep behind it.
+
+    WHY THIS EXISTS. engine/judged_labels.json has been checked into this repo since the judging pass
+    and, until now, no code read it: `floors` had no importer outside its own tests, and the live
+    calibration was derived by hand from a library sweep that exists only on Adam's machine. The repo
+    could not reproduce the numbers it ships, which is also why nobody could re-derive them when the
+    goal changed. This path can: 363 judgements, no inference, no NAS, stdlib only.
+
+    A label in `labels` with no judged rows is reported "unmeasured" rather than omitted. Silence and
+    "measured and found nothing" are different claims, and calibration.entry reads silence as "keep the
+    built-in floor", which is a third claim again."""
+    check_mode(mode)
+    out = {}
+    for label in (labels if labels is not None else sorted(judged_by_label or {})):
+        rows = (judged_by_label or {}).get(label) or []
+        if not rows:
+            v = blank_verdict(label, mode)
+            v["judged"] = judged_support([], (titles_by_label or {}).get(label), mode)
+            v["why"] = ("never judged by eye, so nothing here claims anything about it — the built-in "
+                        "floor stands and the label still raises a card")
+            out[label] = v
+            continue
+        out[label] = judged_verdict(label, rows, (titles_by_label or {}).get(label), mode=mode,
+                                    target_recall=target_recall)
     return out
+
+
+def judged_store_rows(store):
+    """PURE. (judged_by_label, titles_by_label, n) from a verify.py label store.
+
+    The store is {detection_id: {label, score, true, set, ...}} — keyed by detection identity rather
+    than by list position, which is what makes a judgement survive a re-scan (see verify.detection_id).
+    """
+    by, titles = {}, {}
+    for row in (store or {}).values():
+        label = row.get("label")
+        if not label:
+            continue
+        by.setdefault(label, []).append((float(row.get("score") or 0.0), bool(row.get("true"))))
+        titles.setdefault(label, []).append(row.get("set"))
+    return by, titles, len(store or {})
+
+
+# ---- what a posture actually costs, on the judged evidence ------------------------------------
+#
+# "It finds more now" is not a number, and a posture change that cannot be priced is a preference
+# rather than a decision. So the comparison is a first-class function: per label, per mode, the
+# verdict, the floor, the judged true positives kept and lost, and the judged false positives
+# admitted. THE LOSSES ARE THE POINT — a floor is honest about what it keeps and quiet about what it
+# drops unless something makes it say so.
+#
+# WHAT THIS COMPARISON CANNOT SAY, said here rather than in a footnote. The judged store is the only
+# frame-level ground truth in the project and it has two biases that both point the same way:
+# candidates were taken highest-score-first, so low-scoring true detections are under-represented,
+# and every judgement was made on a whole frame at 640 px, so the person-crop tier's detections are
+# not in here at all. Both make the recall-first gain look SMALLER than it is and the false-positive
+# cost look representative. Neither makes it look better.
+
+def mode_comparison(judged_by_label, titles_by_label, labels=None, floor_fallback=None):
+    """PURE. [{label, mode, verdict, floor, true_kept, true_lost, false_admitted, ...}] for both modes.
+
+    `floor_fallback` is an injectable label -> floor callable, for the labels whose verdict carries no
+    floor of its own ("off" and "unmeasured" both mean "this module has no number", and under
+    recall-first a kept-but-unfloored label runs at its built-in floor). It is injected rather than
+    imported because this module knows nothing about nudity_labels and must stay that way: floors.py is
+    arithmetic over evidence, and importing the detector's table would let a floor be justified by the
+    number it is supposed to be replacing. The CLI passes nudity_labels.score_floor.
+
+    A row's counts are computed at the EFFECTIVE floor — the calibrated one, or the fallback when there
+    is none — because that is the floor detections will actually be filtered at. A row with no
+    effective floor reports None rather than zero, which would read as "loses everything"."""
+    rows = []
+    for mode in MODES:
+        sol = solve_judged(judged_by_label, titles_by_label, mode=mode, labels=labels)
+        for label, v in sorted(sol.items()):
+            judged = (judged_by_label or {}).get(label) or []
+            t_total = sum(1 for _s, x in judged if x)
+            f_total = len(judged) - t_total
+            floor = v.get("floor")
+            fallback = None
+            if floor is None and floor_fallback is not None:
+                fallback = float(floor_fallback(label))
+            eff = float(floor) if floor is not None else fallback
+            if v.get("verdict") == "off":
+                # AN OFF LABEL HAS NO FLOOR AT ALL, and filling one in from the built-in table was
+                # wrong in the direction that flatters the budget posture: it credited "off" with
+                # admitting 52 judged false positives it will never see, while hiding that it also
+                # loses everything the label would have found. Off fires nothing, so it keeps nothing
+                # and admits nothing, and every judged true detection is lost by construction.
+                eff, kept, admitted = None, 0, 0
+                lost = t_total
+            elif eff is None:
+                kept = lost = admitted = None
+            else:
+                kept = sum(1 for s, x in judged if x and s >= eff)
+                lost = t_total - kept
+                admitted = sum(1 for s, x in judged if not x and s >= eff)
+            rows.append({
+                "label": label, "mode": mode, "verdict": v.get("verdict"),
+                "floor": floor, "effective_floor": eff, "floor_is_built_in": floor is None,
+                "true_total": t_total, "true_kept": kept, "true_lost": lost,
+                "false_total": f_total, "false_admitted": admitted,
+                "precision": (round(kept / float(kept + admitted), 3)
+                              if kept is not None and (kept + admitted) else None),
+                "why": v.get("why") or "",
+            })
+    return rows
+
+
+def mode_totals(rows):
+    """PURE. {mode: {true_total, true_kept, true_lost, false_total, false_admitted}}.
+
+    Summed over labels, which is the number that answers "what does this posture cost me" — a per-label
+    table alone lets a reader add the recall up and forget to add the review load up."""
+    out = {}
+    for r in rows or []:
+        t = out.setdefault(r["mode"], {"true_total": 0, "true_kept": 0, "true_lost": 0,
+                                       "false_total": 0, "false_admitted": 0, "labels": 0,
+                                       "off": 0, "review": 0, "mask": 0, "unmeasured": 0})
+        t["labels"] += 1
+        t[r["verdict"]] = t.get(r["verdict"], 0) + 1
+        t["true_total"] += int(r["true_total"] or 0)
+        t["false_total"] += int(r["false_total"] or 0)
+        if r["true_kept"] is not None:
+            t["true_kept"] += int(r["true_kept"])
+            t["true_lost"] += int(r["true_lost"])
+            t["false_admitted"] += int(r["false_admitted"])
+    return out
+
+
+def format_mode_comparison(rows):
+    """PURE. The table, with both postures on adjacent lines so a label is read as one decision."""
+    if not rows:
+        return "no judged evidence"
+    w = max(len(r["label"]) for r in rows)
+    head = ("%-*s  %-7s  %-10s  %-7s  %-9s  %-6s  %-11s  %s"
+            % (w, "LABEL", "MODE", "VERDICT", "FLOOR", "TRUE KEPT", "LOST", "FALSE IN", "PRECISION"))
+    out = [head, "-" * len(head)]
+    for label in sorted({r["label"] for r in rows}):
+        for r in [x for x in rows if x["label"] == label]:
+            floor = ("(none)" if r["verdict"] == "off" else
+                     "-" if r["effective_floor"] is None
+                     else "%.2f%s" % (r["effective_floor"], "*" if r["floor_is_built_in"] else " "))
+            out.append("%-*s  %-7s  %-10s  %-7s  %-9s  %-6s  %-11s  %s"
+                       % (w, label, r["mode"], r["verdict"], floor,
+                          "-" if r["true_kept"] is None
+                          else "%d/%d" % (r["true_kept"], r["true_total"]),
+                          "-" if r["true_lost"] is None else "%d" % r["true_lost"],
+                          "-" if r["false_admitted"] is None
+                          else "%d/%d" % (r["false_admitted"], r["false_total"]),
+                          "-" if r["precision"] is None else "%.2f" % r["precision"]))
+    out.append("")
+    out.append("* no calibrated floor — the built-in floor in nudity_labels.SCORE_FLOOR stands")
+    totals = mode_totals(rows)
+    for mode in MODES:
+        t = totals.get(mode)
+        if not t:
+            continue
+        out.append("%-7s  %d of %d judged true detection(s) kept, %d LOST  |  %d of %d judged false "
+                   "admitted  |  verdicts: %d mask, %d review, %d off, %d unmeasured"
+                   % (mode, t["true_kept"], t["true_total"], t["true_lost"], t["false_admitted"],
+                      t["false_total"], t.get("mask", 0), t.get("review", 0), t.get("off", 0),
+                      t.get("unmeasured", 0)))
+    return "\n".join(out)
+
+
+DEFAULT_JUDGED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "judged_labels.json")
+
+
+def main(argv=None):
+    """The judged store, priced under both postures, and optionally written as a calibration.
+
+    This lives in floors.py rather than in calibrate.py deliberately: calibrate.py imports probe,
+    frames and worker, so it only runs on a machine with the detector venv and ffmpeg installed, while
+    this report is arithmetic over a 78 KB JSON file and must run anywhere — including on whatever
+    machine is reading the repo to decide whether the posture change is worth it."""
+    ap = argparse.ArgumentParser(
+        description="What the hand-judged detections say, under both calibration postures")
+    ap.add_argument("--judged", default=DEFAULT_JUDGED,
+                    help="a verify.py label store (default: engine/judged_labels.json)")
+    ap.add_argument("--mode", choices=MODES, default=None,
+                    help="report only this posture (default: both, side by side)")
+    ap.add_argument("--labels", nargs="*", default=None,
+                    help="labels to report (default: every label with a judgement, plus the five "
+                         "verify.py puts on a sheet)")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--write", metavar="PATH", default=None,
+                    help="write the calibration for --mode to PATH (atomic). Requires --mode.")
+    a = ap.parse_args(argv)
+
+    try:
+        with open(a.judged) as fh:
+            store = json.load(fh)
+    except (OSError, ValueError) as e:
+        print("cannot read the judged store at %s: %s" % (a.judged, e))
+        return 1
+    if not isinstance(store, dict) or not store:
+        print("the judged store at %s is empty — nothing to report" % a.judged)
+        return 1
+
+    by, titles, n = judged_store_rows(store)
+    # verify.JUDGED_LABELS is the set a person is ever asked to look at, so a label in it with no
+    # judgements is a MEASUREMENT GAP and must appear in the table saying so. ANUS_EXPOSED is exactly
+    # that case and it is the one label in the group nobody has ever been able to claim anything about.
+    import verify
+    labels = a.labels if a.labels else sorted(set(by) | set(verify.JUDGED_LABELS))
+    import nudity_labels
+    rows = mode_comparison(by, titles, labels=labels, floor_fallback=nudity_labels.score_floor)
+    if a.mode:
+        rows = [r for r in rows if r["mode"] == a.mode]
+
+    if a.json:
+        print(json.dumps({"judged": a.judged, "judgements": n, "rows": rows,
+                          "totals": mode_totals(rows)}, indent=1, sort_keys=True))
+    else:
+        print("%d judgement(s) over %d set(s), from %s"
+              % (n, len({v.get("set") for v in store.values()}), a.judged))
+        print("")
+        print(format_mode_comparison(rows))
+        print("")
+        for r in rows:
+            print("%s [%s] %s" % (r["label"], r["mode"], r["why"]))
+
+    if a.write:
+        if not a.mode:
+            print("\n--write needs --mode: a calibration is one posture, not a comparison")
+            return 2
+        import calibration
+        sol = solve_judged(by, titles, mode=a.mode, labels=labels)
+        cal = calibration.derive(sol, source="judged:%s" % os.path.basename(a.judged),
+                                 judged_total=n, mode=a.mode)
+        calibration.save(cal, a.write)
+        print("\nwrote %s\n%s" % (a.write, calibration.summary(cal)))
+        print("NOTE: derived from judged detections ALONE — no library sweep is in this repo, so no "
+              "label here carries a clean-content base rate.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
