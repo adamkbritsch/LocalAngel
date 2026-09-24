@@ -166,6 +166,40 @@ def grouped_folds(groups, k=FOLDS):
     return out
 
 
+def stratified_grouped_folds(groups, y, k=FOLDS):
+    """PURE. Grouped folds that also put at least one group of EACH CLASS in every fold where possible.
+
+    Plain round-robin over groups is not enough, and the first real run showed why: with seven clean
+    titles and three positive ones, three of four folds held out clean titles only, their test side had
+    a single class, AUC is undefined there, and the reported number came from ONE fold while looking
+    like it came from four.
+
+    Each class's groups are dealt round-robin SEPARATELY, so fold i gets the i-th clean title and the
+    i-th positive title. Deterministic, like every other split here. A group whose rows carry both
+    labels is assigned by its majority, because it has to go somewhere and the majority is the least
+    surprising choice."""
+    y = np.asarray(y, dtype=np.float64).reshape(-1)
+    order, seen = [], set()
+    for g in groups:
+        if g not in seen:
+            seen.add(g)
+            order.append(g)
+    # each group's own class, by majority of its rows
+    cls = {}
+    for g in order:
+        vals = [y[i] for i, gg in enumerate(groups) if gg == g]
+        cls[g] = 1.0 if sum(vals) * 2 > len(vals) else 0.0
+    assign = {}
+    for want in (0.0, 1.0):
+        members = [g for g in order if cls[g] == want]
+        for i, g in enumerate(members):
+            assign[g] = i % int(k)
+    out = [[] for _ in range(int(k))]
+    for i, g in enumerate(groups):
+        out[assign[g]].append(i)
+    return out
+
+
 def grouped_cross_val_auc(X, y, groups, k=FOLDS, l2=L2, iters=ITERS, lr=LR):
     """PURE (deterministic). (mean_auc, per_fold, held_out) with whole groups held out.
 
@@ -174,7 +208,9 @@ def grouped_cross_val_auc(X, y, groups, k=FOLDS, l2=L2, iters=ITERS, lr=LR):
     not the same claim as one from a mixed fold."""
     X = np.asarray(X, dtype=np.float64)
     y = np.asarray(y, dtype=np.float64).reshape(-1)
-    folds_ = grouped_folds(groups, k)
+    # Stratified, so a fold's test side is not accidentally single-class — which made three of
+    # four folds unusable on the first real run and left one fold's number looking like four's.
+    folds_ = stratified_grouped_folds(groups, y, k)
     per, held = [], []
     for test in folds_:
         names = sorted({groups[i] for i in test})
@@ -207,6 +243,28 @@ def cross_val_auc(X, y, k=FOLDS, l2=L2, iters=ITERS, lr=LR):
         per.append(auc(score(h, X[test]), y[test]))
     good = [a for a in per if a is not None]
     return (float(sum(good) / len(good)) if good else None), per
+
+
+def out_of_fold_scores(X, y, groups, k=FOLDS, l2=L2, iters=ITERS, lr=LR):
+    """PURE (deterministic). A score for every row, produced by a head that never saw that row's GROUP.
+
+    This is what an operating table has to be built from. A head fitted on all the data separates it
+    perfectly — 768 features against a few hundred rows will — so an in-sample trade table reports
+    that a veto costs nothing, which is exactly the claim a reader most wants to be true and least
+    ought to believe. Rows whose fold could not be trained (a single-class training side) come back as
+    nan and the caller must drop them rather than score them."""
+    X = np.asarray(X, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64).reshape(-1)
+    out = np.full(len(y), np.nan, dtype=np.float64)
+    for test in stratified_grouped_folds(groups, y, k):
+        if not test:
+            continue
+        train = [i for i in range(len(y)) if i not in set(test)]
+        if not train or len(set(y[train].tolist())) < 2:
+            continue
+        h = fit(X[train], y[train], l2, iters, lr)
+        out[test] = score(h, X[test])
+    return out
 
 
 def threshold_for_recall(scores, y, target_recall=0.90):

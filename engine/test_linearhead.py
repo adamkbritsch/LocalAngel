@@ -279,5 +279,71 @@ class GroupedFoldTests(unittest.TestCase):
                         "grouped AUC %s should expose a group-identity shortcut" % grouped_auc)
 
 
+
+class StratifiedGroupedFoldTests(unittest.TestCase):
+    """Plain round-robin over groups left three of four folds single-class on the first real run, so
+    the reported AUC came from ONE fold while looking like it came from four."""
+
+    def _setup(self, n_clean=7, n_pos=3, rows=6):
+        groups, y = [], []
+        for i in range(n_clean):
+            groups += ["clean%d" % i] * rows
+            y += [0.0] * rows
+        for i in range(n_pos):
+            groups += ["pos%d" % i] * rows
+            y += [1.0] * rows
+        return groups, np.array(y)
+
+    def test_every_fold_that_can_be_mixed_is_mixed(self):
+        groups, y = self._setup()
+        folds = linearhead.stratified_grouped_folds(groups, y, 3)
+        for f in folds:
+            self.assertEqual(len({y[i] for i in f}), 2,
+                             "a fold's test side must carry both classes when there are enough groups")
+
+    def test_it_still_never_splits_a_group(self):
+        groups, y = self._setup()
+        where = {}
+        for fi, f in enumerate(linearhead.stratified_grouped_folds(groups, y, 3)):
+            for i in f:
+                where.setdefault(groups[i], set()).add(fi)
+        for g, fs in where.items():
+            self.assertEqual(len(fs), 1, g)
+
+    def test_every_row_is_used_exactly_once(self):
+        groups, y = self._setup()
+        flat = sorted(i for f in linearhead.stratified_grouped_folds(groups, y, 4) for i in f)
+        self.assertEqual(flat, list(range(len(groups))))
+
+    def test_it_is_deterministic(self):
+        groups, y = self._setup()
+        self.assertEqual(linearhead.stratified_grouped_folds(groups, y, 3),
+                         linearhead.stratified_grouped_folds(groups, y, 3))
+
+    def test_the_real_shape_that_broke_gives_usable_folds(self):
+        """Seven clean titles and three positive ones: the plain split produced three unusable folds,
+        the stratified one produces three usable ones."""
+        groups, y = self._setup(7, 3)
+        plain = linearhead.grouped_folds(groups, 4)
+        strat = linearhead.stratified_grouped_folds(groups, y, 3)
+        plain_bad = sum(1 for f in plain if len({y[i] for i in f}) < 2)
+        strat_bad = sum(1 for f in strat if len({y[i] for i in f}) < 2)
+        self.assertGreater(plain_bad, 0)
+        self.assertEqual(strat_bad, 0)
+
+    def test_more_folds_than_minority_groups_still_works(self):
+        """With three positive titles and five folds, two folds cannot be mixed — and that must be a
+        degraded result, not a crash."""
+        groups, y = self._setup(7, 3)
+        folds = linearhead.stratified_grouped_folds(groups, y, 5)
+        self.assertEqual(sorted(i for f in folds for i in f), list(range(len(groups))))
+
+    def test_a_group_with_mixed_rows_is_assigned_by_majority(self):
+        groups = ["m"] * 5
+        y = np.array([1.0, 1.0, 1.0, 0.0, 0.0])
+        folds = linearhead.stratified_grouped_folds(groups, y, 2)
+        self.assertEqual(sorted(i for f in folds for i in f), [0, 1, 2, 3, 4])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -135,22 +135,43 @@ def build_x265_command(x265, rpu, out_hevc, cap_mbps, master_display=None, max_c
 
 
 def build_audio_command(ffmpeg, src, audio_index, mute_spans, out_path, rate,
-                        bitrate=AUDIO_BITRATE):
-    """PURE. The one filtered audio track: E-AC3, with the approved mutes applied.
+                        bitrate=AUDIO_BITRATE, layout=None, channel_mutes=None,
+                        source_channels=None):
+    """PURE. The one filtered audio track: E-AC3, with the approved mutes applied PER SPEAKER.
 
     A mute changes PCM samples, so the track must be decoded and re-encoded — Atmos survives no
     re-encode, which is why the filtered edition ships one E-AC3 track and the untouched original
     keeps its Atmos (user-dictated). E-AC3 direct-plays on every client in the house.
 
-    Mutes are expressed as `volume=enable=` ranges in SECONDS rather than frames, because audio has
-    no frames; the caller converts from the frame-exact spans."""
-    parts = []
-    for lo, hi in mute_spans or []:
-        parts.append("volume=enable='between(t,%.3f,%.3f)':volume=0" % (lo, hi))
-    af = ",".join(parts) if parts else "anull"
-    return [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-            "-i", src, "-map", "0:a:%d" % audio_index, "-vn",
-            "-af", af, "-c:a", "eac3", "-b:a", bitrate, out_path]
+    PER SPEAKER, user-dictated 2026-09-23: "no mute should mute every single speaker, just the source
+    that the sound comes from". Measured on a real 7.1 film mix, dialogue sits 10.6 dB above the front
+    L/R average in the centre channel, so a spoken-word mute takes FC and leaves the score, the
+    effects and the surrounds playing. `channel_mutes` is {channel: [(start_s, end_s)]} and takes
+    precedence; `mute_spans` remains as the whole-track fallback for a layout where no speaker can be
+    isolated, and for callers that have not been taught about channels yet.
+
+    Mutes are in SECONDS rather than frames, because audio has no frames; the caller converts from the
+    frame-exact spans."""
+    import channels as channels_mod
+    af, fc = None, None
+    if channel_mutes and layout:
+        built = channels_mod.build_channel_mute_filter(layout, channel_mutes,
+                                                       channels=source_channels)
+        if built and built["filter"]:
+            fc = built["filter"]
+    if fc is None:
+        parts = []
+        for lo, hi in mute_spans or []:
+            parts.append("volume=enable='between(t,%.3f,%.3f)':volume=0" % (lo, hi))
+        af = ",".join(parts) if parts else "anull"
+    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+           "-i", src]
+    if fc is not None:
+        cmd += ["-filter_complex", fc, "-map", "[a]"]
+    else:
+        cmd += ["-map", "0:a:%d" % audio_index, "-af", af]
+    cmd += ["-vn", "-c:a", "eac3", "-b:a", bitrate, out_path]
+    return cmd
 
 
 def build_mux_command(mkvmerge, hevc, audio, out, subs_from=None, fps=None):

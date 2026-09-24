@@ -85,12 +85,20 @@ def rows_for(root, label, floor=None):
 
 
 def trade_table(scores, y, groups):
-    """PURE. What each candidate veto threshold would cost and save.
+    """PURE. What each candidate veto threshold would cost and save, on OUT-OF-FOLD scores.
+
+    Out-of-fold is not a refinement, it is the difference between a table and an advertisement. A head
+    fitted on all the data separates it perfectly — 768 features against a few hundred rows will — so
+    an in-sample table reports that the veto costs nothing, which is exactly the claim a reader most
+    wants to be true and least ought to believe.
 
     Reported as counts AND as the share of each side, because the counts depend on how much of each
-    kind of film happened to be scanned while the shares do not."""
+    kind of film happened to be scanned while the shares do not. Rows with no out-of-fold score (their
+    fold could not be trained) are excluded and counted separately."""
     s = np.asarray(scores, dtype=np.float64)
     y = np.asarray(y, dtype=np.float64)
+    keep = ~np.isnan(s)
+    s, y = s[keep], y[keep]
     fp_total = float((y == 0).sum())
     tp_total = float((y == 1).sum())
     rows = []
@@ -147,12 +155,16 @@ def main(argv=None):
     k = min(5, len(set(groups)))
     mean_auc, per_fold, held = linearhead.grouped_cross_val_auc(X, y, groups, k=k, l2=a.l2)
     head = linearhead.fit(X, y, l2=a.l2)
-    scores = linearhead.score(head, X)
+    in_sample = linearhead.score(head, X)
+    oof = linearhead.out_of_fold_scores(X, y, groups, k=k, l2=a.l2)
+    scored = int((~np.isnan(oof)).sum())
     report.update({"grouped_cv_auc": None if mean_auc is None else round(mean_auc, 4),
                    "folds": [{"held_out": h, "auc": None if v is None else round(v, 4)}
                              for h, v in zip(held, per_fold)],
-                   "in_sample_auc": round(linearhead.auc(scores, y) or 0.0, 4),
-                   "trade": trade_table(scores, y, groups)})
+                   "in_sample_auc": round(linearhead.auc(in_sample, y) or 0.0, 4),
+                   "rows_with_an_out_of_fold_score": scored,
+                   "rows_without_one": int(len(y) - scored),
+                   "trade": trade_table(oof, y, groups)})
 
     if mean_auc is None:
         report["verdict"] = "grouped cross-validation could not be computed (a fold had one class)"
@@ -182,7 +194,9 @@ def main(argv=None):
               % (report["in_sample_auc"], report["grouped_cv_auc"]))
         for f in report["folds"]:
             print("    fold held out %-42s auc %s" % (",".join(f["held_out"])[:42], f["auc"]))
-        print("  the trade, at each candidate veto threshold:")
+        print("  the trade, at each candidate veto threshold — OUT OF FOLD, so every row was")
+        print("  scored by a head that had never seen its film (%d of %d rows scored):"
+              % (report["rows_with_an_out_of_fold_score"], report["rows"]))
         print("    %-10s %-26s %s" % ("threshold", "certain FPs removed", "probable true lost"))
         for r in report["trade"]:
             if r["false_positives_removed"] or r["true_firings_lost"]:
