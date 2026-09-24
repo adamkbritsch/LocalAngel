@@ -66,9 +66,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         guard FileManager.default.fileExists(atPath: server) else { return }
         // Kill a stale server first; bracket-regex so pkill cannot match this very process
         // (a plain -f pattern self-matches and takes the app down with it).
+        //
+        // THE PATTERN MUST STAY NARROW. Visionary spawns its engine from the same relative path and
+        // clears stale ones with the same tool, so a pattern of just "dashboard/server[.]py" matches
+        // BOTH apps. Running exactly that by hand on 2026-09-23 took Visionary's server down while
+        // its app kept running, which reads as a crash and is not one. The "discretion" segment is
+        // what keeps this app's cleanup inside this app, and -i is there because the bundle path is
+        // "Discretion.app" — without it, an app installed to /Applications (no lowercase
+        // "discretion" anywhere in the path) would silently stop cleaning up after itself.
         let pkill = Process()
         pkill.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        pkill.arguments = ["-f", "discretion.*dashboard/server[.]py"]
+        pkill.arguments = ["-f", "-i", "discretion.*dashboard/server[.]py"]
         try? pkill.run()
         pkill.waitUntilExit()
 

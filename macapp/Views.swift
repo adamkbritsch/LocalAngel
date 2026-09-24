@@ -185,12 +185,6 @@ struct ReviewScreen: View {
                     }
                 }
             }
-            if !store.showLanguage {
-                CoverageStripView(
-                    coverage: store.state.coverage,
-                    onSeek: { frame in store.focusNear(frame: frame) },
-                    onAdd: { a, b in store.addingAt = (a, b) })
-            }
         }
         .sheet(item: $store.editing) { m in
             BoxEditor(moment: m, store: store) { store.editing = nil }
@@ -353,14 +347,28 @@ struct RootView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    QueueCard(store: store)
-                    Card(title: "Review") { ReviewScreen(store: store) }
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 16)
-                .frame(maxWidth: 1080)
+            // NO OUTER SCROLL VIEW. The window is a fixed 1080x620 appliance pane, and wrapping
+            // the whole column in one gave the moment grid's own ScrollView an unbounded height:
+            // it expanded to fit every card, which pushed the coverage strip below the fold where
+            // it could only be reached by scrolling past the entire grid. That is precisely
+            // backwards — the strip is the one instrument that shows what the grid CANNOT, because
+            // a region the detector missed never becomes a card at all. So the grid scrolls inside
+            // its card and the strip is pinned to the bottom of the window, always visible.
+            VStack(alignment: .leading, spacing: 14) {
+                QueueCard(store: store)
+                Card(title: "Review") { ReviewScreen(store: store) }
+            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: 1080, maxHeight: .infinity, alignment: .top)
+
+            if !store.showLanguage, store.state.coverage != nil {
+                CoverageStripView(
+                    coverage: store.state.coverage,
+                    onSeek: { frame in store.focusNear(frame: frame) },
+                    onAdd: { a, b in store.addingAt = (a, b) })
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
+                    .padding(.top, 4)
             }
         }
         .background(
