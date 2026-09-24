@@ -1,0 +1,139 @@
+# Discretion
+
+A macOS app that makes a film watchable with the family, without skipping any of it.
+
+It scans a movie from a Plex library, finds nudity, violence, sexual content and flagged language,
+lets you approve or reject each finding, and renders a filtered copy: offending regions covered by
+tracked black rectangles, flagged words muted per speaker, and the story playing through.
+The original is never touched. The filtered copy lands beside it as a Plex **edition**, so the
+client offers you a choice rather than replacing anything.
+
+Sibling to [Visionary](https://github.com/adamkbritsch/visionary), which upscales the same library
+to 4K Dolby Vision. Discretion reuses its Dolby Vision, HEVC and FTP code, and runs on port 8766 so
+both can be open at once.
+
+---
+
+## What it actually does today
+
+Being specific, because a content filter that overstates itself is worse than one that does less.
+
+| | State |
+|---|---|
+| **Nudity** | Working, calibrated against the whole library. One label masks; see below. |
+| **Language** | Working. Five categories, per-speaker muting, reverent deity terms distinguished from exclamatory ones. |
+| **Violence** | **Not working.** The architecture is in place and no probe has been trained. `pass1` says so out loud. |
+| **Sexual content without nudity** | Same as violence: implemented, untrained. |
+
+### The nudity calibration, stated plainly
+
+Every detector label was measured against a library-wide sweep — a slice of all 648 films, of which
+319 carry a G or PG rating and therefore contain no nudity by definition, making every detection in
+one a certain false positive — and then against 363 individual detections judged by eye across 14
+titles.
+
+| Label | Verdict |
+|---|---|
+| `FEMALE_BREAST_EXPOSED` | **masks** at 0.60 — keeps 94% of judged true detections, admits none of the judged false ones |
+| `BUTTOCKS_EXPOSED` | **review only** — 43 true / 13 false judged, and *every* false positive scored at or above the lowest true one, so no floor separates them |
+| `FEMALE_GENITALIA_EXPOSED` | **off** — 0 true out of 30 judged across 7 titles |
+| `MALE_GENITALIA_EXPOSED` | **off** — 0 true out of 32 judged across 8 titles |
+| `ANUS_EXPOSED` | **unmeasured** — never fired on positive content, so nothing can be claimed |
+
+The app says which labels it is not looking for, on its own front page. A calibration that silently
+disables a label is indistinguishable from a clean film, and the difference matters enormously.
+
+`engine/calibration.py` holds the seam. With no calibration file the built-in floors apply and the
+app behaves as it did before one existed.
+
+---
+
+## Requirements
+
+Built and measured on one machine and pinned to it: an Apple Silicon Mac (M3 Max, 36 GB) on
+macOS 26, with Homebrew `ffmpeg` (8.0), `x265`, `dovi_tool` (2.3), `mkvtoolnix` and `whisper-cpp`.
+`python3 engine/preflight.py` checks every one and tells you the `brew install` line for anything
+missing. It also checks things a preflight usually does not: whether the word list has anything
+*in* it, and whether the calibration the detector is about to obey actually parses.
+
+Nothing is vendored. No model weights ship in this repo — they are fetched on first run, verified
+byte-exact against pinned sizes, and the detector is `pip install`ed into its own virtual
+environment on your machine. See `ATTRIBUTION.md` for why that distinction matters.
+
+---
+
+## Using it
+
+```
+bash macapp/build.sh          # prints: built: .../Discretion.app
+open Discretion.app
+```
+
+Add a film with **add a film**, pick its tier (G, PG or PG-13), and arm the runner. Pass 1 scans and
+uploads the review assets, then deletes its local copy — the laptop holds one film at a time,
+because a 33 GB source cannot sit waiting for a human decision. Review happens with nothing local.
+Submitting a review starts Pass 2 on that film while you review the next one.
+
+The queue is five films. That is a constant, not a setting.
+
+### The review screen
+
+- **Bulk bar** above the grid. An empty predicate selects nothing; a preview names what it refuses
+  before anything is written; undo restores the exact prior decision and source.
+- **Moment grid** in the middle. One key per decision.
+- **Coverage strip** pinned to the bottom. It is the only surface that shows where the detector
+  found *nothing*, which is the only way a missed region is ever caught — so empty stretches are
+  drawn as holes in a solid line, and option-clicking one adds a moment by hand.
+
+### Command line
+
+```
+python3 engine/pass1.py  <film.mkv> --tier PG     # scan
+python3 engine/pass2.py  <film.mkv> --map <map>   # render
+python3 engine/regroup.py <map> --work-dir <dir>  # re-derive from cache after a threshold change
+python3 engine/batch.py                           # what a real batch cost, per stage
+python3 engine/calibrate.py                       # per-label floors from scanned sets
+```
+
+`regroup` exists because changing a threshold must never re-run inference. It refuses to write if
+any decision would be lost, unless told a number it may lose.
+
+---
+
+## Things worth knowing before you trust it
+
+- **Profile 5 Dolby Vision is refused outright.** A P5 base layer is in IPTPQc2, where the YUV triple
+  meaning "black" in BT.2020 is not black — the mask would be the wrong colour. P7 dual-layer is
+  converted to 8.1, which loses the enhancement layer; the app says so rather than burying it.
+- **The filtered copy ships one audio track**, E-AC3 5.1/7.1 with the mutes applied. A mute changes
+  PCM samples and Atmos survives no re-encode. Commentaries are dropped rather than carried
+  unfiltered, because an unfiltered track is a hole in the filter. The untouched original keeps
+  everything.
+- **There is no uncapped fallback.** Any failure — missing RPU, frame-count mismatch, Dolby Vision
+  lost, a mask that does not cover what was approved — fails the stage and ships nothing.
+- **The slur list is a floor, not a ceiling.** Slurs are regional and constantly renewed;
+  `~/.discretion/lexicon.json` overrides the built-in list entirely.
+- **Recall is the metric that matters**, not precision. A box slightly too large is acceptable. A
+  region the detector never saw does not become a card at all, which is why the coverage strip and
+  hand-added moments are load-bearing rather than polish.
+
+## One legal note, and I am not a lawyer
+
+The Family Movie Act (17 U.S.C. §110(11)) is written around making content imperceptible *during a
+performance* in a private household. That language fits a non-destructive overlay cleanly. It does
+not cover creating a **fixed filtered copy**, which is what the render path produces. This is a
+private tool operating on films you own, and nothing it makes is distributed. Worth knowing before
+you build a library of filtered copies rather than after.
+
+## Licence
+
+**Not chosen yet — there is no LICENSE file in this repository.** Until there is, the default
+applies and nobody has permission to use, copy or modify this code, which is probably not the
+intent for a repo the plan describes as public.
+
+The position is at least simple: Discretion bundles no binaries and no model weights, so its own
+licence is not constrained by anything it ships. It is constrained by what it *calls* — see
+`ATTRIBUTION.md`, which records every dependency's licence read from upstream rather than from a
+mirror card, including one detector whose weights declare AGPL-3.0 inside their own ONNX metadata
+while the wheel's METADATA says MIT. That detector is `pip install`ed on the user's machine at first
+run and never redistributed here, which is what keeps it out of the question.
