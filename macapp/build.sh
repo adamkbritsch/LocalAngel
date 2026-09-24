@@ -25,6 +25,7 @@ swiftc \
   "$ROOT/macapp/Models.swift" \
   "$ROOT/macapp/Store.swift" \
   "$ROOT/macapp/Design.swift" \
+  "$ROOT/macapp/CalibrationCard.swift" \
   "$ROOT/macapp/CoverageStrip.swift" \
   "$ROOT/macapp/BulkBar.swift" \
   "$ROOT/macapp/BoxEditor.swift" \

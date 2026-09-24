@@ -356,6 +356,8 @@ struct RootView: View {
             // its card and the strip is pinned to the bottom of the window, always visible.
             VStack(alignment: .leading, spacing: 14) {
                 QueueCard(store: store)
+                CalibrationCard(calibration: store.state.calibration)
+                    .padding(.horizontal, 2)
                 Card(title: "Review") { ReviewScreen(store: store) }
             }
             .padding(.horizontal, 16)

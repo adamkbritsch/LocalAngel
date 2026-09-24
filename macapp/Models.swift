@@ -90,4 +90,7 @@ struct StateDTO: Decodable {
     var coverage: CoverageDTO?
     var labels_present: [String]?
     var undo_depth: Int?
+    /// What the measurements decided about each detector label. See CalibrationCard: a calibration
+    /// that silently disables a label looks exactly like a clean film unless something says so.
+    var calibration: CalibrationDTO?
 }

@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import bulk  # noqa: E402
+import calibration  # noqa: E402
 import coverage  # noqa: E402
 import propagate  # noqa: E402
 import runners  # noqa: E402
@@ -151,8 +152,33 @@ def build_state(selected=None):
         "moments": moments,
         "coverage": _coverage_view(sm),
         "labels_present": sorted({m.get("label") for m in moments if m.get("label")}),
+        "calibration": _calibration_view(),
         "undo_depth": len(bulk.undoable(_UNDO[sel])) if sel in _UNDO else 0,
     }
+
+
+def _calibration_view():
+    """POLL-SAFE. What the measurements decided, so the UI can say it out loud.
+
+    A calibration that silently disables two labels is indistinguishable from a detector that found
+    nothing, and the difference matters enormously: one means the film is clean, the other means the
+    tool declined to look. MALE_GENITALIA_EXPOSED and FEMALE_GENITALIA_EXPOSED are both off on this
+    machine, on 0 true positives out of 28 judged by eye, and nothing on screen said so.
+
+    Read on every poll rather than cached: the file is small, it changes when a calibration is
+    re-derived, and a stale panel claiming a label is live when it is not is the exact failure this
+    panel exists to prevent."""
+    cal, why = calibration.load(calibration.calibration_path(STATE_DIR))
+    if not cal:
+        return {"applied": False, "detail": why, "labels": []}
+    rows = []
+    for label, e in sorted((cal.get("labels") or {}).items()):
+        rows.append({"label": label, "verdict": e.get("verdict"), "floor": e.get("floor"),
+                     "why": e.get("why") or "", "judged": e.get("judged") or ""})
+    order = {"off": 0, "unmeasured": 1, "review": 2, "mask": 3}
+    rows.sort(key=lambda r: (order.get(r["verdict"], 9), r["label"]))
+    return {"applied": True, "detail": cal.get("source") or "",
+            "judged_total": cal.get("judged_total"), "labels": rows}
 
 
 def _coverage_view(sm):
