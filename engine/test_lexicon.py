@@ -187,3 +187,76 @@ class SlurCategoryTests(unittest.TestCase):
         for w, cat, sev, _v in lexicon.DEFAULT_ENTRIES:
             if cat == "slur":
                 self.assertGreaterEqual(sev, 4, w)
+
+
+class ReverentDeityTests(unittest.TestCase):
+    """At PG the deity floor is severity 1 and plain "god" is severity 1, so every occurrence was
+    muted identically: "oh my god that hurt" and "God bless you", "god damn it" and "we pray to God
+    for guidance". For a household filtering films to watch together that is not protective — a
+    prayer scene becomes a run of silent gaps, and the one use of the word nobody objects to is the
+    one the filter removed most often."""
+
+    def _mk(self, s):
+        return [{"text": w, "start_cs": i * 100, "end_cs": i * 100 + 40}
+                for i, w in enumerate(s.split())]
+
+    def _hits(self, s, tier="PG"):
+        lx, _ = lexicon.load()
+        return lx.flagged(self._mk(s), tier)
+
+    def test_reverent_phrases_are_marked_reverent(self):
+        for s in ("thank god you are safe", "god bless you", "we pray to god for guidance",
+                  "the word of god", "in god we trust", "praise god", "god almighty"):
+            hits = self._hits(s)
+            self.assertTrue(hits, s)
+            self.assertTrue(len(hits[0]) > 4 and hits[0][4], s)
+
+    def test_exclamatory_phrases_are_not(self):
+        """Absence of a marker means exclamatory, which is the safe default: an unmarked "oh my god"
+        keeps being muted."""
+        for s in ("oh my god that hurt", "god damn it", "oh my god", "god what a mess"):
+            hits = self._hits(s)
+            self.assertTrue(hits, s)
+            self.assertFalse(len(hits[0]) > 4 and hits[0][4], s)
+
+    def test_a_reverent_term_is_still_REPORTED_never_silently_kept(self):
+        """The window rule is cheap and will be wrong in both directions, so the reviewer gets a
+        card rather than a word that quietly went missing from the queue."""
+        self.assertEqual(len(self._hits("god bless you")), 1)
+
+    def test_the_marker_may_come_before_or_after(self):
+        self.assertTrue(self._hits("thank god")[0][4])          # before
+        self.assertTrue(self._hits("god bless")[0][4])          # after
+
+    def test_a_marker_beyond_the_window_does_not_reach(self):
+        """Two words catches "the word OF god" and stops short of dragging a marker in from the
+        next sentence."""
+        hits = self._hits("god what a terrible mess bless")
+        self.assertFalse(len(hits[0]) > 4 and hits[0][4])
+
+    def test_nothing_makes_a_SLUR_reverent(self):
+        """Only the deity category is context-read. A slur next to the word `bless` is still a
+        slur, and a rule that could be talked out of one would be the worst possible bug here."""
+        hits = self._hits("god bless that nigger")
+        slurs = [h for h in hits if h[2] == "slur"]
+        self.assertEqual(len(slurs), 1)
+        self.assertEqual(len(slurs[0]), 4)          # no reverent flag on a slur
+
+    def test_profanity_beside_a_reverent_word_is_untouched(self):
+        hits = self._hits("god bless this fucking mess")
+        prof = [h for h in hits if h[2] == "profanity"]
+        self.assertEqual(len(prof), 1)
+        self.assertEqual(len(prof[0]), 4)
+
+    def test_goddamn_is_its_own_entry_and_is_not_rescued_by_context(self):
+        """It is severity 3 deity, and "goddamn" beside "bless" is still swearing."""
+        hits = self._hits("goddamn it god bless")
+        gd = [h for h in hits if h[1]["text"] == "goddamn"]
+        self.assertTrue(gd)
+        self.assertFalse(len(gd[0]) > 4 and gd[0][4])
+
+    def test_the_window_helper_is_pure_and_handles_the_edges(self):
+        words = self._mk("god")
+        self.assertFalse(lexicon.reverent_use(words, 0))
+        self.assertFalse(lexicon.reverent_use([], 0))
+        self.assertFalse(lexicon.reverent_use(words, 99))

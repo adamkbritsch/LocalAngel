@@ -103,6 +103,51 @@ _PUNCT = re.compile(r"[^\w\s']", re.UNICODE)
 _APOS = dict.fromkeys(map(ord, "’ʼ´`"), "'")
 
 
+# Words that, near a deity term, mark it as REVERENT rather than exclamatory.
+#
+# WHY THIS EXISTS. At PG the deity floor is severity 1 and plain "god" is severity 1, so every
+# occurrence was muted identically: "oh my god that hurt" and "God bless you", "god damn it" and "we
+# pray to God for guidance". For a household filtering films to watch together that is not
+# protective, it is the opposite — a prayer scene becomes a run of silent gaps, and the one use of
+# the word nobody objects to is the one the filter removes most often.
+#
+# The plan's own table models severity but not USE: it marks PG-13 as keeping exclamatory deity
+# terms by leaving them under the floor, and has no way at all to say that the same word can be
+# reverent. This is that missing axis, and it is deliberately cheap — a two-word window, no parsing,
+# no model. It will be wrong sometimes in both directions, which is why a reverent hit still becomes
+# a review card rather than disappearing.
+REVERENT_MARKERS = frozenset("""
+bless blessed blessing blesses praise praised praising pray prayed prayer prayers praying
+thank thanks thankful worship worshipped lord almighty trust word words holy father son spirit
+grace mercy merciful glory glorious kingdom heaven heavenly faith faithful believe believed
+serve served forgive forgiven amen hallelujah scripture gospel church temple altar priest
+will commandment commandments love loves loved gift gifts plan hand hands house speak spoke
+""".split())
+
+# How far from the deity term a marker may sit. Two words catches "the word OF god", "in god WE
+# trust" and "we PRAY to god", and stops short of dragging in a marker from the next sentence.
+REVERENT_WINDOW = 2
+
+
+def reverent_use(words, index, window=REVERENT_WINDOW, markers=REVERENT_MARKERS):
+    """PURE. Does the deity term at `index` read as reverent rather than exclamatory?
+
+    Looks both ways because the marker can precede ("thank god", "we pray to god") or follow ("god
+    bless you", "god almighty"). Absence of a marker means exclamatory, which is the safe default:
+    an unmarked "oh my god" keeps being muted, and the cost of the rule being wrong is a card the
+    reviewer has to decide rather than a word that slipped through."""
+    n = len(words or [])
+    lo = max(0, int(index) - int(window))
+    hi = min(n, int(index) + int(window) + 1)
+    for j in range(lo, hi):
+        if j == index:
+            continue
+        w = normalize((words[j] or {}).get("text") or "")
+        if w and w in markers:
+            return True
+    return False
+
+
 def normalize(word):
     """PURE. ASR surface form -> the matchable key.
 
@@ -173,7 +218,12 @@ class Lexicon(object):
             cat, sev, _base = hit
             floor = thresholds.get(cat)
             if floor is not None and sev >= floor:
-                out.append((i, w, cat, sev))
+                # A reverent deity term is still REPORTED, never silently kept: the window rule is
+                # cheap and will be wrong in both directions, so the reviewer gets a card that opens
+                # saying "doesn't count" rather than a word that quietly went missing from the
+                # queue. Only the deity category is context-read — nothing makes a slur reverent.
+                rev = cat == "deity" and reverent_use(words, i)
+                out.append((i, w, cat, sev, rev) if rev else (i, w, cat, sev))
         return out
 
 

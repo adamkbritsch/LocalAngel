@@ -415,3 +415,42 @@ class OverlappingLanguageTests(unittest.TestCase):
         moments.merge_overlapping_language(rows)
         self.assertEqual(rows[0]["end_frame"], 74)
         self.assertEqual(rows[0]["text"], "jesus")
+
+
+class ReverentLanguageMomentTests(unittest.TestCase):
+    """A reverent deity term becomes a card that opens saying it does not count, instead of one
+    proposing to silence a prayer."""
+
+    def _words(self, s):
+        return [{"text": w, "start_cs": i * 100, "end_cs": i * 100 + 40}
+                for i, w in enumerate(s.split())]
+
+    def _moments(self, s, tier="PG"):
+        import lexicon
+        from fractions import Fraction
+        lx, _ = lexicon.load()
+        return moments.language_moments(lx.flagged(self._words(s), tier),
+                                        Fraction(24000, 1001), [(0, 100000)])
+
+    def test_a_reverent_term_opens_as_doesnt_count(self):
+        ms = self._moments("god bless you and keep you")
+        self.assertEqual(ms[0]["suggested_decision"], "doesnt_count")
+        self.assertTrue(ms[0]["reverent"])
+
+    def test_an_exclamatory_term_still_opens_as_mute(self):
+        ms = self._moments("oh my god that hurt")
+        self.assertEqual(ms[0]["suggested_decision"], "mute")
+        self.assertIsNone(ms[0]["reverent"])
+
+    def test_it_is_left_PENDING_rather_than_pre_decided(self):
+        """The tier table is Adam's policy; reading a phrase as reverent is an inference about his
+        intent. Those are not the same authority, so this one waits for him."""
+        ms = self._moments("god bless you")
+        self.assertEqual(ms[0].get("decision", "pending"), "pending")
+
+    def test_a_four_tuple_from_an_older_lexicon_still_works(self):
+        """Unpacked tolerantly so a lexicon that predates the context rule does not crash pass1."""
+        from fractions import Fraction
+        w = self._words("damn")[0]
+        got = moments.language_moments([(0, w, "profanity", 1)], Fraction(24000, 1001), [(0, 1000)])
+        self.assertEqual(got[0]["suggested_decision"], "mute")

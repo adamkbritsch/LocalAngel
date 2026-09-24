@@ -322,7 +322,11 @@ def language_moments(flagged, rate, shots, stride=1):
     import asr
     import shots as shots_mod
     out = []
-    for _i, word, cat, sev in flagged or []:
+    for row in flagged or []:
+        # lexicon.flagged yields a 4-tuple, or a 5-tuple when a deity term reads as REVERENT rather
+        # than exclamatory. Unpacked tolerantly so an older lexicon and a newer one both work.
+        _i, word, cat, sev = row[0], row[1], row[2], row[3]
+        reverent = bool(row[4]) if len(row) > 4 else False
         lo_cs, hi_cs = asr.mute_span_cs(word)
         frames = asr.spans_to_frames([(lo_cs, hi_cs)], rate)
         if not frames:
@@ -339,7 +343,13 @@ def language_moments(flagged, rate, shots, stride=1):
             "bucket": "review",
             "sources": ["asr"],
             "coarse_boxes": [],
-            "suggested_decision": "mute",
+            # A reverent "God bless you" still becomes a card, because the two-word window rule is
+            # cheap and will be wrong in both directions — but it opens saying it does not count,
+            # instead of proposing to silence a prayer. Left PENDING rather than pre-decided: the
+            # tier table is Adam's policy and this reading is an inference about his intent, and
+            # those two are not the same authority.
+            "suggested_decision": "doesnt_count" if reverent else "mute",
+            "reverent": reverent or None,
             "text": word.get("text"),
             "frames": [],
         })
