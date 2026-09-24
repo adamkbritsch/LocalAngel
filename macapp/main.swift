@@ -7,6 +7,27 @@ import ServiceManagement
 // would only reintroduce bugs Visionary already paid for.
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
+    /// 1080 wide, as Visionary is. Everything below is derived FROM that width rather than chosen.
+    static let windowWidth: CGFloat = 1080
+
+    /// Tall enough that the focused frame fills the WIDTH of its own pane instead of being pinched
+    /// by the pane's height. Derived, not eyeballed:
+    ///
+    ///   1080 window − 32 (RootView horizontal padding) − 32 (Card padding)   = 1016 card interior
+    ///   1016 − 300 (moment list) − 12 (HStack spacing)                       =  704 pane width
+    ///   704 / (16/9)                                                         =  396 pt of picture
+    ///
+    /// At 620 the pane gave the picture 138 pt, so a 16:9 frame came out 245 pt wide in a 704 pt
+    /// pane — height-bound, a third of the room it had. +258 pt hands the whole deficit to the
+    /// picture, because the review card is the only thing in the column that takes maxHeight
+    /// .infinity. 878 rounds to 880. A 2.40:1 scope frame becomes width-bound with ~100 pt to
+    /// spare, which is the correct way round: every frame now fills the pane's width.
+    ///
+    /// The ceiling is the screen, not taste — 880 + the titlebar is 908 against 1020 pt of visible
+    /// height on the 16" panel, so this is close to as large as a fixed window may be. Sizing for
+    /// 4:3 instead would need 528 pt of picture and a 1038 pt window, which does not fit.
+    static let windowHeight: CGFloat = 880
+
     var window: NSWindow!
     var engine: Process?
 
@@ -15,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         buildMenu()
 
         let w = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1080, height: 620),
+            contentRect: NSRect(x: 0, y: 0, width: Self.windowWidth, height: Self.windowHeight),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered, defer: false)
         w.title = "Discretion"
