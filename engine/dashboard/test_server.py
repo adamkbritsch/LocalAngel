@@ -165,5 +165,136 @@ class QueueEndpointTests(unittest.TestCase):
         self.assertIs(a, b)
 
 
+
+class StatePayloadShapeTests(unittest.TestCase):
+    """The app decodes `queue` as an ARRAY of films. Publishing the work list under the same key
+    replaced an array with an object and broke the decode outright — which is the one mercy, because
+    a shape change that merely degrades is the kind that ships."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.olds = server.STATE_DIR, server.MAPS_DIR
+        server.STATE_DIR = self.tmp
+        server.MAPS_DIR = os.path.join(self.tmp, "maps")
+        os.makedirs(server.MAPS_DIR, exist_ok=True)
+
+    def tearDown(self):
+        server.STATE_DIR, server.MAPS_DIR = self.olds
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_queue_stays_an_array_and_the_worklist_is_its_own_key(self):
+        state = server.build_state()
+        state["worklist"] = server._worklist_view()
+        self.assertIsInstance(state["queue"], list)
+        self.assertIsInstance(state["worklist"], dict)
+
+    def test_they_describe_different_things(self):
+        """`queue` is what has been scanned; `worklist` is what Adam picked. A film can be in one and
+        not the other in both directions."""
+        self.assertIn("items", server._worklist_view())
+        self.assertIn("max", server._worklist_view())
+
+
+
+class ManualMomentTests(unittest.TestCase):
+    """Adding a moment by hand matters more than editing a box: a loose box is visible on its own
+    card, while a region the detector never saw produces no card at all."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.olds = server.STATE_DIR, server.MAPS_DIR
+        server.STATE_DIR = self.tmp
+        server.MAPS_DIR = os.path.join(self.tmp, "maps")
+        os.makedirs(server.MAPS_DIR, exist_ok=True)
+        sm = segmap.new_map("fp1", "a.mkv", 100.0, "24000/1001", 3840, 2160)
+        sm["media"]["total_frames"] = 2400
+        sm["shots"] = [[0, 1200], [1200, 2400]]
+        sm["moments"] = []
+        segmap.save(sm, segmap.map_path(server.MAPS_DIR, "fp1"), "t")
+
+    def tearDown(self):
+        server.STATE_DIR, server.MAPS_DIR = self.olds
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _load(self):
+        return segmap.load(segmap.map_path(server.MAPS_DIR, "fp1"))[0]
+
+    def test_a_manual_moment_is_born_decided_and_attributed(self):
+        """Adam told us what it is by creating it. `me` as the source is what lets the accuracy
+        harness tell hand-found regions from detected ones."""
+        ok, why, mid = server.add_manual_moment("fp1", "nudity", 100, 200,
+                                               label="FEMALE_BREAST_EXPOSED")
+        self.assertTrue(ok, why)
+        m = self._load()["moments"][0]
+        self.assertEqual(m["id"], mid)
+        self.assertEqual(m["decision"], "black_box")
+        self.assertEqual(m["decision_source"], "me")
+        self.assertEqual(m["sources"], ["me"])
+        self.assertTrue(m["manual"])
+
+    def test_it_still_gates_because_created_is_not_confirmed(self):
+        server.add_manual_moment("fp1", "nudity", 100, 200)
+        self.assertEqual(self._load()["moments"][0]["bucket"], "review")
+
+    def test_a_hand_drawn_box_becomes_an_observation(self):
+        """So the renderer's track builder uses it with no special case."""
+        server.add_manual_moment("fp1", "nudity", 100, 200, box=[0.3, 0.4, 0.2, 0.25])
+        self.assertEqual(self._load()["moments"][0]["observations"],
+                         [[100, 0.3, 0.4, 0.2, 0.25]])
+
+    def test_it_lands_in_the_right_shot(self):
+        server.add_manual_moment("fp1", "nudity", 1500, 1600)
+        self.assertEqual(self._load()["moments"][0]["shot_id"], 1)
+
+    def test_language_defaults_to_a_mute_not_a_box(self):
+        server.add_manual_moment("fp1", "language", 100, 110)
+        self.assertEqual(self._load()["moments"][0]["decision"], "mute")
+
+    def test_an_inert_decision_is_refused(self):
+        ok, why, _mid = server.add_manual_moment("fp1", "nudity", 100, 200, decision="mute")
+        self.assertFalse(ok)
+        self.assertIn("does nothing", why)
+
+    def test_frames_outside_the_film_are_refused(self):
+        ok, why, _m = server.add_manual_moment("fp1", "nudity", 2300, 9000)
+        self.assertFalse(ok)
+        self.assertIn("outside the film", why)
+
+    def test_an_inverted_span_is_refused(self):
+        ok, why, _m = server.add_manual_moment("fp1", "nudity", 500, 400)
+        self.assertFalse(ok)
+        self.assertIn("after start", why)
+
+    def test_an_unknown_category_is_refused(self):
+        self.assertFalse(server.add_manual_moment("fp1", "vibes", 10, 20)[0])
+
+    def test_moments_stay_in_frame_order(self):
+        server.add_manual_moment("fp1", "nudity", 900, 950)
+        server.add_manual_moment("fp1", "nudity", 100, 150)
+        self.assertEqual([m["start_frame"] for m in self._load()["moments"]], [100, 900])
+
+    def test_ids_do_not_collide(self):
+        a = server.add_manual_moment("fp1", "nudity", 100, 150)[2]
+        b = server.add_manual_moment("fp1", "nudity", 900, 950)[2]
+        self.assertNotEqual(a, b)
+
+    def test_a_manual_moment_can_be_deleted(self):
+        _ok, _w, mid = server.add_manual_moment("fp1", "nudity", 100, 150)
+        ok, why = server.delete_manual_moment("fp1", mid)
+        self.assertTrue(ok, why)
+        self.assertEqual(self._load()["moments"], [])
+
+    def test_a_DETECTED_moment_cannot_be_deleted(self):
+        """It is evidence. Dismissing it is what doesnt_count is for, and deleting it would lose the
+        fact that the detector saw something there — exactly what measuring a false positive needs."""
+        sm = self._load()
+        sm["moments"] = [segmap.new_moment("m0000", "nudity", "X", 10, 20, 0)]
+        segmap.save(sm, segmap.map_path(server.MAPS_DIR, "fp1"), "t")
+        ok, why = server.delete_manual_moment("fp1", "m0000")
+        self.assertFalse(ok)
+        self.assertIn("dismissed, not deleted", why)
+        self.assertEqual(len(self._load()["moments"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

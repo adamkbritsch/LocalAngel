@@ -104,6 +104,8 @@ def _film_row(sm):
         "state_detail": sm.get("state_detail"),
         "tier": sm.get("tier"),
         "duration_s": media.get("duration_s"),
+        "total_frames": media.get("total_frames"),
+        "rate": media.get("rate"),
         "dv_profile": media.get("dv_profile"),
         "counts": segmap.counts_by_bucket(sm),
     }
@@ -128,6 +130,89 @@ def build_state(selected=None):
         "selected": sel,
         "moments": moments,
     }
+
+
+def add_manual_moment(fingerprint, category, start_frame, end_frame, label=None, box=None,
+                      decision=None, note=""):
+    """Write a moment Adam found himself. Returns (ok, reason, moment_id).
+
+    THIS MATTERS MORE THAN EDITING A BOX, and the reason is asymmetric: a box that is too loose is
+    visible on its own review card and can be fixed there, while a region the detector never saw does
+    not produce a card at all. Scrubbing the coverage strip and adding a moment is the only thing
+    that catches a miss, which is why it exists before box editing does.
+
+    A manual moment is born DECIDED — Adam just told us what it is by creating it — and its source is
+    recorded as `me` so the accuracy harness can tell hand-found regions from detected ones. It goes
+    in the `review` bucket rather than high_confidence so it still gates: created is not the same as
+    confirmed, and a typo in a frame number should be catchable."""
+    path = segmap.map_path(MAPS_DIR, fingerprint)
+    with _LOCK:
+        sm, why = segmap.load(path)
+        if not sm:
+            return False, why, None
+        try:
+            a, b = int(start_frame), int(end_frame)
+        except (TypeError, ValueError):
+            return False, "start and end must be frame numbers", None
+        if b <= a:
+            return False, "end frame must be after start frame", None
+        total = int((sm.get("media") or {}).get("total_frames") or 0)
+        if total and (a < 0 or b > total):
+            return False, ("frames %d-%d are outside the film's %d" % (a, b, total)), None
+        if category not in segmap.CATEGORIES:
+            return False, "unknown category %r" % category, None
+        decision = decision or ("mute" if category == "language" else "black_box")
+        if not segmap.decision_fits(category, decision):
+            return False, "%r does nothing for a %s moment" % (decision, category), None
+        shots = sm.get("shots") or []
+        shot = None
+        for i, (lo, hi) in enumerate(shots):
+            if lo <= a < hi:
+                shot = i
+                break
+        existing = [m.get("id") or "" for m in sm.get("moments") or []]
+        n = 1 + len([i for i in existing if i.startswith("man")])
+        mid = "man%04d" % n
+        m = segmap.new_moment(mid, category, label or "manual", a, b, shot,
+                              severity=5, confidence=1.0, bucket="review",
+                              sources=["me"], coarse_boxes=[list(box)] if box else [],
+                              suggested=decision)
+        m["decision"] = decision
+        m["decision_source"] = "me"
+        m["note"] = note or "added by hand from the coverage strip"
+        m["manual"] = True
+        if box:
+            # A hand-drawn box is an observation like any other, so the renderer's track builder can
+            # use it without a special case.
+            m["observations"] = [[a] + [round(float(v), 5) for v in list(box)[:4]]]
+        sm.setdefault("moments", []).append(m)
+        sm["moments"].sort(key=lambda x: (int(x.get("start_frame") or 0), str(x.get("id"))))
+        segmap.save(sm, path)
+    return True, "added %s" % mid, mid
+
+
+def delete_manual_moment(fingerprint, moment_id):
+    """Remove a moment Adam added. Returns (ok, reason).
+
+    Only a MANUAL one. A detected moment is evidence — dismissing it is what `doesnt_count` is for,
+    and deleting it would lose the fact that the detector saw something there, which is exactly what
+    the accuracy harness needs in order to measure a false positive."""
+    path = segmap.map_path(MAPS_DIR, fingerprint)
+    with _LOCK:
+        sm, why = segmap.load(path)
+        if not sm:
+            return False, why
+        keep, removed = [], 0
+        for m in sm.get("moments") or []:
+            if m.get("id") == moment_id and m.get("manual"):
+                removed += 1
+                continue
+            keep.append(m)
+        if not removed:
+            return False, "no manual moment %r (a detected one is dismissed, not deleted)" % moment_id
+        sm["moments"] = keep
+        segmap.save(sm, path)
+    return True, "removed %s" % moment_id
 
 
 def apply_decision(fingerprint, decision, moment_id=None, label=None, scope=None):
@@ -200,7 +285,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path.startswith("/api/state"):
             state = build_state()
-            state["queue"] = _worklist_view()
+            # `worklist`, NOT `queue`. build_state already publishes `queue` as the array of films
+            # that have a segment map, and the app decodes it as an array — overwriting it with the
+            # work list's object broke the decode outright rather than degrading, which is the one
+            # mercy here (caught before it shipped, 2026-09-23). The two are genuinely different
+            # things: `queue` is what has been scanned, `worklist` is what Adam picked.
+            state["worklist"] = _worklist_view()
             state["events"] = _SUP["events"][-25:]
             self._json(state)
         elif self.path.startswith("/healthz"):
@@ -244,6 +334,17 @@ class Handler(BaseHTTPRequestHandler):
                 if ok:
                     segmap.save(sm, path)
             self._json({"ok": ok, "reason": moved})
+        elif self.path.startswith("/api/moment"):
+            if body.get("delete"):
+                ok, why = delete_manual_moment(body.get("fingerprint"), body.get("moment"))
+                self._json({"ok": ok, "reason": why}, 200 if ok else 400)
+            else:
+                ok, why, mid = add_manual_moment(
+                    body.get("fingerprint"), body.get("category") or "nudity",
+                    body.get("start_frame"), body.get("end_frame"),
+                    label=body.get("label"), box=body.get("box"),
+                    decision=body.get("decision"), note=body.get("note") or "")
+                self._json({"ok": ok, "reason": why, "moment": mid}, 200 if ok else 400)
         elif self.path.startswith("/api/queue"):
             action = (body.get("action") or "").strip()
             path = worklist.list_path(STATE_DIR)
@@ -261,7 +362,7 @@ class Handler(BaseHTTPRequestHandler):
                     ok, why = False, "unknown action %r" % action
                 if ok:
                     worklist.save(wl, path)
-            self._json({"ok": ok, "reason": why, "queue": _worklist_view()},
+            self._json({"ok": ok, "reason": why, "worklist": _worklist_view()},
                        200 if ok else 400)
         elif self.path.startswith("/api/automation"):
             # Arming STARTS the supervisor; disarming stops it at the end of the current unit of
