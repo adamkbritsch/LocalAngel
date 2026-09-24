@@ -3,15 +3,26 @@
 Two behaviours in here are worth more than the rest put together, because neither of them fails
 loudly: propagation writing through a keyframe a human placed, and propagation reaching one frame
 past a cut. There is no undo in this pipeline and no message either, so a regression in either is
-found by watching the finished film."""
+found by watching the finished film.
+
+A third joined them on 2026-09-23, and it is the reason `painted_px` below exists: the module used
+to measure every correction against an INTERPOLATED box while the render HOLDS each keyframe until
+the next sendcmd, and two of its own tests asserted the interpolation. A test that checks the editor
+against the editor's own model of the renderer cannot catch that, so the tests that matter here
+replay the sendcmd script masks.py actually writes and read the geometry out of it."""
 
 import unittest
 
+import masks
 import propagate
+import timing
 import tracks
 
 
 STILL = (0.20, 0.30, 0.10, 0.10)
+
+ACTIVE = (1920, 1080, 0, 0)               # a 1080p picture with no letterbox bars
+RATE = "24000/1001"
 
 
 def make_track(keys, start=None, end=None, **extra):
@@ -47,6 +58,60 @@ def shown(track, frame):
     return None if box is None else tuple(round(v, 5) for v in box)
 
 
+def painted_px(track, frame, active=ACTIVE, rate=RATE):
+    """(x, y, w, h) integer pixels drawbox is HOLDING at `frame`, or None if nothing is painted.
+
+    Read back out of the command list masks.commands_for writes, which is the only witness the
+    editor's own arithmetic cannot fool. masks emits one ABSOLUTE geometry command per keyframe
+    (drawbox rejects `n` in expressions, so nothing tweens in-filter) at that keyframe's midpoint
+    timestamp, and sendcmd applies a command at the first frame whose pts reaches it — so the box
+    steps at each keyframe and holds until the next one."""
+    pts = float(frame) / float(timing.parse_rate(rate))
+    geom = None
+    for seconds, command in masks.commands_for([(0, track)], active, rate, 0):
+        if seconds > pts + 1e-9:          # the timestamps are frame midpoints: half a frame of slack
+            break
+        vals = {}
+        for part in command.split(","):
+            bits = part.split()
+            vals[bits[1]] = bits[2]
+        geom = None if vals.get("color") == "black@0" else \
+            (int(vals["x"]), int(vals["y"]), int(vals["w"]), int(vals["h"]))
+    return geom
+
+
+def drag_px(track, frame, dx, dy):
+    """The box a reviewer produces by dragging the box he SEES at `frame` by (dx, dy) pixels."""
+    x, y, w, h = painted_px(track, frame)
+    return ((x + dx) / float(ACTIVE[0]), (y + dy) / float(ACTIVE[1]),
+            w / float(ACTIVE[0]), h / float(ACTIVE[1]))
+
+
+def drifting_track(shot=(0, 120)):
+    """The track defect 1 was measured on: a subject drifting right, keyframes every few frames to
+    frame 40, then one manual keyframe at frame 100 — so the render holds x=666 px from frame 40 to
+    frame 99 and there is a 2.5-second gap with no command in it at all."""
+    tr = tracks.build_track({"id": "m1", "label": "torso", "start_frame": 0, "end_frame": 41},
+                            [(f, [(0.30 + 0.0025 * f, 0.35, 0.10, 0.18)])
+                             for f in range(0, 41, 4)], RATE, 4)
+    out, _rep = propagate.edit(tr, 100, (0.70, 0.35, 0.10, 0.18), shot=shot)
+    return out
+
+
+def legacy_propagated_track(drag=70, count=10, step=10):
+    """The track the build with the double-apply defect left behind after ONE propagation from
+    `drag`: every keyframe `manual: True` with NO `origin`, `anchor: True` on the frame the reviewer
+    dragged and `anchor: False` on the ones the carry reached.
+
+    This is the shape of every segment map on this machine — there is no migration step — so it is
+    the shape the re-drag loop has to work in, not a hypothetical one."""
+    t = make_track({f: STILL for f in range(0, count * step, step)}, start=0, end=count * step)
+    for k in t["keyframes"]:
+        k["manual"] = True
+        k["anchor"] = int(k["frame"]) == int(drag)
+    return t
+
+
 class BoxAtTests(unittest.TestCase):
     """What the track shows. Every correction is measured against this, so an approximation here
     would put a small invisible error into every edit."""
@@ -59,14 +124,18 @@ class BoxAtTests(unittest.TestCase):
         self.assertEqual(shown(self.T, 0), (0.2, 0.3, 0.1, 0.1))
         self.assertEqual(shown(self.T, 100), (0.4, 0.3, 0.1, 0.1))
 
-    def test_a_frame_between_two_keyframes_is_interpolated(self):
-        """The renderer interpolates, so the editor has to agree with it rather than with the
-        nearest stored keyframe."""
-        self.assertEqual(shown(self.T, 50), (0.3, 0.3, 0.1, 0.1))
+    def test_a_frame_between_two_keyframes_holds_the_earlier_keyframe(self):
+        """This test used to assert the interpolated 0.30 with the rationale "the renderer
+        interpolates". It does not: masks emits one absolute sendcmd per keyframe and drawbox rejects
+        `n`, so 0.20 is what is on screen at frame 50 — and what the reviewer drags."""
+        self.assertEqual(shown(self.T, 50), (0.2, 0.3, 0.1, 0.1))
+        self.assertEqual(shown(self.T, 99), (0.2, 0.3, 0.1, 0.1))
+        self.assertEqual(masks.to_pixels(shown(self.T, 50), ACTIVE), painted_px(self.T, 50))
 
     def test_it_clamps_outside_the_range_rather_than_reporting_nothing(self):
-        """densify extends the first box backwards and holds the last one; an editor that returned
-        None here would refuse to measure a correction on a frame the mask is actually drawn on."""
+        """The render holds the last box and paints nothing before the first; an editor that returned
+        None here would refuse to measure the correction on the frame a reviewer is most likely to
+        draw on — the one where the mask is missing."""
         self.assertEqual(shown(self.T, -20), (0.2, 0.3, 0.1, 0.1))
         self.assertEqual(shown(self.T, 400), (0.4, 0.3, 0.1, 0.1))
 
@@ -94,7 +163,7 @@ class EditTests(unittest.TestCase):
         self.assertEqual(stored(out, 50), self.DRAWN)
 
     def test_the_edited_frame_is_not_blended_with_what_was_there(self):
-        """The interpolated box at frame 50 is 0.30 across; a blend would land between the two and
+        """The box being held at frame 50 is 0.20 across; a blend would land between the two and
         cover neither the detector's subject nor the reviewer's."""
         out, _rep = propagate.edit(self.T, 50, self.DRAWN)
         self.assertNotEqual(shown(out, 50), shown(self.T, 50))
@@ -253,24 +322,27 @@ class ScopeTests(unittest.TestCase):
         self.assertAlmostEqual(kf(out, 0)["y"], 0.50, places=5)
         self.assertAlmostEqual(kf(out, 100)["y"], 0.50, places=5)
 
-    def test_a_forward_correction_snaps_in_rather_than_gliding_in(self):
-        """Without a keyframe holding the old box at frame 49, the renderer would interpolate from
-        the frame-0 keyframe to the correction — the mask would slide into place over two seconds,
-        which is the swimming motion the whole of tracks.py exists to remove."""
+    def test_a_forward_correction_snaps_in_because_the_render_holds(self):
+        """The mask must not slide into place over the preceding seconds — that swimming motion is
+        what the whole of tracks.py exists to remove. Under the hold it snaps in for free: frame 49
+        is still commanded by the frame-0 keyframe, which forward scope never touches."""
         out, _rep = propagate.propagate(self.T, 50, self.DRAWN, scope=propagate.FORWARD)
         self.assertEqual(shown(out, 49), shown(self.T, 49))
         self.assertEqual(shown(out, 50), self.DRAWN)
 
-    def test_the_holder_changes_nothing_before_itself(self):
-        """It is planted on the line the renderer was already interpolating along, so it only stops
-        the ramp; it does not move anything."""
+    def test_a_forward_correction_moves_nothing_before_itself(self):
+        """The keyframe that used to be planted at 49 to "stop the ramp" held an interpolated box and
+        moved the frame it landed on. See OneSidedScopeTests for the measured pixels."""
         out, _rep = propagate.propagate(self.T, 50, self.DRAWN, scope=propagate.FORWARD)
-        for frame in (0, 10, 25, 48):
+        for frame in (0, 10, 25, 48, 49):
             self.assertEqual(shown(out, frame), shown(self.T, frame))
 
     def test_a_backward_correction_snaps_out_on_the_far_side(self):
+        """The holder at frame 51 is what makes this true: the drawn box is otherwise held from 50
+        all the way to the next keyframe."""
         out, _rep = propagate.propagate(self.T, 50, self.DRAWN, scope=propagate.BACKWARD)
         self.assertEqual(shown(out, 51), shown(self.T, 51))
+        self.assertEqual(shown(out, 99), shown(self.T, 99))
 
     def test_an_unknown_scope_writes_nothing_at_all(self):
         """Degrading to a bare edit would put the box on the reviewer's own frame — the part he can
@@ -328,22 +400,25 @@ class AnchorTests(unittest.TestCase):
         self.assertFalse(propagate.is_anchor({"frame": 5, "x": 0, "y": 0, "w": 1, "h": 1,
                                               "manual": False}))
 
-    def test_a_propagated_keyframe_is_not_itself_an_anchor(self):
-        """If it were, the first propagation would fossilise the shot and the second correction
-        would have nowhere to go — back to one drag per keyframe."""
+    def test_a_propagated_keyframe_is_an_anchor_to_every_other_frames_correction(self):
+        """It used to be written `manual: True, anchor: False`, and a keyframe that is unrecoverable
+        human work to pass2 while being fair game to the next propagation is what let a second
+        correction add its delta on top of the first one's. See SecondCorrectionTests."""
         t = make_track({0: STILL, 50: STILL, 100: STILL}, end=101)
         once, _rep = propagate.propagate(t, 0, (0.20, 0.50, 0.10, 0.10), shot=(0, 101))
         self.assertTrue(kf(once, 50)["manual"])
-        self.assertFalse(kf(once, 50)["anchor"])
-        twice, rep = propagate.propagate(once, 100, (0.40, 0.10, 0.10, 0.10),
-                                         scope=propagate.BACKWARD, shot=(0, 101))
-        self.assertTrue(rep["ok"])
-        self.assertAlmostEqual(kf(twice, 50)["y"], 0.10, places=5)
+        self.assertTrue(propagate.is_anchor(kf(once, 50)))
+        self.assertEqual(propagate.origin_of(kf(once, 50)), 0)
 
-    def test_exactly_one_keyframe_is_an_anchor_after_one_edit(self):
+    def test_the_keyframes_one_drag_produced_all_record_the_frame_that_was_dragged(self):
+        """`origin` is what keeps the shot from fossilising: it is how a re-drag of frame 50 tells
+        its own derived keyframes apart from somebody else's earlier correction."""
         t = make_track({0: STILL, 50: STILL, 100: STILL}, end=101)
         out, _rep = propagate.propagate(t, 50, (0.20, 0.50, 0.10, 0.10), shot=(0, 101))
-        self.assertEqual([int(k["frame"]) for k in out["keyframes"] if propagate.is_anchor(k)], [50])
+        self.assertTrue(all(propagate.is_anchor(k) for k in out["keyframes"]))
+        self.assertEqual(sorted(propagate.origin_of(k) for k in out["keyframes"]), [50, 50, 50])
+        self.assertFalse(any(propagate.blocks_correction(k, 50) for k in out["keyframes"]))
+        self.assertTrue(all(propagate.blocks_correction(k, 70) for k in out["keyframes"]))
 
 
 class ShotBoundaryTests(unittest.TestCase):
@@ -428,8 +503,10 @@ class DecayTests(unittest.TestCase):
         self.assertAlmostEqual(propagate.blend_weight(24, 48), 0.5, places=6)
 
     def test_no_decay_limit_means_no_decay(self):
+        """None is the only way to say it. This used to assert that 0 said it too, which is the bug
+        DecayBoundaryTests covers: the same number was also the report's way of saying "faded out
+        immediately"."""
         self.assertEqual(propagate.blend_weight(9999, None), 1.0)
-        self.assertEqual(propagate.blend_weight(9999, 0), 1.0)
 
     def test_the_decay_is_symmetric_around_the_edited_frame(self):
         self.assertEqual(propagate.blend_weight(-24, 48), propagate.blend_weight(24, 48))
@@ -484,11 +561,21 @@ class ManualMarkingTests(unittest.TestCase):
         self.assertTrue(all(k["manual"] for k in changed))
 
     def test_the_holder_keyframe_is_manual_too(self):
+        """It has to survive a re-derivation for the same reason the correction does: without it the
+        drawn box would be held forward over frames a backward-only edit did not ask to change."""
         out, _rep = propagate.propagate(self.T, 50, (0.20, 0.50, 0.10, 0.10),
-                                        scope=propagate.FORWARD, shot=(0, 101))
-        self.assertIsNotNone(kf(out, 49))
-        self.assertTrue(kf(out, 49)["manual"])
-        self.assertFalse(kf(out, 49)["anchor"])
+                                        scope=propagate.BACKWARD, shot=(0, 101))
+        self.assertIsNotNone(kf(out, 51))
+        self.assertTrue(kf(out, 51)["manual"])
+
+    def test_the_holder_claims_no_correction_of_its_own(self):
+        """It re-states the detector's box, so a later drag must be free to move it; marking it an
+        anchor would leave a one-keyframe island of old geometry in the middle of a later
+        correction, which is the slide-away-and-back this module exists to prevent."""
+        out, _rep = propagate.propagate(self.T, 50, (0.20, 0.50, 0.10, 0.10),
+                                        scope=propagate.BACKWARD, shot=(0, 101))
+        self.assertFalse(propagate.is_anchor(kf(out, 51)))
+        self.assertFalse(propagate.blocks_correction(kf(out, 51), 80))
 
     def test_written_keyframes_carry_the_fields_the_renderer_reads(self):
         out, _rep = propagate.propagate(self.T, 50, (0.20, 0.50, 0.10, 0.10), shot=(0, 101))
@@ -561,6 +648,438 @@ class SettleBoxTests(unittest.TestCase):
             self.assertGreaterEqual(round(y, 6), 0.0, box)
             self.assertLessEqual(round(x + w, 6), 1.0, box)
             self.assertLessEqual(round(y + h, 6), 1.0, box)
+
+
+class RenderAgreementTests(unittest.TestCase):
+    """The premise of every delta in this module is that box_at returns the box on screen. These
+    tests check it against the sendcmd script rather than against the editor's own model."""
+
+    T = make_track({0: (0.20, 0.30, 0.10, 0.10), 100: (0.40, 0.30, 0.10, 0.10)}, end=101)
+
+    def test_box_at_returns_the_geometry_the_sendcmd_script_holds_on_that_frame(self):
+        """Caught 2026-09-23: box_at interpolated. On this fixture masks emits exactly two geometry
+        commands, at frames 0 and 100, so drawbox holds x=384 px across frames 0-99 — while box_at
+        claimed 576 px at frame 50. Every delta carried that 192 px of invisible error."""
+        for frame in (0, 1, 25, 50, 99, 100):
+            got = masks.to_pixels(propagate.box_at(self.T["keyframes"], frame), ACTIVE)
+            self.assertEqual(got, painted_px(self.T, frame), frame)
+
+    def test_box_at_agrees_with_the_script_on_a_track_the_detector_built(self):
+        """The disagreement was bounded by tracks.KEYFRAME_TOLERANCE only until the first edit; on
+        the measured track it peaked at 0.004 normalised even before one."""
+        tr = drifting_track()
+        for frame in range(0, 101, 7):
+            got = masks.to_pixels(propagate.box_at(tr["keyframes"], frame), ACTIVE)
+            self.assertEqual(got, painted_px(tr, frame), frame)
+
+    def test_a_correction_between_keyframes_carries_the_way_it_was_dragged(self):
+        """Defect measured 2026-09-23: dragging the painted box at frame 70 right by 200 px on this
+        track carried -139 px instead, because the delta was taken against an interpolated 1005 px
+        rather than the 666 px on screen. The mask moved 106 px AWAY from the subject across the
+        first 1.7 s of the shot, with report['ok'] True and nothing in the report saying so."""
+        tr = drifting_track()
+        was = dict((f, painted_px(tr, f)) for f in (0, 20, 40, 70))
+        out, rep = propagate.propagate(tr, 70, drag_px(tr, 70, 200, 0), shot=(0, 120))
+        self.assertTrue(rep["ok"])
+        for frame, before in was.items():
+            self.assertAlmostEqual(painted_px(out, frame)[0], before[0] + 200, delta=2, msg=frame)
+
+    def test_the_earlier_manual_keyframe_still_ends_the_window(self):
+        """The same drag must not reach the frame-100 edit, whatever the delta turns out to be."""
+        tr = drifting_track()
+        before = painted_px(tr, 100)
+        out, rep = propagate.propagate(tr, 70, drag_px(tr, 70, 200, 0), shot=(0, 120))
+        self.assertEqual(rep["window"], (0, 99))
+        self.assertEqual(painted_px(out, 100), before)
+
+
+class OneSidedScopeTests(unittest.TestCase):
+    """What a forward-only or backward-only correction is allowed to change on screen."""
+
+    T = make_track({0: (0.20, 0.30, 0.10, 0.10), 100: (0.40, 0.30, 0.10, 0.10)}, end=101)
+    DRAWN = (0.30, 0.50, 0.10, 0.10)
+
+    def test_a_forward_correction_changes_no_painted_frame_before_itself(self):
+        """Defect measured 2026-09-23: the 'holder' keyframe planted at lo-1 held the INTERPOLATED
+        box, so on the drifting track the frame-69 box jumped from 666 px to 994 px — on a frame the
+        report said nothing had happened to: carried 0, 'backward stops at scope is forward only'."""
+        tr = drifting_track()
+        was = dict((f, painted_px(tr, f)) for f in (0, 20, 40, 60, 69))
+        out, rep = propagate.propagate(tr, 70, drag_px(tr, 70, 200, 0),
+                                       scope=propagate.FORWARD, shot=(0, 120))
+        self.assertEqual(rep["carried"], 0)
+        for frame, before in was.items():
+            self.assertEqual(painted_px(out, frame), before, frame)
+
+    def test_a_forward_correction_plants_no_keyframe_before_the_edited_frame(self):
+        """There is no ramp to stop: the render holds the previous keyframe until the edited frame,
+        so the correction already snaps in. A keyframe planted to stop it costs a sendcmd line and
+        moves the box on the one frame it lands on."""
+        out, _rep = propagate.propagate(self.T, 50, self.DRAWN, scope=propagate.FORWARD,
+                                        shot=(0, 101))
+        self.assertIsNone(kf(out, 49))
+        self.assertEqual([int(k["frame"]) for k in out["keyframes"]], [0, 50, 100])
+
+    def test_a_backward_correction_leaves_every_later_frame_painted_as_it_was(self):
+        """This is what the holder is FOR under the hold, and it is not decoration: without a
+        keyframe restoring the old box at frame+1 the drawn box is held all the way to the next
+        keyframe, so a backward-only correction would rewrite the whole gap after it."""
+        was = dict((f, painted_px(self.T, f)) for f in (51, 60, 99, 100))
+        out, _rep = propagate.propagate(self.T, 50, self.DRAWN, scope=propagate.BACKWARD,
+                                        shot=(0, 101))
+        for frame, before in was.items():
+            self.assertEqual(painted_px(out, frame), before, frame)
+
+    def test_the_holder_restores_the_box_that_was_painted_there_not_an_interpolation_of_it(self):
+        out, _rep = propagate.propagate(self.T, 50, self.DRAWN, scope=propagate.BACKWARD,
+                                        shot=(0, 101))
+        holder = kf(out, 51)
+        self.assertIsNotNone(holder)
+        self.assertEqual((holder["x"], holder["y"], holder["w"], holder["h"]),
+                         (0.20, 0.30, 0.10, 0.10))
+        self.assertTrue(holder["manual"])
+
+
+class SecondCorrectionTests(unittest.TestCase):
+    """A correction made after an earlier one. The two baselines are the whole difficulty."""
+
+    def first_edit(self):
+        """Keyframes at 0/11/50/99, frame 0 an earlier correction, then one propagation from frame
+        99 that moves 11, 50 and 99 down to y=0.665."""
+        t = make_track({0: (0.40, 0.365, 0.17, 0.17), 11: (0.40, 0.365, 0.17, 0.17),
+                        50: (0.40, 0.365, 0.17, 0.17), 99: (0.40, 0.365, 0.17, 0.17)}, end=100)
+        k = kf(t, 0)
+        k["manual"], k["anchor"] = True, True
+        once, rep = propagate.propagate(t, 99, (0.40, 0.665, 0.17, 0.17), shot=(0, 100))
+        self.assertEqual(rep["carried"], 2)
+        return once
+
+    def test_a_later_correction_does_not_re_apply_the_earlier_ones_delta(self):
+        """Defect measured 2026-09-23: the frame-5 drag added its delta on top of the delta already
+        baked into keyframes 11 and 50, taking them to y=0.82864 — +262 px on a box 272 px tall, so
+        the subject was uncovered for 88 of the shot's 100 frames and the box then snapped back at
+        frame 99. report['reason'] said only 'carried the frame 5 correction to 2 keyframe(s)'."""
+        once = self.first_edit()
+        twice, rep = propagate.propagate(once, 5, (0.40, 0.665, 0.17, 0.17), shot=(0, 100))
+        self.assertAlmostEqual(kf(twice, 11)["y"], 0.665, places=5)
+        self.assertAlmostEqual(kf(twice, 50)["y"], 0.665, places=5)
+        self.assertAlmostEqual(kf(twice, 99)["y"], 0.665, places=5)
+        self.assertEqual(rep["carried"], 0)
+
+    def test_a_later_correction_says_which_earlier_keyframe_ended_it(self):
+        """Carrying nothing is only honest if the reviewer is told why, or he will assume the shot
+        is fixed and never look at it again."""
+        once = self.first_edit()
+        _twice, rep = propagate.propagate(once, 5, (0.40, 0.665, 0.17, 0.17), shot=(0, 100))
+        self.assertEqual(rep["window"], (1, 10))
+        self.assertIn("frame 11", rep["stopped"]["forward"])
+        self.assertIn("frame 0", rep["stopped"]["backward"])
+
+    def test_re_dragging_the_same_frame_still_carries_across_the_whole_shot(self):
+        """The other half of the invariant, and the reason derived keyframes cannot be barriers to
+        everything: refining the drag you just made is the normal loop — drag, watch it, drag again —
+        and if his own propagation fossilised the shot he would be back to one drag per keyframe,
+        with 18 of them on the measured track and no undo anywhere."""
+        tr = drifting_track()
+        once, rep1 = propagate.propagate(tr, 70, drag_px(tr, 70, 200, 0), shot=(0, 120))
+        self.assertEqual(rep1["carried"], 18)
+        twice, rep2 = propagate.propagate(once, 70, drag_px(once, 70, -50, 0), shot=(0, 120))
+        self.assertEqual(rep2["carried"], 18)
+        for frame in (0, 20, 40, 70):
+            self.assertAlmostEqual(painted_px(twice, frame)[0],
+                                   painted_px(once, frame)[0] - 50, delta=2, msg=frame)
+
+    def test_a_derived_keyframe_from_the_build_with_the_defect_is_read_as_an_anchor(self):
+        """`manual: True, anchor: False` with no `origin` is the shape the old build wrote on every
+        derived correction, and the segment maps already on disk are full of them. There is no
+        migration step, so reading them as overwritable would leave the double-apply in place on
+        exactly the state that cannot be re-derived."""
+        legacy = {"frame": 50, "x": 0.20, "y": 0.50, "w": 0.10, "h": 0.10,
+                  "interpolated": False, "manual": True, "anchor": False}
+        self.assertTrue(propagate.is_anchor(legacy))
+        self.assertTrue(propagate.blocks_correction(legacy, 10))
+
+    def test_a_correction_stops_at_a_derived_keyframe_an_older_build_left_behind(self):
+        t = make_track({0: STILL, 50: STILL, 100: STILL}, end=101)
+        k = kf(t, 50)
+        k["manual"], k["anchor"], k["y"] = True, False, 0.50
+        out, rep = propagate.propagate(t, 0, (0.20, 0.10, 0.10, 0.10),
+                                       scope=propagate.FORWARD, shot=(0, 101))
+        self.assertEqual(rep["window"], (0, 49))
+        self.assertIn("frame 50", rep["stopped"]["forward"])
+        self.assertAlmostEqual(kf(out, 50)["y"], 0.50, places=5)
+
+    def test_a_keyframe_propagation_wrote_is_not_overwritten_from_another_frame(self):
+        """It says `manual`: pass2.build_tracks will not rebuild the track because of it and
+        decisions_digest hashes it as Adam's edit. A keyframe that is unrecoverable human work for
+        one part of the pipeline and fair game for the next propagation is not a coherent state."""
+        t = make_track({0: STILL, 50: STILL, 100: STILL}, end=101)
+        once, _rep = propagate.propagate(t, 0, (0.20, 0.50, 0.10, 0.10), shot=(0, 101))
+        self.assertTrue(kf(once, 50)["manual"])
+        twice, rep = propagate.propagate(once, 100, (0.40, 0.10, 0.10, 0.10),
+                                         scope=propagate.BACKWARD, shot=(0, 101))
+        self.assertTrue(rep["ok"])
+        self.assertEqual(stored(twice, 50), stored(once, 50))
+        self.assertIn("frame 50", rep["stopped"]["backward"])
+
+
+class BackwardAnchorTests(unittest.TestCase):
+    """The mirror image of AnchorTests, which tested the forward direction only.
+
+    Both guards on the backward side — window_for's clamp and the carry loop's second check — could
+    be removed together with all 62 tests still green, while propagation silently erased the
+    reviewer's earlier correction BEHIND the edited frame."""
+
+    def anchored_behind(self):
+        t = make_track({0: STILL, 50: STILL, 100: STILL}, end=101)
+        k = kf(t, 0)
+        k["manual"], k["anchor"], k["y"] = True, True, 0.70
+        return t
+
+    def test_a_backward_propagation_never_writes_through_an_earlier_edit_behind_it(self):
+        t = self.anchored_behind()
+        out, _rep = propagate.propagate(t, 100, (0.20, 0.10, 0.10, 0.10),
+                                        scope=propagate.BACKWARD, shot=(0, 101))
+        self.assertEqual(stored(out, 0), stored(t, 0))
+        self.assertTrue(kf(out, 0)["anchor"])
+
+    def test_the_backward_window_starts_after_the_earlier_edit_and_names_it(self):
+        t = self.anchored_behind()
+        _out, rep = propagate.propagate(t, 100, (0.20, 0.10, 0.10, 0.10),
+                                        scope=propagate.BACKWARD, shot=(0, 101))
+        self.assertEqual(rep["window"], (1, 100))
+        self.assertIn("frame 0", rep["stopped"]["backward"])
+
+    def test_a_two_sided_propagation_is_clamped_on_both_sides_at_once(self):
+        t = self.anchored_behind()
+        k = kf(t, 100)
+        k["manual"], k["anchor"] = True, True
+        out, rep = propagate.propagate(t, 50, (0.20, 0.10, 0.10, 0.10), shot=(0, 101))
+        self.assertEqual(rep["window"], (1, 99))
+        self.assertEqual(stored(out, 0), stored(t, 0))
+        self.assertEqual(stored(out, 100), stored(t, 100))
+
+
+class DecayBoundaryTests(unittest.TestCase):
+    """decay_frames at and around zero, where the parameter used to invert."""
+
+    T = make_track({0: (0.20, 0.30, 0.10, 0.10), 50: (0.20, 0.30, 0.10, 0.10),
+                    100: (0.20, 0.30, 0.10, 0.10)}, end=101)
+    DRAWN = (0.20, 0.50, 0.10, 0.10)
+
+    def test_a_zero_frame_decay_reaches_nothing_instead_of_everything(self):
+        """Caught 2026-09-23: decay_frames=0 carried at FULL strength to the far end of the shot —
+        y=0.50 at frames 50 AND 100 — while the report said decay_frames 0, so a UI would have told
+        the reviewer the correction faded to nothing on every keyframe it had in fact fully moved
+        and marked manual. decay_frames=1 carried nothing, so the parameter inverted at 0."""
+        out, rep = propagate.propagate(self.T, 0, self.DRAWN, scope=propagate.FORWARD,
+                                       shot=(0, 101), decay=True, decay_frames=0)
+        self.assertEqual(rep["carried"], 0)
+        self.assertEqual(rep["decay_frames"], 0)
+        self.assertAlmostEqual(kf(out, 50)["y"], 0.30, places=5)
+        self.assertAlmostEqual(kf(out, 100)["y"], 0.30, places=5)
+        self.assertFalse(kf(out, 50)["manual"])
+
+    def test_the_reach_never_grows_as_the_number_shrinks(self):
+        """The whole point of a single number the reviewer sets is that he can predict it."""
+        reached = []
+        for n in (0, 1, 40, 60, 200):
+            _out, rep = propagate.propagate(self.T, 0, self.DRAWN, scope=propagate.FORWARD,
+                                            shot=(0, 101), decay=True, decay_frames=n)
+            reached.append(rep["carried"])
+        self.assertEqual(reached, sorted(reached), reached)
+
+    def test_zero_and_no_decay_at_all_are_no_longer_the_same_answer(self):
+        self.assertEqual(propagate.blend_weight(9999, None), 1.0)
+        self.assertEqual(propagate.blend_weight(9999, 0), 0.0)
+        self.assertEqual(propagate.blend_weight(1, 0), 0.0)
+
+    def test_a_fractional_reach_is_used_as_given_rather_than_truncated(self):
+        """int() truncation made 0.5 behave as 0 — which used to mean a full carry — and 1.5 as 1."""
+        self.assertAlmostEqual(propagate.blend_weight(1, 1.5), 1.0 - 1.0 / 1.5, places=6)
+        self.assertEqual(propagate.blend_weight(1, 0.5), 0.0)
+
+    def test_decay_switched_on_with_no_reach_number_is_refused_before_anything_is_written(self):
+        """It used to raise TypeError from int(None) halfway through, after the edit was written."""
+        out, rep = propagate.propagate(self.T, 0, self.DRAWN, scope=propagate.FORWARD,
+                                       shot=(0, 101), decay=True, decay_frames=None)
+        self.assertFalse(rep["ok"])
+        self.assertEqual(rep["wrote"], 0)
+        self.assertIn("decay", rep["reason"])
+        self.assertEqual(out["keyframes"], self.T["keyframes"])
+
+    def test_a_reach_that_is_not_a_distance_is_refused_rather_than_written(self):
+        """A negative reach would mirror the ramp; NaN passes every comparison in the ramp and writes
+        NaN coordinates into the segment map, where nothing catches them before the render."""
+        for bad in (-10, float("nan"), "soon"):
+            out, rep = propagate.propagate(self.T, 0, self.DRAWN, scope=propagate.FORWARD,
+                                           shot=(0, 101), decay=True, decay_frames=bad)
+            self.assertFalse(rep["ok"], bad)
+            self.assertIn("decay", rep["reason"])
+            self.assertEqual(out["keyframes"], self.T["keyframes"])
+
+
+class LegacyTrackTests(unittest.TestCase):
+    """Tracks written before `origin` existed, which is all of them.
+
+    REGRESSION 2026-09-23. The exemption that keeps the drag-watch-drag loop alive was keyed on
+    `origin`, and nothing on disk has one: `is_anchor` read `manual: True, anchor: False` with no
+    origin as an anchor and `origin_of` fell back to the keyframe's own frame, so on a 10-keyframe
+    track carrying one old propagation from frame 70, re-dragging frame 70 — the exempt case, the
+    whole point of the exemption — carried 0 keyframes inside a window of (61, 79). Every old derived
+    keyframe blocked every correction, including the one made at the frame that produced it, which is
+    one drag per keyframe in a pipeline with no undo. The release note called it "one unnecessary
+    barrier at an old holder keyframe"."""
+
+    DRAWN = (0.20, 0.50, 0.10, 0.10)
+
+    def test_re_dragging_the_frame_an_older_build_propagated_from_carries_the_shot_again(self):
+        """The regression itself. carried=0 and window=(61, 79) before the fix; the same track in the
+        current shape gave carried=9 and window=(0, 99), so the feature looked as though it simply
+        never worked."""
+        t = legacy_propagated_track(drag=70)
+        out, rep = propagate.propagate(t, 70, self.DRAWN, shot=(0, 100))
+        self.assertEqual(rep["window"], (0, 99))
+        self.assertEqual(rep["carried"], 9)
+        for frame in (0, 30, 60, 80, 90):
+            self.assertAlmostEqual(kf(out, frame)["y"], 0.50, places=5, msg=frame)
+
+    def test_the_render_itself_moves_across_the_whole_shot_on_a_legacy_track(self):
+        """Read out of the sendcmd script masks.py writes rather than out of this module's own
+        arithmetic, because the frozen window reported `ok` and a plausible reason."""
+        t = legacy_propagated_track(drag=70)
+        frames = (0, 35, 70, 95)
+        before = [painted_px(t, f)[1] for f in frames]
+        out, rep = propagate.propagate(t, 70, drag_px(t, 70, 0, 120), shot=(0, 100))
+        self.assertEqual(rep["carried"], 9)
+        for frame, was in zip(frames, before):
+            self.assertAlmostEqual(painted_px(out, frame)[1], was + 120, delta=2, msg=frame)
+
+    def test_the_two_legacy_shapes_are_told_apart_by_the_field_the_old_build_did_write(self):
+        """`anchor` is the old build's own record of what it was doing: True on the frame it was
+        dragged on, False on every keyframe its carry reached. A keyframe with no `anchor` field at
+        all predates even that, and is unknowable."""
+        derived = {"frame": 50, "x": 0.20, "y": 0.50, "w": 0.10, "h": 0.10,
+                   "interpolated": False, "manual": True, "anchor": False}
+        dragged = dict(derived, anchor=True)
+        unknown = {"frame": 50, "x": 0.20, "y": 0.50, "w": 0.10, "h": 0.10,
+                   "interpolated": False, "manual": True}
+        mine = propagate.as_keyframe(50, (0.20, 0.50, 0.10, 0.10), anchor=True, origin=10)
+        self.assertTrue(propagate.is_legacy_derived(derived))
+        self.assertFalse(propagate.is_legacy_drag(derived))
+        self.assertTrue(propagate.is_legacy_drag(dragged))
+        self.assertFalse(propagate.is_legacy_derived(dragged))
+        self.assertFalse(propagate.is_legacy_derived(unknown))
+        self.assertFalse(propagate.is_legacy_drag(unknown))
+        self.assertFalse(propagate.predates_origin(mine))
+        for k in (derived, dragged, unknown):
+            self.assertTrue(propagate.is_anchor(k))     # all three are manual work pass2 must keep
+
+    def test_leaving_the_redrawn_keyframe_out_is_still_the_conservative_answer(self):
+        """`blocks_correction` is called by two places and read by a third; a caller that cannot say
+        what stood at the frame gets the answer that never overwrites anything."""
+        derived = {"frame": 50, "x": 0.20, "y": 0.50, "w": 0.10, "h": 0.10,
+                   "interpolated": False, "manual": True, "anchor": False}
+        drag_at_70 = {"frame": 70, "x": 0.20, "y": 0.50, "w": 0.10, "h": 0.10,
+                      "interpolated": False, "manual": True, "anchor": True}
+        self.assertTrue(propagate.blocks_correction(derived, 70))
+        self.assertFalse(propagate.blocks_correction(derived, 70, drag_at_70))
+        self.assertTrue(propagate.blocks_correction(derived, 70, dict(drag_at_70, frame=60)))
+
+    def test_a_legacy_derived_keyframe_still_stops_a_drag_on_a_frame_it_cannot_have_come_from(self):
+        """The exemption is only as wide as the evidence. `anchor: True` with no origin says frame 70
+        is a frame the old build propagated FROM; frame 35 is not one, so the old build's derived
+        keyframes are barriers there — the same answer the identical track in the current shape
+        gives, which is the point."""
+        t = legacy_propagated_track(drag=70)
+        out, rep = propagate.propagate(t, 35, self.DRAWN, shot=(0, 100))
+        self.assertEqual(rep["window"], (31, 39))
+        self.assertEqual(rep["carried"], 0)
+        self.assertAlmostEqual(kf(out, 30)["y"], 0.30, places=5)
+        self.assertAlmostEqual(kf(out, 40)["y"], 0.30, places=5)
+
+    def test_a_second_old_correction_still_ends_the_window_at_its_own_drag_frame(self):
+        """The guarantee that must not weaken: a hand edit is never overwritten. Two old propagations
+        leave two old drag frames, and a re-drag of one must not reach the other, whose delta is
+        unrecoverable — the detector's box under it was overwritten years of work ago."""
+        t = legacy_propagated_track(drag=70)
+        kf(t, 20)["anchor"], kf(t, 20)["y"] = True, 0.42
+        out, rep = propagate.propagate(t, 70, self.DRAWN, shot=(0, 100))
+        self.assertEqual(rep["window"], (21, 99))
+        self.assertEqual(rep["carried"], 6)
+        self.assertAlmostEqual(kf(out, 20)["y"], 0.42, places=5)
+        self.assertIn("your earlier edit at frame 20", rep["stopped"]["backward"])
+
+    def test_a_keyframe_that_says_only_manual_blocks_even_on_a_track_that_is_otherwise_legacy(self):
+        """Where the provenance cannot be told, it is called a hand edit. `manual: True` with no
+        `anchor` field is what a hand-drawn box promoted to a keyframe looks like, and nothing in the
+        file separates it from an old derived one."""
+        t = legacy_propagated_track(drag=70)
+        del kf(t, 90)["anchor"]
+        out, rep = propagate.propagate(t, 70, self.DRAWN, shot=(0, 100))
+        self.assertEqual(rep["window"], (0, 89))
+        self.assertEqual(rep["carried"], 8)
+        self.assertAlmostEqual(kf(out, 90)["y"], 0.30, places=5)
+        self.assertIn("your earlier edit at frame 90", rep["stopped"]["forward"])
+
+    def test_the_double_apply_cannot_return_through_an_older_builds_keyframes(self):
+        """The defect the exemption must not trade away, measured 2026-09-23: a delta taken against an
+        UNCORRECTED box and added to keyframes that already held an old one put a 272 px box 262 px
+        off the subject. Exemption (2) needs one of the old build's own drag frames AT the frame being
+        corrected, and box_at measures the delta against that very keyframe — so where the baseline is
+        still the detector's box, as here at frame 0, every legacy keyframe holds."""
+        t = legacy_propagated_track(drag=70)
+        for f in (0, 10):                          # the detector's own boxes, outside the old carry
+            kf(t, f)["manual"] = False
+            del kf(t, f)["anchor"]
+        for f in range(20, 100, 10):               # the old correction, +0.30 already baked in
+            kf(t, f)["y"] = 0.60
+        out, rep = propagate.propagate(t, 0, (0.20, 0.60, 0.10, 0.10), shot=(0, 100))
+        self.assertEqual(rep["window"], (0, 19))
+        self.assertEqual(rep["carried"], 1)
+        for f in range(20, 100, 10):
+            self.assertAlmostEqual(kf(out, f)["y"], 0.60, places=5, msg=f)
+
+    def test_the_holder_a_backward_edit_plants_over_legacy_geometry_copies_its_provenance(self):
+        """A holder claims nothing of its own, so it must not become a barrier its source is not.
+        The only origin available to it is its own frame, and writing that would turn a box an older
+        build merely DERIVED into a keyframe only a drag on that exact frame can pass — the frozen
+        track again, one frame from where the reviewer is working, on a keyframe this module wrote."""
+        t = legacy_propagated_track(drag=70)
+        out, _rep = propagate.propagate(t, 45, self.DRAWN, scope=propagate.BACKWARD, shot=(0, 100))
+        holder = kf(out, 46)
+        self.assertIsNotNone(holder)
+        self.assertTrue(holder["manual"])
+        self.assertNotIn("origin", holder)
+        self.assertTrue(propagate.is_legacy_derived(holder))
+        self.assertFalse(propagate.blocks_correction(holder, 70, kf(t, 70)))
+
+    def test_the_holder_over_a_hand_drawn_box_is_still_a_barrier(self):
+        """The other half of copying provenance exactly: a holder over an old build's DRAG frame, or
+        over a keyframe that says only `manual`, inherits the barrier."""
+        t = legacy_propagated_track(drag=40)
+        out, _rep = propagate.propagate(t, 45, self.DRAWN, scope=propagate.BACKWARD, shot=(0, 100))
+        holder = kf(out, 46)
+        self.assertTrue(propagate.is_legacy_drag(holder))
+        self.assertTrue(propagate.blocks_correction(holder, 70, kf(t, 70)))
+
+    def test_the_report_no_longer_calls_an_older_builds_derived_keyframe_your_earlier_edit(self):
+        """Nothing in `stopped` distinguished the two, so the frozen track read as normal behaviour:
+        two sentences naming edits the reviewer could not remember making, on a shot he had dragged
+        once."""
+        t = legacy_propagated_track(drag=70)
+        _out, rep = propagate.propagate(t, 35, self.DRAWN, shot=(0, 100))
+        for side in ("forward", "backward"):
+            self.assertIn("an older build derived", rep["stopped"][side], side)
+            self.assertNotIn("your earlier edit", rep["stopped"][side], side)
+
+    def test_window_for_dates_the_drag_from_the_track_when_it_is_not_told(self):
+        """A UI asking what a drag WOULD carry has only the pre-edit track, where the keyframe at the
+        frame is still the old build's. propagate has to pass it explicitly instead, because by the
+        time it asks, that keyframe is already the new one."""
+        t = legacy_propagated_track(drag=70)
+        self.assertEqual(propagate.window_for(t, 70, propagate.BOTH, (0, 100))[:2], (0, 99))
+        self.assertEqual(propagate.window_for(t, 35, propagate.BOTH, (0, 100))[:2], (31, 39))
 
 
 if __name__ == "__main__":

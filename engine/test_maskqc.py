@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import unittest
 
+import masks
 import maskqc
 import timing
 import versions
@@ -43,6 +44,89 @@ def readings_for(probes, masked_value=(64, 512, 512), open_value=(500, 480, 530)
         if p.get("point") is None:
             continue
         out[maskqc.probe_key(p)] = masked_value if p["expect_masked"] else open_value
+    return out
+
+
+def painted_at(track, frame):
+    """What masks.py actually paints for `track` on `frame`, written out here INDEPENDENTLY of
+    maskqc so the module is measured against the renderer's behaviour rather than against its own
+    idea of it.
+
+    masks.build_filter_chain initialises every drawbox hidden; masks.commands_for emits the show
+    command at the track's first keyframe, holds each box until the next one, and emits a hide at
+    end_frame. So: nothing before the first keyframe, nothing from end_frame on, and the full
+    picture for the whole extent when escalated_to_blackout is set (w=0:h=0 is full size in
+    drawbox)."""
+    a, b = int(track["start_frame"]), int(track["end_frame"])
+    if not (a <= int(frame) < b):
+        return None
+    if track.get("escalated_to_blackout"):
+        return (0.0, 0.0, 1.0, 1.0)
+    held = None
+    for k in sorted(track.get("keyframes") or [], key=lambda k: int(k["frame"])):
+        if int(k["frame"]) > int(frame):
+            break
+        held = k
+    if held is None:
+        return None
+    return (held["x"], held["y"], held["w"], held["h"])
+
+
+def rendered_readings(probes, tracks, black=(64, 512, 512), lit=(500, 480, 530)):
+    """A PERFECT render: a point reads black exactly when some approved track paints it there.
+
+    Derived from the tracks, never from the plan's own `expect_masked`, so a plan that expects the
+    wrong thing shows up as a failure instead of being confirmed by readings built to agree with
+    it. `readings_for` above does the latter deliberately, for tests about judging rather than
+    planning."""
+    out = {}
+    for probe in probes:
+        if probe.get("point") is None:
+            continue
+        x, y = probe["point"]
+        painted = False
+        for t in tracks:
+            bx = painted_at(t, probe["frame"])
+            if bx and bx[0] <= x <= bx[0] + bx[2] and bx[1] <= y <= bx[1] + bx[3]:
+                painted = True
+                break
+        out[maskqc.probe_key(probe)] = black if painted else lit
+    return out
+
+
+def rasterised_readings(probes, tracks, width, height, active=None, black=(64, 512, 512),
+                        lit=(448, 512, 512)):
+    """A PERFECT render, RASTERISED: a point reads black exactly when the pixel it SAMPLES falls
+    inside the half-open pixel span drawbox fills.
+
+    The arithmetic is spelled out here rather than borrowed from masks.to_pixels or maskqc, so the
+    plan is measured against the renderer's behaviour and not against either module's opinion of it:
+    a box lands at int(round(ax + x*aw)) and drawbox fills that column through x + max(1,
+    round(w*aw)) - 1. PaintedSpanTests confirms every one of those numbers against a lossless ffv1
+    encode at 320x240 and 3840x2160.
+
+    `rendered_readings` above is the same fixture in NORMALISED coordinates, which is the right
+    fixture for tests about judging and the wrong one for tests about the grid — believing it was
+    how a correct 3840x2160 render came to be deleted. `lit` is 448/512/512, which is what a real
+    encode of the 0x707070 fixture reads outside a box."""
+    aw, ah, ax, ay = active or (width, height, 0, 0)
+    out = {}
+    for probe in probes:
+        if probe.get("point") is None:
+            continue
+        ppx = max(0, min(int(width) - 1, int(round(ax + probe["point"][0] * aw))))
+        ppy = max(0, min(int(height) - 1, int(round(ay + probe["point"][1] * ah))))
+        hit = False
+        for t in tracks:
+            box = painted_at(t, probe["frame"])
+            if not box:
+                continue
+            x0, y0 = int(round(ax + box[0] * aw)), int(round(ay + box[1] * ah))
+            w, h = max(1, int(round(box[2] * aw))), max(1, int(round(box[3] * ah)))
+            if x0 <= ppx < x0 + w and y0 <= ppy < y0 + h:
+                hit = True
+                break
+        out[maskqc.probe_key(probe)] = black if hit else lit
     return out
 
 
@@ -227,6 +311,20 @@ class PlanFrameTests(unittest.TestCase):
         verdict = maskqc.judge(p, {})
         self.assertFalse(verdict["ok"])
         self.assertIn("no track geometry", verdict["failures"][0])
+
+    def test_a_moment_whose_keyframes_miss_its_own_span_cannot_drop_out_of_the_plan(self):
+        """Every frame resolves to no box, so the moment would contribute zero probes and disappear
+        — a masked region silently unverified, which is the shape of hole this module exists to
+        close. It now reports one row per unpainted frame: the old assertion of exactly ONE row was
+        satisfied by a whole-moment fallback that fired only when EVERY frame resolved to nothing,
+        and that is precisely how the partial case (frames 24-29 of a track whose first keyframe is
+        at 30) slipped through as a pass."""
+        m = moment(mid="m9", a=100, b=200, keys=[keyframe(900, (0.3, 0.3, 0.2, 0.2))])
+        p = maskqc.sample_plan([m], 5, RATE)
+        unprobeable = [r for r in p if r["point"] is None]
+        self.assertEqual(len(unprobeable), 5)
+        self.assertIn(100, [r["frame"] for r in unprobeable])
+        self.assertFalse(maskqc.judge(p, {})["ok"])
 
     def test_a_blackout_probes_the_whole_picture_and_expects_its_controls_black_too(self):
         """masks.commands_for paints w=0:h=0 for an escalated track, which means FULL width and
@@ -446,9 +544,18 @@ class BufferTests(unittest.TestCase):
 class PixelGeometryTests(unittest.TestCase):
     def test_a_point_maps_through_the_active_area(self):
         """A point normalised to the picture lands in the letterbox bar if the offset is dropped,
-        and a probe in the bar reads black whatever the mask did."""
+        and a probe in the bar reads black whatever the mask did.
+
+        INCIDENT (defect, 2026-09-23): this test used to assert only (0.5, 0.5), where the correct
+        280 + 0.5*1600 and the offset-dropped 0.5*2160 are both 1080 — so the whole body could be
+        replaced by `point[1] * height` and the suite stayed green, on exactly the bug the docstring
+        calls load-bearing. These two points distinguish the two formulas."""
         self.assertEqual(maskqc.point_to_pixels((0.5, 0.5), (3840, 1600, 0, 280), 3840, 2160),
                          (1920, 1080))
+        self.assertEqual(maskqc.point_to_pixels((0.5, 0.2), (3840, 1600, 0, 280), 3840, 2160),
+                         (1920, 600))
+        self.assertEqual(maskqc.point_to_pixels((0.5, 0.0), (3840, 1600, 0, 280), 3840, 2160),
+                         (1920, 280))
 
     def test_a_point_is_clamped_inside_the_frame(self):
         self.assertEqual(maskqc.point_to_pixels((1.0, 1.0), (3840, 2160, 0, 0), 3840, 2160),
@@ -630,6 +737,601 @@ class RealPixelTests(unittest.TestCase):
         self.assertFalse(verdict["ok"])
         self.assertTrue(any("before_start" in f or "frame %d" % (self.A - 1) in f
                             for f in verdict["failures"]), verdict["failures"])
+
+
+class UnpaintedApprovedFrameTests(unittest.TestCase):
+    """INCIDENT (defect, 2026-09-23): sample_plan dropped every frame whose keyframes resolved to no
+    box (`if box is None: continue`), and the before_start row with it. A track whose first keyframe
+    is later than its own start_frame therefore had its opening frames neither probed nor reported,
+    and those are exactly the frames the renderer leaves uncovered — masks.build_filter_chain
+    initialises drawbox hidden and only switches it on at the first sendcmd. The gate returned
+    ok=True on a render with 100 approved frames shipping in the clear. pass2 ships on this verdict.
+    """
+
+    LATE = [keyframe(30, (0.3, 0.3, 0.2, 0.2))]
+
+    def test_the_first_masked_frame_is_planned_even_when_the_renderer_paints_nothing_there(self):
+        """propagate.edit on an escalated track leaves start_frame at the shot's start and one
+        manual keyframe in the middle, and pass2.build_tracks preserves it verbatim."""
+        p = maskqc.sample_plan([moment(mid="m1", a=24, b=72, keys=self.LATE)], 5, RATE)
+        rows = [r for r in p if r["frame"] == 24]
+        self.assertTrue(rows, "frame 24 vanished from the plan entirely")
+        self.assertTrue(all(r["point"] is None for r in rows))
+
+    def test_a_render_that_leaves_approved_frames_uncovered_fails_the_gate(self):
+        """The false PASS itself: a faithful simulation of what masks.commands_for paints must not
+        be blessed, and the message has to name the frame so it can be looked at."""
+        m = moment(mid="m1", a=24, b=72, keys=self.LATE)
+        p = maskqc.sample_plan([m], 5, RATE, total_frames=96)
+        v = maskqc.judge(p, rendered_readings(p, [m["tracks"]]))
+        self.assertFalse(v["ok"], v["verdict"])
+        self.assertTrue(any("frame 24" in f for f in v["failures"]), v["failures"])
+
+    def test_the_same_moment_with_its_keyframe_at_the_start_passes(self):
+        """The control for the test above. A fix that simply failed more plans would not pass this,
+        and the only difference between the two is where the first keyframe sits."""
+        m = moment(mid="m1", a=24, b=72, keys=[keyframe(24, (0.3, 0.3, 0.2, 0.2))])
+        p = maskqc.sample_plan([m], 5, RATE, total_frames=96)
+        v = maskqc.judge(p, rendered_readings(p, [m["tracks"]]))
+        self.assertTrue(v["ok"], v["verdict"])
+
+    def test_the_boundary_probe_survives_an_unpainted_opening(self):
+        """Dropping the before_start row along with its anchor frame removed the frame-737 check
+        from exactly the tracks most likely to be wrong."""
+        p = maskqc.sample_plan([moment(mid="m1", a=24, b=72, keys=self.LATE)], 5, RATE)
+        self.assertEqual([r["frame"] for r in p if r["when"] == "before_start"], [23])
+
+
+class ConcurrentApprovedMaskTests(unittest.TestCase):
+    """INCIDENT (defect, 2026-09-23): every expected-NOT-black probe was judged against its own
+    moment's box alone. moments.py yields two moments over one shot whenever two subjects are
+    present (merge_same_shot_labels needs IoU >= 0.6 while tracks.PAD_FRACTION grows both boxes 35%
+    per side), and moments are extended to their shot bounds, so a control point routinely lands
+    inside ANOTHER approved mask and one moment's after_end probe IS the next moment's first masked
+    frame. A correct render failed the gate and pass2 unlinked the output: a finished filtered
+    edition that can never be produced. The information needed was already in the map."""
+
+    def side_by_side(self):
+        """Two subjects, one shot. m1 ends at x=0.38 and m2 starts at x=0.42: a 0.04 gap, under
+        CONTROL_GAP of 0.06, so each one's inner control lands inside the other's approved box."""
+        return [moment(mid="m1", a=100, b=148, box=(0.12, 0.30, 0.26, 0.40)),
+                moment(mid="m2", a=100, b=148, box=(0.42, 0.30, 0.26, 0.40))]
+
+    def test_a_control_point_inside_a_neighbouring_approved_mask_expects_black(self):
+        p = maskqc.sample_plan(self.side_by_side(), 5, RATE)
+        right = [r for r in p if r["moment"] == "m1" and r["role"] == "control_right"]
+        self.assertTrue(right)
+        for r in right:
+            self.assertTrue(r["expect_masked"], r)
+            self.assertEqual(r["masked_by"], "m2")
+
+    def test_two_subjects_in_one_shot_are_a_pass_not_a_deleted_output(self):
+        ms = self.side_by_side()
+        p = maskqc.sample_plan(ms, 5, RATE)
+        v = maskqc.judge(p, rendered_readings(p, [m["tracks"] for m in ms]))
+        self.assertTrue(v["ok"], v["verdict"])
+
+    def test_the_far_side_controls_still_expect_no_mask(self):
+        """The fix must bless only the points an approved mask actually paints. Blessing every
+        control would retire the anti-blackout check by the back door."""
+        p = maskqc.sample_plan(self.side_by_side(), 5, RATE)
+        left = [r for r in p if r["moment"] == "m1" and r["role"] == "control_left"]
+        self.assertTrue(left)
+        self.assertFalse(any(r["expect_masked"] for r in left))
+        self.assertFalse(any(r["masked_by"] for r in left))
+
+    def test_an_adjacent_moment_does_not_fail_the_boundary_probe(self):
+        """Shot-extended moments in consecutive shots are exactly adjacent, so m1's after_end frame
+        IS m2's first masked frame. This is the flagship frame-737 check firing on a render that is
+        exactly what was approved."""
+        ms = [moment(mid="m1", a=100, b=148, box=(0.35, 0.30, 0.25, 0.30)),
+              moment(mid="m2", a=148, b=196, box=(0.33, 0.28, 0.27, 0.32))]
+        p = maskqc.sample_plan(ms, 5, RATE)
+        after = [r for r in p if r["moment"] == "m1" and r["when"] == "after_end"]
+        before = [r for r in p if r["moment"] == "m2" and r["when"] == "before_start"]
+        self.assertEqual([r["frame"] for r in after], [148])
+        self.assertEqual([r["frame"] for r in before], [147])
+        self.assertTrue(all(r["expect_masked"] for r in after + before))
+        v = maskqc.judge(p, rendered_readings(p, [m["tracks"] for m in ms]))
+        self.assertTrue(v["ok"], v["verdict"])
+
+    def test_a_mask_one_frame_early_still_fails_when_no_other_mask_is_there(self):
+        """Frame 737 has to survive the fix: a neighbour that does not reach the boundary frame
+        cannot excuse a mask that does."""
+        ms = [moment(mid="m1", a=100, b=148, box=(0.35, 0.30, 0.25, 0.30)),
+              moment(mid="m2", a=160, b=196, box=(0.33, 0.28, 0.27, 0.32))]
+        p = maskqc.sample_plan(ms, 5, RATE)
+        readings = rendered_readings(p, [m["tracks"] for m in ms])
+        early = [r for r in p if r["moment"] == "m1" and r["when"] == "before_start"][0]
+        self.assertFalse(early["expect_masked"])
+        readings[maskqc.probe_key(early)] = (64, 512, 512)
+        v = maskqc.judge(p, readings)
+        self.assertFalse(v["ok"])
+        self.assertTrue(any("frame 99" in f for f in v["failures"]), v["failures"])
+
+    def test_a_whole_frame_blackout_still_cannot_pass_with_two_masks_approved(self):
+        """The anti-blackout property is the whole reason control probes exist. Asking "does any
+        APPROVED mask paint this point" rather than "is it black" keeps it: a render that covered
+        the picture still has controls nobody approved."""
+        ms = self.side_by_side()
+        p = maskqc.sample_plan(ms, 5, RATE)
+        readings = {maskqc.probe_key(r): (64, 512, 512) for r in p if r["point"] is not None}
+        v = maskqc.judge(p, readings)
+        self.assertFalse(v["ok"])
+        self.assertTrue(v["whole_frame_blackout"])
+
+    def test_an_approved_blackout_covers_every_other_moments_controls(self):
+        """A blackout approved over the same frames paints the whole picture, so a neighbour's
+        controls are approved black too — the false failure in its most extreme form."""
+        ms = [moment(mid="m1", a=100, b=148, box=(0.3, 0.3, 0.2, 0.2)),
+              moment(mid="m2", a=100, b=148, decision="blackout", escalate=True)]
+        p = maskqc.sample_plan(ms, 5, RATE)
+        v = maskqc.judge(p, rendered_readings(p, [m["tracks"] for m in ms]))
+        self.assertTrue(v["ok"], v["verdict"])
+
+    def test_an_uncovered_control_point_names_the_mask_that_should_have_painted_it(self):
+        """When the neighbour's mask is the reason a point is expected black, the failure has to say
+        so — "the approved region is not covered" naming m1 sends the reader to the wrong track."""
+        ms = self.side_by_side()
+        p = maskqc.sample_plan(ms, 5, RATE)
+        readings = rendered_readings(p, [m["tracks"] for m in ms])
+        target = [r for r in p if r["moment"] == "m1" and r["role"] == "control_right"][0]
+        readings[maskqc.probe_key(target)] = (500, 480, 530)
+        v = maskqc.judge(p, readings)
+        self.assertFalse(v["ok"])
+        self.assertTrue(any("m2" in f for f in v["moments"]["m1"]["failures"]),
+                        v["moments"]["m1"]["failures"])
+
+
+class BlackoutFlagTests(unittest.TestCase):
+    """INCIDENT (defect, 2026-09-23): the plan decided "full-frame blackout" from the moment's
+    decision string OR the track flag, while masks.commands_for keys off the flag ALONE (as does
+    evaluate.track_box_at). propagate.edit deliberately clears that flag when a reviewer draws a box
+    on a blacked-out moment, and nothing rewrites the decision — so the gate demanded the whole
+    picture be black while the file correctly carried the hand-drawn rectangle, and the manual edit,
+    the one thing in this pipeline that cannot be re-derived, did not survive the gate."""
+
+    def test_a_hand_drawn_box_on_a_blacked_out_moment_is_probed_as_a_box(self):
+        m = moment(mid="m1", a=500, b=800, decision="blackout",
+                   keys=[keyframe(500, (0.40, 0.40, 0.20, 0.20))], escalate=False)
+        p = maskqc.sample_plan([m], 5, RATE, total_frames=1000)
+        self.assertTrue(p)
+        self.assertNotIn((0.0, 0.0, 1.0, 1.0), {r["box"] for r in p if r["box"]})
+        v = maskqc.judge(p, rendered_readings(p, [m["tracks"]]))
+        self.assertTrue(v["ok"], v["verdict"])
+
+    def test_the_track_flag_alone_still_means_the_whole_picture(self):
+        """The other direction: masks.commands_for paints w=0:h=0 for an escalated track whatever
+        the decision string says."""
+        p = maskqc.sample_plan([moment(mid="m1", a=100, b=148, decision="black_box",
+                                       escalate=True)], 5, RATE)
+        self.assertTrue(all(r["box"] == (0.0, 0.0, 1.0, 1.0) for r in p if r["box"]))
+
+    def test_a_blackout_decision_with_no_track_at_all_is_still_unverifiable(self):
+        """Dropping the decision string from the blackout test must not turn a moment with no
+        geometry into a probe of the frame centre that happens to pass."""
+        p = maskqc.sample_plan([moment(mid="m1", a=100, b=148, decision="blackout",
+                                       with_track=False)], 5, RATE)
+        self.assertEqual(len(p), 1)
+        self.assertIsNone(p[0]["point"])
+        self.assertFalse(maskqc.judge(p, {})["ok"])
+
+
+class ControlProbeFailureTests(unittest.TestCase):
+    """INCIDENT (defect, 2026-09-23): nothing pinned the per-probe control failure. Demoting every
+    individual control failure to diagnostics-only left the suite green, because the two
+    control-related tests were both satisfied by the separate whole-frame-blackout diagnosis. A
+    partial over-mask — the mask wider than approved on some frames, so only SOME controls go black
+    — was asserted nowhere, although the module presents control_points as closing exactly that."""
+
+    def test_a_mask_that_bleeds_past_one_side_of_its_box_fails_on_that_control_alone(self):
+        probes = maskqc.sample_plan([moment(mid="m7", a=100, b=200)], 5, RATE)
+        target = [p for p in probes if p["role"] == "control_right"][0]
+        self.assertFalse(target["expect_masked"])
+        readings = readings_for(probes)
+        readings[maskqc.probe_key(target)] = (64, 512, 512)
+        r = maskqc.judge(probes, readings)
+        self.assertFalse(r["ok"])
+        self.assertFalse(r["whole_frame_blackout"],
+                         "one black control is a partial over-mask, not a whole-frame blackout")
+        self.assertTrue(any("control_right" in f for f in r["failures"]), r["failures"])
+
+    def test_the_headline_count_counts_disagreeing_probes_not_diagnoses(self):
+        """The whole-frame-blackout line is inserted into failures and was then counted as a
+        disagreeing probe, so the number was one too high whenever it fired — and with inverted
+        geometry (every interior probe lit, every control black) it can exceed the probe count."""
+        probes = maskqc.sample_plan([moment(mid="m7", a=100, b=200)], 5, RATE)
+        readings = {maskqc.probe_key(p): (64, 512, 512) for p in probes if p["point"] is not None}
+        r = maskqc.judge(probes, readings)
+        self.assertTrue(r["whole_frame_blackout"])
+        self.assertIn("%d of %d probe(s)" % (len(r["failures"]) - 1, r["probes"]), r["verdict"])
+
+
+class UnreadableProbeTests(unittest.TestCase):
+    """INCIDENT (defect, 2026-09-23): "a probe with no reading fails, an unreadable frame is not a
+    skip" was pinned only for the FIRST probe in the plan and never for a failed decode, so two
+    dishonest fallbacks both survived the suite — blessing an unreadable probe once anything had
+    been read, and filling in the plan's own expected values when ffmpeg exited nonzero."""
+
+    def setUp(self):
+        self.probes = maskqc.sample_plan([moment(mid="m7", a=100, b=200)], 5, RATE)
+
+    def test_an_unreadable_probe_fails_even_after_other_probes_have_been_read(self):
+        readings = readings_for(self.probes)
+        del readings[maskqc.probe_key(self.probes[-1])]
+        r = maskqc.judge(self.probes, readings)
+        self.assertFalse(r["ok"])
+        self.assertGreater(r["read"], 0, "the point is that reading succeeded elsewhere")
+        self.assertTrue(any("no reading" in f for f in r["failures"]), r["failures"])
+
+    def test_a_decode_that_exits_nonzero_contributes_no_readings(self):
+        """A gate whose whole premise is "we could not check does not ship as checked" had no test
+        on the path where the decode actually fails."""
+        fd, path = tempfile.mkstemp(suffix=".mkv")
+        os.write(fd, b"not a video")
+        os.close(fd)
+        try:
+            got = maskqc.read_probes(path, self.probes, (320, 240, 0, 0), 320, 240,
+                                     ffmpeg="/usr/bin/false")
+            self.assertEqual(got, {})
+            self.assertFalse(maskqc.judge(self.probes, got)["ok"])
+            missing = maskqc.read_probes(path, self.probes, (320, 240, 0, 0), 320, 240,
+                                        ffmpeg="/nonexistent/ffmpeg")
+            self.assertEqual(missing, {})
+        finally:
+            os.unlink(path)
+
+
+class CheckPainterTests(unittest.TestCase):
+    """check() hands sample_plan at most `limit` moments while the renderer paints ALL of them, so
+    the painted-by-anything test has to be built from every approved mask. Built from the chosen
+    moments alone it left the false failure in place for any film with more than `limit` masked
+    moments — which is every film this gate exists for."""
+
+    def segmap(self, moments, shots=((0, 100), (100, 200), (200, 300))):
+        return {"fingerprint": "fp", "source_name": "x.mkv", "shots": [list(s) for s in shots],
+                "moments": moments,
+                "media": {"width": 320, "height": 240, "rate": RATE, "active_area": None,
+                          "total_frames": 300}}
+
+    def with_perfect_render(self, moments, **kwargs):
+        """check() against a render that paints exactly what the tracks say and nothing else."""
+        tracks = [m["tracks"] for m in moments if m.get("tracks")]
+        real = maskqc.read_probes
+        maskqc.read_probes = lambda path, probes, *a, **k: rendered_readings(probes, tracks)
+        try:
+            return maskqc.check("/dev/null", self.segmap(moments), **kwargs)
+        finally:
+            maskqc.read_probes = real
+
+    def test_painting_tracks_keeps_every_approved_mask_not_just_the_probed_ones(self):
+        ms = [moment(mid="m%d" % i, a=i * 10, b=i * 10 + 5) for i in range(20)]
+        ms.append(moment(mid="skipped", decision="skip"))
+        self.assertEqual(len(maskqc.painting_tracks(ms)), 20)
+        self.assertEqual(len(maskqc.choose_moments(ms, 8)), 8)
+
+    def test_a_correct_render_passes_when_the_neighbouring_mask_was_never_chosen(self):
+        ms = [moment(mid="m1", a=100, b=148, box=(0.12, 0.30, 0.26, 0.40)),
+              moment(mid="m2", a=100, b=148, box=(0.42, 0.30, 0.26, 0.40))]
+        ok, report = self.with_perfect_render(ms, limit=1)
+        self.assertEqual(report["moments_probed"], 1)
+        self.assertTrue(ok, report["verdict"])
+
+    def test_a_bleed_failure_does_not_carry_a_verdict_that_reads_as_a_pass(self):
+        """INCIDENT (defect, 2026-09-23): check() overwrote the headline verdict with judge's, so a
+        gate that failed on a keyframe past a cut returned ok=False carrying the sentence "confirm
+        the mask covers the approved region and nothing outside it". pass2 prints this line."""
+        m = moment(mid="m1", a=190, b=220,
+                   keys=[keyframe(190, (0.3, 0.3, 0.2, 0.2)), keyframe(210, (0.3, 0.3, 0.2, 0.2))])
+        ok, report = self.with_perfect_render([m])
+        self.assertFalse(ok)
+        self.assertTrue(report["bleed"])
+        self.assertNotIn("nothing outside it", report["verdict"])
+        self.assertIn("crosses a cut", report["verdict"])
+
+
+class RasterisedEdgeTests(unittest.TestCase):
+    """INCIDENT (regression, found 2026-09-24): the plan asked `point_in_box` — normalised
+    coordinates, edges inclusive — whether a NEIGHBOURING approved mask covered a control or
+    boundary probe, while the render rasterises: `masks.to_pixels` places the box and drawbox fills
+    x .. x+w-1. A probe within about one pixel of a neighbour's far edge was therefore judged
+    against a different rectangle than the one painted, arrived `expect_masked=True`, read lit on a
+    render that was exactly what the reviewer approved, and `pass2` answered the failure by
+    unlinking the finished film.
+
+    The film here is the reviewer's: four concurrent black_box moments at 3840x2160. m1's
+    control_right lands at (0.56435, 0.53646), 0.0001 inside m3's normalised bottom edge of
+    0.53656 — and on pixel row 1159, where m3 paints rows 766..1158. A real ffmpeg encode reads
+    (446, 512, 512) there; PaintedSpanTests pins that against a lossless one."""
+
+    W, H = 3840, 2160
+    ACTIVE = (3840, 2160, 0, 0)
+    GRID = {"active": ACTIVE, "width": 3840, "height": 2160}
+    BOXES = ((0.45598, 0.45444, 0.26119, 0.0597),
+             (0.1845, 0.42192, 0.31985, 0.22908),
+             (0.24842, 0.76659, 0.26396, 0.18063),
+             (0.29454, 0.35455, 0.33011, 0.18201))
+
+    def film(self, boxes=None):
+        return [moment(mid="m%d" % i, a=100, b=148, box=box)
+                for i, box in enumerate(boxes if boxes is not None else self.BOXES)]
+
+    def readings(self, probes, moments):
+        return rasterised_readings(probes, [m["tracks"] for m in moments], self.W, self.H,
+                                   self.ACTIVE)
+
+    def control_right(self, probes, mid="m1"):
+        rows = [r for r in probes if r["moment"] == mid and r["role"] == "control_right"]
+        self.assertTrue(rows)
+        return rows[0]
+
+    def test_a_probe_one_pixel_past_a_neighbours_painted_edge_is_not_expected_black(self):
+        """The regression itself. The point is inside m3 by 0.0001 of the picture height and outside
+        every pixel m3 paints, so the only answer that agrees with the file is "nothing approved
+        covers this"."""
+        ms = self.film()
+        p = maskqc.sample_plan(ms, 5, RATE, total_frames=400, **self.GRID)
+        row = self.control_right(p)
+        self.assertEqual(maskqc.point_to_pixels(row["point"], self.ACTIVE, self.W, self.H),
+                         (2167, 1159))
+        self.assertEqual(maskqc.painted_pixels(self.BOXES[3], self.ACTIVE), (1131, 2399, 766, 1159))
+        self.assertFalse(row["expect_masked"], row)
+        self.assertIsNone(row["masked_by"])
+        self.assertFalse(row["undecided"])
+
+    def test_the_four_mask_film_that_was_deleted_passes_the_gate(self):
+        """End to end on the plan: a render that paints exactly the approved pixels must pass. This
+        is the assertion that failed before the fix, and pass2 turns that failure into `os.unlink`
+        of the finished output."""
+        ms = self.film()
+        p = maskqc.sample_plan(ms, 5, RATE, total_frames=400, **self.GRID)
+        v = maskqc.judge(p, self.readings(p, ms))
+        self.assertTrue(v["ok"], v["verdict"])
+
+    def test_the_same_film_still_fails_when_one_approved_mask_is_missing(self):
+        """The fix must not buy the pass by blessing points: drop m3 from the render and m3's own
+        interior probes have to fail."""
+        ms = self.film()
+        p = maskqc.sample_plan(ms, 5, RATE, total_frames=400, **self.GRID)
+        without_m3 = [m["tracks"] for m in ms if m["id"] != "m3"]
+        v = maskqc.judge(p, rasterised_readings(p, without_m3, self.W, self.H, self.ACTIVE))
+        self.assertFalse(v["ok"])
+        self.assertFalse(v["moments"]["m3"]["ok"])
+        self.assertTrue(any("not covered on that frame" in f
+                            for f in v["moments"]["m3"]["failures"]),
+                        v["moments"]["m3"]["failures"])
+
+    def test_a_probe_inside_a_neighbours_painted_pixels_still_expects_black(self):
+        """The defect the 2026-09-23 fix was for, re-run through the pixel arithmetic: two subjects
+        in one shot, 0.04 apart, so m1's control_right lands 77 px inside m2. Trading this away for
+        the edge case would be the same false failure in the other direction."""
+        ms = [moment(mid="m1", a=100, b=148, box=(0.12, 0.30, 0.26, 0.40)),
+              moment(mid="m2", a=100, b=148, box=(0.42, 0.30, 0.26, 0.40))]
+        p = maskqc.sample_plan(ms, 5, RATE, **self.GRID)
+        row = self.control_right(p)
+        self.assertTrue(row["expect_masked"])
+        self.assertEqual(row["masked_by"], "m2")
+        self.assertFalse(row["undecided"])
+        v = maskqc.judge(p, self.readings(p, ms))
+        self.assertTrue(v["ok"], v["verdict"])
+
+    def test_an_adjacent_moments_boundary_probe_still_expects_black(self):
+        """The other half of that defect: m1's after_end frame IS m2's first masked frame, and the
+        boundary probe sits at the centre of the box, far from any edge."""
+        ms = [moment(mid="m1", a=100, b=148, box=(0.35, 0.30, 0.25, 0.30)),
+              moment(mid="m2", a=148, b=196, box=(0.33, 0.28, 0.27, 0.32))]
+        p = maskqc.sample_plan(ms, 5, RATE, **self.GRID)
+        after = [r for r in p if r["moment"] == "m1" and r["when"] == "after_end"]
+        self.assertEqual([r["frame"] for r in after], [148])
+        self.assertTrue(all(r["expect_masked"] and not r["undecided"] for r in after))
+        v = maskqc.judge(p, self.readings(p, ms))
+        self.assertTrue(v["ok"], v["verdict"])
+
+    def test_a_mask_one_frame_early_still_fails_with_the_grid_in_hand(self):
+        """Frame 737 has to survive every repair to this module. A neighbour that is not there on
+        the boundary frame cannot excuse a mask that is."""
+        ms = [moment(mid="m1", a=100, b=148, box=(0.35, 0.30, 0.25, 0.30)),
+              moment(mid="m2", a=160, b=196, box=(0.33, 0.28, 0.27, 0.32))]
+        p = maskqc.sample_plan(ms, 5, RATE, **self.GRID)
+        readings = self.readings(p, ms)
+        early = [r for r in p if r["moment"] == "m1" and r["when"] == "before_start"][0]
+        self.assertFalse(early["expect_masked"])
+        self.assertFalse(early["undecided"])
+        readings[maskqc.probe_key(early)] = (64, 512, 512)
+        v = maskqc.judge(p, readings)
+        self.assertFalse(v["ok"])
+        self.assertTrue(any("frame 99" in f for f in v["failures"]), v["failures"])
+
+    def test_a_probe_on_the_outermost_painted_pixel_is_read_but_not_judged(self):
+        """Neither verdict is supportable one pixel from a drawbox edge. MEASURED 2026-09-24: with
+        libx265 -crf 16 the outermost painted pixel reads exactly 64/512/512, while libx264 -crf 12
+        read it up to 18 luma codes off black — so demanding black there fails correct renders and
+        demanding lit fails the ones drawbox painted as told."""
+        ms = [moment(mid="m1", a=100, b=148, box=(0.12, 0.30, 0.26, 0.40)),
+              moment(mid="m2", a=100, b=148, box=(0.40, 0.30, 0.04036, 0.40))]
+        p = maskqc.sample_plan(ms, 5, RATE, **self.GRID)
+        row = self.control_right(p)
+        self.assertEqual(maskqc.point_to_pixels(row["point"], self.ACTIVE, self.W, self.H)[0], 1690)
+        self.assertEqual(maskqc.painted_pixels((0.40, 0.30, 0.04036, 0.40), self.ACTIVE)[1], 1691)
+        self.assertTrue(row["undecided"], row)
+        self.assertTrue(row["expect_masked"], "an undecided row must not read as an open-picture "
+                                              "witness")
+        for reading in ((64, 512, 512), (448, 512, 512)):
+            readings = self.readings(p, ms)
+            readings[maskqc.probe_key(row)] = reading
+            v = maskqc.judge(p, readings)
+            self.assertTrue(v["ok"], v["verdict"])
+            self.assertTrue(v["undecided"] >= 1)
+            self.assertIn("not judged", v["verdict"])
+
+    def test_an_undecided_probe_is_not_a_witness_that_the_picture_was_left_open(self):
+        """The anti-blackout check is the reason control probes exist, and a near-edge point must not
+        be pressed into service as evidence either way: a render that covered the whole picture still
+        has controls nobody approved."""
+        ms = [moment(mid="m1", a=100, b=148, box=(0.12, 0.30, 0.26, 0.40)),
+              moment(mid="m2", a=100, b=148, box=(0.40, 0.30, 0.04036, 0.40))]
+        p = maskqc.sample_plan(ms, 5, RATE, **self.GRID)
+        self.assertTrue(any(r["undecided"] for r in p))
+        readings = {maskqc.probe_key(r): (64, 512, 512) for r in p if r["point"] is not None}
+        v = maskqc.judge(p, readings)
+        self.assertFalse(v["ok"])
+        self.assertTrue(v["whole_frame_blackout"])
+        self.assertTrue(v["controls_witness"] >= 1)
+
+    def test_a_map_with_no_dimensions_falls_back_instead_of_calling_everything_painted(self):
+        """A zero-sized active area through masks.to_pixels is a 1x1 box at the origin, which would
+        mark every probe painted and every control expected-black — the anti-blackout check switched
+        off by bad metadata rather than by a decision."""
+        ms = [moment(mid="m1", a=100, b=148, box=(0.12, 0.30, 0.26, 0.40)),
+              moment(mid="m2", a=100, b=148, box=(0.42, 0.30, 0.26, 0.40))]
+        p = maskqc.sample_plan(ms, 5, RATE, active=(0, 0, 0, 0), width=0, height=0)
+        left = [r for r in p if r["moment"] == "m1" and r["role"] == "control_left"]
+        self.assertTrue(left)
+        self.assertFalse(any(r["expect_masked"] or r["undecided"] for r in left))
+        self.assertIsNone(maskqc._geometry((0, 0, 0, 0), 0, 0))
+
+    def test_without_a_grid_a_point_within_a_pixel_of_an_edge_is_left_undecided(self):
+        """A caller who cannot name the resolution cannot be given a pixel-exact answer, so the band
+        is FALLBACK_EDGE_SLACK wide and those rows go unjudged rather than being asserted. The same
+        four-mask film passes either way."""
+        ms = self.film()
+        p = maskqc.sample_plan(ms, 5, RATE, total_frames=400)
+        # The judged outcome first: this is the assertion that fails on the pre-fix module with the
+        # old signature and no new keys — the regression itself, expressed in what the reviewer ran.
+        v = maskqc.judge(p, self.readings(p, ms))
+        self.assertTrue(v["ok"], v["verdict"])
+        self.assertTrue(v["undecided"] >= 1)
+        self.assertTrue(self.control_right(p)["undecided"])
+
+    def test_the_span_comes_from_the_renderers_own_helper_and_is_half_open(self):
+        """painted_pixels must BE masks.to_pixels, not a second implementation of it: the earlier
+        fix's whole defect was arithmetic that looked equivalent and rounded differently."""
+        for box in self.BOXES + ((0.0, 0.0, 1.0, 1.0), (0.5, 0.5, 0.0001, 0.0001)):
+            px, py, pw, ph = masks.to_pixels(box, self.ACTIVE)
+            self.assertEqual(maskqc.painted_pixels(box, self.ACTIVE),
+                             (px, px + pw, py, py + ph))
+
+    def test_the_three_answers_are_clear_outside_edge_on_the_rim_and_paints_in_the_core(self):
+        """The whole predicate in one place, in pixels: outside the span is uncovered, the rim is
+        undecidable, the core is painted."""
+        box = (0.25, 0.25, 0.5, 0.5)
+        geom = (self.ACTIVE, self.W, self.H)
+        x0, x1, y0, y1 = maskqc.painted_pixels(box, self.ACTIVE)
+        self.assertEqual((x0, x1, y0, y1), (960, 2880, 540, 1620))
+        def at(px, py):
+            """The normalised point whose reading pixel is exactly (px, py) on this grid."""
+            point = (px / float(self.W), py / float(self.H))
+            self.assertEqual(maskqc.point_to_pixels(point, self.ACTIVE, self.W, self.H), (px, py))
+            return maskqc.paints_pixel(point, box, geom)
+        self.assertEqual(at(x0 - 1, 1080), "clear")
+        self.assertEqual(at(x0, 1080), "edge")
+        self.assertEqual(at(x0 + maskqc.EDGE_SLACK_PX - 1, 1080), "edge")
+        self.assertEqual(at(x0 + maskqc.EDGE_SLACK_PX, 1080), "paints")
+        self.assertEqual(at(1920, 1080), "paints")
+        self.assertEqual(at(x1 - maskqc.EDGE_SLACK_PX - 1, 1080), "paints")
+        self.assertEqual(at(x1 - maskqc.EDGE_SLACK_PX, 1080), "edge")
+        self.assertEqual(at(x1 - 1, 1080), "edge")
+        self.assertEqual(at(x1, 1080), "clear")
+        self.assertEqual(at(1920, y1 - 1), "edge")
+        self.assertEqual(at(1920, y1), "clear")
+        self.assertEqual(at(1920, y0 - 1), "clear")
+        self.assertEqual(maskqc.paints_pixel((0.5, 0.5), None, geom), "clear")
+
+    def test_an_approved_blackout_covers_every_pixel_with_no_edge_to_be_near(self):
+        """drawbox paints w=0:h=0 as the whole picture, so a blackout has no rim: a neighbour's
+        control is painted outright, not undecided."""
+        ms = [moment(mid="m1", a=100, b=148, box=(0.3, 0.3, 0.2, 0.2)),
+              moment(mid="m2", a=100, b=148, decision="blackout", escalate=True)]
+        p = maskqc.sample_plan(ms, 5, RATE, **self.GRID)
+        controls = [r for r in p if r["moment"] == "m1" and r["role"].startswith("control")]
+        self.assertTrue(controls)
+        for r in controls:
+            self.assertTrue(r["expect_masked"], r)
+            self.assertFalse(r["undecided"], r)
+            self.assertEqual(r["masked_by"], "m2")
+
+
+class PaintedSpanTests(unittest.TestCase):
+    """What drawbox fills, measured LOSSLESSLY, because the regression was a disagreement about one
+    pixel and a lossy encode cannot settle one pixel.
+
+    ffv1 writes back exactly what the filter wrote, so every number here is drawbox's own. The
+    3840x2160 case is the box from the incident (m3 of the reviewer's film 184): it paints rows
+    766..1158, and row 1159 — the row the gate demanded be black — reads lit."""
+
+    CASES = ((320, 240, (0.1234, 0.2345, 0.3456, 0.4567)),
+             (3840, 2160, (0.29454, 0.35455, 0.33011, 0.18201)))
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.raw, cls.why = {}, ""
+        try:
+            for w, h, box in cls.CASES:
+                active = (w, h, 0, 0)
+                bx, by, bw, bh = masks.to_pixels(box, active)
+                path = os.path.join(cls.tmp, "span_%dx%d.mkv" % (w, h))
+                enc = subprocess.run(
+                    [versions.FFMPEG, "-nostdin", "-hide_banner", "-v", "error", "-y",
+                     "-f", "lavfi", "-i", "color=c=0x30a0d0:s=%dx%d:r=24:d=1" % (w, h),
+                     "-vf", "drawbox=x=%d:y=%d:w=%d:h=%d:color=black:t=fill" % (bx, by, bw, bh),
+                     "-frames:v", "1", "-c:v", "ffv1", "-pix_fmt", "yuv420p10le", path],
+                    capture_output=True, text=True, timeout=300)
+                if enc.returncode != 0:
+                    raise RuntimeError((enc.stderr or "").strip()[:200])
+                dec = subprocess.run(
+                    [versions.FFMPEG, "-nostdin", "-hide_banner", "-v", "error", "-i", path,
+                     "-frames:v", "1", "-an", "-sn", "-pix_fmt", "yuv420p10le", "-f", "rawvideo",
+                     "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+                if dec.returncode != 0:
+                    raise RuntimeError((dec.stderr or "").strip()[:200])
+                cls.raw[(w, h)] = dec.stdout
+        except Exception as e:
+            cls.why = "%s: %s" % (type(e).__name__, e)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        if self.why:
+            self.fail("could not build the lossless fixtures: %s" % self.why)
+
+    def read(self, w, h, points):
+        vals = maskqc.sample_points(self.raw[(w, h)], w, h, points, 10)
+        self.assertIsNotNone(vals, "short raw buffer for %dx%d" % (w, h))
+        return vals
+
+    def test_drawbox_fills_exactly_the_half_open_span_painted_pixels_reports(self):
+        """The authority claim in painted_pixels: x .. x+w-1 of masks.to_pixels, and nothing else."""
+        for w, h, box in self.CASES:
+            active = (w, h, 0, 0)
+            x0, x1, y0, y1 = maskqc.painted_pixels(box, active)
+            cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+            rim = [("first painted column", (x0, cy), True),
+                   ("last painted column", (x1 - 1, cy), True),
+                   ("one column before", (x0 - 1, cy), False),
+                   ("one column after", (x1, cy), False),
+                   ("first painted row", (cx, y0), True),
+                   ("last painted row", (cx, y1 - 1), True),
+                   ("one row above", (cx, y0 - 1), False),
+                   ("one row below", (cx, y1), False)]
+            for (what, point, want), val in zip(rim, self.read(w, h, [p for _n, p, _b in rim])):
+                self.assertEqual(maskqc.is_black(*val), want,
+                                 "%dx%d %s at %s read %s" % (w, h, what, point, val))
+
+    def test_the_row_the_gate_demanded_black_reads_lit_on_a_real_encode(self):
+        """The incident's own numbers. m1's control_right at (0.56435, 0.53646) reads pixel row 1159
+        of a 3840x2160 frame; m3 paints rows 766..1158. The lossy repro read (446, 512, 512) there,
+        and losslessly it is the flat background."""
+        point, active, w, h = (0.56435, 0.53646), (3840, 2160, 0, 0), 3840, 2160
+        px = maskqc.point_to_pixels(point, active, w, h)
+        self.assertEqual(px, (2167, 1159))
+        outside, inside = self.read(w, h, [px, (px[0], px[1] - 1)])
+        self.assertFalse(maskqc.is_black(*outside),
+                         "row 1159 is one row past the mask and must read lit, got %s" % (outside,))
+        self.assertTrue(maskqc.is_black(*inside), "row 1158 is painted, got %s" % (inside,))
+        self.assertEqual(maskqc.paints_pixel(point, self.CASES[1][2], (active, w, h)), "clear")
 
 
 if __name__ == "__main__":

@@ -456,3 +456,67 @@ class TestBoxEndpoint(_Maps):
         if frames:
             self.assertGreaterEqual(min(frames), 0)
             self.assertLess(max(frames), 150)       # shot 0 is [0, 150)
+
+
+class UndoEscapeTests(_Maps):
+    """One moment re-decided by hand after a bulk made every EARLIER bulk permanently unreachable:
+    bulk refused, named force=True as the way past, and the HTTP API had no way to say it. Three
+    rounds of engine fixes could not resolve that, because the missing piece was in the caller."""
+
+    def _apply(self, decision, **pred):
+        return server._bulk_action({"fingerprint": "fp1", "action": "apply",
+                                    "decision": decision, "predicate": pred})[0]
+
+    def _undo(self, force=False):
+        body = {"fingerprint": "fp1", "action": "undo"}
+        if force:
+            body["force"] = True
+        return server._bulk_action(body)[0]
+
+    def _drift(self, mid, decision):
+        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
+        for m in sm["moments"]:
+            if m["id"] == mid:
+                m["decision"], m["decision_source"] = decision, "me"
+        segmap.save(sm, segmap.map_path(self.d, "fp1"))
+
+    def test_a_drifted_moment_no_longer_pins_the_stack_forever(self):
+        self._apply("mute", category="language")
+        self._drift("m1", "skip")
+        first = self._undo()
+        self.assertTrue(first["needs_force"])
+        self.assertGreaterEqual(server.build_state("fp1")["undo_depth"], 1)
+        forced = self._undo(force=True)
+        self.assertGreaterEqual(forced["undone"], 1)
+        self.assertEqual(server.build_state("fp1")["undo_depth"], 0)
+
+    def test_the_app_is_told_when_force_would_help(self):
+        """The refusal carries the count, so a confirm can say how many of his own decisions it is
+        about to overwrite."""
+        self._apply("mute", category="language")
+        self._drift("m1", "skip")
+        self.assertTrue(self._undo()["needs_force"])
+
+    def test_an_ordinary_undo_does_not_ask_for_force(self):
+        self._apply("mute", category="language")
+        got = self._undo()
+        self.assertFalse(got["needs_force"])
+        self.assertEqual(got["undone"], 2)
+
+    def test_the_restored_count_comes_from_the_record_not_from_decided_moments(self):
+        """Diffing decided counts reported 0 restored when three moments went back to `blackout`:
+        restoring to a non-pending value does not change how many moments are decided, so the only
+        case the count could see was a restore to `pending`."""
+        self._apply("blackout", category="nudity")
+        self._apply("skip", category="nudity")
+        got = self._undo()
+        self.assertGreater(got["undone"], 0)
+        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
+        self.assertIn("blackout", [m.get("decision") for m in sm["moments"]])
+
+    def test_the_stack_is_passed_so_the_shadow_check_is_not_inert(self):
+        """Without it bulk's shadow check has nothing to consult on any path in this repo, and an
+        out-of-order undo writes a record's `before` over moments a newer bulk decided."""
+        import inspect
+        src = inspect.getsource(server._bulk_action)
+        self.assertIn("stack=_UNDO.get(fp)", src)

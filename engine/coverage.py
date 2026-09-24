@@ -68,6 +68,22 @@ def _sort_categories(cats):
     return sorted(set(cats), key=lambda c: (_CATEGORY_ORDER.get(c, len(_CATEGORY_ORDER)), str(c)))
 
 
+def _frame_value(moment, key):
+    """PURE. A moment's recorded frame number, or None when the map records none.
+
+    A missing key, a null and an empty string are all "not recorded", and they are kept distinct
+    from 0 because 0 is a real frame — the first one. Every caller here then has to say what absence
+    means instead of inheriting a zero from `or 0`; `moment_span` says what that zero cost.
+
+    A value that is present and not a number still raises, as it always has: that is a broken writer
+    rather than a map with a hole in it, and the dashboard's poll already turns the raise into a
+    reported error instead of a silently wrong strip."""
+    v = moment.get(key)
+    if v is None or v == "":
+        return None
+    return int(v)
+
+
 def total_frames_of(sm):
     """PURE. The film's length in frames, or 0 when the map does not know it yet.
 
@@ -151,23 +167,43 @@ def bin_range(start_frame, end_frame, total_frames, bins):
 def moment_span(moment, total_frames):
     """PURE. One moment's frame range clamped into the film, or None when none of it is in range.
 
-    Three clamps, each deliberate:
+    Four rules, each deliberate:
 
       - end_frame BEFORE start_frame becomes the single frame [start, start + 1), and the moment is
-        not dropped. start_frame is the frame a detector actually fired on, while end_frame is
-        derived (the last contributing sample plus the stride, or the shot bound the moment was
-        propagated to), so a corrupt value is far more likely to be the derived one. Dropping the
-        moment would leave the strip reporting its stretch as unflagged, and an unflagged stretch is
-        exactly what a reviewer reads as "nothing here" — the one lie this instrument cannot afford.
-      - a negative start clamps to 0, and an end past the film clamps to total_frames.
-      - a moment starting at or after the end of the film returns None, because there is no column
-        to draw it in and the last column belongs to real frames. `anomalies` reports it rather than
-        the strip swallowing it."""
+        not dropped — AS LONG AS ITS START IS INSIDE THE FILM, which is the honest form of the
+        promise this docstring used to make unconditionally. start_frame is the frame a detector
+        actually fired on, while end_frame is derived (the last contributing sample plus the stride,
+        or the shot bound the moment was propagated to), so a corrupt value is far more likely to be
+        the derived one. Dropping the moment would leave the strip reporting its stretch as
+        unflagged, and an unflagged stretch is exactly what a reviewer reads as "nothing here" — the
+        one lie this instrument cannot afford.
+      - a negative start clamps to 0, and an end past the film clamps to total_frames, so a moment
+        STRADDLING either edge keeps the part of it the film actually has.
+      - a moment with no frame inside [0, total_frames) returns None: one starting at or after the
+        end of the film, and one whose whole range lies before frame 0. There is no column to draw
+        either in, and painting them onto the last or first column would claim coverage over real
+        frames nothing ever fired on. That is the mirror lie, and it is the worse of the two, because
+        a false gap only wastes scrubbing while fabricated coverage removes a stretch from the review
+        list entirely. `anomalies` reports the drop rather than the strip swallowing it.
+      - a missing or null start_frame returns None. INCIDENT (found by review 2026-09-23): this was
+        `int(moment.get("start_frame") or 0)`, which read "no start frame recorded" as "frame 0" and
+        was the only silent path in this module that ADDED coverage. On a 1000-frame film a moment
+        with no start key and end_frame 500 marked the first five of ten columns, DELETED the head
+        gap from `gaps`, put covered_fraction at 0.5 and left `anomalies` returning a clean bill of
+        health — so it deleted a finding over exactly the head-of-film stretch this module names as
+        one of the two likeliest places a real miss hides. A null END frame was never silent (the
+        b <= a clamp catches it and `anomalies` says so), and that asymmetry was the tell. No writer
+        in this repo can produce it, but hand-written and migrated maps reach this module and the
+        tests accommodate them elsewhere."""
     total = max(0, int(total_frames))
     if total <= 0:
         return None
-    a = int(moment.get("start_frame") or 0)
-    b = int(moment.get("end_frame") or 0)
+    a = _frame_value(moment, "start_frame")
+    if a is None:
+        return None
+    b = _frame_value(moment, "end_frame")
+    if b is None:
+        b = 0
     if b <= a:
         b = a + 1
     a = max(0, a)
@@ -282,6 +318,17 @@ def gaps(sm, rate=None, min_seconds=DEFAULT_MIN_GAP_SECONDS):
     answer and an important one: it means either the film is clean or Pass 1 found nothing in it, the
     two cases are indistinguishable from here, and only scrubbing separates them.
 
+    THE WHOLE-FILM GAP IS NEVER FILTERED BY `min_seconds`, the same exemption an unusable rate gets.
+    INCIDENT (found by review 2026-09-23): it was filtered like any other hole, so a film shorter
+    than the 60 s floor came back as [] — no unflagged stretches at all — while `density` still
+    reported largest_gap_frames as the whole film and `anomalies` still said "no moments at all", and
+    the module contradicted itself across its own three surfaces. The cutover is 1439 frames
+    (60.018 s) at 24000/1001, so the 400-frame test clip that `frames_for_bin` names in its own
+    docstring sat under it; the dashboard reaches this through the default at server.py:174 and the
+    app hides the gap row entirely on an empty list, so on short clips the loudest finding this
+    module can make was drawn as nothing at all. The floor exists to keep the ordinary spacing
+    BETWEEN moments out of the list, and a film with nothing flagged in it has no such spacing.
+
     `rate` defaults to the map's own media.rate. When the rate is unusable, every `seconds` is None
     and `min_seconds` is NOT applied — the gaps are still returned, unfiltered and undated, because a
     list of stretches without durations is useful and an empty list would read as "no gaps", which is
@@ -306,7 +353,12 @@ def gaps(sm, rate=None, min_seconds=DEFAULT_MIN_GAP_SECONDS):
     out = []
     for a, b in holes:
         seconds = timing.frames_to_seconds(b - a, r)
-        if seconds is not None and min_seconds is not None and seconds < float(min_seconds):
+        # A hole spanning [0, total) means nothing was flagged anywhere in the film, which is the one
+        # gap this module promises unconditionally. Everything narrower is ordinary spacing and the
+        # floor still applies to it, even on a short film.
+        whole_film = (a == 0 and b == total)
+        if (not whole_film and seconds is not None and min_seconds is not None
+                and seconds < float(min_seconds)):
             continue
         out.append({"start_frame": a, "end_frame": b, "frames": b - a,
                     "seconds": None if seconds is None else round(seconds, 3)})
@@ -363,7 +415,17 @@ def anomalies(sm):
     that merely looks slightly different from the one it should be.
 
     "No moments at all" is listed here too, and it is not an error. It is the finding with the
-    highest consequence in the module: it means the whole film is one gap."""
+    highest consequence in the module: it means the whole film is one gap.
+
+    EVERY PER-MOMENT LINE IS DERIVED FROM `moment_span`'s ACTUAL RETURN. INCIDENT (found by review
+    2026-09-23): the lines were re-decided here from the raw frame numbers with independent `if`s, so
+    they described clamps that had not happened. A moment at -300..-100 is DROPPED by the strip —
+    the inverted-range fix runs before the negative clamp, so its end lands at 0 and nothing is drawn
+    — and this function reported it as "clamped to frame 0", a claim of coverage at the head of the
+    film, which is the one place a false claim of coverage costs most. An inverted moment starting
+    past the end printed "so it still marks the strip" and "it has no column and is not drawn" about
+    itself on consecutive lines. This is the module's only honest-reporting surface for a malformed
+    map, so a line that mis-describes the outcome defeats the reason it exists."""
     out = []
     total = total_frames_of(sm)
     moments = sm.get("moments") or []
@@ -376,19 +438,43 @@ def anomalies(sm):
         out.append("no moments at all: the whole film is one gap. That is a finding about Pass 1 "
                    "or about the film, not an empty result")
 
+    # With no runtime there is no strip at all, so every moment would earn the same "not drawn" line
+    # and a map with 200 moments would bury the one line above that explains why. The per-moment pass
+    # only runs when there is a strip to be honest about.
+    if total <= 0:
+        return out
+
     for m in moments:
         mid = m.get("id") or "?"
-        a = int(m.get("start_frame") or 0)
-        b = int(m.get("end_frame") or 0)
-        if b <= a:
+        a = _frame_value(m, "start_frame")
+        b = _frame_value(m, "end_frame")
+        span = moment_span(m, total)
+
+        if a is None:
+            out.append("moment %s has no start_frame, so there is no frame to draw it at — it is "
+                       "not drawn and its stretch will read as unflagged" % mid)
+            continue
+        if span is None:
+            # The only two ways to lose a moment with a recorded start: it begins at or after the
+            # end of the film, or its whole range lies before frame 0. A start inside the film
+            # always survives, because b is clamped to at least a + 1.
+            if a >= total:
+                out.append("moment %s starts at %d, past the film's %d frames — it has no column "
+                           "and is not drawn" % (mid, a, total))
+            else:
+                out.append("moment %s runs from %d to %d, entirely before the film — it has no "
+                           "column and is not drawn" % (mid, a, 0 if b is None else b))
+            continue
+
+        if b is None:
+            out.append("moment %s has no end_frame — drawn as the single frame %d, the one frame "
+                       "its start is known to cover" % (mid, span[0]))
+        elif b <= a:
             out.append("moment %s ends at %d before it starts at %d — clamped to the single frame "
-                       "%d so it still marks the strip" % (mid, b, a, a))
+                       "%d so it still marks the strip" % (mid, b, a, span[0]))
         if a < 0:
             out.append("moment %s starts at %d, before the film — clamped to frame 0" % (mid, a))
-        if total > 0 and a >= total:
-            out.append("moment %s starts at %d, past the film's %d frames — it has no column and "
-                       "is not drawn" % (mid, a, total))
-        elif total > 0 and b > total:
+        if b is not None and b > total:
             out.append("moment %s ends at %d, past the film's %d frames — clamped to the end"
                        % (mid, b, total))
     return out

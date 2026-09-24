@@ -35,6 +35,8 @@ final class AppStore: ObservableObject {
     @Published var bulkPreviewResult: BulkPreviewDTO?
     @Published var editing: MomentDTO?
     @Published var addingFilm = false
+    /// Set when an undo restored what it could and held back moments Adam decided again himself.
+    @Published var undoNeedsForce: String?
     @Published var addingAt: (Int, Int)?
 
     var undoAvailable: Int { state.undo_depth ?? 0 }
@@ -173,10 +175,15 @@ final class AppStore: ObservableObject {
         await refresh()
     }
 
-    func bulkUndo() async {
+    func bulkUndo(force: Bool = false) async {
         guard let film = state.selected else { return }
-        _ = await postJSON("/api/bulk", ["fingerprint": film, "action": "undo"],
-                           as: BulkResultDTO.self)
+        var body: [String: Any] = ["fingerprint": film, "action": "undo"]
+        if force { body["force"] = true }
+        let r = await postJSON("/api/bulk", body, as: BulkResultDTO.self)
+        // The engine's own sentence, shown verbatim. It already names how many were held back and
+        // why, and rewording it here would be a second description of the same fact that could
+        // drift from the first.
+        undoNeedsForce = (r?.needs_force == true) ? (r?.message ?? "some decisions were kept") : nil
         await refresh()
     }
 

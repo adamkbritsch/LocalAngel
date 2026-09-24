@@ -547,12 +547,39 @@ def _bulk_action(body):
             # place rather than popping it, because the stack doubles as the log of what the pass
             # did to the film -- so nothing is removed here either.
             record = rows[0]
-            before = _decided_count(sm)
-            ok, reason = bulk.undo(sm, record)
+            # The record's OWN running total, not a count of decided moments. Diffing decided
+            # counts reported 0 restored when three moments went back to `blackout`: restoring a
+            # decision to a non-pending value does not change how many moments are decided, so the
+            # only case the count could see was a restore to `pending`. The UI showed "undone 0"
+            # for an undo that had just put three decisions back.
+            before = int(record.get("restored") or 0)
+            # THE STACK GOES IN. Without it bulk's shadow check has nothing to consult and is inert
+            # on every path in this repo — an undo out of order then writes a record's `before` over
+            # moments a NEWER, un-undone bulk decided, which is a lie about moments nobody was asked
+            # about. undoable() already guarantees rows[0] is the newest outstanding record, so this
+            # is belt as well as braces; it is passed because the day somebody adds an "undo this
+            # specific action" affordance, the stack-free path corrupts silently.
+            #
+            # AND FORCE IS REACHABLE. bulk refuses a moment that was decided again after the bulk
+            # and names force=True as the way past — and the API had no way to say it, so one
+            # re-decided moment pinned every earlier bulk out of reach for good. The app asks first:
+            # the refusal carries the count, so the confirm can say how many of his own decisions it
+            # is about to overwrite.
+            ok, reason = bulk.undo(sm, record, force=bool(body.get("force")),
+                                   stack=_UNDO.get(fp))
+            restored = max(0, int(record.get("restored") or 0) - before)
+            # `needs_force` is computed from the reason whether or not the call reported ok, because
+            # a PARTIAL undo — some entries restored, one held back by drift — comes back ok with a
+            # sentence naming force=True. That is exactly the case the app must be able to offer to
+            # push through, and the one that pinned every earlier bulk out of reach when it could
+            # not. A BLOCK is different and deliberately has no escape: force does not override it,
+            # so the reason names the newer action to step back first instead.
+            payload = {"undone": restored, "message": reason or "",
+                       "needs_force": "force=True" in (reason or "")}
             if not ok:
-                return {"undone": 0, "message": reason}, 200
+                return payload, 200
             segmap.save(sm, path)
-            return {"undone": abs(_decided_count(sm) - before), "message": reason or ""}, 200
+            return payload, 200
 
         pred = body.get("predicate") or {}
         # An EMPTY predicate selects nothing rather than everything. bulk.select enforces this too;

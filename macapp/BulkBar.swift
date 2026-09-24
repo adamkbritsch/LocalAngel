@@ -30,6 +30,11 @@ struct BulkResultDTO: Decodable {
     var undo_token: String?
     var undone: Int?
     var message: String?
+    /// The engine restored what it safely could and held back moments that were decided again
+    /// AFTER the bulk. Pushing past overwrites those — decisions Adam made himself — so the app
+    /// asks first and shows his own words back to him. It is never offered for a BLOCK: a newer
+    /// bulk that has not been stepped back has no escape but stepping it back.
+    var needs_force: Bool?
 }
 
 struct BulkBar: View {
@@ -76,7 +81,21 @@ struct BulkBar: View {
                 Spacer()
 
                 // Hidden, not greyed: an undo control with nothing to undo is noise.
-                if store.undoAvailable > 0 {
+                if let ask = store.undoNeedsForce {
+                    HStack(spacing: 5) {
+                        Image(systemName: "exclamationmark.triangle").font(.system(size: 9))
+                        Text(ask).font(.system(size: 10)).lineLimit(2)
+                    }
+                    .foregroundStyle(DS.fault)
+                    Button {
+                        Task { await store.bulkUndo(force: true) }
+                    } label: { Text("undo anyway").font(.system(size: 10, weight: .semibold)) }
+                        .buttonStyle(SteelButtonStyle(lit: true))
+                    Button { store.undoNeedsForce = nil } label: {
+                        Text("keep them").font(.system(size: 10))
+                    }
+                    .buttonStyle(SteelButtonStyle(lit: false))
+                } else if store.undoAvailable > 0 {
                     Button {
                         Task { await store.bulkUndo() }
                     } label: {

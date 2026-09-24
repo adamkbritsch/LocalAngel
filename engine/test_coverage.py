@@ -180,6 +180,23 @@ class MomentSpanTests(unittest.TestCase):
     def test_a_film_of_no_length_has_no_spans(self):
         self.assertIsNone(coverage.moment_span(mom("m1", 0, 100), 0))
 
+    def test_a_moment_with_no_start_frame_has_no_span_rather_than_one_at_frame_zero(self):
+        """`int(m.get("start_frame") or 0)` read a missing or null key as frame 0, which painted the
+        strip from the head of the film — the only silent path in this module that ADDED coverage."""
+        missing = mom("m1", 0, 500)
+        del missing["start_frame"]
+        self.assertIsNone(coverage.moment_span(missing, 1000))
+        null = mom("m2", 0, 500)
+        null["start_frame"] = None
+        self.assertIsNone(coverage.moment_span(null, 1000))
+
+    def test_a_moment_with_no_end_frame_is_still_drawn_at_its_start(self):
+        """The start frame is the one a detector actually fired on, so a map missing only the derived
+        bound keeps its single frame rather than vanishing from the strip."""
+        m = mom("m1", 400, 500)
+        m["end_frame"] = None
+        self.assertEqual(coverage.moment_span(m, 1000), (400, 401))
+
 
 class FlaggedSpanTests(unittest.TestCase):
     def test_overlapping_moments_merge_into_one_span(self):
@@ -257,11 +274,17 @@ class StripShapeTests(unittest.TestCase):
 class StripContentTests(unittest.TestCase):
     def test_max_severity_is_the_worst_moment_in_the_column(self):
         """The strip's brightness is severity. Averaging would let a severity-5 finding disappear
-        behind three mild ones in the same column."""
-        sm = film(total_frames=1000, moments=[mom("m1", 100, 150, severity=2),
-                                              mom("m2", 120, 180, severity=5)])
+        behind three mild ones in the same column.
+
+        The WORST moment is listed first on purpose. With it listed last this test passed under
+        plain last-wins assignment too — `row["max_severity"] = severity` left all 81 tests green
+        (measured 2026-09-23), while a column holding a severity-5 finding followed by a milder one
+        drew dim and read as mild."""
+        sm = film(total_frames=1000, moments=[mom("m1", 100, 150, severity=5),
+                                              mom("m2", 120, 180, severity=2)])
         rows = coverage.strip(sm, 10)
         self.assertEqual(rows[1]["max_severity"], 5)
+        self.assertEqual(coverage.text_strip(rows), ".5........")
 
     def test_decided_and_pending_are_counted_separately(self):
         """The review screen needs 'work left here' per column, not just 'something here'."""
@@ -314,6 +337,18 @@ class StripContentTests(unittest.TestCase):
         rows = coverage.strip(film(total_frames=1000, moments=[mom("m1", 1200, 1300)]), 10)
         self.assertTrue(all(r["empty"] for r in rows))
 
+    def test_a_moment_with_no_start_frame_fabricates_no_coverage_at_the_head_of_the_film(self):
+        """A null start used to mark the first five columns, DELETE the head gap from gaps() and put
+        covered_fraction at 0.5 — and the head is one of the two places a real miss likeliest hides.
+        """
+        m = mom("m1", 0, 500)
+        m["start_frame"] = None
+        sm = film(total_frames=1000, moments=[m])
+        self.assertTrue(all(r["empty"] for r in coverage.strip(sm, 10)))
+        self.assertEqual([(g["start_frame"], g["end_frame"])
+                          for g in coverage.gaps(sm, "24/1", 0.0)], [(0, 1000)])
+        self.assertEqual(coverage.density(sm, "24/1")["covered_fraction"], 0.0)
+
 
 class GapTests(unittest.TestCase):
     def test_the_head_of_the_film_is_a_gap(self):
@@ -341,6 +376,27 @@ class GapTests(unittest.TestCase):
         found = coverage.gaps(film(), RATE, min_seconds=60.0)
         self.assertEqual(len(found), 1)
         self.assertEqual((found[0]["start_frame"], found[0]["end_frame"]), (0, TOTAL))
+
+    def test_a_film_shorter_than_the_reporting_floor_still_reports_its_whole_film_gap(self):
+        """The 60 s floor was applied to the whole-film gap too, so a 400-frame clip with nothing
+        flagged reported NO unflagged stretches while density called the whole film one gap."""
+        sm = film(total_frames=400, moments=[])
+        found = coverage.gaps(sm, RATE)
+        self.assertEqual([(g["start_frame"], g["end_frame"]) for g in found], [(0, 400)])
+        self.assertLess(found[0]["seconds"], 60.0)
+
+    def test_the_whole_film_gap_survives_the_floor_in_the_shape_the_dashboard_calls_it(self):
+        """server.py passes a float fps and takes the default floor, and the app hides the gap row
+        entirely on an empty list, so the module's loudest finding was invisible on short clips."""
+        sm = film(total_frames=400, moments=[])
+        found = coverage.gaps(sm, 24000.0 / 1001.0)
+        self.assertEqual([(g["start_frame"], g["end_frame"]) for g in found], [(0, 400)])
+
+    def test_the_floor_still_filters_an_ordinary_short_gap_on_a_short_film(self):
+        """The exemption covers the whole-film gap only. Widening it to 'never filter a short film'
+        would put the ordinary spacing between moments back in the list, which points nowhere."""
+        sm = film(total_frames=400, moments=[mom("m1", 100, 110)])
+        self.assertEqual(coverage.gaps(sm, RATE), [])
 
     def test_gaps_are_ranked_longest_first(self):
         """Review time is the scarce resource; the top of the list is where an hour of scrubbing
@@ -510,6 +566,72 @@ class AnomalyTests(unittest.TestCase):
                                         moments=[mom("m1", 0, 100)]))
         self.assertEqual(len(found), 1)
         self.assertIn("total_frames", found[0])
+
+    def test_an_unknown_length_is_reported_once_and_not_again_per_moment(self):
+        """Nothing is drawn at all without a runtime, so every moment would earn the same line and
+        bury the one line that explains why."""
+        found = coverage.anomalies(film(total_frames=None, duration_s=None,
+                                        moments=[mom("m1", 500, 100), mom("m2", -5, -2)]))
+        self.assertEqual(len(found), 1)
+        self.assertIn("total_frames", found[0])
+
+    def test_a_moment_with_no_start_frame_is_reported_rather_than_read_as_frame_zero(self):
+        """A missing start used to hand back a clean bill of health while painting the head of the
+        film. anomalies is the only surface that can say the moment was not drawn."""
+        m = mom("m1", 0, 500)
+        del m["start_frame"]
+        found = coverage.anomalies(film(total_frames=1000, moments=[m]))
+        self.assertEqual(len(found), 1)
+        self.assertIn("no start_frame", found[0])
+        self.assertIn("not drawn", found[0])
+
+    def test_a_moment_with_no_end_frame_is_not_reported_as_ending_at_frame_zero(self):
+        """It used to read 'ends at 0', a number the map never recorded. The diagnostic channel is
+        the one surface that cannot afford to describe something that did not happen."""
+        m = mom("m4", 400, 500)
+        m["end_frame"] = None
+        found = coverage.anomalies(film(total_frames=1000, moments=[m]))
+        self.assertEqual(len(found), 1)
+        self.assertIn("no end_frame", found[0])
+        self.assertNotIn("ends at 0", found[0])
+
+    def test_a_moment_entirely_before_the_film_is_reported_as_undrawn_not_clamped_to_zero(self):
+        """It said 'clamped to frame 0' for a moment the strip drops: a false claim of coverage at
+        the head, which is the one place a false claim of coverage costs most."""
+        sm = film(total_frames=1000, moments=[mom("m5", -300, -100)])
+        self.assertIsNone(coverage.moment_span(sm["moments"][0], 1000))
+        found = coverage.anomalies(sm)
+        self.assertEqual(len(found), 1)
+        self.assertIn("not drawn", found[0])
+        self.assertNotIn("clamped", found[0])
+
+    def test_an_inverted_moment_before_the_film_is_reported_once_as_undrawn(self):
+        """start -1 end -5 printed two clamps, neither of which happened: the inversion fix runs
+        before the negative clamp, so the moment is dropped and nothing said so."""
+        sm = film(total_frames=1000, moments=[mom("m2", -1, -5)])
+        self.assertIsNone(coverage.moment_span(sm["moments"][0], 1000))
+        found = coverage.anomalies(sm)
+        self.assertEqual(len(found), 1)
+        self.assertIn("not drawn", found[0])
+        self.assertNotIn("marks the strip", found[0])
+
+    def test_an_inverted_moment_past_the_end_is_not_reported_as_marking_the_strip(self):
+        """It printed 'so it still marks the strip' and 'it has no column and is not drawn' about
+        the same moment, one line after the other."""
+        found = coverage.anomalies(film(total_frames=1000, moments=[mom("m6", 1200, 100)]))
+        self.assertEqual(len(found), 1)
+        self.assertIn("not drawn", found[0])
+        self.assertNotIn("marks the strip", found[0])
+
+    def test_a_moment_straddling_the_head_is_reported_as_clamped_and_is_really_drawn(self):
+        """The real clamps have to survive the fix that stopped inventing the fake ones: this moment
+        is drawn from frame 0, and the message says so truthfully."""
+        sm = film(total_frames=1000, moments=[mom("m3", -50, 100)])
+        self.assertEqual(coverage.moment_span(sm["moments"][0], 1000), (0, 100))
+        found = coverage.anomalies(sm)
+        self.assertEqual(len(found), 1)
+        self.assertIn("clamped to frame 0", found[0])
+        self.assertEqual([r["index"] for r in coverage.strip(sm, 10) if not r["empty"]], [0])
 
 
 class TextStripTests(unittest.TestCase):
