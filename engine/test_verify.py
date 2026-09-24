@@ -446,3 +446,24 @@ class JudgingCliTests(unittest.TestCase):
         cov = verify.coverage(verify.load_labels(self.store), ["pos_film"])
         self.assertEqual(cov["BUTTOCKS_EXPOSED"]["sets"], 1)
         self.assertEqual(cov["BUTTOCKS_EXPOSED"]["true"], 1)
+
+    def test_a_concept_is_not_filtered_out_by_a_list_of_nudity_labels(self):
+        """JUDGED_LABELS says which of NudeNet's eighteen are worth a person's time. It has nothing to
+        say about `gore`, which is a concept, and filtering on it alone dropped a proposals file's only
+        label — or worse, kept the nudity labels in a mixed file and lost the gore silently."""
+        import json as _json
+        mixed = os.path.join(self.set_dir, "proposals.json")
+        with open(mixed, "w") as fh:
+            _json.dump({"detections": [
+                {"frame": 0, "label": "gore", "score": 0.7, "box": [0, 0, 1, 1]},
+                {"frame": 60, "label": "gore", "score": 0.6, "box": [0, 0, 1, 1]},
+                {"frame": 120, "label": "BUTTOCKS_EXPOSED", "score": 0.5, "box": [0, 0, 1, 1]},
+                {"frame": 180, "label": "FACE_FEMALE", "score": 0.9, "box": [0, 0, 1, 1]}]}, fh)
+        out = os.path.join(self.tmp, "mixed")
+        rc = verify.main(["sheet", self.set_dir, "--source", "proposals.json", "--out", out,
+                          "--per-label", "2"])
+        self.assertEqual(rc, 0)
+        made = sorted(n for n in os.listdir(out) if n.endswith(".jpg"))
+        self.assertIn("sheet_pos_film_gore.jpg", made)
+        self.assertIn("sheet_pos_film_BUTTOCKS_EXPOSED.jpg", made)
+        self.assertNotIn("sheet_pos_film_FACE_FEMALE.jpg", made)

@@ -418,7 +418,14 @@ def main(argv=None):
         out_dir = a.out or a.set_dir
         labels = a.label or labels_in(a.set_dir, a.source)
         if not a.label and not a.all_labels:
-            labels = [lb for lb in labels if lb in JUDGED_LABELS] or labels
+            # DROP A LABEL ONLY IF IT IS A DETECTOR LABEL NOT WORTH JUDGING. Filtering to
+            # JUDGED_LABELS alone was wrong in two directions at once: a proposals file carrying
+            # `gore` was emptied and only restored by a fallback, and a file carrying `gore` beside a
+            # nudity label lost the gore silently. A concept is not a NudeNet label and this list has
+            # nothing to say about it.
+            import nudity_labels
+            labels = [lb for lb in labels
+                      if lb in JUDGED_LABELS or lb not in nudity_labels.ORDER]
         if not labels:
             print("no candidates in %s/%s" % (a.set_dir, a.source))
             return 1

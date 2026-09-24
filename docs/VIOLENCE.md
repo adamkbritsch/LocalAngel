@@ -180,20 +180,26 @@ person who has seen the films, and it costs him a sentence.
 AUC is under 0.70**, in those words, because that is the failure zero-shot prompting hid. Two changes
 are needed before the first run, and the first is a defect rather than an improvement:
 
-1. **`train_probe` can only train on ONE film.** It takes a single `--map` and a single
-   `--embeddings`, so its 20-positive floor has to be met inside one title and the AUC it reports is
-   measured *within* that title — which is exactly the number this repo distrusts everywhere else.
-   `floors.judged_support` refuses to place a floor from fewer than three titles because "forty
-   judgements from one film measure that film"; `linearhead.grouped_folds` and
-   `grouped_cross_val_auc` exist for the same reason and `train_probe.main` calls the **ungrouped**
-   `cross_val_auc`, because with one film there are no groups to form. So a probe trained today could
-   clear 0.70 and be a detector for one film's grade, lighting and cast.
+1. **`train_probe` could only train on ONE film — fixed, with the fix measured.** It took a single
+   `--map` and a single `--embeddings`, so its 20-positive floor had to be met inside one title and the
+   AUC it reported was measured *within* that title — exactly the number this repo distrusts everywhere
+   else. `floors.judged_support` refuses to place a floor from fewer than three titles because "forty
+   judgements from one film measure that film"; `linearhead.grouped_folds` and `grouped_cross_val_auc`
+   exist for the same reason, and `train_probe.main` called the **ungrouped** `cross_val_auc` because
+   with one film there are no groups to form.
 
-   The fix is a repeatable `--film MAP:EMBEDDINGS` argument: concatenate the rows, carry the
-   fingerprint as the group, and call `grouped_cross_val_auc`. It is about forty lines and it is the
-   difference between a measurement and a self-portrait. I have not written it — nothing here can run
-   numpy or produce embeddings, so it would be untested code in the one place where the number it
-   produces is the whole point.
+   It now takes a repeatable `--film MAP EMBEDDINGS`, groups the rows by **fingerprint** (a rename on
+   the NAS must not look like a different film), holds whole titles out, and refuses to save below
+   `MIN_TITLES = 3` — the same floor the nudity side already states, as a visible flag rather than a
+   hidden constant.
+
+   **What that catches, measured on a synthetic case built for it:** three films whose positives differ
+   from their negatives along a *different* axis each — a signal learnable inside a title and worthless
+   outside it. Random frame folds report **AUC 1.000**. Whole titles held out report **0.500**. The old
+   code would have saved that head and Pass 1 would have run it on every film in the library. The new
+   code exits 1 and saves nothing.
+
+   `train_probe` had no tests at all before this, which is how the single-film limit went unnoticed.
 
 2. **Embed person crops as well as whole frames.** §3a. `worker/lib/persons.py` already finds people
    at native resolution and `frames.py` already writes a native-resolution detail stream; embedding
