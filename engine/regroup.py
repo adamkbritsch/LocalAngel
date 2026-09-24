@@ -23,10 +23,16 @@ A PROFILE DECISION IS NOT REVIEW. carry_decisions already skips them — the pro
 every derivation, and carrying a stale one would keep a moment marked "doesn't count" after a tier
 change that made it count — so they never appear in the dropped count either.
 
-WHAT IT DOES NOT DO: language moments are not re-derived here. They come from the ASR transcript and
-the lexicon, which this tool does not load, so they are carried through untouched. Saying so is
-better than silently dropping them, which is what an earlier draft that rebuilt `moments` wholesale
-would have done.
+LANGUAGE IS RE-DERIVED TOO, from the cached transcript. An earlier version carried language moments
+through untouched on the grounds that this tool did not load the transcript or the lexicon — which
+was true and was the wrong shape of answer, because transcript.json sits in the same work directory
+as detections.json and re-reading it costs no inference either. It mattered on the first real film:
+the single flagged word's mute span was 15.2 seconds because of a DTW mis-alignment, the cap that
+fixes it landed in asr.py, and without this the only way to apply it to a map already on disk was to
+re-transcribe.
+
+A transcript that cannot be read leaves the existing language moments alone rather than dropping
+them, and says so. Losing a reviewed mute to a missing file would be the expensive direction.
 """
 
 import argparse
@@ -58,7 +64,86 @@ def cached_detections(work_dir):
     return doc, "ok"
 
 
-def rederive(sm, doc, cal=None, tier=None):
+def rederive_shots(sm, work_dir):
+    """(shots, reason). Re-derive the shot list from the cached scene scores.
+
+    SHOTS COME FROM A CACHED FILE TOO, and leaving them out of this tool was a hole in its own
+    guarantee. cuts.txt holds every frame's scene score — 75,860 of them for a 52-minute film — so
+    re-thresholding costs no decode and no inference, which is exactly the promise the module
+    docstring makes about moments.
+
+    It mattered immediately. natural_threshold was fixed on 2026-09-24 after it declared that film
+    to have 2 cuts and 3 shots; without this, the only way to apply that fix to a map already on
+    disk was to re-scan the film — 33 GB and an hour and a half to re-read numbers already
+    sitting next to it."""
+    import shots as shots_mod
+    import timing
+    path = os.path.join(work_dir, "cuts.txt")
+    if not os.path.exists(path):
+        return None, "no cached scene scores at %s" % path
+    media = sm.get("media") or {}
+    rate = timing.parse_rate(media.get("rate"))
+    if rate is None:
+        return None, "the map has no usable frame rate"
+    total = int(media.get("total_frames") or 0)
+    if total <= 0:
+        return None, "the map has no frame count"
+    try:
+        with open(path) as fh:
+            text = fh.read()
+    except OSError as e:
+        return None, "unreadable scene scores: %s" % e
+    # The time base the scan wrote with. metadata=print emits an integer pts against the stream's
+    # own base, and 1/1000 is what the extract stage uses.
+    cuts = shots_mod.parse_cuts(text, rate, __import__("fractions").Fraction(1, 1000))
+    if not cuts:
+        return None, "no scene scores parsed"
+    threshold = shots_mod.natural_threshold([sc for _f, sc in cuts])
+    frames = shots_mod.shot_cuts(cuts, threshold)
+    out = shots_mod.shots_from_cuts(frames, total)
+    return out, ("%d shot(s) at threshold %.3f, from %d cached score(s)"
+                 % (len(out), threshold, len(cuts)))
+
+
+def rederive_language(sm, work_dir, tier=None):
+    """(moments, reason). Language moments rebuilt from the cached transcript and the live lexicon.
+
+    None means "leave what is there": a missing or unreadable transcript must not silently delete
+    mutes somebody has already reviewed."""
+    import asr
+    import lexicon
+    import moments as moments_mod
+    import timing
+    path = os.path.join(work_dir, "transcript.json")
+    if not os.path.exists(path):
+        return None, "no cached transcript at %s" % path
+    try:
+        with open(path) as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError) as e:
+        return None, "unreadable transcript: %s" % e
+    media = sm.get("media") or {}
+    rate = timing.parse_rate(media.get("rate"))
+    if rate is None:
+        return None, "the map has no usable frame rate"
+    doc, dropped, phrases = asr.drop_hallucinated_loops(doc)
+    words = asr.words_from_tokens(asr.parse_tokens(doc))
+    if not words:
+        return None, "the transcript carries no timed words"
+    lx, lwhy = lexicon.load(os.path.expanduser("~/.discretion/lexicon.json"))
+    flagged = lx.flagged(words, tier or sm.get("tier") or "PG")
+    shots = [tuple(x) for x in (sm.get("shots") or [])] or [(0, int(media.get("total_frames") or 1))]
+    out = moments_mod.language_moments(flagged, rate, shots)
+    why = ("%d word(s), %d flagged, %d moment(s); lexicon %s" % (len(words), len(flagged), len(out), lwhy))
+    if dropped:
+        why += "; dropped %d looped segment(s)" % dropped
+    over = asr.over_long_words(words)
+    if over:
+        why += "; %d word(s) had impossible timing and were capped" % len(over)
+    return out, why
+
+
+def rederive(sm, doc, cal=None, tier=None, language_rederived=False):
     """PURE. (moments, stats). The film's VISUAL moments re-derived, with decisions carried.
 
     Language moments are passed through untouched — they are derived from the transcript and the
@@ -92,6 +177,7 @@ def rederive(sm, doc, cal=None, tier=None):
         "visual_before": len(old_visual),
         "visual_after": len(vis),
         "language_kept": len(language),
+        "language_rederived": bool(language_rederived),
         "decisions_carried": carried,
         "decisions_dropped": dropped,
         "gating_before": _gating(old_visual),
@@ -112,7 +198,10 @@ def format_stats(stats, label_delta=None):
         "tier %s" % stats["tier"],
         "  visual moments      %4d -> %4d" % (stats["visual_before"], stats["visual_after"]),
         "  needing a decision  %4d -> %4d" % (stats["gating_before"], stats["gating_after"]),
-        "  language moments    %4d (carried through, not re-derived)" % stats["language_kept"],
+        "  language moments    %4d (%s)" % (
+            stats["language_kept"],
+            "re-derived from the cached transcript" if stats.get("language_rederived")
+            else "carried through, not re-derived"),
         "  decisions carried   %4d" % stats["decisions_carried"],
         "  decisions LOST      %4d" % stats["decisions_dropped"],
     ]
@@ -142,6 +231,10 @@ def main(argv=None):
     ap.add_argument("--tier", default=None, choices=["G", "PG", "PG-13"],
                     help="re-derive at a different tier (default: the map's own)")
     ap.add_argument("--state-dir", default=os.path.expanduser("~/.discretion"))
+    ap.add_argument("--relang", action="store_true",
+                    help="re-derive language moments from the cached transcript as well")
+    ap.add_argument("--reshot", action="store_true",
+                    help="re-derive the shot list from the cached scene scores as well")
     ap.add_argument("--no-calibration", action="store_true",
                     help="use the built-in floors even if a calibration exists")
     ap.add_argument("--max-dropped", type=int, default=DEFAULT_MAX_DROPPED,
@@ -163,8 +256,27 @@ def main(argv=None):
         cal, cwhy = calibration.load(calibration.calibration_path(a.state_dir))
         print(calibration.summary(cal) if cal else cwhy)
 
+    if a.reshot:
+        sh, why = rederive_shots(sm, a.work_dir)
+        if sh is None:
+            print("shots: %s" % why)
+        else:
+            print("shots: %d -> %d (%s)" % (len(sm.get("shots") or []), len(sh), why))
+            sm["shots"] = [list(x) for x in sh]
+
+    if a.relang:
+        lang, lwhy = rederive_language(sm, a.work_dir, a.tier)
+        print("language: %s" % lwhy)
+        if lang is not None:
+            old_lang = [m for m in (sm.get("moments") or []) if m.get("category") == "language"]
+            kept, carried, lost = segmap.carry_decisions(old_lang, lang)
+            print("language: %d -> %d moment(s), %d decision(s) carried, %d lost"
+                  % (len(old_lang), len(kept), carried, lost))
+            sm["moments"] = [m for m in (sm.get("moments") or [])
+                             if m.get("category") != "language"] + kept
+
     before = [m for m in (sm.get("moments") or []) if m.get("category") != "language"]
-    new, stats = rederive(sm, doc, cal=cal, tier=a.tier)
+    new, stats = rederive(sm, doc, cal=cal, tier=a.tier, language_rederived=bool(a.relang))
     after = [m for m in new if m.get("category") != "language"]
 
     ca, cb = label_counts(before), label_counts(after)

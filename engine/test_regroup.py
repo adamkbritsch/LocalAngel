@@ -177,3 +177,101 @@ class CliTests(unittest.TestCase):
     def test_an_unscanned_film_exits_nonzero(self):
         self.assertEqual(regroup.main([self.map, "--work-dir", self.d,
                                        "--state-dir", self.d]), 1)
+
+
+class RederiveShotsTests(unittest.TestCase):
+    """Shots come from a cached score file too, and leaving them out of this tool was a hole in its
+    own guarantee. It mattered immediately: natural_threshold was fixed after it declared a
+    52-minute film to have 2 cuts and 3 shots, and without this the only way to apply that fix to a
+    map already on disk was to re-scan the film."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.sm = a_map()
+        # metadata=print shape: an integer pts against a 1/1000 base, plus the scene score.
+        rows = []
+        for i in range(400):
+            pts = i * 100
+            score = 9.0 if i % 40 == 0 else 0.02
+            rows.append("frame:%d pts:%d pts_time:%.3f\nlavfi.scd.score=%.3f"
+                        % (i, pts, pts / 1000.0, score))
+        with open(os.path.join(self.d, "cuts.txt"), "w") as fh:
+            fh.write("\n".join(rows))
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def test_shots_are_re_derived_from_the_cached_scores(self):
+        sh, why = regroup.rederive_shots(self.sm, self.d)
+        self.assertIsNotNone(sh, why)
+        self.assertGreater(len(sh), 1)
+        self.assertIn("cached score", why)
+
+    def test_the_shots_cover_the_film_contiguously(self):
+        sh, _why = regroup.rederive_shots(self.sm, self.d)
+        self.assertEqual(sh[0][0], 0)
+        self.assertEqual(sh[-1][1], self.sm["media"]["total_frames"])
+        self.assertTrue(all(sh[i][1] == sh[i + 1][0] for i in range(len(sh) - 1)))
+
+    def test_a_missing_score_file_leaves_the_shots_alone(self):
+        sh, why = regroup.rederive_shots(self.sm, tempfile.mkdtemp())
+        self.assertIsNone(sh)
+        self.assertIn("no cached scene scores", why)
+
+    def test_a_map_with_no_rate_or_frame_count_is_refused(self):
+        sm = a_map()
+        sm["media"]["rate"] = "0/0"
+        self.assertIsNone(regroup.rederive_shots(sm, self.d)[0])
+        sm = a_map()
+        sm["media"]["total_frames"] = 0
+        self.assertIsNone(regroup.rederive_shots(sm, self.d)[0])
+
+
+class RederiveLanguageTests(unittest.TestCase):
+    """The single flagged word on the first real film had a mute span of 15.2 seconds because of a
+    DTW mis-alignment. The cap that fixes it lives in asr.py, and without re-derivation the only
+    way to apply it to a map already on disk was to re-transcribe."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.sm = a_map()
+        self.sm["shots"] = [[0, 14400]]
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def _transcript(self, segs):
+        with open(os.path.join(self.d, "transcript.json"), "w") as fh:
+            json.dump({"transcription": segs}, fh)
+
+    def _seg(self, text, start_ms, end_ms):
+        return {"text": text, "offsets": {"from": start_ms, "to": end_ms},
+                "tokens": [{"text": " " + w, "t_dtw": (start_ms // 10) + i * 20, "p": 0.9,
+                            "offsets": {"from": start_ms + i * 30, "to": start_ms + (i + 1) * 30}}
+                           for i, w in enumerate(text.split())]}
+
+    def test_language_is_re_derived_from_the_cached_transcript(self):
+        # "fuck", not "damn": damn is severity 1 and the PG profanity floor is 2, so a damn fixture
+        # tests that the tier works rather than that re-derivation does.
+        self._transcript([self._seg("oh fuck it", 1000, 2000)])
+        got, why = regroup.rederive_language(self.sm, self.d)
+        self.assertIsNotNone(got, why)
+        self.assertTrue(any(m["category"] == "language" for m in got))
+
+    def test_a_missing_transcript_leaves_the_existing_mutes_alone(self):
+        """Losing a reviewed mute to a missing file would be the expensive direction."""
+        got, why = regroup.rederive_language(self.sm, tempfile.mkdtemp())
+        self.assertIsNone(got)
+        self.assertIn("no cached transcript", why)
+
+    def test_an_unreadable_transcript_leaves_them_alone_too(self):
+        with open(os.path.join(self.d, "transcript.json"), "w") as fh:
+            fh.write("{not json")
+        self.assertIsNone(regroup.rederive_language(self.sm, self.d)[0])
+
+    def test_the_report_names_what_it_dropped_and_capped(self):
+        segs = [self._seg("looped line here", i * 1000, i * 1000 + 900) for i in range(10)]
+        segs.append(self._seg("oh fuck it", 20000, 21000))
+        self._transcript(segs)
+        _got, why = regroup.rederive_language(self.sm, self.d)
+        self.assertIn("looped segment", why)
