@@ -28,6 +28,11 @@ DTW_PRESET = "large.v3.turbo"      # must match the model; whisper.cpp maps it t
 PAD_BEFORE_CS = 8                  # 80 ms
 PAD_AFTER_CS = 12                  # 120 ms
 
+# The longest a single spoken word may be before its timing is treated as an alignment failure
+# rather than as speech. 2.5 s is generous — it covers a shouted, drawn-out "Nooooo" — and is two
+# orders of magnitude below what DTW actually produced on a real film.
+MAX_WORD_CS = 250
+
 
 def build_transcribe_command(whisper, model, wav, out_prefix, language="en",
                              dtw_preset=DTW_PRESET, threads=None):
@@ -52,6 +57,15 @@ def _is_special(text):
 # Italian line 16 times, and "We'll be right back." 3 times over the first ninety seconds of a film
 # that opens on music. That is 44% of the transcript, invented.
 MAX_SEGMENT_REPEATS = 4
+
+# A SECOND SIGNAL WAS TRIED AND DOES NOT WORK, recorded so it is not tried again. The hallucination
+# "We'll be right back." appeared only three times — under any sane repeat threshold — and its token
+# offsets look degenerate: one token spanning 28.5 s of a 30 s segment and the remaining five
+# zero-length, pinned to the segment end. That seemed like a signature until it was profiled against
+# genuine segments from the same film, where a real Italian line gives exactly the same shape: 6
+# tokens, 2 distinct start offsets, 5 zero-length. whisper.cpp's token OFFSETS are too coarse to
+# separate a hallucination from speech. What does bound the damage is MAX_WORD_CS, which caps the
+# mute a mis-timed word can produce regardless of why it is mis-timed.
 
 
 def _loop_key(text):
@@ -175,9 +189,38 @@ def words_from_tokens(tokens):
     return [w for w in words if w["text"]]
 
 
-def mute_span_cs(word, pad_before=PAD_BEFORE_CS, pad_after=PAD_AFTER_CS):
-    """PURE. A word's padded mute range in centiseconds, clamped at zero."""
-    return (max(0.0, word["start_cs"] - pad_before), word["end_cs"] + pad_after)
+def mute_span_cs(word, pad_before=PAD_BEFORE_CS, pad_after=PAD_AFTER_CS, cap=MAX_WORD_CS):
+    """PURE. A word's padded mute range in centiseconds, clamped at zero and capped in length.
+
+    THE CAP IS NOT TIDINESS. On Werewolf by Night (2022), in a passage of Italian dialogue where the
+    English model was struggling, DTW returned "Oh," spanning 27.2 seconds, "my" 14.5 and "God."
+    15.0 — all overlapping each other, while the words on either side were a sane two seconds. The
+    flagged word was "God.", and muting it as timed would have silenced fifteen seconds of film for
+    one syllable, taking the dialogue around it with it.
+
+    Anchored at the START rather than centred or scaled. A word begins when the aligner says it
+    begins — the start timestamps in that passage were ordered correctly and plausible — and it is
+    the END that drifts, because DTW stretches an uncertain alignment forward into the next
+    confident anchor. Clamping forward keeps the muted region over the word that was actually
+    spoken.
+
+    Capping can only ever mute LESS than the timestamps claim, so the risk it carries is leaving the
+    tail of a genuinely long word audible, at 2.5 seconds. The risk it removes is silencing whole
+    conversations."""
+    start = float(word["start_cs"])
+    end = float(word["end_cs"])
+    if cap and end - start > cap:
+        end = start + cap
+    return (max(0.0, start - pad_before), end + pad_after)
+
+
+def over_long_words(words, cap=MAX_WORD_CS):
+    """PURE. The words whose timing exceeds the cap — an alignment-quality signal, not a fault.
+
+    Reported so a film whose transcript is largely mis-timed can be recognised as such, rather than
+    quietly producing mutes that are individually plausible and collectively wrong."""
+    return [w for w in (words or [])
+            if float(w.get("end_cs") or 0) - float(w.get("start_cs") or 0) > cap]
 
 
 def transcribe(wav, out_prefix, model=DEFAULT_MODEL, whisper=WHISPER,

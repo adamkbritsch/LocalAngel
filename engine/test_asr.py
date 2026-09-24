@@ -198,3 +198,51 @@ class HallucinatedLoopTests(unittest.TestCase):
         for bad in (None, {}, {"transcription": []}):
             out, dropped, phrases = asr.drop_hallucinated_loops(bad)
             self.assertEqual((dropped, phrases), (0, []))
+
+
+class ImpossibleWordTimingTests(unittest.TestCase):
+    """On Werewolf by Night (2022), in a passage of Italian dialogue where the English model was
+    struggling, DTW returned "Oh," spanning 27.2 seconds, "my" 14.5 and "God." 15.0 — all
+    overlapping each other, while the words on either side were a sane two seconds. The flagged
+    word was "God.", and muting it as timed would have silenced fifteen seconds of film for one
+    syllable, taking the dialogue around it with it."""
+
+    def _w(self, text, start_cs, end_cs):
+        return {"text": text, "start_cs": float(start_cs), "end_cs": float(end_cs)}
+
+    def test_an_impossibly_long_word_is_capped(self):
+        lo, hi = asr.mute_span_cs(self._w("God.", 48058, 49558))
+        self.assertLessEqual(hi - lo, asr.MAX_WORD_CS + asr.PAD_BEFORE_CS + asr.PAD_AFTER_CS)
+
+    def test_the_cap_is_anchored_at_the_START_not_centred(self):
+        """A word begins when the aligner says it begins; it is the END that drifts, because DTW
+        stretches an uncertain alignment forward into the next confident anchor."""
+        lo, _hi = asr.mute_span_cs(self._w("God.", 48058, 49558))
+        self.assertAlmostEqual(lo, 48058 - asr.PAD_BEFORE_CS)
+
+    def test_an_ordinary_word_is_untouched(self):
+        lo, hi = asr.mute_span_cs(self._w("damn", 1000, 1045))
+        self.assertAlmostEqual(lo, 1000 - asr.PAD_BEFORE_CS)
+        self.assertAlmostEqual(hi, 1045 + asr.PAD_AFTER_CS)
+
+    def test_a_long_but_plausible_word_is_untouched(self):
+        """A shouted, drawn-out word is real speech. The cap is generous so it survives."""
+        lo, hi = asr.mute_span_cs(self._w("nooooo", 1000, 1200))
+        self.assertAlmostEqual(hi, 1200 + asr.PAD_AFTER_CS)
+
+    def test_capping_can_only_ever_mute_less(self):
+        """The risk it carries is leaving the tail of a long word audible. The risk it removes is
+        silencing whole conversations."""
+        w = self._w("x", 100, 5000)
+        capped = asr.mute_span_cs(w)
+        uncapped = asr.mute_span_cs(w, cap=None)
+        self.assertLess(capped[1], uncapped[1])
+        self.assertEqual(capped[0], uncapped[0])
+
+    def test_over_long_words_reports_the_alignment_quality(self):
+        """So a film whose transcript is largely mis-timed can be recognised as such, rather than
+        quietly producing mutes that are individually plausible and collectively wrong. Measured:
+        74 of 766 words on that film, 9.7%."""
+        words = [self._w("a", 0, 30), self._w("b", 100, 3100), self._w("c", 200, 240)]
+        self.assertEqual([w["text"] for w in asr.over_long_words(words)], ["b"])
+        self.assertEqual(asr.over_long_words([]), [])
