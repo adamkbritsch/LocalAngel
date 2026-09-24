@@ -143,3 +143,68 @@ class TestAssetPlan(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CropWindowTests(unittest.TestCase):
+    """Cutting the detection out of a review frame, for whoever has to judge it.
+
+    The window and the red outline the card draws MUST come out of the same arithmetic. If they
+    disagreed the crop would cut part of the outlined region away and the picture would look like a
+    detection of something else — with nothing to say so."""
+
+    ACTIVE = (3840, 1606, 0, 277)        # a 2.39:1 film letterboxed into 3840x2160
+
+    def test_the_box_is_converted_against_the_ACTIVE_AREA_not_the_frame(self):
+        """Boxes in the map are normalised to the active picture area while every extracted JPEG is the
+        whole letterboxed frame. Treating one as the other put every review box off the canvas once."""
+        fx, fy, fw, fh = assets.box_in_frame((0.0, 0.0, 1.0, 1.0), 3840, 2160, self.ACTIVE)
+        self.assertEqual((round(fx, 4), round(fw, 4)), (0.0, 1.0))
+        self.assertEqual(round(fy, 4), round(277 / 2160.0, 4))
+        self.assertEqual(round(fh, 4), round(1606 / 2160.0, 4))
+
+    def test_the_drawn_outline_and_the_crop_agree(self):
+        """Asserted directly, because this is the failure that has no symptom: two pieces of code
+        computing the same rectangle from the same box."""
+        box = (0.4, 0.3, 0.1, 0.2)
+        fx, fy, fw, fh = assets.box_in_frame(box, 3840, 2160, self.ACTIVE)
+        vf = assets.build_drawbox_filter([box], 3840, 2160, self.ACTIVE)
+        self.assertIn("x=iw*%.6f" % fx, vf)
+        self.assertIn("y=ih*%.6f" % fy, vf)
+        win = assets.crop_window([box], 3840, 2160, self.ACTIVE, margin=0.0)
+        self.assertEqual([round(v, 6) for v in win], [round(v, 6) for v in (fx, fy, fw, fh)])
+
+    def test_it_keeps_context_around_the_box(self):
+        """Measured reason, same as verify.MARGIN: swim shorts and their absence differ mostly OUTSIDE
+        the box, so a tight crop is ambiguous in exactly the cases that matter."""
+        tight = assets.crop_window([(0.4, 0.4, 0.1, 0.1)], 1000, 1000, None, margin=0.0)
+        loose = assets.crop_window([(0.4, 0.4, 0.1, 0.1)], 1000, 1000, None)
+        self.assertGreater(loose[2], tight[2])
+        self.assertGreater(loose[3], tight[3])
+
+    def test_the_context_is_taken_from_the_LARGER_side(self):
+        """A wide thin box grown by a fraction of its own height keeps a sliver of vertical context,
+        and the thing being judged is a person — who is taller than the box around any one part."""
+        win = assets.crop_window([(0.3, 0.5, 0.4, 0.02)], 1000, 1000, None)
+        self.assertGreater(win[3], 0.4)
+
+    def test_the_window_never_leaves_the_frame(self):
+        """ffmpeg's crop silently clamps, so an out-of-frame window would produce a picture whose
+        geometry does not match the numbers reported beside it."""
+        win = assets.crop_window([(0.0, 0.0, 1.0, 1.0)], 1000, 1000, None)
+        self.assertEqual([round(v, 6) for v in win], [0.0, 0.0, 1.0, 1.0])
+
+    def test_no_box_means_no_window_rather_than_a_default_region(self):
+        """A language moment has no box. Cropping "nothing" to a default would show a confident
+        picture of the wrong part of the frame."""
+        self.assertIsNone(assets.crop_window([], 1000, 1000, None))
+
+    def test_the_crop_command_is_argv_with_no_unescaped_comma(self):
+        """A comma inside an ffmpeg filter argument has to be escaped, and an unescaped one silently
+        becomes a second filter. The fractions are clamped in Python so the expression needs neither
+        min() nor max() and carries no comma at all."""
+        cmd = assets.build_crop_command("/ff", "/in.jpg", "/out.jpg", (0.1, 0.2, 0.3, 0.4))
+        vf = cmd[cmd.index("-vf") + 1]
+        self.assertEqual(vf, "crop=iw*0.300000:ih*0.400000:iw*0.100000:ih*0.200000")
+        self.assertNotIn(",", vf)
+        self.assertEqual(cmd[0], "/ff")
+        self.assertEqual(cmd[-1], "/out.jpg")

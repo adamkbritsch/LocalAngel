@@ -51,9 +51,20 @@ import segmap
 # The `decision_source` values in play. segmap names them only in a comment beside the field; they
 # are spelled out here because the protection rule below turns on the exact string, and a typo'd
 # source ("human", "adam") would silently opt a decision OUT of being protected.
-SOURCES = ("me", "bulk_rule", "profile")
+# "ai" was added 2026-09-24 with the adjudication MCP: an AI can now work the queue so Adam does not
+# have to look at explicit material himself. It is a SEPARATE source rather than "me" because the whole
+# value of the field is that a later reader can tell who decided — and the two are not
+# interchangeable evidence. A verdict from a vision model that saw one 640 px crop is not a person
+# watching the film.
+SOURCES = ("me", "bulk_rule", "profile", "ai")
 
 # The sources that mean "a person judged this one moment". Everything else was applied by a rule.
+#
+# "ai" IS DELIBERATELY NOT HERE. Protection exists so a coarse rule cannot overwrite a careful
+# per-moment human judgement; an AI verdict is per-moment but it is not a human's, and if Adam then
+# sweeps the film with a bulk rule his rule should win — he can see the count before it applies, and he
+# is the one accountable for what ships. Adding "ai" here would make an AI's verdict harder to
+# override than a rule Adam typed, which is the wrong way round.
 HUMAN_SOURCES = ("me",)
 
 # How many bulk actions the stack keeps. Bounded on purpose: an unbounded list of records pinning
