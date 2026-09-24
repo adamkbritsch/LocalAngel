@@ -29,22 +29,63 @@ Being specific, because a content filter that overstates itself is worse than on
 
 Every detector label was measured against a library-wide sweep — a slice of all 648 films, of which
 319 carry a G or PG rating and therefore contain no nudity by definition, making every detection in
-one a certain false positive — and then against 363 individual detections judged by eye across 14
-titles.
+one a certain false positive — and then against 363 individual detections judged by eye across 22
+sample sets. That judged store is `engine/judged_labels.json`, and `python3 engine/floors.py` prints
+what it says.
 
-| Label | Verdict |
+**There are two postures, and which one is loaded changes what "review" means.** The mode is recorded
+in the calibration file and reported on the front page.
+
+**Budget-first** was built for a shorter review queue: a label that mostly cried wolf was switched off
+so it stopped producing cards at all. This is what Adam's machine currently runs.
+
+| Label | Verdict under budget-first |
 |---|---|
-| `FEMALE_BREAST_EXPOSED` | **masks** at 0.60 — keeps 94% of judged true detections, admits none of the judged false ones |
-| `BUTTOCKS_EXPOSED` | **review only** — 43 true / 13 false judged, and *every* false positive scored at or above the lowest true one, so no floor separates them |
+| `FEMALE_BREAST_EXPOSED` | **masks** at 0.60 on the live machine — but see below; on today's judged store that verdict no longer survives its own evidence |
+| `BUTTOCKS_EXPOSED` | **review only** — 43 true / 57 false judged, and *every* false positive scored at or above the lowest true one, so no floor separates them |
 | `FEMALE_GENITALIA_EXPOSED` | **off** — 0 true out of 30 judged across 7 titles |
 | `MALE_GENITALIA_EXPOSED` | **off** — 0 true out of 32 judged across 8 titles |
 | `ANUS_EXPOSED` | **unmeasured** — never fired on positive content, so nothing can be claimed |
 
+**Recall-first** is for the semi-automatic goal: find every moment, and let a human or an AI decide
+whether it counts. No label may resolve to `off`, no floor may be raised past the point where it
+starts losing judged true detections, and `mask` — which pre-decides a black box with nobody looking —
+needs overwhelming evidence rather than affordable evidence.
+
+| Label | Verdict under recall-first | Floor |
+|---|---|---|
+| `FEMALE_BREAST_EXPOSED` | review | 0.40 — keeps all 47 judged true, admits 74 of 154 judged false |
+| `BUTTOCKS_EXPOSED` | review | 0.25 — keeps all 43 judged true, admits all 57 judged false |
+| `FEMALE_GENITALIA_EXPOSED` | review | built-in 0.15 — re-armed, see below |
+| `MALE_GENITALIA_EXPOSED` | review | built-in 0.36 — re-armed, see below |
+| `ANUS_EXPOSED` | unmeasured | built-in 0.15 — still fires, never masks unasked |
+
+**What the switch costs, on the only frame-level ground truth in the project:** budget-first keeps 84
+of the 90 judged true detections and admits 66 of the 273 judged false ones. Recall-first keeps **90
+of 90** and admits **183 of 273** — about 2.8x the review load, for six moments that currently become
+no card at all. Both numbers come out of `python3 engine/floors.py`, not out of this README.
+
+**Three corrections worth stating out loud**, because an earlier version of this table asserted all
+three:
+
+- `BUTTOCKS_EXPOSED` was described as 43 true / **13** false. The judged store holds **57** false on
+  that label. A box it placed on its own would be wrong about one time in two, not one in five.
+- `FEMALE_BREAST_EXPOSED` was described as masking at 0.60 while admitting **none** of the judged false
+  detections. That was true of the 70 judged at the time. With 154 judged false on that label, 0.60
+  admits **16** of them, precision 0.73 — and even budget-first demotes the label to review on today's
+  evidence. The live calibration is stale against its own store.
+- Both `off` verdicts were reached on whole frames letterboxed to 640 px, where NudeNet downscales a
+  3840-wide frame about six times and a body part is a few dozen pixels. A **person-crop tier** has
+  since landed (`worker/lib/persons.py`): Apple Vision finds people at native resolution and NudeNet
+  runs on each crop. Measured on 1,439 frames of dense content, explicit-nudity detections by detail
+  resolution went 640 whole-frame 3, 720p 4, 1080p 6, **native 64**. So those verdicts judge a detector
+  that no longer runs, and under "miss nothing" an off label is a guaranteed miss.
+
 The app says which labels it is not looking for, on its own front page. A calibration that silently
 disables a label is indistinguishable from a clean film, and the difference matters enormously.
 
-`engine/calibration.py` holds the seam. With no calibration file the built-in floors apply and the
-app behaves as it did before one existed.
+`engine/calibration.py` holds the seam. With no calibration file the built-in floors apply and the app
+behaves as it did before one existed.
 
 ---
 
@@ -93,6 +134,7 @@ python3 engine/pass2.py  <film.mkv> --map <map>   # render
 python3 engine/regroup.py <map> --work-dir <dir>  # re-derive from cache after a threshold change
 python3 engine/batch.py                           # what a real batch cost, per stage
 python3 engine/calibrate.py                       # per-label floors from scanned sets
+python3 engine/floors.py                          # what the judged detections say, both postures
 ```
 
 `regroup` exists because changing a threshold must never re-run inference. It refuses to write if

@@ -180,5 +180,16 @@ def masked_at(label, tier, cal=None):
 def suggested_decision(label, tier, cal=None):
     """PURE. What the profile pre-fills for a moment carrying this label.
 
-    Adam confirms or overrides in review; this only decides what the card opens showing."""
-    return "black_box" if masked_at(label, tier, cal) else "doesnt_count"
+    Adam confirms or overrides in review; this only decides what the card opens showing.
+
+    TWO QUESTIONS, ASKED SEPARATELY. Whether the TIER counts this label at all is Adam's policy — a
+    covered-nudity label is not a finding at PG and a card for it opens answered. Whether a label the
+    tier does count opens as a box is the CALIBRATION's business, and under the recall-first posture the
+    answer changed: a card that opens saying "doesn't count" on a label judged 43-true-of-100 is a
+    pre-filled "no" on evidence that is often real. See calibration.opens_covered for the measurement
+    and the argument. Under the budget posture this is byte-for-byte what it always was."""
+    if not masked_at(label, tier, None):
+        return "doesnt_count"
+    if cal is None:
+        return "black_box"
+    return "black_box" if calibration.opens_covered(cal, label) else "doesnt_count"
