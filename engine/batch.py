@@ -318,3 +318,64 @@ def load(path):
         return None, "batch record is schema %r, not %d" % (
             (run or {}).get("schema") if isinstance(run, dict) else None, SCHEMA_VERSION)
     return run, "ok"
+
+
+def latest(state_dir):
+    """(run, path, reason) for the most recent batch record on disk.
+
+    Most recent by NAME, which is the date, not by mtime: a record touched by a late-finishing
+    render is not a later batch than one from the following day."""
+    d = os.path.join(state_dir, "batches")
+    try:
+        names = sorted(n for n in os.listdir(d) if n.endswith(".json"))
+    except OSError:
+        return None, None, "no batches directory at %s" % d
+    if not names:
+        return None, None, "no batch records in %s" % d
+    path = os.path.join(d, names[-1])
+    run, why = load(path)
+    return run, path, why
+
+
+def main(argv=None):
+    import argparse
+    ap = argparse.ArgumentParser(
+        description="Phase 7: what a real batch actually cost, per stage and per film")
+    ap.add_argument("--state-dir", default=os.path.expanduser("~/.discretion"))
+    ap.add_argument("--batch", help="a batch id (default: the most recent)")
+    ap.add_argument("--clean-only", action="store_true",
+                    help="drop every timing taken while the machine was contended")
+    ap.add_argument("--project", type=float, metavar="MINUTES",
+                    help="estimate Pass 1 for a film of this runtime from the measured medians")
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args(argv)
+
+    if a.batch:
+        path = batch_path(a.state_dir, a.batch)
+        run, why = load(path)
+    else:
+        run, path, why = latest(a.state_dir)
+    if run is None:
+        print(why)
+        return 1
+    if a.json:
+        print(json.dumps({"batch": run.get("batch"), "path": path,
+                          "summary": summarise(run, clean_only=a.clean_only),
+                          "per_film": per_film(run)}, indent=1, sort_keys=True))
+        return 0
+    print(format_report(run, clean_only=a.clean_only))
+    if a.project:
+        p = project(run, a.project)
+        print("")
+        if p is None:
+            print("no projection: nothing was measured on a quiet machine, and projecting from a "
+                  "contended figure is how an estimate becomes a quoted fact")
+        else:
+            print("projected Pass 1 for a %.0f-minute film: %.1f min (from %d of %d stages%s)"
+                  % (a.project, p["minutes"], p["stages_measured"], p["stages_total"],
+                     "" if p["complete"] else " - INCOMPLETE, the rest were never measured"))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

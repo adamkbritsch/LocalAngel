@@ -288,3 +288,41 @@ class AbsorbTests(unittest.TestCase):
         r = batch.new_run("b1")
         self.assertEqual(batch.absorb(r, "A", {}), [])
         self.assertEqual(batch.absorb(r, "A", {"stages": {}}), [])
+
+
+class LatestAndCliTests(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def test_the_most_recent_batch_is_chosen_by_DATE_not_by_mtime(self):
+        """A record touched by a late-finishing render is not a later batch than one from the
+        following day, and mtime would say it was."""
+        old = run_with([("A", "extract", 100.0, 10.0, 1.0)], batch_id="2026-09-22")
+        new = run_with([("B", "extract", 200.0, 10.0, 1.0)], batch_id="2026-09-23")
+        batch.save(new, batch.batch_path(self.d, "2026-09-23"))
+        batch.save(old, batch.batch_path(self.d, "2026-09-22"))   # written LAST, dated earlier
+        run, path, why = batch.latest(self.d)
+        self.assertEqual(run["batch"], "2026-09-23", why)
+
+    def test_no_batches_at_all_is_a_reason_not_an_exception(self):
+        run, path, why = batch.latest(self.d)
+        self.assertIsNone(run)
+        self.assertIn("no batches", why)
+
+    def test_the_cli_exits_nonzero_when_there_is_nothing_to_report(self):
+        self.assertEqual(batch.main(["--state-dir", self.d]), 1)
+
+    def test_the_cli_renders_a_report(self):
+        batch.save(run_with([("A", "extract", 600.0, 100.0, 1.0)], batch_id="b1"),
+                   batch.batch_path(self.d, "b1"))
+        self.assertEqual(batch.main(["--state-dir", self.d, "--batch", "b1"]), 0)
+
+    def test_a_projection_built_only_from_contended_figures_refuses(self):
+        """Projecting from a contended figure is how an estimate becomes a quoted fact."""
+        batch.save(run_with([("A", "extract", 600.0, 100.0, 90.0)], batch_id="b1"),
+                   batch.batch_path(self.d, "b1"))
+        run, _ = batch.load(batch.batch_path(self.d, "b1"))
+        self.assertIsNone(batch.project(run, 115.0))
