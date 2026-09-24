@@ -64,118 +64,271 @@ enum DecisionKind: String, CaseIterable {
     static func of(_ raw: String?) -> DecisionKind { DecisionKind(rawValue: raw ?? "") ?? .pending }
 }
 
-// MARK: - Queue
 
-struct QueueCard: View {
+// MARK: - Header
+//
+// Visionary's HeaderBar, for a review tool. The same grammar: the mark and the name on the left, a
+// bare-text READOUT of the one number that matters, bare-glyph ways IN that open popovers (never
+// actions competing on the bar), and exactly ONE lit action. In Visionary that action is Activate;
+// here it is sending the reviewed film to render, because that is the step the whole design turns
+// on and the app had no control for it at all.
+
+struct HeaderBar: View {
     @ObservedObject var store: AppStore
 
+    private var offLabels: Int {
+        (store.state.calibration?.labels ?? []).filter { $0.verdict == "off" || $0.verdict == "unmeasured" }.count
+    }
+
     var body: some View {
-        Card(title: "Queue") {
-            VStack(alignment: .leading, spacing: 10) {
-                let films = store.state.queue ?? []
-                let cap = store.state.max_queue ?? 5
-                if films.isEmpty {
-                    Text("No films queued")
-                        .font(.system(size: 12))
-                        .foregroundStyle(DS.steelDim)
-                } else {
-                    ForEach(films) { film in
-                        QueueRow(film: film,
-                                 selected: film.fingerprint == store.state.selected,
-                                 onSelect: { Task { await store.select(film) } },
-                                 onSubmit: { Task { await store.submitReview(film) } },
-                                 onRemove: { Task { await store.removeFilm(film) } },
-                                 onTier: { t in Task { await store.setTier(film, t) } })
+        let film = store.selectedFilm
+        HStack(spacing: 14) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable().interpolation(.high)
+                .frame(width: 30, height: 30)
+                .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Discretion").font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(DS.silverBright).headerSurface()
+                Text("Content filter").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            Spacer()
+            readout
+            RevealToggle(revealed: store.revealed,
+                         individually: store.revealedIDs.count) { store.toggleReveal() }
+            Button { store.showCalibration.toggle() } label: {
+                // Brightness carries the one at-a-glance signal: a calibration that has switched
+                // labels OFF is something a reviewer must know before reading an empty queue as a
+                // clean film, so the glyph comes forward when that is the case and sits back when
+                // the detector is looking for everything.
+                Image(systemName: "chart.bar")
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundStyle(offLabels > 0 ? DS.steelBright : DS.steel)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(offLabels > 0
+                  ? "Calibration — \(offLabels) label\(offLabels == 1 ? "" : "s") not looked for"
+                  : "Calibration — what the detector was told to look for")
+            .popover(isPresented: $store.showCalibration, arrowEdge: .bottom) {
+                CalibrationCard(calibration: store.state.calibration, asPopover: true)
+                    .padding(14).frame(width: 520)
+                    .background(DS.bgBase)
+            }
+            if let film, film.canSubmit {
+                Button { Task { await store.submitReview(film) } } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "film").font(.system(size: 11, weight: .bold))
+                        Text("Send to render").font(.system(size: 13, weight: .semibold))
                     }
                 }
-                Text("\(films.count) of \(cap)")
-                    .font(.system(size: 11))
-                    .foregroundStyle(DS.steelDim.opacity(0.8))
+                .buttonStyle(SteelButtonStyle(lit: true))
+                .help("Queue this film's filtered edition for rendering — Pass 2 runs while you review the next one")
             }
         }
+        // Top tighter than bottom: the traffic lights overlay this bar (.fullSizeContentView) and
+        // symmetric padding left them floating above the elements. Same numbers as Visionary.
+        .padding(.leading, 84).padding(.trailing, 20)
+        .padding(.top, 2).padding(.bottom, 14)
+        .frame(maxWidth: .infinity)
+        .background(LinearGradient(colors: [DS.bgTop, DS.bgBase], startPoint: .top, endPoint: .bottom))
+        .overlay(alignment: .bottom) { Color.white.opacity(0.06).frame(height: 1) }
+        .shadow(color: .black.opacity(0.20), radius: 4, y: 1)
+    }
+
+    /// BARE TEXT, no capsule: a readout, not a control. Grouping by spacing, not separators.
+    @ViewBuilder private var readout: some View {
+        HStack(spacing: 13) {
+            if !store.reachable {
+                Text("engine offline")
+            } else {
+                if store.state.visionary_held == true {
+                    HStack(spacing: 4) {
+                        Image(systemName: "pause.circle").font(.system(size: 10))
+                        Text("Visionary held")
+                    }
+                }
+                // THE ONE NUMBER: what is left to decide on the film in front of you. Visionary's
+                // readout is the percentage of the item nearest to shipping; this is its analogue.
+                // The queue count lives on the Films card, where the queue is.
+                if let f = store.selectedFilm {
+                    if f.isFailed {
+                        Text("failed").foregroundStyle(DS.fault)
+                    } else if f.undecided > 0 {
+                        Text("\(f.undecided) to decide")
+                    } else if (f.state ?? "") == "awaiting_review" {
+                        Text("all decided")
+                    }
+                }
+            }
+        }
+        .font(.system(size: 12, weight: .medium))
+        .monospacedDigit()
+        .foregroundStyle(DS.steelDim)
     }
 }
 
-private struct QueueRow: View {
+// MARK: - Films
+//
+// Visionary's Current-series card: a segmented nav across the top (the mode bar) and, under it, the
+// pipeline strip showing where the current item is. Here the segments are the queued films and the
+// strip is the film's state machine — scan, review, ready, render, done — which is the same shape
+// as download → topaz → resolve → remux → upload and deserves the same treatment: a progression you
+// read at a glance, with the live step lit.
+
+private struct FilmStage { let key: String; let name: String; let symbol: String }
+private let FILM_STAGES: [FilmStage] = [
+    FilmStage(key: "scan",   name: "Scan",   symbol: "magnifyingglass"),
+    FilmStage(key: "review", name: "Review", symbol: "checklist"),
+    FilmStage(key: "ready",  name: "Ready",  symbol: "checkmark.seal"),
+    FilmStage(key: "render", name: "Render", symbol: "film"),
+    FilmStage(key: "done",   name: "Done",   symbol: "tray.and.arrow.up"),
+]
+
+struct FilmCard: View {
+    @ObservedObject var store: AppStore
+    @Namespace private var chipNS
+
+    var body: some View {
+        let films = store.state.queue ?? []
+        let cap = store.state.max_queue ?? 5
+        Card(title: "Films", hint: films.isEmpty ? nil : "\(films.count) of \(cap)",
+             accessory: films.count < cap ? AnyView(
+                Button { store.addingFilm = true } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus").font(.system(size: 10, weight: .semibold))
+                        Text("add a film").font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(DS.steelDim)
+                }
+                .buttonStyle(.plain)
+                .help("Browse the library and queue a film — at most \(cap) at once")) : nil) {
+            if films.isEmpty {
+                Text("No films queued")
+                    .font(.system(size: 12)).foregroundStyle(DS.steelDim)
+            } else {
+                nav(films)
+                if let film = store.selectedFilm {
+                    StageStrip(film: film,
+                               onRemove: { Task { await store.removeFilm(film) } },
+                               onTier: { t in Task { await store.setTier(film, t) } })
+                }
+            }
+        }
+    }
+
+    /// The mode bar's pattern: a recessed track, the selected film a raised chip that SLIDES.
+    private func nav(_ films: [FilmDTO]) -> some View {
+        HStack(spacing: 4) {
+            ForEach(films) { film in
+                let on = film.fingerprint != nil && film.fingerprint == store.state.selected
+                Button {
+                    if !on { Task { await store.select(film) } }
+                } label: {
+                    HStack(spacing: 6) {
+                        PulseDot(color: film.isFailed ? DS.fault
+                                 : (on ? DS.steelBright : DS.steelDim.opacity(DS.dotQuiet)))
+                        Text(film.shortTitle)
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1).truncationMode(.tail)
+                        if film.undecided > 0 {
+                            Text("\(film.undecided)")
+                                .font(.system(size: 10, weight: .medium)).monospacedDigit()
+                                .foregroundStyle(on ? DS.steel : DS.steelDim)
+                        }
+                    }
+                    .foregroundStyle(on ? DS.steelBright : DS.steelDim)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6).padding(.horizontal, 8)
+                    .background {
+                        if on {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color.white.opacity(0.10))
+                                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+                                .matchedGeometryEffect(id: "filmChip", in: chipNS)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(film.display)
+            }
+        }
+        .padding(4)
+        .panel(DS.radiusControl, inset: true)
+        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: store.state.selected)
+    }
+}
+
+/// The film's state machine as a strip. The live step is lit and carries its detail; the steps
+/// behind it sit at `steel`, the ones ahead at `steelDim` — brightness, never hue, except a failure.
+private struct StageStrip: View {
     let film: FilmDTO
-    let selected: Bool
-    let onSelect: () -> Void
-    let onSubmit: () -> Void
     let onRemove: () -> Void
     let onTier: (String) -> Void
 
-    /// SUBMITTING IS THE STEP THE WHOLE DESIGN TURNS ON, and it had no control at all: the app
-    /// could scan a film and review it and never render it. Pass 2 is driven by a durable work
-    /// list that a separate daemon drains, and the only thing that puts a film on that list is a
-    /// submitted review — which is also what lets Pass 2 run while the next film is being
-    /// reviewed. Offered only when the film is actually ready, because a submit that silently does
-    /// nothing teaches the user that the button is decorative.
-    private var canSubmit: Bool {
-        (film.state ?? "") == "awaiting_review" && film.undecided == 0
-    }
-
-    private var submitBlockedReason: String? {
-        guard (film.state ?? "") == "awaiting_review" else { return nil }
-        return film.undecided > 0 ? "\(film.undecided) still to decide" : nil
-    }
-
     var body: some View {
-        Button(action: onSelect) {
-            HStack(spacing: 10) {
-                PulseDot(color: selected ? DS.steelBright : DS.steelDim)
-                VStack(alignment: .leading, spacing: 2) {
-                    MarqueeText(text: film.display, size: 12, weight: .medium)
-                        .foregroundStyle(selected ? DS.steelBright : DS.steel)
-                    HStack(spacing: 6) {
-                        Pill(systemImage: "slider.horizontal.3", text: film.tier ?? "PG")
-                        Pill(systemImage: "circle.dashed", text: stateLabel)
-                        if film.undecided > 0 {
-                            Pill(systemImage: "questionmark.circle", text: "\(film.undecided) to review")
-                        }
-                        if let dv = film.dv_profile {
-                            Pill(systemImage: "sparkles.tv", text: "DV \(dv)")
-                        }
-                    }
-                    // The reason, not just the word. A film that says "failed" and nothing else is
-                    // a dead end for anyone trying to fix it, and the scan already wrote down why.
-                    if let note = film.note, !note.isEmpty {
-                        Text(note)
-                            .font(.system(size: 9))
-                            .foregroundStyle(film.state == "failed" ? DS.fault : DS.steelDim)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
+        let (at, live) = film.step
+        HStack(spacing: 6) {
+            ForEach(Array(FILM_STAGES.enumerated()), id: \.offset) { i, st in
+                let isLive = live && i == at
+                let behind = i < at || (i == at && !live && film.isFailed)
+                let tone: Color = isLive ? DS.steelBright : (behind ? DS.steel : DS.steelDim)
+                HStack(spacing: 5) {
+                    Image(systemName: st.symbol).font(.system(size: 11, weight: .medium))
+                    Text(st.name.uppercased()).font(.system(size: 9, weight: .semibold)).tracking(0.6)
+                    if isLive, let d = detail(i) {
+                        Text(d).font(.system(size: 10)).foregroundStyle(DS.steel).monospacedDigit()
                     }
                 }
-                Spacer()
+                .foregroundStyle(tone)
+                .padding(.horizontal, 9).padding(.vertical, 6)
+                .background {
+                    if isLive {
+                        RoundedRectangle(cornerRadius: DS.radiusChip, style: .continuous)
+                            .fill(Color.white.opacity(0.07))
+                            .overlay(RoundedRectangle(cornerRadius: DS.radiusChip, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
+                    }
+                }
+                if i < FILM_STAGES.count - 1 {
+                    Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(.tertiary)
+                }
             }
-            .padding(.vertical, 4)
+            if film.isFailed, let note = film.note, !note.isEmpty {
+                // The reason, not just the word. "failed" alone is a dead end.
+                Text(note).font(.system(size: 10)).foregroundStyle(DS.fault)
+                    .lineLimit(1).truncationMode(.tail)
+            } else if !film.isFailed, (film.state ?? "") == "unscanned" {
+                Text("waiting to scan").font(.system(size: 10)).foregroundStyle(DS.steelDim)
+            }
+            Spacer(minLength: 8)
+            controls
         }
-        .buttonStyle(.plain)
-        .overlay(alignment: .trailing) { controls }
     }
 
-    /// Hidden rather than disabled, per the house rule — and each is hidden for its own reason.
-    /// A tier change re-derives the film's suggestions, so it is offered only before a scan has
-    /// happened; removing a film mid-render would orphan the work in flight.
+    private func detail(_ i: Int) -> String? {
+        switch i {
+        case 0: return film.step.live ? "scanning" : nil
+        case 1: return film.undecided > 0 ? "\(film.undecided) to decide" : "all decided"
+        case 2: return "queued for render"
+        case 3: return film.step.live ? "rendering" : nil
+        default: return nil
+        }
+    }
+
+    /// Hidden rather than disabled, each for its own reason: a tier change re-derives the film's
+    /// suggestions, so it is offered only before a scan; removing a film mid-render would orphan
+    /// the work in flight.
     @ViewBuilder private var controls: some View {
         HStack(spacing: 6) {
-            if let why = submitBlockedReason {
-                Text(why).font(.system(size: 9)).foregroundStyle(DS.steelDim)
-            }
-            if canSubmit {
-                Button(action: onSubmit) {
-                    Text("send to render").font(.system(size: 10, weight: .semibold))
-                }
-                .buttonStyle(SteelButtonStyle(lit: true))
-            }
+            Pill(systemImage: "slider.horizontal.3", text: film.tier ?? "PG", iconOnly: false)
+            if let dv = film.dv_profile { Pill(systemImage: "sparkles.tv", text: "DV \(dv)") }
             if (film.state ?? "") == "unscanned" {
                 Menu {
-                    ForEach(["G", "PG", "PG-13"], id: \.self) { t in
-                        Button(t) { onTier(t) }
-                    }
-                } label: {
-                    Text("tier").font(.system(size: 10))
-                }
+                    ForEach(["G", "PG", "PG-13"], id: \.self) { t in Button(t) { onTier(t) } }
+                } label: { Text("tier").font(.system(size: 10)) }
                 .menuStyle(.borderlessButton).fixedSize()
             }
             if !["pass1_running", "pass2_running"].contains(film.state ?? "") {
@@ -183,70 +336,58 @@ private struct QueueRow: View {
                     Image(systemName: "minus.circle").font(.system(size: 11))
                 }
                 .buttonStyle(SteelButtonStyle(lit: false))
+                .help("Remove from the queue")
             }
-        }
-    }
-
-    private var stateLabel: String {
-        switch film.state ?? "" {
-        case "pass1_queued":     return "queued"
-        case "pass1_running":    return "scanning"
-        case "awaiting_review":  return "review"
-        case "ready_for_pass_2": return "ready"
-        case "pass2_running":    return "rendering"
-        case "done":             return "done"
-        case "failed":           return "failed"
-        default:                 return film.state ?? "—"
         }
     }
 }
 
 // MARK: - Review
+//
+// A LIST and a FOCUSED MOMENT, not a grid of small cards. The review is keyboard-driven — j/k
+// walk the list, one letter decides — so what the eye needs is the moment under the cursor,
+// large enough to judge where a black box sits on a body, and a dense list beside it that shows
+// where you are. The grid gave the frame 124pt and cut the card's own label off below the fold.
 
 struct ReviewScreen: View {
     @ObservedObject var store: AppStore
-
 
     private var shown: [MomentDTO] {
         store.showLanguage ? store.languageMoments : store.visualMoments
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 TabButton(title: "Visual (\(store.visualMoments.count))",
                           on: !store.showLanguage) { store.showLanguage = false; store.cursor = 0 }
                 TabButton(title: "Language (\(store.languageMoments.count))",
                           on: store.showLanguage) { store.showLanguage = true; store.cursor = 0 }
                 Spacer()
-                DecisionPalette()
+                if !store.showLanguage, !shown.isEmpty {
+                    Button { store.showBulk.toggle() } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "checklist").font(.system(size: 10))
+                            Text(store.bulkSelected > 0 ? "select · \(store.bulkSelected)" : "select")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                    }
+                    .buttonStyle(SteelButtonStyle(lit: store.showBulk))
+                    .help("Decide many moments at once — pick a label, bucket or state, preview, then apply")
+                }
             }
-            // Bulk sits ABOVE the grid, coverage BELOW it. That is not decoration: the bar is
-            // what you use before working through the cards, and the strip is what you use after,
-            // to find what never became a card at all.
-            if !store.showLanguage { BulkBar(store: store) }
+            if store.showBulk, !store.showLanguage { BulkBar(store: store) }
             if shown.isEmpty {
                 Text("Nothing to review")
                     .font(.system(size: 12))
                     .foregroundStyle(DS.steelDim)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.vertical, 40)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 12)],
-                                  spacing: 12) {
-                            ForEach(Array(shown.enumerated()), id: \.element.identity) { idx, m in
-                                MomentCard(moment: m, focused: idx == store.cursor, store: store)
-                                    .id(idx)
-                                    .onTapGesture { store.cursor = idx }
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                    .onChange(of: store.cursor) { _, new in
-                        withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(new, anchor: .center) }
-                    }
+                HStack(alignment: .top, spacing: 12) {
+                    MomentList(store: store, shown: shown)
+                        .frame(width: 300)
+                    FocusedMoment(store: store, moment: store.focusedMoment)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
@@ -260,6 +401,172 @@ struct ReviewScreen: View {
                                     set: { if !$0 { store.addingAt = nil } })) {
             if let at = store.addingAt {
                 ManualMomentSheet(startFrame: at.0, endFrame: at.1, store: store)
+            }
+        }
+    }
+}
+
+private struct MomentList: View {
+    @ObservedObject var store: AppStore
+    let shown: [MomentDTO]
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(Array(shown.enumerated()), id: \.element.identity) { idx, m in
+                        MomentRow(moment: m, focused: idx == store.cursor,
+                                  num: store.state.coverage?.rate_num, den: store.state.coverage?.rate_den)
+                            .id(idx)
+                            .onTapGesture { store.cursor = idx }
+                    }
+                }
+                .padding(4)
+            }
+            .panel(DS.radiusControl, inset: true)
+            .onChange(of: store.cursor) { _, new in
+                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(new, anchor: .center) }
+            }
+        }
+    }
+}
+
+/// One line per moment: the decision as a glyph, the label, severity, and where it is. No frame —
+/// the focused moment beside the list carries the picture, and a list you walk with j/k has no use
+/// for thirteen thumbnails that are each also a place the cover has to be enforced.
+private struct MomentRow: View {
+    let moment: MomentDTO
+    let focused: Bool
+    let num: Int?
+    let den: Int?
+    private var decision: DecisionKind { DecisionKind.of(moment.decision) }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: decision.glyph)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(decision.tone)
+                .frame(width: 16)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(moment.text ?? moment.label ?? "—")
+                    .font(.system(size: 11, weight: focused ? .semibold : .medium))
+                    .foregroundStyle(focused ? DS.steelBright : DS.steel)
+                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(Timecode.label(moment.start_frame ?? 0, num: num, den: den))
+                        .font(.system(size: 9)).monospacedDigit()
+                    Text("sev \(moment.severity ?? 0)").font(.system(size: 9))
+                    if moment.shot_extended == true {
+                        Image(systemName: "arrow.left.and.right").font(.system(size: 8))
+                    }
+                }
+                .foregroundStyle(DS.steelDim)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: DS.radiusChip, style: .continuous)
+                .fill(Color.white.opacity(focused ? 0.09 : 0))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.radiusChip, style: .continuous)
+                .strokeBorder(focused ? DS.steelBright.opacity(0.35) : .clear, lineWidth: 1)
+        )
+        .contentShape(Rectangle())
+    }
+}
+
+/// The moment under the cursor, at the size the judgement needs, with the decisions as buttons.
+/// The buttons ARE the legend: each carries its key, so the palette that used to sit in the tab
+/// row as a strip of tiny glyphs is now the thing you can also click.
+private struct FocusedMoment: View {
+    @ObservedObject var store: AppStore
+    let moment: MomentDTO?
+
+    var body: some View {
+        if let m = moment {
+            VStack(alignment: .leading, spacing: 8) {
+                if m.isLanguage {
+                    languageBody(m)
+                } else {
+                    FilmImage(path: m.review_assets?.representative,
+                              revealed: store.mayShow(m),
+                              height: nil, contentMode: .fit,
+                              caption: m.label,
+                              onReveal: { store.reveal(m) })
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                facts(m)
+                decisions(m)
+            }
+        } else {
+            Text("No moment selected")
+                .font(.system(size: 12)).foregroundStyle(DS.steelDim)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func languageBody(_ m: MomentDTO) -> some View {
+        VStack(spacing: 6) {
+            Text(m.text ?? m.label ?? "—")
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundStyle(DS.steelBright)
+            if let also = m.also, !also.isEmpty {
+                Text(also.joined(separator: " · "))
+                    .font(.system(size: 11)).foregroundStyle(DS.steelDim)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .panel(DS.radiusControl, inset: true)
+    }
+
+    private func facts(_ m: MomentDTO) -> some View {
+        let num = store.state.coverage?.rate_num, den = store.state.coverage?.rate_den
+        return HStack(spacing: 6) {
+            Pill(systemImage: "tag", text: m.label ?? "—")
+            Pill(systemImage: "gauge.medium", text: "sev \(m.severity ?? 0)")
+            Pill(systemImage: "percent", text: String(format: "%.2f", m.confidence ?? 0))
+            if m.shot_extended == true { Pill(systemImage: "arrow.left.and.right", text: "whole shot") }
+            Text("\(Timecode.label(m.start_frame ?? 0, num: num, den: den)) – \(Timecode.label(m.end_frame ?? 0, num: num, den: den))")
+                .font(.system(size: 10)).monospacedDigit().foregroundStyle(DS.steelDim)
+            if let src = m.decision_source, src != "me", (m.decision ?? "pending") != "pending" {
+                Text("decided by \(src)").font(.system(size: 10)).foregroundStyle(DS.steelDim)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func decisions(_ m: MomentDTO) -> some View {
+        let current = DecisionKind.of(m.decision)
+        return HStack(spacing: 6) {
+            ForEach(DecisionKind.allCases.filter { $0 != .pending }, id: \.rawValue) { d in
+                Button {
+                    Task {
+                        await store.decide(m, d.rawValue)
+                        store.moveCursor(1, within: (store.showLanguage ? store.languageMoments : store.visualMoments).count)
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: d.glyph).font(.system(size: 10))
+                        Text(d.label).font(.system(size: 11, weight: .medium))
+                        Text(d.key.uppercased()).font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(current == d ? DS.graphiteText.opacity(0.7) : DS.steelDim)
+                    }
+                }
+                .buttonStyle(SteelButtonStyle(lit: current == d))
+                .help("\(d.label) — press \(d.key.uppercased())")
+            }
+            Spacer(minLength: 0)
+            if !m.isLanguage {
+                Button { store.editing = m } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "rectangle.dashed").font(.system(size: 10))
+                        Text("edit box").font(.system(size: 11, weight: .medium))
+                    }
+                }
+                .buttonStyle(SteelButtonStyle(lit: false))
+                .help("Move or resize the box, and carry the change through the shot")
             }
         }
     }
@@ -320,68 +627,6 @@ private struct TabButton: View {
     }
 }
 
-/// The legend. Also the build-time check that every glyph resolves: an unknown SF Symbol name
-/// renders blank instead of failing, so a wrong one would ship as an invisible control.
-private struct DecisionPalette: View {
-    var body: some View {
-        HStack(spacing: 10) {
-            ForEach(DecisionKind.allCases.filter { $0 != .pending }, id: \.rawValue) { d in
-                HStack(spacing: 3) {
-                    Image(systemName: d.glyph).font(.system(size: 10))
-                    Text(d.key.uppercased()).font(.system(size: 9, weight: .semibold))
-                }
-                .foregroundStyle(DS.steelDim)
-            }
-        }
-    }
-}
-
-struct MomentCard: View {
-    let moment: MomentDTO
-    let focused: Bool
-    @ObservedObject var store: AppStore
-
-    private var decision: DecisionKind { DecisionKind.of(moment.decision) }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ZStack(alignment: .topTrailing) {
-                // The card stays fully WORKABLE while covered — label, severity, confidence and the
-                // decision glyph are metadata, not pixels — so a card can be judged and decided
-                // without uncovering it at all. Only the frame itself waits to be asked for.
-                FilmImage(path: moment.review_assets?.representative,
-                          revealed: store.mayShow(moment),
-                          caption: moment.text ?? moment.label,
-                          onReveal: { store.reveal(moment) })
-                Image(systemName: decision.glyph)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(decision.tone)
-                    .padding(5)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(moment.text ?? moment.label ?? "—")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(focused ? DS.steelBright : DS.steel)
-                    .lineLimit(1)
-                HStack(spacing: 5) {
-                    Pill(systemImage: "gauge.medium", text: "sev \(moment.severity ?? 0)")
-                    Pill(systemImage: "percent", text: String(format: "%.2f", moment.confidence ?? 0))
-                    if moment.shot_extended == true { Pill(systemImage: "arrow.left.and.right", text: "shot") }
-                }
-            }
-        }
-        .padding(8)
-        .background(
-            RoundedRectangle(cornerRadius: DS.radiusCard, style: .continuous)
-                .fill(Color.white.opacity(focused ? 0.07 : 0.03))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DS.radiusCard, style: .continuous)
-                .strokeBorder(focused ? DS.steelBright.opacity(0.5) : Color.white.opacity(0.06),
-                              lineWidth: focused ? 1.5 : 1)
-        )
-    }
-}
 
 // MARK: - Root
 
@@ -390,53 +635,19 @@ struct RootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Discretion")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(DS.badge)
-                Spacer()
-                if !store.reachable {
-                    Pill(systemImage: "bolt.horizontal.circle", text: "engine offline")
-                } else if store.state.visionary_held == true {
-                    Pill(systemImage: "pause.circle", text: "Visionary held")
-                }
-                // In the title bar, not on the review screen: it answers "can this window show me
-                // nudity right now", which is a property of the WINDOW, and it has to be true
-                // wherever you are when you want to check it.
-                RevealToggle(revealed: store.revealed,
-                             individually: store.revealedIDs.count) { store.toggleReveal() }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            HeaderBar(store: store)
 
-            // NO OUTER SCROLL VIEW. The window is a fixed 1080x620 appliance pane, and wrapping
-            // the whole column in one gave the moment grid's own ScrollView an unbounded height:
-            // it expanded to fit every card, which pushed the coverage strip below the fold where
-            // it could only be reached by scrolling past the entire grid. That is precisely
-            // backwards — the strip is the one instrument that shows what the grid CANNOT, because
-            // a region the detector missed never becomes a card at all. So the grid scrolls inside
-            // its card and the strip is pinned to the bottom of the window, always visible.
-            VStack(alignment: .leading, spacing: 14) {
-                QueueCard(store: store)
-                    .overlay(alignment: .topTrailing) {
-                        // Hidden at five, not disabled: worklist refuses a sixth and an inert
-                        // control that looks live is the house rule's specific complaint.
-                        if (store.state.queue?.count ?? 0) < (store.state.max_queue ?? 5) {
-                            Button { store.addingFilm = true } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "plus").font(.system(size: 10))
-                                    Text("add a film").font(.system(size: 10))
-                                }
-                            }
-                            .buttonStyle(SteelButtonStyle(lit: true))
-                            .padding(14)
-                        }
-                    }
-                CalibrationCard(calibration: store.state.calibration)
-                    .padding(.horizontal, 2)
+            // NO OUTER SCROLL VIEW. Visionary's dashboard scrolls because its content is a stack
+            // of cards and the fold is chosen deliberately; a review has to keep the list, the
+            // focused moment and the coverage strip on screen together, so the review card takes
+            // whatever height the window leaves and the strip is pinned beneath it.
+            VStack(alignment: .leading, spacing: 12) {
+                FilmCard(store: store)
                 Card(title: "Review") { ReviewScreen(store: store) }
+                    .frame(maxHeight: .infinity)
             }
             .padding(.horizontal, 16)
+            .padding(.top, 12)
             .frame(maxWidth: 1080, maxHeight: .infinity, alignment: .top)
 
             if !store.showLanguage, store.state.coverage != nil {
@@ -446,7 +657,7 @@ struct RootView: View {
                     onAdd: { a, b in store.addingAt = (a, b) })
                     .padding(.horizontal, 16)
                     .padding(.bottom, 12)
-                    .padding(.top, 4)
+                    .padding(.top, 10)
             }
         }
         .background(
@@ -458,6 +669,13 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .discretionKey)) { note in
             guard let key = note.object as? String else { return }
             handle(key)
+        }
+        // COVER BEFORE THE WINDOW GOES TO THE DOCK. Close and Cmd-Q both minimise rather than quit,
+        // so clicking the Dock icon later IS "opening the app" — and it came back exactly as it
+        // was left, revealed grid and all. willMiniaturize fires before the Dock thumbnail is
+        // captured too, so the miniature in the Dock and in Mission Control is of the covered grid.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willMiniaturizeNotification)) { _ in
+            store.coverAll()
         }
     }
 

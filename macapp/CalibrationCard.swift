@@ -31,6 +31,9 @@ struct CalibrationDTO: Decodable {
 
 struct CalibrationCard: View {
     let calibration: CalibrationDTO?
+    /// In the header popover the rows are the point, so they are always open and the why/hide
+    /// control is not offered — the popover's own dismissal is the "hide".
+    var asPopover: Bool = false
     @State private var expanded = false
 
     private var labels: [CalibrationLabelDTO] { calibration?.labels ?? [] }
@@ -41,7 +44,7 @@ struct CalibrationCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             header
-            if expanded {
+            if expanded || asPopover {
                 ForEach(labels) { row(  $0) }
                 if let d = calibration?.detail, !d.isEmpty {
                     Text(d)
@@ -74,10 +77,12 @@ struct CalibrationCard: View {
                 }
             }
             Spacer()
-            Button { expanded.toggle() } label: {
-                Text(expanded ? "hide" : "why").font(.system(size: 10))
+            if !asPopover {
+                Button { expanded.toggle() } label: {
+                    Text(expanded ? "hide" : "why").font(.system(size: 10))
+                }
+                .buttonStyle(SteelButtonStyle(lit: false))
             }
-            .buttonStyle(SteelButtonStyle(lit: false))
         }
     }
 

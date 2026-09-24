@@ -33,6 +33,44 @@ struct FilmDTO: Decodable, Identifiable {
 
     var display: String { title ?? source_name ?? "unknown" }
 
+    /// The name without the release tags and extension — what fits on a chip. The full string is
+    /// still on the stage strip, where there is room for it.
+    var shortTitle: String {
+        var t = display
+        if let r = t.range(of: " [") { t = String(t[..<r.lowerBound]) }
+        if let r = t.range(of: ".", options: .backwards), t.distance(from: r.lowerBound, to: t.endIndex) <= 5 {
+            t = String(t[..<r.lowerBound])
+        }
+        return t
+    }
+
+    /// SUBMITTING IS THE STEP THE WHOLE DESIGN TURNS ON. Pass 2 is driven by a durable work list
+    /// that a separate daemon drains, and the only thing that puts a film on that list is a
+    /// submitted review. Offered only when the film is actually ready, because a submit that
+    /// silently does nothing teaches the user that the button is decorative.
+    var canSubmit: Bool { (state ?? "") == "awaiting_review" && undecided == 0 }
+
+    var submitBlockedReason: String? {
+        guard (state ?? "") == "awaiting_review" else { return nil }
+        return undecided > 0 ? "\(undecided) still to decide" : nil
+    }
+
+    /// Where the film is, as a step on the strip: 0 scan, 1 review, 2 ready, 3 render, 4 done.
+    /// (`stage` is the engine's own field — the running pass's stage name — so this is `step`.)
+    /// `live` is whether that step is doing something right now, as opposed to waiting.
+    var step: (index: Int, live: Bool) {
+        switch state ?? "" {
+        case "pass1_running":                    return (0, true)
+        case "awaiting_review":                  return (1, true)
+        case "ready_for_pass_2", "pass2_queued": return (2, true)
+        case "pass2_running", "awaiting_mask_qc": return (3, true)
+        case "done":                             return (4, true)
+        default:                                 return (0, false)   // unscanned / queued / failed
+        }
+    }
+
+    var isFailed: Bool { (state ?? "") == "failed" }
+
     /// Total moments still needing a decision in the buckets that gate Pass 2.
     var undecided: Int {
         let gating = ["high_confidence", "review"]

@@ -19,7 +19,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered, defer: false)
         w.title = "Discretion"
-        // The app's own header IS the title bar, as in Visionary.
+        // The app's own header IS the title bar, as in Visionary — and as in Visionary the content
+        // runs up UNDER the traffic lights, which is what lets the HeaderBar sit on their line
+        // instead of below a band of dead space. The bar pads its leading edge to clear them.
+        w.styleMask.insert(.fullSizeContentView)
         w.titlebarAppearsTransparent = true
         w.titleVisibility = .hidden
         w.appearance = NSAppearance(named: .darkAqua)

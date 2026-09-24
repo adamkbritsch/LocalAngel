@@ -62,6 +62,12 @@ final class AppStore: ObservableObject {
     @Published var bulkPreviewResult: BulkPreviewDTO?
     @Published var editing: MomentDTO?
     @Published var addingFilm = false
+    /// Header popover, like Visionary's gear: a way IN, never an action competing on the bar.
+    @Published var showCalibration = false
+    /// The bulk bar is a disclosure. It is what you use BEFORE working through the moments, and a
+    /// row of three menus sitting above the list for the whole of a review is dead space once
+    /// the selection is made.
+    @Published var showBulk = false
     /// Set when an undo restored what it could and held back moments Adam decided again himself.
     @Published var undoNeedsForce: String?
     @Published var addingAt: (Int, Int)?
@@ -135,7 +141,20 @@ final class AppStore: ObservableObject {
     func select(_ film: FilmDTO) async {
         guard let fp = film.fingerprint else { return }
         cursor = 0
+        // RE-COVER ON EVERY FILM CHANGE. Moment ids are per-film ordinals — m0000, m0001 — so a
+        // card revealed in one film would arrive already revealed in the next, and a new film's
+        // grid coming up uncovered is exactly the ambush the cover exists to prevent. Both the
+        // global reveal and the individual ones reset; E brings them back for the film you chose.
+        revealed = false
+        revealedIDs.removeAll()
         await post("/api/select", ["fingerprint": fp])
+    }
+
+    /// Cover everything. Called when the window goes away, because this app minimises to the Dock on
+    /// close and restoring it from there is "opening the app" in every sense Adam meant.
+    func coverAll() {
+        revealed = false
+        revealedIDs.removeAll()
     }
 
     func submitReview(_ film: FilmDTO) async {
@@ -267,6 +286,16 @@ final class AppStore: ObservableObject {
     // MARK: - derived
 
     var moments: [MomentDTO] { state.queue == nil ? [] : (state.moments ?? []) }
+
+    var selectedFilm: FilmDTO? {
+        (state.queue ?? []).first { $0.fingerprint != nil && $0.fingerprint == state.selected }
+    }
+
+    /// The moment under the cursor on the active tab, or nil.
+    var focusedMoment: MomentDTO? {
+        let list = showLanguage ? languageMoments : visualMoments
+        return cursor < list.count ? list[cursor] : nil
+    }
 
     var visualMoments: [MomentDTO] { moments.filter { !$0.isLanguage } }
     var languageMoments: [MomentDTO] { moments.filter { $0.isLanguage } }
