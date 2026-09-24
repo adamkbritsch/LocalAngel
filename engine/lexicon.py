@@ -31,7 +31,50 @@ TIERS = {
 # (word, category, severity, extra variants)
 # Variants exist for exactly one reason: the ASR's spelling must hit an entry. Fused forms
 # ("dammit"), dropped-g forms ("fuckin"), and hyphenations are all live-caught shapes.
+#
+# THE SLUR LIST WAS EMPTY UNTIL 2026-09-24, and that was the worst defect in this tool. CATEGORIES
+# declares "slur" and TIERS maps it to severity 1 at EVERY tier — the strictest rule in the whole
+# profile table, the one thing muted unconditionally at G, PG and PG-13 alike — and DEFAULT_ENTRIES
+# contained no slur at all. The category was wired end to end and enforced by nothing, so every
+# racial, ethnic, homophobic and ableist slur passed through at every tier while the UI reported the
+# film filtered. Caught by asking the matcher what it did with a list of real words rather than by
+# reading the table, which had looked correct for weeks.
+#
+# Severity 5 throughout, not because the tiers need it — slur >= 1 already mutes everywhere — but
+# because severity is what the review card shows, and a reviewer scanning a language queue should
+# see these at the top of it.
+#
+# THE LIST IS NECESSARILY INCOMPLETE. Slurs are regional, generational and constantly renewed, and
+# no fixed list survives contact with a real library. It is a floor, not a ceiling: ~/.discretion/
+# lexicon.json overrides it entirely, which is the supported way to extend it. Some entries below
+# have innocent homographs in other dialects or as surnames; for a filter whose stated posture is
+# over-coverage, muting one harmless line is the cheap error and letting a slur reach the family is
+# the expensive one.
 DEFAULT_ENTRIES = [
+    ("nigger",      "slur",      5, ["niggers", "nigga", "niggas", "niggaz"]),
+    ("chink",       "slur",      5, ["chinks"]),
+    ("spic",        "slur",      5, ["spics"]),
+    ("wetback",     "slur",      5, ["wetbacks"]),
+    ("kike",        "slur",      5, ["kikes"]),
+    ("gook",        "slur",      5, ["gooks"]),
+    ("jap",         "slur",      5, ["japs"]),
+    ("paki",        "slur",      5, ["pakis"]),
+    ("coon",        "slur",      5, ["coons"]),
+    ("darkie",      "slur",      5, ["darkies", "darky"]),
+    ("faggot",      "slur",      5, ["faggots", "fag", "fags", "faggy"]),
+    ("dyke",        "slur",      5, ["dykes"]),
+    ("tranny",      "slur",      5, ["trannies"]),
+    ("retard",      "slur",      5, ["retards", "retarded"]),
+    ("cripple",     "slur",      5, ["cripples", "crippled"]),
+    ("midget",      "slur",      5, ["midgets"]),
+    ("savage",      "slur",      5, ["savages"]),
+    ("half-breed",  "slur",      5, ["halfbreed", "half-breeds", "halfbreeds"]),
+    ("redskin",     "slur",      5, ["redskins"]),
+    ("squaw",       "slur",      5, ["squaws"]),
+    ("towelhead",   "slur",      5, ["towelheads", "raghead", "ragheads"]),
+    ("cracker",     "slur",      4, ["crackers"]),
+    ("honky",       "slur",      4, ["honkies", "honkey"]),
+    ("gypsy",       "slur",      4, ["gypsies", "gyp", "gypped"]),
     ("damn",        "profanity", 1, ["dammit", "damnit", "damned", "damning"]),
     ("goddamn",     "deity",     3, ["goddammit", "goddamnit", "god-damn", "goddamned"]),
     ("hell",        "profanity", 1, []),

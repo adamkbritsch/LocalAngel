@@ -129,3 +129,61 @@ class TestLoad(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SlurCategoryTests(unittest.TestCase):
+    """The category was declared, wired end to end, and EMPTY until 2026-09-24.
+
+    TIERS maps slur to severity 1 at every tier — the strictest rule in the whole profile table,
+    the one thing muted unconditionally at G, PG and PG-13 alike — and DEFAULT_ENTRIES contained no
+    slur at all, so every one passed through while the UI reported the film filtered. It was found
+    by asking the matcher what it did with real words, not by reading the table, which had looked
+    correct for weeks. These tests ask the same question every run."""
+
+    def _mk(self, words):
+        return [{"text": w, "start": i * 1.0, "end": i * 1.0 + 0.4} for i, w in enumerate(words)]
+
+    def test_the_slur_category_is_not_empty(self):
+        """The failure mode was an empty list behind a correct-looking table, so this asserts the
+        substance rather than the wiring."""
+        lx, _ = lexicon.load()
+        slurs = [e for e in lexicon.DEFAULT_ENTRIES if e[1] == "slur"]
+        self.assertGreaterEqual(len(slurs), 20)
+
+    def test_every_tier_mutes_slurs_including_the_most_permissive(self):
+        """PG-13 is the loosest tier and still mutes every slur. If this ever fails, the tier table
+        and the entry list have drifted apart again."""
+        lx, _ = lexicon.load()
+        words = self._mk([e[0] for e in lexicon.DEFAULT_ENTRIES if e[1] == "slur"])
+        for tier in ("G", "PG", "PG-13"):
+            hits = lx.flagged(words, tier)
+            self.assertEqual(len(hits), len(words), "%s missed %d" % (tier, len(words) - len(hits)))
+
+    def test_slur_variants_are_caught_because_the_ASR_picks_a_spelling(self):
+        """A word list only works if the transcriber's spelling hits an entry."""
+        lx, _ = lexicon.load()
+        for w in ("nigga", "niggas", "fags", "faggots", "retarded", "trannies", "gypped"):
+            self.assertTrue(lx.flagged(self._mk([w]), "PG-13"), w)
+
+    def test_a_slur_is_caught_whatever_its_case(self):
+        lx, _ = lexicon.load()
+        for w in ("Nigger", "FAGGOT", "ReTaRd"):
+            self.assertTrue(lx.flagged(self._mk([w]), "PG-13"), w)
+
+    def test_ordinary_words_that_merely_contain_a_listed_word_are_NOT_muted(self):
+        """The matcher is word-exact and must stay that way: a substring matcher would mute
+        `japan`, `cocktail`, `harass` and `Scunthorpe` in ordinary dialogue."""
+        lx, _ = lexicon.load()
+        traps = ["class", "classic", "assassin", "grass", "bass", "pass", "assume", "cocktail",
+                 "shuttlecock", "Scunthorpe", "analysis", "therapist", "Dickens", "buttercup",
+                 "Massachusetts", "document", "cockpit", "peacock", "harass", "canvass",
+                 "japan", "japanese", "crackerjack", "gypsum", "cooperate", "coordinate", "scrap"]
+        for tier in ("G", "PG", "PG-13"):
+            hits = lx.flagged(self._mk(traps), tier)
+            self.assertEqual(hits, [], "%s wrongly flagged %s"
+                             % (tier, [h[1]["text"] for h in hits]))
+
+    def test_slurs_carry_a_severity_a_reviewer_will_see_at_the_top_of_the_queue(self):
+        for w, cat, sev, _v in lexicon.DEFAULT_ENTRIES:
+            if cat == "slur":
+                self.assertGreaterEqual(sev, 4, w)
