@@ -20,6 +20,7 @@ import time
 import asr
 import assets
 import audioset
+import batch
 import cast
 import concepts
 import frames as frames_mod
@@ -113,7 +114,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     wav = os.path.join(out_dir, "audio.wav")
     audio_streams = probe.audio_streams(j)
     aidx = probe.pick_english_audio(audio_streams)
-    t0 = time.time()
+    t0, _load0 = time.time(), batch.load_average()
     cuts_file = os.path.join(out_dir, "cuts.txt")
     crop_file = os.path.join(out_dir, "crop.txt")
     ok, why = frames_mod.extract(source, fdir, proxy, wav, rate, hdr, stride=stride,
@@ -138,7 +139,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                                "frames at stride %d — refusing to review a fraction of the film "
                                "and call it scanned" % (len(sampled), expected, total_frames,
                                                         stride)}
-    report["stages"]["extract"] = {"seconds": round(time.time() - t0, 1),
+    report["stages"]["extract"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
                                    "frames": len(sampled), "consistency": cwhy}
     _say("extract: %d frames in %.0fs (%s)" % (len(sampled), time.time() - t0, cwhy))
 
@@ -147,7 +148,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                         "infer_size": size or None}
 
     # --- geometry and structure (read off the SAME decode, no extra passes) --------------------
-    t0 = time.time()
+    t0, _load0 = time.time(), batch.load_average()
     proxy_h = frames_mod.PROXY_HEIGHT
     proxy_w = int(round(width * proxy_h / float(height))) if height else 0
     crop_text = open(crop_file).read() if os.path.exists(crop_file) else ""
@@ -166,7 +167,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                                "every detection" % total_frames}
     sm["cuts"] = [[f, s] for f, s in cuts]
     sm["shots"] = [[a, b] for a, b in shot_list]
-    report["stages"]["structure"] = {"seconds": round(time.time() - t0, 1),
+    report["stages"]["structure"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
                                      "scored_frames": len(cuts), "cuts": len(shot_cut_frames),
                                      "shots": len(shot_list), "active_area": list(active),
                                      "threshold": round(shots_mod.natural_threshold(
@@ -180,7 +181,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
 
     # --- language ---------------------------------------------------------------------------
     if not skip_asr and aidx is not None and os.path.exists(wav):
-        t0 = time.time()
+        t0, _load0 = time.time(), batch.load_average()
         words, why = asr.transcribe(wav, os.path.join(out_dir, "transcript"))
         if words is None:
             _say("asr: FAILED — %s" % why)
@@ -190,7 +191,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             flagged = lx.flagged(words, tier)
             lang = moments_mod.language_moments(flagged, rate, shot_list)
             new_moments += lang
-            report["stages"]["asr"] = {"seconds": round(time.time() - t0, 1),
+            report["stages"]["asr"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
                                        "words": len(words), "flagged": len(flagged),
                                        "lexicon": lwhy}
             _say("asr: %d words, %d flagged at %s in %.0fs" %
@@ -203,7 +204,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         ok, why = models.verify("nudenet-640m")
         if not ok:
             return None, {"error": "detector model unusable: %s" % why}
-        t0 = time.time()
+        t0, _load0 = time.time(), batch.load_average()
         djson = os.path.join(out_dir, "detections.json")
         ok, why = worker.run_detect(fdir, djson, stride, size=size,
                                     on_progress=lambda d, t: None)
@@ -251,7 +252,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                 _say("veto: %s" % ", ".join("%s pre-dismissed %d" % (k, v)
                                             for k, v in sorted(applied.items())))
         new_moments += vis
-        report["stages"]["detect"] = {"seconds": round(time.time() - t0, 1),
+        report["stages"]["detect"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
                                       "raw_detections": len(dets), "moments": len(vis),
                                       "worker_seconds": doc.get("seconds")}
         _say("detect: %d raw detections -> %d moments in %.0fs" %
@@ -265,7 +266,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             _say("audio: CED unavailable (%s) — `fighting` cannot be corroborated and so will not "
                  "be reported" % cwhy)
         else:
-            t0 = time.time()
+            t0, _load0 = time.time(), batch.load_average()
             enpz = os.path.join(out_dir, "audio_events.npz")
             ok, ewhy = worker.run_audio(wav, models.model_path("ced-base"), enpz)
             if not ok:
@@ -293,7 +294,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         if not trained:
             _say("probes: none trained yet — violence and sexual content not scored")
         else:
-            t0 = time.time()
+            t0, _load0 = time.time(), batch.load_average()
             npz = os.path.join(out_dir, "embeddings.npz")
             ok, why = worker.run_embed(fdir, npz, embed_revision)
             if not ok:
@@ -331,7 +332,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                             mm["audio_events"] = detail
                     new_moments += cm
                     found[name] = len(cm)
-                report["stages"]["probes"] = {"seconds": round(time.time() - t0, 1),
+                report["stages"]["probes"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
                                              "trained": trained, "moments": found}
                 _say("probes: %s in %.0fs" % (found or "nothing above threshold",
                                               time.time() - t0))
@@ -345,7 +346,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         if not fok:
             _say("faces: ArcFace unavailable (%s) — captions stay generic" % fwhy)
         else:
-            t0 = time.time()
+            t0, _load0 = time.time(), batch.load_average()
             rows, cwhy = cast.fetch_cast(os.path.splitext(os.path.basename(source))[0])
             cached = cast.cache_thumbs(rows)
             if not cached:
@@ -388,7 +389,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                             if best[1] >= 2 or len(votes) == 1:
                                 m["character"] = best[0]
                                 named += 1
-                    report["stages"]["faces"] = {"seconds": round(time.time() - t0, 1),
+                    report["stages"]["faces"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
                                                  "cast": len(cached), "frames": len(want),
                                                  "faces": len(fdoc.get("faces") or []),
                                                  "moments_named": named}
@@ -397,7 +398,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                             time.time() - t0))
 
     # --- assemble, assets, save ---------------------------------------------------------------
-    t0 = time.time()
+    t0, _load0 = time.time(), batch.load_average()
     adir = os.path.join(out_dir, "assets")
     built = []
     for i, m in enumerate(sorted(new_moments, key=lambda x: x["start_frame"])):
@@ -428,7 +429,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     ok, why = segmap.set_state(sm, "awaiting_review")
     if not ok:
         return None, {"error": "state machine refused awaiting_review: %s" % why}
-    report["stages"]["assets"] = {"seconds": round(time.time() - t0, 1), "moments": len(built)}
+    report["stages"]["assets"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1), "moments": len(built)}
 
     map_dir = os.path.join(out_dir, "maps")
     path = segmap.map_path(map_dir, fp)

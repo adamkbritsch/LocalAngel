@@ -39,6 +39,7 @@ import subprocess
 import sys
 import time
 
+import batch
 import maskqc
 import masks
 import probe
@@ -549,7 +550,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     os.makedirs(out_dir, exist_ok=True)
 
     # --- RPU ---------------------------------------------------------------------------------
-    t0 = time.time()
+    t0, _load0 = time.time(), batch.load_average()
     rpu = os.path.join(out_dir, "rpu.bin")
     rpu_meta = os.path.join(out_dir, "rpu.json")
     want_meta = {"fingerprint": sm["fingerprint"], "mode": rpu_mode, "source_dv": source_dv}
@@ -583,7 +584,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         return None, {"error": "RPU/source frame mismatch: rpu %d != source %d — the RPU donor is "
                                "not frame-aligned with the video (shipped nothing)"
                                % (rpu_frames, total_frames)}
-    report["stages"]["rpu"] = {"seconds": round(time.time() - t0, 1), "frames": rpu_frames,
+    report["stages"]["rpu"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1), "frames": rpu_frames,
                                "mode": rpu_mode}
     _say("rpu: %d frames%s in %.0fs" % (rpu_frames, " (P7 -> 8.1)" if rpu_mode else "",
                                         time.time() - t0))
@@ -593,14 +594,14 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # detections.json, no Pass 1 scratch. That is a requirement rather than a convenience: Pass 1
     # deletes its 33 GB source and moves to the next film the moment it finishes, so anything the
     # renderer might need later has to already be in the map.
-    t0 = time.time()
+    t0, _load0 = time.time(), batch.load_average()
     active = tuple(sm["media"].get("active_area") or
                    (sm["media"]["width"], sm["media"]["height"], 0, 0))
     stride = int((sm.get("extraction") or {}).get("stride") or 1)
     track_list = build_tracks(sm, stride)
     escalated = [t for t in track_list if t.get("escalated_to_blackout")]
     observed = sum(len(m.get("observations") or []) for m in approved_visual(sm))
-    report["stages"]["tracks"] = {"seconds": round(time.time() - t0, 1),
+    report["stages"]["tracks"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
                                   "tracks": len(track_list), "blackouts": len(escalated),
                                   "observations": observed}
     _say("tracks: %d track(s), %d escalated to blackout, from %d recorded observation(s)" %
@@ -612,13 +613,13 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # Re-derived from the CACHED scores, not re-detected: the whole storage layout
     # exists so a threshold change never re-runs anything.
     cut_frames = shots_mod.shot_cuts([(f, s) for f, s in (sm.get("cuts") or [])])
-    t0 = time.time()
+    t0, _load0 = time.time(), batch.load_average()
     kf = probe.keyframes(source, rate, sm["media"].get("time_base") or "1/1000",
                          vs.get("start_time") or 0) if allow_copy else []
     spans = mask_spans(track_list)
     plan = plan_render(spans, kf, cut_frames, total_frames, rate, seg_seconds, allow_copy)
     copied = copy_frames_planned(plan)
-    report["stages"]["plan"] = {"seconds": round(time.time() - t0, 1), "keyframes": len(kf),
+    report["stages"]["plan"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1), "keyframes": len(kf),
                                 "segments": len(plan), "copy_frames": copied,
                                 "encode_frames": total_frames - copied}
     _say("keyframes: %d found in %.0fs" % (len(kf), time.time() - t0))
@@ -633,7 +634,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
           "read from source" if md_from_source else "FALLBACK (source carries none)",
           max_cll or "none"))
 
-    t0 = time.time()
+    t0, _load0 = time.time(), batch.load_average()
     seg_paths = []
     for i, (kind, a, b) in enumerate(plan):
         seg_hevc = os.path.join(segdir, "seg%04d.hevc" % i)
@@ -661,7 +662,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             return None, {"error": "segment %d: %s" % (i, why)}
         _say("  seg %d/%d encode [%d,%d) %d frames, %d mask command(s), %.0fs" %
              (i + 1, len(plan), a, b, b - a, len(cmds), time.time() - st))
-    report["stages"]["encode"] = {"seconds": round(time.time() - t0, 1), "segments": len(plan)}
+    report["stages"]["encode"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1), "segments": len(plan)}
 
     bl = concat_segments(seg_paths, os.path.join(out_dir, "masked.hevc"))
     n = render.hevc_frame_count(bl)
@@ -670,7 +671,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                                % (n, total_frames)}
 
     # --- audio -------------------------------------------------------------------------------
-    t0 = time.time()
+    t0, _load0 = time.time(), batch.load_average()
     aidx = probe.pick_english_audio(probe.audio_streams(j))
     audio_path = None
     if aidx is not None:
@@ -703,7 +704,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                                        % src_start}
         except (TypeError, ValueError):
             pass
-        report["stages"]["audio"] = {"seconds": round(time.time() - t0, 1),
+        report["stages"]["audio"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
                                      "mutes": len(spans),
                                      "duration_s": round(got, 3),
                                      "muted_seconds": round(sum(h - l for l, h in spans), 2)}
@@ -791,11 +792,11 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # --- upload --------------------------------------------------------------------------------
     if upload_to:
         import transfer
-        t0 = time.time()
+        t0, _load0 = time.time(), batch.load_average()
         ok, remote, uwhy = transfer.upload(out_path, upload_to)
         if not ok:
             return None, {"error": "upload failed: %s" % uwhy, "output": out_path}
-        report["stages"]["upload"] = {"seconds": round(time.time() - t0, 1), "remote": remote,
+        report["stages"]["upload"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1), "remote": remote,
                                       "detail": uwhy}
         _say("upload: %s" % uwhy)
 
