@@ -19,6 +19,8 @@ Severity is 1-5. The tier thresholds below implement the table Adam settled on:
   male chest                             -> never masked
 """
 
+import calibration
+
 # The authoritative index order, matching the model's own `names` metadata. class_id indexes THIS.
 ORDER = (
     "FEMALE_GENITALIA_COVERED",   # 0
@@ -137,26 +139,46 @@ def severity(label):
     return SEVERITY.get(label, 0)
 
 
-def is_content(label):
-    """PURE. Would this label ever be worth showing Adam?"""
+# EVERY FUNCTION BELOW TAKES AN OPTIONAL CALIBRATION, and `None` reproduces the behaviour that
+# existed before one could be supplied. That is not politeness to old tests: the table above is the
+# honest default, and a machine that has never been calibrated must behave as it did rather than
+# fall back to something more permissive. See engine/calibration.py for how a calibration is
+# derived and why it is a file rather than an edit to SCORE_FLOOR.
+
+
+def is_content(label, cal=None):
+    """PURE. Would this label ever be worth showing Adam?
+
+    A label the evidence turned OFF produces no moment at all. Expressing that as a very high floor
+    would leave it firing occasionally with nobody able to say why — which is the failure
+    MALE_GENITALIA_EXPOSED demonstrated at 0 true positives out of 32 judged across 8 titles."""
+    if cal is not None and calibration.is_off(cal, label):
+        return False
     return severity(label) > 0
 
 
-def score_floor(label):
+def score_floor(label, cal=None):
     """PURE. The per-class confidence floor. Lower for the labels that matter, because a miss there
     is expensive and a false positive is one keystroke to dismiss."""
-    return SCORE_FLOOR.get(label, DEFAULT_SCORE_FLOOR)
+    built_in = SCORE_FLOOR.get(label, DEFAULT_SCORE_FLOOR)
+    return built_in if cal is None else calibration.floor_for(cal, label, built_in)
 
 
-def masked_at(label, tier):
-    """PURE. Does `tier` mask this label by default?"""
+def masked_at(label, tier, cal=None):
+    """PURE. Does `tier` mask this label by default?
+
+    A "review" verdict does not mask unasked. BUTTOCKS_EXPOSED measured 43 true and 13 false by eye
+    with EVERY false positive scoring at or above the lowest true one, so no floor separates them:
+    it may raise a card, but a box it places on its own would be wrong about one time in five."""
     sev = severity(label)
     floor = TIER_THRESHOLD.get(tier, TIER_THRESHOLD["PG"])
-    return sev > 0 and sev >= floor
+    if sev <= 0 or sev < floor:
+        return False
+    return True if cal is None else calibration.may_mask(cal, label)
 
 
-def suggested_decision(label, tier):
+def suggested_decision(label, tier, cal=None):
     """PURE. What the profile pre-fills for a moment carrying this label.
 
     Adam confirms or overrides in review; this only decides what the card opens showing."""
-    return "black_box" if masked_at(label, tier) else "doesnt_count"
+    return "black_box" if masked_at(label, tier, cal) else "doesnt_count"

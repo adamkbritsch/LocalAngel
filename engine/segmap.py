@@ -140,6 +140,12 @@ def carry_decisions(old_moments, new_moments, min_overlap=0.5):
     for m in old_moments or []:
         if m.get("decision") in (None, "pending"):
             continue
+        # A PROFILE decision is not carried. The profile is re-applied on every derivation, so
+        # carrying one is at best redundant and at worst wrong: a moment the PG profile marked
+        # "doesn't count" would stay marked that way after a change to the G tier, where covered
+        # nudity IS masked — and it would look exactly like a decision Adam had made.
+        if m.get("decision_source") == "profile":
+            continue
         by_identity.setdefault(moment_identity(m), []).append(m)
 
     carried, used = 0, set()

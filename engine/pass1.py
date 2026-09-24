@@ -21,6 +21,7 @@ import asr
 import assets
 import audioset
 import batch
+import calibration
 import cast
 import concepts
 import frames as frames_mod
@@ -215,7 +216,13 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         dets = [(d["frame"], d["label"], d["score"],
                  tracks.to_active(tuple(d["box"]), width, height, active))
                 for d in doc.get("detections") or []]
-        vis = moments_mod.group_detections(dets, shot_list, stride, tier)
+        # THE CALIBRATION, if one exists. Loaded here rather than at import so a tool that only
+        # wants to read this module does no disk I/O, and reported out loud: a run that silently
+        # disabled two labels would be indistinguishable from one that simply found nothing.
+        cal, cal_why = calibration.load(calibration.calibration_path(os.path.expanduser("~/.discretion")))
+        _say("calibration: %s" % (calibration.summary(cal) if cal else cal_why))
+        report["stages"]["calibration"] = {"applied": bool(cal), "detail": cal_why}
+        vis = moments_mod.group_detections(dets, shot_list, stride, tier, cal=cal)
         vis = moments_mod.merge_same_shot_labels(vis, tier=tier)
         # --- the veto, if one has been trained and proved itself on held-out FILMS -------------
         # It can only change what a card opens showing. See moments.apply_veto for why the contract

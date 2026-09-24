@@ -79,7 +79,7 @@ def big_enough(box, min_fraction=MIN_BOX_FRACTION):
     return min(w, h) >= min_fraction
 
 
-def bucket_for(confidence, sev, label=None, tier="PG"):
+def bucket_for(confidence, sev, label=None, tier="PG", cal=None):
     """PURE. high_confidence | review | low_confidence | None (not offered at all).
 
     Only nudity at severity 4+ can be auto-accepted. Violence and non-nude sexual content never
@@ -102,13 +102,13 @@ def bucket_for(confidence, sev, label=None, tier="PG"):
     if confidence >= HIGH_CONFIDENCE and sev >= 4:
         return "high_confidence"
     if confidence < 0.25:
-        if label is not None and nudity_labels.masked_at(label, tier):
+        if label is not None and nudity_labels.masked_at(label, tier, cal):
             return "review"
         return "low_confidence"
     return "review"
 
 
-def group_detections(detections, shots, stride, tier="PG", propagate_to_shot=True):
+def group_detections(detections, shots, stride, tier="PG", propagate_to_shot=True, cal=None):
     """PURE. Sampled detections -> moment dicts, ungrouped by category.
 
     `detections` is [(source_frame, label, confidence, box)] with `box` normalised to the ACTIVE
@@ -117,7 +117,12 @@ def group_detections(detections, shots, stride, tier="PG", propagate_to_shot=Tru
     assets know which frames to pull.
 
     Detections whose label is anatomical (severity 0) are dropped here, not earlier: the person-crop
-    stage uses them to locate a subject, and only this step decides what Adam sees."""
+    stage uses them to locate a subject, and only this step decides what Adam sees.
+
+    `cal` is an optional calibration (engine/calibration.py). None reproduces the built-in floors
+    exactly, so an uncalibrated machine behaves as it always did. With one, a label the evidence
+    turned OFF produces no moment at all rather than a quiet one, and a label that may raise a card
+    but not place a box opens as `doesnt_count` instead of `black_box`."""
     import shots as shots_mod
 
     tracks = []          # open tracks: {label, shot, frames[], boxes[], confs[]}
@@ -125,7 +130,11 @@ def group_detections(detections, shots, stride, tier="PG", propagate_to_shot=Tru
         sev = nudity_labels.severity(label)
         if sev <= 0:
             continue
-        if conf < nudity_labels.score_floor(label):
+        # An OFF label is dropped here alongside the anatomical ones, for the same reason: the only
+        # honest way to say "this contributes nothing" is to produce nothing.
+        if not nudity_labels.is_content(label, cal):
+            continue
+        if conf < nudity_labels.score_floor(label, cal):
             continue
         if not big_enough(box):
             continue
@@ -173,7 +182,34 @@ def group_detections(detections, shots, stride, tier="PG", propagate_to_shot=Tru
             "bucket": bucket,
             "sources": ["nudenet"],
             "coarse_boxes": [pad_box(union_box(t["boxes"]))],
-            "suggested_decision": nudity_labels.suggested_decision(t["label"], tier),
+            "suggested_decision": nudity_labels.suggested_decision(t["label"], tier, cal),
+            # THE PROFILE DECIDES WHAT ITS TIER DOES NOT COUNT, rather than leaving it pending.
+            #
+            # A PG film's covered-nudity detections are not findings at PG — the tier table says so
+            # — but every one still landed in the review bucket as `pending`, and every pending
+            # moment in that bucket GATES Pass 2. One scan produced 270 FEMALE_BREAST_COVERED false
+            # positives on clean television, and a 22-moment test clip opened with 13 of them: work
+            # the profile had already answered, presented as work to do. The card still exists and
+            # is still overridable, because a preset is a suggestion Adam confirms, but it no longer
+            # stands between him and a render he has already decided the shape of.
+            #
+            # `profile` as the source, never `me`: bulk.is_deliberate must not mistake this for a
+            # judgement he made, and segmap.carry_decisions must not carry it across a re-derivation
+            # — the profile is re-applied every time, and carrying a stale one would keep a moment
+            # marked "doesn't count" after a tier change that made it count.
+            # NOTE the deliberate `cal=None` here, where suggested_decision above passes `cal`.
+            # The two questions are different and conflating them was wrong in a dangerous
+            # direction. The TIER not counting a label is POLICY — covered nudity is not a finding
+            # at PG, Adam said so — and pre-deciding that is safe. A CALIBRATION verdict of
+            # "review" is the opposite: it means the label is often genuinely real (BUTTOCKS_EXPOSED
+            # judged 43 true out of 56) but cannot be trusted to place a box on its own. Letting
+            # that pre-decide as "doesn't count" would have shipped a bare backside unmasked unless
+            # Adam happened to notice a card that was already answered. Measured before the fix:
+            # review load on positive titles fell 95%, which looked like a win and was a hole.
+            "decision": ("pending" if nudity_labels.masked_at(t["label"], tier)
+                         else "doesnt_count"),
+            "decision_source": (None if nudity_labels.masked_at(t["label"], tier)
+                                else "profile"),
             "frames": list(t["frames"]),
             # THE DURABLE ARTEFACT. This track's own per-frame boxes, not the union — Pass 2 builds
             # its mask from these and must never re-derive the association from label and span.
