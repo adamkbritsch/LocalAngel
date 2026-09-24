@@ -520,3 +520,46 @@ class UndoEscapeTests(_Maps):
         import inspect
         src = inspect.getsource(server._bulk_action)
         self.assertIn("stack=_UNDO.get(fp)", src)
+
+
+class SubmitGateTests(_Maps):
+    """Submitting a review is the step the whole two-pass design turns on: it is the only thing
+    that puts a film on the durable work list a separate daemon drains, and therefore the only
+    thing that lets Pass 2 run while the next film is being reviewed. The app had no control for
+    it at all — it could scan a film and review it and never render it."""
+
+    def _submit(self):
+        import json as _json
+
+        class Fake(object):
+            pass
+        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
+        ready, reason = segmap.ready_for_pass2(sm)
+        return ready, reason
+
+    def test_a_film_with_undecided_moments_is_refused(self):
+        """The engine is the authority, not the button. A UI that only hid the control would still
+        let a scripted or stale client push an unreviewed film into the render queue."""
+        ready, reason = self._submit()
+        self.assertFalse(ready)
+        self.assertTrue(reason)
+
+    def test_a_fully_decided_film_is_accepted(self):
+        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
+        for m in sm["moments"]:
+            m["decision"] = "doesnt_count"
+            m["decision_source"] = "me"
+        segmap.save(sm, segmap.map_path(self.d, "fp1"))
+        ready, reason = self._submit()
+        self.assertTrue(ready, reason)
+
+    def test_a_decision_that_renders_nothing_still_fails_the_gate(self):
+        """"Decided but renders nothing" is indistinguishable in the UI from "reviewed and
+        approved", and it is the more dangerous of the two."""
+        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
+        for m in sm["moments"]:
+            m["decision"] = "mute" if m["category"] == "nudity" else "doesnt_count"
+            m["decision_source"] = "me"
+        segmap.save(sm, segmap.map_path(self.d, "fp1"))
+        ready, reason = self._submit()
+        self.assertFalse(ready)

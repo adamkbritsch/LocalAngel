@@ -82,7 +82,10 @@ struct QueueCard: View {
                     ForEach(films) { film in
                         QueueRow(film: film,
                                  selected: film.fingerprint == store.state.selected,
-                                 onSelect: { Task { await store.select(film) } })
+                                 onSelect: { Task { await store.select(film) } },
+                                 onSubmit: { Task { await store.submitReview(film) } },
+                                 onRemove: { Task { await store.removeFilm(film) } },
+                                 onTier: { t in Task { await store.setTier(film, t) } })
                     }
                 }
                 Text("\(films.count) of \(cap)")
@@ -97,6 +100,24 @@ private struct QueueRow: View {
     let film: FilmDTO
     let selected: Bool
     let onSelect: () -> Void
+    let onSubmit: () -> Void
+    let onRemove: () -> Void
+    let onTier: (String) -> Void
+
+    /// SUBMITTING IS THE STEP THE WHOLE DESIGN TURNS ON, and it had no control at all: the app
+    /// could scan a film and review it and never render it. Pass 2 is driven by a durable work
+    /// list that a separate daemon drains, and the only thing that puts a film on that list is a
+    /// submitted review — which is also what lets Pass 2 run while the next film is being
+    /// reviewed. Offered only when the film is actually ready, because a submit that silently does
+    /// nothing teaches the user that the button is decorative.
+    private var canSubmit: Bool {
+        (film.state ?? "") == "awaiting_review" && film.undecided == 0
+    }
+
+    private var submitBlockedReason: String? {
+        guard (film.state ?? "") == "awaiting_review" else { return nil }
+        return film.undecided > 0 ? "\(film.undecided) still to decide" : nil
+    }
 
     var body: some View {
         Button(action: onSelect) {
@@ -121,6 +142,40 @@ private struct QueueRow: View {
             .padding(.vertical, 4)
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .trailing) { controls }
+    }
+
+    /// Hidden rather than disabled, per the house rule — and each is hidden for its own reason.
+    /// A tier change re-derives the film's suggestions, so it is offered only before a scan has
+    /// happened; removing a film mid-render would orphan the work in flight.
+    @ViewBuilder private var controls: some View {
+        HStack(spacing: 6) {
+            if let why = submitBlockedReason {
+                Text(why).font(.system(size: 9)).foregroundStyle(DS.steelDim)
+            }
+            if canSubmit {
+                Button(action: onSubmit) {
+                    Text("send to render").font(.system(size: 10, weight: .semibold))
+                }
+                .buttonStyle(SteelButtonStyle(lit: true))
+            }
+            if (film.state ?? "") == "unscanned" {
+                Menu {
+                    ForEach(["G", "PG", "PG-13"], id: \.self) { t in
+                        Button(t) { onTier(t) }
+                    }
+                } label: {
+                    Text("tier").font(.system(size: 10))
+                }
+                .menuStyle(.borderlessButton).fixedSize()
+            }
+            if !["pass1_running", "pass2_running"].contains(film.state ?? "") {
+                Button(action: onRemove) {
+                    Image(systemName: "minus.circle").font(.system(size: 11))
+                }
+                .buttonStyle(SteelButtonStyle(lit: false))
+            }
+        }
     }
 
     private var stateLabel: String {
