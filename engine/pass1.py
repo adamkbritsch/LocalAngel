@@ -20,6 +20,7 @@ import time
 import asr
 import assets
 import audioset
+import cast
 import concepts
 import frames as frames_mod
 import lexicon
@@ -43,7 +44,7 @@ def _say(msg):
 
 
 def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=False,
-        target_fps=TARGET_FPS, skip_probe=False, embed_revision=2):
+        target_fps=TARGET_FPS, skip_probe=False, embed_revision=2, skip_faces=False):
     """Scan one film. Returns (segmap_dict, report_dict)."""
     t_start = time.time()
     ok, why = probe.require_local(source)
@@ -335,6 +336,66 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                 _say("probes: %s in %.0fs" % (found or "nothing above threshold",
                                               time.time() - t0))
 
+    # --- who is under the box ------------------------------------------------------------------
+    # Only the frames that belong to a moment, never the whole film: identification is ~1.3 s a frame
+    # on CPU, and a film's worth of it would be an hour spent on faces nobody will read. The result
+    # goes ON THE MAP, because Pass 2 renders from the map and the source alone.
+    if not skip_faces and new_moments:
+        fok, fwhy = models.verify("arcface-r100")
+        if not fok:
+            _say("faces: ArcFace unavailable (%s) — captions stay generic" % fwhy)
+        else:
+            t0 = time.time()
+            rows, cwhy = cast.fetch_cast(os.path.splitext(os.path.basename(source))[0])
+            cached = cast.cache_thumbs(rows)
+            if not cached:
+                _say("faces: no cast for this film (%s) — captions stay generic" % cwhy)
+            else:
+                cj = os.path.join(out_dir, "cast.json")
+                with open(cj, "w") as f:
+                    json.dump([{"actor": a, "character": c, "file": p} for a, c, p in cached], f)
+                want = sorted({int(x) for m in new_moments for x in (m.get("frames") or [])})
+                fj = os.path.join(out_dir, "faces.json")
+                ok, why = worker.run_faces(fdir, cj, models.model_path("arcface-r100"), fj,
+                                           only=want or None)
+                if not ok:
+                    _say("faces: FAILED — %s" % why)
+                    report["stages"]["faces"] = {"error": why}
+                else:
+                    with open(fj) as f:
+                        fdoc = json.load(f)
+                    by_frame = {}
+                    for row in fdoc.get("faces") or []:
+                        by_frame.setdefault(int(row["frame"]), []).append(row)
+                    named = 0
+                    for m in new_moments:
+                        if m.get("category") == "language" or not m.get("coarse_boxes"):
+                            continue
+                        box = tuple(m["coarse_boxes"][0])
+                        votes = {}
+                        for fr in (m.get("frames") or []):
+                            faces_here = by_frame.get(int(fr)) or []
+                            pick = cast.face_for_box(box, [tuple(x["box"]) for x in faces_here])
+                            if pick is None:
+                                continue
+                            for x in faces_here:
+                                if tuple(x["box"]) == pick and x.get("character"):
+                                    votes[x["character"]] = votes.get(x["character"], 0) + 1
+                        if votes:
+                            # The character seen most often across the moment's own frames. One
+                            # frame is a guess; a majority across a moment is evidence.
+                            best = max(votes.items(), key=lambda kv: kv[1])
+                            if best[1] >= 2 or len(votes) == 1:
+                                m["character"] = best[0]
+                                named += 1
+                    report["stages"]["faces"] = {"seconds": round(time.time() - t0, 1),
+                                                 "cast": len(cached), "frames": len(want),
+                                                 "faces": len(fdoc.get("faces") or []),
+                                                 "moments_named": named}
+                    _say("faces: %d cast, %d face(s) over %d frame(s), %d moment(s) named in %.0fs"
+                         % (len(cached), len(fdoc.get("faces") or []), len(want), named,
+                            time.time() - t0))
+
     # --- assemble, assets, save ---------------------------------------------------------------
     t0 = time.time()
     adir = os.path.join(out_dir, "assets")
@@ -354,6 +415,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             mm["also"] = m["also"]
         if m.get("observations"):
             mm["observations"] = m["observations"]
+        if m.get("character"):
+            mm["character"] = m["character"]
         if m.get("shot_extended"):
             mm["shot_extended"] = True
         mm["peak_frame"] = (m.get("frames") or [m["start_frame"]])[0]
@@ -389,11 +452,13 @@ def main(argv=None):
     ap.add_argument("--skip-probe", action="store_true",
                     help="do not score violence or sexual content even if a head is trained")
     ap.add_argument("--embed-revision", type=int, default=2)
+    ap.add_argument("--skip-faces", action="store_true",
+                    help="do not identify who is under each box")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
 
     sm, report = run(a.source, a.out, a.tier, a.size, a.skip_asr, a.skip_detect,
-                     a.fps, a.skip_probe, a.embed_revision)
+                     a.fps, a.skip_probe, a.embed_revision, a.skip_faces)
     if a.json:
         print(json.dumps(report, indent=1))
     elif sm is None:
