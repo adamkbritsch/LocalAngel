@@ -1,4 +1,5 @@
 """Tests for render.py. Several assert the ABSENCE of things — that is the point."""
+import os
 import unittest
 
 import render
@@ -121,3 +122,44 @@ class TestEditionName(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NeverTouchesTheOriginalTests(unittest.TestCase):
+    """The standing constraint on this whole project, in Adam's words: "Never modify or overwrite
+    original media files. All outputs are sidecars or new files." It is the one rule where a single
+    violation is unrecoverable — the source is a 33 GB file he owns and there is no undo."""
+
+    SOURCES = [
+        "A Film (1999) [2160p BluRay DV HEVC]-GRP.mkv",
+        "No Extension",
+        "Dотс and ünicode (2020).mkv",
+        "Already {edition-Filtered PG}.mkv",
+        "a.b.c.multi.dot.name.mkv",
+    ]
+
+    def test_the_edition_name_is_never_the_source_name(self):
+        for src in self.SOURCES:
+            for tier in ("G", "PG", "PG-13"):
+                self.assertNotEqual(render.edition_name(src, tier), os.path.basename(src),
+                                    "%s at %s" % (src, tier))
+
+    def test_two_tiers_of_one_film_are_different_files(self):
+        """Without the tier in the name, two filtered versions are indistinguishable in Plex and
+        the second would overwrite the first."""
+        src = self.SOURCES[0]
+        names = {render.edition_name(src, t) for t in ("G", "PG", "PG-13")}
+        self.assertEqual(len(names), 3)
+
+    def test_a_file_with_no_extension_still_gets_one(self):
+        """An output with no extension is not a Matroska file to any muxer or player."""
+        self.assertTrue(render.edition_name("No Extension", "PG").endswith(".mkv"))
+
+    def test_the_edition_name_carries_no_directory_component(self):
+        """It is joined to an output directory by the caller. A name carrying a path could escape
+        that directory and land beside — or on — the source."""
+        got = render.edition_name("/volume1/Media/Movies/A Film (1999).mkv", "PG")
+        self.assertNotIn("/", got)
+
+    def test_re_filtering_an_already_filtered_file_does_not_collide_with_it(self):
+        src = "Already {edition-Filtered PG}.mkv"
+        self.assertNotEqual(render.edition_name(src, "PG"), src)
