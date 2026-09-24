@@ -85,7 +85,8 @@ def build_filter_chain(slots, hidden="0"):
     return ",".join(parts)
 
 
-def commands_for(slots_and_tracks, active, rate, segment_start=0):
+def commands_for(slots_and_tracks, active, rate, segment_start=0, captions_by_id=None,
+                 frame_height=0):
     """PURE. [(seconds, command)] for the whole segment, ascending.
 
     Times are SEGMENT-RELATIVE because `-ss` before `-i` rebases output pts to ~0, and each uses
@@ -93,24 +94,44 @@ def commands_for(slots_and_tracks, active, rate, segment_start=0):
 
     Every track emits a show command at its first keyframe and a HIDE command at its end. The hide
     is not optional: a box that is never told to disappear stays painted for the rest of the
-    segment, which is the most visible possible failure."""
+    segment, which is the most visible possible failure.
+
+    `captions_by_id` maps a track's moment id to the caption pairs for it (see captions.commands_for).
+    They are interleaved into the SAME sendcmd entry as the box's own show command, never a separate
+    one at the same timestamp: the caption and the box it sits on must appear on the same frame, and
+    two entries at one time are two chances to drift apart. Absent, the boxes are drawn exactly as
+    before — an uncaptioned render is a supported state, and there is no font on every machine."""
     cmds = []
     for slot, track in slots_and_tracks:
         name = "drawbox@" + (BOX_LABEL % slot)
         keys = track.get("keyframes") or []
+        cap = (captions_by_id or {}).get(track.get("id") or track.get("moment"))
+        first = True
         if track.get("escalated_to_blackout"):
             # Full frame: w/h of 0 mean full width/height in drawbox.
             t = timing.sendcmd_seconds(int(track["start_frame"]), rate, segment_start)
-            cmds.append((t, "%s x 0, %s y 0, %s w 0, %s h 0, %s color black@1"
-                         % (name, name, name, name, name)))
+            parts = ["%s x 0" % name, "%s y 0" % name, "%s w 0" % name, "%s h 0" % name,
+                     "%s color black@1" % name]
+            if cap:
+                parts += ["%s %s" % (k, v) for k, v in cap]
+            cmds.append((t, ", ".join(parts)))
         else:
             for k in keys:
                 px, py, pw, ph = to_pixels((k["x"], k["y"], k["w"], k["h"]), active)
                 t = timing.sendcmd_seconds(int(k["frame"]), rate, segment_start)
-                cmds.append((t, "%s x %d, %s y %d, %s w %d, %s h %d, %s color black@1"
-                             % (name, px, name, py, name, pw, name, ph, name)))
+                parts = ["%s x %d" % (name, px), "%s y %d" % (name, py),
+                         "%s w %d" % (name, pw), "%s h %d" % (name, ph),
+                         "%s color black@1" % name]
+                if cap and first:
+                    parts += ["%s %s" % (kk, vv) for kk, vv in cap]
+                cmds.append((t, ", ".join(parts)))
+                first = False
         end = timing.sendcmd_seconds(int(track["end_frame"]), rate, segment_start)
-        cmds.append((end, "%s w 1, %s h 1, %s color black@0" % (name, name, name)))
+        hide = ["%s w 1" % name, "%s h 1" % name, "%s color black@0" % name]
+        if cap:
+            slot_i = slot
+            hide += ["%s %s" % (k, v) for k, v in captions_mod().hide_commands(slot_i)]
+        cmds.append((end, ", ".join(hide)))
     return sorted(cmds, key=lambda c: c[0])
 
 
@@ -148,7 +169,14 @@ def write_script(path, commands):
     return path
 
 
-def build_mask_filter(tracks, active, rate, segment_start, segment_end, script_path):
+def captions_mod():
+    """Imported lazily so masks stays importable on a machine with no font and no captions work."""
+    import captions
+    return captions
+
+
+def build_mask_filter(tracks, active, rate, segment_start, segment_end, script_path,
+                      moments=None, frame_height=0, character_by_id=None):
     """(filter_string, commands). The complete mask stage for one encode segment.
 
     Returns an empty filter when nothing is masked in this segment, so a clean segment costs no
@@ -165,7 +193,46 @@ def build_mask_filter(tracks, active, rate, segment_start, segment_end, script_p
         return "", []
     slots = assign_slots(inside)
     n = max(s for s, _t in slots) + 1
-    cmds = commands_for(slots, active, rate, segment_start)
+
+    # THE CAPTION, when there is a font and something to say. Adam asked for it directly — "on the
+    # top of black boxes, in white text, explain what's being blocked out ... this should clarify
+    # plot stuff, not just saying 'breasts'" — and until now the whole composer was built, tested
+    # and verified on pixels while nothing in the render ever called it. A feature that ships in
+    # every sense except the one that matters.
+    caps, text_chain = {}, ""
+    by_id = {m.get("id"): m for m in (moments or []) if m.get("id")}
+    if by_id and frame_height:
+        cm = captions_mod()
+        font = cm.font_path()
+        if font:
+            # One size per slot, small enough for EVERY box that slot carries in this segment.
+            # It cannot be adjusted later: commanding drawtext's fontsize segfaults ffmpeg 8.0, so
+            # the smallest requirement wins and a caption on a wide box is simply not as large as
+            # it could have been. That is the cheap end of the trade.
+            sizes = {}
+            for slot, track in slots:
+                mom = by_id.get(track.get("id") or track.get("moment"))
+                if not mom:
+                    continue
+                keys = track.get("keyframes") or []
+                if track.get("escalated_to_blackout") or not keys:
+                    box_px = (0, 0, int(active[0]), int(active[1]))
+                else:
+                    k = keys[0]
+                    box_px = to_pixels((k["x"], k["y"], k["w"], k["h"]), active)
+                char = (character_by_id or {}).get(mom["id"]) or mom.get("character")
+                peers = cm.peers_in_shot(mom, moments or [])
+                text, _src = cm.caption_for(mom, 0.0, None, peers, char)
+                want = cm.font_size(frame_height, box_px[3], box_px[2], text)
+                sizes[slot] = min(sizes.get(slot, want), want)
+                caps[mom["id"]] = cm.commands_for(
+                    slot, mom, box_px, frame_height, peers=peers, character=char)
+            text_chain = cm.build_text_chain(n, font, frame_height, sizes)
+
+    cmds = commands_for(slots, active, rate, segment_start, captions_by_id=caps,
+                        frame_height=frame_height)
     write_script(script_path, cmds)
     chain = build_filter_chain(n)
+    if text_chain:
+        chain = chain + "," + text_chain
     return "sendcmd=f=%s,%s" % (script_path, chain), cmds

@@ -655,7 +655,13 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         if not ok:
             return None, {"error": "segment %d RPU: %s" % (i, why)}
         script = os.path.join(segdir, "seg%04d.sendcmd" % i)
-        mask_filter, cmds = masks.build_mask_filter(track_list, active, rate, a, b, script)
+        # The moments go in as well as the tracks, because the caption is composed from the
+        # EVIDENCE on the moment — its label, how many subjects share the shot, who was identified
+        # under the box — and none of that lives on a track. frame_height comes from the active
+        # area, not the coded height, so the text sits inside the picture on a letterboxed source.
+        mask_filter, cmds = masks.build_mask_filter(
+            track_list, active, rate, a, b, script,
+            moments=approved_visual(sm), frame_height=int(active[1]))
         ok, why = encode_segment(source, a, b, seg_rpu, seg_hevc, rate, mask_filter,
                                  master_display, max_cll)
         if not ok:

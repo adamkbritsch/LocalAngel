@@ -237,3 +237,62 @@ class CharacterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FontSizeIsBuildTimeOnlyTests(unittest.TestCase):
+    """Commanding drawtext's `fontsize` to a value other than the one the graph was built with
+    SEGFAULTS ffmpeg 8.0. Measured directly 2026-09-24 on this machine: built 20 commanded 20
+    renders 273,436 bytes; built 20 commanded 15 exits 139 with a 48-byte file; built 15 with no
+    command renders fine. The option carries the `T` commandable flag and looks perfectly
+    addressable, which is exactly how it came to be commanded."""
+
+    def test_commands_for_never_emits_a_fontsize(self):
+        mom = {"category": "nudity", "label": "FEMALE_BREAST_EXPOSED", "decision": "black_box",
+               "severity": 4}
+        pairs = captions.commands_for(0, mom, (10, 10, 200, 120), 360)
+        self.assertTrue(pairs)
+        self.assertEqual([k for k, _v in pairs if "fontsize" in k], [])
+
+    def test_the_chain_carries_a_size_per_slot(self):
+        chain = captions.build_text_chain(3, "/System/Library/Fonts/SFNS.ttf", 360,
+                                          {0: 12, 1: 30, 2: 18})
+        self.assertIn("fontsize=12", chain)
+        self.assertIn("fontsize=30", chain)
+        self.assertIn("fontsize=18", chain)
+
+    def test_a_slot_with_no_size_falls_back_to_the_frame_default(self):
+        chain = captions.build_text_chain(1, "/System/Library/Fonts/SFNS.ttf", 360, {})
+        self.assertIn("fontsize=%d" % captions.font_size(360), chain)
+
+    def test_no_font_means_no_chain_rather_than_a_broken_one(self):
+        self.assertEqual(captions.build_text_chain(2, None, 360), "")
+
+
+class CaptionFitsItsBoxTests(unittest.TestCase):
+    """Rendered at 640x360 with a 288-px-wide box, "Lucy Whitmore — bare chest covered" ran to
+    478 px and spilled a third of its length onto the picture beside the mask — the exact failure
+    font_size's docstring already claimed to prevent, never having been rendered to check."""
+
+    TEXT = "Lucy Whitmore — bare chest covered"
+
+    def test_a_long_caption_on_a_narrow_box_is_shrunk(self):
+        wide = captions.font_size(360, 144, 900, self.TEXT)
+        narrow = captions.font_size(360, 144, 288, self.TEXT)
+        self.assertLess(narrow, wide)
+
+    def test_the_estimated_width_fits_inside_the_box(self):
+        for box_w in (160, 288, 480, 900):
+            size = captions.font_size(360, 144, box_w, self.TEXT)
+            pad = 2 * int(round(size * captions.PAD_EM))
+            est = len(self.TEXT) * size * captions.GLYPH_EM + pad
+            self.assertLessEqual(est, box_w + 1, "overflows a %d px box" % box_w)
+
+    def test_a_short_caption_is_not_shrunk_needlessly(self):
+        self.assertEqual(captions.font_size(360, 144, 288, "Bare chest"),
+                         captions.font_size(360, 144))
+
+    def test_the_height_cap_still_applies(self):
+        self.assertLessEqual(captions.font_size(2160, 40, 4000, "x"), 20)
+
+    def test_it_never_returns_a_size_below_one(self):
+        self.assertGreaterEqual(captions.font_size(360, 1, 1, "a very long caption indeed"), 1)

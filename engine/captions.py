@@ -200,15 +200,34 @@ def peers_in_shot(moment, moments):
                       if m.get("shot_id") == shot and m.get("category") != "language"))
 
 
-def font_size(frame_height, box_height_px=None):
-    """PURE. Readable from a sofa, and never taller than the box it sits on.
+# Mean advance width of a glyph in the system sans face, as a fraction of the em. Measured by
+# rendering: a 30-px caption of 34 characters occupied ~478 px, which is 0.469 em per character.
+# 0.52 is used rather than the measured mean so a caption of mostly wide glyphs still fits.
+GLYPH_EM = 0.52
+
+
+def font_size(frame_height, box_height_px=None, box_width_px=None, text=None):
+    """PURE. Readable from a sofa, and never larger than the box it sits on — in EITHER dimension.
 
     A caption that overflows its own box is worse than a small one: it lands on the picture, which is
-    the thing the box exists to hide."""
+    the thing the box exists to hide. The height cap alone did not achieve that. Rendered at 640x360
+    with a 288-px-wide box, "Lucy Whitmore — bare chest covered" ran to 478 px and spilled a third of
+    its length onto the picture beside the mask — the exact failure this docstring already claimed to
+    prevent, and it had never been rendered to check.
+
+    Width is estimated rather than measured, because drawtext only knows `text_w` at evaluation time
+    and the size has to be chosen before the filter is built. The estimate is deliberately
+    pessimistic (see GLYPH_EM), and it only ever makes the caption SMALLER, so being wrong costs
+    legibility rather than coverage."""
     base = max(MIN_FONT, int(round(int(frame_height) * FONT_FRACTION)))
     if box_height_px:
         base = min(base, max(MIN_FONT, int(box_height_px * 0.5)))
-    return int(base)
+    if box_width_px and text:
+        pad = 2 * int(round(base * PAD_EM))
+        room = max(1, int(box_width_px) - pad)
+        fit = int(room / max(1, len(text) * GLYPH_EM))
+        base = min(base, max(1, fit))
+    return int(max(1, base))
 
 
 def position(box_px, size):
@@ -222,17 +241,26 @@ def position(box_px, size):
     return ("max(%d,%d+(%d-text_w)/2)" % (x + pad, x, w), "%d" % (y + pad))
 
 
-def build_text_chain(slots, font, frame_height):
+def build_text_chain(slots, font, frame_height, sizes=None):
     """PURE. One hidden drawtext instance per mask slot, ready for sendcmd to address.
 
     Hidden with alpha 0 rather than empty text: an instance has to exist in the graph from the first
     frame for sendcmd to have something to talk to, and an empty-text drawtext still costs a
-    measure-and-skip on every frame while alpha 0 short-circuits."""
+    measure-and-skip on every frame while alpha 0 short-circuits.
+
+    THE SIZE IS FIXED HERE AND NEVER COMMANDED. Commanding drawtext's `fontsize` to a value other
+    than the one the graph was built with SEGFAULTS ffmpeg 8.0 — measured directly on 2026-09-24:
+    built 20 commanded 20 renders, built 20 commanded 15 exits 139 with a 48-byte file. The option
+    carries the `T` flag and looks commandable, which is how it got commanded in the first place.
+    `sizes` therefore carries one size per slot, chosen by the caller to fit every box that slot
+    will hold in this segment, and commands_for deliberately emits no fontsize at all."""
     if not font:
         return ""
-    size = font_size(frame_height)
     parts = []
     for i in range(max(0, slots)):
+        size = (sizes or {}).get(i) if isinstance(sizes, dict) else (
+            sizes[i] if sizes and i < len(sizes) else None)
+        size = int(size or font_size(frame_height))
         parts.append("drawtext@%s=fontfile=%s:text='':fontcolor=white:fontsize=%d:x=0:y=0:alpha=0"
                      % (TEXT_LABEL % i, font, size))
     return ",".join(parts)
@@ -247,14 +275,19 @@ def commands_for(slot, moment, box_px, frame_height, muted_seconds=0.0,
     and two entries at the same time are two chances to drift."""
     name = "drawtext@" + (TEXT_LABEL % slot)
     text, _source = caption_for(moment, muted_seconds, muted_events, peers, character)
-    size = font_size(frame_height, box_px[3] if box_px else None)
+    size = font_size(frame_height,
+                     box_px[3] if box_px else None,
+                     box_px[2] if box_px else None,
+                     text)
     x, y = position(box_px or (0, 0, int(frame_height), 0), size)
     # The x/y VALUES are expressions and the centring one contains a comma — sendcmd's own command
     # separator — so they are quoted exactly like the text is. Without this the graph failed to
     # initialise with "No command specified in interval #0, command #8", which is a long way from
     # naming a comma (caught by rendering at 4K, 2026-09-23).
+    # NO fontsize command. Commanding it to a value other than the built one segfaults ffmpeg 8.0
+    # (measured: built 20, commanded 15, exit 139). `size` is still computed because the caller
+    # needs it to build the instance at the right size and to place the text.
     return [("%s text" % name, escape(text)),
-            ("%s fontsize" % name, str(size)),
             ("%s x" % name, "'%s'" % x),
             ("%s y" % name, "'%s'" % y),
             ("%s alpha" % name, "1")]
