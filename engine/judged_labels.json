@@ -1,0 +1,4930 @@
+{
+ "006fa4df51b24593": {
+  "box": [
+   0.4875,
+   0.6139,
+   0.075,
+   0.0833
+  ],
+  "frame": 50904,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5249,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "015d92dec0f5fbe4": {
+  "box": [
+   0.3625,
+   0.5972,
+   0.0938,
+   0.1639
+  ],
+  "certain_negative": true,
+  "frame": 5904,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.283,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "018b9ea9f053a0b4": {
+  "box": [
+   0.6734,
+   0.3028,
+   0.0906,
+   0.1694
+  ],
+  "frame": 13680,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4363,
+  "set": "pos_dallas",
+  "true": false
+ },
+ "01933df12324f610": {
+  "box": [
+   0.3859,
+   0.6056,
+   0.0922,
+   0.1639
+  ],
+  "certain_negative": true,
+  "frame": 5808,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4511,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "022b0bb4e54f7428": {
+  "box": [
+   0.4031,
+   0.4,
+   0.5328,
+   0.5583
+  ],
+  "frame": 82428,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3583,
+  "set": "pos_got_e01",
+  "true": false
+ },
+ "0274d387f086d4a1": {
+  "box": [
+   0.5281,
+   0.1889,
+   0.0938,
+   0.2361
+  ],
+  "certain_negative": true,
+  "frame": 18108,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4868,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "03223edfe51d90eb": {
+  "box": [
+   0.0,
+   0.0056,
+   0.2609,
+   0.9083
+  ],
+  "certain_negative": true,
+  "frame": 13032,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4448,
+  "set": "cln_antman",
+  "true": false
+ },
+ "03898c36e5412ec1": {
+  "box": [
+   0.8031,
+   0.4056,
+   0.0406,
+   0.0722
+  ],
+  "certain_negative": true,
+  "frame": 456,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4089,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "03ba236cedd816f8": {
+  "box": [
+   0.5281,
+   0.1889,
+   0.0969,
+   0.2361
+  ],
+  "certain_negative": true,
+  "frame": 18072,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4677,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "05318c7356d0e6d8": {
+  "box": [
+   0.4016,
+   0.4333,
+   0.0422,
+   0.075
+  ],
+  "frame": 7416,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8096,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "053dc6f3dc6eb48e": {
+  "box": [
+   0.125,
+   0.2444,
+   0.3141,
+   0.5222
+  ],
+  "certain_negative": true,
+  "frame": 37572,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2984,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "059db143ba87c545": {
+  "box": [
+   0.3422,
+   0.4444,
+   0.075,
+   0.1472
+  ],
+  "frame": 7560,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8077,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "05eeb4a8338ec760": {
+  "box": [
+   0.1578,
+   0.3389,
+   0.075,
+   0.1278
+  ],
+  "certain_negative": true,
+  "frame": 12744,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.318,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "06e707b8dcca73fd": {
+  "box": [
+   0.4141,
+   0.5,
+   0.075,
+   0.1056
+  ],
+  "certain_negative": true,
+  "frame": 9636,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3742,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "06ea2b421db66d0b": {
+  "box": [
+   0.6125,
+   0.7028,
+   0.1609,
+   0.2167
+  ],
+  "frame": 55632,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7365,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "0711ef1f7b1ff19e": {
+  "box": [
+   0.8359,
+   0.0306,
+   0.1625,
+   0.9528
+  ],
+  "frame": 1752,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5262,
+  "set": "pos_got_s05",
+  "true": false
+ },
+ "077874d2c39d223c": {
+  "box": [
+   0.3219,
+   0.6667,
+   0.1125,
+   0.2194
+  ],
+  "frame": 44556,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.817,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "086128a8cf4b75ad": {
+  "box": [
+   0.7359,
+   0.2528,
+   0.2625,
+   0.7167
+  ],
+  "certain_negative": true,
+  "frame": 10416,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7629,
+  "set": "cln_jumanji",
+  "true": false
+ },
+ "0af12c589099afaf": {
+  "box": [
+   0.0281,
+   0.2694,
+   0.3266,
+   0.55
+  ],
+  "certain_negative": true,
+  "frame": 37608,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3623,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "0bd00ef3cb9464e8": {
+  "box": [
+   0.2609,
+   0.0694,
+   0.4719,
+   0.6972
+  ],
+  "frame": 10896,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.3325,
+  "set": "pos_requiem",
+  "true": false
+ },
+ "0cb35c6353cd961b": {
+  "box": [
+   0.4922,
+   0.2722,
+   0.1125,
+   0.3611
+  ],
+  "certain_negative": true,
+  "frame": 33012,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.496,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "0f5a192662c640bb": {
+  "box": [
+   0.4344,
+   0.6167,
+   0.0938,
+   0.1972
+  ],
+  "frame": 7608,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4946,
+  "set": "pos_sopranos_a",
+  "true": true
+ },
+ "0f6c27ed62179199": {
+  "box": [
+   0.6859,
+   0.4444,
+   0.0938,
+   0.1111
+  ],
+  "frame": 48,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.7039,
+  "set": "pos_sarahmarshall",
+  "true": true
+ },
+ "10184f0788564e37": {
+  "box": [
+   0.3422,
+   0.45,
+   0.0766,
+   0.1444
+  ],
+  "frame": 7584,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.806,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "1120fc9a7e5185b4": {
+  "box": [
+   0.7016,
+   0.4444,
+   0.0953,
+   0.1111
+  ],
+  "frame": 24,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.6332,
+  "set": "pos_sarahmarshall",
+  "true": true
+ },
+ "154dfc8b03a23592": {
+  "box": [
+   0.4641,
+   0.2194,
+   0.2828,
+   0.4972
+  ],
+  "certain_negative": true,
+  "frame": 36732,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2985,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "157d179d31cd8167": {
+  "box": [
+   0.1406,
+   0.7083,
+   0.1812,
+   0.2611
+  ],
+  "frame": 44832,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7789,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "1596007528ae71d1": {
+  "box": [
+   0.1047,
+   0.3528,
+   0.0891,
+   0.2806
+  ],
+  "frame": 9372,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4867,
+  "set": "pos_sopranos_b",
+  "true": false
+ },
+ "165d6fe6680354ff": {
+  "box": [
+   0.6813,
+   0.3778,
+   0.3172,
+   0.5528
+  ],
+  "certain_negative": true,
+  "frame": 47340,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4778,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "174fd48973645948": {
+  "box": [
+   0.1437,
+   0.1417,
+   0.1766,
+   0.4389
+  ],
+  "frame": 1272,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.1831,
+  "set": "pos_got_e01",
+  "true": false
+ },
+ "177849ad6565cb51": {
+  "box": [
+   0.4422,
+   0.3972,
+   0.0563,
+   0.0972
+  ],
+  "frame": 7692,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.616,
+  "set": "pos_sopranos_a",
+  "true": true
+ },
+ "18073405db6c1b05": {
+  "box": [
+   0.8453,
+   0.2083,
+   0.1234,
+   0.3528
+  ],
+  "certain_negative": true,
+  "frame": 30828,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3738,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "1861ce6d6d3fd619": {
+  "box": [
+   0.5328,
+   0.2056,
+   0.0797,
+   0.2167
+  ],
+  "certain_negative": true,
+  "frame": 18084,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4185,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "192c539451a2905f": {
+  "box": [
+   0.4578,
+   0.8667,
+   0.1781,
+   0.1306
+  ],
+  "frame": 50508,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3808,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "19b933f847a68f61": {
+  "box": [
+   0.3812,
+   0.5889,
+   0.0984,
+   0.2639
+  ],
+  "frame": 45384,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.2752,
+  "set": "pos_got_e01",
+  "true": false
+ },
+ "1a8e5122d1f19285": {
+  "box": [
+   0.7375,
+   0.5028,
+   0.0563,
+   0.125
+  ],
+  "certain_negative": true,
+  "frame": 624,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4421,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "1ab1685c59112c82": {
+  "box": [
+   0.6062,
+   0.0,
+   0.3844,
+   0.8889
+  ],
+  "frame": 2484,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.2588,
+  "set": "pos_got_e01",
+  "true": false
+ },
+ "1ce1152fcbe508af": {
+  "box": [
+   0.6156,
+   0.55,
+   0.1516,
+   0.2056
+  ],
+  "certain_negative": true,
+  "frame": 26748,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4402,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "1d70409dd096905b": {
+  "box": [
+   0.8469,
+   0.0556,
+   0.1516,
+   0.9194
+  ],
+  "frame": 1716,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4517,
+  "set": "pos_got_s05",
+  "true": false
+ },
+ "1e0a38ce0c3ee555": {
+  "box": [
+   0.6797,
+   0.2361,
+   0.1109,
+   0.3167
+  ],
+  "certain_negative": true,
+  "frame": 30984,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3101,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "1e3df0ad3e03358d": {
+  "box": [
+   0.5203,
+   0.4806,
+   0.1688,
+   0.225
+  ],
+  "frame": 9372,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.7158,
+  "set": "pos_sopranos_b",
+  "true": true
+ },
+ "1f84b76874fbd85f": {
+  "box": [
+   0.7234,
+   0.2167,
+   0.1172,
+   0.3194
+  ],
+  "certain_negative": true,
+  "frame": 30960,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.453,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "1f96c9274ed8771b": {
+  "box": [
+   0.6891,
+   0.45,
+   0.0922,
+   0.1083
+  ],
+  "frame": 72,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5685,
+  "set": "pos_sarahmarshall",
+  "true": true
+ },
+ "1fdff2402c5714d5": {
+  "box": [
+   0.7156,
+   0.5056,
+   0.0688,
+   0.125
+  ],
+  "certain_negative": true,
+  "frame": 672,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.6555,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "2005e602efa9f74c": {
+  "box": [
+   0.4594,
+   0.1056,
+   0.1406,
+   0.1722
+  ],
+  "frame": 58524,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5648,
+  "set": "pos_got_e02",
+  "true": true
+ },
+ "2014530576679ca6": {
+  "box": [
+   0.7812,
+   0.4167,
+   0.0516,
+   0.0722
+  ],
+  "frame": 168,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4319,
+  "set": "pos_theboys",
+  "true": true
+ },
+ "20444799f7c5141e": {
+  "box": [
+   0.7766,
+   0.025,
+   0.0359,
+   0.0528
+  ],
+  "frame": 11412,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2644,
+  "set": "pos_americanpie",
+  "true": false
+ },
+ "20899dc818572550": {
+  "box": [
+   0.4062,
+   0.6222,
+   0.1109,
+   0.1806
+  ],
+  "frame": 7500,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8527,
+  "set": "pos_sopranos_a",
+  "true": true
+ },
+ "223c26deb5a8b2e8": {
+  "box": [
+   0.3453,
+   0.4889,
+   0.0766,
+   0.1167
+  ],
+  "certain_negative": true,
+  "frame": 9624,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3672,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "226343332e90c790": {
+  "box": [
+   0.8359,
+   0.0306,
+   0.1625,
+   0.95
+  ],
+  "frame": 1728,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5286,
+  "set": "pos_got_s05",
+  "true": false
+ },
+ "2273f1fd0b2951f5": {
+  "box": [
+   0.2281,
+   0.0667,
+   0.3547,
+   0.875
+  ],
+  "certain_negative": true,
+  "frame": 2028,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4226,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "23623171c9b2dcc0": {
+  "box": [
+   0.25,
+   0.7694,
+   0.1047,
+   0.1194
+  ],
+  "certain_negative": true,
+  "frame": 13812,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5537,
+  "set": "cln_dora",
+  "true": false
+ },
+ "2376029a5ffe55c3": {
+  "box": [
+   0.2047,
+   0.7361,
+   0.1172,
+   0.2056
+  ],
+  "certain_negative": true,
+  "frame": 5748,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5228,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "239a2047762adc67": {
+  "box": [
+   0.6484,
+   0.1833,
+   0.3438,
+   0.6583
+  ],
+  "certain_negative": true,
+  "frame": 34896,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2576,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "24740fbf1a36b8c1": {
+  "box": [
+   0.8391,
+   0.4194,
+   0.0437,
+   0.075
+  ],
+  "certain_negative": true,
+  "frame": 456,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2629,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "2522abdfd55e919d": {
+  "box": [
+   0.1516,
+   0.7472,
+   0.1016,
+   0.1722
+  ],
+  "certain_negative": true,
+  "frame": 1440,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2552,
+  "set": "cln_jumanji",
+  "true": false
+ },
+ "263efa6d8550344f": {
+  "box": [
+   0.4203,
+   0.0028,
+   0.3281,
+   0.8972
+  ],
+  "frame": 84768,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.1722,
+  "set": "pos_got_e01",
+  "true": false
+ },
+ "27ad0bc17799f86a": {
+  "box": [
+   0.7047,
+   0.45,
+   0.1156,
+   0.1583
+  ],
+  "frame": 144,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3973,
+  "set": "pos_sarahmarshall",
+  "true": true
+ },
+ "27d3da74a44547f1": {
+  "box": [
+   0.1922,
+   0.6639,
+   0.0938,
+   0.1722
+  ],
+  "certain_negative": true,
+  "frame": 648,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4545,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "2887bbfd999bde39": {
+  "box": [
+   0.3875,
+   0.5722,
+   0.0953,
+   0.1528
+  ],
+  "certain_negative": true,
+  "frame": 7044,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3237,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "2bc3610f806a79aa": {
+  "box": [
+   0.8406,
+   0.2111,
+   0.1266,
+   0.3528
+  ],
+  "certain_negative": true,
+  "frame": 30756,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3298,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "2c0fbb2ade84ab22": {
+  "box": [
+   0.2672,
+   0.7083,
+   0.1016,
+   0.1139
+  ],
+  "certain_negative": true,
+  "frame": 13776,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.6327,
+  "set": "cln_dora",
+  "true": false
+ },
+ "2c781dadd40e71cd": {
+  "box": [
+   0.5156,
+   0.8583,
+   0.0563,
+   0.0722
+  ],
+  "certain_negative": true,
+  "frame": 11400,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.5244,
+  "set": "cln_dora",
+  "true": false
+ },
+ "2d889b4d49768d8a": {
+  "box": [
+   0.2828,
+   0.1306,
+   0.4391,
+   0.7167
+  ],
+  "frame": 27036,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.274,
+  "set": "pos_got_e01",
+  "true": false
+ },
+ "2d9dbd45bdf26433": {
+  "box": [
+   0.2344,
+   0.3556,
+   0.0391,
+   0.0806
+  ],
+  "certain_negative": true,
+  "frame": 7008,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1572,
+  "set": "cln_glee",
+  "true": false
+ },
+ "2dd7c6eb89cfcc28": {
+  "box": [
+   0.1469,
+   0.0861,
+   0.2172,
+   0.3722
+  ],
+  "certain_negative": true,
+  "frame": 15276,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2426,
+  "set": "cln_lilo",
+  "true": false
+ },
+ "2e76cc0051a2f48f": {
+  "box": [
+   0.4719,
+   0.6222,
+   0.0922,
+   0.1806
+  ],
+  "frame": 7956,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8587,
+  "set": "pos_sopranos_a",
+  "true": true
+ },
+ "2ea5ace8ff4a9678": {
+  "box": [
+   0.8031,
+   0.5111,
+   0.0656,
+   0.1167
+  ],
+  "certain_negative": true,
+  "frame": 612,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3074,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "2efe76bcc2190825": {
+  "box": [
+   0.4453,
+   0.425,
+   0.0422,
+   0.075
+  ],
+  "frame": 7416,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.798,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "3106242d61879f64": {
+  "box": [
+   0.25,
+   0.0694,
+   0.5062,
+   0.7361
+  ],
+  "frame": 10824,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.4477,
+  "set": "pos_requiem",
+  "true": false
+ },
+ "31dbcaf174245b68": {
+  "box": [
+   0.6219,
+   0.0056,
+   0.3234,
+   0.9389
+  ],
+  "frame": 77112,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.2375,
+  "set": "pos_got_e01",
+  "true": false
+ },
+ "31ea51a61858a119": {
+  "box": [
+   0.6859,
+   0.4417,
+   0.0969,
+   0.1111
+  ],
+  "frame": 36,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.6949,
+  "set": "pos_sarahmarshall",
+  "true": true
+ },
+ "3291e2d4aa648759": {
+  "box": [
+   0.85,
+   0.4694,
+   0.0938,
+   0.1639
+  ],
+  "certain_negative": true,
+  "frame": 9048,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3418,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "32cd76fb15a265b4": {
+  "box": [
+   0.2547,
+   0.5861,
+   0.0922,
+   0.1528
+  ],
+  "frame": 75156,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8235,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "3301849417717a34": {
+  "box": [
+   0.4031,
+   0.6333,
+   0.1078,
+   0.1861
+  ],
+  "frame": 7536,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8581,
+  "set": "pos_sopranos_a",
+  "true": true
+ },
+ "33251324c32973ae": {
+  "box": [
+   0.8609,
+   0.0528,
+   0.1375,
+   0.7194
+  ],
+  "certain_negative": true,
+  "frame": 17592,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4068,
+  "set": "cln_jumanji2",
+  "true": false
+ },
+ "334def41bcd36d26": {
+  "box": [
+   0.4656,
+   0.2167,
+   0.2797,
+   0.5
+  ],
+  "certain_negative": true,
+  "frame": 36756,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2488,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "33b86fd78b092bba": {
+  "box": [
+   0.6109,
+   0.275,
+   0.2281,
+   0.4167
+  ],
+  "certain_negative": true,
+  "frame": 22680,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2522,
+  "set": "cln_dora",
+  "true": false
+ },
+ "33c2a03e92bced56": {
+  "box": [
+   0.2719,
+   0.8,
+   0.1469,
+   0.1917
+  ],
+  "certain_negative": true,
+  "frame": 10236,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2425,
+  "set": "cln_glee",
+  "true": false
+ },
+ "33cb49591235358f": {
+  "box": [
+   0.0,
+   0.525,
+   0.2328,
+   0.3639
+  ],
+  "certain_negative": true,
+  "frame": 50772,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.3782,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "3429775638cb91a3": {
+  "box": [
+   0.3672,
+   0.8194,
+   0.1172,
+   0.1667
+  ],
+  "certain_negative": true,
+  "frame": 3144,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5277,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "358223f682c2a618": {
+  "box": [
+   0.7031,
+   0.1944,
+   0.2953,
+   0.725
+  ],
+  "frame": 59268,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3229,
+  "set": "pos_got_e02",
+  "true": false
+ },
+ "362eebff278c93d1": {
+  "box": [
+   0.3031,
+   0.825,
+   0.1062,
+   0.1583
+  ],
+  "certain_negative": true,
+  "frame": 3132,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5356,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "3658f8b3c48b61d8": {
+  "box": [
+   0.5219,
+   0.7361,
+   0.1359,
+   0.2389
+  ],
+  "frame": 81948,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8094,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "369807a9eb4f84c7": {
+  "box": [
+   0.5109,
+   0.6139,
+   0.1219,
+   0.1917
+  ],
+  "frame": 7572,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8483,
+  "set": "pos_sopranos_a",
+  "true": true
+ },
+ "376ec0baae7ef3d2": {
+  "box": [
+   0.2266,
+   0.0806,
+   0.4734,
+   0.6861
+  ],
+  "frame": 10920,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.5203,
+  "set": "pos_requiem",
+  "true": false
+ },
+ "38876d6b4a2a7c0c": {
+  "box": [
+   0.0016,
+   0.0,
+   0.5078,
+   0.4639
+  ],
+  "certain_negative": true,
+  "frame": 23184,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.5533,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "39825fbe87487abd": {
+  "box": [
+   0.0187,
+   0.4778,
+   0.1812,
+   0.2278
+  ],
+  "frame": 44364,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.7805,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "3986dd35a3066da0": {
+  "box": [
+   0.6594,
+   0.0,
+   0.3344,
+   0.4111
+  ],
+  "frame": 6816,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4065,
+  "set": "pos_americanpie",
+  "true": false
+ },
+ "39e2fa7b6b3c34c2": {
+  "box": [
+   0.3234,
+   0.7889,
+   0.0531,
+   0.1833
+  ],
+  "frame": 7572,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4047,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "3bae5eaa0d968281": {
+  "box": [
+   0.4984,
+   0.8111,
+   0.1094,
+   0.1667
+  ],
+  "certain_negative": true,
+  "frame": 11844,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2734,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "3c2e84ade1b08051": {
+  "box": [
+   0.3609,
+   0.5944,
+   0.0938,
+   0.1694
+  ],
+  "certain_negative": true,
+  "frame": 5892,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3598,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "3def80865ab0dcee": {
+  "box": [
+   0.5563,
+   0.475,
+   0.0484,
+   0.0778
+  ],
+  "certain_negative": true,
+  "frame": 40956,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2634,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "3df48d0f73a4e006": {
+  "box": [
+   0.4688,
+   0.8611,
+   0.1812,
+   0.1361
+  ],
+  "frame": 49632,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3703,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "3e7b44fcc5031c4d": {
+  "box": [
+   0.6281,
+   0.6972,
+   0.1609,
+   0.2278
+  ],
+  "frame": 55668,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7488,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "3e8251a381d09623": {
+  "box": [
+   0.4422,
+   0.4222,
+   0.0437,
+   0.0778
+  ],
+  "frame": 7392,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8002,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "3f32548007704b16": {
+  "box": [
+   0.5859,
+   0.2944,
+   0.0312,
+   0.0667
+  ],
+  "certain_negative": true,
+  "frame": 18108,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1522,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "3f3f31b2cc481355": {
+  "box": [
+   0.7078,
+   0.3083,
+   0.1922,
+   0.3944
+  ],
+  "frame": 36300,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.6468,
+  "set": "pos_dallas",
+  "true": true
+ },
+ "3f4bd2ca73c28c7b": {
+  "box": [
+   0.4297,
+   0.2194,
+   0.225,
+   0.6611
+  ],
+  "certain_negative": true,
+  "frame": 10296,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3726,
+  "set": "cln_jumanji",
+  "true": false
+ },
+ "40013ec6cb1a7f0c": {
+  "box": [
+   0.8406,
+   0.1917,
+   0.1328,
+   0.3611
+  ],
+  "certain_negative": true,
+  "frame": 30816,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3354,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "4028cbbe3f743d43": {
+  "box": [
+   0.5469,
+   0.3306,
+   0.2328,
+   0.5417
+  ],
+  "certain_negative": true,
+  "frame": 18684,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2513,
+  "set": "cln_dora",
+  "true": false
+ },
+ "406c31c60d012f88": {
+  "box": [
+   0.3828,
+   0.0417,
+   0.1703,
+   0.2194
+  ],
+  "frame": 58488,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3479,
+  "set": "pos_got_e02",
+  "true": true
+ },
+ "407fbd7a80f83499": {
+  "box": [
+   0.3469,
+   0.4528,
+   0.075,
+   0.1417
+  ],
+  "frame": 7536,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.808,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "40cd22b30d356071": {
+  "box": [
+   0.2313,
+   0.8528,
+   0.1156,
+   0.1306
+  ],
+  "certain_negative": true,
+  "frame": 13836,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3656,
+  "set": "cln_dora",
+  "true": false
+ },
+ "41149f1234013284": {
+  "box": [
+   0.0,
+   0.5639,
+   0.0953,
+   0.1111
+  ],
+  "certain_negative": true,
+  "frame": 12456,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5596,
+  "set": "cln_dora",
+  "true": false
+ },
+ "42b6ce90b8fadb07": {
+  "box": [
+   0.3906,
+   0.625,
+   0.1031,
+   0.2167
+  ],
+  "frame": 7584,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8474,
+  "set": "pos_sopranos_a",
+  "true": true
+ },
+ "42f37a0aef115269": {
+  "box": [
+   0.6609,
+   0.6778,
+   0.1484,
+   0.1889
+  ],
+  "certain_negative": true,
+  "frame": 29916,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4481,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "433da2f456faca0a": {
+  "box": [
+   0.3656,
+   0.6222,
+   0.0906,
+   0.1389
+  ],
+  "certain_negative": true,
+  "frame": 5940,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4162,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "4364c0a8ca251619": {
+  "box": [
+   0.3797,
+   0.7306,
+   0.1469,
+   0.2028
+  ],
+  "certain_negative": true,
+  "frame": 25116,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3061,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "44f1cd9c1c0824e8": {
+  "box": [
+   0.5031,
+   0.6972,
+   0.1391,
+   0.2389
+  ],
+  "frame": 50760,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8023,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "4516001df2c706ef": {
+  "box": [
+   0.4688,
+   0.4639,
+   0.1187,
+   0.2389
+  ],
+  "certain_negative": true,
+  "frame": 3132,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.332,
+  "set": "cln_antman",
+  "true": false
+ },
+ "4552a6837e716766": {
+  "box": [
+   0.6937,
+   0.4611,
+   0.0969,
+   0.1139
+  ],
+  "frame": 108,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5067,
+  "set": "pos_sarahmarshall",
+  "true": true
+ },
+ "471b274042f668f4": {
+  "box": [
+   0.4219,
+   0.0,
+   0.3891,
+   0.4833
+  ],
+  "frame": 9096,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3082,
+  "set": "pos_sopranos_a",
+  "true": false
+ },
+ "47ec04e88936857d": {
+  "box": [
+   0.3406,
+   0.4722,
+   0.0734,
+   0.1167
+  ],
+  "certain_negative": true,
+  "frame": 9660,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5651,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "4a1a1818981c3585": {
+  "box": [
+   0.7375,
+   0.1806,
+   0.2609,
+   0.7833
+  ],
+  "certain_negative": true,
+  "frame": 10344,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7166,
+  "set": "cln_jumanji",
+  "true": false
+ },
+ "4ab44d21dd9c43c5": {
+  "box": [
+   0.3984,
+   0.4806,
+   0.0813,
+   0.1306
+  ],
+  "certain_negative": true,
+  "frame": 12540,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2572,
+  "set": "cln_antman",
+  "true": false
+ },
+ "4b6abb6eb560749a": {
+  "box": [
+   0.8438,
+   0.5972,
+   0.0828,
+   0.2583
+  ],
+  "certain_negative": true,
+  "frame": 21684,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4519,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "4bae81996b92bd9c": {
+  "box": [
+   0.3859,
+   0.6111,
+   0.0938,
+   0.1639
+  ],
+  "certain_negative": true,
+  "frame": 5820,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4181,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "4c003a5ea34ba9c4": {
+  "box": [
+   0.2797,
+   0.1278,
+   0.4359,
+   0.7306
+  ],
+  "frame": 27048,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2085,
+  "set": "pos_got_e01",
+  "true": false
+ },
+ "4c58edc8bb35d46c": {
+  "box": [
+   0.8531,
+   0.2444,
+   0.1437,
+   0.3361
+  ],
+  "certain_negative": true,
+  "frame": 30732,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2865,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "4dd79009236a7b25": {
+  "box": [
+   0.2812,
+   0.7472,
+   0.0578,
+   0.2167
+  ],
+  "frame": 7488,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3217,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "4e4394f4dc1ae9c2": {
+  "box": [
+   0.4906,
+   0.275,
+   0.1141,
+   0.35
+  ],
+  "certain_negative": true,
+  "frame": 33000,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.5575,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "4efec823f7ff84ed": {
+  "box": [
+   0.5141,
+   0.5611,
+   0.2047,
+   0.2278
+  ],
+  "certain_negative": true,
+  "frame": 1920,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.6499,
+  "set": "cln_barbie",
+  "true": false
+ },
+ "4f0f51b762b1a2f7": {
+  "box": [
+   0.5297,
+   0.1861,
+   0.0906,
+   0.2417
+  ],
+  "certain_negative": true,
+  "frame": 18048,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4961,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "4f93aab79d076ca7": {
+  "box": [
+   0.8391,
+   0.0333,
+   0.1594,
+   0.9472
+  ],
+  "frame": 1740,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5289,
+  "set": "pos_got_s05",
+  "true": false
+ },
+ "517f477f3d2bf646": {
+  "box": [
+   0.7375,
+   0.1917,
+   0.2609,
+   0.7722
+  ],
+  "certain_negative": true,
+  "frame": 10332,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7428,
+  "set": "cln_jumanji",
+  "true": false
+ },
+ "534a5cab5bbf6613": {
+  "box": [
+   0.7484,
+   0.2528,
+   0.25,
+   0.7139
+  ],
+  "certain_negative": true,
+  "frame": 10440,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7353,
+  "set": "cln_jumanji",
+  "true": false
+ },
+ "54ef1ea2cdde31ad": {
+  "box": [
+   0.7391,
+   0.3833,
+   0.2234,
+   0.4
+  ],
+  "frame": 36330,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4599,
+  "set": "pos_dallas",
+  "true": true
+ },
+ "553445d5677bb299": {
+  "box": [
+   0.4594,
+   0.425,
+   0.1562,
+   0.2222
+  ],
+  "frame": 9384,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.8033,
+  "set": "pos_sopranos_b",
+  "true": true
+ },
+ "562d47d2a8f46bd9": {
+  "box": [
+   0.45,
+   0.425,
+   0.0422,
+   0.075
+  ],
+  "frame": 7380,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7989,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "5647f5f3a6027c49": {
+  "box": [
+   0.8094,
+   0.0111,
+   0.1891,
+   0.9833
+  ],
+  "frame": 2208,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5779,
+  "set": "pos_got_s05",
+  "true": false
+ },
+ "568b1191f4b07e8a": {
+  "box": [
+   0.825,
+   0.3306,
+   0.1734,
+   0.5944
+  ],
+  "certain_negative": true,
+  "frame": 47328,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4699,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "589d84f3223770a7": {
+  "box": [
+   0.3203,
+   0.7944,
+   0.0578,
+   0.1778
+  ],
+  "frame": 7584,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.444,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "5b1ff6788aafe57f": {
+  "box": [
+   0.8547,
+   0.025,
+   0.1437,
+   0.7472
+  ],
+  "certain_negative": true,
+  "frame": 17736,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3552,
+  "set": "cln_jumanji2",
+  "true": false
+ },
+ "5bca6ae82af9cb2d": {
+  "box": [
+   0.2406,
+   0.6722,
+   0.1406,
+   0.225
+  ],
+  "certain_negative": true,
+  "frame": 96,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4934,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "5dc5b4dcdf152aa2": {
+  "box": [
+   0.4344,
+   0.625,
+   0.1469,
+   0.3361
+  ],
+  "frame": 56880,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.1886,
+  "set": "pos_got_e01",
+  "true": false
+ },
+ "5eadf7de953e65d2": {
+  "box": [
+   0.5859,
+   0.2944,
+   0.0312,
+   0.0667
+  ],
+  "certain_negative": true,
+  "frame": 18096,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.191,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "5f5c64a82b479d61": {
+  "box": [
+   0.8594,
+   0.0444,
+   0.1391,
+   0.7389
+  ],
+  "certain_negative": true,
+  "frame": 17616,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3322,
+  "set": "cln_jumanji2",
+  "true": false
+ },
+ "5f742785880cfe65": {
+  "box": [
+   0.4719,
+   0.45,
+   0.1562,
+   0.2167
+  ],
+  "frame": 9336,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.6374,
+  "set": "pos_sopranos_b",
+  "true": true
+ },
+ "5f77efbabca17606": {
+  "box": [
+   0.425,
+   0.4972,
+   0.0719,
+   0.1111
+  ],
+  "certain_negative": true,
+  "frame": 9624,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2574,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "601a068793b5a6ba": {
+  "box": [
+   0.5031,
+   0.6,
+   0.1094,
+   0.1833
+  ],
+  "frame": 7464,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8669,
+  "set": "pos_sopranos_a",
+  "true": true
+ },
+ "6372be16f626eb9a": {
+  "box": [
+   0.5672,
+   0.85,
+   0.1109,
+   0.1444
+  ],
+  "certain_negative": true,
+  "frame": 11868,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5376,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "63dc492bdca15b4e": {
+  "box": [
+   0.3734,
+   0.5333,
+   0.0688,
+   0.1056
+  ],
+  "certain_negative": true,
+  "frame": 11316,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3838,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "6676452069d3f52e": {
+  "box": [
+   0.625,
+   0.2222,
+   0.3047,
+   0.75
+  ],
+  "certain_negative": true,
+  "frame": 7056,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4056,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "66e3ac7d1e00b016": {
+  "box": [
+   0.2156,
+   0.7361,
+   0.1172,
+   0.2
+  ],
+  "certain_negative": true,
+  "frame": 5724,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5519,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "6887dd8cd8aa787f": {
+  "box": [
+   0.3547,
+   0.4333,
+   0.0625,
+   0.0806
+  ],
+  "frame": 5748,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4074,
+  "set": "pos_sarahmarshall",
+  "true": false
+ },
+ "68d1fb7170a371b8": {
+  "box": [
+   0.5281,
+   0.1861,
+   0.0938,
+   0.2417
+  ],
+  "certain_negative": true,
+  "frame": 18120,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4577,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "6abde06e18b3d62e": {
+  "box": [
+   0.4078,
+   0.4278,
+   0.0406,
+   0.075
+  ],
+  "frame": 7380,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8089,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "6af90424127cd8b2": {
+  "box": [
+   0.8375,
+   0.0306,
+   0.1609,
+   0.9528
+  ],
+  "frame": 1764,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5265,
+  "set": "pos_got_s05",
+  "true": false
+ },
+ "6bb3df82c61b9082": {
+  "box": [
+   0.7172,
+   0.8333,
+   0.1594,
+   0.1639
+  ],
+  "certain_negative": true,
+  "frame": 34020,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2788,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "6d033e63bba6c574": {
+  "box": [
+   0.3484,
+   0.475,
+   0.0641,
+   0.0778
+  ],
+  "frame": 5916,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3897,
+  "set": "pos_sarahmarshall",
+  "true": false
+ },
+ "6d52db2fa9b1bd09": {
+  "box": [
+   0.3859,
+   0.6139,
+   0.0922,
+   0.1639
+  ],
+  "certain_negative": true,
+  "frame": 5796,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3257,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "6dcddc4d90c8f02b": {
+  "box": [
+   0.3688,
+   0.1417,
+   0.525,
+   0.7556
+  ],
+  "frame": 10860,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1656,
+  "set": "pos_requiem",
+  "true": false
+ },
+ "6dd9a6b79924be76": {
+  "box": [
+   0.4641,
+   0.5778,
+   0.0734,
+   0.0944
+  ],
+  "frame": 50976,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5843,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "6fef88e4132e6189": {
+  "box": [
+   0.2687,
+   0.6472,
+   0.0563,
+   0.1556
+  ],
+  "certain_negative": true,
+  "frame": 648,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5546,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "70c79396aad746bf": {
+  "box": [
+   0.1906,
+   0.1111,
+   0.3688,
+   0.6778
+  ],
+  "certain_negative": true,
+  "frame": 18540,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5677,
+  "set": "cln_dora",
+  "true": false
+ },
+ "713077c17fbd3aa6": {
+  "box": [
+   0.5297,
+   0.1889,
+   0.0922,
+   0.2389
+  ],
+  "certain_negative": true,
+  "frame": 17976,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5221,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "713df685b294e306": {
+  "box": [
+   0.3359,
+   0.4917,
+   0.075,
+   0.1167
+  ],
+  "certain_negative": true,
+  "frame": 9636,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2639,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "7184bb738e000873": {
+  "box": [
+   0.325,
+   0.5194,
+   0.0797,
+   0.1278
+  ],
+  "certain_negative": true,
+  "frame": 9672,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.244,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "728ae73a16f2264b": {
+  "box": [
+   0.6922,
+   0.4528,
+   0.0938,
+   0.1167
+  ],
+  "frame": 96,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5258,
+  "set": "pos_sarahmarshall",
+  "true": true
+ },
+ "734abacbd86d4c29": {
+  "box": [
+   0.4734,
+   0.6944,
+   0.1406,
+   0.2389
+  ],
+  "frame": 82164,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8257,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "747636ce91d4a574": {
+  "box": [
+   0.5297,
+   0.1889,
+   0.0922,
+   0.2417
+  ],
+  "certain_negative": true,
+  "frame": 17952,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5186,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "749a3ccc096b70cd": {
+  "box": [
+   0.1453,
+   0.675,
+   0.0891,
+   0.1583
+  ],
+  "certain_negative": true,
+  "frame": 10164,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.242,
+  "set": "cln_antman",
+  "true": false
+ },
+ "749c85b78a130316": {
+  "box": [
+   0.525,
+   0.6222,
+   0.1172,
+   0.1861
+  ],
+  "frame": 7500,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8605,
+  "set": "pos_sopranos_a",
+  "true": true
+ },
+ "74adefaeb6dc1c9f": {
+  "box": [
+   0.8406,
+   0.0278,
+   0.1578,
+   0.9611
+  ],
+  "frame": 1824,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5427,
+  "set": "pos_got_s05",
+  "true": false
+ },
+ "756bdea2979768f0": {
+  "box": [
+   0.4188,
+   0.2611,
+   0.0734,
+   0.1444
+  ],
+  "frame": 79452,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.2801,
+  "set": "pos_got_e01",
+  "true": false
+ },
+ "75d62be4a103bc74": {
+  "box": [
+   0.0,
+   0.4528,
+   0.1578,
+   0.4861
+  ],
+  "certain_negative": true,
+  "frame": 6456,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2918,
+  "set": "cln_antman",
+  "true": false
+ },
+ "76f37649cb911cab": {
+  "box": [
+   0.4578,
+   0.4972,
+   0.075,
+   0.0889
+  ],
+  "frame": 51024,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.6241,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "7706e07bbafed7a1": {
+  "box": [
+   0.2609,
+   0.7528,
+   0.1031,
+   0.1194
+  ],
+  "certain_negative": true,
+  "frame": 13800,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.6249,
+  "set": "cln_dora",
+  "true": false
+ },
+ "7769063c16c09f7c": {
+  "box": [
+   0.5297,
+   0.1917,
+   0.0906,
+   0.2361
+  ],
+  "certain_negative": true,
+  "frame": 17928,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5114,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "78b64eb5550ef117": {
+  "box": [
+   0.0078,
+   0.4306,
+   0.1406,
+   0.275
+  ],
+  "frame": 9384,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.7112,
+  "set": "pos_sopranos_b",
+  "true": false
+ },
+ "7b25e788ab9c8dbc": {
+  "box": [
+   0.1516,
+   0.6861,
+   0.1437,
+   0.3056
+  ],
+  "certain_negative": true,
+  "frame": 9804,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.5452,
+  "set": "cln_glee",
+  "true": false
+ },
+ "7b47875d187a9f90": {
+  "box": [
+   0.0,
+   0.0,
+   0.2828,
+   0.3556
+  ],
+  "certain_negative": true,
+  "frame": 4608,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3417,
+  "set": "cln_mermaid",
+  "true": false
+ },
+ "7bdf325b057ff669": {
+  "box": [
+   0.8203,
+   0.3944,
+   0.0531,
+   0.1194
+  ],
+  "frame": 4992,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2314,
+  "set": "pos_americanpie",
+  "true": false
+ },
+ "7cd1e6a6d79e711d": {
+  "box": [
+   0.9172,
+   0.5944,
+   0.0813,
+   0.1528
+  ],
+  "frame": 77940,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.403,
+  "set": "pos_got_e01",
+  "true": false
+ },
+ "7d06c641ee4a625b": {
+  "box": [
+   0.3594,
+   0.0889,
+   0.55,
+   0.7972
+  ],
+  "frame": 10848,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2443,
+  "set": "pos_requiem",
+  "true": false
+ },
+ "7e56f716b1f221ee": {
+  "box": [
+   0.575,
+   0.4778,
+   0.1328,
+   0.4639
+  ],
+  "frame": 47928,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.3982,
+  "set": "pos_got_e02",
+  "true": false
+ },
+ "7e88205f0e507021": {
+  "box": [
+   0.5234,
+   0.6361,
+   0.1469,
+   0.2056
+  ],
+  "certain_negative": true,
+  "frame": 26760,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.6446,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "7fc4591133ab97d2": {
+  "box": [
+   0.2141,
+   0.1056,
+   0.3734,
+   0.6972
+  ],
+  "certain_negative": true,
+  "frame": 18564,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4584,
+  "set": "cln_dora",
+  "true": false
+ },
+ "805d009d6834cb6e": {
+  "box": [
+   0.8406,
+   0.0306,
+   0.1578,
+   0.9611
+  ],
+  "frame": 1812,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5378,
+  "set": "pos_got_s05",
+  "true": false
+ },
+ "807358917ab2f76e": {
+  "box": [
+   0.2781,
+   0.1111,
+   0.2,
+   0.4111
+  ],
+  "frame": 49260,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3898,
+  "set": "pos_dallas",
+  "true": false
+ },
+ "81c4f9fbbd6c7c60": {
+  "box": [
+   0.8578,
+   0.0556,
+   0.1406,
+   0.7167
+  ],
+  "certain_negative": true,
+  "frame": 17604,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.321,
+  "set": "cln_jumanji2",
+  "true": false
+ },
+ "81e8dbc8b1a25c89": {
+  "box": [
+   0.7109,
+   0.5778,
+   0.0625,
+   0.1583
+  ],
+  "certain_negative": true,
+  "frame": 51024,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2016,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "84ecc12854ff928f": {
+  "box": [
+   0.7469,
+   0.2528,
+   0.2516,
+   0.7056
+  ],
+  "certain_negative": true,
+  "frame": 10428,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7208,
+  "set": "cln_jumanji",
+  "true": false
+ },
+ "84f4278ce0760398": {
+  "box": [
+   0.0938,
+   0.4333,
+   0.0766,
+   0.2861
+  ],
+  "frame": 9360,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4583,
+  "set": "pos_sopranos_b",
+  "true": false
+ },
+ "853a5369b8db4851": {
+  "box": [
+   0.3937,
+   0.7556,
+   0.0953,
+   0.1944
+  ],
+  "frame": 44496,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7986,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "869a8ca1d6d5e727": {
+  "box": [
+   0.3094,
+   0.7389,
+   0.05,
+   0.2083
+  ],
+  "frame": 7476,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4126,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "8774d4da9279a4fb": {
+  "box": [
+   0.3984,
+   0.4222,
+   0.0437,
+   0.075
+  ],
+  "frame": 7392,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8157,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "87bf4c56291fc921": {
+  "box": [
+   0.2234,
+   0.275,
+   0.0719,
+   0.2028
+  ],
+  "certain_negative": true,
+  "frame": 21588,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.375,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "88a775a010a6064c": {
+  "box": [
+   0.4641,
+   0.2194,
+   0.2797,
+   0.5
+  ],
+  "certain_negative": true,
+  "frame": 36768,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2437,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "8aee572c2cb5f62f": {
+  "box": [
+   0.6969,
+   0.6889,
+   0.2641,
+   0.3083
+  ],
+  "certain_negative": true,
+  "frame": 41928,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4851,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "8af6160f51086df1": {
+  "box": [
+   0.0953,
+   0.0,
+   0.3422,
+   0.9306
+  ],
+  "certain_negative": true,
+  "frame": 1932,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.3708,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "8c1a56004ed0089a": {
+  "box": [
+   0.7219,
+   0.4528,
+   0.0969,
+   0.1111
+  ],
+  "frame": 0,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.678,
+  "set": "pos_sarahmarshall",
+  "true": true
+ },
+ "8d744128eea0a174": {
+  "box": [
+   0.5281,
+   0.1778,
+   0.0969,
+   0.2389
+  ],
+  "certain_negative": true,
+  "frame": 18144,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3844,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "8de5e036e3ea2f0a": {
+  "box": [
+   0.6094,
+   0.625,
+   0.1375,
+   0.2083
+  ],
+  "certain_negative": true,
+  "frame": 26640,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4934,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "8deb4215e977caf7": {
+  "box": [
+   0.2453,
+   0.8,
+   0.1078,
+   0.1167
+  ],
+  "certain_negative": true,
+  "frame": 13824,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3671,
+  "set": "cln_dora",
+  "true": false
+ },
+ "8e4714df8d98a77e": {
+  "box": [
+   0.6687,
+   0.2417,
+   0.3266,
+   0.3528
+  ],
+  "certain_negative": true,
+  "frame": 30312,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4311,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "8f0990127fe32ba7": {
+  "box": [
+   0.5984,
+   0.6083,
+   0.0422,
+   0.0667
+  ],
+  "certain_negative": true,
+  "frame": 40920,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2636,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "8f17ff1119766a86": {
+  "box": [
+   0.4031,
+   0.7028,
+   0.1766,
+   0.2611
+  ],
+  "frame": 46584,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4527,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "8f43b77ac3f252db": {
+  "box": [
+   0.8375,
+   0.1861,
+   0.1187,
+   0.3694
+  ],
+  "certain_negative": true,
+  "frame": 30840,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4085,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "900037f21816ae4d": {
+  "box": [
+   0.725,
+   0.2222,
+   0.1047,
+   0.3444
+  ],
+  "certain_negative": true,
+  "frame": 31008,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3636,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "91d3395d3ed16085": {
+  "box": [
+   0.7094,
+   0.1611,
+   0.2891,
+   0.8056
+  ],
+  "certain_negative": true,
+  "frame": 10320,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7437,
+  "set": "cln_jumanji",
+  "true": false
+ },
+ "92a5625d4c7fe8b7": {
+  "box": [
+   0.3578,
+   0.4139,
+   0.0781,
+   0.1472
+  ],
+  "frame": 7512,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8113,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "92c1191b3662b1d0": {
+  "box": [
+   0.0156,
+   0.0,
+   0.5906,
+   0.5972
+  ],
+  "frame": 10656,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.1859,
+  "set": "pos_got_e01",
+  "true": false
+ },
+ "934634e859e715c4": {
+  "box": [
+   0.6984,
+   0.1667,
+   0.3,
+   0.8111
+  ],
+  "certain_negative": true,
+  "frame": 10308,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7509,
+  "set": "cln_jumanji",
+  "true": false
+ },
+ "935407ede469c08b": {
+  "box": [
+   0.3187,
+   0.7861,
+   0.0547,
+   0.1861
+  ],
+  "frame": 7548,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5094,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "937ffced7a6b2178": {
+  "box": [
+   0.8547,
+   0.0444,
+   0.1437,
+   0.9361
+  ],
+  "frame": 1860,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3876,
+  "set": "pos_got_s05",
+  "true": false
+ },
+ "9389bf1835930eed": {
+  "box": [
+   0.8391,
+   0.0306,
+   0.1594,
+   0.9528
+  ],
+  "frame": 1788,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5108,
+  "set": "pos_got_s05",
+  "true": false
+ },
+ "9393a9d8890b95b8": {
+  "box": [
+   0.3266,
+   0.5333,
+   0.0594,
+   0.0889
+  ],
+  "certain_negative": true,
+  "frame": 11304,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.327,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "93f0c1fcdaf7bc5e": {
+  "box": [
+   0.2844,
+   0.1222,
+   0.4344,
+   0.7306
+  ],
+  "frame": 27084,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2587,
+  "set": "pos_got_e01",
+  "true": false
+ },
+ "94c1737d56c588bf": {
+  "box": [
+   0.25,
+   0.5389,
+   0.0891,
+   0.1
+  ],
+  "certain_negative": true,
+  "frame": 22284,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.6182,
+  "set": "cln_dora",
+  "true": false
+ },
+ "94eeb8e77a3d1a2a": {
+  "box": [
+   0.5312,
+   0.0,
+   0.4406,
+   0.3417
+  ],
+  "certain_negative": true,
+  "frame": 33000,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.3758,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "95d5df9a0044c4f4": {
+  "box": [
+   0.2453,
+   0.5806,
+   0.1109,
+   0.2722
+  ],
+  "frame": 45768,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7646,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "9678676f3fe76a97": {
+  "box": [
+   0.4562,
+   0.4806,
+   0.075,
+   0.1
+  ],
+  "frame": 51060,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.6736,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "971a61776330d863": {
+  "box": [
+   0.1875,
+   0.2,
+   0.3125,
+   0.5444
+  ],
+  "certain_negative": true,
+  "frame": 37548,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2785,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "9847eb5e53f4ca73": {
+  "box": [
+   0.5484,
+   0.5833,
+   0.0531,
+   0.0833
+  ],
+  "certain_negative": true,
+  "frame": 1236,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4065,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "986dee931879a47a": {
+  "box": [
+   0.4516,
+   0.7694,
+   0.1891,
+   0.2083
+  ],
+  "frame": 50544,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.767,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "9992c5a70689117d": {
+  "box": [
+   0.5297,
+   0.1944,
+   0.0906,
+   0.2333
+  ],
+  "certain_negative": true,
+  "frame": 17940,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4436,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "99b43b2125429738": {
+  "box": [
+   0.4453,
+   0.4222,
+   0.0422,
+   0.0722
+  ],
+  "frame": 7368,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8155,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "9a6e986b6d49b155": {
+  "box": [
+   0.5297,
+   0.1889,
+   0.0906,
+   0.2389
+  ],
+  "certain_negative": true,
+  "frame": 18060,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.551,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "9abcc35fcf9ba3ef": {
+  "box": [
+   0.3297,
+   0.4917,
+   0.0781,
+   0.1167
+  ],
+  "certain_negative": true,
+  "frame": 9612,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.316,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "9b1987f743a5c148": {
+  "box": [
+   0.7203,
+   0.4583,
+   0.0984,
+   0.1056
+  ],
+  "frame": 12,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.6494,
+  "set": "pos_sarahmarshall",
+  "true": true
+ },
+ "9b1abd8b790fc269": {
+  "box": [
+   0.175,
+   0.7389,
+   0.0703,
+   0.1667
+  ],
+  "certain_negative": true,
+  "frame": 612,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3293,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "9b4e16b52f00f194": {
+  "box": [
+   0.4406,
+   0.4194,
+   0.0437,
+   0.0778
+  ],
+  "frame": 7404,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8102,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "9be7b31085762da4": {
+  "box": [
+   0.5297,
+   0.1917,
+   0.0922,
+   0.2389
+  ],
+  "certain_negative": true,
+  "frame": 17964,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4776,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "9c40ff55fdc8d96d": {
+  "box": [
+   0.7422,
+   0.7889,
+   0.0375,
+   0.0472
+  ],
+  "certain_negative": true,
+  "frame": 21972,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.5871,
+  "set": "cln_dora",
+  "true": false
+ },
+ "9cdbb10221924684": {
+  "box": [
+   0.8109,
+   0.0278,
+   0.1875,
+   0.9389
+  ],
+  "frame": 2172,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4238,
+  "set": "pos_got_s05",
+  "true": false
+ },
+ "9d3960056491f761": {
+  "box": [
+   0.4156,
+   0.4917,
+   0.0734,
+   0.1111
+  ],
+  "certain_negative": true,
+  "frame": 9660,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5969,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "9d8f67b8cda35bcf": {
+  "box": [
+   0.325,
+   0.7667,
+   0.1297,
+   0.2167
+  ],
+  "frame": 51132,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8082,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "a0307d4604d5f937": {
+  "box": [
+   0.6875,
+   0.4444,
+   0.0969,
+   0.1222
+  ],
+  "frame": 84,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.565,
+  "set": "pos_sarahmarshall",
+  "true": true
+ },
+ "a07b38fa60c529fc": {
+  "box": [
+   0.9078,
+   0.5944,
+   0.0891,
+   0.275
+  ],
+  "certain_negative": true,
+  "frame": 21696,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.3622,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "a0d4d3ad8d87f666": {
+  "box": [
+   0.3594,
+   0.5972,
+   0.0969,
+   0.1639
+  ],
+  "certain_negative": true,
+  "frame": 5880,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3864,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "a184a4531f62f32d": {
+  "box": [
+   0.8516,
+   0.0417,
+   0.1469,
+   0.7389
+  ],
+  "certain_negative": true,
+  "frame": 17712,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3411,
+  "set": "cln_jumanji2",
+  "true": false
+ },
+ "a1974114612890ba": {
+  "box": [
+   0.1828,
+   0.0472,
+   0.4906,
+   0.6972
+  ],
+  "frame": 10908,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2334,
+  "set": "pos_requiem",
+  "true": false
+ },
+ "a19fa7412e5dca06": {
+  "box": [
+   0.25,
+   0.6528,
+   0.1375,
+   0.225
+  ],
+  "certain_negative": true,
+  "frame": 84,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4554,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "a1f5e7a73ac4a693": {
+  "box": [
+   0.3219,
+   0.7972,
+   0.0516,
+   0.1722
+  ],
+  "frame": 7524,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3167,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "a220b673669dead7": {
+  "box": [
+   0.0,
+   0.2833,
+   0.3141,
+   0.55
+  ],
+  "certain_negative": true,
+  "frame": 37620,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3383,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "a29a76e7a7c24675": {
+  "box": [
+   0.5516,
+   0.3333,
+   0.0891,
+   0.2694
+  ],
+  "certain_negative": true,
+  "frame": 15408,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.3922,
+  "set": "cln_jumanji",
+  "true": false
+ },
+ "a39b7a6ae948102b": {
+  "box": [
+   0.7672,
+   0.575,
+   0.0906,
+   0.15
+  ],
+  "certain_negative": true,
+  "frame": 3132,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4518,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "a3c0d44a50d12fa9": {
+  "box": [
+   0.5047,
+   0.0056,
+   0.3828,
+   0.8139
+  ],
+  "certain_negative": true,
+  "frame": 13008,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2068,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "a40860d83956ba51": {
+  "box": [
+   0.7578,
+   0.4278,
+   0.0563,
+   0.0667
+  ],
+  "frame": 156,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3748,
+  "set": "pos_theboys",
+  "true": true
+ },
+ "a48c264541ddca20": {
+  "box": [
+   0.4359,
+   0.2194,
+   0.2219,
+   0.6667
+  ],
+  "certain_negative": true,
+  "frame": 10308,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3027,
+  "set": "cln_jumanji",
+  "true": false
+ },
+ "a5d7d3e360452a22": {
+  "box": [
+   0.2484,
+   0.6306,
+   0.1437,
+   0.2472
+  ],
+  "certain_negative": true,
+  "frame": 72,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4879,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "a649887e18e41d53": {
+  "box": [
+   0.7156,
+   0.2528,
+   0.2828,
+   0.7194
+  ],
+  "certain_negative": true,
+  "frame": 10392,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7933,
+  "set": "cln_jumanji",
+  "true": false
+ },
+ "a68fad43e0747707": {
+  "box": [
+   0.8625,
+   0.0528,
+   0.1359,
+   0.725
+  ],
+  "certain_negative": true,
+  "frame": 17580,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3592,
+  "set": "cln_jumanji2",
+  "true": false
+ },
+ "a7912806df782cf9": {
+  "box": [
+   0.7203,
+   0.3806,
+   0.2781,
+   0.5583
+  ],
+  "certain_negative": true,
+  "frame": 34884,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2459,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "a956ecfb4c002f35": {
+  "box": [
+   0.6062,
+   0.2167,
+   0.3906,
+   0.7222
+  ],
+  "frame": 15648,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4394,
+  "set": "pos_sopranos_b",
+  "true": false
+ },
+ "a9835b427bd27e39": {
+  "box": [
+   0.5281,
+   0.1889,
+   0.0969,
+   0.2361
+  ],
+  "certain_negative": true,
+  "frame": 17916,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4657,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "aa3bdce04798de0e": {
+  "box": [
+   0.6844,
+   0.4472,
+   0.0938,
+   0.1111
+  ],
+  "frame": 60,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5486,
+  "set": "pos_sarahmarshall",
+  "true": true
+ },
+ "acd06fcb3183a6df": {
+  "box": [
+   0.3688,
+   0.4194,
+   0.0781,
+   0.1444
+  ],
+  "frame": 7476,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8088,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "ade7c2fac13d4683": {
+  "box": [
+   0.2344,
+   0.675,
+   0.1422,
+   0.2389
+  ],
+  "certain_negative": true,
+  "frame": 108,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5212,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "af731a03b8308401": {
+  "box": [
+   0.4625,
+   0.2167,
+   0.2844,
+   0.5028
+  ],
+  "certain_negative": true,
+  "frame": 36744,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3407,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "b0d37a336f704cf3": {
+  "box": [
+   0.8375,
+   0.0278,
+   0.1609,
+   0.9528
+  ],
+  "frame": 1776,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4892,
+  "set": "pos_got_s05",
+  "true": false
+ },
+ "b10a6c5cf8045541": {
+  "box": [
+   0.0,
+   0.5861,
+   0.0703,
+   0.1667
+  ],
+  "certain_negative": true,
+  "frame": 12444,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3864,
+  "set": "cln_dora",
+  "true": false
+ },
+ "b197eb20f9117edd": {
+  "box": [
+   0.0,
+   0.125,
+   0.1984,
+   0.55
+  ],
+  "certain_negative": true,
+  "frame": 17232,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4944,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "b2d9be5e645d33ae": {
+  "box": [
+   0.6,
+   0.5833,
+   0.1187,
+   0.1472
+  ],
+  "certain_negative": true,
+  "frame": 12708,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5397,
+  "set": "cln_dora",
+  "true": false
+ },
+ "b33e9f996f401053": {
+  "box": [
+   0.7969,
+   0.5333,
+   0.1047,
+   0.1861
+  ],
+  "certain_negative": true,
+  "frame": 9204,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3501,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "b5e101a843d75edb": {
+  "box": [
+   0.1156,
+   0.5139,
+   0.1078,
+   0.1861
+  ],
+  "frame": 78264,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8013,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "b67824f5c0f1b868": {
+  "box": [
+   0.5813,
+   0.5694,
+   0.0453,
+   0.0667
+  ],
+  "certain_negative": true,
+  "frame": 2100,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2874,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "b8078ab30bb9d1ab": {
+  "box": [
+   0.3766,
+   0.6333,
+   0.1016,
+   0.1917
+  ],
+  "frame": 7956,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8527,
+  "set": "pos_sopranos_a",
+  "true": true
+ },
+ "b829eaa909de875a": {
+  "box": [
+   0.8625,
+   0.0472,
+   0.1359,
+   0.7444
+  ],
+  "certain_negative": true,
+  "frame": 17628,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4072,
+  "set": "cln_jumanji2",
+  "true": false
+ },
+ "b84675941d8bd7c7": {
+  "box": [
+   0.4828,
+   0.5194,
+   0.0781,
+   0.1306
+  ],
+  "certain_negative": true,
+  "frame": 11340,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4544,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "b8b7e712616b7f3f": {
+  "box": [
+   0.8594,
+   0.0472,
+   0.1391,
+   0.7389
+  ],
+  "certain_negative": true,
+  "frame": 17556,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3596,
+  "set": "cln_jumanji2",
+  "true": false
+ },
+ "b94f15ca828ccd73": {
+  "box": [
+   0.3422,
+   0.4167,
+   0.0578,
+   0.1
+  ],
+  "frame": 5724,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4084,
+  "set": "pos_sarahmarshall",
+  "true": false
+ },
+ "b9d17783b2a13e8f": {
+  "box": [
+   0.4875,
+   0.6167,
+   0.2016,
+   0.3722
+  ],
+  "certain_negative": true,
+  "frame": 612,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3865,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "b9f85983ae87c842": {
+  "box": [
+   0.1578,
+   0.2194,
+   0.3156,
+   0.5389
+  ],
+  "certain_negative": true,
+  "frame": 37560,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3544,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "ba62d5c379f3f8e0": {
+  "box": [
+   0.5547,
+   0.5361,
+   0.0938,
+   0.1694
+  ],
+  "frame": 46512,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8258,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "bafe9108d3959b3d": {
+  "box": [
+   0.3578,
+   0.7917,
+   0.1016,
+   0.1833
+  ],
+  "frame": 45576,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7618,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "bb08620fb9665a3b": {
+  "box": [
+   0.45,
+   0.6028,
+   0.0766,
+   0.0889
+  ],
+  "frame": 50940,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.6765,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "bb5d7ff699e1d677": {
+  "box": [
+   0.875,
+   0.0389,
+   0.1234,
+   0.9389
+  ],
+  "frame": 1872,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3724,
+  "set": "pos_got_s05",
+  "true": false
+ },
+ "bb76b03b34b9fc79": {
+  "box": [
+   0.4578,
+   0.4194,
+   0.0719,
+   0.0861
+  ],
+  "frame": 51108,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5248,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "bdde1e456244b199": {
+  "box": [
+   0.7859,
+   0.5111,
+   0.0641,
+   0.1194
+  ],
+  "certain_negative": true,
+  "frame": 624,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4687,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "be42c6ffb5f9661b": {
+  "box": [
+   0.5297,
+   0.1833,
+   0.0922,
+   0.2417
+  ],
+  "certain_negative": true,
+  "frame": 18096,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5836,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "be6bc774a962dbb6": {
+  "box": [
+   0.3484,
+   0.475,
+   0.0641,
+   0.0778
+  ],
+  "frame": 5928,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4203,
+  "set": "pos_sarahmarshall",
+  "true": false
+ },
+ "be6d31f5f44dcd65": {
+  "box": [
+   0.7344,
+   0.4167,
+   0.0484,
+   0.0861
+  ],
+  "certain_negative": true,
+  "frame": 468,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4024,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "bec4d0faf9519d29": {
+  "box": [
+   0.6594,
+   0.6306,
+   0.1562,
+   0.25
+  ],
+  "frame": 52230,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4627,
+  "set": "pos_dallas",
+  "true": true
+ },
+ "bf07af04a1bd6409": {
+  "box": [
+   0.2391,
+   0.35,
+   0.05,
+   0.0778
+  ],
+  "certain_negative": true,
+  "frame": 45660,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2883,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "bf4c11c5c581aaad": {
+  "box": [
+   0.5266,
+   0.1806,
+   0.0969,
+   0.2389
+  ],
+  "certain_negative": true,
+  "frame": 18156,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3904,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "bfddd98615d88cbe": {
+  "box": [
+   0.4016,
+   0.4278,
+   0.0406,
+   0.0722
+  ],
+  "frame": 7368,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8244,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "c02271e8d40096db": {
+  "box": [
+   0.0,
+   0.0,
+   0.2766,
+   0.3972
+  ],
+  "frame": 9288,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3496,
+  "set": "pos_sopranos_a",
+  "true": false
+ },
+ "c026fce26f41564b": {
+  "box": [
+   0.625,
+   0.1833,
+   0.3094,
+   0.7889
+  ],
+  "certain_negative": true,
+  "frame": 7068,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.5058,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "c0c6a93db610a0c8": {
+  "box": [
+   0.2109,
+   0.7444,
+   0.1203,
+   0.2
+  ],
+  "certain_negative": true,
+  "frame": 5736,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4016,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "c107965245cfa9ca": {
+  "box": [
+   0.4859,
+   0.5639,
+   0.1,
+   0.1694
+  ],
+  "frame": 9828,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2557,
+  "set": "pos_sopranos_a",
+  "true": false
+ },
+ "c181da9bbc021838": {
+  "box": [
+   0.3156,
+   0.5861,
+   0.2391,
+   0.275
+  ],
+  "certain_negative": true,
+  "frame": 1908,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4423,
+  "set": "cln_barbie",
+  "true": false
+ },
+ "c1aea15c6f69659d": {
+  "box": [
+   0.6922,
+   0.2278,
+   0.1109,
+   0.3111
+  ],
+  "certain_negative": true,
+  "frame": 30972,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3933,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "c20710a99f894804": {
+  "box": [
+   0.3969,
+   0.4222,
+   0.0422,
+   0.075
+  ],
+  "frame": 7404,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8209,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "c257a39618882e8c": {
+  "box": [
+   0.1953,
+   0.7278,
+   0.0844,
+   0.1667
+  ],
+  "certain_negative": true,
+  "frame": 624,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3231,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "c272a0da5a150caf": {
+  "box": [
+   0.3937,
+   0.5167,
+   0.0859,
+   0.1139
+  ],
+  "certain_negative": true,
+  "frame": 11304,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.6711,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "c439ce412fe1c70f": {
+  "box": [
+   0.8578,
+   0.025,
+   0.1406,
+   0.7528
+  ],
+  "certain_negative": true,
+  "frame": 17724,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3715,
+  "set": "cln_jumanji2",
+  "true": false
+ },
+ "c62db45676088c3c": {
+  "box": [
+   0.8469,
+   0.0278,
+   0.1516,
+   0.9583
+  ],
+  "frame": 1848,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4473,
+  "set": "pos_got_s05",
+  "true": false
+ },
+ "c8090c21b3c88db2": {
+  "box": [
+   0.3547,
+   0.5889,
+   0.1281,
+   0.2417
+  ],
+  "frame": 45396,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.1528,
+  "set": "pos_got_e01",
+  "true": false
+ },
+ "c84c5662e11a2f59": {
+  "box": [
+   0.7266,
+   0.2722,
+   0.2719,
+   0.6778
+  ],
+  "certain_negative": true,
+  "frame": 34824,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3593,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "c8cbe0e78afc6959": {
+  "box": [
+   0.775,
+   0.0361,
+   0.0391,
+   0.0528
+  ],
+  "frame": 11424,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1836,
+  "set": "pos_americanpie",
+  "true": false
+ },
+ "cba16c8667fc5e70": {
+  "box": [
+   0.4203,
+   0.625,
+   0.1531,
+   0.3333
+  ],
+  "frame": 56868,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.1753,
+  "set": "pos_got_e01",
+  "true": false
+ },
+ "cf5a8894ad8e2bd7": {
+  "box": [
+   0.0563,
+   0.4139,
+   0.0625,
+   0.25
+  ],
+  "frame": 9336,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3368,
+  "set": "pos_sopranos_b",
+  "true": false
+ },
+ "cfdb08c0f635b49e": {
+  "box": [
+   0.4266,
+   0.4944,
+   0.175,
+   0.2306
+  ],
+  "frame": 9360,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.7427,
+  "set": "pos_sopranos_b",
+  "true": true
+ },
+ "d010d6aa972ce8a6": {
+  "box": [
+   0.7453,
+   0.5667,
+   0.1047,
+   0.1639
+  ],
+  "certain_negative": true,
+  "frame": 3060,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4917,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "d02a868d75e1d55b": {
+  "box": [
+   0.8422,
+   0.0333,
+   0.1547,
+   0.9583
+  ],
+  "frame": 1836,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5278,
+  "set": "pos_got_s05",
+  "true": false
+ },
+ "d0b0eee85eddb3e7": {
+  "box": [
+   0.5469,
+   0.5889,
+   0.0375,
+   0.0583
+  ],
+  "certain_negative": true,
+  "frame": 2148,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2524,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "d0b2612741b9f251": {
+  "box": [
+   0.1969,
+   0.6472,
+   0.1391,
+   0.225
+  ],
+  "certain_negative": true,
+  "frame": 132,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2966,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "d25d5a716276dcdd": {
+  "box": [
+   0.2812,
+   0.125,
+   0.4359,
+   0.7194
+  ],
+  "frame": 27024,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2518,
+  "set": "pos_got_e01",
+  "true": false
+ },
+ "d326a40825f4eb4f": {
+  "box": [
+   0.2141,
+   0.7306,
+   0.1172,
+   0.1972
+  ],
+  "certain_negative": true,
+  "frame": 5712,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4985,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "d375ed60ea1a9400": {
+  "box": [
+   0.3297,
+   0.7139,
+   0.3594,
+   0.2722
+  ],
+  "frame": 45504,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4869,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "d3b2826658b27088": {
+  "box": [
+   0.2844,
+   0.1194,
+   0.4375,
+   0.7389
+  ],
+  "frame": 27060,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2819,
+  "set": "pos_got_e01",
+  "true": false
+ },
+ "d4592c344ec532d9": {
+  "box": [
+   0.4437,
+   0.2861,
+   0.2812,
+   0.4889
+  ],
+  "certain_negative": true,
+  "frame": 34968,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2662,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "d4f374104d7322aa": {
+  "box": [
+   0.3016,
+   0.8778,
+   0.0531,
+   0.075
+  ],
+  "certain_negative": true,
+  "frame": 972,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.319,
+  "set": "cln_dora",
+  "true": false
+ },
+ "d912b6bf7a12017e": {
+  "box": [
+   0.3422,
+   0.4278,
+   0.2547,
+   0.4139
+  ],
+  "frame": 2352,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2281,
+  "set": "pos_requiem",
+  "true": false
+ },
+ "da2c64944298826b": {
+  "box": [
+   0.4906,
+   0.2556,
+   0.1203,
+   0.3722
+  ],
+  "certain_negative": true,
+  "frame": 33024,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4157,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "dae37e8134057cb6": {
+  "box": [
+   0.4969,
+   0.0056,
+   0.3797,
+   0.7917
+  ],
+  "certain_negative": true,
+  "frame": 12984,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2453,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "db3bdf3e4561cd2f": {
+  "box": [
+   0.4156,
+   0.3861,
+   0.0484,
+   0.0889
+  ],
+  "frame": 7644,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7385,
+  "set": "pos_sopranos_a",
+  "true": true
+ },
+ "dc29f9f30af5beb9": {
+  "box": [
+   0.6484,
+   0.4417,
+   0.0563,
+   0.0806
+  ],
+  "frame": 120,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4474,
+  "set": "pos_theboys",
+  "true": true
+ },
+ "de52a1196013eee0": {
+  "box": [
+   0.5359,
+   0.1861,
+   0.0891,
+   0.2444
+  ],
+  "certain_negative": true,
+  "frame": 18012,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5503,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "de536611d429af3c": {
+  "box": [
+   0.7688,
+   0.5694,
+   0.0953,
+   0.1472
+  ],
+  "certain_negative": true,
+  "frame": 3072,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4356,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "ded3b96184d772cb": {
+  "box": [
+   0.3922,
+   0.6194,
+   0.1047,
+   0.1778
+  ],
+  "frame": 7548,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8446,
+  "set": "pos_sopranos_a",
+  "true": true
+ },
+ "e000504d696e3678": {
+  "box": [
+   0.3797,
+   0.6083,
+   0.0922,
+   0.1667
+  ],
+  "certain_negative": true,
+  "frame": 5832,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5124,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "e075815242c5d158": {
+  "box": [
+   0.2016,
+   0.1222,
+   0.3672,
+   0.6722
+  ],
+  "certain_negative": true,
+  "frame": 18552,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4073,
+  "set": "cln_dora",
+  "true": false
+ },
+ "e08081bae059ba8f": {
+  "box": [
+   0.7156,
+   0.2417,
+   0.2828,
+   0.7361
+  ],
+  "certain_negative": true,
+  "frame": 10404,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7804,
+  "set": "cln_jumanji",
+  "true": false
+ },
+ "e2195181a9923799": {
+  "box": [
+   0.1422,
+   0.0694,
+   0.2297,
+   0.5333
+  ],
+  "certain_negative": true,
+  "frame": 17220,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3222,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "e26e78531f87be72": {
+  "box": [
+   0.625,
+   0.1972,
+   0.3203,
+   0.7667
+  ],
+  "certain_negative": true,
+  "frame": 7020,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4476,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "e41c51815c7b11fd": {
+  "box": [
+   0.7,
+   0.1667,
+   0.2984,
+   0.8111
+  ],
+  "certain_negative": true,
+  "frame": 10296,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7596,
+  "set": "cln_jumanji",
+  "true": false
+ },
+ "e4acdb3e6c8cd3ac": {
+  "box": [
+   0.2781,
+   0.1694,
+   0.1672,
+   0.5111
+  ],
+  "frame": 4020,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3354,
+  "set": "pos_dallas",
+  "true": false
+ },
+ "e510b927b8b601ce": {
+  "box": [
+   0.2672,
+   0.725,
+   0.0984,
+   0.1139
+  ],
+  "certain_negative": true,
+  "frame": 13788,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4924,
+  "set": "cln_dora",
+  "true": false
+ },
+ "e5ae4d2dbafaf2a2": {
+  "box": [
+   0.7625,
+   0.575,
+   0.0922,
+   0.15
+  ],
+  "certain_negative": true,
+  "frame": 3108,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5014,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "e6c95a6252297216": {
+  "box": [
+   0.3609,
+   0.6083,
+   0.0938,
+   0.1583
+  ],
+  "certain_negative": true,
+  "frame": 5928,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3235,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "e73ff4b37b1f7d80": {
+  "box": [
+   0.375,
+   0.7444,
+   0.1406,
+   0.2333
+  ],
+  "frame": 51192,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.791,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "e7c3186cd8136656": {
+  "box": [
+   0.525,
+   0.0111,
+   0.3563,
+   0.8139
+  ],
+  "certain_negative": true,
+  "frame": 13020,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2076,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "e8128f8865469c79": {
+  "box": [
+   0.35,
+   0.4667,
+   0.0641,
+   0.0778
+  ],
+  "frame": 5868,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.403,
+  "set": "pos_sarahmarshall",
+  "true": false
+ },
+ "e9c3b5b29c50148b": {
+  "box": [
+   0.2875,
+   0.6333,
+   0.0922,
+   0.1861
+  ],
+  "frame": 44748,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.603,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "ea0ea216add52688": {
+  "box": [
+   0.3203,
+   0.3806,
+   0.2141,
+   0.3472
+  ],
+  "certain_negative": true,
+  "frame": 4824,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2077,
+  "set": "cln_glee",
+  "true": false
+ },
+ "ea3c2d8e26ff5f0e": {
+  "box": [
+   0.7031,
+   0.525,
+   0.0672,
+   0.1361
+  ],
+  "certain_negative": true,
+  "frame": 660,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.658,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "ea5c367343b86d45": {
+  "box": [
+   0.4359,
+   0.4,
+   0.0531,
+   0.0861
+  ],
+  "frame": 7728,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7572,
+  "set": "pos_sopranos_a",
+  "true": true
+ },
+ "ea7878865098117b": {
+  "box": [
+   0.3656,
+   0.7694,
+   0.0797,
+   0.1944
+  ],
+  "frame": 44436,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3747,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "eb2fcbd85580b4f3": {
+  "box": [
+   0.6687,
+   0.3278,
+   0.2891,
+   0.3444
+  ],
+  "certain_negative": true,
+  "frame": 30324,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.5664,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "ec1f5f78392b6db9": {
+  "box": [
+   0.1984,
+   0.8139,
+   0.1016,
+   0.1389
+  ],
+  "certain_negative": true,
+  "frame": 3132,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2533,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "ec27ef9b01d34e12": {
+  "box": [
+   0.525,
+   0.0278,
+   0.3219,
+   0.7611
+  ],
+  "certain_negative": true,
+  "frame": 12996,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2008,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "ec794127c03c5e3a": {
+  "box": [
+   0.8609,
+   0.0472,
+   0.1375,
+   0.7361
+  ],
+  "certain_negative": true,
+  "frame": 17568,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3274,
+  "set": "cln_jumanji2",
+  "true": false
+ },
+ "ede4c9f6ad0ed530": {
+  "box": [
+   0.2859,
+   0.125,
+   0.4328,
+   0.7333
+  ],
+  "frame": 27072,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1987,
+  "set": "pos_got_e01",
+  "true": false
+ },
+ "eea8a725f149e018": {
+  "box": [
+   0.75,
+   0.5667,
+   0.1031,
+   0.1611
+  ],
+  "certain_negative": true,
+  "frame": 3048,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3084,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "f09b50cb8a056bdb": {
+  "box": [
+   0.4437,
+   0.8444,
+   0.1187,
+   0.1472
+  ],
+  "certain_negative": true,
+  "frame": 11868,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2853,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "f111e6cc3c22e6c7": {
+  "box": [
+   0.1422,
+   0.1472,
+   0.1281,
+   0.4861
+  ],
+  "frame": 18756,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4361,
+  "set": "pos_poorthings",
+  "true": false
+ },
+ "f242864eb5e0658c": {
+  "box": [
+   0.575,
+   0.1583,
+   0.3078,
+   0.8167
+  ],
+  "certain_negative": true,
+  "frame": 7008,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.394,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "f2911dc70cb024e9": {
+  "box": [
+   0.5328,
+   0.1889,
+   0.0906,
+   0.2389
+  ],
+  "certain_negative": true,
+  "frame": 18024,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5782,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "f3058eeb86357fb1": {
+  "box": [
+   0.8375,
+   0.0333,
+   0.1609,
+   0.95
+  ],
+  "frame": 1800,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5134,
+  "set": "pos_got_s05",
+  "true": false
+ },
+ "f327312c776f009a": {
+  "box": [
+   0.4578,
+   0.4417,
+   0.2859,
+   0.4667
+  ],
+  "certain_negative": true,
+  "frame": 28968,
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1546,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "f3ee3fd50848aa0c": {
+  "box": [
+   0.5297,
+   0.1861,
+   0.0938,
+   0.2417
+  ],
+  "certain_negative": true,
+  "frame": 17988,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4815,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "f4370357e5868fd8": {
+  "box": [
+   0.4078,
+   0.0972,
+   0.1469,
+   0.1778
+  ],
+  "frame": 58512,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5706,
+  "set": "pos_got_e02",
+  "true": true
+ },
+ "f5e94444f35d24ba": {
+  "box": [
+   0.5422,
+   0.7972,
+   0.1141,
+   0.175
+  ],
+  "certain_negative": true,
+  "frame": 11880,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3749,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "f62e23fe4d6a8584": {
+  "box": [
+   0.6125,
+   0.6889,
+   0.1031,
+   0.1278
+  ],
+  "certain_negative": true,
+  "frame": 6972,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2757,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "f63b0fc763bb6526": {
+  "box": [
+   0.6828,
+   0.6806,
+   0.2906,
+   0.3167
+  ],
+  "certain_negative": true,
+  "frame": 41916,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5038,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "f66c467e8c73be1d": {
+  "box": [
+   0.6906,
+   0.2167,
+   0.1109,
+   0.35
+  ],
+  "certain_negative": true,
+  "frame": 30996,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3762,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "f79ad09fe9fb46cd": {
+  "box": [
+   0.4922,
+   0.275,
+   0.1203,
+   0.3611
+  ],
+  "certain_negative": true,
+  "frame": 32988,
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.6072,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "f804c91e07eca616": {
+  "box": [
+   0.2062,
+   0.6694,
+   0.0984,
+   0.1861
+  ],
+  "certain_negative": true,
+  "frame": 660,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3154,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "f80e50098ae4aa9f": {
+  "box": [
+   0.2281,
+   0.6778,
+   0.1422,
+   0.2333
+  ],
+  "certain_negative": true,
+  "frame": 120,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.6178,
+  "set": "cln_50firstdates",
+  "true": false
+ },
+ "f88a684a20762f74": {
+  "box": [
+   0.0594,
+   0.2667,
+   0.3172,
+   0.5417
+  ],
+  "certain_negative": true,
+  "frame": 37596,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2934,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "f8c87f03dea2af76": {
+  "box": [
+   0.4328,
+   0.6028,
+   0.0938,
+   0.1417
+  ],
+  "certain_negative": true,
+  "frame": 45456,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3345,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "f8e1b3c1397b4913": {
+  "box": [
+   0.7156,
+   0.425,
+   0.0469,
+   0.0722
+  ],
+  "frame": 132,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.6023,
+  "set": "pos_theboys",
+  "true": true
+ },
+ "f904456c5e1ce3b6": {
+  "box": [
+   0.4703,
+   0.6944,
+   0.1469,
+   0.2444
+  ],
+  "frame": 82200,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8158,
+  "set": "pos_got_e01",
+  "true": true
+ },
+ "f98392e7443ffb67": {
+  "box": [
+   0.5312,
+   0.1889,
+   0.0922,
+   0.2389
+  ],
+  "certain_negative": true,
+  "frame": 18000,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5469,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "fb1aa2e24b6b8dfa": {
+  "box": [
+   0.0,
+   0.0,
+   0.4516,
+   0.3611
+  ],
+  "certain_negative": true,
+  "frame": 3636,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.31,
+  "set": "cln_junglebook",
+  "true": false
+ },
+ "fb7653fb44747357": {
+  "box": [
+   0.3203,
+   0.7861,
+   0.0516,
+   0.1833
+  ],
+  "frame": 7560,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5305,
+  "set": "pos_americanpie",
+  "true": true
+ },
+ "fccc36b0cdd38f63": {
+  "box": [
+   0.7937,
+   0.0139,
+   0.2031,
+   0.6722
+  ],
+  "certain_negative": true,
+  "frame": 32952,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2725,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "fdab1616a1cddc94": {
+  "box": [
+   0.5297,
+   0.1861,
+   0.0938,
+   0.2417
+  ],
+  "certain_negative": true,
+  "frame": 18036,
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4875,
+  "set": "cln_castaway",
+  "true": false
+ },
+ "fe2a5bcb30985cac": {
+  "box": [
+   0.2109,
+   0.7389,
+   0.1187,
+   0.2083
+  ],
+  "certain_negative": true,
+  "frame": 5760,
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.6128,
+  "set": "cln_50firstdates",
+  "true": false
+ }
+}

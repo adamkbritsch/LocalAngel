@@ -244,3 +244,177 @@ def disabled(solution):
     """PURE. Labels that contribute nothing, with the reason, for the UI to state out loud."""
     return sorted((k, v.get("why") or "") for k, v in (solution or {}).items()
                   if v.get("verdict") in ("off", "unmeasured"))
+
+
+# ---- floors from HAND-JUDGED detections, where they exist ------------------------------------
+#
+# Everything above this line works from RATES, and a rate cannot distinguish "fired on positive
+# content" from "fired CORRECTLY on positive content" — a film containing nudity does not contain
+# nudity in most of its frames. Where individual detections have been judged by eye, that
+# distinction is available and it changes the answer materially.
+#
+# MEASURED 2026-09-23 on FEMALE_BREAST_EXPOSED, 70 detections judged across 14 titles: true scores
+# ran 0.46-0.87 and false ones 0.26-0.58, so a floor of 0.60 kept 94% of the true detections and
+# admitted NONE of the false, while the rate-derived floor of 0.35 admitted 19 of 23. The rate data
+# could not see that, and picked 0.35 because its clean-set firing rate was within budget.
+#
+# THE JUDGED SAMPLE IS NOT RANDOM, and saying so is not a disclaimer, it is the reason the functions
+# below report their own support. Candidates are chosen highest-score-first (spread across the film
+# so one shot cannot fill a sheet), so low-scoring detections are under-represented among the judged
+# and a floor tuned here is optimistic about what it would admit below the judged range. What it is
+# NOT optimistic about is the true side: a true detection that scores low is exactly the kind the
+# selection favours, so the recall figure is if anything pessimistic.
+
+MIN_JUDGED_PER_SIDE = 8
+MIN_JUDGED_TITLES = 3
+TARGET_RECALL = 0.90
+
+# Precision at the shipping floor, measured on judged detections. Below this the label may raise a
+# moment but may not place a box unasked. 0.95 rather than something laxer because the cost is
+# asymmetric in the OTHER direction here: an over-large box is acceptable, but a box over nothing
+# teaches the reviewer to stop trusting the boxes, and then every box gets re-checked by hand and
+# the tool has bought nothing. BUTTOCKS_EXPOSED measured 0.78 at its best floor (40 true, 11 false)
+# — good enough to raise a card, not good enough to mask on its own.
+MIN_JUDGED_PRECISION = 0.95
+
+# Judged detections with NO true side at all. Twelve looked at across three titles, none of them
+# real, is direct evidence that a label produces nothing — stronger than any rate, because a rate
+# cannot tell a correct firing from an incorrect one. MALE_GENITALIA_EXPOSED and
+# FEMALE_GENITALIA_EXPOSED both measured 0 true against 12 and 16 false on 2026-09-23.
+MIN_JUDGED_FALSE_FOR_OFF = 12
+
+
+def judged_curve(rows, floors=None):
+    """PURE. Per-threshold true-kept and false-admitted over [(score, is_true)] judged detections.
+
+    Reports COUNTS as well as rates, because a precision of 1.00 over three detections and over
+    three hundred are different claims and only the counts distinguish them."""
+    rows = [(float(s), bool(t)) for s, t in (rows or [])]
+    tvals = [s for s, t in rows if t]
+    fvals = [s for s, t in rows if not t]
+    floors = floors or [round(x * 0.05, 2) for x in range(4, 19)]
+    out = []
+    for thr in floors:
+        tk = sum(1 for s in tvals if s >= thr)
+        fk = sum(1 for s in fvals if s >= thr)
+        out.append({
+            "threshold": thr,
+            "true_kept": tk, "true_total": len(tvals),
+            "false_admitted": fk, "false_total": len(fvals),
+            "recall": round(tk / float(len(tvals)), 4) if tvals else None,
+            "precision": round(tk / float(tk + fk), 4) if (tk + fk) else None,
+        })
+    return out
+
+
+def floor_from_judged(rows, target_recall=TARGET_RECALL):
+    """PURE. The LOWEST threshold admitting no judged false positive while keeping `target_recall`.
+
+    Lowest, because among thresholds that admit nothing false the lowest keeps the most true — the
+    same argument as budget_floor, now with the side that actually matters measurable.
+
+    If no threshold achieves both, fall back to the one with the best precision that still meets
+    the recall target, and say which of the two conditions was given up. Returning the best
+    available row with a flag beats returning None here: unlike the rate data, this evidence is
+    direct, and discarding it because it is imperfect would put the decision back on the statistic
+    that was demonstrably wrong."""
+    curve = judged_curve(rows)
+    if not curve or not curve[0]["true_total"]:
+        return None
+    clean = [r for r in curve if r["false_admitted"] == 0
+             and (r["recall"] or 0.0) >= target_recall]
+    if clean:
+        row = min(clean, key=lambda r: r["threshold"])
+        return dict(row, basis="no judged false positive at or above this floor", compromised=None)
+    keeping = [r for r in curve if (r["recall"] or 0.0) >= target_recall]
+    if keeping:
+        row = max(keeping, key=lambda r: (r["precision"] or 0.0, r["threshold"]))
+        return dict(row, basis="best precision that still keeps the recall target",
+                    compromised="admits %d judged false positive(s)" % row["false_admitted"])
+    row = min((r for r in curve if r["false_admitted"] == 0),
+              key=lambda r: r["threshold"], default=None)
+    if row is None:
+        return None
+    return dict(row, basis="no judged false positive, but recall is below target",
+                compromised="keeps only %.0f%% of judged true detections" % (100 * (row["recall"] or 0)))
+
+
+def judged_support(rows, titles):
+    """PURE. Is there enough judged evidence to prefer it over the rate-derived floor?
+
+    Requires both sides AND several titles, for the reason grouped cross-validation exists: forty
+    judgements from one film measure that film. The threshold is deliberately low — this evidence is
+    much stronger per item than a rate — but it is not zero."""
+    rows = list(rows or [])
+    t = sum(1 for _s, x in rows if x)
+    f = len(rows) - t
+    n_titles = len(set(titles or []))
+    ok = (t >= MIN_JUDGED_PER_SIDE and f >= MIN_JUDGED_PER_SIDE
+          and n_titles >= MIN_JUDGED_TITLES)
+    return {"ok": ok, "true": t, "false": f, "titles": n_titles,
+            "why": ("%d true / %d false across %d title(s)" % (t, f, n_titles)
+                    + ("" if ok else " — not enough to override the rate-derived floor"))}
+
+
+def prefer_judged(solution, judged_by_label, titles_by_label, target_recall=TARGET_RECALL):
+    """PURE. A solution with each label's floor replaced by the judged one where support allows.
+
+    The rate-derived verdict is KEPT when it is "off": a label that fires as often on certified-clean
+    content as on positive content is not rescued by a floor that happens to separate the handful of
+    detections somebody looked at. Judged evidence refines a floor; it does not overturn a base rate."""
+    out = {}
+    for label, verdict in (solution or {}).items():
+        rows = judged_by_label.get(label) or []
+        sup = judged_support(rows, titles_by_label.get(label))
+        v = dict(verdict, judged=sup)
+
+        # ZERO TRUE IS EVIDENCE, and it is the strongest kind available here. A label with nothing
+        # real among a dozen judged detections across three titles is producing nothing, whatever
+        # its firing rate says — and the rate WILL disagree, because more positive titles add more
+        # firings and every one of them counts as signal to a statistic that cannot look at them.
+        # MALE_GENITALIA_EXPOSED drifted from "off" to "review" on exactly that arithmetic while
+        # its judged record stayed 0 true out of 12.
+        if (sup["true"] == 0 and sup["false"] >= MIN_JUDGED_FALSE_FOR_OFF
+                and sup["titles"] >= MIN_JUDGED_TITLES):
+            # judged_support says "not enough to override the rate-derived floor" because it is
+            # asking whether there is enough to pick a FLOOR, which needs both sides. Turning the
+            # label off needs only one. Leaving its message attached here reported the opposite of
+            # what had just happened.
+            v["judged"] = dict(sup, why=("%d true / %d false across %d title(s) — enough to turn "
+                                         "the label off, not enough to place a floor"
+                                         % (sup["true"], sup["false"], sup["titles"])))
+            v["rate_floor"] = verdict.get("floor")
+            v["floor"] = None
+            v["verdict"] = "off"
+            v["why"] = ("%d detection(s) judged by eye across %d title(s) and not one was real — "
+                        "the label produces nothing, whatever its firing rate suggests"
+                        % (sup["false"], sup["titles"]))
+            out[label] = v
+            continue
+
+        if not sup["ok"] or verdict.get("verdict") in ("off", "unmeasured"):
+            out[label] = v
+            continue
+        j = floor_from_judged(rows, target_recall)
+        if j is None:
+            out[label] = v
+            continue
+        v["rate_floor"] = verdict.get("floor")
+        v["floor"] = j["threshold"]
+        v["judged_floor"] = j
+        precision = j.get("precision")
+        # DIRECT EVIDENCE DEMOTES AS WELL AS PROMOTES. An earlier version only ever raised a label
+        # to "mask" and otherwise left the rate verdict alone, so BUTTOCKS_EXPOSED shipped as a
+        # masking label at a floor its own judged record showed admitting 11 false positives out of
+        # 51. Evidence that can only ever improve a verdict is not evidence, it is advocacy.
+        if precision is not None and precision < MIN_JUDGED_PRECISION:
+            v["verdict"] = "review"
+        elif j["false_admitted"] == 0:
+            v["verdict"] = "mask"
+        v["why"] = ("%.2f from %s: keeps %d of %d judged true detection(s) and admits %d judged "
+                    "false one(s), precision %s (%s)"
+                    % (j["threshold"], sup["why"], j["true_kept"], j["true_total"],
+                       j["false_admitted"],
+                       "-" if precision is None else "%.2f" % precision, j["basis"]))
+        out[label] = v
+    return out

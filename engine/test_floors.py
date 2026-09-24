@@ -290,3 +290,162 @@ class AgreementWithCalibrateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class JudgedFloorTests(unittest.TestCase):
+    """Floors from detections judged by eye. A rate cannot tell "fired on positive content" from
+    "fired CORRECTLY on positive content"; this can, and on real data it changed the answer."""
+
+    # FEMALE_BREAST_EXPOSED exactly as judged 2026-09-23 across 5 titles: 47 true spanning
+    # 0.46-0.87 with only THREE below 0.60, and 23 false spanning 0.26-0.58. The proportion matters
+    # as much as the range — a fixture with the same span but a flatter true distribution has no
+    # clean threshold at 90% recall and tests something else entirely.
+    TRUE = [0.46, 0.49, 0.58] + [round(0.60 + 0.006 * i, 3) for i in range(44)]
+    FALSE = [0.58, 0.53, 0.49, 0.46, 0.45, 0.42, 0.41, 0.40, 0.39, 0.38, 0.37, 0.36,
+             0.35, 0.34, 0.33, 0.32, 0.31, 0.30, 0.29, 0.28, 0.27, 0.26, 0.26]
+    ROWS = [(s, True) for s in TRUE] + [(s, False) for s in FALSE]
+
+    def test_the_fixture_matches_what_was_actually_measured(self):
+        """A fixture that drifts from the measurement stops testing the finding it was built for."""
+        self.assertEqual((len(self.TRUE), len(self.FALSE)), (47, 23))
+        self.assertEqual(sum(1 for s in self.TRUE if s >= 0.60), 44)
+        self.assertEqual(sum(1 for s in self.FALSE if s >= 0.60), 0)
+
+    def test_it_finds_the_floor_the_rate_data_could_not_see(self):
+        """Measured: the rate-derived floor of 0.35 admitted 19 of 23 judged false positives, while
+        0.60 kept 94% of the true ones and admitted none."""
+        j = floors.floor_from_judged(self.ROWS, target_recall=0.90)
+        self.assertEqual(j["false_admitted"], 0)
+        self.assertGreaterEqual(j["recall"], 0.85)
+        self.assertGreaterEqual(j["threshold"], 0.60)
+
+    def test_it_takes_the_LOWEST_clean_threshold_so_recall_is_maximised(self):
+        """Among thresholds admitting nothing false, the lowest keeps the most true."""
+        j = floors.floor_from_judged(self.ROWS, target_recall=0.90)
+        higher = [r for r in floors.judged_curve(self.ROWS)
+                  if r["false_admitted"] == 0 and (r["recall"] or 0) >= 0.90]
+        self.assertEqual(j["threshold"], min(r["threshold"] for r in higher))
+
+    def test_when_no_threshold_is_clean_it_says_what_it_gave_up(self):
+        """BUTTOCKS_EXPOSED has no clean threshold at all: judged true scores run 0.32-0.80 and
+        false 0.32-0.71, so every candidate admits some. Returning None would throw away direct
+        evidence in favour of the statistic that was demonstrably wrong."""
+        rows = [(0.80, True), (0.60, True), (0.45, True), (0.37, True), (0.32, True),
+                (0.71, False), (0.49, False), (0.46, False), (0.34, False), (0.32, False)]
+        j = floors.floor_from_judged(rows, target_recall=0.90)
+        self.assertIsNotNone(j)
+        self.assertGreater(j["false_admitted"], 0)
+        self.assertIn("admits", j["compromised"])
+
+    def test_counts_are_reported_beside_the_rates(self):
+        """A precision of 1.00 over three detections and over three hundred are different claims."""
+        row = floors.judged_curve(self.ROWS)[0]
+        self.assertEqual(row["true_total"], len(self.TRUE))
+        self.assertEqual(row["false_total"], len(self.FALSE))
+
+    def test_no_true_side_yields_no_judged_floor_rather_than_a_confident_one(self):
+        """MALE_GENITALIA_EXPOSED is 0 true / 32 false. There is nothing to keep."""
+        self.assertIsNone(floors.floor_from_judged([(0.4, False), (0.5, False)]))
+
+    def test_support_requires_both_sides_and_several_titles(self):
+        """Forty judgements from one film measure that film — the same reason grouped
+        cross-validation exists."""
+        many = [(0.8, True)] * 10 + [(0.3, False)] * 10
+        self.assertFalse(floors.judged_support(many, ["a"])["ok"])
+        self.assertFalse(floors.judged_support(many, ["a", "b"])["ok"])
+        self.assertTrue(floors.judged_support(many, ["a", "b", "c"])["ok"])
+        self.assertFalse(floors.judged_support([(0.8, True)] * 10, ["a", "b", "c"])["ok"])
+
+
+class PreferJudgedTests(unittest.TestCase):
+    RATE = {"FEMALE_BREAST_EXPOSED": curve([(0.35, 270, 2400, 100.0), (0.60, 8, 900, 37.0)])}
+    JUDGED = {"FEMALE_BREAST_EXPOSED":
+              [(s, True) for s in (0.87, 0.85, 0.84, 0.80, 0.76, 0.74, 0.70, 0.65, 0.62, 0.61)]
+              + [(s, False) for s in (0.58, 0.53, 0.45, 0.42, 0.39, 0.37, 0.35, 0.31)]}
+    TITLES = {"FEMALE_BREAST_EXPOSED": ["a", "b", "c", "d", "e"]}
+
+    def test_the_judged_floor_replaces_the_rate_floor_and_the_old_one_is_kept(self):
+        """Keeping rate_floor is what makes the change auditable rather than merely applied."""
+        sol = floors.prefer_judged(floors.solve(self.RATE), self.JUDGED, self.TITLES)
+        v = sol["FEMALE_BREAST_EXPOSED"]
+        self.assertEqual(v["rate_floor"], 0.35)
+        self.assertGreaterEqual(v["floor"], 0.60)
+        self.assertIn("judged true detection", v["why"])
+
+    def test_an_OFF_verdict_is_never_overturned_by_judged_evidence(self):
+        """A label that fires as often on certified-clean content as on positive content is not
+        rescued by a floor that happens to separate the handful somebody looked at. Judged evidence
+        refines a floor; it does not overturn a base rate."""
+        rate = {"X": curve([(0.20, 300, 60, 100.0), (0.60, 40, 8, 13.0)])}
+        sol = floors.solve(rate)
+        self.assertEqual(sol["X"]["verdict"], "off")
+        judged = {"X": [(0.9, True)] * 10 + [(0.2, False)] * 10}
+        out = floors.prefer_judged(sol, judged, {"X": ["a", "b", "c"]})
+        self.assertEqual(out["X"]["verdict"], "off")
+        self.assertIsNone(out["X"]["floor"])
+
+    def test_thin_judged_evidence_leaves_the_rate_floor_alone(self):
+        sol = floors.solve(self.RATE)
+        out = floors.prefer_judged(sol, {"FEMALE_BREAST_EXPOSED": [(0.9, True), (0.2, False)]},
+                                   {"FEMALE_BREAST_EXPOSED": ["a"]})
+        self.assertEqual(out["FEMALE_BREAST_EXPOSED"]["floor"], sol["FEMALE_BREAST_EXPOSED"]["floor"])
+        self.assertFalse(out["FEMALE_BREAST_EXPOSED"]["judged"]["ok"])
+
+    def test_every_label_reports_its_judged_support_even_when_unused(self):
+        out = floors.prefer_judged(floors.solve(self.RATE), {}, {})
+        self.assertIn("judged", out["FEMALE_BREAST_EXPOSED"])
+
+
+class JudgedDemotionTests(unittest.TestCase):
+    """Evidence that can only ever improve a verdict is not evidence, it is advocacy."""
+
+    def test_zero_true_across_several_titles_forces_OFF_whatever_the_rate_says(self):
+        """MALE_GENITALIA_EXPOSED drifted from off to review on rate arithmetic alone — more
+        positive titles add more firings and every one counts as signal to a statistic that cannot
+        look at them — while its judged record stayed 0 true out of 12."""
+        rate = {"MALE_GENITALIA_EXPOSED": curve([(0.60, 36, 63, 13.0)], 1000000, 1000000)}
+        sol = floors.solve(rate)
+        self.assertNotEqual(sol["MALE_GENITALIA_EXPOSED"]["verdict"], "off")
+        out = floors.prefer_judged(
+            sol, {"MALE_GENITALIA_EXPOSED": [(0.3 + 0.02 * i, False) for i in range(12)]},
+            {"MALE_GENITALIA_EXPOSED": ["a", "b", "c"]})
+        v = out["MALE_GENITALIA_EXPOSED"]
+        self.assertEqual(v["verdict"], "off")
+        self.assertIsNone(v["floor"])
+        self.assertIn("not one was real", v["why"])
+        # The support message must describe what HAPPENED, not what did not: it says "not enough to
+        # override the rate-derived floor" because placing a floor needs both sides, while turning
+        # the label off needs only one, and leaving that text attached reported the opposite.
+        self.assertIn("enough to turn the label off", v["judged"]["why"])
+
+    def test_a_poor_precision_at_the_judged_floor_demotes_to_review(self):
+        """BUTTOCKS_EXPOSED shipped as a masking label at a floor its own judged record showed
+        admitting 11 false positives out of 51 — precision 0.78."""
+        rate = {"BUTTOCKS_EXPOSED": curve([(0.35, 1500, 2300, 100.0)], 1000000, 1000000)}
+        judged = ([(0.32 + 0.011 * i, True) for i in range(43)]
+                  + [(0.32 + 0.03 * i, False) for i in range(13)])
+        out = floors.prefer_judged(floors.solve(rate), {"BUTTOCKS_EXPOSED": judged},
+                                   {"BUTTOCKS_EXPOSED": ["a", "b", "c", "d", "e", "f"]})
+        v = out["BUTTOCKS_EXPOSED"]
+        self.assertEqual(v["verdict"], "review")
+        self.assertLess(v["judged_floor"]["precision"], floors.MIN_JUDGED_PRECISION)
+        self.assertNotIn("BUTTOCKS_EXPOSED", floors.shipping_floors(out))
+
+    def test_a_clean_judged_floor_still_promotes(self):
+        """The demotion rule must not make the whole mechanism one-way in the other direction."""
+        rate = {"FEMALE_BREAST_EXPOSED": curve([(0.35, 2700, 11500, 100.0)], 1000000, 1000000)}
+        judged = ([(0.60 + 0.006 * i, True) for i in range(44)] + [(0.46, True), (0.49, True),
+                  (0.58, True)] + [(0.26 + 0.014 * i, False) for i in range(23)])
+        out = floors.prefer_judged(floors.solve(rate), {"FEMALE_BREAST_EXPOSED": judged},
+                                   {"FEMALE_BREAST_EXPOSED": ["a", "b", "c", "d", "e"]})
+        v = out["FEMALE_BREAST_EXPOSED"]
+        self.assertEqual(v["verdict"], "mask")
+        self.assertGreaterEqual(v["floor"], 0.60)
+        self.assertEqual(v["judged_floor"]["false_admitted"], 0)
+
+    def test_a_few_judged_falses_are_not_enough_to_force_off(self):
+        """Three detections nobody could find a true one among is not the same claim as twelve."""
+        rate = {"X": curve([(0.60, 36, 63, 50.0)], 1000000, 1000000)}
+        out = floors.prefer_judged(floors.solve(rate), {"X": [(0.4, False)] * 3},
+                                   {"X": ["a", "b", "c"]})
+        self.assertNotEqual(out["X"]["verdict"], "off")
