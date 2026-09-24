@@ -185,6 +185,26 @@ private let FILM_STAGES: [FilmStage] = [
     FilmStage(key: "done",   name: "Done",   symbol: "tray.and.arrow.up"),
 ]
 
+/// Visionary's PipelineCard, for a film rather than an episode: where the SELECTED film is in its
+/// own state machine, at the top of the column where the pipeline belongs. It is pure progress —
+/// the controls that act on a film (tier, removal) live with the films, on the card below.
+struct PipelineCard: View {
+    @ObservedObject var store: AppStore
+
+    var body: some View {
+        let film = store.selectedFilm
+        Card(title: "Pipeline", systemImage: "arrow.triangle.branch",
+             hint: film?.shortTitle) {
+            if let film {
+                StageStrip(film: film)
+            } else {
+                Text("No film selected")
+                    .font(.system(size: 12)).foregroundStyle(DS.steelDim)
+            }
+        }
+    }
+}
+
 struct FilmCard: View {
     @ObservedObject var store: AppStore
     @Namespace private var chipNS
@@ -193,26 +213,30 @@ struct FilmCard: View {
         let films = store.state.queue ?? []
         let cap = store.state.max_queue ?? 5
         Card(title: "Films", hint: films.isEmpty ? nil : "\(films.count) of \(cap)",
-             accessory: films.count < cap ? AnyView(
-                Button { store.addingFilm = true } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "plus").font(.system(size: 10, weight: .semibold))
-                        Text("add a film").font(.system(size: 11, weight: .medium))
+             accessory: AnyView(
+                HStack(spacing: 8) {
+                    if let film = store.selectedFilm {
+                        FilmControls(film: film,
+                                     onRemove: { Task { await store.removeFilm(film) } },
+                                     onTier: { t in Task { await store.setTier(film, t) } })
                     }
-                    .foregroundStyle(DS.steelDim)
-                }
-                .buttonStyle(.plain)
-                .help("Browse the library and queue a film — at most \(cap) at once")) : nil) {
+                    if films.count < cap {
+                        Button { store.addingFilm = true } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "plus").font(.system(size: 10, weight: .semibold))
+                                Text("add a film").font(.system(size: 11, weight: .medium))
+                            }
+                            .foregroundStyle(DS.steelDim)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Browse the library and queue a film — at most \(cap) at once")
+                    }
+                })) {
             if films.isEmpty {
                 Text("No films queued")
                     .font(.system(size: 12)).foregroundStyle(DS.steelDim)
             } else {
                 nav(films)
-                if let film = store.selectedFilm {
-                    StageStrip(film: film,
-                               onRemove: { Task { await store.removeFilm(film) } },
-                               onTier: { t in Task { await store.setTier(film, t) } })
-                }
             }
         }
     }
@@ -265,8 +289,6 @@ struct FilmCard: View {
 /// behind it sit at `steel`, the ones ahead at `steelDim` — brightness, never hue, except a failure.
 private struct StageStrip: View {
     let film: FilmDTO
-    let onRemove: () -> Void
-    let onTier: (String) -> Void
 
     var body: some View {
         let (at, live) = film.step
@@ -304,7 +326,13 @@ private struct StageStrip: View {
                 Text("waiting to scan").font(.system(size: 10)).foregroundStyle(DS.steelDim)
             }
             Spacer(minLength: 8)
-            controls
+            // What the film IS, beside where it has got to — both are properties of this one film,
+            // and keeping them together reclaims a whole row from the card below.
+            Pill(systemImage: "slider.horizontal.3", text: film.tier ?? "PG")
+            if let dv = film.dv_profile { Pill(systemImage: "sparkles.tv", text: "DV \(dv)") }
+            if let d = film.duration_s, d > 0 {
+                Pill(systemImage: "clock", text: Timecode.duration(d))
+            }
         }
     }
 
@@ -318,13 +346,20 @@ private struct StageStrip: View {
         }
     }
 
-    /// Hidden rather than disabled, each for its own reason: a tier change re-derives the film's
-    /// suggestions, so it is offered only before a scan; removing a film mid-render would orphan
-    /// the work in flight.
-    @ViewBuilder private var controls: some View {
+}
+
+/// What the selected film IS and what may be done to it. Beside the films, not on the pipeline:
+/// the pipeline says where the work has got to, which is a different question from how the film is
+/// configured. Hidden rather than disabled, each for its own reason — a tier change re-derives the
+/// film's suggestions, so it is offered only before a scan, and removing a film mid-render would
+/// orphan the work in flight.
+private struct FilmControls: View {
+    let film: FilmDTO
+    let onRemove: () -> Void
+    let onTier: (String) -> Void
+
+    var body: some View {
         HStack(spacing: 6) {
-            Pill(systemImage: "slider.horizontal.3", text: film.tier ?? "PG", iconOnly: false)
-            if let dv = film.dv_profile { Pill(systemImage: "sparkles.tv", text: "DV \(dv)") }
             if (film.state ?? "") == "unscanned" {
                 Menu {
                     ForEach(["G", "PG", "PG-13"], id: \.self) { t in Button(t) { onTier(t) } }
@@ -351,6 +386,20 @@ private struct StageStrip: View {
 
 struct ReviewScreen: View {
     @ObservedObject var store: AppStore
+
+    static let listWidth: CGFloat = 300
+
+    /// Sized so the focused frame still fills the WIDTH of its pane — the thing the taller window
+    /// bought, kept now that the window is back to Visionary's 620 and the column scrolls instead.
+    ///
+    ///   1080 − 40 (RootView padding 20) − 32 (Card padding)  = 1008 card interior
+    ///   1008 − 300 (list) − 12 (spacing)                     =  696 pane width
+    ///   696 / (16/9)                                         =  392 pt of picture
+    ///   + 8 spacing + 26 facts row + 8 spacing + 30 decisions =  464
+    ///
+    /// So the review card is taller than the viewport and you scroll to it, which is the trade
+    /// Adam took: a frame at full pane width beats one that fits above the fold.
+    static let bodyHeight: CGFloat = 464
 
     private var shown: [MomentDTO] {
         store.showLanguage ? store.languageMoments : store.visualMoments
@@ -385,10 +434,16 @@ struct ReviewScreen: View {
             } else {
                 HStack(alignment: .top, spacing: 12) {
                     MomentList(store: store, shown: shown)
-                        .frame(width: 300)
+                        .frame(width: ReviewScreen.listWidth)
                     FocusedMoment(store: store, moment: store.focusedMoment)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                // DEFINITE, and it has to be. The column scrolls as a whole now, and a ScrollView
+                // gives its content unbounded height — so the moment list's OWN ScrollView would
+                // expand to fit every row instead of scrolling, which is the exact failure that
+                // pushed the coverage strip off the bottom of the window before. Giving the body a
+                // fixed height bounds the inner list and lets the card size itself around it.
+                .frame(height: ReviewScreen.bodyHeight)
             }
         }
         .sheet(item: $store.editing) { m in
@@ -637,27 +692,28 @@ struct RootView: View {
         VStack(spacing: 0) {
             HeaderBar(store: store)
 
-            // NO OUTER SCROLL VIEW. Visionary's dashboard scrolls because its content is a stack
-            // of cards and the fold is chosen deliberately; a review has to keep the list, the
-            // focused moment and the coverage strip on screen together, so the review card takes
-            // whatever height the window leaves and the strip is pinned beneath it.
-            VStack(alignment: .leading, spacing: 12) {
-                FilmCard(store: store)
-                Card(title: "Review") { ReviewScreen(store: store) }
-                    .frame(maxHeight: .infinity)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .frame(maxWidth: 1080, maxHeight: .infinity, alignment: .top)
-
-            if !store.showLanguage, store.state.coverage != nil {
-                CoverageStripView(
-                    coverage: store.state.coverage,
-                    onSeek: { frame in store.focusNear(frame: frame) },
-                    onAdd: { a, b in store.addingAt = (a, b) })
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
-                    .padding(.top, 10)
+            // VISIONARY'S SHAPE: the header is fixed and everything else is one scrolling column of
+            // cards, pipeline first. The previous layout refused an outer ScrollView because the
+            // moment grid's own ScrollView then had unbounded height and pushed the coverage strip
+            // off the bottom; ReviewScreen.bodyHeight bounds it instead, so the column may scroll.
+            ScrollView {
+                VStack(spacing: 16) {
+                    PipelineCard(store: store)
+                    FilmCard(store: store)
+                    Card(title: "Review") { ReviewScreen(store: store) }
+                    // Below the review, where it is used: the bulk bar is what you reach for BEFORE
+                    // working through the moments and the strip is what you reach for after, to find
+                    // what never became a moment at all.
+                    if !store.showLanguage, store.state.coverage != nil {
+                        CoverageStripView(
+                            coverage: store.state.coverage,
+                            onSeek: { frame in store.focusNear(frame: frame) },
+                            onAdd: { a, b in store.addingAt = (a, b) })
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: 1080)
+                .frame(maxWidth: .infinity)
             }
         }
         .background(
