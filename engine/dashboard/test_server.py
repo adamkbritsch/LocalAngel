@@ -791,3 +791,109 @@ class AdjudicationWriteTests(_Maps):
         m = segmap.load(segmap.map_path(self.d, "fp1"))[0]["moments"][0]
         self.assertEqual(m["adjudication"]["verdict"], "unsure")
         self.assertEqual(m["decision"], "pending")
+
+
+class CalibrationEvidenceOnTheStateTests(unittest.TestCase):
+    """The panel's verdicts, checked against the judged store on every poll.
+
+    WHY ON THE POLL AT ALL, when preflight already asks the same question: preflight fires once, at the
+    arm gate, into a terminal. This is read while Adam is working the review queue, which is the moment
+    a verdict he cannot trust is actually costing him something. The panel exists to say out loud what
+    the calibration decided; a verdict its own evidence no longer supports belongs in that sentence.
+
+    Measured 2026-09-24: 0.5 ms for the store read and 0.07 ms for the audit, per poll. The poll rule
+    in this module is about NAS and FTP I/O — a cold cache during an outage hanging every poll for the
+    duration — and a local file of a few hundred rows is not that."""
+
+    LIVE = {
+        "FEMALE_BREAST_EXPOSED": {"verdict": "mask", "floor": 0.60, "why": "masks at 0.60"},
+        "BUTTOCKS_EXPOSED": {"verdict": "review", "floor": 0.35, "why": "43 true / 57 false"},
+        "MALE_GENITALIA_EXPOSED": {"verdict": "off", "floor": None, "why": "0 true of 32"},
+    }
+
+    def setUp(self):
+        import calibration
+        self.calibration = calibration
+        self.d = tempfile.mkdtemp()
+        self._real = server.STATE_DIR
+        server.STATE_DIR = self.d
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+
+    def tearDown(self):
+        server.STATE_DIR = self._real
+
+    def write(self, labels, mode="budget"):
+        cal = {"schema": self.calibration.SCHEMA_VERSION, "source": "test", "judged_total": 363,
+               "mode": mode, "labels": labels}
+        self.calibration.save(cal, self.calibration.calibration_path(self.d))
+        return cal
+
+    def test_the_drift_rides_out_with_the_verdicts(self):
+        """MEASURED against engine/judged_labels.json, through the real view function: the mask verdict
+        at 0.60 gives precision 0.73 on the store as it stands, and the field says so beside the row
+        that announces the verdict."""
+        self.write(self.LIVE)
+        view = server._calibration_view()
+        bad = [f for f in view["evidence"] if f["contradicts"]]
+        self.assertEqual([f["label"] for f in bad], ["FEMALE_BREAST_EXPOSED"])
+        self.assertEqual(bad[0]["kind"], "precision")
+        self.assertIn("precision 0.73", bad[0]["detail"])
+
+    def test_it_is_audited_against_the_posture_the_file_records(self):
+        """The same verdicts under recall-first are three contradictions rather than one, because that
+        posture promises every judged true detection. A panel that audited against a preferred posture
+        instead of the recorded one would report drift on every budget-first calibration ever written."""
+        self.write(self.LIVE)
+        budget = len([f for f in server._calibration_view()["evidence"] if f["contradicts"]])
+        self.write(self.LIVE, mode="recall")
+        recall = [f for f in server._calibration_view()["evidence"] if f["contradicts"]]
+        self.assertEqual(budget, 1)
+        self.assertEqual(sorted(f["kind"] for f in recall), ["precision", "recall", "recall"])
+
+    def test_a_store_that_cannot_be_read_says_so_instead_of_reporting_nothing(self):
+        """The defect this whole field exists to prevent, reimplemented inside its own fix, is what an
+        empty list here would be: a calibration checked against nothing is indistinguishable from one
+        that checks out. It has to say which."""
+        cal = self.write(self.LIVE)
+        got = server._calibration_evidence(cal, store_path=os.path.join(self.d, "absent.json"))
+        self.assertEqual([f["kind"] for f in got], ["no_store"])
+        self.assertFalse(got[0]["contradicts"])
+
+    def test_a_malformed_store_cannot_break_the_poll_and_cannot_read_as_clean(self):
+        """/api/state answering 500 forty times a minute is worse than an audit that did not run, so
+        this is caught — and then reported, for the same reason as above. The fixture is a store whose
+        rows are integers, which is what a half-written or hand-edited file looks like."""
+        cal = self.write(self.LIVE)
+        p = os.path.join(self.d, "junk.json")
+        with open(p, "w") as fh:
+            json.dump({"d1": 5}, fh)
+        got = server._calibration_evidence(cal, store_path=p)
+        self.assertEqual([f["kind"] for f in got], ["unavailable"])
+        self.assertIn("could not be audited", got[0]["detail"])
+
+    def test_no_calibration_carries_no_evidence_field_to_argue_with(self):
+        """With no calibration there are no verdicts, so there is nothing to contradict. The panel
+        already says "none — built-in floors" and adding a findings list to that would be noise."""
+        self.assertNotIn("evidence", server._calibration_view())
+
+    def test_the_whole_payload_still_serialises(self):
+        """Every row goes out over JSON on the poll. A tuple or a numpy float in here would 500 the
+        endpoint, and the findings are built from floors.judged_curve's arithmetic."""
+        self.write(self.LIVE)
+        blob = json.loads(json.dumps(server._calibration_view()))
+        for f in blob["evidence"]:
+            self.assertEqual(sorted(f), ["contradicts", "detail", "kind", "label"])
+
+    def test_a_calibration_that_still_follows_reports_an_empty_list_not_a_missing_key(self):
+        """The one case where empty is the honest answer, and the key must still be present: a client
+        that has to distinguish "no findings" from "field absent" by key existence would break the
+        first time a calibration was correct."""
+        import floors
+        with open(floors.DEFAULT_JUDGED) as fh:
+            by, titles, _n = floors.judged_store_rows(json.load(fh))
+        sol = floors.solve_judged(by, titles, mode="recall")
+        self.write({lb: {"verdict": v["verdict"], "floor": v["floor"], "why": v["why"]}
+                    for lb, v in sol.items()}, mode="recall")
+        view = server._calibration_view()
+        self.assertIn("evidence", view)
+        self.assertEqual(view["evidence"], [])

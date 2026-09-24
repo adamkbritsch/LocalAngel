@@ -241,7 +241,49 @@ def _calibration_view():
     rows.sort(key=lambda r: (order.get(r["verdict"], 9), r["label"]))
     return {"applied": True, "detail": cal.get("source") or "",
             "mode": calibration.mode_of(cal),
-            "judged_total": cal.get("judged_total"), "labels": rows}
+            "judged_total": cal.get("judged_total"), "labels": rows,
+            "evidence": _calibration_evidence(cal)}
+
+
+def _calibration_evidence(cal, store_path=None):
+    """POLL-SAFE. Where this calibration and the judged store now disagree, for the panel to say.
+
+    ON THE STATE PAYLOAD AS WELL AS IN PREFLIGHT, and the two are not redundant. Preflight fires once,
+    at the arm gate, with a person reading a terminal; this is read while he is actually working the
+    review queue, which is when a verdict he cannot trust is doing its damage. The panel above already
+    exists to say out loud what the calibration decided — a verdict its own evidence no longer supports
+    belongs in exactly that sentence.
+
+    Local file, arithmetic over a few hundred rows, no NAS: the poll rule is about network I/O and a
+    cold cache during an outage (see the module docstring), and this touches neither. Measured
+    2026-09-24: 0.5 ms for the store read and 0.07 ms for the audit, per poll.
+
+    THE ROWS ARE NEVER SILENTLY EMPTY. floors.audit_verdicts returns one of floors.AUDIT_KINDS per
+    finding; the two kinds added here — `no_store` and `unavailable` — exist because this panel's
+    entire purpose is that an absence and a clean result must not look the same. Answering "no
+    findings" when there was nothing to audit against, or when the audit raised, would be that defect
+    reimplemented inside its own fix."""
+    try:
+        import floors
+        import verify
+        store = verify.load_labels(store_path or verify.DEFAULT_STORE)
+        if not store:
+            # verify.load_labels reads an absent AND an unparseable store as empty, by design, so this
+            # cannot tell them apart and does not pretend to.
+            return [{"label": "", "kind": "no_store", "contradicts": False,
+                     "detail": "no judged detections are readable on this machine, so these verdicts "
+                               "are checked against nothing"}]
+        by, titles, _n = floors.judged_store_rows(store)
+        return [{"label": f["label"], "kind": f["kind"], "contradicts": bool(f["contradicts"]),
+                 "detail": f["detail"]}
+                for f in floors.audit_verdicts(cal.get("labels") or {}, by, titles,
+                                               mode=calibration.mode_of(cal))]
+    except Exception as exc:
+        # A malformed store must not take down the poll: /api/state returning 500 forty times a minute
+        # is a bigger failure than an audit that could not run.
+        return [{"label": "", "kind": "unavailable", "contradicts": False,
+                 "detail": "the judged store could not be audited against this calibration (%s: %s)"
+                           % (type(exc).__name__, exc)}]
 
 
 def _coverage_view(sm):

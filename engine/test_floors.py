@@ -731,3 +731,282 @@ class RecallFirstEdgeTests(unittest.TestCase):
                 self.assertIn(v["verdict"], ("off", "unmeasured", "review", "mask"), (name, mode))
                 if mode == floors.MODE_RECALL:
                     self.assertNotEqual(v["verdict"], "off", name)
+
+
+class CalibrationAuditTests(unittest.TestCase):
+    """Does the calibration on disk still FOLLOW from the judged store?
+
+    Nothing asked that question until this class existed. Every threshold in floors.py is consulted
+    once, at derivation, and a calibration then outlives its evidence: the store grows every time
+    somebody judges a sheet. The live file says FEMALE_BREAST_EXPOSED masks at 0.60, which was true of
+    the 70 detections judged at the time and is false of the 363 judged now, and the only place that
+    had ever been written down was a pull request body.
+
+    THE FIXTURE IS THE REPO'S OWN STORE, and the calibration shapes are the live one plus single-field
+    mutations of it. Two of the six finding kinds cannot be provoked by the live verdicts at all —
+    nothing in it is off over true detections, and nothing masks a label with no true side — so those
+    two are exercised by changing ONE verdict over the same real rows. That is what an audit is: the
+    same evidence read against a different claim."""
+
+    LIVE = {
+        "FEMALE_BREAST_EXPOSED": {"verdict": "mask", "floor": 0.60},
+        "BUTTOCKS_EXPOSED": {"verdict": "review", "floor": 0.35},
+        "FEMALE_GENITALIA_EXPOSED": {"verdict": "off", "floor": None},
+        "MALE_GENITALIA_EXPOSED": {"verdict": "off", "floor": None},
+        "ANUS_EXPOSED": {"verdict": "unmeasured", "floor": None},
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        with open(floors.DEFAULT_JUDGED) as fh:
+            store = json.load(fh)
+        cls.by, cls.titles, cls.n = floors.judged_store_rows(store)
+
+    def audit(self, entries, **kw):
+        return floors.audit_verdicts(entries, self.by, self.titles, **kw)
+
+    def kinds(self, findings):
+        return sorted((f["label"], f["kind"], f["contradicts"]) for f in findings)
+
+    def test_the_live_calibration_has_exactly_one_contradiction_and_it_is_the_mask(self):
+        """MEASURED against engine/judged_labels.json under the posture the file itself records. The
+        one thing the store REFUSES is the mask: 47 true / 154 false, precision 0.73 at 0.60, against
+        the 0.95 a verdict that places a box unasked needs. The two recall findings are notes, not
+        contradictions — budget-first concedes up to a tenth of the judged true detections by
+        construction, and 0.93 and 0.94 are inside that."""
+        got = self.audit(self.LIVE)
+        self.assertEqual(self.kinds(got), [
+            ("BUTTOCKS_EXPOSED", "recall", False),
+            ("FEMALE_BREAST_EXPOSED", "precision", True),
+            ("FEMALE_BREAST_EXPOSED", "recall", False),
+        ])
+        bad = [f for f in got if f["contradicts"]][0]
+        self.assertIn("precision 0.73", bad["detail"])
+        self.assertIn("0.95", bad["detail"])
+
+    def test_the_same_file_read_as_recall_first_contradicts_three_times(self):
+        """The posture is not decoration. Recall-first promises 1.00, so the six judged true detections
+        the live floors sit above stop being a conceded cost and become the thing the posture exists to
+        prevent; and mask needs 0.98 rather than 0.95. Auditing against the recorded posture rather
+        than a preferred one is why this is an audit and not an argument."""
+        got = self.audit(self.LIVE, mode=floors.MODE_RECALL)
+        self.assertEqual(self.kinds(got), [
+            ("BUTTOCKS_EXPOSED", "recall", True),
+            ("FEMALE_BREAST_EXPOSED", "precision", True),
+            ("FEMALE_BREAST_EXPOSED", "recall", True),
+        ])
+        self.assertIn("1.00 this posture promises",
+                      [f["detail"] for f in got if f["kind"] == "recall"][0])
+
+    def test_a_calibration_re_derived_right_now_under_recall_first_audits_clean(self):
+        """THE TEST THAT KEEPS THIS FROM BEING A RE-DERIVATION DIFF. An audit that fires on every
+        calibration is an audit nobody reads. Solve the store's own evidence under recall-first, audit
+        the result against the same store, and there is nothing to say — no contradiction and no note,
+        because that posture gives nothing up."""
+        sol = floors.solve_judged(self.by, self.titles, mode=floors.MODE_RECALL)
+        ents = {lb: {"verdict": v["verdict"], "floor": v["floor"]} for lb, v in sol.items()}
+        self.assertEqual(self.audit(ents, mode=floors.MODE_RECALL), [])
+        self.assertIn("still follows", floors.format_audit([]))
+
+    def test_re_derived_under_budget_first_still_concedes_and_says_which_labels(self):
+        """The other half of the same point, and the reason `contradicts` is a separate field from
+        "there is a finding". Budget-first solved on today's store contradicts nothing — but it still
+        runs above six judged true detections, and that is worth printing. A tool that reported only
+        contradictions would call this file silent while six regions cannot become cards."""
+        sol = floors.solve_judged(self.by, self.titles)
+        ents = {lb: {"verdict": v["verdict"], "floor": v["floor"]} for lb, v in sol.items()}
+        got = self.audit(ents)
+        self.assertTrue(got)
+        self.assertEqual([f for f in got if f["contradicts"]], [])
+        self.assertEqual(sorted(f["kind"] for f in got), ["recall", "recall"])
+
+    def test_an_off_label_with_a_single_judged_true_detection_contradicts(self):
+        """NO SUPPORT THRESHOLD, deliberately, and this is the asymmetry the whole module turns on.
+        An off label produces no moment at all, so one true detection is already a region that would
+        not become a card, could not be reviewed, and that nobody would ever find out about. Demanding
+        eight of them first would mean the tool stays quiet about the first seven misses."""
+        got = floors.audit_verdicts({"X": {"verdict": "off", "floor": None}},
+                                    {"X": [(0.9, True)]}, {"X": ["one film"]})
+        self.assertEqual(len(got), 1)
+        self.assertEqual((got[0]["kind"], got[0]["contradicts"]), ("off_with_evidence", True))
+
+    def test_the_live_off_verdicts_are_not_flagged_because_the_store_backs_them(self):
+        """FEMALE_GENITALIA_EXPOSED and MALE_GENITALIA_EXPOSED are off on 0 true out of 30 and 32
+        judged. The audit must say nothing about them: they are the two verdicts in the file with the
+        most evidence behind them, and flagging every off label would make the one that matters
+        invisible."""
+        got = self.audit(self.LIVE)
+        self.assertEqual([f for f in got if f["verdict"] == "off"], [])
+
+    def test_turning_the_best_measured_label_off_is_caught_on_its_real_rows(self):
+        """Same 47 judged true detections, one verdict changed. The finding names the label, the
+        verdict and what the store holds, which is what makes it actionable without opening the store."""
+        got = self.audit(dict(self.LIVE, FEMALE_BREAST_EXPOSED={"verdict": "off", "floor": None}))
+        hit = [f for f in got if f["kind"] == "off_with_evidence"]
+        self.assertEqual(len(hit), 1)
+        self.assertEqual(hit[0]["label"], "FEMALE_BREAST_EXPOSED")
+        self.assertTrue(hit[0]["contradicts"])
+        self.assertIn("47 judged TRUE", hit[0]["detail"])
+        self.assertIn("14 title(s)", hit[0]["detail"])
+
+    def test_a_mask_verdict_on_a_label_that_has_never_once_been_right_is_caught(self):
+        """The hole the precision test cannot reach, on real rows. MALE_GENITALIA_EXPOSED has 0 true
+        out of 32 judged across 8 titles, so precision at any floor is 0.00 or undefined AND
+        judged_support refuses it for want of a true side — which means the precision branch never
+        fires and a mask verdict on it would have audited clean. This is MIN_JUDGED_FALSE_FOR_OFF's
+        evidence read back the other way."""
+        got = self.audit(dict(self.LIVE, MALE_GENITALIA_EXPOSED={"verdict": "mask", "floor": 0.36}))
+        hit = [f for f in got if f["kind"] == "mask_never_right"]
+        self.assertEqual([f["label"] for f in hit], ["MALE_GENITALIA_EXPOSED"])
+        self.assertTrue(hit[0]["contradicts"])
+        self.assertIn("not one of the 32", hit[0]["detail"])
+
+    def test_an_unmeasured_verdict_over_a_hundred_judged_detections_contradicts(self):
+        """"Unmeasured" is the claim that nothing can be said. BUTTOCKS_EXPOSED has 43 true and 57
+        false across 11 titles; something can be said."""
+        got = self.audit(dict(self.LIVE, BUTTOCKS_EXPOSED={"verdict": "unmeasured", "floor": None}))
+        hit = [f for f in got if f["kind"] == "unmeasured_with_evidence"]
+        self.assertEqual([f["label"] for f in hit], ["BUTTOCKS_EXPOSED"])
+        self.assertTrue(hit[0]["contradicts"])
+
+    def test_a_label_the_calibration_never_mentions_is_reported_not_ignored(self):
+        """calibration.entry reads silence as "keep the built-in floor" — a real verdict nobody chose.
+        Not a contradiction: the built-in floor may well be fine. But an unmentioned label with a
+        hundred judgements behind it is the cheapest floor in the project to place, and the store
+        knowing more than the calibration is exactly the drift this section watches for."""
+        got = self.audit({"FEMALE_BREAST_EXPOSED": {"verdict": "review", "floor": 0.40}})
+        hit = [f for f in got if f["kind"] == "absent_with_evidence"]
+        self.assertEqual([f["label"] for f in hit], ["BUTTOCKS_EXPOSED"])
+        self.assertFalse(hit[0]["contradicts"])
+        self.assertIsNone(hit[0]["verdict"])
+
+    def test_thin_evidence_does_not_get_to_call_a_mask_verdict_wrong(self):
+        """The mirror of the no-threshold rule above, and it is not inconsistent with it: a wrong-box
+        finding is recoverable in review, so it can afford to wait for evidence, while a miss cannot.
+        Calling a mask verdict wrong on four judgements from one film would be the same sin as deriving
+        it from four."""
+        thin = {"X": [(0.9, True), (0.8, True), (0.7, False), (0.65, False)]}
+        got = floors.audit_verdicts({"X": {"verdict": "mask", "floor": 0.60}}, thin,
+                                    {"X": ["one film"] * 4})
+        self.assertEqual([f for f in got if f["kind"] == "precision"], [])
+
+    def test_but_one_judged_true_detection_below_the_floor_is_reported_at_once(self):
+        """Same thin store, the other kind of finding. This is a region that will not become a card,
+        and it is not waiting for a quorum."""
+        got = floors.audit_verdicts({"X": {"verdict": "review", "floor": 0.50}},
+                                    {"X": [(0.30, True)]}, {"X": ["one film"]})
+        self.assertEqual([(f["kind"], f["contradicts"]) for f in got], [("recall", True)])
+
+    def test_a_label_nobody_has_judged_produces_nothing_either_way(self):
+        """ANUS_EXPOSED is in the live calibration and not in the store. An audit with no evidence must
+        say nothing at all rather than guess in either direction."""
+        got = self.audit({"ANUS_EXPOSED": {"verdict": "unmeasured", "floor": None},
+                          "NOT_A_LABEL": {"verdict": "mask", "floor": 0.5}})
+        self.assertEqual([f["label"] for f in got if f["label"] in
+                          ("ANUS_EXPOSED", "NOT_A_LABEL")], [])
+
+    def test_every_finding_carries_the_full_shape_and_a_declared_kind(self):
+        """The dashboard poll and preflight both key off `kind`, so an undeclared one is a row that
+        neither can classify — and preflight's severity split is a lookup on exactly this field."""
+        every = (self.audit(self.LIVE) + self.audit(self.LIVE, mode=floors.MODE_RECALL)
+                 + self.audit(dict(self.LIVE, FEMALE_BREAST_EXPOSED={"verdict": "off"}))
+                 + self.audit(dict(self.LIVE, MALE_GENITALIA_EXPOSED={"verdict": "mask",
+                                                                      "floor": 0.36}))
+                 + self.audit(dict(self.LIVE, BUTTOCKS_EXPOSED={"verdict": "unmeasured"}))
+                 + self.audit({}))
+        self.assertTrue(every)
+        for f in every:
+            self.assertEqual(sorted(f), ["contradicts", "detail", "floor", "kind", "label",
+                                         "verdict"])
+            self.assertIn(f["kind"], floors.AUDIT_KINDS, f)
+            self.assertIsInstance(f["contradicts"], bool)
+            self.assertTrue(f["detail"])
+
+    def test_an_empty_calibration_and_an_empty_store_are_not_an_exception(self):
+        """This runs on the /api/state poll path. A crash there is a 500 forty times a minute."""
+        self.assertEqual(floors.audit_verdicts(None, None, None), [])
+        self.assertEqual(floors.audit_verdicts({}, {}, {}), [])
+        self.assertEqual(self.audit({}), self.audit({}))
+
+    def test_an_unknown_posture_raises_rather_than_auditing_against_the_wrong_promises(self):
+        """A typo in the mode key would otherwise silently audit a recall-first file against
+        budget-first's 0.90, which is the one comparison that makes a miss look acceptable."""
+        with self.assertRaises(ValueError):
+            self.audit(self.LIVE, mode="strict")
+
+    def test_the_text_leads_with_the_contradictions(self):
+        """A reader scanning the top of the panel must see what is wrong, not what is merely worth
+        knowing. Sorted on `contradicts` first, label second — never on discovery order, which is
+        alphabetical by label and would bury the mask verdict under a note."""
+        text = floors.format_audit(self.audit(self.LIVE))
+        lines = text.split("\n")
+        self.assertTrue(lines[0].startswith("DISAGREES"), lines[0])
+        self.assertIn("FEMALE_BREAST_EXPOSED MASKS", lines[0])
+        self.assertEqual([l.startswith("note") for l in lines[1:]], [True, True])
+
+
+class AuditCliTests(unittest.TestCase):
+    """`python3 engine/floors.py --audit <calibration>`, which is how the question gets asked about a
+    file that is not in ~/.discretion — the one you are about to deploy, on a machine that has none.
+
+    The exit code is the point of having it at all: 1 when the store refuses a verdict, so a deploy
+    script or an agent can gate on it without parsing prose."""
+
+    LIVE = CalibrationAuditTests.LIVE
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        import calibration
+        self.calibration = calibration
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+
+    def run_audit(self, labels, mode="budget", raw=None):
+        import contextlib
+        import io as _io
+        import os
+        path = os.path.join(self.d, "calibration.json")
+        if raw is not None:
+            with open(path, "w") as fh:
+                fh.write(raw)
+        else:
+            self.calibration.save({"schema": self.calibration.SCHEMA_VERSION, "source": "t",
+                                   "judged_total": 363, "mode": mode, "labels": labels}, path)
+        buf = _io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = floors.main(["--audit", path])
+        return rc, buf.getvalue()
+
+    def test_a_contradicted_verdict_exits_1_and_names_itself(self):
+        rc, out = self.run_audit(self.LIVE)
+        self.assertEqual(rc, 1)
+        self.assertIn("DISAGREES FEMALE_BREAST_EXPOSED MASKS at 0.60", out)
+        self.assertIn("budget posture", out)
+
+    def test_a_calibration_that_still_follows_exits_0(self):
+        """A gate that can only fail is not a gate. Solved from the same store under recall-first, so
+        this is the repo's own evidence agreeing with itself."""
+        with open(floors.DEFAULT_JUDGED) as fh:
+            by, titles, _n = floors.judged_store_rows(json.load(fh))
+        sol = floors.solve_judged(by, titles, mode=floors.MODE_RECALL)
+        rc, out = self.run_audit({lb: {"verdict": v["verdict"], "floor": v["floor"]}
+                                  for lb, v in sol.items()}, mode=floors.MODE_RECALL)
+        self.assertEqual(rc, 0)
+        self.assertIn("still follows from the judged store", out)
+
+    def test_a_note_that_is_not_a_contradiction_does_not_fail_the_exit_code(self):
+        """Budget-first concedes recall by construction. Exiting 1 on a file behaving exactly as its
+        posture promises would make the gate unusable and it would be switched off."""
+        with open(floors.DEFAULT_JUDGED) as fh:
+            by, titles, _n = floors.judged_store_rows(json.load(fh))
+        sol = floors.solve_judged(by, titles)
+        rc, out = self.run_audit({lb: {"verdict": v["verdict"], "floor": v["floor"]}
+                                  for lb, v in sol.items()})
+        self.assertEqual(rc, 0)
+        self.assertIn("note", out)
+
+    def test_an_unreadable_calibration_exits_1_rather_than_reporting_it_clean(self):
+        rc, out = self.run_audit(None, raw="{ not json")
+        self.assertEqual(rc, 1)
+        self.assertIn("cannot audit", out)

@@ -1,4 +1,5 @@
 """Tests for preflight.py's pure parts and its exit-code contract."""
+import os
 import unittest
 
 import preflight
@@ -153,3 +154,182 @@ class LexiconSourceTests(unittest.TestCase):
         import preflight as pf
         rows = {c["id"]: c for c in pf.check_policy()}
         self.assertTrue(rows["lexicon:source"]["ok"])
+
+
+class CalibrationEvidenceTests(unittest.TestCase):
+    """The arm gate asking whether the calibration is still TRUE, not whether it parses.
+
+    check_policy already asks the parsing question. This asks the one nothing asked: the judged store
+    grows every time somebody judges a sheet, a calibration is a file that outlives the evidence it
+    came from, and FEMALE_BREAST_EXPOSED has been masking at 0.60 with precision 0.73 while every
+    check in this file reported green.
+
+    EVERY DURABLE PATH IS INJECTED. `state_dir` and `store_path` are arguments precisely so these
+    tests cannot read or write ~/.discretion; Visionary polluted its live state dir five times."""
+
+    LIVE = {
+        "FEMALE_BREAST_EXPOSED": {"verdict": "mask", "floor": 0.60},
+        "BUTTOCKS_EXPOSED": {"verdict": "review", "floor": 0.35},
+        "FEMALE_GENITALIA_EXPOSED": {"verdict": "off", "floor": None},
+        "MALE_GENITALIA_EXPOSED": {"verdict": "off", "floor": None},
+        "ANUS_EXPOSED": {"verdict": "unmeasured", "floor": None},
+    }
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        import calibration
+        self.calibration = calibration
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+
+    def rows(self, labels=None, mode="budget", store_path=None, raw=None):
+        """The check's output keyed by id, over a calibration written into a temp state dir."""
+        path = self.calibration.calibration_path(self.d)
+        if raw is not None:
+            with open(path, "w") as fh:
+                fh.write(raw)
+        elif labels is not None:
+            self.calibration.save({"schema": self.calibration.SCHEMA_VERSION, "source": "test",
+                                   "judged_total": 363, "mode": mode, "labels": labels}, path)
+        elif os.path.exists(path):
+            os.remove(path)
+        return {c["id"]: c for c in preflight.check_calibration_evidence(state_dir=self.d,
+                                                                        store_path=store_path)}
+
+    def test_no_calibration_is_not_a_problem(self):
+        """An uncalibrated machine runs the built-in floors, which is a supported state and carries no
+        verdicts to contradict. A gate that failed here would fail on a fresh install."""
+        rows = self.rows()
+        self.assertEqual(list(rows), ["calibration:evidence"])
+        self.assertTrue(rows["calibration:evidence"]["ok"])
+        self.assertEqual(rows["calibration:evidence"]["severity"], "warn")
+
+    def test_an_unreadable_calibration_is_left_to_check_policy(self):
+        """check_policy already reports it, with the same fix. Saying it twice makes one problem look
+        like two, and the reader fixes one and re-runs."""
+        rows = self.rows(raw="{ not json")
+        self.assertTrue(rows["calibration:evidence"]["ok"])
+        self.assertIn("does not load", rows["calibration:evidence"]["detail"])
+
+    def test_an_unreadable_store_is_reported_as_checked_against_nothing(self):
+        """Not as a pass. verify.load_labels reads an absent and a corrupt store alike as empty, and a
+        row that said "verdicts still follow" here would be claiming a result it never computed."""
+        rows = self.rows(self.LIVE, store_path=os.path.join(self.d, "not-a-store.json"))
+        self.assertEqual(list(rows), ["calibration:evidence"])
+        self.assertIn("checked against nothing", rows["calibration:evidence"]["detail"])
+        self.assertTrue(rows["calibration:evidence"]["fix"])
+
+    def test_the_live_calibration_warns_and_does_not_hold_the_gate(self):
+        """MEASURED against engine/judged_labels.json. The live file's one contradiction is a mask
+        verdict whose precision has drifted to 0.73 — wrong, Adam's to see, and recoverable in review,
+        because the label still raises a card. Failing the arm gate over it would stop a scan to
+        prevent a fault the scan's own review step already catches, and a check that goes red on a
+        correct-enough file is uninstalled within a week."""
+        rows = self.rows(self.LIVE)
+        self.assertTrue(rows["calibration:evidence"]["ok"])
+        drift = rows["calibration:evidence:drift"]
+        self.assertFalse(drift["ok"])
+        self.assertEqual(drift["severity"], "warn")
+        self.assertIn("precision 0.73", drift["detail"])
+        self.assertTrue(preflight.summarize(list(rows.values()))[0], "must not hold the arm gate")
+
+    def test_and_it_still_names_the_recall_the_posture_is_conceding(self):
+        """Budget-first permits losing a tenth of the judged true detections, so the two floors running
+        above six of them are not failures. They are also not nothing: six regions will not become
+        cards. "The posture allows it" is a reason it is not a gate, never a reason to leave it
+        unsaid — this check exists because a silent concession looks exactly like no concession."""
+        detail = self.rows(self.LIVE)["calibration:evidence"]["detail"]
+        self.assertIn("BUTTOCKS_EXPOSED, FEMALE_BREAST_EXPOSED", detail)
+        self.assertIn("budget posture concedes", detail)
+
+    def test_the_passing_row_never_claims_more_than_it_checked(self):
+        """Live-caught while writing this: the row read "5 verdict(s) still follow from 363 judged
+        detection(s)" directly above a row reporting that one of them does not. The two rows answer
+        different questions and the wording has to say which — this one answers "can it miss"."""
+        detail = self.rows(self.LIVE)["calibration:evidence"]["detail"]
+        self.assertIn("no verdict here can cause a miss", detail)
+        self.assertNotIn("still follow", detail)
+
+    def test_an_off_label_with_judged_true_detections_HOLDS_the_arm_gate(self):
+        """THE ONE HARD FAILURE, and the reason the split is by what review can recover rather than by
+        kind. An off label produces no moment, so there is no card for Adam to correct and the scan
+        about to be spent on a 33 GB film will not look — while the evidence that it should is checked
+        into the repo. That is exactly what an arm gate is for."""
+        rows = self.rows(dict(self.LIVE, FEMALE_BREAST_EXPOSED={"verdict": "off", "floor": None}))
+        hard = rows["calibration:evidence"]
+        self.assertFalse(hard["ok"])
+        self.assertEqual(hard["severity"], "fail")
+        self.assertIn("FEMALE_BREAST_EXPOSED is OFF", hard["detail"])
+        self.assertFalse(preflight.summarize(list(rows.values()))[0])
+
+    def test_a_floor_above_a_judged_true_detection_fails_only_where_the_posture_promised_not_to(self):
+        """The SAME verdicts, the same store, two postures. Budget-first concedes up to a tenth and
+        these floors lose a fifteenth, so it warns; recall-first promises every one, so the identical
+        file is a hard failure. A miss is a miss either way — what changes is whether the file already
+        admitted it, and a gate that ignored the recorded posture would flag every budget-first
+        calibration ever written."""
+        self.assertTrue(self.rows(self.LIVE, mode="budget")["calibration:evidence"]["ok"])
+        hard = self.rows(self.LIVE, mode="recall")["calibration:evidence"]
+        self.assertFalse(hard["ok"])
+        self.assertEqual(hard["severity"], "fail")
+        self.assertIn("1.00 this posture promises", hard["detail"])
+        self.assertIn("--mode recall", hard["fix"])
+
+    def test_a_mask_on_a_label_with_no_true_positive_at_all_warns_rather_than_gates(self):
+        """MALE_GENITALIA_EXPOSED: 0 true out of 32 judged across 8 titles. A mask verdict on it places
+        a box unasked on nothing, every time — and it is still only a wrong box, which the review step
+        recovers. Loud, not blocking. This is the case the precision test cannot reach, because
+        judged_support refuses a label with no true side."""
+        rows = self.rows(dict(self.LIVE, MALE_GENITALIA_EXPOSED={"verdict": "mask", "floor": 0.36}))
+        self.assertIn("no measured true positive", rows["calibration:evidence:drift"]["detail"])
+        self.assertTrue(preflight.summarize(list(rows.values()))[0])
+
+    def test_a_calibration_re_derived_from_todays_store_produces_no_bad_row(self):
+        """The check has to be satisfiable, or it is noise. Solve the repo's own store under
+        recall-first, write that, and every row comes back ok — no drift row at all."""
+        import json
+        import floors
+        with open(floors.DEFAULT_JUDGED) as fh:
+            by, titles, _n = floors.judged_store_rows(json.load(fh))
+        sol = floors.solve_judged(by, titles, mode="recall")
+        rows = self.rows({lb: {"verdict": v["verdict"], "floor": v["floor"]}
+                          for lb, v in sol.items()}, mode="recall")
+        self.assertEqual([r["id"] for r in rows.values() if not r["ok"]], [])
+        self.assertEqual(preflight.summarize(list(rows.values())), (True, 0, 0))
+
+    def test_the_store_path_is_really_injected(self):
+        """A check whose evidence path is hard-coded cannot be tested against anything but the repo's
+        own store, and would read ~/.discretion on the machine running the suite."""
+        import json
+        p = os.path.join(self.d, "store.json")
+        with open(p, "w") as fh:
+            json.dump({"d1": {"label": "FEMALE_BREAST_EXPOSED", "score": 0.9, "true": True,
+                              "set": "one film"}}, fh)
+        rows = self.rows(dict(self.LIVE, FEMALE_BREAST_EXPOSED={"verdict": "off", "floor": None}),
+                         store_path=p)
+        self.assertIn("1 judged TRUE", rows["calibration:evidence"]["detail"])
+
+    def test_every_row_carries_the_contract_and_a_fix_when_it_fails_hard(self):
+        """Same contract as every other check — the in-app Setup section and the CLI both read these
+        keys, and a hard failure with no fix string is a dead end for a person and for an agent."""
+        seen = []
+        for labels, mode in ((None, "budget"), (self.LIVE, "budget"), (self.LIVE, "recall"),
+                             (dict(self.LIVE, FEMALE_BREAST_EXPOSED={"verdict": "off"}), "budget")):
+            rows = self.rows(labels, mode=mode)
+            self.assertEqual(len(rows), len(set(rows)))
+            for c in rows.values():
+                seen.append(c["severity"])
+                for key in ("id", "ok", "severity", "detail", "fix"):
+                    self.assertIn(key, c)
+                self.assertIn(c["severity"], ("fail", "warn"))
+                self.assertIsInstance(c["ok"], bool)
+                self.assertTrue(c["detail"])
+                if c["severity"] == "fail":
+                    self.assertTrue(c["fix"], c["id"])
+        self.assertIn("fail", seen)
+
+    def test_it_is_wired_into_the_arm_gate(self):
+        """A check nothing calls is a comment. run_all is what preflight.main and the app's Setup
+        section both read."""
+        self.assertIn("calibration:evidence", [c["id"] for c in preflight.run_all()])

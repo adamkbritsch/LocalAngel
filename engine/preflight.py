@@ -210,10 +210,110 @@ def check_policy():
     return out
 
 
+# A contradiction between a calibration and its own evidence costs one of two things, and the project
+# has already decided they are not equal. Adam's brief: "it needs to find every single nudity or
+# violence moment, no mistakes, but it can make mistakes on whether something not graphic is graphic."
+# So the split here is not by kind, it is by WHAT REVIEW CAN RECOVER.
+#
+# A verdict that costs RECALL is a hard failure. An off label produces no moment; a floor above a
+# judged true detection produces no moment. There is no card, so there is nothing for Adam to correct,
+# and the scan about to be spent on a 33 GB film will not look. That is precisely what an arm gate is
+# for, and the evidence saying so is checked into the repo.
+#
+# A verdict that costs a WRONG BOX, or makes a claim the store refuses, warns. A mask verdict whose
+# precision has drifted still raises a card; a mask verdict on a label that has never been right still
+# raises a card; an "unmeasured" label still fires at its built-in floor. Each is wrong and each is
+# Adam's to see, but review recovers all of them, and refusing to scan over a recoverable fault would
+# be worse than the fault.
+MISS_KINDS = ("off_with_evidence", "recall")
+
+
+def check_calibration_evidence(state_dir=None, store_path=None):
+    """Does the calibration still FOLLOW from the judged store as it stands now?
+
+    SEPARATE FROM check_policy's calibration check, which asks whether the file parses. This asks
+    whether it is still true. The distinction is the whole point: a calibration is a file on disk that
+    outlives the evidence it was derived from, the judged store grows every time somebody judges a
+    sheet, and until this check existed nothing re-asked whether the verdicts still followed. Measured
+    on the store in this repo, FEMALE_BREAST_EXPOSED masks at 0.60 with precision 0.73 against the 0.95
+    a mask needs — right when 70 detections had been judged, wrong at 363, and silent either way.
+
+    AUDITED AGAINST ITS OWN RECORDED POSTURE. A budget-first calibration is held to budget-first's
+    promises; see floors.audit_verdicts. Note which severity the live calibration trips today: the
+    warning. Its two recall findings are inside what budget-first explicitly concedes, and a check
+    that went red on a correct file would be uninstalled within a week.
+
+    Both non-passing rows carry ok=False. The passing row is ok=True at warn severity — the shape
+    check_policy and the libplacebo check already use for "information, not a gate" — because a
+    calibration that still follows is not something to fix, and the number it reports is worth seeing
+    anyway."""
+    import calibration
+    import floors
+    import verify
+
+    state_dir = state_dir or os.path.expanduser("~/.discretion")
+    cal_path = calibration.calibration_path(state_dir)
+    if not os.path.exists(cal_path):
+        return [_check("calibration:evidence", True,
+                       "no calibration — the built-in floors carry no verdicts to contradict", "",
+                       severity="warn")]
+    cal, _why = calibration.load(cal_path)
+    if not cal:
+        # check_policy already reports an unreadable calibration; saying it twice would make the same
+        # fix look like two problems.
+        return [_check("calibration:evidence", True,
+                       "not checked — the calibration itself does not load", "", severity="warn")]
+
+    store = verify.load_labels(store_path or verify.DEFAULT_STORE)
+    if not store:
+        # load_labels reads an absent and an unparseable store alike as empty, so this cannot tell
+        # them apart and says only what it knows.
+        return [_check("calibration:evidence", True,
+                       "no judged detections are readable, so these verdicts are checked against "
+                       "nothing",
+                       "judge a sheet: python3 engine/verify.py sheet <scan-dir>", severity="warn")]
+    by, titles, total = floors.judged_store_rows(store)
+    mode = calibration.mode_of(cal)
+    findings = floors.audit_verdicts(cal.get("labels") or {}, by, titles, mode=mode)
+    rederive = "re-derive it: python3 engine/floors.py --mode %s --write %s" % (mode, cal_path)
+    misses = [f for f in findings if f["contradicts"] and f["kind"] in MISS_KINDS]
+    boxes = [f for f in findings if f["contradicts"] and f["kind"] not in MISS_KINDS]
+    conceded = [f["label"] for f in findings if f["kind"] == "recall" and not f["contradicts"]]
+
+    # THE TWO ROWS ANSWER TWO DIFFERENT QUESTIONS and neither subsumes the other, which is why the
+    # passing row does not claim the whole calibration "still follows": on the live file it does not,
+    # and a row that says so while the row under it reports a demoted mask verdict is a check arguing
+    # with itself. `calibration:evidence` answers "can this calibration miss something". The drift row
+    # answers "is anything in it placing a box its evidence will not support".
+    out = []
+    if misses:
+        out.append(_check("calibration:evidence", False,
+                          "; ".join(f["detail"] for f in misses),
+                          rederive + " — or judge more frames; a miss of this kind cannot be "
+                                     "corrected in review, because it produces no card at all",
+                          severity="fail"))
+    else:
+        detail = ("no verdict here can cause a miss against the %d judged detection(s) on this machine"
+                  % total)
+        if conceded:
+            # NOT dropped just because the posture permits it. A floor running above a judged true
+            # detection is a region that will not become a card, and "the posture allows it" is a
+            # reason it is not a failure, not a reason to leave it unsaid — this whole check exists
+            # because a silent concession is indistinguishable from no concession.
+            detail += ("; %s run(s) above a judged true detection, within what the %s posture concedes"
+                       % (", ".join(sorted(set(conceded))), mode))
+        out.append(_check("calibration:evidence", True, detail, "", severity="warn"))
+    if boxes:
+        out.append(_check("calibration:evidence:drift", False,
+                          "; ".join(f["detail"] for f in boxes), rederive, severity="warn"))
+    return out
+
+
 def run_all(deep=False, network=False):
     checks = []
     checks += check_tools()
     checks += check_policy()
+    checks += check_calibration_evidence()
     checks += check_ffmpeg_features()
     checks += check_worker()
     checks += check_models(deep=deep)

@@ -755,6 +755,160 @@ def solve_judged(judged_by_label, titles_by_label, mode=MODE_BUDGET, labels=None
     return out
 
 
+# ---- is the calibration still true? -----------------------------------------------------------
+#
+# WHY THIS SECTION EXISTS. Every threshold above is consulted at DERIVATION time and never again. A
+# calibration is a file on disk that outlives the evidence it came from: the judged store grows every
+# time somebody judges a sheet, and until this section existed nothing re-asked whether the verdicts
+# still followed from it.
+#
+# MEASURED on this repo's own data. FEMALE_BREAST_EXPOSED masks at 0.60. That was right when 70
+# detections had been judged and 0.60 admitted none of the 23 false ones. The store now holds 154
+# false on that label; 0.60 admits 16 of them and precision is 0.73 against the 0.95 a mask needs. The
+# calibration says mask. Its own evidence says review. Nothing anywhere said so, and the finding sat
+# in a pull request body instead of in the tool.
+#
+# THIS IS THE PROJECT'S STATED FAILURE MODE WEARING A DIFFERENT HAT. A calibration that silently
+# disables a label is indistinguishable from a detector that looked and found nothing. A calibration
+# whose verdict its own evidence no longer supports is indistinguishable from one that is still true.
+# Both are invisible unless something checks, and only one of them was being checked.
+#
+# WHAT IT DELIBERATELY DOES NOT REPORT. "The store would now choose a different floor" is not a
+# finding — re-deriving would move almost every floor a grid step, and an audit that fires on every
+# calibration teaches the reader to close it. The audit fires only where the evidence REFUSES the
+# verdict: a region that cannot become a card (an off label with judged true detections, a floor above
+# a judged true detection), a box placed unasked that the evidence will not support (a mask verdict
+# under its precision bar, or one that has never once been right), or a claim that nothing can be
+# said about a label the store now says something about.
+
+AUDIT_KINDS = ("off_with_evidence", "recall", "mask_never_right", "precision",
+               "unmeasured_with_evidence", "absent_with_evidence")
+
+
+def audit_verdicts(entries, judged_by_label, titles_by_label, mode=MODE_BUDGET,
+                   mask_precision=None, target_recall=None):
+    """PURE. [{label, verdict, floor, kind, contradicts, detail}] — where a calibration and the judged
+    store now disagree.
+
+    `entries` is the calibration's own {label: {"verdict", "floor"}} mapping, passed as plain data so
+    this module keeps importing nothing: floors.py is arithmetic over evidence, and a dependency on the
+    persistence layer is what would let a floor be justified by the file that stores it.
+
+    AUDITED AGAINST ITS OWN POSTURE, which the caller reads out of the calibration. Holding a
+    budget-first calibration to recall-first promises would flag every label in it, which is a
+    comparison (`mode_comparison` above) and not an audit — the question here is whether the file is
+    still true on the terms it was derived under.
+
+    `contradicts` separates two different facts. True means the store REFUSES the verdict. False means
+    the finding is worth printing but is not a disagreement — a floor that loses two judged detections
+    inside a posture that explicitly permits losing one in ten is behaving as designed, and saying so
+    is not the same as saying it is wrong.
+
+    THE THRESHOLDS ARE NOT SYMMETRIC, and the asymmetry is the point. A verdict that can produce a
+    MISS is audited with no support threshold at all: one judged true detection under an off label, or
+    one above a floor, is already a region that would not become a card, could not be reviewed, and
+    that nobody would ever learn about. A verdict that merely produces a WRONG BOX has to clear
+    `judged_support` first, because calling a mask verdict wrong on four judgements would be the same
+    sin as deriving it from four."""
+    check_mode(mode)
+    recall_first = (mode == MODE_RECALL)
+    if mask_precision is None:
+        mask_precision = RECALL_MASK_PRECISION if recall_first else MIN_JUDGED_PRECISION
+    if target_recall is None:
+        target_recall = RECALL_TARGET if recall_first else TARGET_RECALL
+    entries = entries or {}
+    judged_by_label = judged_by_label or {}
+    out = []
+    for label in sorted(set(entries) | set(judged_by_label)):
+        entry = entries.get(label) or {}
+        verdict = entry.get("verdict")
+        floor = entry.get("floor")
+        rows = judged_by_label.get(label) or []
+        titles = (titles_by_label or {}).get(label)
+        sup = judged_support(rows, titles, mode)
+
+        def finding(kind, contradicts, detail):
+            return {"label": label, "verdict": verdict, "floor": floor, "kind": kind,
+                    "contradicts": bool(contradicts), "detail": detail}
+
+        if verdict is None:
+            # Silence is not a verdict: calibration.entry reads an absent label as "keep the built-in
+            # floor". Worth saying when the store could now place a real one.
+            if sup["ok"]:
+                out.append(finding("absent_with_evidence", False,
+                                   "%s is not in the calibration at all, so it runs on its built-in "
+                                   "floor — and the store now holds %s" % (label, sup["why"])))
+            continue
+
+        if verdict == "off":
+            # THE ONE THAT MATTERS MOST, and it needs no support threshold — see the docstring.
+            if sup["true"] > 0:
+                out.append(finding("off_with_evidence", True,
+                                   "%s is OFF, and the store now holds %d judged TRUE detection(s) "
+                                   "for it across %d title(s) — an off label produces no moment, so "
+                                   "each of those is a region that would not become a card"
+                                   % (label, sup["true"], sup["titles"])))
+            continue
+
+        if verdict == "unmeasured":
+            if sup["ok"]:
+                out.append(finding("unmeasured_with_evidence", True,
+                                   "%s is UNMEASURED — the claim is that nothing can be said about "
+                                   "it — and the store now holds %s, which is enough to place a floor"
+                                   % (label, sup["why"])))
+            continue
+
+        if not rows:
+            continue
+
+        # A MASK VERDICT ON A LABEL THAT HAS NEVER ONCE BEEN RIGHT. Its own precision at the floor is
+        # 0.00 or undefined, so the precision test below cannot reach it: judged_support needs a true
+        # side and there is none. This is the same evidence MIN_JUDGED_FALSE_FOR_OFF acts on when
+        # solving, read back the other way, and it is the worst state a calibration can be in short of
+        # an off label with true detections — a box placed unasked, every time, on nothing.
+        if (verdict == "mask" and not sup["true"]
+                and sup["false"] >= MIN_JUDGED_FALSE_FOR_OFF and sup["titles"] >= MIN_JUDGED_TITLES):
+            out.append(finding("mask_never_right", True,
+                               "%s MASKS, and not one of the %d judged detection(s) for it across %d "
+                               "title(s) was true — a box placed unasked on a label with no measured "
+                               "true positive at all" % (label, sup["false"], sup["titles"])))
+            continue
+
+        if floor is None or not sup["true"]:
+            continue
+        at = judged_curve(rows, floors=[round(float(floor), 4)])[0]
+
+        if (verdict == "mask" and sup["ok"] and at["precision"] is not None
+                and at["precision"] < mask_precision):
+            out.append(finding("precision", True,
+                               "%s MASKS at %.2f, where the store's %d true / %d false judged "
+                               "detections give precision %.2f at that floor — under the %.2f a "
+                               "verdict that places a box unasked needs"
+                               % (label, float(floor), at["true_total"], at["false_total"],
+                                  at["precision"], mask_precision)))
+
+        lost = int(at["true_total"]) - int(at["true_kept"])
+        if lost:
+            recall = at["recall"] or 0.0
+            out.append(finding("recall", recall < target_recall,
+                               "%s runs at %.2f, which is above %d of the %d judged true "
+                               "detection(s) in the store — recall %.2f against the %.2f this "
+                               "posture promises"
+                               % (label, float(floor), lost, at["true_total"], recall,
+                                  target_recall)))
+    return out
+
+
+def format_audit(findings):
+    """PURE. The audit as text, contradictions first, because those are the ones that are wrong."""
+    rows = sorted(findings or [], key=lambda f: (not f.get("contradicts"), f.get("label") or ""))
+    if not rows:
+        return "the calibration still follows from the judged store"
+    return "\n".join("%s %s" % (("DISAGREES" if f.get("contradicts") else "note").ljust(9),
+                                f.get("detail"))
+                     for f in rows)
+
+
 def judged_store_rows(store):
     """PURE. (judged_by_label, titles_by_label, n) from a verify.py label store.
 
@@ -916,6 +1070,10 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--write", metavar="PATH", default=None,
                     help="write the calibration for --mode to PATH (atomic). Requires --mode.")
+    ap.add_argument("--audit", metavar="PATH", default=None,
+                    help="audit an EXISTING calibration against this store and say where they now "
+                         "disagree. Exits 1 if the store refuses any verdict in it. Audited against "
+                         "the posture the file records, not --mode.")
     a = ap.parse_args(argv)
 
     try:
@@ -951,6 +1109,24 @@ def main(argv=None):
         for r in rows:
             print("%s [%s] %s" % (r["label"], r["mode"], r["why"]))
 
+    rc = 0
+    if a.audit:
+        # WHY THE CLI CARRIES THIS AT ALL, when preflight already runs it: preflight reads
+        # ~/.discretion, and the question "is the calibration I am about to deploy still true" is asked
+        # about a file somewhere else, often on a machine that has no ~/.discretion. Same arithmetic,
+        # any path.
+        import calibration
+        cal, why = calibration.load(a.audit)
+        if not cal:
+            print("\ncannot audit %s: %s" % (a.audit, why))
+            return 1
+        mode = calibration.mode_of(cal)
+        findings = audit_verdicts(cal.get("labels") or {}, by, titles, mode=mode)
+        print("\n%s, %s posture, against %d judgement(s):" % (a.audit, mode, n))
+        print(format_audit(findings))
+        if any(f["contradicts"] for f in findings):
+            rc = 1
+
     if a.write:
         if not a.mode:
             print("\n--write needs --mode: a calibration is one posture, not a comparison")
@@ -963,7 +1139,7 @@ def main(argv=None):
         print("\nwrote %s\n%s" % (a.write, calibration.summary(cal)))
         print("NOTE: derived from judged detections ALONE — no library sweep is in this repo, so no "
               "label here carries a clean-content base rate.")
-    return 0
+    return rc
 
 
 if __name__ == "__main__":
