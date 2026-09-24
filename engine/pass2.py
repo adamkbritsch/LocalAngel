@@ -42,6 +42,7 @@ import time
 import batch
 import maskqc
 import masks
+import pairing
 import probe
 import render
 import segmap
@@ -96,6 +97,33 @@ def approved_mutes(sm):
                    if m.get("category") == "language"
                    and m.get("decision") in MUTE_DECISIONS],
                   key=lambda m: int(m["start_frame"]))
+
+
+def paired_mute_spans(sm, tracks, rate):
+    """PURE. ([pseudo-moments], [notes]) — the mutes that an approved mask earned.
+
+    Returned as moment-shaped dicts so they merge with the language mutes through the one span
+    builder rather than a second path: two ways to turn a decision into a silence is two places for
+    them to disagree, and the audio gate would catch neither.
+
+    The category stays `language` on the pseudo-moment for the same reason. approved_mutes refuses a
+    mute on a nudity moment — that guard exists because a `mute` written onto one silenced 16.7
+    seconds of dialogue while the nudity stayed visible — and these spans have already passed
+    pairing's own, stricter test."""
+    by_id = {t.get("id") or t.get("moment"): t for t in tracks or []}
+    out, notes = [], []
+    for m in approved_visual(sm):
+        track = by_id.get(m.get("id"))
+        if not track:
+            continue
+        spans, why = pairing.paired_mutes(m, track, rate)
+        for a, b in spans:
+            out.append({"category": "language", "label": "paired", "decision": "mute",
+                        "start_frame": int(a), "end_frame": int(b),
+                        "paired_with": m.get("id")})
+        if spans:
+            notes.append("%s: %s" % (m.get("id"), why))
+    return out, notes
 
 
 def mute_spans(moments, rate):
@@ -681,7 +709,22 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     aidx = probe.pick_english_audio(probe.audio_streams(j))
     audio_path = None
     if aidx is not None:
-        spans = mute_spans(approved_mutes(sm), rate)
+        # LANGUAGE MUTES, PLUS THE ONES A MASK EARNED. Adam asked for both halves and only the first
+        # was wired: "pair audio and video in such a way that it can mute things that are happening
+        # that are also blocked out, that way it won't mute every gun shot, only ones that cause
+        # visual harm" — and, in the same breath, "don't mute anything based purely on audio that's
+        # not a language thing". engine/pairing.py implements exactly that rule and nothing in the
+        # renderer called it, so a covered sex scene shipped with its sound intact.
+        #
+        # pairing.eligible is what keeps the second half honest: a mute is only ever earned by an
+        # APPROVED MASK over most of the picture (or a sex scene, where the sound is the scene), so
+        # no sound is ever silenced on the strength of the audio alone.
+        paired, pair_notes = paired_mute_spans(sm, track_list, rate)
+        spans = mute_spans(approved_mutes(sm) + paired, rate)
+        if pair_notes:
+            report["paired_mutes"] = pair_notes
+            _say("audio: %d mute(s) earned by a mask — %s"
+                 % (len(paired), "; ".join(pair_notes[:3])))
         audio_path = os.path.join(out_dir, "audio.eac3")
         r = subprocess.run(render.build_audio_command(versions.FFMPEG, source, aidx, spans,
                                                       audio_path, rate),

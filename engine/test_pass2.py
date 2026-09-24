@@ -711,3 +711,63 @@ class MuteSelectorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PairedMuteTests(unittest.TestCase):
+    """Adam asked for both halves and only the first was wired: "pair audio and video in such a way
+    that it can mute things that are happening that are also blocked out ... it won't mute every gun
+    shot, only ones that cause visual harm", and in the same breath "don't mute anything based
+    purely on audio that's not a language thing". engine/pairing.py implemented exactly that and
+    nothing in the renderer called it, so a covered sex scene shipped with its sound intact."""
+
+    def _sm(self, moments):
+        return {"moments": moments, "media": {"rate": "24000/1001", "total_frames": 5000}}
+
+    def _track(self, mid, a, b, w=0.95, h=0.95):
+        return {"id": mid, "start_frame": a, "end_frame": b,
+                "keyframes": [{"frame": a, "x": 0.02, "y": 0.02, "w": w, "h": h}]}
+
+    def test_a_sex_scene_under_an_approved_mask_earns_a_whole_span_mute(self):
+        m = _m("s1", "sexual", None, 1000, 1400, "blackout")
+        spans, notes = pass2.paired_mute_spans(self._sm([m]), [self._track("s1", 1000, 1400)],
+                                               "24000/1001")
+        self.assertTrue(spans)
+        self.assertEqual((spans[0]["start_frame"], spans[0]["end_frame"]), (1000, 1400))
+        self.assertTrue(notes)
+
+    def test_a_small_box_earns_nothing(self):
+        """The rule is that the mask has to cover most of the picture. A box over one subject is
+        not a reason to silence the room."""
+        m = _m("n1", "nudity", "FEMALE_BREAST_EXPOSED", 1000, 1400, "black_box")
+        spans, _ = pass2.paired_mute_spans(self._sm([m]),
+                                           [self._track("n1", 1000, 1400, w=0.2, h=0.2)],
+                                           "24000/1001")
+        self.assertEqual(spans, [])
+
+    def test_an_UNAPPROVED_moment_earns_nothing(self):
+        m = _m("s1", "sexual", None, 1000, 1400, "pending")
+        spans, _ = pass2.paired_mute_spans(self._sm([m]), [self._track("s1", 1000, 1400)],
+                                           "24000/1001")
+        self.assertEqual(spans, [])
+
+    def test_a_moment_with_no_track_is_skipped_rather_than_guessed(self):
+        m = _m("s1", "sexual", None, 1000, 1400, "blackout")
+        spans, _ = pass2.paired_mute_spans(self._sm([m]), [], "24000/1001")
+        self.assertEqual(spans, [])
+
+    def test_paired_spans_merge_through_the_SAME_span_builder_as_language(self):
+        """Two ways to turn a decision into a silence is two places for them to disagree, and the
+        audio duration gate would catch neither."""
+        m = _m("s1", "sexual", None, 100, 200, "blackout")
+        paired, _ = pass2.paired_mute_spans(self._sm([m]), [self._track("s1", 100, 200)],
+                                            "24000/1001")
+        lang = _m("L1", "language", "profanity", 300, 340, "mute")
+        spans = pass2.mute_spans(paired + [lang], "24000/1001")
+        self.assertEqual(len(spans), 2)
+        self.assertLess(spans[0][0], spans[1][0])
+
+    def test_the_renderer_asks_for_paired_mutes_at_all(self):
+        import inspect
+        src = inspect.getsource(pass2.run)
+        self.assertIn("paired_mute_spans", src)
+        self.assertLess(src.index("paired_mute_spans"), src.index("build_audio_command"))
