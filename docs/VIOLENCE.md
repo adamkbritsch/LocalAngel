@@ -144,6 +144,20 @@ lays them out, `verify.record` stores the verdicts, and `truth.from_judged_frame
 turns them into trainable truth with every judged frame recorded as *examined*, which is the half that
 makes the negatives legitimate.
 
+The whole pass is three commands, and none of them existed before this branch:
+
+```
+python3 engine/propose.py <scan-dir> --concept gore --rate 24000/1001 --stride 12
+python3 engine/verify.py sheet <scan-dir> --source proposals.json
+python3 engine/verify.py record <sheet.jpg> --true 3,7,19-21 --rest-false
+```
+
+`verify.py record` writes into `engine/judged_labels.json`, the store this repo already carries,
+so a session of judging shows up in `git diff`. An index nobody names stays **unjudged** — not
+judged false — because a frame nobody looked at must never become a negative. `verify.py coverage`
+then says how much exists, per label and per title, and `python3 engine/train_probe.py gore ...`
+refuses to save anything that does not clear 0.70.
+
 **Its hit rate is unmeasured, and the first sheet is the measurement.** If it comes back with no gore
 in it, it belongs in the same paragraph as the red prior and this document should say so.
 

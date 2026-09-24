@@ -3,6 +3,7 @@ identity that carries them has to survive a re-scan."""
 
 import json
 import os
+import shutil
 import tempfile
 import unittest
 
@@ -262,3 +263,186 @@ class SheetSourceTests(unittest.TestCase):
         self.assertTrue(callable(v.build_sheet))
         r = v.build_sheet("/nonexistent-set-dir", "s", "gore", "/tmp/x.jpg", source="p.json")
         self.assertEqual(r["cells"], [])
+
+
+class IndexParsingTests(unittest.TestCase):
+    """Verdicts come back as numbers read off a sheet, so the numbers have to be handled exactly."""
+
+    CELLS = [{"index": i, "id": "id%02d" % i, "frame": i * 12, "score": 0.5} for i in range(1, 13)]
+
+    def test_ranges_parse_because_a_sheet_is_read_in_runs(self):
+        got, unknown = verify.parse_indices("1,4,9-12", self.CELLS)
+        self.assertEqual(got, [1, 4, 9, 10, 11, 12])
+        self.assertEqual(unknown, [])
+
+    def test_a_number_not_on_the_sheet_is_reported_rather_than_ignored(self):
+        """A typo'd index on a 48-cell sheet is otherwise a verdict recorded against nothing, and the
+        count printed afterwards would still look right."""
+        got, unknown = verify.parse_indices("2,99", self.CELLS)
+        self.assertEqual(got, [2])
+        self.assertEqual(unknown, ["99"])
+
+    def test_nonsense_is_unknown_not_zero(self):
+        got, unknown = verify.parse_indices("three,4", self.CELLS)
+        self.assertEqual((got, unknown), ([4], ["three"]))
+
+    def test_a_repeated_index_is_recorded_once(self):
+        self.assertEqual(verify.parse_indices("3,3,3", self.CELLS)[0], [3])
+
+    def test_a_flipped_verdict_is_named_not_swallowed(self):
+        """A re-judge is legitimate — that is what a second sheet on the same title is for — but
+        flipping forty verdicts silently changes the evidence every floor in this project derives
+        from."""
+        store = {"id01": {"true": True, "label": "X"}, "id02": {"true": False, "label": "X"}}
+        flips = verify.changed_verdicts(store, self.CELLS, {1: False, 2: False, 3: True})
+        self.assertEqual(flips, [(1, True, False)])
+
+    def test_a_first_verdict_is_not_a_change(self):
+        self.assertEqual(verify.changed_verdicts({}, self.CELLS, {1: True}), [])
+
+
+class JudgingCliTests(unittest.TestCase):
+    """The judging loop as a command line, against a real rendered sheet.
+
+    It did not exist, and two separate pieces of work were blocked on the same absence: the nudity
+    calibration is stale because its 363 judgements predate the person-crop tier and re-judging needs a
+    sheet, and the violence probe has never been trained because judging proposed frames needs the same
+    one. Built and failing the way the other real-pixel tests here are."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.made, cls.why = True, ""
+        try:
+            from PIL import Image
+            cls.tmp = tempfile.mkdtemp()
+            cls.set_dir = os.path.join(cls.tmp, "pos_film")
+            os.makedirs(os.path.join(cls.set_dir, "frames"))
+            dets = []
+            for i, f in enumerate(range(0, 720, 60)):
+                Image.new("RGB", (640, 360), (60, 40, 40)).save(
+                    os.path.join(cls.set_dir, "frames", "%d.jpg" % f))
+                dets.append({"frame": f, "label": "BUTTOCKS_EXPOSED", "score": 0.4 + 0.02 * i,
+                             "box": [0.3, 0.3, 0.2, 0.2]})
+                # An anatomical label, which exists to locate a person and can never be a finding.
+                dets.append({"frame": f, "label": "FACE_FEMALE", "score": 0.9,
+                             "box": [0.1, 0.1, 0.1, 0.1]})
+            cls.dets = dets
+            with open(os.path.join(cls.set_dir, "detections.json"), "w") as fh:
+                json.dump({"detections": dets}, fh)
+        except Exception as e:
+            cls.made, cls.why = False, "%s: %s" % (type(e).__name__, e)
+
+    @classmethod
+    def tearDownClass(cls):
+        if getattr(cls, "tmp", None):
+            shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        if not self.made:
+            self.fail("could not build the scan fixture: %s" % self.why)
+        # A store PER TEST. Sharing one path let an earlier test's writes satisfy a later test's
+        # assertion, which is how a test that checks "nothing was written" passes while something was.
+        self.store = os.path.join(self.tmp, "store_%s.json" % self.id().rsplit(".", 1)[-1])
+        self.sheet = os.path.join(self.set_dir, "sheet_pos_film_BUTTOCKS_EXPOSED.jpg")
+
+    def _sheet(self, *extra):
+        rc = verify.main(["sheet", self.set_dir, "--per-label", "6"] + list(extra))
+        self.assertEqual(rc, 0)
+        return self.sheet
+
+    def test_the_default_store_is_the_evidence_checked_into_this_repo(self):
+        """engine/judged_labels.json IS the project's only frame-level ground truth. A judging pass
+        landing in ~/.discretion instead would leave the repo's copy diverging from what was actually
+        looked at, with every number derived from it quietly out of date."""
+        self.assertTrue(verify.DEFAULT_STORE.endswith(os.path.join("engine", "judged_labels.json")))
+
+    def test_no_sheet_is_spent_on_a_label_that_can_never_be_a_finding(self):
+        """FACE_FEMALE locates a person; putting it in front of somebody spends attention to learn
+        nothing. It is on the detections and must not get a sheet unless it is asked for by name."""
+        self._sheet()
+        made = sorted(n for n in os.listdir(self.set_dir)
+                      if n.startswith("sheet_") and n.endswith(".jpg"))
+        self.assertEqual(made, ["sheet_pos_film_BUTTOCKS_EXPOSED.jpg"])
+        verify.main(["sheet", self.set_dir, "--label", "FACE_FEMALE", "--per-label", "2"])
+        self.assertTrue(os.path.exists(os.path.join(self.set_dir, "sheet_pos_film_FACE_FEMALE.jpg")))
+
+    def test_the_cell_index_resolves_a_number_to_a_detection_identity(self):
+        """Not to a position in a list. Re-running a scan at a different floor renumbers everything,
+        which is the entire reason detection_id exists — and an index would then silently re-point
+        every verdict at a different box."""
+        self._sheet()
+        doc, why = verify.load_cells(self.sheet)
+        self.assertEqual(why, "ok")
+        first = doc["cells"][0]
+        match = [d for d in self.dets if d["frame"] == first["frame"]
+                 and d["label"] == "BUTTOCKS_EXPOSED"][0]
+        self.assertEqual(first["id"], verify.detection_id("pos_film", match))
+
+    def test_an_index_nobody_named_stays_UNJUDGED(self):
+        """The load-bearing rule of the whole store: "nobody looked at this" and "somebody looked and
+        it was not nudity" are different facts, and merging them would train a veto to reject whatever
+        nobody got round to."""
+        self._sheet()
+        rc = verify.main(["record", self.sheet, "--true", "1", "--false", "2",
+                          "--store", self.store])
+        self.assertEqual(rc, 0)
+        store = verify.load_labels(self.store)
+        self.assertEqual(len(store), 2)
+
+    def test_rest_false_is_opt_in_and_covers_the_sheet(self):
+        self._sheet()
+        verify.main(["record", self.sheet, "--true", "1,3", "--rest-false", "--store", self.store])
+        store = verify.load_labels(self.store)
+        self.assertEqual(len(store), 6)
+        self.assertEqual(sum(1 for v in store.values() if v["true"]), 2)
+
+    def test_an_index_off_the_sheet_refuses_and_writes_nothing(self):
+        """The safe assumption when one number is wrong is that the person was reading a different
+        sheet, so the rest of the line is suspect too."""
+        self._sheet()
+        rc = verify.main(["record", self.sheet, "--true", "99", "--store", self.store])
+        self.assertEqual(rc, 1)
+        self.assertFalse(os.path.exists(self.store))
+
+    def test_naming_an_index_both_ways_refuses(self):
+        self._sheet()
+        rc = verify.main(["record", self.sheet, "--true", "2", "--false", "2",
+                          "--store", self.store])
+        self.assertEqual(rc, 1)
+        self.assertFalse(os.path.exists(self.store))
+
+    def test_a_dry_run_writes_nothing(self):
+        self._sheet()
+        rc = verify.main(["record", self.sheet, "--true", "1", "--rest-false",
+                          "--store", self.store, "--dry-run"])
+        self.assertEqual(rc, 0)
+        self.assertFalse(os.path.exists(self.store))
+
+    def test_a_sheet_with_no_cell_index_cannot_be_judged(self):
+        """A sheet built by something that did not write an index has numbers that resolve to nothing.
+        Guessing would attach verdicts to whatever detections happen to be there now."""
+        self._sheet()
+        os.unlink(verify.cells_path(self.sheet))
+        rc = verify.main(["record", self.sheet, "--true", "1", "--store", self.store])
+        self.assertEqual(rc, 1)
+
+    def test_a_second_pass_re_judges_the_same_detection_rather_than_adding_one(self):
+        """The identity is the detection, so judging the same sheet twice corrects the record instead
+        of doubling it — which is what makes a re-judge on a new detector possible at all."""
+        self._sheet()
+        verify.main(["record", self.sheet, "--true", "1", "--rest-false", "--store", self.store])
+        before = len(verify.load_labels(self.store))
+        verify.main(["record", self.sheet, "--false", "1", "--store", self.store])
+        after = verify.load_labels(self.store)
+        self.assertEqual(len(after), before)
+        self.assertEqual(sum(1 for v in after.values() if v["true"]), 0)
+
+    def test_coverage_reports_titles_as_well_as_counts(self):
+        """400 judgements over 4 films is a different claim from 400 over 300, and only the second
+        generalises."""
+        self._sheet()
+        verify.main(["record", self.sheet, "--true", "1", "--rest-false", "--store", self.store])
+        self.assertEqual(verify.main(["coverage", "--store", self.store]), 0)
+        cov = verify.coverage(verify.load_labels(self.store), ["pos_film"])
+        self.assertEqual(cov["BUTTOCKS_EXPOSED"]["sets"], 1)
+        self.assertEqual(cov["BUTTOCKS_EXPOSED"]["true"], 1)

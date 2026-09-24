@@ -93,6 +93,8 @@ python3 engine/pass2.py  <film.mkv> --map <map>   # render
 python3 engine/regroup.py <map> --work-dir <dir>  # re-derive from cache after a threshold change
 python3 engine/batch.py                           # what a real batch cost, per stage
 python3 engine/calibrate.py                       # per-label floors from scanned sets
+python3 engine/verify.py sheet <scan-dir>         # contact sheets of what fired, to judge by eye
+python3 engine/verify.py record <sheet.jpg> --true 3,7   # and the verdicts, into the judged store
 ```
 
 `regroup` exists because changing a threshold must never re-run inference. It refuses to write if

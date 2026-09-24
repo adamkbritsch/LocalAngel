@@ -238,3 +238,270 @@ def coverage(store, sets, labels=JUDGED_LABELS):
                     "false": sum(1 for v in rows if not v.get("true"))}
     out["_sets_available"] = len(sets or [])
     return out
+
+
+# ---- the judging loop, as a command line ------------------------------------------------------
+#
+# WHY THIS WAS MISSING AND WHY IT MATTERS. Everything above has been driven by hand: 363 detections
+# were judged into engine/judged_labels.json and nothing in the repo could build the sheet they were
+# read from or record the verdicts that came back. That is why the store had no reader either (floors.py
+# only grew one on 2026-09-24), and it is the reason two separate pieces of work are blocked on the
+# same missing tool:
+#
+#   - The nudity calibration is stale against its own detector. Every one of those 363 judgements was
+#     made on whole frames at 640 px, before the person-crop tier existed, so the two labels turned
+#     off were judged on a detector that no longer runs. Re-judging needs a sheet.
+#   - The violence probe has never been trained because nothing proposed a frame to label. propose.py
+#     now proposes them. Judging them needs the same sheet.
+#
+# THE STORE DEFAULTS TO THE ONE IN THIS REPO, deliberately. engine/judged_labels.json is checked in
+# because it IS the project's evidence — the only frame-level ground truth there is — and a judging
+# pass that lands in ~/.discretion instead would leave the repo's copy slowly diverging from what was
+# actually looked at, with every number derived from it quietly out of date. Appending here means
+# `git diff` shows exactly what a session of judging added.
+#
+# AN INDEX WITH NO VERDICT STAYS ABSENT, and the CLI cannot be talked out of it. `--rest-false` is
+# opt-in and the report always says how many cells were left unjudged, because "nobody looked at this"
+# and "somebody looked and it was not nudity" are different facts and merging them would train a veto
+# to reject whatever nobody got round to.
+
+DEFAULT_STORE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "judged_labels.json")
+
+
+def cells_path(sheet_path):
+    """PURE. Where a sheet's own cell index lives, beside it.
+
+    The sheet is a JPEG of numbered cells and the verdicts come back as numbers, so something has to
+    remember which detection each number was. An index into a re-read detections.json will not do it:
+    re-running a scan at a different floor renumbers everything, which is the whole reason
+    detection_id exists."""
+    return os.path.splitext(sheet_path)[0] + ".cells.json"
+
+
+def save_cells(sheet_path, set_name, label, cells, source="detections.json"):
+    """Atomic. The sheet's index, written beside the image it describes."""
+    doc = {"sheet": os.path.basename(sheet_path), "set": set_name, "label": label,
+           "source": source, "cells": list(cells or [])}
+    path = cells_path(sheet_path)
+    tmp = path + ".part"
+    with open(tmp, "w") as fh:
+        json.dump(doc, fh, indent=1)
+    os.replace(tmp, path)
+    return path
+
+
+def load_cells(sheet_path):
+    """(doc, why). A sheet whose index is missing can no longer be judged, and says so."""
+    path = cells_path(sheet_path)
+    try:
+        with open(path) as fh:
+            doc = json.load(fh)
+    except FileNotFoundError:
+        return None, ("no cell index at %s — the sheet was built by something that did not write one, "
+                      "so its numbers cannot be resolved to detections" % path)
+    except (OSError, ValueError) as e:
+        return None, "unreadable cell index (%s)" % e
+    if not isinstance(doc, dict) or not doc.get("cells"):
+        return None, "the cell index at %s has no cells" % path
+    return doc, "ok"
+
+
+def parse_indices(text, cells=None):
+    """PURE. ("1,3,5-8" , cells) -> (indices, unknown). Ranges because a sheet is read in runs.
+
+    `unknown` is every number that is not on the sheet, reported rather than ignored: a typo'd index
+    on a 48-cell sheet is otherwise a verdict recorded against nothing, and the count would still look
+    right."""
+    out, unknown = [], []
+    known = {int(c["index"]) for c in (cells or [])} if cells else None
+    for chunk in str(text or "").replace(" ", "").split(","):
+        if not chunk:
+            continue
+        try:
+            if "-" in chunk.lstrip("-"):
+                a, b = chunk.split("-", 1)
+                lo, hi = int(a), int(b)
+                got = list(range(min(lo, hi), max(lo, hi) + 1))
+            else:
+                got = [int(chunk)]
+        except ValueError:
+            unknown.append(chunk)
+            continue
+        for i in got:
+            if known is not None and i not in known:
+                unknown.append(str(i))
+            elif i not in out:
+                out.append(i)
+    return out, unknown
+
+
+def changed_verdicts(store, cells, verdicts):
+    """PURE. [(index, was, now)] for cells this pass would FLIP.
+
+    A re-judge is legitimate — that is what a new sheet on the same title is for — but flipping forty
+    verdicts silently changes the evidence every floor in this project is derived from. Naming them is
+    the difference between a correction and a quiet rewrite."""
+    by_index = {int(c["index"]): c for c in cells or []}
+    out = []
+    for k, v in (verdicts or {}).items():
+        c = by_index.get(int(k))
+        if not c:
+            continue
+        old = (store or {}).get(c.get("id"))
+        if old is not None and bool(old.get("true")) != bool(v):
+            out.append((int(k), bool(old.get("true")), bool(v)))
+    return sorted(out)
+
+
+def labels_in(set_dir, source="detections.json"):
+    """PURE-ish. The distinct labels a candidate file actually contains, in frequency order.
+
+    So one command works for a detector's output and for propose.py's, without being told which: a
+    proposals file carries one concept, a scan's detections carry up to eighteen labels of which only
+    five are ever worth a person's time."""
+    path = os.path.join(set_dir, source)
+    try:
+        with open(path) as fh:
+            rows = (json.load(fh) or {}).get("detections") or []
+    except (OSError, ValueError):
+        return []
+    counts = {}
+    for d in rows:
+        lb = d.get("label")
+        if lb:
+            counts[lb] = counts.get(lb, 0) + 1
+    return [lb for lb, _n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+
+
+def main(argv=None):
+    """sheet | record | coverage. The judging loop, with nothing hand-driven left in it."""
+    import argparse
+    import sys
+    ap = argparse.ArgumentParser(description="Build sheets of flagged frames and record verdicts")
+    sub = ap.add_subparsers(dest="cmd")
+
+    s = sub.add_parser("sheet", help="render contact sheets for one scan")
+    s.add_argument("set_dir")
+    s.add_argument("--label", action="append", default=None,
+                   help="repeatable; default is every label the candidate file contains that is "
+                        "worth a person's time")
+    s.add_argument("--source", default="detections.json",
+                   help="the candidate file inside the scan directory (propose.py writes "
+                        "proposals.json)")
+    s.add_argument("--out", default=None, help="where to write the sheets (default: the scan dir)")
+    s.add_argument("--per-label", type=int, default=DEFAULT_PER_LABEL)
+    s.add_argument("--min-score", type=float, default=0.0)
+    s.add_argument("--all-labels", action="store_true",
+                   help="include labels outside verify.JUDGED_LABELS, which are either irrelevant to "
+                        "masking or self-evidently not nudity")
+
+    r = sub.add_parser("record", help="record the verdicts read off one sheet")
+    r.add_argument("sheet", help="the sheet image; its .cells.json must sit beside it")
+    r.add_argument("--true", dest="yes", default="", help="indices that ARE real, e.g. 1,4,9-12")
+    r.add_argument("--false", dest="no", default="", help="indices that are NOT")
+    r.add_argument("--rest-false", action="store_true",
+                   help="every cell not named above is false. Only after looking at the whole sheet: "
+                        "an unjudged cell must stay unjudged, never become a negative by default.")
+    r.add_argument("--store", default=DEFAULT_STORE)
+    r.add_argument("--dry-run", action="store_true")
+
+    c = sub.add_parser("coverage", help="what has been judged, per label and per title")
+    c.add_argument("--store", default=DEFAULT_STORE)
+
+    a = ap.parse_args(argv)
+    if not a.cmd:
+        ap.print_help()
+        return 2
+
+    if a.cmd == "sheet":
+        set_name = os.path.basename(a.set_dir.rstrip("/"))
+        out_dir = a.out or a.set_dir
+        labels = a.label or labels_in(a.set_dir, a.source)
+        if not a.label and not a.all_labels:
+            labels = [lb for lb in labels if lb in JUDGED_LABELS] or labels
+        if not labels:
+            print("no candidates in %s/%s" % (a.set_dir, a.source))
+            return 1
+        os.makedirs(out_dir, exist_ok=True)
+        made = 0
+        for lb in labels:
+            out = os.path.join(out_dir, "sheet_%s_%s.jpg" % (set_name, lb))
+            rep = build_sheet(a.set_dir, set_name, lb, out, per_label=a.per_label,
+                              min_score=a.min_score, source=a.source)
+            if not rep.get("path"):
+                print("%-26s %s" % (lb, rep.get("why")))
+                continue
+            save_cells(out, set_name, lb, rep["cells"], a.source)
+            made += 1
+            print("%-26s %s -> %s" % (lb, rep["why"], out))
+        if not made:
+            return 1
+        print("\nLook at each sheet, then record what is real:")
+        print("  python3 engine/verify.py record <sheet.jpg> --true 1,4,9-12 --rest-false")
+        print("An index you do not name stays UNJUDGED, which is not the same as judged false.")
+        return 0
+
+    if a.cmd == "record":
+        doc, why = load_cells(a.sheet)
+        if not doc:
+            print(why)
+            return 1
+        cells = doc["cells"]
+        yes, bad_yes = parse_indices(a.yes, cells)
+        no, bad_no = parse_indices(a.no, cells)
+        if bad_yes or bad_no:
+            # Refused rather than partially applied: a typo'd index means the person was reading a
+            # different sheet, and the safe assumption is that the rest of the line is wrong too.
+            print("not on this sheet: %s" % ", ".join(sorted(set(bad_yes + bad_no))))
+            return 1
+        overlap = sorted(set(yes) & set(no))
+        if overlap:
+            print("%s named both true and false" % ", ".join(str(i) for i in overlap))
+            return 1
+        verdicts = {i: True for i in yes}
+        verdicts.update({i: False for i in no})
+        if a.rest_false:
+            for c in cells:
+                verdicts.setdefault(int(c["index"]), False)
+        if not verdicts:
+            print("nothing to record — name some indices with --true / --false, or --rest-false")
+            return 1
+        store = load_labels(a.store)
+        flips = changed_verdicts(store, cells, verdicts)
+        store, recorded, unknown = record(store, doc["set"], doc["label"], cells, verdicts)
+        unjudged = len(cells) - len(verdicts)
+        print("%s / %s: %d recorded (%d true, %d false), %d left unjudged"
+              % (doc["set"], doc["label"], recorded, sum(1 for v in verdicts.values() if v),
+                 sum(1 for v in verdicts.values() if not v), unjudged))
+        for i, was, now in flips:
+            print("  cell %d CHANGED: %s -> %s" % (i, was, now))
+        if a.dry_run:
+            print("dry run — %s not written" % a.store)
+            return 0
+        save_labels(a.store, store)
+        print("store now holds %d judgement(s): %s" % (len(store), a.store))
+        return 0
+
+    store = load_labels(a.store)
+    if not store:
+        print("no judgements in %s" % a.store)
+        return 1
+    sets = sorted({v.get("set") for v in store.values() if v.get("set")})
+    cov = coverage(store, sets)
+    print("%d judgement(s) over %d set(s) in %s" % (len(store), len(sets), a.store))
+    print("%-26s %6s %6s %6s" % ("label", "true", "false", "sets"))
+    for lb in JUDGED_LABELS:
+        row = cov.get(lb) or {}
+        print("%-26s %6d %6d %6d" % (lb, row.get("true", 0), row.get("false", 0), row.get("sets", 0)))
+    other = sorted({v.get("label") for v in store.values()} - set(JUDGED_LABELS) - {None})
+    for lb in other:
+        rows = [v for v in store.values() if v.get("label") == lb]
+        print("%-26s %6d %6d %6d" % (lb, sum(1 for v in rows if v.get("true")),
+                                     sum(1 for v in rows if not v.get("true")),
+                                     len({v.get("set") for v in rows})))
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main())
