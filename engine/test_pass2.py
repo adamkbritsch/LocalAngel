@@ -1,8 +1,10 @@
 """Pass 2's pure planning and selection, asserted without touching a file or an encoder."""
 
+import contextlib
 import json
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 
@@ -281,8 +283,6 @@ class MasteringTests(unittest.TestCase):
         self.assertEqual(s, "G(13250,34500)B(7500,3000)R(34000,16000)"
                             "WP(15635,16450)L(10000000,1)")
 
-    def test_it_round_trips_the_fallback_constant(self):
-        self.assertEqual(render.mastering_to_x265(self.SD), render.FALLBACK_MASTER_DISPLAY)
 
     def test_a_different_denominator_is_rescaled_not_truncated(self):
         sd = dict(self.SD, red_x="680/1000")          # same 0.68, spelled differently
@@ -298,20 +298,159 @@ class MasteringTests(unittest.TestCase):
                          "1000,400")
         self.assertIsNone(render.content_light_to_x265({"max_content": None}))
 
-    def test_provenance_is_reported_not_inferred_from_the_value(self):
-        """A BT.2020/1000-nit master IS the fallback constant, so comparing strings reports "no
-        mastering metadata" about a file that has it — which is exactly what the first real clip
-        did (caught 2026-09-23)."""
-        self.assertEqual(render.mastering_to_x265(self.SD), render.FALLBACK_MASTER_DISPLAY)
-        import inspect
-        src = inspect.getsource(render.source_mastering)
-        self.assertIn("md is not None", src)
+    def test_there_is_no_fallback_constant_left_to_collide_with(self):
+        """The finding this replaced: a BT.2020/1000-nit master IS the old fallback constant, so a
+        caller comparing strings reported "no mastering metadata" about a file that had it (caught
+        2026-09-23). It was fixed then with a provenance flag. The flag is gone because the collision
+        is gone — with no constant, a non-None return can only have come off the file."""
+        self.assertFalse(hasattr(render, "FALLBACK_MASTER_DISPLAY"))
+        self.assertEqual(render.mastering_to_x265(self.SD),
+                         "G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1)")
 
     def test_probe_reads_frames_not_streams(self):
         cmd = render.build_mastering_probe_command("ffprobe", "/tmp/a.mkv")
         self.assertIn("-show_frames", cmd)
         self.assertIn("%+#1", cmd)
         self.assertNotIn("-show_streams", cmd)
+
+
+class MasteringMetadataTests(unittest.TestCase):
+    """What the shipped file is allowed to claim about how the film was graded.
+
+    THE DEFECT, measured 2026-09-24. A filtered edition is part re-encoded and part copied.
+    build_x265_command passed a fabricated 1000-nit BT.2020 mastering display whenever the source had
+    none, while copy_segment passes the source bitstream through byte for byte and therefore passed
+    nothing. One file, two different claims about its own grade, and which one reached a player first
+    depended on whether the film happened to open on a masked moment.
+
+    The decision is CONSISTENT ABSENCE: what the source asserted, the output asserts, and nothing else.
+    The alternative of fabricating in both places is not reachable without re-encoding every copy
+    segment — a mastering display is an SEI inside the bitstream, so a stream copy cannot be given one —
+    and that costs the whole copy optimisation: 0.09 s to copy 1,440 frames of 4K DV against 183 s to
+    re-encode them."""
+
+    MD = "G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1)"
+
+    def test_a_source_with_no_mastering_display_gets_an_encode_with_none(self):
+        """The fix. `--master-display` is now exactly as conditional as `--max-cll` one line below it,
+        which had been doing the right thing all along."""
+        cmd = render.build_x265_command("x265", "/tmp/rpu.bin", "out.hevc", 72)
+        self.assertNotIn("--master-display", cmd)
+        self.assertNotIn("--max-cll", cmd)
+
+    def test_a_source_that_has_one_still_carries_it_through(self):
+        """Consistent absence is not "drop the metadata". A film that says how it was graded keeps
+        saying it, and then the re-encoded segments agree with the copied ones."""
+        cmd = render.build_x265_command("x265", "/tmp/rpu.bin", "out.hevc", 72,
+                                        master_display=self.MD, max_cll="1000,400")
+        self.assertEqual(cmd[cmd.index("--master-display") + 1], self.MD)
+        self.assertEqual(cmd[cmd.index("--max-cll") + 1], "1000,400")
+
+    def test_the_colour_signalling_is_NOT_conditional_and_that_is_not_inconsistent(self):
+        """Primaries, transfer and matrix describe the pixels this encoder is writing, which are PQ
+        BT.2020 because it was told to write them. A mastering display describes the monitor the film was
+        graded on, which the pipeline cannot know. Only the second is a claim about the source."""
+        cmd = render.build_x265_command("x265", None, "out.hevc", 72)
+        for flag, value in (("--colorprim", "bt2020"), ("--transfer", "smpte2084"),
+                            ("--colormatrix", "bt2020nc")):
+            self.assertEqual(cmd[cmd.index(flag) + 1], value)
+
+    def test_a_probe_failure_is_not_an_absence(self):
+        """THE DANGEROUS DIRECTION, and what the deleted fallback did. A probe failure on a film graded
+        at 4000 nits used to substitute a 1000-nit block silently, so the shipped file told every display
+        to tone-map a grade it had never been given. Two outcomes that looked identical to the caller and
+        are not: "read it, there is none" and "could not read it"."""
+        md, cll, why = render.source_mastering("/definitely/not/a/file.mkv", ffprobe="/no/such/ffprobe")
+        self.assertIsNone(md)
+        self.assertIsNone(cll)
+        self.assertTrue(why)
+        self.assertIn("refusing to guess", why)
+
+    def test_and_pass2_fails_the_stage_on_it_rather_than_rendering(self):
+        """A degraded success is the one thing this pipeline does not have. `dvcap.py`'s contract applied
+        to colour metadata instead of to the RPU."""
+        import inspect
+        src = inspect.getsource(pass2.run)
+        self.assertIn("master_display, max_cll, md_why = render.source_mastering(source)", src)
+        i = src.index("md_why = render.source_mastering")
+        self.assertIn('return None, {"error": md_why}', src[i:i + 300])
+
+    def test_a_readable_source_with_no_metadata_at_all_is_a_supported_state(self):
+        """Not every HDR10 file carries ST2086. Probing one and finding nothing is an ANSWER, not a
+        fault: `why` is empty, the render proceeds, and the output carries none either. The probe really
+        runs here — the builder is stubbed, not subprocess — so the empty-side-data parse path is what
+        is being tested and not a mock of it."""
+        for payload in ('{"frames": [{}]}', '{"frames": []}', '{}'):
+            with self._probe_returning(payload):
+                md, cll, why = render.source_mastering("/x.mkv")
+            self.assertEqual((md, cll, why), (None, None, ""), payload)
+
+    def test_a_readable_source_that_has_both_blocks_returns_both(self):
+        """The whole happy path through a real subprocess, in the shape ffprobe actually emits: side
+        data on the first FRAME, because the stream entry is empty for HEVC in Matroska in this build."""
+        payload = json.dumps({"frames": [{"side_data_list": [
+            {"side_data_type": "Mastering display metadata",
+             "red_x": "34000/50000", "red_y": "16000/50000",
+             "green_x": "13250/50000", "green_y": "34500/50000",
+             "blue_x": "7500/50000", "blue_y": "3000/50000",
+             "white_point_x": "15635/50000", "white_point_y": "16450/50000",
+             "min_luminance": "1/10000", "max_luminance": "10000000/10000"},
+            {"side_data_type": "Content light level metadata",
+             "max_content": 1000, "max_average": 400}]}]})
+        with self._probe_returning(payload):
+            md, cll, why = render.source_mastering("/x.mkv")
+        self.assertEqual((md, cll, why), (self.MD, "1000,400", ""))
+
+    @contextlib.contextmanager
+    def _probe_returning(self, stdout):
+        """Stub the COMMAND BUILDER, so subprocess, the JSON parse and the side-data walk all really
+        run. Restored on the way out: a test that leaves a module patched breaks the next one."""
+        real = render.build_mastering_probe_command
+        render.build_mastering_probe_command = lambda ffprobe, path: [
+            sys.executable, "-c", "import sys; sys.stdout.write(%r)" % stdout]
+        try:
+            yield
+        finally:
+            render.build_mastering_probe_command = real
+
+    def test_the_gate_refuses_an_output_that_invented_a_grade(self):
+        """CONSISTENT ABSENCE IS VERIFIED, NOT MERELY CODED — the same shape as expect_dv, for the same
+        reason. If the fabrication came back through an x265 default, a mkvmerge flag or a library
+        upgrade, the far end catches it and ships nothing."""
+        ok, why = self._matches(expect=False, found=self.MD)
+        self.assertFalse(ok)
+        self.assertIn("asserts a grade nobody measured", why)
+
+    def test_and_refuses_an_output_that_dropped_one_the_source_had(self):
+        ok, why = self._matches(expect=True, found=None)
+        self.assertFalse(ok)
+        self.assertIn("dropped how the film was graded", why)
+
+    def test_and_passes_when_the_two_agree_in_either_direction(self):
+        for expect, found in ((True, self.MD), (False, None)):
+            ok, note = self._matches(expect=expect, found=found)
+            self.assertTrue(ok, (expect, found))
+            self.assertTrue(note)
+
+    def test_an_unreadable_output_is_not_a_pass(self):
+        """Not being able to read the file you are about to ship is not a pass."""
+        ok, why = self._matches(expect=False, found=None, fail="ffprobe died")
+        self.assertFalse(ok)
+        self.assertIn("cannot verify", why)
+
+    def test_the_check_is_skipped_only_when_the_caller_asks_for_no_opinion(self):
+        """None keeps every caller that never read the source's metadata working, and must not be
+        confused with False, which is a positive claim that there is none."""
+        self.assertEqual(render._mastering_matches("/x.mkv", None, ffprobe="/no/such"), (True, ""))
+
+    def _matches(self, expect, found, fail=""):
+        """_mastering_matches with source_mastering stubbed, so nothing here runs ffprobe."""
+        real = render.source_mastering
+        render.source_mastering = lambda path, ffprobe=None: (found, None, fail)
+        try:
+            return render._mastering_matches("/x.mkv", expect)
+        finally:
+            render.source_mastering = real
 
 
 class MuxTests(unittest.TestCase):
@@ -577,12 +716,15 @@ class DvAllowListTests(unittest.TestCase):
 
     def test_the_encoder_omits_both_dolby_vision_flags_without_an_rpu(self):
         """Passing the profile with no RPU would ship a file that CLAIMS Dolby Vision and carries
-        none, which is worse than either."""
+        none, which is worse than either.
+
+        The --master-display assertion that used to be on this test has moved to
+        MasteringMetadataTests, because the answer changed: it is now omitted too, on exactly the
+        argument in this docstring."""
         import render
         cmd = render.build_x265_command("x265", None, "out.hevc", 72)
         self.assertNotIn("--dolby-vision-profile", cmd)
         self.assertNotIn("--dolby-vision-rpu", cmd)
-        self.assertIn("--master-display", cmd)
         self.assertIn("smpte2084", cmd)
 
     def test_the_encoder_still_carries_them_with_an_rpu(self):
