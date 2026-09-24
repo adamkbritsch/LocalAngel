@@ -206,5 +206,78 @@ class PersistenceTests(unittest.TestCase):
         self.assertIn("os.replace", inspect.getsource(linearhead.save))
 
 
+
+class GroupedFoldTests(unittest.TestCase):
+    """Holding out whole FILMS is the only split that answers the question being asked. A random
+    frame split lets a probe score near-perfectly by learning which film a frame came from."""
+
+    def test_no_group_is_split_across_folds(self):
+        groups = ["a"] * 10 + ["b"] * 10 + ["c"] * 5
+        folds = linearhead.grouped_folds(groups, 3)
+        for f in folds:
+            self.assertLessEqual(len({groups[i] for i in f}), len(set(groups)))
+        # every group lives in exactly one fold
+        where = {}
+        for fi, f in enumerate(folds):
+            for i in f:
+                where.setdefault(groups[i], set()).add(fi)
+        for g, fs in where.items():
+            self.assertEqual(len(fs), 1, "group %s was split across folds %s" % (g, fs))
+
+    def test_every_row_is_used_exactly_once(self):
+        groups = ["a", "b", "c", "a", "b", "c", "d"]
+        flat = sorted(i for f in linearhead.grouped_folds(groups, 3) for i in f)
+        self.assertEqual(flat, list(range(len(groups))))
+
+    def test_folds_are_deterministic(self):
+        groups = ["x", "y", "z", "x", "y"]
+        self.assertEqual(linearhead.grouped_folds(groups, 2),
+                         linearhead.grouped_folds(groups, 2))
+
+    def test_a_single_group_puts_everything_in_one_fold(self):
+        folds = linearhead.grouped_folds(["only"] * 6, 3)
+        self.assertEqual(sorted(len(f) for f in folds), [0, 0, 6])
+
+    def test_grouped_validation_names_what_it_held_out(self):
+        """A reader has to see WHICH films the number was measured against: an AUC from a fold that
+        held out only clean titles is not the same claim as one from a mixed fold."""
+        X, y = _separable(n=40)
+        groups = ["film%d" % (i % 4) for i in range(40)]
+        mean, per, held = linearhead.grouped_cross_val_auc(X, y, groups, k=2)
+        self.assertEqual(len(per), 2)
+        self.assertEqual(len(held), 2)
+        self.assertTrue(all(isinstance(h, list) for h in held))
+        self.assertEqual(sorted(g for h in held for g in h),
+                         ["film0", "film1", "film2", "film3"])
+
+    def test_a_fold_whose_test_side_has_one_class_is_none(self):
+        X, y = _separable(n=20)
+        y[:] = 0.0
+        y[:5] = 1.0                       # all positives in the first group
+        groups = ["a"] * 10 + ["b"] * 10
+        mean, per, _held = linearhead.grouped_cross_val_auc(X, y, groups, k=2)
+        self.assertIn(None, per)
+
+    def test_a_grouped_split_scores_lower_than_a_random_one_when_the_signal_is_the_group(self):
+        """The demonstration. Features that encode only WHICH group a row came from give a perfect
+        random-split AUC and chance-level grouped AUC — which is exactly the trap."""
+        d = 8
+        rows, y, groups = [], [], []
+        for g in range(4):
+            for _ in range(12):
+                v = np.zeros(d)
+                v[g] = 1.0                      # the feature IS the group identity
+                rows.append(v)
+                y.append(1.0 if g < 2 else 0.0)  # label correlates with group, not with anything else
+                groups.append("g%d" % g)
+        X = np.vstack(rows)
+        y = np.array(y)
+        random_auc, _per = linearhead.cross_val_auc(X, y, k=4)
+        grouped_auc, _p, _h = linearhead.grouped_cross_val_auc(X, y, groups, k=4)
+        self.assertGreater(random_auc, 0.9)
+        self.assertTrue(grouped_auc is None or grouped_auc < 0.7,
+                        "grouped AUC %s should expose a group-identity shortcut" % grouped_auc)
+
+
 if __name__ == "__main__":
     unittest.main()

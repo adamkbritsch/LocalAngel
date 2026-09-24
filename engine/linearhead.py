@@ -143,6 +143,53 @@ def folds(n, k=FOLDS):
     return [[i for i in range(n) if i % k == f] for f in range(int(k))]
 
 
+def grouped_folds(groups, k=FOLDS):
+    """PURE. k folds that never split a GROUP across train and test.
+
+    THIS IS THE DIFFERENCE BETWEEN A MEASUREMENT AND A FLATTERING NUMBER, and it is the single most
+    important line in this file. When the groups are films and the rows are frames, a random frame
+    split puts frames from the same film on both sides — so a probe can score near-perfectly by
+    learning "this is Cast Away" and have learnt nothing that transfers to a film it has not seen.
+    Holding out whole films is the only split that answers the question actually being asked.
+
+    Groups are assigned to folds by their first appearance, round-robin, which is deterministic — the
+    same data yields the same folds on every run, so two measurements are comparable."""
+    order, seen = [], set()
+    for g in groups:
+        if g not in seen:
+            seen.add(g)
+            order.append(g)
+    assign = {g: i % int(k) for i, g in enumerate(order)}
+    out = [[] for _ in range(int(k))]
+    for i, g in enumerate(groups):
+        out[assign[g]].append(i)
+    return out
+
+
+def grouped_cross_val_auc(X, y, groups, k=FOLDS, l2=L2, iters=ITERS, lr=LR):
+    """PURE (deterministic). (mean_auc, per_fold, held_out) with whole groups held out.
+
+    `held_out` names the groups in each fold, because a reader has to be able to see WHICH films the
+    number was measured against — an AUC from a fold that happened to hold out only clean titles is
+    not the same claim as one from a mixed fold."""
+    X = np.asarray(X, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64).reshape(-1)
+    folds_ = grouped_folds(groups, k)
+    per, held = [], []
+    for test in folds_:
+        names = sorted({groups[i] for i in test})
+        held.append(names)
+        train = [i for i in range(len(y)) if i not in set(test)]
+        if not train or not test or len(set(y[train].tolist())) < 2 \
+                or len(set(y[test].tolist())) < 2:
+            per.append(None)
+            continue
+        h = fit(X[train], y[train], l2, iters, lr)
+        per.append(auc(score(h, X[test]), y[test]))
+    good = [a for a in per if a is not None]
+    return (float(sum(good) / len(good)) if good else None), per, held
+
+
 def cross_val_auc(X, y, k=FOLDS, l2=L2, iters=ITERS, lr=LR):
     """PURE (deterministic). (mean_auc, per_fold). None where a fold has one class only."""
     X = np.asarray(X, dtype=np.float64)
