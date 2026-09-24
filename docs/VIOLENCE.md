@@ -26,6 +26,8 @@ violence path is **wired end to end** and has been since it was written:
 | The Pass 1 stage that runs all of it | `engine/pass1.py`, the "violence and sexual content" block | done |
 | The gate that refuses to save a probe below 0.70 cross-validated AUC | `engine/train_probe.py` | done |
 | Ground truth, partial-by-design, with examined spans | `engine/truth.py` | done |
+| The mute rule for a masked violent moment | `engine/pairing.py` | done |
+| Which speakers a panned event lives in | `channels.loudest_channels`, `channels.measure_channels` | done, unwired |
 | Labelled frames for any concept | — | **missing** |
 
 Pass 1 prints `probes: none trained yet — violence and sexual content not scored` and contributes
@@ -35,6 +37,15 @@ UCF-Crime against a 50.00 chance line** and 17.83 AP on XD-Violence, while looki
 
 **So the missing input is not code. It is a few hundred frames of Adam's own library, labelled by
 eye, and a way to find which frames to put in front of him.** Everything below is about that.
+
+The audio half is further along than it looks, and worth knowing before designing anything new.
+`pairing.py` already implements the whole mute rule for a violent moment — nothing is muted on audio
+evidence alone, a masked moment becomes mute-eligible only when over 80% of the picture is gone (or it
+is a sex scene), and inside an eligible moment only the EVENT windows are muted, so a gunshot takes two
+to four seconds and the scene keeps its dialogue. `pass2` calls it. And `channels.loudest_channels` and
+`channels.measure_channels` exist for exactly the case a panned event needs — "a gunshot is not
+confined to one speaker the way dialogue is" — measuring per-channel RMS and taking everything within
+6 dB of the peak. They are called by nothing today only because no concept ships.
 
 ## 2. Why it has stayed inert: the cold-start circle, and one recorded failure
 
@@ -212,6 +223,19 @@ are needed before the first run, and the first is a defect rather than an improv
    those crops puts the wound at a usable size. This is the single change most likely to decide
    whether a gore probe works at all — and note it changes what a positive *means*: a crop label says
    "this person is bleeding", which is a better-posed question than "this frame contains blood".
+
+   **It is not free, and the reason is worth checking before planning around it.** A detection row
+   written by `worker/lib/run_detect.py` carries its `tier` and a frame-normalised `box`, but **not the
+   person rectangle Vision found** — so the crops cannot be reconstructed from what is on disk. Either
+   Vision re-runs over the sampled frames (measured at 57 fps at 4K, so a few minutes a film) or Pass 1
+   starts persisting the rectangles, which is a small change in the worker and its report. Re-running
+   is the cheaper first move because it needs no pipeline change and the answer is wanted once.
+
+   And a person crop is a proxy, not the thing: gore on a body is inside it, gore on a wall or a floor
+   or a severed limb is not. Expect it to improve the common case and to miss the rest, which is an
+   argument for scoring **both** the crops and the whole frame rather than replacing one with the
+   other — the same shape `persons.py` already uses for nudity, where crop detections are MERGED with
+   the whole-frame pass rather than substituted for it.
 
 ### Stage D — only if A and B fail: a text-aligned embedder for ranking
 
