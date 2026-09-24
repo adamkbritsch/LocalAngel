@@ -54,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         w.delegate = self
         // Deliberately NO setFrameAutosaveName: a fixed-size appliance window should open in the
         // same place every time rather than wherever it was last dragged.
-        centreOnScreen(w)
+        Self.centreOnScreen(w)
         w.makeKeyAndOrderFront(nil)
         window = w
 
@@ -74,12 +74,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     /// Splits the difference between literal centre and where a window actually looks centred.
-    private func centreOnScreen(_ w: NSWindow) {
-        guard let screen = NSScreen.main else { return }
-        let v = screen.visibleFrame
-        let x = v.minX + (v.width - w.frame.width) / 2
-        let y = v.minY + (v.height - w.frame.height) * 0.58
-        w.setFrameOrigin(NSPoint(x: x, y: y))
+    ///
+    /// VISIONARY'S EXACT RULE, and the fork had quietly drifted from it. Centring in the VISIBLE
+    /// frame alone puts a window optically high, because the visible frame is the screen minus a
+    /// short menu bar at the top and a tall Dock at the bottom — on this machine 33 pt against 64 —
+    /// so its midpoint sits above the screen's own. Centring in the literal screen frame instead
+    /// ignores both and sits low. The average of the two is what actually reads as centred, and it
+    /// is why Visionary's window sits a little below where a naive centre would put it.
+    ///
+    /// The fork had substituted a single 0.58 factor against the visible frame, which is the same
+    /// idea aimed the wrong way: at 1080x880 here it landed the window 19 pt HIGHER than Visionary's
+    /// rule, not lower. `w.screen ?? NSScreen.main` rather than NSScreen.main alone, so a window
+    /// already on the second display is centred on THAT one.
+    static func centreOnScreen(_ w: NSWindow) {
+        guard let sc = w.screen ?? NSScreen.main else { return }
+        let f = w.frame
+        let literal = NSPoint(x: sc.frame.midX - f.width / 2,
+                              y: sc.frame.midY - f.height / 2)
+        let usable = NSPoint(x: sc.visibleFrame.midX - f.width / 2,
+                             y: sc.visibleFrame.midY - f.height / 2)
+        w.setFrameOrigin(NSPoint(x: ((literal.x + usable.x) / 2).rounded(),
+                                 y: ((literal.y + usable.y) / 2).rounded()))
     }
 
     // MARK: - engine
@@ -121,6 +136,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         sender.miniaturize(nil)          // appliance behaviour: close means hide
         return false
+    }
+
+    /// Clicking the Dock icon of a minimised appliance brings the window back — CENTRED again,
+    /// as Visionary does it. Without this handler the app had no reopen path of its own at all and
+    /// the window came back wherever it had been left. It matters more here than in Visionary:
+    /// close and Cmd-Q both minimise, so the Dock icon is the ordinary way back in, and that is
+    /// precisely the "opening the app" moment the frame cover exists for.
+    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            if let w = window { Self.centreOnScreen(w) }
+            window?.makeKeyAndOrderFront(nil)
+            window?.deminiaturize(nil)
+        }
+        return true
     }
 
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
