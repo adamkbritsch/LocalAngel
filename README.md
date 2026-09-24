@@ -22,7 +22,7 @@ Being specific, because a content filter that overstates itself is worse than on
 |---|---|
 | **Nudity** | Working, calibrated against the whole library. One label masks; see below. |
 | **Language** | Working. Five categories, per-speaker muting, reverent deity terms distinguished from exclamatory ones. |
-| **Violence** | **Not working.** The architecture is in place and no probe has been trained. `pass1` says so out loud. |
+| **Violence** | **Not working.** The architecture is in place and no probe has been trained — the missing input is labelled frames, not code. `pass1` says so out loud. `docs/VIOLENCE.md` is the design, the costs and the kill criteria. |
 | **Sexual content without nudity** | Same as violence: implemented, untrained. |
 
 ### The nudity calibration, stated plainly
@@ -161,6 +161,8 @@ python3 engine/batch.py                           # what a real batch cost, per 
 python3 engine/calibrate.py                       # per-label floors from scanned sets
 python3 engine/floors.py                          # what the judged detections say, both postures
 python3 engine/adjudicate.py                      # MCP server: let an AI work the review queue
+python3 engine/verify.py sheet <scan-dir>         # contact sheets of what fired, to judge by eye
+python3 engine/verify.py record <sheet.jpg> --true 3,7   # and the verdicts, into the judged store
 ```
 
 `regroup` exists because changing a threshold must never re-run inference. It refuses to write if
