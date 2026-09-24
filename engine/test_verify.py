@@ -1,0 +1,233 @@
+"""Contact sheets and the label store. These are the only non-weak labels in the pipeline, so the
+identity that carries them has to survive a re-scan."""
+
+import json
+import os
+import tempfile
+import unittest
+
+import verify
+
+
+def det(frame, label="FEMALE_BREAST_EXPOSED", score=0.5, box=(0.1, 0.2, 0.3, 0.4)):
+    return {"frame": frame, "label": label, "score": score, "box": list(box)}
+
+
+class IdentityTests(unittest.TestCase):
+    def test_the_id_is_not_a_list_position(self):
+        """An index is only meaningful against the exact detections.json that produced the sheet."""
+        a, b = det(10), det(20)
+        self.assertNotEqual(verify.detection_id("s", a), verify.detection_id("s", b))
+
+    def test_the_id_survives_floating_point_noise_from_a_rescan(self):
+        """A re-scan at the same settings reproduces coordinates to noise, not bit-exactly. An
+        identity that changes under a re-scan silently re-points every verdict at a different box."""
+        a = det(10, box=(0.100000, 0.200000, 0.300000, 0.400000))
+        b = det(10, box=(0.1000004, 0.1999996, 0.3000002, 0.3999998))
+        self.assertEqual(verify.detection_id("s", a), verify.detection_id("s", b))
+
+    def test_a_real_box_move_changes_the_id(self):
+        self.assertNotEqual(verify.detection_id("s", det(10, box=(0.10, 0.2, 0.3, 0.4))),
+                            verify.detection_id("s", det(10, box=(0.15, 0.2, 0.3, 0.4))))
+
+    def test_the_same_box_in_two_films_is_two_detections(self):
+        self.assertNotEqual(verify.detection_id("pos_a", det(10)), verify.detection_id("pos_b", det(10)))
+
+    def test_the_label_is_part_of_the_identity(self):
+        self.assertNotEqual(verify.detection_id("s", det(10, label="BUTTOCKS_EXPOSED")),
+                            verify.detection_id("s", det(10, label="ANUS_EXPOSED")))
+
+
+class CandidateSpreadTests(unittest.TestCase):
+    def test_consecutive_frames_of_one_shot_are_not_twelve_judgements(self):
+        """The top scores in a title are routinely consecutive sampled frames of one shot: one
+        judgement repeated, which teaches a veto nothing and wastes the whole sheet."""
+        dets = [det(f, score=0.9 - f * 0.001) for f in range(0, 120, 12)]      # one 10-frame shot
+        dets += [det(5000, score=0.4), det(9000, score=0.35)]
+        got = verify.candidates(dets, "FEMALE_BREAST_EXPOSED", per_label=4, min_frame_gap=48)
+        frames = sorted(d["frame"] for d in got)
+        self.assertTrue(all(b - a >= 48 for a, b in zip(frames, frames[1:])), frames)
+
+    def test_it_still_prefers_the_higher_score_within_the_spread(self):
+        dets = [det(0, score=0.3), det(1000, score=0.9), det(1001, score=0.95)]
+        got = verify.candidates(dets, "FEMALE_BREAST_EXPOSED", per_label=2, min_frame_gap=48)
+        self.assertEqual(sorted(d["frame"] for d in got), [0, 1001])
+
+    def test_a_sheet_is_filled_rather_than_left_half_empty(self):
+        """When the gap cannot be satisfied, a padded sheet beats a sparse one."""
+        dets = [det(f, score=0.9) for f in (0, 1, 2, 3, 4, 5)]
+        self.assertEqual(len(verify.candidates(dets, "FEMALE_BREAST_EXPOSED", 5, min_frame_gap=48)), 5)
+
+    def test_other_labels_are_not_on_this_sheet(self):
+        dets = [det(0), det(100, label="FACE_FEMALE"), det(200, label="MALE_GENITALIA_EXPOSED")]
+        got = verify.candidates(dets, "FEMALE_BREAST_EXPOSED", 10)
+        self.assertEqual([d["label"] for d in got], ["FEMALE_BREAST_EXPOSED"])
+
+    def test_the_min_score_filter_applies(self):
+        dets = [det(0, score=0.2), det(100, score=0.8)]
+        self.assertEqual(len(verify.candidates(dets, "FEMALE_BREAST_EXPOSED", 10, min_score=0.5)), 1)
+
+    def test_no_detections_is_an_empty_list_not_an_exception(self):
+        self.assertEqual(verify.candidates([], "X", 5), [])
+        self.assertEqual(verify.candidates(None, "X", 5), [])
+
+
+class CropRectTests(unittest.TestCase):
+    def test_context_is_added_on_every_edge(self):
+        """Swim shorts and their absence differ mostly OUTSIDE the box, so a tight crop is ambiguous
+        exactly where the judgement matters."""
+        l, t, r, b = verify.crop_rect([0.4, 0.4, 0.1, 0.1], 1000, 1000, margin=0.5)
+        self.assertLess(l, 400)
+        self.assertGreater(r, 500)
+
+    def test_a_tall_thin_box_gains_real_width(self):
+        """Padding by the LARGER side, so a sliver does not stay a sliver."""
+        l, t, r, b = verify.crop_rect([0.5, 0.2, 0.01, 0.4], 1000, 1000, margin=0.5)
+        self.assertGreaterEqual(r - l, 200)
+
+    def test_it_is_clamped_to_the_frame(self):
+        l, t, r, b = verify.crop_rect([0.0, 0.0, 0.1, 0.1], 500, 400, margin=2.0)
+        self.assertEqual((l, t), (0, 0))
+        self.assertLessEqual(r, 500)
+        self.assertLessEqual(b, 400)
+
+    def test_a_degenerate_box_still_crops_something(self):
+        """A box of a few pixels crops to nothing and the cell arrives blank with no indication why."""
+        l, t, r, b = verify.crop_rect([0.5, 0.5, 0.0, 0.0], 100, 100, margin=0.0)
+        self.assertGreaterEqual(r - l, 8)
+        self.assertGreaterEqual(b - t, 8)
+
+    def test_a_box_at_the_far_edge_does_not_invert(self):
+        l, t, r, b = verify.crop_rect([1.0, 1.0, 0.0, 0.0], 100, 100, margin=0.0)
+        self.assertLess(l, r)
+        self.assertLess(t, b)
+
+
+class GridTests(unittest.TestCase):
+    def test_shapes(self):
+        self.assertEqual(verify.grid_shape(16, 4), (4, 4))
+        self.assertEqual(verify.grid_shape(6, 4), (4, 2))
+        self.assertEqual(verify.grid_shape(3, 4), (3, 1))
+        self.assertEqual(verify.grid_shape(0, 4), (1, 0))
+
+
+class SheetTests(unittest.TestCase):
+    def setUp(self):
+        from PIL import Image
+        self.dir = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.dir, "frames"))
+        for f in (0, 100, 200):
+            Image.new("RGB", (960, 540), (40, 60, 80)).save(
+                os.path.join(self.dir, "frames", "%d.jpg" % f))
+        with open(os.path.join(self.dir, "detections.json"), "w") as fh:
+            json.dump({"detections": [det(0, score=0.7), det(100, score=0.6), det(200, score=0.5)]},
+                      fh)
+
+    def test_it_writes_a_sheet_and_reports_one_cell_per_candidate(self):
+        out = os.path.join(self.dir, "sheet.jpg")
+        r = verify.build_sheet(self.dir, "pos_x", "FEMALE_BREAST_EXPOSED", out, per_label=9,
+                               min_frame_gap=1)
+        self.assertTrue(os.path.exists(out))
+        self.assertEqual(len(r["cells"]), 3)
+        self.assertEqual([c["index"] for c in r["cells"]], [1, 2, 3])
+
+    def test_cells_are_ordered_by_frame_so_the_sheet_reads_as_the_film_runs(self):
+        r = verify.build_sheet(self.dir, "pos_x", "FEMALE_BREAST_EXPOSED",
+                               os.path.join(self.dir, "s.jpg"), per_label=9, min_frame_gap=1)
+        self.assertEqual([c["frame"] for c in r["cells"]], [0, 100, 200])
+
+    def test_a_missing_frame_is_marked_not_skipped(self):
+        """Skipping would renumber every later cell against the verdicts already written down."""
+        with open(os.path.join(self.dir, "detections.json"), "w") as fh:
+            json.dump({"detections": [det(0), det(999)]}, fh)
+        r = verify.build_sheet(self.dir, "pos_x", "FEMALE_BREAST_EXPOSED",
+                               os.path.join(self.dir, "s.jpg"), per_label=9, min_frame_gap=1)
+        self.assertEqual(len(r["cells"]), 2)
+        self.assertIn("missing", r["why"])
+
+    def test_no_such_label_writes_nothing_and_says_why(self):
+        r = verify.build_sheet(self.dir, "pos_x", "ANUS_EXPOSED",
+                               os.path.join(self.dir, "s.jpg"))
+        self.assertIsNone(r["path"])
+        self.assertIn("no ANUS_EXPOSED", r["why"])
+
+    def test_a_set_with_no_detections_file_is_reported_not_crashed(self):
+        r = verify.build_sheet(tempfile.mkdtemp(), "pos_y", "FEMALE_BREAST_EXPOSED",
+                               os.path.join(self.dir, "s.jpg"))
+        self.assertIsNone(r["path"])
+        self.assertIn("no detections.json", r["why"])
+
+
+class StoreTests(unittest.TestCase):
+    CELLS = [{"index": 1, "id": "aaa", "frame": 0, "score": 0.7, "box": [0, 0, 1, 1]},
+             {"index": 2, "id": "bbb", "frame": 100, "score": 0.6, "box": [0, 0, 1, 1]},
+             {"index": 3, "id": "ccc", "frame": 200, "score": 0.5, "box": [0, 0, 1, 1]}]
+
+    def test_an_unjudged_index_is_absent_not_false(self):
+        """'Not judged' and 'judged not nudity' are different facts. Merging them would train the
+        veto to reject everything nobody got round to looking at."""
+        store, n, unknown = verify.record({}, "pos_x", "FEMALE_BREAST_EXPOSED", self.CELLS,
+                                          {1: True, 3: False})
+        self.assertEqual(n, 2)
+        self.assertEqual(set(store), {"aaa", "ccc"})
+        self.assertNotIn("bbb", store)
+
+    def test_an_index_off_the_sheet_is_reported_rather_than_invented(self):
+        store, n, unknown = verify.record({}, "pos_x", "L", self.CELLS, {1: True, 99: True})
+        self.assertEqual(unknown, [99])
+        self.assertEqual(n, 1)
+
+    def test_a_later_pass_overrides_an_earlier_verdict_on_the_same_box(self):
+        store, _, _ = verify.record({}, "pos_x", "L", self.CELLS, {1: True})
+        store, _, _ = verify.record(store, "pos_x", "L", self.CELLS, {1: False})
+        self.assertFalse(store["aaa"]["true"])
+
+    def test_it_round_trips_through_disk(self):
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "labels.json")
+        store, _, _ = verify.record({}, "pos_x", "L", self.CELLS, {1: True, 2: False})
+        verify.save_labels(p, store)
+        self.assertEqual(verify.load_labels(p), store)
+
+    def test_a_missing_or_corrupt_store_loads_empty_rather_than_raising(self):
+        """A pass that dies because its own output file is half-written would lose every judgement
+        made before it."""
+        d = tempfile.mkdtemp()
+        self.assertEqual(verify.load_labels(os.path.join(d, "nope.json")), {})
+        bad = os.path.join(d, "bad.json")
+        open(bad, "w").write("{not json")
+        self.assertEqual(verify.load_labels(bad), {})
+
+    def test_the_save_is_atomic(self):
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "labels.json")
+        verify.save_labels(p, {"aaa": {"true": True}})
+        self.assertFalse(os.path.exists(p + ".part"))
+
+    def test_label_rows_are_the_only_non_weak_labels_in_the_pipeline(self):
+        store = {"a": {"true": True, "label": "L1"}, "b": {"true": False, "label": "L1"},
+                 "c": {"true": True, "label": "L2"}}
+        self.assertEqual(verify.label_rows(store, "L1"), [("a", 1), ("b", 0)])
+        self.assertEqual(len(verify.label_rows(store)), 3)
+
+
+class CoverageTests(unittest.TestCase):
+    def test_it_reports_set_count_because_400_judgements_over_4_films_do_not_generalise(self):
+        store = {}
+        for i in range(6):
+            store["id%d" % i] = {"true": i % 2 == 0, "label": "FEMALE_BREAST_EXPOSED",
+                                 "set": "pos_a" if i < 5 else "pos_b"}
+        cov = verify.coverage(store, ["pos_a", "pos_b", "pos_c"])
+        self.assertEqual(cov["FEMALE_BREAST_EXPOSED"]["sets"], 2)
+        self.assertEqual(cov["FEMALE_BREAST_EXPOSED"]["true"], 3)
+        self.assertEqual(cov["FEMALE_BREAST_EXPOSED"]["false"], 3)
+        self.assertEqual(cov["_sets_available"], 3)
+
+    def test_an_unjudged_label_reports_zero_rather_than_being_absent(self):
+        cov = verify.coverage({}, [])
+        for lab in verify.JUDGED_LABELS:
+            self.assertEqual(cov[lab], {"sets": 0, "true": 0, "false": 0})
+
+
+if __name__ == "__main__":
+    unittest.main()
