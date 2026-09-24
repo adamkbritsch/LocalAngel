@@ -89,6 +89,32 @@ class TestDecision(_Maps):
         sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
         self.assertEqual(sm["moments"][0]["decision"], "pending")
 
+    def test_pending_clears_a_decision(self):
+        """The review screen's U key. It had never worked: `pending` fits no category, so the
+        inert-decision gate refused it every time and a misplaced keystroke on one moment could
+        only be undone by the bulk undo, which does not cover single decisions."""
+        server.apply_decision("fp1", "black_box", moment_id="m0")
+        ok, why, n = server.apply_decision("fp1", "pending", moment_id="m0")
+        self.assertTrue(ok, why)
+        self.assertEqual(n, 1)
+        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
+        self.assertEqual(sm["moments"][0]["decision"], "pending")
+        self.assertIsNone(sm["moments"][0]["decision_source"])
+
+    def test_clearing_an_undecided_moment_says_so_instead_of_writing(self):
+        ok, why, n = server.apply_decision("fp1", "pending", moment_id="m0")
+        self.assertFalse(ok)
+        self.assertEqual(n, 0)
+        self.assertIn("already undecided", why)
+
+    def test_pending_by_label_clears_every_match(self):
+        server.apply_decision("fp1", "mute", label="deity", scope="label")
+        ok, _why, n = server.apply_decision("fp1", "pending", label="deity", scope="label")
+        self.assertTrue(ok)
+        self.assertEqual(n, 2)
+        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
+        self.assertTrue(all(m["decision"] == "pending" for m in sm["moments"] if m.get("label") == "deity"))
+
     def test_an_unknown_decision_is_refused(self):
         """A typo'd action must not be written into the map as if it were real."""
         ok, why, _n = server.apply_decision("fp1", "obliterate", moment_id="m0")

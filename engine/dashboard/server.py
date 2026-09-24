@@ -357,6 +357,19 @@ def apply_decision(fingerprint, decision, moment_id=None, label=None, scope=None
             # Language tab's keys indexed the visual list, so silencing a word wrote a mute onto a
             # nudity moment instead (found 2026-09-23). Validating the decision against the
             # MOMENT's category, here, means the fix does not depend on every client being correct.
+            # `pending` CLEARS. It is not an action the category has to support — it is the
+            # absence of one — and running it through decision_fits refused it for every category,
+            # so the review screen's U key (DecisionKind.pending) had never once worked and a
+            # misplaced keystroke on one moment could only be undone by the bulk undo, which does
+            # not cover single decisions (found 2026-09-24 while reverting exactly such a
+            # keystroke). Clearing a profile pre-decision is allowed too: "I want to look at this
+            # one myself" is the whole point of having a review.
+            if decision == "pending":
+                if (m.get("decision") or "pending") != "pending":
+                    m["decision"] = "pending"
+                    m["decision_source"] = None
+                    changed += 1
+                continue
             if not segmap.decision_fits(m.get("category"), decision):
                 rejected.append(m.get("id"))
                 continue
@@ -365,6 +378,8 @@ def apply_decision(fingerprint, decision, moment_id=None, label=None, scope=None
             changed += 1
         if changed:
             segmap.save(sm, path)
+    if decision == "pending" and not changed:
+        return False, "nothing to clear — those moment(s) are already undecided", 0
     if rejected and not changed:
         return False, ("%r does nothing for those moment(s) — refused rather than written, because "
                        "a decision that renders nothing reads in review as one that was made"
