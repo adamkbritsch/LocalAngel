@@ -273,5 +273,59 @@ class BucketingTests(unittest.TestCase):
         self.assertEqual(out[0]["bucket"], "high_confidence")
 
 
+
+class VetoTests(unittest.TestCase):
+    """The veto's contract is deliberately weak, and these tests are mostly about what it must NOT
+    be allowed to do."""
+
+    def _m(self, mid, frames, label="FEMALE_BREAST_EXPOSED"):
+        return {"id": mid, "category": "nudity", "label": label, "start_frame": 100,
+                "end_frame": 200, "severity": 4, "confidence": 0.8, "bucket": "review",
+                "frames": frames, "suggested_decision": "black_box"}
+
+    def test_a_veto_never_removes_a_moment(self):
+        """A veto trained on weak labels will be wrong sometimes. One that deletes detections turns
+        its own errors into MISSES; one that changes a default turns them into a keystroke."""
+        ms = [self._m("a", [100, 112, 124])]
+        out = moments.apply_veto(ms, {100: 0.01, 112: 0.02, 124: 0.01})
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["bucket"], "review", "it must still gate")
+
+    def test_a_vetoed_moment_opens_dismissed_and_says_why(self):
+        ms = [self._m("a", [100, 112, 124])]
+        moments.apply_veto(ms, {100: 0.05, 112: 0.10, 124: 0.02})
+        self.assertEqual(ms[0]["suggested_decision"], "doesnt_count")
+        self.assertIn("still yours to override", ms[0]["veto"]["verdict"])
+
+    def test_a_confident_moment_keeps_its_suggestion(self):
+        ms = [self._m("a", [100, 112])]
+        moments.apply_veto(ms, {100: 0.9, 112: 0.8})
+        self.assertEqual(ms[0]["suggested_decision"], "black_box")
+        self.assertEqual(ms[0]["veto"]["verdict"], "looks real")
+
+    def test_it_uses_the_MEDIAN_so_one_frame_cannot_decide(self):
+        """One confident frame should not rescue a moment and one uncertain frame should not condemn
+        it."""
+        ms = [self._m("a", [1, 2, 3, 4, 5])]
+        moments.apply_veto(ms, {1: 0.01, 2: 0.02, 3: 0.03, 4: 0.04, 5: 0.99})
+        self.assertEqual(ms[0]["suggested_decision"], "doesnt_count")
+        ms = [self._m("b", [1, 2, 3, 4, 5])]
+        moments.apply_veto(ms, {1: 0.99, 2: 0.9, 3: 0.8, 4: 0.7, 5: 0.01})
+        self.assertEqual(ms[0]["suggested_decision"], "black_box")
+
+    def test_a_moment_with_no_scored_frames_is_untouched(self):
+        ms = [self._m("a", [100, 112])]
+        moments.apply_veto(ms, {9999: 0.01})
+        self.assertNotIn("veto", ms[0])
+        self.assertEqual(ms[0]["suggested_decision"], "black_box")
+
+    def test_the_score_is_recorded_even_when_it_does_not_veto(self):
+        """The card should be able to say what the probe thought, whichever way it went."""
+        ms = [self._m("a", [100])]
+        moments.apply_veto(ms, {100: 0.72})
+        self.assertAlmostEqual(ms[0]["veto"]["score"], 0.72, places=4)
+        self.assertEqual(ms[0]["veto"]["frames"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

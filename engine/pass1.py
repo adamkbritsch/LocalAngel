@@ -215,6 +215,40 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                 for d in doc.get("detections") or []]
         vis = moments_mod.group_detections(dets, shot_list, stride, tier)
         vis = moments_mod.merge_same_shot_labels(vis, tier=tier)
+        # --- the veto, if one has been trained and proved itself on held-out FILMS -------------
+        # It can only change what a card opens showing. See moments.apply_veto for why the contract
+        # is deliberately weaker than suppression.
+        heads_dir = os.path.expanduser("~/.discretion/heads")
+        labels_present = sorted({m.get("label") for m in vis if m.get("label")})
+        vetoes = {}
+        for lb in labels_present:
+            hp = os.path.join(heads_dir, "veto.%s.r%d.json" % (lb, embed_revision))
+            if os.path.exists(hp):
+                head, hwhy = linearhead.load(hp)
+                if head:
+                    vetoes[lb] = head
+                else:
+                    _say("veto: %s head unusable — %s" % (lb, hwhy))
+        if vetoes:
+            npz = os.path.join(out_dir, "embeddings.npz")
+            eok, ewhy = (True, npz) if os.path.exists(npz) else \
+                worker.run_embed(fdir, npz, embed_revision)
+            if not eok:
+                _say("veto: embedding failed (%s) — suggestions left as the detector had them" % ewhy)
+            else:
+                import train_probe
+                V, eframes = train_probe.load_embeddings(npz)
+                applied = {}
+                for lb, head in vetoes.items():
+                    scores = linearhead.score(head, V)
+                    by_frame = {int(f): float(s) for f, s in zip(eframes, scores)}
+                    subset = [m for m in vis if m.get("label") == lb]
+                    moments_mod.apply_veto(subset, by_frame)
+                    applied[lb] = sum(1 for m in subset
+                                      if m.get("suggested_decision") == "doesnt_count")
+                report["stages"]["veto"] = {"labels": sorted(vetoes), "pre_dismissed": applied}
+                _say("veto: %s" % ", ".join("%s pre-dismissed %d" % (k, v)
+                                            for k, v in sorted(applied.items())))
         new_moments += vis
         report["stages"]["detect"] = {"seconds": round(time.time() - t0, 1),
                                       "raw_detections": len(dets), "moments": len(vis),

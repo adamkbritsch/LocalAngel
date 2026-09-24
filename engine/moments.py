@@ -235,6 +235,48 @@ def merge_same_shot_labels(moments, min_iou=0.6, tier="PG"):
     return sorted(out, key=lambda m: (m["start_frame"], m["label"]))
 
 
+# A veto score below this means the probe thinks the flagged frame is clothed.
+VETO_THRESHOLD = 0.35
+
+
+def apply_veto(moments, veto_by_frame, threshold=VETO_THRESHOLD):
+    """Mutates. Let a trained veto change what a card OPENS SHOWING — never whether it exists.
+
+    THE CONTRACT IS DELIBERATELY WEAK, and that is the whole reason this is safe to ship. A vetoed
+    moment is still created, still reaches review, and still gates. All that changes is its
+    `suggested_decision`, which becomes `doesnt_count`, and a `veto` field recording why.
+
+    Suppression was the obvious design and it is the wrong one. The veto is trained on weak labels —
+    certain negatives from clean titles, noisy positives from films that contain nudity somewhere —
+    so it will be wrong sometimes, and a veto that deletes detections converts its own errors into
+    MISSES. A veto that only changes a default converts them into one extra keystroke. Given that a
+    false positive costs a keystroke and a miss costs the whole point of the tool, there is no
+    version of this worth the stronger contract.
+
+    What it buys is still almost everything: the measured false positives arrive pre-dismissed, so
+    the review queue is the same length but nearly all of it is confirmable at a glance.
+
+    `veto_by_frame` is {source_frame: probability_it_is_real}. A moment is vetoed when the MEDIAN of
+    its own frames' scores is below the threshold — median, not mean, because one confident frame
+    should not rescue a moment and one uncertain frame should not condemn it."""
+    for m in moments or []:
+        frames = [int(f) for f in (m.get("frames") or [])]
+        scores = [veto_by_frame[f] for f in frames if f in veto_by_frame]
+        if not scores:
+            continue
+        scores.sort()
+        median = scores[len(scores) // 2] if len(scores) % 2 else \
+            0.5 * (scores[len(scores) // 2 - 1] + scores[len(scores) // 2])
+        m["veto"] = {"score": round(float(median), 4), "frames": len(scores),
+                     "threshold": float(threshold)}
+        if median < threshold:
+            m["suggested_decision"] = "doesnt_count"
+            m["veto"]["verdict"] = "looks clothed — opens dismissed, still yours to override"
+        else:
+            m["veto"]["verdict"] = "looks real"
+    return moments
+
+
 def language_moments(flagged, rate, shots, stride=1):
     """PURE. Lexicon hits -> language moments, one per flagged word.
 
