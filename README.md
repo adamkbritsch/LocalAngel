@@ -126,6 +126,31 @@ The queue is five films. That is a constant, not a setting.
   found *nothing*, which is the only way a missed region is ever caught — so empty stretches are
   drawn as holes in a solid line, and option-clicking one adds a moment by hand.
 
+### Letting an AI work the queue
+
+The point of the review step is that somebody decides. It does not have to be a person looking at
+explicit material: `engine/adjudicate.py` is an MCP server that exposes the same queue to a
+vision-capable AI client. It lists films, lists a film's pending moments as data with no pictures so a
+client can plan cheaply, returns one moment's evidence as the detected region **cropped with context**
+(more useful to judge than a 640-pixel-wide whole frame, and it exposes less), and records one
+decision at a time with a stated reason.
+
+Three properties of it are load-bearing:
+
+- **It is not a second write path.** Decisions are POSTed to the running engine on loopback, the same
+  route the app uses, because the engine holds the lock that serialises read-modify-write on a segment
+  map. A second process writing the same files would lose whichever update landed first — while Adam
+  reviews in the app, which is exactly when an adjudicator runs.
+- **`unsure` is a first-class answer** and it writes no decision: the moment stays pending, so the
+  render stays blocked until a human looks. A forced binary produces confident wrong answers.
+- **There is no tool that submits a film.** An AI can answer every card and report that nothing is
+  left. Submit stays a human action.
+
+Decisions it records carry `decision_source: "ai"` and an `adjudication` record with the reason, so a
+later reader can always tell a machine's verdict from Adam's. `docs/ADJUDICATION.md` is the
+copy-paste briefing that makes a fresh client competent at it — what the 18 labels mean, what each
+decision does downstream, and when to say it cannot tell.
+
 ### Command line
 
 ```
@@ -135,6 +160,7 @@ python3 engine/regroup.py <map> --work-dir <dir>  # re-derive from cache after a
 python3 engine/batch.py                           # what a real batch cost, per stage
 python3 engine/calibrate.py                       # per-label floors from scanned sets
 python3 engine/floors.py                          # what the judged detections say, both postures
+python3 engine/adjudicate.py                      # MCP server: let an AI work the review queue
 ```
 
 `regroup` exists because changing a threshold must never re-run inference. It refuses to write if

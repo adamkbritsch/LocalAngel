@@ -23,6 +23,12 @@ PREVIEW_PRE_S = 2.0
 PREVIEW_POST_S = 2.0
 BOX_THICKNESS = 3
 
+# How much context a crop keeps around the box, as a fraction of the box's LARGER side. 0.9 is
+# verify.MARGIN, and it is the same number for the same measured reason: a box tight around a body
+# part is genuinely ambiguous, because swim shorts and their absence differ mostly OUTSIDE the box.
+# Anything judging a region from a crop needs to see the person it belongs to.
+CROP_MARGIN = 0.9
+
 
 def nearest_sampled(frame, sampled):
     """PURE. The sampled frame closest to `frame`. `sampled` is the ascending [(frame, path)] list.
@@ -62,6 +68,62 @@ def filmstrip_frames(moment, sampled, count=FILMSTRIP_FRAMES):
     return picked
 
 
+def box_in_frame(box, width, height, active=None):
+    """PURE. One active-area box as (x, y, w, h) FRACTIONS OF THE WHOLE EXTRACTED FRAME.
+
+    Boxes in the segment map are normalised to the ACTIVE PICTURE AREA while every extracted JPEG is
+    the whole letterboxed frame, so anything that draws on one or cuts one out has to make this
+    conversion. It is a function rather than four lines repeated twice because two callers now have to
+    agree EXACTLY: the red outline a review card draws, and the crop the adjudication MCP cuts. If
+    they disagreed the crop would cut part of the outlined region away, and whoever judged the crop
+    would be judging a region they could not see — with no way to tell from the picture."""
+    x, y, w, h = box
+    if active:
+        aw, ah, ax, ay = active
+    else:
+        aw, ah, ax, ay = width, height, 0, 0
+    sw = float(width or aw or 1)
+    sh = float(height or ah or 1)
+    return ((ax + x * aw) / sw, (ay + y * ah) / sh, (w * aw) / sw, (h * ah) / sh)
+
+
+def crop_window(boxes, width, height, active=None, margin=CROP_MARGIN):
+    """PURE. (x, y, w, h) frame fractions: the union of `boxes`, grown by `margin`, clamped to the frame.
+
+    None when there are no boxes — a language moment has none, and cropping "nothing" to a default
+    region would show a confident picture of the wrong part of the frame.
+
+    Grown by a fraction of the LARGER side on every side, so a wide thin box does not end up with a
+    sliver of vertical context: the thing being judged is a person, and a person is taller than the box
+    around any one part of them."""
+    fr = [box_in_frame(b, width, height, active) for b in (boxes or []) if b]
+    if not fr:
+        return None
+    x0 = min(b[0] for b in fr)
+    y0 = min(b[1] for b in fr)
+    x1 = max(b[0] + b[2] for b in fr)
+    y1 = max(b[1] + b[3] for b in fr)
+    pad = float(margin) * max(x1 - x0, y1 - y0)
+    x0, y0 = max(0.0, x0 - pad), max(0.0, y0 - pad)
+    x1, y1 = min(1.0, x1 + pad), min(1.0, y1 + pad)
+    return (x0, y0, max(0.0, x1 - x0), max(0.0, y1 - y0))
+
+
+def build_crop_command(ffmpeg, src_jpeg, out_jpeg, window, quality=3):
+    """PURE. Cut one window out of an already-extracted JPEG. argv only, nothing runs here.
+
+    The geometry is emitted as iw/ih EXPRESSIONS for the same reason build_drawbox_filter does: the
+    only thing this is ever applied to is an extracted review JPEG whose pixel size depends on the
+    extraction settings, and absolute pixels from the source's 3840 would land off the canvas. The
+    fractions are clamped in Python rather than with min()/max() inside the filter string, because a
+    comma inside an ffmpeg filter argument has to be escaped and an unescaped one silently becomes a
+    second filter."""
+    x, y, w, h = window
+    vf = "crop=iw*%.6f:ih*%.6f:iw*%.6f:ih*%.6f" % (w, h, x, y)
+    return [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", src_jpeg,
+            "-vf", vf, "-frames:v", "1", "-q:v", str(int(quality)), out_jpeg]
+
+
 def build_drawbox_filter(boxes, width, height, active=None, thickness=BOX_THICKNESS):
     """PURE. An ffmpeg filter drawing each normalised box as an OUTLINE for review.
 
@@ -82,18 +144,9 @@ def build_drawbox_filter(boxes, width, height, active=None, thickness=BOX_THICKN
     the class of bug unrepeatable."""
     if not boxes:
         return None
-    if active:
-        aw, ah, ax, ay = active
-    else:
-        aw, ah, ax, ay = width, height, 0, 0
-    sw = float(width or aw or 1)
-    sh = float(height or ah or 1)
     parts = []
-    for (x, y, w, h) in boxes:
-        fx = (ax + x * aw) / sw
-        fy = (ay + y * ah) / sh
-        fw = (w * aw) / sw
-        fh = (h * ah) / sh
+    for box in boxes:
+        fx, fy, fw, fh = box_in_frame(box, width, height, active)
         parts.append(r"drawbox=x=iw*%.6f:y=ih*%.6f:w=max(1\,iw*%.6f):h=max(1\,ih*%.6f):"
                      r"color=red@0.9:t=%d" % (fx, fy, fw, fh, thickness))
     return ",".join(parts)

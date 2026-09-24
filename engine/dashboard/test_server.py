@@ -688,3 +688,106 @@ class CalibrationPanelTests(unittest.TestCase):
         view = server._calibration_view()
         self.assertFalse(view["applied"])
         self.assertIn("built-in floors", view["detail"])
+
+
+class AdjudicationWriteTests(_Maps):
+    """An AI may answer a card through this route. Everything here guards what it must not do:
+    pretend to be Adam, clear the render gate by being uncertain, or write an unattributable verdict."""
+
+    def test_an_ai_verdict_is_attributed_to_ai_and_not_to_me(self):
+        """The whole value of decision_source is that a later reader can tell who decided. A verdict
+        from a vision model that saw one 640 px crop is not a person watching the film."""
+        ok, why, changed = server.apply_decision(
+            "fp1", "black_box", moment_id="m0", source="ai", reason="a bare breast, centre frame")
+        self.assertTrue(ok, why)
+        m = segmap.load(segmap.map_path(self.d, "fp1"))[0]["moments"][0]
+        self.assertEqual((m["decision"], m["decision_source"]), ("black_box", "ai"))
+        self.assertEqual(m["adjudication"]["by"], "ai")
+        self.assertIn("bare breast", m["adjudication"]["reason"])
+
+    def test_the_app_still_gets_exactly_what_it_always_got(self):
+        """The app sends no source, no reason and no confidence. A change in this route's defaults
+        would silently re-attribute every decision Adam makes by hand."""
+        server.apply_decision("fp1", "black_box", moment_id="m0")
+        m = segmap.load(segmap.map_path(self.d, "fp1"))[0]["moments"][0]
+        self.assertEqual(m["decision_source"], "me")
+        self.assertNotIn("adjudication", m)
+
+    def test_an_unknown_source_is_refused_rather_than_stored(self):
+        """A typo'd source reads as "not a human decision" for the rest of the film's life, so the
+        next bulk rule would overwrite work that was meant to be attributed to a person."""
+        ok, why, _c = server.apply_decision("fp1", "black_box", moment_id="m0", source="adam")
+        self.assertFalse(ok)
+        self.assertIn("unknown decision source", why)
+        m = segmap.load(segmap.map_path(self.d, "fp1"))[0]["moments"][0]
+        self.assertEqual(m["decision"], "pending")
+
+    def test_unsure_writes_no_decision_at_all(self):
+        """"I cannot tell" is a first-class outcome and this is what it does to the film: nothing. A
+        forced binary produces confident wrong answers, and the confident wrong answer here ships."""
+        ok, why, changed = server.apply_decision(
+            "fp1", "unsure", moment_id="m0", source="ai", reason="the box is mostly shadow")
+        self.assertTrue(ok, why)
+        m = segmap.load(segmap.map_path(self.d, "fp1"))[0]["moments"][0]
+        self.assertEqual(m["decision"], "pending")
+        self.assertIsNone(m["decision_source"])
+        self.assertEqual(m["adjudication"]["verdict"], "unsure")
+
+    def test_an_unsure_moment_still_blocks_the_render(self):
+        """The strongest guarantee in the pipeline is that a pending gating moment stops Pass 2. An
+        unsure verdict inherits it instead of becoming a note nobody reads."""
+        server.apply_decision("fp1", "unsure", moment_id="m0", source="ai", reason="cannot tell")
+        sm = segmap.load(segmap.map_path(self.d, "fp1"))[0]
+        self.assertFalse(segmap.ready_for_pass2(sm)[0])
+
+    def test_a_decision_that_renders_nothing_is_still_refused_from_this_route(self):
+        """`mute` on a nudity moment silenced 16.7 seconds of dialogue and left the nudity visible
+        while every gate reported ready. An AI client is no more trusted here than a UI bug was."""
+        ok, why, _c = server.apply_decision("fp1", "mute", moment_id="m0", source="ai",
+                                            reason="sounds bad")
+        self.assertFalse(ok)
+        self.assertIn("refused", why)
+
+    def test_the_state_payload_says_how_much_an_ai_answered_and_what_it_could_not(self):
+        """The number that matters to a person is "how many did a machine answer, and how many did it
+        hand back to me"."""
+        server.apply_decision("fp1", "black_box", moment_id="m0", source="ai", reason="clear")
+        server.apply_decision("fp1", "unsure", moment_id="m1", source="ai", reason="cannot tell")
+        view = server.build_state("fp1")["adjudication"]
+        self.assertEqual(view, {"decided_by_ai": 1, "unsure": 1})
+
+    def test_an_unsure_record_stops_being_counted_once_somebody_decides(self):
+        """The record stays for the audit trail, but the moment is no longer waiting for anybody."""
+        server.apply_decision("fp1", "unsure", moment_id="m1", source="ai", reason="cannot tell")
+        server.apply_decision("fp1", "mute", moment_id="m1")
+        view = server.build_state("fp1")["adjudication"]
+        self.assertEqual(view["unsure"], 0)
+        m = [x for x in segmap.load(segmap.map_path(self.d, "fp1"))[0]["moments"]
+             if x["id"] == "m1"][0]
+        self.assertEqual(m["adjudication"]["verdict"], "unsure")
+        self.assertEqual(m["decision"], "mute")
+
+    def test_unsure_is_refused_on_a_moment_that_is_already_answered(self):
+        """Live-caught 2026-09-24 in an end-to-end run: an unsure recorded after a black_box left the
+        map reading decision=black_box with verdict=unsure beside it and the REASON FOR THE BOX GONE,
+        because `adjudication` is one field and the last writer wins. It also buys nothing — an
+        answered moment blocks no render — so it is refused with the two moves that do work."""
+        server.apply_decision("fp1", "black_box", moment_id="m0", source="ai", reason="bare breast")
+        ok, why, _c = server.apply_decision("fp1", "unsure", moment_id="m0", source="ai",
+                                            reason="second thoughts")
+        self.assertFalse(ok)
+        self.assertIn("already carries", why)
+        m = segmap.load(segmap.map_path(self.d, "fp1"))[0]["moments"][0]
+        self.assertEqual(m["adjudication"]["reason"], "bare breast")
+        self.assertEqual(m["decision"], "black_box")
+
+    def test_clearing_to_pending_reopens_it_for_an_unsure_verdict(self):
+        """The escape the refusal names has to work, or the refusal is a dead end."""
+        server.apply_decision("fp1", "black_box", moment_id="m0", source="ai", reason="bare breast")
+        server.apply_decision("fp1", "pending", moment_id="m0")
+        ok, why, _c = server.apply_decision("fp1", "unsure", moment_id="m0", source="ai",
+                                           reason="mostly shadow")
+        self.assertTrue(ok, why)
+        m = segmap.load(segmap.map_path(self.d, "fp1"))[0]["moments"][0]
+        self.assertEqual(m["adjudication"]["verdict"], "unsure")
+        self.assertEqual(m["decision"], "pending")

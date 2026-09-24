@@ -191,8 +191,27 @@ def build_state(selected=None):
         "coverage": _coverage_view(sm),
         "labels_present": sorted({m.get("label") for m in moments if m.get("label")}),
         "calibration": _calibration_view(),
+        "adjudication": _adjudication_view(moments),
         "undo_depth": len(bulk.undoable(_UNDO[sel])) if sel in _UNDO else 0,
     }
+
+
+def _adjudication_view(moments):
+    """POLL-SAFE. How much of this film something other than Adam decided, and what it could not tell.
+
+    ON THE STATE PAYLOAD RATHER THAN IN A LOG, because the number that matters to a person is "how many
+    of these did a machine answer, and how many did it hand back to me". `unsure` counts only the
+    moments still pending: once somebody decides one, the record stays for the audit trail but the
+    moment is no longer waiting for anybody."""
+    ai, unsure = 0, 0
+    for m in moments or []:
+        rec = m.get("adjudication") or {}
+        decided = (m.get("decision") or "pending") != "pending"
+        if decided and m.get("decision_source") == "ai":
+            ai += 1
+        if rec.get("verdict") == UNSURE and not decided:
+            unsure += 1
+    return {"decided_by_ai": ai, "unsure": unsure}
 
 
 def _calibration_view():
@@ -340,14 +359,93 @@ def delete_manual_moment(fingerprint, moment_id):
     return True, "removed %s" % moment_id
 
 
-def apply_decision(fingerprint, decision, moment_id=None, label=None, scope=None):
+UNSURE = "unsure"
+
+
+def record_unsure(fingerprint, moment_id, reason="", source="ai", confidence=None):
+    """Record that the adjudicator could not tell, and change NO decision. Returns (ok, why, changed).
+
+    "I CANNOT TELL" IS A FIRST-CLASS OUTCOME, and this is what it does to the film: nothing. A forced
+    binary produces confident wrong answers, so the adjudication protocol has to offer a third answer —
+    and of the two ways to record one, only this way is safe. Writing a decision that means "probably
+    fine" clears the gate and the moment is gone. Writing NO decision leaves it `pending`, and
+    segmap.ready_for_pass2 refuses to let the film render while any gating moment is pending. So the
+    AI's uncertainty inherits the strongest guarantee in the pipeline instead of becoming a note nobody
+    reads: an unsure moment BLOCKS the render until somebody who can tell looks at it.
+
+    It is recorded rather than merely left alone, because "nobody has looked at this yet" and "something
+    looked and could not tell" are different facts and the second one is a request for a human. A
+    moment somebody already decided keeps that decision; the record sits beside it."""
+    path = segmap.map_path(MAPS_DIR, fingerprint)
+    if source not in bulk.SOURCES:
+        return False, "unknown decision source %r" % source, 0
+    with _LOCK:
+        sm, why = segmap.load(path)
+        if not sm:
+            return False, why, 0
+        for m in sm.get("moments") or []:
+            if m.get("id") != moment_id:
+                continue
+            standing = m.get("decision") or "pending"
+            if standing != "pending":
+                # REFUSED, because the only thing this could do is destroy the record of why the
+                # standing decision was made — `adjudication` is one field, last writer wins — and buy
+                # nothing: a moment that is already answered is not waiting for anybody, so "unsure"
+                # about it changes no state and blocks no render. Disagreement has a better move, and
+                # the sentence names both of them. Live-caught 2026-09-24 in an end-to-end run: an
+                # unsure written after a black_box left the map reading decision=black_box with
+                # verdict=unsure beside it and the reason for the box gone.
+                return False, ("%s already carries %r (%s) — record a different decision if you "
+                               "disagree, or clear it with decision=\"pending\" first to reopen it"
+                               % (moment_id, standing, m.get("decision_source") or "unknown")), 0
+            m["adjudication"] = _adjudication_record(UNSURE, source, reason, confidence)
+            segmap.save(sm, path)
+            return True, ("recorded as unsure — the moment stays undecided and still blocks the "
+                          "render"), 1
+    return False, "no moment %r in this film" % moment_id, 0
+
+
+def _adjudication_record(verdict, source, reason, confidence=None):
+    """PURE-ish. The audit trail for a verdict that did not come from Adam's own keyboard.
+
+    Kept as its own field rather than folded into `note`: `note` already carries the provenance of a
+    hand-added moment ("added by hand from the coverage strip"), and overwriting that with a machine's
+    reasoning would destroy the one line saying where the moment came from."""
+    import time as _time
+    rec = {"verdict": verdict, "by": source, "reason": (reason or "")[:2000], "at": _time.time()}
+    if confidence is not None:
+        try:
+            rec["confidence"] = round(float(confidence), 4)
+        except (TypeError, ValueError):
+            pass
+    return rec
+
+
+def apply_decision(fingerprint, decision, moment_id=None, label=None, scope=None,
+                   source=None, reason="", confidence=None):
     """Write a decision into a segment map. Returns (ok, reason, changed).
 
     `scope='label'` applies to every moment sharing the label in that film — the bulk action that
     makes a long queue tractable. Guarded by a lock because the UI can fire these faster than a
-    read-modify-write cycle completes, and a lost update would silently drop a decision Adam made."""
+    read-modify-write cycle completes, and a lost update would silently drop a decision Adam made.
+
+    `source` says WHO decided and defaults to the behaviour that existed before there was anything but
+    Adam: `me` for one moment, `bulk_rule` for a label sweep. An unknown source is refused rather than
+    stored, for the reason bulk.apply refuses one — a typo'd source reads as "not a human decision"
+    for the rest of the film's life, and the next bulk would overwrite work that was meant to be
+    attributed to a person.
+
+    THIS IS THE ONLY FUNCTION THAT WRITES A DECISION, and that is why the MCP goes through it over HTTP
+    instead of importing it: `_LOCK` only serialises writers inside THIS process, so a second process
+    doing its own read-modify-write of the same map would lose whichever update landed first — while
+    Adam reviews in the app, which is exactly when an adjudicator would be running."""
+    if decision == UNSURE:
+        return record_unsure(fingerprint, moment_id, reason=reason, source=source or "ai",
+                             confidence=confidence)
     if decision not in segmap.DECISIONS:
         return False, "unknown decision %r" % decision, 0
+    if source is not None and source not in bulk.SOURCES:
+        return False, "unknown decision source %r" % source, 0
     path = segmap.map_path(MAPS_DIR, fingerprint)
     with _LOCK:
         sm, why = segmap.load(path)
@@ -380,7 +478,14 @@ def apply_decision(fingerprint, decision, moment_id=None, label=None, scope=None
                 rejected.append(m.get("id"))
                 continue
             m["decision"] = decision
-            m["decision_source"] = "bulk_rule" if scope == "label" else "me"
+            m["decision_source"] = source or ("bulk_rule" if scope == "label" else "me")
+            # A REASON IS RECORDED WHENEVER ONE IS GIVEN, and always for a machine verdict. A decision
+            # with no stated reason is only auditable while the person who made it remembers it, and
+            # the point of letting something other than Adam decide is that he can check the work
+            # later without re-watching the film.
+            if reason or (source and source != "me"):
+                m["adjudication"] = _adjudication_record(decision, m["decision_source"], reason,
+                                                         confidence)
             changed += 1
         if changed:
             segmap.save(sm, path)
@@ -450,10 +555,14 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if self.path.startswith("/api/decision"):
+            # `source`, `reason` and `confidence` are what the adjudication MCP adds. The app sends
+            # none of them and gets exactly what it always got: source `me`, or `bulk_rule` for a
+            # label scope.
             ok, why, changed = apply_decision(
                 body.get("fingerprint"), body.get("decision"),
                 moment_id=body.get("moment"), label=body.get("label"),
-                scope=body.get("scope"))
+                scope=body.get("scope"), source=body.get("source"),
+                reason=body.get("reason") or "", confidence=body.get("confidence"))
             self._json({"ok": ok, "reason": why, "changed": changed},
                        200 if ok else 400)
         elif self.path.startswith("/api/select"):
