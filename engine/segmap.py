@@ -112,9 +112,21 @@ def moment_identity(moment):
     """PURE. What makes a moment "the same moment" across a re-derivation.
 
     Deliberately NOT the frame bounds: changing a threshold moves them, and that is exactly when a
-    decision must survive. Identity is the category, the label and the shot — a shot is the natural
-    unit because a moment never spans one."""
-    return (moment.get("category"), moment.get("label"), moment.get("shot_id"))
+    decision must survive.
+
+    AND DELIBERATELY NOT THE SHOT INDEX ANY MORE. It used to be, on the reasoning that a shot is the
+    natural unit because a moment never spans one — true of a shot, and false of its INDEX. A shot
+    index is a position in a list that is itself derived from cached scores, so re-deriving the shot
+    list renumbers every moment in the film. Measured on the first real film: fixing the scene-cut
+    threshold moved one moment from shot 0 to shot 144 and another from shot 0 to shot 1102, which
+    made every old moment unrecognisable and would have discarded every decision Adam had made. The
+    tool's refuse-on-loss guard caught it, which meant the honest outcome was that re-deriving shots
+    was simply impossible on a reviewed film.
+
+    Overlap does the work the shot index was pretending to do: the matcher requires a substantial
+    span overlap as well, and prefers a candidate from the same shot when there is one. A shot is
+    still the natural unit; it just cannot be addressed by its number."""
+    return (moment.get("category"), moment.get("label"))
 
 
 def overlap_fraction(a, b):
@@ -153,13 +165,18 @@ def carry_decisions(old_moments, new_moments, min_overlap=0.5):
     for m in new_moments or []:
         m = dict(m)
         candidates = by_identity.get(moment_identity(m)) or []
-        best, best_ov = None, 0.0
+        best, best_key = None, None
         for c in candidates:
             if id(c) in used:
                 continue
             ov = overlap_fraction(m, c)
-            if ov > best_ov:
-                best, best_ov = c, ov
+            # Same shot first, then the largest overlap. Two subjects carrying one label in one
+            # region are the case this orders; either answer describes the same finding, and a
+            # stable order beats whichever happened to be first in the list.
+            key = (c.get("shot_id") == m.get("shot_id"), ov)
+            if ov > 0 and (best_key is None or key > best_key):
+                best, best_key = c, key
+        best_ov = best_key[1] if best_key else 0.0
         if best is not None and best_ov >= min_overlap:
             m["decision"] = best.get("decision")
             m["decision_source"] = best.get("decision_source")
@@ -170,6 +187,53 @@ def carry_decisions(old_moments, new_moments, min_overlap=0.5):
 
     decided = sum(len(v) for v in by_identity.values())
     return out, carried, decided - carried
+
+
+def carry_assets(old_moments, new_moments, min_overlap=0.5):
+    """PURE. Copy review assets onto re-derived moments. Returns (moments, carried, without).
+
+    WHY THIS IS SEPARATE FROM carry_decisions, which it deliberately mirrors: that function only
+    looks at moments somebody DECIDED, because an undecided moment has no decision worth keeping.
+    Assets are the opposite — every moment has them, decided or not, and a moment with none cannot
+    be reviewed at all. Its card is a grey placeholder with a label on it.
+
+    Found by re-deriving the first real film: eight moments, eight representative frames written by
+    Pass 1, and nought after regroup. The pictures were still on disk; only the mapping from moment
+    to picture was gone, because re-derivation renumbers the moments it rebuilds.
+
+    A carried asset can be STALE — the re-derived moment may start a few frames earlier or later
+    than the one the frame was chosen for. That is accepted on purpose: a representative frame from
+    the same shot showing the same subject is far more useful than no frame, and `without` is
+    returned so a caller can say how many moments came through blind rather than discovering it on
+    the review screen."""
+    by_identity = {}
+    for m in old_moments or []:
+        if (m.get("review_assets") or {}).get("representative"):
+            by_identity.setdefault(moment_identity(m), []).append(m)
+
+    carried, used = 0, set()
+    out = []
+    for m in new_moments or []:
+        m = dict(m)
+        if not (m.get("review_assets") or {}).get("representative"):
+            best, best_key = None, None
+            for c in by_identity.get(moment_identity(m)) or []:
+                if id(c) in used:
+                    continue
+                ov = overlap_fraction(m, c)
+                key = (c.get("shot_id") == m.get("shot_id"), ov)
+                if ov > 0 and (best_key is None or key > best_key):
+                    best, best_key = c, key
+            best_ov = best_key[1] if best_key else 0.0
+            if best is not None and best_ov >= min_overlap:
+                m["review_assets"] = best.get("review_assets")
+                if best.get("character") and not m.get("character"):
+                    m["character"] = best["character"]
+                used.add(id(best))
+                carried += 1
+        out.append(m)
+    without = sum(1 for m in out if not (m.get("review_assets") or {}).get("representative"))
+    return out, carried, without
 
 
 # Which decisions actually DO something for each category. A decision outside its category's set is

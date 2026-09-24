@@ -68,9 +68,21 @@ class TestCarryDecisions(unittest.TestCase):
         self.assertEqual(out[0]["decision"], "pending")
         self.assertEqual((carried, dropped), (0, 1))
 
-    def test_a_moment_in_a_different_shot_does_not_inherit(self):
+    def test_the_same_span_under_a_different_shot_NUMBER_does_inherit(self):
+        """This test used to assert the opposite, and the opposite was wrong. If two moments cover
+        the identical span and differ only in shot index, the shot LIST changed — that is the only
+        way the number can move while the frames do not — and a re-derivation of the shot list is
+        precisely when a decision must survive. Keying identity on the index meant that fixing the
+        scene-cut threshold on the first real film renumbered shot 0 to shot 144 and would have
+        discarded every decision Adam had made."""
         old = [mom("m1", shot=3, decision="blackout")]
         new = [mom("m2", shot=4)]
+        self.assertEqual(segmap.carry_decisions(old, new)[0][0]["decision"], "blackout")
+
+    def test_a_moment_that_moved_somewhere_else_still_does_not_inherit(self):
+        """What actually distinguishes "the same finding" is the span, and that check is unchanged."""
+        old = [mom("m1", a=100, b=200, shot=3, decision="blackout")]
+        new = [mom("m2", a=50000, b=50100, shot=4)]
         self.assertEqual(segmap.carry_decisions(old, new)[0][0]["decision"], "pending")
 
     def test_barely_overlapping_moments_do_not_inherit(self):
@@ -316,3 +328,94 @@ class DecisionFitTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IdentityAcrossAShotRederivationTests(unittest.TestCase):
+    """moment_identity used to include the shot INDEX. A shot is the natural unit for a moment —
+    that part was right — but its index is a position in a list derived from cached scores, so
+    re-deriving the shot list renumbers every moment in the film. Measured on the first real film:
+    fixing the scene-cut threshold moved one moment from shot 0 to shot 144 and another from shot 0
+    to shot 1102, which made every old moment unrecognisable."""
+
+    def _m(self, mid, label, a, b, shot, decision=None, rep=None):
+        m = segmap.new_moment(mid, "nudity", label, a, b, shot, severity=4)
+        if decision:
+            m["decision"], m["decision_source"] = decision, "me"
+        if rep:
+            m["review_assets"] = {"representative": rep}
+        return m
+
+    def test_a_decision_survives_a_shot_renumbering(self):
+        old = [self._m("m0", "FEMALE_BREAST_EXPOSED", 12163, 12363, 0, "black_box")]
+        new = [self._m("x0", "FEMALE_BREAST_EXPOSED", 12163, 12363, 144)]
+        out, carried, dropped = segmap.carry_decisions(old, new)
+        self.assertEqual((carried, dropped), (1, 0))
+        self.assertEqual(out[0]["decision"], "black_box")
+
+    def test_a_moment_that_moved_elsewhere_entirely_is_NOT_matched(self):
+        """Overlap now does the work the shot index was pretending to do."""
+        old = [self._m("m0", "FEMALE_BREAST_EXPOSED", 0, 100, 0, "black_box")]
+        new = [self._m("x0", "FEMALE_BREAST_EXPOSED", 50000, 50100, 900)]
+        _out, carried, dropped = segmap.carry_decisions(old, new)
+        self.assertEqual((carried, dropped), (0, 1))
+
+    def test_a_different_label_is_never_matched(self):
+        old = [self._m("m0", "FEMALE_BREAST_EXPOSED", 0, 100, 0, "black_box")]
+        new = [self._m("x0", "BUTTOCKS_EXPOSED", 0, 100, 0)]
+        _out, carried, _d = segmap.carry_decisions(old, new)
+        self.assertEqual(carried, 0)
+
+    def test_the_same_shot_is_preferred_when_two_candidates_overlap(self):
+        """Two subjects carrying one label in one region: either answer describes the same finding,
+        and a stable order beats whichever happened to be first in the list."""
+        old = [self._m("far", "FEMALE_BREAST_EXPOSED", 0, 200, 7, "blackout"),
+               self._m("near", "FEMALE_BREAST_EXPOSED", 0, 200, 3, "black_box")]
+        new = [self._m("x", "FEMALE_BREAST_EXPOSED", 0, 200, 3)]
+        out, _c, _d = segmap.carry_decisions(old, new)
+        self.assertEqual(out[0]["decision"], "black_box")
+
+
+class CarryAssetsTests(unittest.TestCase):
+    """Eight moments, eight representative frames written by Pass 1, and NOUGHT after a
+    re-derivation — the pictures still on disk, only the mapping gone. A moment with no frame is a
+    grey placeholder with a label on it, and cannot be reviewed at all."""
+
+    def _m(self, mid, a, b, shot, rep=None):
+        m = segmap.new_moment(mid, "nudity", "FEMALE_BREAST_COVERED", a, b, shot, severity=2)
+        if rep:
+            m["review_assets"] = {"representative": rep, "filmstrip": [rep]}
+        return m
+
+    def test_a_representative_frame_is_carried_onto_the_re_derived_moment(self):
+        old = [self._m("m0", 0, 43794, 0, "/w/assets/m0000_rep.jpg")]
+        new = [self._m("x0", 12163, 12363, 144)]
+        out, carried, without = segmap.carry_assets(old, new)
+        self.assertEqual((carried, without), (1, 0))
+        self.assertEqual(out[0]["review_assets"]["representative"], "/w/assets/m0000_rep.jpg")
+
+    def test_assets_are_carried_from_UNDECIDED_moments_too(self):
+        """carry_decisions only looks at decided moments, because an undecided one has no decision
+        worth keeping. Every moment has a frame."""
+        old = [self._m("m0", 0, 400, 0, "/w/rep.jpg")]
+        self.assertEqual(old[0].get("decision", "pending"), "pending")
+        _out, carried, _w = segmap.carry_assets(old, [self._m("x0", 10, 390, 5)])
+        self.assertEqual(carried, 1)
+
+    def test_a_moment_that_already_has_a_frame_is_left_alone(self):
+        old = [self._m("m0", 0, 400, 0, "/w/old.jpg")]
+        new = [self._m("x0", 0, 400, 0, "/w/new.jpg")]
+        out, carried, _w = segmap.carry_assets(old, new)
+        self.assertEqual(carried, 0)
+        self.assertEqual(out[0]["review_assets"]["representative"], "/w/new.jpg")
+
+    def test_moments_that_came_through_blind_are_COUNTED(self):
+        """So a caller can say how many cannot be reviewed, rather than the user discovering it."""
+        out, carried, without = segmap.carry_assets([], [self._m("x0", 0, 100, 0)])
+        self.assertEqual((carried, without), (0, 1))
+        self.assertEqual(len(out), 1)
+
+    def test_one_old_frame_is_not_handed_to_two_new_moments(self):
+        old = [self._m("m0", 0, 400, 0, "/w/rep.jpg")]
+        new = [self._m("a", 0, 200, 1), self._m("b", 200, 400, 2)]
+        _out, carried, without = segmap.carry_assets(old, new)
+        self.assertEqual((carried, without), (1, 1))
