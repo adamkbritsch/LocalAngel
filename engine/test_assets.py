@@ -11,11 +11,28 @@ import versions
 SAMPLED = [(f, "/frames/%d.jpg" % f) for f in range(0, 480, 12)]
 
 
-def moment(a, b, boxes=None, peak=None):
+def moment(a, b, boxes=None, peak=None, frames=None, shot_extended=False, observations=None):
     m = {"id": "m1", "start_frame": a, "end_frame": b, "coarse_boxes": boxes or []}
     if peak is not None:
         m["peak_frame"] = peak
+    # `frames` is the RAW grouper field and `observations` is the one that survives into a map — see
+    # filmstrip_frames. Both are offered here so a test can say which shape it means.
+    if frames is not None:
+        m["frames"] = list(frames)
+    if observations is not None:
+        m["observations"] = [[int(f), 0.3, 0.3, 0.1, 0.15] for f in observations]
+    if shot_extended:
+        m["shot_extended"] = True
     return m
+
+
+# A 40-second shot at 23.976 fps sampled every 12th frame (~2 fps) is 80 sampled frames, and the
+# detector fires for two of those seconds somewhere in the middle. These are the numbers in the
+# defect: nothing about them is a corner case, it is what propagate_to_shot produces on ordinary
+# footage.
+SHOT_A, SHOT_B, STRIDE = 0, 960, 12
+LONG_SAMPLED = [(f, "/frames/%d.jpg" % f) for f in range(0, 2000, STRIDE)]
+FIRED = [480, 492, 504, 516]
 
 
 class TestNearestSampled(unittest.TestCase):
@@ -34,8 +51,11 @@ class TestFilmstrip(unittest.TestCase):
         got = [f for f, _ in assets.filmstrip_frames(moment(0, 96), SAMPLED, 8)]
         self.assertEqual(got, [0, 12, 24, 36, 48, 60, 72, 84])
 
-    def test_uses_the_moments_own_span_not_the_shots(self):
-        """A shot-extended moment would otherwise show mostly frames the detector never fired on."""
+    def test_frames_are_inside_the_moments_span(self):
+        """Renamed and rewritten 2026-09-24. It used to be called
+        `test_uses_the_moments_own_span_not_the_shots` and asserted only that the frames fall inside
+        the span — which is the same span, so the test could not fail and could not have caught the
+        defect its name described. What it actually checks is the bound, so that is what it says."""
         got = [f for f, _ in assets.filmstrip_frames(moment(240, 300), SAMPLED, 4)]
         self.assertTrue(all(240 <= f < 300 for f in got), got)
 
@@ -51,6 +71,128 @@ class TestFilmstrip(unittest.TestCase):
     def test_never_duplicates(self):
         got = [f for f, _ in assets.filmstrip_frames(moment(0, 36), SAMPLED, 8)]
         self.assertEqual(len(got), len(set(got)))
+
+
+class ShotExtendedFilmstripTests(unittest.TestCase):
+    """The strip for a moment whose span was replaced by its shot's.
+
+    THE SAFEGUARD WAS A SENTENCE. filmstrip_frames documented itself as spreading "across the moment's
+    own span rather than the shot's: a shot-extended moment would otherwise show mostly frames the
+    detector never fired on" — while `moments.build_moments` sets `a, b = shots[t["shot"]]` when
+    propagate_to_shot is on, so for exactly that moment the two spans are the same object. The
+    distinction the comment relied on did not exist, the code did nothing about it, and the test named
+    after it asserted only that the frames were inside the span."""
+
+    def strip(self, m, count=8):
+        return [f for f, _ in assets.filmstrip_frames(m, LONG_SAMPLED, count)]
+
+    def old_rule(self, m, count=8):
+        """The rule this replaced, verbatim, so the measurement is against the real thing and not
+        against a paraphrase of it."""
+        a, b = int(m["start_frame"]), int(m["end_frame"])
+        inside = [(f, p) for f, p in LONG_SAMPLED if a <= f < b]
+        if len(inside) <= count:
+            return [f for f, _ in inside]
+        step = (len(inside) - 1) / float(count - 1) if count > 1 else 1
+        picked, seen = [], set()
+        for i in range(count):
+            f, _p = inside[int(round(i * step))]
+            if f not in seen:
+                seen.add(f)
+                picked.append(f)
+        return picked
+
+    def extended(self):
+        return moment(SHOT_A, SHOT_B, boxes=[(0.4, 0.3, 0.1, 0.2)], peak=FIRED[0],
+                      frames=FIRED, shot_extended=True)
+
+    def test_the_old_rule_showed_the_detection_in_none_of_its_eight_frames(self):
+        """MEASURED. 80 sampled frames in the shot, four of them fired on, eight in the strip:
+        [0, 132, 276, 408, 540, 672, 816, 948] — and the intersection with [480, 492, 504, 516] is
+        empty. Not "mostly frames the detector never fired on". All of them."""
+        got = self.old_rule(self.extended())
+        self.assertEqual(got, [0, 132, 276, 408, 540, 672, 816, 948])
+        self.assertEqual(sorted(set(got) & set(FIRED)), [])
+
+    def test_every_fired_frame_is_now_in_the_strip(self):
+        """THE GUARANTEE. The strip is most of what a visual card is decided from, and eight pictures
+        of an empty room with a red outline over nothing read as a false positive. Adam rejects it, the
+        region ships unmasked, and nothing failed — and a rejected true positive is the one error this
+        project treats as unrecoverable."""
+        got = self.strip(self.extended())
+        self.assertEqual([f for f in got if f in FIRED], FIRED)
+
+    def test_and_the_rest_of_the_shot_is_still_represented(self):
+        """Filling, not replacing. Four detection frames plus four spread over the whole shot, so the
+        card still shows what the moment covers rather than only its two loudest seconds."""
+        got = self.strip(self.extended())
+        self.assertEqual(got, [0, 312, 480, 492, 504, 516, 636, 948])
+        self.assertEqual(len(got), 8)
+
+    def test_the_context_frames_are_spread_over_the_whole_span_not_its_front(self):
+        """First attempt took the remaining slots off the front of a full-width spread, which put all
+        four context frames of a 40-second shot inside its first 17 seconds. They are spread at their
+        own count instead."""
+        got = self.strip(self.extended())
+        context = [f for f in got if f not in FIRED]
+        self.assertGreater(max(context), (SHOT_B - SHOT_A) * 2 // 3)
+
+    def test_peak_frame_is_always_in_the_strip(self):
+        """segmap.shape_moment's comment claimed peak_frame was "what the filmstrip centres" — it was
+        not, and nothing centred on anything. This is the true version of that claim, and it holds in
+        both branches: _spread always keeps the first entry, so it survives the thinning too."""
+        m = self.extended()
+        self.assertIn(m["peak_frame"], self.strip(m))
+        dense = moment(SHOT_A, SHOT_B, frames=list(range(SHOT_A, SHOT_B, STRIDE)),
+                       peak=SHOT_A, shot_extended=True)
+        self.assertIn(dense["peak_frame"], self.strip(dense))
+
+    def test_a_moment_whose_detections_cover_its_span_is_unchanged(self):
+        """Every moment that was NOT shot-extended, which is most of them. The fix must not move the
+        strip for those: a behaviour change on the common path to fix the uncommon one would be paid
+        for by every card Adam has already learned to read."""
+        dense = moment(SHOT_A, SHOT_B, frames=list(range(SHOT_A, SHOT_B, STRIDE)))
+        self.assertEqual(self.strip(dense), self.old_rule(dense))
+
+    def test_a_language_moment_with_no_frames_key_is_unchanged(self):
+        """`frames` is a visual-moment field — segmap.MOMENT_EXTRA_KEYS keeps the shapes distinct — so
+        the new branch must be inert for language, where there is nothing to prefer."""
+        lang = moment(0, 96)
+        self.assertEqual([f for f, _ in assets.filmstrip_frames(lang, SAMPLED, 8)],
+                         [0, 12, 24, 36, 48, 60, 72, 84])
+
+    def test_more_detections_than_slots_are_thinned_to_detections_only(self):
+        """When the evidence alone overflows the strip there is no room left for context, and the
+        evidence wins: the strip's first job is whether the finding is real."""
+        many = list(range(240, 600, STRIDE))
+        got = self.strip(moment(SHOT_A, SHOT_B, frames=many, shot_extended=True), count=6)
+        self.assertEqual(len(got), 6)
+        self.assertTrue(all(f in many for f in got), got)
+        self.assertEqual((got[0], got[-1]), (many[0], many[-1]))
+
+    def test_it_reads_observations_which_is_the_field_a_real_map_carries(self):
+        """The primary path. `frames` is only on the raw grouper output — segmap.MOMENT_EXTRA_KEYS does
+        not carry it — so a fix that read `frames` would be inert on every moment in every map."""
+        m = moment(SHOT_A, SHOT_B, observations=FIRED, shot_extended=True)
+        self.assertNotIn("frames", m)
+        self.assertEqual([f for f in self.strip(m) if f in FIRED], FIRED)
+
+    def test_a_raw_grouper_moment_still_works_through_the_frames_fallback(self):
+        """The grouper's own output, before shape_moment touches it, carries `frames` and no
+        `observations` only in the language case — but regroup and the tests both handle raw moments,
+        and a strip that silently ignored them would be a second inert safeguard."""
+        m = moment(SHOT_A, SHOT_B, frames=FIRED, shot_extended=True)
+        self.assertNotIn("observations", m)
+        self.assertEqual([f for f in self.strip(m) if f in FIRED], FIRED)
+
+    def test_detections_outside_the_span_are_ignored_rather_than_trusted(self):
+        """A moment whose `frames` disagree with its own span is a corrupt map, and the strip is not
+        the place to discover that: intersecting with the span means a bad frame number cannot put a
+        picture from elsewhere in the film on the card."""
+        m = moment(240, 300, frames=[12, 264, 1800], shot_extended=True)
+        got = self.strip(m)
+        self.assertTrue(all(240 <= f < 300 for f in got), got)
+        self.assertIn(264, got)
 
 
 class TestDrawbox(unittest.TestCase):
@@ -346,3 +488,67 @@ class CropRealPixelTests(unittest.TestCase):
         red = sum(1 for y in range(im.size[1]) for x in range(im.size[0])
                   for p in [im.getpixel((x, y))] if p[0] > 130 and p[1] < 90 and p[2] < 90)
         self.assertGreater(red, 100, "no red outline survived into the crop")
+
+
+class FilmstripEndToEndTests(unittest.TestCase):
+    """The same claim checked through the three modules that were each wrong about it.
+
+    Three separate places described a safeguard none of them implemented: filmstrip_frames' own
+    docstring, `segmap.shape_moment`'s comment that peak_frame was "what the filmstrip centres", and
+    a test named after a distinction it could not test. A unit test on filmstrip_frames alone would
+    not have caught any of them, because the mistake was about what a moment's span IS by the time it
+    reaches here — so this builds one the way Pass 1 does, from detections and shot bounds, and asks
+    the assembled card what it shows.
+
+    No media: `run=False` plans the ffmpeg calls without executing one."""
+
+    SHOTS = [(0, 120), (120, 1080)]
+    STRIDE = 12
+
+    def built(self):
+        import moments
+        import segmap
+        # Two seconds of detections at ~2 fps, inside a 40-second shot. Everything else in that shot
+        # is a frame the detector said nothing about.
+        fired = [480, 492, 504, 516]
+        dets = [(f, "FEMALE_BREAST_EXPOSED", 0.7, (0.30, 0.30, 0.10, 0.15)) for f in fired]
+        raw = moments.group_detections(dets, self.SHOTS, self.STRIDE, propagate_to_shot=True)
+        self.assertEqual(len(raw), 1)
+        return fired, segmap.shape_moment("m0000", raw[0])
+
+    def test_a_moment_the_pipeline_actually_produces_shows_its_detections(self):
+        fired, m = self.built()
+        self.assertTrue(m["shot_extended"])
+        self.assertEqual((m["start_frame"], m["end_frame"]), self.SHOTS[1])
+        strip = [f for f, _ in assets.filmstrip_frames(m, LONG_SAMPLED, 8)]
+        self.assertEqual([f for f in strip if f in fired], fired)
+
+    def test_the_shaped_moment_has_no_frames_key_at_all(self):
+        """LIVE-CAUGHT 2026-09-24 by this class. The first version of the fix read `moment["frames"]`,
+        which the brief named and which the raw grouper really does set — and segmap.MOMENT_EXTRA_KEYS
+        does not carry it, so the fix was inert on every moment the pipeline produces. Exactly the
+        failure it was written to repair, one layer down, and only an assembled moment shows it."""
+        _fired, m = self.built()
+        self.assertNotIn("frames", m)
+        self.assertTrue(m["observations"])
+
+    def test_and_the_card_it_writes_carries_that_many_pictures(self):
+        """Through build_moment_assets, because the strip is only a safeguard if the asset stage keeps
+        it: the planner turns each picked frame into one annotate command and one recorded path."""
+        fired, m = self.built()
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        a, cmds = assets.build_moment_assets(m, LONG_SAMPLED, d, "24000/1001",
+                                             frame_size=(1920, 1080), run=False)
+        self.assertEqual(len(a["filmstrip"]), 8)
+        sources = [c[c.index("-i") + 1] for c in cmds if "-i" in c]
+        for f in fired:
+            self.assertIn("/frames/%d.jpg" % f, sources)
+
+    def test_the_representative_frame_snaps_to_a_frame_something_was_detected_in(self):
+        """peak_frame is frames[0] and the representative JPEG snaps to it, so the picture the card
+        opens on is one the detector actually fired on — the claim segmap's comment should have made
+        instead of the one about centring."""
+        fired, m = self.built()
+        self.assertEqual(m["peak_frame"], fired[0])
+        self.assertEqual(assets.nearest_sampled(m["peak_frame"], LONG_SAMPLED)[0], fired[0])
