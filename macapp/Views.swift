@@ -296,7 +296,7 @@ struct FilmCard: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .background(on ? DS.bg3 : Color.clear)
+                .background(on ? DS.bg4 : Color.clear)
                 .overlay(Rectangle().strokeBorder(on ? DS.lineStrong : Color.clear, lineWidth: 1)
                     .allowsHitTesting(false))
             }
@@ -535,7 +535,7 @@ private struct MomentRow: View {
         .padding(.horizontal, 8).padding(.vertical, 5)
         .background(
             RoundedRectangle(cornerRadius: DS.radiusChip, style: .continuous)
-                .fill(focused ? DS.bg3 : Color.clear)
+                .fill(focused ? DS.bg4 : Color.clear)
         )
         .overlay(
             RoundedRectangle(cornerRadius: DS.radiusChip, style: .continuous)

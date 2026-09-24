@@ -40,15 +40,26 @@ enum DS {
     // Discretion diverges in one way. Plexify keeps brand gold and green for status; this app has
     // NO hue at all, because it is a black box with white text on it — the thing it draws — so
     // WHITE is the accent. `fault` is the single exception and exists only for a real failure.
-    static let bg     = Color(hex: 0x000000)   // the page — the ONLY true black
-    static let bg2    = Color(hex: 0x0E0E0E)   // cards
-    static let bg3    = Color(hex: 0x181818)   // nested wells, hover, popovers
-    static let line   = Color(hex: 0x242424)
-    static let lineStrong = Color(hex: 0x343434)
+    // FOUR steps, not three, and the whole ladder is lifted off true black. At #000/#0E/#18 the
+    // three layers were within 24 points of each other and of the page, so a card, a well and the
+    // background all read as one black field — the flat language had removed the gradients that
+    // used to be doing the separating and nothing took over the job. Depth is a value step only if
+    // the step is visible.
+    //
+    // Every ratio below is computed, not judged by eye (see `contrast.py` in the commit message):
+    // the dimmest text, `muted`, holds 4.8:1 against the LIGHTEST surface it can land on, which
+    // clears WCAG AA for body text at 4.5:1. That is the constraint that sets how far this can go —
+    // lightening the surfaces costs text contrast, so `muted` and `text2` came up with them.
+    static let bg     = Color(hex: 0x0A0A0A)   // the page — still the darkest thing, no longer a void
+    static let bg2    = Color(hex: 0x1A1A1A)   // cards
+    static let bg3    = Color(hex: 0x262626)   // wells, nested surfaces, controls at rest
+    static let bg4    = Color(hex: 0x333333)   // hover, pressed, and a row inside an already-nested well
+    static let line   = Color(hex: 0x3A3A3A)
+    static let lineStrong = Color(hex: 0x555555)
 
-    static let text   = Color(hex: 0xF2F2F2)
-    static let text2  = Color(hex: 0xA8A8A8)   // neutral where Plexify's is blue-grey: no hue here
-    static let muted  = Color(hex: 0x8A8A8A)
+    static let text   = Color(hex: 0xF5F5F5)
+    static let text2  = Color(hex: 0xC0C0C0)   // neutral where Plexify's is blue-grey: no hue here
+    static let muted  = Color(hex: 0xA0A0A0)
 
     // The old names kept as aliases onto the same ramp, so every call site keeps working and the
     // brightness rule still reads: steelBright/steel/steelDim ARE text/text2/muted.
@@ -63,8 +74,12 @@ enum DS {
     static let graphiteText = Color(hex: 0x000000)
     static let dotQuiet = 0.55
 
-    static let fault = Color(hex: 0xFF3B30)
-    static let quietRedLight = Color(hex: 0xFF3B30)
+    // The one hue, and it had to come up with the surfaces. #FF3B30 read 4.27:1 on a well and
+    // 3.56:1 on a hovered row once those lightened — under the 4.5:1 AA floor on the exact
+    // surfaces a failure message lands on. #FF7A70 holds 4.98:1 against the lightest of them and
+    // is no less obviously red on a field that has no other colour in it at all.
+    static let fault = Color(hex: 0xFF7A70)
+    static let quietRedLight = Color(hex: 0xFF7A70)
     static let quietRedDark  = Color(hex: 0x7A1C17)
 
     // Structure is SQUARE; controls get 6; chips 4. No shadows, ever.
@@ -97,8 +112,11 @@ private struct FlatPanel: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
-            .background(shape.fill(inset ? DS.bg : DS.bg2))
-            .overlay(shape.strokeBorder(tint ?? DS.line, lineWidth: 1))
+            .background(shape.fill(inset ? DS.bg3 : DS.bg2))
+            // allowsHitTesting(false): the border is decoration. A Shape overlay is hit-testable by
+            // default, so a purely cosmetic rim sitting over a card can quietly swallow clicks meant
+            // for controls near its edge.
+            .overlay(shape.strokeBorder(tint ?? DS.line, lineWidth: 1).allowsHitTesting(false))
     }
 }
 
@@ -116,7 +134,7 @@ struct SteelButtonStyle: ButtonStyle {
             .padding(.horizontal, 14).padding(.vertical, 7)
             .foregroundStyle(lit ? DS.graphiteText : DS.steelBright)
             .background(RoundedRectangle(cornerRadius: DS.radiusControl, style: .continuous)
-                .fill(lit ? DS.silverBright : (configuration.isPressed ? DS.bg3 : DS.bg2)))
+                .fill(lit ? DS.silverBright : (configuration.isPressed ? DS.bg4 : DS.bg3)))
             .overlay(RoundedRectangle(cornerRadius: DS.radiusControl, style: .continuous)
                 .strokeBorder(lit ? DS.silverBright : DS.lineStrong, lineWidth: 1))
             .opacity(configuration.isPressed ? 0.85 : 1)
