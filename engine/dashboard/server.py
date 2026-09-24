@@ -128,12 +128,47 @@ def _film_row(sm):
 
 
 def build_state(selected=None):
-    """PURE-ish. The whole /api/state payload."""
+    """PURE-ish. The whole /api/state payload.
+
+    THE QUEUE IS THE WORKLIST, not the set of segment maps, and getting that backwards made the
+    "add a film" control appear to do nothing. A film has no map until Pass 1 has scanned it, so a
+    queue built from maps shows an added film only after the very step the user was queueing it
+    for — and in the meantime the row they just created is simply absent, which reads as a failed
+    click rather than as work waiting to start.
+
+    Maps are joined on where they exist, because that is where the progress lives. A map with no
+    worklist entry is still listed: a film can be removed from the queue while its map survives,
+    and dropping it here would hide a review somebody has already done."""
     films = _maps()
-    rows = [_film_row(f) for f in films]
+    by_fp = {f.get("fingerprint"): f for f in films if f.get("fingerprint")}
+    wl, _why = worklist.load(worklist.list_path(STATE_DIR))
+
+    rows, claimed = [], set()
+    for item in (wl.get("items") or []):
+        fp = item.get("fingerprint")
+        sm = by_fp.get(fp)
+        if sm:
+            claimed.add(fp)
+            row = _film_row(sm)
+        else:
+            row = {"fingerprint": fp, "source_name": os.path.basename(item.get("remote_path") or ""),
+                   "title": os.path.basename(item.get("remote_path") or ""),
+                   "state": "unscanned", "state_detail": "", "tier": item.get("tier") or "PG",
+                   "counts": {}}
+        row["remote_path"] = item.get("remote_path")
+        # The scan's own error text. It lives on the worklist item because a film that failed
+        # before producing a map has nowhere else to keep it, and "failed" with no reason is a
+        # dead end for anyone trying to fix it.
+        if item.get("note"):
+            row["note"] = item["note"]
+        rows.append(row)
+    for f in films:
+        if f.get("fingerprint") not in claimed:
+            rows.append(_film_row(f))
+
     sel = selected or _SELECTED.get("fingerprint")
     if sel is None and rows:
-        sel = rows[0]["fingerprint"]
+        sel = rows[0].get("fingerprint")
     moments = []
     for f in films:
         if f.get("fingerprint") == sel:
@@ -145,7 +180,7 @@ def build_state(selected=None):
             sm = f
             break
     return {
-        "status": "idle" if not films else "ready",
+        "status": "idle" if not rows else "ready",
         "queue": rows,
         "max_queue": versions.MAX_QUEUE,
         "selected": sel,

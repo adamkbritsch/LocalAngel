@@ -136,6 +136,15 @@ private struct QueueRow: View {
                             Pill(systemImage: "sparkles.tv", text: "DV \(dv)")
                         }
                     }
+                    // The reason, not just the word. A film that says "failed" and nothing else is
+                    // a dead end for anyone trying to fix it, and the scan already wrote down why.
+                    if let note = film.note, !note.isEmpty {
+                        Text(note)
+                            .font(.system(size: 9))
+                            .foregroundStyle(film.state == "failed" ? DS.fault : DS.steelDim)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer()
             }

@@ -24,6 +24,10 @@ struct FilmDTO: Decodable, Identifiable {
     var counts: [String: BucketCount]?
     var progress: Double?
     var stage: String?
+    var remote_path: String?
+    /// The scan's own error text, kept on the worklist item because a film that failed before
+    /// producing a map has nowhere else to put it. "failed" with no reason is a dead end.
+    var note: String?
 
     var id: String { fingerprint ?? source_name ?? UUID().uuidString }
 

@@ -563,3 +563,65 @@ class SubmitGateTests(_Maps):
         segmap.save(sm, segmap.map_path(self.d, "fp1"))
         ready, reason = self._submit()
         self.assertFalse(ready)
+
+
+class QueueComesFromTheWorklistTests(unittest.TestCase):
+    """A film has no segment map until Pass 1 has scanned it, so a queue built from maps shows an
+    added film only after the very step it was queued for. The "add a film" control appeared to do
+    nothing — the row the user had just created was simply absent, which reads as a failed click."""
+
+    def setUp(self):
+        import os
+        import shutil
+        import tempfile
+        self.d = tempfile.mkdtemp()
+        self._sd, self._md = server.STATE_DIR, server.MAPS_DIR
+        server.STATE_DIR = self.d
+        server.MAPS_DIR = os.path.join(self.d, "maps")
+        os.makedirs(server.MAPS_DIR)
+        self._rm = shutil.rmtree
+
+    def tearDown(self):
+        server.STATE_DIR, server.MAPS_DIR = self._sd, self._md
+        server._SELECTED["fingerprint"] = None
+        self._rm(self.d, ignore_errors=True)
+
+    def _queue(self, *specs):
+        wl = worklist.new_list()
+        for path, tier in specs:
+            worklist.add(wl, path, tier)
+        worklist.save(wl, worklist.list_path(self.d))
+        return wl
+
+    def test_a_film_with_no_map_appears_in_the_queue_immediately(self):
+        self._queue(("/Media/Movies/A New Film (2020).mkv", "PG"))
+        rows = server.build_state()["queue"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["state"], "unscanned")
+        self.assertEqual(rows[0]["tier"], "PG")
+
+    def test_the_tier_chosen_when_adding_is_the_tier_shown(self):
+        self._queue(("/Media/a.mkv", "G"), ("/Media/b.mkv", "PG-13"))
+        tiers = [r["tier"] for r in server.build_state()["queue"]]
+        self.assertEqual(tiers, ["G", "PG-13"])
+
+    def test_a_failed_scan_carries_its_reason_to_the_app(self):
+        """"failed" with no reason is a dead end for anyone trying to fix it."""
+        wl = self._queue(("/Media/broken.mkv", "PG"))
+        wl["items"][0]["note"] = "scan failed: probe refused a Profile 5 source"
+        worklist.save(wl, worklist.list_path(self.d))
+        row = server.build_state()["queue"][0]
+        self.assertIn("Profile 5", row["note"])
+
+    def test_a_map_with_no_worklist_entry_is_still_listed(self):
+        """A film can be removed from the queue while its map survives, and dropping it here would
+        hide a review somebody has already done."""
+        sm = segmap.new_map("orphan", "Orphan.mkv", 100.0, "24000/1001", 1920, 1080)
+        segmap.save(sm, segmap.map_path(server.MAPS_DIR, "orphan"))
+        self._queue(("/Media/a.mkv", "PG"))
+        names = [r.get("source_name") for r in server.build_state()["queue"]]
+        self.assertIn("Orphan.mkv", names)
+        self.assertEqual(len(names), 2)
+
+    def test_an_empty_queue_and_no_maps_reports_idle(self):
+        self.assertEqual(server.build_state()["status"], "idle")
