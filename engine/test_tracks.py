@@ -115,20 +115,43 @@ class TestKeyframes(unittest.TestCase):
 # moments.group_detections would have associated into one track.
 #
 # A still subject the detector held rock steady for 21 samples. Instability 0.010.
+# REAL TRACKS, reconstructed from engine/judged_labels.json the way moments.group_detections would
+# have associated them: same set and label, one box per frame (merge_overlapping + union_box), a gap of
+# at most (MAX_MISSED_SAMPLES + 1) strides, and IoU > 0 against the track's last box. 363 detections
+# give 157 tracks, 34 of them with three or more observations. These six are the ones the threshold is
+# derived from, and the "judged" count is what a person said about each detection by eye.
+
+# Near-stationary. pos_sopranos_b, BUTTOCKS_EXPOSED, eight samples. Instability 0.008.
 REAL_STEADY = [(17916, (0.5281, 0.1889, 0.0969, 0.2361)), (17928, (0.5297, 0.1917, 0.0906, 0.2361)),
                (17940, (0.5297, 0.1944, 0.0906, 0.2333)), (17952, (0.5297, 0.1889, 0.0922, 0.2417)),
                (17964, (0.5297, 0.1917, 0.0922, 0.2389)), (17976, (0.5297, 0.1889, 0.0922, 0.2389)),
                (17988, (0.5297, 0.1861, 0.0938, 0.2417)), (18000, (0.5312, 0.1889, 0.0922, 0.2389))]
-# The WORST real run that was still trackable: a subject moving steadily down the frame over six
-# samples (cln_dora, BUTTOCKS_EXPOSED). Instability 0.119 — the maximum over all 23 trackable runs.
+# A subject moving steadily down the frame over six samples (cln_dora, BUTTOCKS_EXPOSED). Coherent
+# motion throughout, so instability is EXACTLY 0.000 — the bare acceleration measure read 0.119 here.
 REAL_MOVING = [(13776, (0.2672, 0.7083, 0.1016, 0.1139)), (13788, (0.2672, 0.725, 0.0984, 0.1139)),
                (13800, (0.2609, 0.7528, 0.1031, 0.1194)), (13812, (0.25, 0.7694, 0.1047, 0.1194)),
                (13824, (0.2453, 0.8, 0.1078, 0.1167)), (13836, (0.2313, 0.8528, 0.1156, 0.1306))]
-# The one real run in the store that IS the failure: cln_castaway, MALE_GENITALIA_EXPOSED, the box
-# lurching from a large region at the top right to a narrow one centre-left and staying there. All
-# three detections were judged false. Instability 0.946.
-REAL_MISTRACKED = [(33000, (0.5312, 0.0, 0.4406, 0.3417)), (33012, (0.4922, 0.2722, 0.1125, 0.3611)),
-                   (33024, (0.4906, 0.2556, 0.1203, 0.3722))]
+# THE WORST REAL TRACK THE DETECTOR WAS RIGHT ABOUT, and therefore the number the threshold has to
+# clear. pos_americanpie, FEMALE_BREAST_EXPOSED, five samples across three missed ones, all five
+# judged TRUE. Instability 0.209 — the maximum over all eight all-true tracks in the store.
+REAL_APPROVED = [(7476, (0.3688, 0.4194, 0.0781, 0.1444)), (7512, (0.3578, 0.4139, 0.0781, 0.1472)),
+                 (7536, (0.3469, 0.4528, 0.0750, 0.1417)), (7560, (0.3422, 0.4444, 0.0750, 0.1472)),
+                 (7584, (0.3422, 0.4500, 0.0766, 0.1444))]
+# THE ONE REAL TRACK THIS TRIGGER CATCHES THAT ESCALATE_AREA DOES NOT. cln_castaway,
+# MALE_GENITALIA_EXPOSED, four samples: the box balloons from 0.12x0.36 to 0.48x0.625 for a single
+# sample and collapses back. Instability 0.607; peak padded area 0.3232, UNDER the 0.40 area limit.
+# All four detections were judged false, so this is evidence that the trigger is reachable on real
+# geometry, not evidence that it has ever rescued a real region.
+REAL_BALLOON = [(32988, (0.4922, 0.2750, 0.1203, 0.3611)),
+                (33000, (0.4906, 0.0000, 0.4812, 0.6250)),
+                (33012, (0.4922, 0.2722, 0.1125, 0.3611)),
+                (33024, (0.4906, 0.2556, 0.1203, 0.3722))]
+# The worst track in the whole store: cln_50firstdates, FEMALE_BREAST_EXPOSED, the box collapsing from
+# 0.69x0.39 to 0.13x0.19 and back, twice, then jumping to the far right of the frame. Instability
+# 0.888, 0 of 5 judged true. Its peak padded area is 0.6295, so ESCALATE_AREA catches it too.
+REAL_THRASH = [(612, (0.1750, 0.5111, 0.6937, 0.3945)), (624, (0.1953, 0.5028, 0.6547, 0.3917)),
+               (648, (0.1922, 0.6472, 0.1328, 0.1889)), (660, (0.2062, 0.5250, 0.5641, 0.3305)),
+               (672, (0.7156, 0.5056, 0.0688, 0.1250))]
 
 BOX = (0.12, 0.20)
 DIAGONAL = (BOX[0] ** 2 + BOX[1] ** 2) ** 0.5
@@ -139,6 +162,19 @@ def samples(fn, n=8, stride=12):
     return [(i * stride, fn(i)) for i in range(n)]
 
 
+def orbit(radius, deg_per_sample, box=BOX, stride=12):
+    """A box whose centre travels a circle — the shape bare acceleration could not tell from thrash.
+
+    Parametrised in degrees PER SAMPLE rather than per second because that is what the measure sees;
+    at this pipeline's 2 fps sampling, 45 degrees per sample is a full revolution in four seconds."""
+    import math
+    step = math.radians(deg_per_sample)
+    n = max(6, int(round(2 * math.pi / step)) + 1)
+    return [(i * stride, (0.5 + radius * math.cos(i * step) - box[0] / 2.0,
+                          0.5 + radius * math.sin(i * step) - box[1] / 2.0) + box)
+            for i in range(n)]
+
+
 class TestInstability(unittest.TestCase):
     """The measure that decides whether a box can be followed at all.
 
@@ -146,24 +182,31 @@ class TestInstability(unittest.TestCase):
     DENSIFIED track, so the exponential smoother had already removed the frame-to-frame instability it
     existed to detect, and linear interpolation divided whatever survived by the 12-frame stride. On
     the 136 real adjacent-sample box pairs in the judged store its median was 0.00064 and its maximum
-    0.029, against a limit of 0.09."""
+    0.029, against a limit of 0.09.
+
+    AND THEN THE REPLACEMENT WAS WRONG IN THE OTHER DIRECTION, which is what the reversal gate is for.
+    Bare acceleration cannot tell an arc from a thrash, so an ordinary four-second circling shot scored
+    0.655 against the 0.50 limit and would have blacked out the whole shot — the whole shot, because
+    propagate_to_shot extends a moment to its shot bounds. The tests below hold both ends: every smooth
+    trajectory reads zero at every speed and curvature, and the two real incoherent tracks still
+    fire."""
 
     def test_the_defect_it_replaced_could_not_have_fired(self):
-        """The whole reason the measurement moved, pinned so it cannot come back. The real mistracked
-        run is fed through build_track's own pipeline — smooth() then densify() — and the old
-        per-frame centre movement over that dense track comes out an order of magnitude below the old
-        0.09 limit, while the same observations measured raw are over the new one."""
+        """The whole reason the measurement moved, pinned so it cannot come back. REAL_BALLOON is fed
+        through build_track's own pipeline — smooth() then densify() — and the old per-frame centre
+        movement over that dense track comes out two orders of magnitude below the old 0.09 limit,
+        while the same observations measured raw are over the new one."""
         smoothed, prev = [], None
-        for frame, box in REAL_MISTRACKED:
+        for frame, box in REAL_BALLOON:
             prev = tracks.smooth(prev, box)
             smoothed.append((frame, prev))
-        dense = tracks.densify(smoothed, 33000, 33036)
+        dense = tracks.densify(smoothed, REAL_BALLOON[0][0], REAL_BALLOON[-1][0] + 12)
         moves = [((tracks.centre(b)[0] - tracks.centre(a)[0]) ** 2
                   + (tracks.centre(b)[1] - tracks.centre(a)[1]) ** 2) ** 0.5
                  for (_f0, a), (_f1, b) in zip(dense, dense[1:])]
         old_measure = sum(moves) / len(moves)
         self.assertLess(old_measure, 0.01)
-        self.assertGreaterEqual(tracks.instability(REAL_MISTRACKED), tracks.ESCALATE_ACCEL)
+        self.assertGreaterEqual(tracks.instability(REAL_BALLOON), tracks.ESCALATE_ACCEL)
 
     def test_constant_velocity_scores_zero_at_every_speed(self):
         """A fast pan is perfectly trackable — the box moves a long way per sample and interpolation
@@ -204,14 +247,80 @@ class TestInstability(unittest.TestCase):
         self.assertEqual(tracks.instability([(0, (0.3, 0.4) + BOX), (12, (0.9, 0.4) + BOX)]), 0.0)
 
     def test_the_real_numbers_it_was_calibrated_against(self):
-        """The threshold is only defensible if these hold: everything real that was trackable well
-        below it, the one real failure well above. 23 trackable runs had median 0.019 and maximum
-        0.119 (REAL_MOVING is that maximum); the failure is 0.946."""
-        self.assertAlmostEqual(tracks.instability(REAL_STEADY), 0.0106, places=4)
-        self.assertAlmostEqual(tracks.instability(REAL_MOVING), 0.119, places=3)
-        self.assertAlmostEqual(tracks.instability(REAL_MISTRACKED), 0.946, places=3)
-        self.assertLess(tracks.instability(REAL_MOVING), tracks.ESCALATE_ACCEL / 3.0)
-        self.assertGreater(tracks.instability(REAL_MISTRACKED), tracks.ESCALATE_ACCEL * 1.8)
+        """MEASURED on engine/judged_labels.json, and the threshold is only defensible if these hold:
+        every real track the detector was RIGHT about is well below it, and the real incoherent ones
+        are above. Of the 34 tracks with three or more observations, the 8 whose every detection was
+        judged true have median 0.000 and maximum 0.209 (REAL_APPROVED is that maximum). REAL_BALLOON
+        reads 0.607 and REAL_THRASH 0.888, both 0 of n judged true. So 0.50 sits 2.4x above the worst
+        real track that was right and 1.2x below the worst real one that was not."""
+        self.assertAlmostEqual(tracks.instability(REAL_STEADY), 0.0082, places=4)
+        self.assertAlmostEqual(tracks.instability(REAL_APPROVED), 0.2092, places=4)
+        self.assertAlmostEqual(tracks.instability(REAL_BALLOON), 0.6072, places=4)
+        self.assertAlmostEqual(tracks.instability(REAL_THRASH), 0.8883, places=4)
+        self.assertLess(tracks.instability(REAL_APPROVED), tracks.ESCALATE_ACCEL / 2.0)
+        self.assertGreater(tracks.instability(REAL_BALLOON), tracks.ESCALATE_ACCEL)
+
+    def test_a_real_subject_moving_steadily_scores_exactly_zero(self):
+        """REAL_MOVING is the run the bare acceleration measure scored highest among trackable ones,
+        0.119: a subject walking down the frame over six samples, accelerating the whole way and
+        followable the whole way. Under the gate it is 0.000, which is the honest answer — there is
+        nothing unstable about it at all, and the old 0.119 was measuring the walk."""
+        self.assertEqual(tracks.instability(REAL_MOVING), 0.0)
+
+    def test_no_smooth_trajectory_fires_up_to_a_quarter_turn_per_sample(self):
+        """THE DEFECT THE GATE FIXES, measured across the space rather than at one point. Before it, a
+        subject's box orbiting the frame centre at radius 0.25 scored 0.135 at a nine-second
+        revolution, 0.300 at six, 0.655 at four and 2.236 at two — so ordinary circling coverage
+        blacked out its own shot. Consecutive displacements of anything being followed point the same
+        way, so every one of these is now exactly zero."""
+        for radius in (0.15, 0.25, 0.35):
+            for deg in (5, 10, 20, 30, 45, 60, 75, 89, 90):
+                self.assertEqual(tracks.instability(orbit(radius, deg)), 0.0,
+                                 "r=%.2f %d deg/sample" % (radius, deg))
+
+    def test_and_a_QUARTER_TURN_PER_SAMPLE_IS_THE_LIMIT_stated_rather_than_hidden(self):
+        """MEASURED: the gate holds up to and including 90 degrees of turn per sample and breaks at 91,
+        which is not a tuning artefact — chord directions on a circle differ by exactly the angular
+        step, so the dot product changes sign at a quarter turn.
+
+        90 degrees per sample is four samples per revolution, and at the 2 fps this pipeline samples at
+        that is a FULL REVOLUTION IN TWO SECONDS. Past it the samples of an orbit are genuinely
+        indistinguishable from a box hopping between three places — it is below Nyquist for the motion,
+        so no measure reading only these samples can separate them. That is a limit of the sampling
+        rate, not of this function, and it is asserted here so nobody later reads the test above as a
+        claim of total immunity."""
+        self.assertEqual(tracks.instability(orbit(0.15, 90)), 0.0)
+        self.assertGreaterEqual(tracks.instability(orbit(0.15, 91)), tracks.ESCALATE_ACCEL)
+
+    def test_one_direction_change_is_an_event_and_not_a_pattern(self):
+        """A subject who walks left and then right reverses once, and that is motion. MIN_REVERSALS
+        makes the claim a claim about a PATTERN: one reversal is left to smooth() and to the area
+        trigger, two is a box that is not following one subject. Without this, a whip-pan onset in a
+        four-observation track fired."""
+        for speed in (0.05, 0.10, 0.20):
+            path, x, d = [], 0.35, 1
+            for i in range(8):
+                path.append((i * 12, (x, 0.4) + BOX))
+                if i == 4:
+                    d = -1
+                x += d * speed
+            self.assertEqual(tracks.instability(path), 0.0, "%.2f/sample" % speed)
+
+    def test_the_pattern_requirement_is_a_floor_and_not_a_ceiling(self):
+        """Two reversals is enough — it must not need the whole track to thrash, or a box that loses
+        its subject halfway through a long shot would read as fine."""
+        alternating = samples(lambda i: (0.3 + (0.6 * DIAGONAL if i % 2 else 0.0), 0.4) + BOX, n=5)
+        self.assertGreaterEqual(tracks.instability(alternating), tracks.ESCALATE_ACCEL)
+        self.assertEqual(tracks.instability(alternating, min_reversals=99), 0.0)
+
+    def test_a_wobble_smaller_than_the_motion_is_not_a_reversal(self):
+        """The gate is about direction, not amplitude, and that falls out correctly: a detector wobble
+        riding on a drift larger than itself never reverses the displacement, so it scores zero. At
+        +-0.01 and +-0.02 on a 0.03/sample drift the bare measure read 0.126 and 0.253."""
+        for amp in (0.01, 0.02):
+            drift = samples(lambda i: (0.2 + 0.03 * i + (amp if i % 2 else 0.0),
+                                       0.4 + (amp if i % 2 else 0.0)) + BOX, n=9)
+            self.assertEqual(tracks.instability(drift), 0.0, "+-%.2f" % amp)
 
 
 class TestEscalation(unittest.TestCase):
@@ -230,12 +339,55 @@ class TestEscalation(unittest.TestCase):
         shape build_track cannot produce — densify interpolates, so a dense track never alternates
         frame to frame — and the assertion passed only because the fixture was impossible. The
         instability is now measured where it exists, on the raw per-sample observations, and the
-        fixture is the real mistracked run out of the judged store."""
+        fixture is a real run out of the judged store.
+
+        THE DENSE TRACK HERE IS DELIBERATELY SMALL, at 4.5% of the picture, so the area trigger cannot
+        be what fires. REAL_BALLOON's own padded track peaks at 0.3232 — under ESCALATE_AREA — which is
+        the whole reason this trigger exists: it is the one real track in the store that the area limit
+        does not already catch."""
         dense = [(f, (0.45, 0.20, 0.15, 0.30)) for f in range(33000, 33036)]
-        esc, why = tracks.should_escalate(dense, REAL_MISTRACKED)
+        peak = max(b[2] * b[3] for _f, b in dense)
+        self.assertLess(peak, tracks.ESCALATE_AREA)
+        esc, why = tracks.should_escalate(dense, REAL_BALLOON)
         self.assertTrue(esc)
-        self.assertIn("unstable", why)
-        self.assertIn("box-diagonals per sample", why)
+        self.assertIn("not following one subject", why)
+        self.assertIn("reverses its own motion", why)
+
+    def test_the_one_real_track_this_trigger_adds_over_the_area_limit(self):
+        """The trigger's entire justification, asserted on real data rather than argued. REAL_BALLOON
+        put through build_track's own pipeline — smooth, densify, pad, enforce_min — peaks at 32.3% of
+        the picture, under the 40% area limit, so without this trigger nothing catches it. It is not a
+        rescue: all four of those detections were judged false. It is proof the trigger is REACHABLE on
+        real geometry, which is exactly what ESCALATE_JITTER never was."""
+        merged, prev = [], None
+        for frame, box in REAL_BALLOON:
+            prev = tracks.smooth(prev, box)
+            merged.append((frame, prev))
+        dense = tracks.densify(merged, REAL_BALLOON[0][0], REAL_BALLOON[-1][0] + 12)
+        dense = [(f, tracks.enforce_min(tracks.pad(b, tracks.PAD_FRACTION))) for f, b in dense]
+        peak = max(b[2] * b[3] for _f, b in dense)
+        self.assertAlmostEqual(peak, 0.3232, places=4)
+        self.assertLess(peak, tracks.ESCALATE_AREA)
+        self.assertTrue(tracks.should_escalate(dense, REAL_BALLOON)[0])
+
+    def test_and_the_worst_real_track_of_all_would_have_been_caught_anyway(self):
+        """Said out loud so the evidence is not oversold. REAL_THRASH scores 0.888, the highest in the
+        store — and its padded track reaches 63% of the picture, so ESCALATE_AREA catches it with or
+        without this measure. One real track, not two, is what this trigger adds."""
+        merged, prev = [], None
+        for frame, box in REAL_THRASH:
+            prev = tracks.smooth(prev, box)
+            merged.append((frame, prev))
+        dense = tracks.densify(merged, REAL_THRASH[0][0], REAL_THRASH[-1][0] + 12)
+        dense = [(f, tracks.enforce_min(tracks.pad(b, tracks.PAD_FRACTION))) for f, b in dense]
+        self.assertGreater(max(b[2] * b[3] for _f, b in dense), tracks.ESCALATE_AREA)
+
+    def test_a_real_approved_track_is_left_alone(self):
+        """pos_americanpie, five samples, all five judged TRUE, and the worst all-true track in the
+        store at 0.209. Escalating it would blacken footage Adam approved as a box, and he cannot veto
+        that: the track does not exist until Pass 2 builds it during the render."""
+        dense = [(f, (0.34, 0.42, 0.10, 0.18)) for f in range(7476, 7596)]
+        self.assertFalse(tracks.should_escalate(dense, REAL_APPROVED)[0])
 
     def test_a_normal_track_does_not_escalate(self):
         dense = [(f, (0.2 + f * 0.0005, 0.3, 0.12, 0.16)) for f in range(100)]

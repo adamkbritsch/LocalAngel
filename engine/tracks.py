@@ -39,38 +39,70 @@ ESCALATE_AREA = 0.40         # masked area above this fraction of the picture ->
 # A documented trigger that cannot fire is worse than an absent one, so the measure is replaced
 # rather than the number retuned.
 
-# INSTABILITY IS ACCELERATION, NOT SPEED, and that is the correction. A fast pan is perfectly
-# trackable: the box moves a long way per sample and interpolation follows it exactly. What cannot be
-# followed is a box that changes direction or teleports between samples, because the interpolated path
-# then runs through picture the subject was never in. MEASURED on synthetic tracks with a 0.12x0.20
-# box: linear motion scores 0.000 at 0.02, 0.05, 0.10 AND 0.20 of frame width per sample, while a box
-# alternating between two subjects half a box-diagonal apart scores 1.000.
+# INSTABILITY IS ACCELERATION, NOT SPEED, and it is measured ONLY WHERE THE BOX CONTRADICTS ITS OWN
+# MOTION. Both halves are load-bearing and the second was missing from the first version of this fix.
 #
-# 0.50 COMES FROM REAL DATA ON BOTH SIDES. Reconstructing tracks from engine/judged_labels.json —
-# runs of consecutive detections one stride apart whose boxes overlap, which is what
-# moments.group_detections would have associated into one track — gives 55 real tracks, 24 of them
-# long enough to have an acceleration at all:
+# A fast pan is perfectly trackable: the box moves a long way per sample and interpolation follows it
+# exactly, so linear motion must score zero at every speed, and does — 0.000 at 0.02, 0.05, 0.10 and
+# 0.20 of frame width per sample. But CURVED motion is trackable too, and acceleration alone cannot
+# tell curvature from thrash. MEASURED 2026-09-24 on a 0.10x0.20 box, before the reversal gate existed:
 #
-#     23 runs that were trackable                            median 0.019    MAX 0.135
-#      1 run that is itself the failure: cln_castaway,        0.946
-#        MALE_GENITALIA_EXPOSED, the box lurching from a
-#        large region top-right to a narrow one centre-left
-#        over three samples, all three judged false
+#     subject's box orbiting the frame centre at radius 0.25, one full revolution in
+#         9.0 s  0.135      6.0 s  0.300      4.0 s  0.655      3.0 s  1.118      2.0 s  2.236
 #
-# So 0.50 sits 3.7x above everything real that was trackable and 1.9x below the one real instance of
-# the failure. Synthetic cases either side of it: a subject pacing at the sampling frequency 0.64, a
-# box whose size flaps 40% 0.82, a single half-frame teleport inside a ten-sample track 0.54; against
-# a zoom 0.01, an accelerating subject 0.09, a pan reversal 0.11, and heavy detector wobble at +-0.02
-# normalised 0.34.
+# A four-second circling shot is ordinary coverage, and at a limit of 0.50 the bare acceleration
+# measure blacked out the whole shot for it — and it IS the whole shot, because propagate_to_shot
+# extends a moment to its shot bounds. That is the expensive direction: a false escalation destroys
+# footage that could have been a box, permanently, and Adam never sees it coming (see should_escalate).
 #
-# WHAT THIS EVIDENCE CANNOT SAY, because it matters more than the number. 24 runs is thin; they are
-# the detector's highest-scoring boxes, since the judged store is sampled score-first; and no run
-# carries ground truth about whether it was really mistracked. Set too low, the cost is a blackout
-# over footage that could have been a box. Set too high, the box is in the wrong place — which under
-# this project's posture is the more expensive error, and which Adam cannot see coming (see
-# should_escalate: the track does not exist until Pass 2). So it is set to catch the one real failure
-# in the evidence rather than to stay clear of the one real near-miss.
-ESCALATE_ACCEL = 0.50        # mean centre acceleration per box diagonal, on RAW samples -> blackout
+# THE GATE IS KINEMATIC, not another constant. Consecutive displacement vectors of anything being
+# followed — a subject, a camera, a pan, an arc — point the same way: their dot product is positive,
+# because real motion has bounded curvature and half a second is not long enough to turn round. A box
+# whose displacement REVERSES between samples is not describing motion at all; it is somewhere else
+# and then back. So a triple with a non-negative dot product contributes zero and only reversing
+# triples are scored. Every number in the table above becomes 0.000, at every rate, and so does a
+# single genuine direction change (a subject walking left then right) because MIN_REVERSALS requires a
+# PATTERN: one reversal is an event, two is a box that is not following one subject.
+#
+# WHY THE REVERSAL BAND IS THE ONLY PLACE LEFT TO LOOK, and this is what kills the whole displacement
+# family rather than just retuning it. moments.group_detections only extends a track when the new box
+# has IoU > 0 against the last one, so a one-step jump of a full box extent cannot exist inside a
+# track by construction. MEASURED on the 144 in-stride adjacent pairs inside the 157 tracks
+# reconstructable from engine/judged_labels.json: displacement per box extent median 0.029, MAX 0.683,
+# and ZERO pairs at or above 1.0. Association already enforces every bound a displacement threshold
+# could. What it cannot enforce is that the box stays on the same subject while overlapping it, and
+# oscillation inside the overlap band is exactly that failure.
+#
+# 0.50 COMES FROM REAL DATA ON BOTH SIDES, re-derived under the gate. Of those 157 tracks, 34 have
+# three or more observations:
+#
+#     8 tracks whose every detection was judged TRUE          median 0.000   MAX 0.209
+#     the worst track in the corpus: cln_50firstdates          0.888   (5 obs, 0 of 5 judged true)
+#       FEMALE_BREAST_EXPOSED @612, the box collapsing from
+#       0.69x0.39 to 0.13x0.19 and back twice
+#     cln_castaway MALE_GENITALIA_EXPOSED @32988               0.607   (4 obs, 0 of 4 judged true)
+#
+# So 0.50 sits 2.4x above every real track the detector was right about and 1.2x below the real
+# geometry the trigger exists to catch. As a closed form, a sustained ping-pong of amplitude a on a
+# box of diagonal D reads exactly 2a/D, so 0.50 means "alternating by a quarter of its own diagonal,
+# sample after sample".
+#
+# THE TRIGGER'S VALUE IS INSURANCE, NOT A DEMONSTRATED CATCH, and saying so is the point of writing it
+# down. It has never been observed to fire on a real track whose detections were judged true. Exactly
+# ONE real track reaches it that ESCALATE_AREA does not already catch: the castaway run above, whose
+# box balloons to 0.48x0.625 for a single sample and back, scoring 0.607 while its peak padded area is
+# 0.3232 — under the 0.40 area limit. That is a real, checked-in example of geometry the existing gate
+# misses, which is what makes this trigger reachable rather than another ESCALATE_JITTER. It is not a
+# save: all four of those detections were judged false, so the corpus contains no instance of this
+# trigger rescuing a real region. The claim is only that it can fire on real footage and does not fire
+# on footage that is fine.
+#
+# WHAT THIS EVIDENCE CANNOT SAY. 34 runs is thin; they are the detector's highest-scoring boxes, since
+# the judged store is sampled score-first; and no run carries ground truth about whether it was really
+# mistracked — "judged false" means the box was not nudity, not that the tracker lost it. The person-
+# crop tier's detections are not in the store at all.
+ESCALATE_ACCEL = 0.50        # mean REVERSING acceleration per box diagonal, on RAW samples
+MIN_REVERSALS = 2            # one reversal is an event; two is a box not following one subject
 
 
 def to_active(box, frame_w, frame_h, active):
@@ -253,30 +285,44 @@ def centre(box):
     return (x + w / 2.0, y + h / 2.0)
 
 
-def instability(samples):
-    """PURE. Mean change in the centre's VELOCITY between consecutive samples, per box diagonal.
+def instability(samples, min_reversals=MIN_REVERSALS):
+    """PURE. Mean centre acceleration per box diagonal, counted ONLY where the box reverses.
 
     THE INPUT IS THE RAW PER-SAMPLE OBSERVATIONS — what the detector actually reported, before
     merge/smooth/densify/pad. Handing this the dense track is the defect ESCALATE_ACCEL replaced: the
     smoother removes the very signal, and interpolation divides whatever survives by the stride.
 
-    Acceleration rather than speed, and per DIAGONAL rather than absolute, because both are
-    invariances the measure needs. Constant velocity is exactly followable at any speed, so it must
-    score zero; and a jump of 0.05 is nothing for a box half the picture wide and a different subject
-    entirely for a box 0.05 across.
+    THE REVERSAL GATE IS WHAT MAKES IT SAFE, and without it this measure was wrong in the expensive
+    direction. Acceleration per se is not a fault: an arc is accelerating everywhere and is perfectly
+    trackable. Measured before the gate, a subject's box orbiting the frame centre at radius 0.25 with
+    a four-second period — ordinary circling coverage — scored 0.655 against a 0.50 limit and blacked
+    out the shot. So a triple whose two displacement vectors point the same way (dot product >= 0)
+    contributes ZERO: consecutive displacements of anything being followed agree in direction, because
+    real motion has bounded curvature and half a second is not long enough to turn round. Only a box
+    that goes somewhere and comes back is scored, and that is not motion, it is two places.
 
-    Written as a change in velocity rather than as a plain second difference so that a MISSED SAMPLE
+    AND A PATTERN IS REQUIRED, not an instance. `min_reversals` reversing triples must exist before any
+    value is returned, because one reversal is an EVENT — a subject who walks left and then right, a
+    single blown-up box — and smooth() plus the area trigger are what those are for. Two is a box that
+    is not following one subject. The mean is over ALL triples, not over the reversing ones, so one bad
+    sample in a long track cannot read as high as a track that thrashes throughout.
+
+    Per DIAGONAL rather than absolute, because a jump of 0.05 is nothing for a box half the picture
+    wide and a different subject entirely for a box 0.05 across. As a closed form, sustained
+    alternation of amplitude a on a box of diagonal D reads exactly 2a/D.
+
+    Written as a change in VELOCITY rather than as a plain second difference so that a MISSED SAMPLE
     does not read as a jump: moments.group_detections tolerates up to MAX_MISSED_SAMPLES inside one
     shot, so consecutive observations can be one, two or three strides apart. At equal spacing the two
     forms are identical.
 
-    Fewer than three observations returns 0.0. Two points describe a velocity and no acceleration, so
-    there is nothing to measure — and escalating for want of evidence would black out a picture on no
-    evidence at all."""
+    Fewer than four observations returns 0.0 — three give one triple, and one triple cannot show a
+    pattern whatever it says. Escalating for want of evidence would black out a picture on no evidence
+    at all."""
     rows = sorted((int(f), tuple(b)) for f, b in (samples or []))
-    if len(rows) < 3:
+    if len(rows) < 4:
         return 0.0
-    vals = []
+    vals, reversals = [], 0
     for (f0, b0), (f1, b1), (f2, b2) in zip(rows, rows[1:], rows[2:]):
         h1, h2 = float(f1 - f0), float(f2 - f1)
         if h1 <= 0 or h2 <= 0:
@@ -285,10 +331,17 @@ def instability(samples):
         if diagonal <= 0:
             continue
         c0, c1, c2 = centre(b0), centre(b1), centre(b2)
-        dvx = (c2[0] - c1[0]) / h2 - (c1[0] - c0[0]) / h1
-        dvy = (c2[1] - c1[1]) / h2 - (c1[1] - c0[1]) / h1
+        v1 = ((c1[0] - c0[0]) / h1, (c1[1] - c0[1]) / h1)
+        v2 = ((c2[0] - c1[0]) / h2, (c2[1] - c1[1]) / h2)
+        if v1[0] * v2[0] + v1[1] * v2[1] >= 0.0:
+            vals.append(0.0)
+            continue
+        reversals += 1
+        dvx, dvy = v2[0] - v1[0], v2[1] - v1[1]
         vals.append(((dvx ** 2 + dvy ** 2) ** 0.5) * ((h1 + h2) / 2.0) / diagonal)
-    return (sum(vals) / len(vals)) if vals else 0.0
+    if reversals < min_reversals or not vals:
+        return 0.0
+    return sum(vals) / len(vals)
 
 
 def should_escalate(dense, raw, area_limit=ESCALATE_AREA, accel_limit=ESCALATE_ACCEL):
@@ -318,8 +371,9 @@ def should_escalate(dense, raw, area_limit=ESCALATE_AREA, accel_limit=ESCALATE_A
                       "blackout drawn badly" % (peak * 100))
     accel = instability(raw)
     if accel >= accel_limit:
-        return True, ("track is unstable (centre accelerates %.2f box-diagonals per sample) — "
-                      "following it would put the box in the wrong place most frames" % accel)
+        return True, ("track is unstable (the box reverses its own motion by %.2f box-diagonals per "
+                      "sample, repeatedly) — it is not following one subject, so drawing a rectangle "
+                      "would put it in the wrong place most frames" % accel)
     return False, ""
 
 
