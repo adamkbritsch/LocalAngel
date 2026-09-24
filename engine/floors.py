@@ -33,7 +33,23 @@ tell why. `solve_label` returns "off" for it, and "off" means the label contribu
 false-positive rate is not thrown away. It still raises a moment; the moment just cannot be
 auto-approved. That is exactly the disposition the plan already gives violence."""
 
-DEFAULT_BUDGET_PER_1000 = 0.5
+# THE BUDGET IS REVIEW LOAD, NOT SHIPPED MASKS, and getting that wrong made this module give the
+# wrong answer the first time it was run on real data. Nothing in this pipeline masks unasked: every
+# moment becomes a card and a person confirms it. So a false positive does not cost a wrong black
+# box, it costs two seconds of attention, while a false NEGATIVE costs a missed region that never
+# becomes a card at all and that no amount of reviewing can recover. The plan says so directly —
+# over-coverage is the default posture, a box slightly too large is acceptable and a box that misses
+# is a failure — so the budget must be set by how many spurious cards a person will tolerate, and
+# recall must dominate.
+#
+# DERIVATION of the default. About 15 false cards in a 115-minute film is tolerable when each takes a
+# couple of seconds to reject. Sampling at 2 fps that film is ~13,800 frames, and a card groups
+# several consecutive flagged frames, so 15 cards is roughly 40 flagged frames, which is ~3 per 1000.
+# At 0.5 per 1000 — the value this module shipped with first — FEMALE_BREAST_EXPOSED was refused at
+# 0.583 despite separating 10.5x with 34 hand-confirmed true positives behind it. Refusing the best
+# label in the set is how you can tell a budget was chosen for tidiness rather than from the cost of
+# being wrong.
+DEFAULT_BUDGET_PER_1000 = 3.0
 MIN_POSITIVE_KEPT = 70.0
 MAX_FLOOR = 0.60
 MIN_SEPARATION = 1.5
@@ -52,16 +68,41 @@ def minutes_per_false_box(rate_per_1000, sample_fps=2.0):
     return round(frames_between / (float(sample_fps) * 60.0), 1)
 
 
-def budget_floor(curve, budget_per_1000=DEFAULT_BUDGET_PER_1000, max_floor=MAX_FLOOR):
-    """PURE. The LOWEST row in an operating curve whose clean rate is within budget.
+def row_separation(row):
+    """PURE. positive rate / clean rate at one threshold, or None when the clean rate is 0.
 
-    Lowest, because once the budget is met a higher floor buys nothing measurable and costs recall.
-    None if no threshold at or below `max_floor` gets there — which is a finding, not a failure to
-    report."""
-    ok = [r for r in curve or []
-          if r.get("threshold") is not None
-          and float(r["threshold"]) <= max_floor
-          and float(r.get("clean_per_1000") or 0.0) <= budget_per_1000]
+    None means "fired on positive content and never on clean", which is the strongest separation
+    there is and must not be read as missing data."""
+    p = float((row or {}).get("positive_per_1000") or 0.0)
+    c = float((row or {}).get("clean_per_1000") or 0.0)
+    if c <= 0.0:
+        return None if p > 0.0 else 0.0
+    return p / c
+
+
+def budget_floor(curve, budget_per_1000=DEFAULT_BUDGET_PER_1000, max_floor=MAX_FLOOR,
+                 min_separation=MIN_SEPARATION):
+    """PURE. The LOWEST row that is BOTH within budget AND actually discriminating there.
+
+    Lowest, because once both conditions are met a higher floor buys nothing measurable and costs
+    recall. None if no threshold at or below `max_floor` satisfies both.
+
+    REQUIRING SEPARATION AT THE CHOSEN ROW, not merely somewhere on the curve, is the correction for
+    a measured failure. FEMALE_GENITALIA_EXPOSED came back as a shipping label at floor 0.20, where
+    it fired 0.379 times per 1000 frames on positive content against 0.365 on clean — a separation
+    of 1.04, which is noise. It passed because its ABSOLUTE rate is low on both sides, so the budget
+    test was satisfied trivially, and because a separation check applied to the whole curve found
+    some higher threshold where the label did discriminate. A budget alone rewards a label for being
+    quiet rather than for being right, and "quiet" is exactly what a useless label looks like."""
+    ok = []
+    for r in curve or []:
+        if r.get("threshold") is None or float(r["threshold"]) > max_floor:
+            continue
+        if float(r.get("clean_per_1000") or 0.0) > budget_per_1000:
+            continue
+        sep = row_separation(r)
+        if sep is None or sep >= min_separation:
+            ok.append(r)
     return min(ok, key=lambda r: float(r["threshold"])) if ok else None
 
 
@@ -119,7 +160,7 @@ def solve_label(label, curve, budget_per_1000=DEFAULT_BUDGET_PER_1000,
                       "that, so the label contributes nothing" % min_separation)
         return out
 
-    row = budget_floor(rows, budget_per_1000, max_floor)
+    row = budget_floor(rows, budget_per_1000, max_floor, min_separation)
     if row is None:
         tight = max((r for r in rows if float(r["threshold"]) <= max_floor),
                     key=lambda r: float(r["threshold"]), default=rows[-1])
@@ -130,8 +171,8 @@ def solve_label(label, curve, budget_per_1000=DEFAULT_BUDGET_PER_1000,
         out["positive_kept"] = tight.get("positive_kept")
         out["minutes_per_false_box"] = minutes_per_false_box(tight.get("clean_per_1000"), sample_fps)
         out["why"] = ("even at %.2f it still fires %.2f times per 1000 clean frames, over the %.2f "
-                      "budget — it has real signal, so it raises a moment, but it cannot place a "
-                      "box unasked" % (float(tight["threshold"]),
+                      "budget, or never discriminates there — it has real signal, so it raises a "
+                      "moment, but it is not the default suggestion" % (float(tight["threshold"]),
                                        float(tight.get("clean_per_1000") or 0.0), budget_per_1000))
         return out
 

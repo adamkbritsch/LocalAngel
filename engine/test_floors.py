@@ -128,8 +128,20 @@ class BreastLabelTests(unittest.TestCase):
         self.assertIn("one false box per 18.5 minutes", got["why"])
 
     def test_it_appears_in_the_shipping_floors(self):
-        sol = floors.solve({"FEMALE_BREAST_EXPOSED": self.MEASURED})
+        """Explicit about the budget: the default is a judgement call that has already been revised
+        once, and a test that silently tracks it would stop testing anything."""
+        sol = floors.solve({"FEMALE_BREAST_EXPOSED": self.MEASURED}, budget_per_1000=0.5)
         self.assertEqual(floors.shipping_floors(sol), {"FEMALE_BREAST_EXPOSED": 0.40})
+
+    def test_the_shipped_default_budget_does_not_refuse_the_best_label_in_the_set(self):
+        """The first default (0.5 per 1000) refused FEMALE_BREAST_EXPOSED at a measured 0.583,
+        despite 10.5x separation and 34 hand-confirmed true positives behind it. Refusing the
+        strongest label in the set is how you can tell a budget was chosen for tidiness rather than
+        from the cost of being wrong."""
+        measured = curve([(0.20, 60, 1900, 100.0), (0.40, 45, 1150, 72.0), (0.60, 8, 400, 25.0)],
+                         clean_frames=100000, positive_frames=20000)
+        got = floors.solve_label("FEMALE_BREAST_EXPOSED", measured)
+        self.assertEqual(got["verdict"], "mask")
 
     def test_a_budget_so_tight_that_recall_collapses_demotes_it_to_review(self):
         """Signal is real but the affordable floor keeps too little of it — the moment still gets
@@ -155,6 +167,50 @@ class ReviewVerdictTests(unittest.TestCase):
         sol = floors.solve({"BUTTOCKS_EXPOSED": c}, budget_per_1000=0.5)
         self.assertEqual(floors.shipping_floors(sol), {})
         self.assertEqual(floors.review_only(sol), [("BUTTOCKS_EXPOSED", 0.60)])
+
+
+class SeparationAtTheChosenRowTests(unittest.TestCase):
+    """The measured failure that changed budget_floor: a label shipped at a threshold where it did
+    not discriminate, because its absolute rate was low on BOTH sides."""
+
+    # FEMALE_GENITALIA_EXPOSED as actually measured on 2026-09-23: 0.379 per 1000 on positive
+    # content against 0.365 on clean at floor 0.20. That is 1.04x. It is noise.
+    NOISE_LOW = curve([(0.20, 365, 76, 100.0), (0.40, 90, 60, 79.0), (0.55, 4, 40, 53.0)],
+                      clean_frames=1000000, positive_frames=200000)
+
+    def test_a_row_that_meets_the_budget_but_does_not_separate_is_not_chosen(self):
+        """A budget alone rewards a label for being QUIET rather than for being right, and quiet is
+        exactly what a useless label looks like."""
+        got = floors.budget_floor(self.NOISE_LOW, budget_per_1000=3.0, min_separation=1.5)
+        self.assertIsNotNone(got)
+        self.assertGreater(float(got["threshold"]), 0.20)
+        self.assertGreaterEqual(floors.row_separation(got), 1.5)
+
+    def test_separating_somewhere_else_on_the_curve_does_not_qualify_a_row(self):
+        """The old code checked separation across the WHOLE curve and the budget at ONE row, so a
+        label could inherit its credibility from a threshold it was not going to be shipped at."""
+        c = curve([(0.20, 400, 80, 100.0), (0.60, 1, 90, 22.0)])   # 4.0/1000 both sides at 0.20
+        self.assertTrue(floors.separates(c))
+        got = floors.budget_floor(c, budget_per_1000=10.0, min_separation=1.5)
+        self.assertEqual(got["threshold"], 0.60)
+
+    def test_a_zero_clean_rate_still_qualifies(self):
+        """Fired on positive content and never on clean is the strongest separation there is, and
+        row_separation reports it as None rather than as a number."""
+        c = [{"threshold": 0.5, "clean_per_1000": 0.0, "positive_per_1000": 2.0,
+              "separation": None, "positive_kept": 80.0}]
+        self.assertIsNone(floors.row_separation(c[0]))
+        self.assertIsNotNone(floors.budget_floor(c, budget_per_1000=3.0))
+
+    def test_zero_on_both_sides_is_not_separation(self):
+        r = {"threshold": 0.5, "clean_per_1000": 0.0, "positive_per_1000": 0.0}
+        self.assertEqual(floors.row_separation(r), 0.0)
+
+    def test_a_label_that_never_separates_within_budget_is_review_not_mask(self):
+        got = floors.solve_label("X", curve([(0.20, 400, 80, 100.0), (0.60, 200, 40, 51.0)]),
+                                 budget_per_1000=10.0)
+        self.assertIn(got["verdict"], ("review", "off"))
+        self.assertNotEqual(got["verdict"], "mask")
 
 
 class UnmeasuredTests(unittest.TestCase):
