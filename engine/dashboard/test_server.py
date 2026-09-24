@@ -651,3 +651,40 @@ class QueueComesFromTheWorklistTests(unittest.TestCase):
 
     def test_an_empty_queue_and_no_maps_reports_idle(self):
         self.assertEqual(server.build_state()["status"], "idle")
+
+
+class CalibrationPanelTests(unittest.TestCase):
+    """The panel exists because a calibration that silently disables a label is indistinguishable
+    from a film with nothing in it. The posture belongs in it for the same reason."""
+
+    def setUp(self):
+        import calibration
+        self.d = tempfile.mkdtemp()
+        self._real = server.STATE_DIR
+        server.STATE_DIR = self.d
+        self.calibration = calibration
+
+    def tearDown(self):
+        server.STATE_DIR = self._real
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def _write(self, cal):
+        self.calibration.save(cal, self.calibration.calibration_path(self.d))
+
+    def test_the_panel_names_the_posture_it_is_reporting(self):
+        """"review" means "opens dismissed" under budget-first and "opens covered, you decide" under
+        recall-first. A list of verdicts with no posture attached cannot be acted on."""
+        self._write({"schema": 1, "mode": "recall", "labels": {
+            "BUTTOCKS_EXPOSED": {"verdict": "review", "floor": 0.25, "why": "keeps all 43"}}})
+        self.assertEqual(server._calibration_view()["mode"], "recall")
+
+    def test_a_calibration_written_before_the_mode_key_reports_budget(self):
+        """Adam's live calibration has no mode key, and it is a budget-first calibration."""
+        self._write({"schema": 1, "labels": {
+            "MALE_GENITALIA_EXPOSED": {"verdict": "off", "floor": None, "why": "0 true of 32"}}})
+        self.assertEqual(server._calibration_view()["mode"], "budget")
+
+    def test_no_calibration_is_still_reported_as_the_built_in_floors(self):
+        view = server._calibration_view()
+        self.assertFalse(view["applied"])
+        self.assertIn("built-in floors", view["detail"])

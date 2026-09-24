@@ -58,9 +58,18 @@ class VerdictTests(unittest.TestCase):
         self.assertTrue(nudity_labels.is_content("ANUS_EXPOSED", CAL))
         self.assertFalse(calibration.is_off(CAL, "ANUS_EXPOSED"))
 
-    def test_a_review_label_raises_a_card_but_does_not_open_as_a_box(self):
-        """BUTTOCKS_EXPOSED judged 43 true / 13 false with EVERY false positive at or above the
-        lowest true one, so a box it placed on its own would be wrong about one time in five."""
+    def test_a_review_label_opens_dismissed_under_the_BUDGET_posture(self):
+        """BUTTOCKS_EXPOSED judged 43 true / 57 false with EVERY false positive at or above the lowest
+        true one, so no floor separates them and a box it placed on its own would be wrong about one
+        time in two.
+
+        REWRITTEN 2026-09-24, twice over. The count was "43 true / 13 false" — the judged store now
+        holds 57 false on that label, so the old figure understated the problem by a factor of four and
+        the sentence it supported ("wrong about one time in five") was wrong. And the guarantee is now
+        named as the BUDGET posture's, because it is: under recall-first the same evidence gets the
+        opposite default, for the reason given in calibration.opens_covered — a card that opens saying
+        "doesn't count" on a label that is real 43% of the time is a pre-filled no, and a skim drops it
+        with no trace. Both postures ship, so both are tested; see RecallFirstPostureTests."""
         self.assertTrue(nudity_labels.is_content("BUTTOCKS_EXPOSED", CAL))
         self.assertFalse(nudity_labels.masked_at("BUTTOCKS_EXPOSED", "PG", CAL))
         self.assertEqual(nudity_labels.suggested_decision("BUTTOCKS_EXPOSED", "PG", CAL),
@@ -95,6 +104,7 @@ class GroupingTests(unittest.TestCase):
         self.assertEqual(moments.group_detections(d, self.SHOTS, 12, "PG", cal=CAL), [])
 
     def test_a_review_label_still_produces_a_card_just_not_a_box(self):
+        """Under the budget posture, which is the one this CAL was derived under."""
         d = self._dets("BUTTOCKS_EXPOSED", 0.9)
         got = moments.group_detections(d, self.SHOTS, 12, "PG", cal=CAL)
         self.assertEqual(len(got), 1)
@@ -248,3 +258,105 @@ class ProfileDecisionsAreNotCarriedTests(unittest.TestCase):
             m["decision"], m["decision_source"] = "doesnt_count", "profile"
         out, carried, dropped = segmap.carry_decisions(old, [])
         self.assertEqual((carried, dropped), (0, 0))
+
+
+RECALL_CAL = {"schema": 1, "source": "test", "judged_total": 363, "mode": "recall", "labels": {
+    "FEMALE_BREAST_EXPOSED": {"verdict": "review", "floor": 0.40, "why": "keeps all 47"},
+    "BUTTOCKS_EXPOSED": {"verdict": "review", "floor": 0.25, "why": "keeps all 43"},
+    "MALE_GENITALIA_EXPOSED": {"verdict": "review", "floor": None, "why": "0 true of 32, stale"},
+    "ANUS_EXPOSED": {"verdict": "unmeasured", "floor": None, "why": "never judged"},
+}}
+
+
+class RecallFirstPostureTests(unittest.TestCase):
+    """The posture whose only guarantee is that nothing is dropped where nobody can see it.
+
+    A false positive costs one adjudication. A false negative ships nudity into a family's living room
+    and NOBODY EVER LEARNS IT HAPPENED, because the moment that was never created leaves no card, no
+    segment-map entry and no coverage hole. Every test here guards that asymmetry from one side."""
+
+    SHOTS = [(0, 500)]
+
+    def _dets(self, label, conf=0.9):
+        return [(f, label, conf, (0.3, 0.3, 0.3, 0.3)) for f in range(0, 120, 12)]
+
+    def test_no_label_is_ever_dropped_under_a_recall_first_calibration(self):
+        """The same detections that a budget calibration deletes still become a card here."""
+        d = self._dets("MALE_GENITALIA_EXPOSED")
+        self.assertEqual(moments.group_detections(d, self.SHOTS, 12, "PG", cal=CAL), [])
+        self.assertEqual(len(moments.group_detections(d, self.SHOTS, 12, "PG", cal=RECALL_CAL)), 1)
+
+    def test_a_hand_edited_off_verdict_cannot_drop_anything_either(self):
+        """When the mode and a verdict disagree the MODE wins: it is a guarantee about the whole
+        document, a verdict is one datum inside it. Getting that precedence the other way round would
+        let one edited line reintroduce the failure the posture exists to prevent, and the symptom
+        would be a film that came back clean."""
+        edited = dict(RECALL_CAL)
+        edited["labels"] = dict(RECALL_CAL["labels"],
+                                MALE_GENITALIA_EXPOSED={"verdict": "off", "floor": None, "why": "x"})
+        self.assertFalse(calibration.is_off(edited, "MALE_GENITALIA_EXPOSED"))
+        self.assertTrue(nudity_labels.is_content("MALE_GENITALIA_EXPOSED", edited))
+        self.assertEqual(len(moments.group_detections(self._dets("MALE_GENITALIA_EXPOSED"),
+                                                      self.SHOTS, 12, "PG", cal=edited)), 1)
+
+    def test_derive_refuses_to_write_an_off_verdict_under_recall_first(self):
+        """A solver that produced both is inconsistent with itself, and the only way to find that out
+        at the far end would be a film that came back clean. So it raises here, where there is a stack
+        trace naming the label."""
+        sol = {"X": {"verdict": "off", "floor": None, "why": "0 true of 32"}}
+        with self.assertRaises(ValueError):
+            calibration.derive(sol, mode=calibration.MODE_RECALL)
+        self.assertEqual(calibration.derive(sol)["labels"]["X"]["verdict"], "off")
+
+    def test_a_review_card_opens_COVERED_rather_than_dismissed(self):
+        """The same evidence, the opposite default. A card that opens saying "doesn't count" hands the
+        adjudicator a pre-filled no on a moment that is real 43% of the time (BUTTOCKS_EXPOSED, 43 true
+        of 100 judged), and a bulk accept or a skim then drops it with no trace."""
+        self.assertEqual(nudity_labels.suggested_decision("BUTTOCKS_EXPOSED", "PG", RECALL_CAL),
+                         "black_box")
+        self.assertEqual(nudity_labels.suggested_decision("BUTTOCKS_EXPOSED", "PG", CAL),
+                         "doesnt_count")
+
+    def test_a_tier_that_does_not_count_a_label_still_wins(self):
+        """The TIER is Adam's policy and the calibration is evidence; the posture changes what the
+        evidence may suggest, not what he decided his tiers mean. Covered nudity is not a finding at
+        PG, so it opens answered whatever the mode."""
+        self.assertEqual(nudity_labels.suggested_decision("FEMALE_BREAST_COVERED", "PG", RECALL_CAL),
+                         "doesnt_count")
+        self.assertEqual(nudity_labels.suggested_decision("FEMALE_BREAST_COVERED", "G", RECALL_CAL),
+                         "black_box")
+
+    def test_the_moment_still_gates_pass_2(self):
+        """Opening covered is a suggestion, not a decision: `decision` stays pending so Submit is
+        still blocked until somebody answers. The two were conflated once and review load fell 95%,
+        which looked like a win and was a hole."""
+        got = moments.group_detections(self._dets("BUTTOCKS_EXPOSED"), self.SHOTS, 12, "PG",
+                                       cal=RECALL_CAL)
+        self.assertEqual(got[0]["decision"], "pending")
+        self.assertIsNone(got[0]["decision_source"])
+
+    def test_an_unfloored_label_keeps_its_built_in_floor_rather_than_a_permissive_one(self):
+        """"floor: null" means "this module has no number for you", and floor_for answers with the
+        built-in table. Reading it as 0.0 would turn the label into a card per frame."""
+        self.assertEqual(nudity_labels.score_floor("MALE_GENITALIA_EXPOSED", RECALL_CAL),
+                         nudity_labels.SCORE_FLOOR["MALE_GENITALIA_EXPOSED"])
+
+    def test_a_calibration_written_before_the_mode_key_existed_is_a_budget_one(self):
+        """Adam's live calibration has no mode key. It must keep behaving exactly as it did, or a
+        deploy silently changes every verdict on his machine."""
+        self.assertEqual(calibration.mode_of(CAL), calibration.MODE_BUDGET)
+        self.assertEqual(calibration.mode_of(None), calibration.MODE_BUDGET)
+        self.assertTrue(calibration.is_off(CAL, "MALE_GENITALIA_EXPOSED"))
+
+    def test_the_schema_is_not_bumped_so_an_existing_calibration_still_loads(self):
+        """`load` refuses any document whose schema is not SCHEMA_VERSION and falls back to the
+        built-in table. Bumping it for the mode key would silently revert Adam's machine to floors
+        nobody has measured since, on the first run after a deploy."""
+        self.assertEqual(calibration.derive({}, mode=calibration.MODE_RECALL)["schema"], 1)
+        self.assertEqual(calibration.derive({})["schema"], 1)
+
+    def test_the_summary_names_the_posture(self):
+        """"review" means two different things under the two postures, so a line that reports verdicts
+        without the mode cannot be acted on."""
+        self.assertIn("recall-first", calibration.summary(RECALL_CAL))
+        self.assertIn("budget-first", calibration.summary(CAL))

@@ -205,7 +205,12 @@ def _calibration_view():
 
     Read on every poll rather than cached: the file is small, it changes when a calibration is
     re-derived, and a stale panel claiming a label is live when it is not is the exact failure this
-    panel exists to prevent."""
+    panel exists to prevent.
+
+    THE POSTURE GOES OUT WITH THE VERDICTS, because "review" means two different things depending on
+    it. Under budget-first a review label opens dismissed; under recall-first nothing is off at all
+    and a review label opens covered, with the human or an adjudicating AI deciding. A panel that
+    lists verdicts without saying which posture produced them cannot be acted on."""
     cal, why = calibration.load(calibration.calibration_path(STATE_DIR))
     if not cal:
         return {"applied": False, "detail": why, "labels": []}
@@ -216,6 +221,7 @@ def _calibration_view():
     order = {"off": 0, "unmeasured": 1, "review": 2, "mask": 3}
     rows.sort(key=lambda r: (order.get(r["verdict"], 9), r["label"]))
     return {"applied": True, "detail": cal.get("source") or "",
+            "mode": calibration.mode_of(cal),
             "judged_total": cal.get("judged_total"), "labels": rows}
 
 
