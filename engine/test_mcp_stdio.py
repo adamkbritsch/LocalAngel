@@ -116,3 +116,32 @@ class ServeLoopTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DisconnectTests(unittest.TestCase):
+    """Closing the pipe IS how a stdio client says goodbye, so it must not be an exception."""
+
+    def test_a_client_that_went_away_ends_the_session_without_a_traceback(self):
+        """An unhandled BrokenPipeError here is a traceback every single time a client exits normally,
+        printed onto the stream the protocol is carried on."""
+        class Broken(io.StringIO):
+            def write(self, s):
+                raise BrokenPipeError("client went away")
+
+        fin = io.StringIO(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}) + "\n")
+        self.assertEqual(mcp_stdio.serve(_tools(), stdin=fin, stdout=Broken()), 0)
+
+    def test_a_failed_write_stops_the_loop_rather_than_working_a_queue_nobody_reads(self):
+        """Two messages, the first write fails: the second must not be processed. A tool call answers
+        to somebody, and there is nobody."""
+        seen = []
+
+        class Broken(io.StringIO):
+            def write(self, s):
+                seen.append(s)
+                raise BrokenPipeError("gone")
+
+        fin = io.StringIO(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}) + "\n"
+                          + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"}) + "\n")
+        mcp_stdio.serve(_tools(), stdin=fin, stdout=Broken())
+        self.assertEqual(len(seen), 1)

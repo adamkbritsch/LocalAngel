@@ -58,7 +58,7 @@ import versions
 STATE_DIR = os.path.expanduser("~/.discretion")
 MAPS_DIR = os.path.join(STATE_DIR, "maps")
 DEFAULT_ENGINE = "http://127.0.0.1:%d" % versions.DISCRETION_PORT
-LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1", "")
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 SERVER_INFO = {"name": "discretion-adjudicate", "version": "1"}
 
@@ -399,9 +399,16 @@ def engine_url(base=None):
     the engine trusts loopback unconditionally precisely because loopback is not a network. There is no
     flag to turn this off."""
     url = base or os.environ.get("DISCRETION_ENGINE") or DEFAULT_ENGINE
-    host = urllib.parse.urlsplit(url).hostname or ""
-    if host not in LOOPBACK_HOSTS:
-        raise ValueError("the engine must be on loopback, not %r" % host)
+    parts = urllib.parse.urlsplit(url)
+    # A URL WITH NO HOST IS REFUSED, not treated as loopback. "localhost:8766" parses as
+    # scheme="localhost" with no host at all, and an empty host used to satisfy this check — so the
+    # one line advertised as a guarantee accepted a typo and every write failed later with a message
+    # about the engine not answering. Live-caught 2026-09-24.
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("%r is not a URL with a host — try http://127.0.0.1:%d"
+                         % (url, versions.DISCRETION_PORT))
+    if parts.hostname not in LOOPBACK_HOSTS:
+        raise ValueError("the engine must be on loopback, not %r" % parts.hostname)
     return url.rstrip("/")
 
 
@@ -582,7 +589,11 @@ def _status_tool(args, maps_dir=None, state_dir=None):
     return [mcp_stdio.text({
         "film": film_row(sm, cal),
         "pending_by_label": by_label, "pending_by_bucket": by_bucket,
+        # Truncated, and it SAYS it is truncated. film_row already carries the real total, but a list
+        # that silently stops at 200 on a 318-moment film reads as a complete worklist.
         "pending_ids": [m.get("id") for m in pending][:200],
+        "pending_ids_shown": min(200, len(pending)),
+        "pending_ids_truncated": len(pending) > 200,
         "unsure_ids": unsure,
         "ready_for_render": bool(ready), "blocking": "" if ready else reason,
         "tier": tier,

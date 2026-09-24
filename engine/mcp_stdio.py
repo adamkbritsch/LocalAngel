@@ -166,11 +166,23 @@ def serve(tools, stdin=None, stdout=None, server_info=None, instructions=""):
             _write(fout, _error(None, PARSE_ERROR, "could not parse: %s" % e))
             continue
         response = handle(message, tools, server_info, instructions)
-        if response is not None:
-            _write(fout, response)
+        if response is not None and not _write(fout, response):
+            # The client is gone. Stopping is right: there is nobody to answer. Note what this does NOT
+            # undo — a tool that already recorded a decision recorded it, because the engine holds that
+            # write and this end only failed to report it. That asymmetry is the safe one: a decision
+            # Adam can see in the map beats a decision nobody made.
+            return 0
 
 
 def _write(fout, payload):
-    """One message, one line, flushed. A buffered response is a hung client."""
-    fout.write(json.dumps(payload) + "\n")
-    fout.flush()
+    """One message, one line, flushed. Returns False when the stream is gone rather than raising.
+
+    A buffered response is a hung client, and an unhandled BrokenPipeError is a traceback on every
+    ordinary disconnect — which on a stdio server means every time the client exits, since closing the
+    pipe IS how a client says goodbye."""
+    try:
+        fout.write(json.dumps(payload) + "\n")
+        fout.flush()
+        return True
+    except (BrokenPipeError, OSError, ValueError):
+        return False

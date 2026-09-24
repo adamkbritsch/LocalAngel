@@ -524,3 +524,31 @@ class EvidenceRealPixelTests(unittest.TestCase):
         self._decoded()
         after = set(glob.glob(os.path.join(tempfile.gettempdir(), "discretion-crop-*")))
         self.assertEqual(after - before, set())
+
+
+class EngineUrlTests(unittest.TestCase):
+    """The loopback rule is advertised as a guarantee, so it has to actually parse the URL."""
+
+    def test_a_url_with_no_host_is_refused_rather_than_read_as_loopback(self):
+        """Live-caught 2026-09-24: "localhost:8766" parses as scheme="localhost" with NO host, and an
+        empty host satisfied the check — so a typo passed startup validation and every write failed
+        later with a message about the engine not answering, which is the wrong thing to debug."""
+        for bad in ("localhost:8766", "http:///api", "127.0.0.1:8766", "nonsense"):
+            with self.assertRaises(ValueError, msg=bad):
+                adjudicate.engine_url(bad)
+
+    def test_the_refusal_says_what_a_good_one_looks_like(self):
+        try:
+            adjudicate.engine_url("localhost:8766")
+        except ValueError as e:
+            self.assertIn("http://127.0.0.1:", str(e))
+
+    def test_loopback_in_every_spelling_is_accepted(self):
+        for ok in ("http://127.0.0.1:8766", "http://localhost:8766/", "https://127.0.0.1:9/"):
+            self.assertTrue(adjudicate.engine_url(ok).startswith(("http://", "https://")), ok)
+
+    def test_a_routable_host_is_still_refused_for_the_original_reason(self):
+        """A remote engine would mean posting decisions about a person's film library across a
+        network, and the engine trusts loopback unconditionally because loopback is not a network."""
+        with self.assertRaises(ValueError):
+            adjudicate.engine_url("http://192.168.1.50:8766")
