@@ -76,8 +76,12 @@ enum DecisionKind: String, CaseIterable {
 struct HeaderBar: View {
     @ObservedObject var store: AppStore
 
+    /// ONLY `off`. An `unmeasured` label IS being looked for — what it lacks is evidence behind
+    /// its floor — and counting it here made the header warn about the label firing most
+    /// permissively of all. Under a recall-first calibration that gets worse rather than better:
+    /// nothing is off, so `unmeasured` would be the only thing left to count.
     private var offLabels: Int {
-        (store.state.calibration?.labels ?? []).filter { $0.verdict == "off" || $0.verdict == "unmeasured" }.count
+        (store.state.calibration?.labels ?? []).filter { $0.verdict == "off" }.count
     }
 
     var body: some View {
