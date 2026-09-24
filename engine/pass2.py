@@ -39,6 +39,7 @@ import subprocess
 import sys
 import time
 
+import maskqc
 import masks
 import probe
 import render
@@ -733,6 +734,25 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         os.unlink(out_path)
         return None, {"error": "output rejected: %s (shipped nothing)" % awhy}
     why = why + "; " + awhy
+
+    # THE MASK GATE. Every gate above this one counts things: frames, RPUs, audio seconds. All three
+    # pass perfectly on a file where the black rectangles landed in the wrong place, or where the
+    # filter chain was silently dropped and the render is simply the source re-encoded — the counts
+    # do not change when the picture does. This is the only gate that looks at the PIXELS, so it is
+    # the only one that can tell the difference between a film that was filtered and one that merely
+    # finished rendering.
+    #
+    # It probes control points outside each box as well as inside, so a render that blacked out the
+    # whole frame cannot pass by covering everything, and it fails on an unreadable probe rather
+    # than skipping it. Like every other gate here it ships nothing on failure.
+    mok, mreport = maskqc.check(out_path, sm, tracks=track_list)
+    report["mask_qc"] = mreport
+    if not mok:
+        os.unlink(out_path)
+        return None, {"error": "output rejected: %s (shipped nothing)"
+                               % (mreport.get("error") or mreport.get("verdict")
+                                  or "mask QC failed")}
+    why = why + "; " + (mreport.get("verdict") or "mask QC passed")
 
     report["output"] = out_path
     report["verify"] = why

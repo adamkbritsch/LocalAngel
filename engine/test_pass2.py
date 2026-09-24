@@ -667,8 +667,28 @@ class AudioGateTests(unittest.TestCase):
         import inspect
         src = inspect.getsource(pass2.run)
         self.assertIn("render.verify_audio", src)
-        # And a rejection deletes the file rather than leaving a bad one behind.
-        self.assertEqual(src.count("os.unlink(out_path)"), 2)
+
+    def test_every_output_gate_deletes_the_file_rather_than_leaving_a_bad_one(self):
+        """Counted rather than named because the guarantee is about ALL of them: there is no
+        uncapped fallback here, so each gate must ship nothing. A gate added without the unlink
+        would leave a rejected film on disk looking exactly like an accepted one."""
+        import inspect
+        src = inspect.getsource(pass2.run)
+        # Scoped to "output rejected", not to every "shipped nothing": the RPU frame-count check
+        # also ships nothing, but it fires BEFORE the output file exists, so there is correctly
+        # nothing for it to delete.
+        rejections = src.count('"output rejected: %s (shipped nothing)"')
+        self.assertEqual(src.count("os.unlink(out_path)"), rejections)
+        self.assertGreaterEqual(rejections, 3)
+
+    def test_the_mask_gate_is_the_only_one_that_looks_at_pixels(self):
+        """Frames, RPUs and audio seconds all pass perfectly on a file where the black rectangles
+        landed in the wrong place, or where the filter chain was dropped and the render is just the
+        source re-encoded — the counts do not change when the picture does."""
+        import inspect
+        src = inspect.getsource(pass2.run)
+        self.assertIn("maskqc.check", src)
+        self.assertLess(src.index("maskqc.check"), src.index("reclaim the intermediates"))
 
 
 class MuteSelectorTests(unittest.TestCase):
