@@ -43,6 +43,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleName</key><string>Discretion</string>
   <key>CFBundleDisplayName</key><string>Discretion</string>
   <key>CFBundleExecutable</key><string>Discretion</string>
+  <key>CFBundleIconFile</key><string>Discretion</string>
   <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleVersion</key><string>$VERSION</string>
@@ -53,6 +54,14 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 rsync -a --exclude __pycache__ --exclude '*.pyc' "$ROOT/engine/" "$APP/Contents/Resources/engine/"
+
+# The icon ships PRE-BUILT as .icns, the way Visionary's does. Compiling an asset catalogue needs
+# actool, which needs full Xcode with an accepted licence — this machine has Xcode installed but
+# xcode-select points at CommandLineTools and first-launch has never been run, and both of those
+# need Adam's password. A checked-in .icns needs none of that.
+if [ -f "$ROOT/macapp/Discretion.icns" ]; then
+  cp "$ROOT/macapp/Discretion.icns" "$APP/Contents/Resources/Discretion.icns"
+fi
 cp "$BIN" "$APP/Contents/MacOS/Discretion"
 
 IDENTITY="${SIGN_IDENTITY:-Discretion Local Signing}"
