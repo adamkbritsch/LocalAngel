@@ -4,53 +4,70 @@ import AppKit
 extension Color {
     static let neutral = Color(nsColor: .secondaryLabelColor)
     static let labelC  = Color(nsColor: .labelColor)
-    // App accent — the steel-blue from the Visionary icon's gradient (display-P3). A
-    // touch brighter than the icon's deepest stop so it stays legible on the dark grey.
-    static let brand     = Color(.displayP3, red: 0.52, green: 0.40, blue: 0.93)
-    static let brandDeep = Color(.displayP3, red: 0.28, green: 0.18, blue: 0.62)
+    // App accent — THE INK. There is no accent hue at all: the app is a black box with white
+    // text on it, which is the thing it actually makes. `brand` is what a lit surface ramps
+    // toward, one step off white so a white plate has a direction to it rather than reading flat.
+    static let brand     = Color(.displayP3, red: 0.72, green: 0.72, blue: 0.72)
+    static let brandDeep = Color(.displayP3, red: 0.45, green: 0.45, blue: 0.45)
 }
 
 // MARK: - Design system — forked from Visionary and recoloured
 //
 // Lifted verbatim from Visionary's Views.swift so the two apps share one design language, then
-// recoloured: its steel-blue accent and warm ember become violet/indigo, so the two are never
-// confused in the Dock or on screen while everything else behaves identically.
+// recoloured — twice. It was violet, to sit as far from Visionary's steel-blue as possible so the
+// two were never confused in the Dock. It is now BLACK AND WHITE, taken directly from the thing
+// this app makes: a black box with white text on it.
 //
-// The STEEL RAMP stays monochrome. That is the load-bearing rule of the whole system —
-// state is BRIGHTNESS, never hue (user-dictated, universal) — so it is only shifted off its blue
-// cast to read neutral against a violet stage, not given a hue of its own.
+// That is a better answer than the violet was, because it is not an arbitrary choice of hue. The
+// app's whole output is a black rectangle laid over a picture; the window looks like its own
+// product. It also settles the one place the old palette strained: the system's load-bearing rule
+// is that state is BRIGHTNESS, never hue (user-dictated, universal), and a monochrome ramp that
+// had to be nudged off its blue cast to read neutral against a violet stage was always fighting
+// its own stage. Now there is no hue anywhere to fight — `fault` is the single documented
+// exception, and it stays red because a genuine failure is the one thing that may shout.
+//
+// The inversion is deliberate and worth keeping: the resting surface is black with white on it,
+// and a LIT surface (SteelButtonStyle(lit:), the title) is white with near-black on it. The
+// primary action is the photographic negative of the mask the app draws.
 
 enum DS {
-    // THEATRE stage: OLED near-black, COOL up top (the icon's graphite receding into the
-    // dark), warming toward the floor — the room is lit from BELOW, like footlights / a
-    // campfire story. The warmth lives only in the BACKGROUND; every foreground surface
-    // stays cool steel (the icon's silver badge language).
-    static let bgTop    = Color(.displayP3, red: 0.070, green: 0.062, blue: 0.104) // cool graphite, dark
-    static let bgBase   = Color(.displayP3, red: 0.022, green: 0.020, blue: 0.032) // OLED near-black
-    static let bgBottom = Color(.displayP3, red: 0.090, green: 0.070, blue: 0.124) // warm black floor
+    // THE BOX. Near-black, and neutral to the last digit — r == g == b everywhere below, which is
+    // the whole point and is worth checking by eye when editing: a single stray channel puts a
+    // cast on a window whose entire identity is that it has none. It is not FLAT black, because a
+    // black card on a black stage is an invisible card; the gradient lifts a little at the top and
+    // the floor so the panels have something to sit against.
+    static let bgTop    = Color(.displayP3, red: 0.062, green: 0.062, blue: 0.062)
+    static let bgBase   = Color(.displayP3, red: 0.018, green: 0.018, blue: 0.018) // OLED near-black
+    static let bgBottom = Color(.displayP3, red: 0.078, green: 0.078, blue: 0.078)
 
-    // The warm light source — an ember glow, always at LOW opacity (never literal orange).
-    static let ember     = Color(.displayP3, red: 0.55, green: 0.42, blue: 0.95)
-    static let emberDeep = Color(.displayP3, red: 0.32, green: 0.20, blue: 0.70)
-    static let warmWhite = Color(.displayP3, red: 0.94, green: 0.91, blue: 1.00)   // bottom-lit bevel edges
+    // Bevel edges. There is no separate "light source" pair any more: the fork inherited an ember
+    // glow from Visionary's theatre stage, this app never built that stage, and both tokens sat
+    // unreferenced through two recolourings. A black box is not lit by anything except the white
+    // on it, so the only light here is this.
+    static let paperWhite = Color(.displayP3, red: 1.00, green: 1.00, blue: 1.00)
 
-    // The icon's silver-glass plate (#EDEEF0 → steel-blue). Reserved for the title, the
-    // hero progress number, and "lit" surfaces (active stage, running Stop button).
-    static let silverBright = Color(.displayP3, red: 0.929, green: 0.933, blue: 0.941)
+    // The white plate. Reserved for the title and for "lit" surfaces — the primary action, the
+    // active stage. White with near-black text on it: the mask this app draws, inverted.
+    static let silverBright = Color(.displayP3, red: 0.965, green: 0.965, blue: 0.965)
     static let badge = LinearGradient(colors: [silverBright, .brand],
                                       startPoint: .top, endPoint: .bottom)
 
-    // Monochrome steel state ramp — state is BRIGHTNESS (+ pulse), never hue.
-    static let steelBright = Color(.displayP3, red: 0.900, green: 0.898, blue: 0.918) // active / running / attention
-    static let steel       = Color(.displayP3, red: 0.680, green: 0.670, blue: 0.730) // armed / positive-static
-    static let steelDim    = Color(.displayP3, red: 0.520, green: 0.512, blue: 0.570) // idle / secondary
+    // Monochrome state ramp — state is BRIGHTNESS (+ pulse), never hue. It no longer has to be
+    // nudged off a blue cast to read neutral against the stage, so these are exactly neutral and
+    // the steps are spread a little wider: with no hue left to separate anything, brightness is
+    // carrying the whole load.
+    static let steelBright = Color(.displayP3, red: 0.945, green: 0.945, blue: 0.945) // active / attention
+    static let steel       = Color(.displayP3, red: 0.690, green: 0.690, blue: 0.690) // armed / positive-static
+    static let steelDim    = Color(.displayP3, red: 0.460, green: 0.460, blue: 0.460) // idle / secondary
     /// How far a status DOT sits back from the text it accompanies. The text already carries the
     /// state colour, so the dot is a secondary mark — one value, shared by the header puck and the
     /// pipeline timeline, so the two can't drift apart.
     static let dotQuiet    = 0.55
 
     // Text drawn ON a silver plate (the lit Stop button, the active stage's icon well).
-    static let graphiteText = Color(.displayP3, red: 0.10, green: 0.11, blue: 0.12)
+    // Text ON the white plate. True black, because the plate is the mask inverted and the mask
+    // is black — the same two values the whole app is built from, swapped.
+    static let graphiteText = Color(.displayP3, red: 0.04, green: 0.04, blue: 0.04)
 
     // The one hue exception — genuine fault surfaces + the "not controlling the screen" indicator.
     static let fault = Color(.displayP3, red: 0.92, green: 0.30, blue: 0.27)
@@ -120,7 +137,7 @@ private struct GlassPanel: ViewModifier {
             .overlay(shape.strokeBorder(LinearGradient(               // bevel: BOTTOM edge catches the
                 colors: tint.map { [$0.opacity(0.10), $0.opacity(0.40)] } // warm light, top stays cool-dim
                      ?? [Color.white.opacity(inset ? 0.02 : 0.03),
-                         DS.warmWhite.opacity(inset ? 0.07 : 0.13)],
+                         DS.paperWhite.opacity(inset ? 0.07 : 0.13)],
                 startPoint: .top, endPoint: .bottom), lineWidth: inset ? 0.7 : 1))
     }
 }

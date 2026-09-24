@@ -719,6 +719,12 @@ struct RootView: View {
                 .frame(maxWidth: 1080)
                 .frame(maxWidth: .infinity)
             }
+            // ANCHORED TO THE TOP. The moment list inside has its own ScrollViewReader keeping the
+            // cursor centred, and scrollTo asks every ANCESTOR scroll view to bring the target into
+            // view too — so centring row 0 on appear dragged this column to the bottom and the
+            // window opened on the middle of the review card, with the pipeline and the films
+            // scrolled off entirely. The pipeline being first is the whole point of the layout.
+            .defaultScrollAnchor(.top)
         }
         .background(
             LinearGradient(colors: [DS.bgTop, DS.bgBase, DS.bgBottom],
