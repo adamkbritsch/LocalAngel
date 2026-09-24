@@ -231,3 +231,34 @@ class CoverageTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SheetSourceTests(unittest.TestCase):
+    """A sheet can be built from candidates the DETECTOR did not propose.
+
+    Violence has no detector to propose from, so propose.py writes a proposals.json in the same shape
+    and the same sheet builder lays it out. One code path, two kinds of candidate — and the judged
+    verdicts land in the same store, keyed by the same identity."""
+
+    def test_a_missing_candidate_file_names_the_file_it_looked_for(self):
+        """"no detections.json" when the caller asked for proposals.json sends whoever is debugging it
+        to look at the wrong thing."""
+        r = verify.build_sheet(tempfile.mkdtemp(), "pos_y", "gore",
+                               os.path.join(tempfile.mkdtemp(), "s.jpg"),
+                               source="proposals.json")
+        self.assertIsNone(r["path"])
+        self.assertIn("no proposals.json", r["why"])
+
+    def test_the_default_source_is_unchanged(self):
+        r = verify.build_sheet(tempfile.mkdtemp(), "pos_y", "FEMALE_BREAST_EXPOSED",
+                               os.path.join(tempfile.mkdtemp(), "s.jpg"))
+        self.assertIn("no detections.json", r["why"])
+
+    def test_a_missing_file_is_reported_without_needing_PIL(self):
+        """The check runs BEFORE the PIL import. A machine that has not scanned a title should get
+        "no such file", not an ImportError from a dependency the answer never needed — and this test
+        is the only one in the class that can run on a machine without PIL at all."""
+        import verify as v
+        self.assertTrue(callable(v.build_sheet))
+        r = v.build_sheet("/nonexistent-set-dir", "s", "gore", "/tmp/x.jpg", source="p.json")
+        self.assertEqual(r["cells"], [])

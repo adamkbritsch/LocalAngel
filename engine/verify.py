@@ -115,17 +115,27 @@ def grid_shape(n, columns=4):
 
 
 def build_sheet(set_dir, set_name, label, out_path, per_label=DEFAULT_PER_LABEL, min_score=0.0,
-                cell=CELL, columns=4, margin=MARGIN, min_frame_gap=MIN_FRAME_GAP):
+                cell=CELL, columns=4, margin=MARGIN, min_frame_gap=MIN_FRAME_GAP,
+                source="detections.json"):
     """Write one contact sheet. Returns {"path", "cells": [{index, id, frame, score}], "why"}.
 
     Cells are stamped with their index and score on an opaque strip rather than drawn over the
     image, because white text on an unknown background is exactly the case where a label becomes
-    unreadable at the moment it matters."""
+    unreadable at the moment it matters.
+
+    `source` is the file in `set_dir` holding the rows to lay out, and it exists so a sheet can be
+    built from something other than the detector's own output. propose.py writes a proposals.json in
+    exactly this shape — {frame, label, score, box} with a full-frame box — because violence has no
+    detector to propose from and the frames still have to be judged by the same machinery, into the
+    same store, keyed by the same identity. One code path, two kinds of candidate."""
+    det_path = os.path.join(set_dir, source)
+    if not os.path.exists(det_path):
+        # Checked BEFORE PIL is imported: a missing candidate file is the common case on a machine
+        # that has not scanned that title, and it should report that rather than an ImportError from
+        # a dependency it never needed.
+        return {"path": None, "cells": [], "why": "no %s in %s" % (source, set_dir)}
     from PIL import Image, ImageDraw
 
-    det_path = os.path.join(set_dir, "detections.json")
-    if not os.path.exists(det_path):
-        return {"path": None, "cells": [], "why": "no detections.json in %s" % set_dir}
     with open(det_path) as fh:
         data = json.load(fh)
     picks = candidates(data.get("detections") or [], label, per_label, min_score, min_frame_gap)

@@ -22,7 +22,7 @@ Being specific, because a content filter that overstates itself is worse than on
 |---|---|
 | **Nudity** | Working, calibrated against the whole library. One label masks; see below. |
 | **Language** | Working. Five categories, per-speaker muting, reverent deity terms distinguished from exclamatory ones. |
-| **Violence** | **Not working.** The architecture is in place and no probe has been trained. `pass1` says so out loud. |
+| **Violence** | **Not working.** The architecture is in place and no probe has been trained — the missing input is labelled frames, not code. `pass1` says so out loud. `docs/VIOLENCE.md` is the design, the costs and the kill criteria. |
 | **Sexual content without nudity** | Same as violence: implemented, untrained. |
 
 ### The nudity calibration, stated plainly

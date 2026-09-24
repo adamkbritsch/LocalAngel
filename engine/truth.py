@@ -203,6 +203,58 @@ def from_segmap(sm, rid_prefix="r"):
 
 # ---- persistence ----------------------------------------------------------------------------
 
+def from_judged_frames(store, concept, set_name, stride, rid_prefix="j"):
+    """PURE. (regions, examined) for one film, from a judged-FRAME store.
+
+    The missing hop in the violence loop. The nudity path judges DETECTIONS and trains nothing from
+    them directly; a concept probe trains from `truth`, and nothing converted one into the other, so
+    frames judged for gore could be recorded and then not reach train_probe at all.
+
+    EVERY JUDGED FRAME BECOMES AN EXAMINED SPAN, true or false, and that half is what makes the
+    negatives legitimate. concepts.training_rows only treats a row as negative when it falls inside an
+    examined span, precisely so that a frame nobody looked at is never trained on as "fine" — the
+    failure that teaches a probe that whatever is in the unlooked-at frames is acceptable.
+
+    A judged-TRUE frame becomes a region `stride` frames long, because a sample speaks for the frames
+    it was drawn from: the same rule concepts.spans_above uses for its end bound, and the same reason.
+    The region carries NO boxes, which is the honest encoding of a frame-level judgement — truth's own
+    docstring says an empty box list means "present but not localised", and gore does not localise.
+
+    `set_name` is REQUIRED and filters the store, because a truth file belongs to one film while the
+    store spans every title anybody has judged. Folding another film's frames into this one's truth
+    would put regions at frame numbers that mean nothing here, and the metrics would score them."""
+    rows = []
+    for v in (store or {}).values():
+        if (v.get("concept") or v.get("label")) != concept:
+            continue
+        if v.get("set") != set_name:
+            continue
+        try:
+            f = int(v.get("frame"))
+        except (TypeError, ValueError):
+            continue
+        rows.append((f, bool(v.get("true"))))
+    rows.sort()
+    step = max(1, int(stride))
+    examined = merge_spans([(f, f + step) for f, _t in rows])
+    regions = []
+    for i, (f, is_true) in enumerate([r for r in rows if r[1]]):
+        regions.append(new_region("%s%04d" % (rid_prefix, i), category_for(concept), f, f + step,
+                                  label=concept, boxes=[], provenance="hand",
+                                  note="judged by eye on a proposal sheet"))
+    return regions, examined
+
+
+def category_for(concept):
+    """PURE. Which truth category a concept's regions belong in.
+
+    Read from concepts.CONCEPTS rather than assumed: `sexual_act` is a violence-adjacent concept whose
+    category is `sexual`, and filing it under violence would make concepts.training_rows treat every
+    violence region as a negative for it."""
+    import concepts
+    return concepts.category(concept) or "violence"
+
+
 def truth_path(truth_dir, fingerprint):
     """PURE. Keyed by content fingerprint, so a rename or a move does not orphan it."""
     return os.path.join(truth_dir, "%s.json" % fingerprint)

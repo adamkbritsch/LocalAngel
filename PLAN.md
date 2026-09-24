@@ -17,7 +17,7 @@ deliverable; sidecars are a QC instrument and an interchange format.
 | 2 | Minimal review UI: app shell, queue card, moment grid, keyboard decisions, language tab |
 | 3 | Pass 2 as a CLI, render first: tracking, masks, DV re-injection, verification, upload. Then EDL / MCF / ASS |
 | 4 | Accuracy harness: ground-truth tagging, recall and mask-coverage eval |
-| 5 | Violence and sexual content: audio+visual fusion, localisation, blackout fallback |
+| 5 | Violence and sexual content: audio+visual fusion, localisation, blackout fallback. **Wired, untrained** — the missing input is labelled frames, not code. See `docs/VIOLENCE.md` for the design, the costs and the kill criteria. |
 | 6 | Full UI, and Visionary's leased `POST /api/yield` |
 | 7 | Measure a real 5-film batch and replace every estimate with a measurement |
 

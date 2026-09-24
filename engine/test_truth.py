@@ -193,3 +193,69 @@ class MergeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class JudgedFramesTests(unittest.TestCase):
+    """The hop that was missing: frames judged by eye for a concept, turned into trainable truth.
+
+    The nudity path judges DETECTIONS and trains nothing from them directly. A concept probe trains
+    from `truth`, and nothing converted one into the other — so frames judged for gore could be
+    recorded and then never reach train_probe at all."""
+
+    STORE = {
+        "a": {"set": "pos_film", "label": "gore", "frame": 120, "true": True, "score": 0.8},
+        "b": {"set": "pos_film", "label": "gore", "frame": 132, "true": False, "score": 0.7},
+        "c": {"set": "pos_film", "concept": "gore", "frame": 600, "true": True, "score": 0.6},
+        "d": {"set": "other_film", "label": "gore", "frame": 12, "true": True, "score": 0.9},
+        "e": {"set": "pos_film", "label": "fighting", "frame": 900, "true": True, "score": 0.5},
+    }
+
+    def test_every_judged_frame_is_examined_whether_or_not_it_was_real(self):
+        """This is the half that makes the negatives legitimate. concepts.training_rows only treats a
+        row as negative inside an examined span, precisely so a frame nobody looked at is never
+        trained on as "fine" — which would teach the probe that whatever is in the unlooked-at frames
+        is acceptable."""
+        regions, examined = truth.from_judged_frames(self.STORE, "gore", "pos_film", 12)
+        self.assertEqual(examined, [(120, 144), (600, 612)])
+
+    def test_only_the_true_frames_become_regions(self):
+        regions, _ex = truth.from_judged_frames(self.STORE, "gore", "pos_film", 12)
+        self.assertEqual([(r["start_frame"], r["end_frame"]) for r in regions],
+                         [(120, 132), (600, 612)])
+
+    def test_a_region_spans_the_frames_its_sample_speaks_for(self):
+        """A sample stands for the stride of frames it was drawn from — the same rule
+        concepts.spans_above uses for its end bound, for the same reason."""
+        regions, _ex = truth.from_judged_frames({"a": self.STORE["a"]}, "gore", "pos_film", 24)
+        self.assertEqual(regions[0]["end_frame"] - regions[0]["start_frame"], 24)
+
+    def test_regions_carry_no_boxes_because_gore_does_not_localise(self):
+        """truth's own rule: an empty box list means "present but not localised". A guessed rectangle
+        over a wound is worse than an honest blackout, and the best open-vocabulary detector scores
+        cgF1 24.6 against a human 72.8."""
+        regions, _ex = truth.from_judged_frames(self.STORE, "gore", "pos_film", 12)
+        self.assertEqual(regions[0]["boxes"], [])
+        self.assertEqual(regions[0]["provenance"], "hand")
+
+    def test_another_film_s_frames_never_reach_this_film_s_truth(self):
+        """A truth file belongs to one film and the store spans every title anybody judged. Folding
+        one into the other puts regions at frame numbers that mean nothing here, and the metrics
+        score them."""
+        regions, examined = truth.from_judged_frames(self.STORE, "gore", "other_film", 12)
+        self.assertEqual([(r["start_frame"], r["end_frame"]) for r in regions], [(12, 24)])
+        self.assertEqual(examined, [(12, 24)])
+
+    def test_a_different_concept_in_the_same_film_is_not_borrowed(self):
+        regions, _ex = truth.from_judged_frames(self.STORE, "fighting", "pos_film", 12)
+        self.assertEqual([r["start_frame"] for r in regions], [900])
+
+    def test_the_region_lands_in_the_concept_s_own_category(self):
+        """sexual_act is a concept whose category is `sexual`. Filing it under violence would make
+        concepts.training_rows treat every violence region as a negative for it."""
+        self.assertEqual(truth.category_for("gore"), "violence")
+        self.assertEqual(truth.category_for("sexual_act"), "sexual")
+        self.assertEqual(truth.category_for("not_a_concept"), "violence")
+
+    def test_an_empty_store_yields_nothing_rather_than_an_empty_examined_span(self):
+        """An examined span with no judgements behind it would make every row inside it a negative."""
+        self.assertEqual(truth.from_judged_frames({}, "gore", "pos_film", 12), ([], []))
