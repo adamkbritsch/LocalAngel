@@ -152,6 +152,12 @@ python3 engine/verify.py sheet <scan-dir> --source proposals.json
 python3 engine/verify.py record <sheet.jpg> --true 3,7,19-21 --rest-false
 ```
 
+**The frames are still there when you come to judge.** Worth stating because the opposite would sink the
+whole loop: `runners._cleanup_source` deletes the 33 GB source after a scan and *nothing else*, so the
+extracted frames, `detections.json` and `audio_events.npz` survive in scratch and a sheet can be built
+from a film scanned weeks ago. The cost of that is disk — on the order of half a gigabyte of JPEGs per
+film at 2 fps, which is an estimate rather than a measurement.
+
 `verify.py record` writes into `engine/judged_labels.json`, the store this repo already carries,
 so a session of judging shows up in `git diff`. An index nobody names stays **unjudged** — not
 judged false — because a frame nobody looked at must never become a negative. `verify.py coverage`
