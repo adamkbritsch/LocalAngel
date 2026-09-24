@@ -694,10 +694,31 @@ class AudioGateTests(unittest.TestCase):
         self.assertIn("mux_warnings", inspect.getsource(pass2.run))
 
     def test_a_late_starting_source_track_is_refused_not_shifted(self):
+        import render
+        ok, why = render.audio_preflight([{"start_time": "3.000000"}], 0)
+        self.assertFalse(ok)
+        self.assertIn("slides every mute by it", why)
+        self.assertTrue(render.audio_preflight([{"start_time": "0.000000"}], 0)[0])
+
+    def test_the_audio_preconditions_run_before_the_encode_not_after_it(self):
+        """They used to sit beside the audio stage, which is after every segment.
+
+        So a film that could never be muxed was refused only once hours of x265 had been spent on
+        it — and the start-offset check was unreachable anyway, because the duration gate above it
+        returned first on the same film."""
         import inspect
         src = inspect.getsource(pass2.run)
-        self.assertIn("start_time", src)
-        self.assertIn("slides every mute by it", src)
+        pre = src.index("render.audio_preflight")
+        enc = src.index("encode_segment(")
+        rpu = src.index("build_rpu_extract_command")
+        self.assertLess(pre, rpu, "the audio precondition must precede the RPU extract")
+        self.assertLess(pre, enc, "the audio precondition must precede any segment encode")
+
+    def test_the_duration_gate_says_which_direction_the_mismatch_went(self):
+        import inspect
+        src = inspect.getsource(pass2.run)
+        self.assertIn("runs past the end of", src)
+        self.assertIn("does not cover", src)
 
     def test_the_output_audio_gate_runs_and_can_reject(self):
         import inspect

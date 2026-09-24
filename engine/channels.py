@@ -132,7 +132,8 @@ def output_layout(layout, channels=None):
     return layout if names else DOWNMIX_TARGET
 
 
-def build_channel_mute_filter(layout, mutes, channels=None, out_label="a", out_layout=None):
+def build_channel_mute_filter(layout, mutes, channels=None, out_label="a", out_layout=None,
+                              audio_index=0):
     """PURE. {"filter", "layout", "muted_channels", "unplaceable"} for the given mutes.
 
     THE DOWNMIX COMES FIRST, and that ordering is the correction to a version that looked right and
@@ -148,16 +149,23 @@ def build_channel_mute_filter(layout, mutes, channels=None, out_label="a", out_l
 
     `mutes` is {channel_name: [(start_seconds, end_seconds), ...]} IN THE SHIPPING LAYOUT. Channels
     with no ranges pass through untouched — literally: split out and rejoined with no filter between,
-    so nothing resamples a channel nobody asked to change."""
+    so nothing resamples a channel nobody asked to change.
+
+    `audio_index` SELECTS THE STREAM, and it has to be said explicitly. The head used to be a bare
+    `[0:a]`, which is input 0's FIRST audio stream whatever the caller had chosen — so on a release
+    whose first track is a foreign dub, the per-speaker path filtered and shipped that track while
+    every mute time had been computed from a different one. The whole-track fallback beside it used
+    `-map 0:a:N` correctly, so the two paths disagreed about which film they were filtering."""
     target = out_layout or output_layout(layout, channels)
     names = channel_names(target)
     if not names:
         return None
-    head = "[0:a]"
+    stream = "[0:a:%d]" % int(audio_index or 0)
+    head = stream
     if target != layout:
         # aformat triggers ffmpeg's own downmix, which measurement showed lands within 0.24 dB of a
         # hand-built matrix — so there is nothing to gain from writing the matrix out.
-        head = "[0:a]aformat=channel_layouts=%s," % target
+        head = "%saformat=channel_layouts=%s," % (stream, target)
     # Requested channels are PLACED into the shipping layout, and anything that cannot be placed is
     # returned rather than dropped quietly.
     placed, dropped = {}, []

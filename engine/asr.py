@@ -275,19 +275,26 @@ def merge_spans(spans, gap_cs=0.0):
     return out
 
 
-def spans_to_frames(spans, rate):
+def spans_to_frames(spans, rate, start_time=0.0):
     """PURE. Centisecond mute ranges -> inclusive [start_frame, end_frame] pairs.
 
     Rounds OUTWARD (floor the start, ceil the end) so a mute never lands one frame short of the
-    syllable it exists to cover."""
+    syllable it exists to cover.
+
+    `start_time` is the VIDEO stream's container start, subtracted because a transcript timestamp is
+    on the audio clock and a frame number is on the picture clock. The two are not the same clock: a
+    container can start its video at 0.005 s while its audio starts at 0, and on a release whose audio
+    started 3.000 s late every mute in the film landed 72 frames away from its word. shots.parse_cuts
+    already takes the same term for the same reason — this had simply never been given it."""
     import math
     from fractions import Fraction
     r = timing.parse_rate(rate)
     if r is None:
         return []
+    shift = Fraction(str(start_time or 0)) * 100    # to centiseconds, exactly
     out = []
     for lo, hi in spans or []:
-        a = int(math.floor(float(Fraction(str(lo)) / 100 * r)))
-        b = int(math.ceil(float(Fraction(str(hi)) / 100 * r)))
+        a = int(math.floor(float((Fraction(str(lo)) - shift) / 100 * r)))
+        b = int(math.ceil(float((Fraction(str(hi)) - shift) / 100 * r)))
         out.append((max(0, a), max(0, b)))
     return out

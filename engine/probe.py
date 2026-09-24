@@ -190,10 +190,18 @@ def subtitle_streams(probe_json):
 def pick_english_audio(streams):
     """PURE. Index of the audio track to filter, or None.
 
-    Language tags alone are not enough: several tracks share 'eng', tags are sometimes absent or
-    wrong, and the tracks to AVOID (commentary, descriptive) are distinguished by disposition
-    flags and free-text titles. Prefers: default disposition, then an 'eng'/'en' tag, then the
-    first track — and always rejects anything that looks like commentary."""
+    LANGUAGE OUTRANKS THE DEFAULT FLAG, and it used not to. Preferring the default disposition first
+    looks reasonable and is exactly wrong on a dual-language release, where the default flag points at
+    the foreign dub: on a real film in this library it returned the ITALIAN track, Pass 1 handed that
+    to whisper with language forced to "en", and the resulting transcript was Italian throughout — so
+    the language filter, whose whole job is to find English profanity, was reading a language it could
+    not flag. The same index also feeds the review proxy and the filtered edition's only audio track.
+
+    So: an 'eng'/'en'-tagged track wins, preferring the default one among them. Only when NO track
+    carries an English tag at all does the default flag decide — that is the untagged-release case the
+    old order was really written for, and it is the only case where a guess is the best available
+    answer. Commentary and descriptive tracks are rejected throughout, by disposition and by title,
+    because several tracks share 'eng' and that is how the ones to avoid are distinguished."""
     def is_commentary(s):
         title = ((s.get("tags") or {}).get("title") or "").lower()
         disp = s.get("disposition") or {}
@@ -203,13 +211,29 @@ def pick_english_audio(streams):
     usable = [(i, s) for i, s in enumerate(streams) if not is_commentary(s)]
     if not usable:
         return None
+    english = [(i, s) for i, s in usable
+               if ((s.get("tags") or {}).get("language") or "").lower() in ("eng", "en")]
+    for i, s in english:
+        if (s.get("disposition") or {}).get("default") == 1:
+            return i
+    if english:
+        return english[0][0]
     for i, s in usable:
         if (s.get("disposition") or {}).get("default") == 1:
             return i
-    for i, s in usable:
-        if ((s.get("tags") or {}).get("language") or "").lower() in ("eng", "en"):
-            return i
     return usable[0][0]
+
+
+def audio_language(streams, index):
+    """PURE. The language tag of the chosen track, lowercased, or None when it carries none.
+
+    The ASR stage needs this: forcing whisper to language="en" on a track that is not English does not
+    fail, it produces a fluent transcript of the wrong language, and nothing downstream can tell."""
+    try:
+        s = streams[index]
+    except (IndexError, TypeError):
+        return None
+    return ((s.get("tags") or {}).get("language") or "").lower() or None
 
 
 def parse_span(span_json):

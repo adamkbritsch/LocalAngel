@@ -163,7 +163,8 @@ def build_audio_command(ffmpeg, src, audio_index, mute_spans, out_path, rate,
     af, fc = None, None
     if channel_mutes and layout:
         built = channels_mod.build_channel_mute_filter(layout, channel_mutes,
-                                                       channels=source_channels)
+                                                       channels=source_channels,
+                                                       audio_index=audio_index)
         if built and built["filter"]:
             fc = built["filter"]
     if fc is None:
@@ -385,6 +386,35 @@ def audio_duration(path, ffprobe=FFPROBE, index=0, timeout=600):
     except (subprocess.SubprocessError, OSError):
         return None
     return parse_audio_span(r.stdout)
+
+
+# A source audio stream may legitimately start a few milliseconds off the video's own start; beyond
+# this the delay is real content the re-encode would drop.
+AUDIO_START_TOLERANCE_S = 0.001
+
+
+def audio_preflight(astreams, index, tolerance=AUDIO_START_TOLERANCE_S):
+    """PURE. (ok, reason) — can this source's chosen audio track be filtered at all?
+
+    Checked BEFORE the video render, not beside the audio stage. A source whose audio stream starts
+    late loses that delay in a plain re-encode while every mute is timed from the VIDEO's frame
+    numbers, so the whole track would slide by it — refused rather than silently shifted. `index`
+    counts audio streams, the same ordering `-map 0:a:N` uses."""
+    try:
+        s = astreams[index]
+    except (IndexError, TypeError):
+        return False, "audio stream %r does not exist in the source" % (index,)
+    start = s.get("start_time")
+    if start is None:
+        return True, "audio stream publishes no start offset"
+    try:
+        v = float(start)
+    except (TypeError, ValueError):
+        return True, "audio start offset %r is unreadable — treated as 0" % (start,)
+    if abs(v) > tolerance:
+        return False, ("source audio stream starts at %ss, not 0 — a plain re-encode drops that "
+                       "offset and slides every mute by it" % start)
+    return True, "audio starts at %ss" % start
 
 
 # One E-AC3 frame is 1536 samples; at 48 kHz that is 32 ms, and the encoder can only end on a frame

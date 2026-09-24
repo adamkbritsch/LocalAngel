@@ -56,21 +56,50 @@ class TestDrawbox(unittest.TestCase):
         self.assertIn("t=", vf)
         self.assertNotIn("t=fill", vf)
 
+    @staticmethod
+    def _terms(vf):
+        """The four iw/ih fractions out of one drawbox term."""
+        import re
+        got = {}
+        for key, expr in re.findall(r"([xywh])=((?:max\(1\\,)?i[wh]\*[0-9.]+\)?)", vf):
+            got[key] = float(re.search(r"i[wh]\*([0-9.]+)", expr).group(1))
+        return got
+
     def test_maps_through_the_active_area(self):
         """Boxes are normalised to the active picture area, so a letterboxed film maps correctly."""
         vf = assets.build_drawbox_filter([(0.0, 0.0, 1.0, 1.0)], 3840, 2160,
                                          active=(3840, 1600, 0, 280))
-        self.assertIn("y=280", vf)
-        self.assertIn("h=1600", vf)
+        t = self._terms(vf)
+        # The whole active area, expressed as a fraction of the FULL frame: the letterbox bar is
+        # 280/2160 of the height and the picture is 1600/2160 of it.
+        self.assertAlmostEqual(t["y"], 280 / 2160.0, places=5)
+        self.assertAlmostEqual(t["h"], 1600 / 2160.0, places=5)
+
+    def test_the_geometry_is_relative_so_it_lands_on_any_canvas(self):
+        """It used to emit SOURCE pixels onto the 640x360 JPEG it is the only ever applied to.
+
+        x=1920 on a 640-wide canvas put every review box off the picture, on every film, which an
+        argv assertion cannot see. Relative geometry resolves against whatever is actually drawn on,
+        so the same filter is correct at both sizes — which is the property that was missing."""
+        vf = assets.build_drawbox_filter([(0.5, 0.25, 0.1, 0.2)], 3840, 2160,
+                                         active=(3840, 1600, 0, 280))
+        t = self._terms(vf)
+        for cw, ch in ((640, 360), (1920, 1080), (3840, 2160)):
+            self.assertAlmostEqual(t["x"] * cw, 0.5 * cw, places=3)
+            # y: the box sits 0.25 down the 1600-tall active area, which starts 280 down the frame.
+            self.assertAlmostEqual(t["y"] * ch, (280 + 0.25 * 1600) / 2160.0 * ch, places=3)
+            self.assertLess(t["x"] * cw + t["w"] * cw, cw + 1, "box must not run off the canvas")
+            self.assertLess(t["y"] * ch + t["h"] * ch, ch + 1, "box must not run off the canvas")
 
     def test_no_boxes_means_no_filter(self):
         """Language moments carry no boxes; passing an empty -vf would still cost a re-encode."""
         self.assertIsNone(assets.build_drawbox_filter([], 640, 360))
 
     def test_degenerate_box_still_draws_something_visible(self):
+        """A zero-size box must still be at least one pixel, whatever canvas it resolves against."""
         vf = assets.build_drawbox_filter([(0.5, 0.5, 0.0, 0.0)], 640, 360)
-        self.assertIn("w=1", vf)
-        self.assertIn("h=1", vf)
+        self.assertIn(r"w=max(1\,", vf)
+        self.assertIn(r"h=max(1\,", vf)
 
 
 class TestPreview(unittest.TestCase):

@@ -69,21 +69,33 @@ def build_drawbox_filter(boxes, width, height, active=None, thickness=BOX_THICKN
     judge whether the box is in the right place and big enough. The filled version is what Pass 2
     renders; seeing a solid black rectangle at review time would tell him nothing.
 
-    `active` is the active picture area (w, h, x, y) in source pixels — boxes are normalised to it,
-    not to the full frame, so a letterboxed film maps correctly."""
+    `active` is the active picture area (w, h, x, y) in SOURCE pixels and `width`/`height` are the
+    source's own dimensions — boxes are normalised to the active area, not to the full frame, so a
+    letterboxed film maps correctly.
+
+    THE GEOMETRY IS EMITTED RELATIVE TO THE INPUT, as `iw`/`ih` expressions, and that is the whole
+    point. It used to emit absolute SOURCE pixels — x=1900 on a 3840-wide frame — while the only
+    thing this filter is ever applied to is an already-extracted 640x360 JPEG. Every review box
+    therefore landed off the canvas or crushed into the corner, on every film, which is invisible in
+    a unit test asserting on the argv and obvious the moment a card is looked at. Expressing the box
+    as a fraction of whatever the filter is actually drawing on makes the canvas size irrelevant and
+    the class of bug unrepeatable."""
     if not boxes:
         return None
     if active:
         aw, ah, ax, ay = active
     else:
         aw, ah, ax, ay = width, height, 0, 0
+    sw = float(width or aw or 1)
+    sh = float(height or ah or 1)
     parts = []
     for (x, y, w, h) in boxes:
-        px = int(ax + x * aw)
-        py = int(ay + y * ah)
-        pw = max(1, int(w * aw))
-        ph = max(1, int(h * ah))
-        parts.append("drawbox=x=%d:y=%d:w=%d:h=%d:color=red@0.9:t=%d" % (px, py, pw, ph, thickness))
+        fx = (ax + x * aw) / sw
+        fy = (ay + y * ah) / sh
+        fw = (w * aw) / sw
+        fh = (h * ah) / sh
+        parts.append(r"drawbox=x=iw*%.6f:y=ih*%.6f:w=max(1\,iw*%.6f):h=max(1\,ih*%.6f):"
+                     r"color=red@0.9:t=%d" % (fx, fy, fw, fh, thickness))
     return ",".join(parts)
 
 
@@ -106,7 +118,11 @@ def build_preview_command(ffmpeg, proxy, out_mp4, start_s, duration_s, height=36
             "-t", "%.3f" % max(0.1, duration_s),
             "-vf", "scale=-2:%d" % height,
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
-            "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", out_mp4]
+            # STEREO, always. The proxy's audio can be a 6-channel AAC with an `unknown` layout, and
+            # the native aac encoder refuses that outright ("Unsupported channel layout \"6
+            # channels\"") — which made EVERY preview clip on the first real film 0 bytes. A review
+            # clip has no use for 5.1 anyway.
+            "-ac", "2", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", out_mp4]
 
 
 def preview_span(moment, rate, pre=PREVIEW_PRE_S, post=PREVIEW_POST_S):
@@ -153,9 +169,28 @@ def build_moment_assets(moment, sampled, out_dir, rate, proxy=None, active=None,
             assets["preview"] = dst
 
     if run:
+        # AN ASSET IS RECORDED ONLY IF IT EXISTS. The paths used to be written into the map before
+        # ffmpeg ran and kept whatever its exit code was, so a stage that failed for every moment in
+        # the film still produced a full-looking `review_assets` block pointing at 0-byte files — and
+        # the review UI has no way to tell that from a picture it simply cannot draw.
+        failed = []
         for cmd in commands:
             try:
-                subprocess.run(cmd, capture_output=True, timeout=120)
+                r = subprocess.run(cmd, capture_output=True, timeout=120)
+                rc = r.returncode
             except (subprocess.SubprocessError, OSError):
-                continue
+                rc = -1
+            out = cmd[-1]
+            if rc != 0 or not os.path.exists(out) or os.path.getsize(out) == 0:
+                failed.append(out)
+                if os.path.exists(out):
+                    os.unlink(out)
+        if failed:
+            bad = set(failed)
+            if assets.get("representative") in bad:
+                assets["representative"] = None
+            if assets.get("preview") in bad:
+                assets["preview"] = None
+            assets["filmstrip"] = [p for p in assets["filmstrip"] if p not in bad]
+            assets["failed"] = len(failed)
     return assets, commands

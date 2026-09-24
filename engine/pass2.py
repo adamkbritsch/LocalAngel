@@ -578,6 +578,21 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     out_dir = out_dir or os.path.join(SCRATCH, "pass2", sm["fingerprint"])
     os.makedirs(out_dir, exist_ok=True)
 
+    # AUDIO PRECONDITIONS, BEFORE ANY ENCODE. These used to sit next to the audio stage, which is
+    # after the RPU extract, the keyframe scan and every segment — so a film that could never be
+    # muxed was refused only once hours of x265 had already been spent on it, and the start-offset
+    # check was unreachable anyway because the duration gate above it returned first.
+    _astreams = probe.audio_streams(j)
+    _aidx = probe.pick_english_audio(_astreams)
+    if _aidx is not None:
+        ok, why_audio = render.audio_preflight(_astreams, _aidx)
+        if not ok:
+            return None, {"error": why_audio}
+        lang = probe.audio_language(_astreams, _aidx)
+        if lang and lang not in ("eng", "en"):
+            _say("audio: WARNING chosen track %d is tagged '%s', not English — the language filter "
+                 "reads an English lexicon" % (_aidx, lang))
+
     # --- RPU ---------------------------------------------------------------------------------
     #
     # SKIPPED ENTIRELY ON AN HDR10 SOURCE. A library is not uniformly Dolby Vision, and the renderer
@@ -794,24 +809,19 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         # code is 0 for a track that stopped twenty minutes early.
         picture_seconds = timing.frames_to_seconds(total_frames, rate) or 0.0
         got = render.audio_duration(audio_path)
-        if got is None or abs(got - picture_seconds) > render.AUDIO_TOLERANCE_S:
-            return None, {"error": "filtered audio is %s against %.3fs of picture — refusing to mux "
-                                   "a track that does not cover the film"
-                                   % ("unreadable" if got is None else "%.3fs" % got,
-                                      picture_seconds)}
-        # A source whose audio stream starts late would lose that delay in a plain re-encode, and
-        # every mute is timed from the VIDEO's frame numbers — so the whole track, mutes included,
-        # would slide by it. Refused rather than silently shifted. `aidx` indexes the audio streams,
-        # which is the same ordering `-map 0:a:N` uses.
-        astreams = probe.audio_streams(j)
-        src_start = astreams[aidx].get("start_time") if aidx < len(astreams) else None
-        try:
-            if src_start is not None and abs(float(src_start)) > 0.001:
-                return None, {"error": "source audio stream starts at %ss, not 0 — a plain re-encode "
-                                       "drops that offset and slides every mute by it"
-                                       % src_start}
-        except (TypeError, ValueError):
-            pass
+        if got is None:
+            return None, {"error": "filtered audio duration is unreadable against %.3fs of picture — "
+                                   "refusing to mux a track that cannot be checked" % picture_seconds}
+        if abs(got - picture_seconds) > render.AUDIO_TOLERANCE_S:
+            # SAY WHICH WAY. The message used to read "does not cover the film" whichever way the
+            # mismatch went, and the first real film it stopped had 109 s MORE audio than picture —
+            # so the one line the operator gets said the opposite of what happened.
+            short = got < picture_seconds
+            return None, {"error": "filtered audio is %.3fs against %.3fs of picture, %.3fs %s the "
+                                   "tolerance of %.3fs — refusing to mux a track that %s the film"
+                                   % (got, picture_seconds, abs(got - picture_seconds),
+                                      "outside", render.AUDIO_TOLERANCE_S,
+                                      "does not cover" if short else "runs past the end of")}
         report["stages"]["audio"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
                                      "mutes": len(spans),
                                      "duration_s": round(got, 3),
