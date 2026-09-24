@@ -8,6 +8,12 @@ dist/
 __pycache__/
 .serena/
 
+# Agent worktrees. Isolated subagents get a checkout under here, which means a full second copy
+# of the tree sitting INSIDE the repo — invisible to `git status` as one entry, and swept up whole
+# by `git add -A`. Scoped to worktrees/ rather than all of .claude/ so genuine shared project
+# config (settings, skills) can still be committed there later if it is ever wanted.
+.claude/worktrees/
+
 # Worker venv and models are created on the user's machine, never vendored
 worker/.venv/
 worker/models/
