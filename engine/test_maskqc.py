@@ -1336,3 +1336,46 @@ class PaintedSpanTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GridWiringTests(unittest.TestCase):
+    """The two guards that stand between bad input and a silently weakened ship gate. Both were
+    unpinned: removing either left the suite green while turning a caught defect into a shipped
+    pass. Found by a reviewer mutating the module rather than reading it."""
+
+    def test_check_hands_the_grid_to_the_plan(self):
+        """`active`, `width` and `height` are the same numbers read_probes reads with and
+        masks.to_pixels painted with. Without them the plan's idea of what is covered stops being
+        the render's, and a probe near a box edge is judged against a different rectangle."""
+        import inspect
+        src = inspect.getsource(maskqc.check)
+        self.assertIn("active=active", src)
+        self.assertIn("width=width", src)
+        self.assertIn("height=height", src)
+        self.assertLess(src.index("sample_plan("), src.index("read_probes("))
+
+    def test_a_zero_sized_active_area_yields_no_grid(self):
+        """to_pixels of a zero-sized active area is a 1x1 box at the origin, which would call every
+        probe painted and mark every control expected-black — the anti-blackout check switched off
+        by bad metadata."""
+        self.assertIsNone(maskqc._geometry((0, 0, 0, 0), 1920, 1080))
+
+    def test_a_SUB_PIXEL_active_area_yields_no_grid(self):
+        """The clause the mutation testing found unasserted. A fractional active area passes an
+        `is it zero` check and still rasterises to nothing."""
+        self.assertIsNone(maskqc._geometry((0.4, 0.9, 0, 0), 1920, 1080))
+        self.assertIsNone(maskqc._geometry((1920.0, 0.5, 0, 0), 1920, 1080))
+        self.assertIsNone(maskqc._geometry((0.5, 1080.0, 0, 0), 1920, 1080))
+
+    def test_zero_or_negative_frame_dimensions_yield_no_grid(self):
+        self.assertIsNone(maskqc._geometry((1920, 1080, 0, 0), 0, 1080))
+        self.assertIsNone(maskqc._geometry((1920, 1080, 0, 0), 1920, 0))
+
+    def test_unusable_metadata_yields_no_grid_rather_than_an_exception(self):
+        for bad in (None, (), ("a", "b"), (1920,)):
+            self.assertIsNone(maskqc._geometry(bad, 1920, 1080), repr(bad))
+        self.assertIsNone(maskqc._geometry((1920, 1080, 0, 0), None, 1080))
+
+    def test_a_sound_grid_is_returned_intact(self):
+        got = maskqc._geometry((3840, 2160, 0, 0), 3840, 2160)
+        self.assertEqual(got, ((3840.0, 2160.0, 0.0, 0.0), 3840, 2160))
