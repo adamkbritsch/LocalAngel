@@ -152,9 +152,62 @@ def check_visionary():
                    "", severity="warn")]
 
 
+def check_policy():
+    """The word list and the calibration — the two places where a correct-looking config can be
+    enforced by nothing.
+
+    WHY THESE ARE PREFLIGHT CHECKS AT ALL. On 2026-09-24 the lexicon's "slur" category was declared
+    in CATEGORIES, mapped to severity 1 at every tier in TIERS — the strictest rule in the whole
+    profile table — and contained no entries. Every slur passed through at every tier while the
+    queue card reported the film filtered. Nothing failed, because nothing was wrong with the
+    wiring; what was missing was underneath it. A preflight that only asks whether files and
+    binaries exist cannot see that, so these ask about SUBSTANCE: does the category that must never
+    be empty have anything in it, and does the calibration the detector is about to obey parse.
+
+    The calibration check is a WARNING, not a failure. An uncalibrated machine is a supported state
+    — the built-in floors are the honest default — but a calibration file that exists and cannot be
+    read is not, because the detector will quietly fall back and behave differently from what the
+    app's own calibration panel implies."""
+    import calibration
+    import lexicon
+
+    out = []
+    lx, why = lexicon.load(os.path.expanduser("~/.discretion/lexicon.json"))
+    # Counted off the lexicon's own built index, never off DEFAULT_ENTRIES. The first version of
+    # this check fell back to the defaults when it could not find an attribute, so it reported "24
+    # entries" for a lexicon containing none — a check that could not fail, which is the exact
+    # failure it was written to catch.
+    counts = lx.categories()
+    out.append(_check("lexicon:source", True, why, ""))
+    for cat in ("slur", "profanity", "deity", "sexual", "crude"):
+        n = counts.get(cat, 0)
+        out.append(_check(
+            "lexicon:" + cat, n > 0,
+            "%d entr%s" % (n, "y" if n == 1 else "ies"),
+            "every tier mutes this category, so an empty one is a rule enforced by nothing — add "
+            "entries to ~/.discretion/lexicon.json or restore the built-in defaults"
+            if cat == "slur" else
+            "add entries to ~/.discretion/lexicon.json or restore the built-in defaults",
+            severity="fail" if cat == "slur" else "warn"))
+
+    cal_path = calibration.calibration_path(os.path.expanduser("~/.discretion"))
+    if not os.path.exists(cal_path):
+        out.append(_check("calibration", True, "none — using the built-in floors", "",
+                          severity="warn"))
+    else:
+        cal, cwhy = calibration.load(cal_path)
+        out.append(_check("calibration", bool(cal),
+                          calibration.summary(cal) if cal else cwhy,
+                          "re-derive it, or delete %s to fall back to the built-in floors"
+                          % cal_path,
+                          severity="warn"))
+    return out
+
+
 def run_all(deep=False, network=False):
     checks = []
     checks += check_tools()
+    checks += check_policy()
     checks += check_ffmpeg_features()
     checks += check_worker()
     checks += check_models(deep=deep)

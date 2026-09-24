@@ -63,3 +63,63 @@ class TestExitCodes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PolicySubstanceTests(unittest.TestCase):
+    """Preflight asking about SUBSTANCE, not wiring.
+
+    On 2026-09-24 the lexicon's slur category was declared in CATEGORIES, mapped to severity 1 at
+    every tier — the strictest rule in the profile table — and contained no entries. Nothing failed,
+    because nothing was wrong with the wiring. A preflight that only asks whether files and binaries
+    exist cannot see that."""
+
+    def _with_lexicon(self, entries):
+        import json
+        import os
+        import shutil
+        import tempfile
+        import preflight as pf
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "lexicon.json")
+        with open(p, "w") as fh:
+            json.dump({"entries": [list(e) for e in entries]}, fh)
+        real = os.path.expanduser
+        pf.os.path.expanduser = lambda x: p if x.endswith("lexicon.json") else real(x)
+        try:
+            return {c["id"]: c for c in pf.check_policy()}
+        finally:
+            pf.os.path.expanduser = real
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_an_empty_slur_category_FAILS_the_preflight(self):
+        import lexicon
+        rows = self._with_lexicon([e for e in lexicon.DEFAULT_ENTRIES if e[1] != "slur"])
+        self.assertFalse(rows["lexicon:slur"]["ok"])
+        self.assertEqual(rows["lexicon:slur"]["severity"], "fail")
+
+    def test_a_populated_lexicon_passes(self):
+        import lexicon
+        rows = self._with_lexicon(lexicon.DEFAULT_ENTRIES)
+        for cat in ("slur", "profanity", "deity", "sexual", "crude"):
+            self.assertTrue(rows["lexicon:" + cat]["ok"], cat)
+
+    def test_the_count_comes_from_the_INDEX_not_from_the_defaults(self):
+        """The first version of this check fell back to DEFAULT_ENTRIES when an attribute was
+        missing, so it reported 24 entries for a lexicon containing none — a check that could not
+        fail, which is the exact failure it was written to catch."""
+        import lexicon
+        rows = self._with_lexicon([e for e in lexicon.DEFAULT_ENTRIES if e[1] != "slur"])
+        self.assertEqual(rows["lexicon:slur"]["detail"], "0 entries")
+
+    def test_categories_counts_base_words_not_surface_forms(self):
+        """"fuck" carries eleven variants; counting those would make one entry look like a
+        populated category."""
+        import lexicon
+        lx = lexicon.Lexicon([("fuck", "profanity", 4, ["fucks", "fucked", "fucking", "fuckin"])])
+        self.assertEqual(lx.categories(), {"profanity": 1})
+
+    def test_a_category_that_failed_to_load_reports_empty_rather_than_optimistic(self):
+        """Counted off the built index, which is what `match` actually consults."""
+        import lexicon
+        lx = lexicon.Lexicon([("x", "not_a_category", 3, [])])
+        self.assertEqual(lx.categories(), {})

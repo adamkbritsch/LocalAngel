@@ -198,6 +198,22 @@ class Lexicon(object):
                 if prev is None or sev > prev[1]:
                     self.index[form] = (cat, sev, normalize(word))
 
+    def categories(self):
+        """PURE. {category: number of distinct BASE words} in this lexicon as loaded.
+
+        Base words, not surface forms, because "fuck" carries eleven variants and counting those
+        would make one entry look like a populated category. Preflight asks this to find a category
+        that is declared, wired, and empty — which is what the slur list was until 2026-09-24.
+
+        Reading it off the built index rather than off the entry list is deliberate: the index is
+        what `match` actually consults, so a category that failed to load for any reason (an
+        unknown name, a malformed row) reports as empty here rather than as however many rows
+        somebody wrote down."""
+        out = {}
+        for cat, _sev, base in self.index.values():
+            out.setdefault(cat, set()).add(base)
+        return {c: len(v) for c, v in out.items()}
+
     def match(self, word):
         """PURE-ish. (category, severity, base) for a surface form, or None."""
         n = normalize(word)
