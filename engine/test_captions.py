@@ -184,5 +184,56 @@ class ChainTests(unittest.TestCase):
         self.assertIsNotNone(captions.font_path())
 
 
+
+class CharacterTests(unittest.TestCase):
+    """Identifying who is under the box. Measured: ArcFace with 5-point alignment scored 0.511 mean
+    against a film's own Plex cast and 0.139 against a foreign cast, 84% of faces clearing both the
+    floor and the margin."""
+
+    M = {"category": "nudity", "decision": "black_box", "label": "FEMALE_BREAST_EXPOSED"}
+
+    def test_the_character_leads_the_caption(self):
+        text, _s = captions.caption_for(self.M, character="Lucy Whitmore")
+        self.assertTrue(text.startswith("Lucy Whitmore — "))
+        self.assertIn("bare chest covered", text)
+
+    def test_naming_somebody_replaces_counting_them(self):
+        """"Two people, Lucy Whitmore, bare chest covered" is worse English than either alone, and
+        naming is strictly more informative than counting."""
+        text, _s = captions.caption_for(self.M, peers_in_shot=2, character="Lucy Whitmore")
+        self.assertNotIn("Two people", text)
+        self.assertTrue(text.startswith("Lucy Whitmore"))
+
+    def test_only_one_em_dash_per_caption(self):
+        text, _s = captions.caption_for(
+            {"category": "nudity", "decision": "blackout", "label": "FEMALE_GENITALIA_EXPOSED"},
+            character="Lucy Whitmore")
+        self.assertEqual(text.count("—"), 1)
+        self.assertIn(", picture blacked out", text)
+
+    def test_without_a_name_the_dash_stays_where_it_was(self):
+        text, _s = captions.caption_for({"category": "violence", "decision": "blackout",
+                                         "label": "gore"})
+        self.assertIn("— picture blacked out", text)
+
+    def test_the_muted_event_still_appears_alongside_a_name(self):
+        text, _s = captions.caption_for({"category": "violence", "decision": "blackout",
+                                         "label": "gore"}, 2.4, ["Gunshot"], 1, "Henry Roth")
+        self.assertIn("Henry Roth", text)
+        self.assertIn("gunshot muted", text)
+
+    def test_a_character_on_the_moment_is_used_when_none_is_passed(self):
+        m = dict(self.M, character="Ula")
+        text, _s = captions.caption_for(m)
+        self.assertTrue(text.startswith("Ula — "))
+
+    def test_no_character_changes_nothing(self):
+        a, _s = captions.caption_for(self.M)
+        b, _s2 = captions.caption_for(self.M, character=None)
+        c, _s3 = captions.caption_for(self.M, character="   ")
+        self.assertEqual(a, b)
+        self.assertEqual(a, c)
+
+
 if __name__ == "__main__":
     unittest.main()

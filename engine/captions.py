@@ -115,10 +115,17 @@ def escape(text):
     return "'%s'" % s
 
 
-def describe(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1):
+def describe(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1, character=None):
     """PURE. What is under the box and what was muted, composed from the evidence on the map.
 
-    Never claims more than the evidence supports, and never prints a muted word."""
+    Never claims more than the evidence supports, and never prints a muted word.
+
+    `character` is the person under THIS box, identified by matching the face attached to it against
+    the film's Plex cast. It leads the caption when known, because "Lucy Whitmore — bare chest
+    covered" is what a viewer actually wants and "nudity covered" is not. It is absent far more often
+    than it is present, and that is deliberate: the identifier refuses an ambiguous match rather than
+    naming somebody, since a wrong name over a body is a confident false claim about a real person
+    and is worse than the generic line it replaced."""
     category = moment.get("category")
     decision = moment.get("decision") or moment.get("suggested_decision")
 
@@ -145,6 +152,19 @@ def describe(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1):
     else:
         line = subject
 
+    name = (character or "").strip()
+    if name:
+        # The character leads, and the people-count is dropped with it: naming somebody is strictly
+        # more informative than counting them, and "Two people, Lucy Whitmore, bare chest covered"
+        # is worse English than either alone.
+        if people and subject.startswith(people):
+            subject_only = subject[len(people) + 2:]
+            line = line.replace(subject, subject_only, 1)
+        # One em-dash per caption. The name takes it, so the inner clause falls back to a comma —
+        # "Lucy Whitmore — full nudity — picture blacked out" reads as two unrelated thoughts.
+        line = line.replace(" — picture blacked out", ", picture blacked out")
+        line = "%s — %s" % (name, line[0].lower() + line[1:])
+
     named = [n for n in (muted_events or []) if n]
     if named:
         # Name it: that is what lets somebody tell an edit from a fault in their own system.
@@ -158,12 +178,14 @@ def describe(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1):
 mechanical = describe
 
 
-def caption_for(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1):
+def caption_for(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1,
+                character=None):
     """PURE. (text, source). `source` is "written" or "composed", so the UI can show which."""
     written = (moment.get("caption") or "").strip()
     if written:
         return written, "written"
-    return describe(moment, muted_seconds, muted_events, peers_in_shot), "composed"
+    character = character or moment.get("character")
+    return describe(moment, muted_seconds, muted_events, peers_in_shot, character), "composed"
 
 
 def peers_in_shot(moment, moments):
@@ -217,14 +239,14 @@ def build_text_chain(slots, font, frame_height):
 
 
 def commands_for(slot, moment, box_px, frame_height, muted_seconds=0.0,
-                 muted_events=None, peers=1):
+                 muted_events=None, peers=1, character=None):
     """PURE. [(what, value)] pairs for one moment's caption, to append to its sendcmd entry.
 
     Returned as pairs rather than a string so the mask builder can interleave them with its own box
     commands at the same timestamp — the caption and the box it sits on must appear on the same frame,
     and two entries at the same time are two chances to drift."""
     name = "drawtext@" + (TEXT_LABEL % slot)
-    text, _source = caption_for(moment, muted_seconds, muted_events, peers)
+    text, _source = caption_for(moment, muted_seconds, muted_events, peers, character)
     size = font_size(frame_height, box_px[3] if box_px else None)
     x, y = position(box_px or (0, 0, int(frame_height), 0), size)
     # The x/y VALUES are expressions and the centring one contains a comma — sendcmd's own command

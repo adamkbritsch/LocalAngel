@@ -41,3 +41,16 @@ ffmpeg, x265, dovi_tool and mkvtoolnix are invoked as the user's own Homebrew bi
 path. The Homebrew ffmpeg here is built `--enable-gpl --enable-version3 --enable-libx265`, so
 shipping or linking it inside an application would be GPLv3 distribution. Discretion does what
 Visionary does: it calls them and bundles nothing.
+
+## Face identity
+
+| Model | Licence | Used for |
+|---|---|---|
+| `arcfaceresnet100-8.onnx` (ONNX Model Zoo, LResNet100E-IR) | **Apache-2.0**, with an SPDX identifier in the model's own README rather than only on the mirror's card | matching a face to a cast member |
+
+Cast lists, character names and headshots come from the user's own **Plex** server and Plex's public
+image CDN. No third-party API, no key, and the headshots are cached locally on first use.
+
+macOS **Vision** supplies face detection and the five landmarks used to align a face before
+embedding. It has no face-identity API of its own — checked against the installed SDK headers — which
+is why ArcFace is here at all.

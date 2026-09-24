@@ -12,11 +12,13 @@ WORKER_PY = os.path.expanduser("~/discretion/worker/.venv/bin/python")
 RUN_DETECT = os.path.expanduser("~/discretion/worker/lib/run_detect.py")
 RUN_EMBED = os.path.expanduser("~/discretion/worker/lib/run_embed.py")
 RUN_AUDIO = os.path.expanduser("~/discretion/worker/lib/run_audio.py")
+RUN_FACES = os.path.expanduser("~/discretion/worker/lib/run_faces.py")
 
 _PROGRESS = re.compile(r"^PROGRESS (\d+)/(\d+)")
 _DETECTIONS = re.compile(r"^DETECTIONS (.+)$")
 _EMBEDDINGS = re.compile(r"^EMBEDDINGS (.+)$")
 _AUDIO = re.compile(r"^AUDIO_EVENTS (.+)$")
+_FACES = re.compile(r"^FACES (.+)$")
 _ERR = re.compile(r"^ERR (.+)$")
 
 
@@ -46,6 +48,9 @@ def parse_marker(line):
     m = _AUDIO.match(line)
     if m:
         return ("audio_events", m.group(1))
+    m = _FACES.match(line)
+    if m:
+        return ("faces", m.group(1))
     m = _ERR.match(line)
     if m:
         return ("error", m.group(1))
@@ -139,4 +144,40 @@ def run_audio(wav, model, out_npz, window=2.0, hop=1.0, on_progress=None, timeou
     p.wait(timeout=timeout)
     if p.returncode != 0 or not produced:
         return False, last_err or "audio worker exited %s" % p.returncode
+    return True, produced
+
+
+def build_faces_command(frames_dir, cast_json, model, out_json, only=None,
+                        python=WORKER_PY, script=RUN_FACES):
+    """PURE. Identify faces in extracted frames against a film's cast.
+
+    `only` restricts the work to the frames that actually matter — the ones inside a masked moment —
+    because identifying every face in a film is most of an hour for an answer nobody reads."""
+    cmd = [python, script, "--frames", frames_dir, "--cast", cast_json,
+           "--model", model, "--out", out_json]
+    if only:
+        cmd += ["--only", ",".join(str(int(f)) for f in only)]
+    return cmd
+
+
+def run_faces(frames_dir, cast_json, model, out_json, only=None, on_progress=None, timeout=None):
+    """(ok, reason)."""
+    try:
+        p = subprocess.Popen(build_faces_command(frames_dir, cast_json, model, out_json, only),
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             bufsize=1)
+    except OSError as e:
+        return False, "could not start the face worker: %s" % e
+    last_err, produced = None, None
+    for line in p.stdout:
+        kind, payload = parse_marker(line)
+        if kind == "progress" and on_progress:
+            on_progress(*payload)
+        elif kind == "faces":
+            produced = payload
+        elif kind == "error":
+            last_err = payload
+    p.wait(timeout=timeout)
+    if p.returncode != 0 or not produced:
+        return False, last_err or "face worker exited %s" % p.returncode
     return True, produced

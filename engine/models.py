@@ -37,6 +37,12 @@ REGISTRY = {
         "1cb33c4300b6c52ae099a5af72058982e673ec79862855961b8b8c10eeaba74c",
         [("url", "https://huggingface.co/mispeech/ced-base/resolve/main/model.onnx")],
     ),
+    "arcface-r100": (
+        "arcfaceresnet100-8.onnx", 261036388,
+        "f3a6bc281e72f88862f5748b53be3d76b3b48f8f1ab1f4a537941bdc4e1b01da",
+        [("url", "https://huggingface.co/onnxmodelzoo/arcfaceresnet100-8/resolve/main/"
+                 "arcfaceresnet100-8.onnx")],
+    ),
     "whisper-large-v3-turbo": (
         "ggml-large-v3-turbo.bin", 1624555275,
         "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
