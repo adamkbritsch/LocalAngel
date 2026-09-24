@@ -201,3 +201,68 @@ class TestDetectCommand(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OutlierThresholdTests(unittest.TestCase):
+    """Measured on Werewolf by Night (2022), 75,860 scored frames: median 0.025, p99 3.300, max
+    20.842. The largest gap in the top 60 scores sits immediately BELOW that single maximum, so the
+    rule returned 20.242 and declared a 52-minute film to have 2 cuts and 3 shots — each seventeen
+    minutes long. Shot-level propagation would have carried one detection across a third of the
+    film, and the invariant that a moment never spans a segment boundary would have been satisfied
+    trivially and meaninglessly."""
+
+    def _werewolf_shaped(self):
+        """A distribution with the same shape: a dense floor, a real cut population, one outlier."""
+        import random
+        rnd = random.Random(11)
+        floor = [rnd.uniform(0.0, 0.2) for _ in range(74000)]
+        motion = [rnd.uniform(0.2, 1.5) for _ in range(1500)]
+        real_cuts = [rnd.uniform(1.6, 10.0) for _ in range(358)]
+        return floor + motion + real_cuts + [20.842]
+
+    def test_a_single_outlier_does_not_become_the_threshold(self):
+        scores = self._werewolf_shaped()
+        t = shots.natural_threshold(scores)
+        kept = sum(1 for s in scores if s >= t)
+        self.assertLess(t, 20.0)
+        self.assertGreater(kept, 100, "threshold kept only %d cuts" % kept)
+
+    def test_a_genuine_small_cut_population_is_still_accepted(self):
+        """The sitcom excerpt this module was originally measured against: 4 cuts out of 407 scores
+        is 0.98%, a real distribution and not a pathology. An absolute floor would reject it."""
+        scores = [0.03] * 400 + [0.9, 1.1, 1.194] + [7.241, 8.5, 9.6, 10.459]
+        self.assertAlmostEqual(shots.natural_threshold(scores), 7.241, places=3)
+
+    def test_the_floor_is_a_fraction_so_it_scales_with_the_film(self):
+        """0.003% is an outlier and 0.98% is a population, and only a fraction tells them apart."""
+        small = [0.03] * 400 + [7.2, 8.5, 9.6, 10.4]
+        big = [0.03] * 400000 + [7.2, 8.5, 9.6, 10.4]
+        self.assertAlmostEqual(shots.natural_threshold(small), 7.2, places=3)
+        self.assertLess(shots.natural_threshold(big), 7.2)
+
+
+class HeadCutTests(unittest.TestCase):
+    """scdet scores the opening frames against nothing and routinely reports a change at frame 1,
+    which made shot 0 exactly one frame long — shorter than the minimum the structure claims any
+    shot can be. The film's start is already a boundary; a cut on top of it duplicates it."""
+
+    def test_a_cut_inside_the_first_few_frames_is_dropped(self):
+        got = shots.dedupe_cuts([(1, 9.0), (500, 8.0), (900, 7.0)])
+        self.assertEqual([f for f, _s in got], [500, 900])
+
+    def test_no_shot_is_shorter_than_the_minimum(self):
+        cuts = shots.dedupe_cuts([(1, 9.0), (71, 8.0), (121, 7.0)])
+        for a, b in shots.shots_from_cuts([f for f, _ in cuts], 1000):
+            self.assertGreaterEqual(b - a, shots.MIN_SHOT_FRAMES, (a, b))
+
+    def test_a_real_early_cut_is_kept(self):
+        """Dropping everything near the head would lose a genuine cut after a short opening card."""
+        got = shots.dedupe_cuts([(12, 9.0), (500, 8.0)])
+        self.assertEqual([f for f, _s in got], [12, 500])
+
+    def test_the_shots_still_cover_the_film_contiguously(self):
+        cuts = [f for f, _ in shots.dedupe_cuts([(1, 9.0), (71, 8.0), (121, 7.0)])]
+        sh = shots.shots_from_cuts(cuts, 1000)
+        self.assertEqual(sh[0][0], 0)
+        self.assertEqual(sh[-1][1], 1000)
+        self.assertTrue(all(sh[i][1] == sh[i + 1][0] for i in range(len(sh) - 1)))

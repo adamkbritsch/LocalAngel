@@ -41,6 +41,14 @@ SCDET_FLOOR = 0.0             # scdet emits a score for every frame; we keep the
 TAIL_SAMPLE = 60              # how far into the upper tail to look for the natural break
 MIN_GAP_RATIO = 2.0           # the break must be this many times the tail's typical step to count
 FALLBACK_PERCENTILE = 0.98    # when no clean break exists (a film with dissolves, not hard cuts)
+# A threshold must leave a POPULATION of cuts above it, not an outlier. Expressed as a FRACTION of
+# the scored frames rather than a count, because that is what actually separates the two cases:
+# Werewolf by Night's bad gap isolated 2 frames out of 75,860 (0.003%), while the sitcom excerpt
+# this module was originally measured against had a perfectly good cut population of 4 frames out
+# of 407 (0.98%). An absolute floor of 24 would have rejected the second, which is a real
+# distribution and not a pathology.
+MIN_CUT_FRACTION = 0.001
+MIN_CUTS_ABSOLUTE = 3
 MIN_SHOT_FRAMES = 4           # two "cuts" closer than this are one cut plus a flash
 
 SEG_SECONDS = 300             # ~5-minute resumable encode segments, as dvcap.SEG_SECONDS
@@ -69,7 +77,8 @@ def build_detect_command(ffmpeg, src, out_file="-"):
 
 
 def natural_threshold(scores, tail=TAIL_SAMPLE, min_gap_ratio=MIN_GAP_RATIO,
-                      fallback_percentile=FALLBACK_PERCENTILE):
+                      fallback_percentile=FALLBACK_PERCENTILE,
+                      min_fraction=MIN_CUT_FRACTION, min_cuts=MIN_CUTS_ABSOLUTE):
     """PURE. The score above which a frame is a real cut, found from THIS film's distribution.
 
     Hard cuts separate cleanly from motion: on a sitcom excerpt everything below 1.194, a 6.047
@@ -88,7 +97,21 @@ def natural_threshold(scores, tail=TAIL_SAMPLE, min_gap_ratio=MIN_GAP_RATIO,
     biggest = max(steps)
     typical = sorted(steps)[len(steps) // 2] or 1e-9
     if biggest >= typical * min_gap_ratio:
-        return window[steps.index(biggest) + 1]
+        candidate = window[steps.index(biggest) + 1]
+        # ...BUT THE BREAK MUST SEPARATE TWO POPULATIONS, not fence off an outlier. Measured on
+        # Werewolf by Night (2022), 75,860 scored frames: median 0.025, p99 3.300, max 20.842. The
+        # largest gap in the top 60 scores sits immediately BELOW that single maximum, so the rule
+        # returned 20.242 and the film was declared to have 2 cuts and 3 shots — each seventeen
+        # minutes long. Shot-level propagation would then have carried one detection across a third
+        # of the film, and the invariant that a moment never spans a segment boundary would have
+        # been satisfied trivially and meaninglessly.
+        #
+        # A real cut population is a FRACTION of the frames, not a fixed count. The floor is
+        # whichever is larger of that fraction and a tiny absolute minimum, so a short clip with
+        # genuinely few cuts is not forced through the percentile by arithmetic alone.
+        kept = sum(1 for v in vals if v >= candidate)
+        if kept >= max(min_cuts, int(len(vals) * min_fraction)):
+            return candidate
     return vals[min(len(vals) - 1, int(len(vals) * fallback_percentile))]
 
 
@@ -103,6 +126,13 @@ def dedupe_cuts(cuts, min_frames=MIN_SHOT_FRAMES):
     the new shot uncovered, which is exactly the bleed the shot structure exists to prevent."""
     out = []
     for frame, score in sorted(cuts or []):
+        # A CUT AT THE VERY HEAD OF THE FILM IS NOT A CUT. scdet scores the opening frames against
+        # nothing and routinely reports a change at frame 1, which made shot 0 exactly one frame
+        # long — shorter than min_frames, and therefore shorter than the structure claims any shot
+        # can be (seen on Werewolf by Night, 2022). The film's start is already a boundary; a cut
+        # on top of it is a duplicate of it.
+        if int(frame) < min_frames:
+            continue
         if out and frame - out[-1][0] < min_frames:
             out[-1] = (out[-1][0], max(out[-1][1], score))
             continue
