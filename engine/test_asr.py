@@ -137,3 +137,64 @@ class TestSpansToFrames(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HallucinatedLoopTests(unittest.TestCase):
+    """Measured on Werewolf by Night (2022): of 232 transcript segments, "there can be peace with
+    you." appeared 42 times, "there can be peace without blood." 40 times across two
+    capitalisations, and an Italian line 16 times — 44% of the transcript, invented by a decoder
+    that had lost the audio during the film's long non-speech passages."""
+
+    def _doc(self, texts):
+        return {"transcription": [
+            {"text": t, "offsets": {"from": i * 30000, "to": (i + 1) * 30000},
+             "tokens": [{"text": t, "t_dtw": i * 3000, "p": 0.9,
+                         "offsets": {"from": i * 30000, "to": (i + 1) * 30000}}]}
+            for i, t in enumerate(texts)]}
+
+    def test_a_looped_phrase_is_removed(self):
+        doc = self._doc(["real line"] + ["looped line"] * 20 + ["another real line"])
+        out, dropped, phrases = asr.drop_hallucinated_loops(doc)
+        self.assertEqual(dropped, 20)
+        self.assertEqual([s["text"] for s in out["transcription"]],
+                         ["real line", "another real line"])
+        self.assertEqual(phrases[0][1], 20)
+
+    def test_two_capitalisations_of_one_hallucination_count_as_one_phrase(self):
+        """The same loop came back as both "There can be peace without blood." and "there can be
+        peace without blood.", twenty times each; a case-sensitive count saw two phrases of twenty
+        rather than one of forty."""
+        doc = self._doc(["There can be peace."] * 10 + ["there can be peace."] * 10)
+        _out, dropped, phrases = asr.drop_hallucinated_loops(doc)
+        self.assertEqual(dropped, 20)
+        self.assertEqual(len(phrases), 1)
+
+    def test_genuinely_repeated_dialogue_is_KEPT(self):
+        """A chant, a refrain, a name called across a room. Four identical segments are dialogue;
+        the fifth is where a line stops being speech."""
+        doc = self._doc(["stop"] * 4 + ["other"])
+        _out, dropped, _p = asr.drop_hallucinated_loops(doc)
+        self.assertEqual(dropped, 0)
+
+    def test_a_transcript_with_no_loops_is_returned_unchanged(self):
+        doc = self._doc(["a", "b", "c"])
+        out, dropped, phrases = asr.drop_hallucinated_loops(doc)
+        self.assertEqual((dropped, phrases), (0, []))
+        self.assertIs(out, doc)
+
+    def test_the_input_document_is_not_mutated(self):
+        doc = self._doc(["x"] * 10)
+        asr.drop_hallucinated_loops(doc)
+        self.assertEqual(len(doc["transcription"]), 10)
+
+    def test_dropping_a_loop_cannot_lose_a_real_word(self):
+        """The argument the whole filter rests on: a looped segment's words were never spoken."""
+        doc = self._doc(["fuck this"] + ["we'll be right back"] * 30)
+        out, dropped, _p = asr.drop_hallucinated_loops(doc)
+        self.assertEqual(dropped, 30)
+        self.assertIn("fuck this", [s["text"] for s in out["transcription"]])
+
+    def test_an_empty_or_missing_transcript_is_handled(self):
+        for bad in (None, {}, {"transcription": []}):
+            out, dropped, phrases = asr.drop_hallucinated_loops(bad)
+            self.assertEqual((dropped, phrases), (0, []))

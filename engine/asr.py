@@ -46,6 +46,53 @@ def _is_special(text):
     return (text or "").startswith("[_")
 
 
+# A segment text repeated more than this many times across a transcript is a Whisper LOOP, not
+# dialogue. Measured on Werewolf by Night (2022): of 232 segments, "there can be peace with you."
+# appeared 42 times, "there can be peace without blood." 40 times across two capitalisations, an
+# Italian line 16 times, and "We'll be right back." 3 times over the first ninety seconds of a film
+# that opens on music. That is 44% of the transcript, invented.
+MAX_SEGMENT_REPEATS = 4
+
+
+def _loop_key(text):
+    """PURE. The form two segments are compared on: case and surrounding punctuation ignored.
+
+    The same hallucination came back as both "There can be peace without blood." and "there can be
+    peace without blood.", twenty times each, and a case-sensitive count saw two phrases of twenty
+    rather than one of forty."""
+    return " ".join((text or "").lower().split()).strip(" .,!?-—\"'")
+
+
+def drop_hallucinated_loops(doc, max_repeats=MAX_SEGMENT_REPEATS):
+    """(doc, dropped, phrases) with looped segments removed. The input is not modified.
+
+    WHY THIS IS SAFE, and it is the whole argument for doing it at all: a looped segment's words
+    were never spoken, so removing them cannot lose a real word. What it prevents is the mirror —
+    muting audio that never contained the word the transcript claims. On a film that opens on
+    ninety seconds of music, Whisper wrote "We'll be right back." three times; had it written
+    something profane instead, the filter would have silenced the score and called it an edit.
+
+    A high threshold on purpose. Genuine dialogue does repeat — a chant, a refrain, a name called
+    across a room — so four identical segments are kept and the fifth is where a line stops being
+    speech and starts being a decoder that has lost the audio. The count is reported rather than
+    swallowed, because a transcript that lost a third of itself is worth knowing about whichever
+    direction the error ran."""
+    segs = list((doc or {}).get("transcription") or [])
+    counts = {}
+    for seg in segs:
+        k = _loop_key(seg.get("text"))
+        if k:
+            counts[k] = counts.get(k, 0) + 1
+    looped = {k for k, n in counts.items() if n > max_repeats}
+    if not looped:
+        return doc, 0, []
+    kept = [seg for seg in segs if _loop_key(seg.get("text")) not in looped]
+    out = dict(doc or {})
+    out["transcription"] = kept
+    phrases = sorted(looped, key=lambda k: -counts[k])
+    return out, len(segs) - len(kept), [(p, counts[p]) for p in phrases]
+
+
 def parse_tokens(doc):
     """PURE. whisper.cpp -ojf JSON -> [(text, t_dtw_cs, off_from_ms, off_to_ms, prob)].
 
@@ -154,10 +201,17 @@ def transcribe(wav, out_prefix, model=DEFAULT_MODEL, whisper=WHISPER,
             doc = json.load(f)
     except (OSError, json.JSONDecodeError) as e:
         return None, "whisper json unreadable: %s" % e
+    # LOOPS COME OUT BEFORE THE WORDS GO IN. A hallucinated segment's words were never spoken, so
+    # dropping them cannot lose a real one — and leaving them in risks muting audio that never
+    # contained the word the transcript claims it did.
+    doc, dropped, phrases = drop_hallucinated_loops(doc)
     tokens = parse_tokens(doc)
     ok, why = require_dtw(tokens)
     if not ok:
         return None, why
+    if dropped:
+        why = ("%s; dropped %d looped segment(s) (%s)"
+               % (why, dropped, ", ".join("%dx %r" % (n, p[:32]) for p, n in phrases[:3])))
     return words_from_tokens(tokens), why
 
 
