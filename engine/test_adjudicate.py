@@ -428,3 +428,99 @@ class ToolSurfaceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EvidenceRealPixelTests(unittest.TestCase):
+    """The whole evidence path on real pixels: a review JPEG in, an MCP image block out.
+
+    test_assets.CropRealPixelTests proves the geometry. This proves the path the adjudicator actually
+    takes — representative asset, crop command, temp file, base64, content block — and that what comes
+    out the far end is a decodable picture of the detection rather than a plausible picture of
+    somewhere else in the frame."""
+
+    W, H = 960, 540
+    SRC_W, SRC_H = 3840, 2160
+    ACTIVE = (3840, 1606, 0, 277)
+    BOX = [0.4, 0.3, 0.1, 0.2]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.made, cls.why = True, ""
+        try:
+            from PIL import Image
+            import assets
+            cls.tmp = tempfile.mkdtemp()
+            cls.frame = os.path.join(cls.tmp, "m0_rep.jpg")
+            fx, fy, fw, fh = assets.box_in_frame(cls.BOX, cls.SRC_W, cls.SRC_H, cls.ACTIVE)
+            im = Image.new("RGB", (cls.W, cls.H), (48, 48, 48))
+            for y in range(int(fy * cls.H), int((fy + fh) * cls.H)):
+                for x in range(int(fx * cls.W), int((fx + fw) * cls.W)):
+                    im.putpixel((x, y), (255, 0, 255))
+            im.save(cls.frame, quality=95)
+        except Exception as e:
+            cls.made, cls.why = False, "%s: %s" % (type(e).__name__, e)
+
+    @classmethod
+    def tearDownClass(cls):
+        if getattr(cls, "tmp", None):
+            shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        if not self.made:
+            self.fail("could not build the evidence fixture: %s" % self.why)
+        m = _nudity()
+        m["coarse_boxes"] = [list(self.BOX)]
+        m["review_assets"] = {"representative": self.frame, "filmstrip": [], "preview": None}
+        self.sm = a_map(self.tmp, [m])
+        self.sm["media"]["width"], self.sm["media"]["height"] = self.SRC_W, self.SRC_H
+        self.sm["media"]["active_area"] = self.ACTIVE
+
+    def _decoded(self, context="crop"):
+        import base64
+        import versions
+        block, why = adjudicate.picture(self.sm, self.sm["moments"][0], context=context,
+                                        ffmpeg=versions.FFMPEG)
+        self.assertEqual(why, "ok", why)
+        self.assertEqual(block["mimeType"], "image/jpeg")
+        data = base64.b64decode(block["data"])
+        self.assertEqual(data[:2], b"\xff\xd8", "not a JPEG")
+        from PIL import Image
+        import io as _io
+        return Image.open(_io.BytesIO(data)).convert("RGB"), data
+
+    def test_the_image_block_carries_a_real_jpeg_of_the_detection(self):
+        """A client that cannot decode the bytes has no evidence at all, and the failure would look
+        like a model declining to answer."""
+        im, _data = self._decoded()
+        hits = sum(1 for y in range(im.size[1]) for x in range(im.size[0])
+                   for p in [im.getpixel((x, y))] if p[0] > 150 and p[2] > 150 and p[1] < 120)
+        self.assertGreater(hits, 1000)
+
+    def test_the_crop_is_smaller_than_the_frame_it_came_from(self):
+        """The exposure half of the argument, asserted rather than claimed."""
+        crop, _c = self._decoded("crop")
+        whole, _w = self._decoded("frame")
+        self.assertEqual(whole.size, (self.W, self.H))
+        self.assertLess(crop.size[0] * crop.size[1], whole.size[0] * whole.size[1] * 0.25)
+
+    def test_nothing_is_left_on_disk_afterwards(self):
+        """An explicit crop cached beside the frames is a second copy of the material this tool exists
+        to keep a person from having to look at."""
+        before = set()
+        for root, _d, files in os.walk(self.tmp):
+            before.update(os.path.join(root, f) for f in files)
+        self._decoded()
+        after = set()
+        for root, _d, files in os.walk(self.tmp):
+            after.update(os.path.join(root, f) for f in files)
+        self.assertEqual(after, before)
+
+    def test_not_even_an_empty_directory_is_left_in_the_system_temp(self):
+        """Live-caught by the test above's sibling: mkdtemp's DIRECTORY survived every crop, so a
+        300-moment queue left 300 empty directories nobody would ever notice or clean up."""
+        import glob
+        before = set(glob.glob(os.path.join(tempfile.gettempdir(), "discretion-crop-*")))
+        self._decoded()
+        self._decoded()
+        after = set(glob.glob(os.path.join(tempfile.gettempdir(), "discretion-crop-*")))
+        self.assertEqual(after - before, set())

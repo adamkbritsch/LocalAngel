@@ -327,6 +327,11 @@ def crop_bytes(sm, m, path, ffmpeg=None, run=None, tmpdir=None):
                       "context=\"frame\" if a picture is wanted at all")
     import tempfile
     runner = run or subprocess.run
+    # THE DIRECTORY GOES TOO, not just the file. Live-caught 2026-09-24 by the test that asserts this
+    # call leaves nothing behind: mkdtemp's directory survived every crop, so a 300-moment queue left
+    # 300 empty directories in the system temp. Harmless individually and the kind of thing that is
+    # never noticed and never cleaned up. An INJECTED tmpdir belongs to the caller and is left alone.
+    mine = tmpdir is None
     d = tmpdir or tempfile.mkdtemp(prefix="discretion-crop-")
     out = os.path.join(d, "%s_crop.jpg" % (m.get("id") or "moment"))
     cmd = assets.build_crop_command(ffmpeg or versions.FFMPEG, path, out, win)
@@ -339,17 +344,28 @@ def crop_bytes(sm, m, path, ffmpeg=None, run=None, tmpdir=None):
     else:
         why_run = (getattr(r, "stderr", b"") or b"")[-300:].decode("utf-8", "replace")
     if rc != 0 or not os.path.exists(out) or os.path.getsize(out) == 0:
-        if os.path.exists(out):
-            os.unlink(out)
+        _discard(d if mine else None, out)
         return None, ("the crop failed (%s) — ask for context=\"frame\" to see the whole review frame "
                       "instead" % (why_run or "ffmpeg returned %s" % rc))
     try:
         with open(out, "rb") as fh:
             data = fh.read()
     finally:
-        if os.path.exists(out):
-            os.unlink(out)
+        _discard(d if mine else None, out)
     return data, "ok"
+
+
+def _discard(tmpdir, path):
+    """Remove one crop and, if this call made it, the directory it lived in. Never raises: the bytes
+    are already read by the time this runs, and failing to tidy up must not fail the evidence."""
+    import shutil
+    try:
+        if os.path.exists(path):
+            os.unlink(path)
+        if tmpdir:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+    except OSError:
+        pass
 
 
 def picture(sm, m, context="crop", ffmpeg=None, run=None):
