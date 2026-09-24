@@ -16,7 +16,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import bulk  # noqa: E402
+import coverage  # noqa: E402
+import propagate  # noqa: E402
 import runners  # noqa: E402
+import timing  # noqa: E402
 import segmap  # noqa: E402
 import versions  # noqa: E402
 import worklist  # noqa: E402
@@ -28,6 +32,17 @@ _LOOPBACK = ("127.0.0.1", "::1", "localhost")
 
 _LOCK = threading.Lock()          # segment maps are read-modify-written by several handlers
 _SELECTED = {"fingerprint": None}
+
+# STRIP_BINS is far below coverage.DEFAULT_BINS on purpose. The strip ships inside every 1.5-second
+# poll, so a bin count chosen for analysis would put a thousand dictionaries on the wire forty times
+# a minute to draw a bar a few pixels wide. 200 is finer than the strip is ever rendered.
+STRIP_BINS = 200
+
+# One undo stack per film, in memory. Deliberately NOT persisted: an undo offered after a restart
+# would be offering to reverse a decision against a segment map that may have been re-derived since,
+# and an undo that restores the wrong thing is worse than no undo at all. The stack is emptied by
+# a restart and the UI simply shows nothing to undo, which is honest.
+_UNDO = {}
 
 # The supervisor is created here and started by /api/automation, never at import: importing this
 # module must not begin downloading a 33 GB film. Visionary learned the same lesson — a module that
@@ -123,12 +138,52 @@ def build_state(selected=None):
         if f.get("fingerprint") == sel:
             moments = f.get("moments") or []
             break
+    sm = None
+    for f in films:
+        if f.get("fingerprint") == sel:
+            sm = f
+            break
     return {
         "status": "idle" if not films else "ready",
         "queue": rows,
         "max_queue": versions.MAX_QUEUE,
         "selected": sel,
         "moments": moments,
+        "coverage": _coverage_view(sm),
+        "labels_present": sorted({m.get("label") for m in moments if m.get("label")}),
+        "undo_depth": len(bulk.undoable(_UNDO[sel])) if sel in _UNDO else 0,
+    }
+
+
+def _coverage_view(sm):
+    """POLL-SAFE. The coverage strip, the gaps and the density summary for one film.
+
+    Pure and in-memory: it reads the segment map already loaded for the poll and touches no disk.
+    The rate goes out as a RATIONAL pair rather than a float because the app renders a timecode from
+    it, and 24000/1001 is not 23.976 — the two disagree by a whole second about forty minutes in,
+    which is exactly where somebody scrubbing for a missed region is looking."""
+    if not sm:
+        return None
+    # The map stores the rate as the exact rational STRING ("24000/1001"), which is the whole point
+    # of storing it that way, so it is parsed rather than assumed into a shape.
+    fr = timing.parse_rate((sm.get("media") or {}).get("rate"))
+    num, den = (fr.numerator, fr.denominator) if fr else (24000, 1001)
+    fps = float(num) / float(den)
+    try:
+        rows = coverage.strip(sm, STRIP_BINS)
+        holes = coverage.gaps(sm, fps)
+        dens = coverage.density(sm, fps)
+    except Exception as e:                  # a malformed map must not take the whole poll down
+        return {"error": str(e)}
+    return {
+        "bins": rows,
+        "gaps": holes[:8],
+        "total_frames": coverage.total_frames_of(sm),
+        "rate_num": num,
+        "rate_den": den,
+        "covered_fraction": dens.get("covered_fraction"),
+        "moments_per_hour": dens.get("moments_per_hour"),
+        "undecided": dens.get("undecided"),
     }
 
 
@@ -376,8 +431,150 @@ class Handler(BaseHTTPRequestHandler):
                 sup.stop(timeout=0)      # signal only; the worker finishes its current item
                 self._json({"ok": True, "running": sup.running(),
                             "reason": "will stop after the current unit of work"})
+        elif self.path.startswith("/api/bulk"):
+            self._json(*_bulk_action(body))
+        elif self.path.startswith("/api/box"):
+            self._json(*_box_action(body))
         else:
             self._json({"error": "not found"}, 404)
+
+
+def _bulk_action(body):
+    """count | preview | apply | undo, over one film. Returns (payload, http status).
+
+    COUNT AND PREVIEW ARE SEPARATE STEPS FROM APPLY, and only apply writes. Collapsing them would
+    put a whole film one click away, and the preview is where the engine gets to say what it
+    REFUSES — a mute on a nudity moment renders nothing, and saying so before the keystroke is the
+    difference between a tool that is trusted and one that quietly does less than it claimed."""
+    fp = body.get("fingerprint")
+    action = (body.get("action") or "").strip()
+    if not fp:
+        return {"error": "no film selected"}, 400
+    path = segmap.map_path(MAPS_DIR, fp)
+    with _LOCK:
+        sm, why = segmap.load(path)
+        if not sm:
+            return {"error": why}, 404
+        moments = sm.get("moments") or []
+
+        if action == "undo":
+            stack = _UNDO.get(fp)
+            rows = bulk.undoable(stack) if stack else []
+            if not rows:
+                return {"undone": 0, "message": "nothing to undo"}, 200
+            # bulk.undo MUTATES sm and returns (ok, reason). It also marks the record undone in
+            # place rather than popping it, because the stack doubles as the log of what the pass
+            # did to the film -- so nothing is removed here either.
+            record = rows[0]
+            before = _decided_count(sm)
+            ok, reason = bulk.undo(sm, record)
+            if not ok:
+                return {"undone": 0, "message": reason}, 200
+            segmap.save(sm, path)
+            return {"undone": abs(_decided_count(sm) - before), "message": reason or ""}, 200
+
+        pred = body.get("predicate") or {}
+        # An EMPTY predicate selects nothing rather than everything. bulk.select enforces this too;
+        # repeating the guard here means a malformed body cannot reach the film either.
+        allowed = ("label", "category", "bucket", "decision", "shot_id")
+        kw = {k: v for k, v in pred.items() if k in allowed}
+        ids = bulk.select(moments, **kw) if kw else []
+        if action == "count":
+            return {"would_change": len(ids)}, 200
+
+        decision = (body.get("decision") or "").strip()
+        if decision not in segmap.DECISIONS:
+            return {"error": "unknown decision %r" % decision}, 400
+        force = bool(body.get("force"))
+        rep = bulk.preview(moments, ids, decision, force=force)
+        inert = len(rep.get("inert") or [])
+        protected = len(rep.get("protected") or [])
+        payload = {
+            "would_change": len(rep.get("change") or []),
+            "already": len(rep.get("already") or []),
+            "refused": inert + (0 if force else protected),
+            "refused_reason": _refusal_text(inert, protected, force, decision),
+        }
+        if action == "preview":
+            return payload, 200
+        if action != "apply":
+            return {"error": "unknown action %r" % action}, 400
+
+        sm, record = bulk.apply(sm, rep.get("change") or [], decision, force=force)
+        segmap.save(sm, path)
+        _UNDO[fp] = bulk.push(_UNDO.get(fp) or bulk.new_stack(), record)
+        payload["changed"] = len(rep.get("change") or [])
+        return payload, 200
+
+
+def _decided_count(sm):
+    """PURE. How many moments currently carry a real decision.
+
+    Used only to report how many an undo put back. bulk.undo returns (ok, reason) and deliberately
+    does not count for us -- it reports drift in words -- so the count is taken here rather than
+    invented inside the engine."""
+    return sum(1 for m in (sm.get("moments") or [])
+               if (m.get("decision") or "pending") != "pending")
+
+
+def _refusal_text(inert, protected, force, decision):
+    """PURE. Why part of the selection was left alone, in words rather than as a bare count."""
+    bits = []
+    if inert:
+        bits.append("%d where %r renders nothing for that category" % (inert, decision))
+    if protected and not force:
+        bits.append("%d already decided by hand" % protected)
+    return "; ".join(bits)
+
+
+def _box_action(body):
+    """A hand-placed box, optionally carried across the shot. Returns (payload, http status).
+
+    The two invariants live in the ENGINE, not in the app: propagation stops at an existing manual
+    keyframe and never crosses the shot bounds. The app draws a rectangle and states what it expects
+    to happen; if the two ever disagreed, this is the side that is right."""
+    fp, mid = body.get("fingerprint"), body.get("moment")
+    box = body.get("box")
+    if not fp or not mid:
+        return {"error": "need a film and a moment"}, 400
+    if not isinstance(box, list) or len(box) != 4:
+        return {"error": "box must be [x, y, w, h] normalised against the active area"}, 400
+    mode = body.get("mode") or propagate.TRANSLATE
+    scope = body.get("scope") or "none"
+    if mode not in propagate.MODES:
+        return {"error": "unknown mode %r" % mode}, 400
+    if scope != "none" and scope not in propagate.SCOPES:
+        return {"error": "unknown scope %r" % scope}, 400
+    path = segmap.map_path(MAPS_DIR, fp)
+    with _LOCK:
+        sm, why = segmap.load(path)
+        if not sm:
+            return {"error": why}, 404
+        target = None
+        for m in sm.get("moments") or []:
+            if m.get("id") == mid:
+                target = m
+                break
+        if target is None:
+            return {"error": "no moment %r in this film" % mid}, 404
+        frame = body.get("frame")
+        frame = int(target.get("start_frame") or 0) if frame is None else int(frame)
+        shots = sm.get("shots") or []
+        sid = target.get("shot_id")
+        shot = tuple(shots[sid]) if isinstance(sid, int) and 0 <= sid < len(shots) else None
+        track = target.get("tracks") or {}
+        try:
+            if scope == "none":
+                track, report = propagate.edit(track, frame, box, mode=mode, shot=shot)
+            else:
+                track, report = propagate.propagate(track, frame, box, mode=mode, scope=scope,
+                                                    shot=shot)
+        except Exception as e:
+            return {"error": str(e)}, 400
+        target["tracks"] = track
+        target["manual_box"] = True
+        segmap.save(sm, path)
+    return {"ok": True, "report": report}, 200
 
 
 def main():

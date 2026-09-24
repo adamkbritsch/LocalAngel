@@ -25,6 +25,9 @@ swiftc \
   "$ROOT/macapp/Models.swift" \
   "$ROOT/macapp/Store.swift" \
   "$ROOT/macapp/Design.swift" \
+  "$ROOT/macapp/CoverageStrip.swift" \
+  "$ROOT/macapp/BulkBar.swift" \
+  "$ROOT/macapp/BoxEditor.swift" \
   "$ROOT/macapp/Views.swift" \
   "$ROOT/macapp/main.swift" \
   -target "arm64-apple-macosx$MIN_MACOS" \

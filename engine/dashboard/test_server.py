@@ -38,6 +38,10 @@ class _Maps(unittest.TestCase):
     def tearDown(self):
         server.MAPS_DIR = self._real
         server._SELECTED["fingerprint"] = None
+        # The undo stacks are module state keyed by fingerprint, and every test here uses "fp1".
+        # Leaving them behind let one test's apply be undone by the next test's "nothing to undo"
+        # case, which passed for the wrong reason until it did not.
+        server._UNDO.clear()
         shutil.rmtree(self.d, ignore_errors=True)
 
 
@@ -298,3 +302,157 @@ class ManualMomentTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCoverageInTheState(_Maps):
+    """The strip ships inside the poll. It is the only instrument that can surface a MISSED region,
+    so a poll that silently omits it would remove the app's only defence against a false negative."""
+
+    def test_the_poll_carries_a_strip_for_the_selected_film(self):
+        st = server.build_state("fp1")
+        cov = st["coverage"]
+        self.assertIsNotNone(cov)
+        self.assertEqual(len(cov["bins"]), server.STRIP_BINS)
+
+    def test_the_rate_goes_out_as_a_rational_pair_not_a_float(self):
+        """The map stores '24000/1001' precisely so it is not rounded. 23.976 disagrees with the
+        true rate by a whole second about forty minutes in, which is exactly where somebody
+        scrubbing for a missed region is looking."""
+        cov = server.build_state("fp1")["coverage"]
+        self.assertEqual((cov["rate_num"], cov["rate_den"]), (24000, 1001))
+
+    def test_a_film_with_no_moments_reports_a_strip_of_empty_bins(self):
+        """The whole film being one gap is a FINDING, not an empty result."""
+        sm = segmap.new_map("fp2", "Blank.mkv", 100.0, "24000/1001", 1920, 1080)
+        segmap.save(sm, segmap.map_path(self.d, "fp2"))
+        cov = server.build_state("fp2")["coverage"]
+        self.assertTrue(all(b.get("empty") for b in cov["bins"]))
+
+    def test_the_labels_present_list_drives_the_bulk_menu(self):
+        st = server.build_state("fp1")
+        self.assertIn("FEMALE_BREAST_EXPOSED", st["labels_present"])
+
+    def test_no_film_selected_carries_no_strip_rather_than_a_fabricated_one(self):
+        st = server.build_state("nope")
+        self.assertIsNone(st["coverage"])
+
+
+class TestBulkEndpoint(_Maps):
+    def test_an_empty_predicate_selects_nothing_rather_than_everything(self):
+        """A bulk apply that defaults to the whole film is a footgun pointed at the film."""
+        body, code = server._bulk_action({"fingerprint": "fp1", "action": "count", "predicate": {}})
+        self.assertEqual(code, 200)
+        self.assertEqual(body["would_change"], 0)
+
+    def test_counting_by_label_matches_the_map(self):
+        body, _ = server._bulk_action({"fingerprint": "fp1", "action": "count",
+                                       "predicate": {"category": "language"}})
+        self.assertEqual(body["would_change"], 2)
+
+    def test_preview_does_not_write(self):
+        """The whole value of a preview is that the film is unchanged when the user cancels."""
+        server._bulk_action({"fingerprint": "fp1", "action": "preview", "decision": "mute",
+                             "predicate": {"category": "language"}})
+        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
+        self.assertTrue(all((m.get("decision") or "pending") == "pending"
+                            for m in sm["moments"]))
+
+    def test_preview_names_what_it_refuses_instead_of_dropping_it(self):
+        """A mute renders nothing on a nudity moment. A user who believes 30 moments were muted and
+        finds they were not has lost trust in every other number on the screen."""
+        body, _ = server._bulk_action({"fingerprint": "fp1", "action": "preview",
+                                       "decision": "mute", "predicate": {"category": "nudity"}})
+        self.assertEqual(body["would_change"], 0)
+        self.assertGreater(body["refused"], 0)
+        self.assertIn("renders nothing", body["refused_reason"])
+
+    def test_apply_writes_and_undo_restores_exactly(self):
+        server._bulk_action({"fingerprint": "fp1", "action": "apply", "decision": "mute",
+                             "predicate": {"category": "language"}})
+        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
+        self.assertEqual([m["decision"] for m in sm["moments"] if m["category"] == "language"],
+                         ["mute", "mute"])
+        body, _ = server._bulk_action({"fingerprint": "fp1", "action": "undo"})
+        self.assertEqual(body["undone"], 2)
+        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
+        self.assertTrue(all((m.get("decision") or "pending") == "pending"
+                            for m in sm["moments"] if m["category"] == "language"))
+
+    def test_undo_with_nothing_to_undo_says_so_rather_than_corrupting(self):
+        body, code = server._bulk_action({"fingerprint": "fp1", "action": "undo"})
+        self.assertEqual(code, 200)
+        self.assertEqual(body["undone"], 0)
+        self.assertIn("nothing", body["message"])
+
+    def test_the_undo_depth_reaches_the_app(self):
+        server._bulk_action({"fingerprint": "fp1", "action": "apply", "decision": "mute",
+                             "predicate": {"category": "language"}})
+        self.assertGreaterEqual(server.build_state("fp1")["undo_depth"], 1)
+
+    def test_an_unknown_decision_is_refused_not_written(self):
+        body, code = server._bulk_action({"fingerprint": "fp1", "action": "apply",
+                                          "decision": "obliterate",
+                                          "predicate": {"category": "language"}})
+        self.assertEqual(code, 400)
+        self.assertIn("unknown decision", body["error"])
+
+    def test_an_unknown_film_is_a_404_not_a_silent_no_op(self):
+        _, code = server._bulk_action({"fingerprint": "missing", "action": "count",
+                                       "predicate": {"category": "language"}})
+        self.assertEqual(code, 404)
+
+    def test_a_predicate_key_the_engine_does_not_know_is_ignored_not_crashed(self):
+        """A newer app sending an older engine a field it has never heard of must not take the
+        endpoint down — the whole DTO convention exists so the two can drift apart safely."""
+        body, code = server._bulk_action({"fingerprint": "fp1", "action": "count",
+                                          "predicate": {"category": "language", "colour": "blue"}})
+        self.assertEqual(code, 200)
+        self.assertEqual(body["would_change"], 2)
+
+
+class TestBoxEndpoint(_Maps):
+    def setUp(self):
+        super().setUp()
+        self.sm["shots"] = [[0, 150], [150, 350], [350, 600]]
+        segmap.save(self.sm, segmap.map_path(self.d, "fp1"))
+
+    def test_a_box_lands_on_the_moment_and_is_marked_manual(self):
+        """The detector re-derives boxes whenever a threshold changes. A hand-placed box that was
+        not marked would be silently overwritten by the process whose job is to overwrite boxes."""
+        body, code = server._box_action({"fingerprint": "fp1", "moment": "m0", "frame": 10,
+                                         "box": [0.1, 0.2, 0.3, 0.4], "scope": "none"})
+        self.assertEqual(code, 200, body)
+        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
+        m0 = [m for m in sm["moments"] if m["id"] == "m0"][0]
+        self.assertTrue(m0.get("manual_box"))
+        self.assertTrue(m0.get("tracks"))
+
+    def test_a_malformed_box_is_refused_before_it_reaches_the_map(self):
+        for bad in (None, [0.1, 0.2], "0.1,0.2,0.3,0.4", [0.1, 0.2, 0.3, 0.4, 0.5]):
+            _, code = server._box_action({"fingerprint": "fp1", "moment": "m0", "box": bad})
+            self.assertEqual(code, 400, bad)
+
+    def test_an_unknown_mode_or_scope_is_refused(self):
+        _, c1 = server._box_action({"fingerprint": "fp1", "moment": "m0",
+                                    "box": [0.1, 0.2, 0.3, 0.4], "mode": "wobble"})
+        _, c2 = server._box_action({"fingerprint": "fp1", "moment": "m0",
+                                    "box": [0.1, 0.2, 0.3, 0.4], "scope": "sideways"})
+        self.assertEqual((c1, c2), (400, 400))
+
+    def test_a_moment_that_is_not_in_this_film_is_a_404(self):
+        _, code = server._box_action({"fingerprint": "fp1", "moment": "nope",
+                                      "box": [0.1, 0.2, 0.3, 0.4]})
+        self.assertEqual(code, 404)
+
+    def test_propagation_is_confined_to_the_moments_own_shot(self):
+        """The mask design rests on a moment being confined to one shot so a mask can never bleed
+        across a genuine cut by even one frame."""
+        body, code = server._box_action({"fingerprint": "fp1", "moment": "m0", "frame": 10,
+                                         "box": [0.1, 0.2, 0.3, 0.4], "scope": "both"})
+        self.assertEqual(code, 200, body)
+        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
+        m0 = [m for m in sm["moments"] if m["id"] == "m0"][0]
+        frames = [int(k) for k in (m0.get("tracks") or {}).keys() if str(k).lstrip("-").isdigit()]
+        if frames:
+            self.assertGreaterEqual(min(frames), 0)
+            self.assertLess(max(frames), 150)       # shot 0 is [0, 150)

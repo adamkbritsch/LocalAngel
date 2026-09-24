@@ -22,6 +22,23 @@ final class AppStore: ObservableObject {
     // decision outright, but the tab still has to be knowable from where the keys are read.
     @Published var showLanguage = false
 
+    // MARK: bulk selection state
+    //
+    // Held here, not in BulkBar, for the same reason the tab is: the bar is recreated whenever the
+    // review screen redraws, and a predicate that silently reset to "everything" between the
+    // preview and the apply is the exact shape of an accident that touches a whole film.
+    @Published var bulkLabel: String?
+    @Published var bulkBucket: String?
+    @Published var bulkDecision: String?
+    @Published var bulkSelected: Int = 0
+    @Published var bulkPending: String?
+    @Published var bulkPreviewResult: BulkPreviewDTO?
+    @Published var editing: MomentDTO?
+    @Published var addingAt: (Int, Int)?
+
+    var undoAvailable: Int { state.undo_depth ?? 0 }
+    var labelsPresent: [String] { state.labels_present ?? [] }
+
     private let base = "http://127.0.0.1:8766"
     private var polling = false
 
@@ -96,12 +113,120 @@ final class AppStore: ObservableObject {
         await post("/api/submit", ["fingerprint": fp])
     }
 
+    // MARK: - bulk
+    //
+    // Three separate calls on purpose. Counting is cheap and runs as the predicate is built;
+    // PREVIEW is a deliberate second step that names what would change and what the engine refuses;
+    // APPLY is the only one that writes. Collapsing them would put the whole film one click away.
+
+    private var predicate: [String: Any] {
+        var p: [String: Any] = [:]
+        if let l = bulkLabel { p["label"] = l }
+        if let b = bulkBucket { p["bucket"] = b }
+        if let d = bulkDecision { p["decision"] = d }
+        return p
+    }
+
+    private func postJSON<T: Decodable>(_ path: String, _ body: [String: Any],
+                                        as type: T.Type) async -> T? {
+        guard let url = URL(string: base + path) else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (data, _) = try await URLSession.shared.data(for: req)
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            lastError = error.localizedDescription
+            return nil
+        }
+    }
+
+    func bulkCount() async {
+        guard let film = state.selected else { bulkSelected = 0; return }
+        clearBulkPreview()
+        // An EMPTY predicate selects nothing rather than everything. The engine enforces this too,
+        // but the count the user reads has to agree with it or the guard is invisible.
+        if predicate.isEmpty { bulkSelected = 0; return }
+        var body: [String: Any] = ["fingerprint": film, "action": "count"]
+        body["predicate"] = predicate
+        let r = await postJSON("/api/bulk", body, as: BulkPreviewDTO.self)
+        bulkSelected = r?.would_change ?? 0
+    }
+
+    func bulkPreview(_ decision: String) async {
+        guard let film = state.selected, !predicate.isEmpty else { return }
+        bulkPending = decision
+        var body: [String: Any] = ["fingerprint": film, "action": "preview", "decision": decision]
+        body["predicate"] = predicate
+        bulkPreviewResult = await postJSON("/api/bulk", body, as: BulkPreviewDTO.self)
+    }
+
+    func bulkApply(_ decision: String) async {
+        guard let film = state.selected, !predicate.isEmpty else { return }
+        var body: [String: Any] = ["fingerprint": film, "action": "apply", "decision": decision]
+        body["predicate"] = predicate
+        _ = await postJSON("/api/bulk", body, as: BulkResultDTO.self)
+        clearBulkPreview()
+        await refresh()
+    }
+
+    func bulkUndo() async {
+        guard let film = state.selected else { return }
+        _ = await postJSON("/api/bulk", ["fingerprint": film, "action": "undo"],
+                           as: BulkResultDTO.self)
+        await refresh()
+    }
+
+    func clearBulkPreview() {
+        bulkPending = nil
+        bulkPreviewResult = nil
+    }
+
+    // MARK: - box editing and manual moments
+
+    /// A hand-placed box, optionally carried through the shot. scope "none" means this frame only.
+    func editBox(_ moment: MomentDTO, box: [Double], mode: String, scope: String) async {
+        guard let mid = moment.id, let film = state.selected else { return }
+        await post("/api/box", ["fingerprint": film, "moment": mid,
+                                "frame": moment.start_frame ?? 0, "box": box,
+                                "mode": mode, "scope": scope])
+    }
+
+    /// The gesture that catches what the detector missed. See add_manual_moment in the engine:
+    /// a region that never became a card cannot be found any other way.
+    func addMoment(startFrame: Int, endFrame: Int, category: String, note: String) async {
+        guard let film = state.selected else { return }
+        await post("/api/moment", ["fingerprint": film, "category": category,
+                                   "start_frame": startFrame, "end_frame": endFrame,
+                                   "note": note])
+        addingAt = nil
+    }
+
     // MARK: - derived
 
     var moments: [MomentDTO] { state.queue == nil ? [] : (state.moments ?? []) }
 
     var visualMoments: [MomentDTO] { moments.filter { !$0.isLanguage } }
     var languageMoments: [MomentDTO] { moments.filter { $0.isLanguage } }
+
+    /// Move the review cursor to whatever is nearest a frame on the strip. Nearest rather than
+    /// exact: clicking a bin picks a RANGE of frames, and most bins contain no moment at all, so an
+    /// exact match would make the commonest click do nothing.
+    func focusNear(frame: Int) {
+        let list = showLanguage ? languageMoments : visualMoments
+        guard !list.isEmpty else { return }
+        var best = 0
+        var bestDistance = Int.max
+        for (i, m) in list.enumerated() {
+            let a = m.start_frame ?? 0
+            let b = m.end_frame ?? a
+            let d = frame < a ? a - frame : (frame > b ? frame - b : 0)
+            if d < bestDistance { bestDistance = d; best = i }
+        }
+        cursor = best
+    }
 
     func moveCursor(_ delta: Int, within count: Int) {
         guard count > 0 else { cursor = 0; return }

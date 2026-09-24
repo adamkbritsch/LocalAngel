@@ -64,6 +64,11 @@ struct MomentDTO: Decodable, Identifiable {
     var also: [String]?
     var shot_extended: Bool?
     var review_assets: ReviewAssetsDTO?
+    /// The representative box, normalised against the ACTIVE picture area, as [x, y, w, h].
+    /// Active-area-relative rather than frame-relative so a letterboxed source and a clean one
+    /// carry the same numbers; the box editor draws in these coordinates directly.
+    var box: [Double]?
+    var manual_box: Bool?
 
     var identity: String { id ?? "\(start_frame ?? 0)-\(label ?? "?")" }
     var isLanguage: Bool { category == "language" }
@@ -79,4 +84,10 @@ struct StateDTO: Decodable {
     var moments: [MomentDTO]?
     var message: String?
     var visionary_held: Bool?
+    /// The coverage strip for the SELECTED film only. Sent with the poll rather than fetched
+    /// separately because it is small, it changes on every decision, and a second round trip would
+    /// let the strip disagree with the grid it sits under.
+    var coverage: CoverageDTO?
+    var labels_present: [String]?
+    var undo_depth: Int?
 }

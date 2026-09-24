@@ -157,6 +157,10 @@ struct ReviewScreen: View {
                 Spacer()
                 DecisionPalette()
             }
+            // Bulk sits ABOVE the grid, coverage BELOW it. That is not decoration: the bar is
+            // what you use before working through the cards, and the strip is what you use after,
+            // to find what never became a card at all.
+            if !store.showLanguage { BulkBar(store: store) }
             if shown.isEmpty {
                 Text("Nothing to review")
                     .font(.system(size: 12))
@@ -181,7 +185,65 @@ struct ReviewScreen: View {
                     }
                 }
             }
+            if !store.showLanguage {
+                CoverageStripView(
+                    coverage: store.state.coverage,
+                    onSeek: { frame in store.focusNear(frame: frame) },
+                    onAdd: { a, b in store.addingAt = (a, b) })
+            }
         }
+        .sheet(item: $store.editing) { m in
+            BoxEditor(moment: m, store: store) { store.editing = nil }
+        }
+        .sheet(isPresented: Binding(get: { store.addingAt != nil },
+                                    set: { if !$0 { store.addingAt = nil } })) {
+            if let at = store.addingAt {
+                ManualMomentSheet(startFrame: at.0, endFrame: at.1, store: store)
+            }
+        }
+    }
+}
+
+/// Creating a moment the detector never produced. Deliberately small: the expensive part of finding
+/// a miss is noticing it on the strip, and a long form between noticing and recording it is how a
+/// noticed miss gets forgotten.
+struct ManualMomentSheet: View {
+    let startFrame: Int
+    let endFrame: Int
+    @ObservedObject var store: AppStore
+    @State private var category = "nudity"
+    @State private var note = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Add a moment the scan missed")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(DS.steelBright)
+            Text("frames \(startFrame)-\(endFrame)")
+                .font(.system(size: 10)).foregroundStyle(DS.steelDim)
+            HStack(spacing: 6) {
+                ForEach(["nudity", "violence", "sexual", "language"], id: \.self) { c in
+                    Button { category = c } label: { Text(c).font(.system(size: 10)) }
+                        .buttonStyle(SteelButtonStyle(lit: category == c))
+                }
+            }
+            TextField("what is here", text: $note)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 11))
+            HStack {
+                Spacer()
+                Button { store.addingAt = nil } label: { Text("cancel").font(.system(size: 10)) }
+                    .buttonStyle(SteelButtonStyle(lit: false))
+                Button {
+                    Task { await store.addMoment(startFrame: startFrame, endFrame: endFrame,
+                                                 category: category, note: note) }
+                } label: { Text("add").font(.system(size: 10, weight: .semibold)) }
+                    .buttonStyle(SteelButtonStyle(lit: true))
+            }
+        }
+        .padding(14)
+        .frame(width: 380)
+        .background(DS.bgBase)
     }
 }
 
