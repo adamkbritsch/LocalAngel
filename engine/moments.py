@@ -343,4 +343,44 @@ def language_moments(flagged, rate, shots, stride=1):
             "text": word.get("text"),
             "frames": [],
         })
+    return merge_overlapping_language(out)
+
+
+def merge_overlapping_language(ms):
+    """PURE. Language moments whose PADDED spans already overlap become one moment.
+
+    WHY ONLY OVERLAP, and not merely "close". The mute is a volume gate over a frame range, so two
+    overlapping spans silence exactly the same samples as their union: merging changes nothing about
+    what the audience hears. What it changes is the bookkeeping, and that was wrong in a way a
+    reviewer would feel.
+
+    "Jesus Christ" is one thing a person says. Measured on the test film, `jesus` ran to frame 74
+    while `christ` began at frame 68 — two cards, for one utterance, each separately approvable. A
+    reviewer who muted the first and kept the second would get neither: the approved span's padding
+    silences most of the second word anyway, so the film disagrees with the decision screen. The
+    same shape turned up on "fucking bastard".
+
+    Merging on proximity rather than overlap was considered and rejected. A gap between two flagged
+    words holds unflagged speech, and widening a mute across it silences dialogue nobody asked to
+    lose — the exact failure that cost 16.7 seconds when a mute was written onto a nudity moment.
+    Overlap is the case where the samples are already going.
+
+    The merged moment takes the HIGHEST severity and that word's category, because a tier that mutes
+    the worst word in a phrase should not be talked out of it by a milder neighbour, and the lowest
+    confidence, because a phrase is only as well transcribed as its shakiest word."""
+    rows = sorted(ms or [], key=lambda m: (int(m["start_frame"]), int(m["end_frame"])))
+    out = []
+    for m in rows:
+        prev = out[-1] if out else None
+        if prev is not None and int(m["start_frame"]) < int(prev["end_frame"]):
+            prev["end_frame"] = max(int(prev["end_frame"]), int(m["end_frame"]))
+            if int(m.get("severity") or 0) > int(prev.get("severity") or 0):
+                prev["severity"] = int(m.get("severity") or 0)
+                prev["label"] = m.get("label")
+            prev["confidence"] = min(float(prev.get("confidence") or 0.0),
+                                     float(m.get("confidence") or 0.0))
+            prev["text"] = ("%s %s" % (prev.get("text") or "", m.get("text") or "")).strip()
+            prev["merged"] = int(prev.get("merged") or 1) + 1
+            continue
+        out.append(dict(m))
     return out

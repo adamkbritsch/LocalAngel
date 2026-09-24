@@ -329,3 +329,89 @@ class VetoTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OverlappingLanguageTests(unittest.TestCase):
+    """Two cards for one spoken phrase, each separately approvable, with the film disagreeing with
+    whichever way the reviewer split them. Measured on the test film: `jesus` ran to frame 74 while
+    `christ` began at frame 68."""
+
+    def _m(self, label, a, b, sev=2, conf=1.0, text=""):
+        return {"category": "language", "label": label, "start_frame": a, "end_frame": b,
+                "severity": sev, "confidence": conf, "text": text, "bucket": "review"}
+
+    def test_overlapping_spans_become_one_moment(self):
+        got = moments.merge_overlapping_language(
+            [self._m("deity", 55, 74, 2, 1.0, "jesus"),
+             self._m("deity", 68, 92, 2, 0.9, "christ")])
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["text"], "jesus christ")
+        self.assertEqual((got[0]["start_frame"], got[0]["end_frame"]), (55, 92))
+
+    def test_a_gap_holding_unflagged_speech_is_NOT_merged(self):
+        """Widening a mute across a gap silences dialogue nobody asked to lose — the same failure
+        that cost 16.7 seconds when a mute was written onto a nudity moment. Overlap is the case
+        where the samples were already going."""
+        got = moments.merge_overlapping_language(
+            [self._m("profanity", 100, 120, 4, 1.0, "fuck"),
+             self._m("profanity", 140, 160, 2, 1.0, "bastard")])
+        self.assertEqual(len(got), 2)
+
+    def test_touching_but_not_overlapping_spans_stay_separate(self):
+        """end_frame is exclusive, so a span starting exactly where another ends shares no frame."""
+        got = moments.merge_overlapping_language(
+            [self._m("crude", 10, 20), self._m("crude", 20, 30)])
+        self.assertEqual(len(got), 2)
+
+    def test_the_merged_moment_takes_the_WORST_severity_and_its_category(self):
+        """A tier that mutes the worst word in a phrase must not be talked out of it by a milder
+        neighbour."""
+        got = moments.merge_overlapping_language(
+            [self._m("crude", 100, 130, 2, 1.0, "ass"),
+             self._m("profanity", 120, 150, 4, 1.0, "fucking")])
+        self.assertEqual(got[0]["severity"], 4)
+        self.assertEqual(got[0]["label"], "profanity")
+
+    def test_the_merged_moment_takes_the_LOWEST_confidence(self):
+        """A phrase is only as well transcribed as its shakiest word."""
+        got = moments.merge_overlapping_language(
+            [self._m("deity", 55, 74, 2, 0.99, "jesus"),
+             self._m("deity", 68, 92, 2, 0.41, "christ")])
+        self.assertAlmostEqual(got[0]["confidence"], 0.41)
+
+    def test_a_run_of_three_overlapping_words_becomes_one(self):
+        got = moments.merge_overlapping_language(
+            [self._m("profanity", 0, 30, 4, 1.0, "you"),
+             self._m("profanity", 25, 55, 2, 1.0, "fucking"),
+             self._m("profanity", 50, 80, 3, 1.0, "bastard")])
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["text"], "you fucking bastard")
+        self.assertEqual(got[0]["merged"], 3)
+
+    def test_no_overlaps_survive(self):
+        import random
+        rnd = random.Random(7)
+        ms = []
+        for _ in range(60):
+            a = rnd.randrange(0, 900)
+            ms.append(self._m("crude", a, a + rnd.randrange(1, 40)))
+        got = moments.merge_overlapping_language(ms)
+        for x, y in zip(got, got[1:]):
+            self.assertGreaterEqual(y["start_frame"], x["end_frame"])
+
+    def test_input_order_does_not_matter(self):
+        rows = [self._m("deity", 68, 92, 2, 1.0, "christ"),
+                self._m("deity", 55, 74, 2, 1.0, "jesus")]
+        self.assertEqual(moments.merge_overlapping_language(rows)[0]["text"], "jesus christ")
+
+    def test_an_empty_input_is_an_empty_list(self):
+        self.assertEqual(moments.merge_overlapping_language([]), [])
+        self.assertEqual(moments.merge_overlapping_language(None), [])
+
+    def test_the_caller_s_moments_are_not_mutated(self):
+        """language_moments builds these fresh, but a caller re-deriving from a stored map would
+        otherwise find its input quietly rewritten."""
+        rows = [self._m("deity", 55, 74, 2, 1.0, "jesus"), self._m("deity", 68, 92, 2, 1.0, "christ")]
+        moments.merge_overlapping_language(rows)
+        self.assertEqual(rows[0]["end_frame"], 74)
+        self.assertEqual(rows[0]["text"], "jesus")
