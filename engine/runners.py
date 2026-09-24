@@ -37,6 +37,9 @@ SCRATCH = os.path.expanduser("~/discretion-scratch")
 # How long to sleep when there is nothing to do. Short enough that submitting a review starts the
 # render promptly, long enough that an idle app is not spinning.
 IDLE_SECONDS = 5.0
+# After a unit of work, not only when idle. A failing film used to be retried at the speed of the
+# thread — measured ~60 ticks/second, re-parsing every segment map on each one.
+BUSY_SECONDS = 1.0
 
 RUNNING_TO_QUEUED = {"pass1_running": "pass1_queued", "pass2_running": "pass2_queued"}
 
@@ -56,6 +59,53 @@ def default_lease_pair(enabled=True):
     predates the endpoint, because the only thing worse than not getting the lease is not running."""
     import visionary
     return visionary.lease_pair(enabled=enabled)
+
+
+def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
+    """(download, scan, render, upload) wired to the real engine.
+
+    THE APP BUILT ITS ONE SUPERVISOR WITH NONE OF THESE. `_download` and `_upload` are guarded by
+    `if self._...`, but `_scan` and `_render` are called unconditionally — so every unit of work
+    raised TypeError: 'NoneType' object is not callable, tick() caught it, marked the film failed, and
+    automation could not run a single film. The injection seam exists so the ordering and failure
+    story are testable without a network; it was never given the other half.
+
+    Two things the plain CLI entry points do not do on their own, and the supervisor needs:
+
+      - THE MAP MUST LAND WHERE THE SUPERVISOR READS IT. pass1.run writes it under its own out_dir,
+        which is scratch; load_maps reads state_dir/maps. A map left only in scratch means the film's
+        state never changes, so it would be re-downloaded and re-scanned on every tick.
+      - EACH FILM NEEDS ITS OWN SCRATCH. pass1's default out_dir is one shared directory and review
+        asset names are per-moment ("m0000_rep.jpg"), so in a five-film batch each scan overwrote the
+        previous film's review pictures. Keyed by source stem, which is known before the fingerprint
+        is."""
+    import segmap as segmap_mod
+
+    def _film_dir(source):
+        stem = os.path.splitext(os.path.basename(source))[0]
+        return os.path.join(scratch, "pass1", stem or "film")
+
+    def download(remote_path, local_dir):
+        import transfer
+        return transfer.download(remote_path, local_dir)
+
+    def scan(source, tier):
+        import pass1
+        sm, report = pass1.run(source, out_dir=_film_dir(source), tier=tier)
+        if sm is not None:
+            segmap_mod.save(sm, segmap_mod.map_path(os.path.join(state_dir, "maps"),
+                                                    sm["fingerprint"]))
+        return sm, report
+
+    def render(source, sm, remote_dir):
+        import pass2
+        mpath = segmap_mod.map_path(os.path.join(state_dir, "maps"), sm["fingerprint"])
+        return pass2.run(mpath, source, upload_to=remote_dir)
+
+    # No pass1 upload function. The review assets stay in scratch, which _cleanup_source does not
+    # touch — it deletes the 33 GB source and nothing else — so review works from the local copy.
+    # Uploading them to the NAS is what review-from-another-machine needs, and that is not built.
+    return download, scan, render, None
 
 
 class Supervisor(object):
@@ -96,17 +146,30 @@ class Supervisor(object):
 
     def load_maps(self):
         """{fingerprint: segmap} for every map on disk. The single source of truth for film state."""
-        out = {}
+        return self.load_maps_report()[0]
+
+    def load_maps_report(self):
+        """({fingerprint: segmap} usable, {fingerprint: why} present but NOT usable).
+
+        The second half matters more than it looks. A map that parses but fails its schema check used
+        to be dropped silently, and a film with no map in hand reads as `unscanned` — which is in
+        PASS1_READY, so the supervisor would re-download and re-SCAN it, overwriting the review the
+        unusable map was holding. Pass 2 refuses the same map outright. Two halves of the app
+        disagreeing about one file is the thing to avoid, so an unusable map now blocks its film."""
+        out, bad = {}, {}
         d = self._maps_dir()
         if not os.path.isdir(d):
-            return out
+            return out, bad
         for name in sorted(os.listdir(d)):
             if not name.endswith(".json"):
                 continue
             sm, why = segmap.load(os.path.join(d, name))
+            fp = (sm or {}).get("fingerprint") or os.path.splitext(name)[0].split("-")[-1]
             if sm and why == "loaded" and sm.get("fingerprint"):
                 out[sm["fingerprint"]] = sm
-        return out
+            elif fp:
+                bad[fp] = why or "unreadable"
+        return out, bad
 
     def load_list(self):
         wl, _why = worklist.load(worklist.list_path(self.state_dir))
@@ -142,10 +205,20 @@ class Supervisor(object):
         Synchronous and side-effect-injected so the whole ordering and failure story is testable
         without a network."""
         wl = self.load_list()
-        maps = self.load_maps()
+        maps, bad = self.load_maps_report()
         kind, item = worklist.next_work(wl, maps)
         if not kind:
             return None, "idle"
+        ok, rwhy = self.ready(kind)
+        if not ok:
+            self.last_error = rwhy
+            return None, rwhy
+        fp = item.get("fingerprint")
+        if fp and fp in bad:
+            # Refused, not re-scanned. See load_maps_report.
+            self._mark_item_failed(item, "segment map unusable: %s" % bad[fp])
+            self._on_event("map_unusable", {"path": item.get("remote_path"), "why": bad[fp]})
+            return None, "map unusable: %s" % bad[fp]
         self.current = (kind, item.get("remote_path"))
         try:
             if kind == "pass1":
@@ -166,10 +239,25 @@ class Supervisor(object):
         fp = item.get("fingerprint")
         sm = maps.get(fp) if fp else None
         if not sm:
+            # NO MAP MEANS NO PLACE TO PUT THE STATE, and returning here was how a film the scanner
+            # refuses became immortal: with no fingerprint its state reads `unscanned`, which is in
+            # PASS1_READY, so it was re-downloaded and re-scanned on every tick and no other film in
+            # the queue ever got a turn. The item is the only durable thing that exists at that point.
+            self._mark_item_failed(item, reason)
             return
         ok, _why = segmap.set_state(sm, "failed", reason[:400])
         if ok:
             segmap.save(sm, segmap.map_path(self._maps_dir(), fp), self._now())
+
+    def _mark_item_failed(self, item, reason):
+        """Record a failure on the WORK LIST for a film that has no map to carry one."""
+        path = item.get("remote_path")
+        wl = self.load_list()
+        for i in wl.get("items") or []:
+            if i.get("remote_path") == path:
+                i["failed"] = (reason or "")[:400]
+                i["note"] = (reason or "")[:300]
+        self.save_list(wl)
 
     def _lease(self, why):
         ok, detail = self._take_lease(why)
@@ -216,16 +304,20 @@ class Supervisor(object):
             if self._download:
                 ok, local, why = self._download(path, os.path.join(self.scratch, "in"))
                 if not ok:
-                    return "pass1", "download failed: %s" % why
+                    # Not marked failed and not reported as work: a download can fail for a reason
+                    # that is gone by the next tick, and _loop's sleep is what keeps the retry from
+                    # being a spin. A SCAN failure below is the engine refusing the film, which
+                    # retrying cannot change.
+                    return None, "download failed: %s" % why
             sm, report = self._scan(local or path, item.get("tier") or "PG")
             self._measure(os.path.basename(path), report, sm)
             if sm is None:
                 self._on_event("pass1_failed", {"path": path, "error": report.get("error")})
-                wl = self.load_list()
-                for i in wl.get("items") or []:
-                    if i.get("remote_path") == path:
-                        i["note"] = (report.get("error") or "")[:300]
-                self.save_list(wl)
+                # ON THE ITEM, because there is no map to carry it. This branch used to write only a
+                # `note`, which state_of does not read — so the film still reported `unscanned`, which
+                # is in PASS1_READY, and it was re-downloaded and re-scanned on every tick while the
+                # rest of the queue never got a turn.
+                self._mark_item_failed(item, report.get("error") or "scan failed")
                 return "pass1", "scan failed: %s" % report.get("error")
             # The fingerprint is learned here, and it is what ties the film to its map from now on.
             wl = self.load_list()
@@ -249,23 +341,51 @@ class Supervisor(object):
         fp = item.get("fingerprint")
         sm = maps.get(fp)
         if not sm:
-            return "pass2", "no segment map for %s" % path
+            return None, "no segment map for %s" % path
         ready, why = segmap.ready_for_pass2(sm)
         if not ready:
-            return "pass2", "not ready: %s" % why
+            # NOT WORK. Returning a truthy kind here told _loop that something had happened, and
+            # _loop only sleeps when the kind is None — so a film sitting un-reviewed at the head of
+            # the list spun the supervisor thread at about sixty ticks a second, re-reading every
+            # segment map on disk each time.
+            return None, "not ready: %s" % why
         self._on_event("pass2_start", {"path": path})
         self._lease("Pass 2 on %s" % os.path.basename(path))
+        mpath = segmap.map_path(self._maps_dir(), fp)
         try:
             local = None
             if self._download:
                 ok, local, dwhy = self._download(path, os.path.join(self.scratch, "in"))
                 if not ok:
-                    return "pass2", "download failed: %s" % dwhy
+                    # Left in ready_for_pass_2 on purpose: a download can fail for a reason that is
+                    # gone by the next tick, and the sleep in _loop is what keeps a retry from being
+                    # a spin. A RENDER failure below is the engine refusing the film, which retrying
+                    # cannot change, so that one is recorded as failed.
+                    return None, "download failed: %s" % dwhy
+            # PERSIST pass2_running BEFORE the render. Nothing used to write it, which made
+            # reconcile() unreachable: the states it resets could not exist on disk, so a killed
+            # render left a film that nothing would ever pick up or reset.
+            for st in ("pass2_queued", "pass2_running"):
+                ok, swhy = segmap.set_state(sm, st)
+                if not ok:
+                    return None, "state machine refused %s: %s" % (st, swhy)
+            segmap.save(sm, mpath, self._now())
             out, report = self._render(local or path, sm, os.path.dirname(path))
             self._measure(os.path.basename(path), report, sm)
             if not out:
                 self._on_event("pass2_failed", {"path": path, "error": report.get("error")})
+                ok, _ = segmap.set_state(sm, "failed", (report.get("error") or "")[:400])
+                if ok:
+                    segmap.save(sm, mpath, self._now())
                 return "pass2", "render failed: %s" % report.get("error")
+            # AND ADVANCE IT. A successful render used to leave the film in ready_for_pass_2, so the
+            # supervisor picked the same film again on the very next tick and re-downloaded and
+            # re-rendered it forever — no other queued film's Pass 2 ever ran.
+            ok, swhy = segmap.set_state(sm, "done", "rendered %s" % os.path.basename(out))
+            if not ok:
+                return "pass2", "rendered %s but the state machine refused done: %s" % (out, swhy)
+            sm["output"] = out
+            segmap.save(sm, mpath, self._now())
             self._on_event("pass2_done", {"path": path, "output": out})
             return "pass2", "rendered %s" % os.path.basename(out)
         finally:
@@ -282,12 +402,36 @@ class Supervisor(object):
         except OSError as e:
             self._on_event("cleanup_failed", {"path": local, "error": str(e)})
 
+    def ready(self, kind=None):
+        """(ok, reason). Can this supervisor do work — of `kind`, or of either kind when None?
+
+        ONE CLEAR ERROR INSTEAD OF EVERY FILM FAILING IN TURN. A missing scan or render used to
+        surface as a TypeError per film, caught by tick, recorded as that film's own failure — so the
+        queue looked like five broken films rather than one unwired runner.
+
+        start() asks about both, because a supervisor that can scan and not render drains nothing: it
+        would park every film at ready_for_pass_2 forever. tick() asks only about the work in hand, so
+        a harness wired for one pass is not refused the other."""
+        want = {"pass1": (("scan", self._scan),),
+                "pass2": (("render", self._render),)}.get(
+                    kind, (("scan", self._scan), ("render", self._render)))
+        missing = [n for n, f in want if not callable(f)]
+        if missing:
+            return False, ("supervisor has no %s function — nothing was wired to the engine, so no "
+                           "film can be processed" % " or ".join(missing))
+        return True, "ready"
+
     # ---- the thread --------------------------------------------------------------------------
 
     def start(self):
         """Idempotent. Reconciles first, then drains until stopped."""
         with self._lock:
             if self._thread and self._thread.is_alive():
+                return False
+            ok, why = self.ready()
+            if not ok:
+                self.last_error = why
+                self._on_event("error", {"error": why})
                 return False
             self._stop.clear()
             self.reconcile()
@@ -311,3 +455,8 @@ class Supervisor(object):
             kind, _detail = self.tick()
             if kind is None:
                 self._sleep(IDLE_SECONDS)
+            else:
+                # A SHORT BREATH AFTER REAL WORK TOO. Sleeping only when idle meant a film that
+                # failed on every attempt was retried as fast as the thread could load the segment
+                # maps. A completed pass is 30-70 minutes of work and does not notice a second.
+                self._sleep(BUSY_SECONDS)

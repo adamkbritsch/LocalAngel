@@ -173,11 +173,26 @@ class Pass2Tests(Harness):
 
     def test_pass2_with_no_map_reports_rather_than_crashing(self):
         """Reachable if the map is deleted between the state read and the render — a race, but the
-        handler must not raise into the worker thread."""
+        handler must not raise into the worker thread.
+
+        The kind is None because NOTHING WAS DONE, and that is what makes _loop sleep: a truthy kind
+        on a path that did no work is how a stuck film span the supervisor thread at ~60 ticks/second,
+        re-parsing every segment map on each one."""
         item = {"remote_path": "/Media/a.mkv", "fingerprint": "gone", "tier": "PG"}
         kind, detail = self._sup()._run_pass2(item, {})
-        self.assertEqual(kind, "pass2")
+        self.assertIsNone(kind)
         self.assertIn("no segment map", detail)
+        self.assertEqual(self.downloads, [])
+
+    def test_an_unreviewed_film_is_not_reported_as_work(self):
+        """Same reason: `not ready` is not a unit of work, and saying it was spun the thread."""
+        m = {"id": "m0", "category": "nudity", "label": "X", "start_frame": 10, "end_frame": 20,
+             "shot_id": 0, "severity": 4, "bucket": "review", "decision": "pending"}
+        sm = self._map("f1", "ready_for_pass_2", [m])
+        item = {"remote_path": "/Media/Movies/a.mkv", "fingerprint": "f1", "tier": "PG"}
+        kind, detail = self._sup()._run_pass2(item, {"f1": sm})
+        self.assertIsNone(kind, detail)
+        self.assertIn("not ready", detail)
         self.assertEqual(self.downloads, [])
 
     def test_the_source_is_deleted_after_a_render_too(self):
@@ -257,6 +272,128 @@ class LeaseTests(Harness):
                                scan=lambda l, t: (self._map("newfp", "awaiting_review"), {}),
                                render=None, now=lambda: "t", sleep=lambda s: None)
         self.assertEqual(s.tick()[0], "pass1")
+
+
+class WiringTests(Harness):
+    """The app used to build its one Supervisor with no work functions at all."""
+
+    def test_the_default_work_functions_are_callable(self):
+        dl, scan, render_fn, up = runners.default_work_functions(state_dir=self.tmp)
+        for name, f in (("download", dl), ("scan", scan), ("render", render_fn)):
+            self.assertTrue(callable(f), name)
+        self.assertIsNone(up, "there is no pass1 upload path and pretending otherwise would hide it")
+
+    def test_a_supervisor_wired_the_way_the_app_wires_it_is_ready(self):
+        dl, scan, render_fn, up = runners.default_work_functions(state_dir=self.tmp)
+        s = runners.Supervisor(state_dir=self.tmp, download=dl, scan=scan, render=render_fn,
+                               upload=up, take_lease=runners._noop_lease,
+                               release_lease=runners._noop_lease)
+        self.assertEqual(s.ready(), (True, "ready"))
+
+    def test_an_unwired_supervisor_says_so_once_instead_of_failing_every_film(self):
+        s = runners.Supervisor(state_dir=self.tmp, take_lease=runners._noop_lease,
+                               release_lease=runners._noop_lease)
+        ok, why = s.ready()
+        self.assertFalse(ok)
+        self.assertIn("nothing was wired to the engine", why)
+        self.assertFalse(s.start(), "it must refuse to start rather than fail films in turn")
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        kind, detail = s.tick()
+        self.assertIsNone(kind)
+        self.assertIn("no scan", detail)
+
+    def test_each_film_scans_into_its_own_directory(self):
+        """Review asset names are per-moment, so a shared scratch made film 2 overwrite film 1."""
+        seen = []
+        import pass1
+        real = pass1.run
+        try:
+            pass1.run = lambda source, out_dir=None, tier="PG", **k: (seen.append(out_dir), (None, {"error": "x"}))[1]
+            _dl, scan, _r, _u = runners.default_work_functions(state_dir=self.tmp,
+                                                              scratch=os.path.join(self.tmp, "s"))
+            scan("/Media/Movies/Alpha (2001).mkv", "PG")
+            scan("/Media/Movies/Beta (2002).mkv", "PG")
+        finally:
+            pass1.run = real
+        self.assertEqual(len(set(seen)), 2, seen)
+        self.assertIn("Alpha (2001)", seen[0])
+
+
+class StateAdvanceTests(Pass2Tests):
+    """Extends Pass2Tests for its _ready_map/_sup fixtures."""
+
+    def test_a_finished_render_lands_on_done(self):
+        """It used to stay in ready_for_pass_2, so the supervisor re-rendered the same film forever
+        and no other queued film's Pass 2 ever ran."""
+        self._ready_map()
+        self._queue(("/Media/Movies/a.mkv", "f1", "PG"))
+        s = self._sup()
+        kind, detail = s.tick()
+        self.assertEqual(kind, "pass2")
+        self.assertEqual(s.load_maps()["f1"]["state"], "done")
+        # And the next tick finds nothing, rather than the same film again.
+        self.assertIsNone(s.tick()[0])
+
+    def test_pass2_running_is_persisted_so_a_killed_render_can_be_reconciled(self):
+        """Nothing wrote it, which made reconcile() unreachable: the states it resets could not
+        exist on disk."""
+        self._ready_map()
+        self._queue(("/Media/Movies/a.mkv", "f1", "PG"))
+        seen = {}
+        s = self._sup()
+
+        def peek(source, sm, remote_dir):
+            seen["state"] = s.load_maps()["f1"]["state"]
+            return "/Media/Movies/out.mkv", {}
+
+        s._render = peek
+        s.tick()
+        self.assertEqual(seen.get("state"), "pass2_running")
+
+    def test_a_failed_render_is_recorded_not_retried_forever(self):
+        self._ready_map()
+        self._queue(("/Media/Movies/a.mkv", "f1", "PG"))
+        s = self._sup()
+        s._render = lambda source, sm, remote: (None, {"error": "refused: frame mismatch"})
+        kind, _detail = s.tick()
+        self.assertEqual(kind, "pass2")
+        sm = s.load_maps()["f1"]
+        self.assertEqual(sm["state"], "failed")
+        self.assertIn("frame mismatch", sm.get("state_detail") or "")
+        self.assertIsNone(s.tick()[0], "a failed film must not be picked again")
+
+    def test_a_scan_failure_before_a_fingerprint_stops_being_re_picked(self):
+        """With no map there is no state to set, so the failure lives on the work-list item.
+
+        Without it the film reads `unscanned`, which is in PASS1_READY, and it was re-downloaded and
+        re-scanned on every tick while the rest of the queue never got a turn."""
+        self._queue(("/Media/a.mkv", None, "PG"))
+        s = self._sup()
+        s._scan = lambda local, tier: (None, {"error": "unusable frame rate"})
+        kind, _detail = s.tick()
+        self.assertEqual(kind, "pass1")
+        wl = s.load_list()
+        self.assertIn("unusable frame rate", wl["items"][0].get("failed") or "")
+        self.assertEqual(worklist.state_of(wl["items"][0], s.load_maps()), "failed")
+        self.assertIsNone(s.tick()[0], "it must not be scanned again")
+
+    def test_an_unusable_map_blocks_its_film_instead_of_rescanning_over_the_review(self):
+        """load_maps used to drop it silently; a film with no map reads `unscanned`, so Pass 1 would
+        rebuild it over the review the unusable map was holding."""
+        import json as _json
+        p = os.path.join(self.maps_dir, "bad.json")
+        os.makedirs(self.maps_dir, exist_ok=True)
+        with open(p, "w") as f:
+            _json.dump({"schema": 999, "fingerprint": "f1", "state": "awaiting_review"}, f)
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup()
+        _usable, bad = s.load_maps_report()
+        self.assertIn("f1", bad)
+        kind, detail = s.tick()
+        self.assertIsNone(kind)
+        self.assertIn("unusable", detail)
+        self.assertEqual(self.downloads, [], "it must not re-download to re-scan")
 
 
 class ThreadTests(Harness):

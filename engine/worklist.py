@@ -93,7 +93,14 @@ def state_of(item, maps):
     the file the review UI shows and Pass 2 renders from."""
     fp = item.get("fingerprint")
     sm = maps.get(fp) if fp else None
-    return (sm or {}).get("state", "unscanned")
+    if sm:
+        return sm.get("state", "unscanned")
+    # NO MAP YET. A film whose Pass 1 failed before a fingerprint existed has nowhere else to carry
+    # that, and `unscanned` is in PASS1_READY — so without this the supervisor re-downloaded and
+    # re-scanned it on every tick and no other film in the queue ever got a turn.
+    if item.get("failed"):
+        return "failed"
+    return "unscanned"
 
 
 def next_work(wl, maps):

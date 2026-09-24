@@ -56,7 +56,10 @@ def supervisor():
     """The one supervisor, created lazily."""
     with _LOCK:
         if _SUP["supervisor"] is None:
-            _SUP["supervisor"] = runners.Supervisor(state_dir=STATE_DIR, on_event=_record_event)
+            dl, scan, render_fn, up = runners.default_work_functions(state_dir=STATE_DIR)
+            _SUP["supervisor"] = runners.Supervisor(state_dir=STATE_DIR, on_event=_record_event,
+                                                    download=dl, scan=scan, render=render_fn,
+                                                    upload=up)
         return _SUP["supervisor"]
 
 
