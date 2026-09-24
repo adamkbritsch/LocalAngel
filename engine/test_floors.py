@@ -692,3 +692,42 @@ class RealJudgedStoreTests(unittest.TestCase):
                                   labels=["ANUS_EXPOSED"])
         self.assertEqual(sol["ANUS_EXPOSED"]["verdict"], "unmeasured")
         self.assertIn("never judged", sol["ANUS_EXPOSED"]["why"])
+
+
+class RecallFirstEdgeTests(unittest.TestCase):
+    """The cases a posture is most likely to be wrong about: curves that do not look like the ones it
+    was designed against."""
+
+    def test_a_curve_measured_entirely_above_the_ceiling_does_not_crash(self):
+        """Live-caught 2026-09-24. Every threshold above MAX_FLOOR is a real shape — a label only ever
+        scanned at high floors — and the budget path answers it with "review" while the recall path
+        raised AttributeError on a None row. A solver that crashes on an unfamiliar curve is worse than
+        one that answers badly: the budget verdict for every OTHER label in the same solve is lost
+        with it."""
+        c = curve([(0.70, 10, 500, 100.0), (0.80, 0, 300, 60.0)])
+        budget = floors.solve_label("X", c)
+        recall = floors.solve_label("X", c, mode=floors.MODE_RECALL)
+        self.assertEqual(recall["verdict"], "review")
+        self.assertIsNone(recall["floor"])
+        self.assertIn("ceiling", recall["why"])
+        self.assertEqual(budget["verdict"], "review")
+
+    def test_a_label_with_no_floor_still_fires_and_still_reviews(self):
+        """floor None means "this module has no number", and calibration.floor_for answers with the
+        built-in table. The one thing it must never mean is "off"."""
+        c = curve([(0.70, 10, 500, 100.0)])
+        sol = floors.solve({"X": c}, mode=floors.MODE_RECALL)
+        self.assertEqual(floors.shipping_floors(sol), {})
+        self.assertNotIn("X", [lb for lb, _w in floors.disabled(sol)])
+
+    def test_every_fixture_in_this_file_survives_recall_mode(self):
+        """A posture that raises on any real curve in the repo is not switchable. Cheap to assert over
+        every measured fixture here at once, and it is what caught the ceiling crash."""
+        fixtures = {"MGE": MaleGenitaliaTests.MEASURED, "FBE": BreastLabelTests.MEASURED}
+        fixtures.update({"C%d" % i: c for i, c in enumerate(WholeSolutionTests.CURVES.values())})
+        for name, c in fixtures.items():
+            for mode in floors.MODES:
+                v = floors.solve_label(name, c, mode=mode)
+                self.assertIn(v["verdict"], ("off", "unmeasured", "review", "mask"), (name, mode))
+                if mode == floors.MODE_RECALL:
+                    self.assertNotEqual(v["verdict"], "off", name)

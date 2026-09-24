@@ -278,6 +278,19 @@ def solve_label(label, curve, budget_per_1000=DEFAULT_BUDGET_PER_1000,
 
     if recall_first:
         row = recall_rate_floor(rows, budget_per_1000, max_floor)
+        if row is None:
+            # EVERY MEASURED THRESHOLD IS ABOVE THE CEILING. budget_floor answers this case with None
+            # and the caller lands on "review" at the tightest row; recall-first cannot take a floor
+            # above max_floor — above it the detector is effectively off for that label, which is the
+            # whole reason the ceiling exists — so it takes NO floor and the built-in one stands.
+            # Live-caught 2026-09-24 by feeding this module a curve measured only at 0.70 and 0.80:
+            # the budget path returned a verdict and the recall path raised AttributeError on None.
+            out["verdict"] = "review"
+            out["floor"] = None
+            out["why"] = ("every measured threshold is above the %.2f ceiling, where the detector is "
+                          "effectively off for this label — recall-first takes no floor at all and "
+                          "leaves the built-in one, rather than shipping one that quiet" % max_floor)
+            return out
         out["floor"] = row.get("threshold")
         out["clean_per_1000"] = row.get("clean_per_1000")
         out["positive_per_1000"] = row.get("positive_per_1000")
