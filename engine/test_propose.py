@@ -5,6 +5,10 @@ what a person looks at, it says so, and nothing it produces can reach a film. mi
 earned that constraint by returning 0 gore in its 36 best frames — a proposer is allowed to be wrong
 most of the time, and is not allowed to be believed."""
 
+import json
+import os
+import shutil
+import tempfile
 import unittest
 
 import audioset
@@ -138,3 +142,142 @@ class ProposeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LabellingLoopTests(unittest.TestCase):
+    """The whole loop on a synthetic scan: propose -> sheet -> judge -> truth -> training rows.
+
+    WHY THIS IS THE TEST THAT MATTERS. Every piece of the violence path existed before this branch and
+    the concept probe still had no way to be trained, because nothing joined them up: nothing proposed a
+    frame to look at, and nothing turned a judged frame into truth. Unit tests on each piece would have
+    passed the whole time. So this drives the joins, with a real contact sheet rendered by the real
+    sheet builder, and ends where train_probe starts — at concepts.training_rows.
+
+    What it cannot show is whether any of those frames actually contain gore. That is the one input a
+    person has to supply, and the reason this is a design rather than a detector."""
+
+    STRIDE = 12
+    RATE = "24000/1001"
+    N = 200                       # 200 sampled frames: 100 seconds of film at 2 fps
+
+    @classmethod
+    def setUpClass(cls):
+        cls.made, cls.why = True, ""
+        try:
+            import numpy as np
+            from PIL import Image
+            cls.tmp = tempfile.mkdtemp()
+            cls.set_dir = os.path.join(cls.tmp, "pos_testfilm")
+            fdir = os.path.join(cls.set_dir, "frames")
+            os.makedirs(fdir)
+            for k in range(cls.N):
+                Image.new("RGB", (320, 180), (20 + k % 60, 30, 40)).save(
+                    os.path.join(fdir, "%d.jpg" % (k * cls.STRIDE)))
+            # A CED matrix at a 1-second hop: gunfire at windows 10 and 40, a scream at 70, and a
+            # window of pure Speech that must propose nothing at all.
+            events = np.zeros((100, 527), dtype=np.float32)
+            events[10, 427] = 0.81
+            events[40, 427] = 0.64
+            events[70, 14] = 0.55
+            events[5, 0] = 0.95
+            np.savez(os.path.join(cls.set_dir, "audio_events.npz"), events=events)
+        except Exception as e:
+            cls.made, cls.why = False, "%s: %s" % (type(e).__name__, e)
+
+    @classmethod
+    def tearDownClass(cls):
+        if getattr(cls, "tmp", None):
+            shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        if not self.made:
+            self.fail("could not build the scan fixture: %s" % self.why)
+
+    def _proposals(self, limit=12):
+        rc = propose.main([self.set_dir, "--concept", "gore", "--rate", self.RATE,
+                           "--stride", str(self.STRIDE), "--limit", str(limit)])
+        self.assertEqual(rc, 0)
+        path = os.path.join(self.set_dir, "proposals.json")
+        self.assertFalse(os.path.exists(path + ".part"), "an atomic write left its .part behind")
+        with open(path) as fh:
+            return json.load(fh)
+
+    def test_the_candidates_land_inside_the_windows_the_audio_named(self):
+        """Window 10 at a 1-second hop is 10 s in, which at 24000/1001 is frame 240; the gore window
+        leads by 1 s and trails by 4, so the candidates belong to frames 216-360 and nowhere else."""
+        doc = self._proposals()
+        frames = sorted(d["frame"] for d in doc["detections"])
+        self.assertTrue(frames)
+        for f in frames:
+            self.assertTrue(216 <= f <= 360 or 936 <= f <= 1080 or 1656 <= f <= 1800,
+                            "frame %d is not inside any audio window" % f)
+
+    def test_a_window_of_speech_proposes_nothing(self):
+        """Window 5 is Speech at 0.95 — louder than every violent event in the fixture. A proposer
+        that ranked by loudness rather than by class would put a dialogue scene on the sheet."""
+        frames = [d["frame"] for d in self._proposals()["detections"]]
+        for f in frames:
+            self.assertFalse(96 <= f <= 168, "a Speech window proposed frame %d" % f)
+
+    def test_the_sheet_builder_renders_the_proposals(self):
+        """The reason proposals are detection-shaped with a full-frame box: one sheet builder, one
+        judged store, one identity scheme, whether the candidate came from a detector or from a sound."""
+        import verify
+        self._proposals()
+        out = os.path.join(self.tmp, "sheet.jpg")
+        sheet = verify.build_sheet(self.set_dir, "pos_testfilm", "gore", out, per_label=12,
+                                   source="proposals.json")
+        self.assertEqual(sheet["path"], out)
+        self.assertEqual(len(sheet["cells"]), 12)
+        self.assertTrue(os.path.getsize(out) > 1000)
+        self.assertEqual(sheet["cells"][0]["frame"], min(c["frame"] for c in sheet["cells"]))
+
+    def test_the_loop_closes_where_train_probe_starts(self):
+        """End to end: proposed, rendered, judged, stored, converted, and read back by the function the
+        trainer calls. Two frames judged real become two positive rows."""
+        import concepts
+        import truth
+        import verify
+        self._proposals()
+        sheet = verify.build_sheet(self.set_dir, "pos_testfilm", "gore",
+                                   os.path.join(self.tmp, "s2.jpg"), per_label=12,
+                                   source="proposals.json")
+        verdicts = {c["index"]: (i < 2) for i, c in enumerate(sheet["cells"])}
+        store, recorded, unknown = verify.record({}, "pos_testfilm", "gore", sheet["cells"], verdicts)
+        self.assertEqual((recorded, unknown), (12, []))
+        path = verify.save_labels(os.path.join(self.tmp, "labels.json"), store)
+        back = verify.load_labels(path)
+
+        regions, examined = truth.from_judged_frames(back, "gore", "pos_testfilm", self.STRIDE)
+        t = truth.new_truth("fpTEST", "testfilm.mkv", self.RATE, self.N * self.STRIDE)
+        t["regions"] = regions
+        for a, b in examined:
+            truth.add_examined(t, a, b)
+        frames = [k * self.STRIDE for k in range(self.N)]
+        idx, y = concepts.training_rows(t, frames, "gore")
+        self.assertEqual(int(sum(y)), 2)
+        self.assertEqual(len(idx), 12)
+
+    def test_the_188_frames_nobody_looked_at_are_not_negatives(self):
+        """The guarantee the whole truth format exists for. 200 frames were extracted and 12 judged; a
+        trainer that treated the other 188 as "fine" would learn that whatever is in them is
+        acceptable, and the number would look better for it."""
+        import concepts
+        import truth
+        import verify
+        self._proposals()
+        sheet = verify.build_sheet(self.set_dir, "pos_testfilm", "gore",
+                                   os.path.join(self.tmp, "s3.jpg"), per_label=12,
+                                   source="proposals.json")
+        store, _r, _u = verify.record({}, "pos_testfilm", "gore", sheet["cells"],
+                                      {c["index"]: False for c in sheet["cells"]})
+        regions, examined = truth.from_judged_frames(store, "gore", "pos_testfilm", self.STRIDE)
+        t = truth.new_truth("fpTEST", "testfilm.mkv", self.RATE, self.N * self.STRIDE)
+        t["regions"] = regions
+        for a, b in examined:
+            truth.add_examined(t, a, b)
+        frames = [k * self.STRIDE for k in range(self.N)]
+        idx, y = concepts.training_rows(t, frames, "gore")
+        self.assertEqual(len(idx), 12)
+        self.assertEqual(int(sum(y)), 0)
+        self.assertLess(len(idx), self.N)

@@ -237,14 +237,26 @@ Record the outcome next to `mine.py`'s red-prior paragraph either way:
   Lowering it is how a queue fills with noise, and a queue full of noise is how a filter stops being
   used at all.
 
-## 8. What I could not verify
+## 8. What is verified and what is not
 
-I could not run any of it. There is no film, no `ced-base`, no ffmpeg and no numpy in the container
-this was written in. Specifically:
+**The loop closes mechanically, and that is tested.** `test_propose.LabellingLoopTests` drives the
+whole join on a synthetic scan — 200 extracted frames, a CED matrix with gunfire at two windows, a
+scream at a third and a window of pure Speech that must propose nothing — through `propose.main`, a
+real contact sheet rendered by `verify.build_sheet`, `verify.record`, `truth.from_judged_frames`, and
+out the far end at `concepts.training_rows`, which is exactly where `train_probe` starts. Twelve
+judged frames become twelve training rows, and **the 188 frames nobody looked at become neither
+positives nor negatives** — the guarantee the whole partial-truth format exists for.
 
-- **`propose.py` has never seen a real audio matrix.** Its pure functions are tested against synthetic
-  527-class rows; its hit rate is unknown and it is the central unknown of Stage A.
-- **The asymmetric gore window (1 s lead, 4 s trail) is reasoned, not measured.** It is one constant.
-- Every external number in this document is quoted from a comment in this repo that records a
-  measurement made on Adam's machine. I re-derived none of them, and the k/12 sampling arithmetic is
-  mine.
+Every piece of that path existed before and the probe still could not be trained, because nothing
+joined them up. Unit tests on each piece would have passed the whole time.
+
+**What is NOT verified, and the first of these is the one that decides the design:**
+
+- **The hit rate.** `propose.py` has never seen a real audio matrix from a real film. It is tested
+  against synthetic 527-class rows, so what is proven is that it proposes frames from the windows the
+  audio named and ignores a louder Speech window — not that those frames contain gore. The red prior
+  was equally well-formed and returned 0 of 36. **The first sheet from a real scan is the
+  measurement**, it costs about 2.5 minutes, and §7 says what to do with either answer.
+- **The asymmetric gore window (1 s lead, 4 s trail) is reasoned, not measured.** One constant.
+- Every external figure in this document is quoted from a comment in this repo recording a measurement
+  made on Adam's machine. I re-derived none of them; the k/12 sampling arithmetic is mine.
