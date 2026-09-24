@@ -13,9 +13,9 @@ set -e
 # So Visionary's own app would not launch on the macOS 13 its plist advertises. 14.0 is the real
 # floor for this code, and declaring it is the honest fix rather than letting the host decide.
 ROOT="${DISCRETION_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
-APP="$ROOT/Discretion.app"
+APP="$ROOT/Expurgate.app"
 TMP="$(mktemp -d)"
-BIN="$TMP/Discretion"
+BIN="$TMP/Expurgate"
 [ -f "$ROOT/.env" ] && . "$ROOT/.env"
 BUNDLE_ID="${BUNDLE_ID:-com.adambritsch.discretion}"
 MIN_MACOS="${MIN_MACOS:-14.0}"
@@ -41,10 +41,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Discretion</string>
-  <key>CFBundleDisplayName</key><string>Discretion</string>
-  <key>CFBundleExecutable</key><string>Discretion</string>
-  <key>CFBundleIconFile</key><string>Discretion</string>
+  <key>CFBundleName</key><string>Expurgate</string>
+  <key>CFBundleDisplayName</key><string>Expurgate</string>
+  <key>CFBundleExecutable</key><string>Expurgate</string>
+  <key>CFBundleIconFile</key><string>Expurgate</string>
   <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleVersion</key><string>$VERSION</string>
@@ -60,12 +60,12 @@ rsync -a --exclude __pycache__ --exclude '*.pyc' "$ROOT/engine/" "$APP/Contents/
 # actool, which needs full Xcode with an accepted licence — this machine has Xcode installed but
 # xcode-select points at CommandLineTools and first-launch has never been run, and both of those
 # need Adam's password. A checked-in .icns needs none of that.
-if [ -f "$ROOT/macapp/Discretion.icns" ]; then
-  cp "$ROOT/macapp/Discretion.icns" "$APP/Contents/Resources/Discretion.icns"
+if [ -f "$ROOT/macapp/Expurgate.icns" ]; then
+  cp "$ROOT/macapp/Expurgate.icns" "$APP/Contents/Resources/Expurgate.icns"
 fi
-cp "$BIN" "$APP/Contents/MacOS/Discretion"
+cp "$BIN" "$APP/Contents/MacOS/Expurgate"
 
-IDENTITY="${SIGN_IDENTITY:-Discretion Local Signing}"
+IDENTITY="${SIGN_IDENTITY:-Expurgate Local Signing}"
 if codesign --force --deep -s "$IDENTITY" --timestamp=none "$APP" 2>/dev/null; then
   echo "signed with stable identity ($IDENTITY)"
 else

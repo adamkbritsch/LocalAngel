@@ -37,13 +37,13 @@ class ConfigTests(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.real = transfer.CONFIG_FILE
         transfer.CONFIG_FILE = os.path.join(self.tmp, "config.json")
-        for k in ("DISCRETION_NAS_FTP_HOST", "DISCRETION_NAS_FTP_PORT",
-                  "DISCRETION_NAS_FTP_USER", "DISCRETION_NAS_FTP_PASS"):
+        for k in ("EXPURGATE_NAS_FTP_HOST", "EXPURGATE_NAS_FTP_PORT",
+                  "EXPURGATE_NAS_FTP_USER", "EXPURGATE_NAS_FTP_PASS"):
             os.environ.pop(k, None)
 
     def tearDown(self):
         transfer.CONFIG_FILE = self.real
-        for k in ("DISCRETION_NAS_FTP_HOST", "DISCRETION_NAS_FTP_PORT"):
+        for k in ("EXPURGATE_NAS_FTP_HOST", "EXPURGATE_NAS_FTP_PORT"):
             os.environ.pop(k, None)
 
     def _write(self, doc):
@@ -56,7 +56,7 @@ class ConfigTests(unittest.TestCase):
 
     def test_env_beats_config(self):
         self._write({"ftp_host": "from-config"})
-        os.environ["DISCRETION_NAS_FTP_HOST"] = "from-env"
+        os.environ["EXPURGATE_NAS_FTP_HOST"] = "from-env"
         self.assertEqual(transfer.nas_hosts(), ["from-env"])
 
     def test_host_list_is_tried_in_order(self):

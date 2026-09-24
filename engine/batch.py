@@ -341,7 +341,7 @@ def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(
         description="Phase 7: what a real batch actually cost, per stage and per film")
-    ap.add_argument("--state-dir", default=os.path.expanduser("~/.discretion"))
+    ap.add_argument("--state-dir", default=os.path.expanduser("~/.expurgate"))
     ap.add_argument("--batch", help="a batch id (default: the most recent)")
     ap.add_argument("--clean-only", action="store_true",
                     help="drop every timing taken while the machine was contended")

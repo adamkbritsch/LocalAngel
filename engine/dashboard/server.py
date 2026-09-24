@@ -2,7 +2,7 @@
 
 Port 8766, not 8765: Visionary owns 8765 and both are expected to run at once.
 
-Loopback is trusted unconditionally; anything else needs the token in ~/.discretion/remote_token,
+Loopback is trusted unconditionally; anything else needs the token in ~/.expurgate/remote_token,
 the same rule Visionary uses. Everything here must be POLL-SAFE — no NAS or FTP I/O on the
 /api/state path, because a cold cache during an outage would hang every poll for the duration of
 the outage (Visionary live-caught exactly that).
@@ -26,7 +26,7 @@ import segmap  # noqa: E402
 import versions  # noqa: E402
 import worklist  # noqa: E402
 
-STATE_DIR = os.path.expanduser("~/.discretion")
+STATE_DIR = os.path.expanduser("~/.expurgate")
 MAPS_DIR = os.path.join(STATE_DIR, "maps")
 TOKEN_PATH = os.path.join(STATE_DIR, "remote_token")
 _LOOPBACK = ("127.0.0.1", "::1", "localhost")
@@ -514,7 +514,7 @@ class Handler(BaseHTTPRequestHandler):
                 want = f.read().strip()
         except OSError:
             return False
-        return bool(want) and self.headers.get("X-Discretion-Token") == want
+        return bool(want) and self.headers.get("X-Expurgate-Token") == want
 
     def _json(self, payload, code=200):
         body = json.dumps(payload).encode()

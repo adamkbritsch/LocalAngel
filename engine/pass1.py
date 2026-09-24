@@ -37,7 +37,7 @@ import tracks
 import versions
 import worker
 
-SCRATCH = os.path.expanduser("~/discretion-scratch")
+SCRATCH = os.path.expanduser("~/expurgate-scratch")
 TARGET_FPS = 2.0
 
 
@@ -201,7 +201,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             _say("asr: FAILED — %s" % why)
             report["stages"]["asr"] = {"error": why}
         else:
-            lx, lwhy = lexicon.load(os.path.expanduser("~/.discretion/lexicon.json"))
+            lx, lwhy = lexicon.load(os.path.expanduser("~/.expurgate/lexicon.json"))
             flagged = lx.flagged(words, tier)
             lang = moments_mod.language_moments(flagged, rate, shot_list)
             new_moments += lang
@@ -242,7 +242,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             cal, cal_why = None, "ignored by request — using the built-in floors (maximum recall)"
         else:
             cal, cal_why = calibration.load(
-                calibration.calibration_path(os.path.expanduser("~/.discretion")))
+                calibration.calibration_path(os.path.expanduser("~/.expurgate")))
         _say("calibration: %s" % (calibration.summary(cal) if cal else cal_why))
         report["stages"]["calibration"] = {"applied": bool(cal), "detail": cal_why}
         vis = moments_mod.group_detections(dets, shot_list, stride, tier, cal=cal)
@@ -250,7 +250,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         # --- the veto, if one has been trained and proved itself on held-out FILMS -------------
         # It can only change what a card opens showing. See moments.apply_veto for why the contract
         # is deliberately weaker than suppression.
-        heads_dir = os.path.expanduser("~/.discretion/heads")
+        heads_dir = os.path.expanduser("~/.expurgate/heads")
         labels_present = sorted({m.get("label") for m in vis if m.get("label")})
         vetoes = {}
         for lb in labels_present:
@@ -318,7 +318,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     # detectors this replaces scored 53.16 AUC against a 50.00 chance line while looking like they
     # worked.
     if not skip_probe:
-        heads_dir = os.path.expanduser("~/.discretion/heads")
+        heads_dir = os.path.expanduser("~/.expurgate/heads")
         trained = [c for c in sorted(concepts.CONCEPTS)
                    if os.path.exists(concepts.head_path(heads_dir, c, embed_revision))]
         if not trained:

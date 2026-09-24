@@ -136,7 +136,7 @@ struct BulkBar: View {
         .padding(8)
         .background(
             RoundedRectangle(cornerRadius: DS.radiusControl, style: .continuous)
-                .fill(Color.white.opacity(0.03))
+                .fill(DS.bg3)
         )
     }
 

@@ -381,11 +381,11 @@ def main(argv=None):
     imp = sub.add_parser("import-review",
                          help="turn a submitted review into truth (provenance `review`)")
     imp.add_argument("map")
-    imp.add_argument("--truth-dir", default=os.path.expanduser("~/.discretion/truth"))
+    imp.add_argument("--truth-dir", default=os.path.expanduser("~/.expurgate/truth"))
 
     tag = sub.add_parser("tag", help="record one hand-tagged region")
     tag.add_argument("map")
-    tag.add_argument("--truth-dir", default=os.path.expanduser("~/.discretion/truth"))
+    tag.add_argument("--truth-dir", default=os.path.expanduser("~/.expurgate/truth"))
     tag.add_argument("--category", required=True, choices=list(truth_mod.CATEGORIES))
     tag.add_argument("--start", type=int, required=True)
     tag.add_argument("--end", type=int, required=True)
@@ -399,12 +399,12 @@ def main(argv=None):
 
     ex = sub.add_parser("examined", help="record that a frame span was examined and was clean")
     ex.add_argument("map")
-    ex.add_argument("--truth-dir", default=os.path.expanduser("~/.discretion/truth"))
+    ex.add_argument("--truth-dir", default=os.path.expanduser("~/.expurgate/truth"))
     ex.add_argument("span", help="A:B")
 
     sc = sub.add_parser("score", help="score a film")
     sc.add_argument("map")
-    sc.add_argument("--truth-dir", default=os.path.expanduser("~/.discretion/truth"))
+    sc.add_argument("--truth-dir", default=os.path.expanduser("~/.expurgate/truth"))
     sc.add_argument("--tier", default=None, choices=["G", "PG", "PG-13"])
     sc.add_argument("--step", type=int, default=4, help="frame step for mask sampling")
     sc.add_argument("--json", action="store_true")

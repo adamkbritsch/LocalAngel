@@ -31,116 +31,80 @@ extension Color {
 // primary action is the photographic negative of the mask the app draws.
 
 enum DS {
-    // THE BOX. Near-black, and neutral to the last digit — r == g == b everywhere below, which is
-    // the whole point and is worth checking by eye when editing: a single stray channel puts a
-    // cast on a window whose entire identity is that it has none. It is not FLAT black, because a
-    // black card on a black stage is an invisible card; the gradient lifts a little at the top and
-    // the floor so the panels have something to sit against.
-    static let bgTop    = Color(.displayP3, red: 0.062, green: 0.062, blue: 0.062)
-    static let bgBase   = Color(.displayP3, red: 0.018, green: 0.018, blue: 0.018) // OLED near-black
-    static let bgBottom = Color(.displayP3, red: 0.078, green: 0.078, blue: 0.078)
+    // FLAT LAYERS, ported from Plexify's PX theme. Depth is a VALUE STEP, not a gradient: three
+    // fills, two line weights, three text weights, and nothing else. Plexify states the rule this
+    // came from and it holds here unchanged — gradients on chrome, glass, blur, rounded cards,
+    // pill shapes and glow shadows are all banned, and hierarchy comes from type scale and density
+    // rather than elevation.
+    //
+    // Discretion diverges in one way. Plexify keeps brand gold and green for status; this app has
+    // NO hue at all, because it is a black box with white text on it — the thing it draws — so
+    // WHITE is the accent. `fault` is the single exception and exists only for a real failure.
+    static let bg     = Color(hex: 0x000000)   // the page — the ONLY true black
+    static let bg2    = Color(hex: 0x0E0E0E)   // cards
+    static let bg3    = Color(hex: 0x181818)   // nested wells, hover, popovers
+    static let line   = Color(hex: 0x242424)
+    static let lineStrong = Color(hex: 0x343434)
 
-    // Bevel edges. There is no separate "light source" pair any more: the fork inherited an ember
-    // glow from Visionary's theatre stage, this app never built that stage, and both tokens sat
-    // unreferenced through two recolourings. A black box is not lit by anything except the white
-    // on it, so the only light here is this.
-    static let paperWhite = Color(.displayP3, red: 1.00, green: 1.00, blue: 1.00)
+    static let text   = Color(hex: 0xF2F2F2)
+    static let text2  = Color(hex: 0xA8A8A8)   // neutral where Plexify's is blue-grey: no hue here
+    static let muted  = Color(hex: 0x8A8A8A)
 
-    // The white plate. Reserved for the title and for "lit" surfaces — the primary action, the
-    // active stage. White with near-black text on it: the mask this app draws, inverted.
-    static let silverBright = Color(.displayP3, red: 0.965, green: 0.965, blue: 0.965)
-    static let badge = LinearGradient(colors: [silverBright, .brand],
-                                      startPoint: .top, endPoint: .bottom)
+    // The old names kept as aliases onto the same ramp, so every call site keeps working and the
+    // brightness rule still reads: steelBright/steel/steelDim ARE text/text2/muted.
+    static let steelBright = text
+    static let steel       = text2
+    static let steelDim    = muted
+    static let silverBright = Color(hex: 0xFFFFFF)   // the lit plate: the mask inverted
+    static let paperWhite   = Color(hex: 0xFFFFFF)
+    static let bgTop = bg, bgBase = bg, bgBottom = bg   // one black; nothing ramps any more
 
-    // Monochrome state ramp — state is BRIGHTNESS (+ pulse), never hue. It no longer has to be
-    // nudged off a blue cast to read neutral against the stage, so these are exactly neutral and
-    // the steps are spread a little wider: with no hue left to separate anything, brightness is
-    // carrying the whole load.
-    static let steelBright = Color(.displayP3, red: 0.945, green: 0.945, blue: 0.945) // active / attention
-    static let steel       = Color(.displayP3, red: 0.690, green: 0.690, blue: 0.690) // armed / positive-static
-    static let steelDim    = Color(.displayP3, red: 0.460, green: 0.460, blue: 0.460) // idle / secondary
-    /// How far a status DOT sits back from the text it accompanies. The text already carries the
-    /// state colour, so the dot is a secondary mark — one value, shared by the header puck and the
-    /// pipeline timeline, so the two can't drift apart.
-    static let dotQuiet    = 0.55
+    /// Text ON the white plate. True black — the app's two values, swapped.
+    static let graphiteText = Color(hex: 0x000000)
+    static let dotQuiet = 0.55
 
-    // Text drawn ON a silver plate (the lit Stop button, the active stage's icon well).
-    // Text ON the white plate. True black, because the plate is the mask inverted and the mask
-    // is black — the same two values the whole app is built from, swapped.
-    static let graphiteText = Color(.displayP3, red: 0.04, green: 0.04, blue: 0.04)
+    static let fault = Color(hex: 0xFF3B30)
+    static let quietRedLight = Color(hex: 0xFF3B30)
+    static let quietRedDark  = Color(hex: 0x7A1C17)
 
-    // The one hue exception — genuine fault surfaces + the "not controlling the screen" indicator.
-    static let fault = Color(.displayP3, red: 0.92, green: 0.30, blue: 0.27)
-    // Screen-Control "off" rim — a MUTED red (desaturated toward the steel theme, still clearly reddish).
-    static let quietRedLight = Color(.displayP3, red: 0.78, green: 0.44, blue: 0.42)
-    static let quietRedDark  = Color(.displayP3, red: 0.44, green: 0.19, blue: 0.18)
+    // Structure is SQUARE; controls get 6; chips 4. No shadows, ever.
+    static let radiusCard: CGFloat = 0
+    static let radiusControl: CGFloat = 6
+    static let radiusChip: CGFloat = 4
+}
 
-    static let radiusCard: CGFloat = 16
-    static let radiusControl: CGFloat = 10
-    // Buttons, chips and badges: a SLIGHTLY curved rectangle, still elongated — not the
-    // capsule they used to be (user-dictated 2026-08-23). One token so the whole theme
-    // moves together.
-    static let radiusChip: CGFloat = 6
+extension Color {
+    init(hex: UInt32, alpha: Double = 1.0) {
+        self.init(.sRGB,
+                  red:   Double((hex >> 16) & 0xFF) / 255.0,
+                  green: Double((hex >> 8) & 0xFF) / 255.0,
+                  blue:  Double(hex & 0xFF) / 255.0,
+                  opacity: alpha)
+    }
 }
 
 extension View {
-    /// Liquid-glass surface: translucent fill over the graphite gradient, silver bevel
-    /// (bright top edge fading down), soft neutral drop shadow — the icon's badge plate
-    /// as a panel. `tint` is a STEEL-BRIGHTNESS accent (never a hue). `inset: true`
-    /// renders a recessed glass WELL instead (inputs, inner lists, segmented containers):
-    /// darker fill, hairline, no shadow.
+    /// A flat surface: solid fill, 1px hairline, no shadow, no gradient. `inset: true` is the
+    /// nested well — one value step DOWN rather than a recessed bevel, because depth here is a
+    /// value step and nothing is pretending to be lit from anywhere.
     func panel(_ radius: CGFloat = DS.radiusControl, tint: Color? = nil, inset: Bool = false) -> some View {
-        modifier(GlassPanel(radius: radius, tint: tint, inset: inset))
+        modifier(FlatPanel(radius: radius, tint: tint, inset: inset))
     }
 }
 
-// A single silver "surface" the header's LIGHT elements (the title + the lit Activate button) are
-// cut out of. The vertical ramp is anchored to a shared BAND rather than each element's own height,
-// so a short element and a tall one line up on the same gradient — as if one gradient sheet sits
-// behind the whole header and each light element is a window onto it, instead of each painting its
-// own independent ramp. Dark elements (the status/power/window pills) don't use this.
-func headerSurfaceGradient(height h: CGFloat, band: CGFloat = 40) -> LinearGradient {
-    let e = max(0, (band - h) / (2 * max(h, 1)))     // stretch the ramp past this element to span the band
-    return LinearGradient(colors: [DS.silverBright, .brand],
-                          startPoint: UnitPoint(x: 0.5, y: -e), endPoint: UnitPoint(x: 0.5, y: 1 + e))
-}
-extension View {
-    /// Paint self's shape (text glyphs, an icon) with the shared header surface — for light TEXT.
-    func headerSurface(band: CGFloat = 40) -> some View {
-        overlay { GeometryReader { g in
-            headerSurfaceGradient(height: g.size.height, band: band).mask(self)
-        } }
-    }
-}
-
-private struct GlassPanel: ViewModifier {
+private struct FlatPanel: ViewModifier {
     let radius: CGFloat; let tint: Color?; let inset: Bool
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
-            .background {
-                if inset {
-                    shape.fill(Color.black.opacity(0.28))             // recessed well (deeper on OLED black)
-                } else {
-                    ZStack {                                          // raised glass plate (quiet)
-                        shape.fill(Color.black.opacity(0.20))         // grounding — stable text contrast
-                        // LIT FROM BELOW: the fill brightens slightly toward the bottom edge,
-                        // as if catching the stage's warm floor light.
-                        shape.fill(LinearGradient(
-                            colors: tint.map { [$0.opacity(0.05), $0.opacity(0.11)] }
-                                 ?? [Color.white.opacity(0.020), Color.white.opacity(0.055)],
-                            startPoint: .top, endPoint: .bottom))
-                    }
-                    .shadow(color: .black.opacity(0.30), radius: 6, y: 2)   // on the plate, not the text
-                }
-            }
-            .overlay(shape.strokeBorder(LinearGradient(               // bevel: BOTTOM edge catches the
-                colors: tint.map { [$0.opacity(0.10), $0.opacity(0.40)] } // warm light, top stays cool-dim
-                     ?? [Color.white.opacity(inset ? 0.02 : 0.03),
-                         DS.paperWhite.opacity(inset ? 0.07 : 0.13)],
-                startPoint: .top, endPoint: .bottom), lineWidth: inset ? 0.7 : 1))
+            .background(shape.fill(inset ? DS.bg : DS.bg2))
+            .overlay(shape.strokeBorder(tint ?? DS.line, lineWidth: 1))
     }
 }
+
+// headerSurfaceGradient / .headerSurface() are GONE. They masked the title and the lit button with
+// a silver-to-accent vertical ramp — a gradient on chrome, the first thing this language bans. The
+// title is plain white now and a lit button is a flat white plate.
 
 /// Monochrome steel button. `lit: true` = a filled steel plate with dark text — clearly
 /// the active/primary control without shouting (the Activated button, primary confirms).
@@ -151,17 +115,10 @@ struct SteelButtonStyle: ButtonStyle {
         configuration.label
             .padding(.horizontal, 14).padding(.vertical, 7)
             .foregroundStyle(lit ? DS.graphiteText : DS.steelBright)
-            .background {
-                if lit {                                  // lit plate = a cutout of the shared header surface
-                    GeometryReader { g in RoundedRectangle(cornerRadius: DS.radiusChip, style: .continuous).fill(headerSurfaceGradient(height: g.size.height)) }
-                } else {
-                    RoundedRectangle(cornerRadius: DS.radiusChip, style: .continuous).fill(Color.white.opacity(configuration.isPressed ? 0.12 : 0.07))
-                }
-            }
-            .overlay(RoundedRectangle(cornerRadius: DS.radiusChip, style: .continuous).strokeBorder(LinearGradient(
-                colors: [.white.opacity(lit ? 0.45 : 0.20), .white.opacity(lit ? 0.15 : 0.05)],
-                startPoint: .top, endPoint: .bottom), lineWidth: 1))
-            .shadow(color: .black.opacity(0.25), radius: 4, y: 1)
+            .background(RoundedRectangle(cornerRadius: DS.radiusControl, style: .continuous)
+                .fill(lit ? DS.silverBright : (configuration.isPressed ? DS.bg3 : DS.bg2)))
+            .overlay(RoundedRectangle(cornerRadius: DS.radiusControl, style: .continuous)
+                .strokeBorder(lit ? DS.silverBright : DS.lineStrong, lineWidth: 1))
             .opacity(configuration.isPressed ? 0.85 : 1)
     }
 }
@@ -195,7 +152,7 @@ struct SteelBar: View {
         let ahead = min(max(live, 0), 1)
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.08))                 // track
+                Capsule().fill(DS.bg3)                                    // track
                 Capsule().fill(DS.steel.opacity(0.28))                    // shadow: live progress
                     .frame(width: max(6, geo.size.width * ahead))
                 ForEach(Array(notches.filter { $0 > bright + 0.001 && $0 < 0.999 }.prefix(1).enumerated()),
@@ -204,8 +161,7 @@ struct SteelBar: View {
                         .frame(width: 1.5)
                         .offset(x: geo.size.width * n)
                 }
-                Capsule().fill(LinearGradient(colors: [DS.steelBright, .brand],   // bright: completed
-                                              startPoint: .top, endPoint: .bottom))
+                Capsule().fill(DS.silverBright)                           // bright: completed
                     .frame(width: max(6, geo.size.width * bright))
                     .overlay(Capsule().fill(Color.white).opacity(flash ? 0.4 : 0))
                     .animation(.easeOut(duration: 0.55), value: bright)   // the completion sweep
@@ -275,10 +231,9 @@ struct Pill: View {
         }
         .foregroundStyle(tint)
         .padding(.horizontal, iconOnly ? 7 : 11).padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: DS.radiusChip, style: .continuous).fill(Color.white.opacity(0.05)))
-        .overlay(RoundedRectangle(cornerRadius: DS.radiusChip, style: .continuous).strokeBorder(LinearGradient(              // glass capsule bevel
-            colors: [.white.opacity(0.18), .white.opacity(0.05)],
-            startPoint: .top, endPoint: .bottom), lineWidth: 0.7))
+        .background(RoundedRectangle(cornerRadius: DS.radiusChip, style: .continuous).fill(DS.bg3))
+        .overlay(RoundedRectangle(cornerRadius: DS.radiusChip, style: .continuous)
+            .strokeBorder(DS.line, lineWidth: 1))
         .help(iconOnly ? text : "")
     }
 }
@@ -372,8 +327,7 @@ struct DolbyMark: View {
            let img = NSImage(contentsOf: url) {
             Image(nsImage: img)
                 .resizable().aspectRatio(contentMode: .fit)
-                .frame(height: 24)
-                .shadow(color: .black.opacity(0.4), radius: 3, y: 1)   // the icon's neutral shadow
+                .frame(height: 24)   // the icon's neutral shadow
                 .accessibilityLabel("Dolby Vision")
         } else {
             Image(systemName: "sparkles.tv").font(.system(size: 24, weight: .medium)).foregroundStyle(.tint)

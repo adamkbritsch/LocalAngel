@@ -360,7 +360,7 @@ class JudgingCliTests(unittest.TestCase):
 
     def test_the_default_store_is_the_evidence_checked_into_this_repo(self):
         """engine/judged_labels.json IS the project's only frame-level ground truth. A judging pass
-        landing in ~/.discretion instead would leave the repo's copy diverging from what was actually
+        landing in ~/.expurgate instead would leave the repo's copy diverging from what was actually
         looked at, with every number derived from it quietly out of date."""
         self.assertTrue(verify.DEFAULT_STORE.endswith(os.path.join("engine", "judged_labels.json")))
 

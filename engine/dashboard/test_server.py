@@ -16,7 +16,7 @@ import worklist  # noqa: E402
 
 class _Maps(unittest.TestCase):
     """Every durable file must be redirected in tests. Visionary polluted its live state dir five
-    separate times, and a test that writes into ~/.discretion would corrupt a real review."""
+    separate times, and a test that writes into ~/.expurgate would corrupt a real review."""
 
     def setUp(self):
         self.d = tempfile.mkdtemp()

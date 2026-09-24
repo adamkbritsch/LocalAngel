@@ -1,5 +1,5 @@
 # Built bundle + releases
-Discretion.app/
+Expurgate.app/
 dist/
 
 # Local config and secrets — never committed

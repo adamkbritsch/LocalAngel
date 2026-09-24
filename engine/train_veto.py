@@ -120,7 +120,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Train a veto over one detector label")
     ap.add_argument("label", help="the NudeNet label to learn a veto for")
     ap.add_argument("--scans", required=True, help="directory of cached scan dirs")
-    ap.add_argument("--heads-dir", default=os.path.expanduser("~/.discretion/heads"))
+    ap.add_argument("--heads-dir", default=os.path.expanduser("~/.expurgate/heads"))
     ap.add_argument("--revision", type=int, default=2)
     ap.add_argument("--l2", type=float, default=linearhead.L2)
     ap.add_argument("--min-auc", type=float, default=0.70)

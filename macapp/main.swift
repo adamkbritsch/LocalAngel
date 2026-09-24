@@ -28,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             contentRect: NSRect(x: 0, y: 0, width: Self.windowWidth, height: Self.windowHeight),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered, defer: false)
-        w.title = "Discretion"
+        w.title = "Expurgate"
         // The app's own header IS the title bar, as in Visionary — and as in Visionary the content
         // runs up UNDER the traffic lights, which is what lets the HeaderBar sit on their line
         // instead of below a band of dead space. The bar pads its leading edge to clear them.
@@ -57,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             if NSApp.keyWindow?.firstResponder is NSTextView { return event }
             guard let chars = event.charactersIgnoringModifiers, !chars.isEmpty,
                   !event.modifierFlags.contains(.command) else { return event }
-            NotificationCenter.default.post(name: .discretionKey, object: chars.lowercased())
+            NotificationCenter.default.post(name: .expurgateKey, object: chars.lowercased())
             return nil
         }
     }
@@ -100,11 +100,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         // BOTH apps. Running exactly that by hand on 2026-09-23 took Visionary's server down while
         // its app kept running, which reads as a crash and is not one. The "discretion" segment is
         // what keeps this app's cleanup inside this app, and -i is there because the bundle path is
-        // "Discretion.app" — without it, an app installed to /Applications (no lowercase
+        // "Expurgate.app" — without it, an app installed to /Applications (no lowercase
         // "discretion" anywhere in the path) would silently stop cleaning up after itself.
         let pkill = Process()
         pkill.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        pkill.arguments = ["-f", "-i", "discretion.*dashboard/server[.]py"]
+        pkill.arguments = ["-f", "-i", "expurgate.*dashboard/server[.]py"]
         try? pkill.run()
         pkill.waitUntilExit()
 
@@ -160,7 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About Discretion", action: nil, keyEquivalent: "")
+        appMenu.addItem(withTitle: "About Expurgate", action: nil, keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Close to Dock", action: #selector(NSApplication.terminate(_:)),
                         keyEquivalent: "q")
@@ -194,7 +194,7 @@ let delegate = AppDelegate()
 MainActor.assumeIsolated {
     let app = NSApplication.shared
     // NSApplication.delegate is WEAK — a local would be released immediately.
-    objc_setAssociatedObject(app, "discretion.delegate", delegate, .OBJC_ASSOCIATION_RETAIN)
+    objc_setAssociatedObject(app, "expurgate.delegate", delegate, .OBJC_ASSOCIATION_RETAIN)
     app.delegate = delegate
     app.run()
 }

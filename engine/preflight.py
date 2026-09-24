@@ -20,7 +20,7 @@ import models
 import versions
 
 WORKER_PY = os.path.expanduser("~/discretion/worker/.venv/bin/python")
-SCRATCH = os.path.expanduser("~/discretion-scratch")
+SCRATCH = os.path.expanduser("~/expurgate-scratch")
 MIN_FREE_GB = 120          # one 4K source (~33 GB) + proxy + frames + a masked render, with slack
 
 
@@ -172,7 +172,7 @@ def check_policy():
     import lexicon
 
     out = []
-    lx, why = lexicon.load(os.path.expanduser("~/.discretion/lexicon.json"))
+    lx, why = lexicon.load(os.path.expanduser("~/.expurgate/lexicon.json"))
     # Counted off the lexicon's own built index, never off DEFAULT_ENTRIES. The first version of
     # this check fell back to the defaults when it could not find an attribute, so it reported "24
     # entries" for a lexicon containing none — a check that could not fail, which is the exact
@@ -182,7 +182,7 @@ def check_policy():
     # and cannot be parsed, which means Adam's own edits are being ignored while the app reports a
     # filtered film — the same silent-fallback shape as an unreadable calibration.
     out.append(_check("lexicon:source", not why.startswith("lexicon at"), why,
-                      "fix the JSON at ~/.discretion/lexicon.json, or delete it to use the "
+                      "fix the JSON at ~/.expurgate/lexicon.json, or delete it to use the "
                       "built-in defaults deliberately rather than by accident",
                       severity="warn"))
     for cat in ("slur", "profanity", "deity", "sexual", "crude"):
@@ -191,12 +191,12 @@ def check_policy():
             "lexicon:" + cat, n > 0,
             "%d entr%s" % (n, "y" if n == 1 else "ies"),
             "every tier mutes this category, so an empty one is a rule enforced by nothing — add "
-            "entries to ~/.discretion/lexicon.json or restore the built-in defaults"
+            "entries to ~/.expurgate/lexicon.json or restore the built-in defaults"
             if cat == "slur" else
-            "add entries to ~/.discretion/lexicon.json or restore the built-in defaults",
+            "add entries to ~/.expurgate/lexicon.json or restore the built-in defaults",
             severity="fail" if cat == "slur" else "warn"))
 
-    cal_path = calibration.calibration_path(os.path.expanduser("~/.discretion"))
+    cal_path = calibration.calibration_path(os.path.expanduser("~/.expurgate"))
     if not os.path.exists(cal_path):
         out.append(_check("calibration", True, "none — using the built-in floors", "",
                           severity="warn"))

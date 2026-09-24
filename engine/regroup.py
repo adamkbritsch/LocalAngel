@@ -130,7 +130,7 @@ def rederive_language(sm, work_dir, tier=None):
     words = asr.words_from_tokens(asr.parse_tokens(doc))
     if not words:
         return None, "the transcript carries no timed words"
-    lx, lwhy = lexicon.load(os.path.expanduser("~/.discretion/lexicon.json"))
+    lx, lwhy = lexicon.load(os.path.expanduser("~/.expurgate/lexicon.json"))
     flagged = lx.flagged(words, tier or sm.get("tier") or "PG")
     shots = [tuple(x) for x in (sm.get("shots") or [])] or [(0, int(media.get("total_frames") or 1))]
     out = [segmap.shape_moment(None, m)
@@ -249,7 +249,7 @@ def main(argv=None):
     ap.add_argument("--work-dir", required=True, help="the scan directory holding detections.json")
     ap.add_argument("--tier", default=None, choices=["G", "PG", "PG-13"],
                     help="re-derive at a different tier (default: the map's own)")
-    ap.add_argument("--state-dir", default=os.path.expanduser("~/.discretion"))
+    ap.add_argument("--state-dir", default=os.path.expanduser("~/.expurgate"))
     ap.add_argument("--relang", action="store_true",
                     help="re-derive language moments from the cached transcript as well")
     ap.add_argument("--reshot", action="store_true",

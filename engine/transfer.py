@@ -15,7 +15,7 @@ import ftplib
 import json
 import os
 
-CONFIG_FILE = os.path.expanduser("~/.discretion/config.json")
+CONFIG_FILE = os.path.expanduser("~/.expurgate/config.json")
 
 # What smbftpd yields automatically (user gid 10 + umask 007) — Plex-readable with no chown.
 MEDIA_OWNER = "1000:10"
@@ -34,19 +34,19 @@ def nas_hosts():
     """The NAS host(s) to try IN ORDER — from env/config ONLY, no baked-in defaults.
 
     A repo that ships someone's LAN address is a repo that quietly tries to reach it on a stranger's
-    machine. `DISCRETION_NAS_FTP_HOST` forces a single host; config `ftp_hosts` sets the list."""
-    forced = os.environ.get("DISCRETION_NAS_FTP_HOST") or _config().get("ftp_host")
+    machine. `EXPURGATE_NAS_FTP_HOST` forces a single host; config `ftp_hosts` sets the list."""
+    forced = os.environ.get("EXPURGATE_NAS_FTP_HOST") or _config().get("ftp_host")
     if forced:
         return [forced]
     return list(_config().get("ftp_hosts") or [])
 
 
 def ftp_settings():
-    """Port/user/password from env first, then ~/.discretion/config.json. Never committed."""
+    """Port/user/password from env first, then ~/.expurgate/config.json. Never committed."""
     c = _config()
-    return {"port": int(os.environ.get("DISCRETION_NAS_FTP_PORT") or c.get("ftp_port") or 21),
-            "user": os.environ.get("DISCRETION_NAS_FTP_USER") or c.get("ftp_user") or "",
-            "passwd": os.environ.get("DISCRETION_NAS_FTP_PASS") or c.get("ftp_pass") or ""}
+    return {"port": int(os.environ.get("EXPURGATE_NAS_FTP_PORT") or c.get("ftp_port") or 21),
+            "user": os.environ.get("EXPURGATE_NAS_FTP_USER") or c.get("ftp_user") or "",
+            "passwd": os.environ.get("EXPURGATE_NAS_FTP_PASS") or c.get("ftp_pass") or ""}
 
 
 def to_wire(s):
@@ -103,7 +103,7 @@ def connect(timeout=15):
     if not hosts:
         raise ftplib.error_perm(
             "no NAS FTP host configured — set `ftp_host` (or `ftp_hosts`) in "
-            "~/.discretion/config.json, or export DISCRETION_NAS_FTP_HOST")
+            "~/.expurgate/config.json, or export EXPURGATE_NAS_FTP_HOST")
     last = None
     for host in hosts:
         try:

@@ -53,7 +53,7 @@ import timing
 import tracks as tracks_mod
 import versions
 
-SCRATCH = os.path.expanduser("~/discretion-scratch")
+SCRATCH = os.path.expanduser("~/expurgate-scratch")
 
 # The peak ceiling, inherited from Visionary's MEASURED SHIELD direct-play limit rather than
 # recomputed. The filtered edition's audio is E-AC3 640k, so on paper it leaves ~7 Mbps more

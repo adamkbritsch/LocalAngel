@@ -31,8 +31,8 @@ import batch
 import segmap
 import worklist
 
-STATE_DIR = os.path.expanduser("~/.discretion")
-SCRATCH = os.path.expanduser("~/discretion-scratch")
+STATE_DIR = os.path.expanduser("~/.expurgate")
+SCRATCH = os.path.expanduser("~/expurgate-scratch")
 
 # How long to sleep when there is nothing to do. Short enough that submitting a review starts the
 # render promptly, long enough that an idle app is not spinning.

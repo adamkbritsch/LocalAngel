@@ -320,7 +320,7 @@ def main(argv=None):
     ap.add_argument("sources", nargs="*", help="content known to contain NO nudity")
     ap.add_argument("--positive", nargs="*", default=[],
                     help="content known to CONTAIN nudity — supplies the other half of the curve")
-    ap.add_argument("--out", default=os.path.expanduser("~/discretion-scratch/calibrate"))
+    ap.add_argument("--out", default=os.path.expanduser("~/expurgate-scratch/calibrate"))
     ap.add_argument("--size", type=int, default=None)
     ap.add_argument("--fps", type=float, default=2.0)
     ap.add_argument("--json", action="store_true")

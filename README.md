@@ -182,7 +182,7 @@ any decision would be lost, unless told a number it may lose.
 - **There is no uncapped fallback.** Any failure — missing RPU, frame-count mismatch, Dolby Vision
   lost, a mask that does not cover what was approved — fails the stage and ships nothing.
 - **The slur list is a floor, not a ceiling.** Slurs are regional and constantly renewed;
-  `~/.discretion/lexicon.json` overrides the built-in list entirely.
+  `~/.expurgate/lexicon.json` overrides the built-in list entirely.
 - **Recall is the metric that matters**, not precision. A box slightly too large is acceptable. A
   region the detector never saw does not become a card at all, which is why the coverage strip and
   hand-added moments are load-bearing rather than polish.

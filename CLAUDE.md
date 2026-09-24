@@ -51,7 +51,7 @@ film at a time by design, and a 29 GB leftover per test fills 740 GB quickly.
 - **Never bundle model weights or ffmpeg.** The repo is public. nudenet is AGPL in substance (the
   notice is inside the .onnx metadata) and the Homebrew ffmpeg is GPL. Both are installed/invoked on
   the user's machine, never vendored, never shipped.
-- **Never commit or print secrets.** `~/.discretion/config.json` is chmod 600 and gitignored.
+- **Never commit or print secrets.** `~/.expurgate/config.json` is chmod 600 and gitignored.
 - **Respect Visionary.** Before heavy work, take a yield lease on Visionary's `POST /api/yield`.
   The lease MUST have a TTL so a crashed Discretion can never wedge the upscaling queue. Never ask
   Visionary to yield mid-`resolve` or mid-`upload`.
@@ -64,7 +64,7 @@ film at a time by design, and a 29 GB leftover per test fills 740 GB quickly.
 - Pure decision functions are module-level, marked `PURE`, unit-tested directly, side-effect free.
 - Every external command is built by a pure, injectable `build_*_command()` returning an argv list.
   Tests assert on argv, not on behaviour.
-- Durable state lives in `~/.discretion/*.json`. **Tests MUST redirect every one of them** —
+- Durable state lives in `~/.expurgate/*.json`. **Tests MUST redirect every one of them** —
   Visionary polluted its live state dir five separate times.
 - Atomic publish everywhere: write `x.part`, then `os.replace`. A hard kill must never leave a
   truncated artifact that resume would bless.

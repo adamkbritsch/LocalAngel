@@ -55,7 +55,7 @@ import segmap
 import timing
 import versions
 
-STATE_DIR = os.path.expanduser("~/.discretion")
+STATE_DIR = os.path.expanduser("~/.expurgate")
 MAPS_DIR = os.path.join(STATE_DIR, "maps")
 DEFAULT_ENGINE = "http://127.0.0.1:%d" % versions.DISCRETION_PORT
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")

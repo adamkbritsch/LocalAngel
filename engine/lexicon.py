@@ -45,7 +45,7 @@ TIERS = {
 # see these at the top of it.
 #
 # THE LIST IS NECESSARILY INCOMPLETE. Slurs are regional, generational and constantly renewed, and
-# no fixed list survives contact with a real library. It is a floor, not a ceiling: ~/.discretion/
+# no fixed list survives contact with a real library. It is a floor, not a ceiling: ~/.expurgate/
 # lexicon.json overrides it entirely, which is the supported way to extend it. Some entries below
 # have innocent homographs in other dialects or as surnames; for a filter whose stated posture is
 # over-coverage, muting one harmless line is the cheap error and letting a slur reach the family is

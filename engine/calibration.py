@@ -41,7 +41,7 @@ VERDICTS = ("mask", "review", "off", "unmeasured")
 
 # THE SCHEMA IS NOT BUMPED FOR THE MODE KEY, and that is a decision rather than an oversight. `load`
 # refuses any document whose schema is not SCHEMA_VERSION, so bumping it would make the calibration
-# already sitting in ~/.discretion unreadable — and the fallback is the built-in table, which means
+# already sitting in ~/.expurgate unreadable — and the fallback is the built-in table, which means
 # Adam's machine would silently revert to floors nobody has measured against since, on the first run
 # after a deploy. A missing "mode" key reads as the budget posture, which is exactly what every
 # calibration written before this key existed was.

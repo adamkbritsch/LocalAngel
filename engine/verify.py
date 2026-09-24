@@ -274,7 +274,7 @@ def coverage(store, sets, labels=JUDGED_LABELS):
 #
 # THE STORE DEFAULTS TO THE ONE IN THIS REPO, deliberately. engine/judged_labels.json is checked in
 # because it IS the project's evidence — the only frame-level ground truth there is — and a judging
-# pass that lands in ~/.discretion instead would leave the repo's copy slowly diverging from what was
+# pass that lands in ~/.expurgate instead would leave the repo's copy slowly diverging from what was
 # actually looked at, with every number derived from it quietly out of date. Appending here means
 # `git diff` shows exactly what a session of judging added.
 #

@@ -90,10 +90,9 @@ struct HeaderBar: View {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable().interpolation(.high)
                 .frame(width: 30, height: 30)
-                .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Discretion").font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(DS.silverBright).headerSurface()
+                Text("Expurgate").font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(DS.text)
                 Text("Content filter").font(.system(size: 11)).foregroundStyle(.secondary)
             }
             Spacer()
@@ -135,9 +134,8 @@ struct HeaderBar: View {
         .padding(.leading, 84).padding(.trailing, 20)
         .padding(.top, 2).padding(.bottom, 14)
         .frame(maxWidth: .infinity)
-        .background(LinearGradient(colors: [DS.bgTop, DS.bgBase], startPoint: .top, endPoint: .bottom))
-        .overlay(alignment: .bottom) { Color.white.opacity(0.06).frame(height: 1) }
-        .shadow(color: .black.opacity(0.20), radius: 4, y: 1)
+        .background(DS.bg)
+        .overlay(alignment: .bottom) { DS.line.frame(height: 1) }
     }
 
     /// BARE TEXT, no capsule: a readout, not a control. Grouping by spacing, not separators.
@@ -271,9 +269,9 @@ struct FilmCard: View {
                     .background {
                         if on {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color.white.opacity(0.10))
+                                .fill(DS.bg3)
                                 .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+                                    .strokeBorder(DS.lineStrong, lineWidth: 1))
                                 .matchedGeometryEffect(id: "filmChip", in: chipNS)
                         }
                     }
@@ -313,9 +311,9 @@ private struct StageStrip: View {
                 .background {
                     if isLive {
                         RoundedRectangle(cornerRadius: DS.radiusChip, style: .continuous)
-                            .fill(Color.white.opacity(0.07))
+                            .fill(DS.bg3)
                             .overlay(RoundedRectangle(cornerRadius: DS.radiusChip, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
+                                .strokeBorder(DS.lineStrong, lineWidth: 1))
                     }
                 }
                 if i < FILM_STAGES.count - 1 {
@@ -526,7 +524,7 @@ private struct MomentRow: View {
         .padding(.horizontal, 8).padding(.vertical, 5)
         .background(
             RoundedRectangle(cornerRadius: DS.radiusChip, style: .continuous)
-                .fill(Color.white.opacity(focused ? 0.09 : 0))
+                .fill(focused ? DS.bg3 : Color.clear)
         )
         .overlay(
             RoundedRectangle(cornerRadius: DS.radiusChip, style: .continuous)
@@ -727,12 +725,11 @@ struct RootView: View {
             .defaultScrollAnchor(.top)
         }
         .background(
-            LinearGradient(colors: [DS.bgTop, DS.bgBase, DS.bgBottom],
-                           startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+            DS.bg.ignoresSafeArea()
         )
         .tint(Color.brand)
         .onAppear { store.start() }
-        .onReceive(NotificationCenter.default.publisher(for: .discretionKey)) { note in
+        .onReceive(NotificationCenter.default.publisher(for: .expurgateKey)) { note in
             guard let key = note.object as? String else { return }
             handle(key)
         }
@@ -767,5 +764,5 @@ struct RootView: View {
 }
 
 extension Notification.Name {
-    static let discretionKey = Notification.Name("discretion.key")
+    static let expurgateKey = Notification.Name("expurgate.key")
 }

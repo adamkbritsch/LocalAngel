@@ -43,7 +43,7 @@ ABSOLUTE_FLOOR = 0.35
 # control cannot see.
 MARGIN = 0.10
 
-CACHE_DIR = os.path.expanduser("~/.discretion/cast")
+CACHE_DIR = os.path.expanduser("~/.expurgate/cast")
 TIMEOUT = 20
 
 

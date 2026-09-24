@@ -419,7 +419,7 @@ class ToolSurfaceTests(unittest.TestCase):
 
     def test_every_durable_path_is_injectable(self):
         """Visionary polluted its live state dir five separate times. Nothing here may reach
-        ~/.discretion unless a caller asks for it."""
+        ~/.expurgate unless a caller asks for it."""
         import inspect
         sig = inspect.signature(adjudicate.build_tools)
         for name in ("maps_dir", "state_dir", "base", "opener", "run", "ffmpeg"):

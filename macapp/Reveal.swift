@@ -49,7 +49,7 @@ struct FilmImage: View {
     /// hunting for a broken asset that is merely covered.
     private var cover: some View {
         ZStack {
-            Rectangle().fill(Color.white.opacity(0.03))
+            Rectangle().fill(DS.bg3)
             VStack(spacing: 5) {
                 Image(systemName: "eye.slash")
                     .font(.system(size: 15))
@@ -78,7 +78,7 @@ struct FilmImage: View {
     }
 
     private var missing: some View {
-        Rectangle().fill(Color.white.opacity(0.05))
+        Rectangle().fill(DS.bg3)
             .overlay(Image(systemName: "photo")
                 .font(.system(size: 16)).foregroundStyle(DS.steelDim.opacity(0.5)))
     }
