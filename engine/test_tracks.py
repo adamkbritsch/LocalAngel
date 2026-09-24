@@ -50,24 +50,46 @@ class TestMerging(unittest.TestCase):
 
 class TestDensify(unittest.TestCase):
     def test_interpolates_between_observations(self):
-        dense = dict(tracks.densify([(0, (0.0, 0.0, 0.1, 0.1)), (10, (0.2, 0.0, 0.1, 0.1))],
-                                    0, 11, 10, 0))
+        dense = dict(tracks.densify([(0, (0.0, 0.0, 0.1, 0.1)), (10, (0.2, 0.0, 0.1, 0.1))], 0, 11))
         self.assertAlmostEqual(dense[5][0], 0.1, places=3)
 
-    def test_holds_after_the_last_observation(self):
-        """A detector dropping out for a third of a second would otherwise flash the mask off."""
-        dense = dict(tracks.densify([(0, (0.1, 0.1, 0.1, 0.1))], 0, 30, 12, hold_frames=12))
-        self.assertIn(12, dense)
-        self.assertNotIn(13, dense)
+    def test_covers_every_frame_of_the_span_after_the_last_observation(self):
+        """The tail of a shot-extended moment used to render with NO mask.
+
+        The forward hold released the box 0.5 s after the last detection and emitted nothing for the
+        rest of the approved span, so the end of every shot-extended moment was uncovered — and the
+        track's own end_frame came from its last keyframe, so it looked consistent to every gate."""
+        dense = dict(tracks.densify([(0, (0.1, 0.1, 0.1, 0.1))], 0, 300))
+        self.assertEqual(len(dense), 300)
+        self.assertEqual(dense[299], dense[0])
+
+    def test_the_two_directions_are_symmetric(self):
+        """Holding backwards a long way and forwards only briefly was the asymmetry that hid it."""
+        mid = dict(tracks.densify([(150, (0.2, 0.2, 0.1, 0.1))], 0, 300))
+        self.assertEqual(len(mid), 300)
+        self.assertEqual(mid[0], mid[150])
+        self.assertEqual(mid[299], mid[150])
 
     def test_extends_backwards_to_the_moments_start(self):
         """A shot-extended moment begins before anything was detected in it."""
-        dense = dict(tracks.densify([(50, (0.1, 0.1, 0.1, 0.1))], 0, 60, 12, 12))
+        dense = dict(tracks.densify([(50, (0.1, 0.1, 0.1, 0.1))], 0, 60))
         self.assertIn(0, dense)
         self.assertEqual(dense[0], dense[50])
 
+    def test_interpolation_is_unchanged_by_the_moving_index(self):
+        """Many observations, checked against the straightforward rescan the loop replaced."""
+        obs = [(f, (f / 100.0, 0.0, 0.1, 0.1)) for f in range(0, 100, 7)]
+        dense = dict(tracks.densify(obs, 0, 99))
+        for frame in range(1, 99):
+            lo = max(o for o in obs if o[0] <= frame)
+            hi = min((o for o in obs if o[0] > frame), default=None)
+            if hi is None:
+                continue
+            t = (frame - lo[0]) / float(hi[0] - lo[0])
+            self.assertAlmostEqual(dense[frame][0], lo[1][0] + t * (hi[1][0] - lo[1][0]), places=9)
+
     def test_no_observations_is_empty(self):
-        self.assertEqual(tracks.densify([], 0, 100, 12, 12), [])
+        self.assertEqual(tracks.densify([], 0, 100), [])
 
 
 class TestKeyframes(unittest.TestCase):

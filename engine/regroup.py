@@ -133,7 +133,9 @@ def rederive_language(sm, work_dir, tier=None):
     lx, lwhy = lexicon.load(os.path.expanduser("~/.discretion/lexicon.json"))
     flagged = lx.flagged(words, tier or sm.get("tier") or "PG")
     shots = [tuple(x) for x in (sm.get("shots") or [])] or [(0, int(media.get("total_frames") or 1))]
-    out = moments_mod.language_moments(flagged, rate, shots)
+    out = [segmap.shape_moment(None, m)
+           for m in sorted(moments_mod.language_moments(flagged, rate, shots),
+                           key=lambda x: x["start_frame"])]
     why = ("%d word(s), %d flagged, %d moment(s); lexicon %s" % (len(words), len(flagged), len(out), lwhy))
     if dropped:
         why += "; dropped %d looped segment(s)" % dropped
@@ -170,6 +172,10 @@ def rederive(sm, doc, cal=None, tier=None, language_rederived=False):
 
     vis = moments_mod.group_detections(dets, shot_list, stride, tier, cal=cal)
     vis = moments_mod.merge_same_shot_labels(vis, tier=tier)
+    # SHAPE FIRST, then carry. The grouper returns bare dicts; a map written straight from them has
+    # no `id`, no `review_assets` slot and no `decision` key, and six downstream consumers key on
+    # those. carry_decisions and carry_assets then fill the slots shape_moment created.
+    vis = [segmap.shape_moment(None, m) for m in sorted(vis, key=lambda x: x["start_frame"])]
     vis, carried, dropped = segmap.carry_decisions(old_visual, vis)
     # The PICTURES, not just the decisions. Re-derivation renumbers the moments it rebuilds, and
     # the mapping from moment to representative frame lives only on the moment — so without this a
@@ -189,7 +195,10 @@ def rederive(sm, doc, cal=None, tier=None, language_rederived=False):
         "gating_before": _gating(old_visual),
         "gating_after": _gating(vis),
     }
-    return vis + language, stats
+    # ONE assembly point, so ids are assigned exactly once over the whole film. Existing ids survive
+    # (the language moments keep theirs, and with them the review state keyed on them) and the
+    # rebuilt visual moments are numbered past the highest one, so the two sets cannot collide.
+    return segmap.assign_ids(vis + language), stats
 
 
 def _gating(ms):

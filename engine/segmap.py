@@ -108,6 +108,70 @@ def new_moment(mid, category, label, start_frame, end_frame, shot_id,
     }
 
 
+# The keys a raw grouper moment may carry beyond new_moment's arguments. They are OPTIONAL by
+# design — a language moment has `text` and no `shot_extended`, a visual one the reverse — so they
+# are copied when present rather than defaulted, which would put an empty `text` on every box.
+MOMENT_EXTRA_KEYS = ("text", "also", "observations", "character", "shot_extended")
+
+
+def shape_moment(mid, m):
+    """PURE. A raw grouper/language moment -> the full moment shape, with its id.
+
+    THE POINT OF THIS FUNCTION IS THAT IT HAS ONE CALLER SHAPE. Pass 1 built moments through
+    new_moment and regroup built them by hand from the grouper's output, so a re-derived map came out
+    a DIFFERENT SHAPE from a scanned one — missing `id` above all. Six separate failures followed
+    from that one divergence: maskqc's track join raised KeyError and the only gate that looks at
+    pixels could not run, masks.py silently skipped every caption, paired_mute_spans resolved every
+    moment to the same track, and the Mac app fell back to a start_frame+label identity that collides
+    for co-located same-label moments and is the key of a SwiftUI ForEach. None of them announced
+    itself. Both callers now go through here."""
+    mm = new_moment(
+        mid, m.get("category"), m.get("label"), m["start_frame"], m["end_frame"], m.get("shot_id"),
+        severity=m.get("severity", 1), confidence=m.get("confidence", 0.0),
+        bucket=m.get("bucket", "review"), sources=m.get("sources"),
+        coarse_boxes=m.get("coarse_boxes"), suggested=m.get("suggested_decision", "pending"))
+    for k in MOMENT_EXTRA_KEYS:
+        if m.get(k):
+            mm[k] = m[k]
+    # A PROFILE decision is policy, not review, so it carries. The grouper pre-decides every label
+    # the tier does not mask as `doesnt_count`, and that verdict is re-derived from the tier on every
+    # pass — dropping it does not lose Adam's work, it puts ~1,250 cards back in front of him that
+    # the profile had already answered. Nothing ELSE carries: a raw moment never holds a reviewer's
+    # decision, and accepting one here would let a pre-filled answer make ready_for_pass2 believe a
+    # film had been reviewed when it had not.
+    if m.get("decision_source") == "profile" and m.get("decision"):
+        mm["decision"] = m["decision"]
+        mm["decision_source"] = "profile"
+    # peak_frame is what the review card opens on and what the filmstrip centres; the first
+    # contributing sampled frame is the best available answer and start_frame is the honest fallback.
+    mm["peak_frame"] = (m.get("frames") or [m["start_frame"]])[0]
+    return mm
+
+
+def assign_ids(moments):
+    """Give every moment a unique id, PRESERVING the ones that already have one. Mutates and returns.
+
+    Existing ids are kept because review state is keyed on them: the dashboard's per-moment decisions
+    and its undo stacks address a moment by id, so renumbering a film mid-review would silently
+    detach every decision already made. New ids continue past the highest existing ordinal, so a
+    re-derivation that rebuilds the visual moments cannot collide with the language moments it left
+    alone."""
+    used = {m.get("id") for m in moments if m.get("id")}
+    nxt = 0
+    for mid in used:
+        if isinstance(mid, str) and mid.startswith("m") and mid[1:].isdigit():
+            nxt = max(nxt, int(mid[1:]) + 1)
+    for m in moments:
+        if m.get("id"):
+            continue
+        while ("m%04d" % nxt) in used:
+            nxt += 1
+        m["id"] = "m%04d" % nxt
+        used.add(m["id"])
+        nxt += 1
+    return moments
+
+
 def moment_identity(moment):
     """PURE. What makes a moment "the same moment" across a re-derivation.
 

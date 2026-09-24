@@ -17,7 +17,8 @@ import timing
 
 PAD_FRACTION = 0.35          # per side, matching moments.PAD_FRACTION (user-dictated 30-40%)
 MIN_BOX = 0.02               # of the active area's shorter side
-HOLD_SECONDS = 0.5           # keep a box alive this long after its last detection
+# HOLD_SECONDS is deliberately absent. It capped how long a box survived past its last detection,
+# which on a shot-extended moment released the mask before the end of the approved span — see densify.
 SMOOTH_ALPHA = 0.35          # exponential smoothing weight on the NEW observation
 KEYFRAME_TOLERANCE = 0.004   # emit a keyframe when the box moves more than this (normalised)
 MERGE_IOU = 0.25             # boxes this close in one frame become one rectangle
@@ -139,31 +140,43 @@ def smooth(previous, observation, alpha=SMOOTH_ALPHA):
     return tuple(p + alpha * (o - p) for p, o in zip(previous, observation))
 
 
-def densify(samples, start_frame, end_frame, stride, hold_frames):
+def densify(samples, start_frame, end_frame):
     """PURE. Sampled (frame, box) observations -> a box for EVERY frame in [start, end).
 
-    Three behaviours, in order:
-      - between two observations, interpolate linearly, so the mask glides rather than stepping;
-      - after the last observation, HOLD the box for `hold_frames` before releasing it, because a
-        detector that drops out for a third of a second would otherwise flash the mask off;
-      - before the first observation inside the span, extend the first box backwards, since a
-        moment that was shot-extended starts before anything was detected.
+    THE SPAN IS THE AUTHORITY, in both directions. Outside the observations the nearest box is held:
+    backwards to `start_frame`, forwards to `end_frame`. Between two observations the box is
+    interpolated linearly, so the mask glides rather than stepping.
+
+    THIS USED TO BE ASYMMETRIC AND IT LEFT NUDITY ON SCREEN. The backward extension ran unbounded to
+    start_frame while the forward hold stopped 0.5 s after the last detection and then emitted
+    NOTHING for the rest of the span. On a shot-extended moment — where the span is deliberately the
+    whole shot because a detection anywhere in a shot means the subject is present throughout, and the
+    detector's confidence is the only thing that came and went — that silently left the entire tail of
+    the shot unmasked. Nothing downstream could catch it either: build_track derives the track's own
+    end_frame from the LAST KEYFRAME, so the short track was internally consistent and mask QC probed
+    only the span the track claimed. The moment's approved span is what Adam approved, so covering all
+    of it is the whole job, and over-coverage is this pipeline's stated posture anyway.
+
+    `hold_frames` is gone rather than widened: with the span authoritative there is no frame left for
+    it to govern. `stride` is gone too — it was in the signature and never read.
 
     Returns [(frame, box)] with one entry per frame — the renderer reduces it to keyframes."""
     obs = sorted((int(f), tuple(b)) for f, b in (samples or []))
     if not obs:
         return []
     out = []
+    i = 0                       # moving index: a shot-extended moment at stride 1 can carry
+    n = len(obs)                # thousands of observations, and a rescan per frame was quadratic
     for frame in range(int(start_frame), int(end_frame)):
         if frame <= obs[0][0]:
             out.append((frame, obs[0][1]))
             continue
         if frame >= obs[-1][0]:
-            if frame - obs[-1][0] <= hold_frames:
-                out.append((frame, obs[-1][1]))
+            out.append((frame, obs[-1][1]))
             continue
-        lo = max(o for o in obs if o[0] <= frame)
-        hi = min(o for o in obs if o[0] > frame)
+        while i + 1 < n and obs[i + 1][0] <= frame:
+            i += 1
+        lo, hi = obs[i], obs[i + 1]
         span = hi[0] - lo[0]
         t = 0.0 if span <= 0 else (frame - lo[0]) / float(span)
         out.append((frame, tuple(a + t * (b - a) for a, b in zip(lo[1], hi[1]))))
@@ -229,9 +242,6 @@ def build_track(moment, samples, rate, stride, pad_fraction=PAD_FRACTION):
     subject become one box before anything is smoothed toward a point between them), then smooth,
     then densify, then pad and enforce the minimum LAST — padding before smoothing would let the
     smoother pull a padded edge back inside the subject."""
-    r = timing.parse_rate(rate)
-    hold = int(round(float(r) * HOLD_SECONDS)) if r else 12
-
     merged = []
     prev = None
     for frame, boxes in sorted((int(f), list(bs)) for f, bs in (samples or [])):
@@ -242,7 +252,7 @@ def build_track(moment, samples, rate, stride, pad_fraction=PAD_FRACTION):
         prev = smooth(prev, box)
         merged.append((frame, prev))
 
-    dense = densify(merged, moment["start_frame"], moment["end_frame"], stride, hold)
+    dense = densify(merged, moment["start_frame"], moment["end_frame"])
     dense = [(f, enforce_min(pad(b, pad_fraction))) for f, b in dense]
 
     escalate, why = should_escalate(dense)

@@ -146,6 +146,17 @@ def carry_over(tracks, segment_start):
         if int(t["start_frame"]) >= segment_start or int(t["end_frame"]) <= segment_start:
             continue
         keys = t.get("keyframes") or []
+        if not keys:
+            # A BLACKOUT HAS NO KEYFRAMES AND THAT IS NOT A REASON TO DROP IT. pass2.track_for emits
+            # exactly this shape — empty keyframes, escalated_to_blackout — for a reviewer's blackout
+            # and for a box approved where nothing localised. Requiring a keyframe to carry meant a
+            # blackout straddling a mid-shot split simply STOPPED at the split and the remainder of
+            # its span played unmasked. That is the worst case of all: a blackout is chosen precisely
+            # when the content is known to be there and could not be localised.
+            clone = dict(t)
+            clone["start_frame"] = segment_start
+            out.append(clone)
+            continue
         held = None
         for k in keys:
             if int(k["frame"]) <= segment_start:
