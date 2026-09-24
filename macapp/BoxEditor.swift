@@ -104,11 +104,15 @@ struct BoxEditor: View {
     private var canvas: some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
-                if let p = moment.review_assets?.representative, let img = NSImage(contentsOfFile: p) {
-                    Image(nsImage: img).resizable().aspectRatio(contentMode: .fit)
-                } else {
-                    Rectangle().fill(Color.white.opacity(0.05))
-                }
+                // Covered like everywhere else. Positioning a box obviously needs the frame, but
+                // OPENING this sheet is not the same as asking to see it — the sheet can be reached
+                // from a keystroke, and the whole point of the cover is that nothing film-derived
+                // appears without being asked for. Tap the cover, or press E.
+                FilmImage(path: moment.review_assets?.representative,
+                          revealed: store.mayShow(moment),
+                          height: nil,
+                          contentMode: .fit,
+                          onReveal: { store.reveal(moment) })
                 let r = rect(in: geo.size)
                 Rectangle()
                     .strokeBorder(DS.steelBright, lineWidth: 1.5)

@@ -25,6 +25,7 @@ swiftc \
   "$ROOT/macapp/Models.swift" \
   "$ROOT/macapp/Store.swift" \
   "$ROOT/macapp/Design.swift" \
+  "$ROOT/macapp/Reveal.swift" \
   "$ROOT/macapp/AddFilmSheet.swift" \
   "$ROOT/macapp/CalibrationCard.swift" \
   "$ROOT/macapp/CoverageStrip.swift" \

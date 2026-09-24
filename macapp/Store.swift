@@ -22,6 +22,33 @@ final class AppStore: ObservableObject {
     // decision outright, but the tab still has to be knowable from where the keys are read.
     @Published var showLanguage = false
 
+    // MARK: cover state
+    //
+    // DELIBERATELY NOT PERSISTED. Every other preference in an app like this would reasonably be
+    // remembered, and remembering THIS one would defeat the only thing it is for: Adam asked for a
+    // cover "so I don't accidentally see a bunch of nudity when I immediately open the app", and a
+    // stored `revealed = true` means the next launch does exactly that. So it is plain session state
+    // with a false default, and there is no code path that writes it to disk. If that ever feels
+    // inconvenient, the inconvenience IS the feature.
+    @Published var revealed = false
+
+    /// Cards revealed one at a time while the global state is still covered. Reviewing requires
+    /// seeing the frame, and needing to uncover the whole grid to judge one card would mean the
+    /// cover gets switched off and left off — which is the same as not having it.
+    @Published var revealedIDs: Set<String> = []
+
+    /// Whether this moment's frame may be drawn right now.
+    func mayShow(_ m: MomentDTO) -> Bool { revealed || revealedIDs.contains(m.identity) }
+
+    /// Global toggle. Covering again also drops every individual reveal, so "covered" means covered
+    /// rather than covered-except-the-eleven-you-opened-earlier.
+    func toggleReveal() {
+        revealed.toggle()
+        if !revealed { revealedIDs.removeAll() }
+    }
+
+    func reveal(_ m: MomentDTO) { revealedIDs.insert(m.identity) }
+
     // MARK: bulk selection state
     //
     // Held here, not in BulkBar, for the same reason the tab is: the bar is recreated whenever the

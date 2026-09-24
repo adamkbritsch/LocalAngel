@@ -43,6 +43,13 @@ struct FilmDTO: Decodable, Identifiable {
     }
 }
 
+/// Paths to FILM CONTENT. Every one of these is a picture of the thing the app exists to cover, so
+/// anything that renders one must go through `FilmImage` (or honour `AppStore.mayShow`) rather than
+/// loading it directly — that view is where the cover is enforced, by not reading the file at all.
+///
+/// Only `representative` is drawn today. `filmstrip` and `preview` are carried by the engine and
+/// displayed by nothing, and this codebase's recurring failure is a field that gets wired up months
+/// later by someone reading the DTO and not the rule — so the rule is written on the DTO.
 struct ReviewAssetsDTO: Decodable {
     var representative: String?
     var filmstrip: [String]?

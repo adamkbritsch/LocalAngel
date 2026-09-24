@@ -237,7 +237,7 @@ struct ReviewScreen: View {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 12)],
                                   spacing: 12) {
                             ForEach(Array(shown.enumerated()), id: \.element.identity) { idx, m in
-                                MomentCard(moment: m, focused: idx == store.cursor)
+                                MomentCard(moment: m, focused: idx == store.cursor, store: store)
                                     .id(idx)
                                     .onTapGesture { store.cursor = idx }
                             }
@@ -339,13 +339,20 @@ private struct DecisionPalette: View {
 struct MomentCard: View {
     let moment: MomentDTO
     let focused: Bool
+    @ObservedObject var store: AppStore
 
     private var decision: DecisionKind { DecisionKind.of(moment.decision) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .topTrailing) {
-                Thumb(path: moment.review_assets?.representative)
+                // The card stays fully WORKABLE while covered — label, severity, confidence and the
+                // decision glyph are metadata, not pixels — so a card can be judged and decided
+                // without uncovering it at all. Only the frame itself waits to be asked for.
+                FilmImage(path: moment.review_assets?.representative,
+                          revealed: store.mayShow(moment),
+                          caption: moment.text ?? moment.label,
+                          onReveal: { store.reveal(moment) })
                 Image(systemName: decision.glyph)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(decision.tone)
@@ -376,23 +383,6 @@ struct MomentCard: View {
     }
 }
 
-private struct Thumb: View {
-    let path: String?
-    var body: some View {
-        Group {
-            if let p = path, let img = NSImage(contentsOfFile: p) {
-                Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
-            } else {
-                Rectangle().fill(Color.white.opacity(0.05))
-                    .overlay(Image(systemName: "photo")
-                        .font(.system(size: 16)).foregroundStyle(DS.steelDim.opacity(0.5)))
-            }
-        }
-        .frame(height: 124)
-        .clipShape(RoundedRectangle(cornerRadius: DS.radiusControl, style: .continuous))
-    }
-}
-
 // MARK: - Root
 
 struct RootView: View {
@@ -410,6 +400,11 @@ struct RootView: View {
                 } else if store.state.visionary_held == true {
                     Pill(systemImage: "pause.circle", text: "Visionary held")
                 }
+                // In the title bar, not on the review screen: it answers "can this window show me
+                // nudity right now", which is a property of the WINDOW, and it has to be true
+                // wherever you are when you want to check it.
+                RevealToggle(revealed: store.revealed,
+                             individually: store.revealedIDs.count) { store.toggleReveal() }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -472,6 +467,9 @@ struct RootView: View {
         switch key {
         case "\u{F701}", "j": store.moveCursor(1, within: list.count)
         case "\u{F700}", "k": store.moveCursor(-1, within: list.count)
+        // `e` for eye. b/f/s/d/m/u are decisions and j/k move the cursor, so this is the only
+        // mnemonic letter left that cannot be confused with an action on a moment.
+        case "e": store.toggleReveal()
         default:
             guard let kind = DecisionKind.allCases.first(where: { $0.key == key }),
                   store.cursor < list.count else { return }
