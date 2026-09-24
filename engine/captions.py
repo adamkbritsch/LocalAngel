@@ -4,19 +4,26 @@ WHY, user-dictated 2026-09-23: "on the top of black boxes, in white text, explai
 blocked out (whether that's being blocked out via video or audio, or both); this should clarify plot
 stuff, not just saying 'breasts'".
 
-The second half is the hard half and it is not a rendering problem. A caption that says "breasts"
-tells a viewer what was hidden and nothing about what HAPPENED, which is the thing they actually lose
-when a scene goes black. Only a human who has seen the scene can write that, so:
+SEMI-SMART, user-dictated: "it should just say what's happening under the black box and if anything
+is muted what's muted". So the caption is composed from the evidence the pipeline already holds,
+written in plain words a viewer would use, and it never claims more than the evidence supports:
 
-  - a moment's own `caption` is used when it has one, verbatim, because that is the plot-aware
-    sentence somebody wrote;
-  - otherwise a MECHANICAL line is composed, which is honest about being mechanical: it says what was
-    removed and by which means, never what the scene was about.
+  - WHAT IS UNDER THE BOX comes from the detector's own labels, mapped out of their clinical spelling
+    — FEMALE_BREAST_EXPOSED becomes "bare chest", not "breasts" and certainly not the label. Several
+    labels on one subject collapse to the most revealing one, because a viewer wants to know the
+    degree, not the inventory.
+  - HOW MANY PEOPLE comes from counting the moments that share the shot. That is real evidence
+    already on the map and it is the difference between "nudity covered" and "two people, nudity
+    covered", which is most of what a viewer actually wants to know.
+  - WHAT WAS MUTED is named from the audio events that were actually heard — "gunshot muted", not
+    "audio muted" — because naming it is what lets someone tell an edit from a fault in their system.
 
-The mechanical fallback is deliberately not dressed up to look like the human version. A caption that
-appears to explain the plot and does not is worse than one that plainly says "nudity covered, gunshot
-muted" — the viewer can tell the difference between an edit and an explanation, and being lied to
-about which one they are reading is the failure worth avoiding.
+A LANGUAGE MUTE NEVER PRINTS THE WORD. Putting the swearword on screen in white text would defeat
+the entire point of muting it, and it is the one caption mistake that would be actively worse than no
+caption at all.
+
+A moment's own `caption` still wins when somebody has written one, because a human who watched the
+scene can always say it better. The composed line is what appears when nobody has.
 
 VERIFIED ON PIXELS 2026-09-23: driven from the same sendcmd script as the boxes, a captioned box
 measured 97.5% black with 1.4% near-white text inside it, appearing on exactly the intended frame and
@@ -54,6 +61,36 @@ CATEGORY_WORDS = {
     "language": "language",
 }
 
+# Detector labels in the words a viewer would use, ranked by how much they reveal. The rank is what
+# collapses several labels on one subject into one phrase: a moment carrying both a bare chest and
+# full nudity is described by the second, because the degree is the useful fact and the inventory is
+# not.
+LABEL_WORDS = (
+    (5, ("FEMALE_GENITALIA_EXPOSED", "MALE_GENITALIA_EXPOSED", "ANUS_EXPOSED"), "full nudity"),
+    (4, ("BUTTOCKS_EXPOSED",), "bare backside"),
+    (4, ("FEMALE_BREAST_EXPOSED",), "bare chest"),
+    (2, ("FEMALE_GENITALIA_COVERED", "ANUS_COVERED"), "partial nudity"),
+    (2, ("FEMALE_BREAST_COVERED", "BUTTOCKS_COVERED"), "partial nudity"),
+    (1, ("MALE_BREAST_EXPOSED",), "a bare chest"),
+)
+
+CONCEPT_WORDS = {"gore": "a graphic injury", "fighting": "fighting", "sexual_act": "a sex scene"}
+
+COUNT_WORDS = {2: "two people", 3: "three people", 4: "four people"}
+
+
+def label_phrase(labels):
+    """PURE. The most revealing plain-words phrase among these detector labels, or None.
+
+    Most revealing, not all of them: "bare chest and partial nudity and a bare backside" is an
+    inventory, and nobody reads an inventory off a black box in the two seconds they have."""
+    best = None
+    for rank, names, phrase in LABEL_WORDS:
+        if any(lb in names for lb in labels or ()):
+            if best is None or rank > best[0]:
+                best = (rank, phrase)
+    return best[1] if best else None
+
 
 def font_path(candidates=None):
     """The first font that exists. None if there is none, which the caller must treat as "no caption"
@@ -78,33 +115,67 @@ def escape(text):
     return "'%s'" % s
 
 
-def mechanical(moment, muted_seconds=0.0):
-    """PURE. What was removed and how, when nobody has written a caption.
+def describe(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1):
+    """PURE. What is under the box and what was muted, composed from the evidence on the map.
 
-    Says nothing about the plot on purpose. A line that looks like an explanation and is not is worse
-    than one that plainly admits to being an edit."""
+    Never claims more than the evidence supports, and never prints a muted word."""
     category = moment.get("category")
-    word = CATEGORY_WORDS.get(category, category or "content")
     decision = moment.get("decision") or moment.get("suggested_decision")
+
+    if category == "language":
+        # The whole point of muting it is that it is not heard. Printing it would be worse than
+        # saying nothing at all.
+        return "A word muted"
+
+    labels = [moment.get("label")] + list(moment.get("also") or [])
+    subject = CONCEPT_WORDS.get(moment.get("label")) or label_phrase(labels) \
+        or CATEGORY_WORDS.get(category, category or "content")
+
+    # Only for nudity. "Two people, a sex scene" reads badly, and for a graphic injury or a fight
+    # the count is not the fact anybody wants — how many people are in a fight is not why the picture
+    # went black.
+    people = COUNT_WORDS.get(int(peers_in_shot or 1)) if category == "nudity" else None
+    if people:
+        subject = "%s, %s" % (people, subject)
+
     if decision == "blackout":
-        how = "%s — picture blacked out" % word
+        line = "%s — picture blacked out" % subject
     elif decision == "black_box":
-        how = "%s covered" % word
-    elif decision in ("mute", "bleep"):
-        return "language muted"
+        line = "%s covered" % subject
     else:
-        how = word
-    if muted_seconds and muted_seconds > 0.05:
-        how += "; %.0fs of sound muted" % muted_seconds
-    return how[0].upper() + how[1:]
+        line = subject
+
+    named = [n for n in (muted_events or []) if n]
+    if named:
+        # Name it: that is what lets somebody tell an edit from a fault in their own system.
+        line += "; %s muted" % " and ".join(n.lower() for n in named[:2])
+    elif muted_seconds and muted_seconds > 0.05:
+        line += "; %.0fs of sound muted" % muted_seconds
+    return line[0].upper() + line[1:]
 
 
-def caption_for(moment, muted_seconds=0.0):
-    """PURE. (text, source). `source` is "written" or "mechanical", so the UI can show which."""
+# Kept under the old name so nothing that imported it breaks; `describe` is the real one.
+mechanical = describe
+
+
+def caption_for(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1):
+    """PURE. (text, source). `source` is "written" or "composed", so the UI can show which."""
     written = (moment.get("caption") or "").strip()
     if written:
         return written, "written"
-    return mechanical(moment, muted_seconds), "mechanical"
+    return describe(moment, muted_seconds, muted_events, peers_in_shot), "composed"
+
+
+def peers_in_shot(moment, moments):
+    """PURE. How many approved visual moments share this one's shot — i.e. how many subjects.
+
+    Real evidence already on the map, and the difference between "nudity covered" and "two people,
+    nudity covered", which is most of what a viewer wants to know."""
+    shot = moment.get("shot_id")
+    if shot is None:
+        return 1
+    return max(1, sum(1 for m in moments or []
+                      if m.get("shot_id") == shot and m.get("category") != "language"))
 
 
 def font_size(frame_height, box_height_px=None):
@@ -145,20 +216,25 @@ def build_text_chain(slots, font, frame_height):
     return ",".join(parts)
 
 
-def commands_for(slot, moment, box_px, frame_height, muted_seconds=0.0):
+def commands_for(slot, moment, box_px, frame_height, muted_seconds=0.0,
+                 muted_events=None, peers=1):
     """PURE. [(what, value)] pairs for one moment's caption, to append to its sendcmd entry.
 
     Returned as pairs rather than a string so the mask builder can interleave them with its own box
     commands at the same timestamp — the caption and the box it sits on must appear on the same frame,
     and two entries at the same time are two chances to drift."""
     name = "drawtext@" + (TEXT_LABEL % slot)
-    text, _source = caption_for(moment, muted_seconds)
+    text, _source = caption_for(moment, muted_seconds, muted_events, peers)
     size = font_size(frame_height, box_px[3] if box_px else None)
     x, y = position(box_px or (0, 0, int(frame_height), 0), size)
+    # The x/y VALUES are expressions and the centring one contains a comma — sendcmd's own command
+    # separator — so they are quoted exactly like the text is. Without this the graph failed to
+    # initialise with "No command specified in interval #0, command #8", which is a long way from
+    # naming a comma (caught by rendering at 4K, 2026-09-23).
     return [("%s text" % name, escape(text)),
             ("%s fontsize" % name, str(size)),
-            ("%s x" % name, x),
-            ("%s y" % name, y),
+            ("%s x" % name, "'%s'" % x),
+            ("%s y" % name, "'%s'" % y),
             ("%s alpha" % name, "1")]
 
 

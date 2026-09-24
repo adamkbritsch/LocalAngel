@@ -15,36 +15,86 @@ class TextSourceTests(unittest.TestCase):
         self.assertEqual(text, "Hank finds the letter and burns it")
         self.assertEqual(source, "written")
 
-    def test_the_fallback_says_what_was_removed_not_what_happened(self):
-        """A line that looks like an explanation and is not is worse than one that plainly admits to
-        being an edit."""
-        text, source = captions.caption_for({"category": "nudity", "decision": "black_box"})
-        self.assertEqual(text, "Nudity covered")
-        self.assertEqual(source, "mechanical")
+    def test_it_says_what_is_under_the_box_in_plain_words(self):
+        text, source = captions.caption_for(
+            {"category": "nudity", "decision": "black_box", "label": "FEMALE_BREAST_EXPOSED"})
+        self.assertEqual(text, "Bare chest covered")
+        self.assertEqual(source, "composed")
 
     def test_a_blackout_says_the_picture_went(self):
-        text, _s = captions.caption_for({"category": "violence", "decision": "blackout"})
+        text, _s = captions.caption_for({"category": "violence", "decision": "blackout",
+                                         "label": "gore"})
         self.assertIn("picture blacked out", text)
 
-    def test_audio_removal_is_named_too(self):
-        """The request was explicit: say whether it was blocked via video, audio, or both."""
-        text, _s = captions.caption_for({"category": "violence", "decision": "blackout"}, 2.4)
-        self.assertIn("sound muted", text)
+    def test_the_muted_thing_is_NAMED_not_just_counted(self):
+        """Naming it is what lets somebody tell an edit from a fault in their own system."""
+        text, _s = captions.caption_for({"category": "violence", "decision": "blackout",
+                                         "label": "gore"}, 2.4, ["Gunshot"])
+        self.assertIn("gunshot muted", text)
+        self.assertNotIn("2s of sound", text)
 
-    def test_a_language_moment_says_muted(self):
-        text, _s = captions.caption_for({"category": "language", "decision": "mute"})
-        self.assertEqual(text, "language muted")
+    def test_an_unnamed_mute_falls_back_to_a_duration(self):
+        text, _s = captions.caption_for({"category": "sexual", "decision": "blackout",
+                                         "label": "sexual_act"}, 18.0)
+        self.assertIn("18s of sound muted", text)
 
-    def test_categories_read_as_words_not_label_names(self):
+    def test_a_language_mute_NEVER_PRINTS_THE_WORD(self):
+        """Putting the swearword on screen in white text defeats the entire point of muting it, and
+        is the one caption mistake that would be worse than no caption at all."""
+        text, _s = captions.caption_for({"category": "language", "decision": "mute",
+                                         "label": "profanity", "text": "damn"})
+        self.assertNotIn("damn", text.lower())
+        self.assertEqual(text, "A word muted")
+
+    def test_several_labels_collapse_to_the_most_revealing_one(self):
+        """An inventory is not what anybody reads off a black box in the two seconds they have."""
+        text, _s = captions.caption_for(
+            {"category": "nudity", "decision": "blackout", "label": "FEMALE_BREAST_EXPOSED",
+             "also": ["FEMALE_GENITALIA_EXPOSED", "BELLY_EXPOSED"]})
+        self.assertIn("full nudity", text.lower())
+        self.assertNotIn("bare chest", text.lower())
+
+    def test_the_people_count_comes_from_moments_sharing_the_shot(self):
+        text, _s = captions.caption_for(
+            {"category": "nudity", "decision": "black_box", "label": "FEMALE_BREAST_EXPOSED"},
+            peers_in_shot=2)
+        self.assertTrue(text.startswith("Two people,"))
+
+    def test_the_count_is_omitted_where_it_reads_badly(self):
+        """"Two people, a sex scene" is worse English than no count, and for a fight the number of
+        people is not why the picture went black."""
+        for cat, label in (("sexual", "sexual_act"), ("violence", "fighting")):
+            text, _s = captions.caption_for({"category": cat, "decision": "blackout",
+                                             "label": label}, peers_in_shot=3)
+            self.assertNotIn("three people", text.lower())
+
+    def test_no_label_name_ever_reaches_the_screen(self):
         """A viewer is not reading FEMALE_BREAST_EXPOSED."""
-        text, _s = captions.caption_for({"category": "sexual", "decision": "blackout"})
-        self.assertIn("sex scene", text)
-        self.assertNotIn("_", text)
+        for label in ("FEMALE_BREAST_EXPOSED", "BUTTOCKS_EXPOSED", "MALE_GENITALIA_EXPOSED"):
+            text, _s = captions.caption_for({"category": "nudity", "decision": "black_box",
+                                             "label": label})
+            self.assertNotIn("_", text)
+            self.assertEqual(text, text.replace(label, ""))
+
+    def test_peers_in_shot_counts_only_visual_moments(self):
+        ms = [{"shot_id": 4, "category": "nudity"}, {"shot_id": 4, "category": "nudity"},
+              {"shot_id": 4, "category": "language"}, {"shot_id": 9, "category": "nudity"}]
+        self.assertEqual(captions.peers_in_shot({"shot_id": 4}, ms), 2)
+
+    def test_a_moment_with_no_shot_counts_as_one(self):
+        self.assertEqual(captions.peers_in_shot({"shot_id": None}, []), 1)
+
+    def test_a_written_caption_still_wins(self):
+        text, source = captions.caption_for(
+            {"category": "nudity", "decision": "black_box", "label": "FEMALE_BREAST_EXPOSED",
+             "caption": "Hank finds the letter"})
+        self.assertEqual(source, "written")
+        self.assertEqual(text, "Hank finds the letter")
 
     def test_an_empty_written_caption_falls_back(self):
         text, source = captions.caption_for({"category": "nudity", "decision": "black_box",
-                                             "caption": "   "})
-        self.assertEqual(source, "mechanical")
+                                             "label": "FEMALE_BREAST_EXPOSED", "caption": "   "})
+        self.assertEqual(source, "composed")
 
 
 class EscapeTests(unittest.TestCase):
@@ -115,6 +165,17 @@ class ChainTests(unittest.TestCase):
         self.assertIn("drawtext@t0 text", keys)
         self.assertIn("drawtext@t0 alpha", keys)
         self.assertIn("drawtext@t0 x", keys)
+
+    def test_expression_values_are_quoted_because_they_contain_commas(self):
+        """The centring expression contains a comma, which is sendcmd's own command separator. The
+        graph failed to initialise with "No command specified in interval #0, command #8" — a long
+        way from naming a comma."""
+        cmds = dict(captions.commands_for(0, {"category": "nudity", "decision": "black_box",
+                                              "label": "FEMALE_BREAST_EXPOSED"},
+                                          (100, 200, 800, 300), 2160))
+        x = cmds["drawtext@t0 x"]
+        self.assertTrue(x.startswith("'") and x.endswith("'"), x)
+        self.assertIn(",", x)
 
     def test_the_caption_hides_with_its_box(self):
         self.assertEqual(captions.hide_commands(0), [("drawtext@t0 alpha", "0")])
