@@ -40,6 +40,7 @@ import sys
 import time
 
 import batch
+import channels
 import maskqc
 import masks
 import pairing
@@ -725,9 +726,34 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             report["paired_mutes"] = pair_notes
             _say("audio: %d mute(s) earned by a mask — %s"
                  % (len(paired), "; ".join(pair_notes[:3])))
+
+        # PER SPEAKER, which is what Adam asked for and what the renderer was not doing: "all mutes
+        # should be speaker based, no mute should mute every single speaker, just the source that
+        # the sound comes from". build_audio_command has supported channel_mutes since the day it
+        # was written; pass2 called it without them, so every mute took the whole mix and the
+        # measured 10.6 dB dialogue lead in the centre channel bought nothing.
+        astream = (probe.audio_streams(j) or [])[aidx] if aidx < len(probe.audio_streams(j)) else {}
+        layout = astream.get("channel_layout")
+        nch = astream.get("channels")
+        targets, isolated, note = channels.dialogue_channels(layout, nch)
+        channel_mutes = None
+        if targets:
+            channel_mutes = dict((c, list(spans)) for c in targets)
+            report["audio_channels"] = {"layout": layout, "muted": list(targets),
+                                        "isolated": isolated, "note": note}
+            _say("audio: muting %s — %s" % (", ".join(targets), note))
+        else:
+            # No speaker can be isolated. The whole-track fallback still runs, because a mute that
+            # does not happen is worse than one that takes the music with it — but it is REPORTED,
+            # since Adam asked for the opposite and is entitled to know when he did not get it.
+            report["audio_channels"] = {"layout": layout, "muted": [], "isolated": False,
+                                        "note": note}
+            _say("audio: %s — falling back to muting the whole mix" % note)
         audio_path = os.path.join(out_dir, "audio.eac3")
         r = subprocess.run(render.build_audio_command(versions.FFMPEG, source, aidx, spans,
-                                                      audio_path, rate),
+                                                      audio_path, rate, layout=layout,
+                                                      channel_mutes=channel_mutes,
+                                                      source_channels=nch),
                            capture_output=True, text=True)
         if r.returncode != 0:
             return None, {"error": "audio encode failed: %s" % (r.stderr or "").strip()[:300]}

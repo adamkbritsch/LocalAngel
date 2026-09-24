@@ -771,3 +771,46 @@ class PairedMuteTests(unittest.TestCase):
         src = inspect.getsource(pass2.run)
         self.assertIn("paired_mute_spans", src)
         self.assertLess(src.index("paired_mute_spans"), src.index("build_audio_command"))
+
+
+class PerSpeakerMuteTests(unittest.TestCase):
+    """"All mutes should be speaker based, no mute should mute every single speaker, just the source
+    that the sound comes from." build_audio_command had supported channel_mutes since the day it was
+    written; pass2 called it without them, so every mute took the whole mix."""
+
+    def test_the_renderer_asks_for_channel_mutes_at_all(self):
+        import inspect
+        src = inspect.getsource(pass2.run)
+        self.assertIn("dialogue_channels", src)
+        self.assertIn("channel_mutes=channel_mutes", src)
+
+    def test_a_surround_mix_mutes_only_the_centre(self):
+        import channels
+        for layout, n in (("5.1(side)", 6), ("7.1", 8), ("5.1", 6)):
+            targets, isolated, _note = channels.dialogue_channels(layout, n)
+            self.assertEqual(targets, ("FC",), layout)
+            self.assertTrue(isolated, layout)
+
+    def test_stereo_cannot_isolate_and_says_so(self):
+        """A stereo film loses its music under a dialogue mute, and the caller records that rather
+        than discovering it later."""
+        import channels
+        targets, isolated, note = channels.dialogue_channels("stereo", 2)
+        self.assertEqual(targets, ("FL", "FR"))
+        self.assertFalse(isolated)
+        self.assertIn("no centre channel", note)
+
+    def test_an_unknown_layout_falls_back_rather_than_muting_nothing(self):
+        """A mute that does not happen is worse than one that takes the music with it — but the
+        fallback is reported, because Adam asked for the opposite and is entitled to know."""
+        import channels
+        targets, isolated, note = channels.dialogue_channels(None, None)
+        self.assertEqual(targets, ())
+        self.assertIn("cannot mute by speaker", note)
+        import inspect
+        src = inspect.getsource(pass2.run)
+        self.assertIn("falling back to muting the whole mix", src)
+
+    def test_the_report_records_which_speakers_were_silenced(self):
+        import inspect
+        self.assertIn("audio_channels", inspect.getsource(pass2.run))
