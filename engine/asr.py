@@ -16,6 +16,8 @@ import json
 import os
 import subprocess
 
+import cancel
+import procs
 import timing
 import versions
 
@@ -224,8 +226,11 @@ def over_long_words(words, cap=MAX_WORD_CS):
 
 
 def transcribe(wav, out_prefix, model=DEFAULT_MODEL, whisper=WHISPER,
-               language="en", threads=None, timeout=None):
+               language="en", threads=None, timeout=None, abort=None):
     """Run whisper.cpp. Returns (words, reason); words is None on failure.
+
+    `abort` is a threading.Event; a cancelled transcription reports cancel.REASON so the caller can
+    tell "this film left the queue" from "whisper refused this audio".
 
     Fails loudly when the DTW timestamps are missing rather than returning untimed words that
     would silently produce wrong mute ranges."""
@@ -233,9 +238,11 @@ def transcribe(wav, out_prefix, model=DEFAULT_MODEL, whisper=WHISPER,
         return None, "whisper model not found at %s" % model
     cmd = build_transcribe_command(whisper, model, wav, out_prefix, language, threads=threads)
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        r = procs.run_capture(cmd, timeout=timeout, abort=abort)
     except (subprocess.SubprocessError, OSError) as e:
         return None, "whisper failed to start: %s" % e
+    if r.aborted:
+        return None, cancel.REASON
     if r.returncode != 0:
         return None, "whisper failed: " + "\n".join((r.stderr or "").splitlines()[-4:])
     path = out_prefix + ".json"

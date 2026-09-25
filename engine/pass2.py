@@ -40,11 +40,13 @@ import sys
 import time
 
 import batch
+import cancel
 import channels
 import maskqc
 import masks
 import pairing
 import probe
+import procs
 import render
 import segmap
 import shots as shots_mod
@@ -416,7 +418,8 @@ def ensure_segdir(path, identity):
     return path, False
 
 
-def slice_rpu(rpu, a, b, total, out_path, dovi_tool=versions.DOVI_TOOL, cfg_path=None):
+def slice_rpu(rpu, a, b, total, out_path, dovi_tool=versions.DOVI_TOOL, cfg_path=None,
+              abort=None):
     """The RPU for frames [a, b) only. (ok, reason).
 
     Each segment is fed its OWN slice so x265 interleaves exactly the right payloads — that is what
@@ -429,8 +432,10 @@ def slice_rpu(rpu, a, b, total, out_path, dovi_tool=versions.DOVI_TOOL, cfg_path
     cfg_path = cfg_path or (out_path + ".json")
     with open(cfg_path, "w") as f:
         json.dump(cfg, f)
-    r = subprocess.run([dovi_tool, "editor", "-i", rpu, "-j", cfg_path, "-o", out_path],
-                       capture_output=True, text=True)
+    r = procs.run_capture([dovi_tool, "editor", "-i", rpu, "-j", cfg_path, "-o", out_path],
+                          abort=abort)
+    if r.aborted:
+        return False, cancel.REASON
     if r.returncode != 0 or not os.path.exists(out_path):
         return False, "dovi_tool editor failed: %s" % (r.stderr or "").strip()[:300]
     n = render.rpu_frame_count(out_path, dovi_tool)
@@ -440,7 +445,7 @@ def slice_rpu(rpu, a, b, total, out_path, dovi_tool=versions.DOVI_TOOL, cfg_path
 
 
 def encode_segment(source, a, b, seg_rpu, out_hevc, rate, mask_filter,
-                   master_display, max_cll, cap_mbps=VIDEO_CAP_MBPS):
+                   master_display, max_cll, cap_mbps=VIDEO_CAP_MBPS, abort=None):
     """Decode [a, b) with the mask painted in, straight into x265. (ok, reason).
 
     The pipe is the whole point: ffmpeg's libx265 wrapper is never invoked, so `-dolbyvision 1`'s
@@ -455,10 +460,24 @@ def encode_segment(source, a, b, seg_rpu, out_hevc, rate, mask_filter,
     p2 = subprocess.Popen(enc, stdin=p1.stdout, stdout=subprocess.DEVNULL,
                           stderr=subprocess.PIPE)
     p1.stdout.close()
-    _o, e2 = p2.communicate()
-    e1 = p1.stderr.read()
-    p1.stderr.close()
-    p1.wait()
+    # THE READER FIRST. Killing x265 makes the decode fail on EPIPE at once; killing the decode
+    # first leaves x265 grinding through whatever it has already buffered. Safe to kill mid-segment
+    # at all only because the encode writes `.part` and resume keys on the FINAL name with a
+    # frame-count verify — so a half-written segment is invisible to the next attempt.
+    stop = procs.watchdog([p2, p1], abort)
+    try:
+        _o, e2 = p2.communicate()
+        e1 = p1.stderr.read()
+        p1.stderr.close()
+        p1.wait()
+    finally:
+        stop()
+    if cancel.stopped(abort):
+        try:
+            os.unlink(part)
+        except OSError:
+            pass
+        return False, cancel.REASON
     if p2.returncode != 0:
         return False, "x265 failed: %s" % (e2 or b"").decode("utf-8", "replace").strip()[:300]
     if p1.returncode != 0:
@@ -472,7 +491,7 @@ def encode_segment(source, a, b, seg_rpu, out_hevc, rate, mask_filter,
     return True, "%d frames" % n
 
 
-def copy_segment(source, a, b, out_hevc, rate):
+def copy_segment(source, a, b, out_hevc, rate, abort=None):
     """Hand [a, b) through as the source's own packets. (ok, reason).
 
     `a` must be a source keyframe; the planner guarantees it and the frame count verifies it. The
@@ -482,7 +501,13 @@ def copy_segment(source, a, b, out_hevc, rate):
     cmd = render.build_seg_copy_command(versions.FFMPEG, source,
                                         timing.copy_seek_seconds(a, rate) if a > 0 else None,
                                         b - a, part)
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = procs.run_capture(cmd, abort=abort)
+    if r.aborted:
+        try:
+            os.unlink(part)
+        except OSError:
+            pass
+        return False, cancel.REASON
     if r.returncode != 0 or not os.path.exists(part):
         return False, "copy failed: %s" % (r.stderr or "").strip()[:300]
     n = render.hevc_frame_count(part)
@@ -513,9 +538,16 @@ def concat_segments(paths, out_path):
 # ---- the driver ---------------------------------------------------------------------------
 
 def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
-        upload_to=None, allow_copy=True):
-    """Render one approved film. Returns (out_path, report). out_path is None on any failure."""
+        upload_to=None, allow_copy=True, abort=None):
+    """Render one approved film. Returns (out_path, report). out_path is None on any failure.
+
+    `abort` is a threading.Event meaning "this film left the queue". Checked before each stage and
+    handed to every child, so a cancellation lands in under a second rather than at the end of a
+    five-minute segment. A cancelled render reports `{"cancelled": True}` and leaves the segment
+    directory exactly as resume expects to find it — no gate is bypassed and nothing is shipped."""
     t_start = time.time()
+    if cancel.stopped(abort):
+        return None, {"error": cancel.REASON, "cancelled": True}
     report = {"map": map_path, "source": source, "stages": {}}
 
     ok, why = probe.require_local(source)
@@ -642,9 +674,10 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             part = rpu + ".part"
             # Atomic: a truncated rpu.bin is reused verbatim by resume and yields wrong DV slices for
             # every segment after the truncation point, silently.
-            r = subprocess.run(render.build_rpu_extract_command(versions.DOVI_TOOL, source, part,
-                                                                rpu_mode),
-                               capture_output=True, text=True)
+            r = procs.run_capture(render.build_rpu_extract_command(versions.DOVI_TOOL, source, part,
+                                                                   rpu_mode), abort=abort)
+            if r.aborted:
+                return None, {"error": cancel.REASON, "cancelled": True}
             if r.returncode != 0 or not os.path.exists(part):
                 return None, {"error": "RPU extract failed: %s" % (r.stderr or "").strip()[:300]}
             os.replace(part, rpu)
@@ -717,6 +750,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     t0, _load0 = time.time(), batch.load_average()
     seg_paths = []
     for i, (kind, a, b) in enumerate(plan):
+        if cancel.stopped(abort):
+            return None, {"error": cancel.REASON, "cancelled": True}
         seg_hevc = os.path.join(segdir, "seg%04d.hevc" % i)
         seg_paths.append(seg_hevc)
         if os.path.exists(seg_hevc) and render.hevc_frame_count(seg_hevc) == b - a:
@@ -724,8 +759,10 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             continue
         st = time.time()
         if kind == "copy":
-            ok, why = copy_segment(source, a, b, seg_hevc, rate)
+            ok, why = copy_segment(source, a, b, seg_hevc, rate, abort=abort)
             if not ok:
+                if cancel.stopped(abort):
+                    return None, {"error": cancel.REASON, "cancelled": True}
                 return None, {"error": "segment %d (copy): %s" % (i, why)}
             _say("  seg %d/%d copy   [%d,%d) %d frames untouched, %.1fs" %
                  (i + 1, len(plan), a, b, b - a, time.time() - st))
@@ -735,8 +772,10 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         seg_rpu = None
         if rpu:
             seg_rpu = os.path.join(segdir, "seg%04d.rpu" % i)
-            ok, why = slice_rpu(rpu, a, b, rpu_frames, seg_rpu)
+            ok, why = slice_rpu(rpu, a, b, rpu_frames, seg_rpu, abort=abort)
             if not ok:
+                if cancel.stopped(abort):
+                    return None, {"error": cancel.REASON, "cancelled": True}
                 return None, {"error": "segment %d RPU: %s" % (i, why)}
         script = os.path.join(segdir, "seg%04d.sendcmd" % i)
         # The moments go in as well as the tracks, because the caption is composed from the
@@ -747,8 +786,10 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             track_list, active, rate, a, b, script,
             moments=approved_visual(sm), frame_height=int(active[1]))
         ok, why = encode_segment(source, a, b, seg_rpu, seg_hevc, rate, mask_filter,
-                                 master_display, max_cll)
+                                 master_display, max_cll, abort=abort)
         if not ok:
+            if cancel.stopped(abort):
+                return None, {"error": cancel.REASON, "cancelled": True}
             return None, {"error": "segment %d: %s" % (i, why)}
         _say("  seg %d/%d encode [%d,%d) %d frames, %d mask command(s), %.0fs" %
              (i + 1, len(plan), a, b, b - a, len(cmds), time.time() - st))
@@ -805,11 +846,12 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                                         "note": note}
             _say("audio: %s — falling back to muting the whole mix" % note)
         audio_path = os.path.join(out_dir, "audio.eac3")
-        r = subprocess.run(render.build_audio_command(versions.FFMPEG, source, aidx, spans,
-                                                      audio_path, rate, layout=layout,
-                                                      channel_mutes=channel_mutes,
-                                                      source_channels=nch),
-                           capture_output=True, text=True)
+        r = procs.run_capture(render.build_audio_command(versions.FFMPEG, source, aidx, spans,
+                                                        audio_path, rate, layout=layout,
+                                                        channel_mutes=channel_mutes,
+                                                        source_channels=nch), abort=abort)
+        if r.aborted:
+            return None, {"error": cancel.REASON, "cancelled": True}
         if r.returncode != 0:
             return None, {"error": "audio encode failed: %s" % (r.stderr or "").strip()[:300]}
         # Gate the encoded track BEFORE muxing, on its duration rather than its exit code — the exit
@@ -842,7 +884,9 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     out_name = render.edition_name(sm["source_name"], sm.get("tier") or "PG")
     out_path = os.path.join(out_dir, out_name)
     cmd = render.build_mux_command(versions.MKVMERGE, bl, audio_path, out_path, fps=None)
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = procs.run_capture(cmd, abort=abort)
+    if r.aborted:
+        return None, {"error": cancel.REASON, "cancelled": True}
     if r.returncode not in (0, 1) or not os.path.exists(out_path):
         return None, {"error": "mux failed: %s" % (r.stdout or r.stderr or "").strip()[:300]}
     if r.returncode == 1:

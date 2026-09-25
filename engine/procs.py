@@ -1,0 +1,124 @@
+"""Interruptible subprocess helpers. The only reason this module exists is that `subprocess.run`
+cannot be interrupted.
+
+THE STAGES THAT TAKE THE TIME ARE ALL SUBPROCESSES. A Pass 1 is a 30 GB download, one ffmpeg decode
+of forty minutes, whisper.cpp, and four inference workers — and every one of them was launched in a
+way that gave the caller no handle on it. `subprocess.run` blocks until the child exits or its
+timeout expires, so a film removed from the queue one minute into its scan kept the machine for the
+remaining thirty-nine and then wrote a segment map for a film that no longer existed. Nothing here
+changes what the children do; it only keeps a handle on them and polls a flag while they work.
+
+TERMINATE, THEN KILL. ffmpeg and whisper.cpp both write files; SIGTERM lets them close what they
+have open, and the outputs are discarded on cancellation anyway. SIGKILL follows after GRACE_SECONDS
+so a child that ignores SIGTERM cannot hold the supervisor thread.
+
+NO PROCESS GROUPS. Every child spawned here is a single process that forks nothing — ffmpeg,
+whisper.cpp, and a Python worker whose parallelism is threads — so killing the pid is killing the
+work. Putting them in their own session would make the kill broader than the thing being cancelled.
+"""
+
+import subprocess
+import threading
+import time
+
+# How often a blocked wait comes up for air to look at the abort flag. 0.25 s is imperceptible next
+# to the stages this interrupts and costs nothing measurable.
+POLL_SECONDS = 0.25
+# How long a child gets between SIGTERM and SIGKILL.
+GRACE_SECONDS = 5.0
+
+
+class Result(object):
+    """What `run_capture` returns. Shaped like subprocess.CompletedProcess plus `aborted`."""
+
+    def __init__(self, returncode, stdout, stderr, aborted=False):
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+        self.aborted = aborted
+
+
+def terminate(p, grace=GRACE_SECONDS):
+    """SIGTERM, then SIGKILL if it is still there. Safe to call on an already-dead process."""
+    if p.poll() is not None:
+        return False
+    try:
+        p.terminate()
+    except OSError:
+        return False
+    try:
+        p.wait(timeout=grace)
+    except subprocess.TimeoutExpired:
+        try:
+            p.kill()
+        except OSError:
+            pass
+        try:
+            p.wait(timeout=grace)
+        except subprocess.TimeoutExpired:
+            pass
+    return True
+
+
+def run_capture(cmd, timeout=None, abort=None, poll=POLL_SECONDS, grace=GRACE_SECONDS):
+    """subprocess.run(capture_output=True, text=True), but it watches `abort` while it waits.
+
+    Raises subprocess.TimeoutExpired on timeout, exactly as subprocess.run does, so callers that
+    catch SubprocessError keep working unchanged. On abort it returns a Result with aborted=True
+    rather than raising: cancellation is an expected outcome, not a failure to report.
+
+    Retrying `communicate` after TimeoutExpired is documented not to lose output, which is what makes
+    the poll loop safe on a child that writes megabytes to stderr."""
+    try:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    except (OSError, ValueError) as e:
+        raise subprocess.SubprocessError("could not start %r: %s" % (cmd[:1], e))
+    deadline = None if timeout is None else time.monotonic() + timeout
+    while True:
+        try:
+            out, err = p.communicate(timeout=poll)
+            return Result(p.returncode, out or "", err or "", aborted=False)
+        except subprocess.TimeoutExpired:
+            if abort is not None and abort.is_set():
+                terminate(p, grace)
+                out, err = p.communicate()
+                return Result(p.returncode, out or "", err or "", aborted=True)
+            if deadline is not None and time.monotonic() >= deadline:
+                terminate(p, grace)
+                p.communicate()
+                raise subprocess.TimeoutExpired(cmd, timeout)
+
+
+def watchdog(p, abort, poll=POLL_SECONDS, grace=GRACE_SECONDS):
+    """Kill `p` when `abort` sets. Returns stop() — call it once the process is done.
+
+    `p` may be one process or several. Pass 2's encode is a pipe pair — ffmpeg decoding into x265 —
+    and killing only one end leaves the other blocked on a pipe that will never move again. They are
+    killed in the order given, so pass the READER first: x265 dying makes ffmpeg fail on EPIPE
+    immediately, where the reverse order leaves x265 waiting out its input buffer.
+
+    For the streaming workers, which are read line by line and cannot use run_capture. A watchdog
+    rather than a check per line because the line cadence is the thing being cancelled: a worker
+    prints progress every fifty frames, so a check-per-line would take as long to notice as fifty
+    frames of inference, and a worker stalled before its first line would never notice at all."""
+    done = threading.Event()
+    kids = list(p) if isinstance(p, (list, tuple)) else [p]
+
+    def _watch():
+        while not done.is_set():
+            if abort is not None and abort.is_set():
+                for k in kids:
+                    terminate(k, grace)
+                return
+            done.wait(poll)
+
+    if abort is None:
+        return lambda: None
+    t = threading.Thread(target=_watch, name="procs-watchdog", daemon=True)
+    t.start()
+
+    def stop():
+        done.set()
+        t.join(grace)
+
+    return stop

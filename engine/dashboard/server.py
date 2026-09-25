@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import bulk  # noqa: E402
 import calibration  # noqa: E402
+import cancel  # noqa: E402
 import coverage  # noqa: E402
 import propagate  # noqa: E402
 import runners  # noqa: E402
@@ -245,6 +246,29 @@ def remove_film(wl, fingerprint, remote_path):
     if archived:
         return True, awhy, False
     return False, "not queued, and no map to archive", False
+
+
+def cancel_in_flight(remote_path, source_name=None, supervisor=None):
+    """Stop a pass running on this film. (cancelled, reason).
+
+    REMOVING A FILM HAS TO STOP THE WORK ON IT (user-dictated 2026-09-24). Taking the row out of the
+    queue used to leave the pass running to completion: the download finished, the scan spent forty
+    minutes on a film nobody wanted, and then wrote a segment map that reappeared in the queue as a
+    row with no work list entry — which is where the orphan rows came from.
+
+    IDENTIFIED BY PATH, AND BY BASENAME AS A FALLBACK. The token is keyed on the remote path, which
+    is what the supervisor is holding; a map-derived row has no remote path at all, so its file name
+    is matched against the path the supervisor says it is working on. Nothing is guessed — if neither
+    matches, nothing is cancelled and the reason says so."""
+    ok, why = cancel.cancel(remote_path)
+    if ok:
+        return True, why
+    current = getattr(supervisor, "current", None) if supervisor else None
+    if current and source_name:
+        running = current[1] if len(current) > 1 else None
+        if running and os.path.basename(running) == source_name:
+            return cancel.cancel(running)
+    return False, why
 
 
 def build_state(selected=None):
@@ -780,9 +804,15 @@ class Handler(BaseHTTPRequestHandler):
                     ok, why = worklist.add(wl, (body.get("remote_path") or "").strip(),
                                            body.get("tier") or "PG")
                 elif action == "remove":
+                    rpath = (body.get("remote_path") or "").strip() or None
                     ok, why, _touched = remove_film(
-                        wl, (body.get("fingerprint") or "").strip() or None,
-                        (body.get("remote_path") or "").strip() or None)
+                        wl, (body.get("fingerprint") or "").strip() or None, rpath)
+                    if ok:
+                        stopped, swhy = cancel_in_flight(
+                            rpath, (body.get("source_name") or "").strip() or None,
+                            _SUP.get("supervisor"))
+                        if stopped:
+                            why = "%s; %s" % (why, swhy)
                 elif action == "tier":
                     ok, why = worklist.set_tier(wl, (body.get("remote_path") or "").strip(),
                                                 body.get("tier") or "PG")

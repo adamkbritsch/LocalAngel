@@ -8,6 +8,9 @@ import os
 import re
 import subprocess
 
+import cancel
+import procs
+
 WORKER_PY = os.path.expanduser("~/discretion/worker/.venv/bin/python")
 RUN_DETECT = os.path.expanduser("~/discretion/worker/lib/run_detect.py")
 RUN_EMBED = os.path.expanduser("~/discretion/worker/lib/run_embed.py")
@@ -67,22 +70,37 @@ def parse_marker(line):
 
 
 def run_detect(frames_dir, out_json, stride, size=None, cpu=False, on_progress=None, timeout=None,
-               detail_dir=None, person_limit=None):
-    """(ok, reason). Streams the worker's markers so the UI can show progress live."""
+               detail_dir=None, person_limit=None, abort=None):
+    """(ok, reason). Streams the worker's markers so the UI can show progress live.
+
+    `abort` is watched by a thread rather than checked per line. Detection is the longest stage of a
+    scan and prints progress only every fiftieth frame, so a check between lines would take as long
+    to notice a cancellation as fifty frames of inference — and a worker still loading its models has
+    printed nothing at all yet.
+
+    THE CANCELLED CHECK COMES BEFORE THE RETURN CODE. A killed child exits -15, which reads exactly
+    like a crashed one; reporting it as "worker exited -15" would mark a film failed for having been
+    removed."""
     cmd = build_detect_command(frames_dir, out_json, stride, size, cpu,
                               detail_dir=detail_dir, person_limit=person_limit)
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     except OSError as e:
         return False, "worker failed to start: %s" % e
+    stop = procs.watchdog(p, abort)
     err = None
-    for line in p.stdout:
-        kind, value = parse_marker(line)
-        if kind == "progress" and on_progress:
-            on_progress(value[0], value[1])
-        elif kind == "error":
-            err = value
-    p.wait(timeout=timeout)
+    try:
+        for line in p.stdout:
+            kind, value = parse_marker(line)
+            if kind == "progress" and on_progress:
+                on_progress(value[0], value[1])
+            elif kind == "error":
+                err = value
+        p.wait(timeout=timeout)
+    finally:
+        stop()
+    if cancel.stopped(abort):
+        return False, cancel.REASON
     if err:
         return False, err
     if p.returncode != 0:
@@ -101,7 +119,7 @@ def build_embed_command(frames_dir, out_npz, revision=2, python=WORKER_PY, scrip
             "--revision", str(int(revision))]
 
 
-def run_embed(frames_dir, out_npz, revision=2, on_progress=None, timeout=None):
+def run_embed(frames_dir, out_npz, revision=2, on_progress=None, timeout=None, abort=None):
     """(ok, reason). Runs the embedding worker as a subprocess, same seam as run_detect."""
     cmd = build_embed_command(frames_dir, out_npz, revision)
     try:
@@ -109,16 +127,22 @@ def run_embed(frames_dir, out_npz, revision=2, on_progress=None, timeout=None):
                              bufsize=1)
     except OSError as e:
         return False, "could not start the embedding worker: %s" % e
+    stop = procs.watchdog(p, abort)
     last_err, produced = None, None
-    for line in p.stdout:
-        kind, payload = parse_marker(line)
-        if kind == "progress" and on_progress:
-            on_progress(*payload)
-        elif kind == "embeddings":
-            produced = payload
-        elif kind == "error":
-            last_err = payload
-    p.wait(timeout=timeout)
+    try:
+        for line in p.stdout:
+            kind, payload = parse_marker(line)
+            if kind == "progress" and on_progress:
+                on_progress(*payload)
+            elif kind == "embeddings":
+                produced = payload
+            elif kind == "error":
+                last_err = payload
+        p.wait(timeout=timeout)
+    finally:
+        stop()
+    if cancel.stopped(abort):
+        return False, cancel.REASON
     if p.returncode != 0 or not produced:
         return False, last_err or "embedding worker exited %s" % p.returncode
     return True, produced
@@ -135,7 +159,8 @@ def build_audio_command(wav, model, out_npz, window=2.0, hop=1.0, python=WORKER_
             "--window", str(window), "--hop", str(hop)]
 
 
-def run_audio(wav, model, out_npz, window=2.0, hop=1.0, on_progress=None, timeout=None):
+def run_audio(wav, model, out_npz, window=2.0, hop=1.0, on_progress=None, timeout=None,
+              abort=None):
     """(ok, reason). Runs the audio event worker as a subprocess."""
     try:
         p = subprocess.Popen(build_audio_command(wav, model, out_npz, window, hop),
@@ -143,16 +168,22 @@ def run_audio(wav, model, out_npz, window=2.0, hop=1.0, on_progress=None, timeou
                              bufsize=1)
     except OSError as e:
         return False, "could not start the audio worker: %s" % e
+    stop = procs.watchdog(p, abort)
     last_err, produced = None, None
-    for line in p.stdout:
-        kind, payload = parse_marker(line)
-        if kind == "progress" and on_progress:
-            on_progress(*payload)
-        elif kind == "audio_events":
-            produced = payload
-        elif kind == "error":
-            last_err = payload
-    p.wait(timeout=timeout)
+    try:
+        for line in p.stdout:
+            kind, payload = parse_marker(line)
+            if kind == "progress" and on_progress:
+                on_progress(*payload)
+            elif kind == "audio_events":
+                produced = payload
+            elif kind == "error":
+                last_err = payload
+        p.wait(timeout=timeout)
+    finally:
+        stop()
+    if cancel.stopped(abort):
+        return False, cancel.REASON
     if p.returncode != 0 or not produced:
         return False, last_err or "audio worker exited %s" % p.returncode
     return True, produced
@@ -171,7 +202,8 @@ def build_faces_command(frames_dir, cast_json, model, out_json, only=None,
     return cmd
 
 
-def run_faces(frames_dir, cast_json, model, out_json, only=None, on_progress=None, timeout=None):
+def run_faces(frames_dir, cast_json, model, out_json, only=None, on_progress=None,
+              timeout=None, abort=None):
     """(ok, reason)."""
     try:
         p = subprocess.Popen(build_faces_command(frames_dir, cast_json, model, out_json, only),
@@ -179,16 +211,22 @@ def run_faces(frames_dir, cast_json, model, out_json, only=None, on_progress=Non
                              bufsize=1)
     except OSError as e:
         return False, "could not start the face worker: %s" % e
+    stop = procs.watchdog(p, abort)
     last_err, produced = None, None
-    for line in p.stdout:
-        kind, payload = parse_marker(line)
-        if kind == "progress" and on_progress:
-            on_progress(*payload)
-        elif kind == "faces":
-            produced = payload
-        elif kind == "error":
-            last_err = payload
-    p.wait(timeout=timeout)
+    try:
+        for line in p.stdout:
+            kind, payload = parse_marker(line)
+            if kind == "progress" and on_progress:
+                on_progress(*payload)
+            elif kind == "faces":
+                produced = payload
+            elif kind == "error":
+                last_err = payload
+        p.wait(timeout=timeout)
+    finally:
+        stop()
+    if cancel.stopped(abort):
+        return False, cancel.REASON
     if p.returncode != 0 or not produced:
         return False, last_err or "face worker exited %s" % p.returncode
     return True, produced

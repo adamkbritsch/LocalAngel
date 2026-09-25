@@ -278,12 +278,18 @@ final class AppStore: ObservableObject {
         var body: [String: Any] = ["action": "remove"]
         if let fp = film.fingerprint { body["fingerprint"] = fp }
         if let rp = film.remote_path { body["remote_path"] = rp }
+        // The file name as well, and only for cancellation: a map-derived row carries no remote path,
+        // so the name is the only thing the engine can match against the pass it is running.
+        if let sn = film.source_name { body["source_name"] = sn }
         guard body.count > 1 else { return }
         await post("/api/queue", body)
     }
 
     func setTier(_ film: FilmDTO, _ tier: String) async {
-        guard let p = film.source_name else { return }
+        // remote_path, NOT source_name — `worklist.set_tier` matches on the full NAS path, and
+        // sending a bare file name against it was the same mismatch that made the x do nothing.
+        // A map-derived row has no path and no work list entry to carry a tier, so it is left alone.
+        guard let p = film.remote_path else { return }
         await post("/api/queue", ["action": "tier", "remote_path": p, "tier": tier])
     }
 

@@ -21,6 +21,8 @@ import os
 import re
 import subprocess
 
+import cancel
+import procs
 import timing
 import versions
 
@@ -396,8 +398,14 @@ def sample_consistency(frames_dir, stride, rate=None, time_base=None):
 
 def extract(src, frames_dir, proxy_path, audio_path, rate, hdr, stride=None,
             audio_index=0, hwaccel=True, with_audio=True, ffmpeg=FFMPEG, timeout=None,
-            cuts_file=None, crop_file=None, pix_fmt="yuv420p10le", detail_dir=None):
-    """Run the single decode. Returns (ok, reason)."""
+            cuts_file=None, crop_file=None, pix_fmt="yuv420p10le", detail_dir=None,
+            abort=None):
+    """Run the single decode. Returns (ok, reason).
+
+    `abort` is a threading.Event. The decode is the longest uninterruptible thing in a scan — forty
+    minutes for a feature — so it is the one that most needs a handle on it when the film it belongs
+    to leaves the queue. A cancelled decode reports cancel.REASON, which the caller distinguishes
+    from a failure: nothing is wrong with the film, it simply is not wanted any more."""
     if stride is None:
         stride = timing.sample_stride(rate, TARGET_SAMPLE_FPS)
     if not stride:
@@ -410,9 +418,11 @@ def extract(src, frames_dir, proxy_path, audio_path, rate, hdr, stride=None,
                                 cuts_file=cuts_file, crop_file=crop_file, pix_fmt=pix_fmt,
                                 detail_dir=detail_dir)
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        r = procs.run_capture(cmd, timeout=timeout, abort=abort)
     except (subprocess.SubprocessError, OSError) as e:
         return False, "extract failed to start: %s" % e
+    if r.aborted:
+        return False, cancel.REASON
     if r.returncode != 0:
         tail = "\n".join((r.stderr or "").splitlines()[-6:])
         return False, "extract failed: %s" % tail

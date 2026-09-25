@@ -43,7 +43,7 @@ class Harness(unittest.TestCase):
         return wl
 
     def _sup(self, scan=None, render=None, download=True, **kw):
-        def _download(path, into):
+        def _download(path, into, abort=None):
             self.downloads.append(path)
             os.makedirs(into, exist_ok=True)
             local = os.path.join(into, os.path.basename(path))
@@ -51,12 +51,12 @@ class Harness(unittest.TestCase):
                 f.write("x" * 1024)
             return True, local, "downloaded"
 
-        def _scan(local, tier):
+        def _scan(local, tier, abort=None):
             self.scans.append((local, tier))
             sm = self._map("newfp", "awaiting_review")
             return sm, {"ok": True}
 
-        def _render(local, sm, remote_dir):
+        def _render(local, sm, remote_dir, abort=None):
             self.renders.append((local, sm["fingerprint"], remote_dir))
             return "/out/a {edition-Filtered PG}.mkv", {"ok": True}
 
@@ -114,7 +114,7 @@ class Pass1Tests(Harness):
     def test_a_failed_scan_records_the_reason_on_the_queue_item(self):
         self._map("f1", "unscanned")
         self._queue(("/Media/a.mkv", "f1", "PG"))
-        s = self._sup(scan=lambda local, tier: (None, {"error": "container declares 500/21"}))
+        s = self._sup(scan=lambda local, tier, abort=None: (None, {"error": "container declares 500/21"}))
         kind, detail = s.tick()
         self.assertEqual(kind, "pass1")
         self.assertIn("500/21", detail)
@@ -125,7 +125,8 @@ class Pass1Tests(Harness):
         self._map("f1", "unscanned")
         self._queue(("/Media/a.mkv", "f1", "PG"))
         s = self._sup()
-        s._download = lambda p, into: (False, os.path.join(into, "a.mkv"), "PARTIAL download")
+        s._download = lambda p, into, abort=None: (False, os.path.join(into, "a.mkv"),
+                                                   "PARTIAL download")
         kind, detail = s.tick()
         self.assertIn("PARTIAL", detail)
         self.assertEqual(self.scans, [])
@@ -133,7 +134,7 @@ class Pass1Tests(Harness):
     def test_the_lease_is_taken_and_always_released(self):
         self._map("f1", "unscanned")
         self._queue(("/Media/a.mkv", "f1", "PG"))
-        self._sup(scan=lambda l, t: (None, {"error": "boom"})).tick()
+        self._sup(scan=lambda l, t, abort=None: (None, {"error": "boom"})).tick()
         kinds = [k for k, _w in self.leases]
         self.assertEqual(kinds, ["take", "release"])
 
@@ -241,7 +242,7 @@ class CrashTests(Harness):
         self._map("f1", "unscanned")
         self._queue(("/Media/a.mkv", "f1", "PG"))
 
-        def boom(local, tier):
+        def boom(local, tier, abort=None):
             raise RuntimeError("videotoolbox surface exhausted")
         s = self._sup(scan=boom)
         kind, detail = s.tick()
@@ -253,7 +254,7 @@ class CrashTests(Harness):
     def test_the_traceback_is_kept_but_bounded(self):
         self._map("f1", "unscanned")
         self._queue(("/Media/a.mkv", "f1", "PG"))
-        s = self._sup(scan=lambda l, t: (_ for _ in ()).throw(ValueError("x")))
+        s = self._sup(scan=lambda l, t, abort=None: (_ for _ in ()).throw(ValueError("x")))
         s.tick()
         err = [d for k, d in self.events if k == "error"][0]
         self.assertIn("ValueError", err["error"])
@@ -269,7 +270,7 @@ class LeaseTests(Harness):
         self._queue(("/Media/a.mkv", "f1", "PG"))
         s = runners.Supervisor(state_dir=self.tmp, scratch=os.path.join(self.tmp, "scratch"),
                                download=None,
-                               scan=lambda l, t: (self._map("newfp", "awaiting_review"), {}),
+                               scan=lambda l, t, abort=None: (self._map("newfp", "awaiting_review"), {}),
                                render=None, now=lambda: "t", sleep=lambda s: None)
         self.assertEqual(s.tick()[0], "pass1")
 
@@ -343,7 +344,7 @@ class StateAdvanceTests(Pass2Tests):
         seen = {}
         s = self._sup()
 
-        def peek(source, sm, remote_dir):
+        def peek(source, sm, remote_dir, abort=None):
             seen["state"] = s.load_maps()["f1"]["state"]
             return "/Media/Movies/out.mkv", {}
 
@@ -355,7 +356,8 @@ class StateAdvanceTests(Pass2Tests):
         self._ready_map()
         self._queue(("/Media/Movies/a.mkv", "f1", "PG"))
         s = self._sup()
-        s._render = lambda source, sm, remote: (None, {"error": "refused: frame mismatch"})
+        s._render = lambda source, sm, remote, abort=None: (None,
+                                                           {"error": "refused: frame mismatch"})
         kind, _detail = s.tick()
         self.assertEqual(kind, "pass2")
         sm = s.load_maps()["f1"]
@@ -370,7 +372,7 @@ class StateAdvanceTests(Pass2Tests):
         re-scanned on every tick while the rest of the queue never got a turn."""
         self._queue(("/Media/a.mkv", None, "PG"))
         s = self._sup()
-        s._scan = lambda local, tier: (None, {"error": "unusable frame rate"})
+        s._scan = lambda local, tier, abort=None: (None, {"error": "unusable frame rate"})
         kind, _detail = s.tick()
         self.assertEqual(kind, "pass1")
         wl = s.load_list()
@@ -433,7 +435,7 @@ class MeasurementTests(Harness):
         return run
 
     def test_a_pass1_scan_writes_its_timings_without_being_asked(self):
-        def _scan(local, tier):
+        def _scan(local, tier, abort=None):
             sm = self._map("newfp", "awaiting_review")
             return sm, {"stages": {"extract": {"seconds": 610.0, "load_start": 2.0,
                                                "load_end": 3.0}}}
@@ -449,7 +451,7 @@ class MeasurementTests(Harness):
     def test_the_source_runtime_comes_from_the_map_so_the_rate_is_comparable(self):
         """Wall clock does not transfer between films of different length; seconds per source
         minute is the only figure that does."""
-        def _scan(local, tier):
+        def _scan(local, tier, abort=None):
             sm = self._map("newfp", "awaiting_review")      # duration_s is 100.0 -> 1.667 min
             return sm, {"stages": {"extract": {"seconds": 100.0, "load_start": 1.0,
                                                "load_end": 1.0}}}
@@ -463,7 +465,7 @@ class MeasurementTests(Harness):
 
     def test_a_FAILED_scan_is_still_measured(self):
         """A batch that only records successes reports itself as faster than it was."""
-        def _scan(local, tier):
+        def _scan(local, tier, abort=None):
             return None, {"error": "probe failed",
                           "stages": {"extract": {"seconds": 12.0, "error": "probe failed",
                                                  "load_start": 1.0, "load_end": 1.0}}}
@@ -483,7 +485,7 @@ class MeasurementTests(Harness):
         self._map("f1", "ready_for_pass_2", [m])
         self._queue(("/Media/a.mkv", "f1", "PG"))
 
-        def _render(local, sm, remote_dir):
+        def _render(local, sm, remote_dir, abort=None):
             return "/out/a.mkv", {"stages": {"render": {"seconds": 2400.0, "load_start": 2.0,
                                                         "load_end": 2.0}}}
         sup = self._sup(render=_render)
@@ -495,7 +497,7 @@ class MeasurementTests(Harness):
     def test_several_films_accumulate_into_ONE_batch_record(self):
         """The runner restarts whenever the app does, and a batch that reset on restart would report
         a five-film night as five one-film batches and lose every cross-film median."""
-        def _scan_a(local, tier):
+        def _scan_a(local, tier, abort=None):
             sm = self._map("fa", "awaiting_review")
             return sm, {"stages": {"extract": {"seconds": 100.0, "load_start": 1.0, "load_end": 1.0}}}
         self._map("f2", "unscanned")
@@ -513,7 +515,7 @@ class MeasurementTests(Harness):
     def test_a_broken_measurement_never_fails_the_film(self):
         """The numbers are for a table. Losing the table is not a reason to lose a render that
         already succeeded."""
-        def _scan(local, tier):
+        def _scan(local, tier, abort=None):
             sm = self._map("newfp", "awaiting_review")
             return sm, {"stages": {"extract": "not a dict at all"}}
         self._map("f2", "unscanned")

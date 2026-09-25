@@ -9,6 +9,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import cancel  # noqa: E402
 import segmap  # noqa: E402
 import server
 import worklist  # noqa: E402
@@ -73,6 +74,57 @@ class TestState(_Maps):
         with open(os.path.join(self.d, "bad.json"), "w") as f:
             f.write("{truncated")
         self.assertEqual(len(server.build_state()["queue"]), 1)
+
+
+class CancelInFlightTests(_Maps):
+    """Removal has to stop the work, not just hide the row (user-dictated 2026-09-24)."""
+
+    def tearDown(self):
+        for key, _set in cancel.active():
+            cancel.release(key)
+        _Maps.tearDown(self)
+
+    def test_the_pass_on_that_path_is_cancelled(self):
+        ev = cancel.token("/Media/Movies/a.mkv")
+        ok, why = server.cancel_in_flight("/Media/Movies/a.mkv")
+        self.assertTrue(ok, why)
+        self.assertTrue(ev.is_set())
+
+    def test_a_film_with_no_pass_running_reports_so_and_registers_nothing(self):
+        ok, why = server.cancel_in_flight("/Media/Movies/idle.mkv")
+        self.assertFalse(ok)
+        self.assertIn("nothing in flight", why)
+        self.assertEqual(cancel.active(), [])
+
+    def test_a_map_derived_row_is_matched_by_file_name(self):
+        """A row built from a segment map has no remote path at all — the file name is the only
+        thing the engine can match against the path the supervisor says it is working on."""
+        running = "/MediaVolume2/TV-Shows/Mad Men/s01e01.mkv"
+        ev = cancel.token(running)
+
+        class _Sup(object):
+            current = ("pass1", running)
+
+        ok, why = server.cancel_in_flight(None, "s01e01.mkv", _Sup())
+        self.assertTrue(ok, why)
+        self.assertTrue(ev.is_set())
+
+    def test_a_name_that_does_not_match_what_is_running_cancels_nothing(self):
+        ev = cancel.token("/Media/other.mkv")
+
+        class _Sup(object):
+            current = ("pass1", "/Media/other.mkv")
+
+        ok, _why = server.cancel_in_flight(None, "notit.mkv", _Sup())
+        self.assertFalse(ok)
+        self.assertFalse(ev.is_set(), "a near miss must never cancel the wrong film")
+
+    def test_an_idle_supervisor_is_handled(self):
+        class _Sup(object):
+            current = None
+
+        self.assertEqual(server.cancel_in_flight(None, "a.mkv", _Sup())[0], False)
+        self.assertEqual(server.cancel_in_flight(None, "a.mkv", None)[0], False)
 
 
 class RemoveFilmTests(_Maps):

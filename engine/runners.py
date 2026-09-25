@@ -23,12 +23,15 @@ at a time (user-dictated) and a 33 GB source cannot sit around waiting for a hum
 """
 
 import os
+import shutil
 import threading
 import time
 import traceback
 
 import batch
+import cancel
 import segmap
+import versions
 import worklist
 
 STATE_DIR = os.path.expanduser("~/.expurgate")
@@ -42,6 +45,11 @@ IDLE_SECONDS = 5.0
 BUSY_SECONDS = 1.0
 
 RUNNING_TO_QUEUED = {"pass1_running": "pass1_queued", "pass2_running": "pass2_queued"}
+
+# HALF THE LEASE TTL. One missed renewal then still leaves a whole TTL of slack before Visionary
+# resumes, and the TTL itself stays short — it is the only thing that stops a crashed Expurgate
+# wedging the upscaling queue, so it must not be lengthened to cover a long pass.
+LEASE_RENEW_SECONDS = versions.YIELD_LEASE_SECONDS * 0.5
 
 
 def _noop_lease(*_a, **_k):
@@ -85,22 +93,30 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
         stem = os.path.splitext(os.path.basename(source))[0]
         return os.path.join(scratch, "pass1", stem or "film")
 
-    def download(remote_path, local_dir):
+    def download(remote_path, local_dir, abort=None):
         import transfer
-        return transfer.download(remote_path, local_dir)
+        return transfer.download(remote_path, local_dir, abort=abort)
 
-    def scan(source, tier):
+    def scan(source, tier, abort=None):
         import pass1
-        sm, report = pass1.run(source, out_dir=_film_dir(source), tier=tier)
+        sm, report = pass1.run(source, out_dir=_film_dir(source), tier=tier, abort=abort)
+        if (report or {}).get("cancelled"):
+            # THE FRAMES GO WITH IT, and nothing else would ever take them. `_cleanup_source`
+            # deletes the downloaded film and only that; the extracted frames are deleted by no
+            # one, because every other path through here ends with a review that needs them. A
+            # cancelled 48-minute episode leaves 5,835 sampled frames plus 5,835 full-resolution
+            # detail frames — about a gigabyte — for a film nobody asked for.
+            shutil.rmtree(_film_dir(source), ignore_errors=True)
+            return None, report
         if sm is not None:
             segmap_mod.save(sm, segmap_mod.map_path(os.path.join(state_dir, "maps"),
                                                     sm["fingerprint"]))
         return sm, report
 
-    def render(source, sm, remote_dir):
+    def render(source, sm, remote_dir, abort=None):
         import pass2
         mpath = segmap_mod.map_path(os.path.join(state_dir, "maps"), sm["fingerprint"])
-        return pass2.run(mpath, source, upload_to=remote_dir)
+        return pass2.run(mpath, source, upload_to=remote_dir, abort=abort)
 
     # No pass1 upload function. The review assets stay in scratch, which _cleanup_source does not
     # touch — it deletes the 33 GB source and nothing else — so review works from the local copy.
@@ -114,7 +130,8 @@ class Supervisor(object):
     def __init__(self, state_dir=STATE_DIR, scratch=SCRATCH, download=None, upload=None,
                  batch_id=None,
                  scan=None, render=None, take_lease=None, release_lease=None, now=None,
-                 on_event=None, sleep=None, yield_to_visionary=True):
+                 on_event=None, sleep=None, yield_to_visionary=True,
+                 lease_renew_seconds=LEASE_RENEW_SECONDS):
         self.state_dir = state_dir
         self.scratch = scratch
         self._download = download
@@ -128,6 +145,7 @@ class Supervisor(object):
         self._now = now or (lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
         self._sleep = sleep or time.sleep
         self._on_event = on_event or (lambda kind, detail: None)
+        self._lease_renew_seconds = lease_renew_seconds
         self._thread = None
         self._stop = threading.Event()
         self._lock = threading.Lock()
@@ -195,6 +213,7 @@ class Supervisor(object):
             reset.append(fp)
         if reset:
             self._on_event("reconciled", {"reset": reset})
+        self.sweep_downloads()
         return reset
 
     # ---- one unit of work --------------------------------------------------------------------
@@ -259,10 +278,101 @@ class Supervisor(object):
                 i["note"] = (reason or "")[:300]
         self.save_list(wl)
 
+    def _still_queued(self, path):
+        """Is `path` still on the work list?
+
+        THE ONE WINDOW A TOKEN CANNOT COVER. `cancel.cancel` refuses to create a token for work that
+        has not announced itself — a set event left lying in the table would abort a re-add of the
+        same film weeks later — which leaves a removal that lands between `next_work` choosing a film
+        and `_run_pass1` taking its token with nothing to set. So the durable record is asked
+        directly, here and again after the download, which is the ten-minute gap where a person
+        actually notices they queued the wrong thing."""
+        if not path:
+            return True
+        wl = self.load_list()
+        return any(i.get("remote_path") == path for i in (wl.get("items") or []))
+
+    def _cancelled(self, kind, path):
+        """Report a pass that stopped because its film left the queue. NOT a failure.
+
+        Nothing is marked and nothing is retried: there is no item left to carry a failure and no
+        map to put a state on, because removal took both. The kind is returned truthy on purpose —
+        real work happened and was stopped, so `_loop` takes its short breath instead of reading
+        this as an idle tick."""
+        self._on_event("%s_cancelled" % kind, {"path": path})
+        return kind, "cancelled %s" % os.path.basename(path or "")
+
+    def sweep_downloads(self):
+        """Delete staged sources belonging to no queued film. Returns [(path, bytes)].
+
+        THE RESIDUE OF EVERY INTERRUPTION COLLECTS HERE. `_cleanup_source` runs in the `finally` of
+        a pass, so it covers a pass that ENDED — not a pass whose process ended. The app being
+        relaunched mid-download is the ordinary case rather than the exotic one, and on 2026-09-24 it
+        left 5.24 GB of a 31.65 GB episode in scratch/in with nothing in the system that would ever
+        remove it.
+
+        Matched by basename against the work list, and reconcile runs once before any work is taken,
+        so a film that is still queued keeps its partial download and the file a pass is about to
+        fetch can never be swept out from under it."""
+        d = os.path.join(self.scratch, "in")
+        if not os.path.isdir(d):
+            return []
+        keep = set()
+        for i in (self.load_list().get("items") or []):
+            p = i.get("remote_path")
+            if p:
+                keep.add(os.path.basename(p))
+        freed = []
+        for name in sorted(os.listdir(d)):
+            if name in keep:
+                continue
+            p = os.path.join(d, name)
+            if not os.path.isfile(p):
+                continue
+            try:
+                size = os.path.getsize(p)
+                os.unlink(p)
+                freed.append((p, size))
+            except OSError as e:
+                self._on_event("sweep_failed", {"path": p, "error": str(e)})
+        if freed:
+            self._on_event("swept", {"files": len(freed),
+                                     "freed_bytes": sum(s for _p, s in freed)})
+        return freed
+
     def _lease(self, why):
+        """Take the lease and KEEP it while the pass runs. Returns stop(), for the pass's `finally`.
+
+        TAKING IT ONCE WAS NEVER ENOUGH and the arithmetic said so from the start: the TTL is 900 s
+        and a Pass 1 is forty to ninety minutes, so Visionary resumed at the quarter mark and spent
+        the rest of the scan competing for the CPU the scan is bound by. Live-caught 2026-09-24 on
+        Mad Men S01E01 — the lease lapsed fifteen minutes in, x265 came back at 290% with Topaz's
+        ffmpeg at 165%, and the detection worker fell to 48% of one core with no sign in the app that
+        anything had changed.
+
+        A RENEWAL, NOT A LONGER TTL. The TTL is the only thing that keeps a crashed Expurgate from
+        wedging the upscaling queue, so it stays short and this keeps asking. The renewer is a daemon
+        thread and it is joined before the release, so it can never re-take a lease the pass has just
+        given back."""
         ok, detail = self._take_lease(why)
         self._on_event("lease", {"ok": ok, "detail": detail, "why": why})
-        return ok
+        if not ok or not self._lease_renew_seconds:
+            return lambda: None
+        done = threading.Event()
+
+        def _renew():
+            while not done.wait(self._lease_renew_seconds):
+                rok, rdetail = self._take_lease(why)
+                self._on_event("lease_renewed", {"ok": rok, "detail": rdetail, "why": why})
+
+        t = threading.Thread(target=_renew, name="expurgate-lease", daemon=True)
+        t.start()
+
+        def stop():
+            done.set()
+            t.join(5.0)
+
+        return stop
 
     def _batch_run(self):
         """The batch record this supervisor is measuring into, created on first use.
@@ -298,18 +408,37 @@ class Supervisor(object):
         """Download, scan, upload the review assets, delete the local source."""
         path = item["remote_path"]
         self._on_event("pass1_start", {"path": path})
-        self._lease("Pass 1 on %s" % os.path.basename(path))
+        # TAKEN BEFORE THE FIRST BYTE. The token is what a removal in the UI reaches; until it exists
+        # there is nothing for `cancel.cancel` to set, which is why the work list is re-read on the
+        # next line rather than trusted from `next_work`.
+        token = cancel.token(path)
+        stop_lease = self._lease("Pass 1 on %s" % os.path.basename(path))
         try:
+            if not self._still_queued(path):
+                return self._cancelled("pass1", path)
             local = None
             if self._download:
-                ok, local, why = self._download(path, os.path.join(self.scratch, "in"))
+                ok, local, why = self._download(path, os.path.join(self.scratch, "in"),
+                                                abort=token)
                 if not ok:
+                    if cancel.stopped(token) or not self._still_queued(path):
+                        return self._cancelled("pass1", path)
                     # Not marked failed and not reported as work: a download can fail for a reason
                     # that is gone by the next tick, and _loop's sleep is what keeps the retry from
                     # being a spin. A SCAN failure below is the engine refusing the film, which
                     # retrying cannot change.
                     return None, "download failed: %s" % why
-            sm, report = self._scan(local or path, item.get("tier") or "PG")
+            # ASKED AGAIN AFTER THE DOWNLOAD. Ten minutes passed; the abort event covers the transfer
+            # itself, and this covers a removal that landed in the moment between it finishing and
+            # the scan starting.
+            if cancel.stopped(token) or not self._still_queued(path):
+                return self._cancelled("pass1", path)
+            sm, report = self._scan(local or path, item.get("tier") or "PG", abort=token)
+            if (report or {}).get("cancelled"):
+                # BEFORE _measure. A cancelled scan's report holds the stages that happened to
+                # finish, and folding those into the batch record would put a fraction of a film into
+                # the medians the schedule is built from.
+                return self._cancelled("pass1", path)
             self._measure(os.path.basename(path), report, sm)
             if sm is None:
                 self._on_event("pass1_failed", {"path": path, "error": report.get("error")})
@@ -332,6 +461,8 @@ class Supervisor(object):
         finally:
             # The source goes NOW, not when the batch ends: the laptop holds one film at a time and a
             # 33 GB file cannot sit waiting for a human decision.
+            stop_lease()
+            cancel.release(path)
             self._cleanup_source(item)
             self._release_lease("Pass 1 finished")
 
@@ -350,13 +481,19 @@ class Supervisor(object):
             # segment map on disk each time.
             return None, "not ready: %s" % why
         self._on_event("pass2_start", {"path": path})
-        self._lease("Pass 2 on %s" % os.path.basename(path))
+        token = cancel.token(path)
+        stop_lease = self._lease("Pass 2 on %s" % os.path.basename(path))
         mpath = segmap.map_path(self._maps_dir(), fp)
         try:
+            if not self._still_queued(path):
+                return self._cancelled("pass2", path)
             local = None
             if self._download:
-                ok, local, dwhy = self._download(path, os.path.join(self.scratch, "in"))
+                ok, local, dwhy = self._download(path, os.path.join(self.scratch, "in"),
+                                                 abort=token)
                 if not ok:
+                    if cancel.stopped(token) or not self._still_queued(path):
+                        return self._cancelled("pass2", path)
                     # Left in ready_for_pass_2 on purpose: a download can fail for a reason that is
                     # gone by the next tick, and the sleep in _loop is what keeps a retry from being
                     # a spin. A RENDER failure below is the engine refusing the film, which retrying
@@ -365,12 +502,20 @@ class Supervisor(object):
             # PERSIST pass2_running BEFORE the render. Nothing used to write it, which made
             # reconcile() unreachable: the states it resets could not exist on disk, so a killed
             # render left a film that nothing would ever pick up or reset.
+            if cancel.stopped(token) or not self._still_queued(path):
+                return self._cancelled("pass2", path)
             for st in ("pass2_queued", "pass2_running"):
                 ok, swhy = segmap.set_state(sm, st)
                 if not ok:
                     return None, "state machine refused %s: %s" % (st, swhy)
             segmap.save(sm, mpath, self._now())
-            out, report = self._render(local or path, sm, os.path.dirname(path))
+            out, report = self._render(local or path, sm, os.path.dirname(path), abort=token)
+            if (report or {}).get("cancelled"):
+                # The map is left in pass2_running deliberately. Removal archived it, and an archived
+                # map is not listed; if it is ever restored, `reconcile` resets the running state on
+                # the next start and the resumable segment directory picks the render up where it
+                # stopped. Writing `failed` here would lose that.
+                return self._cancelled("pass2", path)
             self._measure(os.path.basename(path), report, sm)
             if not out:
                 self._on_event("pass2_failed", {"path": path, "error": report.get("error")})
@@ -389,6 +534,8 @@ class Supervisor(object):
             self._on_event("pass2_done", {"path": path, "output": out})
             return "pass2", "rendered %s" % os.path.basename(out)
         finally:
+            stop_lease()
+            cancel.release(path)
             self._cleanup_source(item)
             self._release_lease("Pass 2 finished")
 

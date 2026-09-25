@@ -21,6 +21,7 @@ import asr
 import assets
 import audioset
 import batch
+import cancel
 import calibration
 import cast
 import concepts
@@ -41,15 +42,33 @@ SCRATCH = os.path.expanduser("~/expurgate-scratch")
 TARGET_FPS = 2.0
 
 
+def _cancelled():
+    """PURE. What every stage returns when the film left the queue mid-scan.
+
+    A DISTINCT OUTCOME, NOT A FAILURE, and the distinction is the whole point of the key. A
+    cancelled scan must not mark the film failed (there is nothing wrong with it), must not leave a
+    segment map (the supervisor would then list a film nobody asked for — that is where the orphan
+    map rows in the queue came from), and must not be retried on the next tick. `error` is filled in
+    as well so the existing callers that only read that key still print something true."""
+    return None, {"error": cancel.REASON, "cancelled": True}
+
+
 def _say(msg):
     print(msg, flush=True)
 
 
 def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=False,
         target_fps=TARGET_FPS, skip_probe=False, embed_revision=2, skip_faces=False,
-        no_calibration=False, persons=True, person_limit=None):
-    """Scan one film. Returns (segmap_dict, report_dict)."""
+        no_calibration=False, persons=True, person_limit=None, abort=None):
+    """Scan one film. Returns (segmap_dict, report_dict).
+
+    `abort` is a threading.Event that means "this film has left the queue; stop". It is checked at
+    every stage boundary and handed to every child process, because the stages are tens of minutes
+    long and a check only between them would still hold the machine for one whole decode. A
+    cancelled scan returns `{"cancelled": True}` — see `_cancelled`."""
     t_start = time.time()
+    if cancel.stopped(abort):
+        return _cancelled()
     ok, why = probe.require_local(source)
     if not ok:
         return None, {"error": why}
@@ -126,7 +145,9 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     ok, why = frames_mod.extract(source, fdir, proxy, wav, rate, hdr, stride=stride,
                                  audio_index=aidx or 0, with_audio=aidx is not None,
                                  cuts_file=cuts_file, crop_file=crop_file,
-                                 pix_fmt=vs.get("pix_fmt"), detail_dir=ddir)
+                                 pix_fmt=vs.get("pix_fmt"), detail_dir=ddir, abort=abort)
+    if cancel.stopped(abort):
+        return _cancelled()
     if not ok:
         return None, {"error": why}
     consistent, cwhy = frames_mod.sample_consistency(fdir, stride, rate, tb)
@@ -194,9 +215,13 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     new_moments = []
 
     # --- language ---------------------------------------------------------------------------
+    if cancel.stopped(abort):
+        return _cancelled()
     if not skip_asr and aidx is not None and os.path.exists(wav):
         t0, _load0 = time.time(), batch.load_average()
-        words, why = asr.transcribe(wav, os.path.join(out_dir, "transcript"))
+        words, why = asr.transcribe(wav, os.path.join(out_dir, "transcript"), abort=abort)
+        if cancel.stopped(abort):
+            return _cancelled()
         if words is None:
             _say("asr: FAILED — %s" % why)
             report["stages"]["asr"] = {"error": why}
@@ -214,6 +239,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         _say("asr: skipped (%s)" % ("no audio track" if aidx is None else "--skip-asr"))
 
     # --- nudity ------------------------------------------------------------------------------
+    if cancel.stopped(abort):
+        return _cancelled()
     if not skip_detect:
         ok, why = models.verify("nudenet-640m")
         if not ok:
@@ -222,7 +249,9 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         djson = os.path.join(out_dir, "detections.json")
         ok, why = worker.run_detect(fdir, djson, stride, size=size,
                                     on_progress=lambda d, t: None,
-                                    detail_dir=ddir, person_limit=person_limit)
+                                    detail_dir=ddir, person_limit=person_limit, abort=abort)
+        if cancel.stopped(abort):
+            return _cancelled()
         if not ok:
             return None, {"error": "detection failed: %s" % why}
         with open(djson) as f:
@@ -264,7 +293,9 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         if vetoes:
             npz = os.path.join(out_dir, "embeddings.npz")
             eok, ewhy = (True, npz) if os.path.exists(npz) else \
-                worker.run_embed(fdir, npz, embed_revision)
+                worker.run_embed(fdir, npz, embed_revision, abort=abort)
+            if cancel.stopped(abort):
+                return _cancelled()
             if not eok:
                 _say("veto: embedding failed (%s) — suggestions left as the detector had them" % ewhy)
             else:
@@ -289,6 +320,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
              (len(dets), len(vis), time.time() - t0))
 
     # --- audio events, for the concepts whose visual half needs corroboration -----------------
+    if cancel.stopped(abort):
+        return _cancelled()
     audio_matrix = None
     if not skip_probe and aidx is not None and os.path.exists(wav):
         ok, cwhy = models.verify("ced-base")
@@ -298,7 +331,9 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         else:
             t0, _load0 = time.time(), batch.load_average()
             enpz = os.path.join(out_dir, "audio_events.npz")
-            ok, ewhy = worker.run_audio(wav, models.model_path("ced-base"), enpz)
+            ok, ewhy = worker.run_audio(wav, models.model_path("ced-base"), enpz, abort=abort)
+            if cancel.stopped(abort):
+                return _cancelled()
             if not ok:
                 _say("audio: FAILED — %s" % ewhy)
                 report["stages"]["audio_events"] = {"error": ewhy}
@@ -312,6 +347,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                                                              time.time() - t0))
 
     # --- violence and sexual content, only if a probe has been trained and proven -------------
+    if cancel.stopped(abort):
+        return _cancelled()
     # Nothing here runs on a film unless a head exists for the concept AND that head cleared the AUC
     # floor when it was trained (train_probe refuses to save one that did not). An untrained concept
     # contributes nothing rather than guessing, which is the only honest default: the published
@@ -326,7 +363,9 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         else:
             t0, _load0 = time.time(), batch.load_average()
             npz = os.path.join(out_dir, "embeddings.npz")
-            ok, why = worker.run_embed(fdir, npz, embed_revision)
+            ok, why = worker.run_embed(fdir, npz, embed_revision, abort=abort)
+            if cancel.stopped(abort):
+                return _cancelled()
             if not ok:
                 _say("probes: embedding FAILED — %s" % why)
                 report["stages"]["probes"] = {"error": why}
@@ -368,6 +407,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                                               time.time() - t0))
 
     # --- who is under the box ------------------------------------------------------------------
+    if cancel.stopped(abort):
+        return _cancelled()
     # Only the frames that belong to a moment, never the whole film: identification is ~1.3 s a frame
     # on CPU, and a film's worth of it would be an hour spent on faces nobody will read. The result
     # goes ON THE MAP, because Pass 2 renders from the map and the source alone.
@@ -388,7 +429,9 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                 want = sorted({int(x) for m in new_moments for x in (m.get("frames") or [])})
                 fj = os.path.join(out_dir, "faces.json")
                 ok, why = worker.run_faces(fdir, cj, models.model_path("arcface-r100"), fj,
-                                           only=want or None)
+                                           only=want or None, abort=abort)
+                if cancel.stopped(abort):
+                    return _cancelled()
                 if not ok:
                     _say("faces: FAILED — %s" % why)
                     report["stages"]["faces"] = {"error": why}
@@ -428,6 +471,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                             time.time() - t0))
 
     # --- assemble, assets, save ---------------------------------------------------------------
+    if cancel.stopped(abort):
+        return _cancelled()
     t0, _load0 = time.time(), batch.load_average()
     adir = os.path.join(out_dir, "assets")
     built = []
