@@ -699,12 +699,19 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
 
     segdir, reused = ensure_segdir(os.path.join(out_dir, "segments"),
                                    manifest_identity(sm, total_frames, rpu_frames, plan))
-    master_display, max_cll, md_from_source = render.source_mastering(source)
+    # A PROBE FAILURE IS A STAGE FAILURE, not a fallback. It used to substitute a fabricated 1000-nit
+    # BT.2020 mastering display, so a film graded at 4000 nits whose probe timed out shipped telling
+    # every display to tone-map a grade it had never been given — a degraded success, which this
+    # pipeline does not have. (None, None, "") is different and is fine: the source carries no static
+    # metadata, so neither does the output.
+    master_display, max_cll, md_why = render.source_mastering(source)
+    if md_why:
+        return None, {"error": md_why}
     _say("plan: %d segment(s)%s — %d frames copied untouched (%.1f%%), %d re-encoded; "
          "cap %d Mbps, master-display %s, max-cll %s" %
          (len(plan), " (resuming)" if reused else "", copied,
           100.0 * copied / total_frames, total_frames - copied, VIDEO_CAP_MBPS,
-          "read from source" if md_from_source else "FALLBACK (source carries none)",
+          master_display or "none (the source carries none, so neither will the output)",
           max_cll or "none"))
 
     t0, _load0 = time.time(), batch.load_average()
@@ -843,7 +850,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         # text is recorded either way rather than swallowed.
         report["mux_warnings"] = (r.stdout or "").strip()[-500:]
 
-    ok, why = render.verify_output(out_path, total_frames, rpu_frames, expect_dv=has_dv)
+    ok, why = render.verify_output(out_path, total_frames, rpu_frames, expect_dv=has_dv,
+                                  expect_mastering=master_display is not None)
     if not ok:
         os.unlink(out_path)
         return None, {"error": "output rejected: %s (shipped nothing)" % why}

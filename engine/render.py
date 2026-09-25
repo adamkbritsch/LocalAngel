@@ -43,7 +43,41 @@ MKVMERGE = versions.MKVMERGE
 X265_PRESET = "fast"
 X265_CRF = 16
 AUDIO_BITRATE = "640k"          # E-AC3, the one filtered track (user-dictated)
-FALLBACK_MASTER_DISPLAY = "G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1)"
+
+# FALLBACK_MASTER_DISPLAY IS GONE, and the reason is the gate this module already enforces on Dolby
+# Vision. It held "G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1)" — BT.2020
+# primaries, D65 white, 1000 nits — and build_x265_command passed it whenever the source carried no
+# mastering display of its own.
+#
+# THE OUTPUT WAS INTERNALLY INCONSISTENT, which is worse than either alternative. A filtered edition is
+# part re-encoded and part copied: encode_segment ran x265 and got the fabricated block, while
+# copy_segment passes the source bitstream through byte for byte and got whatever the source had, which
+# on such a film is nothing. So one file carried two different claims about how it was graded,
+# depending on which minutes of it were masked, and which claim reached a player first depended on
+# whether the film happened to open on a moment.
+#
+# AND THE CLAIM WAS NOT HARMLESS. A mastering display block is tone-mapping guidance: telling a display
+# the content peaks at 1000 nits when the master was graded at 4000 makes it map to the wrong curve,
+# and the picture comes out visibly different from the source. The promise of this project is the film
+# with regions covered, not the film regraded.
+#
+# verify_output has refused exactly this shape of lie since it was written — "a file that arrived
+# without an RPU and leaves declaring 8.1 would tell every player to look for an enhancement that is
+# not there" — and build_x265_command's own comment refuses `--dolby-vision-profile` without an RPU on
+# the same grounds. One line below the fabrication, `--max-cll` was already doing the right thing: it
+# is passed only when content_light_to_x265 read one off the source. Two adjacent lines, two policies.
+# Now there is one: what the source asserted, the output asserts, and nothing else.
+#
+# WHAT IT COSTS, stated plainly. A source with no mastering display produces an output with no
+# mastering display, so a player that tone-maps better with ST2086 present gets the same treatment it
+# already gave the original file — which is the only definition of "unchanged" that holds. If Dolby's
+# profile 8.1 specification requires ST2086 in the base layer (I have not been able to verify this, and
+# it is the one thing that would argue for fabricating), then a source lacking it was already
+# non-conformant, the answer is to REFUSE such a source at the gate rather than to invent its grade,
+# and today's mixed state is still worse than either. The alternative of re-encoding every copy segment
+# to make the fabrication uniform costs the whole copy optimisation: measured 2026-09-23, 0.09 s to
+# copy 1,440 frames of 4K DV against 183 s to re-encode them, so hours per film to make a metadata
+# block consistent with itself.
 
 
 # ---- pure command builders -------------------------------------------------------------
@@ -134,8 +168,16 @@ def build_x265_command(x265, rpu, out_hevc, cap_mbps, master_display=None, max_c
     if rpu:
         cmd += ["--dolby-vision-profile", "8.1", "--dolby-vision-rpu", rpu]
     cmd += ["--range", "limited", "--colorprim", "bt2020",
-            "--transfer", "smpte2084", "--colormatrix", "bt2020nc",
-            "--master-display", master_display or FALLBACK_MASTER_DISPLAY]
+            "--transfer", "smpte2084", "--colormatrix", "bt2020nc"]
+    # BOTH STATIC METADATA BLOCKS ARE PASSED ONLY IF THE SOURCE CARRIED THEM. --max-cll always was;
+    # --master-display used to fall back to a fabricated 1000-nit BT.2020 block, which made the
+    # re-encoded minutes of a film claim a grade its copied minutes did not. See the note on
+    # FALLBACK_MASTER_DISPLAY above. The colour signalling on the line above is NOT the same thing and
+    # stays unconditional: primaries, transfer and matrix describe the pixels this encoder is writing,
+    # which are PQ BT.2020 because that is what it was told to write. A mastering display describes the
+    # monitor the film was graded on, which this pipeline cannot know and must not guess.
+    if master_display:
+        cmd += ["--master-display", master_display]
     if max_cll:
         cmd += ["--max-cll", max_cll]
     return cmd
@@ -239,9 +281,11 @@ def _frac_num(value, denom):
 def mastering_to_x265(side_data):
     """PURE. ffprobe's "Mastering display metadata" -> x265's --master-display string, or None.
 
-    None rather than a partial string: an incomplete mastering block is how a display ends up being
-    told the content peaks at 0 nits, and the fallback constant is a correct BT.2020/1000-nit
-    description where a half-built one is not."""
+    None rather than a partial string, and None now means exactly one thing: the source did not tell us
+    how it was graded. An incomplete mastering block is how a display ends up being told the content
+    peaks at 0 nits, and a half-read block is not weaker evidence than a whole one, it is no evidence —
+    the numbers in it are not independently meaningful. Until 2026-09-24 the caller answered None with a
+    fabricated 1000-nit block; see the note on FALLBACK_MASTER_DISPLAY."""
     if not side_data:
         return None
     keys = ("green_x", "green_y", "blue_x", "blue_y",
@@ -278,19 +322,32 @@ def build_mastering_probe_command(ffprobe, path):
 
 
 def source_mastering(path, ffprobe=FFPROBE):
-    """(master_display, max_cll, from_source) for x265.
+    """(master_display, max_cll, why). What THIS FILE says about how it was graded, or why we cannot say.
 
-    `from_source` is returned rather than inferred by comparing against the constant, because a
-    BT.2020/1000-nit master IS the constant — the first real clip this ran on carried a mastering
-    block identical to the fallback, and a caller that compared strings reported "no mastering
-    metadata" about a file that had it (caught 2026-09-23). Provenance is a fact about where the
-    value came from, not about what it says."""
+    THREE OUTCOMES, AND THE THIRD IS NOT THE SECOND. `why` empty means the probe ran and the answer is
+    whatever came back, which may be (None, None) for a file carrying no static metadata at all — a real
+    and supported state, and the output then carries none either. `why` non-empty means the probe DID NOT
+    RUN: ffprobe was missing, timed out, or returned something unparseable, and nothing whatever is known
+    about the grade.
+
+    Conflating those two is what the deleted fallback did, and it is the dangerous direction. A probe
+    failure on a film that DOES carry a 4000-nit master used to substitute a 1000-nit block silently,
+    and the shipped file then told every display to tone-map a grade it had never been given. That is a
+    degraded success, which this pipeline does not have: the caller fails the stage. `dvcap.py`'s
+    contract, applied to colour metadata instead of to the RPU.
+
+    Provenance no longer needs its own flag. It used to, because a BT.2020/1000-nit master IS the
+    fallback constant, so a caller comparing the returned string against the constant reported "no
+    mastering metadata" about a file that had it (caught 2026-09-23). With no constant to collide with,
+    `master_display is not None` means it was read off this file and nothing else can produce a
+    non-None value."""
     try:
         r = subprocess.run(build_mastering_probe_command(ffprobe, path),
                            capture_output=True, text=True, timeout=120)
         doc = json.loads(r.stdout or "{}")
-    except (subprocess.SubprocessError, OSError, ValueError):
-        return FALLBACK_MASTER_DISPLAY, None, False
+    except (subprocess.SubprocessError, OSError, ValueError) as e:
+        return None, None, ("could not read the mastering metadata of %s (%s: %s) — refusing to guess "
+                            "a grade" % (os.path.basename(path), type(e).__name__, e))
     md = cll = None
     for frame in doc.get("frames") or []:
         for sd in frame.get("side_data_list") or []:
@@ -299,7 +356,7 @@ def source_mastering(path, ffprobe=FFPROBE):
                 md = md or mastering_to_x265(sd)
             elif "content light" in kind:
                 cll = cll or content_light_to_x265(sd)
-    return (md or FALLBACK_MASTER_DISPLAY), cll, md is not None
+    return md, cll, ""
 
 
 # ---- verification ----------------------------------------------------------------------
@@ -448,10 +505,18 @@ def verify_audio(path, expected_seconds, expected_tracks, ffprobe=FFPROBE):
     return True, "audio %.3fs matches the picture within %.0f ms" % (got, AUDIO_TOLERANCE_S * 1000)
 
 
-def verify_output(out_path, source_frames, rpu_frames, ffprobe=FFPROBE, expect_dv=True):
+def verify_output(out_path, source_frames, rpu_frames, ffprobe=FFPROBE, expect_dv=True,
+                  expect_mastering=None):
     """(ok, reason). The ship gate. Inherited verbatim in spirit from Visionary's contract: there is
     NO degraded success. Any mismatch fails the stage and ships nothing, because a misaligned file
-    IS the broken file."""
+    IS the broken file.
+
+    `expect_mastering` is True when the source carried a mastering display, False when it carried none,
+    and None to skip the check (for callers that never read the source's). It is the same shape as
+    `expect_dv` and it is here for the same reason: consistent absence has to be VERIFIED, not merely
+    coded. The fabricated fallback was removed from build_x265_command, and a check at the far end is
+    what keeps it from coming back through some other route — an x265 default, a mkvmerge flag, a
+    library upgrade."""
     import probe
     j = probe.probe(out_path, ffprobe)
     vs = probe.video_stream(j)
@@ -473,11 +538,48 @@ def verify_output(out_path, source_frames, rpu_frames, ffprobe=FFPROBE, expect_d
         if dv and dv[0] is not None:
             return False, ("the source had no Dolby Vision and the output declares Profile %s — "
                            "a file that claims DV it does not carry (shipped nothing)" % dv[0])
-        return True, "verified %d frames, HDR10 (no Dolby Vision, as the source)" % n
+        ok, why = _mastering_matches(out_path, expect_mastering, ffprobe)
+        if not ok:
+            return False, why
+        return True, "verified %d frames, HDR10 (no Dolby Vision, as the source)%s" % (n, why)
     if not dv:
         return False, "Dolby Vision lost in the render"
     profile, compat, _el, _rpu = dv
     spelled = probe.dv_profile_string(profile, compat)
     if spelled != versions.DV_PROFILE_OUT:
         return False, "expected DV %s, got %s" % (versions.DV_PROFILE_OUT, spelled)
-    return True, "verified %d frames, DV %s" % (n, spelled)
+    ok, why = _mastering_matches(out_path, expect_mastering, ffprobe)
+    if not ok:
+        return False, why
+    return True, "verified %d frames, DV %s%s" % (n, spelled, why)
+
+
+def _mastering_matches(out_path, expect_mastering, ffprobe=FFPROBE):
+    """(ok, note). Does the shipped file claim a mastering display exactly when the source did?
+
+    A FABRICATED CLAIM IS THE FAILURE, and an absent one is too — the output is supposed to carry the
+    source's own block through both the re-encoded and the copied segments, so a missing one means the
+    encode dropped it.
+
+    Read off the FIRST FRAME, which is where a player reads it to set itself up, and segment 0 always
+    starts at frame 0 (plan_render covers the whole span), so the answer is not a sampling artefact. What
+    this CANNOT see is a source that writes the block only at file start: a later copy segment then
+    carries no repeat of it, and no check short of decoding every keyframe would notice. That is a
+    property of stream copy rather than of this pipeline, and it is a smaller lie than the one removed —
+    an absent repeat is not a wrong number.
+
+    A probe failure here fails the gate. Not being able to read the file you are about to ship is not a
+    pass."""
+    if expect_mastering is None:
+        return True, ""
+    md, _cll, why = source_mastering(out_path, ffprobe)
+    if why:
+        return False, "cannot verify the shipped mastering metadata: %s" % why
+    if expect_mastering and md is None:
+        return False, ("the source carried a mastering display and the output carries none — the "
+                       "encode dropped how the film was graded (shipped nothing)")
+    if not expect_mastering and md is not None:
+        return False, ("the source carried NO mastering display and the output claims %s — a file that "
+                       "asserts a grade nobody measured (shipped nothing)" % md)
+    return True, (", mastering display carried through" if expect_mastering
+                  else ", no mastering display, as the source")
