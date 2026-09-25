@@ -26,6 +26,10 @@ struct FilmImage: View {
     /// would mean nothing on screen says WHICH moment each card is, and the cover would have to be
     /// switched off just to navigate.
     var caption: String?
+    /// WHERE THE MASK WILL LAND, as fractions of the whole frame. Drawn as the render draws it —
+    /// filled black — so the card shows the actual output rather than a rectangle you have to
+    /// imagine filled. Empty for a language moment, or for one with nothing localised yet.
+    var masks: [[Double]] = []
     /// Nil makes the cover inert — used where a tap already means something else and the reveal
     /// belongs to an enclosing control.
     var onReveal: (() -> Void)?
@@ -36,6 +40,31 @@ struct FilmImage: View {
                 cover
             } else if let p = path, let img = NSImage(contentsOfFile: p) {
                 Image(nsImage: img).resizable().aspectRatio(contentMode: contentMode)
+                    // OVERLAID ON THE IMAGE, not on the pane. aspectRatio makes this view's frame
+                    // the FITTED image, so the overlay's coordinate space is the picture itself —
+                    // which is the whole trick. Measuring against the pane instead puts every box
+                    // off by the letterbox whenever the pane's aspect differs from the frame's,
+                    // and it differs constantly because the pane is whatever the window leaves.
+                    .overlay {
+                        GeometryReader { g in
+                            ForEach(masks.indices, id: \.self) { i in
+                                let b = masks[i]
+                                if b.count >= 4 {
+                                    Rectangle()
+                                        .fill(Color.black)
+                                        // A hairline rim, which the render does NOT draw. Without
+                                        // it a black box on a dark shot is invisible and the card
+                                        // cannot be judged at all; it reads as a UI edge rather
+                                        // than as part of the picture.
+                                        .overlay(Rectangle().strokeBorder(DS.lineStrong, lineWidth: 1))
+                                        .frame(width: max(1, g.size.width * b[2]),
+                                               height: max(1, g.size.height * b[3]))
+                                        .position(x: g.size.width * (b[0] + b[2] / 2),
+                                                  y: g.size.height * (b[1] + b[3] / 2))
+                                }
+                            }
+                        }
+                    }
             } else {
                 missing
             }

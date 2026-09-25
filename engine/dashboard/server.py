@@ -22,7 +22,8 @@ import coverage  # noqa: E402
 import propagate  # noqa: E402
 import runners  # noqa: E402
 import timing  # noqa: E402
-import segmap  # noqa: E402
+import segmap
+import tracks  # noqa: E402
 import versions  # noqa: E402
 import worklist  # noqa: E402
 
@@ -130,6 +131,65 @@ def _film_row(sm):
     }
 
 
+def _mask_boxes(moment, sm):
+    """WHERE THE RENDER WOULD ACTUALLY PUT BLACK, as fractions of the whole frame.
+
+    Three corrections over the raw detection, all of which change what the reviewer sees:
+
+      1. THE RENDER PADS. tracks.pad grows every box by PAD_FRACTION — 0.35 per side, user-dictated
+         over-coverage — and tracks.enforce_min floors it at MIN_BOX. A preview drawn on the bare
+         detection understates the real mask by a third on each edge, which is exactly the margin
+         the reviewer is being asked to judge. Both functions are imported rather than reimplemented
+         so the preview cannot drift from the renderer.
+      2. A BLACKOUT IS THE WHOLE PICTURE. `blackout`, and a `black_box` that localised nothing, both
+         render as a full-frame fill (masks.build_mask_filter uses w/h of 0, which drawbox reads as
+         full width/height). Showing a neat rectangle for either would be a picture of something the
+         render will never produce.
+      3. ACTIVE AREA, NOT FRAME. Boxes are normalised to the active picture area so a letterboxed
+         source and a clean one carry the same numbers; the review asset is the WHOLE frame. Without
+         the offset every box on a letterboxed film sits too high by the size of the top bar.
+
+    A hand-edited `box` wins over the detector's `coarse_boxes`, because that edit is the reviewer
+    telling the renderer where the mask goes."""
+    media = sm.get("media") or {}
+    width = float(media.get("width") or 0)
+    height = float(media.get("height") or 0)
+    if width <= 0 or height <= 0:
+        return []
+    aw, ah, ax, ay = (media.get("active_area") or [width, height, 0, 0])[:4]
+    aw, ah, ax, ay = float(aw), float(ah), float(ax), float(ay)
+
+    decision = moment.get("decision") or "pending"
+    if decision == "blackout":
+        return [[ax / width, ay / height, aw / width, ah / height]]
+
+    raw = [moment["box"]] if moment.get("box") else list(moment.get("coarse_boxes") or [])
+    if not raw:
+        # A box approved with nothing localised in its span escalates to a blackout in pass2; an
+        # undecided one simply has nothing to draw yet.
+        if decision == "black_box":
+            return [[ax / width, ay / height, aw / width, ah / height]]
+        return []
+
+    out = []
+    for b in raw:
+        try:
+            box = tracks.enforce_min(tracks.pad(tuple(float(v) for v in b[:4])))
+        except (TypeError, ValueError, IndexError):
+            continue
+        x, y, w, h = box
+        out.append([(ax + x * aw) / width, (ay + y * ah) / height,
+                    (w * aw) / width, (h * ah) / height])
+    return out
+
+
+def _with_mask_boxes(moment, sm):
+    """The moment as the app receives it, plus where the render would put black."""
+    m = dict(moment)
+    m["mask_boxes"] = _mask_boxes(moment, sm)
+    return m
+
+
 def build_state(selected=None):
     """PURE-ish. The whole /api/state payload.
 
@@ -175,7 +235,7 @@ def build_state(selected=None):
     moments = []
     for f in films:
         if f.get("fingerprint") == sel:
-            moments = f.get("moments") or []
+            moments = [_with_mask_boxes(m, f) for m in (f.get("moments") or [])]
             break
     sm = None
     for f in films:

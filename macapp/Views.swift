@@ -562,6 +562,7 @@ private struct FocusedMoment: View {
                               revealed: store.mayShow(m),
                               height: nil, contentMode: .fit,
                               caption: m.label,
+                              masks: m.mask_boxes ?? [],
                               onReveal: { store.reveal(m) })
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }

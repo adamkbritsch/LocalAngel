@@ -118,6 +118,12 @@ struct MomentDTO: Decodable, Identifiable {
     /// carry the same numbers; the box editor draws in these coordinates directly.
     var box: [Double]?
     var manual_box: Bool?
+    /// WHERE THE RENDER WOULD PUT BLACK, as fractions of the WHOLE frame — already padded by the
+    /// renderer's own PAD_FRACTION and floored at MIN_BOX, already offset for the active area, and
+    /// already collapsed to the full picture where the moment escalates to a blackout. The engine
+    /// computes it with tracks.pad/enforce_min so the preview cannot drift from the renderer. Note
+    /// this is a DIFFERENT space from `box` above, which is active-area-relative.
+    var mask_boxes: [[Double]]?
 
     var identity: String { id ?? "\(start_frame ?? 0)-\(label ?? "?")" }
     var isLanguage: Bool { category == "language" }
