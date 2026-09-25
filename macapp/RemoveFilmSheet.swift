@@ -3,9 +3,9 @@ import SwiftUI
 // Confirming a removal, and saying what it actually costs.
 //
 // The honest answer is "less than you would assume", and the sheet says so rather than issuing a
-// generic are-you-sure. `worklist.remove` drops the film from the five-slot queue and NOTHING else:
-// the segment map under ~/.expurgate/maps is left exactly where it is, so the scan, the shot list,
-// the detections and every decision survive on disk. A confirmation that implied otherwise would
+// generic are-you-sure. Removal drops the film from the five-slot queue and ARCHIVES its segment
+// map — moved into maps/archived/, byte for byte — so the scan, the shot list, the detections and
+// every decision survive on disk and can be moved back by hand. A confirmation that implied otherwise would
 // train the reflex this dialog exists to interrupt — if every prompt overstates its stakes, all of
 // them get dismissed at the same speed.
 //
@@ -48,7 +48,7 @@ struct RemoveFilmSheet: View {
             VStack(alignment: .leading, spacing: 7) {
                 row("tray", "It frees one of the five slots.")
                 row("internaldrive", hasWork
-                    ? "Its scan and decisions stay on disk. Removing does not delete them."
+                    ? "Its scan and decisions are archived, not deleted — the map moves aside, it does not go away."
                     : "Nothing has been scanned yet, so there is nothing to keep.")
                 if film.undecided > 0 {
                     row("questionmark.circle", "\(film.undecided) moment\(film.undecided == 1 ? " is" : "s are") still undecided.")

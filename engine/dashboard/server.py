@@ -190,6 +190,63 @@ def _with_mask_boxes(moment, sm):
     return m
 
 
+ARCHIVE_DIRNAME = "archived"
+
+
+def archive_map(fingerprint):
+    """Move a film's segment map out of the listing WITHOUT destroying it. (ok, reason).
+
+    Removal has to act on the thing the queue is actually SHOWING, and build_state shows two kinds
+    of row: worklist items, and segment maps that have no worklist entry at all. The second kind is
+    deliberate — a film can leave the queue while its map survives, and hiding the map would hide a
+    review somebody has already done — but it meant the x could never remove them. `worklist.remove`
+    searched a list they were not in and reported "not queued", which the UI showed as nothing
+    happening. On this machine there is no queue.json at all, so EVERY row was of the second kind
+    and removal could not work for any film.
+
+    Archived, not deleted, because that is exactly what the confirmation promises: "its scan and
+    decisions stay on disk". `_maps()` lists *.json in MAPS_DIR and skips directories, so a
+    subdirectory drops out of every listing for free and the file can be moved back by hand."""
+    if not fingerprint:
+        return False, "no fingerprint"
+    src = segmap.map_path(MAPS_DIR, fingerprint)
+    if not os.path.exists(src):
+        return False, "no map for %s" % fingerprint
+    dst_dir = os.path.join(MAPS_DIR, ARCHIVE_DIRNAME)
+    try:
+        os.makedirs(dst_dir, exist_ok=True)
+        os.replace(src, os.path.join(dst_dir, os.path.basename(src)))
+    except OSError as e:
+        return False, "could not archive the map: %s" % e
+    return True, "map archived to %s/" % ARCHIVE_DIRNAME
+
+
+def remove_film(wl, fingerprint, remote_path):
+    """Mutates `wl`. (ok, reason, worklist_changed). Take a film off the queue, whichever kind it is.
+
+    Identified by FINGERPRINT first and the remote path only as a fallback: the app always has the
+    fingerprint for a scanned film and it is the stable identity, while `remote_path` is null on
+    every map-derived row and the app was sending `source_name` — a bare filename — against a field
+    holding a full NAS path, so the match could not succeed even when a worklist entry existed."""
+    changed = False
+    if fingerprint:
+        before = len(wl.get("items") or [])
+        wl["items"] = [i for i in (wl.get("items") or []) if i.get("fingerprint") != fingerprint]
+        changed = len(wl["items"]) < before
+    if not changed and remote_path:
+        changed, _why = worklist.remove(wl, remote_path)
+    archived, awhy = (False, "")
+    if fingerprint:
+        archived, awhy = archive_map(fingerprint)
+    if changed and archived:
+        return True, "removed from the queue; %s" % awhy, True
+    if changed:
+        return True, "removed from the queue", True
+    if archived:
+        return True, awhy, False
+    return False, "not queued, and no map to archive", False
+
+
 def build_state(selected=None):
     """PURE-ish. The whole /api/state payload.
 
@@ -705,7 +762,9 @@ class Handler(BaseHTTPRequestHandler):
                     ok, why = worklist.add(wl, (body.get("remote_path") or "").strip(),
                                            body.get("tier") or "PG")
                 elif action == "remove":
-                    ok, why = worklist.remove(wl, (body.get("remote_path") or "").strip())
+                    ok, why, _touched = remove_film(
+                        wl, (body.get("fingerprint") or "").strip() or None,
+                        (body.get("remote_path") or "").strip() or None)
                 elif action == "tier":
                     ok, why = worklist.set_tier(wl, (body.get("remote_path") or "").strip(),
                                                 body.get("tier") or "PG")

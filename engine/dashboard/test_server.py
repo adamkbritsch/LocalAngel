@@ -66,6 +66,54 @@ class TestState(_Maps):
         self.assertEqual(len(server.build_state()["queue"]), 1)
 
 
+class RemoveFilmTests(_Maps):
+    """Removal has to act on the row the queue is SHOWING, not on a list it may not be in."""
+
+    def test_a_map_with_no_worklist_entry_can_still_be_removed(self):
+        """The case that made the x look broken. build_state lists orphan maps deliberately, so on a
+        machine with no queue.json every row was one, and worklist.remove searched a list none of
+        them were in and reported "not queued"."""
+        wl = {"items": []}
+        ok, why, touched = server.remove_film(wl, "fp1", None)
+        self.assertTrue(ok, why)
+        self.assertFalse(touched, "there was no worklist entry to touch")
+        self.assertFalse(os.path.exists(segmap.map_path(self.d, "fp1")))
+
+    def test_the_map_is_archived_not_deleted(self):
+        """The confirmation promises the scan and decisions stay on disk. They have to."""
+        before = json.load(open(segmap.map_path(self.d, "fp1")))
+        server.remove_film({"items": []}, "fp1", None)
+        moved = os.path.join(self.d, server.ARCHIVE_DIRNAME, "fp1.json")
+        self.assertTrue(os.path.exists(moved), "the map must survive somewhere")
+        self.assertEqual(json.load(open(moved)), before, "byte-for-byte, not a rewrite")
+
+    def test_an_archived_map_leaves_the_listing(self):
+        self.assertIn("fp1", [f.get("fingerprint") for f in server.build_state()["queue"]])
+        server.remove_film({"items": []}, "fp1", None)
+        self.assertNotIn("fp1", [f.get("fingerprint") for f in server.build_state()["queue"]])
+
+    def test_a_worklist_entry_goes_by_fingerprint(self):
+        """The app has the fingerprint for any scanned film; remote_path is null on a map row."""
+        wl = {"items": [{"remote_path": "/Media/a.mkv", "fingerprint": "fp1", "tier": "PG"}]}
+        ok, _why, touched = server.remove_film(wl, "fp1", None)
+        self.assertTrue(ok)
+        self.assertTrue(touched)
+        self.assertEqual(wl["items"], [])
+
+    def test_an_unscanned_entry_falls_back_to_the_remote_path(self):
+        """A film queued but never scanned has no fingerprint at all — only a path."""
+        wl = {"items": [{"remote_path": "/Media/b.mkv", "tier": "PG"}]}
+        ok, _why, touched = server.remove_film(wl, None, "/Media/b.mkv")
+        self.assertTrue(ok)
+        self.assertTrue(touched)
+        self.assertEqual(wl["items"], [])
+
+    def test_removing_something_that_is_neither_is_refused(self):
+        ok, why, _t = server.remove_film({"items": []}, "nope", "/Media/nope.mkv")
+        self.assertFalse(ok)
+        self.assertIn("not queued", why)
+
+
 class TestDecision(_Maps):
     def test_single_moment(self):
         ok, why, n = server.apply_decision("fp1", "black_box", moment_id="m0")

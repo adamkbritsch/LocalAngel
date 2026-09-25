@@ -258,9 +258,16 @@ final class AppStore: ObservableObject {
         await post("/api/queue", ["action": "add", "remote_path": path, "tier": tier])
     }
 
+    /// BOTH identifiers, because the queue holds two kinds of row. A scanned film is identified by
+    /// its fingerprint; one queued but never scanned has only a remote path. This used to send
+    /// `source_name` — a bare filename — against an engine field holding a full NAS path, so it
+    /// matched nothing and the engine answered "not queued" while the UI showed no error at all.
     func removeFilm(_ film: FilmDTO) async {
-        guard let p = film.source_name else { return }
-        await post("/api/queue", ["action": "remove", "remote_path": p])
+        var body: [String: Any] = ["action": "remove"]
+        if let fp = film.fingerprint { body["fingerprint"] = fp }
+        if let rp = film.remote_path { body["remote_path"] = rp }
+        guard body.count > 1 else { return }
+        await post("/api/queue", body)
     }
 
     func setTier(_ film: FilmDTO, _ tier: String) async {
