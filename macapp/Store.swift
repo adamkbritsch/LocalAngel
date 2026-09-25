@@ -40,6 +40,21 @@ final class AppStore: ObservableObject {
     /// Whether this moment's frame may be drawn right now.
     func mayShow(_ m: MomentDTO) -> Bool { revealed || revealedIDs.contains(m.identity) }
 
+    /// Whether the preview draws the mask where the render will put it.
+    ///
+    /// ON by default, because the preview's job is to show the OUTPUT — a box you have to imagine
+    /// filled is not a preview of anything. But a filled box also hides the one thing the decision
+    /// turns on: whether what is under it is really what the label claims (user-dictated
+    /// 2026-09-24). So it lifts, and it lifts for the whole review rather than per card, because
+    /// checking one box against its neighbours is the comparison that settles a borderline call.
+    ///
+    /// NOT PERSISTED, and unlike the cover that is a convenience rather than a promise: the boxes
+    /// coming back on next launch is the safe default, not a safety guarantee. The cover is what
+    /// keeps frames off the screen, and hiding a box can never show a frame the cover is holding.
+    @Published var showMasks = true
+
+    func toggleMasks() { showMasks.toggle() }
+
     /// Global toggle. Covering again also drops every individual reveal, so "covered" means covered
     /// rather than covered-except-the-eleven-you-opened-earlier.
     func toggleReveal() {

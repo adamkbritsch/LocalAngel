@@ -113,6 +113,38 @@ struct FilmImage: View {
     }
 }
 
+/// Lifts the mask boxes off the preview so what they cover can be judged.
+///
+/// Shown only when there is something to lift — a revealed frame with at least one box. A language
+/// moment has no boxes and a covered frame has no picture, and a control that is present but does
+/// nothing in both of those states is worse than one that is absent in them (universal rule: hide
+/// inert controls rather than disabling them).
+///
+/// States the CURRENT STATE, like the cover control, because the question at a glance is "am I
+/// looking at the output or at the source" — the two readings of the same card that mean opposite
+/// things.
+struct MaskToggle: View {
+    let showing: Bool
+    /// How many boxes are on this frame, so the label says what is at stake before it is pressed.
+    let count: Int
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: showing ? "rectangle.fill" : "rectangle.dashed")
+                    .font(.system(size: 10))
+                Text(showing ? (count == 1 ? "1 box" : "\(count) boxes") : "boxes lifted")
+                    .font(.system(size: 10, weight: showing ? .regular : .semibold))
+            }
+        }
+        .buttonStyle(SteelButtonStyle(lit: !showing))
+        .help(showing
+              ? "The mask is drawn where the render will put it. Press P to lift it and see what it covers."
+              : "The mask is lifted — this is the source frame, not the output. Press P to put it back.")
+    }
+}
+
 /// The global cover control. Lives in the app's own title bar, so it is reachable from every screen
 /// and is the first thing in reading order — a safety control that has to be hunted for is not one.
 ///

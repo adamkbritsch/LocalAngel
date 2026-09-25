@@ -593,7 +593,7 @@ private struct FocusedMoment: View {
                               revealed: store.mayShow(m),
                               height: nil, contentMode: .fit,
                               caption: m.label,
-                              masks: m.mask_boxes ?? [],
+                              masks: store.showMasks ? (m.mask_boxes ?? []) : [],
                               onReveal: { store.reveal(m) })
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -634,6 +634,14 @@ private struct FocusedMoment: View {
                 Text("decided by \(src)").font(.system(size: 10)).foregroundStyle(DS.steelDim)
             }
             Spacer(minLength: 0)
+            // ON THE FACTS ROW, not over the picture. An overlay control would sit on top of the
+            // very pixels being judged, and the row is already the strip that describes this frame.
+            let boxes = m.mask_boxes ?? []
+            if store.mayShow(m), !boxes.isEmpty {
+                MaskToggle(showing: store.showMasks, count: boxes.count) {
+                    store.toggleMasks()
+                }
+            }
         }
     }
 
@@ -807,6 +815,10 @@ struct RootView: View {
         // `e` for eye. b/f/s/d/m/u are decisions and j/k move the cursor, so this is the only
         // mnemonic letter left that cannot be confused with an action on a moment.
         case "e": store.toggleReveal()
+        // `p` for peek. `b` and `m` would both be better mnemonics for a mask and both are already
+        // decisions — and a key that WRITES a decision must never be within a typo of one that only
+        // changes what is drawn (live-caught 2026-09-24: a stray keystroke wrote `m0000 -> black_box`).
+        case "p": store.toggleMasks()
         default:
             guard let kind = DecisionKind.allCases.first(where: { $0.key == key }),
                   store.cursor < list.count else { return }
