@@ -142,8 +142,15 @@ def shape_moment(mid, m):
     if m.get("decision_source") == "profile" and m.get("decision"):
         mm["decision"] = m["decision"]
         mm["decision_source"] = "profile"
-    # peak_frame is what the review card opens on and what the filmstrip centres; the first
-    # contributing sampled frame is the best available answer and start_frame is the honest fallback.
+    # peak_frame is the frame the review card opens on — assets.build_moment_assets snaps the
+    # representative JPEG to it — and the first contributing sampled frame is the best available
+    # answer, with start_frame as the honest fallback for a language moment that has no `frames`.
+    #
+    # It is NOT "the frame the filmstrip centres on", which this comment claimed until 2026-09-24.
+    # The strip never centred on anything: it was spread evenly over start_frame..end_frame, which for
+    # a shot-extended moment is the whole shot, and could miss every frame the detector fired on. What
+    # is true now is stronger and is tested in test_assets: assets.filmstrip_frames takes the fired
+    # frames first and _spread always keeps the first entry, so peak_frame is always IN the strip.
     mm["peak_frame"] = (m.get("frames") or [m["start_frame"]])[0]
     return mm
 

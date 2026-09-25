@@ -46,26 +46,84 @@ def nearest_sampled(frame, sampled):
     return best
 
 
-def filmstrip_frames(moment, sampled, count=FILMSTRIP_FRAMES):
-    """PURE. `count` evenly spaced sampled frames across the moment, ascending, deduplicated.
+def _spread(items, count):
+    """PURE. `count` evenly spaced entries from an ascending list, deduplicated by frame.
 
-    Spread across the moment's own span rather than the shot's: a shot-extended moment would
-    otherwise show mostly frames the detector never fired on."""
+    Always includes the first and last entry, which is what makes the guarantee in
+    `filmstrip_frames` about `peak_frame` hold even when the detections have to be thinned."""
+    if not items or count <= 0:
+        return []
+    if len(items) <= count:
+        return list(items)
+    step = (len(items) - 1) / float(count - 1) if count > 1 else 1
+    picked, seen = [], set()
+    for i in range(count):
+        f, path = items[int(round(i * step))]
+        if f not in seen:
+            seen.add(f)
+            picked.append((f, path))
+    return picked
+
+
+def filmstrip_frames(moment, sampled, count=FILMSTRIP_FRAMES):
+    """PURE. Up to `count` sampled frames for one moment's strip, ascending, deduplicated.
+
+    EVERY FRAME THE DETECTOR FIRED ON COMES FIRST, and only then is the rest of the span filled in.
+    The old rule — evenly spaced across [start_frame, end_frame) — claimed in its own docstring to be
+    using "the moment's own span rather than the shot's", which for the case it named is not a
+    distinction that exists: `moments.build_moments` REPLACES a track's span with the shot's bounds
+    when propagate_to_shot is set (`a, b = shots[t["shot"]]`) and records `shot_extended` to say it
+    did. So on exactly the moment the comment was written about, the moment's own span IS the shot's,
+    and eight frames spread evenly over a 40-second shot could contain none of the frames anything was
+    detected in. The safeguard was a sentence.
+
+    THAT IS A MISS, not a cosmetic problem, which is why the code moved rather than the sentence. The
+    strip is most of what Adam decides a visual card from; a strip whose eight pictures all show an
+    empty room, with a red outline drawn over nothing because `coarse_boxes` is a single union box
+    repeated on every frame, reads as a false positive. He rejects it, the region ships unmasked, and
+    nothing anywhere failed. A rejected true positive cannot be recovered later — the whole project
+    is built on that asymmetry.
+
+    THE EXTENT IS STILL SHOWN, so nothing is lost by spending the strip on the evidence: the preview
+    clip covers start_frame..end_frame plus two seconds of roll either side (`preview_span`), so the
+    full masked span is on the card already. The strip answers "is this real", the preview answers
+    "how long does it run".
+
+    Filling rather than replacing, when the detections are fewer than `count`: the fired frames are
+    guaranteed into the strip AND the remaining slots are spread over the whole span, so a
+    shot-extended moment shows both. The remaining slots are spread over the span at their own count
+    rather than taken off the front of a full-width spread — taking the front would have put all four
+    context frames of a 40-second shot in its first 17 seconds. A moment with nothing to prefer —
+    every language moment — is unchanged, and so is a visual one whose detections cover its span,
+    which is every moment that was not shot-extended.
+
+    FROM `observations`, NOT FROM `frames`, and that is not interchangeable. `frames` exists only on
+    the RAW grouper output: segmap.MOMENT_EXTRA_KEYS does not carry it, so by the time a moment is in
+    a map it is gone, and a version of this that read `frames` would have been inert on every moment
+    the pipeline actually produces — the same failure as the sentence it replaced, one layer down.
+    Live-caught 2026-09-24 by the end-to-end test in test_assets, which is why that test builds its
+    moment through moments.group_detections and segmap.shape_moment instead of by hand.
+
+    `observations` is also the right field on the merits: pass2.samples_for builds the mask from it,
+    so the strip shows the frames the mask geometry came from rather than a parallel list that could
+    drift from it. `frames` is still read as a fallback so this works on a raw moment too."""
     a, b = int(moment["start_frame"]), int(moment["end_frame"])
     inside = [(f, p) for f, p in (sampled or []) if a <= f < b]
     if not inside:
         near = nearest_sampled((a + b) // 2, sampled)
         return [near] if near else []
-    if len(inside) <= count:
-        return inside
-    step = (len(inside) - 1) / float(count - 1) if count > 1 else 1
-    picked, seen = [], set()
-    for i in range(count):
-        item = inside[int(round(i * step))]
-        if item[0] not in seen:
-            seen.add(item[0])
-            picked.append(item)
-    return picked
+    fired = {int(row[0]) for row in (moment.get("observations") or []) if row}
+    fired |= {int(f) for f in (moment.get("frames") or [])}
+    hits = [fp for fp in inside if fp[0] in fired]
+    if len(hits) >= count:
+        return _spread(hits, count)
+    picked = dict(hits)
+    for pool in (_spread(inside, count - len(hits)), _spread(inside, count)):
+        for f, path in pool:
+            if len(picked) >= count:
+                break
+            picked.setdefault(f, path)
+    return sorted(picked.items())
 
 
 def box_in_frame(box, width, height, active=None):
