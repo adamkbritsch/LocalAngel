@@ -130,6 +130,19 @@ struct MomentDTO: Decodable, Identifiable {
     var isDecided: Bool { (decision ?? "pending") != "pending" }
 }
 
+/// The runner. Expurgate is semi-automatic: films are hand-picked, then ONE supervisor drains the
+/// queue — Pass 1 for everything, then Pass 2 for whatever review has released. `queued` and
+/// `waiting` are what it would actually find to do, which the UI needs in order to say why arming
+/// it changed nothing: the queue it drains is the WORK LIST, and a film can appear in the app as a
+/// segment map with no work-list entry at all — real work to review, nothing to scan.
+struct AutomationDTO: Decodable {
+    var running: Bool?
+    var current: [String]?
+    var last_error: String?
+    var queued: Int?
+    var waiting: Int?
+}
+
 struct StateDTO: Decodable {
     var status: String?
     var generated_at: String?
@@ -139,6 +152,7 @@ struct StateDTO: Decodable {
     var moments: [MomentDTO]?
     var message: String?
     var visionary_held: Bool?
+    var automation: AutomationDTO?
     /// The coverage strip for the SELECTED film only. Sent with the poll rather than fetched
     /// separately because it is small, it changes on every decision, and a second round trip would
     /// let the strip disagree with the grid it sits under.

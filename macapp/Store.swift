@@ -144,6 +144,8 @@ final class AppStore: ObservableObject {
     }
 
     func select(_ film: FilmDTO) async {
+        // An unscanned film has no fingerprint to select BY, and there is nothing to show for it
+        // beyond what the queue row already carries — so this is a no-op rather than a failed POST.
         guard let fp = film.fingerprint else { return }
         cursor = 0
         // RE-COVER ON EVERY FILM CHANGE. Moment ids are per-film ordinals — m0000, m0001 — so a
@@ -254,6 +256,16 @@ final class AppStore: ObservableObject {
 
     /// The tier travels WITH the film, because it is a property of this copy rather than a global
     /// setting: the same source can legitimately yield a G and a PG-13 edition.
+    var automation: AutomationDTO { state.automation ?? AutomationDTO() }
+    var isRunning: Bool { automation.running == true }
+
+    /// Arm or disarm the supervisor. Arming STARTS it; disarming signals it and it finishes the
+    /// unit of work it is on rather than being killed mid-render — the same courtesy Visionary's
+    /// pause extends, and the reason this is a toggle rather than a stop button.
+    func setAutomation(_ on: Bool) async {
+        await post("/api/automation", ["enabled": on])
+    }
+
     func addFilm(path: String, tier: String) async {
         await post("/api/queue", ["action": "add", "remote_path": path, "tier": tier])
     }
@@ -299,8 +311,14 @@ final class AppStore: ObservableObject {
 
     var moments: [MomentDTO] { state.queue == nil ? [] : (state.moments ?? []) }
 
+    /// Falls back to the FIRST film, which is what the engine does too (`if sel is None and rows`).
+    /// A film that has never been scanned has no fingerprint — that identity is minted by Pass 1 —
+    /// so selection by fingerprint cannot match it and the pipeline card read "No film selected"
+    /// while the queue plainly held one. That is the state every newly added film is in, which is
+    /// to say the state the app is in the first time anyone uses it.
     var selectedFilm: FilmDTO? {
-        (state.queue ?? []).first { $0.fingerprint != nil && $0.fingerprint == state.selected }
+        let q = state.queue ?? []
+        return q.first { $0.fingerprint != nil && $0.fingerprint == state.selected } ?? q.first
     }
 
     /// The moment under the cursor on the active tab, or nil.

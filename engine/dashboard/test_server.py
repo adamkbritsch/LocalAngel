@@ -21,7 +21,15 @@ class _Maps(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
         self._real = server.MAPS_DIR
+        self._real_state = server.STATE_DIR
         server.MAPS_DIR = self.d
+        # STATE_DIR TOO, and it was missing. build_state reads the work list from
+        # worklist.list_path(STATE_DIR) as well as the maps from MAPS_DIR, so patching only the
+        # second left every queue assertion reading the developer's REAL ~/.expurgate/queue.json.
+        # It passed for as long as that file happened not to exist, then three tests broke the
+        # moment a film was queued in the live app — a failure with nothing to do with the code
+        # under test. This class's own docstring is the warning it did not take.
+        server.STATE_DIR = self.d
         self.sm = segmap.new_map("fp1", "A Film.mkv", 100.0, "24000/1001", 3840, 2160)
         self.sm["moments"] = [
             segmap.new_moment("m0", "nudity", "FEMALE_BREAST_EXPOSED", 0, 100, 0,
@@ -37,6 +45,7 @@ class _Maps(unittest.TestCase):
 
     def tearDown(self):
         server.MAPS_DIR = self._real
+        server.STATE_DIR = self._real_state
         server._SELECTED["fingerprint"] = None
         # The undo stacks are module state keyed by fingerprint, and every test here uses "fp1".
         # Leaving them behind let one test's apply be undone by the next test's "nothing to undo"

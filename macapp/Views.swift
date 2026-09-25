@@ -118,16 +118,22 @@ struct HeaderBar: View {
                     .padding(14).frame(width: 520)
                     .background(DS.bgBase)
             }
-            if let film, film.canSubmit {
-                Button { Task { await store.submitReview(film) } } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "film").font(.system(size: 11, weight: .bold))
-                        Text("Send to render").font(.system(size: 13, weight: .semibold))
-                    }
+            // THE ONE LIT ACTION, as Activate is in Visionary — and until now it did not exist at
+            // all. The engine has had /api/automation and a fully wired supervisor the whole time;
+            // nothing in the app could start it, so a queued film simply sat there with no way to
+            // begin its scan. Send-to-render moved to the pipeline card, where the review-to-ready
+            // transition it performs actually lives, so the two are not competing on this bar.
+            Button { Task { await store.setAutomation(!store.isRunning) } } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "power").font(.system(size: 11, weight: .bold))
+                    Text(store.isRunning ? "Activated" : "Activate")
+                        .font(.system(size: 13, weight: .semibold))
                 }
-                .buttonStyle(SteelButtonStyle(lit: true))
-                .help("Queue this film's filtered edition for rendering — Pass 2 runs while you review the next one")
             }
+            .buttonStyle(SteelButtonStyle(lit: store.isRunning))
+            .help(store.isRunning
+                  ? "Working the queue. Deactivating stops it after the current film, never mid-render."
+                  : "Work the queue: scan every film that needs it, then render the ones review has released.")
         }
         // Top tighter than bottom: the traffic lights overlay this bar (.fullSizeContentView) and
         // symmetric padding left them floating above the elements. Same numbers as Visionary.
@@ -153,7 +159,20 @@ struct HeaderBar: View {
                 // THE ONE NUMBER: what is left to decide on the film in front of you. Visionary's
                 // readout is the percentage of the item nearest to shipping; this is its analogue.
                 // The queue count lives on the Films card, where the queue is.
-                if let f = store.selectedFilm {
+                if let e = store.automation.last_error, !e.isEmpty {
+                    Text(e).foregroundStyle(DS.fault).lineLimit(1)
+                } else if store.isRunning {
+                    // What it is actually on. "Armed and idle" is a real and confusing state —
+                    // the queue it drains is the work list, and a film present only as a segment
+                    // map gives it nothing to do — so it is named rather than left blank.
+                    if let c = store.automation.current, c.count >= 2 {
+                        Text("\(c[0]): \(URL(fileURLWithPath: c[1]).lastPathComponent)").lineLimit(1)
+                    } else {
+                        Text((store.automation.waiting ?? 0) > 0 ? "starting" : "armed, nothing to scan")
+                    }
+                } else if (store.automation.waiting ?? 0) > 0 {
+                    Text("\(store.automation.waiting ?? 0) waiting to scan")
+                } else if let f = store.selectedFilm {
                     if f.isFailed {
                         Text("failed").foregroundStyle(DS.fault)
                     } else if f.undecided > 0 {
@@ -196,7 +215,19 @@ struct PipelineCard: View {
     var body: some View {
         let film = store.selectedFilm
         Card(title: "Pipeline", systemImage: "arrow.triangle.branch",
-             hint: film?.shortTitle) {
+             hint: film?.shortTitle,
+             // Offered only when the film is genuinely ready, because a submit that silently does
+             // nothing teaches the user the control is decorative. It sits here rather than on the
+             // header bar because this IS the review-to-ready transition the strip below draws.
+             accessory: (film?.canSubmit ?? false) ? AnyView(
+                Button { if let f = film { Task { await store.submitReview(f) } } } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "film").font(.system(size: 10, weight: .semibold))
+                        Text("send to render").font(.system(size: 11, weight: .medium))
+                    }
+                }
+                .buttonStyle(SteelButtonStyle(lit: false))
+                .help("Release this film for rendering — Pass 2 runs while you review the next one")) : nil) {
             if let film {
                 StageStrip(film: film)
             } else {

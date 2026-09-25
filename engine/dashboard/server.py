@@ -299,8 +299,26 @@ def build_state(selected=None):
         if f.get("fingerprint") == sel:
             sm = f
             break
+    # THE RUNNER, so the app can both start it and see what it is doing. The supervisor is read
+    # from _SUP directly rather than through supervisor(), because that accessor CREATES one and a
+    # poll must never do that — creating is cheap but it is still a side effect on a read path.
+    sup = _SUP["supervisor"]
+    wl_items = wl.get("items") or []
+    automation = {
+        "running": bool(sup and sup.running()),
+        "current": list(sup.current) if (sup and sup.current) else None,
+        "last_error": sup.last_error if sup else None,
+        # What the runner would actually find to do. The queue it drains is the WORKLIST, and a
+        # film shown here can be a map with no worklist entry — real work to review, nothing to
+        # scan. Without this the button would arm an empty runner and look broken.
+        "queued": len(wl_items),
+        "waiting": sum(1 for i in wl_items
+                       if (by_fp.get(i.get("fingerprint")) or {}).get("state")
+                       in (None, "unscanned", "pass1_queued")),
+    }
     return {
         "status": "idle" if not rows else "ready",
+        "automation": automation,
         "queue": rows,
         "max_queue": versions.MAX_QUEUE,
         "selected": sel,
