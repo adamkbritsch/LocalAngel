@@ -95,7 +95,18 @@ Built and measured on one machine and pinned to it: an Apple Silicon Mac (M3 Max
 macOS 26, with Homebrew `ffmpeg` (8.0), `x265`, `dovi_tool` (2.3), `mkvtoolnix` and `whisper-cpp`.
 `python3 engine/preflight.py` checks every one and tells you the `brew install` line for anything
 missing. It also checks things a preflight usually does not: whether the word list has anything
-*in* it, and whether the calibration the detector is about to obey actually parses.
+*in* it, whether the calibration the detector is about to obey actually parses, and — separately —
+whether that calibration is still **true**.
+
+That last one is not the same question. A calibration is a file that outlives the evidence it came
+from: the judged store grows every time a sheet is judged, and nothing re-asked whether the verdicts
+still followed from it. `calibration:evidence` re-asks on every run, against the posture the file
+itself records. A verdict that can cause a **miss** — a label switched off while the store holds true
+detections for it, or a floor sitting above one — is a hard failure that holds the gate, because there
+will be no card and so nothing for a human to correct. A verdict that merely places a **wrong box** —
+a mask whose precision has drifted, a mask on a label that has never once been right — warns loudly
+and lets the scan run, because review recovers it. `python3 engine/floors.py --audit <calibration>`
+asks the same question about any file, anywhere, and exits 1 if the store refuses a verdict in it.
 
 Nothing is vendored. No model weights ship in this repo — they are fetched on first run, verified
 byte-exact against pinned sizes, and the detector is `pip install`ed into its own virtual
@@ -160,6 +171,7 @@ python3 engine/regroup.py <map> --work-dir <dir>  # re-derive from cache after a
 python3 engine/batch.py                           # what a real batch cost, per stage
 python3 engine/calibrate.py                       # per-label floors from scanned sets
 python3 engine/floors.py                          # what the judged detections say, both postures
+python3 engine/floors.py --audit <calibration>    # does that calibration still follow? exit 1 if not
 python3 engine/adjudicate.py                      # MCP server: let an AI work the review queue
 python3 engine/verify.py sheet <scan-dir>         # contact sheets of what fired, to judge by eye
 python3 engine/verify.py record <sheet.jpg> --true 3,7   # and the verdicts, into the judged store
