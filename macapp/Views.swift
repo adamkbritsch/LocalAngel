@@ -445,16 +445,17 @@ struct ReviewScreen: View {
     /// Adam took: a frame at full pane width beats one that fits above the fold.
     static let bodyHeight: CGFloat = 464
 
-    private var shown: [MomentDTO] {
-        store.showLanguage ? store.languageMoments : store.visualMoments
-    }
+    private var shown: [MomentDTO] { store.shownMoments }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                TabButton(title: "Visual (\(store.visualMoments.count))",
+                // WHAT THE TAB WILL LIST, not what it holds. With the fold on, a tab reading 142
+                // beside a list of 18 rows invites a hunt for 124 rows that are deliberately away;
+                // the fold under the list carries the rest of the number.
+                TabButton(title: "Visual (\(store.visibleCount(language: false)))",
                           on: !store.showLanguage) { store.showLanguage = false; store.cursor = 0 }
-                TabButton(title: "Language (\(store.languageMoments.count))",
+                TabButton(title: "Language (\(store.visibleCount(language: true)))",
                           on: store.showLanguage) { store.showLanguage = true; store.cursor = 0 }
                 Spacer()
                 if !store.showLanguage, !shown.isEmpty {
@@ -470,15 +471,25 @@ struct ReviewScreen: View {
                 }
             }
             if store.showBulk, !store.showLanguage { BulkBar(store: store) }
-            if shown.isEmpty {
+            // NOT JUST `shown.isEmpty`. A film the profile settled entirely has an empty list and a
+            // full fold, and collapsing to the bare message took the fold control away with the
+            // list — leaving the 142 folded moments with nothing on screen that could unfold them.
+            if shown.isEmpty, store.dismissedCount == 0 {
                 Text("Nothing to review")
                     .font(.system(size: 12))
                     .foregroundStyle(DS.steelDim)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             } else {
                 HStack(alignment: .top, spacing: 12) {
-                    MomentList(store: store, shown: shown)
-                        .frame(width: ReviewScreen.listWidth)
+                    VStack(spacing: 6) {
+                        MomentList(store: store, shown: shown)
+                        if store.dismissedCount > 0 {
+                            DismissedFold(count: store.dismissedCount, folded: store.hideDismissed) {
+                                store.toggleDismissed()
+                            }
+                        }
+                    }
+                    .frame(width: ReviewScreen.listWidth)
                     FocusedMoment(store: store, moment: store.focusedMoment)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -513,6 +524,15 @@ private struct MomentList: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 2) {
+                    if shown.isEmpty {
+                        // Reached when the fold holds everything. The panel would otherwise be a
+                        // blank bordered box, which reads as a failure rather than as a choice.
+                        Text("all folded away")
+                            .font(.system(size: 11))
+                            .foregroundStyle(DS.steelDim)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.vertical, 18)
+                    }
                     ForEach(Array(shown.enumerated()), id: \.element.identity) { idx, m in
                         MomentRow(moment: m, focused: idx == store.cursor,
                                   num: store.state.coverage?.rate_num, den: store.state.coverage?.rate_den)
@@ -527,6 +547,52 @@ private struct MomentList: View {
                 withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(new, anchor: .center) }
             }
         }
+    }
+}
+
+/// The fold under the moment list: everything the profile (or Adam) has settled as "doesn't count".
+///
+/// A ROW, NOT A CHIP IN THE HEADER. It is the last line of the list and it reads as one — the count
+/// it carries plus the tab's count is the film's total, so the two numbers on screen add up and
+/// nothing looks lost. Absent entirely at zero, per the universal rule about inert controls.
+///
+/// Says what it is HOLDING rather than what the click does, the same way the cover and mask controls
+/// do, because the question at a glance is "is there anything I am not being shown".
+private struct DismissedFold: View {
+    let count: Int
+    let folded: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: folded ? "chevron.right" : "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .frame(width: 10)
+                Image(systemName: DecisionKind.doesntCount.glyph).font(.system(size: 10))
+                Text(count == 1 ? "1 doesn\u{2019}t count" : "\(count) don\u{2019}t count")
+                    .font(.system(size: 10, weight: folded ? .regular : .semibold))
+                Spacer(minLength: 0)
+                if !folded {
+                    Text("in the list").font(.system(size: 9)).foregroundStyle(DS.steelDim)
+                }
+            }
+            .foregroundStyle(folded ? DS.steel : DS.steelBright)
+            .padding(.horizontal, 8).padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: DS.radiusControl, style: .continuous)
+                    .fill(folded ? DS.bg3 : DS.bg4)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.radiusControl, style: .continuous)
+                    .strokeBorder(folded ? DS.line : DS.steelBright.opacity(0.35), lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(folded
+              ? "\(count) moment(s) settled as doesn\u{2019}t count are folded away. Click to put them back in the list — a profile can be wrong, and this is how you check."
+              : "Showing the settled moments. Click to fold them away again.")
     }
 }
 
@@ -652,7 +718,7 @@ private struct FocusedMoment: View {
                 Button {
                     Task {
                         await store.decide(m, d.rawValue)
-                        store.moveCursor(1, within: (store.showLanguage ? store.languageMoments : store.visualMoments).count)
+                        store.advanceAfter(d.rawValue)
                     }
                 } label: {
                     HStack(spacing: 5) {
@@ -807,8 +873,8 @@ struct RootView: View {
     }
 
     private func handle(_ key: String) {
-        // The ACTIVE tab's list, not always the visual one — see AppStore.showLanguage.
-        let list = store.showLanguage ? store.languageMoments : store.visualMoments
+        // The ACTIVE tab's list, with the fold applied — the same list the cursor is drawn against.
+        let list = store.shownMoments
         switch key {
         case "\u{F701}", "j": store.moveCursor(1, within: list.count)
         case "\u{F700}", "k": store.moveCursor(-1, within: list.count)
@@ -825,7 +891,7 @@ struct RootView: View {
             let m = list[store.cursor]
             Task {
                 await store.decide(m, kind.rawValue)
-                store.moveCursor(1, within: list.count)
+                store.advanceAfter(kind.rawValue)
             }
         }
     }

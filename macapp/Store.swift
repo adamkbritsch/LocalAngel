@@ -344,18 +344,70 @@ final class AppStore: ObservableObject {
 
     /// The moment under the cursor on the active tab, or nil.
     var focusedMoment: MomentDTO? {
-        let list = showLanguage ? languageMoments : visualMoments
+        let list = shownMoments
         return cursor < list.count ? list[cursor] : nil
     }
 
     var visualMoments: [MomentDTO] { moments.filter { !$0.isLanguage } }
     var languageMoments: [MomentDTO] { moments.filter { $0.isLanguage } }
 
+    // MARK: folding away what does not count
+    //
+    // THE PROFILE DECIDES MOST OF THE FILM AND THEN THE LIST SHOWS IT ANYWAY. Measured on Mad Men
+    // S01E01: 142 moments, of which the profile had already dismissed 124 — so eighteen judgements
+    // sat scattered through a hundred and forty-two rows, and walking to the next one meant j/k
+    // through eight or nine already-settled ones (user-dictated 2026-09-24: "hide all doesn't count
+    // things in a collapsable thing").
+    //
+    // FOLDED, NOT DROPPED. They are still decisions on the film and they still have to be reachable
+    // — a profile can be wrong, and the only way to find out is to look at what it dismissed.
+
+    /// Whether the dismissed moments are folded away. Per session, per the whole review.
+    @Published var hideDismissed = true
+
+    /// ONLY `doesnt_count` (user-dictated 2026-09-24). A black box or a mute is a decision that
+    /// produces something in the output and stays in the list where it can be checked; `doesnt_count`
+    /// is the one verdict whose whole meaning is "nothing happens here".
+    func isDismissed(_ m: MomentDTO) -> Bool { (m.decision ?? "pending") == "doesnt_count" }
+
+    /// The list the cursor indexes, the keys act on, and the view draws.
+    ///
+    /// ONE LIST, COMPUTED ONCE, because the cursor is an INDEX. The key handler at the root and the
+    /// review screen used to each derive their own list; when they were the same expression that was
+    /// merely duplication, but a filter that one applied and the other did not would mean `d` landing
+    /// on a different moment than the one the cursor is drawn around. That is the same class of bug
+    /// as the tab mix-up that silenced sixteen seconds of dialogue.
+    var shownMoments: [MomentDTO] {
+        let all = showLanguage ? languageMoments : visualMoments
+        return hideDismissed ? all.filter { !isDismissed($0) } : all
+    }
+
+    /// How many of the ACTIVE tab's moments the fold is holding. Zero hides the control entirely.
+    var dismissedCount: Int {
+        (showLanguage ? languageMoments : visualMoments).filter(isDismissed).count
+    }
+
+    /// Keeps the focused moment focused across the toggle where it can.
+    ///
+    /// The cursor is an index into a list whose length is about to change by a hundred and
+    /// twenty-four, so leaving it alone would point it at an unrelated moment and swap the picture
+    /// under the reviewer's eyes. Falls back to the top when the focused moment is the one being
+    /// folded away, which is the only case where it cannot be kept.
+    func toggleDismissed() {
+        let keep = focusedMoment?.identity
+        hideDismissed.toggle()
+        if let k = keep, let i = shownMoments.firstIndex(where: { $0.identity == k }) {
+            cursor = i
+        } else {
+            cursor = 0
+        }
+    }
+
     /// Move the review cursor to whatever is nearest a frame on the strip. Nearest rather than
     /// exact: clicking a bin picks a RANGE of frames, and most bins contain no moment at all, so an
     /// exact match would make the commonest click do nothing.
     func focusNear(frame: Int) {
-        let list = showLanguage ? languageMoments : visualMoments
+        let list = shownMoments
         guard !list.isEmpty else { return }
         var best = 0
         var bestDistance = Int.max
@@ -366,6 +418,27 @@ final class AppStore: ObservableObject {
             if d < bestDistance { bestDistance = d; best = i }
         }
         cursor = best
+    }
+
+    /// Where the cursor goes after a decision.
+    ///
+    /// A DECISION THAT FOLDS THE ROW AWAY HAS ALREADY ADVANCED THE LIST. `decide` awaits the
+    /// refresh, so by the time it returns a `doesnt_count` row is gone from `shownMoments` and the
+    /// next moment sits AT the cursor — advancing again would step straight over it. The clamp still
+    /// has to run for the last row in the list, which is what a zero delta does.
+    ///
+    /// Shared by the keyboard and the buttons on purpose: they were advancing by different rules
+    /// already (the buttons counted the unfiltered list), and two rules for "what is selected now"
+    /// is how the cursor ends up pointing at a moment the reviewer is not looking at.
+    func advanceAfter(_ decision: String) {
+        let folded = hideDismissed && decision == "doesnt_count"
+        moveCursor(folded ? 0 : 1, within: shownMoments.count)
+    }
+
+    /// How many moments a tab will LIST, which is not how many it holds once the fold is on.
+    func visibleCount(language: Bool) -> Int {
+        let all = language ? languageMoments : visualMoments
+        return hideDismissed ? all.filter { !isDismissed($0) }.count : all.count
     }
 
     func moveCursor(_ delta: Int, within count: Int) {
