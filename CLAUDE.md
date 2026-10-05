@@ -1,6 +1,7 @@
-# Claude instructions — Discretion
+# Claude instructions — Expurgate
 
-Discretion scans movies from a 4K HDR/Dolby Vision Plex library, finds nudity, graphic violence
+Expurgate (renamed from Discretion 2026-09-24; the repo directory is still `~/discretion`) scans
+movies from a 4K HDR/Dolby Vision Plex library, finds nudity, graphic violence
 and flagged language, lets Adam approve or reject each finding, then produces a filtered edition
 where offending regions are covered by tracked opaque black rectangles and profanity is muted.
 
@@ -11,7 +12,7 @@ Phase 0 verification results live in
 
 ## It is NOT an appliance
 
-Visionary is fully automatic. Discretion is not: Adam hand-picks at most **5 films**, and a human
+Visionary is fully automatic. Expurgate is not: Adam hand-picks at most **5 films**, and a human
 review step sits in the middle of the pipeline. Pass 1 drains the whole queue, then review opens;
 submitting one film's review starts its Pass 2 while he reviews the next.
 
@@ -48,12 +49,13 @@ film at a time by design, and a 29 GB leftover per test fills 740 GB quickly.
 - **Never derive a frame number from a float `pts_time`.** Parse the integer `pts:` and convert with
   `Fraction` arithmetic. `topaz.declared_rate_mismatch` is a HARD precondition — a container that
   lies about its rate makes every derived frame number silently wrong, drifting with runtime.
-- **Never bundle model weights or ffmpeg.** The repo is public. nudenet is AGPL in substance (the
+- **Never bundle model weights or ffmpeg.** The repo is private today, but it must stay
+  publishable without a licence problem. nudenet is AGPL in substance (the
   notice is inside the .onnx metadata) and the Homebrew ffmpeg is GPL. Both are installed/invoked on
   the user's machine, never vendored, never shipped.
 - **Never commit or print secrets.** `~/.expurgate/config.json` is chmod 600 and gitignored.
 - **Respect Visionary.** Before heavy work, take a yield lease on Visionary's `POST /api/yield`.
-  The lease MUST have a TTL so a crashed Discretion can never wedge the upscaling queue. Never ask
+  The lease MUST have a TTL so a crashed Expurgate can never wedge the upscaling queue. Never ask
   Visionary to yield mid-`resolve` or mid-`upload`.
 
 ## Conventions (inherited from Visionary — keep them)
@@ -85,21 +87,35 @@ film at a time by design, and a 29 GB leftover per test fills 740 GB quickly.
 
 ## Working on the code
 
-- Engine tests: `cd engine && python3 -m unittest discover -p 'test_*.py'` — all green before any
-  deploy.
+- **Run engine tests with `/usr/bin/python3`, not bare `python3`.** The app launches the engine
+  with `/usr/bin/python3`, which is CLT Python 3.9.6; bare `python3` on this machine is miniconda
+  3.12, which cannot catch a 3.9 incompatibility — so the 3.9 rule above is only enforced by the
+  production interpreter.
+- Three separate suites, all green before any deploy. The engine discovery does NOT reach the
+  other two:
+  - Engine: `cd engine && /usr/bin/python3 -m unittest discover -p 'test_*.py'`
+  - Dashboard: `cd engine/dashboard && /usr/bin/python3 -m unittest test_server`
+  - Worker: `cd worker/lib && ../.venv/bin/python -m unittest discover -p 'test_*.py'`
 - Build: `bash macapp/build.sh` (verify it prints `built:`).
-- Preflight: `python3 engine/preflight.py --json` (exit 0 pass, 1 hard fail, 2 warnings).
-- The app runs the engine from the built bundle — repo edits do nothing until a deploy.
+- Preflight: `/usr/bin/python3 engine/preflight.py --json` (exit 0 pass, 1 hard fail, 2 warnings).
+- **Engine edits need a rebuild; worker edits are live immediately.** The app runs the ENGINE from
+  the built bundle, so engine changes do nothing until `macapp/build.sh`. But the engine invokes
+  the WORKER by absolute repo path (`~/discretion/worker/...`, `engine/worker.py`), so any saved
+  change under `worker/` — finished or not — is what the next scan runs.
 
 ## The app
 
-- `bash macapp/build.sh` must print `built:`. It compiles five Swift files with a bare `swiftc`
-  (no Xcode project), assembles the bundle by hand, and signs.
+- `bash macapp/build.sh` must print `built:`. It compiles the twelve `macapp/*.swift` files with a
+  bare `swiftc` (no Xcode project), assembles the bundle by hand, and signs. A new Swift file must
+  be added to that `swiftc` list by hand.
 - **`-target` is explicit and load-bearing.** `swiftc` otherwise defaults the deployment target to
   the HOST OS, which is how Visionary ended up with a binary stamped minos 16.0 while its own
   Info.plist advertises macOS 13. Adding `-target` here immediately proved the point: at 13.0 the
   build fails on `onChange(of:initial:_:)`, a macOS 14 API used by the `SteelBar` lifted from
   Visionary — so Visionary's app would not launch on the OS it claims to support. 14.0 is this
   code's real floor.
-- `Design.swift` is Visionary's design system lifted verbatim and recoloured. The steel ramp stays
-  MONOCHROME; only the accent and stage moved to violet.
+- `Design.swift` is Visionary's design system lifted and recoloured to BLACK AND WHITE, taken from
+  the thing the app makes: a black box with white text on it (user-dictated 2026-09-24; it was
+  violet before that, and there is no purple anywhere now). There is no accent hue — state is
+  brightness only, and red `fault` is the single exception. Flat, after Plexify: no gradients, no
+  shadows, no glass. Resting surfaces are black with white on them; a LIT surface inverts.
