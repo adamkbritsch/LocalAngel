@@ -327,11 +327,55 @@ class SweepTests(Harness):
         self._sup().reconcile()
         self.assertFalse(os.path.exists(os.path.join(indir, "orphan.mkv")))
 
+    def test_a_file_something_has_open_is_kept(self):
+        """"Not queued" is not "not in use". A Pass 1 run outside the supervisor reads its source
+        from scratch/in too, and pressing Activate would have unlinked it mid-decode."""
+        indir = os.path.join(self.tmp, "scratch", "in")
+        os.makedirs(indir)
+        for name in ("in_use.mkv", "stray.mkv"):
+            open(os.path.join(indir, name), "w").write("x")
+        s = self._sup(is_open=lambda p: p.endswith("in_use.mkv"))
+        freed = s.sweep_downloads()
+        self.assertEqual([os.path.basename(p) for p, _b in freed], ["stray.mkv"])
+        self.assertTrue(os.path.exists(os.path.join(indir, "in_use.mkv")))
+        self.assertEqual(dict(self.events)["sweep_kept_open"], {"files": ["in_use.mkv"]})
+
+    def test_the_real_lsof_check_keeps_a_file_this_process_holds_open(self):
+        indir = os.path.join(self.tmp, "scratch", "in")
+        os.makedirs(indir)
+        p = os.path.join(indir, "held.mkv")
+        open(p, "w").write("x")
+        with open(p) as _held:
+            self.assertEqual(self._sup().sweep_downloads(), [])
+            self.assertTrue(os.path.exists(p))
+        self.assertEqual([os.path.basename(q) for q, _b in self._sup().sweep_downloads()],
+                         ["held.mkv"], "once it is let go, the next sweep takes it")
+
     def test_a_directory_in_scratch_is_left_alone(self):
         indir = os.path.join(self.tmp, "scratch", "in")
         os.makedirs(os.path.join(indir, "somedir"))
         self._sup().sweep_downloads()
         self.assertTrue(os.path.isdir(os.path.join(indir, "somedir")))
+
+
+class FileIsOpenTests(unittest.TestCase):
+    def setUp(self):
+        fd, self.path = tempfile.mkstemp()
+        os.close(fd)
+
+    def tearDown(self):
+        os.unlink(self.path)
+
+    def test_a_closed_file_is_not_open(self):
+        self.assertFalse(runners.file_is_open(self.path))
+
+    def test_a_file_held_open_is_open(self):
+        with open(self.path):
+            self.assertTrue(runners.file_is_open(self.path))
+
+    def test_no_lsof_means_keep_it(self):
+        """Fails toward open: keeping a stray costs disk, unlinking one in use loses a file."""
+        self.assertTrue(runners.file_is_open(self.path, lsof="/nonexistent/lsof"))
 
 
 if __name__ == "__main__":

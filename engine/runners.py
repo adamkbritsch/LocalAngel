@@ -124,6 +124,25 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
     return download, scan, render, None
 
 
+def file_is_open(path, lsof="/usr/sbin/lsof"):
+    """Is any process holding `path` open? Used by the sweep so it never unlinks a file in use.
+
+    `lsof -t -- <path>` prints one pid per holder and exits 0, or prints nothing and exits 1.
+
+    FAILS TOWARD OPEN. If lsof is missing, times out or says something unexpected, the answer is
+    "yes, keep it". The two mistakes are not symmetric: keeping a stray file costs disk until the
+    next sweep, while unlinking one a decode or a download is using loses a file someone meant to
+    keep — and on a 30 GB source, an hour of downloading."""
+    import subprocess
+    try:
+        r = subprocess.run([lsof, "-t", "--", path], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    if r.returncode == 1 and not (r.stdout or "").strip():
+        return False
+    return True
+
+
 class Supervisor(object):
     """Drains the work list. Survives restart. Never runs two stages at once."""
 
@@ -131,7 +150,7 @@ class Supervisor(object):
                  batch_id=None,
                  scan=None, render=None, take_lease=None, release_lease=None, now=None,
                  on_event=None, sleep=None, yield_to_visionary=True,
-                 lease_renew_seconds=LEASE_RENEW_SECONDS):
+                 lease_renew_seconds=LEASE_RENEW_SECONDS, is_open=None):
         self.state_dir = state_dir
         self.scratch = scratch
         self._download = download
@@ -146,6 +165,7 @@ class Supervisor(object):
         self._sleep = sleep or time.sleep
         self._on_event = on_event or (lambda kind, detail: None)
         self._lease_renew_seconds = lease_renew_seconds
+        self._is_open = is_open or file_is_open
         self._thread = None
         self._stop = threading.Event()
         self._lock = threading.Lock()
@@ -313,7 +333,14 @@ class Supervisor(object):
 
         Matched by basename against the work list, and reconcile runs once before any work is taken,
         so a film that is still queued keeps its partial download and the file a pass is about to
-        fetch can never be swept out from under it."""
+        fetch can never be swept out from under it.
+
+        AND NEVER A FILE SOMETHING HAS OPEN. "Not queued" is not "not in use": scratch/in is also
+        where a scan run outside the supervisor reads its source, and the queue knows nothing about
+        it. Live-caught in design 2026-10-05 — a production Pass 1 on Herogasm for ground-truth
+        scoring was decoding `scratch/in/The Boys S03E06 Herogasm.mkv`, which no queue entry names,
+        so pressing Activate would have reconciled and unlinked it mid-decode. An open file is kept
+        and reported; the next sweep takes it once whatever held it has let go."""
         d = os.path.join(self.scratch, "in")
         if not os.path.isdir(d):
             return []
@@ -322,12 +349,15 @@ class Supervisor(object):
             p = i.get("remote_path")
             if p:
                 keep.add(os.path.basename(p))
-        freed = []
+        freed, busy = [], []
         for name in sorted(os.listdir(d)):
             if name in keep:
                 continue
             p = os.path.join(d, name)
             if not os.path.isfile(p):
+                continue
+            if self._is_open(p):
+                busy.append(p)
                 continue
             try:
                 size = os.path.getsize(p)
@@ -335,6 +365,8 @@ class Supervisor(object):
                 freed.append((p, size))
             except OSError as e:
                 self._on_event("sweep_failed", {"path": p, "error": str(e)})
+        if busy:
+            self._on_event("sweep_kept_open", {"files": [os.path.basename(p) for p in busy]})
         if freed:
             self._on_event("swept", {"files": len(freed),
                                      "freed_bytes": sum(s for _p, s in freed)})
