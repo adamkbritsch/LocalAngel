@@ -246,5 +246,260 @@ class ReportTests(unittest.TestCase):
         self.assertNotIn("n/a%", text)
 
 
+RATE = "24000/1001"
+
+
+class TimecodeTests(unittest.TestCase):
+    """Truth is marked while watching, and a player shows 41:17, not frame 59,402."""
+
+    def test_the_forms_a_player_shows(self):
+        self.assertEqual(evaluate.timecode_seconds("41:17"), 2477)
+        self.assertEqual(evaluate.timecode_seconds("1:02:03.5"), 3723.5)
+        self.assertEqual(evaluate.timecode_seconds("754.5s"), 754.5)
+
+    def test_minutes_past_59_are_allowed_only_without_an_hour_field(self):
+        """A runtime is commonly read as 75:30. With an hour field present, 1:75:00 is a typo."""
+        self.assertEqual(evaluate.timecode_seconds("75:30"), 4530)
+        self.assertIsNone(evaluate.timecode_seconds("1:75:00"))
+
+    def test_seconds_past_59_are_refused(self):
+        self.assertIsNone(evaluate.timecode_seconds("1:02:60"))
+        self.assertIsNone(evaluate.timecode_seconds("4:75"))
+
+    def test_junk_is_refused_rather_than_guessed(self):
+        for bad in ("", None, "abc", "1:2:3:4", "12:", ":30", "-5", "12.5"):
+            self.assertIsNone(evaluate.timecode_seconds(bad), repr(bad))
+
+    def test_a_bare_integer_is_still_a_FRAME(self):
+        """Every command already written against this CLI used frames. Reading "1200" as twenty
+        minutes would silently move every one of those marks by about 28,000 frames."""
+        self.assertEqual(evaluate.parse_point("1200", RATE), (1200, None))
+
+    def test_a_timecode_lands_on_the_exact_frame(self):
+        # 50 s at 24000/1001 = 1198.8 frames, nearest 1199.
+        self.assertEqual(evaluate.parse_point("0:50", RATE), (1199, None))
+        # 2 h = 172,627.37 frames — exact Fraction arithmetic, not a float rate.
+        self.assertEqual(evaluate.parse_point("2:00:00", RATE), (172627, None))
+
+    def test_an_unusable_rate_is_refused_not_turned_into_frame_zero(self):
+        frame, why = evaluate.parse_point("0:50", "0/0")
+        self.assertIsNone(frame)
+        self.assertIn("rate", why)
+
+    def test_an_unreadable_point_says_what_it_accepts(self):
+        frame, why = evaluate.parse_point("ten minutes", RATE)
+        self.assertIsNone(frame)
+        self.assertIn("timecode", why)
+
+    def test_the_legacy_frames_span_keeps_its_meaning(self):
+        self.assertEqual(evaluate.parse_span("1200:3400", RATE), ((1200, 3400), None))
+
+    def test_timecode_spans_use_dots_or_a_hyphen(self):
+        self.assertEqual(evaluate.parse_span("0:00..20:00", RATE), ((0, 28771), None))
+        self.assertEqual(evaluate.parse_span("0:00-20:00", RATE), ((0, 28771), None))
+        self.assertEqual(evaluate.parse_span("1:00:00..1:00:10s", RATE)[0], None,
+                         "mixed forms are fine per endpoint, but 1:00:10s is not a form")
+
+    def test_a_lone_timecode_typed_as_a_span_is_refused(self):
+        """"12:00" matches the legacy frames form as 12..0 — reversed, so it is refused instead of
+        silently recording an examined span that does not exist."""
+        span, why = evaluate.parse_span("12:00", RATE)
+        self.assertIsNone(span)
+        self.assertIn("reversed", why)
+
+    def test_empty_and_reversed_spans_are_refused(self):
+        self.assertIsNone(evaluate.parse_span("20:00..10:00", RATE)[0])
+        self.assertIsNone(evaluate.parse_span("10:00..10:00", RATE)[0])
+        self.assertIsNone(evaluate.parse_span("whenever", RATE)[0])
+
+    def test_frames_format_back_to_a_clock(self):
+        self.assertEqual(evaluate.timecode(0, RATE), "0:00:00.0")
+        # 172,627 frames = 7199.98 s, nearest tenth 7200.0.
+        self.assertEqual(evaluate.timecode(172627, RATE), "2:00:00.0")
+        self.assertEqual(evaluate.timecode(10, "0/0"), "?")
+
+    def test_the_seconds_field_never_reads_60(self):
+        """Rounding the seconds AFTER taking off the minutes printed 1:59:60.0. Sweep a feature's
+        worth of minute boundaries at a rate that never lands on them exactly."""
+        for minute in range(1, 181):
+            for delta in (-2, -1, 0, 1):
+                frame = evaluate.parse_point("%d:00" % minute, RATE)[0] + delta
+                tc = evaluate.timecode(frame, RATE)
+                self.assertLess(float(tc.rsplit(":", 1)[1]), 60.0, tc)
+                self.assertLess(int(tc.split(":")[1]), 60, tc)
+
+
+def _row(frame, tier, label="FEMALE_BREAST_EXPOSED", box=None, score=0.5):
+    return (frame, label, tier, box, score)
+
+
+class SampledTests(unittest.TestCase):
+    def test_a_region_with_a_sampled_frame_inside(self):
+        self.assertTrue(evaluate.sampled_inside(0, 1, 12))
+        self.assertTrue(evaluate.sampled_inside(1, 13, 12))
+        self.assertTrue(evaluate.sampled_inside(12, 13, 12))
+
+    def test_a_region_between_samples_was_never_asked(self):
+        self.assertFalse(evaluate.sampled_inside(1, 12, 12))
+        self.assertFalse(evaluate.sampled_inside(13, 24, 12))
+
+    def test_stride_one_samples_everything(self):
+        self.assertTrue(evaluate.sampled_inside(5, 6, 1))
+
+
+class TierReachTests(unittest.TestCase):
+    """Which tier saw each region — scored before floors, so a miss can be split into its causes."""
+
+    def test_a_region_only_the_tile_tier_reached(self):
+        t = _truth([_region("h1", 100, 200)], [(0, 1000)])
+        sc = evaluate.score_tiers(t, [_row(120, "tile")], 12)
+        self.assertEqual(sc["summary"]["by_tier"]["tile"], {"reached": 1, "only": 1})
+        self.assertEqual(sc["summary"]["by_tier"]["frame"], {"reached": 0, "only": 0})
+        self.assertEqual(sc["regions"]["h1"]["tiers"], ["tile"])
+
+    def test_two_tiers_on_one_region_are_both_reached_and_neither_only(self):
+        t = _truth([_region("h1", 100, 200)], [(0, 1000)])
+        sc = evaluate.score_tiers(t, [_row(120, "person"), _row(132, "tile")], 12)
+        self.assertEqual(sc["summary"]["by_tier"]["person"], {"reached": 1, "only": 0})
+        self.assertEqual(sc["summary"]["by_tier"]["tile"], {"reached": 1, "only": 0})
+
+    def test_a_sampled_region_nobody_reached_is_a_blind_spot(self):
+        t = _truth([_region("h1", 100, 200)], [(0, 1000)])
+        sc = evaluate.score_tiers(t, [_row(500, "person")], 12)
+        self.assertEqual(sc["summary"]["unreached"], 1)
+        self.assertEqual(sc["summary"]["unsampled"], 0)
+
+    def test_a_region_between_samples_is_unsampled_not_a_blind_spot(self):
+        """Calling it a blind spot would send someone to fix the detector for a sampling decision."""
+        t = _truth([_region("h1", 1, 11)], [(0, 1000)])
+        sc = evaluate.score_tiers(t, [], 12)
+        self.assertEqual((sc["summary"]["unsampled"], sc["summary"]["unreached"]), (1, 0))
+
+    def test_the_region_end_is_exclusive(self):
+        t = _truth([_region("h1", 100, 200)], [(0, 1000)])
+        sc = evaluate.score_tiers(t, [_row(200, "tile")], 1)
+        self.assertEqual(sc["regions"]["h1"]["tiers"], [])
+
+    def test_a_detection_on_a_different_subject_does_not_reach(self):
+        """Same frame, other side of the picture: a different event, by the same test `match` uses."""
+        r = _region("h1", 100, 200, boxes=[[100, 0.0, 0.0, 0.1, 0.1]])
+        t = _truth([r], [(0, 1000)])
+        far = _row(120, "person", box=(0.8, 0.8, 0.1, 0.1))
+        near = _row(132, "tile", box=(0.02, 0.02, 0.1, 0.1))
+        sc = evaluate.score_tiers(t, [far, near], 12)
+        self.assertEqual(sc["regions"]["h1"]["tiers"], ["tile"])
+
+    def test_an_unboxed_region_is_reached_by_any_detection_inside_it(self):
+        t = _truth([_region("h1", 100, 200)], [(0, 1000)])
+        sc = evaluate.score_tiers(t, [_row(120, "frame", box=(0.9, 0.9, 0.05, 0.05))], 12)
+        self.assertEqual(sc["regions"]["h1"]["tiers"], ["frame"])
+
+    def test_regions_outside_examined_frames_are_not_scored(self):
+        t = _truth([_region("h1", 5000, 5100)], [(0, 1000)])
+        sc = evaluate.score_tiers(t, [_row(5050, "tile")], 12)
+        self.assertEqual(sc["summary"]["regions"], 0)
+
+    def test_only_nudity_regions_are_scored_because_only_nudity_has_tiers(self):
+        t = _truth([_region("h1", 100, 200, label=None, cat="violence")], [(0, 1000)])
+        self.assertEqual(evaluate.score_tiers(t, [], 12)["summary"]["regions"], 0)
+
+    def test_the_tier_scopes_regions_the_same_way_it_scopes_moments(self):
+        """The rule `in_tier` exists for: filter both sides or neither."""
+        t = _truth([_region("h1", 100, 200, label="FEMALE_BREAST_COVERED")], [(0, 1000)])
+        self.assertEqual(evaluate.score_tiers(t, [], 12, tier="PG")["summary"]["regions"], 0)
+        self.assertEqual(evaluate.score_tiers(t, [], 12, tier="G")["summary"]["regions"], 1)
+
+    def test_the_best_score_per_tier_is_kept(self):
+        t = _truth([_region("h1", 100, 200)], [(0, 1000)])
+        sc = evaluate.score_tiers(t, [_row(120, "tile", score=0.3), _row(132, "tile", score=0.7)], 12)
+        self.assertEqual(sc["regions"]["h1"]["best_score"], {"tile": 0.7})
+
+
+class DetectionRowsTests(unittest.TestCase):
+    SM = {"media": {"width": 1000, "height": 500, "active_area": [1000, 400, 0, 50]}}
+
+    def test_anatomical_labels_are_not_content(self):
+        doc = {"detections": [{"frame": 0, "label": "FACE_FEMALE", "box": [0, 0, 1, 1]}]}
+        self.assertEqual(evaluate.detection_rows(doc, self.SM), [])
+
+    def test_a_label_the_tier_would_not_mask_is_out_of_scope(self):
+        doc = {"detections": [{"frame": 0, "label": "FEMALE_BREAST_COVERED", "box": [0, 0, .1, .1]}]}
+        self.assertEqual(evaluate.detection_rows(doc, self.SM, tier="PG"), [])
+        self.assertEqual(len(evaluate.detection_rows(doc, self.SM, tier="G")), 1)
+
+    def test_a_detection_from_before_tiers_existed_reads_as_frame(self):
+        doc = {"detections": [{"frame": 7, "label": "FEMALE_BREAST_EXPOSED", "box": [0, .1, .1, .1]}]}
+        self.assertEqual(evaluate.detection_rows(doc, self.SM)[0][2], "frame")
+
+    def test_boxes_move_into_the_active_area_like_truth_boxes(self):
+        """detections.json is normalised to the FRAME, truth to the ACTIVE area. Comparing them
+        unconverted shifts every box on a letterboxed film by the bar height."""
+        doc = {"detections": [{"frame": 0, "label": "FEMALE_BREAST_EXPOSED", "tier": "tile",
+                               "box": [0.0, 0.1, 0.5, 0.2]}]}
+        box = evaluate.detection_rows(doc, self.SM)[0][3]
+        # y: (0.1*500 - 50)/400 = 0.0 ; h: 0.2*500/400 = 0.25
+        self.assertAlmostEqual(box[1], 0.0, 6)
+        self.assertAlmostEqual(box[3], 0.25, 6)
+
+
+class TierReportTests(unittest.TestCase):
+    def _report(self, rows, region=(100, 200), stride=12):
+        t = _truth([_region("h1", region[0], region[1])], [(0, 1000)])
+        p1 = evaluate.score_pass1(t, {"moments": []})
+        tiers = evaluate.score_tiers(t, rows, stride)
+        return evaluate.format_report("x", p1, tiers=tiers, rate=RATE)
+
+    def test_a_miss_the_detector_saw_is_blamed_on_the_engine(self):
+        text = self._report([_row(120, "tile", score=0.41)])
+        self.assertIn("SEEN by tile 0.41, lost in the engine", text)
+
+    def test_a_miss_nothing_saw_is_a_blind_spot(self):
+        self.assertIn("detector blind spot", self._report([]))
+
+    def test_an_unsampled_miss_says_so(self):
+        self.assertIn("no sampled frame inside it", self._report([], region=(1, 11)))
+
+    def test_misses_carry_a_timecode_when_the_rate_is_known(self):
+        self.assertIn("0:00:04.2-0:00:08.3", self._report([]))
+
+    def test_the_tier_section_is_absent_and_explained_without_detections(self):
+        t = _truth([_region("h1", 100, 200)], [(0, 1000)])
+        text = evaluate.format_report("x", evaluate.score_pass1(t, {"moments": []}),
+                                      tier_note="no detections.json found")
+        self.assertIn("TIERS   not scored: no detections.json found", text)
+
+
+class FindDetectionsTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _touch(self, *parts):
+        import os
+        p = os.path.join(self.tmp, *parts)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        open(p, "w").close()
+        return p
+
+    def test_the_pass1_run_layout_is_found_beside_the_map(self):
+        mp = self._touch("out", "maps", "fp.json")
+        det = self._touch("out", "detections.json")
+        self.assertEqual(evaluate.find_detections(mp, {"source_name": "x.mkv"}, scratch=self.tmp), det)
+
+    def test_the_supervisor_layout_is_found_by_source_stem(self):
+        mp = self._touch("state", "maps", "fp.json")
+        det = self._touch("pass1", "Film (2020)", "detections.json")
+        self.assertEqual(evaluate.find_detections(mp, {"source_name": "Film (2020).mkv"},
+                                                  scratch=self.tmp), det)
+
+    def test_nothing_found_is_none_not_a_guess(self):
+        mp = self._touch("state", "maps", "fp.json")
+        self.assertIsNone(evaluate.find_detections(mp, {"source_name": "y.mkv"}, scratch=self.tmp))
+
+
 if __name__ == "__main__":
     unittest.main()

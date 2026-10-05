@@ -26,11 +26,14 @@ from __future__ import print_function
 import argparse
 import json
 import os
+import re
 import sys
+from fractions import Fraction
 
 import nudity_labels
 import segmap
 import timing
+import tracks
 import truth as truth_mod
 
 # A detection and a truth region are the same event if they share this fraction of the shorter
@@ -44,6 +47,107 @@ MIN_BOX_OVERLAP = 0.05
 
 
 # ---- matching ---------------------------------------------------------------------------------
+
+# ---- timecodes ---------------------------------------------------------------------------------
+#
+# TRUTH IS MARKED WHILE WATCHING, and a player shows 0:41:17, not frame 59,402 (user-dictated
+# 2026-10-05: an "absolute marker version" of every training title). `tag` and `examined` took only
+# frame numbers, which meant every mark needed a calculator and a frame rate, and is the kind of
+# friction under which a marking session simply does not happen.
+#
+# A BARE INTEGER IS STILL A FRAME. Every command already written against this CLI uses frames, and
+# reinterpreting "1200" as twenty minutes would silently move every one of those marks. A timecode
+# is recognised only by its colon or its trailing "s", so the two forms cannot be confused.
+#
+# Fraction, never float, for the conversion — CLAUDE.md's rule, and the reason is runtime: a float
+# rate drifts by whole frames over a feature, and a mark that lands two frames off a 40-frame region
+# is scored as half a miss.
+
+_TIMECODE = re.compile(r"^(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$")
+_SECONDS = re.compile(r"^(\d+(?:\.\d+)?)s$")
+_FRAME = re.compile(r"^\d+$")
+_LEGACY_SPAN = re.compile(r"^(\d+):(\d+)$")
+
+
+def timecode_seconds(text):
+    """PURE. "1:02:03.5" / "41:17" / "754.5s" -> exact Fraction seconds, or None.
+
+    Minutes may exceed 59 when there is no hour field ("75:30" is 75 minutes), because a film's
+    runtime is commonly read that way; with an hour field they may not, and seconds never may."""
+    s = (text or "").strip()
+    m = _SECONDS.match(s)
+    if m:
+        return Fraction(m.group(1))
+    m = _TIMECODE.match(s)
+    if not m:
+        return None
+    hours, minutes, secs = m.group(1), int(m.group(2)), Fraction(m.group(3))
+    if secs >= 60:
+        return None
+    if hours is not None and minutes >= 60:
+        return None
+    return Fraction(int(hours or 0) * 3600 + minutes * 60) + secs
+
+
+def parse_point(text, rate):
+    """PURE. (frame, None) or (None, why). A bare integer is a frame; a timecode is converted."""
+    s = (text or "").strip()
+    if _FRAME.match(s):
+        return int(s), None
+    secs = timecode_seconds(s)
+    if secs is None:
+        return None, ("cannot read %r — give a frame number, a timecode like 41:17 or 1:02:03.5, "
+                      "or seconds like 754.5s" % text)
+    frame = timing.seconds_to_frames(secs, rate)
+    if frame is None:
+        return None, "this film's frame rate %r is unusable, so a timecode cannot be placed" % rate
+    return frame, None
+
+
+def parse_span(text, rate):
+    """PURE. ((lo, hi), None) or (None, why). Frames [lo, hi).
+
+    Three forms. "1200:3400" is the original frames form and keeps its meaning. A timecode span
+    cannot use a colon as its separator, so it is written "41:17..43:02" or "41:17-43:02". A span
+    that is empty or reversed is refused: it would record an examined region of nothing, and a
+    reversed one is far more likely to be a typo than an intention."""
+    s = (text or "").strip()
+    m = _LEGACY_SPAN.match(s)
+    if m:
+        lo, hi = int(m.group(1)), int(m.group(2))
+    else:
+        if ".." in s:
+            parts = s.split("..", 1)
+        elif "-" in s:
+            parts = s.split("-", 1)
+        else:
+            return None, ("cannot read span %r — use frames A:B, or timecodes T1..T2 / T1-T2"
+                          % text)
+        lo, why = parse_point(parts[0], rate)
+        if lo is None:
+            return None, why
+        hi, why = parse_point(parts[1], rate)
+        if hi is None:
+            return None, why
+    if hi <= lo:
+        return None, "span %r is empty or reversed (%d..%d)" % (text, lo, hi)
+    return (lo, hi), None
+
+
+def timecode(frame, rate):
+    """PURE. A frame -> "H:MM:SS.s", for reading a report against a player's clock.
+
+    ROUNDED AS A WHOLE, then split. Rounding only the seconds field after the minutes were taken off
+    printed 1:59:60.0 for a frame at 7199.98 s (caught by its test 2026-10-05) — a time no player
+    shows, on exactly the long runtimes where someone is most likely to be scrubbing for it."""
+    secs = timing.frames_to_seconds(int(frame), rate)
+    if secs is None:
+        return "?"
+    tenths = int(round(secs * 10))
+    h, rem = divmod(tenths, 36000)
+    m, t = divmod(rem, 600)
+    return "%d:%02d:%02d.%d" % (h, m, t // 10, t % 10)
+
 
 def spans_overlap_fraction(a0, a1, b0, b1):
     """PURE. Shared frames as a fraction of the SHORTER span.
@@ -180,6 +284,130 @@ def score_pass1(truth, sm, tier=None, min_time=MIN_TIME_OVERLAP):
                         "start_frame": r["start_frame"], "end_frame": r["end_frame"],
                         "provenance": r.get("provenance")} for r in missed],
             "provenance": provenance_split(truth)}
+
+
+# ---- per-tier detection reach -------------------------------------------------------------------
+#
+# WHICH TIER SAW IT, scored on RAW detections before grouping and floors. Three tiers now feed Pass 1
+# — whole frame, person crop, and since 2026-10-05 a tile grid for frames where Vision found nobody
+# — and `score_pass1` cannot say which one is pulling its weight, because pass1 drops the tier when
+# it turns detections into moments. So this reads detections.json directly.
+#
+# IT ALSO SPLITS A MISS INTO ITS TWO CAUSES, and they need opposite fixes. A truth region that no
+# tier reached is a detector blind spot — the no-face failure was exactly this. A region some tier
+# DID reach that still produced no offered moment was lost inside the engine: a floor, the grouping,
+# or a bucket — the 0.60 box floor that discarded 65 of 70 exposed-breast detections on Mad Men was
+# exactly that. Reporting one "missed" number for both hides which half of the pipeline to work on.
+#
+# And a third case that is neither: a region shorter than the sampling stride may contain no
+# sampled frame at all, so no detector was ever asked. That is a sampling decision, not a miss.
+
+
+def sampled_inside(a, b, stride):
+    """PURE. Does [a, b) contain any sampled frame? Samples are 0, stride, 2*stride, ..."""
+    stride = max(1, int(stride or 1))
+    first = -(-int(a) // stride) * stride        # ceil to the next multiple of stride
+    return first < int(b)
+
+
+def detection_rows(doc, sm, tier=None):
+    """PURE. detections.json -> [(frame, label, tier, box_active, score)] for nudity content in scope.
+
+    Boxes in detections.json are normalised to the whole FRAME; truth is normalised to the ACTIVE
+    area, so they are converted with the same `tracks.to_active` pass1 uses. A detection written
+    before tiers existed carries no tier and is read as "frame", which is what every detection was
+    then."""
+    media = sm.get("media") or {}
+    w, h = media.get("width") or 0, media.get("height") or 0
+    active = media.get("active_area") or (w, h, 0, 0)
+    out = []
+    for d in doc.get("detections") or []:
+        label = d.get("label")
+        if nudity_labels.severity(label) <= 0:
+            continue
+        if not in_tier({"category": "nudity", "label": label}, tier):
+            continue
+        box = None
+        if d.get("box") and w and h:
+            box = tracks.to_active(tuple(float(v) for v in d["box"]), w, h, tuple(active))
+        out.append((int(d.get("frame", 0)), label, d.get("tier") or "frame", box,
+                    float(d.get("score") or 0.0)))
+    return out
+
+
+def score_tiers(truth, rows, stride, tier=None, min_box=MIN_BOX_OVERLAP):
+    """PURE. Which detection tier reached each in-scope nudity region, over examined frames only.
+
+    A detection reaches a region when its frame is inside the region and, if the region carries
+    boxes, its box touches the region's box on that frame — the same `MIN_BOX_OVERLAP` test `match`
+    applies to moments, so the two sections of the report agree about what "the same place" means.
+    No score floor is applied: this is the detector's ceiling, and the gap between it and Pass 1's
+    recall is what the engine discarded."""
+    regions = [r for r in truth.get("regions") or []
+               if r.get("category") == "nudity"
+               and truth_mod.overlaps_examined(truth, r["start_frame"], r["end_frame"])
+               and in_tier(r, tier)]
+    rows = sorted(rows, key=lambda x: x[0])
+    frames = [x[0] for x in rows]
+    import bisect
+    per_region, tiers_seen = {}, set()
+    for r in regions:
+        a, b = int(r["start_frame"]), int(r["end_frame"])
+        rboxes = r.get("boxes") or []
+        reached, best = set(), {}
+        for i in range(bisect.bisect_left(frames, a), bisect.bisect_left(frames, b)):
+            frame, _label, tr, box, score = rows[i]
+            if rboxes and box:
+                rb = truth_mod.box_at(rboxes, frame)
+                smaller = min(truth_mod.box_area(rb), truth_mod.box_area(box))
+                if smaller <= 0 or truth_mod.intersect_area(rb, box) / smaller < min_box:
+                    continue
+            reached.add(tr)
+            best[tr] = max(best.get(tr, 0.0), score)
+        tiers_seen.update(reached)
+        per_region[r["id"]] = {"tiers": sorted(reached),
+                               "best_score": {k: round(v, 3) for k, v in sorted(best.items())},
+                               "sampled": sampled_inside(a, b, stride)}
+    summary = {"regions": len(regions), "unreached": 0, "unsampled": 0, "by_tier": {}}
+    for rid, info in per_region.items():
+        if not info["sampled"]:
+            summary["unsampled"] += 1
+        elif not info["tiers"]:
+            summary["unreached"] += 1
+    for tr in sorted(tiers_seen | {"frame", "person", "tile"}):
+        reach = [i for i in per_region.values() if tr in i["tiers"]]
+        only = [i for i in reach if i["tiers"] == [tr]]
+        summary["by_tier"][tr] = {"reached": len(reach), "only": len(only)}
+    return {"summary": summary, "regions": per_region, "stride": int(stride or 1)}
+
+
+def find_detections(map_path, sm, scratch=None):
+    """The detections.json behind a map, or None. Explicit `--detections` beats this.
+
+    Two layouts exist: `pass1.run` writes `<out_dir>/maps/<fp>.json` beside `<out_dir>/detections.json`,
+    and the supervisor scans into `~/expurgate-scratch/pass1/<source stem>/`."""
+    scratch = scratch or os.path.expanduser("~/expurgate-scratch")
+    stem = os.path.splitext(sm.get("source_name") or "")[0]
+    candidates = [os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(map_path))),
+                               "detections.json")]
+    if stem:
+        candidates.append(os.path.join(scratch, "pass1", stem, "detections.json"))
+    for c in candidates:
+        if os.path.exists(c):
+            return c
+    return None
+
+
+def load_detections(path):
+    """(doc, why). `why` is "loaded" on success."""
+    try:
+        with open(path) as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError) as e:
+        return None, "unreadable %s: %s" % (path, e)
+    if not isinstance(doc, dict) or "detections" not in doc:
+        return None, "%s is not a detections file" % path
+    return doc, "loaded"
 
 
 def provenance_split(truth):
@@ -320,8 +548,8 @@ def score_pass2(truth, tracks, step=1):
 
 # ---- report -----------------------------------------------------------------------------------
 
-def format_report(name, p1, p2=None):
-    """PURE. The report as text."""
+def format_report(name, p1, p2=None, tiers=None, rate=None, tier_note=None):
+    """PURE. The report as text. Timecodes appear when `rate` is known; tier causes when `tiers` is."""
     L = ["=== %s ===" % name]
     prov = p1.get("provenance") or {}
     total = sum(prov.values()) or 1
@@ -345,9 +573,36 @@ def format_report(name, p1, p2=None):
                  % (cat, b["truth"], b["found"], b["missed"], pct(b["recall"]),
                     pct(b["precision"])))
     for m in p1.get("missed") or []:
-        L.append("        MISSED %s %s [%d,%d) (%s)" % (m["category"], m.get("label") or "",
-                                                        m["start_frame"], m["end_frame"],
-                                                        m["provenance"]))
+        when = (" %s-%s" % (timecode(m["start_frame"], rate), timecode(m["end_frame"], rate))
+                if rate else "")
+        cause = ""
+        info = ((tiers or {}).get("regions") or {}).get(m["id"]) if tiers else None
+        if info is not None:
+            if not info["sampled"]:
+                cause = "  -- no sampled frame inside it"
+            elif info["tiers"]:
+                cause = "  -- SEEN by %s, lost in the engine (floor/grouping)" % (
+                    ", ".join("%s %.2f" % (t, info["best_score"].get(t, 0.0)) for t in info["tiers"]))
+            else:
+                cause = "  -- no tier detected it (detector blind spot)"
+        L.append("        MISSED %s %s [%d,%d)%s (%s)%s"
+                 % (m["category"], m.get("label") or "", m["start_frame"], m["end_frame"], when,
+                    m["provenance"], cause))
+    if tiers is not None:
+        s = tiers["summary"]
+        L.append("")
+        L.append("TIERS   raw detections, no floors — %d nudity region(s) in examined frames"
+                 % s["regions"])
+        L.append("        %-8s %8s %16s" % ("tier", "reached", "only this tier"))
+        for tr, row in sorted(s["by_tier"].items()):
+            L.append("        %-8s %8d %16d" % (tr, row["reached"], row["only"]))
+        L.append("        %d region(s) reached by NO tier — detector blind spots" % s["unreached"])
+        if s["unsampled"]:
+            L.append("        %d region(s) contain no sampled frame (stride %d) — never asked"
+                     % (s["unsampled"], tiers.get("stride") or 1))
+    elif tier_note:
+        L.append("")
+        L.append("TIERS   not scored: %s" % tier_note)
     if p2:
         L.append("")
         L.append("PASS 2  area coverage %s   frame coverage %s   box over-mask ratio %s"
@@ -387,20 +642,23 @@ def main(argv=None):
     tag.add_argument("map")
     tag.add_argument("--truth-dir", default=os.path.expanduser("~/.expurgate/truth"))
     tag.add_argument("--category", required=True, choices=list(truth_mod.CATEGORIES))
-    tag.add_argument("--start", type=int, required=True)
-    tag.add_argument("--end", type=int, required=True)
+    tag.add_argument("--start", required=True,
+                     help="frame number, or timecode (41:17, 1:02:03.5, 754.5s)")
+    tag.add_argument("--end", required=True, help="frame number or timecode; exclusive")
     tag.add_argument("--label", default=None)
     tag.add_argument("--box", default=None,
-                     help="x,y,w,h normalised to the ACTIVE area, optionally @frame; repeatable "
-                          "with semicolons. Omit for a region that is present but not localised.")
-    tag.add_argument("--examined", default=None, metavar="A:B",
-                     help="also record that frames [A,B) were examined (defaults to the region)")
+                     help="x,y,w,h normalised to the ACTIVE area, optionally @frame or @timecode; "
+                          "repeatable with semicolons. Omit for a region that is present but not "
+                          "localised.")
+    tag.add_argument("--examined", default=None, metavar="SPAN",
+                     help="also record that a span was examined (defaults to the region): frames "
+                          "A:B, or timecodes T1..T2")
     tag.add_argument("--note", default="")
 
     ex = sub.add_parser("examined", help="record that a frame span was examined and was clean")
     ex.add_argument("map")
     ex.add_argument("--truth-dir", default=os.path.expanduser("~/.expurgate/truth"))
-    ex.add_argument("span", help="A:B")
+    ex.add_argument("span", help="frames A:B, or timecodes T1..T2 / T1-T2 (e.g. 0:00..20:00)")
 
     sc = sub.add_parser("score", help="score a film")
     sc.add_argument("map")
@@ -408,6 +666,9 @@ def main(argv=None):
     sc.add_argument("--tier", default=None, choices=["G", "PG", "PG-13"])
     sc.add_argument("--step", type=int, default=4, help="frame step for mask sampling")
     sc.add_argument("--json", action="store_true")
+    sc.add_argument("--detections", default=None,
+                    help="detections.json for the per-tier section (found beside the map, or under "
+                         "~/expurgate-scratch/pass1/<stem>/, when omitted)")
 
     a = ap.parse_args(argv)
     sm, why = segmap.load(a.map)
@@ -430,18 +691,37 @@ def main(argv=None):
         print("  %s" % tpath)
         return 0
 
+    rate = (sm.get("media") or {}).get("rate")
+
     if a.cmd == "examined":
-        lo, hi = (int(x) for x in a.span.split(":"))
+        span, why = parse_span(a.span, rate)
+        if span is None:
+            print(why)
+            return 1
+        lo, hi = span
         t = existing or truth_mod.new_truth(sm["fingerprint"], sm.get("source_name"),
                                            (sm["media"] or {}).get("rate"),
                                            (sm["media"] or {}).get("total_frames"),
                                            (sm["media"] or {}).get("active_area"))
         truth_mod.add_examined(t, lo, hi)
         truth_mod.save(t, tpath)
-        print("examined now covers %d frame(s)" % truth_mod.examined_frames(t))
+        print("examined %s - %s [%d,%d); now covers %d frame(s)"
+              % (timecode(lo, rate), timecode(hi, rate), lo, hi, truth_mod.examined_frames(t)))
         return 0
 
     if a.cmd == "tag":
+        start, why = parse_point(a.start, rate)
+        if start is None:
+            print(why)
+            return 1
+        end, why = parse_point(a.end, rate)
+        if end is None:
+            print(why)
+            return 1
+        if end <= start:
+            print("the region is empty or reversed: %s - %s [%d,%d)"
+                  % (timecode(start, rate), timecode(end, rate), start, end))
+            return 1
         t = existing or truth_mod.new_truth(sm["fingerprint"], sm.get("source_name"),
                                            (sm["media"] or {}).get("rate"),
                                            (sm["media"] or {}).get("total_frames"),
@@ -451,23 +731,30 @@ def main(argv=None):
             chunk = chunk.strip()
             if not chunk:
                 continue
-            frame = a.start
+            frame = start
             if "@" in chunk:
                 chunk, fr = chunk.split("@", 1)
-                frame = int(fr)
+                frame, why = parse_point(fr, rate)
+                if frame is None:
+                    print(why)
+                    return 1
             vals = [float(v) for v in chunk.split(",")]
             boxes.append([frame] + vals[:4])
         rid = "h%04d" % (1 + len([r for r in t["regions"] if r["id"].startswith("h")]))
-        t["regions"].append(truth_mod.new_region(rid, a.category, a.start, a.end, a.label,
+        t["regions"].append(truth_mod.new_region(rid, a.category, start, end, a.label,
                                                  boxes, "hand", a.note))
         if a.examined:
-            lo, hi = (int(x) for x in a.examined.split(":"))
-            truth_mod.add_examined(t, lo, hi)
+            span, why = parse_span(a.examined, rate)
+            if span is None:
+                print(why)
+                return 1
+            truth_mod.add_examined(t, span[0], span[1])
         else:
-            truth_mod.add_examined(t, a.start, a.end)
+            truth_mod.add_examined(t, start, end)
         truth_mod.save(t, tpath)
-        print("tagged %s: %s %s [%d,%d), %d box(es)"
-              % (rid, a.category, a.label or "", a.start, a.end, len(boxes)))
+        print("tagged %s: %s %s %s - %s [%d,%d), %d box(es)"
+              % (rid, a.category, a.label or "", timecode(start, rate), timecode(end, rate),
+                 start, end, len(boxes)))
         return 0
 
     # score
@@ -480,10 +767,24 @@ def main(argv=None):
     stride = int((sm.get("extraction") or {}).get("stride") or 1)
     tracks = pass2.build_tracks(sm, stride)
     p2 = score_pass2(existing, tracks, a.step) if tracks else None
-    if a.json:
-        print(json.dumps({"pass1": p1, "pass2": p2}, indent=1))
+    tiers, tier_note = None, None
+    dpath = a.detections or find_detections(a.map, sm)
+    if dpath:
+        ddoc, dwhy = load_detections(dpath)
+        if ddoc:
+            tiers = score_tiers(existing, detection_rows(ddoc, sm, a.tier),
+                                ddoc.get("stride") or 1, a.tier)
+            tiers["detections"] = dpath
+        else:
+            tier_note = dwhy
     else:
-        print(format_report(sm.get("source_name") or a.map, p1, p2))
+        tier_note = "no detections.json found for this map — pass --detections PATH"
+    if a.json:
+        print(json.dumps({"pass1": p1, "pass2": p2, "tiers": tiers, "tiers_note": tier_note},
+                         indent=1))
+    else:
+        print(format_report(sm.get("source_name") or a.map, p1, p2, tiers=tiers, rate=rate,
+                            tier_note=tier_note))
     return 0
 
 
