@@ -533,3 +533,31 @@ class TierProvenanceTests(unittest.TestCase):
                                             "person": {"true": 12, "false": 3}}),
                          "frame 47/154, person 12/3")
         self.assertEqual(verify._tier_text({}), "-")
+
+
+class JudgeProvenanceTests(unittest.TestCase):
+    """Who looked. Every judgement before 2026-10-05 was Adam's eyes; from then some are Claude's,
+    and a store that cannot tell them apart lets a model's reading pass as ground truth."""
+
+    CELLS = [{"index": 1, "id": "a", "frame": 10, "score": 0.5, "tier": "tile"},
+             {"index": 2, "id": "b", "frame": 20, "score": 0.6, "tier": "person"}]
+
+    def test_the_default_judge_is_human(self):
+        store, _n, _u = verify.record({}, "s", "L", self.CELLS, {1: True})
+        self.assertEqual(store["a"]["judge"], "human")
+
+    def test_a_claude_judgement_says_so(self):
+        store, _n, _u = verify.record({}, "s", "L", self.CELLS, {1: True, 2: False}, judge="claude")
+        self.assertEqual({store["a"]["judge"], store["b"]["judge"]}, {"claude"})
+
+    def test_a_record_from_before_the_field_existed_reads_as_human(self):
+        store = {"old": {"true": True, "set": "s", "label": "L", "tier": "frame"}}
+        cov = verify.coverage(store, ["s"], labels=["L"])["L"]
+        self.assertEqual(cov["by_judge"], {"human": {"true": 1, "false": 0}})
+
+    def test_coverage_keeps_the_two_judges_apart(self):
+        store, _n, _u = verify.record({}, "s", "L", self.CELLS[:1], {1: True})
+        store, _n, _u = verify.record(store, "s", "L", self.CELLS[1:], {2: False}, judge="claude")
+        cov = verify.coverage(store, ["s"], labels=["L"])["L"]
+        self.assertEqual(cov["by_judge"], {"human": {"true": 1, "false": 0},
+                                           "claude": {"true": 0, "false": 1}})

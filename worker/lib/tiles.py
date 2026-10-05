@@ -8,24 +8,29 @@ of frames that do not — and returns nothing at all on 36.7% of frames overall.
 crop tier does not run, so the only detector left is the whole-frame pass, which letterboxes a
 3840-wide frame to 640 and was measured at 3 explicit detections where the crop tier found 64.
 
-THE BLIND SPOT COULD NOT BE MEASURED FROM INSIDE, which is what made it dangerous. Asking the
-whole-frame pass what the missing crop tier would have found is asking the weakest instrument to
-audit the strongest one's absence; a film comes back clean and nothing says whether that is the
-truth. So it was measured from outside, with this: on 137 sampled frames where Vision found no
-person, the whole-frame pass reported explicit content on 1 and a 3x3 tile pass reported it on 10 —
-nine frames of content the pipeline had no way to see. Recovered labels were
-FEMALE_GENITALIA_EXPOSED (8) and FEMALE_BREAST_EXPOSED (2), best score 0.65.
+THE BLIND SPOT COULD NOT BE MEASURED FROM INSIDE: asking the whole-frame pass what the missing crop
+tier would have found is asking the weakest instrument to audit the strongest one's absence. That
+much still holds. What follows is the correction.
 
-A TILE NEEDS NO SUBJECT DETECTOR, and that is the whole argument for it. It cannot be defeated by a
-framing with no head, a body from behind, a limb at the edge, or anything else that stops Vision
-recognising a human, because it does not ask. On a 3840x1600 frame a 3x3 grid turns the
-whole-frame pass's 6.0x downscale into 2.3x.
+THE EVIDENCE THIS TIER WAS BUILT ON WAS FACES (judged 2026-10-05, same day). A tile pass on 137
+no-person frames reported explicit detections on 10 where the whole frame reported 1, and that was
+read as "nine frames of content the pipeline had no way to see". Every one of the 13 detections
+behind that claim, rendered at full resolution and looked at, was a FACE — boxes on eyes, eyebrows,
+mouths, an ear. The frames had "no person" BECAUSE each was an extreme facial close-up: Vision needs
+a body to draw a human rectangle, and a 3x3 grid cuts a frame-filling face into body-part-sized
+pieces that NudeNet reads as genitalia. Across every tile-tier detection judged that day — 42
+FEMALE_GENITALIA_EXPOSED, 11 FEMALE_BREAST_EXPOSED (faces, a ceiling dome lamp at 0.64-0.71,
+blurred background figures, male chests), 1 MALE_GENITALIA_EXPOSED, and those 13 — the count of
+true positives was ZERO of 67. Detections were counted as findings before anyone looked at one.
 
-COST, measured: 32.6 ms per tile, so nine tiles is ~0.29 s of extra inference on a frame that would
-otherwise cost ~0.17 s. Running tiles on EVERY frame took detection from ~6 fps to 2.8 fps. Running
-them only where Vision found no person is what the measurement above justifies and is the default;
-whether they would also pay on frames that DO have a person box is not known, because that
-comparison was never made against the crop tier, only against the whole frame.
+SO THE TIER IS OFF BY DEFAULT (`run_detect.py --tiles` to opt in). It stays because it is the
+instrument for the question it failed to answer: whether real nudity hides in no-person frames is
+UNKNOWN, not disproved, and ground truth (`engine/evaluate.py` TIERS section) is what can settle it.
+Turning it back on needs a verified true positive first, and very likely a face suppression on its
+detections — that is the failure mode it demonstrated.
+
+COST, measured: 33-73 ms per tile under load, so nine tiles is ~0.3-0.65 s per tiled frame, about
++10 to +23 minutes on a 48-minute episode's Pass 1.
 """
 
 # A 3x3 grid on a 4K frame gives each tile ~1280x533, a 2.3x downscale to the detector's 640 input

@@ -196,12 +196,18 @@ def load_labels(path):
     return d if isinstance(d, dict) else {}
 
 
-def record(store, set_name, label, cells, verdicts):
+def record(store, set_name, label, cells, verdicts, judge="human"):
     """PURE-ish. Fold {index: bool} verdicts into `store`, returning (store, recorded, unknown).
 
     An index with no verdict is left ABSENT rather than written false. "Not judged" and "judged not
     nudity" are different facts, and merging them would train the veto to reject everything nobody
-    got round to looking at."""
+    got round to looking at.
+
+    `judge` records WHO looked. Until 2026-10-05 every judgement was Adam's eyes, so the field did
+    not exist; then he asked Claude to judge sheets he could not display, and a store that cannot
+    tell the two apart would let a model's reading of a contact sheet pass as ground truth with no
+    way to audit or exclude it later. A record without the field is read as "human", which is
+    what every one of them was."""
     by_index = {int(c["index"]): c for c in cells or []}
     recorded, unknown = 0, []
     for k, v in (verdicts or {}).items():
@@ -212,7 +218,7 @@ def record(store, set_name, label, cells, verdicts):
             continue
         store[c["id"]] = {"true": bool(v), "set": set_name, "label": label,
                           "frame": c["frame"], "score": c["score"], "box": c.get("box") or [],
-                          "tier": c.get("tier") or "frame"}
+                          "tier": c.get("tier") or "frame", "judge": judge}
         recorded += 1
     return store, recorded, sorted(unknown)
 
@@ -250,10 +256,14 @@ def coverage(store, sets, labels=JUDGED_LABELS):
         for v in rows:
             t = by_tier.setdefault(v.get("tier") or "frame", {"true": 0, "false": 0})
             t["true" if v.get("true") else "false"] += 1
+        by_judge = {}
+        for v in rows:
+            j = by_judge.setdefault(v.get("judge") or "human", {"true": 0, "false": 0})
+            j["true" if v.get("true") else "false"] += 1
         out[lab] = {"sets": len({v.get("set") for v in rows}),
                     "true": sum(1 for v in rows if v.get("true")),
                     "false": sum(1 for v in rows if not v.get("true")),
-                    "by_tier": by_tier}
+                    "by_tier": by_tier, "by_judge": by_judge}
     out["_sets_available"] = len(sets or [])
     return out
 
@@ -422,6 +432,9 @@ def main(argv=None):
                         "an unjudged cell must stay unjudged, never become a negative by default.")
     r.add_argument("--store", default=DEFAULT_STORE)
     r.add_argument("--dry-run", action="store_true")
+    r.add_argument("--judge", default="human", choices=["human", "claude"],
+                   help="who looked at the sheet. Recorded on every verdict so a model's reading "
+                        "can always be told apart from Adam's, audited, or excluded")
 
     c = sub.add_parser("coverage", help="what has been judged, per label and per title")
     c.add_argument("--store", default=DEFAULT_STORE)
@@ -493,7 +506,8 @@ def main(argv=None):
             return 1
         store = load_labels(a.store)
         flips = changed_verdicts(store, cells, verdicts)
-        store, recorded, unknown = record(store, doc["set"], doc["label"], cells, verdicts)
+        store, recorded, unknown = record(store, doc["set"], doc["label"], cells, verdicts,
+                                          judge=a.judge)
         unjudged = len(cells) - len(verdicts)
         print("%s / %s: %d recorded (%d true, %d false), %d left unjudged"
               % (doc["set"], doc["label"], recorded, sum(1 for v in verdicts.values() if v),
@@ -514,11 +528,12 @@ def main(argv=None):
     sets = sorted({v.get("set") for v in store.values() if v.get("set")})
     cov = coverage(store, sets)
     print("%d judgement(s) over %d set(s) in %s" % (len(store), len(sets), a.store))
-    print("%-26s %6s %6s %6s  %s" % ("label", "true", "false", "sets", "by tier"))
+    print("%-26s %6s %6s %6s  %-34s %s" % ("label", "true", "false", "sets", "by tier", "by judge"))
     for lb in JUDGED_LABELS:
         row = cov.get(lb) or {}
-        print("%-26s %6d %6d %6d  %s" % (lb, row.get("true", 0), row.get("false", 0),
-                                         row.get("sets", 0), _tier_text(row.get("by_tier"))))
+        print("%-26s %6d %6d %6d  %-34s %s" % (lb, row.get("true", 0), row.get("false", 0),
+                                               row.get("sets", 0), _tier_text(row.get("by_tier")),
+                                               _tier_text(row.get("by_judge"))))
     other = sorted({v.get("label") for v in store.values()} - set(JUDGED_LABELS) - {None})
     for lb in other:
         rows = [v for v in store.values() if v.get("label") == lb]

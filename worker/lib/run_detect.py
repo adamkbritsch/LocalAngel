@@ -52,10 +52,11 @@ def main(argv=None):
                          "contribution against the same frames)")
     ap.add_argument("--person-limit", type=int, default=pp.MAX_PERSONS)
     ap.add_argument("--person-pad", type=float, default=pp.CROP_PAD)
+    ap.add_argument("--tiles", action="store_true",
+                    help="opt in to the tile tier on frames where Vision found no person. OFF by "
+                         "default: judged 0 true of 67, nearly all faces — see worker/lib/tiles.py")
     ap.add_argument("--no-tiles", action="store_true",
-                    help="skip the tile tier on frames where Vision found no person. Those frames "
-                         "are 36.7%% of a film and the only detector that reaches them is the "
-                         "whole-frame pass at a 6x downscale — see worker/lib/tiles.py")
+                    help="accepted for old invocations; tiles are already off unless --tiles")
     ap.add_argument("--tiles-always", action="store_true",
                     help="run the tile tier on every frame, not only the ones with no person box "
                          "(for measuring whether it pays where a crop was already available)")
@@ -95,7 +96,7 @@ def main(argv=None):
     # The tile tier needs full-resolution frames for the same reason the crop tier does: tiling the
     # 640px inference frames would hand the detector a ninth of 640 pixels, which is worse than the
     # whole frame it is meant to improve on.
-    use_tiles = use_persons and not a.no_tiles
+    use_tiles = use_persons and (a.tiles or a.tiles_always) and not a.no_tiles
     try:
         tcols, trows = (int(v) for v in str(a.tile_grid).lower().split("x", 1))
     except ValueError:
