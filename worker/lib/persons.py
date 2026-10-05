@@ -75,18 +75,23 @@ def offset_to_frame(box, rect):
     return [x + rect[0], y + rect[1], w, h]
 
 
-def merge_tiers(frame_dets, crop_dets, iou_floor=MERGE_IOU):
-    """PURE. Whole-frame detections + person-crop detections -> one list, each tagged with its tier.
+def merge_tiers(frame_dets, crop_dets, iou_floor=MERGE_IOU, tier="person"):
+    """PURE. Whole-frame detections + a second tier's detections -> one list, each tagged.
 
     Same label and overlapping at or above `iou_floor` = one finding: the higher score wins and the
     tier recorded is the one that produced that score, because that is the view that actually saw it.
-    A crop detection matching nothing is a detection the whole frame MISSED, which is the entire
-    point of the tier.
+    A second-tier detection matching nothing is a detection the whole frame MISSED, which is the
+    entire point of having tiers.
 
     Inputs are dicts as `detect()` returns them, with boxes in the SAME (frame pixel) space —
     normalise after merging, never before, because IoU on separately-normalised x and y is not the
-    IoU of the pixels."""
-    out = [dict(d, tier="frame") for d in frame_dets]
+    IoU of the pixels.
+
+    CHAINABLE, because there are three tiers now and not two. The base list keeps any tier it
+    already carries rather than being re-stamped "frame", so a tile pass can be merged onto the
+    result of a person pass without relabelling every person detection as a whole-frame one — which
+    would have made `by_tier` claim the crop tier found nothing."""
+    out = [dict(d, tier=d.get("tier") or "frame") for d in frame_dets]
     for c in crop_dets:
         best, best_iou = None, 0.0
         for existing in out:
@@ -96,11 +101,11 @@ def merge_tiers(frame_dets, crop_dets, iou_floor=MERGE_IOU):
             if v >= iou_floor and v > best_iou:
                 best, best_iou = existing, v
         if best is None:
-            out.append(dict(c, tier="person"))
+            out.append(dict(c, tier=tier))
         elif c["score"] > best["score"]:
             best["box"] = c["box"]
             best["score"] = c["score"]
-            best["tier"] = "person"
+            best["tier"] = tier
     return out
 
 

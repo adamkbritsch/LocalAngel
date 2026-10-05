@@ -164,6 +164,39 @@ def score_floor(label, cal=None):
     return built_in if cal is None else calibration.floor_for(cal, label, built_in)
 
 
+def review_floor(label, cal=None):
+    """PURE. The floor below which no moment is raised AT ALL. Not the floor that justifies a box.
+
+    THE BUG THIS FIXES, live-caught 2026-09-24 on Mad Men S01E01. `group_detections` gated on
+    `score_floor`, and on a calibrated machine that is the floor the solver picked to make a BOX
+    safe — FEMALE_BREAST_EXPOSED resolved to 0.60 with the recorded reason "no judged false positive
+    at or above this floor". A precision threshold was therefore deciding whether the moment EXISTED.
+    Of 70 exposed-breast detections in that episode, 5 survived and 65 were discarded before anything
+    could show them: 0.598 lost by two thousandths, and 0.554, 0.488, 0.447 and 0.444 with no moment
+    anywhere near their frames. Meanwhile ARMPITS_EXPOSED, severity 1 and never masked, had a floor
+    of 0.40 and raised fifteen cards. The app's one job is not to miss, and the number that decided
+    what it showed had been chosen to make boxes clean (user-dictated: "it needs to find every single
+    nudity or violence moment, no mistakes, but it can make mistakes on whether something not graphic
+    is graphic").
+
+    WHY THE BUILT-IN TABLE IS THE RECALL FLOOR, rather than something lower. Those numbers are
+    themselves measured against clean content — FEMALE_BREAST_EXPOSED 0.24 is recorded as "was 0.18;
+    3 FPs, median 0.221" — so they already sit just above where the label is demonstrably noise.
+    Going under them would not buy recall, it would buy firings nobody can account for. Where the
+    calibration's own rate floor is LOWER still, that wins: it is the same question asked with more
+    evidence.
+
+    BUDGET-FIRST IS UNCHANGED, byte for byte. A machine whose calibration predates the recall posture
+    — which is every machine today, since the live file carries no `mode` at all — keeps the
+    behaviour it was measured with. Lowering a floor silently under a posture nobody selected would
+    be the mirror image of the bug above."""
+    built_in = SCORE_FLOOR.get(label, DEFAULT_SCORE_FLOOR)
+    if cal is None or calibration.mode_of(cal) != calibration.MODE_RECALL:
+        return score_floor(label, cal)
+    rate = calibration.rate_floor_for(cal, label)
+    return built_in if rate is None else min(built_in, rate)
+
+
 def masked_at(label, tier, cal=None):
     """PURE. Does `tier` mask this label by default?
 

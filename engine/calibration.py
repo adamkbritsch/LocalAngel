@@ -195,6 +195,22 @@ def floor_for(cal, label, default):
     return float(e["floor"])
 
 
+def rate_floor_for(cal, label, default=None):
+    """PURE. The RATE-derived floor — the threshold at which the label stops being indistinguishable
+    from how often it fires on certified-clean content.
+
+    A DIFFERENT QUESTION TO `floor_for`, and conflating them is what cost this project its recall.
+    `floor_for` returns the floor the solver chose to make a BOX safe: on Adam's live calibration
+    FEMALE_BREAST_EXPOSED resolved to 0.60 with the reason "no judged false positive at or above
+    this floor" — a precision threshold, by construction. The rate floor answers the weaker and
+    earlier question of where the signal begins at all. Review wants the second; a box wants the
+    first."""
+    e = entry(cal, label)
+    if not e or e.get("rate_floor") is None:
+        return default
+    return float(e["rate_floor"])
+
+
 def summary(cal):
     """PURE. One line per verdict class, for preflight and the log."""
     if not cal:

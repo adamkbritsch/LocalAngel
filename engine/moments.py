@@ -134,7 +134,12 @@ def group_detections(detections, shots, stride, tier="PG", propagate_to_shot=Tru
         # honest way to say "this contributes nothing" is to produce nothing.
         if not nudity_labels.is_content(label, cal):
             continue
-        if conf < nudity_labels.score_floor(label, cal):
+        # review_floor, NOT score_floor. The latter is the floor that makes a BOX safe, and gating
+        # existence on it meant a precision threshold decided what Adam ever saw — 65 of 70
+        # exposed-breast detections discarded before review on Mad Men S01E01. See
+        # nudity_labels.review_floor. Whether this moment opens AS a box is a separate question,
+        # asked further down by suggested_decision.
+        if conf < nudity_labels.review_floor(label, cal):
             continue
         if not big_enough(box):
             continue

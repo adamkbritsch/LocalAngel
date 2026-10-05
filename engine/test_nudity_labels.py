@@ -73,6 +73,78 @@ class TestTierBehaviour(unittest.TestCase):
         self.assertTrue(nl.masked_at("FEMALE_BREAST_EXPOSED", "nonsense"))
 
 
+class TestReviewFloorVsMaskFloor(unittest.TestCase):
+    """The floor that decides whether a moment EXISTS is not the floor that justifies a box.
+
+    Live-caught 2026-09-24: `group_detections` gated existence on the calibrated floor, which the
+    solver had chosen for precision, and 65 of 70 exposed-breast detections in one episode were
+    discarded before anything could show them.
+    """
+
+    def _cal(self, mode, **labels):
+        return {"schema": 1, "mode": mode, "labels": labels}
+
+    def test_budget_first_is_unchanged(self):
+        """Every machine today has a calibration with no `mode` at all, so this is the live path:
+        lowering a floor under a posture nobody selected would mirror the bug it fixes."""
+        cal = self._cal("budget", FEMALE_BREAST_EXPOSED={"verdict": "mask", "floor": 0.60,
+                                                         "rate_floor": 0.45})
+        self.assertEqual(nl.review_floor("FEMALE_BREAST_EXPOSED", cal),
+                         nl.score_floor("FEMALE_BREAST_EXPOSED", cal))
+        self.assertEqual(nl.review_floor("FEMALE_BREAST_EXPOSED", cal), 0.60)
+
+    def test_a_calibration_with_no_mode_key_reads_as_budget(self):
+        cal = {"schema": 1, "labels": {"FEMALE_BREAST_EXPOSED": {"verdict": "mask", "floor": 0.60,
+                                                                 "rate_floor": 0.45}}}
+        self.assertEqual(nl.review_floor("FEMALE_BREAST_EXPOSED", cal), 0.60)
+
+    def test_recall_first_reviews_far_below_the_mask_floor(self):
+        """The measured case. 0.24 is the built-in floor, itself recorded as "was 0.18; 3 FPs,
+        median 0.221" — so review reaches every one of the 70 detections while the box still needs
+        0.60."""
+        cal = self._cal("recall", FEMALE_BREAST_EXPOSED={"verdict": "mask", "floor": 0.60,
+                                                         "rate_floor": 0.45})
+        self.assertEqual(nl.review_floor("FEMALE_BREAST_EXPOSED", cal), 0.24)
+        self.assertEqual(nl.score_floor("FEMALE_BREAST_EXPOSED", cal), 0.60)
+        self.assertLess(nl.review_floor("FEMALE_BREAST_EXPOSED", cal),
+                        nl.score_floor("FEMALE_BREAST_EXPOSED", cal))
+
+    def test_a_lower_rate_floor_wins_under_recall(self):
+        """The same question asked with more evidence. BUTTOCKS_EXPOSED measured a rate floor of
+        0.10 against a built-in 0.30."""
+        cal = self._cal("recall", BUTTOCKS_EXPOSED={"verdict": "review", "floor": 0.35,
+                                                    "rate_floor": 0.10})
+        self.assertEqual(nl.review_floor("BUTTOCKS_EXPOSED", cal), 0.10)
+
+    def test_a_higher_rate_floor_never_raises_the_review_floor(self):
+        """A rate floor ABOVE the built-in must not cost recall — recall-first may lower a floor and
+        never raise one."""
+        cal = self._cal("recall", MALE_GENITALIA_EXPOSED={"verdict": "review", "floor": 0.5,
+                                                          "rate_floor": 0.60})
+        self.assertEqual(nl.review_floor("MALE_GENITALIA_EXPOSED", cal), 0.36)
+
+    def test_an_unmeasured_label_keeps_its_built_in_floor(self):
+        cal = self._cal("recall", ANUS_EXPOSED={"verdict": "unmeasured", "floor": None,
+                                                "rate_floor": None})
+        self.assertEqual(nl.review_floor("ANUS_EXPOSED", cal), 0.15)
+
+    def test_no_calibration_at_all_is_the_built_in_table(self):
+        for label in ("FEMALE_BREAST_EXPOSED", "BUTTOCKS_EXPOSED", "SOMETHING_UNKNOWN"):
+            self.assertEqual(nl.review_floor(label, None), nl.score_floor(label, None))
+
+    def test_the_review_floor_is_never_above_the_mask_floor_under_recall(self):
+        """The invariant the posture rests on. A review floor above the mask floor would mean a
+        detection good enough to place a box on was not good enough to show."""
+        cal = self._cal(
+            "recall",
+            FEMALE_BREAST_EXPOSED={"verdict": "mask", "floor": 0.60, "rate_floor": 0.45},
+            BUTTOCKS_EXPOSED={"verdict": "review", "floor": 0.35, "rate_floor": 0.10},
+            MALE_GENITALIA_EXPOSED={"verdict": "review", "floor": 0.36, "rate_floor": 0.60},
+            ANUS_EXPOSED={"verdict": "unmeasured", "floor": None, "rate_floor": None})
+        for label in cal["labels"]:
+            self.assertLessEqual(nl.review_floor(label, cal), nl.score_floor(label, cal), label)
+
+
 class TestScoreFloors(unittest.TestCase):
     def test_the_labels_that_matter_have_the_lowest_floors(self):
         """nudenet pools all 18 classes into one 0.25 NMS threshold. A content filter wants the
