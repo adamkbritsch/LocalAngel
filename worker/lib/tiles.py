@@ -31,6 +31,13 @@ detections — that is the failure mode it demonstrated.
 
 COST, measured: 33-73 ms per tile under load, so nine tiles is ~0.3-0.65 s per tiled frame, about
 +10 to +23 minutes on a 48-minute episode's Pass 1.
+
+RESOLUTION CORRECTION (2026-10-05, later the same night). Every hand-written experiment above called
+the detector at 640, but production runs it at detect_nudity.INFERENCE_RESOLUTION = 960. So the
+downscale figures were the weaker setting's: on a 3840x1600 frame the production whole-frame pass is
+a 4.0x downscale (not 6.0x) and a 3x3 tile is ~1.3x (not 2.3x). The verdict does not move — a face
+read as genitalia is false at any size — but a measurement of "what the pipeline misses" must run
+the pipeline's own worker (run_detect.py), never a hand call to detect() with a literal size.
 """
 
 # A 3x3 grid on a 4K frame gives each tile ~1280x533, a 2.3x downscale to the detector's 640 input
