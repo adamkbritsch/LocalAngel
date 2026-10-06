@@ -477,6 +477,70 @@ class FinalCheckEndpointTests(_Maps):
         self.assertEqual(server.final_check_record("nope", "c00000", [], 30)[1], 404)
 
 
+
+class TranscriptEndpointTests(_Maps):
+    """The whole dialogue at review time, and a phrase muted by a person or the AI."""
+
+    DOC = {"transcription": [
+        {"tokens": [{"text": " Nice", "offsets": {"from": 0, "to": 300}, "t_dtw": 30, "p": 0.9},
+                    {"text": " pair", "offsets": {"from": 350, "to": 600}, "t_dtw": 60, "p": 0.9},
+                    {"text": " of", "offsets": {"from": 620, "to": 700}, "t_dtw": 70, "p": 0.9},
+                    {"text": " headlights.", "offsets": {"from": 720, "to": 1400}, "t_dtw": 140,
+                     "p": 0.9}]},
+        {"tokens": [{"text": " Thanks.", "offsets": {"from": 4000, "to": 4500}, "t_dtw": 450,
+                     "p": 0.9}]}]}
+
+    def setUp(self):
+        super().setUp()
+        import transcript as tr
+        self.tr = tr
+        self._scratch = tr.SCRATCH
+        tr.SCRATCH = os.path.join(self.d, "scratch")
+        wd = os.path.join(tr.SCRATCH, "pass1", "A Film")
+        os.makedirs(wd)
+        with open(os.path.join(wd, "transcript.json"), "w") as f:
+            json.dump(self.DOC, f)
+
+    def tearDown(self):
+        self.tr.SCRATCH = self._scratch
+        super().tearDown()
+
+    def test_get_returns_lines_of_words(self):
+        payload, code = server.transcript_get("fp1")
+        self.assertEqual(code, 200, payload)
+        self.assertEqual([l["text"] for l in payload["lines"]], ["Nice pair of headlights.", "Thanks."])
+        self.assertEqual(payload["words"][3]["t"], "headlights.")
+
+    def test_a_person_mutes_a_phrase_and_it_is_decided_and_marked(self):
+        ok, why, mid = server.transcript_mute("fp1", 0, 3, "double meaning")
+        self.assertTrue(ok, why)
+        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
+        m = [x for x in sm["moments"] if x["id"] == mid][0]
+        self.assertEqual((m["label"], m["decision"], m["decision_source"], m["words"]),
+                         ("innuendo", "mute", "me", [0, 3]))
+        marks = server.transcript_get("fp1")[0]["marks"]
+        self.assertEqual(marks["2"]["moment"], mid)
+
+    def test_the_ai_is_recorded_as_the_ai(self):
+        ok, why, mid = server.transcript_mute("fp1", 4, 4, "sarcastic sexual reply", source="ai")
+        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
+        self.assertEqual([x for x in sm["moments"] if x["id"] == mid][0]["decision_source"], "ai")
+
+    def test_no_reason_no_mute(self):
+        self.assertFalse(server.transcript_mute("fp1", 0, 3, "")[0])
+
+    def test_unmute_removes_it_and_a_detected_moment_cannot_be_unmuted_away(self):
+        ok, _why, mid = server.transcript_mute("fp1", 0, 3, "x")
+        self.assertTrue(server.delete_manual_moment("fp1", mid)[0])
+        self.assertFalse(server.delete_manual_moment("fp1", "m1")[0])
+
+    def test_a_film_with_no_transcript_says_so(self):
+        self.tr.SCRATCH = os.path.join(self.d, "nowhere")
+        payload, code = server.transcript_get("fp1")
+        self.assertEqual(code, 404)
+        self.assertIn("no transcript", payload["error"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

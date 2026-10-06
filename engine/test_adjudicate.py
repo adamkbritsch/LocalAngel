@@ -374,8 +374,12 @@ class ToolSurfaceTests(unittest.TestCase):
         names = [t["name"] for t in self.tools]
         for banned in ("submit", "render", "set_state", "add_moment", "delete_moment"):
             self.assertNotIn(banned, names)
-        self.assertEqual(sorted(names), ["get_moment_evidence", "list_films",
-                                        "list_pending_moments", "queue_status", "record_decision"])
+        # Pinned, so a new tool is a deliberate change here. The transcript three (2026-10-06) mute
+        # dialogue and undo their own mutes; none of them submits, renders or changes a film's state.
+        self.assertEqual(sorted(names), ["get_moment_evidence", "get_transcript", "list_films",
+                                        "list_pending_moments", "mute_transcript_span",
+                                        "queue_status", "record_decision",
+                                        "unmute_transcript_span"])
 
     def test_planning_is_possible_without_fetching_a_single_picture(self):
         """A film can carry hundreds of pending moments — one measured episode produced 318 on a
@@ -424,6 +428,71 @@ class ToolSurfaceTests(unittest.TestCase):
         sig = inspect.signature(adjudicate.build_tools)
         for name in ("maps_dir", "state_dir", "base", "opener", "run", "ffmpeg"):
             self.assertIn(name, sig.parameters)
+
+
+
+class TranscriptToolTests(unittest.TestCase):
+    """Innuendo: the AI reads the dialogue and mutes word ranges through the engine, as "ai"."""
+
+    DOC = {"transcription": [
+        {"tokens": [{"text": " Nice", "offsets": {"from": 0, "to": 300}, "t_dtw": 30, "p": 0.9},
+                    {"text": " pair", "offsets": {"from": 350, "to": 600}, "t_dtw": 60, "p": 0.9},
+                    {"text": " of", "offsets": {"from": 620, "to": 700}, "t_dtw": 70, "p": 0.9},
+                    {"text": " headlights.", "offsets": {"from": 720, "to": 1400}, "t_dtw": 140,
+                     "p": 0.9}]},
+        {"tokens": [{"text": " Thanks.", "offsets": {"from": 4000, "to": 4500}, "t_dtw": 450,
+                     "p": 0.9}]}]}
+
+    def setUp(self):
+        import transcript as tr
+        self.tr = tr
+        self.d = tempfile.mkdtemp()
+        self.state = tempfile.mkdtemp()
+        a_map(self.d)
+        self._scratch = tr.SCRATCH
+        tr.SCRATCH = os.path.join(self.d, "scratch")
+        wd = os.path.join(tr.SCRATCH, "pass1", "A Film")
+        os.makedirs(wd)
+        with open(os.path.join(wd, "transcript.json"), "w") as f:
+            json.dump(self.DOC, f)
+        self.eng = _Engine({"ok": True, "reason": "mute 0..40", "moment": "inn0001"})
+        self.tools = adjudicate.build_tools(maps_dir=self.d, state_dir=self.state, opener=self.eng)
+
+    def tearDown(self):
+        self.tr.SCRATCH = self._scratch
+        shutil.rmtree(self.d, ignore_errors=True)
+        shutil.rmtree(self.state, ignore_errors=True)
+
+    def _call(self, name, args):
+        import mcp_stdio
+        return mcp_stdio.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                 "params": {"name": name, "arguments": args}}, self.tools)["result"]
+
+    def test_the_transcript_reads_in_pages_with_word_ranges(self):
+        r = self._call("get_transcript", {"fingerprint": "fp1", "count": 1})
+        head = json.loads(r["content"][0]["text"])
+        self.assertEqual((head["lines_total"], head["next_start_line"]), (2, 1))
+        self.assertIn("[w0-3] Nice pair of headlights.", r["content"][1]["text"])
+
+    def test_a_mute_goes_through_the_engine_as_ai(self):
+        r = self._call("mute_transcript_span", {"fingerprint": "fp1", "first_word": 0,
+                                                "last_word": 3, "reason": "breasts double meaning"})
+        self.assertFalse(r.get("isError"), r)
+        body = self.eng.requests[0]["body"]
+        self.assertTrue(self.eng.requests[0]["url"].endswith("/api/transcript/mute"))
+        self.assertEqual((body["source"], body["first"], body["last"]), ("ai", 0, 3))
+
+    def test_no_reason_means_nothing_is_posted(self):
+        r = self._call("mute_transcript_span", {"fingerprint": "fp1", "first_word": 0,
+                                                "last_word": 3, "reason": " "})
+        self.assertTrue(r.get("isError"))
+        self.assertEqual(self.eng.requests, [])
+
+    def test_the_briefing_explains_the_transcript_tools(self):
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        text = io.open(os.path.join(here, "docs", "ADJUDICATION.md"), encoding="utf-8").read()
+        for name in ("get_transcript", "mute_transcript_span", "unmute_transcript_span", "innuendo"):
+            self.assertIn(name, text)
 
 
 if __name__ == "__main__":

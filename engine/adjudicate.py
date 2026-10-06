@@ -602,6 +602,63 @@ def _status_tool(args, maps_dir=None, state_dir=None):
     })]
 
 
+
+# ---- the transcript: innuendo is a LINE, not a word ----------------------------------------------
+#
+# User-dictated 2026-10-06: an AI reviewer "should have the right information to be able to
+# intelligently remove" innuendo. The lexicon flags words; a double meaning lives in a line and the
+# lines around it. So the AI reads the dialogue in order, in pages, with each line's timecode, its
+# word-index range, and what is already flagged or muted on it — then mutes a word range with a
+# stated reason, through the engine, attributed to "ai".
+
+TRANSCRIPT_PAGE = 150
+TRANSCRIPT_PAGE_MAX = 400
+
+
+def _transcript_tool(args, maps_dir=None):
+    import transcript as tr
+    sm, why = load_film(args.get("fingerprint"), maps_dir)
+    if not sm:
+        return {"content": [mcp_stdio.text(why)], "isError": True}
+    words, wwhy = tr.load_words(tr.work_dir_for(sm))
+    if words is None:
+        return {"content": [mcp_stdio.text(wwhy)], "isError": True}
+    start = max(0, int(args.get("start_line") or 0))
+    count = max(1, min(int(args.get("count") or TRANSCRIPT_PAGE), TRANSCRIPT_PAGE_MAX))
+    text, meta = tr.export_text(sm, words, start, count)
+    head = {"film": sm.get("source_name"), "tier": sm.get("tier") or "PG",
+            "lines_total": meta["lines"], "from_line": meta["from"], "to_line": meta["to"],
+            "next_start_line": meta["to"] if meta["to"] < meta["lines"] else None,
+            "format": ("L<line> <timecode> [w<first>-<last>] <text>   {label:decision, ...}. "
+                       "The w-range is the word indices to pass to mute_transcript_span; marks show "
+                       "words a language moment already covers (pending = flagged, not yet decided)."),
+            "note": ("read the WHOLE film in order before muting anything; a line is judged by the "
+                     "lines around it")}
+    return [mcp_stdio.text(head), mcp_stdio.text(text)]
+
+
+def _mute_span_tool(args, base=None, opener=None):
+    if not (args.get("reason") or "").strip():
+        return {"content": [mcp_stdio.text("a mute needs a stated reason — it is how Adam audits a "
+                                           "mute he did not make")], "isError": True}
+    payload, why = post("/api/transcript/mute", {
+        "fingerprint": args.get("fingerprint"), "first": args.get("first_word"),
+        "last": args.get("last_word"), "reason": args.get("reason"), "source": "ai",
+        "confidence": args.get("confidence")}, base=base, opener=opener)
+    ok = bool(payload and payload.get("ok"))
+    msg = (payload or {}).get("reason") or why
+    if ok:
+        msg = "muted as %s: %s" % (payload.get("moment"), msg)
+    return {"content": [mcp_stdio.text(msg)], "isError": not ok}
+
+
+def _unmute_span_tool(args, base=None, opener=None):
+    payload, why = post("/api/transcript/unmute", {
+        "fingerprint": args.get("fingerprint"), "moment": args.get("moment_id")},
+        base=base, opener=opener)
+    ok = bool(payload and payload.get("ok"))
+    return {"content": [mcp_stdio.text((payload or {}).get("reason") or why)], "isError": not ok}
+
 def build_tools(maps_dir=None, state_dir=None, base=None, opener=None, run=None, ffmpeg=None):
     """The tool table. Every dependency is injected, so a test drives the real tools against a
     temporary maps directory and a fake engine without a socket or a subprocess anywhere."""
@@ -663,6 +720,40 @@ def build_tools(maps_dir=None, state_dir=None, base=None, opener=None, run=None,
              "confidence": {"type": "number", "description": "0-1, your own, optional"}},
              "required": ["fingerprint", "moment_id", "decision", "reason"]},
          "call": lambda a: _decide_tool(a, maps_dir, base, opener)},
+        {"name": "get_transcript",
+         "description": ("The film's whole dialogue, in pages of numbered lines: timecode, the "
+                         "line's word-index range, the text, and what any language moment already "
+                         "does to its words. For finding INNUENDO — sexual double meanings, crude "
+                         "references, suggestive jokes — that no word list can flag. Read every "
+                         "page in order before muting; judge a line by the lines around it."),
+         "inputSchema": {"type": "object", "properties": {
+             "fingerprint": {"type": "string"},
+             "start_line": {"type": "integer", "description": "default 0; use next_start_line"},
+             "count": {"type": "integer", "description": "lines per page, default %d, max %d"
+                                                         % (TRANSCRIPT_PAGE, TRANSCRIPT_PAGE_MAX)}},
+             "required": ["fingerprint"]},
+         "call": lambda a: _transcript_tool(a, maps_dir)},
+        {"name": "mute_transcript_span",
+         "description": ("Mute a run of words (first_word..last_word, inclusive word indices from "
+                         "get_transcript) as ONE language moment labelled innuendo, decided mute, "
+                         "attributed to \"ai\". Mute the smallest span that carries the meaning — "
+                         "usually the clause, not the whole conversation. A reason is required."),
+         "inputSchema": {"type": "object", "properties": {
+             "fingerprint": {"type": "string"},
+             "first_word": {"type": "integer"},
+             "last_word": {"type": "integer"},
+             "reason": {"type": "string", "description": "why this is innuendo, in a sentence"},
+             "confidence": {"type": "number", "description": "0-1, your own, optional"}},
+             "required": ["fingerprint", "first_word", "last_word", "reason"]},
+         "call": lambda a: _mute_span_tool(a, base, opener)},
+        {"name": "unmute_transcript_span",
+         "description": ("Undo a mute made with mute_transcript_span (its moment id, inn####). Only "
+                         "hand-made mutes can be undone this way; a flagged word is answered with "
+                         "record_decision instead."),
+         "inputSchema": {"type": "object", "properties": {
+             "fingerprint": {"type": "string"}, "moment_id": {"type": "string"}},
+             "required": ["fingerprint", "moment_id"]},
+         "call": lambda a: _unmute_span_tool(a, base, opener)},
         {"name": "queue_status",
          "description": ("What is left on one film: pending counts by label and bucket, the moments "
                          "recorded unsure, and whether the render is still blocked and by what."),
@@ -679,6 +770,8 @@ INSTRUCTIONS = ("Discretion's review queue. Each moment is a region a nudity det
                 "family with nobody ever learning. When you cannot tell, record \"unsure\": it "
                 "writes no decision and keeps the moment in front of a human. Plan with "
                 "list_pending_moments, fetch evidence in batches, decide one at a time with a reason. "
+                "Then read the whole dialogue with get_transcript and mute innuendo the word list "
+                "cannot catch with mute_transcript_span, each with a reason. "
                 "See docs/ADJUDICATION.md for the full briefing.")
 
 

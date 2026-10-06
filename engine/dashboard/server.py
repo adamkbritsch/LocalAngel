@@ -21,6 +21,7 @@ import calibration  # noqa: E402
 import cancel  # noqa: E402
 import coverage  # noqa: E402
 import finalcheck  # noqa: E402
+import transcript as transcript_mod  # noqa: E402
 import propagate  # noqa: E402
 import runners  # noqa: E402
 import timing  # noqa: E402
@@ -631,6 +632,58 @@ def delete_manual_moment(fingerprint, moment_id):
     return True, "removed %s" % moment_id
 
 
+# ---- the whole transcript, for muting what no word list can catch --------------------------------
+#
+# User-dictated 2026-10-06: the reviewer — Adam or an AI — "should also see the entire transcribed
+# text of the movie to manually remove innuendos". The words are the scan's own (transcript.SCRATCH),
+# and a muted phrase becomes one decided language moment through the same map lock as every edit.
+
+def transcript_get(fingerprint):
+    """(payload, code). The film's dialogue as lines of timed words, with what is already flagged
+    or muted marked on them."""
+    sm, why = segmap.load(segmap.map_path(MAPS_DIR, fingerprint or ""))
+    if not sm:
+        return {"error": why}, 404
+    words, wwhy = transcript_mod.load_words(transcript_mod.work_dir_for(sm))
+    if words is None:
+        return {"error": wwhy}, 404
+    return transcript_mod.view(sm, words), 200
+
+
+def transcript_mute(fingerprint, first, last, reason, source="me", confidence=None):
+    """(ok, reason, moment_id). Words first..last become one `innuendo` language moment, decided
+    `mute` by `source`."""
+    path = segmap.map_path(MAPS_DIR, fingerprint or "")
+    with _LOCK:
+        sm, why = segmap.load(path)
+        if not sm:
+            return False, why, None
+        words, wwhy = transcript_mod.load_words(transcript_mod.work_dir_for(sm))
+        if words is None:
+            return False, wwhy, None
+        try:
+            first, last = int(first), int(last)
+        except (TypeError, ValueError):
+            return False, "first and last must be word indices", None
+        m, mwhy = transcript_mod.innuendo_moment(sm, words, first, last, reason, source, confidence)
+        if m is None:
+            return False, mwhy, None
+        existing = set(x.get("id") or "" for x in sm.get("moments") or [])
+        n = 1 + len([i for i in existing if i.startswith("inn")])
+        while "inn%04d" % n in existing:
+            n += 1
+        mid = "inn%04d" % n
+        # THROUGH shape_moment, so it has the shape every other moment has — then the reviewer's
+        # decision put back on, because shape_moment deliberately carries none but a profile's.
+        mm = segmap.shape_moment(mid, m)
+        for k in ("decision", "decision_source", "text", "words", "note", "manual"):
+            mm[k] = m[k]
+        sm.setdefault("moments", []).append(mm)
+        sm["moments"].sort(key=lambda x: (int(x.get("start_frame") or 0), str(x.get("id"))))
+        segmap.save(sm, path)
+    return True, mwhy, mid
+
+
 UNSURE = "unsure"
 
 
@@ -810,6 +863,11 @@ class Handler(BaseHTTPRequestHandler):
             state["worklist"] = _worklist_view()
             state["events"] = _SUP["events"][-25:]
             self._json(state)
+        elif self.path.startswith("/api/transcript"):
+            from urllib.parse import parse_qs, urlparse
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            payload, code = transcript_get(q.get("fingerprint"))
+            self._json(payload, code)
         elif self.path.startswith("/api/finalcheck"):
             from urllib.parse import parse_qs, urlparse
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
@@ -842,6 +900,16 @@ class Handler(BaseHTTPRequestHandler):
                 reason=body.get("reason") or "", confidence=body.get("confidence"))
             self._json({"ok": ok, "reason": why, "changed": changed},
                        200 if ok else 400)
+        elif self.path.startswith("/api/transcript/mute"):
+            # `source` is "ai" only from the adjudication tools; the app sends nothing and is "me".
+            src = body.get("source") if body.get("source") in transcript_mod.SOURCES else "me"
+            ok, why, mid = transcript_mute(body.get("fingerprint"), body.get("first"),
+                                           body.get("last"), body.get("reason") or "", src,
+                                           body.get("confidence"))
+            self._json({"ok": ok, "reason": why, "moment": mid}, 200 if ok else 400)
+        elif self.path.startswith("/api/transcript/unmute"):
+            ok, why = delete_manual_moment(body.get("fingerprint"), body.get("moment"))
+            self._json({"ok": ok, "reason": why}, 200 if ok else 400)
         elif self.path.startswith("/api/finalcheck/record"):
             try:
                 seen = int(body.get("seen") or 0)
