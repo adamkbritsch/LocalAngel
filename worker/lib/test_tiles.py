@@ -68,18 +68,6 @@ class Offsets(unittest.TestCase):
         self.assertEqual(tl.offset_to_frame([1, 2, 3, 4], (0, 0, 640, 480)), [1, 2, 3, 4])
 
 
-class ShouldTile(unittest.TestCase):
-    def test_no_person_means_tile(self):
-        self.assertTrue(tl.should_tile([]))
-
-    def test_a_person_found_means_the_crop_tier_already_covers_it(self):
-        self.assertFalse(tl.should_tile([(0.1, 0.1, 0.2, 0.5, 0.9)]))
-
-    def test_always_overrides_both(self):
-        self.assertTrue(tl.should_tile([(0.1, 0.1, 0.2, 0.5, 0.9)], always=True))
-        self.assertTrue(tl.should_tile([], always=True))
-
-
 class DetectTiles(unittest.TestCase):
     """`detect` is injected, so this runs the real geometry against a stub detector."""
 

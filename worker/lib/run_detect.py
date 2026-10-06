@@ -52,16 +52,17 @@ def main(argv=None):
                          "contribution against the same frames)")
     ap.add_argument("--person-limit", type=int, default=pp.MAX_PERSONS)
     ap.add_argument("--person-pad", type=float, default=pp.CROP_PAD)
-    ap.add_argument("--tiles", action="store_true",
-                    help="opt in to the tile tier on frames where Vision found no person. OFF by "
-                         "default: judged 0 true of 67, nearly all faces — see worker/lib/tiles.py")
     ap.add_argument("--no-tiles", action="store_true",
-                    help="accepted for old invocations; tiles are already off unless --tiles")
+                    help="turn the tile tier off: ~5x faster detection, and blind to what only tiles "
+                         "see (measured: 5 of 25 nudity regions) — see worker/lib/tiles.py")
+    ap.add_argument("--tiles", action="store_true",
+                    help="accepted for old invocations; the tile tier is on by default")
     ap.add_argument("--tiles-always", action="store_true",
-                    help="run the tile tier on every frame, not only the ones with no person box "
-                         "(for measuring whether it pays where a crop was already available)")
+                    help="accepted for old invocations; tiles run on every frame by default")
     ap.add_argument("--tile-grid", default="%dx%d" % (tl.TILE_COLS, tl.TILE_ROWS),
                     help="tile grid as COLSxROWS")
+    ap.add_argument("--tile-size", type=int, default=None,
+                    help="detector input size for tiles (default: --size)")
     a = ap.parse_args(argv)
 
     use_persons = bool(a.detail) and not a.no_persons
@@ -96,7 +97,7 @@ def main(argv=None):
     # The tile tier needs full-resolution frames for the same reason the crop tier does: tiling the
     # 640px inference frames would hand the detector a ninth of 640 pixels, which is worse than the
     # whole frame it is meant to improve on.
-    use_tiles = use_persons and (a.tiles or a.tiles_always) and not a.no_tiles
+    use_tiles = use_persons and not a.no_tiles
     try:
         tcols, trows = (int(v) for v in str(a.tile_grid).lower().split("x", 1))
     except ValueError:
@@ -132,13 +133,15 @@ def main(argv=None):
             # Merge in PIXELS, then suppress across tiers: a crop can return FEMALE_BREAST_EXPOSED
             # over a region the whole frame called COVERED, and only a cross-tier pass sees the pair.
             found = pp.merge_tiers(found, crop_dets)
-            # THE TILE TIER, on the frames the crop tier cannot reach. Vision returns no person on
-            # 36.7% of frames — 72.9% of the ones with no face in them — and on those the only
-            # detector left is the whole-frame pass at a 6x downscale. Measured: 9 of 137 such
-            # frames held explicit content that only tiles saw.
-            if use_tiles and tl.should_tile(people, always=a.tiles_always):
+            # THE TILE TIER, on EVERY frame. Measured against exhaustive ground truth (Herogasm,
+            # 30:00-35:00): 5 of 25 nudity regions were reached by no production tier — red-lit
+            # skin, a dark blurred breast, a figure in the background — and the 3x3 tile pass
+            # reached all five. No cheaper trigger kept them: tiling only frames where some tier
+            # already found something reached 4 of 5, and "Vision found nobody" (this tier's first
+            # trigger) is where it found nothing but faces. See worker/lib/tiles.py.
+            if use_tiles:
                 tile_dets, tran = tl.detect_tiles(
-                    sess, img, dn.detect, nl.ORDER, nl.score_floor, a.size,
+                    sess, img, dn.detect, nl.ORDER, nl.score_floor, a.tile_size or a.size,
                     cols=tcols, rows=trows, exclusive_group=nl.exclusive_group)
                 tiles_run += tran
                 tiled_frames += 1
@@ -170,6 +173,7 @@ def main(argv=None):
                              "people": people_seen, "missing_detail": missing_detail,
                              "tiles": bool(use_tiles), "tiles_run": tiles_run,
                              "tiled_frames": tiled_frames, "tile_grid": [tcols, trows],
+                             "tile_size": a.tile_size or a.size,
                              "by_tier": pp.tier_counts(out)},
                    "detections": out}, f)
     print("PROGRESS %d/%d" % (total, total), flush=True)

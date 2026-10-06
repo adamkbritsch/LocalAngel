@@ -1,4 +1,4 @@
-"""The tile tier: NudeNet on overlapping full-resolution tiles, for frames with no person box.
+"""The tile tier: NudeNet on overlapping full-resolution tiles, on every frame. ON BY DEFAULT.
 
 WHY THIS EXISTS (user-dictated 2026-10-05: "it doesn't understand nudity that doesn't happen with
 faces"). Every detection the pipeline makes at useful resolution comes from a person CROP, and the
@@ -23,14 +23,41 @@ FEMALE_GENITALIA_EXPOSED, 11 FEMALE_BREAST_EXPOSED (faces, a ceiling dome lamp a
 blurred background figures, male chests), 1 MALE_GENITALIA_EXPOSED, and those 13 — the count of
 true positives was ZERO of 67. Detections were counted as findings before anyone looked at one.
 
-SO THE TIER IS OFF BY DEFAULT (`run_detect.py --tiles` to opt in). It stays because it is the
-instrument for the question it failed to answer: whether real nudity hides in no-person frames is
-UNKNOWN, not disproved, and ground truth (`engine/evaluate.py` TIERS section) is what can settle it.
-Turning it back on needs a verified true positive first, and very likely a face suppression on its
-detections — that is the failure mode it demonstrated.
+SO THE TIER WAS TURNED OFF (`run_detect.py --tiles` to opt in), kept as the instrument for a
+question it had not answered: whether real nudity hides where the production tiers cannot see it.
 
-COST, measured: 33-73 ms per tile under load, so nine tiles is ~0.3-0.65 s per tiled frame, about
-+10 to +23 minutes on a 48-minute episode's Pass 1.
+ANSWERED, AND THE TIER IS ON (2026-10-05, against ground truth). Herogasm 30:00-35:00 — 599 frames
+at stride 1, 25 nudity regions reviewed exhaustively by two readers plus a tie-break — scored with
+evaluate.py's TIERS section. The production tiers (whole frame + person crops) reached 20 of 25; the
+5 they missed were red-laser-lit buttocks (3), a dark blurred breast, and a breast in the background.
+The 3x3 tile pass on EVERY frame reached all 5, and every tile box over them, rendered and looked at,
+was real nudity. Through the engine under the recall calibration: nudity recall 76.9% -> 96.2%
+(25/26 in the examined spans; the one left is a tiny distant figure no tier saw), offered moments
+92 -> 157, precision 21.7% -> 15.9%. That is the trade the product asks for: a missed region is a
+failure, an extra card is a keystroke.
+
+  variant (same frames)          recall  offered  s/frame   blind spots reached
+  production, no tiles           76.9%      92     0.19*    0 of 5
+  2x2 tiles at 960               92.3%     123     0.63     4 (not the darkest red-lit one)
+  3x3 tiles at 640               92.3%     122     0.73     4 (not the dark blurred breast)
+  3x3 tiles at 960 (DEFAULT)     96.2%     157     1.04     5
+  * whole-film average; the span is denser, so its own production cost is higher.
+
+WHY EVERY FRAME AND NOT A TRIGGER. The first trigger, "Vision found nobody", is exactly where the
+tier found faces and nothing else. Gates computed from what the production tiers already found were
+measured against the 5 recoveries: "any detection on the frame" tiles 75% of a film and keeps 4;
+"any person-tier row" tiles 35% and keeps 4; "any non-face label" tiles 12% and keeps 1. The region
+every gate lost was one where the production tiers returned nothing at all, which is what a blind
+spot is. Batching the nine tiles into one session.run was 21% faster but not bit-identical (11 of 12
+frames), so it was not taken.
+
+WHAT TILES STILL GET WRONG. FEMALE_GENITALIA_EXPOSED from tiles is mostly faces (12 of 92 inside
+truth at 3x3/960); BUTTOCKS (20/21) and FEMALE_BREAST_EXPOSED (44/101) carried the recoveries. The
+calibration's judged evidence, not a hard-coded label filter here, is what should price that.
+
+COST, measured at 960 on an M3 Max: ~0.12 s per tile, so ~0.85 s per frame on top of the
+production tiers — detection goes from ~0.19 to ~1.04 s/frame, about +1.7 h on a 60-minute episode at
+stride 12. `run_detect.py --no-tiles` takes it off for a run that must be fast and may be blind.
 
 RESOLUTION CORRECTION (2026-10-05, later the same night). Every hand-written experiment above called
 the detector at 640, but production runs it at detect_nudity.INFERENCE_RESOLUTION = 960. So the
@@ -40,8 +67,9 @@ read as genitalia is false at any size — but a measurement of "what the pipeli
 the pipeline's own worker (run_detect.py), never a hand call to detect() with a literal size.
 """
 
-# A 3x3 grid on a 4K frame gives each tile ~1280x533, a 2.3x downscale to the detector's 640 input
-# against the whole frame's 6.0x. Finer grids were not measured and cost linearly.
+# A 3x3 grid on a 4K frame gives each tile ~1280x533 (+overlap), a ~1.6x downscale to the detector's
+# 960 input against the whole frame's 4.0x. 2x2 measured 4 of 5 blind spots; finer grids were not
+# measured and cost linearly.
 TILE_COLS = 3
 TILE_ROWS = 3
 # Tiles overlap because a subject on a seam is clipped in both neighbours, and a clipped breast is a
@@ -97,14 +125,3 @@ def detect_tiles(sess, bgr, detect, labels, score_floor, size,
         for d in detect(sess, sub, labels, score_floor, size, exclusive_group=exclusive_group):
             found.append(dict(d, box=offset_to_frame(d["box"], rect)))
     return found, ran
-
-
-def should_tile(people, always=False):
-    """PURE. Run the tile tier on this frame?
-
-    The measured trigger is "Vision found nobody", because that is the condition under which the
-    crop tier contributes nothing and the blind spot was demonstrated. `always` is the escape hatch
-    for measuring whether tiles also pay where a person WAS found — an open question, deliberately
-    not the default, because turning it on costs every frame ~0.29 s to answer a question no
-    measurement has asked yet."""
-    return True if always else not people
