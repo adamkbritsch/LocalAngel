@@ -371,7 +371,7 @@ def expected_samples(total_frames, stride):
     return (int(total_frames) - 1) // int(stride) + 1
 
 
-def sample_consistency(frames_dir, stride, rate=None, time_base=None):
+def sample_consistency(frames_dir, stride, rate=None, time_base=None, start_time=None):
     """(ok, reason). Confirms the filenames agree with the ordinal rule under SOME interpretation.
 
     Accepts either spelling seen in the wild: the pts IS the frame index, or the pts converts to it
@@ -392,6 +392,21 @@ def sample_consistency(frames_dir, stride, rate=None, time_base=None):
         converted = [timing.pts_to_frame(p, rate, time_base) for p in names]
         if all(c == k * stride for k, c in enumerate(converted) if c is not None):
             return True, "pts converts to the frame index via the container timebase"
+    # A VIDEO STREAM THAT STARTS AFTER ZERO (live-caught 2026-10-06, The Sopranos S01E01: pts 1, 13,
+    # 25 ...). The names then count from the stream's start, and the ordinal rule still holds — but
+    # ONLY when the offset is exactly the container's own start time in frames. The same offset with
+    # no start time behind it means the decode DROPPED a leading frame, ordinal k is really source
+    # frame k*stride + 1, and every detection would land a frame early; that stays a refusal.
+    r = timing.parse_rate(rate) if rate else None
+    if r is not None and start_time not in (None, "", "N/A"):
+        try:
+            from fractions import Fraction
+            off = int(round(Fraction(str(start_time)) * r))
+        except (ValueError, ZeroDivisionError):
+            off = 0
+        if off > 0 and all(pts - off == k * stride for k, pts in enumerate(names)):
+            return True, ("pts is the frame index counted from the video stream's start "
+                          "(%d frame(s) in)" % off)
     return False, ("sampled frame numbering is inconsistent: first pts %s with stride %d"
                    % (names[:4], stride))
 

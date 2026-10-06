@@ -150,7 +150,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         return _cancelled()
     if not ok:
         return None, {"error": why}
-    consistent, cwhy = frames_mod.sample_consistency(fdir, stride, rate, tb)
+    consistent, cwhy = frames_mod.sample_consistency(fdir, stride, rate, tb,
+                                                     start_time=vs.get("start_time"))
     if not consistent:
         return None, {"error": "sampled frame numbering is untrustworthy: %s" % cwhy}
     sampled = frames_mod.sampled_frames(fdir, stride)

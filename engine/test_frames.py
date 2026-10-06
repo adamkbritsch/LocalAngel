@@ -206,6 +206,25 @@ class TestFrameIndexing(unittest.TestCase):
         ok, _ = frames.sample_consistency(self.d, 12, "24000/1001", "1/24000")
         self.assertFalse(ok)
 
+    def test_a_video_stream_that_starts_one_frame_in_is_accepted(self):
+        """Live-caught 2026-10-06 on The Sopranos S01E01: pts 1, 13, 25, 37 at stride 12, refused.
+        The container's video starts at 0.0417 s — one frame — so the first decoded frame IS the
+        film's first frame and the ordinal rule holds; the names just count from the stream start."""
+        self._write(["1.jpg", "13.jpg", "25.jpg", "37.jpg"])
+        ok, why = frames.sample_consistency(self.d, 12, "24000/1001", "1/1000", start_time="0.042000")
+        self.assertTrue(ok, why)
+        self.assertIn("start", why)
+
+    def test_the_same_offset_with_no_stream_start_behind_it_is_refused(self):
+        """Then a leading frame was DROPPED by the decode, ordinal k is source frame k*stride+1, and
+        every detection in the film would be one frame early. That must stay a refusal."""
+        self._write(["1.jpg", "13.jpg", "25.jpg", "37.jpg"])
+        self.assertFalse(frames.sample_consistency(self.d, 12, "24000/1001", "1/1000",
+                                                   start_time="0.000000")[0])
+        self.assertFalse(frames.sample_consistency(self.d, 12, "24000/1001", "1/1000",
+                                                   start_time="0.084000")[0],
+                         "a start two frames in does not explain names that start at 1")
+
     def test_consistency_rejects_an_empty_directory(self):
         ok, why = frames.sample_consistency(self.d, 12)
         self.assertFalse(ok)
