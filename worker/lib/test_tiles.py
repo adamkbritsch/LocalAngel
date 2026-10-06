@@ -68,6 +68,42 @@ class Offsets(unittest.TestCase):
         self.assertEqual(tl.offset_to_frame([1, 2, 3, 4], (0, 0, 640, 480)), [1, 2, 3, 4])
 
 
+class FaceSuppression(unittest.TestCase):
+    """The tile tier's measured failure: a face cut into pieces read as genitalia or breasts."""
+
+    FACE = [100, 100, 200, 200]
+
+    def test_an_explicit_box_mostly_inside_a_face_is_dropped(self):
+        d = {"class": "FEMALE_GENITALIA_EXPOSED", "score": 0.6, "box": [150, 150, 40, 40]}
+        kept, dropped = tl.suppress_on_faces([d], [self.FACE])
+        self.assertEqual((kept, dropped), ([], 1))
+
+    def test_a_box_that_only_grazes_a_face_is_kept(self):
+        """A breast below a chin overlaps the face box at its edge; that is not a face."""
+        d = {"class": "FEMALE_BREAST_EXPOSED", "score": 0.4, "box": [100, 280, 100, 100]}
+        self.assertAlmostEqual(tl.fraction_inside(d["box"], self.FACE), 0.2)
+        kept, dropped = tl.suppress_on_faces([d], [self.FACE])
+        self.assertEqual((len(kept), dropped), (1, 0))
+
+    def test_faces_and_non_explicit_labels_pass_through(self):
+        rows = [{"class": "FACE_FEMALE", "score": 0.9, "box": list(self.FACE)},
+                {"class": "BELLY_EXPOSED", "score": 0.5, "box": [150, 150, 20, 20]}]
+        kept, dropped = tl.suppress_on_faces(rows, [self.FACE])
+        self.assertEqual((len(kept), dropped), (2, 0))
+
+    def test_no_faces_means_nothing_is_dropped(self):
+        d = {"class": "BUTTOCKS_EXPOSED", "score": 0.3, "box": [0, 0, 10, 10]}
+        self.assertEqual(tl.suppress_on_faces([d], []), ([d], 0))
+
+    def test_rows_from_a_detections_file_use_the_label_key(self):
+        d = {"label": "ANUS_EXPOSED", "score": 0.3, "box": [0.11, 0.11, 0.02, 0.02]}
+        kept, dropped = tl.suppress_on_faces([d], [[0.1, 0.1, 0.1, 0.1]], key="label")
+        self.assertEqual(dropped, 1)
+
+    def test_a_degenerate_box_is_never_inside_anything(self):
+        self.assertEqual(tl.fraction_inside([5, 5, 0, 0], self.FACE), 0.0)
+
+
 class DetectTiles(unittest.TestCase):
     """`detect` is injected, so this runs the real geometry against a stub detector."""
 

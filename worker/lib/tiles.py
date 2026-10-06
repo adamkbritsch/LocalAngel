@@ -125,3 +125,42 @@ def detect_tiles(sess, bgr, detect, labels, score_floor, size,
         for d in detect(sess, sub, labels, score_floor, size, exclusive_group=exclusive_group):
             found.append(dict(d, box=offset_to_frame(d["box"], rect)))
     return found, ran
+
+
+# FACE SUPPRESSION, measured 2026-10-06 against two titles with whole-film ground truth. A grid cuts a
+# face into eye-, mouth- and ear-sized pieces and NudeNet names them; on Mad Men S01E01 (one borderline
+# region in 70,009 examined frames) the tile tier produced 1,225 explicit detections on clean frames,
+# 435 of 554 FEMALE_GENITALIA_EXPOSED and 145 of 479 FEMALE_BREAST_EXPOSED lying mostly inside a FACE
+# box. Of the 45 tile detections inside a same-label truth region on Herogasm, NONE did. Dropping a
+# tile detection with more than 30% of its area inside any face box removed 614 of the 1,225 and kept
+# every one of the five regions only tiles reach; the one region tiles stopped reaching is still
+# reached by the person tier. Temporal persistence rules were measured too and each lost blind spots.
+FACE_LABELS = ("FACE_FEMALE", "FACE_MALE")
+EXPLICIT_LABELS = ("FEMALE_BREAST_EXPOSED", "BUTTOCKS_EXPOSED", "FEMALE_GENITALIA_EXPOSED",
+                   "MALE_GENITALIA_EXPOSED", "ANUS_EXPOSED")
+FACE_SUPPRESS_FRACTION = 0.3
+
+
+def fraction_inside(box, other):
+    """PURE. Fraction of `box`'s area that lies inside `other`; boxes are [x, y, w, h] in one space."""
+    ax, ay, aw, ah = box
+    bx, by, bw, bh = other
+    ix = max(0, min(ax + aw, bx + bw) - max(ax, bx))
+    iy = max(0, min(ay + ah, by + bh) - max(ay, by))
+    area = aw * ah
+    return (ix * iy) / float(area) if area > 0 else 0.0
+
+
+def suppress_on_faces(tile_dets, face_boxes, max_fraction=FACE_SUPPRESS_FRACTION,
+                      labels=EXPLICIT_LABELS, key="class"):
+    """PURE. (kept, dropped): tile detections of an explicit label lying mostly inside a face are
+    dropped. Faces themselves, and every other label, pass through untouched. `key` names the label
+    field — "class" for raw detector output, "label" for rows already in a detections file."""
+    kept, dropped = [], 0
+    for d in tile_dets:
+        if d.get(key) in labels and any(fraction_inside(d["box"], f) > max_fraction
+                                        for f in face_boxes):
+            dropped += 1
+            continue
+        kept.append(d)
+    return kept, dropped

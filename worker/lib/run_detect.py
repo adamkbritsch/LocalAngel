@@ -93,7 +93,7 @@ def main(argv=None):
 
     out, t0 = [], time.time()
     crops_run, people_seen, missing_detail = 0, 0, 0
-    tiles_run, tiled_frames = 0, 0
+    tiles_run, tiled_frames, face_suppressed = 0, 0, 0
     # The tile tier needs full-resolution frames for the same reason the crop tier does: tiling the
     # 640px inference frames would hand the detector a ninth of 640 pixels, which is worse than the
     # whole frame it is meant to improve on.
@@ -145,6 +145,9 @@ def main(argv=None):
                     cols=tcols, rows=trows, exclusive_group=nl.exclusive_group)
                 tiles_run += tran
                 tiled_frames += 1
+                faces = [d["box"] for d in found + tile_dets if d["class"] in tl.FACE_LABELS]
+                tile_dets, gone = tl.suppress_on_faces(tile_dets, faces)
+                face_suppressed += gone
                 found = pp.merge_tiers(found, tile_dets, tier="tile")
             found = dn.suppress_exclusive(found, nl.exclusive_group)
         else:
@@ -173,6 +176,7 @@ def main(argv=None):
                              "people": people_seen, "missing_detail": missing_detail,
                              "tiles": bool(use_tiles), "tiles_run": tiles_run,
                              "tiled_frames": tiled_frames, "tile_grid": [tcols, trows],
+                             "tile_face_suppressed": face_suppressed,
                              "tile_size": a.tile_size or a.size,
                              "by_tier": pp.tier_counts(out)},
                    "detections": out}, f)
