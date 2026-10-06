@@ -238,16 +238,64 @@ def from_judged_frames(store, concept, set_name, stride, rid_prefix="j"):
             f = int(v.get("frame"))
         except (TypeError, ValueError):
             continue
-        rows.append((f, bool(v.get("true"))))
+        rows.append((f, bool(v.get("true")), v.get("judge") or "human"))
     rows.sort()
     step = max(1, int(stride))
-    examined = merge_spans([(f, f + step) for f, _t in rows])
+    examined = merge_spans([(f, f + step) for f, _t, _j in rows])
     regions = []
-    for i, (f, is_true) in enumerate([r for r in rows if r[1]]):
+    for i, (f, is_true, judge) in enumerate([r for r in rows if r[1]]):
+        # WHO JUDGED IT carries through. Every region here used to be stamped "hand" and "judged by
+        # eye", which stopped being true on 2026-10-05 when Claude began judging proposal sheets.
+        ai = judge == "claude"
         regions.append(new_region("%s%04d" % (rid_prefix, i), category_for(concept), f, f + step,
-                                  label=concept, boxes=[], provenance="hand",
-                                  note="judged by eye on a proposal sheet"))
+                                  label=concept, boxes=[],
+                                  provenance="claude" if ai else "hand",
+                                  note=("judged by Claude on a proposal sheet" if ai
+                                        else "judged by eye on a proposal sheet")))
     return regions, examined
+
+
+def regions_from_frames(findings, stride, category_of, rid_prefix="c", provenance="claude",
+                        max_gap=1):
+    """PURE. Per-frame findings -> truth regions, one per label per run of consecutive samples.
+
+    `findings` is [(frame, label, note)] where `frame` is a SAMPLED frame (a multiple of `stride`).
+    Exhaustive review happens on sampled frames, but a region is a span of the film, so each run
+    ends one stride past its last sample: the content is taken to persist until the next sample
+    could have seen it gone, which is the same assumption the detector's own moments make.
+
+    A gap of up to `max_gap` missing samples is BRIDGED. Two reviewers each miss the odd frame —
+    motion blur, a body half out of shot — and splitting one continuous scene into a dozen regions
+    would let a detector that found the scene score as if it had found one twelfth of it, or let one
+    found fragment satisfy a region that is mostly elsewhere. Bridging one sample (half a second at
+    2 fps) is the smallest gap that absorbs a blink without merging separate scenes.
+
+    `category_of(label)` maps a label to its truth category ("nudity", "violence", ...)."""
+    stride = max(1, int(stride or 1))
+    by_label = {}
+    for frame, label, note in findings or []:
+        by_label.setdefault(label, {}).setdefault(int(frame), set())
+        if note:
+            by_label[label][int(frame)].add(str(note))
+    out, n = [], 0
+    for label in sorted(by_label):
+        frames = sorted(by_label[label])
+        run = [frames[0]]
+        runs = []
+        for f in frames[1:]:
+            if f - run[-1] <= (max_gap + 1) * stride:
+                run.append(f)
+            else:
+                runs.append(run)
+                run = [f]
+        runs.append(run)
+        for r in runs:
+            n += 1
+            notes = sorted({x for f in r for x in by_label[label][f]})
+            out.append(new_region("%s%04d" % (rid_prefix, n), category_of(label), r[0],
+                                  r[-1] + stride, label, [], provenance,
+                                  "; ".join(notes)[:300]))
+    return out
 
 
 def category_for(concept):

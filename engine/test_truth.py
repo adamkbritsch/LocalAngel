@@ -259,3 +259,51 @@ class JudgedFramesTests(unittest.TestCase):
     def test_an_empty_store_yields_nothing_rather_than_an_empty_examined_span(self):
         """An examined span with no judgements behind it would make every row inside it a negative."""
         self.assertEqual(truth.from_judged_frames({}, "gore", "pos_film", 12), ([], []))
+
+
+class RegionsFromFramesTests(unittest.TestCase):
+    """Per-frame exhaustive findings -> regions over the film."""
+
+    @staticmethod
+    def cat(label):
+        return "violence" if label == "gore" else "nudity"
+
+    def test_consecutive_samples_become_one_region_ending_a_stride_past_the_last(self):
+        regs = truth.regions_from_frames([(0, "A", ""), (12, "A", ""), (24, "A", "")], 12, self.cat)
+        self.assertEqual([(r["start_frame"], r["end_frame"]) for r in regs], [(0, 36)])
+        self.assertEqual(regs[0]["provenance"], "claude")
+
+    def test_one_missed_sample_is_bridged(self):
+        regs = truth.regions_from_frames([(0, "A", ""), (24, "A", "")], 12, self.cat)
+        self.assertEqual(len(regs), 1)
+
+    def test_a_longer_gap_splits_the_run(self):
+        regs = truth.regions_from_frames([(0, "A", ""), (48, "A", "")], 12, self.cat)
+        self.assertEqual([(r["start_frame"], r["end_frame"]) for r in regs], [(0, 12), (48, 60)])
+
+    def test_each_label_gets_its_own_regions(self):
+        regs = truth.regions_from_frames([(0, "A", ""), (0, "gore", "")], 12, self.cat)
+        self.assertEqual(sorted((r["label"], r["category"]) for r in regs),
+                         [("A", "nudity"), ("gore", "violence")])
+
+    def test_notes_are_kept_and_regions_are_unlocalised(self):
+        regs = truth.regions_from_frames([(0, "A", "thong"), (12, "A", "background")], 12, self.cat)
+        self.assertEqual(regs[0]["note"], "background; thong")
+        self.assertEqual(regs[0]["boxes"], [])
+
+    def test_the_claude_provenance_survives(self):
+        """new_region used to coerce any provenance it did not know to "hand"."""
+        r = truth.new_region("x", "nudity", 0, 10, provenance="claude")
+        self.assertEqual(r["provenance"], "claude")
+
+    def test_nothing_in_nothing_out(self):
+        self.assertEqual(truth.regions_from_frames([], 12, self.cat), [])
+
+
+class JudgedFrameProvenanceTests(unittest.TestCase):
+    def test_a_claude_judged_frame_is_not_filed_as_hand(self):
+        store = {"a": {"label": "gore", "set": "s", "frame": 120, "true": True, "judge": "claude"},
+                 "b": {"label": "gore", "set": "s", "frame": 240, "true": True}}
+        regions, _ex = truth.from_judged_frames(store, "gore", "s", 12)
+        by = {r["start_frame"]: r["provenance"] for r in regions}
+        self.assertEqual(by, {120: "claude", 240: "hand"})
