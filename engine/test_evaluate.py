@@ -533,3 +533,37 @@ class LabelPreferenceTests(unittest.TestCase):
         m = _moment("m", 100, 200, label="FEMALE_BREAST_COVERED")
         matched, missed, _sp = evaluate.match([r], [m])
         self.assertEqual((len(matched), len(missed)), (1, 0))
+
+
+class FindingsPolicyTests(unittest.TestCase):
+    """Exhaustive AI review -> truth. Every policy rule is a decision about what the film contains."""
+
+    CHUNKS = [{"ok": True, "minor": [],
+               "agreed": [{"frame": 0, "label": "BUTTOCKS_EXPOSED", "note": "thong"},
+                          {"frame": 12, "label": "FEMALE_BREAST_EXPOSED", "note": "painting, artwork"},
+                          {"frame": 24, "label": "gore", "note": ""}],
+               "confirmed": [{"frame": 36, "label": "FEMALE_BREAST_EXPOSED", "note": "screen"}],
+               "rejected": [{"frame": 48, "label": "gore"}], "unsure": [{"frame": 60, "label": "gore"}]},
+              {"ok": False, "minor": [72],
+               "agreed": [{"frame": 72, "label": "FEMALE_BREAST_EXPOSED", "note": ""}],
+               "confirmed": [], "rejected": [], "unsure": []}]
+
+    def test_the_policy_is_applied_and_reported(self):
+        acc, rep = evaluate.accept_findings(self.CHUNKS)
+        self.assertEqual(sorted(f for f, _l, _n in acc), [0, 24, 36])
+        self.assertEqual((rep["excluded_artwork"], rep["excluded_minor"], rep["minor_frames"]), (1, 1, 1))
+        self.assertEqual((rep["rejected"], rep["unsure"], rep["failed_chunks"]), (1, 1, 1))
+
+    def test_findings_become_claude_truth_and_leave_hand_regions_alone(self):
+        sm = {"fingerprint": "fp", "source_name": "x.mkv", "extraction": {"stride": 12},
+              "media": {"rate": "24/1", "total_frames": 1000, "active_area": [100, 50, 0, 0]}}
+        existing = truth_mod.new_truth("fp", "x.mkv", "24/1", 1000)
+        existing["regions"] = [_region("h1", 500, 600, prov="hand"),
+                               _region("cold", 0, 12, prov="claude")]
+        t, rep = evaluate.truth_from_findings(sm, self.CHUNKS, [{"lo": 0, "hi": 120}], existing)
+        provs = sorted((r["id"], r["provenance"]) for r in t["regions"])
+        self.assertIn(("h1", "hand"), provs)
+        self.assertNotIn(("cold", "claude"), provs, "old claude regions are replaced, not stacked")
+        self.assertEqual({r["category"] for r in t["regions"] if r["label"] == "gore"}, {"violence"})
+        self.assertEqual(truth_mod.examined_frames(t), 120)
+        self.assertEqual((rep["thong_regions"], rep["screen_regions"]), (1, 1))

@@ -420,6 +420,69 @@ def load_detections(path):
     return doc, "loaded"
 
 
+# ---- exhaustive AI review -> truth ----------------------------------------------------------------
+#
+# The ground-truth workflow (two independent reviewers read EVERY sampled frame of fixed spans, a third
+# breaks ties) returns per-chunk findings. These turn them into a truth file. The policy is stated
+# here, once, and reported every time it is applied, because each rule is a decision about what the
+# film "contains" and a silent one would bend every recall number computed against it:
+#
+#   accepted = agreed by both reviewers, or confirmed by the tie-break reader; "unsure" is dropped
+#   "artwork"  EXCLUDED — whether depicted nudity in a painting or statue counts is undecided policy
+#   "screen"   INCLUDED — nudity on a TV inside the scene is nudity the viewer sees
+#   "thong"    INCLUDED as BUTTOCKS_EXPOSED, note kept so the call can be audited or reversed
+#   a frame flagged as a possible minor is EXCLUDED entirely and counted
+
+FINDING_CATEGORY = {"gore": "violence", "fighting": "violence", "sexual_act": "sexual"}
+
+
+def accept_findings(chunks):
+    """PURE. (accepted [(frame, label, note)], report) under the policy above."""
+    minor = set()
+    for c in chunks or []:
+        minor.update(int(f) for f in (c.get("minor") or []))
+    report = {"agreed": 0, "confirmed": 0, "rejected": 0, "unsure": 0,
+              "excluded_artwork": 0, "excluded_minor": 0, "minor_frames": len(minor),
+              "failed_chunks": sum(1 for c in chunks or [] if not c.get("ok", True))}
+    accepted = []
+    for c in chunks or []:
+        for k in ("agreed", "confirmed", "rejected", "unsure"):
+            report[k] += len(c.get(k) or [])
+        for f in (c.get("agreed") or []) + (c.get("confirmed") or []):
+            note = (f.get("note") or "")
+            if int(f["frame"]) in minor:
+                report["excluded_minor"] += 1
+            elif "artwork" in note.lower():
+                report["excluded_artwork"] += 1
+            else:
+                accepted.append((int(f["frame"]), f["label"], note))
+    return accepted, report
+
+
+def truth_from_findings(sm, chunks, spans, existing=None):
+    """PURE-ish. (truth, report): `existing` with its claude regions replaced by these findings and
+    the spans recorded as examined. Hand and review regions are never touched."""
+    media = sm.get("media") or {}
+    stride = int((sm.get("extraction") or {}).get("stride") or 12)
+    accepted, report = accept_findings(chunks)
+    regions = truth_mod.regions_from_frames(
+        accepted, stride, lambda lb: FINDING_CATEGORY.get(lb, "nudity"),
+        rid_prefix="c", provenance="claude")
+    t = existing or truth_mod.new_truth(sm["fingerprint"], sm.get("source_name"),
+                                        media.get("rate"), media.get("total_frames"),
+                                        media.get("active_area"))
+    t["regions"] = [r for r in (t.get("regions") or []) if r.get("provenance") != "claude"] + regions
+    for s in spans or []:
+        truth_mod.add_examined(t, int(s["lo"]), int(s["hi"]))
+    report["regions"] = len(regions)
+    report["by_label"] = {}
+    for r in regions:
+        report["by_label"][r["label"]] = report["by_label"].get(r["label"], 0) + 1
+    report["thong_regions"] = sum(1 for r in regions if "thong" in (r.get("note") or "").lower())
+    report["screen_regions"] = sum(1 for r in regions if "screen" in (r.get("note") or "").lower())
+    return t, report
+
+
 def provenance_split(truth):
     """PURE. {provenance: count} across the regions — the honesty line in the header."""
     out = {}
@@ -675,6 +738,15 @@ def main(argv=None):
     ex.add_argument("--truth-dir", default=os.path.expanduser("~/.expurgate/truth"))
     ex.add_argument("span", help="frames A:B, or timecodes T1..T2 / T1-T2 (e.g. 0:00..20:00)")
 
+    fi = sub.add_parser("import-findings",
+                        help="turn an exhaustive AI review of fixed spans into truth (provenance "
+                             "`claude`)")
+    fi.add_argument("map")
+    fi.add_argument("--truth-dir", default=os.path.expanduser("~/.expurgate/truth"))
+    fi.add_argument("--findings", required=True,
+                    help="the ground-truth workflow's output (a list of chunks, or {result: [...]})")
+    fi.add_argument("--spans", required=True, help="JSON list of {lo, hi} frame spans reviewed")
+
     sc = sub.add_parser("score", help="score a film")
     sc.add_argument("map")
     sc.add_argument("--truth-dir", default=os.path.expanduser("~/.expurgate/truth"))
@@ -707,6 +779,25 @@ def main(argv=None):
         return 0
 
     rate = (sm.get("media") or {}).get("rate")
+
+    if a.cmd == "import-findings":
+        with open(a.findings) as fh:
+            raw = json.load(fh)
+        chunks = raw.get("result") if isinstance(raw, dict) else raw
+        with open(a.spans) as fh:
+            spans = json.load(fh)
+        t, rep = truth_from_findings(sm, chunks or [], spans, existing)
+        truth_mod.save(t, tpath)
+        print("accepted from %d agreed + %d tie-break-confirmed; dropped %d rejected, %d unsure"
+              % (rep["agreed"], rep["confirmed"], rep["rejected"], rep["unsure"]))
+        print("excluded: %d artwork, %d on %d minor-flagged frame(s); failed chunks: %d"
+              % (rep["excluded_artwork"], rep["excluded_minor"], rep["minor_frames"],
+                 rep["failed_chunks"]))
+        print("%d claude region(s) %s; %d carry 'thong', %d 'screen'"
+              % (rep["regions"], json.dumps(rep["by_label"], sort_keys=True), rep["thong_regions"],
+                 rep["screen_regions"]))
+        print("examined now covers %d frame(s)\n  %s" % (truth_mod.examined_frames(t), tpath))
+        return 0
 
     if a.cmd == "examined":
         span, why = parse_span(a.span, rate)
