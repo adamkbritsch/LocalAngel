@@ -9,6 +9,17 @@ import calibrate
 import floors
 import nudity_labels
 
+# THE EVIDENCE THESE NUMBERS WERE MEASURED ON, frozen. RealJudgedStoreTests and CalibrationAuditTests
+# reproduce specific findings — 363 judgements, 90 true, "exactly one contradiction" — and they used
+# to read the LIVE store. But the live store is meant to grow: every judging session lands in it, and
+# on 2026-10-05 the first session broke twelve tests at once, none of whose findings had changed. So
+# the measurement keeps its own copy (git 43f2482, the last commit before that session) and the live
+# store is free to do what it is for. "Not a fixture, it is the evidence" still holds: it is THAT
+# evidence, kept exactly.
+import os as _os
+JUDGED_2026_09_24 = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
+                                  "judged_labels.2026-09-24.json")
+
 
 def curve(pairs, clean_frames=100000, positive_frames=20000):
     """An operating curve from [(threshold, clean_hits, positive_hits, positive_kept)]."""
@@ -616,7 +627,7 @@ class RealJudgedStoreTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        with open(floors.DEFAULT_JUDGED) as fh:
+        with open(JUDGED_2026_09_24) as fh:
             store = json.load(fh)
         cls.by, cls.titles, cls.n = floors.judged_store_rows(store)
 
@@ -758,7 +769,7 @@ class CalibrationAuditTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        with open(floors.DEFAULT_JUDGED) as fh:
+        with open(JUDGED_2026_09_24) as fh:
             store = json.load(fh)
         cls.by, cls.titles, cls.n = floors.judged_store_rows(store)
 

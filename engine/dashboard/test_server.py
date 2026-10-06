@@ -922,14 +922,24 @@ class CalibrationEvidenceOnTheStateTests(unittest.TestCase):
 
     def setUp(self):
         import calibration
+        import verify
         self.calibration = calibration
+        self.verify = verify
         self.d = tempfile.mkdtemp()
         self._real = server.STATE_DIR
         server.STATE_DIR = self.d
+        # THE FROZEN 2026-09-24 EVIDENCE these findings were measured on. The live store grows with
+        # every judging session; on 2026-10-05 the first one added judged-true MALE_GENITALIA_EXPOSED
+        # rows, so the live audit correctly started reporting a SECOND contradiction (an "off" label
+        # with true positives) — a real finding, and not the one these tests pin.
+        self._real_store = verify.DEFAULT_STORE
+        verify.DEFAULT_STORE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
+            __file__))), "judged_labels.2026-09-24.json")
         self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
 
     def tearDown(self):
         server.STATE_DIR = self._real
+        self.verify.DEFAULT_STORE = self._real_store
 
     def write(self, labels, mode="budget"):
         cal = {"schema": self.calibration.SCHEMA_VERSION, "source": "test", "judged_total": 363,

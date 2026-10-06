@@ -561,3 +561,93 @@ class JudgeProvenanceTests(unittest.TestCase):
         cov = verify.coverage(store, ["s"], labels=["L"])["L"]
         self.assertEqual(cov["by_judge"], {"human": {"true": 1, "false": 0},
                                            "claude": {"true": 0, "false": 1}})
+
+
+class ZoomTests(unittest.TestCase):
+    """Judging-grade renders. A contact sheet cell is for finding; this is for deciding."""
+
+    def test_a_whole_frame_candidate_renders_the_whole_frame(self):
+        self.assertEqual(verify.zoom_rect([0, 0, 1, 1], 3840, 1600), (0, 0, 3840, 1600))
+
+    def test_a_small_box_gets_three_times_its_size_in_context(self):
+        x0, y0, x1, y1 = verify.zoom_rect([0.5, 0.5, 0.1, 0.1], 1000, 1000)
+        self.assertEqual((x1 - x0, y1 - y0), (300, 300))
+        self.assertEqual(((x0 + x1) // 2, (y0 + y1) // 2), (550, 550))
+
+    def test_a_tiny_box_still_gets_a_quarter_of_the_frame(self):
+        """A crop that is all skin cannot be told from any other crop that is all skin."""
+        x0, y0, x1, y1 = verify.zoom_rect([0.5, 0.5, 0.005, 0.005], 3840, 1600)
+        self.assertEqual(y1 - y0, 400)
+
+    def test_a_box_at_the_edge_is_clamped_not_shifted(self):
+        x0, y0, x1, y1 = verify.zoom_rect([0.0, 0.0, 0.1, 0.1], 1000, 1000)
+        self.assertEqual((x0, y0), (0, 0))
+        self.assertLessEqual(x1, 1000)
+
+    def test_it_renders_from_the_detail_stream_when_there_is_one(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("PIL unavailable")
+        d = tempfile.mkdtemp()
+        try:
+            for sub, size, colour in (("frames", (64, 36), (255, 0, 0)), ("detail", (384, 160), (0, 0, 255))):
+                os.makedirs(os.path.join(d, sub))
+                Image.new("RGB", size, colour).save(os.path.join(d, sub, "12.jpg"))
+            out = os.path.join(d, "z.jpg")
+            path, missing = verify.build_zoom(d, [{"index": 1, "frame": 12, "score": 0.5,
+                                                  "box": [0, 0, 1, 1]}], out, width=200)
+            self.assertEqual((path, missing), (out, 0))
+            with Image.open(out) as im:
+                r, g, b = im.convert("RGB").getpixel((100, 40))
+            self.assertGreater(b, r, "the detail frame (blue), not the inference frame (red)")
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_a_missing_frame_is_counted_not_fatal(self):
+        try:
+            import PIL  # noqa: F401
+        except ImportError:
+            self.skipTest("PIL unavailable")
+        d = tempfile.mkdtemp()
+        try:
+            path, missing = verify.build_zoom(d, [{"index": 1, "frame": 99, "score": 0.1,
+                                                  "box": [0.1, 0.1, 0.2, 0.2]}],
+                                              os.path.join(d, "z.jpg"))
+            self.assertEqual(missing, 1)
+            self.assertTrue(os.path.exists(path))
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+class TitleIdentityTests(unittest.TestCase):
+    """Which FILM, as distinct from which scan of it. Two scans of one episode must count once."""
+
+    CELLS = [{"index": 1, "id": "a", "frame": 1, "score": 0.5}]
+
+    def test_title_defaults_to_the_set(self):
+        store, _n, _u = verify.record({}, "pos_x", "L", self.CELLS, {1: True})
+        self.assertEqual(store["a"]["title"], "pos_x")
+
+    def test_an_explicit_title_is_kept(self):
+        store, _n, _u = verify.record({}, "slice", "L", self.CELLS, {1: True}, title="fp123")
+        self.assertEqual(store["a"]["title"], "fp123")
+
+    def test_a_scan_dir_with_a_map_is_titled_by_its_fingerprint(self):
+        d = tempfile.mkdtemp()
+        try:
+            os.makedirs(os.path.join(d, "maps"))
+            open(os.path.join(d, "maps", "123-abc.json"), "w").write("{}")
+            self.assertEqual(verify.title_of(d), "123-abc")
+            self.assertEqual(verify.title_of(d, override="x"), "x")
+            self.assertIsNone(verify.title_of(tempfile.gettempdir() + "/no-such-scan"))
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_two_scans_of_one_film_count_as_one_title(self):
+        import floors
+        store = {"a": {"label": "L", "score": 0.5, "true": True, "set": "slice", "title": "fp"},
+                 "b": {"label": "L", "score": 0.6, "true": True, "set": "full", "title": "fp"},
+                 "c": {"label": "L", "score": 0.7, "true": True, "set": "other"}}
+        _by, titles, _n = floors.judged_store_rows(store)
+        self.assertEqual(len(set(titles["L"])), 2)

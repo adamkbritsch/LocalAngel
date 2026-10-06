@@ -4,6 +4,10 @@ import unittest
 
 import preflight
 
+# Frozen evidence for the calibration-evidence findings; see test_floors.JUDGED_2026_09_24.
+JUDGED_2026_09_24 = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                 "judged_labels.2026-09-24.json")
+
 
 def c(cid, ok, sev="fail"):
     return {"id": cid, "ok": ok, "severity": sev, "detail": "", "fix": ""}
@@ -194,8 +198,10 @@ class CalibrationEvidenceTests(unittest.TestCase):
                                    "judged_total": 363, "mode": mode, "labels": labels}, path)
         elif os.path.exists(path):
             os.remove(path)
-        return {c["id"]: c for c in preflight.check_calibration_evidence(state_dir=self.d,
-                                                                        store_path=store_path)}
+        # The FROZEN 2026-09-24 store unless a test names another: these assertions are findings
+        # measured on that evidence, and the live store grows with every judging session.
+        return {c["id"]: c for c in preflight.check_calibration_evidence(
+            state_dir=self.d, store_path=store_path or JUDGED_2026_09_24)}
 
     def test_no_calibration_is_not_a_problem(self):
         """An uncalibrated machine runs the built-in floors, which is a supported state and carries no
@@ -290,7 +296,7 @@ class CalibrationEvidenceTests(unittest.TestCase):
         recall-first, write that, and every row comes back ok — no drift row at all."""
         import json
         import floors
-        with open(floors.DEFAULT_JUDGED) as fh:
+        with open(JUDGED_2026_09_24) as fh:
             by, titles, _n = floors.judged_store_rows(json.load(fh))
         sol = floors.solve_judged(by, titles, mode="recall")
         rows = self.rows({lb: {"verdict": v["verdict"], "floor": v["floor"]}

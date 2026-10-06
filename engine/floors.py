@@ -921,7 +921,12 @@ def judged_store_rows(store):
         if not label:
             continue
         by.setdefault(label, []).append((float(row.get("score") or 0.0), bool(row.get("true"))))
-        titles.setdefault(label, []).append(row.get("set"))
+        # TITLE, NOT SET. A set is one scan of one film, and the same film can be scanned twice —
+        # on 2026-10-05 Herogasm was judged as `train_hg2` (a stride-40 slice) AND as `herogasm` (the
+        # production scan), so counting sets would let one episode supply two of the three titles
+        # MIN_JUDGED_TITLES demands. A row without a `title` predates the field and was the only
+        # scan of its film, so its set name is its title.
+        titles.setdefault(label, []).append(row.get("title") or row.get("set"))
     return by, titles, len(store or {})
 
 

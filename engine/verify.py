@@ -181,6 +181,93 @@ def build_sheet(set_dir, set_name, label, out_path, per_label=DEFAULT_PER_LABEL,
             "why": "%d cell(s)%s" % (len(cells), ", %d frame(s) missing" % missing if missing else "")}
 
 
+# ---- zoom: judging-grade renders ----------------------------------------------------------------
+#
+# A CONTACT SHEET IS FOR FINDING, NOT FOR JUDGING. build_sheet crops the 640-wide INFERENCE frames
+# into 160-pixel cells, so a detection a few dozen pixels across on a 3840 frame arrives as a dozen
+# pixels, and a gore candidate — a whole frame — arrives as a postage stamp where a wound is two
+# pixels of red. Judged 2026-10-05: six of 48 cells on one sheet could not be read at all, and male
+# chest versus female breast — the exact distinction FEMALE_BREAST_EXPOSED turns on — was guesswork
+# until the same cells were rendered from the native-resolution DETAIL frame. This renders those.
+#
+# DETAIL FIRST. A person-tier scan's boxes were computed on the detail frame ("Both tiers read the
+# SAME image", run_detect), so detail is both the sharper picture and the one the box belongs to;
+# the inference frame is used only when a scan wrote no detail stream.
+
+ZOOM_WIDTH = 900
+ZOOM_PER_PAGE = 12
+# A box covering this much of both axes is a whole-frame candidate (propose.py writes [0,0,1,1]):
+# render the frame, do not crop it.
+FULL_FRAME = 0.98
+
+
+def zoom_rect(box, w, h, context=3.0, min_frac=0.25):
+    """PURE. (x0, y0, x1, y1) pixels: a square around `box` (frame-normalised) with context.
+
+    Three times the box, and never under a quarter of the frame height, so the reader sees what the
+    region belongs to — a crop that is all skin cannot be told apart from any other crop that is all
+    skin. Clamped to the frame, so near an edge it is simply smaller."""
+    bx, by, bw, bh = [float(v) for v in (box or [0, 0, 1, 1])]
+    if bw >= FULL_FRAME and bh >= FULL_FRAME:
+        return (0, 0, w, h)
+    x0, y0, x1, y1 = bx * w, by * h, (bx + bw) * w, (by + bh) * h
+    cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    side = max(context * max(x1 - x0, y1 - y0), min_frac * h)
+    return (int(max(0, cx - side / 2)), int(max(0, cy - side / 2)),
+            int(min(w, cx + side / 2)), int(min(h, cy + side / 2)))
+
+
+def build_zoom(set_dir, cells, out_path, label="", width=ZOOM_WIDTH, cols=None):
+    """Render `cells` (from a .cells.json) large, from the detail stream. Returns (path, missing)."""
+    from PIL import Image, ImageDraw
+    full = all((c.get("box") or [0, 0, 1, 1])[2] >= FULL_FRAME and
+               (c.get("box") or [0, 0, 1, 1])[3] >= FULL_FRAME for c in cells)
+    cols = cols or (2 if full else 3)
+    strip = 22
+    tiles, missing = [], 0
+    for c in cells:
+        frame = int(c.get("frame", -1))
+        path = os.path.join(set_dir, "detail", "%d.jpg" % frame)
+        if not os.path.exists(path):
+            path = os.path.join(set_dir, "frames", "%d.jpg" % frame)
+        if not os.path.exists(path):
+            missing += 1
+            tile = Image.new("RGB", (width, width // 2), (40, 16, 16))
+        else:
+            with Image.open(path) as im:
+                im = im.convert("RGB")
+                x0, y0, x1, y1 = zoom_rect(c.get("box"), im.width, im.height)
+                tile = im.crop((x0, y0, x1, y1))
+                box = c.get("box") or [0, 0, 1, 1]
+                if not (box[2] >= FULL_FRAME and box[3] >= FULL_FRAME):
+                    d = ImageDraw.Draw(tile)
+                    bx0, by0 = box[0] * im.width - x0, box[1] * im.height - y0
+                    d.rectangle([bx0, by0, bx0 + box[2] * im.width, by0 + box[3] * im.height],
+                                outline=(255, 230, 0), width=max(2, im.width // 900))
+            s = float(width) / tile.width
+            tile = tile.resize((width, max(1, int(tile.height * s))))
+        canvas = Image.new("RGB", (width, tile.height + strip), (16, 16, 20))
+        canvas.paste(tile, (0, 0))
+        ImageDraw.Draw(canvas).text(
+            (6, tile.height + 5), "%d   %.2f   %s   f%d   %s"
+            % (int(c.get("index", 0)), float(c.get("score") or 0.0), c.get("tier") or "frame",
+               frame, label), fill=(235, 235, 235))
+        tiles.append(canvas)
+    if not tiles:
+        return None, missing
+    row_h = []
+    for r in range(0, len(tiles), cols):
+        row_h.append(max(t.height for t in tiles[r:r + cols]))
+    page = Image.new("RGB", (cols * width, sum(row_h)), (16, 16, 20))
+    y = 0
+    for ri, r in enumerate(range(0, len(tiles), cols)):
+        for ci, t in enumerate(tiles[r:r + cols]):
+            page.paste(t, (ci * width, y))
+        y += row_h[ri]
+    page.save(out_path, quality=90)
+    return out_path, missing
+
+
 # ---- the label store -------------------------------------------------------------------------
 
 def load_labels(path):
@@ -196,7 +283,7 @@ def load_labels(path):
     return d if isinstance(d, dict) else {}
 
 
-def record(store, set_name, label, cells, verdicts, judge="human"):
+def record(store, set_name, label, cells, verdicts, judge="human", title=None):
     """PURE-ish. Fold {index: bool} verdicts into `store`, returning (store, recorded, unknown).
 
     An index with no verdict is left ABSENT rather than written false. "Not judged" and "judged not
@@ -207,7 +294,11 @@ def record(store, set_name, label, cells, verdicts, judge="human"):
     not exist; then he asked Claude to judge sheets he could not display, and a store that cannot
     tell the two apart would let a model's reading of a contact sheet pass as ground truth with no
     way to audit or exclude it later. A record without the field is read as "human", which is
-    what every one of them was."""
+    what every one of them was.
+
+    `title` is WHICH FILM, as distinct from which scan of it (`set`). The calibration's
+    several-titles rule counts these, and two scans of one episode must count once. Absent means
+    the set name, which is right for every record written before the field existed."""
     by_index = {int(c["index"]): c for c in cells or []}
     recorded, unknown = 0, []
     for k, v in (verdicts or {}).items():
@@ -218,9 +309,26 @@ def record(store, set_name, label, cells, verdicts, judge="human"):
             continue
         store[c["id"]] = {"true": bool(v), "set": set_name, "label": label,
                           "frame": c["frame"], "score": c["score"], "box": c.get("box") or [],
-                          "tier": c.get("tier") or "frame", "judge": judge}
+                          "tier": c.get("tier") or "frame", "judge": judge,
+                          "title": title or set_name}
         recorded += 1
     return store, recorded, sorted(unknown)
+
+
+def title_of(set_dir, override=None):
+    """The film a scan directory is OF: its map's fingerprint, else None.
+
+    Fingerprint rather than file name for the reason train_probe groups by it: a rename on the NAS
+    must not look like a different film. A slice with no map of its own (a hand-built training
+    set) has to be told with --title."""
+    if override:
+        return override
+    d = os.path.join(set_dir, "maps")
+    if os.path.isdir(d):
+        for name in sorted(os.listdir(d)):
+            if name.endswith(".json"):
+                return os.path.splitext(name)[0]
+    return None
 
 
 def save_labels(path, store):
@@ -432,9 +540,19 @@ def main(argv=None):
                         "an unjudged cell must stay unjudged, never become a negative by default.")
     r.add_argument("--store", default=DEFAULT_STORE)
     r.add_argument("--dry-run", action="store_true")
+    r.add_argument("--title", default=None,
+                   help="the film this sheet is OF, when its set dir has no map (default: the map's "
+                        "fingerprint, else the set name)")
     r.add_argument("--judge", default="human", choices=["human", "claude"],
                    help="who looked at the sheet. Recorded on every verdict so a model's reading "
                         "can always be told apart from Adam's, audited, or excluded")
+
+    z = sub.add_parser("zoom", help="render a sheet's cells large from the detail stream, to judge")
+    z.add_argument("sheet", help="the sheet image; its .cells.json must sit beside it")
+    z.add_argument("--cells", default="", help="indices to render, e.g. 1,4,9-12 (default: all)")
+    z.add_argument("--set-dir", default=None, help="scan dir holding detail/ (default: the sheet's)")
+    z.add_argument("--per-page", type=int, default=ZOOM_PER_PAGE)
+    z.add_argument("--width", type=int, default=ZOOM_WIDTH)
 
     c = sub.add_parser("coverage", help="what has been judged, per label and per title")
     c.add_argument("--store", default=DEFAULT_STORE)
@@ -479,6 +597,29 @@ def main(argv=None):
         print("An index you do not name stays UNJUDGED, which is not the same as judged false.")
         return 0
 
+    if a.cmd == "zoom":
+        doc, why = load_cells(a.sheet)
+        if not doc:
+            print(why)
+            return 1
+        cells = doc["cells"]
+        if a.cells:
+            want, bad = parse_indices(a.cells, cells)
+            if bad:
+                print("not on this sheet: %s" % ", ".join(sorted(set(bad))))
+                return 1
+            cells = [c for c in cells if int(c["index"]) in set(want)]
+        set_dir = a.set_dir or os.path.dirname(os.path.abspath(a.sheet))
+        stem = os.path.splitext(os.path.abspath(a.sheet))[0]
+        per = max(1, int(a.per_page))
+        for p in range(0, len(cells), per):
+            out = "%s.zoom-%d.jpg" % (stem, p // per + 1)
+            path, missing = build_zoom(set_dir, cells[p:p + per], out, doc.get("label") or "",
+                                       a.width)
+            print("%s  cells %s%s" % (path, ",".join(str(c["index"]) for c in cells[p:p + per]),
+                                      "  (%d frame(s) missing)" % missing if missing else ""))
+        return 0
+
     if a.cmd == "record":
         doc, why = load_cells(a.sheet)
         if not doc:
@@ -506,8 +647,9 @@ def main(argv=None):
             return 1
         store = load_labels(a.store)
         flips = changed_verdicts(store, cells, verdicts)
-        store, recorded, unknown = record(store, doc["set"], doc["label"], cells, verdicts,
-                                          judge=a.judge)
+        store, recorded, unknown = record(
+            store, doc["set"], doc["label"], cells, verdicts, judge=a.judge,
+            title=title_of(os.path.dirname(os.path.abspath(a.sheet)), a.title))
         unjudged = len(cells) - len(verdicts)
         print("%s / %s: %d recorded (%d true, %d false), %d left unjudged"
               % (doc["set"], doc["label"], recorded, sum(1 for v in verdicts.values() if v),
