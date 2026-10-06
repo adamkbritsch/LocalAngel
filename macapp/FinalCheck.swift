@@ -88,9 +88,13 @@ final class FinalCheckStore: ObservableObject {
     @Published var progress: FCProgressDTO?
     @Published var chunk: FCChunkDTO?
     @Published var position = 0
-    /// How far into the chunk the reviewer has been. A chunk is recorded only once every frame has
-    /// been on screen — the engine refuses anything less — so this is what Submit is gated on.
-    @Published var seen = 0
+    /// Positions in this chunk that have been ON SCREEN UNCOVERED. A frame stepped past while the
+    /// cover was up was not seen, and a chunk is recorded only once every frame has been — the
+    /// engine refuses anything less, and `seen` is what it is told. Live-caught 2026-10-06: two
+    /// chunks were recorded five seconds apart, which only a held key does, with nothing to say the
+    /// frames had been uncovered.
+    @Published var viewed: Set<Int> = []
+    var seen: Int { viewed.count }
     /// Labels per frame position in this chunk.
     @Published var marks: [Int: Set<FCLabel>] = [:]
     @Published var message: String?
@@ -108,7 +112,7 @@ final class FinalCheckStore: ObservableObject {
 
     var frames: [FCFrameDTO] { chunk?.frames ?? [] }
     var current: FCFrameDTO? { position < frames.count ? frames[position] : nil }
-    var allSeen: Bool { !frames.isEmpty && seen >= frames.count }
+    var allSeen: Bool { !frames.isEmpty && viewed.count >= frames.count }
     var here: Set<FCLabel> { marks[position] ?? [] }
 
     func load(chunkID: String? = nil) async {
@@ -130,7 +134,7 @@ final class FinalCheckStore: ObservableObject {
         progress = p.progress ?? progress
         chunk = p.chunk
         position = 0
-        seen = chunk == nil ? 0 : 1
+        viewed = (chunk != nil && revealed) ? [0] : []
         marks = carry.isEmpty ? [:] : [0: carry]
     }
 
@@ -140,11 +144,12 @@ final class FinalCheckStore: ObservableObject {
         if next == position { return }
         // A frame met for the FIRST time inherits whatever is lit on the frame before it: nudity
         // and gore persist across a scene, so one keypress marks the scene rather than thirty.
-        if next > position, next >= seen, marks[next] == nil, let lit = marks[position], !lit.isEmpty {
+        if next > position, !viewed.contains(next), marks[next] == nil,
+           let lit = marks[position], !lit.isEmpty {
             marks[next] = lit
         }
         position = next
-        seen = max(seen, position + 1)
+        if revealed { viewed.insert(position) }
     }
 
     func toggle(_ l: FCLabel) {
@@ -187,14 +192,22 @@ final class FinalCheckStore: ObservableObject {
         }
     }
 
-    func handle(_ key: String) {
+    func reveal(_ on: Bool) {
+        revealed = on
+        if on, chunk != nil { viewed.insert(position) }
+    }
+
+    /// `isRepeat` is a held key's auto-repeat. It may STEP — holding the arrow to move through a
+    /// static shot is fine — but it never RECORDS: the end of every chunk takes a deliberate press.
+    func handle(_ key: String, isRepeat: Bool = false) {
         switch key {
         case " ", "\u{F703}":
-            if key == " ", position == frames.count - 1, allSeen { Task { await submit() } }
-            else { step(1) }
+            if key == " ", position == frames.count - 1, allSeen {
+                if !isRepeat { Task { await submit() } }
+            } else { step(1) }
         case "\u{F702}": step(-1)
-        case "\r": Task { await submit() }
-        case "e": revealed.toggle()
+        case "\r": if !isRepeat { Task { await submit() } }
+        case "e": if !isRepeat { reveal(!revealed) }
         default:
             if let l = FCLabel.allCases.first(where: { $0.key == key }) { toggle(l) }
         }
@@ -231,7 +244,7 @@ enum FinalCheckWindow {
         // reopened later, and it must come back covered.
         for name in [NSWindow.willCloseNotification, NSWindow.willMiniaturizeNotification] {
             NotificationCenter.default.addObserver(forName: name, object: w, queue: .main) { _ in
-                MainActor.assumeIsolated { s.revealed = false }
+                MainActor.assumeIsolated { s.reveal(false) }
             }
         }
         window = w
@@ -251,7 +264,7 @@ struct FinalCheckView: View {
             header
             if let f = store.current {
                 FilmImage(path: f.path, revealed: store.revealed, height: nil, contentMode: .fit,
-                          caption: "frame \(f.frame)", onReveal: { store.revealed = true })
+                          caption: "frame \(f.frame)", onReveal: { store.reveal(true) })
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 strip
                 labels
@@ -268,7 +281,9 @@ struct FinalCheckView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(DS.bg.ignoresSafeArea())
         .onReceive(NotificationCenter.default.publisher(for: .expurgateFinalKey)) { note in
-            if let k = note.object as? String { store.handle(k) }
+            if let k = note.object as? String {
+                store.handle(k, isRepeat: (note.userInfo?["repeat"] as? Bool) ?? false)
+            }
         }
     }
 
@@ -282,7 +297,7 @@ struct FinalCheckView: View {
                 Text("\(p.checked ?? 0) of \(p.chunks ?? 0) chunks checked · you \(human) · Claude \(ai)")
                     .font(.system(size: 11)).foregroundStyle(DS.steelDim)
             }
-            Button(store.revealed ? "Cover" : "Reveal") { store.revealed.toggle() }
+            Button(store.revealed ? "Cover" : "Reveal") { store.reveal(!store.revealed) }
                 .buttonStyle(SteelButtonStyle(lit: store.revealed))
         }
     }
@@ -294,7 +309,7 @@ struct FinalCheckView: View {
             ForEach(store.frames.indices, id: \.self) { i in
                 let marked = !(store.marks[i] ?? []).isEmpty
                 Rectangle()
-                    .fill(marked ? DS.silverBright : (i < store.seen ? DS.steelDim : DS.bg3))
+                    .fill(marked ? DS.silverBright : (store.viewed.contains(i) ? DS.steelDim : DS.bg3))
                     .frame(height: marked ? 10 : 6)
                     .overlay(Rectangle().strokeBorder(i == store.position ? DS.text : .clear, lineWidth: 1))
             }
@@ -316,8 +331,9 @@ struct FinalCheckView: View {
             }
             Spacer()
             if let c = store.chunk {
-                Text("frame \(store.position + 1) of \(c.frames.count)")
+                Text("frame \(store.position + 1) of \(c.frames.count) · seen \(store.seen)")
                     .font(.system(size: 11, design: .monospaced)).foregroundStyle(DS.steelDim)
+                    .help("Frames seen uncovered. A chunk is recorded only when all of them have been.")
             }
             if store.allSeen {
                 Button("Record chunk") { Task { await store.submit() } }

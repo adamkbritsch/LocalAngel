@@ -61,7 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             // decision in the main window — `b` writes a black box — so a key pressed while marking
             // frames must never reach the review list behind it.
             if let fw = FinalCheckWindow.window, event.window === fw {
-                NotificationCenter.default.post(name: .expurgateFinalKey, object: chars.lowercased())
+                NotificationCenter.default.post(name: .expurgateFinalKey, object: chars.lowercased(),
+                                                userInfo: ["repeat": event.isARepeat])
                 return nil
             }
             guard event.window === NSApp.mainWindow || event.window === self.window else { return event }
