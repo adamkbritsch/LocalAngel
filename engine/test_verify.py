@@ -1,6 +1,7 @@
 """Contact sheets and the label store. These are the only non-weak labels in the pipeline, so the
 identity that carries them has to survive a re-scan."""
 
+import io
 import json
 import os
 import shutil
@@ -412,6 +413,25 @@ class JudgingCliTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertFalse(os.path.exists(self.store))
 
+
+    def test_a_store_that_cannot_be_read_is_refused_and_left_alone(self):
+        """Found 2026-10-06. load_labels turns any read failure into {}, and `record` then wrote that {}
+        plus one sheet's verdicts back over the file — one trailing comma from a hand-edit and the
+        project's only frame-level ground truth was silently replaced by sixteen judgements."""
+        import contextlib
+        with contextlib.redirect_stdout(io.StringIO()):
+            self._sheet()
+        with open(self.store, "w") as fh:
+            fh.write('{"keep-me": {"true": true, "label": "FEMALE_BREAST_EXPOSED"},')
+        with open(self.store) as fh:
+            before = fh.read()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = verify.main(["record", self.sheet, "--true", "1", "--store", self.store])
+        self.assertEqual(rc, 1)
+        self.assertIn("refusing to record", buf.getvalue())
+        with open(self.store) as fh:
+            self.assertEqual(fh.read(), before)
     def test_naming_an_index_both_ways_refuses(self):
         self._sheet()
         rc = verify.main(["record", self.sheet, "--true", "2", "--false", "2",

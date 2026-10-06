@@ -252,6 +252,11 @@ def carry_decisions(old_moments, new_moments, min_overlap=0.5):
             m["decision"] = best.get("decision")
             m["decision_source"] = best.get("decision_source")
             m["note"] = best.get("note") or m.get("note") or ""
+            # The audit record travels with the decision it describes. Found 2026-10-06: a
+            # re-derivation kept `decision_source: ai` and dropped the reason and confidence, so
+            # every regroup after a threshold change erased the only account of why the AI decided.
+            if best.get("adjudication"):
+                m["adjudication"] = best["adjudication"]
             used.add(id(best))
             carried += 1
         out.append(m)
@@ -315,11 +320,19 @@ def carry_assets(old_moments, new_moments, min_overlap=0.5):
 # a mask decision) and ACCEPTED by the mute selector (which had no category filter), so 16.7 seconds
 # of dialogue and score were silenced while the nudity stayed fully visible — and the film reported
 # ready. The mirror case, `black_box` on a language moment, shipped the profanity unmuted.
+# `skip` IS IN NO CATEGORY'S LIST, deliberately, and that makes it inert everywhere at once:
+# apply_decision and bulk.apply refuse it, the adjudicator is never offered it, and ready_for_pass2
+# blocks a film that already carries one. Found 2026-10-06: Pass 2 has never implemented it
+# (pass2.approved_visual: "skip is not implemented as a render action"), because a cut changes the
+# frame count and the render contract forbids that — the RPU has to line up one-to-one. So a `skip`
+# rendered NOTHING: picture and sound shipped unfiltered, while the gate counted it as decided and the
+# adjudicator's brief called it "the most destructive option". The strongest-sounding decision was
+# the one that did nothing. If a real cut is ever built, it goes back in here with the renderer.
 DECISIONS_FOR_CATEGORY = {
-    "language": ("mute", "bleep", "skip", "doesnt_count"),
-    "nudity": ("black_box", "blackout", "skip", "doesnt_count"),
-    "violence": ("black_box", "blackout", "skip", "doesnt_count"),
-    "sexual": ("black_box", "blackout", "skip", "doesnt_count"),
+    "language": ("mute", "bleep", "doesnt_count"),
+    "nudity": ("black_box", "blackout", "doesnt_count"),
+    "violence": ("black_box", "blackout", "doesnt_count"),
+    "sexual": ("black_box", "blackout", "doesnt_count"),
 }
 
 

@@ -53,7 +53,7 @@ stop. Pressing Submit is Adam's.
 |---|---|
 | `black_box` | A tracked opaque rectangle covers the detected region for the moment's span. The shot plays normally around it. **This is the right answer for real nudity.** |
 | `blackout` | The whole frame goes black for the span. For a region that cannot be localised, or one so large that a box would cover most of the frame anyway. |
-| `skip` | The span is cut out of the film. The most destructive option — the story loses it. Reserve it for something that cannot be covered or muted, and prefer `blackout`. |
+| `skip` | **Not available — refused if sent.** Pass 2 has never implemented a cut: it would change the frame count, which the render forbids. Until 2026-10-06 a `skip` rendered *nothing* while counting as decided, so the film shipped unfiltered at exactly the moments judged worst. For something that must not be seen at all, use `blackout`. |
 | `mute` | Audio is silenced across the span, per speaker where the mix allows. **Language moments only.** |
 | `bleep` | Audio is replaced with a tone across the span. Language only. |
 | `doesnt_count` | Not a finding. The film is untouched here. What a false positive gets. |
@@ -64,8 +64,8 @@ names what the category does accept. This is not pedantry: a `mute` written onto
 silenced 16.7 seconds of dialogue and left the nudity fully visible, while every automated gate
 reported the film ready to ship. Every moment row carries `allowed_decisions`; use it.
 
-Nudity, violence and sexual moments take `black_box`, `blackout`, `skip`, `doesnt_count`.
-Language moments take `mute`, `bleep`, `skip`, `doesnt_count`.
+Nudity, violence and sexual moments take `black_box`, `blackout`, `doesnt_count`.
+Language moments take `mute`, `bleep`, `doesnt_count`.
 
 ## When to answer `unsure`
 

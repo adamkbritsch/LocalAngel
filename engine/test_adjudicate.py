@@ -552,3 +552,62 @@ class EngineUrlTests(unittest.TestCase):
         network, and the engine trusts loopback unconditionally because loopback is not a network."""
         with self.assertRaises(ValueError):
             adjudicate.engine_url("http://192.168.1.50:8766")
+
+
+class AdjudicatorRegressionTests(unittest.TestCase):
+    """Four ways the adjudication seam told an AI something false. Found 2026-10-06."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def test_tier_masks_this_label_is_the_tier_and_never_the_calibration(self):
+        """THE MISS PATH. docs/ADJUDICATION.md says a label the tier does not mask is normally
+        `doesnt_count`. Computed with the calibration, this field read False for FEMALE_BREAST_EXPOSED on
+        a PG film under any calibration where that label is `review` — which is every label under the
+        recall-first calibration the repo's own store produces — so the documented answer to an exposed
+        breast became `doesnt_count`. The calibration still goes out, in its own field."""
+        sm = a_map(self.d)
+        cal = {"schema": 1, "mode": "recall", "labels": {
+            "FEMALE_BREAST_EXPOSED": {"verdict": "review", "floor": 0.4, "why": "keeps all 47"}}}
+        row = adjudicate.moment_row(sm, sm["moments"][0], cal)
+        self.assertTrue(row["tier_masks_this_label"])
+        self.assertEqual(row["calibration"]["verdict"], "review")
+
+    def test_and_it_still_says_no_where_the_tier_really_does_not_mask(self):
+        m = _nudity(label="FEMALE_BREAST_COVERED", severity=2)
+        sm = a_map(self.d, [m])
+        self.assertFalse(adjudicate.moment_row(sm, m)["tier_masks_this_label"])
+
+    def test_skip_is_never_offered_because_nothing_renders_it(self):
+        sm = a_map(self.d)
+        for m in sm["moments"]:
+            self.assertNotIn("skip", adjudicate.moment_row(sm, m)["allowed_decisions"])
+
+    def test_an_unsure_moment_leaves_the_worklist_but_still_blocks_the_render(self):
+        """`unsure` is an answer. Handing the moment straight back meant a loop that works the list until
+        it is empty never ended, and the planning note's "0 pending and unsure > 0" could not occur."""
+        m = _nudity()
+        m["adjudication"] = {"verdict": "unsure", "by": "ai", "reason": "too dark to tell"}
+        sm = a_map(self.d, [m, _nudity(mid="m2", label="BUTTOCKS_EXPOSED")])
+        self.assertEqual([x["id"] for x in adjudicate.select_moments(sm)], ["m2"])
+        row = adjudicate.film_row(sm)
+        self.assertEqual((row["pending_gating"], row["awaiting_adjudication"], row["unsure"]),
+                         (2, 1, 1))
+        self.assertFalse(row["ready_for_render"])
+
+    def test_an_unscanned_film_is_not_reported_ready(self):
+        """No moments is not every moment decided. The state machine still stops the render; this
+        stops the planning tool telling an adjudicator there is nothing left."""
+        sm = a_map(self.d, [])
+        sm["state"] = "unscanned"
+        row = adjudicate.film_row(sm)
+        self.assertFalse(row["ready_for_render"])
+        self.assertIn("not scanned", row["blocking"])
+
+    def test_a_scanned_film_that_found_nothing_is_ready(self):
+        sm = a_map(self.d, [])
+        sm["state"] = "awaiting_review"
+        self.assertTrue(adjudicate.film_row(sm)["ready_for_render"])

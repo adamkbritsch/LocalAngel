@@ -22,6 +22,12 @@ class _Maps(unittest.TestCase):
         self.d = tempfile.mkdtemp()
         self._real = server.MAPS_DIR
         server.MAPS_DIR = self.d
+        # STATE_DIR TOO. Found 2026-10-06: only the maps were redirected, so every test built on this
+        # class read the live ~/.discretion — the calibration, the queue — and passed or failed
+        # depending on what was in Adam's home directory. CLAUDE.md: tests MUST redirect every one.
+        self._real_state = server.STATE_DIR
+        self.state = tempfile.mkdtemp()
+        server.STATE_DIR = self.state
         self.sm = segmap.new_map("fp1", "A Film.mkv", 100.0, "24000/1001", 3840, 2160)
         self.sm["moments"] = [
             segmap.new_moment("m0", "nudity", "FEMALE_BREAST_EXPOSED", 0, 100, 0,
@@ -37,6 +43,8 @@ class _Maps(unittest.TestCase):
 
     def tearDown(self):
         server.MAPS_DIR = self._real
+        server.STATE_DIR = self._real_state
+        shutil.rmtree(self.state, ignore_errors=True)
         server._SELECTED["fingerprint"] = None
         # The undo stacks are module state keyed by fingerprint, and every test here uses "fp1".
         # Leaving them behind let one test's apply be undone by the next test's "nothing to undo"
@@ -534,7 +542,7 @@ class UndoEscapeTests(_Maps):
         restoring to a non-pending value does not change how many moments are decided, so the only
         case the count could see was a restore to `pending`."""
         self._apply("blackout", category="nudity")
-        self._apply("skip", category="nudity")
+        self._apply("doesnt_count", category="nudity")
         got = self._undo()
         self.assertGreater(got["undone"], 0)
         sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
@@ -897,3 +905,61 @@ class CalibrationEvidenceOnTheStateTests(unittest.TestCase):
         view = server._calibration_view()
         self.assertIn("evidence", view)
         self.assertEqual(view["evidence"], [])
+
+
+class AiNeverOverwritesAPersonTests(_Maps):
+    """Found 2026-10-06: a source="ai" write replaced Adam's own decision silently, and the film then
+    passed the render gate. apply_decision's docstring names the case — an adjudicator running while he
+    reviews — and record_unsure already refused the same overwrite."""
+
+    def moment(self, mid="m0"):
+        return [m for m in segmap.load(segmap.map_path(self.d, "fp1"))[0]["moments"]
+                if m["id"] == mid][0]
+
+    def test_an_ai_verdict_does_not_replace_adams_decision(self):
+        self.assertTrue(server.apply_decision("fp1", "doesnt_count", moment_id="m0")[0])
+        ok, why, changed = server.apply_decision("fp1", "black_box", moment_id="m0", source="ai",
+                                                 reason="bare skin, centre frame")
+        self.assertFalse(ok)
+        self.assertEqual(changed, 0)
+        self.assertIn("does not overwrite a person", why)
+        self.assertEqual((self.moment()["decision"], self.moment()["decision_source"]),
+                         ("doesnt_count", "me"))
+
+    def test_nor_clear_it(self):
+        self.assertTrue(server.apply_decision("fp1", "black_box", moment_id="m0")[0])
+        ok, _why, _n = server.apply_decision("fp1", "pending", moment_id="m0", source="ai")
+        self.assertFalse(ok)
+        self.assertEqual(self.moment()["decision"], "black_box")
+
+    def test_an_ai_may_still_revise_its_own_verdict(self):
+        """The guard is about people, not about being first: bulk.is_deliberate is the definition."""
+        self.assertTrue(server.apply_decision("fp1", "black_box", moment_id="m0", source="ai",
+                                              reason="looks bare")[0])
+        self.assertTrue(server.apply_decision("fp1", "doesnt_count", moment_id="m0", source="ai",
+                                              reason="second look: swimwear")[0])
+        self.assertEqual(self.moment()["decision"], "doesnt_count")
+
+    def test_and_adam_can_still_overrule_the_ai(self):
+        self.assertTrue(server.apply_decision("fp1", "black_box", moment_id="m0", source="ai",
+                                              reason="looks bare")[0])
+        self.assertTrue(server.apply_decision("fp1", "doesnt_count", moment_id="m0")[0])
+        self.assertEqual(self.moment()["decision_source"], "me")
+
+
+class ManualMomentIdTests(_Maps):
+    def test_deleting_a_manual_moment_never_lets_the_next_add_reuse_a_live_id(self):
+        """Found 2026-10-06: ids were minted from the COUNT of manual moments, so man0001 + man0002,
+        delete man0001, and the next add was man0002 again. Every per-moment write addresses a moment by
+        id, so a decision for one twin landed on whichever came first."""
+        box = (0.1, 0.1, 0.2, 0.2)
+        ok, why, first = server.add_manual_moment("fp1", "nudity", 10, 20, box=box)
+        self.assertTrue(ok, why)
+        ok, why, second = server.add_manual_moment("fp1", "nudity", 30, 40, box=box)
+        self.assertTrue(ok, why)
+        self.assertTrue(server.delete_manual_moment("fp1", first)[0])
+        ok, why, third = server.add_manual_moment("fp1", "nudity", 50, 60, box=box)
+        self.assertTrue(ok, why)
+        ids = [m["id"] for m in segmap.load(segmap.map_path(self.d, "fp1"))[0]["moments"]]
+        self.assertEqual(len(ids), len(set(ids)), ids)
+        self.assertNotEqual(third, second)

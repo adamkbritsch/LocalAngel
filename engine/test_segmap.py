@@ -312,10 +312,31 @@ class DecisionFitTests(unittest.TestCase):
             self.assertFalse(segmap.decision_fits(cat, "mute"))
             self.assertFalse(segmap.decision_fits(cat, "bleep"))
 
-    def test_doesnt_count_and_skip_fit_everything(self):
+    def test_doesnt_count_fits_everything(self):
         for cat in ("language", "nudity", "violence", "sexual"):
             self.assertTrue(segmap.decision_fits(cat, "doesnt_count"))
-            self.assertTrue(segmap.decision_fits(cat, "skip"))
+
+    def test_skip_fits_nothing_because_nothing_renders_it(self):
+        """Found 2026-10-06. Pass 2 has never implemented `skip` — pass2.approved_visual says so, and a
+        cut would change the frame count the RPU must match — so a skipped nudity moment shipped with
+        its picture and sound untouched while the gate counted it as decided. The adjudicator's brief
+        called it "the most destructive option". It now fits no category, so every writer refuses it."""
+        import pass2
+        for cat in ("language", "nudity", "violence", "sexual"):
+            self.assertFalse(segmap.decision_fits(cat, "skip"), cat)
+        self.assertNotIn("skip", pass2.MASK_DECISIONS + pass2.MUTE_DECISIONS)
+
+    def test_a_film_already_carrying_skip_is_blocked_at_the_gate(self):
+        """Maps written before the fix can hold one. The gate's existing inert-decision clause is what
+        catches it: decided-but-renders-nothing reads as reviewed and is the more dangerous state."""
+        sm = segmap.new_map("fp", "Film.mkv", 100.0, "24000/1001", 3840, 2160)
+        m = segmap.new_moment("m0", "nudity", "FEMALE_BREAST_EXPOSED", 0, 100, 0, severity=4,
+                              bucket="review")
+        m["decision"], m["decision_source"] = "skip", "me"
+        sm["moments"] = [m]
+        ok, why = segmap.ready_for_pass2(sm)
+        self.assertFalse(ok)
+        self.assertIn("does nothing for their category", why)
 
     def test_pending_fits_nothing_because_it_is_the_absence_of_a_decision(self):
         for cat in ("language", "nudity"):
@@ -419,3 +440,20 @@ class CarryAssetsTests(unittest.TestCase):
         new = [self._m("a", 0, 200, 1), self._m("b", 200, 400, 2)]
         _out, carried, without = segmap.carry_assets(old, new)
         self.assertEqual((carried, without), (1, 1))
+
+
+class CarryAdjudicationTests(unittest.TestCase):
+    def test_the_audit_record_travels_with_the_decision_it_describes(self):
+        """Found 2026-10-06: a re-derivation kept `decision_source: ai` and dropped the reason and
+        confidence, so every regroup after a threshold change erased the only account of why."""
+        old = segmap.new_moment("m0", "nudity", "FEMALE_BREAST_EXPOSED", 0, 100, 0, severity=4,
+                                bucket="review")
+        old.update(decision="black_box", decision_source="ai",
+                   adjudication={"verdict": "black_box", "by": "ai", "reason": "bare, centre frame",
+                                 "confidence": 0.9})
+        new = segmap.new_moment("n0", "nudity", "FEMALE_BREAST_EXPOSED", 0, 100, 0, severity=4,
+                                bucket="review")
+        out, carried, dropped = segmap.carry_decisions([old], [new])
+        self.assertEqual((carried, dropped), (1, 0))
+        self.assertEqual(out[0]["decision_source"], "ai")
+        self.assertEqual(out[0]["adjudication"]["reason"], "bare, centre frame")

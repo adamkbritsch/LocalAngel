@@ -145,3 +145,39 @@ class DisconnectTests(unittest.TestCase):
                           + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"}) + "\n")
         mcp_stdio.serve(_tools(), stdin=fin, stdout=Broken())
         self.assertEqual(len(seen), 1)
+
+
+class MalformedRequestTests(unittest.TestCase):
+    """One message must not end a session in which decisions are being recorded. Found 2026-10-06:
+    array `params` and an unhashable tool name raised straight out of handle and killed serve."""
+
+    def test_array_params_are_answered_not_raised(self):
+        r = mcp_stdio.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": [1, 2]},
+                             _tools())
+        self.assertEqual(r["error"]["code"], mcp_stdio.INVALID_PARAMS)
+
+    def test_an_unhashable_tool_name_is_answered_not_raised(self):
+        r = mcp_stdio.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                              "params": {"name": ["x"]}}, _tools())
+        self.assertEqual(r["error"]["code"], mcp_stdio.INVALID_PARAMS)
+
+    def test_the_session_survives_a_message_that_raises_anywhere(self):
+        real = mcp_stdio.handle
+
+        def explode_on_first(message, *a, **k):
+            if message.get("id") == 1:
+                raise RuntimeError("boom")
+            return real(message, *a, **k)
+
+        fin = io.StringIO('{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n'
+                          '{"jsonrpc": "2.0", "id": 2, "method": "ping"}\n')
+        fout = io.StringIO()
+        mcp_stdio.handle = explode_on_first
+        try:
+            mcp_stdio.serve(_tools(), stdin=fin, stdout=fout)
+        finally:
+            mcp_stdio.handle = real
+        replies = [json.loads(l) for l in fout.getvalue().splitlines() if l.strip()]
+        self.assertEqual(replies[0]["error"]["code"], mcp_stdio.INTERNAL_ERROR)
+        self.assertNotIn("boom", replies[0]["error"]["message"])
+        self.assertEqual(replies[1], {"jsonrpc": "2.0", "id": 2, "result": {}})

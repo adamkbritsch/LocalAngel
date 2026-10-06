@@ -356,9 +356,14 @@ def add_manual_moment(fingerprint, category, start_frame, end_frame, label=None,
             if lo <= a < hi:
                 shot = i
                 break
-        existing = [m.get("id") or "" for m in sm.get("moments") or []]
-        n = 1 + len([i for i in existing if i.startswith("man")])
-        mid = "man%04d" % n
+        # ONE PAST THE HIGHEST, never one past the count. Counting minted a duplicate the moment a
+        # manual moment was deleted: man0001 and man0002, delete man0001, and the next add was
+        # man0002 again (found 2026-10-06). Every per-moment write — a decision, an undo, the app's
+        # SwiftUI ForEach, maskqc's track join — addresses a moment by id, so a duplicate sends one
+        # moment's decision to whichever twin is first in the list.
+        existing = [str(m.get("id") or "") for m in sm.get("moments") or []]
+        taken = [int(i[3:]) for i in existing if i.startswith("man") and i[3:].isdigit()]
+        mid = "man%04d" % (1 + max(taken or [0]))
         m = segmap.new_moment(mid, category, label or "manual", a, b, shot,
                               severity=5, confidence=1.0, bucket="review",
                               sources=["me"], coarse_boxes=[list(box)] if box else [],
@@ -493,10 +498,19 @@ def apply_decision(fingerprint, decision, moment_id=None, label=None, scope=None
         sm, why = segmap.load(path)
         if not sm:
             return False, why, 0
-        changed, rejected = 0, []
+        changed, rejected, kept = 0, [], []
         for m in sm.get("moments") or []:
             hit = (m.get("id") == moment_id) if scope != "label" else (m.get("label") == label)
             if not hit:
+                continue
+            # AN AI NEVER OVERWRITES A PERSON — not with a decision and not by clearing one. Found
+            # 2026-10-06: a source="ai" write replaced Adam's own per-moment decision silently and the
+            # film then passed the render gate, while record_unsure already refused the same overwrite.
+            # The docstring above names the case this matters in: an adjudicator running while Adam
+            # reviews. bulk.is_deliberate is the existing definition of "a person decided this one",
+            # the one bulk sweeps already respect; an AI verdict gets no more authority than a rule.
+            if source == "ai" and bulk.is_deliberate(m):
+                kept.append(m.get("id"))
                 continue
             # REFUSED AT THE SEAM, so no client can create the state at all. The schema alone
             # accepted `mute` on a nudity moment, and a UI bug made exactly that reachable: the
@@ -531,14 +545,20 @@ def apply_decision(fingerprint, decision, moment_id=None, label=None, scope=None
             changed += 1
         if changed:
             segmap.save(sm, path)
+    if kept and not changed:
+        return False, ("%d moment(s) were decided by Adam, and an AI verdict does not overwrite a "
+                       "person — refused. Record `unsure` with your reasoning if you think he is "
+                       "wrong." % len(kept)), 0
     if decision == "pending" and not changed:
         return False, "nothing to clear — those moment(s) are already undecided", 0
     if rejected and not changed:
         return False, ("%r does nothing for those moment(s) — refused rather than written, because "
                        "a decision that renders nothing reads in review as one that was made"
                        % decision), 0
-    return (changed > 0), ("%d moment(s) updated%s"
+    return (changed > 0), ("%d moment(s) updated%s%s"
                            % (changed, (", %d refused as inert" % len(rejected)) if rejected
+                              else "",
+                              (", %d left alone because Adam decided them" % len(kept)) if kept
                               else "")), changed
 
 

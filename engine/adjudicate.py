@@ -162,15 +162,38 @@ def gating(m, tier):
     return bool(m.get("bucket") in ("high_confidence", "review") or severe)
 
 
+# Before review there is nothing to decide, and that is not the same as everything being decided.
+PRE_REVIEW_STATES = ("unscanned", "pass1_queued", "pass1_running")
+
+
+def readiness(sm):
+    """PURE. (ready, reason) for a film, as the adjudicator should hear it.
+
+    segmap.ready_for_pass2 asks only whether every gating moment is decided, and a film that has not
+    been scanned has no moments — so it answered "all gating moments decided" and this tool reported
+    an unscanned film `ready_for_render: true` (found 2026-10-06). The state machine still stops the
+    render itself; what this stops is an adjudicator being told there is nothing left to look at.
+
+    Only when there are NO moments. A film queued for a re-scan still holds its previous moments, and
+    those are still the honest answer about what has and has not been decided."""
+    state = sm.get("state")
+    if not sm.get("moments") and state in PRE_REVIEW_STATES + ("failed", None):
+        return False, ("not scanned (state %s) — no moments exist yet, which is not the same as "
+                       "every moment being decided" % (state or "unknown"))
+    return segmap.ready_for_pass2(sm)
+
+
 def film_row(sm, cal=None):
-    """PURE. One film as the planning tool sees it: what is left, not what was found."""
+    """PURE. One film as the planning tool sees it: what is left, not what was found.
+
+    `pending_gating` is what blocks the render and includes moments answered `unsure`;
+    `awaiting_adjudication` is the adjudicator's own worklist and does not."""
     moments = sm.get("moments") or []
     tier = sm.get("tier") or "PG"
     pending = [m for m in moments if (m.get("decision") or "pending") == "pending"
                and gating(m, tier)]
-    unsure = [m for m in moments if (m.get("adjudication") or {}).get("verdict") == "unsure"
-              and (m.get("decision") or "pending") == "pending"]
-    ready, reason = segmap.ready_for_pass2(sm)
+    unsure = [m for m in moments if is_unsure(m)]
+    ready, reason = readiness(sm)
     return {
         "fingerprint": sm.get("fingerprint"),
         "title": sm.get("source_name"),
@@ -178,6 +201,7 @@ def film_row(sm, cal=None):
         "state": sm.get("state"),
         "moments": len(moments),
         "pending_gating": len(pending),
+        "awaiting_adjudication": len([m for m in pending if not is_unsure(m)]),
         "unsure": len(unsure),
         "decided_by_ai": sum(1 for m in moments if m.get("decision_source") == "ai"
                              and (m.get("decision") or "pending") != "pending"),
@@ -240,7 +264,14 @@ def moment_row(sm, m, cal=None):
         "also_fired": list(m.get("also") or []),
         "detected_frames": len(m.get("observations") or []),
         "tier": tier,
-        "tier_masks_this_label": bool(label and nudity_labels.masked_at(label, tier, cal)),
+        # THE TIER ALONE, never the calibration. docs/ADJUDICATION.md tells the adjudicator that a label
+        # its tier does not mask should normally be answered `doesnt_count`, "because the tier is Adam's
+        # policy". Computed with `cal`, masked_at folds in calibration.may_mask, which is False for every
+        # label whose verdict is `review` — so under a recall-first calibration, where no label reaches
+        # `mask`, this read False for FEMALE_BREAST_EXPOSED on a PG film, and the documented answer to
+        # an exposed breast became `doesnt_count`. Found 2026-10-06. What the calibration thinks is
+        # reported separately, under "calibration", where it cannot be mistaken for policy.
+        "tier_masks_this_label": bool(label and nudity_labels.masked_at(label, tier)),
         "calibration": {"verdict": entry.get("verdict"), "floor": entry.get("floor"),
                         "why": entry.get("why")} if entry else None,
         "manual": bool(m.get("manual")),
@@ -271,17 +302,28 @@ def evidence_row(sm, m, cal=None):
     return row
 
 
+def is_unsure(m):
+    """PURE. Answered `unsure` by an adjudicator and still undecided — waiting for a human."""
+    return ((m.get("adjudication") or {}).get("verdict") == "unsure"
+            and (m.get("decision") or "pending") == "pending")
+
+
 def select_moments(sm, only_pending=True, category=None, label=None, bucket=None, ids=None):
     """PURE. The moments a tool call is about, in film order.
 
-    `only_pending` means pending AND gating: a moment the tier does not count is already answered by
-    the profile, and handing it to an adjudicator would spend a verdict on work that was done."""
+    `only_pending` means pending AND gating AND NOT ALREADY ANSWERED `unsure`. A moment the tier does
+    not count is already answered by the profile, and handing it to an adjudicator would spend a
+    verdict on work that was done. An `unsure` moment is answered too — "I cannot tell" is the answer
+    and the moment now waits for a human. Found 2026-10-06: they were handed straight back, so a loop
+    that works the list until it is empty never ended, and film_row's own note ("0 pending and
+    unsure > 0 is waiting for a human") described a state that could not occur."""
     tier = sm.get("tier") or "PG"
     out = []
     for m in sm.get("moments") or []:
         if ids is not None and m.get("id") not in ids:
             continue
-        if only_pending and ((m.get("decision") or "pending") != "pending" or not gating(m, tier)):
+        if only_pending and ((m.get("decision") or "pending") != "pending" or not gating(m, tier)
+                             or is_unsure(m)):
             continue
         if category and m.get("category") != category:
             continue
@@ -449,7 +491,9 @@ DECISION_HELP = {
                  "plays normally. The default for real nudity.",
     "blackout": "black the WHOLE frame for the moment's span. For a region that cannot be localised, "
                 "or one so large a box would cover most of the frame anyway.",
-    "skip": "cut the span out of the film entirely. The most destructive option; the story loses it.",
+    "skip": "NOT AVAILABLE, and refused if you send it. Pass 2 has never implemented a cut — it would "
+            "change the frame count, which the render forbids — so `skip` used to render NOTHING while "
+            "counting as decided. For something that must not be seen at all, use `blackout`.",
     "mute": "silence the audio across the span, per speaker where the mix allows. Language only.",
     "bleep": "replace the audio across the span with a tone. Language only.",
     "doesnt_count": "this is not a finding — leave the film untouched here. What a false positive "
@@ -504,8 +548,9 @@ def _films_tool(args, maps_dir=None, state_dir=None):
     cal, cal_why = load_calibration(state_dir)
     rows = [film_row(sm, cal) for _fp, sm in film_maps(maps_dir)]
     return [mcp_stdio.text({"calibration": cal_why, "films": rows,
-                            "note": ("pending_gating is what blocks the render. A film with 0 pending "
-                                     "and unsure > 0 is waiting for a human, not for you.")})]
+                            "note": ("pending_gating is what blocks the render. awaiting_adjudication "
+                                     "is your worklist; a film where it is 0 and unsure > 0 is "
+                                     "waiting for a human, not for you.")})]
 
 
 def _pending_tool(args, maps_dir=None, state_dir=None):
@@ -582,10 +627,8 @@ def _status_tool(args, maps_dir=None, state_dir=None):
     for m in pending:
         by_label[m.get("label")] = by_label.get(m.get("label"), 0) + 1
         by_bucket[m.get("bucket")] = by_bucket.get(m.get("bucket"), 0) + 1
-    unsure = [m.get("id") for m in sm.get("moments") or []
-              if (m.get("adjudication") or {}).get("verdict") == "unsure"
-              and (m.get("decision") or "pending") == "pending"]
-    ready, reason = segmap.ready_for_pass2(sm)
+    unsure = [m.get("id") for m in sm.get("moments") or [] if is_unsure(m)]
+    ready, reason = readiness(sm)
     return [mcp_stdio.text({
         "film": film_row(sm, cal),
         "pending_by_label": by_label, "pending_by_bucket": by_bucket,

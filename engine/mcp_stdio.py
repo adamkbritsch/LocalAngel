@@ -122,7 +122,13 @@ def handle(message, tools, server_info=None, instructions=""):
         return None
     if not method:
         return _error(mid, INVALID_REQUEST, "no method")
-    params = message.get("params") or {}
+    params = message.get("params")
+    if params is None:
+        params = {}
+    if not isinstance(params, dict):
+        # JSON-RPC allows positional (array) params and this server takes none. Answered, not
+        # raised: `params.get` on a list used to throw out of handle and take serve down with it.
+        return _error(mid, INVALID_PARAMS, "params must be an object")
 
     if method == "initialize":
         return _result(mid, {
@@ -139,8 +145,8 @@ def handle(message, tools, server_info=None, instructions=""):
         return _result(mid, tool_schema(tools))
     if method == "tools/call":
         name = params.get("name")
-        if not name:
-            return _error(mid, INVALID_PARAMS, "tools/call needs a name")
+        if not name or not isinstance(name, str):
+            return _error(mid, INVALID_PARAMS, "tools/call needs a name, as a string")
         return _result(mid, call_tool(tools, name, params.get("arguments")))
     return _error(mid, METHOD_NOT_FOUND, "this server does not implement %r" % method)
 
@@ -165,7 +171,15 @@ def serve(tools, stdin=None, stdout=None, server_info=None, instructions=""):
         except ValueError as e:
             _write(fout, _error(None, PARSE_ERROR, "could not parse: %s" % e))
             continue
-        response = handle(message, tools, server_info, instructions)
+        try:
+            response = handle(message, tools, server_info, instructions)
+        except Exception as e:
+            # ONE MESSAGE MUST NOT END THE SESSION — the promise the parse-error branch above already
+            # makes, extended to everything after the parse. Found 2026-10-06: an array `params` or
+            # an unhashable tool name raised straight out of here, killing the server mid-session
+            # with decisions still being recorded. The traceback is not sent: stdout carries JSON-RPC.
+            mid = message.get("id") if isinstance(message, dict) else None
+            response = _error(mid, INTERNAL_ERROR, "internal error: %s" % type(e).__name__)
         if response is not None and not _write(fout, response):
             # The client is gone. Stopping is right: there is nobody to answer. Note what this does NOT
             # undo — a tool that already recorded a decision recorded it, because the engine holds that

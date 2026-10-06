@@ -196,6 +196,25 @@ def load_labels(path):
     return d if isinstance(d, dict) else {}
 
 
+def load_labels_for_update(path):
+    """(store, why). The store for a read-modify-write, or why it cannot be one.
+
+    An ABSENT store is empty and fine — that is the first judgement ever recorded. A store that
+    exists but does not parse, or is not a JSON object, returns (None, why): whatever is in it is
+    somebody's work, and the caller must not write over it."""
+    if not os.path.exists(path):
+        return {}, ""
+    try:
+        with open(path) as fh:
+            d = json.load(fh)
+    except (OSError, ValueError) as e:
+        return None, ("%s exists but cannot be read (%s: %s) — fix or move it; writing would "
+                      "replace every judgement in it" % (path, type(e).__name__, e))
+    if not isinstance(d, dict):
+        return None, "%s is not a judgement store (top level is %s)" % (path, type(d).__name__)
+    return d, ""
+
+
 def record(store, set_name, label, cells, verdicts):
     """PURE-ish. Fold {index: bool} verdicts into `store`, returning (store, recorded, unknown).
 
@@ -491,7 +510,16 @@ def main(argv=None):
         if not verdicts:
             print("nothing to record — name some indices with --true / --false, or --rest-false")
             return 1
-        store = load_labels(a.store)
+        # A STORE THAT EXISTS AND CANNOT BE READ IS REFUSED, never treated as empty. load_labels
+        # turns every read failure into {} by design, which is right for reading and catastrophic
+        # here: this branch then wrote that {} plus one sheet's verdicts back over the file, and the
+        # atomic save made the replacement clean. One hand-edit leaving a trailing comma, and the
+        # next `record` silently reduced the project's only frame-level ground truth — 363
+        # judgements — to sixteen (found 2026-10-06).
+        store, unreadable = load_labels_for_update(a.store)
+        if unreadable:
+            print("refusing to record: %s" % unreadable)
+            return 1
         flips = changed_verdicts(store, cells, verdicts)
         store, recorded, unknown = record(store, doc["set"], doc["label"], cells, verdicts)
         unjudged = len(cells) - len(verdicts)

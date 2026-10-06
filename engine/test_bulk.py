@@ -725,7 +725,7 @@ class DriftWedgeTests(unittest.TestCase):
 
     def _two_bulks_with_one_drifted(self):
         """An older bulk on c, then a newer one on a and b, with a decided again by hand."""
-        _sm, r0 = bulk.apply(self.sm, ["c"], "skip")
+        _sm, r0 = bulk.apply(self.sm, ["c"], "blackout")
         bulk.push(self.stack, r0)
         _sm, r1 = bulk.apply(self.sm, ["a", "b"], "black_box")
         bulk.push(self.stack, r1)
@@ -749,7 +749,7 @@ class DriftWedgeTests(unittest.TestCase):
         ok, why = bulk.undo_last(self.sm, self.stack)
         self.assertFalse(ok, why)
         self.assertFalse(r0["undone"])
-        self.assertEqual(self._by_id("c")["decision"], "skip")
+        self.assertEqual(self._by_id("c")["decision"], "blackout")
         # Forcing steps back the record that refused, and only then does the older one come up.
         self.assertTrue(bulk.undo_last(self.sm, self.stack, force=True)[0])
         self.assertTrue(r1["undone"])
@@ -821,7 +821,9 @@ class StackOrderTests(unittest.TestCase):
         cannot see anything wrong with the first record."""
         _sm, older = bulk.apply(self.sm, ["a", "b", "c"], "blackout")
         bulk.push(self.stack, older)
-        _sm, newer = bulk.apply(self.sm, ["a", "b", "c"], "skip")
+        # `doesnt_count` where the reproduced session pressed `skip`: skip is refused since 2026-10-06
+        # (it rendered nothing), and the stack mechanics under test do not depend on which it was.
+        _sm, newer = bulk.apply(self.sm, ["a", "b", "c"], "doesnt_count")
         bulk.push(self.stack, newer)
         for m in self.sm["moments"]:
             m["decision"], m["decision_source"] = "blackout", "bulk_rule"
@@ -858,7 +860,7 @@ class StackOrderTests(unittest.TestCase):
         ids = bulk.select(sm["moments"], label="FEMALE_BREAST_EXPOSED")
         stack = bulk.new_stack()
         bulk.push(stack, bulk.apply(sm, ids, "blackout")[1])
-        bulk.push(stack, bulk.apply(sm, ids, "skip")[1])
+        bulk.push(stack, bulk.apply(sm, ids, "doesnt_count")[1])
         for m in sm["moments"]:
             m["decision"], m["decision_source"] = "blackout", "bulk_rule"
         bulk.undo_last(sm, stack)
