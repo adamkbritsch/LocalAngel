@@ -57,6 +57,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             if NSApp.keyWindow?.firstResponder is NSTextView { return event }
             guard let chars = event.charactersIgnoringModifiers, !chars.isEmpty,
                   !event.modifierFlags.contains(.command) else { return event }
+            // THE FINAL-CHECK WINDOW GETS ITS OWN KEYS, and only those. Every bare key here is a
+            // decision in the main window — `b` writes a black box — so a key pressed while marking
+            // frames must never reach the review list behind it.
+            if let fw = FinalCheckWindow.window, event.window === fw {
+                NotificationCenter.default.post(name: .expurgateFinalKey, object: chars.lowercased())
+                return nil
+            }
+            guard event.window === NSApp.mainWindow || event.window === self.window else { return event }
             NotificationCenter.default.post(name: .expurgateKey, object: chars.lowercased())
             return nil
         }

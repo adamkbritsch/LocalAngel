@@ -819,6 +819,9 @@ struct RootView: View {
                 VStack(spacing: 16) {
                     PipelineCard(store: store)
                     FilmCard(store: store)
+                    if let rows = store.state.final_checks, !rows.isEmpty {
+                        FinalChecksCard(rows: rows)
+                    }
                     Card(title: "Review") { ReviewScreen(store: store) }
                     // Below the review, where it is used: the bulk bar is what you reach for BEFORE
                     // working through the moments and the strip is what you reach for after, to find

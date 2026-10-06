@@ -162,4 +162,6 @@ struct StateDTO: Decodable {
     /// What the measurements decided about each detector label. See CalibrationCard: a calibration
     /// that silently disables a label looks exactly like a clean film unless something says so.
     var calibration: CalibrationDTO?
+    /// Titles with final-check frames (FinalCheck.swift). Absent or empty hides the card.
+    var final_checks: [FinalCheckRowDTO]?
 }

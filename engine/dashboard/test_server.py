@@ -435,6 +435,48 @@ class ManualMomentTests(unittest.TestCase):
         self.assertEqual(len(self._load()["moments"]), 1)
 
 
+
+class FinalCheckEndpointTests(_Maps):
+    """The person's side of the final check. It records into the same store the AI importer does,
+    always as judge human."""
+
+    def setUp(self):
+        super().setUp()
+        import finalcheck
+        self.fc = finalcheck
+        st = finalcheck.new_store("fpX", "Training Title.mkv", "/scan", list(range(0, 120, 2)), step=2)
+        finalcheck.save_store(st, finalcheck.store_path("fpX", os.path.join(self.d, "finalcheck")))
+
+    def test_the_state_poll_lists_final_checks_with_progress(self):
+        rows = server.build_state()["final_checks"]
+        self.assertEqual([(r["fingerprint"], r["progress"]["chunks"]) for r in rows], [("fpX", 2)])
+
+    def test_get_serves_the_next_unchecked_chunk_with_native_frame_paths(self):
+        payload, code = server.final_check_get("fpX")
+        self.assertEqual(code, 200)
+        self.assertEqual(payload["chunk"]["id"], "c00000")
+        self.assertEqual(payload["chunk"]["frames"][1], {"frame": 2, "path": "/scan/final/2.jpg"})
+        self.assertIn("gore", payload["labels"])
+
+    def test_a_person_records_a_whole_chunk_as_human_and_gets_the_next(self):
+        payload, code = server.final_check_record(
+            "fpX", "c00000", [{"frame": 4, "label": "BUTTOCKS_EXPOSED"}], seen=30)
+        self.assertEqual(code, 200, payload)
+        self.assertEqual(payload["chunk"]["id"], "c00001")
+        self.assertEqual(payload["progress"]["by_judge"]["human"], 1)
+        st, _ = self.fc.load_store(self.fc.store_path("fpX", os.path.join(self.d, "finalcheck")))
+        self.assertEqual(st["chunks"][0]["reviews"][0]["judge"], "human")
+
+    def test_a_partial_look_is_refused_and_nothing_is_written(self):
+        payload, code = server.final_check_record("fpX", "c00000", [], seen=12)
+        self.assertEqual(code, 400)
+        self.assertEqual(payload["progress"]["checked"], 0)
+
+    def test_an_unknown_title_is_a_404_not_a_crash(self):
+        self.assertEqual(server.final_check_get("nope")[1], 404)
+        self.assertEqual(server.final_check_record("nope", "c00000", [], 30)[1], 404)
+
+
 if __name__ == "__main__":
     unittest.main()
 
