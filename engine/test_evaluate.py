@@ -556,6 +556,15 @@ class FindingsPolicyTests(unittest.TestCase):
         self.assertEqual((rep["excluded_artwork"], rep["excluded_minor"], rep["minor_frames"]), (1, 1, 1))
         self.assertEqual((rep["rejected"], rep["unsure"], rep["failed_chunks"]), (1, 1, 1))
 
+    def test_pasties_are_not_an_exposed_breast_and_are_counted(self):
+        chunks = [{"agreed": [{"frame": 0, "label": "FEMALE_BREAST_EXPOSED",
+                               "note": "stage performer; topless, pasties cover nipples"},
+                              {"frame": 12, "label": "BUTTOCKS_EXPOSED", "note": "pasties visible"}]}]
+        acc, rep = evaluate.accept_findings(chunks)
+        self.assertEqual([(f, lb) for f, lb, _n in acc], [(12, "BUTTOCKS_EXPOSED")],
+                         "the rule is about the breast label only")
+        self.assertEqual(rep["excluded_pasties"], 1)
+
     def test_findings_become_claude_truth_and_leave_hand_regions_alone(self):
         sm = {"fingerprint": "fp", "source_name": "x.mkv", "extraction": {"stride": 12},
               "media": {"rate": "24/1", "total_frames": 1000, "active_area": [100, 50, 0, 0]}}

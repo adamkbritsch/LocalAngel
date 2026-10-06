@@ -437,6 +437,10 @@ def load_detections(path):
 #   "artwork"  EXCLUDED — whether depicted nudity in a painting or statue counts is undecided policy
 #   "screen"   INCLUDED — nudity on a TV inside the scene is nudity the viewer sees
 #   "thong"    INCLUDED as BUTTOCKS_EXPOSED, note kept so the call can be audited or reversed
+#   "pasties"  EXCLUDED from FEMALE_BREAST_EXPOSED — the label means nipple or areola visible, and
+#              pasties cover both. Reviewers reported a topless burlesque performer in Mad Men S01E01
+#              as "borderline" FEMALE_BREAST_EXPOSED; whether a PG filter should hide one is a
+#              separate, undecided question, so it is counted and reported, never silently kept
 #   a frame flagged as a possible minor is EXCLUDED entirely and counted
 
 FINDING_CATEGORY = {"gore": "violence", "fighting": "violence", "sexual_act": "sexual"}
@@ -450,7 +454,8 @@ def accept_findings(chunks):
     for c in chunks or []:
         minor.update(int(f) for f in (c.get("minor") or []))
     report = {"agreed": 0, "confirmed": 0, "rejected": 0, "unsure": 0,
-              "excluded_artwork": 0, "excluded_minor": 0, "minor_frames": len(minor),
+              "excluded_artwork": 0, "excluded_pasties": 0, "excluded_minor": 0,
+              "minor_frames": len(minor),
               "failed_chunks": sum(1 for c in chunks or [] if not c.get("ok", True))}
     accepted = []
     for c in chunks or []:
@@ -462,6 +467,8 @@ def accept_findings(chunks):
                 report["excluded_minor"] += 1
             elif "artwork" in note.lower():
                 report["excluded_artwork"] += 1
+            elif f["label"] == "FEMALE_BREAST_EXPOSED" and "pasties" in note.lower():
+                report["excluded_pasties"] += 1
             else:
                 accepted.append((int(f["frame"]), f["label"], note))
     return accepted, report
@@ -828,9 +835,9 @@ def main(argv=None):
               % (len(chunks), len(a.findings), before))
         print("accepted from %d agreed + %d tie-break-confirmed; dropped %d rejected, %d unsure"
               % (rep["agreed"], rep["confirmed"], rep["rejected"], rep["unsure"]))
-        print("excluded: %d artwork, %d on %d minor-flagged frame(s); failed chunks: %d"
-              % (rep["excluded_artwork"], rep["excluded_minor"], rep["minor_frames"],
-                 rep["failed_chunks"]))
+        print("excluded: %d artwork, %d pasties, %d on %d minor-flagged frame(s); failed chunks: %d"
+              % (rep["excluded_artwork"], rep["excluded_pasties"], rep["excluded_minor"],
+                 rep["minor_frames"], rep["failed_chunks"]))
         print("%d claude region(s) %s; %d carry 'thong', %d 'screen'"
               % (rep["regions"], json.dumps(rep["by_label"], sort_keys=True), rep["thong_regions"],
                  rep["screen_regions"]))
