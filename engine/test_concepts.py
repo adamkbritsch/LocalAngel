@@ -70,6 +70,20 @@ class SpanTests(unittest.TestCase):
         scores = [0.9, 0.9, 0, 0, 0, 0, 0, 0]
         self.assertEqual(concepts.spans_above(self.FRAMES, scores, 0.5, stride=12)[0][1], 24)
 
+    def test_rows_in_filename_order_give_the_same_spans_as_in_time_order(self):
+        """Live-caught 2026-10-06. The embedding worker stores rows in FILENAME order — "0", "10008",
+        "10020", ..., "12" — and pass1 handed that straight in. Runs were then built between rows
+        that are neighbours in the file and minutes apart in the film, so every probe span in every
+        scan was nonsense; clipping each span to its first shot had hidden how much."""
+        frames = [0, 12, 24, 96, 108, 120, 132, 144, 156, 168, 180]
+        scores = [0, 0.9, 0.9, 0, 0, 0, 0.9, 0.1, 0.9, 0.9, 0]
+        lexical = sorted(range(len(frames)), key=lambda i: str(frames[i]))
+        shuffled_f = [frames[i] for i in lexical]
+        shuffled_s = [scores[i] for i in lexical]
+        self.assertNotEqual(shuffled_f, frames, "the fixture must actually be out of order")
+        self.assertEqual(concepts.spans_above(shuffled_f, shuffled_s, 0.5, stride=12),
+                         concepts.spans_above(frames, scores, 0.5, stride=12))
+
 
 class FusionTests(unittest.TestCase):
     def test_a_concept_needing_audio_keeps_only_the_agreed_part(self):
@@ -100,6 +114,19 @@ class ShotConfinementTests(unittest.TestCase):
         shots = [(0, 100), (100, 200), (200, 300)]
         ms = concepts.moments_from_spans("gore", [(50, 250)], shots, "G")
         self.assertEqual((ms[0]["start_frame"], ms[0]["end_frame"]), (50, 100))
+
+    def test_a_span_across_cuts_becomes_one_moment_per_shot_and_loses_nothing(self):
+        """Live-caught 2026-10-06 against whole-film truth: the span used to be clipped to the shot
+        it STARTED in and the rest discarded. Gore is cut fast, so a probe span over a fight covers
+        many shots — held-out frame recall was 70-80% while moment recall was 29-43%."""
+        shots = [(0, 100), (100, 200), (200, 300)]
+        ms = concepts.moments_from_spans("gore", [(50, 250)], shots, "G")
+        self.assertEqual([(m["start_frame"], m["end_frame"], m["shot_id"]) for m in ms],
+                         [(50, 100, 0), (100, 200, 1), (200, 250, 2)])
+
+    def test_a_span_partly_outside_the_shots_keeps_the_covered_part(self):
+        ms = concepts.moments_from_spans("gore", [(250, 400)], [(0, 100), (100, 300)], "G")
+        self.assertEqual([(m["start_frame"], m["end_frame"]) for m in ms], [(250, 300)])
 
     def test_a_span_outside_every_shot_is_dropped(self):
         ms = concepts.moments_from_spans("gore", [(9000, 9100)], [(0, 100)], "G")

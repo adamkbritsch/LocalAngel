@@ -108,8 +108,14 @@ def spans_above(frames, scores, threshold, min_consecutive=MIN_CONSECUTIVE, max_
     `frames` are the source frame numbers of the sampled rows, ascending. A run is kept only if it
     spans `min_consecutive` samples, and a gap of up to `max_gap` samples does not break it. The end
     is exclusive and extends one stride past the last sample, because a sample speaks for the stride
-    of frames it was drawn from."""
-    hits = [int(f) for f, s in zip(frames, scores) if s >= threshold]
+    of frames it was drawn from.
+
+    SORTED HERE, not trusted. The embedding worker stores rows in FILENAME order ("0", "10008",
+    "10020" ... "12"), and pass1 passed them straight in, so runs were built between rows that are
+    neighbours in the file and minutes apart in the film (live-caught 2026-10-06)."""
+    pairs = sorted((int(f), s) for f, s in zip(frames, scores) if int(f) >= 0)
+    frames = [f for f, _s in pairs]
+    hits = [f for f, s in pairs if s >= threshold]
     if not hits:
         return []
     runs, cur = [], [hits[0], hits[0], 1]
@@ -147,35 +153,43 @@ def moments_from_spans(name, spans, shots, tier, scores_by_span=None):
     """PURE. Concept spans -> moment dicts in the shape segmap.new_moment wants.
 
     Confined to one shot each, like every other moment, so the invariant that no moment crosses a
-    segment boundary keeps holding. `bucket` is ALWAYS review: see the module docstring."""
-    import shots as shots_mod
+    segment boundary keeps holding — by SPLITTING a span at every cut it crosses, one moment per
+    shot. It used to clip a span to the shot it started in and discard the rest (live-caught
+    2026-10-06 against whole-film truth: gore is cut fast, so held-out frame recall was 70-80% while
+    moment recall was 29-43%). `bucket` is ALWAYS review: see the module docstring."""
+    import bisect
     out = []
     spec = CONCEPTS.get(name) or {}
+    ends = [int(hi) for _lo, hi in shots or []]
     for i, (a, b) in enumerate(spans or []):
-        shot = shots_mod.shot_index_for_frame(shots, a)
-        if shot is None:
-            continue
-        lo, hi = shots[shot] if shot < len(shots) else (a, b)
-        a2, b2 = max(a, lo), min(b, hi)
-        if b2 <= a2:
-            continue
         conf = (scores_by_span or {}).get((a, b), 0.0)
-        out.append({
-            "category": spec.get("category"),
-            "label": name,
-            "start_frame": int(a2),
-            "end_frame": int(b2),
-            "shot_id": shot,
-            "severity": severity(name),
-            "confidence": float(conf),
-            "bucket": "review",
-            "sources": ["probe"] + (["audio"] if spec.get("needs_audio") else []),
-            "coarse_boxes": [],          # unlocalisable by design; blackout is the honest answer
-            "suggested_decision": suggested_decision(name, tier),
-            "frames": [],
-            "observations": [],
-        })
+        shot = bisect.bisect_right(ends, int(a))       # first shot that ends after `a`
+        while shot < len(shots) and shots[shot][0] < b:
+            lo, hi = shots[shot]
+            a2, b2 = max(a, lo), min(b, hi)
+            if b2 > a2:
+                out.append(_concept_moment(name, spec, a2, b2, shot, conf, tier))
+            shot += 1
     return out
+
+
+def _concept_moment(name, spec, a2, b2, shot, conf, tier):
+    """PURE. One concept moment inside one shot."""
+    return {
+        "category": spec.get("category"),
+        "label": name,
+        "start_frame": int(a2),
+        "end_frame": int(b2),
+        "shot_id": shot,
+        "severity": severity(name),
+        "confidence": float(conf),
+        "bucket": "review",
+        "sources": ["probe"] + (["audio"] if spec.get("needs_audio") else []),
+        "coarse_boxes": [],          # unlocalisable by design; blackout is the honest answer
+        "suggested_decision": suggested_decision(name, tier),
+        "frames": [],
+        "observations": [],
+    }
 
 
 # ---- training sets from Phase 4's truth -------------------------------------------------------
