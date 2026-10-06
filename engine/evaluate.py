@@ -190,7 +190,16 @@ def match(regions, moments, min_time=MIN_TIME_OVERLAP):
     """PURE. (matched, missed, spurious).
 
     `matched` is [(region, moment)]; a region may match at most one moment and vice versa, greedily
-    by overlap, so two detections on one region do not both count as hits."""
+    by overlap, so two detections on one region do not both count as hits.
+
+    LABEL AGREEMENT OUTRANKS OVERLAP. Matching is by category, so in a scene where several subjects
+    are nude at once every "nudity" region competes for every "nudity" moment, and when the truth is
+    unlocalised there are no boxes to tell the subjects apart. Live-caught 2026-10-05 on Herogasm: a
+    BUTTOCKS_EXPOSED moment sitting exactly on a BUTTOCKS_EXPOSED region was handed instead to a
+    FEMALE_BREAST_EXPOSED region on a different person, because its overlap fraction happened to be
+    higher — so a found region was reported MISSED and a possibly-missed one reported found, wrong in
+    both directions at once. A moment carrying the region's own label is the better evidence of being
+    the same event, so it is preferred; overlap still decides among equals."""
     pairs = []
     for r in regions:
         for m in moments:
@@ -200,10 +209,11 @@ def match(regions, moments, min_time=MIN_TIME_OVERLAP):
                                        m["start_frame"], m["end_frame"])
             if f < min_time or not boxes_touch(r, m):
                 continue
-            pairs.append((f, r, m))
-    pairs.sort(key=lambda p: -p[0])
+            same = 1 if (r.get("label") and r.get("label") == m.get("label")) else 0
+            pairs.append((same, f, r, m))
+    pairs.sort(key=lambda p: (-p[0], -p[1]))
     used_r, used_m, matched = set(), set(), []
-    for _f, r, m in pairs:
+    for _s, _f, r, m in pairs:
         if id(r) in used_r or id(m) in used_m:
             continue
         used_r.add(id(r))

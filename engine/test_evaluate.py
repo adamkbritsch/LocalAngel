@@ -503,3 +503,33 @@ class FindDetectionsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LabelPreferenceTests(unittest.TestCase):
+    """Unlocalised truth in a scene with several nude subjects: label agreement decides who is who."""
+
+    def test_a_moment_goes_to_the_region_with_its_own_label(self):
+        """Live-caught on Herogasm: a BUTTOCKS moment exactly on a BUTTOCKS region was given to an
+        overlapping BREAST region instead, so the found region read as missed."""
+        butt = _region("c9", 49512, 49560, label="BUTTOCKS_EXPOSED")
+        breast = _region("c16", 49476, 49560, label="FEMALE_BREAST_EXPOSED")
+        m = _moment("m895", 49509, 49559, label="BUTTOCKS_EXPOSED")
+        matched, missed, _sp = evaluate.match([butt, breast], [m])
+        self.assertEqual([(r["id"], mm["id"]) for r, mm in matched], [("c9", "m895")])
+        self.assertEqual([r["id"] for r in missed], ["c16"])
+
+    def test_overlap_still_decides_among_same_label_candidates(self):
+        r = _region("r", 100, 200)
+        near = _moment("near", 100, 200)
+        far = _moment("far", 150, 400)
+        matched, _mi, spurious = evaluate.match([r], [far, near])
+        self.assertEqual(matched[0][1]["id"], "near")
+        self.assertEqual([m["id"] for m in spurious], ["far"])
+
+    def test_a_different_label_still_matches_when_nothing_better_exists(self):
+        """Category-level matching stays: a breast region found only by a covered-breast moment is
+        still found, which is what Pass 1 recall means — the reviewer was shown it."""
+        r = _region("r", 100, 200, label="FEMALE_BREAST_EXPOSED")
+        m = _moment("m", 100, 200, label="FEMALE_BREAST_COVERED")
+        matched, missed, _sp = evaluate.match([r], [m])
+        self.assertEqual((len(matched), len(missed)), (1, 0))
