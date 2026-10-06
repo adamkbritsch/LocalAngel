@@ -1,5 +1,7 @@
 """The metrics. Each test names the wrong number the code would produce without it."""
 
+import json
+import os
 import unittest
 
 import evaluate
@@ -567,6 +569,27 @@ class FindingsPolicyTests(unittest.TestCase):
         self.assertEqual({r["category"] for r in t["regions"] if r["label"] == "gore"}, {"violence"})
         self.assertEqual(truth_mod.examined_frames(t), 120)
         self.assertEqual((rep["thong_regions"], rep["screen_regions"]), (1, 1))
+
+
+class LoadFindingsTests(unittest.TestCase):
+    """A title reviewed in two passes is imported from both, or the first pass's regions vanish."""
+
+    def test_chunks_from_every_file_in_order_and_both_shapes(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        a, b = os.path.join(d, "a.json"), os.path.join(d, "b.json")
+        json.dump({"result": [{"agreed": [{"frame": 0, "label": "gore", "note": ""}]}]}, open(a, "w"))
+        json.dump([{"agreed": [{"frame": 12, "label": "gore", "note": ""}]}, {"agreed": []}], open(b, "w"))
+        chunks = evaluate.load_findings([a, b])
+        self.assertEqual(len(chunks), 3)
+        acc, _rep = evaluate.accept_findings(chunks)
+        self.assertEqual(sorted(f for f, _l, _n in acc), [0, 12])
+
+    def test_a_null_result_contributes_nothing_rather_than_raising(self):
+        import tempfile
+        p = os.path.join(tempfile.mkdtemp(), "x.json")
+        json.dump({"result": None}, open(p, "w"))
+        self.assertEqual(evaluate.load_findings([p]), [])
 
 
 class ExaminedCategoryTests(unittest.TestCase):

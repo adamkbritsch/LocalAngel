@@ -467,6 +467,21 @@ def accept_findings(chunks):
     return accepted, report
 
 
+def load_findings(paths):
+    """Every chunk from every ground-truth workflow output named, in order.
+
+    THE IMPORT REPLACES ALL CLAUDE REGIONS, so a title reviewed in more than one pass must be
+    imported from ALL of its outputs at once: importing only the newest would silently delete every
+    region the earlier passes found. Each file is a list of chunks or the workflow's {result: [...]}
+    wrapper."""
+    chunks = []
+    for path in paths:
+        with open(path) as fh:
+            raw = json.load(fh)
+        chunks.extend((raw.get("result") if isinstance(raw, dict) else raw) or [])
+    return chunks
+
+
 def truth_from_findings(sm, chunks, spans, existing=None):
     """PURE-ish. (truth, report): `existing` with its claude regions replaced by these findings and
     the spans recorded as examined. Hand and review regions are never touched."""
@@ -760,9 +775,12 @@ def main(argv=None):
                              "`claude`)")
     fi.add_argument("map")
     fi.add_argument("--truth-dir", default=os.path.expanduser("~/.expurgate/truth"))
-    fi.add_argument("--findings", required=True,
-                    help="the ground-truth workflow's output (a list of chunks, or {result: [...]})")
-    fi.add_argument("--spans", required=True, help="JSON list of {lo, hi} frame spans reviewed")
+    fi.add_argument("--findings", required=True, nargs="+",
+                    help="EVERY ground-truth workflow output for this title (a list of chunks, or "
+                         "{result: [...]}): the import replaces all claude regions, so a file left "
+                         "out is a pass whose regions are deleted")
+    fi.add_argument("--spans", required=True, nargs="+",
+                    help="JSON list(s) of {lo, hi} frame spans reviewed")
 
     sc = sub.add_parser("score", help="score a film")
     sc.add_argument("map")
@@ -798,13 +816,16 @@ def main(argv=None):
     rate = (sm.get("media") or {}).get("rate")
 
     if a.cmd == "import-findings":
-        with open(a.findings) as fh:
-            raw = json.load(fh)
-        chunks = raw.get("result") if isinstance(raw, dict) else raw
-        with open(a.spans) as fh:
-            spans = json.load(fh)
-        t, rep = truth_from_findings(sm, chunks or [], spans, existing)
+        chunks = load_findings(a.findings)
+        spans = []
+        for path in a.spans:
+            with open(path) as fh:
+                spans.extend(json.load(fh))
+        before = sum(1 for r in (existing or {}).get("regions") or [] if r.get("provenance") == "claude")
+        t, rep = truth_from_findings(sm, chunks, spans, existing)
         truth_mod.save(t, tpath)
+        print("%d chunk(s) from %d findings file(s); replaced %d earlier claude region(s)"
+              % (len(chunks), len(a.findings), before))
         print("accepted from %d agreed + %d tie-break-confirmed; dropped %d rejected, %d unsure"
               % (rep["agreed"], rep["confirmed"], rep["rejected"], rep["unsure"]))
         print("excluded: %d artwork, %d on %d minor-flagged frame(s); failed chunks: %d"
