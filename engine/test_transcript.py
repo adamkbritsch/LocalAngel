@@ -66,6 +66,22 @@ class MarkTests(unittest.TestCase):
         self.assertEqual(sorted(marks), [4, 5, 6, 7], "a nudity moment never marks a word")
         self.assertEqual(marks[5]["decision"], "mute")
 
+    def test_a_flagged_word_does_not_mark_its_neighbours(self):
+        words = [_w("with", 1000, 1020), _w("a", 1022, 1030), _w("little", 1032, 1060),
+                 _w("sex", 1062, 1100), _w("tonight", 1180, 1240)]
+        a, b = tr.phrase_frames(words, 3, 3, "24/1")
+        sm = dict(SM, moments=[{"id": "m1", "category": "language", "label": "sexual",
+                                "start_frame": a - 12, "end_frame": b, "decision": "pending",
+                                "text": "sex"}])
+        self.assertEqual(sorted(tr.word_marks(sm, words, "24/1")), [3],
+                         "a padded span reaching back over 'little' still marks only 'sex'")
+
+    def test_a_hand_mute_marks_exactly_its_words(self):
+        sm = dict(SM, moments=[{"id": "inn1", "category": "language", "label": "innuendo",
+                                "start_frame": 0, "end_frame": 100000, "decision": "mute",
+                                "words": [1, 2]}])
+        self.assertEqual(sorted(tr.word_marks(sm, WORDS, "24/1")), [1, 2])
+
     def test_a_mute_wins_over_a_waved_through_moment_on_the_same_word(self):
         a, b = tr.phrase_frames(WORDS, 0, 0, "24/1")
         sm = dict(SM, moments=[

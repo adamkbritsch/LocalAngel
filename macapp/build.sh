@@ -33,6 +33,7 @@ swiftc \
   "$ROOT/macapp/BulkBar.swift" \
   "$ROOT/macapp/BoxEditor.swift" \
   "$ROOT/macapp/FinalCheck.swift" \
+  "$ROOT/macapp/Transcript.swift" \
   "$ROOT/macapp/Views.swift" \
   "$ROOT/macapp/main.swift" \
   -target "arm64-apple-macosx$MIN_MACOS" \

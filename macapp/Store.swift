@@ -21,6 +21,10 @@ final class AppStore: ObservableObject {
     // the film reporting ready for render (found 2026-09-23). The engine now refuses an inert
     // decision outright, but the tab still has to be knowable from where the keys are read.
     @Published var showLanguage = false
+    /// The Transcript tab (Transcript.swift). Decision keys do nothing while it shows: reading the
+    /// dialogue must never write a decision onto whatever moment the cursor last sat on.
+    @Published var showTranscript = false
+    @Published var transcript: TranscriptDTO?
 
     // MARK: cover state
     //
@@ -158,6 +162,56 @@ final class AppStore: ObservableObject {
                                      "decision": decision, "scope": "label"])
     }
 
+    func loadTranscript() async {
+        guard let fp = state.selected,
+              let url = URL(string: base + "/api/transcript?fingerprint=\(fp)") else { return }
+        if transcript?.fingerprint == fp { return }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            transcript = try JSONDecoder().decode(TranscriptDTO.self, from: data)
+        } catch {
+            transcript = TranscriptDTO(error: error.localizedDescription)
+        }
+    }
+
+    /// A phrase muted by hand. True when the engine recorded it; the transcript is re-read so the
+    /// new mute shows struck through.
+    func muteSpan(first: Int, last: Int, reason: String) async -> Bool {
+        guard let fp = state.selected else { return false }
+        let ok = await postChecked("/api/transcript/mute",
+                                   ["fingerprint": fp, "first": first, "last": last, "reason": reason])
+        transcript = nil
+        await loadTranscript()
+        return ok
+    }
+
+    func unmuteSpan(_ moment: String) async {
+        guard let fp = state.selected else { return }
+        _ = await postChecked("/api/transcript/unmute", ["fingerprint": fp, "moment": moment])
+        transcript = nil
+        await loadTranscript()
+    }
+
+    /// Like post(), but reads the engine's `ok` — a refused mute (no reason, bad range) must not
+    /// look like a recorded one.
+    private func postChecked(_ path: String, _ body: [String: Any]) async -> Bool {
+        guard let url = URL(string: base + path) else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (data, _) = try await URLSession.shared.data(for: req)
+            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if (obj?["ok"] as? Bool) != true { lastError = obj?["reason"] as? String ?? "not recorded" }
+            await refresh()
+            return (obj?["ok"] as? Bool) == true
+        } catch {
+            lastError = error.localizedDescription
+            return false
+        }
+    }
+
     func select(_ film: FilmDTO) async {
         // An unscanned film has no fingerprint to select BY, and there is nothing to show for it
         // beyond what the queue row already carries — so this is a no-op rather than a failed POST.
@@ -169,6 +223,7 @@ final class AppStore: ObservableObject {
         // global reveal and the individual ones reset; E brings them back for the film you chose.
         revealed = false
         revealedIDs.removeAll()
+        transcript = nil
         await post("/api/select", ["fingerprint": fp])
     }
 

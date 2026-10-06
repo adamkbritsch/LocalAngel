@@ -96,17 +96,34 @@ def word_marks(sm, words, rate):
     """PURE. {word index: {"moment", "label", "decision"}} for every word inside a language moment —
     so the transcript shows what the lexicon flagged, what is already muted, and what was waved
     through, and a reviewer reading for innuendo does not re-mute what is already handled."""
-    spans = []
-    for w in words or []:
-        fr = asr.spans_to_frames([asr.mute_span_cs(w)], rate)
-        spans.append(fr[0] if fr else (None, None))
+    # BY THE WORD'S MIDPOINT, not its padded span. A mute is padded 80 ms before and 120 ms after,
+    # so comparing padded spans marked the neighbours of every flagged word as flagged too — "with a
+    # little sex" all underlined for one word (caught on Mad Men 2026-10-06), which would send a
+    # reviewer hunting for a problem in three innocent words.
+    import timing
+    r = timing.parse_rate(rate)
+    fps = float(r) if r else 24.0
+    mids = [((float(w["start_cs"]) + min(float(w["end_cs"]), float(w["start_cs"]) + asr.MAX_WORD_CS))
+             / 200.0) * fps for w in words or []]
+    # And by what the moment SAYS it covers, when it says: a hand or AI mute carries its exact word
+    # range, and a lexicon moment carries the flagged text — so only the words that match it are
+    # marked, not a short word whose midpoint happens to sit inside the padding.
+    def _norm(t):
+        return "".join(ch for ch in (t or "").lower() if ch.isalnum())
+
     out = {}
     for m in sm.get("moments") or []:
         if m.get("category") != "language":
             continue
         a, b = int(m.get("start_frame") or 0), int(m.get("end_frame") or 0)
-        for i, (wa, wb) in enumerate(spans):
-            if wa is not None and wa < b and a <= wb:
+        rng = m.get("words")
+        said = {_norm(x) for x in (m.get("text") or "").split()} - {""}
+        for i, mid in enumerate(mids):
+            if rng and len(rng) == 2:
+                hit = int(rng[0]) <= i <= int(rng[1])
+            else:
+                hit = a <= mid < b and (not said or _norm(words[i]["text"]) in said)
+            if hit:
                 prev = out.get(i)
                 # A word under two moments shows the one that DOES something to it.
                 if prev and prev["decision"] in MUTED and m.get("decision") not in MUTED:

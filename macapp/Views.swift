@@ -454,11 +454,15 @@ struct ReviewScreen: View {
                 // beside a list of 18 rows invites a hunt for 124 rows that are deliberately away;
                 // the fold under the list carries the rest of the number.
                 TabButton(title: "Visual (\(store.visibleCount(language: false)))",
-                          on: !store.showLanguage) { store.showLanguage = false; store.cursor = 0 }
+                          on: !store.showLanguage && !store.showTranscript) {
+                    store.showLanguage = false; store.showTranscript = false; store.cursor = 0 }
                 TabButton(title: "Language (\(store.visibleCount(language: true)))",
-                          on: store.showLanguage) { store.showLanguage = true; store.cursor = 0 }
+                          on: store.showLanguage && !store.showTranscript) {
+                    store.showLanguage = true; store.showTranscript = false; store.cursor = 0 }
+                TabButton(title: "Transcript", on: store.showTranscript) {
+                    store.showTranscript = true; store.showLanguage = false }
                 Spacer()
-                if !store.showLanguage, !shown.isEmpty {
+                if !store.showLanguage, !store.showTranscript, !shown.isEmpty {
                     Button { store.showBulk.toggle() } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "checklist").font(.system(size: 10))
@@ -470,7 +474,11 @@ struct ReviewScreen: View {
                     .help("Decide many moments at once — pick a label, bucket or state, preview, then apply")
                 }
             }
-            if store.showBulk, !store.showLanguage { BulkBar(store: store) }
+            if store.showBulk, !store.showLanguage, !store.showTranscript { BulkBar(store: store) }
+            if store.showTranscript {
+                TranscriptPane(store: store)
+                    .frame(height: ReviewScreen.bodyHeight)
+            } else {
             // NOT JUST `shown.isEmpty`. A film the profile settled entirely has an empty list and a
             // full fold, and collapsing to the bare message took the fold control away with the
             // list — leaving the 142 folded moments with nothing on screen that could unfold them.
@@ -499,6 +507,7 @@ struct ReviewScreen: View {
                 // pushed the coverage strip off the bottom of the window before. Giving the body a
                 // fixed height bounds the inner list and lets the card size itself around it.
                 .frame(height: ReviewScreen.bodyHeight)
+            }
             }
         }
         .sheet(item: $store.editing) { m in
@@ -826,7 +835,7 @@ struct RootView: View {
                     // Below the review, where it is used: the bulk bar is what you reach for BEFORE
                     // working through the moments and the strip is what you reach for after, to find
                     // what never became a moment at all.
-                    if !store.showLanguage, store.state.coverage != nil {
+                    if !store.showLanguage, !store.showTranscript, store.state.coverage != nil {
                         CoverageStripView(
                             coverage: store.state.coverage,
                             onSeek: { frame in store.focusNear(frame: frame) },
@@ -876,6 +885,12 @@ struct RootView: View {
     }
 
     private func handle(_ key: String) {
+        // ON THE TRANSCRIPT TAB ONLY THE COVER KEY WORKS. Every other bare key is a decision on the
+        // moment under the cursor, and that moment is not on screen while the dialogue is.
+        if store.showTranscript {
+            if key == "e" { store.toggleReveal() }
+            return
+        }
         // The ACTIVE tab's list, with the fold applied — the same list the cursor is drawn against.
         let list = store.shownMoments
         switch key {
