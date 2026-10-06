@@ -553,10 +553,15 @@ def format_report(name, p1, p2=None, tiers=None, rate=None, tier_note=None):
     L = ["=== %s ===" % name]
     prov = p1.get("provenance") or {}
     total = sum(prov.values()) or 1
-    hand_pct = 100.0 * prov.get("hand", 0) / total
-    L.append("truth: %d region(s) — %d hand, %d imported from review (%.0f%% hand)"
-             % (total, prov.get("hand", 0), prov.get("review", 0), hand_pct))
-    if hand_pct < 50:
+    review_pct = 100.0 * prov.get("review", 0) / total
+    L.append("truth: %d region(s) — %d hand, %d AI-exhaustive (claude), %d imported from review"
+             % (total, prov.get("hand", 0), prov.get("claude", 0), prov.get("review", 0)))
+    if prov.get("claude"):
+        L.append("  NOTE: the claude regions come from an AI reviewing EVERY sampled frame of the")
+        L.append("        examined spans, so recall against them is a real measurement, not an upper")
+        L.append("        bound — but it is a model's reading, and it misses what it cannot see at")
+        L.append("        the sampled resolution, exactly as the detector does.")
+    if review_pct > 50:
         L.append("  NOTE: most of this truth came from a submitted review, so it can only contain")
         L.append("        what the detector already surfaced. Recall below is an UPPER BOUND — it")
         L.append("        says how much of what we found we found, not how much exists.")

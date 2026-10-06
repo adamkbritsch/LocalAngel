@@ -32,7 +32,12 @@ import os
 SCHEMA_VERSION = 1
 
 CATEGORIES = ("nudity", "violence", "sexual", "language")
-PROVENANCE = ("hand", "review")
+# `claude`: an AI reviewer went through EVERY sampled frame of an examined span and marked what is
+# there (added 2026-10-05, when Adam asked for an "absolute marker version" of each training title
+# and could not view the material himself). It is exhaustive like `hand` — not limited to what the
+# detector surfaced, so recall against it is a real measurement rather than review's upper bound —
+# but it is a model's reading, so it is never filed as `hand` and the report names it separately.
+PROVENANCE = ("hand", "review", "claude")
 
 
 def new_truth(fingerprint, source_name, rate, total_frames, active_area=None):
