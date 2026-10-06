@@ -254,12 +254,18 @@ def in_tier(item, tier):
 
 
 def score_pass1(truth, sm, tier=None, min_time=MIN_TIME_OVERLAP):
-    """PURE. Per-category recall and precision, over examined frames only."""
+    """PURE. Per-category recall and precision, over examined frames only.
+
+    And over EXAMINED CATEGORIES only, when the truth says which were examined: a visual review
+    cannot grade a language moment, so one inside its spans is neither found nor spurious. Truth
+    without `examined_categories` (every hand file before it existed) examined everything."""
+    cats = truth.get("examined_categories")
     regions = [r for r in truth.get("regions") or []
                if truth_mod.overlaps_examined(truth, r["start_frame"], r["end_frame"])
-               and in_tier(r, tier)]
+               and in_tier(r, tier) and (not cats or r.get("category") in cats)]
     moments = [m for m in gating_moments(sm, tier)
-               if truth_mod.overlaps_examined(truth, m["start_frame"], m["end_frame"])]
+               if truth_mod.overlaps_examined(truth, m["start_frame"], m["end_frame"])
+               and (not cats or m.get("category") in cats)]
     matched, missed, spurious = match(regions, moments, min_time)
 
     per = {}
@@ -434,6 +440,8 @@ def load_detections(path):
 #   a frame flagged as a possible minor is EXCLUDED entirely and counted
 
 FINDING_CATEGORY = {"gore": "violence", "fighting": "violence", "sexual_act": "sexual"}
+# The categories an exhaustive VISUAL review examines. Language is judged from audio and is not.
+VISUAL_CATEGORIES = ("nudity", "violence")
 
 
 def accept_findings(chunks):
@@ -474,6 +482,12 @@ def truth_from_findings(sm, chunks, spans, existing=None):
     t["regions"] = [r for r in (t.get("regions") or []) if r.get("provenance") != "claude"] + regions
     for s in spans or []:
         truth_mod.add_examined(t, int(s["lo"]), int(s["hi"]))
+    # WHAT WAS EXAMINED, not only WHERE. The visual review looks at pictures; nobody listened for
+    # profanity, so language moments inside these spans must not be graded against truth that never
+    # examined them — the same error as scoring an unwatched span. Caught 2026-10-05: Mad Men's
+    # clean spans reported language precision 0.0% off five language moments nobody had checked.
+    if t.get("examined_categories") is None:
+        t["examined_categories"] = sorted(VISUAL_CATEGORIES)
     report["regions"] = len(regions)
     report["by_label"] = {}
     for r in regions:
@@ -625,8 +639,11 @@ def format_report(name, p1, p2=None, tiers=None, rate=None, tier_note=None):
     """PURE. The report as text. Timecodes appear when `rate` is known; tier causes when `tiers` is."""
     L = ["=== %s ===" % name]
     prov = p1.get("provenance") or {}
-    total = sum(prov.values()) or 1
-    review_pct = 100.0 * prov.get("review", 0) / total
+    # The COUNT and the DIVISOR are different numbers: `or 1` guards the percentage against a film
+    # with no truth regions, and printing it made a clean title read "truth: 1 region(s)" (caught
+    # scoring Mad Men 2026-10-05, whose examined spans hold none).
+    total = sum(prov.values())
+    review_pct = 100.0 * prov.get("review", 0) / (total or 1)
     L.append("truth: %d region(s) — %d hand, %d AI-exhaustive (claude), %d imported from review"
              % (total, prov.get("hand", 0), prov.get("claude", 0), prov.get("review", 0)))
     if prov.get("claude"):

@@ -567,3 +567,27 @@ class FindingsPolicyTests(unittest.TestCase):
         self.assertEqual({r["category"] for r in t["regions"] if r["label"] == "gore"}, {"violence"})
         self.assertEqual(truth_mod.examined_frames(t), 120)
         self.assertEqual((rep["thong_regions"], rep["screen_regions"]), (1, 1))
+
+
+class ExaminedCategoryTests(unittest.TestCase):
+    """A visual review cannot grade language. Caught on Mad Men: language precision 0.0% off five
+    language moments nobody had listened to."""
+
+    def test_a_language_moment_is_not_graded_against_a_visual_review(self):
+        t = _truth([], [(0, 1000)])
+        t["examined_categories"] = ["nudity", "violence"]
+        sm = {"moments": [_moment("m1", 100, 200, label=None, cat="language")]}
+        p1 = evaluate.score_pass1(t, sm)
+        self.assertEqual(p1["moments_scored"], 0)
+        self.assertNotIn("language", p1["per_category"])
+
+    def test_truth_without_the_field_examined_everything(self):
+        t = _truth([], [(0, 1000)])
+        sm = {"moments": [_moment("m1", 100, 200, label=None, cat="language")]}
+        self.assertEqual(evaluate.score_pass1(t, sm)["moments_scored"], 1)
+
+    def test_imported_findings_record_what_they_examined(self):
+        sm = {"fingerprint": "fp", "source_name": "x", "extraction": {"stride": 12},
+              "media": {"rate": "24/1", "total_frames": 100}}
+        t, _rep = evaluate.truth_from_findings(sm, [], [{"lo": 0, "hi": 50}])
+        self.assertEqual(t["examined_categories"], ["nudity", "violence"])
