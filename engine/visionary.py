@@ -111,3 +111,35 @@ def lease_pair(base=BASE, seconds=LEASE_SECONDS, enabled=True):
     if not enabled:
         return (lambda why: (True, "yielding disabled")), (lambda why: (True, "yielding disabled"))
     return (lambda why: take(why, seconds, base)), (lambda why: release(why, base))
+
+
+# ---- is Visionary on this machine at all ---------------------------------------------------------
+#
+# Expurgate must work completely without Visionary (user-dictated 2026-10-07). Everything above
+# already fails benign when it is absent; this is for the app, which hides the controls and wording
+# that only mean something when Visionary is here (house rule: hide what is inert).
+
+APP_PATHS = (os.path.expanduser("~/topaz-overnight-pipeline/Visionary.app"),
+             "/Applications/Visionary.app",
+             os.path.expanduser("~/Applications/Visionary.app"))
+
+
+def installed(paths=APP_PATHS):
+    return any(os.path.isdir(p) for p in paths)
+
+
+def listening(host="127.0.0.1", port=8765, timeout=0.3):
+    """A bare TCP connect — never /api/state, whose payload is hundreds of KB and slow under load."""
+    import socket
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def presence(paths=APP_PATHS, probe=None):
+    """{installed, running, present}. `present` = installed or running."""
+    inst = installed(paths)
+    run = (probe or listening)()
+    return {"installed": inst, "running": run, "present": bool(inst or run)}

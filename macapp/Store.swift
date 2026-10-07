@@ -388,9 +388,13 @@ final class AppStore: ObservableObject {
     // MARK: - settings
 
     var settings: SettingsDTO { state.settings ?? SettingsDTO() }
-    /// A protection switched off — the gear comes forward so it is never forgotten.
+    /// Visionary is on this Mac. Unknown (an older engine) counts as present, so nothing vanishes.
+    var visionaryHere: Bool { state.visionary?.present ?? true }
+
+    /// A protection switched off — the gear comes forward so it is never forgotten. Pause Visionary
+    /// only counts where there is a Visionary to pause.
     var protectionOff: Bool {
-        settings.plex_throttle == false || settings.yield_to_visionary == false
+        settings.plex_throttle == false || (visionaryHere && settings.yield_to_visionary == false)
     }
     /// Setup has a check that blocks work.
     var setupBroken: Bool { preflight?.hard_ok == false }

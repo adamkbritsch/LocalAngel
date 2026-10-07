@@ -245,8 +245,17 @@ struct PreflightDTO: Decodable {
     var checks: [CheckDTO]?
 }
 
+/// Is Visionary on this Mac (server.visionary_presence). Expurgate works completely without it
+/// (user-dictated 2026-10-07); the app only hides what would mean nothing.
+struct VisionaryDTO: Decodable {
+    var installed: Bool?
+    var running: Bool?
+    var present: Bool?
+}
+
 struct StateDTO: Decodable {
     var status: String?
+    var visionary: VisionaryDTO?
     var settings: SettingsDTO?
     var plex: PlexDTO?
     /// The one sentence under the title: on or off, what it is doing, and if nothing, why.

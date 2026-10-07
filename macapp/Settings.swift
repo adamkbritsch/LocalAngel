@@ -29,7 +29,11 @@ struct SettingsPopover: View {
                 Divider()
                 Text("Settings").font(.system(size: 15, weight: .semibold)).foregroundStyle(DS.text)
                 PlexThrottleRow(store: store)
-                VisionaryRow(store: store)
+                // ONLY WHERE THERE IS A VISIONARY (2026-10-07): Expurgate runs completely without it,
+                // and a switch for a sibling that is not on this Mac would be inert.
+                if store.visionaryHere {
+                    VisionaryRow(store: store)
+                }
                 // ONLY WHEN THERE IS SOMETHING IN IT (house rule: hide what is inert). Visionary keeps
                 // its recent issues behind Advanced too, so a clean run never shows a red line.
                 if !issues.isEmpty {

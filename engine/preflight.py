@@ -147,18 +147,29 @@ def check_disk():
 
 
 def check_visionary():
-    """Coexistence, not a hard gate. Discretion holds a yield lease while it works; if Visionary is
-    not running there is nothing to yield and that is fine."""
-    try:
-        import urllib.request
-        with urllib.request.urlopen(versions.VISIONARY_BASE + "/api/state", timeout=3) as r:
-            live = r.status == 200
-    except Exception:
-        live = False
-    return [_check("visionary:reachable", True,
-                   "running — Discretion will take a yield lease before heavy work" if live
-                   else "not running — nothing to yield to",
-                   "", severity="warn")]
+    """Coexistence, not a hard gate — and never a requirement (user-dictated 2026-10-07: Expurgate
+    must work completely without Visionary). A bare TCP probe, not /api/state: that payload is
+    hundreds of KB and timed out under load."""
+    import visionary
+    p = visionary.presence()
+    detail = ("running — Expurgate takes a yield lease while it works" if p["running"]
+              else ("installed but not running — nothing to yield to" if p["installed"]
+                    else "not on this Mac — Expurgate runs on its own"))
+    return [_check("visionary:presence", True, detail, "", severity="warn")]
+
+
+def check_plex():
+    """Cast names come from Plex. EXPURGATE'S OWN settings, so a Mac without Visionary keeps them;
+    Visionary's config still works as a fallback, flagged so it can be moved."""
+    import cast
+    src = cast.config_source()
+    if src in ("env", "expurgate"):
+        return [_check("plex:settings", True, "Plex url/token in Expurgate's own config", severity="warn")]
+    fix = ('add "plex_url" and "plex_token" to ~/.expurgate/config.json (chmod 600) so cast names '
+           "do not depend on Visionary")
+    if src == "visionary":
+        return [_check("plex:settings", False, "borrowed from Visionary's config", fix, severity="warn")]
+    return [_check("plex:settings", False, "no Plex url/token — captions stay generic", fix, severity="warn")]
 
 
 def check_policy():
@@ -326,10 +337,10 @@ def run_all(deep=False, network=False):
     checks += check_ffmpeg_features()
     checks += check_worker()
     checks += check_engine_deps()
+    checks += check_plex()
+    checks += check_visionary()
     checks += check_models(deep=deep)
     checks += check_disk()
-    if network:
-        checks += check_visionary()
     return checks
 
 

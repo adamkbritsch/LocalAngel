@@ -47,15 +47,48 @@ CACHE_DIR = os.path.expanduser("~/.expurgate/cast")
 TIMEOUT = 20
 
 
-def _config(path=os.path.expanduser("~/.topaz-pipeline/config.json")):
-    """Plex's URL and token. Read from Visionary's config, which is the established integration point
-    for this machine's Plex — never committed, never printed."""
+OWN_CONFIG = os.path.expanduser("~/.expurgate/config.json")
+VISIONARY_CONFIG = os.path.expanduser("~/.topaz-pipeline/config.json")
+
+
+def _read(path):
     try:
         with open(path) as f:
             c = json.load(f)
-        return c.get("plex_url"), c.get("plex_token")
+        return c if isinstance(c, dict) else {}
     except (OSError, ValueError):
-        return None, None
+        return {}
+
+
+def _config(own=None, visionary=None, environ=None):
+    """Plex's URL and token — never committed, never printed.
+
+    EXPURGATE'S OWN FIRST (user-dictated 2026-10-07: "this app needs to completely function even if
+    visionary isn't on this computer"). It used to read Visionary's config and nothing else, so on a
+    Mac without Visionary every film lost its cast names. Order: EXPURGATE_PLEX_URL/_TOKEN, then
+    ~/.expurgate/config.json `plex_url`/`plex_token`, then Visionary's config as a fallback only. A
+    url and a token are taken from the same place, never mixed across sources."""
+    env = os.environ if environ is None else environ
+    if env.get("EXPURGATE_PLEX_URL") and env.get("EXPURGATE_PLEX_TOKEN"):
+        return env["EXPURGATE_PLEX_URL"], env["EXPURGATE_PLEX_TOKEN"]
+    for path in (own or OWN_CONFIG, visionary or VISIONARY_CONFIG):
+        c = _read(path)
+        if c.get("plex_url") and c.get("plex_token"):
+            return c["plex_url"], c["plex_token"]
+    return None, None
+
+
+def config_source(own=None, visionary=None, environ=None):
+    """'env' | 'expurgate' | 'visionary' | None — where the Plex settings come from, for preflight.
+    Never the values."""
+    env = os.environ if environ is None else environ
+    if env.get("EXPURGATE_PLEX_URL") and env.get("EXPURGATE_PLEX_TOKEN"):
+        return "env"
+    for name, path in (("expurgate", own or OWN_CONFIG), ("visionary", visionary or VISIONARY_CONFIG)):
+        c = _read(path)
+        if c.get("plex_url") and c.get("plex_token"):
+            return name
+    return None
 
 
 def build_search_url(base, token, query):
@@ -108,8 +141,8 @@ def parse_movie_key(xml_text, year=None):
 def fetch_cast(title, year=None, base=None, token=None, timeout=TIMEOUT):
     """(cast, reason). [] on anything unreachable — a missing cast costs a generic caption, not a
     render."""
-    base = base or _config()[0]
-    token = token or _config()[1]
+    if not (base and token):
+        base, token = _config()
     if not (base and token):
         return [], "no Plex url/token configured"
     try:

@@ -31,6 +31,12 @@ film at a time by design, and a 29 GB leftover per test fills 740 GB quickly.
 
 ## Hard rules (do NOT)
 
+- **Never depend on Visionary.** Expurgate must work completely on a Mac where Visionary is not
+  installed (user-dictated 2026-10-07). Coexistence is optional and benign: the yield lease fails
+  harmlessly, Visionary's config is at most a FALLBACK (Plex settings live in
+  `~/.expurgate/config.json`), and the app hides Visionary-only controls when it is absent
+  (`visionary.presence`). `test_standalone.py` runs without it; keep it green.
+
 - **Never modify or overwrite an original media file.** Every output is a new file or a sidecar.
   The filtered edition is `{edition-Filtered <tier>}` beside the original, never in place.
 - **Never ship a file that fails a gate.** Inherited verbatim from Visionary's `dvcap.py`

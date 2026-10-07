@@ -352,6 +352,23 @@ def short_name(name):
     return base if ext and len(ext) <= 5 else name
 
 
+_VISIONARY = {"at": 0.0, "value": None}
+VISIONARY_CACHE_SECONDS = 60
+
+
+def visionary_presence(now=None, probe=None):
+    """POLL-SAFE. Is Visionary on this Mac — cached for a minute, and only a bare TCP connect plus two
+    directory checks when it is refreshed. Expurgate works completely without it (user-dictated
+    2026-10-07); the app uses this only to hide what would mean nothing (Pause Visionary)."""
+    import time as _t
+    import visionary
+    now = _t.time() if now is None else now
+    if _VISIONARY["value"] is None or now - _VISIONARY["at"] >= VISIONARY_CACHE_SECONDS:
+        _VISIONARY["value"] = (probe or visionary.presence)()
+        _VISIONARY["at"] = now
+    return dict(_VISIONARY["value"])
+
+
 def settings_path():
     """The settings file under THIS module's STATE_DIR, read at call time so tests redirect it."""
     return settings_mod.path_for(STATE_DIR)
@@ -551,6 +568,7 @@ def build_state(selected=None):
         # the stream gate last saw — cached by the gate itself, because the poll never touches the NAS.
         "settings": settings_mod.get_settings(settings_path()),
         "plex": streamgate.last(),
+        "visionary": visionary_presence(),
         "automation": automation,
         "queue": rows,
         "max_queue": versions.MAX_QUEUE,

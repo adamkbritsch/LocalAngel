@@ -153,7 +153,12 @@ struct HeaderBar: View {
                 }
             }
             .buttonStyle(SteelButtonStyle(lit: store.isArmed))
-            .help(store.isArmed
+            .help(!store.visionaryHere
+                  ? (store.isArmed
+                     ? "Working the queue. Deactivating stops after the current step."
+                     : (store.isRunning ? "Deactivated: finishing the current step, then stopping. Activate again to keep going."
+                        : "Work the queue: scan every film that needs it, then render the ones review has released. It switches itself off when only your part is left."))
+                  : store.isArmed
                   ? (store.settings.yield_to_visionary == false
                      ? "Working the queue, sharing the machine with Visionary (Pause Visionary is off in Settings). Deactivating stops after the current step."
                      : "Working the queue, with Visionary paused while it does. Deactivating hands Visionary back at once and stops after the current step.")
