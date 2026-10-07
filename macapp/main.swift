@@ -170,6 +170,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         return .terminateCancel
     }
 
+    /// The window first, as Visionary's openSettings does: the app lives minimised, and a popover
+    /// anchored to a gear on a hidden window shows nothing. A window coming back from the Dock is
+    /// given a moment to finish animating before the popover is asked for.
+    @objc func openSettings() {
+        let wasHidden = window?.isMiniaturized == true || window?.isVisible != true
+        window?.deminiaturize(nil)
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (wasHidden ? 0.4 : 0)) {
+            NotificationCenter.default.post(name: .expurgateOpenSettings, object: nil)
+        }
+    }
+
     // MARK: - menu
 
     private func buildMenu() {
@@ -178,6 +191,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About Expurgate", action: nil, keyEquivalent: "")
+        appMenu.addItem(.separator())
+        // Cmd-, as everywhere on the Mac, and as in Visionary. The bare-key monitor lets every
+        // Command chord through, so this reaches the menu.
+        appMenu.addItem(withTitle: "Settings\u{2026}", action: #selector(openSettings),
+                        keyEquivalent: ",").target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Close to Dock", action: #selector(NSApplication.terminate(_:)),
                         keyEquivalent: "q")

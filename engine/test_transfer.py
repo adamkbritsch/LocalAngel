@@ -1,5 +1,6 @@
 """The FTP layer's pure parts, and the guarantee about what it deliberately cannot do."""
 
+import ftplib
 import json
 import os
 import tempfile
@@ -93,6 +94,119 @@ class SafetyTests(unittest.TestCase):
         # `final` is built from the local file's own basename, which by construction carries
         # the {edition-Filtered ...} tag — so it can never name an original.
         self.assertIn('os.path.basename(local_file)', src)
+
+
+
+class PacerTests(unittest.TestCase):
+    """Rate pacing for the Plex throttle: hold a transfer to the cap, never pause it outright."""
+
+    def _pacer(self, caps):
+        import transfer
+        self.t, self.slept, self.asked = {"now": 0.0}, [], []
+        it = iter(caps)
+
+        def limit():
+            self.asked.append(self.t["now"])
+            return next(it)
+
+        def sleep(s):
+            self.slept.append(s)
+            self.t["now"] += s
+        return transfer.Pacer(limit, clock=lambda: self.t["now"], sleep=sleep, poll=2)
+
+    def test_no_limit_never_sleeps(self):
+        import transfer
+        p = transfer.Pacer(None, sleep=lambda s: self.fail("slept"))
+        p.after(10 ** 9)
+
+    def test_a_cap_holds_the_rate(self):
+        p = self._pacer([100] * 10)
+        p.after(50)                      # 50 bytes at 100 B/s: half a second ahead
+        self.assertEqual(self.slept, [0.5])
+
+    def test_the_cap_is_asked_for_only_every_poll(self):
+        p = self._pacer([None] * 10)
+        for _ in range(5):
+            p.after(1)
+            self.t["now"] += 0.5
+        self.assertEqual(self.asked, [0.0, 2.0])
+
+    def test_time_spent_asking_is_not_time_under_the_cap(self):
+        """Review 2026-10-06: a 120 s stalled check became 3 GB of credit spent at line rate."""
+        import transfer
+        t, slept = {"now": 0.0}, []
+
+        def limit():
+            t["now"] += 120.0                 # the limit call itself stalls two minutes
+            return 100
+
+        def sleep(sec):
+            slept.append(sec)
+            t["now"] += sec
+        p = transfer.Pacer(limit, clock=lambda: t["now"], sleep=sleep, poll=2)
+        p.after(100)                          # one second's worth at the cap, right after the stall
+        self.assertEqual(slept, [1.0])
+
+    def test_a_stall_is_not_repaid_at_line_rate(self):
+        import transfer
+        t, slept = {"now": 0.0}, []
+
+        def sleep(sec):
+            slept.append(sec)
+            t["now"] += sec
+        p = transfer.Pacer(lambda: 100, clock=lambda: t["now"], sleep=sleep, poll=2)
+        p.after(100)                          # 1 s ahead: sleeps 1
+        t["now"] += 300.0                     # the NAS stalls for five minutes mid-transfer
+        p.after(1)                            # credit far beyond one poll: forgotten
+        p.after(100)                          # so the next second's worth is still paced
+        self.assertGreaterEqual(len(slept), 2)
+        self.assertAlmostEqual(slept[-1], 1.0, places=1)
+
+    def test_lifting_the_cap_stops_the_sleeping(self):
+        p = self._pacer([100, None])
+        p.after(100)
+        self.assertEqual(self.slept, [1.0])
+        self.t["now"] += 2.0
+        p.after(10 ** 6)
+        self.assertEqual(self.slept, [1.0])
+
+
+
+class ConnectErrorTests(unittest.TestCase):
+    """2026-10-06: a LAN login timeout surfaced as the `.local` fallback's DNS error."""
+
+    def _connect_with(self, failures):
+        import socket
+        real = (transfer._WireFTP, transfer.nas_hosts, transfer.ftp_settings)
+
+        class _Fake(object):
+            encoding = None
+
+            def connect(self, host, port, timeout=None):
+                raise failures[host]
+        transfer._WireFTP = _Fake
+        transfer.nas_hosts = lambda: list(failures)
+        transfer.ftp_settings = lambda: {"port": 21, "user": "u", "passwd": "p"}
+        try:
+            transfer.connect()
+        except Exception as e:  # noqa: BLE001
+            return e
+        finally:
+            transfer._WireFTP, transfer.nas_hosts, transfer.ftp_settings = real
+        self.fail("connect did not raise")
+
+    def test_every_hosts_reason_is_named(self):
+        import socket
+        e = self._connect_with({"192.168.1.195": socket.timeout("timed out"),
+                                "nas.local": socket.gaierror(8, "nodename nor servname provided")})
+        self.assertIn("192.168.1.195: timeout: timed out", str(e))
+        self.assertIn("nas.local: gaierror", str(e))
+        self.assertIsInstance(e, ftplib.Error)
+
+    def test_one_host_keeps_its_own_exception(self):
+        import socket
+        e = self._connect_with({"192.168.1.195": socket.timeout("timed out")})
+        self.assertIsInstance(e, socket.timeout)
 
 
 if __name__ == "__main__":

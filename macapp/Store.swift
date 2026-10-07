@@ -88,6 +88,11 @@ final class AppStore: ObservableObject {
     @Published var confirmingRemoval: FilmDTO?
     /// Header popover, like Visionary's gear: a way IN, never an action competing on the bar.
     @Published var showCalibration = false
+    /// The Settings popover on the header gear (and Settings… on Cmd-, in the app menu).
+    @Published var showSettings = false
+    /// The Setup section's checks. Fetched once at launch and again on Recheck — never on the poll,
+    /// because running them takes about a second.
+    @Published var preflight: PreflightDTO?
     /// The bulk bar is a disclosure. It is what you use BEFORE working through the moments, and a
     /// row of three menus sitting above the list for the whole of a review is dead space once
     /// the selection is made.
@@ -106,11 +111,16 @@ final class AppStore: ObservableObject {
         guard !polling else { return }
         polling = true
         Task { await pollLoop() }
+        Task { await fetchPreflight() }
     }
 
     private func pollLoop() async {
         while true {
             await refresh()
+            // THE LAUNCH FETCH CAN BEAT THE ENGINE (review 2026-10-06): the app asks before the
+            // server is listening, the fetch fails, and Setup would read "checking" for good with
+            // the gear never able to turn red. Retried from here until it lands.
+            if reachable, preflight == nil { await fetchPreflight() }
             try? await Task.sleep(nanoseconds: 1_500_000_000)
         }
     }
@@ -373,6 +383,36 @@ final class AppStore: ObservableObject {
         // A map-derived row has no path and no work list entry to carry a tier, so it is left alone.
         guard let p = film.remote_path else { return }
         await post("/api/queue", ["action": "tier", "remote_path": p, "tier": tier])
+    }
+
+    // MARK: - settings
+
+    var settings: SettingsDTO { state.settings ?? SettingsDTO() }
+    /// A protection switched off — the gear comes forward so it is never forgotten.
+    var protectionOff: Bool {
+        settings.plex_throttle == false || settings.yield_to_visionary == false
+    }
+    /// Setup has a check that blocks work.
+    var setupBroken: Bool { preflight?.hard_ok == false }
+
+    /// Write settings and re-read the state, as Visionary's saveSettings does: not optimistic, so a
+    /// switch only ever shows what the engine actually saved.
+    func saveSettings(_ body: [String: Any]) async {
+        await post("/api/settings", body)
+    }
+
+    private var preflightInFlight = false
+
+    func fetchPreflight() async {
+        guard !preflightInFlight, let url = URL(string: base + "/api/preflight") else { return }
+        preflightInFlight = true
+        defer { preflightInFlight = false }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            preflight = try JSONDecoder().decode(PreflightDTO.self, from: data)
+        } catch {
+            lastError = error.localizedDescription
+        }
     }
 
     /// Scan a film again after a failure that happened before it had a map (worklist.retry).

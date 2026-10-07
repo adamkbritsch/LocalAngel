@@ -34,6 +34,7 @@ swiftc \
   "$ROOT/macapp/BoxEditor.swift" \
   "$ROOT/macapp/Transcript.swift" \
   "$ROOT/macapp/Pipeline.swift" \
+  "$ROOT/macapp/Settings.swift" \
   "$ROOT/macapp/Views.swift" \
   "$ROOT/macapp/main.swift" \
   -target "arm64-apple-macosx$MIN_MACOS" \

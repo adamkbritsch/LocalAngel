@@ -1031,8 +1031,11 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             return None, {"error": cancel.REASON, "cancelled": True, "output": out_path}
         t0, _load0 = time.time(), batch.load_average()
         progress.step("upload", unit="bytes")
+        limiter = streamgate.StreamLimiter(on_change=lambda capped, why: progress.note(
+            streamgate.throttle_note(capped, why)))
         ok, remote, uwhy = transfer.upload(
-            out_path, upload_to, on_progress=lambda d, t: progress.progress("upload", d, t, "bytes"))
+            out_path, upload_to, limit=limiter,
+            on_progress=lambda d, t: progress.progress("upload", d, t, "bytes"))
         if ok:
             progress.done("upload")
         if not ok:

@@ -14,6 +14,7 @@ the original already lives in, which is also what Plex's edition grouping requir
 import ftplib
 import json
 import os
+import time
 
 CONFIG_FILE = os.path.expanduser("~/.expurgate/config.json")
 
@@ -104,7 +105,7 @@ def connect(timeout=15):
         raise ftplib.error_perm(
             "no NAS FTP host configured — set `ftp_host` (or `ftp_hosts`) in "
             "~/.expurgate/config.json, or export EXPURGATE_NAS_FTP_HOST")
-    last = None
+    errors = []
     for host in hosts:
         try:
             ftp = _WireFTP()
@@ -126,8 +127,22 @@ def connect(timeout=15):
             ftp.set_pasv(True)
             return ftp
         except ftplib.all_errors as e:
-            last = e
-    raise last or ftplib.error_temp("no FTP host reachable")
+            errors.append((host, e))
+    # EVERY HOST'S REASON, not the last one's. Live-caught 2026-10-06: the LAN address timed out
+    # logging in while the NAS was loaded, the Tailscale one too, and what surfaced was the DNS
+    # failure of the `.local` fallback — "NAS unreachable (gaierror)" — which pointed at the wrong
+    # thing entirely. One host keeps its own exception, type and all.
+    if len(errors) == 1:
+        raise errors[0][1]
+    raise ftplib.error_temp("; ".join("%s: %s" % (h, describe(e)) for h, e in errors)
+                            or "no FTP host reachable")
+
+
+def describe(e):
+    """PURE. An exception as a short readable reason: its message, or its type when it has none
+    (socket.timeout's message is just "timed out")."""
+    msg = str(e).strip()
+    return ("%s: %s" % (type(e).__name__, msg) if msg else type(e).__name__)[:160]
 
 
 def remote_size(ftp, path):
@@ -198,12 +213,55 @@ class _Aborted(Exception):
     stopped, instead of finishing a 30 GB file nobody is waiting for."""
 
 
-def download(remote_path, local_dir, timeout=None, on_progress=None, abort=None):
+LIMIT_POLL_SECONDS = 2   # how often a transfer asks its `limit` for the current cap (Visionary's)
+
+
+class Pacer(object):
+    """Holds a transfer to `limit()` bytes/s, asked at most every LIMIT_POLL_SECONDS. None = no cap.
+
+    Rate pacing, not pausing: after each block it sleeps just long enough to keep the bytes moved
+    since the cap last changed at or under the cap — Visionary's nas_ftp loop, which the Plex
+    throttle copies. Clock and sleep are injected so the arithmetic is tested without a NAS."""
+
+    def __init__(self, limit=None, clock=time.monotonic, sleep=time.sleep, poll=LIMIT_POLL_SECONDS):
+        self._limit, self._clock, self._sleep, self._poll = limit, clock, sleep, poll
+        self._cap = None
+        self._polled = None
+        self._win_t, self._win_b = clock(), 0
+
+    def after(self, nbytes):
+        """Account `nbytes` just moved, then wait as long as the cap requires.
+
+        A CEILING, NOT JUST AN AVERAGE (review 2026-10-06). The clock is read again after `limit()`
+        returns, so time spent asking is never counted as time under the cap, and slack beyond one
+        poll's worth is forgotten — otherwise a stall (a slow NAS, a slow check) banked credit that
+        was then spent at full line rate in the middle of the stream the cap exists for."""
+        if self._limit is None:
+            return
+        now = self._clock()
+        if self._polled is None or now - self._polled >= self._poll:
+            cap = self._limit()
+            now = self._clock()
+            self._polled = now
+            if cap != self._cap:
+                self._cap, self._win_t, self._win_b = cap, now, 0
+        self._win_b += nbytes
+        if self._cap:
+            ahead = self._win_b / float(self._cap) - (self._clock() - self._win_t)
+            if ahead > 0:
+                self._sleep(min(ahead, self._poll))
+            elif ahead < -self._poll:
+                self._win_t, self._win_b = self._clock(), 0
+
+
+def download(remote_path, local_dir, timeout=None, on_progress=None, abort=None, limit=None):
     """Pull one film from the NAS. Returns (ok, local_path, reason).
 
     The size verify is not optional. A dropped data connection can end RETR cleanly with a PARTIAL
     file, and an unverified short download surfaces much later as a corrupt decode — Visionary shipped
-    an episode that way before this check existed."""
+    an episode that way before this check existed.
+
+    `limit` is a callable giving the current cap in bytes/s or None (streamgate.StreamLimiter)."""
     os.makedirs(local_dir, exist_ok=True)
     local = os.path.join(local_dir, os.path.basename(remote_path))
     try:
@@ -213,6 +271,7 @@ def download(remote_path, local_dir, timeout=None, on_progress=None, abort=None)
     try:
         total = remote_size(ftp, remote_path)
         done = [0]
+        pacer = Pacer(limit)
         with open(local, "wb") as f:
             def _write(block):
                 if abort is not None and abort.is_set():
@@ -221,6 +280,7 @@ def download(remote_path, local_dir, timeout=None, on_progress=None, abort=None)
                 done[0] += len(block)
                 if on_progress and total:
                     on_progress(done[0], total)
+                pacer.after(len(block))
             ftp.retrbinary("RETR " + remote_path, _write)
         lsz = os.path.getsize(local)
         if total is None:
@@ -250,7 +310,7 @@ def makedirs(ftp, remote_dir):
             pass
 
 
-def upload(local_file, remote_dir, timeout=None, on_progress=None, make_dirs=False):
+def upload(local_file, remote_dir, timeout=None, on_progress=None, make_dirs=False, limit=None):
     """Push the filtered edition to the NAS. Returns (ok, remote_path, reason).
 
     smbftpd writes it as uid 1000 / gid 10 (umask 007), which is Plex-readable with no chown.
@@ -279,11 +339,13 @@ def upload(local_file, remote_dir, timeout=None, on_progress=None, make_dirs=Fal
             except ftplib.all_errors:
                 pass
         done = [0]
+        pacer = Pacer(limit)
 
         def _sent(block):
             done[0] += len(block)
             if on_progress and lsz:
                 on_progress(done[0], lsz)
+            pacer.after(len(block))
         with open(local_file, "rb") as f:
             ftp.storbinary("STOR " + final, f, callback=_sent)
         rs = remote_size(ftp, final)

@@ -108,8 +108,12 @@ def _close(s, now, detail=None):
     started = s["started"] if s.get("started") is not None else now
     s["seconds"] = round(float(now) - float(started), 1)
     s.pop("eta_seconds", None)
+    # A running step's note (annotate: "slowed to 25 MB/s for a Plex stream") is present tense and
+    # ends with the step; only a detail given at finish survives it.
     if detail:
         s["detail"] = str(detail)[:200]
+    else:
+        s.pop("detail", None)
 
 
 def finish(p, key, now, detail=None):
@@ -149,6 +153,20 @@ def wait(p, reason, now):
     cur = p.get("waiting") or {}
     since = cur.get("since") if cur.get("reason") == reason else now
     p["waiting"] = {"reason": str(reason)[:200], "since": since}
+    p["updated"] = now
+    return p
+
+
+def annotate(p, text, now):
+    """Mutates. A note on the RUNNING step (e.g. "slowed while someone is watching Plex"); None
+    clears it. No running step, nothing to note."""
+    s = running(p)
+    if s is None:
+        return p
+    if text:
+        s["detail"] = str(text)[:200]
+    else:
+        s.pop("detail", None)
     p["updated"] = now
     return p
 
@@ -204,9 +222,12 @@ def summary(p):
         return "waiting: %s" % p["waiting"]["reason"]
     s = running(p)
     if s:
+        head = s["title"]
         if s.get("total"):
-            return "%s %d%%" % (s["title"], int(100 * s.get("done", 0) / float(s["total"])))
-        return s["title"]
+            head = "%s %d%%" % (s["title"], int(100 * s.get("done", 0) / float(s["total"])))
+        # A note on the running step (the Plex throttle slowing a transfer) belongs in the one line
+        # too: otherwise a throttled download just looks slow.
+        return "%s, %s" % (head, s["detail"]) if s.get("detail") else head
     return ""
 
 
@@ -272,3 +293,7 @@ def failed(key, error):
 
 def waiting(reason):
     _apply(wait, reason)
+
+
+def note(text):
+    _apply(annotate, text)

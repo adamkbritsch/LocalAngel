@@ -85,7 +85,6 @@ struct HeaderBar: View {
     }
 
     var body: some View {
-        let film = store.selectedFilm
         HStack(spacing: 14) {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable().interpolation(.high)
@@ -124,6 +123,23 @@ struct HeaderBar: View {
                     .padding(14).frame(width: 520)
                     .background(DS.bgBase)
             }
+            // THE GEAR, as in Visionary: a bare glyph between the ways in and the one lit action. It
+            // carries one signal by brightness — forward while a protection (Plex throttle, Pause
+            // Visionary) is switched off, so that is never forgotten — and turns `fault` only when
+            // Setup has a check that blocks work, the one thing here that may shout.
+            Button { store.showSettings.toggle() } label: {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundStyle(store.setupBroken ? DS.fault
+                                     : (store.protectionOff ? DS.steelBright : DS.steel))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(store.setupBroken ? "Settings — Setup needs attention"
+                  : (store.protectionOff ? "Settings — a protection is switched off" : "Settings"))
+            .popover(isPresented: $store.showSettings, arrowEdge: .bottom) {
+                SettingsPopover(store: store)
+            }
             // THE ONE LIT ACTION, as Activate is in Visionary — and until now it did not exist at
             // all. The engine has had /api/automation and a fully wired supervisor the whole time;
             // nothing in the app could start it, so a queued film simply sat there with no way to
@@ -138,7 +154,9 @@ struct HeaderBar: View {
             }
             .buttonStyle(SteelButtonStyle(lit: store.isArmed))
             .help(store.isArmed
-                  ? "Working the queue, with Visionary paused while it does. Deactivating hands Visionary back at once and stops after the current step."
+                  ? (store.settings.yield_to_visionary == false
+                     ? "Working the queue, sharing the machine with Visionary (Pause Visionary is off in Settings). Deactivating stops after the current step."
+                     : "Working the queue, with Visionary paused while it does. Deactivating hands Visionary back at once and stops after the current step.")
                   : (store.isRunning
                      ? "Deactivated: finishing the current step, then stopping. Visionary is no longer held."
                      : "Work the queue: scan every film that needs it, then render the ones review has released."))
@@ -571,6 +589,9 @@ struct RootView: View {
         )
         .tint(Color.brand)
         .onAppear { store.start() }
+        .onReceive(NotificationCenter.default.publisher(for: .expurgateOpenSettings)) { _ in
+            store.showSettings = true
+        }
         .onReceive(NotificationCenter.default.publisher(for: .expurgateKey)) { note in
             guard let key = note.object as? String else { return }
             handle(key)
@@ -637,4 +658,7 @@ struct RootView: View {
 
 extension Notification.Name {
     static let expurgateKey = Notification.Name("expurgate.key")
+    /// Settings… in the app menu. A notification because AppDelegate holds no AppStore — it is a
+    /// @StateObject inside RootView — the same route the bare decision keys take.
+    static let expurgateOpenSettings = Notification.Name("expurgate.openSettings")
 }

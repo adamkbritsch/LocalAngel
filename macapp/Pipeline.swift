@@ -523,6 +523,15 @@ private struct StepRow: View {
                         if let eta = step.eta_seconds, live {
                             Text("about \(Fmt.duration(eta)) left").monospacedDigit()
                         }
+                        // A note on a running step — today, the Plex throttle slowing a transfer.
+                        // One line, and the first thing to give way: a row that grew a second line
+                        // each time a stream started made the timeline jump (review 2026-10-06).
+                        if let d = step.detail, !d.isEmpty {
+                            Text(d).foregroundStyle(DS.steel)
+                                .lineLimit(1).truncationMode(.tail)
+                                .layoutPriority(-1)
+                                .help(d)
+                        }
                     } else if let d = step.detail {
                         Text(d)
                     }

@@ -141,6 +141,35 @@ struct SteelButtonStyle: ButtonStyle {
     }
 }
 
+/// An on/off switch in the steel language — Visionary's settings use a system Toggle, which on macOS
+/// draws in the system accent (blue), and this app has no hue but `fault`. ON is the lit plate (white
+/// track, black knob, the same inversion as SteelButtonStyle(lit:)); OFF is a resting well.
+/// Not optimistic: it shows `isOn` as the caller has it, and the caller re-reads after a write.
+struct SteelSwitch: View {
+    let isOn: Bool
+    let label: String
+    let onChange: (Bool) -> Void
+
+    var body: some View {
+        Button { onChange(!isOn) } label: {
+            ZStack(alignment: isOn ? .trailing : .leading) {
+                Capsule().fill(isOn ? DS.silverBright : DS.bg4)
+                    .overlay(Capsule().strokeBorder(isOn ? DS.silverBright : DS.lineStrong, lineWidth: 1))
+                Circle().fill(isOn ? DS.graphiteText : DS.steel)
+                    .frame(width: 14, height: 14)
+                    .padding(3)
+            }
+            .frame(width: 34, height: 20)
+            .animation(.easeOut(duration: 0.15), value: isOn)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityValue(isOn ? "on" : "off")
+        .help(isOn ? "\(label): on" : "\(label): off")
+    }
+}
+
 /// Steel progress bar: recessed capsule track + steel fill. `notches` (0..1 fractions,
 /// e.g. Topaz's scene-cut segment boundaries) render as small ticks across the track, and
 /// `flashKey` (the completed-segment count) triggers a tiny brightness pulse on the fill

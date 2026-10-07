@@ -27,6 +27,8 @@ import propagate  # noqa: E402
 import runners  # noqa: E402
 import timing  # noqa: E402
 import segmap
+import settings as settings_mod  # noqa: E402
+import streamgate  # noqa: E402
 import tracks  # noqa: E402
 import versions  # noqa: E402
 import worklist  # noqa: E402
@@ -348,6 +350,36 @@ def short_name(name):
     return base if ext and len(ext) <= 5 else name
 
 
+def settings_path():
+    """The settings file under THIS module's STATE_DIR, read at call time so tests redirect it."""
+    return settings_mod.path_for(STATE_DIR)
+
+
+def apply_settings(body, sup):
+    """Write the known keys of `body`, then act on what changed. (status, payload).
+
+    "Pause Visionary while working" acts at once on a pass in flight: off gives the lease back now,
+    on takes it now — otherwise the switch would only bite at the next renewal, up to 450 s later."""
+    if not isinstance(body, dict):
+        return 400, {"ok": False, "reason": "expected a JSON object"}
+    before = settings_mod.get_settings(settings_path())
+    new = settings_mod.set_settings(body, settings_path())
+    if sup is not None and before["yield_to_visionary"] != new["yield_to_visionary"]:
+        if new["yield_to_visionary"]:
+            sup.lease_now()
+        else:
+            sup.release_now("Pause Visionary switched off in Settings")
+    return 200, {"ok": True, "settings": new}
+
+
+def preflight_view():
+    """NOT POLL-SAFE (about a second: it runs the tools). The Setup section's checks, on request."""
+    import preflight
+    checks = preflight.run_all()
+    hard_ok, n_fail, n_warn = preflight.summarize(checks)
+    return {"hard_ok": hard_ok, "failed": n_fail, "warned": n_warn, "checks": checks}
+
+
 def status_line(automation, rows):
     """PURE. The one sentence under the title: is it on, what is it doing, and if nothing — why.
 
@@ -471,6 +503,10 @@ def build_state(selected=None):
     return {
         "status": "idle" if not rows else "ready",
         "status_line": status_line(automation, rows),
+        # Settings, validated (a hand-edited wrong type must never reach the app's decoder), and what
+        # the stream gate last saw — cached by the gate itself, because the poll never touches the NAS.
+        "settings": settings_mod.get_settings(settings_path()),
+        "plex": streamgate.last(),
         "automation": automation,
         "queue": rows,
         "max_queue": versions.MAX_QUEUE,
@@ -940,6 +976,11 @@ class Handler(BaseHTTPRequestHandler):
             state["worklist"] = _worklist_view()
             state["events"] = _SUP["events"][-25:]
             self._json(state)
+        elif self.path.startswith("/api/settings"):
+            self._json({"settings": settings_mod.get_settings(settings_path()),
+                        "defaults": settings_mod.DEFAULT_SETTINGS})
+        elif self.path.startswith("/api/preflight"):
+            self._json(preflight_view())
         elif self.path.startswith("/api/transcript"):
             from urllib.parse import parse_qs, urlparse
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
@@ -1044,6 +1085,9 @@ class Handler(BaseHTTPRequestHandler):
                     worklist.save(wl, path)
             self._json({"ok": ok, "reason": why, "worklist": _worklist_view()},
                        200 if ok else 400)
+        elif self.path.startswith("/api/settings"):
+            code, payload = apply_settings(body, _SUP["supervisor"])
+            self._json(payload, code)
         elif self.path.startswith("/api/automation"):
             # Arming STARTS the supervisor; disarming stops it at the end of the current unit of
             # work rather than mid-render, which is the same courtesy Visionary's pause extends.

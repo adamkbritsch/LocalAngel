@@ -141,6 +141,53 @@ class FailedBeforeAMapTests(_Maps):
         self.assertIn("1 film failed", line)
 
 
+class SettingsEndpointTests(_Maps):
+    def test_the_state_carries_validated_settings_and_the_last_stream_check(self):
+        with open(os.path.join(self.d, "settings.json"), "w") as f:
+            json.dump({"plex_throttle": "off"}, f)
+        st = server.build_state()
+        self.assertIs(st["settings"]["plex_throttle"], False)
+        self.assertIs(st["settings"]["yield_to_visionary"], True)
+        self.assertIn("busy", st["plex"])
+
+    def test_a_write_lands_under_the_redirected_state_dir(self):
+        code, payload = server.apply_settings({"plex_throttle": False, "junk": 1}, None)
+        self.assertEqual((code, payload["settings"]["plex_throttle"]), (200, False))
+        self.assertTrue(os.path.exists(os.path.join(self.d, "settings.json")))
+        self.assertNotIn("junk", payload["settings"])
+
+    def test_a_body_that_is_not_an_object_is_refused(self):
+        self.assertEqual(server.apply_settings([1, 2], None)[0], 400)
+
+    def test_pause_visionary_acts_on_the_pass_in_flight(self):
+        calls = []
+
+        class _Sup(object):
+            def release_now(self, why):
+                calls.append(("release", why))
+
+            def lease_now(self):
+                calls.append(("take", None))
+
+        server.apply_settings({"yield_to_visionary": False}, _Sup())
+        server.apply_settings({"yield_to_visionary": False}, _Sup())     # unchanged: nothing
+        server.apply_settings({"yield_to_visionary": True}, _Sup())
+        self.assertEqual([c[0] for c in calls], ["release", "take"])
+
+    def test_the_setup_view_summarises_preflight(self):
+        import preflight
+        real = preflight.run_all
+        preflight.run_all = lambda: [
+            {"id": "tool:ffmpeg", "ok": True, "severity": "fail", "detail": "/x", "fix": ""},
+            {"id": "disk:scratch", "ok": False, "severity": "fail", "detail": "10 GB free", "fix": "free space"},
+            {"id": "lexicon:deity", "ok": False, "severity": "warn", "detail": "0 entries", "fix": "add"}]
+        try:
+            v = server.preflight_view()
+        finally:
+            preflight.run_all = real
+        self.assertEqual((v["hard_ok"], v["failed"], v["warned"]), (False, 1, 1))
+
+
 class StatusLineTests(unittest.TestCase):
     def test_off_with_work_says_what_to_do(self):
         self.assertIn("activate", server.status_line({"running": False, "waiting": 2}, []))

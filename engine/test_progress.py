@@ -55,6 +55,41 @@ class StepTests(unittest.TestCase):
         self.assertIsNone(p["error"])
 
 
+class NoteTests(unittest.TestCase):
+    def test_a_note_lands_on_the_running_step_and_clears(self):
+        p = pg.new()
+        pg.begin(p, "download", 0.0, unit="bytes")
+        pg.annotate(p, "slowed to 25 MB/s while someone is watching Plex", 1.0)
+        self.assertIn("slowed", pg.running(p)["detail"])
+        pg.tick(p, "download", 5, 10, 2.0)
+        self.assertIn("slowed", pg.running(p)["detail"], "progress must not wipe the note")
+        pg.annotate(p, None, 3.0)
+        self.assertNotIn("detail", pg.running(p))
+
+    def test_the_note_ends_with_the_step(self):
+        """Review 2026-10-06: a download finished while capped kept "slowed ..." on its done row."""
+        p = pg.new()
+        pg.begin(p, "download", 0.0)
+        pg.annotate(p, "slowed to 25 MB/s for a Plex stream", 1.0)
+        pg.finish(p, "download", 2.0)
+        self.assertNotIn("detail", p["steps"][0])
+        pg.begin(p, "fetch", 3.0)
+        pg.annotate(p, "slowed", 4.0)
+        pg.begin(p, "render", 5.0)                       # auto-close by the next step
+        self.assertNotIn("detail", [x for x in p["steps"] if x["key"] == "fetch"][0])
+
+    def test_a_detail_given_at_finish_survives(self):
+        p = pg.new()
+        pg.begin(p, "detect", 0.0)
+        pg.finish(p, "detect", 1.0, detail="1283 moments")
+        self.assertEqual([x for x in p["steps"] if x["key"] == "detect"][0]["detail"], "1283 moments")
+
+    def test_no_running_step_no_note(self):
+        p = pg.new()
+        pg.annotate(p, "x", 1.0)
+        self.assertTrue(all("detail" not in s for s in p["steps"]))
+
+
 class ReviewStepTests(unittest.TestCase):
     def _sm(self, state, decided):
         import segmap

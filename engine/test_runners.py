@@ -65,8 +65,10 @@ class Harness(unittest.TestCase):
             download=_download if download else None,
             upload=lambda kind, sm, rep: self.uploads.append(kind),
             scan=scan or _scan, render=render or _render,
-            take_lease=lambda why: (self.leases.append(("take", why)) or (True, "held")),
-            release_lease=lambda why: (self.leases.append(("release", why)) or (True, "freed")),
+            take_lease=kw.pop("take_lease", None) or (
+                lambda why: (self.leases.append(("take", why)) or (True, "held"))),
+            release_lease=kw.pop("release_lease", None) or (
+                lambda why: (self.leases.append(("release", why)) or (True, "freed"))),
             now=lambda: "2026-09-23T00:00:00Z",
             on_event=lambda k, d: self.events.append((k, d)),
             sleep=lambda _s: None, **kw)
@@ -188,6 +190,100 @@ class DisarmTests(Harness):
         s.disarm()
         s.tick()
         self.assertNotIn("take", [k for k, _w in self.leases])
+
+
+class SettingsLeaseTests(Harness):
+    """"Pause Visionary while working" (Settings, 2026-10-06) is read at every take, so it reaches a
+    running supervisor without a relaunch, and flipping it acts on the pass in flight at once."""
+
+    def setUp(self):
+        super(SettingsLeaseTests, self).setUp()
+        import settings
+        self._real_state = settings.STATE_DIR
+        settings.STATE_DIR = self.tmp          # never the live ~/.expurgate
+
+    def tearDown(self):
+        import settings
+        settings.STATE_DIR = self._real_state
+        super(SettingsLeaseTests, self).tearDown()
+
+    def test_switched_off_the_take_never_reaches_visionary(self):
+        import settings
+        import visionary
+        settings.set_settings({"yield_to_visionary": False})
+        real, calls = visionary.take, []
+        visionary.take = lambda *a, **k: calls.append(a) or (True, "held for 900s")
+        try:
+            take, _release = runners.settings_lease_pair()
+            ok, detail = take("Pass 1 on a.mkv")
+        finally:
+            visionary.take = real
+        self.assertEqual((ok, calls), (True, []))
+        self.assertIn("disabled in Settings", detail)
+
+    def test_switched_on_the_take_asks_visionary(self):
+        import visionary
+        real, calls = visionary.take, []
+        visionary.take = lambda *a, **k: calls.append(a) or (True, "held for 900s")
+        try:
+            take, _release = runners.settings_lease_pair()
+            self.assertEqual(take("Pass 1 on a.mkv"), (True, "held for 900s"))
+        finally:
+            visionary.take = real
+        self.assertEqual(len(calls), 1)
+
+    def test_release_now_and_lease_now_act_only_on_a_pass_in_flight(self):
+        s = self._sup()
+        self.assertFalse(s.release_now("off"))
+        self.assertFalse(s.lease_now())
+        s._lease_active, s._lease_why = True, "Pass 1 on a.mkv"
+        self.assertTrue(s.release_now("Pause Visionary switched off in Settings"))
+        self.assertTrue(s.lease_now())
+        self.assertEqual([k for k, _w in self.leases], ["release", "take"])
+        self.assertEqual(self.leases[-1][1], "Pass 1 on a.mkv")
+
+    def test_switched_off_during_the_first_take_still_releases_it(self):
+        """Review 2026-10-06: release_now saw no pass yet and returned, and the take then landed."""
+        import threading
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s, flips = None, []
+
+        def take(why):
+            t = threading.Thread(target=lambda: flips.append(s.release_now("switched off")))
+            t.start()
+            flips.append(t)
+            self.leases.append(("take", why))
+            return True, "held for 900s"
+        s = self._sup(take_lease=take,
+                      release_lease=lambda why: (self.leases.append(("release", why)) or (True, "freed")),
+                      lease_renew_seconds=0)
+        s.tick()
+        flips[0].join(5)
+        kinds = [(k, w) for k, w in self.leases]
+        self.assertEqual(kinds[0][0], "take")
+        self.assertIn(("release", "switched off"), kinds)
+        self.assertLess(kinds.index(("take", kinds[0][1])), kinds.index(("release", "switched off")))
+
+    def test_a_settings_take_can_never_follow_the_final_release(self):
+        """Review 2026-10-06: a take straddling the pass's end left Visionary held for a whole TTL."""
+        import threading
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s, late = None, []
+
+        def release(why):
+            if why == "Pass 1 finished":
+                t = threading.Thread(target=lambda: late.append(s.lease_now()))
+                t.start()
+                late.append(t)
+            self.leases.append(("release", why))
+            return True, "freed"
+        s = self._sup(release_lease=release, lease_renew_seconds=0)
+        s.tick()
+        late[0].join(5)
+        self.assertEqual(self.leases[-1], ("release", "Pass 1 finished"))
+        self.assertIs(late[1], False)
 
 
 class Pass2Tests(Harness):
@@ -319,11 +415,26 @@ class LeaseTests(Harness):
         self.assertEqual(runners._noop_lease("why")[0], True)
         self._map("f1", "unscanned")
         self._queue(("/Media/a.mkv", "f1", "PG"))
-        s = runners.Supervisor(state_dir=self.tmp, scratch=os.path.join(self.tmp, "scratch"),
-                               download=None,
-                               scan=lambda l, t, abort=None: (self._map("newfp", "awaiting_review"), {}),
-                               render=None, now=lambda: "t", sleep=lambda s: None)
-        self.assertEqual(s.tick()[0], "pass1")
+        # THE REAL DEFAULT LEASE PATH, with Visionary made absent rather than assumed absent: this
+        # test used to POST to the live Visionary on :8765 whenever it was running, and now also
+        # reads the Settings file — both kept off the live machine here (review 2026-10-06).
+        import settings
+        import visionary
+        real = (settings.STATE_DIR, visionary._post)
+        settings.STATE_DIR = self.tmp
+        posts = []
+        visionary._post = lambda path, body, base=None: (posts.append(path) or
+                                                          (False, "URLError: connection refused"))
+        try:
+            s = runners.Supervisor(state_dir=self.tmp, scratch=os.path.join(self.tmp, "scratch"),
+                                   download=None,
+                                   scan=lambda l, t, abort=None: (self._map("newfp", "awaiting_review"), {}),
+                                   render=None, now=lambda: "t", sleep=lambda s: None)
+            self.assertEqual(s.tick()[0], "pass1")
+        finally:
+            settings.STATE_DIR, visionary._post = real
+        self.assertEqual(posts, ["/api/yield", "/api/yield"], "take and release were both attempted")
+        self.assertFalse(os.path.exists(os.path.expanduser("~/.expurgate/settings.json")))
 
 
 class WiringTests(Harness):

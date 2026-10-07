@@ -62,6 +62,31 @@ def _noop_lease(*_a, **_k):
     return True, "no lease taken"
 
 
+def settings_lease_pair():
+    """(take, release) that ask the Settings switch "Pause Visionary while working" at CALL time.
+
+    The constructor flag `yield_to_visionary` is read once, when the server builds the supervisor;
+    a setting changed from the app has to reach the next take and every renewal without a relaunch
+    (2026-10-06, Settings). Release is unconditional: giving back a lease nobody holds is benign, and
+    a lease taken before the switch went off must still be returned."""
+    import visionary
+
+    def take(why):
+        try:
+            import settings
+            on = settings.yield_to_visionary()
+        except Exception:  # noqa: BLE001 — unreadable: keep the default, which is to yield
+            on = True
+        if not on:
+            return True, "yielding disabled in Settings"
+        return visionary.take(why)
+
+    def release(why):
+        return visionary.release(why)
+
+    return take, release
+
+
 def default_lease_pair(enabled=True):
     """The real (take, release) pair, talking to Visionary on loopback.
 
@@ -104,7 +129,11 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
         if not streamgate.wait_for_no_stream(
                 abort=abort, on_wait=lambda why, waited: progress.waiting(why)):
             return False, os.path.join(local_dir, os.path.basename(remote_path)), cancel.REASON
-        return transfer.download(remote_path, local_dir, abort=abort,
+        # A STREAM THAT STARTS MID-PULL slows it rather than stopping it (Plex throttle, Settings),
+        # and the running step says so instead of just looking slow.
+        limiter = streamgate.StreamLimiter(on_change=lambda capped, why: progress.note(
+            streamgate.throttle_note(capped, why)))
+        return transfer.download(remote_path, local_dir, abort=abort, limit=limiter,
                                  on_progress=lambda d, t: progress.progress_running(d, t, "bytes"))
 
     def scan(source, tier, abort=None):
@@ -168,7 +197,8 @@ class Supervisor(object):
         self._scan = scan
         self._render = render
         if take_lease is None and release_lease is None:
-            take_lease, release_lease = default_lease_pair(yield_to_visionary)
+            take_lease, release_lease = (settings_lease_pair() if yield_to_visionary
+                                         else default_lease_pair(False))
         self._take_lease = take_lease or _noop_lease
         self._release_lease = release_lease or _noop_lease
         self._now = now or (lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
@@ -193,6 +223,14 @@ class Supervisor(object):
         self._pipe_saved = 0.0
         self.lease_state = None             # what Visionary last said about the lease, for the header
         self._lease_stop = None             # the running pass's renewer, so disarm() can end it early
+        self._lease_why = None              # ...and what it was taken for, for lease_now()
+        # ONE LOCK FOR EVERY LEASE CHANGE (review 2026-10-06). Settings and Deactivate act from the
+        # HTTP thread while the pass takes and returns the lease on this one; unserialised, a switch
+        # landing mid-take released nothing, and a take landing after the pass's release left
+        # Visionary held for a full TTL with nothing running. `_lease_active` is "a pass wants the
+        # lease" — from its first take to its final release.
+        self._lease_lock = threading.Lock()
+        self._lease_active = False
 
     # ---- live pipeline records -----------------------------------------------------------------
 
@@ -453,13 +491,20 @@ class Supervisor(object):
         given back."""
         # A DISARMED SUPERVISOR TAKES NO LEASE. Deactivate can land between the loop's check and the
         # pass reaching here, and the finishing pass must not pause Visionary all over again.
-        if self._stop.is_set():
-            return lambda: None
-        ok, detail = self._take_lease(why)
-        self._on_event("lease", {"ok": ok, "detail": detail, "why": why})
-        self._note_lease(ok, detail, why)
-        if not ok or not self._lease_renew_seconds:
-            return lambda: None
+        with self._lease_lock:
+            if self._stop.is_set():
+                return lambda: None
+            self._lease_active, self._lease_why = True, why
+            ok, detail = self._take_lease(why)
+            self._on_event("lease", {"ok": ok, "detail": detail, "why": why})
+            self._note_lease(ok, detail, why)
+            if not ok or not self._lease_renew_seconds:
+                return lambda: None
+            return self._start_renewer(why)
+
+    def _start_renewer(self, why):
+        """The renewal thread for `why`. Called under the lease lock; its takes do not use the lock,
+        and every path that stops it joins it before releasing."""
         done = threading.Event()
 
         def _renew():
@@ -477,6 +522,15 @@ class Supervisor(object):
 
         self._lease_stop = stop
         return stop
+
+    def _end_lease(self, why):
+        """The pass's last word to Visionary: under the lock, so a Settings take that started before
+        it is always followed by this release, and none can start after it."""
+        with self._lease_lock:
+            self._lease_active = False
+            self._lease_stop = self._lease_why = None
+            self._release_lease(why)
+            self._note_lease(False, "released", why.lower())
 
     def _note_lease(self, ok, detail, why):
         """What the header shows about Visionary. `ok` is true even for a refused lease (refusal is
@@ -582,11 +636,9 @@ class Supervisor(object):
             progress.deactivate()
             self._save_pipes()
             stop_lease()
-            self._lease_stop = None
             cancel.release(path)
             self._cleanup_source(item)
-            self._release_lease("Pass 1 finished")
-            self._note_lease(False, "released", "pass 1 finished")
+            self._end_lease("Pass 1 finished")
 
     def _run_pass2(self, item, maps):
         """Download again, render, upload the edition, delete the local source."""
@@ -667,11 +719,9 @@ class Supervisor(object):
             progress.deactivate()
             self._save_pipes()
             stop_lease()
-            self._lease_stop = None
             cancel.release(path)
             self._cleanup_source(item)
-            self._release_lease("Pass 2 finished")
-            self._note_lease(False, "released", "pass 2 finished")
+            self._end_lease("Pass 2 finished")
 
     def _cleanup_source(self, item):
         local = os.path.join(self.scratch, "in", os.path.basename(item.get("remote_path") or ""))
@@ -736,18 +786,47 @@ class Supervisor(object):
         pass ends; Visionary reads THIS (as automation.enabled) to decide whether to keep yielding."""
         return self.running() and not self._stop.is_set()
 
+    def release_now(self, why):
+        """Give the lease back NOW without ending the pass's renewer — for "Pause Visionary" being
+        switched off in Settings. The renewer's takes read that switch, so it will not re-take; if the
+        switch comes back on, lease_now() (or the next renewal) takes it again. No pass, no lease.
+        Waits on the lease lock, so a switch flipped while the pass's first take is in flight
+        releases that take rather than missing it."""
+        with self._lease_lock:
+            if not self._lease_active:
+                return False
+            ok, detail = self._release_lease(why)
+            self._on_event("lease_released", {"ok": ok, "detail": detail, "why": why})
+            self._note_lease(False, detail, why)
+            return True
+
+    def lease_now(self):
+        """Take the lease NOW for the pass in flight — "Pause Visionary" switched back on mid-pass,
+        rather than leaving Visionary running until the next renewal up to 450 s later. Under the
+        lease lock, so it can never land after the pass's final release."""
+        with self._lease_lock:
+            if not self._lease_active or self._stop.is_set():
+                return False
+            why = self._lease_why or "Expurgate pass"
+            ok, detail = self._take_lease(why)
+            self._on_event("lease", {"ok": ok, "detail": detail, "why": why})
+            self._note_lease(ok, detail, why)
+            return True
+
     def disarm(self):
         """Deactivate (user-dictated 2026-10-06: Visionary pauses only while Expurgate is open AND
         activated). Signals the thread to stop after its current unit of work and gives the lease
         back NOW rather than when that unit ends — a pass that runs on after Deactivate runs without
         holding Visionary off. The renewer is joined before the release so it cannot re-take it."""
         self._stop.set()
-        stop, self._lease_stop = self._lease_stop, None
-        if stop:
-            stop()
-            ok, detail = self._release_lease("Expurgate deactivated")
-            self._on_event("lease_released", {"ok": ok, "detail": detail, "why": "deactivated"})
-            self._note_lease(False, detail, "deactivated")
+        with self._lease_lock:
+            stop, self._lease_stop = self._lease_stop, None
+            if stop:
+                stop()
+            if self._lease_active:
+                ok, detail = self._release_lease("Expurgate deactivated")
+                self._on_event("lease_released", {"ok": ok, "detail": detail, "why": "deactivated"})
+                self._note_lease(False, detail, "deactivated")
         return self.running()
 
     def _loop(self):

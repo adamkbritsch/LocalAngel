@@ -1,0 +1,121 @@
+"""The app's own settings: the knobs Adam reaches for from the header gear, kept apart from config.
+
+User-dictated 2026-10-06: "add a settings section like visionary has and include a plex throttle
+toggle like what visionary has". Visionary's engine/settings.py is the model — one JSON file, every
+key with a default, validated on write, read at USE time so a change applies to the next decision
+without a relaunch. Two deliberate differences:
+
+  - VALIDATED ON READ TOO. Visionary serves the raw file on its state poll, so a hand-edited
+    `"plex_throttle": "off"` would arrive as a string where the app decodes a Bool and fail the whole
+    poll (its own reader flagged this). Here every read goes through the validators, and keys this
+    version does not know are dropped rather than echoed forever.
+  - NOT config.json. ~/.expurgate/config.json holds the FTP password at chmod 600; a file the UI
+    writes on every toggle has no business beside it.
+
+Every default is the behaviour the app had before the setting existed, so an untouched install
+behaves exactly as it did.
+"""
+
+import json
+import os
+import threading
+
+STATE_DIR = os.path.expanduser("~/.expurgate")
+FILE_NAME = "settings.json"
+
+DEFAULT_SETTINGS = {
+    # PLEX THROTTLE (user-dictated toggle 2026-10-06, after Visionary's of 2026-09-30). On: while
+    # someone is watching Plex, nothing starts moving a film over the NAS (streamgate), and a
+    # transfer already under way when a stream starts slows to streamgate.THROTTLE_BPS. Off: full
+    # speed always, stream or not.
+    "plex_throttle": True,
+    # PAUSE VISIONARY WHILE WORKING. The yield lease (runners._lease) — Visionary stands its Topaz
+    # work down while a pass runs. Off: Expurgate shares the machine. Read at every take and renewal,
+    # so switching it off hands Visionary back at once (Supervisor.release_now).
+    "yield_to_visionary": True,
+}
+
+_WRITE_LOCK = threading.Lock()
+
+
+def path_for(state_dir=None):
+    """The settings file. `state_dir` defaults to the module's STATE_DIR read AT CALL TIME, so a
+    test that redirects it really does keep every read and write out of ~/.expurgate."""
+    return os.path.join(state_dir or STATE_DIR, FILE_NAME)
+
+
+def _protective_bool(v):
+    """PURE. A hand-edited false/0/"off" turns a protection off; anything unreadable leaves it ON —
+    the same rule as Visionary's _valid_plex_throttle, because a setting that fails open would let a
+    typo hurt a stream."""
+    if isinstance(v, bool):
+        return v
+    if v in (0, "0", "false", "False", "off", "no"):
+        return False
+    return True
+
+
+VALIDATORS = {
+    "plex_throttle": _protective_bool,
+    "yield_to_visionary": _protective_bool,
+}
+
+
+def validate(raw):
+    """PURE. Defaults overlaid with whatever `raw` holds for KNOWN keys, each through its validator.
+    Unknown keys are dropped."""
+    out = dict(DEFAULT_SETTINGS)
+    if isinstance(raw, dict):
+        for k in DEFAULT_SETTINGS:
+            if k in raw:
+                out[k] = raw[k]
+    for k, fn in VALIDATORS.items():
+        out[k] = fn(out.get(k, DEFAULT_SETTINGS[k]))
+    return out
+
+
+def get_settings(path=None):
+    """Every setting, validated. A missing or unreadable file is the defaults."""
+    try:
+        with open(path or path_for()) as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        raw = {}
+    return validate(raw)
+
+
+def set_settings(updates, path=None):
+    """Apply the KNOWN keys of `updates`, validate, write atomically, return the result.
+
+    Under a lock because the server is threaded and two toggles racing a read-modify-write could
+    resurrect the value the first one changed. Atomic (.part then os.replace, the house pattern) so a
+    hard kill never leaves a truncated file — which would read back as the defaults anyway."""
+    target = path or path_for()
+    with _WRITE_LOCK:
+        cur = get_settings(target)
+        for k, v in (updates or {}).items():
+            if k in DEFAULT_SETTINGS:
+                cur[k] = v
+        cur = validate(cur)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        tmp = target + ".part"
+        with open(tmp, "w") as f:
+            json.dump(cur, f, indent=2, sort_keys=True)
+        os.replace(tmp, target)
+        return cur
+
+
+def plex_throttle(path=None):
+    """The live Plex-throttle switch, read at use time. Fails safe to ON."""
+    try:
+        return get_settings(path)["plex_throttle"]
+    except Exception:  # noqa: BLE001 — unreadable: keep protecting the stream
+        return True
+
+
+def yield_to_visionary(path=None):
+    """The live coexistence switch, read at every lease take and renewal. Fails safe to ON."""
+    try:
+        return get_settings(path)["yield_to_visionary"]
+    except Exception:  # noqa: BLE001
+        return True

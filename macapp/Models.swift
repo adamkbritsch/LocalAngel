@@ -204,8 +204,41 @@ struct AutomationDTO: Decodable {
     var waiting: Int?
 }
 
+/// engine/settings.py, validated by the engine before it is served, so a hand-edited file can never
+/// put a string where these decode a Bool. Every default is ON.
+struct SettingsDTO: Decodable {
+    var plex_throttle: Bool?
+    var yield_to_visionary: Bool?
+}
+
+/// What the stream gate last saw (streamgate.last). The poll never asks the NAS itself.
+struct PlexDTO: Decodable {
+    var busy: Bool?
+    var why: String?
+    var at: Double?
+}
+
+/// One preflight check (engine/preflight.py): `ok` false means it needs attention, and `severity`
+/// says whether that blocks work ("fail") or only warns.
+struct CheckDTO: Decodable, Identifiable {
+    var id: String
+    var ok: Bool?
+    var severity: String?
+    var detail: String?
+    var fix: String?
+}
+
+struct PreflightDTO: Decodable {
+    var hard_ok: Bool?
+    var failed: Int?
+    var warned: Int?
+    var checks: [CheckDTO]?
+}
+
 struct StateDTO: Decodable {
     var status: String?
+    var settings: SettingsDTO?
+    var plex: PlexDTO?
     /// The one sentence under the title: on or off, what it is doing, and if nothing, why.
     var status_line: String?
     var events: [EventDTO]?
