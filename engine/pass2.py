@@ -1018,6 +1018,12 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # --- upload --------------------------------------------------------------------------------
     if upload_to:
         import transfer
+        import streamgate
+        # Not while Plex is streaming (streamgate): a filtered edition is tens of gigabytes.
+        if not streamgate.wait_for_no_stream(
+                abort=abort, on_wait=lambda why, waited: _say("upload waiting: %s (%d min)"
+                                                              % (why, waited // 60))):
+            return None, {"error": cancel.REASON, "cancelled": True, "output": out_path}
         t0, _load0 = time.time(), batch.load_average()
         ok, remote, uwhy = transfer.upload(out_path, upload_to)
         if not ok:

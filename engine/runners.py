@@ -95,6 +95,14 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
 
     def download(remote_path, local_dir, abort=None):
         import transfer
+        import streamgate
+        # NEVER WHILE PLEX IS STREAMING (Adam's rule; see streamgate). The queue simply waits here,
+        # and removing the film still cancels it.
+        if not streamgate.wait_for_no_stream(
+                abort=abort, on_wait=lambda why, waited: print(
+                    "waiting to download %s: %s (%d min)" % (os.path.basename(remote_path), why,
+                                                             waited // 60), flush=True)):
+            return False, os.path.join(local_dir, os.path.basename(remote_path)), cancel.REASON
         return transfer.download(remote_path, local_dir, abort=abort)
 
     def scan(source, tier, abort=None):
