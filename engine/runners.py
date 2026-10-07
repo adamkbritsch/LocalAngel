@@ -62,6 +62,21 @@ def _noop_lease(*_a, **_k):
     return True, "no lease taken"
 
 
+def waiting_on_people(wl, maps):
+    """PURE. What the queue still holds that only a person can move: {review, mask_qc, failed}
+    counts, for the line the header shows when the pipeline switches itself off."""
+    out = {"review": 0, "mask_qc": 0, "failed": 0}
+    for item in wl.get("items") or []:
+        st = worklist.state_of(item, maps)
+        if st == "awaiting_review":
+            out["review"] += 1
+        elif st == "awaiting_mask_qc":
+            out["mask_qc"] += 1
+        elif st == "failed":
+            out["failed"] += 1
+    return out
+
+
 def settings_lease_pair():
     """(take, release) that ask the Settings switch "Pause Visionary while working" at CALL time.
 
@@ -189,7 +204,7 @@ class Supervisor(object):
                  batch_id=None,
                  scan=None, render=None, take_lease=None, release_lease=None, now=None,
                  on_event=None, sleep=None, yield_to_visionary=True,
-                 lease_renew_seconds=LEASE_RENEW_SECONDS, is_open=None):
+                 lease_renew_seconds=LEASE_RENEW_SECONDS, is_open=None, auto_stop=True):
         self.state_dir = state_dir
         self.scratch = scratch
         self._download = download
@@ -231,6 +246,12 @@ class Supervisor(object):
         # lease" — from its first take to its final release.
         self._lease_lock = threading.Lock()
         self._lease_active = False
+        # AUTO-DEACTIVATE (user-dictated 2026-10-07): "once everything is done being processed in the
+        # pipeline that can be processed mechanically, the activate needs to deactivate
+        # automatically". What is left then needs a person — a review, a failed film, a mask QC —
+        # and an armed runner with nothing to do is the thing Visionary keys its yield on.
+        self._auto_stop = auto_stop
+        self.stopped_because = None         # {"auto", "why", "left", "at"} for the header
 
     # ---- live pipeline records -----------------------------------------------------------------
 
@@ -527,6 +548,9 @@ class Supervisor(object):
         """The pass's last word to Visionary: under the lock, so a Settings take that started before
         it is always followed by this release, and none can start after it."""
         with self._lease_lock:
+            cur = self._lease_stop
+            if cur:
+                cur()                       # a renewer started by a re-arm, not the pass's own
             self._lease_active = False
             self._lease_stop = self._lease_why = None
             self._release_lease(why)
@@ -755,7 +779,26 @@ class Supervisor(object):
     # ---- the thread --------------------------------------------------------------------------
 
     def start(self):
-        """Idempotent. Reconciles first, then drains until stopped."""
+        """Idempotent. Reconciles first, then drains until stopped — or, with auto_stop, until nothing
+        is left that can run without a person.
+
+        ACTIVATE WHILE STOPPING RE-ARMS. After Deactivate the thread finishes the step it is on; an
+        Activate in that window used to find the thread alive, return False and change nothing, and
+        the pipeline went off a moment later with the button having been pressed. The loop's exit
+        check and this run under the same lock, so either the thread is kept or a new one starts."""
+        with self._lock:
+            if self._thread and self._thread.is_alive():
+                if not self._stop.is_set():
+                    return False
+                self._stop.clear()
+                self.stopped_because = None
+                rearm = True
+            else:
+                rearm = False
+        if rearm:
+            self._rearm_lease()
+            self._on_event("rearmed", {})
+            return True
         with self._lock:
             if self._thread and self._thread.is_alive():
                 return False
@@ -765,11 +808,47 @@ class Supervisor(object):
                 self._on_event("error", {"error": why})
                 return False
             self._stop.clear()
+            self.stopped_because = None
             self.reconcile()
             self._thread = threading.Thread(target=self._loop, name="discretion-supervisor",
                                             daemon=True)
             self._thread.start()
             return True
+
+    def _rearm_lease(self):
+        """Re-activated mid-pass: Deactivate gave the lease back and stopped its renewer, so take it
+        again for the pass in flight and keep it renewed."""
+        with self._lease_lock:
+            if not self._lease_active or self._stop.is_set() or self._lease_stop is not None:
+                return
+            why = self._lease_why or "Expurgate pass"
+            ok, detail = self._take_lease(why)
+            self._on_event("lease", {"ok": ok, "detail": detail, "why": why})
+            self._note_lease(ok, detail, why)
+            if ok and self._lease_renew_seconds:
+                self._start_renewer(why)
+
+    def _finish_if_drained(self, me):
+        """True (and stopped) when nothing is left that can run without a person.
+
+        Re-checked under the lock rather than trusting the tick's "idle": a review sent to render
+        between the tick and here is new mechanical work, and stopping over it would strand it. Once
+        this returns True the thread is no longer this supervisor's, so an Activate after it starts
+        a fresh one instead of finding a thread on its way out."""
+        with self._lock:
+            wl = self.load_list()
+            maps = self.load_maps()
+            kind, _item = worklist.next_work(wl, maps)
+            if kind:
+                return False
+            self._stop.set()
+            if self._thread is me:
+                self._thread = None
+            left = waiting_on_people(wl, maps)
+            self.stopped_because = {"auto": True, "left": left, "at": time.time(),
+                                    "why": "finished everything it can do on its own"}
+        self._on_event("auto_deactivated", {"left": left})
+        return True
 
     def stop(self, timeout=None):
         self._stop.set()
@@ -830,9 +909,19 @@ class Supervisor(object):
         return self.running()
 
     def _loop(self):
-        while not self._stop.is_set():
-            kind, _detail = self.tick()
+        me = threading.current_thread()
+        while True:
+            # THE EXIT DECISION AND start()'s RE-ARM SHARE A LOCK, so an Activate never lands on a
+            # thread that has already decided to go.
+            with self._lock:
+                if self._stop.is_set():
+                    if self._thread is me:
+                        self._thread = None
+                    return
+            kind, detail = self.tick()
             if kind is None:
+                if self._auto_stop and detail == "idle" and self._finish_if_drained(me):
+                    return
                 self._sleep(IDLE_SECONDS)
             else:
                 # A SHORT BREATH AFTER REAL WORK TOO. Sleeping only when idle meant a film that

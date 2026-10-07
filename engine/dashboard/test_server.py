@@ -106,6 +106,7 @@ class LivePipelineTests(_Maps):
         """Visionary keys its yield on `enabled`; `running` stays true until the pass ends."""
         class _Sup(object):
             current, last_error, lease_state = ("pass1", "/Media/A Film.mkv"), None, None
+            stopped_because = None
 
             def running(self):
                 return True
@@ -188,7 +189,40 @@ class SettingsEndpointTests(_Maps):
         self.assertEqual((v["hard_ok"], v["failed"], v["warned"]), (False, 1, 1))
 
 
+class ArmPipelineTests(unittest.TestCase):
+    """Send to render and Retry arm the pipeline: it switches itself off when drained (2026-10-07),
+    and a Send to render that then did nothing would be a decorative button."""
+
+    class _Sup(object):
+        def __init__(self, armed):
+            self._armed, self.starts = armed, 0
+
+        def armed(self):
+            return self._armed
+
+        def start(self):
+            self.starts += 1
+            self._armed = True
+            return True
+
+    def test_an_off_pipeline_is_started(self):
+        sup = self._Sup(False)
+        self.assertTrue(server.arm_pipeline("film sent to render", get=lambda: sup))
+        self.assertEqual(sup.starts, 1)
+
+    def test_an_armed_pipeline_is_left_alone(self):
+        sup = self._Sup(True)
+        self.assertTrue(server.arm_pipeline("film sent to render", get=lambda: sup))
+        self.assertEqual(sup.starts, 0)
+
+
 class StatusLineTests(unittest.TestCase):
+    def test_switched_off_by_itself_it_says_what_is_left_for_people(self):
+        line = server.status_line({"running": False, "waiting": 0,
+                                   "stopped": {"auto": True, "left": {"review": 2, "failed": 1}}}, [])
+        self.assertEqual(line, "Off. Finished everything it can do on its own: "
+                               "2 films waiting for review, 1 film failed.")
+
     def test_off_with_work_says_what_to_do(self):
         self.assertIn("activate", server.status_line({"running": False, "waiting": 2}, []))
 

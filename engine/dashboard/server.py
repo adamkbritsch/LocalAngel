@@ -380,6 +380,33 @@ def preflight_view():
     return {"hard_ok": hard_ok, "failed": n_fail, "warned": n_warn, "checks": checks}
 
 
+def arm_pipeline(why, get=None):
+    """Activate the pipeline for work Adam just asked for. True when it is armed afterwards.
+
+    THE PIPELINE NOW SWITCHES ITSELF OFF once nothing mechanical is left (runners.auto_stop,
+    user-dictated 2026-10-07), so the moment a review is sent to render, the runner is usually off.
+    "Send to render" that then did nothing until Activate was pressed would be the decorative button
+    this codebase keeps warning about — so sending to render (and retrying a failed scan) arms it."""
+    sup = (get or supervisor)()
+    if sup.armed():
+        return True
+    if sup.start():
+        _record_event("activated", {"why": why})
+    return sup.armed()
+
+
+def _people_left(left):
+    """PURE. {review, mask_qc, failed} as a phrase, or "" when nothing is waiting on anyone."""
+    bits = []
+    for key, one, many in (("review", "film waiting for review", "films waiting for review"),
+                           ("mask_qc", "render waiting for mask QC", "renders waiting for mask QC"),
+                           ("failed", "film failed", "films failed")):
+        n = int((left or {}).get(key) or 0)
+        if n:
+            bits.append("%d %s" % (n, one if n == 1 else many))
+    return ", ".join(bits)
+
+
 def status_line(automation, rows):
     """PURE. The one sentence under the title: is it on, what is it doing, and if nothing — why.
 
@@ -395,6 +422,10 @@ def status_line(automation, rows):
         if automation.get("waiting"):
             return "Off. %d film%s queued; activate the pipeline to start." % (
                 automation["waiting"], "" if automation["waiting"] == 1 else "s")
+        stopped = automation.get("stopped") or {}
+        if stopped.get("auto"):
+            left = _people_left(stopped.get("left"))
+            return ("Off. Finished everything it can do on its own%s." % (": " + left if left else ""))
         return "Off."
     if current:
         kind, path = current[0], current[1]
@@ -489,6 +520,8 @@ def build_state(selected=None):
         # until the current pass ends.
         "enabled": bool(sup and sup.armed()),
         "lease": sup.lease_state if sup else None,
+        # Why it is off, when it switched itself off (runners auto_stop).
+        "stopped": sup.stopped_because if sup else None,
         "current": list(sup.current) if (sup and sup.current) else None,
         "last_error": sup.last_error if sup else None,
         # What the runner would actually find to do. The queue it drains is the WORKLIST, and a
@@ -1044,7 +1077,8 @@ class Handler(BaseHTTPRequestHandler):
                 ok, moved = segmap.set_state(sm, "ready_for_pass_2")
                 if ok:
                     segmap.save(sm, path)
-            self._json({"ok": ok, "reason": moved})
+            armed = arm_pipeline("film sent to render") if ok else False
+            self._json({"ok": ok, "reason": moved, "armed": armed})
         elif self.path.startswith("/api/moment"):
             if body.get("delete"):
                 ok, why = delete_manual_moment(body.get("fingerprint"), body.get("moment"))
@@ -1083,6 +1117,8 @@ class Handler(BaseHTTPRequestHandler):
                     ok, why = False, "unknown action %r" % action
                 if ok:
                     worklist.save(wl, path)
+            if ok and action == "retry":
+                arm_pipeline("failed scan retried")
             self._json({"ok": ok, "reason": why, "worklist": _worklist_view()},
                        200 if ok else 400)
         elif self.path.startswith("/api/settings"):

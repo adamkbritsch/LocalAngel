@@ -286,6 +286,95 @@ class SettingsLeaseTests(Harness):
         self.assertIs(late[1], False)
 
 
+def _wait_stopped(sup, seconds=5.0):
+    import time as _t
+    end = _t.time() + seconds
+    while sup.running() and _t.time() < end:
+        _t.sleep(0.01)
+    return not sup.running()
+
+
+class AutoStopTests(Harness):
+    """User-dictated 2026-10-07: "once everything is done being processed in the pipeline that can be
+    processed mechanically, the activate needs to deactivate automatically"."""
+
+    def test_a_queue_left_only_to_people_switches_it_off(self):
+        self._map("f1", "awaiting_review")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup()
+        self.assertTrue(s.start())
+        self.assertTrue(_wait_stopped(s), "an armed runner with nothing mechanical to do must stop")
+        self.assertFalse(s.armed())
+        self.assertTrue(s.stopped_because["auto"])
+        self.assertEqual(s.stopped_because["left"], {"review": 1, "mask_qc": 0, "failed": 0})
+        self.assertTrue(any(k == "auto_deactivated" for k, _d in self.events))
+
+    def test_it_does_the_mechanical_work_first(self):
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup()
+        s.start()
+        self.assertTrue(_wait_stopped(s))
+        self.assertEqual(len(self.scans), 1, "the scan runs, THEN it switches off")
+
+    def test_work_that_arrives_after_the_idle_tick_keeps_it_on(self):
+        """A review sent to render between the tick and the decision is new work."""
+        import threading
+        self._map("f1", "ready_for_pass_2")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup()
+        self.assertFalse(s._finish_if_drained(threading.current_thread()))
+        self.assertFalse(s._stop.is_set())
+
+    def test_activate_after_it_switched_off_starts_afresh(self):
+        self._map("f1", "awaiting_review")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup()
+        s.start()
+        self.assertTrue(_wait_stopped(s))
+        self._map("f2", "unscanned")
+        wl = s.load_list()
+        worklist.add(wl, "/Media/b.mkv", "PG")
+        wl["items"][-1]["fingerprint"] = "f2"
+        s.save_list(wl)
+        self.assertTrue(s.start())
+        self.assertTrue(_wait_stopped(s))
+        self.assertEqual(len(self.scans), 1)
+        self.assertIsNotNone(s.stopped_because)
+
+    def test_activate_while_stopping_rearms_the_running_worker(self):
+        """Deactivate, then Activate before the step finished: it used to be ignored."""
+        s = self._sup()
+
+        class _Alive(object):
+            def is_alive(self):
+                return True
+        s._thread = _Alive()
+        s._stop.set()
+        self.assertTrue(s.start())
+        self.assertFalse(s._stop.is_set())
+        self.assertTrue(s.armed())
+
+    def test_a_rearm_mid_pass_takes_the_lease_back_and_keeps_it(self):
+        s = self._sup(lease_renew_seconds=3600)
+        s._lease_active, s._lease_why = True, "Pass 1 on a.mkv"
+        s._rearm_lease()
+        self.assertEqual(self.leases[-1], ("take", "Pass 1 on a.mkv"))
+        self.assertIsNotNone(s._lease_stop, "and a renewer keeps it")
+        s._end_lease("Pass 1 finished")
+        self.assertIsNone(s._lease_stop)
+        self.assertEqual(self.leases[-1], ("release", "Pass 1 finished"))
+
+    def test_what_is_left_for_people_is_counted(self):
+        wl = worklist.new_list()
+        for path, fp in (("/a", "f1"), ("/b", "f2"), ("/c", None)):
+            worklist.add(wl, path, "PG")
+            wl["items"][-1]["fingerprint"] = fp
+        wl["items"][2]["failed"] = "extract failed"
+        maps = {"f1": {"state": "awaiting_review"}, "f2": {"state": "awaiting_mask_qc"}}
+        self.assertEqual(runners.waiting_on_people(wl, maps), {"review": 1, "mask_qc": 1, "failed": 1})
+
+
 class Pass2Tests(Harness):
     def _ready_map(self, fp="f1"):
         m = {"id": "m0", "category": "nudity", "label": "X", "start_frame": 10, "end_frame": 20,
@@ -564,7 +653,7 @@ class ThreadTests(Harness):
     def test_start_is_idempotent_and_stop_joins(self):
         self._map("f1", "awaiting_review")
         self._queue(("/Media/a.mkv", "f1", "PG"))
-        s = self._sup()
+        s = self._sup(auto_stop=False)        # idle on purpose: the test is about a LIVE worker
         self.assertTrue(s.start())
         self.assertFalse(s.start(), "a second start must not spawn a second worker")
         self.assertTrue(s.running())

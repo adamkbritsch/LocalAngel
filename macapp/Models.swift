@@ -193,8 +193,18 @@ struct EventDTO: Decodable, Identifiable {
     var id: String { "\(at ?? 0)-\(kind ?? "")" }
 }
 
+/// Why the pipeline is off when it switched itself off (runners auto_stop, 2026-10-07): everything
+/// it could do on its own is done, and `left` counts what is waiting on a person.
+struct StoppedDTO: Decodable {
+    var auto: Bool?
+    var why: String?
+    var left: [String: Int]?
+    var at: Double?
+}
+
 struct AutomationDTO: Decodable {
     var running: Bool?
+    var stopped: StoppedDTO?
     /// ARMED: running and not asked to stop. Visionary keys its yield on this.
     var enabled: Bool?
     var lease: LeaseDTO?
