@@ -251,5 +251,63 @@ class SidecarFetchTests(unittest.TestCase):
         self.assertEqual(got, [])
         self.assertIn("421", why)
 
+class DownloadResumeTests(unittest.TestCase):
+    """2026-10-07: a restarted app truncated a finished 47 GB download and fetched it again."""
+
+    def _ftp(self, data, rests):
+        class _F(object):
+            def sendcmd(self, cmd):
+                if cmd.startswith("SIZE"):
+                    return "213 %d" % len(data)
+                return "200"
+
+            def size(self, path):
+                return len(data)
+
+            def retrbinary(self, cmd, cb, blocksize=8192, rest=None):
+                rests.append(rest)
+                cb(data[int(rest or 0):])
+
+            def voidcmd(self, cmd):
+                return "200"
+
+            def quit(self):
+                pass
+        return _F()
+
+    def _run(self, data, have):
+        d = tempfile.mkdtemp()
+        local = os.path.join(d, "film.mkv")
+        if have is not None:
+            with open(local, "wb") as f:
+                f.write(have)
+        rests = []
+        real = (transfer.connect, transfer.remote_size)
+        transfer.connect = lambda timeout=None: self._ftp(data, rests)
+        transfer.remote_size = lambda ftp, path: len(data)
+        try:
+            ok, path, why = transfer.download("/M/film.mkv", d)
+        finally:
+            transfer.connect, transfer.remote_size = real
+        with open(local, "rb") as f:
+            return ok, f.read(), rests, why
+
+    def test_a_complete_file_is_not_fetched_again(self):
+        ok, got, rests, why = self._run(b"x" * 100, b"x" * 100)
+        self.assertTrue(ok)
+        self.assertEqual(rests, [])
+        self.assertIn("already downloaded", why)
+
+    def test_a_partial_file_continues_from_its_last_byte(self):
+        data = bytes(range(256)) * 4
+        ok, got, rests, why = self._run(data, data[:300])
+        self.assertTrue(ok)
+        self.assertEqual(got, data)
+        self.assertEqual(rests, [300])
+
+    def test_a_longer_local_file_starts_over(self):
+        ok, got, rests, _why = self._run(b"abc", b"abcdef")
+        self.assertEqual((ok, got, rests), (True, b"abc", [None]))
+
 if __name__ == "__main__":
     unittest.main()

@@ -170,19 +170,19 @@ struct HeaderBar: View {
     private var activateHelp: String {
         let here = store.visionaryHere
         if store.isArmed {
-            if !here { return "Working the queue. Deactivating stops after the current step." }
+            if !here { return "Working the queue. Deactivating stops the work now; Activate continues from where it stopped." }
             if store.settings.yield_to_visionary == false {
-                return "Working the queue, sharing the machine with Visionary (Pause Visionary is off in Settings). Deactivating stops after the current step."
+                return "Working the queue, sharing the machine with Visionary (Pause Visionary is off in Settings). Deactivating stops the work now; Activate continues from where it stopped."
             }
             if store.visionaryPaused {
-                return "Working the queue, with Visionary paused while it does. Deactivating hands Visionary back at once and stops after the current step."
+                return "Working the queue, with Visionary paused while it does. Deactivating stops the work and hands Visionary back at once; Activate continues from where it stopped."
             }
-            return "Working the queue. Visionary is not paused right now. Deactivating stops after the current step."
+            return "Working the queue. Visionary is not paused right now. Deactivating stops the work now; Activate continues from where it stopped."
         }
         if store.isRunning {
             return here
-                ? "Deactivated: finishing the current step, then stopping. Visionary is no longer held. Activate again to keep going."
-                : "Deactivated: finishing the current step, then stopping. Activate again to keep going."
+                ? "Deactivated: stopping the work in progress. Activate continues from where it stopped."
+                : "Deactivated: stopping the work in progress. Activate continues from where it stopped."
         }
         if store.automation.stopped?.auto == true && (store.automation.waiting ?? 0) == 0 {
             return "Switched itself off: everything it can do on its own is done, and what is left needs you. Send to render starts it again by itself."

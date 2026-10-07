@@ -314,6 +314,11 @@ def download(remote_path, local_dir, timeout=None, on_progress=None, abort=None,
     file, and an unverified short download surfaces much later as a corrupt decode — Visionary shipped
     an episode that way before this check existed.
 
+    IT CONTINUES WHERE IT STOPPED (user-dictated 2026-10-07: a restarted app re-downloaded a 47 GB
+    film it already had, from byte 0). A local file already at the remote size is not fetched again;
+    a shorter one is APPENDED to from its last byte with FTP REST. A server that refuses REST, or a
+    local file LONGER than the remote, starts over — the size verify at the end is the same either way.
+
     `limit` is a callable giving the current cap in bytes/s or None (streamgate.StreamLimiter)."""
     os.makedirs(local_dir, exist_ok=True)
     local = os.path.join(local_dir, os.path.basename(remote_path))
@@ -323,26 +328,43 @@ def download(remote_path, local_dir, timeout=None, on_progress=None, abort=None,
         return False, local, "FTP connect/login failed: %s" % e
     try:
         total = remote_size(ftp, remote_path)
-        done = [0]
+        have = os.path.getsize(local) if os.path.isfile(local) else 0
+        if total is not None and have == total:
+            if on_progress and total:
+                on_progress(total, total)
+            return True, local, "already downloaded: %d bytes (size-verified)" % have
+        offset = have if (total is not None and 0 < have < total) else 0
+        done = [offset]
         pacer = Pacer(limit)
-        with open(local, "wb") as f:
-            def _write(block):
-                if abort is not None and abort.is_set():
-                    raise _Aborted()
-                f.write(block)
-                done[0] += len(block)
-                if on_progress and total:
-                    on_progress(done[0], total)
-                pacer.after(len(block))
-            ftp.retrbinary("RETR " + remote_path, _write)
+
+        def _pull(rest):
+            with open(local, "ab" if rest else "wb") as f:
+                def _write(block):
+                    if abort is not None and abort.is_set():
+                        raise _Aborted()
+                    f.write(block)
+                    done[0] += len(block)
+                    if on_progress and total:
+                        on_progress(done[0], total)
+                    pacer.after(len(block))
+                ftp.retrbinary("RETR " + remote_path, _write, rest=rest or None)
+        try:
+            _pull(offset)
+        except ftplib.error_perm as e:
+            if not offset:
+                raise
+            # REST refused: start over rather than append to the wrong place.
+            done[0] = 0
+            _pull(0)
         lsz = os.path.getsize(local)
         if total is None:
             return False, local, "size unverifiable (SIZE failed); got %d bytes — rejecting" % lsz
         if total != lsz:
             return False, local, "PARTIAL download: remote %d != local %d bytes" % (total, lsz)
-        return True, local, "downloaded %d bytes (size-verified)" % lsz
+        how = " (continued from %d bytes)" % offset if offset else ""
+        return True, local, "downloaded %d bytes (size-verified)%s" % (lsz, how)
     except _Aborted:
-        return False, local, "aborted mid-download"
+        return False, local, "aborted mid-download (kept %d bytes to continue from)" % done[0]
     except ftplib.all_errors as e:
         return False, local, "download failed: %s" % e
     finally:

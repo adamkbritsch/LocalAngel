@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     var window: NSWindow!
     var engine: Process?
+    var quitItem: NSMenuItem?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         startEngine()
@@ -166,8 +167,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
            ev.attributeDescriptor(forKeyword: why) != nil {
             return .terminateNow
         }
+        // QUITS FOR REAL when the pipeline is off (user-dictated 2026-10-07: "the app should be able
+        // to fully close if the pipeline is deactivated"). While it is working, Quit still hides to
+        // the Dock, so a stray Cmd-Q cannot kill a scan; Deactivate first and Quit closes everything.
+        if !PipelineStatus.working {
+            stopEngine()
+            return .terminateNow
+        }
         window?.miniaturize(nil)
         return .terminateCancel
+    }
+
+    /// The engine is a child of the app but does not die with it on its own — a quit app used to
+    /// leave its server running. Terminate, give it a moment, then make sure.
+    private func stopEngine() {
+        if let p = engine, p.isRunning {
+            p.terminate()
+            let deadline = Date().addingTimeInterval(3)
+            while p.isRunning && Date() < deadline { usleep(50_000) }
+            if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+        }
+        let pkill = Process()
+        pkill.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+        pkill.arguments = ["-f", "-i", "expurgate.*dashboard/server[.]py"]
+        try? pkill.run()
+        pkill.waitUntilExit()
+    }
+
+    /// The Quit item says what it will do: quit when the pipeline is off, hide while it works.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if let item = quitItem {
+            item.title = PipelineStatus.working ? "Close to Dock" : "Quit Expurgate"
+        }
     }
 
     /// The window first, as Visionary's openSettings does: the app lives minimised, and a popover
@@ -197,8 +228,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         appMenu.addItem(withTitle: "Settings\u{2026}", action: #selector(openSettings),
                         keyEquivalent: ",").target = self
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Close to Dock", action: #selector(NSApplication.terminate(_:)),
+        quitItem = appMenu.addItem(withTitle: "Quit Expurgate", action: #selector(NSApplication.terminate(_:)),
                         keyEquivalent: "q")
+        appMenu.delegate = self
         appItem.submenu = appMenu
         main.addItem(appItem)
 

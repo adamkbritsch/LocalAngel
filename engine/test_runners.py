@@ -762,6 +762,44 @@ class ThreadTests(Harness):
         self.assertTrue(any(k == "reconciled" for k, _d in self.events))
 
 
+class DeactivateStopsTheWorkTests(Harness):
+    """User-dictated 2026-10-07: "the deactivate should ACTUALLY deactivate the pipeline", and
+    "it should continue where it left off when re-activated"."""
+
+    def test_deactivate_cancels_the_pass_in_flight_and_keeps_the_source(self):
+        import cancel
+        import threading
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s, seen = None, {}
+
+        def scan(local, tier, abort=None):
+            t = threading.Thread(target=s.disarm)
+            t.start()
+            t.join(5)
+            seen["stopped"] = cancel.stopped(abort)
+            return None, {"cancelled": True, "error": cancel.REASON}
+        s = self._sup(scan=scan)
+        s.tick()
+        self.assertTrue(seen["stopped"], "the pass's token was set at once")
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "scratch", "in", "a.mkv")),
+                        "a paused film keeps its 47 GB source")
+        self.assertTrue(any(k == "paused" for k, _d in self.events))
+
+    def test_a_removed_film_still_loses_its_source(self):
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = None
+
+        def scan(local, tier, abort=None):
+            wl = s.load_list()
+            wl["items"] = []
+            s.save_list(wl)
+            return None, {"error": "x"}
+        s = self._sup(scan=scan)
+        s.tick()
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "scratch", "in", "a.mkv")))
+
 if __name__ == "__main__":
     unittest.main()
 

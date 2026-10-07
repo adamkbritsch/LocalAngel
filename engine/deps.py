@@ -21,7 +21,7 @@ REQUIREMENTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "require
 PYTHON = "/usr/bin/python3"
 # The modules a scan imports that need a dependency from ENGINE_SITE. Checked under the real
 # production flags by preflight and by test_isolation.
-SCAN_MODULES = ("pass1", "train_probe", "train_veto", "linearhead", "cast", "propose", "subtitles", "pgs")
+SCAN_MODULES = ("pass1", "train_probe", "train_veto", "linearhead", "cast", "propose", "subtitles", "pgs", "resume")
 
 
 def activate(site=ENGINE_SITE):

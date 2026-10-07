@@ -8,6 +8,7 @@ Markers: PROGRESS <done>/<total>, DETECTIONS <path>, ERR <reason>.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -107,10 +108,59 @@ def main(argv=None):
     except ValueError:
         print("ERR --tile-grid must look like 3x3, got %r" % a.tile_grid, flush=True)
         return 1
+    # IT CONTINUES WHERE IT STOPPED (user-dictated 2026-10-07: "it should continue where it left off
+    # when re-activated, not at the beginning of the step"). Every finished frame is appended to a
+    # checkpoint beside the output; a run started again with the SAME frames and settings replays it and
+    # carries on from the next frame. Detection is the long stage — 2 h 42 min on Drive (2011) — so a
+    # deactivate or a crash an hour in costs a frame, not an hour.
+    ckpt = a.out + ".progress.jsonl"
+    header = {"stride": a.stride, "size": a.size, "total": total, "persons": bool(use_persons),
+              "tiles": bool(use_tiles), "grid": [tcols, trows], "tile_size": a.tile_size or a.size,
+              "person_limit": a.person_limit, "person_pad": a.person_pad,
+              "names": hashlib.sha1("\n".join(os.path.basename(p) for _f, p in names)
+                                    .encode("utf-8")).hexdigest()}
+    replay = []
+    try:
+        with open(ckpt) as f:
+            lines = f.read().splitlines()
+        if lines and json.loads(lines[0]).get("header") == header:
+            for line in lines[1:]:
+                try:
+                    replay.append(json.loads(line))
+                except ValueError:
+                    break                        # a line cut off by the kill: everything before it holds
+    except (OSError, ValueError):
+        replay = []
+    tmp = ckpt + ".tmp"
+    with open(tmp, "w") as f:                    # rewritten with only the lines that parsed
+        f.write(json.dumps({"header": header}) + "\n")
+        for rec in replay:
+            f.write(json.dumps(rec) + "\n")
+    os.replace(tmp, ckpt)
+    done_k = set()
+    for rec in replay:
+        done_k.add(int(rec["k"]))
+        out.extend(rec["out"])
+        people_rows.extend(rec["people"])
+        face_rows.extend(rec["faces"])
+        crops_run += rec["crops"]
+        people_seen += rec["people_n"]
+        missing_detail += rec["missing"]
+        tiles_run += rec["tiles"]
+        tiled_frames += rec["tiled"]
+        face_suppressed += rec["fs"]
+    if done_k:
+        print("RESUMED %d/%d" % (len(done_k), total), flush=True)
+        print("PROGRESS %d/%d" % (len(done_k), total), flush=True)
+    ck = open(ckpt, "a")
     for k, (_pts, path) in enumerate(names):
+        if k in done_k:
+            continue
         # The ORDINAL is authoritative for the source frame index, not the filename — the
         # -frame_pts value is written in the filter graph's output timebase, which varies.
         source_frame = k * a.stride
+        f_people, f_faces = [], []
+        d_crops = d_people = d_missing = d_tiles = d_tiled = d_fs = 0
         # Both tiers read the SAME image, because a merge needs one pixel space and because the
         # whole-frame pass is no worse from the detail frame: NudeNet letterboxes to 640 either way.
         detail_path = os.path.join(a.detail, os.path.basename(path)) if use_persons else None
@@ -118,10 +168,11 @@ def main(argv=None):
             img = cv2.imread(detail_path)
         else:
             if detail_path:
-                missing_detail += 1
+                d_missing = 1
             detail_path = None
             img = cv2.imread(path)
         if img is None:
+            missing_detail += d_missing
             continue
         h, w = img.shape[:2]
         found = dn.detect(sess, img, nl.ORDER, nl.score_floor, a.size,
@@ -129,17 +180,17 @@ def main(argv=None):
         if detail_path:
             cgimg = vp.cgimage_from_file(detail_path)
             people = vp.detect_people(cgimg) if cgimg is not None else []
-            people_seen += len(people)
+            d_people = len(people)
             for (px, py, pw, ph, pc) in people:
-                people_rows.append([source_frame, round(px, 5), round(py, 5), round(pw, 5),
-                                    round(ph, 5), round(pc, 3)])
+                f_people.append([source_frame, round(px, 5), round(py, 5), round(pw, 5),
+                                 round(ph, 5), round(pc, 3)])
             for (fx, fy, fw, fh, fc) in (vp.detect_faces(cgimg) if cgimg is not None else []):
-                face_rows.append([source_frame, round(fx, 5), round(fy, 5), round(fw, 5),
-                                  round(fh, 5), round(fc, 3)])
+                f_faces.append([source_frame, round(fx, 5), round(fy, 5), round(fw, 5),
+                                round(fh, 5), round(fc, 3)])
             crop_dets, ran = pp.detect_persons(
                 sess, img, people, dn.detect, vp.crop_pixels, nl.ORDER, nl.score_floor, a.size,
                 pad=a.person_pad, limit=a.person_limit, exclusive_group=nl.exclusive_group)
-            crops_run += ran
+            d_crops = ran
             # Merge in PIXELS, then suppress across tiers: a crop can return FEMALE_BREAST_EXPOSED
             # over a region the whole frame called COVERED, and only a cross-tier pass sees the pair.
             found = pp.merge_tiers(found, crop_dets)
@@ -153,18 +204,18 @@ def main(argv=None):
                 tile_dets, tran = tl.detect_tiles(
                     sess, img, dn.detect, nl.ORDER, nl.score_floor, a.tile_size or a.size,
                     cols=tcols, rows=trows, exclusive_group=nl.exclusive_group)
-                tiles_run += tran
-                tiled_frames += 1
+                d_tiles, d_tiled = tran, 1
                 faces = [d["box"] for d in found + tile_dets if d["class"] in tl.FACE_LABELS]
                 tile_dets, gone = tl.suppress_on_faces(tile_dets, faces)
-                face_suppressed += gone
+                d_fs = gone
                 found = pp.merge_tiers(found, tile_dets, tier="tile")
             found = dn.suppress_exclusive(found, nl.exclusive_group)
         else:
             found = [dict(d, tier="frame") for d in found]
+        f_out = []
         for d in found:
             bx, by, bw, bh = d["box"]
-            out.append({
+            f_out.append({
                 "frame": source_frame,
                 "label": d["class"],
                 "score": d["score"],
@@ -173,13 +224,31 @@ def main(argv=None):
                 # is the only place that knows the letterbox geometry.
                 "box": [bx / float(w), by / float(h), bw / float(w), bh / float(h)],
             })
+        out.extend(f_out)
+        people_rows.extend(f_people)
+        face_rows.extend(f_faces)
+        crops_run += d_crops
+        people_seen += d_people
+        missing_detail += d_missing
+        tiles_run += d_tiles
+        tiled_frames += d_tiled
+        face_suppressed += d_fs
+        ck.write(json.dumps({"k": k, "out": f_out, "people": f_people, "faces": f_faces,
+                             "crops": d_crops, "people_n": d_people, "missing": d_missing,
+                             "tiles": d_tiles, "tiled": d_tiled, "fs": d_fs}) + "\n")
+        ck.flush()
         if a.progress_every and (k + 1) % a.progress_every == 0:
             print("PROGRESS %d/%d" % (k + 1, total), flush=True)
+    ck.close()
     if missing_detail:
         print("WARN %d of %d sampled frames had no detail frame — the person tier did not run on "
               "them" % (missing_detail, total), flush=True)
 
-    with open(a.out, "w") as f:
+    out.sort(key=lambda d: d["frame"])
+    people_rows.sort(key=lambda r: r[0])
+    face_rows.sort(key=lambda r: r[0])
+    # ATOMIC: a kill mid-write used to leave a truncated detections.json that looked like a file.
+    with open(a.out + ".part", "w") as f:
         json.dump({"stride": a.stride, "size": a.size, "frames": total,
                    "seconds": round(time.time() - t0, 2),
                    "tiers": {"persons": bool(use_persons), "crops": crops_run,
@@ -190,6 +259,11 @@ def main(argv=None):
                              "tile_size": a.tile_size or a.size,
                              "by_tier": pp.tier_counts(out)},
                    "detections": out, "people": people_rows, "faces": face_rows}, f)
+    os.replace(a.out + ".part", a.out)
+    try:
+        os.unlink(ckpt)                          # the output is whole; the checkpoint has done its job
+    except OSError:
+        pass
     print("PROGRESS %d/%d" % (total, total), flush=True)
     print("DETECTIONS %s" % a.out, flush=True)
     return 0

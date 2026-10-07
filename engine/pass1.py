@@ -34,6 +34,7 @@ import moments as moments_mod
 import probe
 import procs
 import progress
+import resume
 import segmap
 import shots as shots_mod
 import subtitles
@@ -59,6 +60,70 @@ def _cancelled():
 
 def _say(msg):
     print(msg, flush=True)
+
+
+def _extract_on_disk(fdir, ddir, proxy, wav, cuts_file, crop_file, stride, rate, tb, vs, total_frames,
+                     need_wav, probe_json):
+    """(ok, why). Is a COMPLETE extraction for this file already on disk? The same coverage and
+    numbering checks the scan applies to a fresh one, plus the side outputs a kill mid-decode leaves
+    broken: the proxy must be readable at the film's length, the WAV long enough."""
+    try:
+        if not os.path.isdir(fdir):
+            return False, "no frames"
+        sampled = frames_mod.sampled_frames(fdir, stride)
+        if len(sampled) != frames_mod.expected_samples(total_frames, stride):
+            return False, "frames incomplete"
+        consistent, cwhy = frames_mod.sample_consistency(fdir, stride, rate, tb,
+                                                         start_time=vs.get("start_time"))
+        if not consistent:
+            return False, cwhy
+        if ddir and len([n for n in os.listdir(ddir) if n.endswith(".jpg")]) != len(sampled):
+            return False, "detail frames incomplete"
+        for path in (cuts_file, crop_file, proxy):
+            if not (os.path.exists(path) and os.path.getsize(path) > 0):
+                return False, "missing %s" % os.path.basename(path)
+        film_s = timing.frames_to_seconds(total_frames, rate) or 0.0
+        pj = probe.probe(proxy)
+        pdur = float(((pj or {}).get("format") or {}).get("duration") or 0)
+        if not film_s or abs(pdur - film_s) > 3.0:
+            return False, "proxy unreadable or short (%.1fs of %.1fs)" % (pdur, film_s)
+        if need_wav:
+            if not os.path.exists(wav) or os.path.getsize(wav) < (film_s - 3.0) * 32000:
+                return False, "audio incomplete"
+        return True, "complete"
+    except Exception as e:  # noqa: BLE001 — anything odd means "extract again", never a crash
+        return False, "%s: %s" % (type(e).__name__, e)
+
+
+def _transcript_on_disk(tpath, wav):
+    """A whisper transcript of THIS wav: newer than it, readable, and DTW-timed."""
+    try:
+        if not (os.path.exists(tpath) and os.path.exists(wav)):
+            return False
+        if os.path.getmtime(tpath) < os.path.getmtime(wav):
+            return False
+        with open(tpath) as f:
+            doc = json.load(f)
+        ok, _why = asr.require_dtw(asr.parse_tokens(doc))
+        return bool(ok)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _detections_on_disk(djson, stride, frames, persons, size):
+    """A finished detection of these frames with these settings (the worker writes it atomically)."""
+    try:
+        with open(djson) as f:
+            doc = json.load(f)
+        if int(doc.get("stride") or 0) != int(stride) or int(doc.get("frames") or 0) != int(frames):
+            return False
+        if bool((doc.get("tiers") or {}).get("persons")) != bool(persons):
+            return False
+        if size and int(doc.get("size") or 0) != int(size):
+            return False
+        return isinstance(doc.get("detections"), list)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=False,
@@ -147,14 +212,36 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     cuts_file = os.path.join(out_dir, "cuts.txt")
     crop_file = os.path.join(out_dir, "crop.txt")
     progress.step("extract")
-    ok, why = frames_mod.extract(source, fdir, proxy, wav, rate, hdr, stride=stride,
-                                 audio_index=aidx or 0, with_audio=aidx is not None,
-                                 cuts_file=cuts_file, crop_file=crop_file,
-                                 pix_fmt=vs.get("pix_fmt"), detail_dir=ddir, abort=abort)
-    if cancel.stopped(abort):
-        return _cancelled()
-    if not ok:
-        return None, {"error": why}
+    # RESUME (user-dictated 2026-10-07): a finished extraction for this exact file and these settings
+    # is not decoded again — 14 minutes on Drive (2011). A folder from before stages.json existed is
+    # adopted when its output passes the same coverage checks below plus a readable proxy and WAV.
+    params_x = {"stride": stride, "persons": bool(persons), "hdr": bool(hdr), "audio_index": aidx,
+                "total_frames": total_frames, "size": size}
+    reuse_x = resume.reusable(out_dir, fp, "extract", params_x)
+    if not reuse_x:
+        okx, whyx = _extract_on_disk(fdir, ddir, proxy, wav, cuts_file, crop_file, stride, rate, tb,
+                                     vs, total_frames, aidx is not None, j)
+        if okx:
+            resume.done(out_dir, fp, "extract", params_x, adopted=True)
+            reuse_x = True
+    if reuse_x:
+        _say("extract: reusing the finished extraction from an earlier run")
+        ok, why = True, "reused"
+    else:
+        resume.forget(out_dir, "extract")
+        ok, why = frames_mod.extract(source, fdir, proxy, wav, rate, hdr, stride=stride,
+                                     audio_index=aidx or 0, with_audio=aidx is not None,
+                                     cuts_file=cuts_file, crop_file=crop_file,
+                                     pix_fmt=vs.get("pix_fmt"), detail_dir=ddir, abort=abort)
+        if cancel.stopped(abort):
+            return _cancelled()
+        if not ok:
+            return None, {"error": why}
+        # A fresh extraction makes any half-finished detection checkpoint meaningless.
+        try:
+            os.unlink(os.path.join(out_dir, "detections.json.progress.jsonl"))
+        except OSError:
+            pass
     consistent, cwhy = frames_mod.sample_consistency(fdir, stride, rate, tb,
                                                      start_time=vs.get("start_time"))
     if not consistent:
@@ -181,6 +268,9 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         _say("extract: WARNING %d detail frames against %d sampled — the person tier can only run on "
              "the ones that exist" % (ndetail, len(sampled)))
     report["stages"]["extract"]["detail_frames"] = ndetail
+    report["stages"]["extract"]["reused"] = bool(reuse_x)
+    if not reuse_x:
+        resume.done(out_dir, fp, "extract", params_x)
     _say("extract: %d frames%s in %.0fs (%s)"
          % (len(sampled), " + %d detail" % ndetail if ddir else "", time.time() - t0, cwhy))
 
@@ -232,7 +322,21 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     raw_doc = None
     if not skip_asr and aidx is not None and os.path.exists(wav):
         t0, _load0 = time.time(), batch.load_average()
-        words0, why = asr.transcribe(wav, os.path.join(out_dir, "transcript"), abort=abort)
+        params_t = {"model": os.path.basename(asr.DEFAULT_MODEL), "audio_index": aidx}
+        tpath = os.path.join(out_dir, "transcript.json")
+        reuse_t = resume.reusable(out_dir, fp, "transcribe", params_t) and os.path.exists(tpath)
+        if not reuse_t and _transcript_on_disk(tpath, wav):
+            resume.done(out_dir, fp, "transcribe", params_t, adopted=True)
+            reuse_t = True
+        if reuse_t:
+            with open(tpath) as f:
+                words0, _d = asr.words_from_doc(json.load(f))
+            why = "reused the transcript from an earlier run"
+        else:
+            resume.forget(out_dir, "transcribe")
+            words0, why = asr.transcribe(wav, os.path.join(out_dir, "transcript"), abort=abort)
+            if words0 is not None:
+                resume.done(out_dir, fp, "transcribe", params_t)
         if cancel.stopped(abort):
             return _cancelled()
         if words0 is None:
@@ -264,14 +368,24 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     custom = os.path.join(out_dir, "subs", "custom_words.json")
     os.makedirs(os.path.dirname(custom), exist_ok=True)
     subtitles.save_json(custom, sorted(lx.index))
-    cues, sub_report = subtitles.read_all(
-        source, j.get("streams") or [], out_dir, versions.FFMPEG,
-        ocr=lambda m, o, c, cb, ab: worker.run_ocr(m, o, c, on_progress=cb, abort=ab),
-        custom_words=custom, run=lambda argv, ab: procs.run_capture(argv, abort=ab),
-        abort=abort, say=_say,
-        on_progress=lambda d, t: progress.progress("subtitles", d, t, "subtitle lines"))
-    if cancel.stopped(abort):
-        return _cancelled()
+    params_s = {"tracks": [[t["index"], t["codec"], t["role"]]
+                           for t in subtitles.pick_tracks(j.get("streams") or [])]}
+    cached = subtitles.load(out_dir) if resume.reusable(out_dir, fp, "subtitles", params_s) else None
+    if cached and isinstance(cached.get("cues"), list):
+        cues, sub_report = cached["cues"], dict(cached.get("report") or {}, reused=True)
+        _say("subtitles: reusing %d subtitle line(s) read by an earlier run" % len(cues))
+    else:
+        resume.forget(out_dir, "subtitles")
+        cues, sub_report = subtitles.read_all(
+            source, j.get("streams") or [], out_dir, versions.FFMPEG,
+            ocr=lambda m, o, c, cb, ab: worker.run_ocr(m, o, c, on_progress=cb, abort=ab),
+            custom_words=custom, run=lambda argv, ab: procs.run_capture(argv, abort=ab),
+            abort=abort, say=_say,
+            on_progress=lambda d, t: progress.progress("subtitles", d, t, "subtitle lines"))
+        if cancel.stopped(abort):
+            return _cancelled()
+        subtitles.save(out_dir, {"schema": 1, "tier": tier, "report": sub_report, "cues": cues})
+        resume.done(out_dir, fp, "subtitles", params_s)
     language = {"words": None, "xref": None, "repair": None}
     if raw_doc is not None:
         # Loops: drop the copies, KEEP a copy the subtitles carry at that moment, and hear every looped
@@ -346,13 +460,27 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             return None, {"error": "detector model unusable: %s" % why}
         t0, _load0 = time.time(), batch.load_average()
         djson = os.path.join(out_dir, "detections.json")
-        ok, why = worker.run_detect(fdir, djson, stride, size=size,
-                                    on_progress=lambda d, t: progress.progress("detect", d, t, "frames"),
-                                    detail_dir=ddir, person_limit=person_limit, abort=abort)
-        if cancel.stopped(abort):
-            return _cancelled()
-        if not ok:
-            return None, {"error": "detection failed: %s" % why}
+        params_d = {"stride": stride, "size": size, "persons": bool(ddir), "person_limit": person_limit,
+                    "frames": len(sampled)}
+        reuse_d = resume.reusable(out_dir, fp, "detect", params_d) and os.path.exists(djson)
+        if not reuse_d and _detections_on_disk(djson, stride, len(sampled), bool(ddir), size):
+            resume.done(out_dir, fp, "detect", params_d, adopted=True)
+            reuse_d = True
+        if reuse_d:
+            _say("detect: reusing the finished detection from an earlier run")
+            ok, why = True, "reused"
+        else:
+            # NOT forgotten-and-restarted: the worker continues from its own per-frame checkpoint
+            # (worker/lib/run_detect.py), so a deactivate an hour in costs a frame, not an hour.
+            resume.forget(out_dir, "detect")
+            ok, why = worker.run_detect(fdir, djson, stride, size=size,
+                                        on_progress=lambda d, t: progress.progress("detect", d, t, "frames"),
+                                        detail_dir=ddir, person_limit=person_limit, abort=abort)
+            if cancel.stopped(abort):
+                return _cancelled()
+            if not ok:
+                return None, {"error": "detection failed: %s" % why}
+            resume.done(out_dir, fp, "detect", params_d)
         with open(djson) as f:
             doc = json.load(f)
         dets = [(d["frame"], d["label"], d["score"],

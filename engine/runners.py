@@ -152,6 +152,11 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
         is."""
     import segmap as segmap_mod
 
+    def _still_listed(source):
+        wl, _why = worklist.load(worklist.list_path(state_dir))
+        name = os.path.basename(source)
+        return any(os.path.basename(i.get("remote_path") or "") == name for i in (wl.get("items") or []))
+
     def _film_dir(source):
         stem = os.path.splitext(os.path.basename(source))[0]
         return os.path.join(scratch, "pass1", stem or "film")
@@ -197,12 +202,11 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
         import pass1
         sm, report = pass1.run(source, out_dir=_film_dir(source), tier=tier, abort=abort)
         if (report or {}).get("cancelled"):
-            # THE FRAMES GO WITH IT, and nothing else would ever take them. `_cleanup_source`
-            # deletes the downloaded film and only that; the extracted frames are deleted by no
-            # one, because every other path through here ends with a review that needs them. A
-            # cancelled 48-minute episode leaves 5,835 sampled frames plus 5,835 full-resolution
-            # detail frames — about a gigabyte — for a film nobody asked for.
-            shutil.rmtree(_film_dir(source), ignore_errors=True)
+            # A REMOVED film's frames go with it — nothing else would ever take them (a cancelled
+            # 48-minute episode leaves about a gigabyte). A film still QUEUED was paused by Deactivate
+            # and keeps every byte: its next scan continues from them (resume.py, 2026-10-07).
+            if not _still_listed(source):
+                shutil.rmtree(_film_dir(source), ignore_errors=True)
             return None, report
         if sm is not None:
             segmap_mod.save(sm, segmap_mod.map_path(os.path.join(state_dir, "maps"),
@@ -756,8 +760,14 @@ class Supervisor(object):
             progress.deactivate()
             self._save_pipes()
             stop_lease()
+            # PAUSED, NOT FINISHED: Deactivate stopped this pass and the film is still queued — the
+            # source stays so Activate continues instead of downloading it again (2026-10-07).
+            paused = cancel.stopped(token) and self._still_queued(path)
             cancel.release(path)
-            self._cleanup_source(item)
+            if paused:
+                self._on_event("paused", {"path": path})
+            else:
+                self._cleanup_source(item)
             self._end_lease("Pass 1 finished")
 
     def _run_pass2(self, item, maps):
@@ -853,8 +863,14 @@ class Supervisor(object):
             progress.deactivate()
             self._save_pipes()
             stop_lease()
+            # PAUSED, NOT FINISHED: Deactivate stopped this pass and the film is still queued — the
+            # source stays so Activate continues instead of downloading it again (2026-10-07).
+            paused = cancel.stopped(token) and self._still_queued(path)
             cancel.release(path)
-            self._cleanup_source(item)
+            if paused:
+                self._on_event("paused", {"path": path})
+            else:
+                self._cleanup_source(item)
             self._end_lease("Pass 2 finished")
 
     def _cleanup_source(self, item):
@@ -1017,6 +1033,14 @@ class Supervisor(object):
         back NOW rather than when that unit ends — a pass that runs on after Deactivate runs without
         holding Visionary off. The renewer is joined before the release so it cannot re-take it."""
         self._stop.set()
+        # DEACTIVATE STOPS THE WORK, NOW (user-dictated 2026-10-07: "the deactivate should ACTUALLY
+        # deactivate the pipeline"). It used to let the current pass run to its end — hours, for a
+        # scan. The pass is cancelled through its token (its child processes are killed by their
+        # watchdogs); the film stays queued with its source and its finished work, and Activate
+        # continues it from there (resume.py; the detector from its last frame).
+        cur = self.current
+        if cur and cur[1]:
+            cancel.cancel(cur[1])
         with self._lease_lock:
             if not self._stop.is_set():
                 # An Activate re-armed between the line above and this lock: it is the last word,

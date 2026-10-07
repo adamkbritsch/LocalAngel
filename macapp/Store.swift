@@ -132,6 +132,7 @@ final class AppStore: ObservableObject {
             state = try JSONDecoder().decode(StateDTO.self, from: data)
             reachable = true
             lastError = nil
+            PipelineStatus.working = state.automation?.running == true
         } catch {
             reachable = false
             lastError = error.localizedDescription
@@ -582,3 +583,13 @@ final class AppStore: ObservableObject {
         cursor = min(max(0, cursor + delta), count - 1)
     }
 }
+
+
+/// What the app delegate needs to know at Quit, written by every poll. AppDelegate holds no AppStore
+/// (it is a @StateObject inside RootView), so the one fact Quit turns on is shared here.
+enum PipelineStatus {
+    /// The runner is doing (or finishing) work. Unknown (no poll yet, engine down) reads as idle, so a
+    /// dead engine never stops the app from quitting.
+    static var working = false
+}
+

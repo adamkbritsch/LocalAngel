@@ -438,7 +438,7 @@ def status_line(automation, rows):
     for an hour alike."""
     current = automation.get("current")
     if automation.get("running") and not automation.get("enabled"):
-        return "Deactivated. Finishing the current step, then stopping."
+        return "Deactivated. Stopping the work in progress; Activate continues from where it stopped."
     if not automation.get("running"):
         if automation.get("waiting"):
             return "Off. %d film%s queued; activate the pipeline to start." % (
@@ -1154,8 +1154,8 @@ class Handler(BaseHTTPRequestHandler):
             code, payload = apply_settings(body, _SUP["supervisor"])
             self._json(payload, code)
         elif self.path.startswith("/api/automation"):
-            # Arming STARTS the supervisor; disarming stops it at the end of the current unit of
-            # work rather than mid-render, which is the same courtesy Visionary's pause extends.
+            # Arming STARTS the supervisor; disarming STOPS THE WORK NOW (2026-10-07) — the pass is
+            # cancelled and continues from where it stopped on the next Activate (resume.py).
             want = bool(body.get("enabled"))
             sup = supervisor()
             if want:
@@ -1166,7 +1166,7 @@ class Handler(BaseHTTPRequestHandler):
                 # (user-dictated 2026-10-06: Visionary pauses only while Expurgate is activated).
                 sup.disarm()
                 self._json({"ok": True, "running": sup.running(), "enabled": sup.armed(),
-                            "reason": "will stop after the current unit of work"})
+                            "reason": "stopping the work in progress; Activate continues it"})
         elif self.path.startswith("/api/library"):
             self._json(*_library_action(body))
         elif self.path.startswith("/api/bulk"):
