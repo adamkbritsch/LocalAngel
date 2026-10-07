@@ -1205,7 +1205,9 @@ def _library_action(body):
         return {"error": "need a remote path to browse"}, 400
     try:
         import transfer
-        ftp = transfer.connect()
+        # A QUICK PROBE (under transfer.LOGIN_TRIP_MIN): while the NAS is overloaded the browse is
+        # refused at once with the reason, instead of holding this request for a three-minute login.
+        ftp = transfer.connect(timeout=10)
         try:
             rows = transfer.ftp_listdir_typed(ftp, path)
         finally:
@@ -1221,6 +1223,8 @@ def _library_action(body):
     for name, size, is_dir in rows:
         if name.startswith("."):
             continue                       # ._ resource forks and dotfiles are never media
+        if is_dir and name == transfer.STAGE_DIR:
+            continue                       # uploads in flight, never a library
         if not is_dir and not name.lower().endswith(VIDEO_EXT):
             continue
         out.append({"name": name, "size": int(size or 0), "dir": bool(is_dir),

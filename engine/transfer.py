@@ -12,8 +12,12 @@ the original already lives in, which is also what Plex's edition grouping requir
 """
 
 import ftplib
+import hashlib
 import json
 import os
+import socket
+import sys
+import threading
 import time
 
 CONFIG_FILE = os.path.expanduser("~/.expurgate/config.json")
@@ -103,15 +107,244 @@ def display_name(s):
     return s
 
 
+def _under_test():
+    return "unittest" in sys.modules
+
+
 class _WireFTP(ftplib.FTP):
     """FTP that can carry a path containing real Unicode. Everything else is unchanged."""
 
     def putcmd(self, line):
         super().putcmd(to_wire(line))
 
+    def connect(self, *a, **kw):
+        # A TEST NEVER REACHES THE NAS (Visionary's rule, 2026-10-06: a stray live login from a test
+        # took 21 s and tripped its login breaker for the rest of the run). An OSError, so the code
+        # under test sees exactly an unreachable NAS. Test fakes replace the class outright.
+        if _under_test():
+            raise OSError("a test tried to reach the NAS over FTP — fake transfer._WireFTP")
+        return super().connect(*a, **kw)
 
-def connect(timeout=15):
-    """Open an FTP connection, trying each host in order."""
+
+def ftp_hosts():
+    """Hosts to try IN ORDER (see nas_hosts)."""
+    return nas_hosts()
+
+
+class NoLanRoute(ftplib.error_temp):
+    """connect(lan_only=True) found no route bound to the chosen link."""
+
+
+class NasBusy(ftplib.error_temp):
+    """The NAS answers but cannot finish a login: logins are being rationed (see the breaker)."""
+
+
+def _route_order(hosts, wait=True):
+    """[(host, local address to bind or None)] in the order to try.
+
+    When the NAS network setting's link (naslink: Ethernet first by default) reaches the NAS
+    DIRECTLY, the NAS's PROVEN LAN address goes FIRST, bound to that link (user-dictated 2026-10-07,
+    after Visionary's of 2026-09-30). Anything else — away from home, a host forced by env/config, a
+    detection error — keeps the configured order exactly."""
+    plain = [(h, None) for h in hosts]
+    if os.environ.get("EXPURGATE_NAS_FTP_HOST") or _config().get("ftp_host"):
+        return plain                                   # a forced host is Adam's call
+    try:
+        import naslink
+        route = naslink.lan_route(hosts, wait)
+    except Exception:  # noqa: BLE001 — never let link detection keep a film off the NAS
+        return plain
+    return ([route] + plain) if route else plain
+
+
+# ---- the login breaker ------------------------------------------------------------------------
+# Ported from Visionary (live 2026-10-06): a NAS that is out of memory still answers — the banner
+# comes back at once — but the LOGIN (smbftpd's password check) stalls behind the swap: USER in 1 s,
+# PASS in 138 s. Callers that gave up at their own 8-60 s and tried again left a pile of abandoned
+# password checks running on the very box they were waiting for. Expurgate's own Drive download of
+# 2026-10-07 ran straight through such a stretch (15:00-15:18, while Visionary uploaded Titanic).
+#
+# So the first patient login that times out AFTER the banner opens the breaker: logins then go ONE
+# AT A TIME, each allowed LOGIN_PATIENT, and a quick probe (a timeout under LOGIN_TRIP_MIN) is
+# refused at once with NasBusy. A login that completes healthy (LOGIN_HEALTHY) closes it; while
+# nothing logs in, one background check per back-off window finds that out. Open connections — a
+# transfer under way — are untouched.
+LOGIN_TRIP_MIN = 15
+BREAKER_BASE = 30
+BREAKER_MAX = 300
+LOGIN_HEALTHY = 10
+LOGIN_PATIENT = 180
+_LOGIN_SLOT = threading.Semaphore(1)
+_BREAKER = {"open": False, "since": None, "until": 0.0, "fails": 0, "login_secs": None,
+            "waited": None, "checking": False, "seen": 0.0}
+_BREAKER_LOCK = threading.Lock()
+
+
+def nas_busy():
+    """None while logins work; else {"since", "retry_in", "login_secs", "waited"}. No I/O."""
+    with _BREAKER_LOCK:
+        if not _BREAKER["open"]:
+            return None
+        return {"since": _BREAKER["since"], "login_secs": _BREAKER["login_secs"],
+                "waited": _BREAKER["waited"],
+                "retry_in": max(0, int(_BREAKER["until"] - time.time()))}
+
+
+def busy_text(b=None):
+    """The plain-words state of an open breaker."""
+    b = b or nas_busy()
+    if not b:
+        return ""
+    took, waited = b.get("login_secs"), b.get("waited")
+    took = ("a login took %d s" % int(took) if took else
+            "a login did not finish in %d s" % int(waited) if waited else
+            "a login did not finish in time")
+    left = int(b.get("retry_in") or 0)
+    nxt = ("next check in %d min" % (left // 60) if left >= 90 else
+           "next check in %d s" % left if left else "checking now")
+    return "NAS overloaded — %s (normally under 1 s); logging in one at a time, %s" % (took, nxt)
+
+
+def _note(text):
+    print("[transfer] %s" % text, flush=True)
+
+
+def _trip(login_secs=None, waited=None):
+    with _BREAKER_LOCK:
+        opened = not _BREAKER["open"]
+        if opened:
+            _BREAKER.update(open=True, since=time.time(), fails=0, login_secs=None, waited=None,
+                            until=time.time() + BREAKER_BASE)
+        if login_secs is not None:
+            _BREAKER["login_secs"] = login_secs
+        if waited is not None and _BREAKER["login_secs"] is None:
+            _BREAKER["waited"] = waited
+        start = not _BREAKER["checking"] and not _under_test()
+        if start:
+            _BREAKER["checking"] = True
+    if opened:
+        _note(busy_text())
+    if start:
+        threading.Thread(target=_recover, daemon=True, name="nas-login-recovery").start()
+
+
+def _observe(secs):
+    with _BREAKER_LOCK:
+        if not _BREAKER["open"]:
+            return
+        _BREAKER["seen"] = time.time()
+        if secs > LOGIN_HEALTHY:
+            _BREAKER["login_secs"] = secs
+            return
+        since = _BREAKER["since"]
+        _BREAKER.update(open=False, since=None, until=0.0, fails=0, login_secs=None, waited=None)
+    _note("NAS logins are healthy again (%.1f s) after %d min" % (
+        secs, int((time.time() - since) / 60) if since else 0))
+
+
+def _recover_once():
+    other = None
+    if not _LOGIN_SLOT.acquire(timeout=LOGIN_PATIENT):
+        secs = None
+    else:
+        t0 = time.monotonic()
+        try:
+            ftp = _open(LOGIN_PATIENT, False, login_wait=LOGIN_PATIENT, observe=False)
+            secs = time.monotonic() - t0
+            _close(ftp)
+        except NasBusy:
+            secs = None
+        except Exception as e:  # noqa: BLE001
+            secs, other = None, e
+        finally:
+            _LOGIN_SLOT.release()
+    with _BREAKER_LOCK:
+        healthy = secs is not None and secs <= LOGIN_HEALTHY
+        if healthy or other is not None:
+            _BREAKER.update(open=False, since=None, until=0.0, fails=0, login_secs=None,
+                            waited=None)
+            closed = True
+        else:
+            closed = False
+            _BREAKER["fails"] += 1
+            if secs is not None:
+                _BREAKER["login_secs"] = secs
+            _BREAKER["until"] = time.time() + min(BREAKER_BASE * 2 ** _BREAKER["fails"],
+                                                  BREAKER_MAX)
+    if closed:
+        _note("NAS logins healthy again" if healthy
+              else "NAS login check: %s — no longer treated as an overload" % describe(other))
+    return closed
+
+
+def _recover():
+    try:
+        while True:
+            with _BREAKER_LOCK:
+                if not _BREAKER["open"]:
+                    return
+                wait = _BREAKER["until"] - time.time()
+                if wait <= 0 and time.time() - _BREAKER["seen"] < BREAKER_BASE:
+                    _BREAKER["until"] = time.time() + BREAKER_BASE
+                    wait = BREAKER_BASE
+            if wait > 0:
+                time.sleep(min(wait, 30))
+                continue
+            if _recover_once():
+                return
+    finally:
+        with _BREAKER_LOCK:
+            _BREAKER["checking"] = False
+            rearm = _BREAKER["open"]
+        if rearm:
+            _ensure_recovery()
+
+
+def _ensure_recovery():
+    """True while the breaker is open — and then a recovery check is running. Never OPENS it."""
+    with _BREAKER_LOCK:
+        if not _BREAKER["open"]:
+            return False
+        start = not _BREAKER["checking"] and not _under_test()
+        if start:
+            _BREAKER["checking"] = True
+    if start:
+        threading.Thread(target=_recover, daemon=True, name="nas-login-recovery").start()
+    return True
+
+
+def _route_died(e, src):
+    """A login timeout that is the PATH failing, not the NAS stalling: an errno (the kernel gave up)
+    or a bound local address no longer on an active interface (a cable pulled after the banner)."""
+    if getattr(e, "errno", None):
+        return True
+    if not src:
+        return False
+    try:
+        import naslink
+        return not naslink.local_address_active(src)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def connect(timeout=15, lan_only=False):
+    """Open an FTP connection, trying each route in order (_route_order: the proven LAN address bound
+    to the chosen link first). `lan_only`: only that bound route — Ethernet only, which waits for the
+    cable rather than fall back. While the breaker is open, logins go one at a time with
+    LOGIN_PATIENT each, and a quick probe (timeout under LOGIN_TRIP_MIN) fails at once with NasBusy."""
+    if not _ensure_recovery():
+        return _open(timeout, lan_only)
+    if timeout < LOGIN_TRIP_MIN:
+        raise NasBusy(busy_text())
+    if not _LOGIN_SLOT.acquire(timeout=LOGIN_PATIENT):
+        raise NasBusy(busy_text())
+    try:
+        return _open(timeout, lan_only, login_wait=max(timeout, LOGIN_PATIENT))
+    finally:
+        _LOGIN_SLOT.release()
+
+
+def _open(timeout, lan_only, login_wait=None, observe=True):
     s = ftp_settings()
     hosts = nas_hosts()
     if not hosts:
@@ -119,16 +352,51 @@ def connect(timeout=15):
             "no NAS FTP host configured — copy config.example.json to ~/.expurgate/config.json "
             "(chmod 600) and set ftp_hosts, ftp_user, ftp_pass (ftp_port if not 21), or export "
             "EXPURGATE_NAS_FTP_HOST / _USER / _PASS / _PORT")
+    order = _route_order(hosts)
+    if lan_only:
+        order = [r for r in order if r[1]]
+        if not order:
+            raise NoLanRoute("no route to the NAS on the chosen link")
     errors = []
-    for host in hosts:
+    for host, src in order:
         try:
             ftp = _WireFTP()
             # latin-1 decodes ANY byte 0-255 and round-trips it exactly, so a filename carrying a
             # stray non-UTF-8 byte cannot crash a listing, and RETR/STOR still send the original
             # bytes back. The default utf-8 raises on 0xa1.
             ftp.encoding = "latin-1"
-            ftp.connect(host, s["port"], timeout=timeout)
-            ftp.login(s["user"], s["passwd"])
+            # A bound source address pins the control AND data connections to the chosen link:
+            # ftplib passes source_address to the passive data socket too, and connects it to the
+            # control connection's host rather than the PASV reply's (verified on 3.9.6 and 3.13).
+            if src:
+                ftp.connect(host, s["port"], timeout=timeout, source_address=(src, 0))
+            else:
+                ftp.connect(host, s["port"], timeout=timeout)
+            t0 = time.monotonic()
+            try:
+                if login_wait and getattr(ftp, "sock", None) is not None:
+                    ftp.sock.settimeout(login_wait)
+                ftp.login(s["user"], s["passwd"])
+                if login_wait and getattr(ftp, "sock", None) is not None:
+                    ftp.sock.settimeout(timeout)
+            except socket.timeout as e:
+                # The banner came back, so this route reaches the NAS: the stall is its own password
+                # check, and every other route leads to the same box — don't walk them.
+                _close(ftp, hard=True)
+                if (login_wait or timeout >= LOGIN_TRIP_MIN) and not _route_died(e, src):
+                    _trip(waited=time.monotonic() - t0)
+                    raise NasBusy(busy_text())
+                raise
+            if observe:
+                _observe(time.monotonic() - t0)
+            if not src:
+                # The login SUCCEEDED, so whoever answers at this address is the NAS: remember its
+                # hardware address, the proof that binds the next connection to the cable.
+                try:
+                    import naslink
+                    naslink.learn(host)
+                except Exception:  # noqa: BLE001
+                    pass
             # ASK FOR UTF-8 EXPLICITLY. ftplib only sends this when its own encoding is utf-8, and
             # ours is deliberately latin-1 — so Visionary never asked, smbftpd fell back to its
             # legacy codepage and transcoded every non-ASCII filename to GB18030 on the wire. A
@@ -139,7 +407,11 @@ def connect(timeout=15):
             except ftplib.all_errors:
                 pass
             ftp.set_pasv(True)
+            ftp.expurgate_route = ("lan" if src else
+                                   "tailscale" if _is_tailscale(host) else "configured")
             return ftp
+        except NasBusy:
+            raise
         except ftplib.all_errors as e:
             errors.append((host, e))
     # EVERY HOST'S REASON, not the last one's. Live-caught 2026-10-06: the LAN address timed out
@@ -150,6 +422,29 @@ def connect(timeout=15):
         raise errors[0][1]
     raise ftplib.error_temp("; ".join("%s: %s" % (h, describe(e)) for h, e in errors)
                             or "no FTP host reachable")
+
+
+def _is_tailscale(host):
+    try:
+        import naslink
+        return naslink.is_tailscale(host)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _close(ftp, hard=False):
+    if ftp is None:
+        return
+    try:
+        if hard:
+            ftp.close()
+        else:
+            ftp.quit()
+    except Exception:  # noqa: BLE001
+        try:
+            ftp.close()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def describe(e):
@@ -165,6 +460,17 @@ def remote_size(ftp, path):
         ftp.voidcmd("TYPE I")
         return ftp.size(path)
     except ftplib.all_errors:
+        return None
+
+
+def _size_strict(ftp, path):
+    """Size in bytes, None ONLY when the file is not there (550). Any other failure raises, so a
+    connection blip is a dropped leg rather than "nothing staged yet" — which would resend a 40 GB
+    upload from byte 0."""
+    ftp.voidcmd("TYPE I")
+    try:
+        return ftp.size(path)
+    except ftplib.error_perm:
         return None
 
 
@@ -261,11 +567,6 @@ def fetch_sidecars(remote_path, dest_dir, match, timeout=60):
             pass
 
 
-class _Aborted(Exception):
-    """Raised from the transfer callback so a blocking RETR/STOR returns at once when the run is
-    stopped, instead of finishing a 30 GB file nobody is waiting for."""
-
-
 LIMIT_POLL_SECONDS = 2   # how often a transfer asks its `limit` for the current cap (Visionary's)
 
 
@@ -307,71 +608,446 @@ class Pacer(object):
                 self._win_t, self._win_b = self._clock(), 0
 
 
-def download(remote_path, local_dir, timeout=None, on_progress=None, abort=None, limit=None):
+# ---- resumable legs (Visionary's nas_ftp.py, 2026-10-01 onward) ------------------------------
+#
+# A transfer is a sequence of resumable LEGS, one connection each. A leg that dies keeps its bytes and
+# the next resumes from exactly there (REST), so a dropped connection costs a pause, not the film. A
+# leg reads and writes 8 MiB at a time (ftplib's own retrbinary/storbinary move 8 KiB), never reads
+# past the size it was asked for, re-reads its cap and the abort flag every LIMIT_POLL_SECONDS, and
+# ENDS when the NAS network setting's link changes under it — the next leg takes the new route.
+CHUNK = 8 * 1024 * 1024
+MAX_FAILURES = 12                       # dropped legs a transfer survives before it fails
+FAIL_PAUSE_SECS = 10
+SAMPLES = 8                             # ranges read back to verify a finished transfer
+SAMPLE_SPAN = 1024 * 1024
+NOLINK_POLL_SECS = 30                   # Ethernet only with no cable / an overloaded NAS: look again
+STAGE_DIR = "_expurgate-tmp"            # at the share root: same filesystem, outside every library
+STAGE_EXT = ".part"                     # not a video extension, so nothing ever lists it as a film
+
+
+class Stopped(Exception):
+    """The run was stopped (abort set)."""
+
+
+class NoLink(Exception):
+    """The NAS network setting is Ethernet only and no wired link reaches the NAS."""
+
+
+class _Relink(Exception):
+    """The chosen link changed under a running leg: end it; the next resumes on the new route."""
+
+
+class Mismatch(RuntimeError):
+    """A copy's bytes differ from the original's: it is bad, not merely unreadable right now."""
+
+
+def sample_ranges(size, n=SAMPLES, span=SAMPLE_SPAN):
+    """PURE. [(offset, length)] read back to verify a transfer: the head, the tail and evenly spaced
+    ranges between — sorted, never overlapping, never past the end. A size match alone is what let a
+    corrupt copy through in Visionary before its lane checked bytes."""
+    size = int(size or 0)
+    if size <= 0:
+        return []
+    if n <= 1 or size <= n * span:
+        return [(o, min(span, size - o)) for o in range(0, size, span)]
+    last = size - span
+    return [(int(round(i * last / float(n - 1))), span) for i in range(n)]
+
+
+def stage_path_for(final):
+    """PURE. Where an upload is staged before its one rename into place: the share root's
+    STAGE_DIR, keyed by the final path, so the rename never crosses a filesystem and a half-sent
+    film never sits in a library folder under a name Plex would scan."""
+    parts = [p for p in str(final).split("/") if p]
+    key = hashlib.sha1(final.encode("utf-8", "surrogateescape")).hexdigest()[:12]
+    return "/%s/%s/%s%s" % (parts[0] if parts else "", STAGE_DIR, key, STAGE_EXT)
+
+
+# ONE NAS TRANSFER AT A TIME. In this process (a Pass 2 upload and the next film's download must not
+# race each other for the NAS's disks) AND across processes on this Mac through a lock file — the
+# harvest script imports this module, and Visionary is offered the same file (see LOCK_FILE). Live
+# 2026-10-07: Expurgate's 47 GB download ran at 36 MB/s while Visionary uploaded an 82 GB Titanic to
+# the same NAS, which spent 18 of those 22 minutes in overload. A lock nobody else takes costs nothing.
+_GATE = threading.Lock()
+LOCK_FILE = os.path.expanduser("~/Library/Caches/nas-transfer.lock")
+
+
+class _Slot(object):
+    """`with _Slot(abort, on_wait):` — the transfer gate, waited for without ignoring `abort`."""
+
+    def __init__(self, abort=None, on_wait=None):
+        self.abort, self.on_wait, self.fh = abort, on_wait, None
+
+    def __enter__(self):
+        told = False
+        while not _GATE.acquire(timeout=LIMIT_POLL_SECONDS):
+            if self.abort is not None and self.abort.is_set():
+                raise Stopped("stopped")
+            if self.on_wait and not told:
+                self.on_wait("waiting for another NAS transfer on this Mac to finish")
+                told = True
+        if _under_test():
+            return self
+        try:
+            import fcntl
+            os.makedirs(os.path.dirname(LOCK_FILE), exist_ok=True)
+            self.fh = open(LOCK_FILE, "a")
+            while True:
+                try:
+                    fcntl.flock(self.fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if self.abort is not None and self.abort.is_set():
+                        self._release()
+                        raise Stopped("stopped")
+                    if self.on_wait and not told:
+                        self.on_wait("waiting for another app's NAS transfer to finish")
+                        told = True
+                    time.sleep(LIMIT_POLL_SECONDS)
+        except Stopped:
+            raise
+        except Exception:  # noqa: BLE001 — a lock file we cannot open must not stop a transfer
+            self.fh = None
+        return self
+
+    def _release(self):
+        if self.fh is not None:
+            try:
+                self.fh.close()            # closing drops the flock
+            except OSError:
+                pass
+            self.fh = None
+        try:
+            _GATE.release()
+        except RuntimeError:
+            pass
+
+    def __exit__(self, *exc):
+        self._release()
+        return False
+
+
+def _link():
+    """The link transfers take right now (naslink), local commands only, cached."""
+    try:
+        import naslink
+        return naslink.current(nas_hosts())
+    except Exception:  # noqa: BLE001
+        return {"iface": None, "bound": False}
+
+
+def link_now():
+    """For the state poll and the running step: the most recent transfer's link, no detection."""
+    try:
+        import naslink
+        return naslink.last()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _lan_offered():
+    try:
+        return any(src for _h, src in _route_order(nas_hosts(), wait=False))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _connect_leg(timeout=TRANSFER_TIMEOUT):
+    """A connection for one leg over the setting's route. Ethernet only + no wired route -> NoLink."""
+    import naslink
+    ln = _link()
+    if ln.get("unavailable"):
+        raise NoLink("Ethernet only, and no wired link reaches the NAS")
+    lan_only = naslink.priority_setting() == "ethernet_only"
+    try:
+        ftp = connect(timeout=timeout, lan_only=lan_only)
+    except NoLanRoute:
+        raise NoLink("Ethernet only needs the NAS's network name (or its Tailscale address) among "
+                     "ftp_hosts, and a cable on its network")
+    naslink.remember(dict(ln, via=getattr(ftp, "expurgate_route", None)))
+    return ftp
+
+
+def _relinker(ftp):
+    """When a running leg must end so the next takes a better route: the link changed (the setting,
+    a cable), or the leg went over Tailscale because the LAN was not offered then and it is now. A
+    leg that fell back WHILE the LAN was offered stays put — the LAN failed it (Visionary 2026-10-01)."""
+    import naslink
+    key = naslink.link_key(_link())
+    away = getattr(ftp, "expurgate_route", None) == "tailscale" and not _lan_offered()
+    return lambda: naslink.link_key(_link()) != key or (away and _lan_offered())
+
+
+def _pause(abort, secs):
+    if abort is not None:
+        if abort.wait(secs):
+            raise Stopped("stopped")
+    else:
+        time.sleep(secs)
+
+
+def _leg(read, write, moved0, total, abort, pacer, on_progress, relink=None):
+    """Pump one leg. Returns bytes moved; raises Stopped on abort and _Relink when the link changed.
+    `read(n)` may return None for "nothing yet" (a stalled socket), so a stall never hides an abort."""
+    moved, polled = 0, 0.0
+    while True:
+        now = time.monotonic()
+        if now - polled >= LIMIT_POLL_SECONDS:
+            polled = now
+            if abort is not None and abort.is_set():
+                raise Stopped("stopped")
+            if relink is not None and relink():
+                raise _Relink("the chosen link changed")
+        buf = read(CHUNK)
+        if buf is None:
+            continue
+        if not buf:
+            return moved
+        write(buf)
+        moved += len(buf)
+        if on_progress:
+            on_progress(moved0 + moved, total)
+        pacer.after(len(buf))
+
+
+def _legs(run_leg, have_fn, size, abort, on_wait=None):
+    """Drive legs until have_fn() reaches `size`. Returns the last dropped leg's error or None.
+
+    A dropped leg, and a leg that ended having moved nothing, each cost FAIL_PAUSE_SECS and count
+    toward MAX_FAILURES; a relink starts the next leg at once and is free; Stopped ends the transfer.
+    Ethernet only with no cable, and an overloaded NAS, WAIT (and say so) instead of counting:
+    twelve instant failures would spend the film's attempts in two minutes and charge the NAS's
+    trouble to the film (Visionary 2026-10-02)."""
+    failures, prev, last_error = 0, None, None
+    while failures < MAX_FAILURES:
+        try:
+            have = have_fn()
+            if have == size:
+                return None
+            if prev is not None and have <= prev:
+                failures += 1
+                last_error = last_error or "a leg ended having moved nothing"
+                _pause(abort, FAIL_PAUSE_SECS)
+                if failures >= MAX_FAILURES:
+                    break
+            prev = None
+            run_leg(have)
+            prev = have
+        except Stopped:
+            raise
+        except _Relink:
+            prev = None
+            continue
+        except NoLink as e:
+            if on_wait:
+                on_wait(str(e))
+            _pause(abort, NOLINK_POLL_SECS)
+        except NasBusy as e:
+            if on_wait:
+                on_wait(str(e) or busy_text())
+            _pause(abort, NOLINK_POLL_SECS)
+        except Exception as e:  # noqa: BLE001 — a dropped leg: the bytes stay, the next resumes
+            last_error = describe(e)
+            failures += 1
+            try:
+                import naslink
+                naslink.forget()
+            except Exception:  # noqa: BLE001
+                pass
+            _pause(abort, FAIL_PAUSE_SECS)
+    return last_error or "ran out of attempts"
+
+
+def _retrying(fn, abort=None, waits=(5, 20)):
+    """fn() on a fresh connection, tried again after a connection blip — never on a 5xx (the
+    answer), Stopped or an open breaker."""
+    for i in range(len(waits) + 1):
+        try:
+            return fn()
+        except (OSError, EOFError, ftplib.error_temp, ftplib.error_reply, ftplib.error_proto) as e:
+            if i >= len(waits) or isinstance(e, NasBusy):
+                raise
+            _pause(abort, waits[i])
+
+
+def _short(fn, abort=None, retry=True):
+    """One short exchange on its own connection, closed after."""
+    def once():
+        ftp = connect(timeout=60)
+        try:
+            return fn(ftp)
+        finally:
+            _close(ftp)
+    return _retrying(once, abort) if retry else once()
+
+
+def _read_range(remote_path, offset, length, abort=None):
+    """`length` bytes of a NAS file from `offset`, on a fresh connection — stopping a RETR early
+    wedges the control connection, so it is closed hard after (Visionary's proven read-back)."""
+    def once():
+        ftp = connect(timeout=120)
+        hard = True
+        try:
+            ftp.voidcmd("TYPE I")
+            conn = ftp.transfercmd("RETR " + remote_path, rest=int(offset))
+            buf = bytearray()
+            try:
+                while len(buf) < length:
+                    b = conn.recv(min(CHUNK, length - len(buf)))
+                    if not b:
+                        break
+                    buf.extend(b)
+            finally:
+                conn.close()
+            if len(buf) < length:
+                ftp.voidresp()
+                hard = False
+            return bytes(buf[:length])
+        finally:
+            _close(ftp, hard=hard)
+    return _retrying(once, abort)
+
+
+HEAD_CHECK = 1024 * 1024
+
+
+def _same_head(local, remote_path, have, abort=None):
+    """Do the first bytes of a partial copy equal the other side's? Checked before RESUMING, because
+    REST appends blindly: a partial left by a different file under the same name (a re-rendered
+    edition, a replaced source) would grow into a copy that only the final verify could refuse — an
+    attempt spent. One short read settles it first."""
+    n = min(HEAD_CHECK, int(have))
+    with open(local, "rb") as fh:
+        mine = fh.read(n)
+    return _read_range(remote_path, 0, n, abort) == mine
+
+
+def verify_copy(local, remote_path, abort=None):
+    """Raise Mismatch unless sampled ranges of the NAS file equal the local file's, byte for byte.
+    A connection that fails while reading raises its own error: the copy may be fine."""
+    size = os.path.getsize(local)
+    with open(local, "rb") as fh:
+        for off, ln in sample_ranges(size):
+            fh.seek(off)
+            if fh.read(ln) != _read_range(remote_path, off, ln, abort):
+                raise Mismatch("the NAS copy differs from this Mac's at byte %d" % off)
+
+
+def download(remote_path, local_dir, timeout=None, on_progress=None, abort=None, limit=None,
+             on_wait=None):
     """Pull one film from the NAS. Returns (ok, local_path, reason).
 
-    The size verify is not optional. A dropped data connection can end RETR cleanly with a PARTIAL
-    file, and an unverified short download surfaces much later as a corrupt decode — Visionary shipped
-    an episode that way before this check existed.
+    IT CONTINUES WHERE IT STOPPED (user-dictated 2026-10-07): a local file already at the remote
+    size is not fetched again; a shorter one is resumed from its last byte, leg after leg.
 
-    IT CONTINUES WHERE IT STOPPED (user-dictated 2026-10-07: a restarted app re-downloaded a 47 GB
-    film it already had, from byte 0). A local file already at the remote size is not fetched again;
-    a shorter one is APPENDED to from its last byte with FTP REST. A server that refuses REST, or a
-    local file LONGER than the remote, starts over — the size verify at the end is the same either way.
+    VERIFIED BY SIZE AND BY BYTES. A dropped data connection can end a RETR cleanly with a partial
+    file, and a size match alone does not prove the bytes — so every finished download (and every
+    "already downloaded" one) is checked against SAMPLES ranges read back from the NAS. A copy that
+    differs is deleted, never resumed onto.
 
-    `limit` is a callable giving the current cap in bytes/s or None (streamgate.StreamLimiter)."""
+    `limit` is a callable giving the current cap in bytes/s or None (streamgate.StreamLimiter);
+    `on_wait(reason)` hears why nothing is moving (Ethernet only with no cable, an overloaded NAS,
+    another transfer holding the gate)."""
     os.makedirs(local_dir, exist_ok=True)
     local = os.path.join(local_dir, os.path.basename(remote_path))
     try:
-        ftp = connect(timeout=timeout or TRANSFER_TIMEOUT)
+        total = _short(lambda ftp: _size_strict(ftp, remote_path), abort)
+    except Stopped:
+        return False, local, "aborted before the download started"
     except ftplib.all_errors as e:
-        return False, local, "FTP connect/login failed: %s" % e
-    try:
-        total = remote_size(ftp, remote_path)
-        have = os.path.getsize(local) if os.path.isfile(local) else 0
-        if total is not None and have == total:
-            if on_progress and total:
+        return False, local, "FTP connect/login failed: %s" % describe(e)
+    have = os.path.getsize(local) if os.path.isfile(local) else 0
+    if total is None:
+        # NEVER TRUNCATE ON AN UNKNOWN SIZE. The old code reopened the partial "wb" here, so one
+        # failed SIZE threw away a 40 GB partial and then rejected the refetch anyway.
+        return False, local, "not found on the NAS (SIZE refused) — kept %d bytes" % have
+    if 0 < have < total:
+        try:
+            if not _same_head(local, remote_path, have, abort):
+                os.remove(local)            # a partial of some OTHER file: never append to it
+                have = 0
+        except Stopped:
+            return False, local, "aborted before the download started"
+        except ftplib.all_errors as e:
+            return False, local, "could not check the partial download: %s" % describe(e)
+    if have == total and total:
+        try:
+            verify_copy(local, remote_path, abort)
+            if on_progress:
                 on_progress(total, total)
-            return True, local, "already downloaded: %d bytes (size-verified)" % have
-        offset = have if (total is not None and 0 < have < total) else 0
-        done = [offset]
-        pacer = Pacer(limit)
+            return True, local, ("already downloaded: %d bytes (size and %d sampled ranges verified)"
+                                 % (have, len(sample_ranges(total))))
+        except Mismatch:
+            os.remove(local)
+            have = 0
+        except Stopped:
+            return False, local, "aborted while verifying (kept %d bytes)" % have
+        except ftplib.all_errors as e:
+            return False, local, "could not verify the existing download: %s" % describe(e)
+    offset = have if have < total else 0
+    if have > total:
+        os.remove(local)
+    pacer = Pacer(limit)
 
-        def _pull(rest):
-            with open(local, "ab" if rest else "wb") as f:
-                def _write(block):
-                    if abort is not None and abort.is_set():
-                        raise _Aborted()
-                    f.write(block)
-                    done[0] += len(block)
-                    if on_progress and total:
-                        on_progress(done[0], total)
-                    pacer.after(len(block))
-                ftp.retrbinary("RETR " + remote_path, _write, rest=rest or None)
+    def have_fn():
+        h = os.path.getsize(local) if os.path.exists(local) else 0
+        if h > total:
+            os.remove(local)
+            h = 0
+        return h
+
+    def run_leg(start):
+        ftp = _connect_leg(timeout or TRANSFER_TIMEOUT)
         try:
-            _pull(offset)
-        except ftplib.error_perm as e:
-            if not offset:
-                raise
-            # REST refused: start over rather than append to the wrong place.
-            done[0] = 0
-            _pull(0)
-        lsz = os.path.getsize(local)
-        if total is None:
-            return False, local, "size unverifiable (SIZE failed); got %d bytes — rejecting" % lsz
-        if total != lsz:
-            return False, local, "PARTIAL download: remote %d != local %d bytes" % (total, lsz)
-        how = " (continued from %d bytes)" % offset if offset else ""
-        return True, local, "downloaded %d bytes (size-verified)%s" % (lsz, how)
-    except _Aborted:
-        return False, local, "aborted mid-download (kept %d bytes to continue from)" % done[0]
+            relink = _relinker(ftp)
+            ftp.voidcmd("TYPE I")
+            conn = ftp.transfercmd("RETR " + remote_path, rest=start or None)
+            # A SHORT SOCKET TIMEOUT, so a stalled read hands control back every poll and a stop is
+            # heard within LIMIT_POLL_SECONDS rather than after TRANSFER_TIMEOUT. A recv that times
+            # out has consumed nothing, so nothing is lost; TRANSFER_TIMEOUT of silence still fails.
+            conn.settimeout(LIMIT_POLL_SECONDS)
+            left = [total - start]
+            quiet = [time.monotonic()]
+
+            def read(n):
+                if left[0] <= 0:
+                    return b""
+                try:
+                    b = conn.recv(min(n, left[0]))
+                except socket.timeout:
+                    if time.monotonic() - quiet[0] > (timeout or TRANSFER_TIMEOUT):
+                        raise
+                    return None
+                quiet[0] = time.monotonic()
+                left[0] -= len(b)
+                return b
+            try:
+                with open(local, "ab") as fh:
+                    _leg(read, fh.write, start, total, abort, pacer, on_progress, relink)
+            finally:
+                conn.close()
+        finally:
+            _close(ftp, hard=True)          # a RETR stopped at `total` may not have ended
+
+    try:
+        with _Slot(abort, on_wait):
+            err = _legs(run_leg, have_fn, total, abort, on_wait)
+            lsz = os.path.getsize(local) if os.path.exists(local) else 0
+            if lsz != total:
+                return False, local, "PARTIAL download: remote %d != local %d bytes (%s)" % (
+                    total, lsz, err)
+            verify_copy(local, remote_path, abort)
+    except Stopped:
+        kept = os.path.getsize(local) if os.path.exists(local) else 0
+        return False, local, "aborted mid-download (kept %d bytes to continue from)" % kept
+    except Mismatch:
+        os.remove(local)
+        return False, local, "the downloaded copy does not match the NAS file — deleted"
     except ftplib.all_errors as e:
-        return False, local, "download failed: %s" % e
-    finally:
-        try:
-            ftp.quit()
-        except ftplib.all_errors:
-            pass
+        return False, local, "download verify failed: %s" % describe(e)
+    how = " (continued from %d bytes)" % offset if offset else ""
+    return True, local, "downloaded %d bytes (size and %d sampled ranges verified)%s" % (
+        total, len(sample_ranges(total)), how)
 
 
 def makedirs(ftp, remote_dir):
@@ -385,54 +1061,127 @@ def makedirs(ftp, remote_dir):
             pass
 
 
-def upload(local_file, remote_dir, timeout=None, on_progress=None, make_dirs=False, limit=None):
+def upload(local_file, remote_dir, timeout=None, on_progress=None, make_dirs=False, limit=None,
+           abort=None, on_wait=None):
     """Push the filtered edition to the NAS. Returns (ok, remote_path, reason).
+
+    STAGED, RESUMED, VERIFIED, RENAMED (Visionary's lane, 2026-10-01): the bytes go to
+    stage_path_for(final) at the share root in resumable legs — a dropped connection resumes from the
+    staged size, Deactivate stops it — and only a staged copy that matches by size AND by SAMPLES
+    ranges read back is renamed into place, in one RNFR/RNTO on the same filesystem. Until then
+    nothing under the film's folder changes, so Plex never sees a half-sent edition.
 
     smbftpd writes it as uid 1000 / gid 10 (umask 007), which is Plex-readable with no chown.
 
-    The delete-before-STOR branch only ever touches THIS file's own target name, which by
-    construction carries `{edition-Filtered ...}` and therefore can never be an original."""
+    THE ONLY THINGS IT DELETES are this upload's own stage and its own `final`, whose name is built
+    from the local file's basename — by construction it carries `{edition-Filtered ...}` and can
+    never be an original."""
     final = remote_dir.rstrip("/") + "/" + os.path.basename(local_file)
+    stage = stage_path_for(final)
+    folder = stage.rsplit("/", 1)[0]
     lsz = os.path.getsize(local_file)
     try:
-        ftp = connect(timeout=timeout or TRANSFER_TIMEOUT)
+        rs = _short(lambda ftp: remote_size(ftp, final), abort)
+    except Stopped:
+        return False, final, "aborted before the upload started"
     except ftplib.all_errors as e:
-        return False, final, "FTP connect/login failed: %s" % e
-    try:
-        if make_dirs:
-            makedirs(ftp, remote_dir)
-        # ALREADY SHIPPED? An upload cut after its last byte leaves a complete file at the target;
-        # re-STORing it can be refused outright (553 on an existing file, observed live) and even
-        # when allowed it re-sends gigabytes for nothing. Presence-at-exact-size IS the same
-        # verification the fresh path requires below.
-        rs = remote_size(ftp, final)
-        if rs == lsz:
-            return True, final, "already on the NAS at %d bytes (size-verified) — STOR skipped" % lsz
-        if rs is not None:
-            try:
-                ftp.delete(final)
-            except ftplib.all_errors:
-                pass
-        done = [0]
-        pacer = Pacer(limit)
-
-        def _sent(block):
-            done[0] += len(block)
-            if on_progress and lsz:
-                on_progress(done[0], lsz)
-            pacer.after(len(block))
-        with open(local_file, "rb") as f:
-            ftp.storbinary("STOR " + final, f, callback=_sent)
-        rs = remote_size(ftp, final)
-        if rs is None:
-            return False, final, "upload size unverifiable (SIZE failed) — rejecting %d bytes" % lsz
-        if rs != lsz:
-            return False, final, "size mismatch after upload: remote %d != local %d" % (rs, lsz)
-        return True, final, "uploaded %d bytes (FTP -> owner %s)" % (lsz, MEDIA_OWNER)
-    except ftplib.all_errors as e:
-        return False, final, "upload failed: %s" % e
-    finally:
+        return False, final, "FTP connect/login failed: %s" % describe(e)
+    if rs == lsz:
+        # ALREADY SHIPPED? An upload cut after its rename leaves a complete file at the target;
+        # sending it again would re-send gigabytes for nothing. Present at the exact size AND equal
+        # by sampled bytes is the same proof a fresh upload has to give.
         try:
-            ftp.quit()
+            verify_copy(local_file, final, abort)
+            return True, final, ("already on the NAS at %d bytes (size and sampled ranges verified)"
+                                 " — not sent again" % lsz)
+        except Mismatch:
+            pass                            # a different file under our own name: replace it
+        except Stopped:
+            return False, final, "aborted while verifying"
+        except ftplib.all_errors as e:
+            return False, final, "could not verify the copy already on the NAS: %s" % describe(e)
+    if make_dirs:
+        try:
+            _short(lambda ftp: makedirs(ftp, remote_dir), abort)
+        except ftplib.all_errors as e:
+            return False, final, "could not create %s: %s" % (remote_dir, describe(e))
+    try:
+        staged0 = _short(lambda ftp: _size_strict(ftp, stage), abort) or 0
+        if 0 < staged0 <= lsz and not _same_head(local_file, stage, staged0, abort):
+            # Staged bytes from some OTHER render of this edition: never resume onto them.
+            _short(lambda ftp: ftp.delete(stage), abort)
+    except Stopped:
+        return False, final, "aborted before the upload started"
+    except ftplib.all_errors as e:
+        return False, final, "could not check the staged copy: %s" % describe(e)
+    pacer = Pacer(limit)
+
+    def have_fn():
+        def go(ftp):
+            have = _size_strict(ftp, stage) or 0
+            if have > lsz:
+                ftp.delete(stage)
+                have = 0
+            return have
+        return _short(go, abort)
+
+    def run_leg(start):
+        ftp = _connect_leg(timeout or TRANSFER_TIMEOUT)
+        hard = True
+        try:
+            relink = _relinker(ftp)
+            # Every leg, on its own connection: a STOR into a missing folder is "553 Permission
+            # denied", and the stage folder is removed whenever it empties (Visionary 2026-10-03).
+            try:
+                ftp.mkd(folder)
+            except ftplib.error_perm:
+                pass
+            ftp.voidcmd("TYPE I")
+            conn = ftp.transfercmd("STOR " + stage, rest=start or None)
+            try:
+                with open(local_file, "rb") as fh:
+                    fh.seek(start)
+                    _leg(fh.read, conn.sendall, start, lsz, abort, pacer, on_progress, relink)
+            finally:
+                conn.close()
+            ftp.voidresp()
+            hard = False
+        finally:
+            _close(ftp, hard=hard)
+
+    try:
+        with _Slot(abort, on_wait):
+            err = _legs(run_leg, have_fn, lsz, abort, on_wait)
+            staged = _short(lambda ftp: _size_strict(ftp, stage), abort)
+            if staged != lsz:
+                return False, final, "upload incomplete (%s of %d bytes staged): %s" % (
+                    staged, lsz, err)
+            verify_copy(local_file, stage, abort)
+
+            def place(ftp):
+                try:
+                    ftp.rename(stage, final)
+                except ftplib.error_perm:
+                    # RNTO onto a wrong-size leftover of our OWN name was refused: clear it, retry.
+                    ftp.delete(final)
+                    ftp.rename(stage, final)
+            _short(place, abort, retry=False)  # a lost reply must not send the rename twice
+            after = _short(lambda ftp: _size_strict(ftp, final), abort)
+            if after != lsz:
+                return False, final, "after the rename the NAS file has %s of %d bytes" % (after, lsz)
+            try:
+                _short(lambda ftp: ftp.rmd(folder), abort, retry=False)
+            except ftplib.all_errors:
+                pass                        # another upload's stage is still in it
+    except Stopped:
+        return False, final, "aborted mid-upload (the staged bytes stay, to continue from)"
+    except Mismatch:
+        try:
+            _short(lambda ftp: ftp.delete(stage))
         except ftplib.all_errors:
             pass
+        return False, final, "the uploaded copy does not match this Mac's — staged copy deleted"
+    except ftplib.all_errors as e:
+        return False, final, "upload failed: %s" % describe(e)
+    return True, final, ("uploaded %d bytes (staged, size and %d sampled ranges verified, renamed "
+                         "into place; FTP -> owner %s)" % (lsz, len(sample_ranges(lsz)), MEDIA_OWNER))

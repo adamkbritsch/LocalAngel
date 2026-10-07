@@ -253,6 +253,7 @@ struct AutomationDTO: Decodable {
 struct SettingsDTO: Decodable {
     var plex_throttle: Bool?
     var yield_to_visionary: Bool?
+    var nas_network: String?        // "ethernet" | "wifi" | "ethernet_only" (engine/naslink.py)
 }
 
 /// What the stream gate last saw (streamgate.last). The poll never asks the NAS itself.

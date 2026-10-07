@@ -29,6 +29,7 @@ struct SettingsPopover: View {
                 Divider()
                 Text("Settings").font(.system(size: 15, weight: .semibold)).foregroundStyle(DS.text)
                 PlexThrottleRow(store: store)
+                NasNetworkRow(store: store)
                 // ONLY WHERE THERE IS A VISIONARY (2026-10-07): Expurgate runs completely without it,
                 // and a switch for a sibling that is not on this Mac would be inert.
                 if store.visionaryHere {
@@ -124,6 +125,55 @@ private struct PlexThrottleRow: View {
                 : "Off: downloads and uploads run at full speed even while someone is watching Plex.",
             now: now,
             isOn: on) { v in Task { await store.saveSettings(["plex_throttle": v]) } }
+    }
+}
+
+/// Which link a transfer to the NAS is bound to (user-dictated 2026-10-07: "the ethernet
+/// prioritization, everything visionary does") — Visionary's "NAS network" row. Three choices, so not
+/// a switch: a steel segmented control, the chosen segment lit, the same inversion as SteelSwitch.
+private struct NasNetworkRow: View {
+    @ObservedObject var store: AppStore
+    private var choice: String { store.settings.nas_network ?? "ethernet" }
+    private static let options: [(key: String, label: String)] = [
+        ("ethernet", "Ethernet first"), ("wifi", "Wi-Fi first"), ("ethernet_only", "Ethernet only")]
+
+    private var blurb: String {
+        switch choice {
+        case "wifi":
+            return "Films move over Wi-Fi when it reaches the NAS, and over the cable only when it does not."
+        case "ethernet_only":
+            return "Films move over the cable or not at all: with it unplugged, a download or upload waits rather than crawl over the air."
+        default:
+            return "Films move over the cable whenever it reaches the NAS, falling back to Wi-Fi, then to the configured route."
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("NAS network").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.text)
+            Text(blurb).font(.system(size: 11)).foregroundStyle(DS.steel)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 4) {
+                ForEach(Self.options, id: \.key) { o in
+                    let lit = o.key == choice
+                    Button { Task { await store.saveSettings(["nas_network": o.key]) } } label: {
+                        Text(o.label)
+                            .font(.system(size: 11, weight: lit ? .semibold : .regular))
+                            .foregroundStyle(lit ? DS.graphiteText : DS.steel)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: DS.radiusControl, style: .continuous)
+                                .fill(lit ? DS.silverBright : DS.bg4))
+                            .overlay(RoundedRectangle(cornerRadius: DS.radiusControl, style: .continuous)
+                                .strokeBorder(lit ? DS.silverBright : DS.lineStrong, lineWidth: 1))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("NAS network: \(o.label)")
+                    .accessibilityValue(lit ? "selected" : "")
+                }
+            }
+        }
     }
 }
 

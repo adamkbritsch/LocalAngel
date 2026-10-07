@@ -172,10 +172,12 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
             return False, os.path.join(local_dir, os.path.basename(remote_path)), cancel.REASON
         # A STREAM THAT STARTS MID-PULL slows it rather than stopping it (Plex throttle, Settings),
         # and the running step says so instead of just looking slow.
-        limiter = streamgate.StreamLimiter(on_change=lambda capped, why: progress.note(
-            streamgate.throttle_note(capped, why)))
+        # The step line says how fast and over which link (progress.TransferReport), and a wait
+        # (Ethernet only with no cable, an overloaded NAS, another transfer) says why it waits.
+        report = progress.TransferReport(link=transfer.link_now)
+        limiter = streamgate.StreamLimiter(on_change=report.throttled)
         ok, local, why = transfer.download(remote_path, local_dir, abort=abort, limit=limiter,
-                                           on_progress=lambda d, t: progress.progress_running(d, t, "bytes"))
+                                           on_progress=report.bytes, on_wait=progress.waiting)
         if ok:
             why = "%s; %s" % (why, _sidecars(remote_path, local))
         return ok, local, why

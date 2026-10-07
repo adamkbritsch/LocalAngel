@@ -1,0 +1,656 @@
+"""Which of the Mac's network links reaches the NAS, so a 47 GB film moves over the WIRED one.
+
+User-dictated 2026-10-07: "make sure the download/upload thing exactly replicates how visionary
+handles downloading and uploading, the ethernet prioritization, everything visionary does". This is
+Visionary's engine/nas_link.py (2026-09-30 onward), ported as Expurgate's own code — never imported
+from Visionary, which may not be installed (CLAUDE.md: never depend on Visionary).
+
+WHY IT EXISTS, as Visionary measured it: left to routing, transfers took Wi-Fi while a 2.5 GbE adapter
+sat on the same subnet (~57 MB/s against ~156 MB/s on the cable). On this Mac today the route happens
+to go through en12 only because "Living Room 5G LAN" is first in the service order; unplug it or
+reorder the services and every transfer silently moves to the air.
+
+So a transfer to the NAS is BOUND (the FTP connection's source address) to the link the "NAS network"
+setting picks:
+  ethernet       Ethernet first (the default): the first ACTIVE, NON-Wi-Fi interface on the NAS's
+                 subnet, in the Mac's network service order; else Wi-Fi; else ordinary routing
+  wifi           Wi-Fi first, then Ethernet, then ordinary routing
+  ethernet_only  Ethernet or nothing: with no cable a film WAITS rather than cross the air
+
+THE NAS'S LAN ADDRESS MUST BE PROVEN before anything is bound to it (Visionary's review 2026-09-30):
+a bare 192.168.1.x matches half the networks in the world, and trying it first on someone else's
+would send the FTP login to whatever answered there. Proof is a configured NAME that resolves FRESHLY
+over mDNS, or a configured TAILSCALE address whose peer answers `tailscale ping` directly from a LAN
+address. Without proof the configured host order stands exactly as before.
+
+PURE (unit-tested): parse_ifconfig, parse_hardware_ports, parse_service_order, pick_wired, pick_wifi,
+choose, link_speed, valid_priority, parse_pong, attachment, net_signature, link_key. The rest runs
+`ifconfig` / `networksetup` / `route` / `tailscale` locally, by absolute path (the app hands the
+engine a bare PATH) — never anything on the NAS.
+"""
+
+import ipaddress
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+CACHE_SECS = 30
+RESOLVE_DEADLINE = 1.0          # an mDNS name that has not answered by now is treated as absent
+NEGATIVE_SECS = 300             # ...and not asked again for this long (away from home it never can)
+KNOWN_SECS = 600                # a recent answer stands in for one that is slow or failing
+PRIORITIES = ("ethernet", "wifi", "ethernet_only")
+DEFAULT_PRIORITY = "ethernet"
+# Never a path to the NAS even when they carry an address on its subnet: tunnels, the Thunderbolt
+# bridge, Apple's peer-to-peer Wi-Fi links, loopback.
+_NOT_A_LINK = ("lo", "utun", "bridge", "awdl", "llw", "anpi", "gif", "stf", "ap", "ipsec")
+# Wired-looking but not the Ethernet: a tethered phone, Bluetooth PAN (Visionary's test caught
+# "Ethernet only" pinning to "iPhone USB").
+_NOT_ETHERNET = ("iphone", "ipad", "bluetooth", "modem", "tether")
+
+IFCONFIG = "/sbin/ifconfig"
+ARP = "/usr/sbin/arp"
+STATE_FILE = os.path.expanduser("~/.expurgate/naslink.json")
+NETWORKSETUP = "/usr/sbin/networksetup"
+ROUTE = "/sbin/route"
+TAILSCALE_CLIS = ("/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+                  "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale")
+_TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
+_PONG = re.compile(r"pong from .*?\((?P<ts>[0-9.]+)\) via (?P<ip>\d{1,3}(?:\.\d{1,3}){3}):\d+")
+_PONG_ANY = re.compile(r"pong from .*?\((?P<ts>[0-9.]+)\) via ")
+
+_lock = threading.Lock()
+_cache = {}                     # (host, priority) -> (monotonic time, link)
+_last = {"link": None}          # the link the most recent transfer used, for the state poll
+_last_wired = {}                # host -> the wired port that last reached it
+_negative = {}                  # host -> wall time until which a FAILED lookup is not repeated
+_known = {}                     # host -> (wall time, ip, network signature) of the last ANSWER
+_fresh = {}                     # host -> did the last nas_ipv4 get a fresh answer
+_ts_seen = {}                   # tailscale ip -> (sampled, attachment, LAN ip or None, last proven)
+_ts_refreshing = set()
+_ifc_cache = {"at": 0.0, "ifaces": None}
+
+
+# ---- parsing (PURE) ----------------------------------------------------------------------------
+
+def parse_ifconfig(text):
+    """PURE. {iface: {"inet", "mask" (prefix length), "active", "media"}} — IPv4 interfaces only."""
+    out, cur = {}, None
+    for line in (text or "").splitlines():
+        m = re.match(r"^([a-zA-Z0-9]+):\s", line)
+        if m:
+            cur = m.group(1)
+            out[cur] = {"inet": None, "mask": None, "active": None, "media": ""}
+            continue
+        if cur is None:
+            continue
+        s = line.strip()
+        m = re.match(r"inet (\d+\.\d+\.\d+\.\d+) netmask (0x[0-9a-fA-F]+)", s)
+        if m and out[cur]["inet"] is None:
+            out[cur]["inet"] = m.group(1)
+            out[cur]["mask"] = bin(int(m.group(2), 16)).count("1")
+        elif s.startswith("status:"):
+            out[cur]["active"] = s.split(":", 1)[1].strip() == "active"
+        elif s.startswith("media:"):
+            out[cur]["media"] = s.split(":", 1)[1].strip()
+    return dict((k, v) for k, v in out.items() if v["inet"])
+
+
+def parse_hardware_ports(text):
+    """PURE. {device: hardware port name} from `networksetup -listallhardwareports`."""
+    out, port = {}, None
+    for line in (text or "").splitlines():
+        if line.startswith("Hardware Port:"):
+            port = line.split(":", 1)[1].strip()
+        elif line.startswith("Device:") and port is not None:
+            dev = line.split(":", 1)[1].strip()
+            if dev:
+                out[dev] = port
+            port = None
+    return out
+
+
+def parse_service_order(text):
+    """PURE. [(service name, device)] in the Mac's network service order. Disabled ones `(*)` skip."""
+    out, name = [], None
+    for line in (text or "").splitlines():
+        m = re.match(r"^\((\d+|\*)\)\s+(.*)$", line.strip())
+        if m:
+            name = None if m.group(1) == "*" else m.group(2).strip()
+            continue
+        m = re.search(r"Device:\s*([^)\s]+)\)", line)
+        if m and name:
+            out.append((name, m.group(1)))
+            name = None
+    return out
+
+
+def is_wifi(device, ports):
+    port = (ports.get(device) or "").lower()
+    return "wi-fi" in port or "airport" in port
+
+
+def is_ethernet_like(device, ports):
+    """A wired LAN port: not a tunnel or bridge, not Wi-Fi, not a phone or Bluetooth link."""
+    port = (ports.get(device) or "").lower()
+    return (not device.startswith(_NOT_A_LINK) and not is_wifi(device, ports)
+            and not any(w in port for w in _NOT_ETHERNET))
+
+
+def _on_subnet(ip, info):
+    try:
+        return ipaddress.ip_address(ip) in ipaddress.ip_network(
+            "%s/%s" % (info["inet"], info["mask"]), strict=False)
+    except (ValueError, TypeError, KeyError):
+        return False
+
+
+def order_rank(order, dev):
+    for i, (_n, d) in enumerate(order or ()):
+        if d == dev:
+            return i
+    return 999
+
+
+def pick_wired(nas_ip, ifaces, ports, order):
+    """PURE. The wired interface to bind to, or None: up, an IPv4 address on the NAS's subnet, not
+    Wi-Fi or a tunnel. Ties go to the Mac's service order, then the device name."""
+    try:
+        ipaddress.ip_address(nas_ip)
+    except (ValueError, TypeError):
+        return None
+    cands = [(order_rank(order, dev), dev) for dev, info in ifaces.items()
+             if is_ethernet_like(dev, ports) and info.get("active") is not False
+             and _on_subnet(nas_ip, info)]
+    return min(cands)[1] if cands else None
+
+
+def pick_wifi(nas_ip, ifaces, ports):
+    """PURE. The active Wi-Fi interface with an address on the NAS's subnet, or None."""
+    try:
+        ipaddress.ip_address(nas_ip)
+    except (ValueError, TypeError):
+        return None
+    for dev, info in sorted(ifaces.items()):
+        if is_wifi(dev, ports) and info.get("active") is not False and _on_subnet(nas_ip, info):
+            return dev
+    return None
+
+
+def valid_priority(v):
+    return v if v in PRIORITIES else DEFAULT_PRIORITY
+
+
+def choose(nas_ip, ifaces, ports, order, priority):
+    """PURE. (interface to bind or None, unavailable). `unavailable` only for ethernet_only with no
+    wired link to a KNOWN NAS address — the caller must not fall back. An unknown address is not proof
+    the cable is missing (the NAS may be rebooting), so it is never "unavailable"; Ethernet only still
+    pins to an active wired port then, because its promise is "never over the air"."""
+    priority = valid_priority(priority)
+    if not nas_ip:
+        if priority == "ethernet_only":
+            wired = sorted((order_rank(order, d), d) for d, i in ifaces.items()
+                           if is_ethernet_like(d, ports) and i.get("active") is not False)
+            return (wired[0][1], False) if wired else (None, True)
+        return None, False
+    wired = pick_wired(nas_ip, ifaces, ports, order)
+    wifi = pick_wifi(nas_ip, ifaces, ports)
+    seq = {"ethernet": [wired, wifi], "wifi": [wifi, wired], "ethernet_only": [wired]}[priority]
+    for dev in seq:
+        if dev:
+            return dev, False
+    return None, priority == "ethernet_only"
+
+
+def link_speed(media):
+    """PURE. "autoselect (2500Base-T <full-duplex>)" -> "2.5 GbE"; "" when unknown."""
+    m = re.search(r"(\d+)(G)?[Bb]ase", media or "")
+    if not m:
+        return ""
+    mbps = int(m.group(1)) * (1000 if m.group(2) else 1)
+    if mbps >= 1000:
+        return "%g GbE" % (mbps / 1000.0)
+    return "%d Mb/s" % mbps
+
+
+def net_signature(ifaces):
+    """PURE. The Mac's active local addresses — a saved NAS address is only good on its network."""
+    return tuple(sorted(i["inet"] for i in ifaces.values()
+                        if i.get("inet") and i.get("active") is not False))
+
+
+def attachment(ip, ifaces):
+    """PURE. The active interfaces whose subnet holds `ip`, as (device, address, prefix)."""
+    try:
+        ipaddress.ip_address(ip)
+    except (ValueError, TypeError):
+        return ()
+    return tuple(sorted((dev, i["inet"], i["mask"]) for dev, i in ifaces.items()
+                        if i.get("active") is not False and i.get("inet") and _on_subnet(ip, i)))
+
+
+def parse_pong(text, ts_ip):
+    """PURE. The private IPv4 a `tailscale ping` reply from `ts_ip` came back over DIRECTLY, or None —
+    relayed through DERP, a public address, another peer's reply, or nothing at all."""
+    for m in _PONG.finditer(text or ""):
+        if m.group("ts") != ts_ip:
+            continue
+        try:
+            ip = ipaddress.ip_address(m.group("ip"))
+        except ValueError:
+            continue
+        if (ip.version == 4 and ip.is_private and ip not in _TAILSCALE_NET
+                and not ip.is_loopback and not ip.is_link_local and not ip.is_unspecified):
+            return str(ip)
+    return None
+
+
+def link_key(ln):
+    """PURE. What a running transfer leg is tied to: the interface it is bound to and whether any may
+    be used. The setting's name is left out — Ethernet first -> Ethernet only on the same cable is the
+    same route, and a relink there would only cost a restart (Visionary's review 2026-09-30)."""
+    ln = ln or {}
+    return (ln.get("iface") if ln.get("bound") else None, bool(ln.get("unavailable")))
+
+
+def is_literal(host):
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except (ValueError, TypeError):
+        return False
+
+
+def is_tailscale(host):
+    try:
+        return ipaddress.ip_address(host) in _TAILSCALE_NET
+    except (ValueError, TypeError):
+        return False
+
+
+# ---- the live system ---------------------------------------------------------------------------
+
+def _under_test():
+    return "unittest" in sys.modules
+
+
+def _run(cmd):
+    if _under_test():                  # a test sees no links unless it feeds the text itself
+        return ""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def priority_setting():
+    """The NAS network setting, read at use time so a change applies within CACHE_SECS."""
+    try:
+        import settings
+        return valid_priority(settings.get_settings().get("nas_network"))
+    except Exception:  # noqa: BLE001
+        return DEFAULT_PRIORITY
+
+
+def _ifaces_now():
+    """parse_ifconfig, re-read at most every few seconds (a leg asks every 2 s)."""
+    now = time.time()
+    with _lock:
+        if _ifc_cache["ifaces"] is not None and 0 <= now - _ifc_cache["at"] < 5:
+            return _ifc_cache["ifaces"]
+    ifaces = parse_ifconfig(_run([IFCONFIG]))
+    with _lock:
+        _ifc_cache.update(at=now, ifaces=ifaces)
+    return ifaces
+
+
+def local_address_active(addr):
+    """`addr` is still an address of an ACTIVE interface on this Mac — what a pulled cable changes."""
+    return any(i.get("inet") == addr and i.get("active") is not False
+               for i in _ifaces_now().values())
+
+
+def nas_ipv4(host, sig=None):
+    """The NAS's IPv4 for a name or address. A name is resolved through the system (mDNS for .local)
+    and waited on for RESOLVE_DEADLINE; an ANSWER is kept KNOWN_SECS with the network it came from, a
+    FAILURE is not retried for NEGATIVE_SECS. Wall-clock times: a monotonic clock stops while the lid
+    is closed, which let a home address survive into a cafe (Visionary's review 2026-09-30)."""
+    if is_literal(host):
+        with _lock:
+            _fresh[host] = True
+        return host
+    if _under_test():
+        return None
+    now = time.time()
+
+    def kept():
+        with _lock:
+            k = _known.get(host)
+        if k and now - k[0] < KNOWN_SECS and (sig is None or k[2] == sig):
+            return k[1]
+        return None
+
+    with _lock:
+        failed_recently = _negative.get(host, 0) > now
+        _fresh[host] = False
+    if failed_recently:
+        return kept()
+    box = []
+
+    def look():
+        try:
+            infos = socket.getaddrinfo(host, 21, socket.AF_INET, socket.SOCK_STREAM)
+            ip = infos[0][4][0] if infos else None
+        except OSError:
+            ip = None
+        with _lock:
+            if ip:
+                _known[host] = (time.time(), ip, sig)
+                _negative.pop(host, None)
+            else:
+                _negative[host] = time.time() + NEGATIVE_SECS
+        box.append(ip)
+    t = threading.Thread(target=look, daemon=True, name="nas-resolve")
+    t.start()
+    t.join(RESOLVE_DEADLINE)
+    if box and box[0]:
+        with _lock:
+            _fresh[host] = True
+        return box[0]
+    return kept()
+
+
+def last_was_fresh(host):
+    with _lock:
+        return bool(_fresh.get(host))
+
+
+def forget():
+    """Drop every cached choice — a transfer on the chosen link just failed, so look again. A
+    Tailscale proof is only marked for re-checking: a running leg must not lose its link to a sample
+    not yet back."""
+    with _lock:
+        _cache.clear()
+        for k, v in list(_ts_seen.items()):
+            _ts_seen[k] = (0.0,) + tuple(v[1:])
+        _ifc_cache.update(at=0.0, ifaces=None)
+
+
+def detect(host, priority=None):
+    """{"iface", "bound", "wired", "kind", "name", "speed", "ip", "src", "priority", "unavailable",
+    "fresh", "unresolved"} for reaching `host` under `priority` (default: the setting). `bound` = the
+    transfers are pinned to `iface`; otherwise routing picks and `iface` is only what it picked."""
+    priority = valid_priority(priority or priority_setting())
+    key = (host, priority)
+    with _lock:
+        hit = _cache.get(key)
+        if hit and time.monotonic() - hit[0] < CACHE_SECS:
+            return hit[1]
+    ifaces = parse_ifconfig(_run([IFCONFIG]))
+    ip = nas_ipv4(host, net_signature(ifaces))
+    fresh = last_was_fresh(host)
+    ports = parse_hardware_ports(_run([NETWORKSETUP, "-listallhardwareports"]))
+    order = parse_service_order(_run([NETWORKSETUP, "-listnetworkserviceorder"]))
+    names = dict((dev, n) for n, dev in order)
+    dev, unavailable = choose(ip, ifaces, ports, order, priority)
+    if ip is None and priority == "ethernet_only":
+        with _lock:
+            last = _last_wired.get(host)
+        if last and last in ifaces and (ifaces.get(last) or {}).get("active") is not False:
+            dev, unavailable = last, False
+    bound = dev is not None
+    if not dev and ip and not unavailable:
+        m = re.search(r"interface:\s*(\S+)", _run([ROUTE, "-n", "get", ip]))
+        dev = m.group(1) if m else None
+    wifi = bool(dev) and is_wifi(dev, ports)
+    wired = bound and not wifi
+    kind = ("Wi-Fi" if wifi else "Ethernet" if wired
+            else (ports.get(dev) or dev or ("none" if unavailable else "unknown")))
+    link = {"iface": dev, "bound": bound, "wired": wired, "kind": kind, "ip": ip,
+            "unresolved": ip is None, "fresh": fresh,
+            "src": (ifaces.get(dev) or {}).get("inet") if bound else None,
+            "priority": priority, "unavailable": unavailable,
+            "name": names.get(dev) or ports.get(dev) or dev,
+            "speed": link_speed((ifaces.get(dev) or {}).get("media", "")) if dev else ""}
+    with _lock:
+        _cache[key] = (time.monotonic(), link)
+        if ip and wired:
+            _last_wired[host] = dev
+    return link
+
+
+def _proof_key(ip, ifaces):
+    return attachment(ip, ifaces) if ip else net_signature(ifaces)
+
+
+def _ts_sample(cli, ts_ip, ifaces):
+    """Ping once (up to five pongs) and record the result. A proof survives samples that got NO
+    answer (a restarting tailscaled, a lost packet) for KNOWN_SECS on the same attachment, and is
+    dropped at once on CONTRARY evidence: the NAS answered, but not directly from a LAN address."""
+    out = _run([cli, "ping", "--c", "5", "--timeout", "2s", ts_ip])
+    ip = parse_pong(out, ts_ip)
+    answered = any(m.group("ts") == ts_ip for m in _PONG_ANY.finditer(out or ""))
+    now = time.time()
+    with _lock:
+        prev = _ts_seen.get(ts_ip)
+        if ip:
+            _ts_seen[ts_ip] = (now, _proof_key(ip, ifaces), ip, now)
+        elif (not answered and prev and prev[2] and prev[3] is not None
+              and prev[1] == _proof_key(prev[2], ifaces) and 0 <= now - prev[3] < KNOWN_SECS):
+            _ts_seen[ts_ip] = (now, prev[1], prev[2], prev[3])
+        else:
+            _ts_seen[ts_ip] = (now, _proof_key(None, ifaces), None, None)
+        return _ts_seen[ts_ip][2]
+
+
+def tailscale_lan_ip(ts_ip, wait=True):
+    """The NAS's LAN address as Tailscale proves it, or None. "pong from nas (100.x) via
+    192.168.1.195:41691" is the NAS itself answering from that address on a network this Mac reaches
+    directly — as strong as a fresh mDNS answer, and it still works when the NAS's mDNS responder has
+    died (Visionary, live 2026-10-06: every transfer of a day over Tailscale at ~7 MB/s). Re-sampled
+    every CACHE_SECS OFF the caller's thread; the one blocking sample is a cold one, and only when
+    `wait` (a connect choosing its route — a running leg passes wait=False)."""
+    if not is_tailscale(ts_ip):
+        return None
+    cli = next((c for c in TAILSCALE_CLIS if os.path.exists(c)), None)
+    if not cli or _under_test():
+        return None
+    ifaces = _ifaces_now()
+    now = time.time()
+    with _lock:
+        hit = _ts_seen.get(ts_ip)
+    usable = (hit is not None and hit[1] == _proof_key(hit[2], ifaces)
+              and (hit[2] is None or (hit[3] is not None and 0 <= now - hit[3] < KNOWN_SECS)))
+    if usable and 0 <= now - hit[0] < CACHE_SECS:
+        return hit[2]
+    if not usable and wait:
+        return _ts_sample(cli, ts_ip, ifaces)
+    with _lock:
+        start = ts_ip not in _ts_refreshing
+        if start:
+            _ts_refreshing.add(ts_ip)
+    if start:
+        def refresh():
+            try:
+                _ts_sample(cli, ts_ip, _ifaces_now())
+            finally:
+                with _lock:
+                    _ts_refreshing.discard(ts_ip)
+        threading.Thread(target=refresh, daemon=True, name="nas-tailscale-proof").start()
+    return hit[2] if usable else None
+
+
+# ---- the third proof: the NAS's own hardware address ---------------------------------------------
+#
+# ADDED 2026-10-07, beyond Visionary, because both of its proofs failed on this Mac the day the port
+# went in: the NAS's mDNS responder was silent (`adamsnas.local` did not resolve — the avahi death
+# Visionary logged on 10-06), and Tailscale reached the NAS through the house's PUBLIC address rather
+# than directly, so `tailscale ping` proved nothing. A faithful port would therefore never bind to the
+# cable at all. But the configured LAN literal answers, and ARP knows the hardware address behind it.
+#
+# The rule: a configured private literal is proven when the device answering at it has the SAME
+# hardware address that answered there when a login with the NAS's credentials last SUCCEEDED
+# (learn(), called by transfer after every login). A cafe's 192.168.1.195 is a different box with a
+# different address, so the binding never follows the literal onto someone else's network — which is
+# the whole of Visionary's objection to literals. Learning costs nothing new: the plain host order
+# already logs in to the literal; this only remembers who answered.
+
+def parse_arp(text, ip):
+    """PURE. The hardware addresses `arp -n <ip>` reports for `ip`, normalised (zero-padded, lower)."""
+    out = set()
+    for line in (text or "").splitlines():
+        if "(%s)" % ip not in line:
+            continue
+        m = re.search(r" at ((?:[0-9a-fA-F]{1,2}:){5}[0-9a-fA-F]{1,2})\b", line)
+        if m:
+            out.add(":".join("%02x" % int(b, 16) for b in m.group(1).split(":")))
+    return out
+
+
+def _private_literal(host):
+    try:
+        ip = ipaddress.ip_address(host)
+    except (ValueError, TypeError):
+        return False
+    return ip.version == 4 and ip.is_private and ip not in _TAILSCALE_NET and not ip.is_loopback
+
+
+def _known_macs():
+    try:
+        import json
+        with open(STATE_FILE) as f:
+            d = json.load(f)
+        return d.get("macs") or {} if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _arp_macs(ip, populate=True):
+    macs = parse_arp(_run([ARP, "-n", ip]), ip)
+    if not macs and populate and not _under_test():
+        try:                           # no entry yet: one SYN fills it, no login, no credentials
+            socket.create_connection((ip, 21), timeout=1.0).close()
+        except OSError:
+            pass
+        macs = parse_arp(_run([ARP, "-n", ip]), ip)
+    return macs
+
+
+def learn(host):
+    """After a SUCCESSFUL login to a configured private literal: remember the hardware address that
+    answered there. One distinct address only — two would mean the answer cannot be trusted."""
+    if _under_test() or not _private_literal(host):
+        return
+    macs = _arp_macs(host, populate=False)
+    if len(macs) != 1:
+        return
+    mac = next(iter(macs))
+    known = _known_macs()
+    if known.get(host) == mac:
+        return
+    known[host] = mac
+    try:
+        import json
+        os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
+        tmp = STATE_FILE + ".part"
+        with open(tmp, "w") as f:
+            json.dump({"macs": known, "learned": time.time()}, f, indent=1, sort_keys=True)
+        os.replace(tmp, STATE_FILE)
+    except OSError:
+        pass
+
+
+_mac_cache = {}                 # (host, network signature) -> (monotonic time, proven)
+
+
+def literal_proven(host):
+    """A configured private literal answers with the hardware address recorded at its last good
+    login, on a network this Mac is attached to. Cached CACHE_SECS per network."""
+    if not _private_literal(host):
+        return False
+    ifaces = _ifaces_now()
+    if not attachment(host, ifaces):
+        return False
+    key = (host, net_signature(ifaces))
+    with _lock:
+        hit = _mac_cache.get(key)
+    if hit and time.monotonic() - hit[0] < CACHE_SECS:
+        return hit[1]
+    known = _known_macs().get(host)
+    macs = _arp_macs(host) if known else set()
+    proven = bool(known) and macs == {known}
+    with _lock:
+        _mac_cache[key] = (time.monotonic(), proven)
+    return proven
+
+
+def lan_link(hosts, wait=True):
+    """The detect() link for the NAS's LAN address, when the chosen link reaches it DIRECTLY and the
+    address is PROVEN to be the NAS's (a fresh mDNS answer for a configured name, a Tailscale ping,
+    or the hardware address recorded at a good login — literal_proven), else None. A configured
+    literal is never its OWN proof."""
+    for h in hosts or ():
+        if is_literal(h):
+            continue
+        ln = detect(h)
+        if ln.get("bound") and ln.get("src") and ln.get("ip") and ln.get("fresh"):
+            return ln
+    for h in hosts or ():
+        ip = tailscale_lan_ip(h, wait)
+        if not ip:
+            continue
+        ln = detect(ip)
+        if ln.get("bound") and ln.get("src") and ln.get("ip"):
+            return ln
+    for h in hosts or ():
+        if literal_proven(h):
+            ln = detect(h)
+            if ln.get("bound") and ln.get("src") and ln.get("ip"):
+                return dict(ln, proof="hardware address")
+    return None
+
+
+def lan_route(hosts, wait=True):
+    """(NAS LAN address, local address to bind) for lan_link(hosts), or None."""
+    ln = lan_link(hosts, wait)
+    return (ln["ip"], ln["src"]) if ln else None
+
+
+def current(hosts):
+    """The link transfers will take right now: the proven LAN link when there is one, else what the
+    first configured name detects to. Local commands only, cached; never pings on the caller."""
+    ln = lan_link(hosts, wait=False)
+    if ln:
+        return dict(ln)
+    name = next((h for h in hosts or () if not is_literal(h)), None)
+    return dict(detect(name)) if name else {"iface": None, "bound": False, "kind": "unknown"}
+
+
+def remember(link):
+    """Record the link a transfer is using, stamped, for last()."""
+    with _lock:
+        _last["link"] = dict(link or {}, at=time.time()) if link else None
+    return link
+
+
+def last():
+    """The most recent transfer's link, WITHOUT detecting — safe for the 1.5 s state poll."""
+    with _lock:
+        return _last["link"]
+
+
+def describe(link):
+    """PURE. "Ethernet · Living Room 5G LAN · 2.5 GbE" — what the running step says it moves over."""
+    if not link:
+        return ""
+    bits = [link.get("kind") or "unknown"]
+    if link.get("name") and link.get("name") != link.get("kind"):
+        bits.append(str(link["name"]))
+    if link.get("speed"):
+        bits.append(link["speed"])
+    if link.get("via") == "tailscale":
+        bits.append("over Tailscale")
+    return " · ".join(bits)

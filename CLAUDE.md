@@ -29,6 +29,23 @@ This is also the shape the pipeline itself uses (download -> process -> upload -
 test that copies first is testing what production does. Delete afterwards: the laptop holds one
 film at a time by design, and a 29 GB leftover per test fills 740 GB quickly.
 
+## How films move (engine/transfer.py + engine/naslink.py)
+
+Visionary's lane, ported 2026-10-07 as Expurgate's own code:
+- Resumable 8 MiB legs, 12 dropped legs before failing.
+- Uploads staged at `<share>/_expurgate-tmp/` and renamed into place.
+- Every transfer verified by size plus 8 sampled byte ranges.
+- One NAS transfer at a time, through `~/Library/Caches/nas-transfer.lock`.
+- A login breaker for an overloaded NAS.
+- Connections bound to the link the "NAS network" setting picks.
+
+The NAS's LAN address must be PROVEN before anything binds to it: a fresh mDNS answer, a direct
+`tailscale ping`, or the hardware address recorded at the last good login
+(`~/.expurgate/naslink.json`). A bare literal never proves itself.
+
+Measured on this Mac: ~160-190 MB/s on the 2.5 GbE cable when the NAS is idle. Most of the speed
+gap is NAS contention (Visionary's own transfers), not block size.
+
 ## Hard rules (do NOT)
 
 - **Never depend on Visionary.** Expurgate must work completely on a Mac where Visionary is not

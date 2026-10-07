@@ -1031,11 +1031,15 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             return None, {"error": cancel.REASON, "cancelled": True, "output": out_path}
         t0, _load0 = time.time(), batch.load_average()
         progress.step("upload", unit="bytes")
-        limiter = streamgate.StreamLimiter(on_change=lambda capped, why: progress.note(
-            streamgate.throttle_note(capped, why)))
+        report = progress.TransferReport(key="upload", link=transfer.link_now)
+        limiter = streamgate.StreamLimiter(on_change=report.throttled)
+        # abort reaches the upload now (2026-10-07): Deactivate stops it between 8 MiB blocks, and
+        # the staged bytes stay on the NAS for the next attempt to continue from.
         ok, remote, uwhy = transfer.upload(
-            out_path, upload_to, limit=limiter,
-            on_progress=lambda d, t: progress.progress("upload", d, t, "bytes"))
+            out_path, upload_to, limit=limiter, abort=abort,
+            on_progress=report.bytes, on_wait=progress.waiting)
+        if not ok and cancel.stopped(abort):
+            return None, {"error": cancel.REASON, "cancelled": True, "output": out_path}
         if ok:
             progress.done("upload")
         if not ok:

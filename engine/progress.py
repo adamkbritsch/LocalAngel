@@ -338,3 +338,62 @@ def waiting(reason):
 
 def note(text):
     _apply(annotate, text)
+
+
+class TransferReport(object):
+    """What a running NAS transfer step says beside its bar: speed, route, and any cap on it —
+    "148 MB/s · Ethernet · Living Room 5G LAN · 2.5 GbE · slowed to 25 MB/s for a Plex stream".
+
+    User-dictated 2026-10-07 (the download is "by far the longest step"): Visionary's panel shows the
+    rate and the link, and a bar alone cannot tell a slow NAS from a capped transfer from Wi-Fi.
+    SPEED IS THE LAST ~10 SECONDS, starting from this step's first report, so bytes resumed from an
+    earlier attempt never count as speed (Visionary's rule) and a pause shows as a pause. `link` is a
+    zero-I/O callable (transfer.link_now) — this runs on every block. Clock injectable for tests."""
+
+    WINDOW = 10.0
+    SHOW_EVERY = 2.0
+
+    def __init__(self, key=None, link=None, clock=None):
+        import time as _t
+        self.key, self.link, self.clock = key, link, clock or _t.monotonic
+        self.samples, self.throttle, self.shown, self.rate = [], None, None, None
+
+    def bytes(self, done, total):
+        if self.key:
+            progress(self.key, done, total, "bytes")
+        else:
+            progress_running(done, total, "bytes")
+        now = self.clock()
+        self.samples.append((now, done))
+        while len(self.samples) > 2 and now - self.samples[1][0] >= self.WINDOW:
+            self.samples.pop(0)
+        t0, d0 = self.samples[0]
+        if now - t0 >= 3.0:
+            self.rate = max(0.0, (done - d0) / (now - t0))
+        if self.shown is None or now - self.shown >= self.SHOW_EVERY:
+            self.show()
+
+    def throttled(self, capped, why):
+        import streamgate
+        self.throttle = streamgate.throttle_note(capped, why)
+        self.show()
+
+    def text(self):
+        """PURE given its state. The line itself."""
+        bits = []
+        if self.rate is not None:
+            bits.append("%.0f MB/s" % (self.rate / 1e6))
+        try:
+            import naslink
+            route = naslink.describe(self.link() if self.link else None)
+        except Exception:  # noqa: BLE001
+            route = ""
+        if route:
+            bits.append(route)
+        if self.throttle:
+            bits.append(self.throttle)
+        return " · ".join(bits) or None
+
+    def show(self):
+        self.shown = self.clock()
+        note(self.text())

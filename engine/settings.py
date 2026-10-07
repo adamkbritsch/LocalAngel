@@ -33,6 +33,12 @@ DEFAULT_SETTINGS = {
     # work down while a pass runs. Off: Expurgate shares the machine. Read at every take and renewal,
     # so switching it off hands Visionary back at once (Supervisor.release_now).
     "yield_to_visionary": True,
+    # NAS NETWORK (user-dictated 2026-10-07, "the ethernet prioritization, everything visionary
+    # does"): which link a transfer to the NAS is bound to — naslink.PRIORITIES. "ethernet" (Ethernet
+    # first, then Wi-Fi), "wifi" (the reverse), "ethernet_only" (no cable: a film waits rather than
+    # cross the air). Ethernet first is what routing already did on this Mac while the cable's
+    # service led the order, so the default changes nothing that worked.
+    "nas_network": "ethernet",
 }
 
 _WRITE_LOCK = threading.Lock()
@@ -55,9 +61,15 @@ def _protective_bool(v):
     return True
 
 
+def _nas_network(v):
+    """PURE. One of naslink.PRIORITIES; anything else is the default (Ethernet first)."""
+    return v if v in ("ethernet", "wifi", "ethernet_only") else "ethernet"
+
+
 VALIDATORS = {
     "plex_throttle": _protective_bool,
     "yield_to_visionary": _protective_bool,
+    "nas_network": _nas_network,
 }
 
 

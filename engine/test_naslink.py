@@ -1,0 +1,142 @@
+"""The NAS link chooser's pure parts (naslink.py, ported from Visionary's nas_link.py 2026-10-07)."""
+
+import unittest
+
+import naslink
+
+IFCONFIG = """lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384
+\tinet 127.0.0.1 netmask 0xff000000
+en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+\tinet 192.168.1.31 netmask 0xffffff00 broadcast 192.168.1.255
+\tmedia: autoselect
+\tstatus: active
+en12: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+\tinet 192.168.1.20 netmask 0xffffff00 broadcast 192.168.1.255
+\tmedia: autoselect (2500Base-T <full-duplex>)
+\tstatus: active
+en7: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+\tinet 172.20.10.2 netmask 0xfffffff0 broadcast 172.20.10.15
+\tstatus: active
+utun3: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1280
+\tinet 100.101.1.5 --> 100.101.1.5 netmask 0xffffffff
+"""
+PORTS = """Hardware Port: Wi-Fi
+Device: en0
+Ethernet Address: aa
+
+Hardware Port: USB 10/100/1G/2.5G LAN
+Device: en12
+Ethernet Address: bb
+
+Hardware Port: iPhone USB
+Device: en7
+Ethernet Address: cc
+"""
+ORDER = """An asterisk (*) denotes that a network service is disabled.
+(1) Living Room 5G LAN
+(Hardware Port: USB 10/100/1G/2.5G LAN, Device: en12)
+
+(2) Wi-Fi
+(Hardware Port: Wi-Fi, Device: en0)
+
+(*) Old Thing
+(Hardware Port: Thunderbolt Bridge, Device: bridge0)
+"""
+
+
+class ParseTests(unittest.TestCase):
+    def test_ifconfig_keeps_ipv4_interfaces_with_prefix_status_and_media(self):
+        i = naslink.parse_ifconfig(IFCONFIG)
+        self.assertEqual(i["en12"]["inet"], "192.168.1.20")
+        self.assertEqual(i["en12"]["mask"], 24)
+        self.assertTrue(i["en12"]["active"])
+        self.assertIn("2500Base-T", i["en12"]["media"])
+
+    def test_service_order_skips_disabled_services(self):
+        self.assertEqual(naslink.parse_service_order(ORDER),
+                         [("Living Room 5G LAN", "en12"), ("Wi-Fi", "en0")])
+
+    def test_link_speed_reads_the_media_line(self):
+        self.assertEqual(naslink.link_speed("autoselect (2500Base-T <full-duplex>)"), "2.5 GbE")
+        self.assertEqual(naslink.link_speed("autoselect (1000baseT <full-duplex>)"), "1 GbE")
+        self.assertEqual(naslink.link_speed("autoselect"), "")
+
+
+class ChooseTests(unittest.TestCase):
+    def setUp(self):
+        self.i = naslink.parse_ifconfig(IFCONFIG)
+        self.p = naslink.parse_hardware_ports(PORTS)
+        self.o = naslink.parse_service_order(ORDER)
+
+    def test_ethernet_first_binds_the_cable_not_the_air_nor_the_phone(self):
+        self.assertEqual(naslink.choose("192.168.1.195", self.i, self.p, self.o, "ethernet"),
+                         ("en12", False))
+
+    def test_wifi_first_binds_the_air(self):
+        self.assertEqual(naslink.choose("192.168.1.195", self.i, self.p, self.o, "wifi"),
+                         ("en0", False))
+
+    def test_ethernet_only_without_a_cable_is_unavailable_never_wifi(self):
+        del self.i["en12"]
+        self.assertEqual(naslink.choose("192.168.1.195", self.i, self.p, self.o, "ethernet_only"),
+                         (None, True))
+
+    def test_ethernet_first_falls_back_to_wifi_when_unplugged(self):
+        self.i["en12"]["active"] = False
+        self.assertEqual(naslink.choose("192.168.1.195", self.i, self.p, self.o, "ethernet"),
+                         ("en0", False))
+
+    def test_an_unknown_setting_is_ethernet_first(self):
+        self.assertEqual(naslink.valid_priority("cable"), "ethernet")
+
+
+class ProofTests(unittest.TestCase):
+    def test_a_direct_pong_proves_the_lan_address(self):
+        out = "pong from nas (100.101.182.68) via 192.168.1.195:41691 in 2ms"
+        self.assertEqual(naslink.parse_pong(out, "100.101.182.68"), "192.168.1.195")
+
+    def test_a_relayed_or_public_pong_proves_nothing(self):
+        self.assertIsNone(naslink.parse_pong("pong from nas (100.101.182.68) via DERP(sea) in 40ms",
+                                             "100.101.182.68"))
+        self.assertIsNone(naslink.parse_pong("pong from nas (100.101.182.68) via 8.8.8.8:41641",
+                                             "100.101.182.68"))
+
+    def test_a_bare_literal_is_never_its_own_proof(self):
+        """Visionary's review 2026-09-30: a 192.168.1.x matches half the networks in the world."""
+        self.assertIsNone(naslink.lan_link(["192.168.1.195"]))
+
+
+class DescribeTests(unittest.TestCase):
+    def test_the_step_line_names_the_link(self):
+        ln = {"kind": "Ethernet", "name": "Living Room 5G LAN", "speed": "2.5 GbE"}
+        self.assertEqual(naslink.describe(ln), "Ethernet · Living Room 5G LAN · 2.5 GbE")
+        self.assertEqual(naslink.describe(None), "")
+
+    def test_the_link_key_ignores_the_settings_name(self):
+        a = {"iface": "en12", "bound": True, "priority": "ethernet"}
+        b = {"iface": "en12", "bound": True, "priority": "ethernet_only"}
+        self.assertEqual(naslink.link_key(a), naslink.link_key(b))
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class HardwareProofTests(unittest.TestCase):
+    """2026-10-07: mDNS silent and Tailscale hairpinned through the public address — the configured
+    literal is proven by the hardware address that answered at the last good login."""
+
+    def test_arp_lines_are_read_for_that_address_only(self):
+        out = ("? (192.168.1.195) at 6c:1f:f7:a:b:c on en0 ifscope [ethernet]\n"
+               "? (192.168.1.195) at 6c:1f:f7:0a:0b:0c on en12 ifscope [ethernet]\n"
+               "? (192.168.1.1) at 11:22:33:44:55:66 on en12 ifscope [ethernet]\n")
+        self.assertEqual(naslink.parse_arp(out, "192.168.1.195"), {"6c:1f:f7:0a:0b:0c"})
+
+    def test_a_tailscale_or_public_literal_is_never_a_candidate(self):
+        self.assertFalse(naslink._private_literal("100.101.1.2"))
+        self.assertFalse(naslink._private_literal("8.8.8.8"))
+        self.assertTrue(naslink._private_literal("192.168.1.195"))
+
+    def test_nothing_is_learned_or_proven_from_a_test(self):
+        naslink.learn("192.168.1.195")
+        self.assertFalse(naslink.literal_proven("192.168.1.195"))

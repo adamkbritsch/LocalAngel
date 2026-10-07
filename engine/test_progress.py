@@ -163,3 +163,33 @@ class ReusedTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TransferReportTests(unittest.TestCase):
+    """2026-10-07: the download step says how fast and over which link, like Visionary's panel."""
+
+    def _report(self, link=None):
+        t = [0.0]
+        r = pg.TransferReport(key="download", link=link, clock=lambda: t[0])
+        notes, ticks = [], []
+        real = (pg.note, pg.progress)
+        pg.note = notes.append
+        pg.progress = lambda key, done, total, unit=None: ticks.append((key, done))
+        self.addCleanup(lambda: setattr(pg, "note", real[0]))
+        self.addCleanup(lambda: setattr(pg, "progress", real[1]))
+        return r, t, notes, ticks
+
+    def test_resumed_bytes_never_count_as_speed(self):
+        r, t, notes, ticks = self._report()
+        r.bytes(30 * 10 ** 9, 47 * 10 ** 9)          # resumed: 30 GB already on disk
+        t[0] = 4.0
+        r.bytes(30 * 10 ** 9 + 600 * 10 ** 6, 47 * 10 ** 9)
+        self.assertEqual(round(r.rate / 1e6), 150)
+        self.assertEqual(notes[-1], "150 MB/s")
+
+    def test_the_link_and_a_cap_join_the_line(self):
+        ln = {"kind": "Ethernet", "name": "Living Room 5G LAN", "speed": "2.5 GbE"}
+        r, t, notes, ticks = self._report(link=lambda: ln)
+        r.throttled(True, "someone is streaming from Plex")
+        self.assertEqual(notes[-1], "Ethernet · Living Room 5G LAN · 2.5 GbE · "
+                                    "slowed to 25 MB/s for a Plex stream")

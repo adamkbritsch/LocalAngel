@@ -28,7 +28,8 @@ class Harness(unittest.TestCase):
 
 class DefaultTests(Harness):
     def test_an_untouched_install_behaves_as_before_the_settings_existed(self):
-        self.assertEqual(st.get_settings(self.path), {"plex_throttle": True, "yield_to_visionary": True})
+        self.assertEqual(st.get_settings(self.path), {"plex_throttle": True, "yield_to_visionary": True,
+                                                       "nas_network": "ethernet"})
 
     def test_the_default_path_follows_the_redirected_state_dir(self):
         self.assertEqual(st.path_for(), self.path)
@@ -44,7 +45,15 @@ class ValidatorTests(Harness):
     def test_a_hand_edited_string_is_served_as_a_bool(self):
         """Visionary serves the raw file; a string where the app decodes a Bool fails the whole poll."""
         self._write({"plex_throttle": "off", "yield_to_visionary": "maybe"})
-        self.assertEqual(st.get_settings(self.path), {"plex_throttle": False, "yield_to_visionary": True})
+        self.assertEqual(st.get_settings(self.path), {"plex_throttle": False, "yield_to_visionary": True,
+                                                       "nas_network": "ethernet"})
+
+    def test_the_nas_network_is_one_of_three_or_ethernet_first(self):
+        """2026-10-07: a hand-edited value the app cannot show must never reach its picker."""
+        for v in ("ethernet", "wifi", "ethernet_only"):
+            self.assertEqual(st._nas_network(v), v)
+        for v in ("Ethernet", "cable", None, 3, True):
+            self.assertEqual(st._nas_network(v), "ethernet")
 
     def test_unknown_keys_are_neither_served_nor_kept(self):
         self._write({"plex_throttle": False, "legacy_knob": 7})
@@ -62,7 +71,8 @@ class WriteTests(Harness):
     def test_a_partial_update_keeps_the_rest(self):
         st.set_settings({"yield_to_visionary": False}, self.path)
         out = st.set_settings({"plex_throttle": False}, self.path)
-        self.assertEqual(out, {"plex_throttle": False, "yield_to_visionary": False})
+        self.assertEqual(out, {"plex_throttle": False, "yield_to_visionary": False,
+                               "nas_network": "ethernet"})
 
     def test_the_write_is_atomic(self):
         st.set_settings({"plex_throttle": False}, self.path)

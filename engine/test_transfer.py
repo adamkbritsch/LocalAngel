@@ -86,15 +86,18 @@ class SafetyTests(unittest.TestCase):
             self.assertFalse(hasattr(transfer, name),
                              "%s must not exist in Discretion's transfer" % name)
 
-    def test_the_only_delete_is_of_the_upload_target_itself(self):
+    def test_the_only_deletes_are_of_the_upload_target_and_its_own_stage(self):
+        """2026-10-07 port: uploads now stage at the share root and rename into place, so the stage
+        is the one other name upload() may delete — and it is built from `final` alone."""
         import inspect
+        import re
         src = inspect.getsource(transfer.upload)
-        self.assertIn("ftp.delete(final)", src)
-        self.assertEqual(src.count("ftp.delete("), 1)
+        targets = set(re.findall(r"ftp\.delete\((\w+)\)", src))
+        self.assertEqual(targets, {"final", "stage"})
+        self.assertIn("stage = stage_path_for(final)", src)
         # `final` is built from the local file's own basename, which by construction carries
         # the {edition-Filtered ...} tag — so it can never name an original.
         self.assertIn('os.path.basename(local_file)', src)
-
 
 
 class PacerTests(unittest.TestCase):
@@ -251,52 +254,101 @@ class SidecarFetchTests(unittest.TestCase):
         self.assertEqual(got, [])
         self.assertIn("421", why)
 
-class DownloadResumeTests(unittest.TestCase):
-    """2026-10-07: a restarted app truncated a finished 47 GB download and fetched it again."""
+class _Conn(object):
+    """A fake PASV data connection over `data[rest:]`, which can drop after `drop_after` bytes."""
 
-    def _ftp(self, data, rests):
-        class _F(object):
-            def sendcmd(self, cmd):
-                if cmd.startswith("SIZE"):
-                    return "213 %d" % len(data)
-                return "200"
+    def __init__(self, data, rest, drop_after=None, sink=None):
+        self.data, self.pos, self.drop_after, self.sent, self.sink = data, rest or 0, drop_after, 0, sink
 
-            def size(self, path):
-                return len(data)
+    def settimeout(self, t):
+        pass
 
-            def retrbinary(self, cmd, cb, blocksize=8192, rest=None):
-                rests.append(rest)
-                cb(data[int(rest or 0):])
+    def recv(self, n):
+        if self.drop_after is not None and self.sent >= self.drop_after:
+            raise OSError("connection reset")
+        n = min(n, len(self.data) - self.pos)
+        if self.drop_after is not None:
+            n = min(n, self.drop_after - self.sent)
+        b = self.data[self.pos:self.pos + n]
+        self.pos += n
+        self.sent += n
+        return b
 
-            def voidcmd(self, cmd):
-                return "200"
+    def sendall(self, b):
+        self.sink(b)
 
-            def quit(self):
-                pass
-        return _F()
+    def close(self):
+        pass
 
-    def _run(self, data, have):
-        d = tempfile.mkdtemp()
-        local = os.path.join(d, "film.mkv")
+
+class _Harness(unittest.TestCase):
+    """Every transfer test runs with fakes for connect, the link and the pauses — never the NAS."""
+
+    def setUp(self):
+        import naslink
+        self.d = tempfile.mkdtemp()
+        self.saved = (transfer.connect, transfer.nas_hosts, transfer.FAIL_PAUSE_SECS,
+                      transfer.NOLINK_POLL_SECS, transfer.verify_copy, naslink.priority_setting)
+        transfer.nas_hosts = lambda: ["nas.local"]
+        transfer.FAIL_PAUSE_SECS = 0
+        transfer.NOLINK_POLL_SECS = 0
+        naslink.priority_setting = lambda: "ethernet"
+        self.verified = []
+        transfer.verify_copy = lambda local, remote, abort=None: self.verified.append(remote)
+        self.real_head = transfer._same_head
+        self.head = True
+        transfer._same_head = lambda local, remote, have, abort=None: self.head
+
+    def tearDown(self):
+        import naslink
+        (transfer.connect, transfer.nas_hosts, transfer.FAIL_PAUSE_SECS,
+         transfer.NOLINK_POLL_SECS, transfer.verify_copy, naslink.priority_setting) = self.saved
+        transfer._same_head = self.real_head
+
+
+class DownloadResumeTests(_Harness):
+    """2026-10-07: a restarted app truncated a finished 47 GB download and fetched it again; then the
+    port to Visionary's resumable legs."""
+
+    def _run(self, data, have, drops=(), size=None, abort=None, on_progress=None):
+        local = os.path.join(self.d, "film.mkv")
         if have is not None:
             with open(local, "wb") as f:
                 f.write(have)
-        rests = []
-        real = (transfer.connect, transfer.remote_size)
-        transfer.connect = lambda timeout=None: self._ftp(data, rests)
-        transfer.remote_size = lambda ftp, path: len(data)
-        try:
-            ok, path, why = transfer.download("/M/film.mkv", d)
-        finally:
-            transfer.connect, transfer.remote_size = real
-        with open(local, "rb") as f:
-            return ok, f.read(), rests, why
+        rests, drops = [], list(drops)
 
-    def test_a_complete_file_is_not_fetched_again(self):
+        class _F(object):
+            def voidcmd(self, cmd):
+                return "200"
+
+            def size(self, path):
+                if size == "unknown":
+                    raise ftplib.error_perm("550 no")
+                return len(data)
+
+            def transfercmd(self, cmd, rest=None):
+                rests.append(rest)
+                return _Conn(data, rest, drops.pop(0) if drops else None)
+
+            def quit(self):
+                pass
+
+            def close(self):
+                pass
+        transfer.connect = lambda timeout=None, lan_only=False: _F()
+        ok, path, why = transfer.download("/M/film.mkv", self.d, abort=abort, on_progress=on_progress)
+        got = None
+        if os.path.exists(local):
+            with open(local, "rb") as f:
+                got = f.read()
+        return ok, got, rests, why
+
+    def test_a_complete_file_is_not_fetched_again_but_is_verified(self):
         ok, got, rests, why = self._run(b"x" * 100, b"x" * 100)
         self.assertTrue(ok)
         self.assertEqual(rests, [])
         self.assertIn("already downloaded", why)
+        self.assertEqual(self.verified, ["/M/film.mkv"])
 
     def test_a_partial_file_continues_from_its_last_byte(self):
         data = bytes(range(256)) * 4
@@ -305,9 +357,275 @@ class DownloadResumeTests(unittest.TestCase):
         self.assertEqual(got, data)
         self.assertEqual(rests, [300])
 
+    def test_a_partial_of_some_other_file_is_never_appended_to(self):
+        self.head = False
+        data = bytes(range(256)) * 4
+        ok, got, rests, why = self._run(data, b"\xff" * 300)
+        self.assertTrue(ok, why)
+        self.assertEqual(got, data)
+        self.assertEqual(rests, [None])
+
     def test_a_longer_local_file_starts_over(self):
         ok, got, rests, _why = self._run(b"abc", b"abcdef")
         self.assertEqual((ok, got, rests), (True, b"abc", [None]))
+
+    def test_a_dropped_leg_resumes_from_the_bytes_it_kept(self):
+        data = bytes(range(256)) * 40
+        ok, got, rests, why = self._run(data, None, drops=[1000])
+        self.assertTrue(ok, why)
+        self.assertEqual(got, data)
+        self.assertEqual(rests, [None, 1000])
+
+    def test_an_unknown_size_never_truncates_the_partial(self):
+        """The old code reopened the partial "wb" when SIZE failed: 40 GB thrown away."""
+        ok, got, rests, why = self._run(b"abcdef", b"abc", size="unknown")
+        self.assertFalse(ok)
+        self.assertEqual(got, b"abc")
+        self.assertEqual(rests, [])
+
+    def test_abort_keeps_the_bytes_to_continue_from(self):
+        import threading
+        ev = threading.Event()
+        old = transfer.LIMIT_POLL_SECONDS
+        transfer.LIMIT_POLL_SECONDS = 0
+        try:
+            data = b"z" * (3 * transfer.CHUNK)
+            ok, got, rests, why = self._run(data, None, abort=ev, on_progress=lambda d, t: ev.set())
+        finally:
+            transfer.LIMIT_POLL_SECONDS = old
+        self.assertFalse(ok)
+        self.assertIn("kept", why)
+        self.assertEqual(len(got), transfer.CHUNK)
+
+    def test_a_copy_that_differs_is_deleted_not_resumed_onto(self):
+        def bad(local, remote, abort=None):
+            raise transfer.Mismatch("differs")
+        transfer.verify_copy = bad
+        ok, got, rests, why = self._run(b"abc", None)
+        self.assertFalse(ok)
+        self.assertIsNone(got)
+        self.assertIn("does not match", why)
+
+
+class UploadTests(_Harness):
+    """Staged at the share root, resumed, verified, renamed into place (Visionary's lane)."""
+
+    def _nas(self, files, drops=()):
+        drops = list(drops)
+        log = []
+
+        class _F(object):
+            def voidcmd(self, cmd):
+                return "200"
+
+            def size(self, path):
+                if path not in files:
+                    raise ftplib.error_perm("550 not there")
+                return len(files[path])
+
+            def mkd(self, path):
+                log.append(("mkd", path))
+
+            def rmd(self, path):
+                log.append(("rmd", path))
+
+            def transfercmd(self, cmd, rest=None):
+                path = cmd.split(" ", 1)[1]
+                files[path] = files.get(path, b"")[:rest or 0]
+                log.append(("stor", path, rest))
+                limit = drops.pop(0) if drops else None
+                box = {"n": 0}
+
+                def sink(b):
+                    if limit is not None and box["n"] + len(b) > limit:
+                        files[path] += b[:limit - box["n"]]
+                        raise OSError("connection reset")
+                    box["n"] += len(b)
+                    files[path] += b
+                return _Conn(b"", 0, sink=sink)
+
+            def voidresp(self):
+                return "226"
+
+            def rename(self, a, b):
+                files[b] = files.pop(a)
+                log.append(("rename", a, b))
+
+            def delete(self, path):
+                files.pop(path, None)
+                log.append(("delete", path))
+
+            def quit(self):
+                pass
+
+            def close(self):
+                pass
+        transfer.connect = lambda timeout=None, lan_only=False: _F()
+        return log
+
+    def _local(self, data):
+        p = os.path.join(self.d, "Drive {edition-Filtered PG}.mkv")
+        with open(p, "wb") as f:
+            f.write(data)
+        return p
+
+    def test_a_fresh_upload_is_staged_then_renamed_into_place(self):
+        files = {}
+        log = self._nas(files)
+        local = self._local(b"q" * 5000)
+        ok, final, why = transfer.upload(local, "/MediaVolume2/Movies/Drive (2011)")
+        self.assertTrue(ok, why)
+        self.assertEqual(final, "/MediaVolume2/Movies/Drive (2011)/Drive {edition-Filtered PG}.mkv")
+        stage = transfer.stage_path_for(final)
+        self.assertTrue(stage.startswith("/MediaVolume2/_expurgate-tmp/"))
+        self.assertEqual(files, {final: b"q" * 5000})
+        self.assertIn(("rename", stage, final), log)
+        self.assertEqual(self.verified, [stage])          # the STAGED copy is proven, then placed
+
+    def test_a_dropped_leg_resumes_from_the_staged_size(self):
+        files = {}
+        log = self._nas(files, drops=[1200])
+        local = self._local(bytes(range(256)) * 20)
+        ok, final, why = transfer.upload(local, "/MediaVolume2/Movies/D")
+        self.assertTrue(ok, why)
+        self.assertEqual(files[final], bytes(range(256)) * 20)
+        stors = [e for e in log if e[0] == "stor"]
+        self.assertEqual([e[2] for e in stors], [None, 1200])
+
+    def test_an_edition_already_on_the_nas_is_not_sent_again(self):
+        final = "/MediaVolume2/Movies/D/Drive {edition-Filtered PG}.mkv"
+        files = {final: b"q" * 10}
+        log = self._nas(files)
+        ok, _f, why = transfer.upload(self._local(b"q" * 10), "/MediaVolume2/Movies/D")
+        self.assertTrue(ok)
+        self.assertIn("not sent again", why)
+        self.assertFalse([e for e in log if e[0] == "stor"])
+
+    def test_nothing_appears_under_the_film_until_the_copy_is_proven(self):
+        def bad(local, remote, abort=None):
+            raise transfer.Mismatch("differs")
+        transfer.verify_copy = bad
+        files = {}
+        self._nas(files)
+        ok, final, why = transfer.upload(self._local(b"q" * 50), "/MediaVolume2/Movies/D")
+        self.assertFalse(ok)
+        self.assertEqual(files, {})                         # stage deleted, final never written
+
+
+class SampleRangeTests(unittest.TestCase):
+    def test_head_tail_and_evenly_spaced_never_overlapping(self):
+        size = 100 * 1024 * 1024
+        r = transfer.sample_ranges(size)
+        self.assertEqual(len(r), transfer.SAMPLES)
+        self.assertEqual(r[0][0], 0)
+        self.assertEqual(r[-1][0] + r[-1][1], size)
+        for (a, n), (b, _m) in zip(r, r[1:]):
+            self.assertLessEqual(a + n, b)
+
+    def test_a_small_file_is_compared_whole(self):
+        self.assertEqual(transfer.sample_ranges(10), [(0, 10)])
+        self.assertEqual(transfer.sample_ranges(0), [])
+
+
+class VerifyCopyTests(unittest.TestCase):
+    def test_a_differing_range_is_a_mismatch(self):
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "f")
+        with open(p, "wb") as f:
+            f.write(b"a" * 100)
+        real = transfer._read_range
+        transfer._read_range = lambda path, off, n, abort=None: b"a" * (n - 1) + b"b"
+        try:
+            with self.assertRaises(transfer.Mismatch):
+                transfer.verify_copy(p, "/M/f")
+            transfer._read_range = lambda path, off, n, abort=None: b"a" * n
+            transfer.verify_copy(p, "/M/f")
+        finally:
+            transfer._read_range = real
+
+
+class LegTests(unittest.TestCase):
+    def setUp(self):
+        self.saved = (transfer.FAIL_PAUSE_SECS, transfer.NOLINK_POLL_SECS)
+        transfer.FAIL_PAUSE_SECS = transfer.NOLINK_POLL_SECS = 0
+
+    def tearDown(self):
+        transfer.FAIL_PAUSE_SECS, transfer.NOLINK_POLL_SECS = self.saved
+
+    def test_a_relink_is_free_and_a_wait_is_not_a_failure(self):
+        """Ethernet only with no cable, and an overloaded NAS, wait instead of spending attempts."""
+        have = [0]
+        plan = [transfer._Relink(), transfer.NoLink("no cable"), transfer.NasBusy("busy")] + \
+            [None]
+        waits = []
+
+        def run_leg(start):
+            step = plan.pop(0)
+            if step is not None:
+                raise step
+            have[0] = 10
+        err = transfer._legs(run_leg, lambda: have[0], 10, None, on_wait=waits.append)
+        self.assertIsNone(err)
+        self.assertEqual(waits, ["no cable", "busy"])
+
+    def test_twelve_dropped_legs_fail_the_transfer(self):
+        calls = []
+
+        def run_leg(start):
+            calls.append(start)
+            raise OSError("reset")
+        err = transfer._legs(run_leg, lambda: 0, 10, None)
+        self.assertEqual(len(calls), transfer.MAX_FAILURES)
+        self.assertIn("reset", err)
+
+
+class RouteTests(unittest.TestCase):
+    def setUp(self):
+        import naslink
+        self.saved = (naslink.lan_route, transfer._config)
+
+    def tearDown(self):
+        import naslink
+        naslink.lan_route, transfer._config = self.saved
+
+    def test_a_proven_lan_route_goes_first_bound_to_its_link(self):
+        import naslink
+        naslink.lan_route = lambda hosts, wait=True: ("192.168.1.195", "192.168.1.20")
+        transfer._config = lambda: {}
+        order = transfer._route_order(["100.101.1.2", "nas.local"])
+        self.assertEqual(order[0], ("192.168.1.195", "192.168.1.20"))
+        self.assertEqual(order[1:], [("100.101.1.2", None), ("nas.local", None)])
+
+    def test_a_forced_host_is_left_alone(self):
+        import naslink
+        naslink.lan_route = lambda hosts, wait=True: ("192.168.1.195", "192.168.1.20")
+        transfer._config = lambda: {"ftp_host": "forced"}
+        self.assertEqual(transfer._route_order(["forced"]), [("forced", None)])
+
+
+class BreakerTests(unittest.TestCase):
+    def setUp(self):
+        self.saved = dict(transfer._BREAKER)
+
+    def tearDown(self):
+        transfer._BREAKER.clear()
+        transfer._BREAKER.update(self.saved)
+
+    def test_while_open_a_quick_probe_is_refused_at_once(self):
+        import time
+        transfer._BREAKER.update(open=True, since=time.time(), until=time.time() + 30,
+                                 login_secs=138, checking=True)
+        with self.assertRaises(transfer.NasBusy) as cm:
+            transfer.connect(timeout=5)
+        self.assertIn("138 s", str(cm.exception))
+
+    def test_a_healthy_login_closes_it(self):
+        import time
+        transfer._BREAKER.update(open=True, since=time.time(), until=time.time() + 30,
+                                 checking=True)
+        transfer._observe(0.4)
+        self.assertIsNone(transfer.nas_busy())
+
 
 if __name__ == "__main__":
     unittest.main()
