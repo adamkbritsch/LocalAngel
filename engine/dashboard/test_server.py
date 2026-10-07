@@ -131,12 +131,20 @@ class StatusLineTests(unittest.TestCase):
                  "pipeline": {"summary": "waiting: someone is streaming from Plex"}}]
         line = server.status_line({"running": True, "enabled": True,
                                    "current": ["pass1", "/M/a.mkv"]}, rows)
-        self.assertEqual(line, "Scanning a.mkv. Waiting: someone is streaming from Plex")
+        self.assertEqual(line, "Scanning a. Waiting: someone is streaming from Plex")
 
     def test_idle_counts_what_is_waiting_for_review(self):
         line = server.status_line({"running": True, "enabled": True},
                                   [{"state": "awaiting_review"}])
         self.assertIn("1 film waiting for review", line)
+
+
+class ShortNameTests(unittest.TestCase):
+    def test_release_tags_and_extension_go(self):
+        self.assertEqual(server.short_name(
+            "Drive (2011) {edition-Theatrical} [2160p UHD BluRay HEVC 10bit TrueHD 7.1 Atmos].mkv"),
+            "Drive (2011) {edition-Theatrical}")
+        self.assertEqual(server.short_name("a.mkv"), "a")
 
 
 class EventTextTests(unittest.TestCase):

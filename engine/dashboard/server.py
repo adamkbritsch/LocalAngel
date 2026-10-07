@@ -338,6 +338,16 @@ def _pipeline_view(remote_path, sm, transcript_pending, sup):
     return v
 
 
+def short_name(name):
+    """PURE. A film's name without its release tags or extension, as the app's sidebar shows it:
+    'Drive (2011) {edition-Theatrical} [2160p ...].mkv' -> 'Drive (2011) {edition-Theatrical}'."""
+    name = name or ""
+    if " [" in name:
+        name = name[:name.index(" [")]
+    base, ext = os.path.splitext(name)
+    return base if ext and len(ext) <= 5 else name
+
+
 def status_line(automation, rows):
     """PURE. The one sentence under the title: is it on, what is it doing, and if nothing — why.
 
@@ -357,7 +367,7 @@ def status_line(automation, rows):
     if current:
         kind, path = current[0], current[1]
         row = next((r for r in rows if r.get("remote_path") == path), None) or {}
-        name = row.get("title") or os.path.basename(path or "")
+        name = short_name(row.get("title") or os.path.basename(path or ""))
         doing = "Scanning" if kind == "pass1" else "Rendering"
         pipe = row.get("pipeline") or {}
         tail = pipe.get("summary") or ""
