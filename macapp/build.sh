@@ -67,13 +67,26 @@ if [ -f "$ROOT/macapp/Expurgate.icns" ]; then
 fi
 cp "$BIN" "$APP/Contents/MacOS/Expurgate"
 
-IDENTITY="${SIGN_IDENTITY:-Expurgate Local Signing}"
-if codesign --force --deep -s "$IDENTITY" --timestamp=none "$APP" 2>/dev/null; then
+# THE CERTIFICATE KEPT ITS OLD NAME. The rename to Expurgate (2026-09-24) changed this default to
+# "Expurgate Local Signing", but the keychain only ever held "Discretion Local Signing" (what
+# setup-signing-cert.sh creates) — so every build since quietly fell back to ad-hoc. Live-caught
+# 2026-10-06: ad-hoc builds carrying a provenance tag were translocated by Gatekeeper and killed at
+# launch ("Launch Constraint Violation", SIGKILL Code Signature Invalid) — the "failed to launch"
+# Adam saw. Renaming the certificate would orphan every privacy grant tied to it, so the name stays.
+IDENTITY="${SIGN_IDENTITY:-Discretion Local Signing}"
+if codesign --force --deep -s "$IDENTITY" --timestamp=none "$APP"; then
   echo "signed with stable identity ($IDENTITY)"
+elif [ -n "$ALLOW_ADHOC" ]; then
+  echo "WARN: '$IDENTITY' unusable — ad-hoc because ALLOW_ADHOC is set; this build may not launch"
+  codesign --force --deep -s - "$APP"
 else
-  echo "WARN: '$IDENTITY' not found — ad-hoc fallback. Run macapp/setup-signing-cert.sh"
-  codesign --force --deep -s - "$APP" 2>/dev/null || true
+  # NOT a silent fallback any more: an ad-hoc bundle is the one that fails to launch, and a warning
+  # line between "signed" and "built:" is exactly what a build check grepping for "built:" misses.
+  echo "ERROR: could not sign with '$IDENTITY'. Run macapp/setup-signing-cert.sh (or set"
+  echo "       SIGN_IDENTITY, or ALLOW_ADHOC=1 to build an ad-hoc bundle that may not launch)."
+  exit 1
 fi
+codesign --verify --strict "$APP" || { echo "ERROR: signature does not verify"; exit 1; }
 rm -rf "$TMP"
 # The verification string deploy scripts grep for.
 echo "built: $APP"
