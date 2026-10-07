@@ -159,7 +159,7 @@ struct HeaderBar: View {
                      : "Working the queue, with Visionary paused while it does. Deactivating hands Visionary back at once and stops after the current step.")
                   : (store.isRunning
                      ? "Deactivated: finishing the current step, then stopping. Visionary is no longer held. Activate again to keep going."
-                     : (store.automation.stopped?.auto == true
+                     : (store.automation.stopped?.auto == true && (store.automation.waiting ?? 0) == 0
                         ? "Switched itself off: everything it can do on its own is done, and what is left needs you. Send to render starts it again by itself."
                         : "Work the queue: scan every film that needs it, then render the ones review has released. It switches itself off when only your part is left.")))
         }

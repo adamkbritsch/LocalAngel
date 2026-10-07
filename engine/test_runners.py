@@ -306,8 +306,8 @@ class AutoStopTests(Harness):
         self.assertTrue(_wait_stopped(s), "an armed runner with nothing mechanical to do must stop")
         self.assertFalse(s.armed())
         self.assertTrue(s.stopped_because["auto"])
-        self.assertEqual(s.stopped_because["left"], {"review": 1, "mask_qc": 0, "failed": 0})
-        self.assertTrue(any(k == "auto_deactivated" for k, _d in self.events))
+        left = [d for k, d in self.events if k == "auto_deactivated"][0]["left"]
+        self.assertEqual(left, {"review": 1, "mask_qc": 0, "failed": 0, "stuck": 0})
 
     def test_it_does_the_mechanical_work_first(self):
         self._map("f1", "unscanned")
@@ -372,7 +372,71 @@ class AutoStopTests(Harness):
             wl["items"][-1]["fingerprint"] = fp
         wl["items"][2]["failed"] = "extract failed"
         maps = {"f1": {"state": "awaiting_review"}, "f2": {"state": "awaiting_mask_qc"}}
-        self.assertEqual(runners.waiting_on_people(wl, maps), {"review": 1, "mask_qc": 1, "failed": 1})
+        self.assertEqual(runners.waiting_on_people(wl, maps),
+                         {"review": 1, "mask_qc": 1, "failed": 1, "stuck": 0})
+        self.assertEqual(runners.waiting_on_people(wl, maps, {"/a": "x"})["stuck"], 1)
+
+    def test_a_reopened_film_goes_back_to_review_and_it_switches_off(self):
+        """Review 2026-10-07: a film sent to render then reopened was refused every five seconds,
+        keeping the pipeline armed (and Visionary paused) forever."""
+        m = segmap.new_moment("m0", "nudity", "X", 0, 10, 0, bucket="review")   # undecided, gating
+        self._map("f1", "ready_for_pass_2", moments=[m])
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup()
+        s.start()
+        self.assertTrue(_wait_stopped(s))
+        sm, _w = segmap.load(segmap.map_path(self.maps_dir, "f1"))
+        self.assertEqual(sm["state"], "awaiting_review")
+        self.assertIn("sent back", sm["state_detail"])
+        self.assertEqual(self.renders, [])
+
+    def test_a_download_that_keeps_failing_is_parked_and_it_switches_off(self):
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup()
+        s._download = lambda p, into, abort=None: (False, os.path.join(into, "a.mkv"), "550 not found")
+        s.start()
+        self.assertTrue(_wait_stopped(s))
+        self.assertIn("/Media/a.mkv", s.parked())
+        self.assertIn("550 not found", s.parked()["/Media/a.mkv"])
+        takes = [k for k, _w in self.leases if k == "take"]
+        self.assertEqual(len(takes), runners.DOWNLOAD_ATTEMPTS, "no endless lease churn")
+        pipe = s.pipeline_for("/Media/a.mkv")
+        self.assertIn("Activate to try again", pipe["error"]["message"])
+
+    def test_activate_retries_a_parked_film(self):
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup()
+        s._parked["/Media/a.mkv"] = "download failed 3 times"
+        self.assertEqual(s.tick(), (None, "idle"))
+        s.start()
+        self.assertTrue(_wait_stopped(s))
+        self.assertEqual(len(self.scans), 1)
+
+    def test_a_pass_that_started_disarmed_is_leased_when_reactivated(self):
+        """Review 2026-10-07: Deactivate landing before _lease() left a re-armed pass unleased."""
+        s = self._sup(lease_renew_seconds=3600)
+        s._stop.set()
+        s._lease("Pass 1 on a.mkv")                    # disarmed: takes nothing...
+        self.assertEqual(self.leases, [])
+        self.assertTrue(s._lease_active)               # ...but records the pass
+        s._stop.clear()
+        s._rearm_lease()
+        self.assertEqual(self.leases, [("take", "Pass 1 on a.mkv")])
+        s._end_lease("Pass 1 finished")
+
+    def test_a_deactivate_overtaken_by_an_activate_releases_nothing(self):
+        s = self._sup(lease_renew_seconds=3600)
+        s._lease_active, s._lease_why = True, "Pass 1 on a.mkv"
+        real_set = s._stop.set
+
+        def set_then_reactivated():
+            real_set()
+            s._stop.clear()                            # an Activate re-armed in between
+        s._stop.set = set_then_reactivated
+        s.disarm()
+        self.assertNotIn("release", [k for k, _w in self.leases])
 
 
 class Pass2Tests(Harness):

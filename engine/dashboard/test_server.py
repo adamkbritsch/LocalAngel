@@ -189,6 +189,42 @@ class SettingsEndpointTests(_Maps):
         self.assertEqual((v["hard_ok"], v["failed"], v["warned"]), (False, 1, 1))
 
 
+class StoppedCountsTests(_Maps):
+    def test_what_is_left_is_counted_now_not_when_it_stopped(self):
+        """Review 2026-10-07: a removed film was still counted by a snapshot taken at the stop."""
+        class _Sup(object):
+            current, last_error, lease_state = None, None, None
+            stopped_because = {"auto": True, "why": "finished", "at": 1.0}
+
+            def running(self):
+                return False
+
+            def armed(self):
+                return False
+
+            def pipeline_for(self, path):
+                return None
+
+            def parked(self):
+                return {}
+
+        server._SUP["supervisor"] = _Sup()
+        try:
+            wl = worklist.new_list()
+            worklist.add(wl, "/Media/A Film.mkv", "PG")
+            wl["items"][-1]["fingerprint"] = "fp1"
+            worklist.save(wl, worklist.list_path(self.d))
+            self.sm["state"] = "awaiting_review"
+            segmap.save(self.sm, segmap.map_path(self.d, "fp1"))
+            st = server.build_state()
+            self.assertEqual(st["automation"]["stopped"]["left"]["review"], 1)
+            worklist.save(worklist.new_list(), worklist.list_path(self.d))
+            st = server.build_state()
+            self.assertEqual(st["automation"]["stopped"]["left"]["review"], 0)
+        finally:
+            server._SUP["supervisor"] = None
+
+
 class ArmPipelineTests(unittest.TestCase):
     """Send to render and Retry arm the pipeline: it switches itself off when drained (2026-10-07),
     and a Send to render that then did nothing would be a decorative button."""
@@ -210,10 +246,12 @@ class ArmPipelineTests(unittest.TestCase):
         self.assertTrue(server.arm_pipeline("film sent to render", get=lambda: sup))
         self.assertEqual(sup.starts, 1)
 
-    def test_an_armed_pipeline_is_left_alone(self):
+    def test_start_is_always_asked_never_an_unlocked_armed_read(self):
+        """Review 2026-10-07: an "already armed" shortcut could answer yes a moment before the
+        runner switched itself off over the film just sent. start() is ordered against that."""
         sup = self._Sup(True)
         self.assertTrue(server.arm_pipeline("film sent to render", get=lambda: sup))
-        self.assertEqual(sup.starts, 0)
+        self.assertEqual(sup.starts, 1)
 
 
 class StatusLineTests(unittest.TestCase):
@@ -222,6 +260,11 @@ class StatusLineTests(unittest.TestCase):
                                    "stopped": {"auto": True, "left": {"review": 2, "failed": 1}}}, [])
         self.assertEqual(line, "Off. Finished everything it can do on its own: "
                                "2 films waiting for review, 1 film failed.")
+
+    def test_an_old_error_does_not_lead_the_switched_off_sentence(self):
+        line = server.status_line({"running": False, "waiting": 0, "last_error": "OSError: x265 exited 1",
+                                   "stopped": {"auto": True, "left": {"failed": 1}}}, [])
+        self.assertEqual(line, "Off. Finished everything it can do on its own: 1 film failed.")
 
     def test_off_with_work_says_what_to_do(self):
         self.assertIn("activate", server.status_line({"running": False, "waiting": 2}, []))

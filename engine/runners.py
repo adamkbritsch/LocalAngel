@@ -41,6 +41,13 @@ SCRATCH = os.path.expanduser("~/expurgate-scratch")
 
 # How long to sleep when there is nothing to do. Short enough that submitting a review starts the
 # render promptly, long enough that an idle app is not spinning.
+# A DOWNLOAD THAT KEEPS FAILING IS PARKED, not retried forever (review 2026-10-07): with the
+# pipeline switching itself off once only people's work is left, a film whose source cannot be
+# fetched kept it armed — and Visionary paused — indefinitely, taking and returning the lease every
+# few seconds. Parked is in memory only: nothing durable is written about a network failure, and the
+# next Activate (or Send to render, or Retry) tries again.
+DOWNLOAD_ATTEMPTS = 3
+
 IDLE_SECONDS = 5.0
 # After a unit of work, not only when idle. A failing film used to be retried at the speed of the
 # thread — measured ~60 ticks/second, re-parsing every segment map on each one.
@@ -62,11 +69,15 @@ def _noop_lease(*_a, **_k):
     return True, "no lease taken"
 
 
-def waiting_on_people(wl, maps):
-    """PURE. What the queue still holds that only a person can move: {review, mask_qc, failed}
-    counts, for the line the header shows when the pipeline switches itself off."""
-    out = {"review": 0, "mask_qc": 0, "failed": 0}
+def waiting_on_people(wl, maps, parked=None):
+    """PURE. What the queue still holds that only a person can move: {review, mask_qc, failed,
+    stuck} counts, for the line the header shows when the pipeline switches itself off. `stuck` is a
+    film parked after repeated download failures (see DOWNLOAD_ATTEMPTS)."""
+    out = {"review": 0, "mask_qc": 0, "failed": 0, "stuck": 0}
     for item in wl.get("items") or []:
+        if item.get("remote_path") in (parked or {}):
+            out["stuck"] += 1
+            continue
         st = worklist.state_of(item, maps)
         if st == "awaiting_review":
             out["review"] += 1
@@ -251,7 +262,9 @@ class Supervisor(object):
         # automatically". What is left then needs a person — a review, a failed film, a mask QC —
         # and an armed runner with nothing to do is the thing Visionary keys its yield on.
         self._auto_stop = auto_stop
-        self.stopped_because = None         # {"auto", "why", "left", "at"} for the header
+        self.stopped_because = None         # {"auto", "why", "at"} for the header
+        self._dl_fails = {}                 # remote path -> consecutive download failures
+        self._parked = {}                   # remote path -> why it is skipped until the next start
 
     # ---- live pipeline records -----------------------------------------------------------------
 
@@ -369,7 +382,7 @@ class Supervisor(object):
         without a network."""
         wl = self.load_list()
         maps, bad = self.load_maps_report()
-        kind, item = worklist.next_work(wl, maps)
+        kind, item = worklist.next_work(self._workable(wl), maps)
         if not kind:
             return None, "idle"
         ok, rwhy = self.ready(kind)
@@ -396,6 +409,32 @@ class Supervisor(object):
             return kind, "failed: %s" % self.last_error
         finally:
             self.current = None
+
+    def _workable(self, wl):
+        """The work list without films parked after repeated download failures."""
+        if not self._parked:
+            return wl
+        return dict(wl, items=[i for i in (wl.get("items") or [])
+                               if i.get("remote_path") not in self._parked])
+
+    def parked(self):
+        """A copy of the parked films, {remote path: why}, for the state payload."""
+        return dict(self._parked)
+
+    def _download_failed(self, path, step, why):
+        """Count a failed download; park the film after DOWNLOAD_ATTEMPTS in a row, saying so on the
+        film's own step so the timeline shows what needs doing."""
+        n = self._dl_fails.get(path, 0) + 1
+        self._dl_fails[path] = n
+        if n < DOWNLOAD_ATTEMPTS:
+            progress.waiting("download failed (attempt %d of %d), will retry: %s"
+                             % (n, DOWNLOAD_ATTEMPTS, why))
+            return
+        reason = "download failed %d times: %s" % (n, why)
+        self._parked[path] = reason
+        self._dl_fails.pop(path, None)
+        progress.failed(step, "%s. Activate to try again." % reason)
+        self._on_event("download_parked", {"path": path, "why": reason})
 
     def _fail(self, item, maps, reason):
         """Record the failure ON THE FILM, so review shows it instead of the queue quietly stalling."""
@@ -513,9 +552,12 @@ class Supervisor(object):
         # A DISARMED SUPERVISOR TAKES NO LEASE. Deactivate can land between the loop's check and the
         # pass reaching here, and the finishing pass must not pause Visionary all over again.
         with self._lease_lock:
+            # Record the pass even when disarmed: a re-Activate mid-pass (_rearm_lease) or Pause
+            # Visionary switched back on (lease_now) must know a pass wants the lease (review
+            # 2026-10-07: a Deactivate landing before this point left the re-armed pass unleased).
+            self._lease_active, self._lease_why = True, why
             if self._stop.is_set():
                 return lambda: None
-            self._lease_active, self._lease_why = True, why
             ok, detail = self._take_lease(why)
             self._on_event("lease", {"ok": ok, "detail": detail, "why": why})
             self._note_lease(ok, detail, why)
@@ -614,10 +656,11 @@ class Supervisor(object):
                                                 abort=token)
                 if ok:
                     progress.done("download")
+                    self._dl_fails.pop(path, None)
                 if not ok:
                     if cancel.stopped(token) or not self._still_queued(path):
                         return self._cancelled("pass1", path)
-                    progress.waiting("download failed, will retry: %s" % why)
+                    self._download_failed(path, "download", why)
                     # Not marked failed and not reported as work: a download can fail for a reason
                     # that is gone by the next tick, and _loop's sleep is what keeps the retry from
                     # being a spin. A SCAN failure below is the engine refusing the film, which
@@ -677,6 +720,19 @@ class Supervisor(object):
             # _loop only sleeps when the kind is None — so a film sitting un-reviewed at the head of
             # the list spun the supervisor thread at about sixty ticks a second, re-reading every
             # segment map on disk each time.
+            #
+            # AND BACK TO REVIEW (review 2026-10-07): a film sent to render and then reopened — a
+            # gating moment set back to undecided — sat in ready_for_pass_2 being refused every five
+            # seconds, which kept the pipeline armed (and Visionary paused) forever and blocked every
+            # film behind it. It is a person's work again, so it goes back where a person finds it.
+            moved = False
+            if sm.get("state") == "pass2_queued":
+                segmap.set_state(sm, "ready_for_pass_2")
+            if sm.get("state") == "ready_for_pass_2":
+                moved, _mwhy = segmap.set_state(sm, "awaiting_review", "sent back: %s" % why)
+            if moved:
+                segmap.save(sm, segmap.map_path(self._maps_dir(), fp), self._now())
+                self._on_event("sent_back_to_review", {"path": path, "why": why})
             return None, "not ready: %s" % why
         self._on_event("pass2_start", {"path": path})
         token = cancel.token(path)
@@ -695,10 +751,11 @@ class Supervisor(object):
                                                  abort=token)
                 if ok:
                     progress.done("fetch")
+                    self._dl_fails.pop(path, None)
                 if not ok:
                     if cancel.stopped(token) or not self._still_queued(path):
                         return self._cancelled("pass2", path)
-                    progress.waiting("download failed, will retry: %s" % dwhy)
+                    self._download_failed(path, "fetch", dwhy)
                     # Left in ready_for_pass_2 on purpose: a download can fail for a reason that is
                     # gone by the next tick, and the sleep in _loop is what keeps a retry from being
                     # a spin. A RENDER failure below is the engine refusing the film, which retrying
@@ -792,6 +849,7 @@ class Supervisor(object):
                     return False
                 self._stop.clear()
                 self.stopped_because = None
+                self._parked.clear()
                 rearm = True
             else:
                 rearm = False
@@ -809,6 +867,9 @@ class Supervisor(object):
                 return False
             self._stop.clear()
             self.stopped_because = None
+            self.last_error = None          # a fresh start: an old failure is on its film, not here
+            self._parked.clear()            # Activate is how a parked download is retried
+            self._dl_fails.clear()
             self.reconcile()
             self._thread = threading.Thread(target=self._loop, name="discretion-supervisor",
                                             daemon=True)
@@ -838,14 +899,16 @@ class Supervisor(object):
         with self._lock:
             wl = self.load_list()
             maps = self.load_maps()
-            kind, _item = worklist.next_work(wl, maps)
+            kind, _item = worklist.next_work(self._workable(wl), maps)
             if kind:
                 return False
             self._stop.set()
             if self._thread is me:
                 self._thread = None
-            left = waiting_on_people(wl, maps)
-            self.stopped_because = {"auto": True, "left": left, "at": time.time(),
+            left = waiting_on_people(wl, maps, self._parked)
+            # NO COUNTS KEPT HERE: what is left changes as films are reviewed or removed while the
+            # pipeline is off, so the server counts it live (review 2026-10-07).
+            self.stopped_because = {"auto": True, "at": time.time(),
                                     "why": "finished everything it can do on its own"}
         self._on_event("auto_deactivated", {"left": left})
         return True
@@ -858,7 +921,10 @@ class Supervisor(object):
         return not (t and t.is_alive())
 
     def running(self):
-        return bool(self._thread and self._thread.is_alive())
+        # ONE READ: the worker now clears self._thread itself on its way out, so reading it twice
+        # could see a thread and then None (review 2026-10-07).
+        t = self._thread
+        return bool(t and t.is_alive())
 
     def armed(self):
         """Running AND not asked to stop. `running()` stays true after Deactivate until the current
@@ -899,6 +965,10 @@ class Supervisor(object):
         holding Visionary off. The renewer is joined before the release so it cannot re-take it."""
         self._stop.set()
         with self._lease_lock:
+            if not self._stop.is_set():
+                # An Activate re-armed between the line above and this lock: it is the last word,
+                # and releasing now would leave an armed pass unleased (review 2026-10-07).
+                return self.running()
             stop, self._lease_stop = self._lease_stop, None
             if stop:
                 stop()
@@ -918,9 +988,13 @@ class Supervisor(object):
                     if self._thread is me:
                         self._thread = None
                     return
-            kind, detail = self.tick()
+            kind, _detail = self.tick()
             if kind is None:
-                if self._auto_stop and detail == "idle" and self._finish_if_drained(me):
+                # ANY TICK THAT DID NO WORK asks whether anything mechanical is left — not only an
+                # "idle" one: a refused film that keeps being picked would otherwise keep the
+                # pipeline armed forever. _finish_if_drained re-checks the real work list under the
+                # lock, so asking is always safe.
+                if self._auto_stop and self._finish_if_drained(me):
                     return
                 self._sleep(IDLE_SECONDS)
             else:

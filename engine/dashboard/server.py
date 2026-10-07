@@ -388,8 +388,10 @@ def arm_pipeline(why, get=None):
     "Send to render" that then did nothing until Activate was pressed would be the decorative button
     this codebase keeps warning about — so sending to render (and retrying a failed scan) arms it."""
     sup = (get or supervisor)()
-    if sup.armed():
-        return True
+    # ALWAYS start(), never "already armed? done": start() takes the supervisor's lock, the same one
+    # its switch-off decision holds, so it is ordered against it — an unlocked armed() read could say
+    # yes a moment before the runner switched off over the film just sent (review 2026-10-07).
+    # start() is idempotent and returns False for a runner that is already working.
     if sup.start():
         _record_event("activated", {"why": why})
     return sup.armed()
@@ -400,7 +402,9 @@ def _people_left(left):
     bits = []
     for key, one, many in (("review", "film waiting for review", "films waiting for review"),
                            ("mask_qc", "render waiting for mask QC", "renders waiting for mask QC"),
-                           ("failed", "film failed", "films failed")):
+                           ("failed", "film failed", "films failed"),
+                           ("stuck", "film could not be downloaded (activate to retry)",
+                            "films could not be downloaded (activate to retry)")):
         n = int((left or {}).get(key) or 0)
         if n:
             bits.append("%d %s" % (n, one if n == 1 else many))
@@ -417,15 +421,17 @@ def status_line(automation, rows):
     if automation.get("running") and not automation.get("enabled"):
         return "Deactivated. Finishing the current step, then stopping."
     if not automation.get("running"):
-        if automation.get("last_error"):
-            return "Off: %s" % automation["last_error"]
         if automation.get("waiting"):
             return "Off. %d film%s queued; activate the pipeline to start." % (
                 automation["waiting"], "" if automation["waiting"] == 1 else "s")
+        # BEFORE last_error: the sentence already counts failed films, and an error from earlier in
+        # the run is on its film — leading with it read as "it stopped because of an error".
         stopped = automation.get("stopped") or {}
         if stopped.get("auto"):
             left = _people_left(stopped.get("left"))
             return ("Off. Finished everything it can do on its own%s." % (": " + left if left else ""))
+        if automation.get("last_error"):
+            return "Off: %s" % automation["last_error"]
         return "Off."
     if current:
         kind, path = current[0], current[1]
@@ -520,8 +526,11 @@ def build_state(selected=None):
         # until the current pass ends.
         "enabled": bool(sup and sup.armed()),
         "lease": sup.lease_state if sup else None,
-        # Why it is off, when it switched itself off (runners auto_stop).
-        "stopped": sup.stopped_because if sup else None,
+        # Why it is off, when it switched itself off (runners auto_stop) — with what is left for a
+        # person counted NOW, not when it stopped: films get reviewed and removed while it is off.
+        "stopped": (dict(sup.stopped_because,
+                         left=runners.waiting_on_people(wl, by_fp, sup.parked()))
+                    if (sup and sup.stopped_because) else None),
         "current": list(sup.current) if (sup and sup.current) else None,
         "last_error": sup.last_error if sup else None,
         # What the runner would actually find to do. The queue it drains is the WORKLIST, and a
