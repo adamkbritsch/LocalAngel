@@ -439,6 +439,24 @@ class AutoStopTests(Harness):
         self.assertNotIn("release", [k for k, _w in self.leases])
 
 
+class CrashRecordTests(Harness):
+    def test_a_crash_is_marked_on_the_step_it_died_in(self):
+        """Drive (2011), 2026-10-07: the timeline kept saying "running" after the scan had died."""
+        import progress
+
+        def scan(local, tier, abort=None):
+            progress.step("detect", total=100, unit="frames")
+            raise ModuleNotFoundError("No module named 'numpy'")
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup(scan=scan)
+        s.tick()
+        p = s.pipeline_for("/Media/a.mkv")
+        detect = [x for x in p["steps"] if x["key"] == "detect"][0]
+        self.assertEqual(detect["status"], "failed")
+        self.assertIn("numpy", p["error"]["message"])
+
+
 class Pass2Tests(Harness):
     def _ready_map(self, fp="f1"):
         m = {"id": "m0", "category": "nudity", "label": "X", "start_frame": 10, "end_frame": 20,

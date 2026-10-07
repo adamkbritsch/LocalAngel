@@ -310,6 +310,19 @@ class Supervisor(object):
             except OSError:
                 pass
 
+    def _pipe_crashed(self, path, error):
+        """An EXCEPTION out of a pass: by the time it reaches tick the pass's `finally` has already
+        let go of the live record, so the step it died in is marked failed on the stored record here.
+        Live-caught 2026-10-07: Drive's scan died on `import numpy` and its timeline went on showing
+        "Detect nudity, running" with nothing saying anything had gone wrong."""
+        if not path:
+            return
+        pipe = self._pipe(path)
+        with self._pipe_lock:
+            s = progress.running(pipe)
+            progress.fail(pipe, s["key"] if s else "detect", error, time.time())
+        self._save_pipes()
+
     def _pipe_failed(self, p, error):
         s = progress.running(p)
         progress.failed(s["key"] if s else "detect", error)
@@ -406,6 +419,7 @@ class Supervisor(object):
                                      "error": self.last_error,
                                      "traceback": traceback.format_exc()[-2000:]})
             self._fail(item, maps, self.last_error)
+            self._pipe_crashed(item.get("remote_path"), self.last_error)
             return kind, "failed: %s" % self.last_error
         finally:
             self.current = None
