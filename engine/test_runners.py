@@ -11,6 +11,14 @@ import segmap
 import worklist
 
 
+def _stat(path):
+    try:
+        st = os.stat(path)
+        return (st.st_size, st.st_mtime)
+    except OSError:
+        return None
+
+
 class Harness(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -601,6 +609,7 @@ class LeaseTests(Harness):
         # reads the Settings file — both kept off the live machine here (review 2026-10-06).
         import settings
         import visionary
+        live_before = _stat(os.path.expanduser("~/.expurgate/settings.json"))
         real = (settings.STATE_DIR, visionary._post, visionary.running)
         settings.STATE_DIR = self.tmp
         visionary.running = lambda *a, **k: True     # it answers the identity check, then refuses
@@ -616,7 +625,8 @@ class LeaseTests(Harness):
         finally:
             settings.STATE_DIR, visionary._post, visionary.running = real
         self.assertEqual(posts, ["/api/yield", "/api/yield"], "take and release were both attempted")
-        self.assertFalse(os.path.exists(os.path.expanduser("~/.expurgate/settings.json")))
+        self.assertEqual(live_before, _stat(os.path.expanduser("~/.expurgate/settings.json")),
+                         "the test must not write the live settings file (the app may have)")
 
 
 class WiringTests(Harness):

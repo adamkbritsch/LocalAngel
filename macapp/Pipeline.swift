@@ -545,7 +545,12 @@ private struct StepRow: View {
             .font(.system(size: 11)).foregroundStyle(DS.steelDim)
         case "done":
             HStack(spacing: 10) {
-                if let s = step.seconds { Text(Fmt.duration(s)).monospacedDigit() }
+                // REUSED says so instead of a near-zero duration, which read as a step that broke.
+                if step.reused == true {
+                    Text("reused").foregroundStyle(DS.steel)
+                } else if let s = step.seconds {
+                    Text(Fmt.duration(s)).monospacedDigit()
+                }
                 if let d = step.detail { Text(d).lineLimit(1) }
             }
             .font(.system(size: 11)).foregroundStyle(DS.steelDim)

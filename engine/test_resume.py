@@ -41,5 +41,19 @@ class StageRecordTests(unittest.TestCase):
         self.assertTrue(resume.reusable(self.d, "fp1", "subtitles", {"tracks": [[6, "pgs", "full"]]}))
 
 
+class EmbeddingsOnDiskTests(unittest.TestCase):
+    def test_vectors_are_reused_only_for_the_same_frames_and_revision(self):
+        import json
+        import pass1
+        d = tempfile.mkdtemp()
+        npz = os.path.join(d, "embeddings.npz")
+        open(npz, "wb").close()
+        with open(npz + ".json", "w") as f:
+            json.dump({"count": 12057, "revision": 2}, f)
+        self.assertTrue(pass1._embeddings_on_disk(npz, 2, 12057))
+        self.assertFalse(pass1._embeddings_on_disk(npz, 3, 12057))
+        self.assertFalse(pass1._embeddings_on_disk(npz, 2, 12000))
+        shutil.rmtree(d, ignore_errors=True)
+
 if __name__ == "__main__":
     unittest.main()

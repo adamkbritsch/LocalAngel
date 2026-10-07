@@ -110,6 +110,17 @@ def _transcript_on_disk(tpath, wav):
         return False
 
 
+def _embeddings_on_disk(npz, revision, frames):
+    """Vectors for exactly these frames at this Vision revision (run_embed's own metadata)."""
+    try:
+        with open(npz + ".json") as f:
+            meta = json.load(f)
+        return (os.path.exists(npz) and int(meta.get("revision") or -1) == int(revision)
+                and int(meta.get("count") or 0) == int(frames))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _detections_on_disk(djson, stride, frames, persons, size):
     """A finished detection of these frames with these settings (the worker writes it atomically)."""
     try:
@@ -227,6 +238,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     if reuse_x:
         _say("extract: reusing the finished extraction from an earlier run")
         ok, why = True, "reused"
+        progress.reused("extract", "reused from an earlier run")
     else:
         resume.forget(out_dir, "extract")
         ok, why = frames_mod.extract(source, fdir, proxy, wav, rate, hdr, stride=stride,
@@ -332,6 +344,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             with open(tpath) as f:
                 words0, _d = asr.words_from_doc(json.load(f))
             why = "reused the transcript from an earlier run"
+            progress.reused("transcribe", "reused from an earlier run: %d words" % len(words0 or []))
         else:
             resume.forget(out_dir, "transcribe")
             words0, why = asr.transcribe(wav, os.path.join(out_dir, "transcript"), abort=abort)
@@ -483,6 +496,9 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             resume.done(out_dir, fp, "detect", params_d)
         with open(djson) as f:
             doc = json.load(f)
+        if reuse_d:
+            progress.reused("detect", "reused from an earlier run: %d detections over %d frames"
+                            % (len(doc.get("detections") or []), int(doc.get("frames") or 0)))
         dets = [(d["frame"], d["label"], d["score"],
                  tracks.to_active(tuple(d["box"]), width, height, active))
                 for d in doc.get("detections") or []]
@@ -599,7 +615,12 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         else:
             t0, _load0 = time.time(), batch.load_average()
             npz = os.path.join(out_dir, "embeddings.npz")
-            ok, why = worker.run_embed(fdir, npz, embed_revision, abort=abort)
+            # REUSED when the same frames were already embedded at this revision (resume, 2026-10-07:
+            # a restarted scan re-embedded all 12,057 of Drive's frames it already had vectors for).
+            if _embeddings_on_disk(npz, embed_revision, len(sampled)):
+                ok, why = True, npz
+            else:
+                ok, why = worker.run_embed(fdir, npz, embed_revision, abort=abort)
             if cancel.stopped(abort):
                 return _cancelled()
             if not ok:

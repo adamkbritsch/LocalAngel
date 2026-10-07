@@ -149,5 +149,17 @@ class MigrateTests(unittest.TestCase):
         sub = [s for s in p["steps"] if s["key"] == "subtitles"][0]
         self.assertEqual(sub["status"], "skipped")
 
+class ReusedTests(unittest.TestCase):
+    def test_a_reused_step_says_so_instead_of_a_near_zero_duration(self):
+        """Adam, 2026-10-07: "why was the nudity check zero seconds, that seems like a bug"."""
+        p = pg.new()
+        pg.begin(p, "detect", 100.0)
+        pg.mark_reused(p, "detect", 100.7, "reused from an earlier run: 15844 detections over 12057 frames")
+        s = [x for x in p["steps"] if x["key"] == "detect"][0]
+        self.assertEqual((s["status"], s.get("reused")), ("done", True))
+        self.assertNotIn("seconds", s)
+        pg.begin(p, "detect", 200.0)
+        self.assertNotIn("reused", [x for x in p["steps"] if x["key"] == "detect"][0], "a re-run is not reused")
+
 if __name__ == "__main__":
     unittest.main()

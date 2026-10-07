@@ -99,7 +99,7 @@ def begin(p, key, now, total=None, unit=None):
         if s["pass"] == target["pass"] and s["status"] == "running":
             _close(s, now)
     target.update({"status": "running", "started": now, "done": 0})
-    for k in ("finished", "seconds", "eta_seconds", "detail"):
+    for k in ("finished", "seconds", "eta_seconds", "detail", "reused"):
         target.pop(k, None)
     if total is not None:
         target["total"] = total
@@ -149,6 +149,17 @@ def finish(p, key, now, detail=None):
         s["started"] = now
     _close(s, now, detail)
     p["updated"] = now
+    return p
+
+
+def mark_reused(p, key, now, detail=None):
+    """Mutates. `key` did not run because a finished output from an earlier run was reused (resume.py).
+    Its own mark, not a duration: a step "done in 0.7 s" read as a step that broke (Adam, 2026-10-07:
+    "why was the nudity check zero seconds, that seems like a bug")."""
+    finish(p, key, now, detail)
+    s = _step(p, key)
+    s["reused"] = True
+    s.pop("seconds", None)
     return p
 
 
@@ -307,6 +318,10 @@ def progress_running(done, total, unit=None):
 
 def done(key, detail=None):
     _apply(finish, key, detail=detail)
+
+
+def reused(key, detail=None):
+    _apply(mark_reused, detail=detail)
 
 
 def skipped(key, detail=None):

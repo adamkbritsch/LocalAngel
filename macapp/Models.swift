@@ -180,6 +180,8 @@ struct StepDTO: Decodable, Identifiable {
     var unit: String?
     var eta_seconds: Double?
     var detail: String?
+    /// Not run: a finished output from an earlier run was reused (engine/resume.py).
+    var reused: Bool?
 
     var id: String { key ?? title ?? "" }
     var fraction: Double? {
