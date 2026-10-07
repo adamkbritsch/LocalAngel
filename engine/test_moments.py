@@ -327,6 +327,39 @@ class VetoTests(unittest.TestCase):
         self.assertEqual(ms[0]["veto"]["frames"], 1)
 
 
+class LanguageSourcesTests(unittest.TestCase):
+    """Heard, read, or both rides onto the moment (2026-10-07)."""
+
+    def _w(self, text, s, e, **extra):
+        w = {"text": text, "start_cs": float(s), "end_cs": float(e), "prob": 0.9}
+        w.update(extra)
+        return w
+
+    def test_sources_and_the_cue_ride_onto_the_moment(self):
+        m = moments.language_moments([(None, self._w("hell", 1000, 1040, sources=["subtitle"],
+                                                     subtitle={"text": "Oh hell"}), "profanity", 1)],
+                                     "24/1", [(0, 100000)])
+        self.assertEqual(m[0]["sources"], ["subtitle"])
+        self.assertEqual(m[0]["subtitle"]["text"], "Oh hell")
+
+    def test_a_plain_heard_word_is_asr_only(self):
+        m = moments.language_moments([(0, self._w("hell", 1000, 1040), "profanity", 1)], "24/1", [(0, 100000)])
+        self.assertEqual(m[0]["sources"], ["asr"])
+
+    def test_the_video_start_time_moves_the_frames(self):
+        """Language never got the picture clock's correction (found 2026-10-07)."""
+        rows = [(0, self._w("hell", 1000, 1040), "profanity", 1)]
+        a = moments.language_moments(rows, "24/1", [(0, 100000)])[0]["start_frame"]
+        b = moments.language_moments(rows, "24/1", [(0, 100000)], start_time=1.0)[0]["start_frame"]
+        self.assertEqual(a - b, 24)
+
+    def test_merging_keeps_every_source(self):
+        rows = [(0, self._w("jesus", 1000, 1040), "deity", 2),
+                (None, self._w("christ", 1030, 1070, sources=["subtitle"]), "deity", 2)]
+        m = moments.language_moments(rows, "24/1", [(0, 100000)])
+        self.assertEqual(len(m), 1)
+        self.assertEqual(m[0]["sources"], ["asr", "subtitle"])
+
 if __name__ == "__main__":
     unittest.main()
 

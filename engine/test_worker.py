@@ -41,5 +41,15 @@ class TestMarkers(unittest.TestCase):
             self.assertEqual(worker.parse_marker(line), (None, None))
 
 
+class OcrSeamTests(unittest.TestCase):
+    def test_the_ocr_command_carries_every_manifest_and_the_custom_words(self):
+        argv = worker.build_ocr_command(["/a.json", "/b.json"], "/o.json", "/w.json", python="py", script="s")
+        self.assertEqual(argv[:2], ["py", "s"])
+        self.assertEqual([argv[i + 1] for i, x in enumerate(argv) if x == "--manifest"], ["/a.json", "/b.json"])
+        self.assertEqual(argv[argv.index("--custom-words") + 1], "/w.json")
+
+    def test_the_ocr_marker_is_recognised(self):
+        self.assertEqual(worker.parse_marker("OCR /x/ocr.json"), ("ocr", "/x/ocr.json"))
+
 if __name__ == "__main__":
     unittest.main()

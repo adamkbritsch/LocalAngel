@@ -23,6 +23,7 @@ STEPS = (
     ("extract", "Extract frames", 1),
     ("structure", "Shots and framing", 1),
     ("transcribe", "Transcribe", 1),
+    ("subtitles", "Subtitles and word check", 1),
     ("detect", "Detect nudity", 1),
     ("checks", "Gore and audio checks", 1),
     ("previews", "Review previews", 1),
@@ -42,6 +43,18 @@ def new():
             "waiting": None, "error": None, "updated": None}
 
 
+def migrate(p):
+    """Mutates. A record saved before a step existed gains it, pending, in its place — otherwise a new
+    step (Subtitles and word check, 2026-10-07) is silently invisible for every film already on disk:
+    _step raises KeyError and the active handle swallows it."""
+    have = {s["key"]: s for s in p.get("steps") or []}
+    if all(k in have for k in KEYS):
+        return p
+    p["steps"] = [have.get(k) or {"key": k, "title": t, "pass": ps, "status": "pending"}
+                  for k, t, ps in STEPS] + [s for s in p.get("steps") or [] if s["key"] not in KEYS]
+    return p
+
+
 def _step(p, key):
     for s in p["steps"]:
         if s["key"] == key:
@@ -51,6 +64,7 @@ def _step(p, key):
 
 def reset_pass(p, which):
     """PURE-ish. Every step of pass `which` back to pending — a retry or a re-render starts clean."""
+    migrate(p)
     for s in p["steps"]:
         if s["pass"] == which:
             for k in list(s):
@@ -205,7 +219,7 @@ def review_step(sm, transcript_pending=False):
 def view(p, sm=None, transcript_pending=False):
     """PURE. The record as the app draws it: the stored steps with the Review step filled in from
     the map."""
-    out = {"steps": [dict(s) for s in (p or new())["steps"]],
+    out = {"steps": [dict(s) for s in migrate(dict(p, steps=list((p or {}).get("steps") or [])) if p else new())["steps"]],
            "waiting": (p or {}).get("waiting"), "error": (p or {}).get("error"),
            "updated": (p or {}).get("updated")}
     for s in out["steps"]:

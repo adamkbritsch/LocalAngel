@@ -169,8 +169,29 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
         # and the running step says so instead of just looking slow.
         limiter = streamgate.StreamLimiter(on_change=lambda capped, why: progress.note(
             streamgate.throttle_note(capped, why)))
-        return transfer.download(remote_path, local_dir, abort=abort, limit=limiter,
-                                 on_progress=lambda d, t: progress.progress_running(d, t, "bytes"))
+        ok, local, why = transfer.download(remote_path, local_dir, abort=abort, limit=limiter,
+                                           on_progress=lambda d, t: progress.progress_running(d, t, "bytes"))
+        if ok:
+            why = "%s; %s" % (why, _sidecars(remote_path, local))
+        return ok, local, why
+
+    def _sidecars(remote_path, local):
+        """Subtitle files beside the film on the NAS, for pass1's cross-check (subtitles.py) — into
+        the film's own scratch folder, which the download sweep never touches. Only before a scan (a
+        film that already has its subtitles.json is being rendered, and needs none), and not while a
+        stream is known to be on with the Plex throttle up: kilobytes, but the rule is every
+        precaution."""
+        import streamgate
+        import subtitles
+        import transfer
+        film_dir = _film_dir(local)
+        if os.path.exists(os.path.join(film_dir, subtitles.FILE_NAME)):
+            return "sidecars: already read"
+        if streamgate.throttle_enabled() and streamgate.last().get("busy"):
+            return "sidecars: skipped while a stream is on"
+        got, why = transfer.fetch_sidecars(remote_path, os.path.join(film_dir, "subs", "sidecar"),
+                                           subtitles.match_sidecars)
+        return "sidecars: %s" % why
 
     def scan(source, tier, abort=None):
         import pass1
@@ -295,7 +316,7 @@ class Supervisor(object):
             pipes = self._pipes_loaded()
             if path not in pipes:
                 pipes[path] = progress.new()
-            return pipes[path]
+            return progress.migrate(pipes[path])
 
     def pipeline_for(self, path):
         """A copy of `path`'s live record for the app, or None if this film has never run."""

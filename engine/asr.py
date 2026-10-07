@@ -37,15 +37,20 @@ MAX_WORD_CS = 250
 
 
 def build_transcribe_command(whisper, model, wav, out_prefix, language="en",
-                             dtw_preset=DTW_PRESET, threads=None):
+                             dtw_preset=DTW_PRESET, threads=None, prompt=None, max_context=None):
     """PURE. `-nfa` is NOT optional — see the module docstring. `-ojf` gives the full JSON with
-    per-token t_dtw; plain `-oj` does not."""
+    per-token t_dtw; plain `-oj` does not. `prompt` primes the decoder (the subtitle refinement
+    passes the cue's text, so a short window is heard as the line the subtitles say it is)."""
     cmd = [whisper, "-m", model, "-f", wav,
            "-dtw", dtw_preset,
            "-nfa",                      # MANDATORY with -dtw: flash attention silently kills t_dtw
            "-ojf", "-np", "-l", language, "-of", out_prefix]
     if threads:
         cmd += ["-t", str(threads)]
+    if prompt:
+        cmd += ["--prompt", str(prompt)[:400]]
+    if max_context is not None:
+        cmd += ["-mc", str(int(max_context))]
     return cmd
 
 
@@ -79,34 +84,79 @@ def _loop_key(text):
     return " ".join((text or "").lower().split()).strip(" .,!?-—\"'")
 
 
-def drop_hallucinated_loops(doc, max_repeats=MAX_SEGMENT_REPEATS):
-    """(doc, dropped, phrases) with looped segments removed. The input is not modified.
+# A LOOP IS A CLUSTER, NOT A COUNT (live-caught 2026-10-07 on Drive (2011)). The rule used to count a
+# line across the WHOLE film and drop every copy of anything said more than four times. On Drive that
+# removed 61% of the transcript's segments: genuine lines repeated across the film ("yeah" at six
+# points over half an hour) went, and so did the one real "What the f--- was that" at 85:26, because
+# Whisper had looped it four more times in the next fourteen seconds — leaving no language moment for a
+# word that was really said. Copies of one line now form a loop only when each falls within this many
+# segments AND this many centiseconds of the last; and the FIRST copy stays, because the loop is
+# usually Whisper repeating something it really heard.
+LOOP_GAP_SEGMENTS = 6
+LOOP_GAP_CS = 6000
 
-    WHY THIS IS SAFE, and it is the whole argument for doing it at all: a looped segment's words
-    were never spoken, so removing them cannot lose a real word. What it prevents is the mirror —
-    muting audio that never contained the word the transcript claims. On a film that opens on
-    ninety seconds of music, Whisper wrote "We'll be right back." three times; had it written
-    something profane instead, the filter would have silenced the score and called it an edit.
 
-    A high threshold on purpose. Genuine dialogue does repeat — a chant, a refrain, a name called
-    across a room — so four identical segments are kept and the fifth is where a line stops being
-    speech and starts being a decoder that has lost the audio. The count is reported rather than
-    swallowed, because a transcript that lost a third of itself is worth knowing about whichever
-    direction the error ran."""
-    segs = list((doc or {}).get("transcription") or [])
-    counts = {}
-    for seg in segs:
+def _seg_cs(seg, end=False):
+    off = (seg or {}).get("offsets") or {}
+    v = off.get("to" if end else "from")
+    return float(v) / 10.0 if v is not None else 0.0
+
+
+def loop_copies(segs, max_repeats=MAX_SEGMENT_REPEATS):
+    """PURE. {segment index: loop key} for every segment that is a LOOP COPY: the second and later
+    members of a cluster of more than `max_repeats` identical segments, each close to the one before.
+    Four in a row is still dialogue (a chant, a name called across a room)."""
+    by_key = {}
+    for i, seg in enumerate(segs or []):
         k = _loop_key(seg.get("text"))
         if k:
-            counts[k] = counts.get(k, 0) + 1
-    looped = {k for k, n in counts.items() if n > max_repeats}
-    if not looped:
+            by_key.setdefault(k, []).append(i)
+    out = {}
+
+    def flush(cluster, key):
+        if len(cluster) > max_repeats:
+            for i in cluster[1:]:
+                out[i] = key
+
+    for key, pos in by_key.items():
+        cluster = [pos[0]]
+        for i in pos[1:]:
+            prev = cluster[-1]
+            near = (i - prev <= LOOP_GAP_SEGMENTS
+                    and _seg_cs(segs[i]) - _seg_cs(segs[prev], end=True) <= LOOP_GAP_CS)
+            if near:
+                cluster.append(i)
+            else:
+                flush(cluster, key)
+                cluster = [i]
+        flush(cluster, key)
+    return out
+
+
+def drop_hallucinated_loops(doc, max_repeats=MAX_SEGMENT_REPEATS, keep=None):
+    """(doc, dropped, phrases) with loop copies removed. The input is not modified.
+
+    What it prevents is muting audio that never contained the word the transcript claims: on a film
+    that opens on ninety seconds of music, Whisper wrote "We'll be right back." again and again; had it
+    written something profane, the filter would have silenced the score and called it an edit.
+
+    What it must NOT do is lose a word that was said — see LOOP_GAP_SEGMENTS for how it did. `keep`
+    is a predicate on a segment that overrides the filter: pass1 passes one that asks the subtitles,
+    so a copy the subtitles also carry at that moment was really spoken and stays."""
+    segs = list((doc or {}).get("transcription") or [])
+    copies = loop_copies(segs, max_repeats)
+    if keep is not None:
+        copies = {i: k for i, k in copies.items() if not keep(segs[i])}
+    if not copies:
         return doc, 0, []
-    kept = [seg for seg in segs if _loop_key(seg.get("text")) not in looped]
+    kept = [seg for i, seg in enumerate(segs) if i not in copies]
     out = dict(doc or {})
     out["transcription"] = kept
-    phrases = sorted(looped, key=lambda k: -counts[k])
-    return out, len(segs) - len(kept), [(p, counts[p]) for p in phrases]
+    counts = {}
+    for k in copies.values():
+        counts[k] = counts.get(k, 0) + 1
+    phrases = sorted(counts, key=lambda k: -counts[k])
+    return out, len(copies), [(p, counts[p]) for p in phrases]
 
 
 def parse_tokens(doc):
@@ -251,9 +301,9 @@ def transcribe(wav, out_prefix, model=DEFAULT_MODEL, whisper=WHISPER,
             doc = json.load(f)
     except (OSError, json.JSONDecodeError) as e:
         return None, "whisper json unreadable: %s" % e
-    # LOOPS COME OUT BEFORE THE WORDS GO IN. A hallucinated segment's words were never spoken, so
-    # dropping them cannot lose a real one — and leaving them in risks muting audio that never
-    # contained the word the transcript claims it did.
+    # LOOPS COME OUT BEFORE THE WORDS GO IN — leaving them in risks muting audio that never contained
+    # the word the transcript claims it did. (pass1 re-reads the words with words_from_doc once the
+    # subtitles are known, so a copy the subtitles corroborate is kept.)
     doc, dropped, phrases = drop_hallucinated_loops(doc)
     tokens = parse_tokens(doc)
     ok, why = require_dtw(tokens)
@@ -263,6 +313,163 @@ def transcribe(wav, out_prefix, model=DEFAULT_MODEL, whisper=WHISPER,
         why = ("%s; dropped %d looped segment(s) (%s)"
                % (why, dropped, ", ".join("%dx %r" % (n, p[:32]) for p, n in phrases[:3])))
     return words_from_tokens(tokens), why
+
+
+def words_from_doc(doc, keep=None):
+    """(words, dropped). Words from a whisper -ojf document with loop copies removed — THE way every
+    reader turns a transcript into words (pass1, the Transcript tab, regroup), so they all agree on
+    which words exist. `keep` is drop_hallucinated_loops' override (the subtitle corroboration)."""
+    doc, dropped, _phrases = drop_hallucinated_loops(doc, keep=keep)
+    return words_from_tokens(parse_tokens(doc)), dropped
+
+
+# A LOOPED STRETCH IS RE-HEARD, NOT JUST DELETED (2026-10-07). Dropping loop copies stops a mute on
+# audio that never held the word — but where Whisper looped OVER real dialogue, the dialogue was never
+# transcribed at all. On Drive (2011) that left 26 minutes of the film with no words even after the
+# cluster fix: 40.8-46.2 min kept 11 words where the subtitles carry 206. The same stretch heard again
+# on its own with the decoder's context reset (-mc 0) came back as 214 words, 38 distinct lines and no
+# loop, in 14 s. Each looped stretch is re-heard that way and its words replace whatever was there.
+LOOP_REGION_PAD_CS = 100        # a little either side, so the first and last words are whole
+LOOP_REGION_MERGE_CS = 500      # stretches this close are heard as one
+LOOP_REGION_MAX_CS = 60000      # longest single window handed to whisper (10 min)
+
+
+def loop_regions(segs, copies):
+    """PURE. [(start_cs, end_cs)] covering each loop cluster — from its kept first copy to its last
+    dropped copy — merged where they touch and split where longer than LOOP_REGION_MAX_CS."""
+    if not copies:
+        return []
+    keys = {}
+    for i, k in copies.items():
+        keys.setdefault(k, []).append(i)
+    spans = []
+    for k, idx in keys.items():
+        first = idx[0]
+        # the cluster's kept head is the nearest earlier segment with the same key
+        for j in range(first - 1, -1, -1):
+            if _loop_key(segs[j].get("text")) == k:
+                first = j
+                break
+            if first - j > LOOP_GAP_SEGMENTS:
+                break
+        spans.append((_seg_cs(segs[first]) - LOOP_REGION_PAD_CS,
+                      _seg_cs(segs[max(idx)], end=True) + LOOP_REGION_PAD_CS))
+    spans.sort()
+    merged = []
+    for a, b in spans:
+        a = max(0.0, a)
+        if merged and a <= merged[-1][1] + LOOP_REGION_MERGE_CS:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    out = []
+    for a, b in merged:
+        while b - a > LOOP_REGION_MAX_CS:
+            out.append((a, a + LOOP_REGION_MAX_CS))
+            a += LOOP_REGION_MAX_CS
+        out.append((a, b))
+    return out
+
+
+def _mid(w):
+    return (float(w["start_cs"]) + float(w["end_cs"])) / 2.0
+
+
+def repair_loops(doc, wav, work_prefix, keep=None, transcribe=None, abort=None, on_region=None):
+    """(words, report). The transcript's words with every looped stretch heard again (see
+    LOOP_REGION_PAD_CS). A stretch whose re-hearing fails keeps the filtered words it had, so a failure
+    here can only leave things as they were. `transcribe` is injectable for tests."""
+    transcribe = transcribe or transcribe_window
+    segs = list((doc or {}).get("transcription") or [])
+    copies = loop_copies(segs)
+    if keep is not None:
+        copies = {i: k for i, k in copies.items() if not keep(segs[i])}
+    words, dropped = words_from_doc(doc, keep=keep)
+    regions = loop_regions(segs, copies)
+    report = {"dropped": dropped, "regions": len(regions), "reheard": 0, "failed": 0,
+              "words_before": len(words), "seconds": 0.0}
+    if not regions:
+        report["words_after"] = len(words)
+        return words, report
+    import time as _t
+    t0 = _t.time()
+    for n, (a, b) in enumerate(regions):
+        if cancel.stopped(abort):
+            break
+        got, _why = transcribe(wav, a, b, "%s.loop%02d" % (work_prefix, n), max_context=0, abort=abort)
+        if on_region:
+            on_region(n + 1, len(regions))
+        if not got:
+            report["failed"] += 1
+            continue
+        # BY MIDPOINT: a word's start can reach back to the previous token's DTW time (the union in
+        # words_from_tokens), which left the loop's kept head outside its own region and in the film.
+        got = [w for w in got if a <= _mid(w) < b]
+        words = [w for w in words if not (a <= _mid(w) < b)] + got
+        report["reheard"] += 1
+    words.sort(key=lambda w: float(w["start_cs"]))
+    report["words_after"] = len(words)
+    report["seconds"] = round(_t.time() - t0, 1)
+    return words, report
+
+
+def cut_wav(src, dst, start_cs, end_cs):
+    """Copy [start_cs, end_cs) of a PCM WAV to `dst` (standard library `wave`). Returns the true start
+    in cs (clamped at 0) — the offset to add back to every word time read from the cut."""
+    import wave
+    with wave.open(src, "rb") as r:
+        rate, n = r.getframerate(), r.getnframes()
+        a = max(0, int(float(start_cs) / 100.0 * rate))
+        b = min(n, max(a + 1, int(float(end_cs) / 100.0 * rate)))
+        r.setpos(a)
+        data = r.readframes(b - a)
+        params = r.getparams()
+    tmp = dst + ".part"
+    with wave.open(tmp, "wb") as w:
+        w.setparams(params)
+        w.writeframes(data)
+    os.replace(tmp, dst)
+    return a * 100.0 / rate
+
+
+def transcribe_window(wav, start_cs, end_cs, work_prefix, prompt=None, model=DEFAULT_MODEL,
+                      whisper=WHISPER, timeout=600, abort=None, max_context=None):
+    """(words, reason) for a short stretch of the film's WAV, with times on the FILM's clock.
+
+    Used to pin down a word the subtitles carry and the full transcript missed: a few seconds heard on
+    their own, primed with the cue's text, come back with word-level DTW timing — the same timing every
+    other mute is cut from — instead of a position guessed from the cue."""
+    if not os.path.exists(model):
+        return None, "whisper model not found at %s" % model
+    cut = work_prefix + ".wav"
+    try:
+        offset = cut_wav(wav, cut, start_cs, end_cs)
+    except (OSError, EOFError) as e:
+        return None, "could not cut the window: %s" % e
+    cmd = build_transcribe_command(whisper, model, cut, work_prefix, prompt=prompt,
+                                   max_context=max_context)
+    try:
+        r = procs.run_capture(cmd, timeout=timeout, abort=abort)
+    except (subprocess.SubprocessError, OSError) as e:
+        return None, "whisper failed to start: %s" % e
+    if r.aborted:
+        return None, cancel.REASON
+    if r.returncode != 0:
+        return None, "whisper failed on the window"
+    try:
+        with open(work_prefix + ".json") as f:
+            doc = json.load(f)
+    except (OSError, ValueError) as e:
+        return None, "window json unreadable: %s" % e
+    tokens = parse_tokens(doc)
+    ok, why = require_dtw(tokens)
+    if not ok:
+        return None, why
+    words = words_from_tokens(tokens)
+    for w in words:
+        w["start_cs"] = float(w["start_cs"]) + offset
+        w["end_cs"] = float(w["end_cs"]) + offset
+    return words, "%d word(s)" % len(words)
 
 
 def merge_spans(spans, gap_cs=0.0):

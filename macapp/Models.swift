@@ -93,6 +93,21 @@ struct ReviewAssetsDTO: Decodable {
     var preview: String?
 }
 
+/// The subtitle line a language moment was READ in (engine/subtitles.py, 2026-10-07). `agreed` true =
+/// the transcript heard the same word there; false = read but not heard, placed by `how` (and
+/// `refined` when the window was heard again and the word found in it).
+struct SubtitleRefDTO: Decodable {
+    var text: String?
+    var track: String?
+    var role: String?
+    var start_cs: Double?
+    var end_cs: Double?
+    var how: String?
+    var refined: Bool?
+    var censored: Bool?
+    var agreed: Bool?
+}
+
 struct MomentDTO: Decodable, Identifiable {
     var id: String?
     var category: String?
@@ -110,6 +125,7 @@ struct MomentDTO: Decodable, Identifiable {
     var note: String?
     var text: String?
     var also: [String]?
+    var subtitle: SubtitleRefDTO?
     var shot_extended: Bool?
     var review_assets: ReviewAssetsDTO?
     /// The representative box, normalised against the ACTIVE picture area, as [x, y, w, h].
@@ -126,6 +142,9 @@ struct MomentDTO: Decodable, Identifiable {
 
     var identity: String { id ?? "\(start_frame ?? 0)-\(label ?? "?")" }
     var isLanguage: Bool { category == "language" }
+    /// Heard (transcript), read (subtitles), or both — for a language moment.
+    var heard: Bool { (sources ?? ["asr"]).contains("asr") }
+    var read: Bool { (sources ?? []).contains("subtitle") }
     var isDecided: Bool { (decision ?? "pending") != "pending" }
 }
 

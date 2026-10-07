@@ -113,7 +113,7 @@ def new_moment(mid, category, label, start_frame, end_frame, shot_id,
 # are copied when present rather than defaulted, which would put an empty `text` on every box.
 # `bodies` and `faces` (bodymask.attach, 2026-10-06) are the whole-body cover and its face cut-outs;
 # dropped here they would silently shrink every cover back to the detected part.
-MOMENT_EXTRA_KEYS = ("text", "also", "observations", "character", "shot_extended", "bodies", "faces")
+MOMENT_EXTRA_KEYS = ("text", "also", "observations", "character", "shot_extended", "bodies", "faces", "subtitle")
 
 
 def shape_moment(mid, m):

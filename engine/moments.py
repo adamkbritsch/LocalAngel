@@ -318,12 +318,16 @@ def apply_veto(moments, veto_by_frame, threshold=VETO_THRESHOLD):
     return moments
 
 
-def language_moments(flagged, rate, shots, stride=1):
+def language_moments(flagged, rate, shots, stride=1, start_time=0.0):
     """PURE. Lexicon hits -> language moments, one per flagged word.
 
     Language is not localised in space, so these carry no boxes and default to `mute`. They are
     NOT shot-propagated: a word occupies its own span and nothing is gained by widening it to a cut.
-    """
+
+    A word may carry `sources` (["asr"], ["asr", "subtitle"] — heard and read — or ["subtitle"] — read,
+    not heard) and `subtitle` (the cue it was read in); both ride onto the moment (2026-10-07,
+    subtitle cross-check). `start_time` is the VIDEO stream's container start: every other frame in a
+    scan is on the picture clock, and language never got the correction (found 2026-10-07)."""
     import asr
     import shots as shots_mod
     out = []
@@ -333,7 +337,7 @@ def language_moments(flagged, rate, shots, stride=1):
         _i, word, cat, sev = row[0], row[1], row[2], row[3]
         reverent = bool(row[4]) if len(row) > 4 else False
         lo_cs, hi_cs = asr.mute_span_cs(word)
-        frames = asr.spans_to_frames([(lo_cs, hi_cs)], rate)
+        frames = asr.spans_to_frames([(lo_cs, hi_cs)], rate, start_time or 0.0)
         if not frames:
             continue
         a, b = frames[0]
@@ -346,7 +350,8 @@ def language_moments(flagged, rate, shots, stride=1):
             "severity": int(sev),
             "confidence": float(word.get("prob") or 0.0),
             "bucket": "review",
-            "sources": ["asr"],
+            "sources": list(word.get("sources") or ["asr"]),
+            "subtitle": word.get("subtitle"),
             "coarse_boxes": [],
             # A reverent "God bless you" still becomes a card, because the two-word window rule is
             # cheap and will be wrong in both directions — but it opens saying it does not count,
@@ -396,6 +401,8 @@ def merge_overlapping_language(ms):
                                      float(m.get("confidence") or 0.0))
             prev["text"] = ("%s %s" % (prev.get("text") or "", m.get("text") or "")).strip()
             prev["merged"] = int(prev.get("merged") or 1) + 1
+            prev["sources"] = sorted(set(prev.get("sources") or []) | set(m.get("sources") or []))
+            prev["subtitle"] = prev.get("subtitle") or m.get("subtitle")
             continue
         out.append(dict(m))
     return out

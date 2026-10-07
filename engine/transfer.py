@@ -222,6 +222,45 @@ def ftp_listdir_typed(ftp, path):
         return [(n, 0, False) for n in ftp_listdir(ftp, path)]
 
 
+SIDECAR_MAX_BYTES = 5000000      # a subtitle file is kilobytes; anything this big is not one
+
+
+def fetch_sidecars(remote_path, dest_dir, match, timeout=60):
+    """([(name, role)], reason). Subtitle files sitting beside the film on the NAS (Plex naming:
+    Film.en.srt, Film.eng.sdh.srt), fetched into `dest_dir` over ONE connection. `match(film_name,
+    names) -> [(name, role)]` is subtitles.match_sidecars. Best-effort by design: subtitles add recall,
+    so a failure here is reported and never fails a scan. Names are matched as displayed and fetched by
+    their wire form (see to_wire)."""
+    folder, film = remote_path.rsplit("/", 1)
+    try:
+        ftp = connect(timeout=timeout)
+    except ftplib.all_errors as e:
+        return [], "connect failed: %s" % describe(e)
+    try:
+        listing = ftp_listdir_typed(ftp, to_wire(folder))
+        wire = {display_name(n): n for n, size, is_dir in listing
+                if not is_dir and size <= SIDECAR_MAX_BYTES}
+        picks = match(display_name(film), list(wire))
+        got = []
+        if picks:
+            os.makedirs(dest_dir, exist_ok=True)
+        for name, role in picks:
+            local = os.path.join(dest_dir, os.path.basename(name))
+            tmp = local + ".part"
+            with open(tmp, "wb") as f:
+                ftp.retrbinary("RETR " + to_wire(folder) + "/" + wire[name], f.write)
+            os.replace(tmp, local)
+            got.append((name, role))
+        return got, "%d sidecar subtitle file(s)" % len(got)
+    except ftplib.all_errors as e:
+        return [], "sidecar fetch failed: %s" % describe(e)
+    finally:
+        try:
+            ftp.quit()
+        except ftplib.all_errors:
+            pass
+
+
 class _Aborted(Exception):
     """Raised from the transfer callback so a blocking RETR/STOR returns at once when the run is
     stopped, instead of finishing a 30 GB file nobody is waiting for."""

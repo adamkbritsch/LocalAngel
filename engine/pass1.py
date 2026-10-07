@@ -32,9 +32,11 @@ import linearhead
 import models
 import moments as moments_mod
 import probe
+import procs
 import progress
 import segmap
 import shots as shots_mod
+import subtitles
 import timing
 import tracks
 import versions
@@ -123,6 +125,9 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                         timing.frames_to_seconds(total_frames, rate) or 0.0,
                         rate, width, height, tb, dv_profile, tier)
     sm["media"]["total_frames"] = total_frames
+    # The video's container start, for anything that turns a time into a frame later without the
+    # source in hand (regroup's language rebuild, 2026-10-07).
+    sm["media"]["start_time"] = float(vs.get("start_time") or 0.0)
     # Through pass1_queued, not straight to pass1_running: the machine refuses
     # unscanned -> pass1_running, and set_state returns (ok, reason) rather than raising — so
     # ignoring it left the film in `unscanned` with a fully populated map (live-caught 2026-09-23).
@@ -220,34 +225,105 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     new_moments = []
 
     # --- language ---------------------------------------------------------------------------
+    # Heard first (the transcript), then READ (the subtitles), then cross-checked (user-dictated
+    # 2026-10-07: "check the language the way it does now, but then cross reference that with the
+    # subtitles, that way we know where specific words are, while making sure we don't miss certain
+    # words"). See subtitles.py for what each outcome means.
     progress.step("transcribe")
     if cancel.stopped(abort):
         return _cancelled()
+    raw_doc = None
     if not skip_asr and aidx is not None and os.path.exists(wav):
         t0, _load0 = time.time(), batch.load_average()
-        words, why = asr.transcribe(wav, os.path.join(out_dir, "transcript"), abort=abort)
+        words0, why = asr.transcribe(wav, os.path.join(out_dir, "transcript"), abort=abort)
         if cancel.stopped(abort):
             return _cancelled()
-        if words is None:
+        if words0 is None:
             _say("asr: FAILED — %s" % why)
             report["stages"]["asr"] = {"error": why}
+            # VISIBLE, not silent (found 2026-10-07): the scan carries on — subtitles alone can still
+            # bring the language to review — but the timeline says the transcript is missing.
+            progress.skipped("transcribe", "transcription failed: %s" % why)
         else:
-            lx, lwhy = lexicon.load(os.path.expanduser("~/.expurgate/lexicon.json"))
-            flagged = lx.flagged(words, tier)
-            lang = moments_mod.language_moments(flagged, rate, shot_list)
-            new_moments += lang
-            # A transcript exists, so the review is not done until someone has read all of it for
-            # innuendo (segmap.ready_for_pass2; user-dictated 2026-10-06).
-            if words:
-                sm["needs_transcript_review"] = True
-            report["stages"]["asr"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
-                                       "words": len(words), "flagged": len(flagged),
-                                       "lexicon": lwhy}
-            _say("asr: %d words, %d flagged at %s in %.0fs" %
-                 (len(words), len(flagged), tier, time.time() - t0))
+            try:
+                with open(os.path.join(out_dir, "transcript.json")) as f:
+                    raw_doc = json.load(f)
+            except (OSError, ValueError):
+                raw_doc = None
+            report["stages"]["asr"] = {"load_start": _load0, "load_end": batch.load_average(),
+                                       "seconds": round(time.time() - t0, 1), "words": len(words0),
+                                       "detail": why}
+            _say("asr: %d words in %.0fs (%s)" % (len(words0), time.time() - t0, why))
     else:
         _say("asr: skipped (%s)" % ("no audio track" if aidx is None else "--skip-asr"))
         progress.skipped("transcribe", "no audio track" if aidx is None else "skipped")
+
+    progress.step("subtitles")
+    if cancel.stopped(abort):
+        return _cancelled()
+    t0, _load0 = time.time(), batch.load_average()
+    lx, lwhy = lexicon.load(os.path.expanduser("~/.expurgate/lexicon.json"))
+    # Read every English subtitle the film has, while the source is still local.
+    custom = os.path.join(out_dir, "subs", "custom_words.json")
+    os.makedirs(os.path.dirname(custom), exist_ok=True)
+    subtitles.save_json(custom, sorted(lx.index))
+    cues, sub_report = subtitles.read_all(
+        source, j.get("streams") or [], out_dir, versions.FFMPEG,
+        ocr=lambda m, o, c, cb, ab: worker.run_ocr(m, o, c, on_progress=cb, abort=ab),
+        custom_words=custom, run=lambda argv, ab: procs.run_capture(argv, abort=ab),
+        abort=abort, say=_say,
+        on_progress=lambda d, t: progress.progress("subtitles", d, t, "subtitle lines"))
+    if cancel.stopped(abort):
+        return _cancelled()
+    language = {"words": None, "xref": None, "repair": None}
+    if raw_doc is not None:
+        # Loops: drop the copies, KEEP a copy the subtitles carry at that moment, and hear every looped
+        # stretch again with the decoder's context reset (asr.repair_loops).
+        keep = (lambda seg: subtitles.corroborates(seg.get("text"), asr._seg_cs(seg),
+                                                   asr._seg_cs(seg, end=True), cues, lexicon)) \
+            if cues else None
+        words, repair = asr.repair_loops(raw_doc, wav, os.path.join(out_dir, "subs", "repair"),
+                                         keep=keep, abort=abort)
+        if cancel.stopped(abort):
+            return _cancelled()
+        xref = subtitles.cross_reference(words, cues, lx, lexicon, tier)
+        if xref["read_only"]:
+            subtitles.refine(xref["read_only"], wav, os.path.join(out_dir, "subs", "refine"), lx,
+                             asr.transcribe_window, abort=abort)
+        if cancel.stopped(abort):
+            return _cancelled()
+        language = {"words": words, "xref": xref, "repair": repair}
+        subtitles.save_json(os.path.join(out_dir, "words.json"), words)
+    subtitles.save(out_dir, {"schema": 1, "tier": tier, "report": sub_report, "cues": cues,
+                             "xref": language["xref"], "repair": language["repair"]})
+    if language["words"] is not None:
+        flagged = subtitles.flagged_with_sources(language["words"], language["xref"], lx, tier)
+        lang = moments_mod.language_moments(flagged, rate, shot_list,
+                                            start_time=vs.get("start_time") or 0.0)
+        new_moments += lang
+        # A transcript exists, so the review is not done until someone has read all of it for
+        # innuendo (segmap.ready_for_pass2; user-dictated 2026-10-06).
+        if language["words"]:
+            sm["needs_transcript_review"] = True
+    elif cues:
+        # NO TRANSCRIPT, BUT SUBTITLES: every listed word they carry still reaches review, placed by
+        # the subtitles alone, rather than the film arriving with no language review at all.
+        xref = subtitles.cross_reference([], cues, lx, lexicon, tier)
+        flagged = subtitles.flagged_with_sources([], xref, lx, tier)
+        new_moments += moments_mod.language_moments(flagged, rate, shot_list,
+                                                    start_time=vs.get("start_time") or 0.0)
+        language["xref"] = xref
+    st = (language["xref"] or {}).get("stats") or {}
+    report["stages"]["subtitles"] = {"load_start": _load0, "load_end": batch.load_average(),
+                                     "seconds": round(time.time() - t0, 1), "cues": len(cues),
+                                     "tracks": sub_report.get("tracks"), "lexicon": lwhy,
+                                     "repair": language["repair"], "xref": st}
+    _say("subtitles: %d cue(s) from %d track(s); loops re-heard %s; heard-and-read %s, read-not-heard %s"
+         % (len(cues), len(sub_report.get("tracks") or []),
+            (language["repair"] or {}).get("reheard", 0), st.get("corroborated", 0), st.get("read_only", 0)))
+    if not cues:
+        progress.skipped("subtitles", "no English subtitles to read" if not sub_report.get("tracks")
+                         else "subtitles unreadable")
 
     # --- nudity ------------------------------------------------------------------------------
     progress.step("detect")

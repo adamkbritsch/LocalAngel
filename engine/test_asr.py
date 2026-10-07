@@ -135,6 +135,71 @@ class TestSpansToFrames(unittest.TestCase):
         self.assertEqual(asr.spans_to_frames([(0, 10)], "0/0"), [])
 
 
+class LoopRepairTests(unittest.TestCase):
+    """2026-10-07, Drive (2011): a looped stretch kept 11 words where the subtitles carry 206; heard
+    again with the context reset it came back as 214."""
+
+    def _doc(self, texts, step_ms=3000):
+        return {"transcription": [
+            {"text": t, "offsets": {"from": i * step_ms, "to": (i + 1) * step_ms},
+             "tokens": [{"text": " " + t, "t_dtw": i * step_ms // 10, "p": 0.9,
+                         "offsets": {"from": i * step_ms, "to": (i + 1) * step_ms}}]}
+            for i, t in enumerate(texts)]}
+
+    def test_a_loop_becomes_one_region_from_its_head_to_its_last_copy(self):
+        doc = self._doc(["before"] + ["see you"] * 8 + ["after"])
+        segs = doc["transcription"]
+        regions = asr.loop_regions(segs, asr.loop_copies(segs))
+        self.assertEqual(len(regions), 1)
+        a, b = regions[0]
+        self.assertTrue(a <= 300 and b >= 2700, regions)
+
+    def test_the_looped_stretch_is_replaced_by_what_is_heard_again(self):
+        doc = self._doc(["before"] + ["see you"] * 8 + ["after"])
+        calls = []
+
+        def hear(wav, a, b, prefix, prompt=None, max_context=None, abort=None):
+            calls.append(max_context)
+            return [{"text": "real", "start_cs": a + 50, "end_cs": a + 90, "prob": 0.9},
+                    {"text": "dialogue", "start_cs": a + 100, "end_cs": a + 150, "prob": 0.9}], "ok"
+        words, rep = asr.repair_loops(doc, "/a.wav", "/tmp/r", transcribe=hear)
+        texts = [w["text"] for w in words]
+        self.assertIn("real", texts)
+        self.assertNotIn("see you", texts)
+        self.assertEqual(calls, [0], "heard once, with the decoder's context reset")
+        self.assertEqual((rep["regions"], rep["reheard"], rep["failed"]), (1, 1, 0))
+
+    def test_a_failed_rehearing_leaves_the_filtered_words(self):
+        doc = self._doc(["before"] + ["see you"] * 8 + ["after"])
+        words, rep = asr.repair_loops(doc, "/a.wav", "/tmp/r", transcribe=lambda *a, **k: (None, "x"))
+        self.assertEqual(rep["failed"], 1)
+        self.assertEqual([w["text"] for w in words].count("see you"), 1, "the loop's head stays")
+
+    def test_no_loop_no_whisper(self):
+        words, rep = asr.repair_loops(self._doc(["a", "b"]), "/a.wav", "/tmp/r",
+                                      transcribe=lambda *a, **k: self.fail("heard"))
+        self.assertEqual(rep["regions"], 0)
+
+    def test_a_window_is_cut_on_the_films_clock(self):
+        import tempfile, wave
+        d = tempfile.mkdtemp()
+        src, dst = d + "/a.wav", d + "/b.wav"
+        with wave.open(src, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(b"\x00\x00" * 16000 * 3)
+        off = asr.cut_wav(src, dst, 100, 250)
+        with wave.open(dst, "rb") as r:
+            self.assertEqual(r.getnframes(), 24000)
+        self.assertEqual(off, 100.0)
+
+    def test_the_prompt_and_context_flags_reach_whisper(self):
+        argv = asr.build_transcribe_command("w", "m", "a.wav", "o", prompt="Get the hell out", max_context=0)
+        self.assertEqual(argv[argv.index("--prompt") + 1], "Get the hell out")
+        self.assertEqual(argv[argv.index("-mc") + 1], "0")
+        self.assertIn("-nfa", argv)
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -152,13 +217,15 @@ class HallucinatedLoopTests(unittest.TestCase):
                          "offsets": {"from": i * 30000, "to": (i + 1) * 30000}}]}
             for i, t in enumerate(texts)]}
 
-    def test_a_looped_phrase_is_removed(self):
+    def test_a_looped_phrase_is_removed_but_its_first_copy_stays(self):
+        """The first copy stays (2026-10-07): a loop is usually Whisper repeating something it really
+        heard, and on Drive the dropped seed was a real line with a real word in it."""
         doc = self._doc(["real line"] + ["looped line"] * 20 + ["another real line"])
         out, dropped, phrases = asr.drop_hallucinated_loops(doc)
-        self.assertEqual(dropped, 20)
+        self.assertEqual(dropped, 19)
         self.assertEqual([s["text"] for s in out["transcription"]],
-                         ["real line", "another real line"])
-        self.assertEqual(phrases[0][1], 20)
+                         ["real line", "looped line", "another real line"])
+        self.assertEqual(phrases[0][1], 19)
 
     def test_two_capitalisations_of_one_hallucination_count_as_one_phrase(self):
         """The same loop came back as both "There can be peace without blood." and "there can be
@@ -166,7 +233,7 @@ class HallucinatedLoopTests(unittest.TestCase):
         rather than one of forty."""
         doc = self._doc(["There can be peace."] * 10 + ["there can be peace."] * 10)
         _out, dropped, phrases = asr.drop_hallucinated_loops(doc)
-        self.assertEqual(dropped, 20)
+        self.assertEqual(dropped, 19)
         self.assertEqual(len(phrases), 1)
 
     def test_genuinely_repeated_dialogue_is_KEPT(self):
@@ -187,12 +254,35 @@ class HallucinatedLoopTests(unittest.TestCase):
         asr.drop_hallucinated_loops(doc)
         self.assertEqual(len(doc["transcription"]), 10)
 
-    def test_dropping_a_loop_cannot_lose_a_real_word(self):
-        """The argument the whole filter rests on: a looped segment's words were never spoken."""
+    def test_dropping_a_loop_does_not_lose_the_words_around_it(self):
         doc = self._doc(["fuck this"] + ["we'll be right back"] * 30)
         out, dropped, _p = asr.drop_hallucinated_loops(doc)
-        self.assertEqual(dropped, 30)
+        self.assertEqual(dropped, 29)
         self.assertIn("fuck this", [s["text"] for s in out["transcription"]])
+
+    def test_a_line_repeated_far_apart_is_dialogue_not_a_loop(self):
+        """Drive (2011): "yeah" at six points over half an hour was dropped by the old whole-film
+        count — and with it every real word said more than four times in a film."""
+        texts = []
+        for k in range(8):
+            texts += ["yeah"] + ["filler %d-%d" % (k, j) for j in range(7)]
+        out, dropped, _p = asr.drop_hallucinated_loops(self._doc(texts))
+        self.assertEqual(dropped, 0)
+
+    def test_the_real_line_at_the_head_of_a_loop_survives(self):
+        """Drive at 85:26: one real "What the f--- was that", looped four more times in fourteen
+        seconds. The old rule dropped all five, so the word had no moment at all."""
+        doc = self._doc(["before", "what the fuck was that"] + ["what the fuck was that"] * 4 + ["after"])
+        out, dropped, _p = asr.drop_hallucinated_loops(doc)
+        self.assertEqual(dropped, 4)
+        self.assertEqual([s["text"] for s in out["transcription"]].count("what the fuck was that"), 1)
+
+    def test_a_copy_the_subtitles_corroborate_is_kept(self):
+        doc = self._doc(["no"] * 8)
+        keep_third = lambda seg: seg["offsets"]["from"] == 2 * 30000
+        out, dropped, _p = asr.drop_hallucinated_loops(doc, keep=keep_third)
+        self.assertEqual(dropped, 6)
+        self.assertEqual(len(out["transcription"]), 2)
 
     def test_an_empty_or_missing_transcript_is_handled(self):
         for bad in (None, {}, {"transcription": []}):

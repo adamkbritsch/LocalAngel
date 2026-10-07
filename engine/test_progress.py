@@ -126,5 +126,18 @@ class ActiveTests(unittest.TestCase):
         self.assertEqual(p["waiting"]["reason"], "NAS not answering")
 
 
+class MigrateTests(unittest.TestCase):
+    def test_a_record_saved_before_a_step_existed_gains_it_in_place(self):
+        """Without this the new Subtitles step is invisible for every film already on disk."""
+        p = pg.new()
+        p["steps"] = [s for s in p["steps"] if s["key"] != "subtitles"]
+        p["steps"][0]["status"] = "done"
+        pg.migrate(p)
+        keys = [s["key"] for s in p["steps"]]
+        self.assertEqual(keys, list(pg.KEYS))
+        self.assertEqual(p["steps"][0]["status"], "done")
+        pg.begin(p, "subtitles", 1.0)
+        self.assertEqual(pg.running(p)["key"], "subtitles")
+
 if __name__ == "__main__":
     unittest.main()

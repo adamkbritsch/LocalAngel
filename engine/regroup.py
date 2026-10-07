@@ -126,19 +126,43 @@ def rederive_language(sm, work_dir, tier=None):
     rate = timing.parse_rate(media.get("rate"))
     if rate is None:
         return None, "the map has no usable frame rate"
-    doc, dropped, phrases = asr.drop_hallucinated_loops(doc)
-    words = asr.words_from_tokens(asr.parse_tokens(doc))
+    # The scan's final words (loops repaired) when it wrote them, else the raw transcript filtered the
+    # same way every reader filters it.
+    dropped = 0
+    words = None
+    final = os.path.join(work_dir, "words.json")
+    if os.path.exists(final):
+        try:
+            with open(final) as fh:
+                words = json.load(fh)
+        except (OSError, ValueError):
+            words = None
+    if not words:
+        words, dropped = asr.words_from_doc(doc)
     if not words:
         return None, "the transcript carries no timed words"
     lx, lwhy = lexicon.load(os.path.expanduser("~/.expurgate/lexicon.json"))
-    flagged = lx.flagged(words, tier or sm.get("tier") or "PG")
+    use_tier = tier or sm.get("tier") or "PG"
+    # The SUBTITLES, re-crossed against the live lexicon and tier (2026-10-07). There is no audio here,
+    # so a word an earlier scan re-heard keeps that measured timing (subtitles.carry_refined).
+    import subtitles
+    cached = subtitles.load(work_dir) or {}
+    cues = cached.get("cues") or []
+    xref = subtitles.cross_reference(words, cues, lx, lexicon, use_tier) if cues else None
+    if xref:
+        subtitles.carry_refined(xref["read_only"], (cached.get("xref") or {}).get("read_only"))
+    flagged = subtitles.flagged_with_sources(words, xref, lx, use_tier)
     shots = [tuple(x) for x in (sm.get("shots") or [])] or [(0, int(media.get("total_frames") or 1))]
     out = [segmap.shape_moment(None, m)
-           for m in sorted(moments_mod.language_moments(flagged, rate, shots),
+           for m in sorted(moments_mod.language_moments(flagged, rate, shots,
+                                                       start_time=media.get("start_time") or 0.0),
                            key=lambda x: x["start_frame"])]
     why = ("%d word(s), %d flagged, %d moment(s); lexicon %s" % (len(words), len(flagged), len(out), lwhy))
     if dropped:
         why += "; dropped %d looped segment(s)" % dropped
+    if xref:
+        why += "; subtitles: %d heard-and-read, %d read-not-heard" % (
+            xref["stats"]["corroborated"], xref["stats"]["read_only"])
     over = asr.over_long_words(words)
     if over:
         why += "; %d word(s) had impossible timing and were capped" % len(over)

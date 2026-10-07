@@ -410,6 +410,11 @@ private struct MomentRow: View {
                     if moment.shot_extended == true {
                         Image(systemName: "arrow.left.and.right").font(.system(size: 8))
                     }
+                    if moment.isLanguage && !moment.heard {
+                        // Read in the subtitles, never heard: the one language row worth a listen.
+                        Image(systemName: "captions.bubble").font(.system(size: 8))
+                            .help("In the subtitles, not in the transcript")
+                    }
                 }
                 .foregroundStyle(DS.steelDim)
             }
@@ -468,6 +473,21 @@ private struct FocusedMoment: View {
                 Text(also.joined(separator: " · "))
                     .font(.system(size: 11)).foregroundStyle(DS.steelDim)
             }
+            // THE SUBTITLE LINE it was read in (2026-10-07), and — for a word read but never heard —
+            // how it was placed, so the reviewer knows to listen before trusting the mute's position.
+            if let sub = m.subtitle, let line = sub.text, !line.isEmpty {
+                Text("\u{201C}\(line)\u{201D}")
+                    .font(.system(size: 12)).foregroundStyle(DS.steel)
+                    .multilineTextAlignment(.center).lineLimit(3)
+                    .padding(.horizontal, 20)
+                if !m.heard {
+                    Text(sub.refined == true
+                         ? "Not in the transcript. Heard when that line was played again, so the mute is placed on the word."
+                         : "Not in the transcript and not heard on a second listen: placed \(sub.how ?? "from the subtitle"). Listen before deciding.")
+                        .font(.system(size: 10)).foregroundStyle(DS.steelDim)
+                        .multilineTextAlignment(.center).padding(.horizontal, 24)
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .panel(DS.radiusControl, inset: true)
@@ -479,6 +499,11 @@ private struct FocusedMoment: View {
             Pill(systemImage: "tag", text: m.label ?? "—")
             Pill(systemImage: "gauge.medium", text: "sev \(m.severity ?? 0)")
             Pill(systemImage: "percent", text: String(format: "%.2f", m.confidence ?? 0))
+            if m.isLanguage {
+                // Heard, read, or both: brightness and glyph, never hue.
+                Pill(systemImage: m.read ? (m.heard ? "checkmark.bubble" : "captions.bubble") : "waveform",
+                     text: m.read ? (m.heard ? "heard + subtitles" : "subtitles only") : "heard only")
+            }
             if m.shot_extended == true { Pill(systemImage: "arrow.left.and.right", text: "whole shot") }
             Text("\(Timecode.label(m.start_frame ?? 0, num: num, den: den)) – \(Timecode.label(m.end_frame ?? 0, num: num, den: den))")
                 .font(.system(size: 10)).monospacedDigit().foregroundStyle(DS.steelDim)

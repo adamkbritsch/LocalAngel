@@ -1,0 +1,240 @@
+"""The subtitle cross-check (user-dictated 2026-10-07). Each test names the word it would have missed
+or misplaced."""
+
+import json
+import os
+import shutil
+import tempfile
+import unittest
+
+import lexicon
+import subtitles as st
+
+
+def W(text, s, e, prob=0.9):
+    return {"text": text, "start_cs": float(s), "end_cs": float(e), "prob": prob}
+
+
+def cue(s, e, text, track="s6_full", role="full"):
+    return {"track": track, "role": role, "start_cs": s, "end_cs": e, "text": text}
+
+
+LX, _ = lexicon.load(None)
+
+
+class TrackTests(unittest.TestCase):
+    def _s(self, index, codec, lang="eng", title="", forced=0, hi=0):
+        return {"index": index, "codec_type": "subtitle", "codec_name": codec,
+                "tags": {"language": lang, "title": title},
+                "disposition": {"forced": forced, "hearing_impaired": hi}}
+
+    def test_plain_and_sdh_english_are_both_read(self):
+        """Drive (2011): English and English (SDH), both PGS, every disposition 0."""
+        got = st.pick_tracks([self._s(6, "hdmv_pgs_subtitle", title="English"),
+                              self._s(7, "hdmv_pgs_subtitle", title="English (SDH)"),
+                              self._s(8, "hdmv_pgs_subtitle", lang="chi")])
+        self.assertEqual([(t["index"], t["kind"], t["role"]) for t in got],
+                         [(6, "pgs", "full"), (7, "pgs", "sdh")])
+
+    def test_forced_and_commentary_tracks_are_skipped(self):
+        got = st.pick_tracks([self._s(3, "subrip", forced=1), self._s(4, "subrip", title="Forced"),
+                              self._s(5, "subrip", title="Commentary #2"), self._s(9, "subrip")])
+        self.assertEqual([t["index"] for t in got], [9])
+
+    def test_an_unreadable_codec_is_reported_not_dropped(self):
+        got = st.pick_tracks([self._s(3, "dvd_subtitle")])
+        self.assertEqual(got[0]["kind"], "unsupported")
+
+    def test_extraction_keeps_the_container_clock(self):
+        argv = st.build_extract_command("ffmpeg", "/f.mkv", {"index": 6, "kind": "pgs"}, "/o.sup")
+        self.assertIn("-copyts", argv)
+        self.assertEqual(argv[argv.index("-map") + 1], "0:6")
+        self.assertIn("sup", argv)
+        argv = st.build_extract_command("ffmpeg", "/f.mkv", {"index": 3, "kind": "text"}, "/o.srt")
+        self.assertEqual(argv[argv.index("-c:s") + 1], "srt")
+
+    def test_sidecars_by_plex_naming(self):
+        names = ["Drive (2011).mkv", "Drive (2011).en.srt", "Drive (2011).eng.sdh.srt",
+                 "Drive (2011).en.forced.srt", "Drive (2011).fr.srt", "Other.en.srt", "Drive (2011).srt"]
+        got = st.match_sidecars("Drive (2011).mkv", names)
+        self.assertEqual(sorted(got), [("Drive (2011).en.srt", "full"),
+                                       ("Drive (2011).eng.sdh.srt", "sdh"),
+                                       ("Drive (2011).srt", "full")])
+
+
+class ReadingTests(unittest.TestCase):
+    def test_srt_with_markup_bom_and_dots(self):
+        text = "﻿1\n00:01:02,500 --> 00:01:04,250\n<i>Hello</i> there\n\n" \
+               "00:01:05.000 --> 00:01:06.000\n{\\an8}Second line\n"
+        got = st.parse_srt(text)
+        self.assertEqual(got, [{"start_cs": 6250, "end_cs": 6425, "text": "Hello there"},
+                               {"start_cs": 6500, "end_cs": 6600, "text": "Second line"}])
+
+    def test_sdh_annotations_speakers_and_dashes_are_not_speech(self):
+        self.assertEqual(st.clean("[DOOR SLAMS]\nDRIVER: - Get in.\n(laughs) Now"), "Get in. Now")
+
+    def test_sung_words_are_kept(self):
+        self.assertEqual(st.clean("♪ Into the night ♪"), "Into the night")
+
+    def test_ocr_capital_i_misreads_are_repaired(self):
+        self.assertEqual(st.clean("l've got it. l know."), "I've got it. I know.")
+
+    def test_tokens_keep_masks_and_apostrophes(self):
+        self.assertEqual(st.tokens("Don't f*** with me, all-right"),
+                         ["Don't", "f***", "with", "me", "all-right"])
+
+
+class CrossReferenceTests(unittest.TestCase):
+    def test_heard_and_read_keeps_the_transcripts_timing(self):
+        words = [W("get", 1000, 1020), W("the", 1025, 1040), W("hell", 1045, 1090), W("out", 1095, 1120)]
+        x = st.cross_reference(words, [cue(950, 1200, "Get the hell out")], LX, lexicon, "G")
+        self.assertIn(2, x["corroborated"])
+        self.assertEqual(x["read_only"], [])
+
+    def test_another_form_of_the_same_entry_still_corroborates(self):
+        """"fuckin" heard, "fucking" read: one word, not two."""
+        words = [W("what", 1000, 1020), W("the", 1022, 1030), W("fuckin", 1035, 1080)]
+        x = st.cross_reference(words, [cue(990, 1200, "What the fucking hell")], LX, lexicon, "PG-13")
+        self.assertEqual(list(x["corroborated"]), [2])
+
+    def test_a_word_read_but_not_heard_becomes_a_hit_placed_between_its_neighbours(self):
+        """Drive: 3 of 8 sampled cues with listed words had one the transcript missed."""
+        words = [W("get", 1000, 1020), W("out", 1100, 1120)]
+        x = st.cross_reference(words, [cue(950, 1200, "Get the hell out")], LX, lexicon, "G")
+        self.assertEqual(len(x["read_only"]), 1)
+        h = x["read_only"][0]
+        self.assertEqual((h["base"], h["category"]), ("hell", "profanity"))
+        self.assertTrue(1020 <= h["start_cs"] < 1100, h)
+        self.assertEqual(h["how"], "between heard words")
+
+    def test_a_censored_subtitle_word_is_still_found(self):
+        x = st.cross_reference([], [cue(1000, 1200, "Shut the f*** up")], LX, lexicon, "PG-13")
+        self.assertEqual(len(x["read_only"]), 1)
+        self.assertTrue(x["read_only"][0]["censored"])
+
+    def test_the_same_line_on_two_tracks_is_one_word(self):
+        cues = [cue(1000, 1200, "Oh hell", "s6_full", "full"), cue(1010, 1190, "Oh, hell!", "s7_sdh", "sdh")]
+        x = st.cross_reference([], cues, LX, lexicon, "G")
+        self.assertEqual(len(x["read_only"]), 1)
+
+    def test_a_word_the_tier_does_not_mute_is_not_a_hit(self):
+        x = st.cross_reference([], [cue(1000, 1200, "Oh hell")], LX, lexicon, "PG-13")
+        self.assertEqual(x["read_only"], [])
+
+    def test_an_impossibly_long_heard_word_cannot_drag_an_estimate_out_of_its_cue(self):
+        """Drive: an 11-second DTW word pulled an estimate 13 s out of its own line."""
+        words = [W("stretched", 28670, 29900), W("out", 30050, 30080)]
+        x = st.cross_reference(words, [cue(29940, 30160, "stretched hell out")], LX, lexicon, "G")
+        h = x["read_only"][0]
+        self.assertTrue(29940 - 50 <= h["start_cs"] <= 30160, h)
+
+    def test_a_loop_copy_the_subtitles_carry_is_corroborated(self):
+        self.assertTrue(st.corroborates("No, no, no", 1000, 1150, [cue(990, 1200, "No, no, no!")], lexicon))
+        self.assertFalse(st.corroborates("No, no, no", 9000, 9150, [cue(990, 1200, "No, no, no!")], lexicon))
+
+
+class RefineTests(unittest.TestCase):
+    def test_a_read_word_heard_again_takes_the_measured_timing(self):
+        hits = st.cross_reference([], [cue(1000, 1200, "Oh hell no")], LX, lexicon, "G")["read_only"]
+        calls = []
+
+        def hear(wav, a, b, prefix, prompt=None, max_context=None, abort=None):
+            calls.append((a, b, prompt, max_context))
+            return [W("oh", 1010, 1030), W("hell", 1061, 1098, 0.8), W("no", 1100, 1130)], "ok"
+        st.refine(hits, "/a.wav", "/tmp/x", LX, hear)
+        self.assertEqual((hits[0]["start_cs"], hits[0]["end_cs"], hits[0]["refined"]), (1061.0, 1098.0, True))
+        self.assertEqual(calls[0][2], "Oh hell no")
+        self.assertEqual(calls[0][3], 0, "heard with the decoder's context reset")
+
+    def test_not_heard_even_then_keeps_its_estimate_and_says_so(self):
+        hits = st.cross_reference([], [cue(1000, 1200, "Oh hell no")], LX, lexicon, "G")["read_only"]
+        est = hits[0]["start_cs"]
+        st.refine(hits, "/a.wav", "/tmp/x", LX, lambda *a, **k: ([W("oh", 1010, 1030)], "ok"))
+        self.assertEqual((hits[0]["start_cs"], hits[0]["refined"]), (est, False))
+
+    def test_regroup_keeps_a_measurement_over_a_new_estimate(self):
+        old = [{"base": "hell", "cue": {"start_cs": 1000}, "refined": True, "start_cs": 1061, "end_cs": 1098,
+                "how": "heard again with the subtitle line", "prob": 0.8}]
+        new = [{"base": "hell", "cue": {"start_cs": 1000}, "start_cs": 1050, "end_cs": 1090, "how": "x"}]
+        st.carry_refined(new, old)
+        self.assertEqual((new[0]["start_cs"], new[0]["refined"]), (1061, True))
+
+
+class FlaggedRowsTests(unittest.TestCase):
+    def test_heard_words_say_whether_they_were_also_read_and_read_words_are_added(self):
+        words = [W("hell", 1045, 1090), W("damn", 5000, 5040)]
+        xref = {"corroborated": {"0": {"start_cs": 950, "end_cs": 1200, "text": "Get the hell out"}},
+                "read_only": [{"text": "crap", "base": "crap", "category": "crude", "severity": 2,
+                               "start_cs": 7000, "end_cs": 7040, "how": "position in the subtitle",
+                               "cue": {"start_cs": 6900, "end_cs": 7200, "text": "Oh crap"}}]}
+        rows = st.flagged_with_sources(words, xref, LX, "G")
+        by_text = {r[1]["text"]: r for r in rows}
+        self.assertEqual(by_text["hell"][1]["sources"], ["asr", "subtitle"])
+        self.assertEqual(by_text["damn"][1]["sources"], ["asr"])
+        self.assertEqual(by_text["crap"][0], None)
+        self.assertEqual(by_text["crap"][1]["sources"], ["subtitle"])
+        self.assertFalse(by_text["crap"][1]["subtitle"]["agreed"])
+
+
+class ReadAllTests(unittest.TestCase):
+    """The stage reader with ffmpeg and the OCR worker faked."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    class _R(object):
+        def __init__(self, rc=0, err=""):
+            self.returncode, self.stderr, self.aborted = rc, err, False
+
+    def test_text_tracks_sidecars_and_a_failing_track(self):
+        streams = [{"index": 3, "codec_type": "subtitle", "codec_name": "subrip",
+                    "tags": {"language": "eng", "title": "English"}, "disposition": {}},
+                   {"index": 4, "codec_type": "subtitle", "codec_name": "ass",
+                    "tags": {"language": "eng", "title": "SDH"}, "disposition": {}}]
+
+        def run(argv, abort):
+            out = argv[-1]
+            if "0:4" in argv:
+                return self._R(1, "boom")
+            with open(out, "w") as f:
+                f.write("1\n00:00:10,000 --> 00:00:12,000\nGo to hell\n")
+            return self._R()
+        side = os.path.join(self.d, "subs", "sidecar")
+        os.makedirs(side)
+        with open(os.path.join(side, "Film.en.sdh.srt"), "w") as f:
+            f.write("1\n00:00:20,000 --> 00:00:21,000\n[GROANS] Damn it\n")
+        cues, rep = st.read_all("/film.mkv", streams, self.d, "ffmpeg", ocr=None, run=run)
+        self.assertEqual([c["text"] for c in cues], ["Go to hell", "[GROANS] Damn it"])
+        self.assertEqual(cues[1]["role"], "sdh")
+        self.assertIn("extraction failed", rep["tracks"][1]["skipped"])
+        self.assertEqual(rep["sidecars"], 1)
+
+    def test_pgs_tracks_go_through_ocr(self):
+        import test_pgs
+        streams = [{"index": 6, "codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle",
+                    "tags": {"language": "eng", "title": "English"}, "disposition": {}}]
+
+        def run(argv, abort):
+            with open(argv[-1], "wb") as f:
+                f.write(test_pgs.CueTests()._one_cue([test_pgs.ods(1, 4, 2, test_pgs.RLE)]))
+            return self._R()
+        seen = {}
+
+        def ocr(manifests, out, custom, cb, abort):
+            seen["manifests"] = manifests
+            with open(out, "w") as f:
+                json.dump({"results": [{"track": "s6_full", "cue": 0, "start_cs": 1000,
+                                        "end_cs": 1250, "text": "Go to hell", "confidence": 1.0}]}, f)
+            return True, out
+        cues, rep = st.read_all("/film.mkv", streams, self.d, "ffmpeg", ocr=ocr, run=run)
+        self.assertEqual(len(seen["manifests"]), 1)
+        self.assertEqual(cues, [{"track": "s6_full", "role": "full", "start_cs": 1000, "end_cs": 1250,
+                                 "text": "Go to hell", "confidence": 1.0}])
+        self.assertEqual(rep["tracks"][0]["images"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

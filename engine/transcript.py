@@ -38,7 +38,20 @@ def work_dir_for(sm, scratch=None):
 
 
 def load_words(work_dir):
-    """(words, reason). None when there is no usable transcript."""
+    """(words, reason). None when there is no usable transcript.
+
+    The scan's FINAL words first (words.json: loop copies dropped, looped stretches heard again — see
+    asr.repair_loops), so the innuendo read covers the dialogue the raw transcript lost; the raw
+    transcript only for a film scanned before that file existed."""
+    final = os.path.join(work_dir, "words.json")
+    if os.path.exists(final):
+        try:
+            with open(final) as f:
+                words = json.load(f)
+            if isinstance(words, list) and words:
+                return words, "%d word(s)" % len(words)
+        except (OSError, ValueError):
+            pass
     path = os.path.join(work_dir, "transcript.json")
     if not os.path.exists(path):
         return None, "no transcript at %s" % path
@@ -47,8 +60,7 @@ def load_words(work_dir):
             doc = json.load(f)
     except (OSError, ValueError) as e:
         return None, "unreadable transcript: %s" % e
-    doc, _dropped, _phrases = asr.drop_hallucinated_loops(doc)
-    words = asr.words_from_tokens(asr.parse_tokens(doc))
+    words, _dropped = asr.words_from_doc(doc)
     if not words:
         return None, "the transcript carries no timed words"
     return words, "%d word(s)" % len(words)

@@ -245,6 +245,11 @@ def moment_row(sm, m, cal=None):
                         "why": entry.get("why")} if entry else None,
         "manual": bool(m.get("manual")),
         "text": m.get("text"),
+        # HEARD, READ, OR BOTH (subtitle cross-check, 2026-10-07): ["asr"] heard only, ["asr",
+        # "subtitle"] heard and read in the subtitles, ["subtitle"] read but never heard — placed by the
+        # cue (`subtitle.how`, `subtitle.refined` when re-heard) and worth listening to before muting.
+        "sources": list(m.get("sources") or []),
+        "subtitle": m.get("subtitle"),
         "veto": m.get("veto"),
         "adjudication": m.get("adjudication"),
         "allowed_decisions": [d for d in segmap.DECISIONS

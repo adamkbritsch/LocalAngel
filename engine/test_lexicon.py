@@ -127,6 +127,27 @@ class TestLoad(unittest.TestCase):
             os.unlink(p)
 
 
+class CensoredFormTests(unittest.TestCase):
+    """Subtitles censor; the transcript never does (2026-10-07)."""
+
+    def setUp(self):
+        self.lx, _ = lexicon.load(None)
+
+    def test_a_masked_word_is_matched_by_its_visible_letters(self):
+        hit = self.lx.match_any("sh*t")
+        self.assertEqual((hit[0], hit[2], hit[3]), ("crude", "shit", True))
+
+    def test_a_slur_is_chosen_only_when_nothing_else_fits(self):
+        """"f***" fits a four-letter slur too; reading it so would mute it at every tier on a guess."""
+        self.assertNotEqual(self.lx.match_any("f***")[0], "slur")
+
+    def test_all_masks_is_nothing(self):
+        self.assertIsNone(self.lx.match_any("****"))
+
+    def test_an_ordinary_word_is_unaffected(self):
+        self.assertIsNone(self.lx.match_any("hello"))
+        self.assertEqual(self.lx.match_any("damn")[:3], self.lx.match("damn"))
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -182,6 +182,9 @@ def _expand(word, variants):
     return {f for f in forms if f}
 
 
+_MASK = re.compile(r"[*#@$%]")
+
+
 class Lexicon(object):
     """Matches normalised words to (category, severity). Built once, queried per word."""
 
@@ -220,6 +223,32 @@ class Lexicon(object):
         if not n or n in self.allow:
             return None
         return self.index.get(n)
+
+    def match_censored(self, word):
+        """PURE-ish. (category, severity, base, True) for a CENSORED spelling — "f***", "sh*t",
+        "m*****f*****" — or None. Subtitles censor; the transcript never does, so without this a cue
+        that prints "f***" proves nothing and the cross-check could not see the word it marks.
+
+        Each mask character stands for exactly one letter and the visible letters must match in
+        place. Of the forms that fit, a SLUR wins only when nothing else fits: "f***" fits a slur as
+        well as the word it nearly always is, and reading it as the slur would mute it at every tier
+        on a guess. Otherwise the most severe fit wins (it was censored because it is offensive). At
+        least one real letter is required — "****" alone could be anything."""
+        w = (word or "").lower().strip("'\u2019")
+        if not _MASK.search(w) or not any(ch.isalpha() for ch in w):
+            return None
+        rx = re.compile("^" + "".join("[a-z]" if _MASK.match(ch) else re.escape(ch) for ch in w) + "$")
+        fits = [hit for form, hit in self.index.items()
+                if len(form) == len(w) and rx.match(form) and form not in self.allow]
+        if not fits:
+            return None
+        plain = [h for h in fits if h[0] != "slur"] or fits
+        best = max(plain, key=lambda h: h[1])
+        return (best[0], best[1], best[2], True)
+
+    def match_any(self, word):
+        """match(), then match_censored() — what the subtitle cross-check asks."""
+        return self.match(word) or self.match_censored(word)
 
     def flagged(self, words, tier="PG"):
         """[(index, word, category, severity)] for every word this tier would mute.

@@ -209,5 +209,47 @@ class ConnectErrorTests(unittest.TestCase):
         self.assertIsInstance(e, socket.timeout)
 
 
+class SidecarFetchTests(unittest.TestCase):
+    def test_matching_files_are_fetched_over_one_connection(self):
+        import subtitles
+        d = tempfile.mkdtemp()
+        fetched = []
+
+        class _FTP(object):
+            def mlsd(self, path):
+                return [("Drive (2011).mkv", {"type": "file", "size": "47000000000"}),
+                        ("Drive (2011).en.srt", {"type": "file", "size": "50000"}),
+                        ("Drive (2011).fr.srt", {"type": "file", "size": "50000"})]
+
+            def retrbinary(self, cmd, cb):
+                fetched.append(cmd)
+                cb(b"1\n00:00:01,000 --> 00:00:02,000\nhi\n")
+
+            def quit(self):
+                pass
+        real = transfer.connect
+        transfer.connect = lambda timeout=None: _FTP()
+        try:
+            got, why = transfer.fetch_sidecars("/Movies/Drive (2011)/Drive (2011).mkv", d,
+                                               subtitles.match_sidecars)
+        finally:
+            transfer.connect = real
+        self.assertEqual(got, [("Drive (2011).en.srt", "full")])
+        self.assertEqual(fetched, ["RETR /Movies/Drive (2011)/Drive (2011).en.srt"])
+        self.assertTrue(os.path.exists(os.path.join(d, "Drive (2011).en.srt")))
+
+    def test_a_failure_is_reported_never_raised(self):
+        real = transfer.connect
+
+        def boom(timeout=None):
+            raise ftplib.error_temp("421 too many")
+        transfer.connect = boom
+        try:
+            got, why = transfer.fetch_sidecars("/M/a.mkv", "/tmp/x", lambda f, n: [])
+        finally:
+            transfer.connect = real
+        self.assertEqual(got, [])
+        self.assertIn("421", why)
+
 if __name__ == "__main__":
     unittest.main()

@@ -257,7 +257,7 @@ def format_report(run, clean_only=False):
 # reader following a log, and this module names them for a row in a table, and the two drifting
 # apart silently would drop a stage from every report without failing anything.
 REPORT_STAGES = {
-    "extract": "extract", "structure": "extract", "asr": "asr", "detect": "detect",
+    "extract": "extract", "structure": "extract", "asr": "asr", "subtitles": "asr", "detect": "detect",
     "audio_events": "detect", "probes": "detect", "veto": "detect", "assets": "assets",
     "download": "download", "upload": "upload",
     "tracks": "tracks", "render": "render", "mux": "mux", "verify": "verify",

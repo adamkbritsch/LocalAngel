@@ -16,12 +16,14 @@ RUN_DETECT = os.path.expanduser("~/discretion/worker/lib/run_detect.py")
 RUN_EMBED = os.path.expanduser("~/discretion/worker/lib/run_embed.py")
 RUN_AUDIO = os.path.expanduser("~/discretion/worker/lib/run_audio.py")
 RUN_FACES = os.path.expanduser("~/discretion/worker/lib/run_faces.py")
+RUN_OCR = os.path.expanduser("~/discretion/worker/lib/run_ocr.py")
 
 _PROGRESS = re.compile(r"^PROGRESS (\d+)/(\d+)")
 _DETECTIONS = re.compile(r"^DETECTIONS (.+)$")
 _EMBEDDINGS = re.compile(r"^EMBEDDINGS (.+)$")
 _AUDIO = re.compile(r"^AUDIO_EVENTS (.+)$")
 _FACES = re.compile(r"^FACES (.+)$")
+_OCR = re.compile(r"^OCR (.+)$")
 _ERR = re.compile(r"^ERR (.+)$")
 
 
@@ -63,6 +65,9 @@ def parse_marker(line):
     m = _FACES.match(line)
     if m:
         return ("faces", m.group(1))
+    m = _OCR.match(line)
+    if m:
+        return ("ocr", m.group(1))
     m = _ERR.match(line)
     if m:
         return ("error", m.group(1))
@@ -230,3 +235,45 @@ def run_faces(frames_dir, cast_json, model, out_json, only=None, on_progress=Non
     if p.returncode != 0 or not produced:
         return False, last_err or "face worker exited %s" % p.returncode
     return True, produced
+
+
+def build_ocr_command(manifests, out_json, custom_words=None, python=WORKER_PY, script=RUN_OCR):
+    """PURE. The subtitle OCR worker (worker/lib/run_ocr.py): Apple Vision text recognition over the
+    PNGs engine/pgs.write_cues wrote, one manifest per track."""
+    cmd = [python, script, "--out", out_json]
+    for m in manifests:
+        cmd += ["--manifest", m]
+    if custom_words:
+        cmd += ["--custom-words", custom_words]
+    return cmd
+
+
+def run_ocr(manifests, out_json, custom_words=None, on_progress=None, timeout=None, abort=None):
+    """(ok, path or reason). Same seam as run_embed: stdout and stderr merged and read line by line
+    (a worker that fills an unread stderr pipe deadlocks), watchdog on `abort`."""
+    cmd = build_ocr_command(manifests, out_json, custom_words)
+    try:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             bufsize=1)
+    except OSError as e:
+        return False, "could not start the OCR worker: %s" % e
+    stop = procs.watchdog(p, abort)
+    last_err, produced = None, None
+    try:
+        for line in p.stdout:
+            kind, payload = parse_marker(line)
+            if kind == "progress" and on_progress:
+                on_progress(*payload)
+            elif kind == "ocr":
+                produced = payload
+            elif kind == "error":
+                last_err = payload
+        p.wait(timeout=timeout)
+    finally:
+        stop()
+    if cancel.stopped(abort):
+        return False, cancel.REASON
+    if p.returncode != 0 or not produced:
+        return False, last_err or "OCR worker exited %s" % p.returncode
+    return True, produced
+
