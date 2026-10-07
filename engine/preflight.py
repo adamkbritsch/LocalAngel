@@ -113,6 +113,15 @@ def check_worker():
     return out
 
 
+def check_engine_deps():
+    """The engine's own numpy, as the APP runs it: `python3 -I`, which hides the user site-packages
+    (deps.py). Live-caught 2026-10-07 — a scan died at the gore probe after an hour of work."""
+    import deps
+    ok, detail = deps.check_isolated()
+    return [_check("engine:isolated-imports", ok, detail,
+                   " ".join(deps.install_command()))]
+
+
 def check_models(deep=False):
     """Byte-size (and optionally hash) verification of every fetched model.
 
@@ -316,6 +325,7 @@ def run_all(deep=False, network=False):
     checks += check_calibration_evidence()
     checks += check_ffmpeg_features()
     checks += check_worker()
+    checks += check_engine_deps()
     checks += check_models(deep=deep)
     checks += check_disk()
     if network:

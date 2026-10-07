@@ -1,0 +1,4 @@
+# The ENGINE's own third-party dependencies, installed into ~/discretion/engine-site (never the
+# user site-packages: the app launches the engine with python3 -I, which hides those). Pinned to the
+# version the engine ran on before the isolation change, 2026-10-07.
+numpy==2.0.2

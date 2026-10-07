@@ -15,6 +15,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import deps  # noqa: E402
+deps.activate()   # the isolated engine's own numpy (deps.py): live-caught 2026-10-07
 
 import bodymask  # noqa: E402
 import bulk  # noqa: E402

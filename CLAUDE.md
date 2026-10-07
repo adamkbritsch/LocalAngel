@@ -99,6 +99,12 @@ film at a time by design, and a 29 GB leftover per test fills 740 GB quickly.
   - Worker: `cd worker/lib && ../.venv/bin/python -m unittest discover -p 'test_*.py'`
 - Build: `bash macapp/build.sh` (verify it prints `built:`).
 - Preflight: `/usr/bin/python3 engine/preflight.py --json` (exit 0 pass, 1 hard fail, 2 warnings).
+- **The app runs the engine ISOLATED: `/usr/bin/python3 -I` with a minimal environment** (Visionary's
+  lease contract, 2026-10-06). `-I` hides the user site-packages, so the engine's third-party imports
+  (numpy) come ONLY from `~/discretion/engine-site`, pinned by `engine/requirements-engine.txt` and
+  appended by `engine/deps.py`. A new third-party import in the engine must be added there, and
+  `test_isolation.py` (the real interpreter with the real flags) must pass — every other suite sees the
+  user site and cannot catch it. Live-caught 2026-10-07: a scan died at the gore probe an hour in.
 - **Engine edits need a rebuild; worker edits are live immediately.** The app runs the ENGINE from
   the built bundle, so engine changes do nothing until `macapp/build.sh`. But the engine invokes
   the WORKER by absolute repo path (`~/discretion/worker/...`, `engine/worker.py`), so any saved

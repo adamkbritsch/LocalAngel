@@ -21,6 +21,18 @@ BUNDLE_ID="${BUNDLE_ID:-com.adambritsch.discretion}"
 MIN_MACOS="${MIN_MACOS:-14.0}"
 VERSION="${DISCRETION_VERSION:-0.1}"
 
+# THE ISOLATED ENGINE'S OWN DEPENDENCIES (engine/deps.py). The app runs the engine as python3 -I,
+# which hides the user site-packages its numpy used to come from; a build that ships an engine that
+# cannot import what a scan needs is a scan that dies an hour in (live-caught 2026-10-07).
+deps_ok() {
+  /usr/bin/python3 -c "import sys; sys.path.insert(0, '$ROOT/engine'); import deps; ok, d = deps.check_isolated(); print('engine deps:', d); sys.exit(0 if ok else 1)"
+}
+if ! deps_ok; then
+  /usr/bin/python3 -m pip install --quiet --disable-pip-version-check --no-user \
+    --target "$HOME/discretion/engine-site" -r "$ROOT/engine/requirements-engine.txt"
+  deps_ok || { echo "engine dependencies missing: refusing to build an engine that cannot scan"; exit 1; }
+fi
+
 swiftc \
   "$ROOT/macapp/Models.swift" \
   "$ROOT/macapp/Store.swift" \

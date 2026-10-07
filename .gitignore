@@ -21,3 +21,6 @@ worker/models/
 # Scratch
 *.part
 .DS_Store
+
+# The isolated engine's own pinned dependencies (engine/deps.py), installed per machine
+engine-site/
