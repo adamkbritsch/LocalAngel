@@ -375,6 +375,12 @@ final class AppStore: ObservableObject {
         await post("/api/queue", ["action": "tier", "remote_path": p, "tier": tier])
     }
 
+    /// Scan a film again after a failure that happened before it had a map (worklist.retry).
+    func retry(_ film: FilmDTO) async {
+        guard let p = film.remote_path else { return }
+        await post("/api/queue", ["action": "retry", "remote_path": p])
+    }
+
     // MARK: - box editing and manual moments
 
     /// A hand-placed box, optionally carried through the shot. scope "none" means this frame only.

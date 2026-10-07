@@ -315,6 +315,19 @@ private struct FilmHeader: View {
             if let why = film.submitBlockedReason {
                 Text(why).font(.system(size: 11)).foregroundStyle(DS.steelDim)
             }
+            // ONLY a scan that failed before a map existed: that failure is the work-list item's
+            // own record and nothing else clears it. A render failure lives on the map and is not
+            // this button's to undo, so it is hidden there rather than offered and refused.
+            if film.isFailed, film.fingerprint == nil, film.remote_path != nil {
+                Button { Task { await store.retry(film) } } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .semibold))
+                        Text("Retry scan").font(.system(size: 12, weight: .semibold))
+                    }
+                }
+                .buttonStyle(SteelButtonStyle(lit: true))
+                .help("Scan this film again. It downloads afresh; the failed attempt left nothing behind.")
+            }
             if film.canSubmit {
                 Button { Task { await store.submitReview(film) } } label: {
                     HStack(spacing: 6) {

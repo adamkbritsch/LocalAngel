@@ -185,5 +185,23 @@ class PersistenceTests(unittest.TestCase):
                                                      "queue.py")))
 
 
+
+class RetryTests(unittest.TestCase):
+    def test_a_pre_map_failure_is_cleared_and_picked_again(self):
+        wl = worklist.new_list()
+        worklist.add(wl, "/M/a.mkv", "PG")
+        wl["items"][0]["failed"] = "extract failed"
+        wl["items"][0]["note"] = "failed: extract failed"
+        self.assertEqual(worklist.state_of(wl["items"][0], {}), "failed")
+        ok, _why = worklist.retry(wl, "/M/a.mkv")
+        self.assertTrue(ok)
+        self.assertEqual(worklist.state_of(wl["items"][0], {}), "unscanned")
+
+    def test_a_film_that_did_not_fail_is_left_alone(self):
+        wl = worklist.new_list()
+        worklist.add(wl, "/M/a.mkv", "PG")
+        self.assertEqual(worklist.retry(wl, "/M/a.mkv"), (False, "not failed"))
+
+
 if __name__ == "__main__":
     unittest.main()

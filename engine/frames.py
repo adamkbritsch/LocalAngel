@@ -52,6 +52,19 @@ NOMINAL_PEAK_NITS = 100       # npl for the linear-light stage
 _FRAME_FILE_RE = re.compile(r"(\d+)\.jpe?g$", re.IGNORECASE)
 
 
+def filter_path(path):
+    """PURE. A file path made safe to embed as a filter option inside a filtergraph.
+
+    TWO LEVELS, per ffmpeg's "Notes on filtergraph escaping": the option parser splits on `:` and
+    honours `'` and `\\`, then the graph parser treats `[ ] , ;` as structure. Live-caught
+    2026-10-06 on Drive (2011): the scratch directory is named after the release file, so it held
+    "[2160p UHD BluRay ...]", and the graph parser read that bracket as a pad label — "Trailing
+    garbage after a filter: /cuts.txt[scdout]" — failing the scan the moment its 47 GB download
+    finished. Verified against the real ffmpeg with brackets, `;`, `,`, `'` and `:` in the path."""
+    lvl1 = "".join("\\" + c if c in "\\':" else c for c in str(path))
+    return "".join("\\" + c if c in "\\'[],;" else c for c in lvl1)
+
+
 def hw_download_format(pix_fmt):
     """PURE. The format a VideoToolbox surface must be downloaded AS, for this source.
 
@@ -146,7 +159,7 @@ def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,
     if cuts_file:
         chains.append(head + "[dec]")
         chains.append("[dec]split=2[scd][tm]")
-        chains.append("[scd]scdet=threshold=0,metadata=print:file=%s[scdout]" % cuts_file)
+        chains.append("[scd]scdet=threshold=0,metadata=print:file=%s[scdout]" % filter_path(cuts_file))
         tm_in = "[tm]"
     else:
         chains.append(head + "[tm]")
@@ -163,7 +176,7 @@ def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,
     if crop_file:
         chains.append("[sdr]split=3[p][i][c]")
         chains.append("[c]select='not(mod(n,%d))',cropdetect=limit=24:round=2:reset=0,"
-                      "metadata=print:file=%s[cropout]" % (max(1, crop_div), crop_file))
+                      "metadata=print:file=%s[cropout]" % (max(1, crop_div), filter_path(crop_file)))
     else:
         chains.append("[sdr]split=2[p][i]")
     chains.append("[p]null[proxy]")

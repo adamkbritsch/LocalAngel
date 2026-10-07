@@ -23,6 +23,7 @@ import subprocess
 
 import timing
 import versions
+from frames import filter_path as frames_filter_path  # the scan graph's escape
 
 FFMPEG = versions.FFMPEG
 
@@ -72,7 +73,7 @@ def build_detect_command(ffmpeg, src, out_file="-"):
     timestamp and is what gets converted."""
     return [ffmpeg, "-nostdin", "-hide_banner", "-v", "error",
             "-i", src,
-            "-vf", "scdet=threshold=0,metadata=print:file=%s" % out_file,
+            "-vf", "scdet=threshold=0,metadata=print:file=%s" % frames_filter_path(out_file),
             "-an", "-sn", "-dn", "-f", "null", "-"]
 
 

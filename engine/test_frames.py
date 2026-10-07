@@ -286,5 +286,26 @@ class ExpectedSamplesTests(unittest.TestCase):
         self.assertNotEqual(40, frames.expected_samples(12000, 12))
 
 
+
+class FilterPathTests(unittest.TestCase):
+    """2026-10-06, Drive (2011): a release name's "[2160p ...]" in the scratch path was read as a pad
+    label and failed the scan after a 47 GB download."""
+
+    def test_graph_structure_characters_are_escaped(self):
+        import frames
+        self.assertEqual(frames.filter_path("/s/D (1) [x; y,z]/cuts.txt"),
+                         "/s/D (1) \\[x\\; y\\,z\\]/cuts.txt")
+
+    def test_option_separators_are_escaped_twice(self):
+        import frames
+        self.assertEqual(frames.filter_path("/s/a:b/it's"), "/s/a\\\\:b/it\\\\\\'s")
+
+    def test_the_scan_graph_carries_the_escaped_paths(self):
+        import frames
+        g = frames.build_filter_complex(2, True, cuts_file="/w/[x]/cuts.txt", crop_file="/w/[x]/crop.txt")
+        self.assertIn("file=/w/\\[x\\]/cuts.txt[scdout]", g)
+        self.assertIn("file=/w/\\[x\\]/crop.txt[cropout]", g)
+
+
 if __name__ == "__main__":
     unittest.main()

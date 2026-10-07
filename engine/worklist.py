@@ -74,6 +74,22 @@ def remove(wl, path):
     return (len(wl["items"]) < before), ("removed" if len(wl["items"]) < before else "not queued")
 
 
+def retry(wl, path):
+    """Mutates. (ok, reason). Clear a scan failure that happened BEFORE a map existed, so the film is
+    picked up again. Only that case: the failure is the item's own record, and nothing else would
+    ever clear it (a pre-map failure stops being re-picked by design, see state_of). Live need
+    2026-10-06: Drive (2011) failed on a filtergraph escaping bug, and after the fix the only way
+    back was to remove and re-add it."""
+    for i in wl.get("items") or []:
+        if i.get("remote_path") == path:
+            if not i.get("failed"):
+                return False, "not failed"
+            i.pop("failed", None)
+            i.pop("note", None)
+            return True, "will scan again"
+    return False, "not queued"
+
+
 def set_tier(wl, path, tier):
     """Mutates. (ok, reason). The tier is per film, because a film is filtered TO a target tier —
     which is also how the same source can yield both a G and a PG-13 copy."""

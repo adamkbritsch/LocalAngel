@@ -373,8 +373,12 @@ def status_line(automation, rows):
         tail = pipe.get("summary") or ""
         return "%s %s%s" % (doing, name, (". " + tail[0].upper() + tail[1:]) if tail else "")
     review = [r for r in rows if r.get("state") == "awaiting_review"]
+    failed = [r for r in rows if r.get("state") == "failed"]
     if automation.get("waiting"):
         return "Starting the next film."
+    if failed:
+        return "Idle. %d film%s failed; select %s to see why." % (
+            len(failed), "" if len(failed) == 1 else "s", "it" if len(failed) == 1 else "one")
     if review:
         return "Idle. %d film%s waiting for review." % (len(review), "" if len(review) == 1 else "s")
     return "Idle. Nothing queued."
@@ -409,6 +413,12 @@ def build_state(selected=None):
                    "state": "unscanned", "state_detail": "", "tier": item.get("tier") or "PG",
                    "counts": {}}
         row["remote_path"] = item.get("remote_path")
+        # A SCAN THAT FAILED BEFORE A MAP EXISTED keeps its failure on the work-list item
+        # (worklist.state_of). Drawn as `unscanned` it read as queued — and counted as waiting, so
+        # the header said "Starting the next film." over a film that would never start (2026-10-06).
+        if not sm and item.get("failed"):
+            row["state"] = "failed"
+            row.setdefault("note", item["failed"])
         # The scan's own error text. It lives on the worklist item because a film that failed
         # before producing a map has nowhere else to keep it, and "failed" with no reason is a
         # dead end for anyone trying to fix it.
@@ -454,7 +464,8 @@ def build_state(selected=None):
         # scan. Without this the button would arm an empty runner and look broken.
         "queued": len(wl_items),
         "waiting": sum(1 for i in wl_items
-                       if (by_fp.get(i.get("fingerprint")) or {}).get("state")
+                       if not (i.get("failed") and not by_fp.get(i.get("fingerprint")))
+                       and (by_fp.get(i.get("fingerprint")) or {}).get("state")
                        in (None, "unscanned", "pass1_queued")),
     }
     return {
@@ -1025,6 +1036,8 @@ class Handler(BaseHTTPRequestHandler):
                 elif action == "tier":
                     ok, why = worklist.set_tier(wl, (body.get("remote_path") or "").strip(),
                                                 body.get("tier") or "PG")
+                elif action == "retry":
+                    ok, why = worklist.retry(wl, (body.get("remote_path") or "").strip())
                 else:
                     ok, why = False, "unknown action %r" % action
                 if ok:

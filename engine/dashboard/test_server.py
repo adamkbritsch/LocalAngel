@@ -122,6 +122,25 @@ class LivePipelineTests(_Maps):
         self.assertIn("Deactivated", st["status_line"])
 
 
+class FailedBeforeAMapTests(_Maps):
+    def test_it_shows_failed_and_is_not_counted_as_waiting(self):
+        """2026-10-06, Drive: the header said "Starting the next film." over a film that had failed."""
+        wl = worklist.new_list()
+        worklist.add(wl, "/Media/Drive.mkv", "PG")
+        wl["items"][-1]["failed"] = "extract failed: Trailing garbage after a filter"
+        worklist.save(wl, worklist.list_path(self.d))
+        st = server.build_state()
+        row = [r for r in st["queue"] if r.get("remote_path") == "/Media/Drive.mkv"][0]
+        self.assertEqual(row["state"], "failed")
+        self.assertIn("Trailing garbage", row["note"])
+        self.assertEqual(st["automation"]["waiting"], 0)
+
+    def test_an_idle_runner_with_a_failure_says_so(self):
+        line = server.status_line({"running": True, "enabled": True, "waiting": 0},
+                                  [{"state": "failed"}])
+        self.assertIn("1 film failed", line)
+
+
 class StatusLineTests(unittest.TestCase):
     def test_off_with_work_says_what_to_do(self):
         self.assertIn("activate", server.status_line({"running": False, "waiting": 2}, []))
