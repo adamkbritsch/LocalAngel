@@ -32,7 +32,6 @@ swiftc \
   "$ROOT/macapp/CoverageStrip.swift" \
   "$ROOT/macapp/BulkBar.swift" \
   "$ROOT/macapp/BoxEditor.swift" \
-  "$ROOT/macapp/FinalCheck.swift" \
   "$ROOT/macapp/Transcript.swift" \
   "$ROOT/macapp/Views.swift" \
   "$ROOT/macapp/main.swift" \

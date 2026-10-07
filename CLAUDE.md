@@ -105,7 +105,7 @@ film at a time by design, and a 29 GB leftover per test fills 740 GB quickly.
 
 ## The app
 
-- `bash macapp/build.sh` must print `built:`. It compiles the fourteen `macapp/*.swift` files with a
+- `bash macapp/build.sh` must print `built:`. It compiles the thirteen `macapp/*.swift` files with a
   bare `swiftc` (no Xcode project), assembles the bundle by hand, and signs. A new Swift file must
   be added to that `swiftc` list by hand.
 - **`-target` is explicit and load-bearing.** `swiftc` otherwise defaults the deployment target to

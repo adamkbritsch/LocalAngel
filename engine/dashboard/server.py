@@ -20,7 +20,6 @@ import bulk  # noqa: E402
 import calibration  # noqa: E402
 import cancel  # noqa: E402
 import coverage  # noqa: E402
-import finalcheck  # noqa: E402
 import transcript as transcript_mod  # noqa: E402
 import propagate  # noqa: E402
 import runners  # noqa: E402
@@ -354,77 +353,7 @@ def build_state(selected=None):
         "calibration": _calibration_view(),
         "adjudication": _adjudication_view(moments),
         "undo_depth": len(bulk.undoable(_UNDO[sel])) if sel in _UNDO else 0,
-        "final_checks": final_checks_view(),
     }
-
-
-# ---- the final check, done by a person in the app ------------------------------------------------
-#
-# User-dictated 2026-10-06: the final review "should be able to be conducted by the user (user is
-# either me or ai)". The store is finalcheck's, shared with the AI importer; this side only ever
-# records as judge "human" — the app has no way to claim a review was Claude's.
-
-_FC_CACHE = {}       # path -> (mtime, summary row): the state poll runs every 1.5 s
-
-
-def _fc_dir():
-    return os.path.join(STATE_DIR, "finalcheck")
-
-
-def final_checks_view():
-    """Every title with final-check frames, with progress split by who checked. Empty when there are
-    none — the app then shows no final-check card at all."""
-    d = _fc_dir()
-    rows = []
-    if not os.path.isdir(d):
-        return rows
-    for name in sorted(os.listdir(d)):
-        if not name.endswith(".json"):
-            continue
-        path = os.path.join(d, name)
-        try:
-            mt = os.path.getmtime(path)
-        except OSError:
-            continue
-        hit = _FC_CACHE.get(path)
-        if not hit or hit[0] != mt:
-            st, _why = finalcheck.load_store(path)
-            if not st:
-                continue
-            hit = (mt, {"fingerprint": st.get("fingerprint"), "source_name": st.get("source_name"),
-                        "progress": finalcheck.progress(st)})
-            _FC_CACHE[path] = hit
-        rows.append(hit[1])
-    return rows
-
-
-def final_check_get(fingerprint, chunk=None, after=None):
-    """(payload, code). One chunk for a person to review: the requested one, or the next nobody has
-    checked. The pictures are the native-resolution frames."""
-    path = finalcheck.store_path(fingerprint or "", _fc_dir())
-    st, why = finalcheck.load_store(path) if os.path.exists(path) else (None, "no final check for %s"
-                                                                       % fingerprint)
-    if not st:
-        return {"error": why}, 404
-    c = finalcheck.chunk_by_id(st, chunk) if chunk else finalcheck.next_unchecked(st, after)
-    return {"fingerprint": st.get("fingerprint"), "source_name": st.get("source_name"),
-            "progress": finalcheck.progress(st), "labels": list(finalcheck.LABELS),
-            "chunk": finalcheck.chunk_view(st, c) if c else None}, 200
-
-
-def final_check_record(fingerprint, chunk, findings, seen):
-    """(payload, code). A person's review of one whole chunk, then the next unchecked chunk."""
-    path = finalcheck.store_path(fingerprint or "", _fc_dir())
-    if not os.path.exists(path):
-        return {"ok": False, "reason": "no final check for %s" % fingerprint}, 404
-    with finalcheck.locked(path) as (st, save):
-        ok, why = finalcheck.record(st, chunk, "human", findings or [], seen=seen)
-        if ok:
-            save()
-        nxt = finalcheck.next_unchecked(st, after=chunk)
-        payload = {"ok": ok, "reason": why, "progress": finalcheck.progress(st),
-                   "chunk": finalcheck.chunk_view(st, nxt) if nxt else None}
-    return payload, (200 if ok else 400)
 
 
 def _adjudication_view(moments):
@@ -868,11 +797,6 @@ class Handler(BaseHTTPRequestHandler):
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
             payload, code = transcript_get(q.get("fingerprint"))
             self._json(payload, code)
-        elif self.path.startswith("/api/finalcheck"):
-            from urllib.parse import parse_qs, urlparse
-            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
-            payload, code = final_check_get(q.get("fingerprint"), q.get("chunk"), q.get("after"))
-            self._json(payload, code)
         elif self.path.startswith("/healthz"):
             self._json({"ok": True, "service": "discretion"})
         else:
@@ -910,14 +834,6 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.startswith("/api/transcript/unmute"):
             ok, why = delete_manual_moment(body.get("fingerprint"), body.get("moment"))
             self._json({"ok": ok, "reason": why}, 200 if ok else 400)
-        elif self.path.startswith("/api/finalcheck/record"):
-            try:
-                seen = int(body.get("seen") or 0)
-            except (TypeError, ValueError):
-                seen = 0
-            payload, code = final_check_record(body.get("fingerprint"), body.get("chunk"),
-                                               body.get("findings") or [], seen)
-            self._json(payload, code)
         elif self.path.startswith("/api/select"):
             _SELECTED["fingerprint"] = body.get("fingerprint")
             self._json(build_state())
