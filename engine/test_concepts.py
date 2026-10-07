@@ -85,6 +85,38 @@ class SpanTests(unittest.TestCase):
                          concepts.spans_above(frames, scores, 0.5, stride=12))
 
 
+class HysteresisTests(unittest.TestCase):
+    """Drive (2011), 2026-10-07: the scene around a confident gore shot gets a lower bar, and nothing
+    else does."""
+    FRAMES = list(range(0, 12 * 40, 12))
+
+    def _scores(self, hot):
+        s = [0.0] * len(self.FRAMES)
+        for i, v in hot.items():
+            s[i] = v
+        return s
+
+    def test_a_weak_span_beside_a_confident_one_is_kept(self):
+        s = self._scores({2: 0.5, 3: 0.5, 8: 0.05, 9: 0.05})
+        out = concepts.spans_hysteresis(self.FRAMES, s, 0.1, 0.02, window_frames=120, stride=12)
+        self.assertIn((96, 120), out)
+
+    def test_a_weak_span_far_from_any_confident_one_is_dropped(self):
+        s = self._scores({2: 0.5, 3: 0.5, 30: 0.05, 31: 0.05})
+        out = concepts.spans_hysteresis(self.FRAMES, s, 0.1, 0.02, window_frames=120, stride=12)
+        self.assertEqual(out, [(24, 48)])
+
+    def test_no_confident_span_means_nothing_at_all(self):
+        """Without a seed the lower bar never applies: a film of dim night driving stays quiet."""
+        s = self._scores({8: 0.05, 9: 0.05})
+        self.assertEqual(concepts.spans_hysteresis(self.FRAMES, s, 0.1, 0.02, 120, stride=12), [])
+
+    def test_the_seed_itself_survives(self):
+        s = self._scores({2: 0.5, 3: 0.5})
+        self.assertEqual(concepts.spans_hysteresis(self.FRAMES, s, 0.1, 0.02, 0, stride=12),
+                         concepts.spans_above(self.FRAMES, s, 0.1, stride=12))
+
+
 class FusionTests(unittest.TestCase):
     def test_a_concept_needing_audio_keeps_only_the_agreed_part(self):
         """Intersection, not union. A union would make the queue larger than either detector alone,
@@ -175,6 +207,16 @@ class TrainingRowTests(unittest.TestCase):
         t["regions"].append(truth_mod.new_region("u1", "violence", 700, 800, None))
         idx, y = concepts.training_rows(t, [750], "gore")
         self.assertEqual(y, [1.0])
+
+    def test_a_file_examined_for_another_category_vouches_for_nothing_here(self):
+        """Drive (2011), 2026-10-07: a nudity-only truth file would otherwise hand every frame of a
+        violent film to the gore probe as a certain negative."""
+        t = self._truth()
+        t["examined_categories"] = ["nudity"]
+        self.assertEqual(concepts.training_rows(t, self.FRAMES, "gore"), ([], []))
+        t["examined_categories"] = ["nudity", "violence"]
+        idx, _y = concepts.training_rows(t, self.FRAMES, "gore")
+        self.assertTrue(idx)
 
 
 class UncertaintyTests(unittest.TestCase):

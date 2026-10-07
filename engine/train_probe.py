@@ -133,6 +133,11 @@ def main(argv=None):
     ap.add_argument("--target-recall", type=float, default=TARGET_RECALL)
     ap.add_argument("--min-auc", type=float, default=MIN_AUC)
     ap.add_argument("--min-titles", type=int, default=MIN_TITLES)
+    ap.add_argument("--hysteresis", nargs=3, type=float, default=None,
+                    metavar=("SEED", "EXTEND", "WINDOW_S"),
+                    help="store two-threshold span rules in the head: spans above EXTEND are kept only "
+                         "within WINDOW_S seconds of a span above SEED (concepts.spans_hysteresis). "
+                         "Absent, pass1 uses the single recall threshold as before.")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
 
@@ -213,6 +218,10 @@ def main(argv=None):
         head["threshold"] = thr
         head["cv_auc"] = round(mean_auc, 4)
         head["target_recall"] = a.target_recall
+        if a.hysteresis:
+            seed, extend, window_s = a.hysteresis
+            head["hysteresis"] = {"seed": seed, "extend": extend, "window_s": window_s}
+            report["hysteresis"] = head["hysteresis"]
         path = concepts.head_path(a.heads_dir, a.concept, a.revision)
         linearhead.save(head, path)
         report["saved"] = path

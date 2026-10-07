@@ -16,6 +16,7 @@ import os
 import subprocess
 import sys
 import time
+from fractions import Fraction
 
 import asr
 import assets
@@ -641,7 +642,15 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                         _say("probes: %s head has no threshold — skipped" % name)
                         continue
                     scores = linearhead.score(head, V)
-                    spans = concepts.spans_above(eframes, scores, thr, stride=stride)
+                    hy = head.get("hysteresis")
+                    if hy:
+                        # Two thresholds, carried by the head that was measured with them (see
+                        # concepts.spans_hysteresis): a head without them behaves exactly as before.
+                        spans = concepts.spans_hysteresis(
+                            eframes, scores, float(hy["seed"]), float(hy["extend"]),
+                            int(round(float(hy["window_s"]) * float(Fraction(rate)))), stride=stride)
+                    else:
+                        spans = concepts.spans_above(eframes, scores, thr, stride=stride)
                     needs = concepts.CONCEPTS[name].get("needs_audio")
                     if needs and audio_matrix is None:
                         # No corroboration available means no report, not an unverified one. This is

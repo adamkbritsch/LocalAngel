@@ -132,6 +132,28 @@ def spans_above(frames, scores, threshold, min_consecutive=MIN_CONSECUTIVE, max_
     return [(a, b + int(stride)) for a, b, n in runs if n >= min_consecutive]
 
 
+def spans_hysteresis(frames, scores, seed, extend, window_frames, min_consecutive=MIN_CONSECUTIVE,
+                     max_gap=MAX_GAP, stride=1):
+    """PURE. spans_above at `extend`, kept only where a span at `seed` lies within `window_frames`.
+
+    WHY TWO THRESHOLDS, measured 2026-10-07 against whole-film truth for five titles with the head
+    for each trained on the other four. One threshold could not both find gore and stay quiet:
+    at the shipped 0.0617, 21 of 144 gore regions raised no moment at all — Drive (2011) alone lost 10
+    of 29, nearly all of them the SAME scene continuing (the bathroom after the garage, the spatter
+    around a motel shot that did fire, the walk after the pizzeria) — and lowering the one threshold
+    far enough to catch them buried every film under false moments (0.02: 1,337 false on Drive).
+    Gore is a scene, not a flash: where the probe is sure of one shot, the shots beside it deserve a
+    lower bar, and nowhere else does. Seed 0.10, extend 0.02, 60 s: 2 of 144 missed held out, at
+    about 60% more false moments than before — a miss ships to the family, a false card costs a
+    glance."""
+    seeds = spans_above(frames, scores, seed, min_consecutive, max_gap, stride)
+    if not seeds:
+        return []
+    low = spans_above(frames, scores, extend, min_consecutive, max_gap, stride)
+    w = int(window_frames)
+    return [(a, b) for a, b in low if any(a <= sb + w and b >= sa - w for sa, sb in seeds)]
+
+
 def fuse(visual_spans, audio_spans, needs_audio):
     """PURE. The spans that survive the two-modality rule.
 
@@ -205,6 +227,14 @@ def training_rows(truth, frames, concept):
     scores by, and it matters more here: a frame nobody looked at is not a negative, and training on
     it as one teaches the probe that whatever it contains is fine."""
     cat = category(concept)
+    # A truth file that says which categories were examined vouches for nothing outside them. Drive
+    # (2011)'s file was written for nudity alone on 2026-10-07, before its gore had been judged, and
+    # without this every one of its frames — the elevator and the motel included — would have been
+    # handed to the gore probe as a certain negative. Absent means every category, which is what
+    # every file written before the field existed meant.
+    cats = truth.get("examined_categories")
+    if cats is not None and cat not in cats:
+        return [], []
     regions = [r for r in truth.get("regions") or [] if r.get("category") == cat]
     mine = [r for r in regions if not r.get("label") or r.get("label") == concept]
     idx, y = [], []

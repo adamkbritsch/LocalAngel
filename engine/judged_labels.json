@@ -1,4 +1,20 @@
 {
+ "006f7955f2a0c666": {
+  "box": [
+   0.1615,
+   0.2833,
+   0.1323,
+   0.1014
+  ],
+  "frame": 112236,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.532,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "006fa4df51b24593": {
   "box": [
    0.4875,
@@ -10,6 +26,22 @@
   "label": "BUTTOCKS_EXPOSED",
   "score": 0.5249,
   "set": "pos_got_e01",
+  "true": true
+ },
+ "0121999ab21d9cd6": {
+  "box": [
+   0.1401,
+   0.7838,
+   0.0375,
+   0.0704
+  ],
+  "frame": 95064,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7745,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": true
  },
  "015d92dec0f5fbe4": {
@@ -94,6 +126,22 @@
   "set": "cln_antman",
   "true": false
  },
+ "03269cce88d955ca": {
+  "box": [
+   0.0003,
+   0.6167,
+   0.2503,
+   0.2458
+  ],
+  "frame": 137268,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2822,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "03898c36e5412ec1": {
   "box": [
    0.8031,
@@ -170,6 +218,70 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": true
  },
+ "044a956856d31c65": {
+  "box": [
+   0.2328,
+   0.6407,
+   0.0922,
+   0.1537
+  ],
+  "frame": 95604,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7529,
+  "set": "drive",
+  "tier": "frame",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
+ "04c73b73d8c3f994": {
+  "box": [
+   0.7047,
+   0.6625,
+   0.0323,
+   0.0593
+  ],
+  "frame": 90888,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2732,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "050dbb49d9ddbcaa": {
+  "box": [
+   0.2839,
+   0.2366,
+   0.0956,
+   0.1306
+  ],
+  "frame": 21012,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5376,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "0513b41f65352825": {
+  "box": [
+   0.0388,
+   0.1366,
+   0.1164,
+   0.1708
+  ],
+  "frame": 111036,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4096,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "05318c7356d0e6d8": {
   "box": [
    0.4016,
@@ -182,6 +294,22 @@
   "score": 0.8096,
   "set": "pos_americanpie",
   "true": true
+ },
+ "05380e70fb247833": {
+  "box": [
+   0.5318,
+   0.2227,
+   0.0698,
+   0.1083
+  ],
+  "frame": 14508,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.3651,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "053dc6f3dc6eb48e": {
   "box": [
@@ -197,6 +325,22 @@
   "set": "cln_castaway",
   "true": false
  },
+ "0590050bf9d74cc4": {
+  "box": [
+   0.1362,
+   0.5306,
+   0.026,
+   0.0958
+  ],
+  "frame": 69648,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3182,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "059db143ba87c545": {
   "box": [
    0.3422,
@@ -210,6 +354,22 @@
   "set": "pos_americanpie",
   "true": true
  },
+ "05c380d3c1282dc8": {
+  "box": [
+   0.137,
+   0.1889,
+   0.1635,
+   0.1852
+  ],
+  "frame": 108756,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.247,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "05eeb4a8338ec760": {
   "box": [
    0.1578,
@@ -222,6 +382,22 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.318,
   "set": "cln_50firstdates",
+  "true": false
+ },
+ "06513026e5e106cd": {
+  "box": [
+   0.6167,
+   0.2403,
+   0.0359,
+   0.1162
+  ],
+  "frame": 34368,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.6545,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "065a29ba3f0586c3": {
@@ -255,6 +431,22 @@
   "tier": "person",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": true
+ },
+ "06dc5787c6b0d2e3": {
+  "box": [
+   0.3495,
+   0.6074,
+   0.0594,
+   0.0875
+  ],
+  "frame": 21288,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3092,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "06e707b8dcca73fd": {
   "box": [
@@ -403,6 +595,22 @@
   "set": "cln_jumanji",
   "true": false
  },
+ "08d90d8a1e9ed31b": {
+  "box": [
+   0.8276,
+   0.7907,
+   0.0404,
+   0.0731
+  ],
+  "frame": 110376,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3348,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "08dac8aaad220eb0": {
   "box": [
    0.55,
@@ -499,6 +707,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "0ac082e7897cce57": {
+  "box": [
+   0.3755,
+   0.175,
+   0.1565,
+   0.1991
+  ],
+  "frame": 121224,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3324,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "0af12c589099afaf": {
   "box": [
    0.0281,
@@ -529,6 +753,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "0b4da79dd410e019": {
+  "box": [
+   0.0,
+   0.3389,
+   0.0427,
+   0.2292
+  ],
+  "frame": 49548,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4846,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "0bd00ef3cb9464e8": {
   "box": [
    0.2609,
@@ -556,6 +796,38 @@
   "set": "cln_castaway",
   "true": false
  },
+ "0cbd74943a0e97b6": {
+  "box": [
+   0.4591,
+   0.1764,
+   0.157,
+   0.194
+  ],
+  "frame": 15684,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2988,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "0d0487e7ae844ae1": {
+  "box": [
+   0.162,
+   0.3755,
+   0.2208,
+   0.2491
+  ],
+  "frame": 65988,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4411,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "0d8bf276f51de699": {
   "box": [
    0.0,
@@ -572,6 +844,54 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": true
  },
+ "0dc7247b5bde135c": {
+  "box": [
+   0.6167,
+   0.6167,
+   0.1948,
+   0.2278
+  ],
+  "frame": 38028,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.3792,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "0e59514d773c7408": {
+  "box": [
+   0.6958,
+   0.6167,
+   0.0891,
+   0.0824
+  ],
+  "frame": 82464,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3211,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "0e780418d6dcac50": {
+  "box": [
+   0.4289,
+   0.2912,
+   0.1776,
+   0.3926
+  ],
+  "frame": 89880,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1612,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "0ecd5db5fd478794": {
   "box": [
    0.5151,
@@ -586,6 +906,22 @@
   "set": "train_hg2",
   "tier": "tile",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "0ef5760631beb752": {
+  "box": [
+   0.3573,
+   0.2222,
+   0.0508,
+   0.1421
+  ],
+  "frame": 48768,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.5656,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "0f4b0e92c628bc21": {
@@ -675,6 +1011,22 @@
   "set": "pos_americanpie",
   "true": true
  },
+ "101e45bf65ef1a28": {
+  "box": [
+   0.7917,
+   0.4102,
+   0.0961,
+   0.2213
+  ],
+  "frame": 94392,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2598,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "1026df1e9d3d0060": {
   "box": [
    0.0,
@@ -691,6 +1043,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "104ce5f2d3875d35": {
+  "box": [
+   0.3573,
+   0.2986,
+   0.1719,
+   0.3454
+  ],
+  "frame": 1284,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2138,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "10561e830a2a2eac": {
   "box": [
    0.0,
@@ -705,6 +1073,22 @@
   "set": "herogasm",
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "10a568eb5b0ae787": {
+  "box": [
+   0.2687,
+   0.1333,
+   0.112,
+   0.2042
+  ],
+  "frame": 111000,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7261,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "1120fc9a7e5185b4": {
@@ -736,6 +1120,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "11587b3d5caba045": {
+  "box": [
+   0.5805,
+   0.2847,
+   0.1359,
+   0.3815
+  ],
+  "frame": 128340,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5353,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "124c12b63d9ef35a": {
   "box": [
    0.0,
@@ -750,6 +1150,22 @@
   "set": "herogasm",
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "13ec35d206983d06": {
+  "box": [
+   0.8078,
+   0.3801,
+   0.1234,
+   0.2028
+  ],
+  "frame": 132816,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1513,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "14128018fcd373b8": {
@@ -768,6 +1184,38 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "144746f8cdac1ec6": {
+  "box": [
+   0.5953,
+   0.2843,
+   0.1211,
+   0.2782
+  ],
+  "frame": 50424,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.34,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "14823bc72982d709": {
+  "box": [
+   0.5602,
+   0.2898,
+   0.144,
+   0.3222
+  ],
+  "frame": 90048,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1844,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "154dfc8b03a23592": {
   "box": [
    0.4641,
@@ -780,6 +1228,22 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.2985,
   "set": "cln_castaway",
+  "true": false
+ },
+ "155b3d535bc0b5a1": {
+  "box": [
+   0.2333,
+   0.4861,
+   0.0448,
+   0.1255
+  ],
+  "frame": 101616,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.271,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "1572eefe2d4cfde4": {
@@ -824,6 +1288,54 @@
   "set": "pos_sopranos_b",
   "true": false
  },
+ "15da85a227dd4a81": {
+  "box": [
+   0.0,
+   0.1389,
+   0.1003,
+   0.1519
+  ],
+  "frame": 110556,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4215,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "15dab67747d1dad8": {
+  "box": [
+   0.2237,
+   0.4259,
+   0.0299,
+   0.0648
+  ],
+  "frame": 93732,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4566,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
+ "1624605ce76a899c": {
+  "box": [
+   0.8193,
+   0.7352,
+   0.0768,
+   0.1208
+  ],
+  "frame": 95604,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8203,
+  "set": "drive",
+  "tier": "frame",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
  "165d6fe6680354ff": {
   "box": [
    0.6813,
@@ -849,6 +1361,22 @@
   "label": "MALE_GENITALIA_EXPOSED",
   "score": 0.1831,
   "set": "pos_got_e01",
+  "true": false
+ },
+ "1759ccd1cbd54d4f": {
+  "box": [
+   0.8404,
+   0.6167,
+   0.0891,
+   0.144
+  ],
+  "frame": 79392,
+  "judge": "claude",
+  "label": "ANUS_EXPOSED",
+  "score": 0.5091,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "177849ad6565cb51": {
@@ -953,6 +1481,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "1955bf97ccfc703d": {
+  "box": [
+   0.5206,
+   0.3694,
+   0.1437,
+   0.2537
+  ],
+  "frame": 111564,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3258,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "1960bfab0a6f137f": {
   "box": [
    0.6167,
@@ -996,6 +1540,22 @@
   "set": "herogasm",
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "1a1dadce6d56f3b4": {
+  "box": [
+   0.9016,
+   0.2833,
+   0.0982,
+   0.2069
+  ],
+  "frame": 39468,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.501,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "1a8e5122d1f19285": {
@@ -1056,6 +1616,70 @@
   "tier": "person",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
+ },
+ "1ad7c6264251bea8": {
+  "box": [
+   0.5328,
+   0.1481,
+   0.1104,
+   0.1676
+  ],
+  "frame": 94836,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1926,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "1b08dd9894a5cdda": {
+  "box": [
+   0.199,
+   0.7593,
+   0.0302,
+   0.0486
+  ],
+  "frame": 73788,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1722,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "1bd8d78398905b3b": {
+  "box": [
+   0.0052,
+   0.5046,
+   0.181,
+   0.2014
+  ],
+  "frame": 108852,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2639,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "1c12bdc23a6d9818": {
+  "box": [
+   0.5823,
+   0.1287,
+   0.099,
+   0.1106
+  ],
+  "frame": 93756,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3222,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
  },
  "1c8e7f5c16f3a8dc": {
   "box": [
@@ -1175,6 +1799,22 @@
   "set": "pos_sopranos_b",
   "true": true
  },
+ "1e9995ee9356ebf1": {
+  "box": [
+   0.6328,
+   0.2838,
+   0.0836,
+   0.2699
+  ],
+  "frame": 125988,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4561,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "1f84b76874fbd85f": {
   "box": [
    0.7234,
@@ -1202,6 +1842,38 @@
   "set": "pos_sarahmarshall",
   "true": true
  },
+ "1fa3d08e44304e61": {
+  "box": [
+   0.1516,
+   0.5236,
+   0.0763,
+   0.1694
+  ],
+  "frame": 30324,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2379,
+  "set": "drive",
+  "tier": "frame",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "1fa91985985e126f": {
+  "box": [
+   0.857,
+   0.2866,
+   0.1424,
+   0.3148
+  ],
+  "frame": 61548,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2661,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "1fdff2402c5714d5": {
   "box": [
    0.7156,
@@ -1215,6 +1887,22 @@
   "score": 0.6555,
   "set": "cln_50firstdates",
   "true": false
+ },
+ "20034a46eef1f5ad": {
+  "box": [
+   0.137,
+   0.325,
+   0.3393,
+   0.4
+  ],
+  "frame": 93744,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.7496,
+  "set": "drive",
+  "tier": "frame",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
  },
  "2005e602efa9f74c": {
   "box": [
@@ -1268,6 +1956,22 @@
   "set": "pos_sopranos_a",
   "true": true
  },
+ "20f2e17a3253910f": {
+  "box": [
+   0.8419,
+   0.6167,
+   0.1318,
+   0.2269
+  ],
+  "frame": 83928,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.3797,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "212950ca0428935e": {
   "box": [
    0.4451,
@@ -1315,6 +2019,22 @@
   "tier": "tile",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
+ },
+ "222a91cebbcee3f0": {
+  "box": [
+   0.4185,
+   0.6542,
+   0.0424,
+   0.0676
+  ],
+  "frame": 93756,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8591,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
  },
  "223c26deb5a8b2e8": {
   "box": [
@@ -1389,6 +2109,38 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "232b695450012c21": {
+  "box": [
+   0.2013,
+   0.4264,
+   0.1328,
+   0.2176
+  ],
+  "frame": 90948,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.3783,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "233cdc950d320379": {
+  "box": [
+   0.1062,
+   0.6449,
+   0.0383,
+   0.0755
+  ],
+  "frame": 93768,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.6228,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
  "23623171c9b2dcc0": {
   "box": [
    0.25,
@@ -1447,6 +2199,22 @@
   "set": "cln_castaway",
   "true": false
  },
+ "246b8fc8acd0954a": {
+  "box": [
+   0.2714,
+   0.4921,
+   0.1102,
+   0.2051
+  ],
+  "frame": 70560,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.387,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "24740fbf1a36b8c1": {
   "box": [
    0.8391,
@@ -1459,6 +2227,38 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.2629,
   "set": "cln_50firstdates",
+  "true": false
+ },
+ "248d6bc21d469812": {
+  "box": [
+   0.4036,
+   0.6241,
+   0.0409,
+   0.0657
+  ],
+  "frame": 93780,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8566,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
+ "2503962505a03b6f": {
+  "box": [
+   0.694,
+   0.5278,
+   0.0505,
+   0.0796
+  ],
+  "frame": 21288,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.489,
+  "set": "drive",
+  "tier": "frame",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "25064dcdc76777cb": {
@@ -1536,6 +2336,38 @@
   "set": "pos_got_e01",
   "true": false
  },
+ "2686ee74f9401eaf": {
+  "box": [
+   0.662,
+   0.6343,
+   0.0755,
+   0.0806
+  ],
+  "frame": 137268,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2962,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "268996a546aed121": {
+  "box": [
+   0.0841,
+   0.6995,
+   0.1107,
+   0.1565
+  ],
+  "frame": 20928,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5938,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "270d773790dc8175": {
   "box": [
    0.5255,
@@ -1550,6 +2382,22 @@
   "set": "herogasm",
   "tier": "person",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "272932b4c7836fa3": {
+  "box": [
+   0.8276,
+   0.5704,
+   0.0536,
+   0.0769
+  ],
+  "frame": 21228,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.6303,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "27ad0bc17799f86a": {
@@ -1593,6 +2441,22 @@
   "set": "cln_junglebook",
   "true": false
  },
+ "29667e84413d3cba": {
+  "box": [
+   0.6654,
+   0.8241,
+   0.031,
+   0.0472
+  ],
+  "frame": 95148,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2804,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
  "299834ceca960e6d": {
   "box": [
    0.0,
@@ -1607,6 +2471,22 @@
   "set": "herogasm",
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "2a860798c7d590b5": {
+  "box": [
+   0.2836,
+   0.1944,
+   0.1411,
+   0.1727
+  ],
+  "frame": 111576,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1991,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "2b1826bcc07b19aa": {
@@ -1715,6 +2595,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "2d62094cf176e6f2": {
+  "box": [
+   0.5393,
+   0.4144,
+   0.1391,
+   0.4106
+  ],
+  "frame": 128268,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4633,
+  "set": "drive",
+  "tier": "frame",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "2d7252db8f000f7e": {
   "box": [
    0.6513,
@@ -1758,6 +2654,22 @@
   "set": "cln_glee",
   "true": false
  },
+ "2dc247e93e706747": {
+  "box": [
+   0.7461,
+   0.5389,
+   0.0497,
+   0.0755
+  ],
+  "frame": 21288,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.6882,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "2dd7c6eb89cfcc28": {
   "box": [
    0.1469,
@@ -1784,6 +2696,22 @@
   "score": 0.8587,
   "set": "pos_sopranos_a",
   "true": true
+ },
+ "2e796d74a6dc6cbc": {
+  "box": [
+   0.9273,
+   0.2833,
+   0.0724,
+   0.0954
+  ],
+  "frame": 128160,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5842,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "2e7e37e60df916c9": {
   "box": [
@@ -1828,6 +2756,22 @@
   "set": "pos_americanpie",
   "true": true
  },
+ "2faae202a8a57be6": {
+  "box": [
+   0.0,
+   0.6167,
+   0.2302,
+   0.25
+  ],
+  "frame": 137232,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.411,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "2fb21ddf6b6fdd7e": {
   "box": [
    0.0,
@@ -1858,6 +2802,38 @@
   "set": "herogasm",
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "30799fdf138aeadb": {
+  "box": [
+   0.3815,
+   0.2176,
+   0.0677,
+   0.1153
+  ],
+  "frame": 23868,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1646,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "30bed305730e3a3b": {
+  "box": [
+   0.2841,
+   0.6241,
+   0.1018,
+   0.0917
+  ],
+  "frame": 12660,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.27,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "30d8f6d73627c992": {
@@ -1962,6 +2938,70 @@
   "tier": "person",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
+ },
+ "326888a6f9d8bea6": {
+  "box": [
+   0.8422,
+   0.15,
+   0.1573,
+   0.2236
+  ],
+  "frame": 110760,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.276,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "3288cf877575b61a": {
+  "box": [
+   0.6875,
+   0.763,
+   0.0326,
+   0.0556
+  ],
+  "frame": 95064,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2765,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
+ "328a2534f4d20529": {
+  "box": [
+   0.394,
+   0.7861,
+   0.0443,
+   0.0806
+  ],
+  "frame": 93768,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3218,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "328eb36eb5a5f463": {
+  "box": [
+   0.2833,
+   0.6556,
+   0.0419,
+   0.1394
+  ],
+  "frame": 95604,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5442,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
  },
  "3291e2d4aa648759": {
   "box": [
@@ -2079,6 +3119,22 @@
   "set": "cln_castaway",
   "true": false
  },
+ "33b451d131f6dc52": {
+  "box": [
+   0.1268,
+   0.6259,
+   0.0466,
+   0.0708
+  ],
+  "frame": 93780,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8601,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
  "33b86fd78b092bba": {
   "box": [
    0.6109,
@@ -2121,6 +3177,22 @@
   "set": "cln_castaway",
   "true": false
  },
+ "33cfbaaf01f84b30": {
+  "box": [
+   0.6224,
+   0.3903,
+   0.1721,
+   0.2347
+  ],
+  "frame": 94416,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1931,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "3429775638cb91a3": {
   "box": [
    0.3672,
@@ -2133,6 +3205,22 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.5277,
   "set": "cln_junglebook",
+  "true": false
+ },
+ "353030f027673746": {
+  "box": [
+   0.7596,
+   0.5708,
+   0.0505,
+   0.0713
+  ],
+  "frame": 21252,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.725,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "35336a499ab7ed62": {
@@ -2196,6 +3284,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "3598162e88e7287e": {
+  "box": [
+   0.9211,
+   0.5458,
+   0.0786,
+   0.1588
+  ],
+  "frame": 14520,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3764,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "35b0c12da7da8652": {
   "box": [
    0.4385,
@@ -2239,6 +3343,22 @@
   "set": "pos_got_e01",
   "true": true
  },
+ "368563ccce34fe0d": {
+  "box": [
+   0.3961,
+   0.294,
+   0.0534,
+   0.0889
+  ],
+  "frame": 48864,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4326,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "369807a9eb4f84c7": {
   "box": [
    0.5109,
@@ -2250,6 +3370,22 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.8483,
   "set": "pos_sopranos_a",
+  "true": true
+ },
+ "373dd1c9b043e514": {
+  "box": [
+   0.456,
+   0.6653,
+   0.0294,
+   0.0681
+  ],
+  "frame": 93756,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7892,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": true
  },
  "376ec0baae7ef3d2": {
@@ -2281,6 +3417,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "385d91c55319bab8": {
+  "box": [
+   0.0,
+   0.5319,
+   0.1174,
+   0.3278
+  ],
+  "frame": 116808,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4517,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "38876d6b4a2a7c0c": {
   "box": [
    0.0016,
@@ -2293,6 +3445,38 @@
   "label": "MALE_GENITALIA_EXPOSED",
   "score": 0.5533,
   "set": "cln_castaway",
+  "true": false
+ },
+ "390b6cb3ceac4287": {
+  "box": [
+   0.499,
+   0.2463,
+   0.0523,
+   0.0662
+  ],
+  "frame": 90192,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3061,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "391861215bcd928e": {
+  "box": [
+   0.1906,
+   0.6903,
+   0.1727,
+   0.1514
+  ],
+  "frame": 29676,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4003,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "39825fbe87487abd": {
@@ -2319,6 +3503,38 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.4065,
   "set": "pos_americanpie",
+  "true": false
+ },
+ "3989f694bbbf1b70": {
+  "box": [
+   0.8435,
+   0.6819,
+   0.0789,
+   0.1412
+  ],
+  "frame": 14520,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4322,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "3999782fa542d4f5": {
+  "box": [
+   0.0008,
+   0.6454,
+   0.1432,
+   0.2042
+  ],
+  "frame": 111684,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5864,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "39e2fa7b6b3c34c2": {
@@ -2350,6 +3566,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "3a44ccfca29383fa": {
+  "box": [
+   0.4846,
+   0.2875,
+   0.0982,
+   0.1495
+  ],
+  "frame": 128184,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.285,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "3bae5eaa0d968281": {
   "box": [
    0.4984,
@@ -2362,6 +3594,22 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.2734,
   "set": "cln_junglebook",
+  "true": false
+ },
+ "3c07b1d39c50326e": {
+  "box": [
+   0.006,
+   0.2833,
+   0.1807,
+   0.1546
+  ],
+  "frame": 112272,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5517,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "3c2e84ade1b08051": {
@@ -2378,6 +3626,22 @@
   "set": "cln_50firstdates",
   "true": false
  },
+ "3c797e71f9a44242": {
+  "box": [
+   0.1654,
+   0.6468,
+   0.1107,
+   0.2079
+  ],
+  "frame": 95316,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8433,
+  "set": "drive",
+  "tier": "frame",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
  "3c899e4197a81ee9": {
   "box": [
    0.293,
@@ -2392,6 +3656,54 @@
   "set": "herogasm",
   "tier": "person",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "3ccb3415effca9d4": {
+  "box": [
+   0.3117,
+   0.6167,
+   0.0745,
+   0.0759
+  ],
+  "frame": 110028,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3837,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "3cd5cddcf7c467f2": {
+  "box": [
+   0.9539,
+   0.2671,
+   0.0458,
+   0.106
+  ],
+  "frame": 14436,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3199,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "3d256641150f0319": {
+  "box": [
+   0.2737,
+   0.4912,
+   0.1089,
+   0.2074
+  ],
+  "frame": 70716,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4109,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "3db3504d72d7f792": {
@@ -2452,6 +3764,22 @@
   "score": 0.3703,
   "set": "pos_got_e01",
   "true": true
+ },
+ "3e35e9c1657850d3": {
+  "box": [
+   0.618,
+   0.6181,
+   0.0966,
+   0.1875
+  ],
+  "frame": 112440,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3047,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "3e7b44fcc5031c4d": {
   "box": [
@@ -2534,6 +3862,22 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.3726,
   "set": "cln_jumanji",
+  "true": false
+ },
+ "3fd60ed7e1faddb6": {
+  "box": [
+   0.6224,
+   0.1292,
+   0.143,
+   0.1741
+  ],
+  "frame": 134736,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4871,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "40013ec6cb1a7f0c": {
@@ -2650,6 +3994,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "41aca2a0fbc22770": {
+  "box": [
+   0.2833,
+   0.3894,
+   0.1253,
+   0.2282
+  ],
+  "frame": 69864,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2209,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "4209de35fbded36c": {
   "box": [
    0.1495,
@@ -2664,6 +4024,22 @@
   "set": "herogasm",
   "tier": "person",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "4292968acfbeea86": {
+  "box": [
+   0.2346,
+   0.4028,
+   0.0667,
+   0.1292
+  ],
+  "frame": 21024,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3374,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "42a39a5ce18da9b5": {
@@ -2725,6 +4101,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "43095607205b2d1e": {
+  "box": [
+   0.0,
+   0.512,
+   0.0818,
+   0.1847
+  ],
+  "frame": 14508,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3001,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "433da2f456faca0a": {
   "box": [
    0.3656,
@@ -2768,6 +4160,54 @@
   "score": 0.3061,
   "set": "cln_castaway",
   "true": false
+ },
+ "4372a8e9db0620c0": {
+  "box": [
+   0.7432,
+   0.5486,
+   0.0505,
+   0.0741
+  ],
+  "frame": 21324,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.6789,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "43ad39a22cff98ff": {
+  "box": [
+   0.2833,
+   0.3028,
+   0.0945,
+   0.3718
+  ],
+  "frame": 76740,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3415,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "443db169689aa5d5": {
+  "box": [
+   0.3203,
+   0.481,
+   0.0365,
+   0.0792
+  ],
+  "frame": 93648,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.286,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
  },
  "4472325a450d4dac": {
   "box": [
@@ -2855,6 +4295,70 @@
   "set": "train_hg2",
   "tier": "tile",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "459fff0716d1732f": {
+  "box": [
+   0.9432,
+   0.2833,
+   0.0565,
+   0.1481
+  ],
+  "frame": 94872,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.31,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "45bd15f05f6c6e57": {
+  "box": [
+   0.1198,
+   0.6208,
+   0.232,
+   0.2352
+  ],
+  "frame": 78060,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.435,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "45bfee1b0125b148": {
+  "box": [
+   0.6984,
+   0.2833,
+   0.0833,
+   0.0769
+  ],
+  "frame": 82392,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3276,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "469761150430a606": {
+  "box": [
+   0.7424,
+   0.2856,
+   0.1906,
+   0.219
+  ],
+  "frame": 90540,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5428,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "471b274042f668f4": {
@@ -2964,6 +4468,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": true
  },
+ "4841876cf78ca89c": {
+  "box": [
+   0.5578,
+   0.2931,
+   0.0852,
+   0.0889
+  ],
+  "frame": 14328,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2674,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "48f56fc38b75abc7": {
   "box": [
    0.7276,
@@ -2994,6 +4514,54 @@
   "set": "train_hg2",
   "tier": "tile",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "49be003476dece0a": {
+  "box": [
+   0.9586,
+   0.2741,
+   0.0411,
+   0.1074
+  ],
+  "frame": 92436,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2819,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "49e6cd94a0919cb9": {
+  "box": [
+   0.6177,
+   0.537,
+   0.0466,
+   0.1287
+  ],
+  "frame": 25008,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4217,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "4a0713756b496061": {
+  "box": [
+   0.3542,
+   0.2944,
+   0.0417,
+   0.1352
+  ],
+  "frame": 35196,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.3758,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "4a1a1818981c3585": {
@@ -3097,6 +4665,22 @@
   "set": "pos_got_e01",
   "true": false
  },
+ "4c093376bc464700": {
+  "box": [
+   0.4029,
+   0.6171,
+   0.094,
+   0.0847
+  ],
+  "frame": 117420,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4553,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "4c58edc8bb35d46c": {
   "box": [
    0.8531,
@@ -3109,6 +4693,22 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.2865,
   "set": "cln_castaway",
+  "true": false
+ },
+ "4c5aab250069f64f": {
+  "box": [
+   0.1609,
+   0.1394,
+   0.2216,
+   0.1824
+  ],
+  "frame": 134604,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.6604,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "4d2b0aa520ce864a": {
@@ -3125,6 +4725,22 @@
   "set": "train_hg2",
   "tier": "person",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "4d54792334696fd1": {
+  "box": [
+   0.3667,
+   0.4301,
+   0.0615,
+   0.1431
+  ],
+  "frame": 14076,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2147,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "4dae2d0d8d81d81d": {
@@ -3171,6 +4787,22 @@
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": true
+ },
+ "4e280cfc1c50236e": {
+  "box": [
+   0.0003,
+   0.6167,
+   0.2354,
+   0.2486
+  ],
+  "frame": 136632,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4619,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "4e41467b5613d44f": {
   "box": [
@@ -3262,6 +4894,38 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "4f1ed541d9d1b33c": {
+  "box": [
+   0.7794,
+   0.4593,
+   0.0635,
+   0.0898
+  ],
+  "frame": 93540,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.6214,
+  "set": "drive",
+  "tier": "frame",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "4f3345f5d5f8325d": {
+  "box": [
+   0.2977,
+   0.6157,
+   0.0352,
+   0.0574
+  ],
+  "frame": 93660,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4426,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
  "4f4f3d36ccf3f378": {
   "box": [
    0.3815,
@@ -3307,6 +4971,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "506e4b8ba7aeee6f": {
+  "box": [
+   0.1247,
+   0.794,
+   0.0432,
+   0.0676
+  ],
+  "frame": 95148,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8642,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
  "50a62dcdfec714f5": {
   "box": [
    0.0768,
@@ -3321,6 +5001,54 @@
   "set": "herogasm",
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": true
+ },
+ "51139a442b0d8e5a": {
+  "box": [
+   0.8232,
+   0.287,
+   0.1763,
+   0.3009
+  ],
+  "frame": 61092,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2571,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "51146adb0686d7cc": {
+  "box": [
+   0.7206,
+   0.2833,
+   0.0839,
+   0.0731
+  ],
+  "frame": 112416,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3661,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "5129753b924e382e": {
+  "box": [
+   0.1479,
+   0.662,
+   0.0341,
+   0.0611
+  ],
+  "frame": 93756,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.6408,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": true
  },
  "512e0f8b74919ba9": {
@@ -3367,6 +5095,54 @@
   "set": "train_hg2",
   "tier": "tile",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "5278bfdb8b5ba243": {
+  "box": [
+   0.6878,
+   0.538,
+   0.0484,
+   0.0736
+  ],
+  "frame": 21312,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4682,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "5309a80abdc163f9": {
+  "box": [
+   0.2313,
+   0.2833,
+   0.087,
+   0.1699
+  ],
+  "frame": 128184,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.39,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "5318f91574211dd2": {
+  "box": [
+   0.8435,
+   0.3394,
+   0.0799,
+   0.1421
+  ],
+  "frame": 14520,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4761,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "53308d284c0d7dea": {
@@ -3473,6 +5249,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "55e1fc83cef6b71c": {
+  "box": [
+   0.401,
+   0.6167,
+   0.2052,
+   0.237
+  ],
+  "frame": 37284,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.3673,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "562d47d2a8f46bd9": {
   "box": [
    0.45,
@@ -3485,6 +5277,22 @@
   "score": 0.7989,
   "set": "pos_americanpie",
   "true": true
+ },
+ "56354205de578391": {
+  "box": [
+   0.8786,
+   0.6648,
+   0.1211,
+   0.1829
+  ],
+  "frame": 14532,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4642,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "5641ae392071f2fc": {
   "box": [
@@ -3577,6 +5385,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "586e168558a496ed": {
+  "box": [
+   0.7987,
+   0.2796,
+   0.0299,
+   0.0509
+  ],
+  "frame": 93624,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4755,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "589d84f3223770a7": {
   "box": [
    0.3203,
@@ -3589,6 +5413,22 @@
   "score": 0.444,
   "set": "pos_americanpie",
   "true": true
+ },
+ "595832f53a5661cc": {
+  "box": [
+   0.293,
+   0.4269,
+   0.0299,
+   0.0602
+  ],
+  "frame": 93624,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.525,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "595cf64f72d09833": {
   "box": [
@@ -3604,6 +5444,22 @@
   "set": "train_hg2",
   "tier": "tile",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "597d72b458376e48": {
+  "box": [
+   0.337,
+   0.2981,
+   0.0534,
+   0.0731
+  ],
+  "frame": 21120,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2166,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "59b217c74c25537c": {
@@ -3636,6 +5492,22 @@
   "set": "train_hg2",
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "5a8cdca48ed3f573": {
+  "box": [
+   0.768,
+   0.4838,
+   0.1268,
+   0.1282
+  ],
+  "frame": 49500,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.5587,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "5aee55ff3a412263": {
@@ -3700,6 +5572,70 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "5b408ef60de1109b": {
+  "box": [
+   0.5029,
+   0.4343,
+   0.2096,
+   0.2528
+  ],
+  "frame": 94644,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2673,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "5b502b83cb95ec1a": {
+  "box": [
+   0.2737,
+   0.6296,
+   0.0523,
+   0.0819
+  ],
+  "frame": 20988,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4781,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "5b5ee995337ed539": {
+  "box": [
+   0.8932,
+   0.2833,
+   0.1034,
+   0.1106
+  ],
+  "frame": 14340,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3346,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "5b76f79cb76b76f6": {
+  "box": [
+   0.2674,
+   0.6208,
+   0.1122,
+   0.2255
+  ],
+  "frame": 5616,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2945,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "5bca6ae82af9cb2d": {
   "box": [
    0.2406,
@@ -3712,6 +5648,22 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.4934,
   "set": "cln_50firstdates",
+  "true": false
+ },
+ "5c0a7f9471186710": {
+  "box": [
+   0.2682,
+   0.5213,
+   0.0492,
+   0.0903
+  ],
+  "frame": 21060,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4761,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "5c68c8e422587dd5": {
@@ -3730,6 +5682,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": true
  },
+ "5c839d4c77a51213": {
+  "box": [
+   0.8898,
+   0.6167,
+   0.1099,
+   0.2111
+  ],
+  "frame": 93840,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2503,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "5cd6bdc01d685827": {
   "box": [
    0.6164,
@@ -3744,6 +5712,22 @@
   "set": "herogasm",
   "tier": "person",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "5d2223151ea1f68c": {
+  "box": [
+   0.0023,
+   0.2833,
+   0.1247,
+   0.0861
+  ],
+  "frame": 1020,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2451,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "5dacdce2b2a6674b": {
@@ -3773,6 +5757,22 @@
   "label": "MALE_GENITALIA_EXPOSED",
   "score": 0.1886,
   "set": "pos_got_e01",
+  "true": false
+ },
+ "5ded2888d4e606f3": {
+  "box": [
+   0.9065,
+   0.4384,
+   0.0932,
+   0.213
+  ],
+  "frame": 128160,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3234,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "5e1d762dddf9d9a4": {
@@ -3846,6 +5846,22 @@
   "set": "cln_junglebook",
   "true": false
  },
+ "5f7df46e0b3a0b2d": {
+  "box": [
+   0.1107,
+   0.2051,
+   0.0375,
+   0.0519
+  ],
+  "frame": 93708,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.6223,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
  "5fe6205cfc71133b": {
   "box": [
    0.3266,
@@ -3861,6 +5877,22 @@
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": true
+ },
+ "6001b314aff7cc2e": {
+  "box": [
+   0.9622,
+   0.5907,
+   0.0375,
+   0.0796
+  ],
+  "frame": 21216,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5147,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "600f6c44c261affb": {
   "box": [
@@ -3890,6 +5922,22 @@
   "score": 0.8669,
   "set": "pos_sopranos_a",
   "true": true
+ },
+ "60472886561f31f5": {
+  "box": [
+   0.2833,
+   0.1602,
+   0.1221,
+   0.1833
+  ],
+  "frame": 80040,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2704,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "608ebc7ce121111b": {
   "box": [
@@ -3923,6 +5971,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": true
  },
+ "61d501f39e13c339": {
+  "box": [
+   0.794,
+   0.4593,
+   0.0992,
+   0.213
+  ],
+  "frame": 94416,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1898,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "622122d1093c0732": {
   "box": [
    0.0,
@@ -3937,6 +6001,38 @@
   "set": "herogasm",
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "622ae7d03bf80ba2": {
+  "box": [
+   0.8706,
+   0.4949,
+   0.1143,
+   0.175
+  ],
+  "frame": 79404,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4092,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "625667a878141ef6": {
+  "box": [
+   0.7919,
+   0.3019,
+   0.1177,
+   0.1981
+  ],
+  "frame": 15504,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3481,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "62d76b60f758c4dc": {
@@ -3983,6 +6079,54 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.5376,
   "set": "cln_junglebook",
+  "true": false
+ },
+ "638db5df5622a454": {
+  "box": [
+   0.6932,
+   0.5315,
+   0.0505,
+   0.0806
+  ],
+  "frame": 21324,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4721,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "63bea7bdeabd9b4c": {
+  "box": [
+   0.8836,
+   0.5787,
+   0.0552,
+   0.0773
+  ],
+  "frame": 21228,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.6668,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "63ccafe96a6fe422": {
+  "box": [
+   0.2464,
+   0.4954,
+   0.0622,
+   0.0972
+  ],
+  "frame": 50196,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2511,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "63dc492bdca15b4e": {
@@ -4047,6 +6191,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "658a82aee550bb52": {
+  "box": [
+   0.3607,
+   0.2264,
+   0.0435,
+   0.0708
+  ],
+  "frame": 48972,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3109,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "65fefdabdbf7f61a": {
   "box": [
    0.0,
@@ -4061,6 +6221,22 @@
   "set": "herogasm",
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "6643222ef7a79e02": {
+  "box": [
+   0.6622,
+   0.6495,
+   0.0542,
+   0.0667
+  ],
+  "frame": 137256,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2856,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "6676452069d3f52e": {
@@ -4166,6 +6342,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "693573ff27feffd6": {
+  "box": [
+   0.0292,
+   0.1278,
+   0.0833,
+   0.0884
+  ],
+  "frame": 112092,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2899,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "69857e441aa47841": {
   "box": [
    0.4531,
@@ -4222,6 +6414,38 @@
   "set": "cln_castaway",
   "true": false
  },
+ "6ca974634d4769a0": {
+  "box": [
+   0.651,
+   0.2833,
+   0.1044,
+   0.0259
+  ],
+  "frame": 14436,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3425,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "6d022c8e2a5d4124": {
+  "box": [
+   0.6182,
+   0.3574,
+   0.1458,
+   0.2356
+  ],
+  "frame": 94440,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2353,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "6d033e63bba6c574": {
   "box": [
    0.3484,
@@ -4265,6 +6489,38 @@
   "set": "cln_50firstdates",
   "true": false
  },
+ "6d7f8fbea5c4bc22": {
+  "box": [
+   0.3156,
+   0.419,
+   0.0253,
+   0.0412
+  ],
+  "frame": 94308,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8257,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
+ "6da33e0dfd508903": {
+  "box": [
+   0.3148,
+   0.4148,
+   0.0682,
+   0.2074
+  ],
+  "frame": 112296,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4565,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "6dcddc4d90c8f02b": {
   "box": [
    0.3688,
@@ -4291,6 +6547,38 @@
   "set": "pos_got_e01",
   "true": true
  },
+ "6ddaf6c673e866e2": {
+  "box": [
+   0.9344,
+   0.6773,
+   0.0654,
+   0.175
+  ],
+  "frame": 134700,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2577,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "6e2e494dd1f34f96": {
+  "box": [
+   0.4599,
+   0.6565,
+   0.0258,
+   0.0625
+  ],
+  "frame": 93768,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7984,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
  "6e66cd39a8650d93": {
   "box": [
    0.5922,
@@ -4306,6 +6594,38 @@
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": true
+ },
+ "6ea7e67aff21a8fa": {
+  "box": [
+   0.9437,
+   0.2847,
+   0.056,
+   0.1579
+  ],
+  "frame": 112416,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4078,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "6feb34d7e704d6ce": {
+  "box": [
+   0.6167,
+   0.1884,
+   0.1414,
+   0.1898
+  ],
+  "frame": 15780,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3789,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "6fef88e4132e6189": {
   "box": [
@@ -4353,6 +6673,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "70c6ce798f5daebc": {
+  "box": [
+   0.2833,
+   0.1898,
+   0.1031,
+   0.1579
+  ],
+  "frame": 6252,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.157,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "70c79396aad746bf": {
   "box": [
    0.1906,
@@ -4365,6 +6701,22 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.5677,
   "set": "cln_dora",
+  "true": false
+ },
+ "70ca25e8792273d8": {
+  "box": [
+   0.3898,
+   0.2486,
+   0.0357,
+   0.0657
+  ],
+  "frame": 48972,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2951,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "70fc8316d0385a2c": {
@@ -4411,6 +6763,22 @@
   "set": "cln_junglebook",
   "true": false
  },
+ "715a7dead93c7084": {
+  "box": [
+   0.3911,
+   0.4278,
+   0.107,
+   0.1644
+  ],
+  "frame": 62808,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2841,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "7184bb738e000873": {
   "box": [
    0.325,
@@ -4424,6 +6792,70 @@
   "score": 0.244,
   "set": "cln_junglebook",
   "true": false
+ },
+ "718738384652f2c0": {
+  "box": [
+   0.3208,
+   0.575,
+   0.0312,
+   0.0657
+  ],
+  "frame": 93672,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.51,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
+ "71879b67ab787ff8": {
+  "box": [
+   0.6167,
+   0.4838,
+   0.1307,
+   0.2185
+  ],
+  "frame": 111780,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2354,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "726832f2d3f95b96": {
+  "box": [
+   0.4435,
+   0.6343,
+   0.0273,
+   0.0657
+  ],
+  "frame": 93780,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8069,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
+ "72829554df0d1fbd": {
+  "box": [
+   0.243,
+   0.4329,
+   0.0375,
+   0.0657
+  ],
+  "frame": 93732,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2821,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
  },
  "728ae73a16f2264b": {
   "box": [
@@ -4466,6 +6898,70 @@
   "score": 0.8257,
   "set": "pos_got_e01",
   "true": true
+ },
+ "734f604dedf51724": {
+  "box": [
+   0.0,
+   0.2833,
+   0.0435,
+   0.1616
+  ],
+  "frame": 49596,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4675,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "7382a933c4aebe57": {
+  "box": [
+   0.6216,
+   0.2852,
+   0.0852,
+   0.1454
+  ],
+  "frame": 128160,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3472,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "73a483c802db1c9e": {
+  "box": [
+   0.0,
+   0.5171,
+   0.0729,
+   0.1866
+  ],
+  "frame": 104892,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3771,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "73fb5c2b6335092d": {
+  "box": [
+   0.5062,
+   0.1514,
+   0.1279,
+   0.1866
+  ],
+  "frame": 133140,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2681,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "73fb9a6ab440ce26": {
   "box": [
@@ -4529,6 +7025,22 @@
   "set": "cln_castaway",
   "true": false
  },
+ "748f68708e236814": {
+  "box": [
+   0.2,
+   0.1597,
+   0.0927,
+   0.2681
+  ],
+  "frame": 35268,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.382,
+  "set": "drive",
+  "tier": "frame",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "749a3ccc096b70cd": {
   "box": [
    0.1453,
@@ -4569,6 +7081,38 @@
   "set": "pos_got_s05",
   "true": false
  },
+ "7533041f00958845": {
+  "box": [
+   0.0453,
+   0.2833,
+   0.1107,
+   0.1407
+  ],
+  "frame": 112236,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4694,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "755b13842ac2f43f": {
+  "box": [
+   0.7911,
+   0.2931,
+   0.2083,
+   0.413
+  ],
+  "frame": 95340,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.4252,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "756bdea2979768f0": {
   "box": [
    0.4188,
@@ -4594,6 +7138,22 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.2918,
   "set": "cln_antman",
+  "true": false
+ },
+ "7615b48813879fd2": {
+  "box": [
+   0.2771,
+   0.6884,
+   0.0492,
+   0.1176
+  ],
+  "frame": 95652,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3792,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "76f37649cb911cab": {
@@ -4638,6 +7198,22 @@
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
+ },
+ "7755cfb71d615885": {
+  "box": [
+   0.2904,
+   0.5259,
+   0.0424,
+   0.0759
+  ],
+  "frame": 93660,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5618,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
  },
  "7769063c16c09f7c": {
   "box": [
@@ -4762,6 +7338,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": true
  },
+ "7a2cb504c8d1933c": {
+  "box": [
+   0.1924,
+   0.1681,
+   0.124,
+   0.188
+  ],
+  "frame": 6708,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1781,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "7b25e788ab9c8dbc": {
   "box": [
    0.1516,
@@ -4803,6 +7395,54 @@
   "set": "pos_americanpie",
   "true": false
  },
+ "7c02a9562f67b48c": {
+  "box": [
+   0.5229,
+   0.6764,
+   0.0768,
+   0.1361
+  ],
+  "frame": 94464,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3358,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "7c0ccb316746a6c4": {
+  "box": [
+   0.187,
+   0.4546,
+   0.0378,
+   0.0662
+  ],
+  "frame": 93732,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2637,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
+ "7c3dd5514aa83583": {
+  "box": [
+   0.7659,
+   0.4231,
+   0.0971,
+   0.2148
+  ],
+  "frame": 94440,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2249,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "7cd1e6a6d79e711d": {
   "box": [
    0.9172,
@@ -4814,6 +7454,22 @@
   "label": "BUTTOCKS_EXPOSED",
   "score": 0.403,
   "set": "pos_got_e01",
+  "true": false
+ },
+ "7cff1513310725a4": {
+  "box": [
+   0.6167,
+   0.1556,
+   0.031,
+   0.212
+  ],
+  "frame": 72636,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2021,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "7d06c641ee4a625b": {
@@ -4861,6 +7517,38 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "7dd1d09b3f33438a": {
+  "box": [
+   0.9432,
+   0.2833,
+   0.0565,
+   0.119
+  ],
+  "frame": 94860,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2928,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "7df95baaa12f92f9": {
+  "box": [
+   0.1091,
+   0.6648,
+   0.0365,
+   0.0671
+  ],
+  "frame": 93756,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8541,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
  "7e56f716b1f221ee": {
   "box": [
    0.575,
@@ -4872,6 +7560,22 @@
   "label": "MALE_GENITALIA_EXPOSED",
   "score": 0.3982,
   "set": "pos_got_e02",
+  "true": false
+ },
+ "7e7278d2b40c41dd": {
+  "box": [
+   0.0,
+   0.2833,
+   0.0753,
+   0.0972
+  ],
+  "frame": 131796,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3736,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "7e88205f0e507021": {
@@ -4902,6 +7606,22 @@
   "set": "herogasm",
   "tier": "person",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "7f455cb677667e38": {
+  "box": [
+   0.3534,
+   0.2833,
+   0.0297,
+   0.1079
+  ],
+  "frame": 21312,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4152,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "7f8cc3c0fcd279fd": {
@@ -5024,6 +7744,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": true
  },
+ "81a322d0b63ae5da": {
+  "box": [
+   0.0,
+   0.3519,
+   0.0784,
+   0.1134
+  ],
+  "frame": 131724,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2401,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "81a9cecc4f91af24": {
   "box": [
    0.3237,
@@ -5054,6 +7790,22 @@
   "set": "cln_jumanji2",
   "true": false
  },
+ "81d50908869b52dd": {
+  "box": [
+   0.6745,
+   0.6523,
+   0.0367,
+   0.0995
+  ],
+  "frame": 116952,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4217,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "81e8dbc8b1a25c89": {
   "box": [
    0.7109,
@@ -5067,6 +7819,38 @@
   "score": 0.2016,
   "set": "cln_castaway",
   "true": false
+ },
+ "81f0349bfcfae805": {
+  "box": [
+   0.1437,
+   0.6167,
+   0.0635,
+   0.0366
+  ],
+  "frame": 61548,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3147,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "82790ffa2094417f": {
+  "box": [
+   0.7388,
+   0.7611,
+   0.076,
+   0.0944
+  ],
+  "frame": 95604,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4713,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
  },
  "8375e4ad402eec70": {
   "box": [
@@ -5111,6 +7895,22 @@
   "set": "pos_sopranos_b",
   "true": false
  },
+ "851a5bee0f481d71": {
+  "box": [
+   0.2833,
+   0.6167,
+   0.0922,
+   0.0306
+  ],
+  "frame": 21312,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2512,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "853a5369b8db4851": {
   "box": [
    0.3937,
@@ -5123,6 +7923,38 @@
   "score": 0.7986,
   "set": "pos_got_e01",
   "true": true
+ },
+ "8593eb0be835367a": {
+  "box": [
+   0.8099,
+   0.1894,
+   0.1898,
+   0.619
+  ],
+  "frame": 39408,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5538,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "85ab75e0f887a653": {
+  "box": [
+   0.7354,
+   0.2171,
+   0.068,
+   0.1144
+  ],
+  "frame": 14448,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2407,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "85f7334a5c5e9881": {
   "box": [
@@ -5140,6 +7972,38 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "861c9e87aef1e51e": {
+  "box": [
+   0.0,
+   0.1352,
+   0.1961,
+   0.2417
+  ],
+  "frame": 136632,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3633,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "8641c1e8650a2ada": {
+  "box": [
+   0.4594,
+   0.2162,
+   0.0857,
+   0.1213
+  ],
+  "frame": 133056,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1846,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "864eba704946aad7": {
   "box": [
    0.2266,
@@ -5155,6 +8019,22 @@
   "tier": "person",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": true
+ },
+ "869a80a203793a85": {
+  "box": [
+   0.3258,
+   0.3968,
+   0.0971,
+   0.1801
+  ],
+  "frame": 21000,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3047,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "869a8ca1d6d5e727": {
   "box": [
@@ -5183,6 +8063,38 @@
   "set": "herogasm",
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "870151c9e32d4a69": {
+  "box": [
+   0.0779,
+   0.4204,
+   0.1328,
+   0.2079
+  ],
+  "frame": 112236,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3214,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "870562a1f1303d3f": {
+  "box": [
+   0.1193,
+   0.4204,
+   0.1135,
+   0.1634
+  ],
+  "frame": 110028,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2688,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "8729f9ede6d3b256": {
@@ -5244,6 +8156,22 @@
   "set": "cln_castaway",
   "true": false
  },
+ "885adb085f9aaa60": {
+  "box": [
+   0.1865,
+   0.1644,
+   0.1932,
+   0.212
+  ],
+  "frame": 15828,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3383,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "88a775a010a6064c": {
   "box": [
    0.4641,
@@ -5256,6 +8184,22 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.2437,
   "set": "cln_castaway",
+  "true": false
+ },
+ "8a035ae9d9a20943": {
+  "box": [
+   0.6167,
+   0.6241,
+   0.1047,
+   0.2231
+  ],
+  "frame": 888,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2719,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "8a29469d1349fbdb": {
@@ -5272,6 +8216,22 @@
   "set": "train_hg2",
   "tier": "tile",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "8a443a67b75cc157": {
+  "box": [
+   0.2497,
+   0.4282,
+   0.0893,
+   0.1523
+  ],
+  "frame": 36972,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2514,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "8a586014cb1ea5ab": {
@@ -5330,6 +8290,38 @@
   "score": 0.678,
   "set": "pos_sarahmarshall",
   "true": true
+ },
+ "8c4101c85527ea5f": {
+  "box": [
+   0.0,
+   0.2421,
+   0.0328,
+   0.0685
+  ],
+  "frame": 90264,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4139,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "8c442dce124e9ad3": {
+  "box": [
+   0.7708,
+   0.2389,
+   0.0656,
+   0.0981
+  ],
+  "frame": 50460,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2548,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "8c86c518a8f872e6": {
   "box": [
@@ -5483,6 +8475,70 @@
   "set": "cln_castaway",
   "true": false
  },
+ "8e4efafa9c76ac65": {
+  "box": [
+   0.1984,
+   0.4093,
+   0.1268,
+   0.1472
+  ],
+  "frame": 43692,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1877,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "8e54eb4bafb62c93": {
+  "box": [
+   0.0534,
+   0.6185,
+   0.1044,
+   0.1718
+  ],
+  "frame": 21084,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5701,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "8e625b7603f713bf": {
+  "box": [
+   0.5078,
+   0.3796,
+   0.088,
+   0.1181
+  ],
+  "frame": 14340,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2506,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "8eef85865fa5ffd3": {
+  "box": [
+   0.801,
+   0.2833,
+   0.1414,
+   0.1551
+  ],
+  "frame": 15744,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5561,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "8f0990127fe32ba7": {
   "box": [
    0.5984,
@@ -5522,6 +8578,38 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.4085,
   "set": "cln_castaway",
+  "true": false
+ },
+ "8f78d641530baaa4": {
+  "box": [
+   0.0896,
+   0.2069,
+   0.1286,
+   0.2102
+  ],
+  "frame": 59064,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2135,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "8fbd675c50d7fb28": {
+  "box": [
+   0.3594,
+   0.1667,
+   0.1122,
+   0.2074
+  ],
+  "frame": 14424,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2064,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "8fbe3fcd64868f55": {
@@ -5586,6 +8674,38 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": true
  },
+ "90b3db2ff06f886f": {
+  "box": [
+   0.4583,
+   0.4884,
+   0.0253,
+   0.0463
+  ],
+  "frame": 93576,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7688,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "90dcafdd7b0a4226": {
+  "box": [
+   0.087,
+   0.6292,
+   0.0406,
+   0.0727
+  ],
+  "frame": 93780,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8636,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
  "91206658015d6e36": {
   "box": [
    0.0,
@@ -5600,6 +8720,22 @@
   "set": "herogasm",
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "9121795ccb0d1791": {
+  "box": [
+   0.4573,
+   0.3611,
+   0.2581,
+   0.2477
+  ],
+  "frame": 65940,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4328,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "91465cf6c3b13c15": {
@@ -5632,6 +8768,22 @@
   "set": "cln_jumanji",
   "true": false
  },
+ "926f187021d0654a": {
+  "box": [
+   0.0,
+   0.1509,
+   0.0719,
+   0.2153
+  ],
+  "frame": 72,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.247,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "92830ab03102504a": {
   "box": [
    0.4831,
@@ -5646,6 +8798,22 @@
   "set": "herogasm",
   "tier": "person",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "92a2866c394429e4": {
+  "box": [
+   0.7073,
+   0.3634,
+   0.1047,
+   0.1782
+  ],
+  "frame": 14508,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.257,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "92a5625d4c7fe8b7": {
@@ -5688,6 +8856,22 @@
   "label": "MALE_GENITALIA_EXPOSED",
   "score": 0.1859,
   "set": "pos_got_e01",
+  "true": false
+ },
+ "9339d8aebbe1fc84": {
+  "box": [
+   0.6698,
+   0.3421,
+   0.1156,
+   0.1398
+  ],
+  "frame": 92412,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.151,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "934634e859e715c4": {
@@ -5818,6 +9002,38 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "943f771b487ff910": {
+  "box": [
+   0.4115,
+   0.3093,
+   0.2305,
+   0.3731
+  ],
+  "frame": 108636,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2022,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "94412fdb0e9f052d": {
+  "box": [
+   0.0815,
+   0.194,
+   0.1148,
+   0.1644
+  ],
+  "frame": 20928,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3731,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "94558c5b5e81eb95": {
   "box": [
    0.0,
@@ -5877,6 +9093,22 @@
   "score": 0.3758,
   "set": "cln_castaway",
   "true": false
+ },
+ "959d79f4d028e924": {
+  "box": [
+   0.1779,
+   0.7769,
+   0.0411,
+   0.0694
+  ],
+  "frame": 95064,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8624,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
  },
  "95a7ca543144a79e": {
   "box": [
@@ -5939,6 +9171,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "9646ae2d23499efd": {
+  "box": [
+   0.3539,
+   0.1421,
+   0.1544,
+   0.2042
+  ],
+  "frame": 108564,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2759,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "9678676f3fe76a97": {
   "box": [
    0.4562,
@@ -5951,6 +9199,22 @@
   "score": 0.6736,
   "set": "pos_got_e01",
   "true": true
+ },
+ "96a4f5a5f21e1b51": {
+  "box": [
+   0.4284,
+   0.3903,
+   0.1286,
+   0.1389
+  ],
+  "frame": 92280,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1951,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "96af3a13fa65911a": {
   "box": [
@@ -5980,6 +9244,22 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.2785,
   "set": "cln_castaway",
+  "true": false
+ },
+ "974a4e6eb98d2a2d": {
+  "box": [
+   0.8805,
+   0.5986,
+   0.0852,
+   0.1097
+  ],
+  "frame": 108468,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3424,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "9847eb5e53f4ca73": {
@@ -6025,6 +9305,54 @@
   "set": "pos_got_e01",
   "true": true
  },
+ "9896f8392b2f987d": {
+  "box": [
+   0.9318,
+   0.4532,
+   0.068,
+   0.1866
+  ],
+  "frame": 112416,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5294,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "990f722fe423879d": {
+  "box": [
+   0.3659,
+   0.2833,
+   0.0898,
+   0.1468
+  ],
+  "frame": 94956,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2656,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "99364025dcbcf56d": {
+  "box": [
+   0.251,
+   0.2889,
+   0.132,
+   0.4213
+  ],
+  "frame": 77076,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4656,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "9941734e41497988": {
   "box": [
    0.4307,
@@ -6040,6 +9368,22 @@
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": true
+ },
+ "995442d2594c0f29": {
+  "box": [
+   0.2672,
+   0.4944,
+   0.1143,
+   0.2056
+  ],
+  "frame": 70548,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4109,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "99716bdd548f0fef": {
   "box": [
@@ -6130,6 +9474,38 @@
   "set": "cln_castaway",
   "true": false
  },
+ "9aa2cca48032afb8": {
+  "box": [
+   0.1615,
+   0.2134,
+   0.1198,
+   0.1593
+  ],
+  "frame": 112224,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2704,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "9aae17e3de5b0961": {
+  "box": [
+   0.7383,
+   0.5486,
+   0.0495,
+   0.0713
+  ],
+  "frame": 21312,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.6851,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "9abcc35fcf9ba3ef": {
   "box": [
    0.3297,
@@ -6200,6 +9576,38 @@
   "set": "pos_americanpie",
   "true": true
  },
+ "9b800d5c36fee1c3": {
+  "box": [
+   0.6477,
+   0.4509,
+   0.1859,
+   0.238
+  ],
+  "frame": 5628,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3472,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "9bdeca2f21143687": {
+  "box": [
+   0.2708,
+   0.1537,
+   0.0461,
+   0.0667
+  ],
+  "frame": 93720,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8453,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
  "9be7b31085762da4": {
   "box": [
    0.5297,
@@ -6214,6 +9622,22 @@
   "set": "cln_castaway",
   "true": false
  },
+ "9c19b5d259856f7a": {
+  "box": [
+   0.1409,
+   0.6167,
+   0.2044,
+   0.1583
+  ],
+  "frame": 130308,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2513,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "9c40ff55fdc8d96d": {
   "box": [
    0.7422,
@@ -6226,6 +9650,38 @@
   "label": "FEMALE_GENITALIA_EXPOSED",
   "score": 0.5871,
   "set": "cln_dora",
+  "true": false
+ },
+ "9cc3c28e88465c63": {
+  "box": [
+   0.9023,
+   0.5866,
+   0.0549,
+   0.0741
+  ],
+  "frame": 21216,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3945,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "9cc864343e062a63": {
+  "box": [
+   0.2531,
+   0.3051,
+   0.043,
+   0.1153
+  ],
+  "frame": 65472,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4897,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "9cdbb10221924684": {
@@ -6266,6 +9722,22 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.8082,
   "set": "pos_got_e01",
+  "true": true
+ },
+ "9d9a9d64b361bc82": {
+  "box": [
+   0.3143,
+   0.4273,
+   0.0258,
+   0.0398
+  ],
+  "frame": 94140,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8266,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": true
  },
  "9dfa4981c2784204": {
@@ -6332,6 +9804,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "9ef2c412aa13c45c": {
+  "box": [
+   0.075,
+   0.238,
+   0.0417,
+   0.0569
+  ],
+  "frame": 93708,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7122,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
  "9f10995c938155a7": {
   "box": [
    0.4701,
@@ -6362,6 +9850,38 @@
   "set": "herogasm",
   "tier": "person",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "9f21c1fae90cf050": {
+  "box": [
+   0.624,
+   0.6523,
+   0.0924,
+   0.2028
+  ],
+  "frame": 1152,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2494,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "9fc5ef416167f6ad": {
+  "box": [
+   0.6974,
+   0.4495,
+   0.0961,
+   0.188
+  ],
+  "frame": 43572,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.3213,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "a0307d4604d5f937": {
@@ -6403,6 +9923,22 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.3864,
   "set": "cln_50firstdates",
+  "true": false
+ },
+ "a1043a9ee9fb24e5": {
+  "box": [
+   0.307,
+   0.4255,
+   0.0758,
+   0.1898
+  ],
+  "frame": 112272,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4544,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "a17e07bb5e2ef1e4": {
@@ -6563,6 +10099,22 @@
   "set": "cln_junglebook",
   "true": false
  },
+ "a40174e9c564c766": {
+  "box": [
+   0.6503,
+   0.6171,
+   0.0682,
+   0.0792
+  ],
+  "frame": 112380,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1719,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "a40860d83956ba51": {
   "box": [
    0.7578,
@@ -6575,6 +10127,22 @@
   "score": 0.3748,
   "set": "pos_theboys",
   "true": true
+ },
+ "a42fcf1c7aa17fee": {
+  "box": [
+   0.3622,
+   0.2245,
+   0.0208,
+   0.0824
+  ],
+  "frame": 48972,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2532,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "a48c264541ddca20": {
   "box": [
@@ -6604,6 +10172,22 @@
   "set": "train_hg2",
   "tier": "tile",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "a5a0bc4d3c16bd24": {
+  "box": [
+   0.6167,
+   0.6167,
+   0.0789,
+   0.2417
+  ],
+  "frame": 20376,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4365,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "a5d7d3e360452a22": {
@@ -6664,6 +10248,22 @@
   "set": "cln_jumanji2",
   "true": false
  },
+ "a6f2e10d8b10cbdf": {
+  "box": [
+   0.4578,
+   0.6556,
+   0.0312,
+   0.0722
+  ],
+  "frame": 93744,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4906,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
  "a71a1fb189cfc2d0": {
   "box": [
    0.2888,
@@ -6694,6 +10294,22 @@
   "set": "cln_castaway",
   "true": false
  },
+ "a81b7e816d4b0511": {
+  "box": [
+   0.6167,
+   0.2093,
+   0.0518,
+   0.1597
+  ],
+  "frame": 112368,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3655,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "a956ecfb4c002f35": {
   "box": [
    0.6062,
@@ -6721,6 +10337,22 @@
   "set": "cln_castaway",
   "true": false
  },
+ "a9a411467802ff01": {
+  "box": [
+   0.838,
+   0.6972,
+   0.1206,
+   0.1519
+  ],
+  "frame": 14424,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.252,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "aa3bdce04798de0e": {
   "box": [
    0.6844,
@@ -6732,6 +10364,22 @@
   "label": "BUTTOCKS_EXPOSED",
   "score": 0.5486,
   "set": "pos_sarahmarshall",
+  "true": true
+ },
+ "aa9a87ddbecb426c": {
+  "box": [
+   0.1602,
+   0.7361,
+   0.043,
+   0.069
+  ],
+  "frame": 95052,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8619,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": true
  },
  "abcea8d7f014d4ea": {
@@ -6748,6 +10396,38 @@
   "set": "herogasm",
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "ac34d53ea76f356d": {
+  "box": [
+   0.1469,
+   0.4407,
+   0.0604,
+   0.1551
+  ],
+  "frame": 38724,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1556,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "ac6267c591850eb9": {
+  "box": [
+   0.5482,
+   0.1356,
+   0.1102,
+   0.2028
+  ],
+  "frame": 72636,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.5305,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "ac706e89cc0f3b3a": {
@@ -6795,6 +10475,22 @@
   "set": "pos_americanpie",
   "true": true
  },
+ "acd848259f5b3a4a": {
+  "box": [
+   0.3167,
+   0.5218,
+   0.051,
+   0.0963
+  ],
+  "frame": 21060,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5426,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "ad3e684da1610da1": {
   "box": [
    0.125,
@@ -6841,6 +10537,38 @@
   "set": "cln_50firstdates",
   "true": false
  },
+ "ae1342b3e6e0872c": {
+  "box": [
+   0.6766,
+   0.2204,
+   0.0971,
+   0.1319
+  ],
+  "frame": 135024,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3319,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "ae8d93f5d0662e38": {
+  "box": [
+   0.6167,
+   0.1708,
+   0.0839,
+   0.1935
+  ],
+  "frame": 112392,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2678,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "aeda50a7a820d960": {
   "box": [
    0.0,
@@ -6855,6 +10583,22 @@
   "set": "herogasm",
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "af218e1f5e6e73c9": {
+  "box": [
+   0.1286,
+   0.6616,
+   0.1464,
+   0.144
+  ],
+  "frame": 54792,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3254,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "af4f2bb519c2fdcf": {
@@ -6887,6 +10631,22 @@
   "set": "cln_castaway",
   "true": false
  },
+ "afda67e0073bd53b": {
+  "box": [
+   0.2833,
+   0.2833,
+   0.0813,
+   0.1394
+  ],
+  "frame": 112272,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4615,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "b00e15fad4dac987": {
   "box": [
    0.451,
@@ -6917,6 +10677,22 @@
   "set": "train_hg2",
   "tier": "person",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "b0906a446e6967cc": {
+  "box": [
+   0.8495,
+   0.2833,
+   0.1341,
+   0.1801
+  ],
+  "frame": 15732,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5069,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "b0d37a336f704cf3": {
@@ -6992,6 +10768,22 @@
   "set": "cln_50firstdates",
   "true": false
  },
+ "b1fd855ae12cbd14": {
+  "box": [
+   0.969,
+   0.4421,
+   0.0307,
+   0.1866
+  ],
+  "frame": 106728,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2776,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "b26eaa0e57b675dd": {
   "box": [
    0.0,
@@ -7006,6 +10798,22 @@
   "set": "herogasm",
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "b2951fba88140da9": {
+  "box": [
+   0.4497,
+   0.6167,
+   0.2583,
+   0.2361
+  ],
+  "frame": 130416,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.3669,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "b2d9be5e645d33ae": {
@@ -7068,6 +10876,38 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "b35fe9323f8e5db7": {
+  "box": [
+   0.1211,
+   0.7477,
+   0.0396,
+   0.0694
+  ],
+  "frame": 95052,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8507,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
+ "b37874896b405105": {
+  "box": [
+   0.6167,
+   0.1505,
+   0.0716,
+   0.2088
+  ],
+  "frame": 128184,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2629,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "b384d59863c4b21b": {
   "box": [
    0.6852,
@@ -7083,6 +10923,38 @@
   "tier": "person",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": true
+ },
+ "b3b09b82c15bd914": {
+  "box": [
+   0.3807,
+   0.3861,
+   0.168,
+   0.3634
+  ],
+  "frame": 125760,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1824,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "b3d0e39cc8e50503": {
+  "box": [
+   0.7398,
+   0.3537,
+   0.0768,
+   0.1838
+  ],
+  "frame": 111840,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2317,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "b507f188c889c36f": {
   "box": [
@@ -7100,6 +10972,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "b50dfbec33ca331e": {
+  "box": [
+   0.001,
+   0.3,
+   0.107,
+   0.4088
+  ],
+  "frame": 70236,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4264,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "b528c50675cdb44f": {
   "box": [
    0.0,
@@ -7114,6 +11002,22 @@
   "set": "herogasm",
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "b5659d8fcc414177": {
+  "box": [
+   0.7206,
+   0.1718,
+   0.0633,
+   0.1259
+  ],
+  "frame": 39408,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3098,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "b5cf338e2eb5b4ea": {
@@ -7207,6 +11111,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "b7add916e21c9457": {
+  "box": [
+   0.7859,
+   0.7519,
+   0.0768,
+   0.1134
+  ],
+  "frame": 94896,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2819,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "b8078ab30bb9d1ab": {
   "box": [
    0.3766,
@@ -7278,6 +11198,54 @@
   "set": "cln_jumanji2",
   "true": false
  },
+ "b8c91f14ef80c74d": {
+  "box": [
+   0.0042,
+   0.6778,
+   0.1169,
+   0.1676
+  ],
+  "frame": 20916,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2788,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "b91def7d43ab2b6b": {
+  "box": [
+   0.8094,
+   0.4153,
+   0.1115,
+   0.194
+  ],
+  "frame": 106740,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5525,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "b9208f462262bc98": {
+  "box": [
+   0.0911,
+   0.2833,
+   0.1096,
+   0.0806
+  ],
+  "frame": 20928,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4731,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "b94f15ca828ccd73": {
   "box": [
    0.3422,
@@ -7289,6 +11257,38 @@
   "label": "BUTTOCKS_EXPOSED",
   "score": 0.4084,
   "set": "pos_sarahmarshall",
+  "true": false
+ },
+ "b9a03dce9dffc300": {
+  "box": [
+   0.0854,
+   0.6167,
+   0.138,
+   0.1259
+  ],
+  "frame": 93984,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3545,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "b9c9f3b34dd76bd6": {
+  "box": [
+   0.776,
+   0.7106,
+   0.0654,
+   0.1111
+  ],
+  "frame": 12108,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2552,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "b9d17783b2a13e8f": {
@@ -7305,6 +11305,22 @@
   "set": "cln_castaway",
   "true": false
  },
+ "b9d6681737228721": {
+  "box": [
+   0.8135,
+   0.162,
+   0.157,
+   0.2046
+  ],
+  "frame": 15624,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2486,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "b9f85983ae87c842": {
   "box": [
    0.1578,
@@ -7319,6 +11335,22 @@
   "set": "cln_castaway",
   "true": false
  },
+ "ba1c2a174ffe468d": {
+  "box": [
+   0.7531,
+   0.681,
+   0.0424,
+   0.0546
+  ],
+  "frame": 38004,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.3956,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "ba62d5c379f3f8e0": {
   "box": [
    0.5547,
@@ -7331,6 +11363,22 @@
   "score": 0.8258,
   "set": "pos_got_e01",
   "true": true
+ },
+ "bac970164ebd3021": {
+  "box": [
+   0.6971,
+   0.313,
+   0.0911,
+   0.1338
+  ],
+  "frame": 128160,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4972,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "bad6d2d0dcc92fb7": {
   "box": [
@@ -7387,6 +11435,22 @@
   "set": "pos_got_s05",
   "true": false
  },
+ "bb692f768fc7e021": {
+  "box": [
+   0.3365,
+   0.2833,
+   0.0987,
+   0.1458
+  ],
+  "frame": 112296,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4409,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "bb76b03b34b9fc79": {
   "box": [
    0.4578,
@@ -7414,6 +11478,22 @@
   "set": "herogasm",
   "tier": "person",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "bc427161c74af0bc": {
+  "box": [
+   0.2253,
+   0.1352,
+   0.1117,
+   0.1722
+  ],
+  "frame": 85332,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1654,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "bc47e87e957318be": {
@@ -7464,6 +11544,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "bddd82f7b2cf1e72": {
+  "box": [
+   0.4161,
+   0.6417,
+   0.0451,
+   0.063
+  ],
+  "frame": 93768,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8257,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
  "bdde1e456244b199": {
   "box": [
    0.7859,
@@ -7490,6 +11586,22 @@
   "label": "BUTTOCKS_EXPOSED",
   "score": 0.5836,
   "set": "cln_castaway",
+  "true": false
+ },
+ "be64434ac9bab7d8": {
+  "box": [
+   0.2833,
+   0.1787,
+   0.0646,
+   0.188
+  ],
+  "frame": 112296,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2979,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "be6bc774a962dbb6": {
@@ -7560,6 +11672,54 @@
   "set": "cln_castaway",
   "true": false
  },
+ "bf73f2c007ddef5e": {
+  "box": [
+   0.2771,
+   0.2306,
+   0.0945,
+   0.1435
+  ],
+  "frame": 15564,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3019,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "bfa820ddbc7d9de7": {
+  "box": [
+   0.2383,
+   0.4083,
+   0.0919,
+   0.1556
+  ],
+  "frame": 37272,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3364,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "bfc8371ebf8fa295": {
+  "box": [
+   0.4958,
+   0.1671,
+   0.1732,
+   0.1954
+  ],
+  "frame": 111588,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2804,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "bfddd98615d88cbe": {
   "box": [
    0.4016,
@@ -7598,6 +11758,22 @@
   "label": "MALE_GENITALIA_EXPOSED",
   "score": 0.5058,
   "set": "cln_castaway",
+  "true": false
+ },
+ "c0497a75db4ec891": {
+  "box": [
+   0.8836,
+   0.6167,
+   0.1021,
+   0.2398
+  ],
+  "frame": 128496,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4722,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "c0b3a80c38a347ea": {
@@ -7671,6 +11847,22 @@
   "label": "BUTTOCKS_EXPOSED",
   "score": 0.4423,
   "set": "cln_barbie",
+  "true": false
+ },
+ "c1997e25ae623836": {
+  "box": [
+   0.7565,
+   0.4315,
+   0.1253,
+   0.1815
+  ],
+  "frame": 79872,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4153,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "c1aea15c6f69659d": {
@@ -7790,6 +11982,38 @@
   "set": "cln_jumanji2",
   "true": false
  },
+ "c50c339763ae310d": {
+  "box": [
+   0.5659,
+   0.6537,
+   0.0349,
+   0.113
+  ],
+  "frame": 63960,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3073,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "c61fd4efb6686ed0": {
+  "box": [
+   0.8755,
+   0.1319,
+   0.1193,
+   0.1134
+  ],
+  "frame": 14424,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2514,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "c62db45676088c3c": {
   "box": [
    0.8469,
@@ -7803,6 +12027,70 @@
   "set": "pos_got_s05",
   "true": false
  },
+ "c6c79bafe10bb81b": {
+  "box": [
+   0.1201,
+   0.2847,
+   0.2578,
+   0.3968
+  ],
+  "frame": 134652,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2405,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "c7047cdc3c3dd8a2": {
+  "box": [
+   0.4544,
+   0.2269,
+   0.0464,
+   0.0852
+  ],
+  "frame": 88560,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3191,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "c7535938762b39a3": {
+  "box": [
+   0.5922,
+   0.6167,
+   0.1211,
+   0.1653
+  ],
+  "frame": 124152,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1844,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "c807f918fa6ba476": {
+  "box": [
+   0.2943,
+   0.2843,
+   0.0888,
+   0.1653
+  ],
+  "frame": 101400,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3306,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "c8090c21b3c88db2": {
   "box": [
    0.3547,
@@ -7814,6 +12102,38 @@
   "label": "MALE_GENITALIA_EXPOSED",
   "score": 0.1528,
   "set": "pos_got_e01",
+  "true": false
+ },
+ "c82d06b4e0ceb2e1": {
+  "box": [
+   0.7792,
+   0.3565,
+   0.0221,
+   0.0565
+  ],
+  "frame": 93576,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3418,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "c84a115e5f900a98": {
+  "box": [
+   0.0065,
+   0.6583,
+   0.0357,
+   0.1116
+  ],
+  "frame": 20388,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.4448,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "c84c5662e11a2f59": {
@@ -7830,6 +12150,22 @@
   "set": "cln_castaway",
   "true": false
  },
+ "c8748aa91be63489": {
+  "box": [
+   0.2867,
+   0.6412,
+   0.0958,
+   0.1611
+  ],
+  "frame": 93948,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.5653,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "c8cbe0e78afc6959": {
   "box": [
    0.775,
@@ -7841,6 +12177,70 @@
   "label": "FEMALE_GENITALIA_EXPOSED",
   "score": 0.1836,
   "set": "pos_americanpie",
+  "true": false
+ },
+ "c8e59936a42c34ef": {
+  "box": [
+   0.299,
+   0.5856,
+   0.0646,
+   0.0708
+  ],
+  "frame": 28428,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.3711,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "c939a052fcc35d12": {
+  "box": [
+   0.757,
+   0.5051,
+   0.1305,
+   0.1968
+  ],
+  "frame": 33672,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3154,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "c96603abee1f453d": {
+  "box": [
+   0.0,
+   0.2847,
+   0.2214,
+   0.4315
+  ],
+  "frame": 136632,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4015,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "caa199d04b764d24": {
+  "box": [
+   0.4997,
+   0.6167,
+   0.0664,
+   0.069
+  ],
+  "frame": 94464,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3648,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "cb0fedaba2070976": {
@@ -7857,6 +12257,38 @@
   "set": "train_hg2",
   "tier": "person",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "cb8816a095ddbd2e": {
+  "box": [
+   0.7862,
+   0.3347,
+   0.0878,
+   0.1259
+  ],
+  "frame": 128184,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5077,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "cb8be92ea75be9ba": {
+  "box": [
+   0.7083,
+   0.5565,
+   0.0497,
+   0.0792
+  ],
+  "frame": 21252,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4997,
+  "set": "drive",
+  "tier": "frame",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "cba16c8667fc5e70": {
@@ -7936,6 +12368,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "ccad1a04c06d219e": {
+  "box": [
+   0.6742,
+   0.2833,
+   0.0755,
+   0.0944
+  ],
+  "frame": 128184,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4422,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "cd6251773f56a152": {
   "box": [
    0.3318,
@@ -7968,6 +12416,38 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": true
  },
+ "cefcb3b8fe566bab": {
+  "box": [
+   0.8885,
+   0.6167,
+   0.0846,
+   0.0403
+  ],
+  "frame": 110052,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3119,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "cf4c82c4d49d3b40": {
+  "box": [
+   0.0,
+   0.5917,
+   0.0901,
+   0.119
+  ],
+  "frame": 70716,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.274,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "cf5a8894ad8e2bd7": {
   "box": [
    0.0563,
@@ -7995,6 +12475,54 @@
   "set": "train_hg2",
   "tier": "tile",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "cf62529999e9467f": {
+  "box": [
+   0.0008,
+   0.4579,
+   0.1263,
+   0.2481
+  ],
+  "frame": 49500,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2992,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "cfbb305c70212e3e": {
+  "box": [
+   0.6466,
+   0.6167,
+   0.1169,
+   0.1431
+  ],
+  "frame": 94776,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1584,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "cfd11915cc0fac50": {
+  "box": [
+   0.8792,
+   0.5157,
+   0.1187,
+   0.1644
+  ],
+  "frame": 5640,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3061,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "cfdb08c0f635b49e": {
@@ -8097,6 +12625,38 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "d1d28bb07e87dfea": {
+  "box": [
+   0.6167,
+   0.2838,
+   0.0917,
+   0.4037
+  ],
+  "frame": 2640,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3101,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "d252dc37f6f6e3ea": {
+  "box": [
+   0.4602,
+   0.2833,
+   0.1599,
+   0.1255
+  ],
+  "frame": 15684,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2886,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "d25d5a716276dcdd": {
   "box": [
    0.2812,
@@ -8108,6 +12668,22 @@
   "label": "FEMALE_GENITALIA_EXPOSED",
   "score": 0.2518,
   "set": "pos_got_e01",
+  "true": false
+ },
+ "d31883d689f98d86": {
+  "box": [
+   0.8289,
+   0.2884,
+   0.1701,
+   0.2958
+  ],
+  "frame": 61332,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3433,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "d326a40825f4eb4f": {
@@ -8122,6 +12698,22 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.4985,
   "set": "cln_50firstdates",
+  "true": false
+ },
+ "d3596adba42b81b6": {
+  "box": [
+   0.3529,
+   0.4935,
+   0.0302,
+   0.075
+  ],
+  "frame": 21288,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2877,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "d375ed60ea1a9400": {
@@ -8180,6 +12772,38 @@
   "set": "cln_castaway",
   "true": false
  },
+ "d459aa64a3c69135": {
+  "box": [
+   0.0844,
+   0.7972,
+   0.0398,
+   0.0694
+  ],
+  "frame": 95148,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8173,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
+ "d476ba036e9d81d2": {
+  "box": [
+   0.4669,
+   0.5954,
+   0.0549,
+   0.0648
+  ],
+  "frame": 93540,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.341,
+  "set": "drive",
+  "tier": "frame",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "d47b894eb7cd9e9e": {
   "box": [
    0.5445,
@@ -8212,6 +12836,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": true
  },
+ "d4b984fabc4edb7f": {
+  "box": [
+   0.4203,
+   0.1292,
+   0.0865,
+   0.1222
+  ],
+  "frame": 20976,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2462,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "d4c1cb9ba062465f": {
   "box": [
    0.2888,
@@ -8228,6 +12868,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "d4d91303f04e21a5": {
+  "box": [
+   0.7969,
+   0.6171,
+   0.0693,
+   0.0792
+  ],
+  "frame": 112404,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1802,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "d4f374104d7322aa": {
   "box": [
    0.3016,
@@ -8240,6 +12896,22 @@
   "label": "FEMALE_GENITALIA_EXPOSED",
   "score": 0.319,
   "set": "cln_dora",
+  "true": false
+ },
+ "d57bc274edead422": {
+  "box": [
+   0.5995,
+   0.1435,
+   0.087,
+   0.1981
+  ],
+  "frame": 72996,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.5961,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "d6256c34333a8c87": {
@@ -8256,6 +12928,22 @@
   "set": "train_hg2",
   "tier": "tile",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "d650cea9a9208357": {
+  "box": [
+   0.0901,
+   0.2917,
+   0.0411,
+   0.0806
+  ],
+  "frame": 44592,
+  "judge": "claude",
+  "label": "ANUS_EXPOSED",
+  "score": 0.3598,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "d738bf5b45532bd8": {
@@ -8288,6 +12976,70 @@
   "set": "herogasm",
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "d7ae09fb9b2c2453": {
+  "box": [
+   0.6529,
+   0.6722,
+   0.0326,
+   0.0588
+  ],
+  "frame": 93780,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.6053,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
+ "d8193d05ff11743f": {
+  "box": [
+   0.7185,
+   0.6171,
+   0.0688,
+   0.0782
+  ],
+  "frame": 112392,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1576,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "d84902381f6b27e9": {
+  "box": [
+   0.7135,
+   0.3176,
+   0.1016,
+   0.1815
+  ],
+  "frame": 61668,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1655,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "d86bc8e7b5c0c3d7": {
+  "box": [
+   0.3427,
+   0.2833,
+   0.1135,
+   0.0949
+  ],
+  "frame": 21156,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.411,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "d912b6bf7a12017e": {
@@ -8333,6 +13085,22 @@
   "set": "cln_castaway",
   "true": false
  },
+ "da633111b77ee866": {
+  "box": [
+   0.294,
+   0.4269,
+   0.0195,
+   0.0407
+  ],
+  "frame": 94140,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.795,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
  "da88176d6fa49591": {
   "box": [
    0.5086,
@@ -8363,6 +13131,22 @@
   "set": "cln_junglebook",
   "true": false
  },
+ "dafef2c4fb0485d8": {
+  "box": [
+   0.4234,
+   0.3745,
+   0.1401,
+   0.231
+  ],
+  "frame": 94956,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2509,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "db0934fe390183fa": {
   "box": [
    0.1557,
@@ -8391,6 +13175,22 @@
   "score": 0.7385,
   "set": "pos_sopranos_a",
   "true": true
+ },
+ "db62f83a01a95b6b": {
+  "box": [
+   0.5659,
+   0.6167,
+   0.0758,
+   0.0731
+  ],
+  "frame": 94524,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2435,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "dbe6900febe6b9fa": {
   "box": [
@@ -8469,6 +13269,70 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": true
  },
+ "dd2f114160f8215c": {
+  "box": [
+   0.6167,
+   0.15,
+   0.0901,
+   0.2014
+  ],
+  "frame": 15672,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.6454,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "ddc33b484b7e9859": {
+  "box": [
+   0.237,
+   0.6574,
+   0.0773,
+   0.1236
+  ],
+  "frame": 12264,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2938,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "ddf4987c04b7dce3": {
+  "box": [
+   0.1945,
+   0.3579,
+   0.1719,
+   0.2574
+  ],
+  "frame": 7236,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2912,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "de0c88ab29ea099b": {
+  "box": [
+   0.6167,
+   0.2833,
+   0.0708,
+   0.1639
+  ],
+  "frame": 14448,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2915,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "de0c8f788d1585c1": {
   "box": [
    0.2268,
@@ -8529,6 +13393,38 @@
   "set": "cln_50firstdates",
   "true": false
  },
+ "de98496f3069e8fb": {
+  "box": [
+   0.3477,
+   0.3144,
+   0.2068,
+   0.3898
+  ],
+  "frame": 125808,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2269,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "debb59dbdbaeff32": {
+  "box": [
+   0.318,
+   0.1486,
+   0.0651,
+   0.1708
+  ],
+  "frame": 112236,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3141,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "ded3b96184d772cb": {
   "box": [
    0.3922,
@@ -8541,6 +13437,22 @@
   "score": 0.8446,
   "set": "pos_sopranos_a",
   "true": true
+ },
+ "dfdf56c0d77c75b5": {
+  "box": [
+   0.0,
+   0.5917,
+   0.0896,
+   0.1194
+  ],
+  "frame": 70560,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2587,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "e000504d696e3678": {
   "box": [
@@ -8586,6 +13498,22 @@
   "set": "cln_dora",
   "true": false
  },
+ "e076343a0402c198": {
+  "box": [
+   0.7128,
+   0.4005,
+   0.0641,
+   0.0736
+  ],
+  "frame": 93624,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5207,
+  "set": "drive",
+  "tier": "frame",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
  "e08081bae059ba8f": {
   "box": [
    0.7156,
@@ -8612,6 +13540,22 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.3222,
   "set": "cln_50firstdates",
+  "true": false
+ },
+ "e251c4b7e422ec6b": {
+  "box": [
+   0.2391,
+   0.1606,
+   0.1214,
+   0.1394
+  ],
+  "frame": 15492,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.5238,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "e26e78531f87be72": {
@@ -8644,6 +13588,38 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "e3a6c1860465c4c0": {
+  "box": [
+   0.3219,
+   0.6167,
+   0.0609,
+   0.0981
+  ],
+  "frame": 20988,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.6428,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "e3ffd006fb989d97": {
+  "box": [
+   0.6768,
+   0.6565,
+   0.0341,
+   0.0588
+  ],
+  "frame": 116952,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4125,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "e41c51815c7b11fd": {
   "box": [
    0.7,
@@ -8658,6 +13634,38 @@
   "set": "cln_jumanji",
   "true": false
  },
+ "e466b3bf6168626f": {
+  "box": [
+   0.7133,
+   0.7819,
+   0.0323,
+   0.0616
+  ],
+  "frame": 95052,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3056,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
+ "e485fed73b797001": {
+  "box": [
+   0.6638,
+   0.5042,
+   0.0526,
+   0.1773
+  ],
+  "frame": 49500,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4071,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "e4acdb3e6c8cd3ac": {
   "box": [
    0.2781,
@@ -8669,6 +13677,38 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.3354,
   "set": "pos_dallas",
+  "true": false
+ },
+ "e4c1865bd52f0cd5": {
+  "box": [
+   0.7966,
+   0.6167,
+   0.0979,
+   0.0773
+  ],
+  "frame": 94872,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.261,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "e4e229a5af403f7b": {
+  "box": [
+   0.4763,
+   0.7838,
+   0.0893,
+   0.0838
+  ],
+  "frame": 38928,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.283,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "e510b927b8b601ce": {
@@ -8729,6 +13769,22 @@
   "set": "cln_50firstdates",
   "true": false
  },
+ "e6f9d191ce7cfcf2": {
+  "box": [
+   0.4185,
+   0.1588,
+   0.0896,
+   0.1417
+  ],
+  "frame": 14532,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3904,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "e73ff4b37b1f7d80": {
   "box": [
    0.375,
@@ -8742,6 +13798,54 @@
   "set": "pos_got_e01",
   "true": true
  },
+ "e741fb02c79652a5": {
+  "box": [
+   0.4219,
+   0.2088,
+   0.0867,
+   0.1329
+  ],
+  "frame": 6636,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2487,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "e7662fe90ca3edfd": {
+  "box": [
+   0.2964,
+   0.1481,
+   0.0867,
+   0.2125
+  ],
+  "frame": 40476,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2938,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "e7bed878d20cb6e5": {
+  "box": [
+   0.35,
+   0.6125,
+   0.0328,
+   0.0815
+  ],
+  "frame": 21288,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3188,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "e7c3186cd8136656": {
   "box": [
    0.525,
@@ -8754,6 +13858,38 @@
   "label": "FEMALE_GENITALIA_EXPOSED",
   "score": 0.2076,
   "set": "cln_junglebook",
+  "true": false
+ },
+ "e7e1bb5920ff28bb": {
+  "box": [
+   0.763,
+   0.3097,
+   0.1224,
+   0.2287
+  ],
+  "frame": 78984,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2517,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "e7e909a76df3e7ad": {
+  "box": [
+   0.6529,
+   0.4306,
+   0.1896,
+   0.2588
+  ],
+  "frame": 5820,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4024,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "e8128f8865469c79": {
@@ -8817,6 +13953,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "e9a7f1827c189bbe": {
+  "box": [
+   0.6167,
+   0.3505,
+   0.0406,
+   0.2606
+  ],
+  "frame": 111564,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2705,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "e9c3b5b29c50148b": {
   "box": [
    0.2875,
@@ -8829,6 +13981,22 @@
   "score": 0.603,
   "set": "pos_got_e01",
   "true": true
+ },
+ "e9c756fc4d315397": {
+  "box": [
+   0.0,
+   0.2833,
+   0.044,
+   0.0991
+  ],
+  "frame": 94728,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3285,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "ea0ea216add52688": {
   "box": [
@@ -8899,6 +14067,22 @@
   "score": 0.3747,
   "set": "pos_got_e01",
   "true": true
+ },
+ "ea79cc9869a82da8": {
+  "box": [
+   0.5797,
+   0.481,
+   0.0643,
+   0.1134
+  ],
+  "frame": 116244,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2755,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "eb2fcbd85580b4f3": {
   "box": [
@@ -8986,6 +14170,38 @@
   "set": "herogasm",
   "tier": "frame",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "ed1c0f8175747dac": {
+  "box": [
+   0.6831,
+   0.6167,
+   0.0333,
+   0.1287
+  ],
+  "frame": 129432,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2735,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "ed49cf75e3652d82": {
+  "box": [
+   0.4703,
+   0.1306,
+   0.1378,
+   0.2356
+  ],
+  "frame": 70368,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.5581,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "edc2bebb871d8f4e": {
@@ -9095,6 +14311,70 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "ef35cc3a4b0ee189": {
+  "box": [
+   0.6547,
+   0.1634,
+   0.2221,
+   0.2028
+  ],
+  "frame": 133092,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.414,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "ef35f04b57028f0a": {
+  "box": [
+   0.8036,
+   0.3537,
+   0.1073,
+   0.1431
+  ],
+  "frame": 128160,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.4042,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "ef969dd7001047ad": {
+  "box": [
+   0.649,
+   0.3333,
+   0.0911,
+   0.1722
+  ],
+  "frame": 15828,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2784,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "f08880c03cc5cc6a": {
+  "box": [
+   0.794,
+   0.1995,
+   0.0833,
+   0.1676
+  ],
+  "frame": 10692,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2858,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "f09b50cb8a056bdb": {
   "box": [
    0.4437,
@@ -9138,6 +14418,54 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "f1e21dd5e08b48e1": {
+  "box": [
+   0.0969,
+   0.4495,
+   0.0237,
+   0.05
+  ],
+  "frame": 14724,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3429,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "f202eb2e84344389": {
+  "box": [
+   0.7258,
+   0.7472,
+   0.0818,
+   0.1051
+  ],
+  "frame": 12948,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2475,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "f2303efb64f4c8ff": {
+  "box": [
+   0.4583,
+   0.4875,
+   0.0229,
+   0.0491
+  ],
+  "frame": 93564,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7806,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
  "f242864eb5e0658c": {
   "box": [
    0.575,
@@ -9168,6 +14496,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "f28c10fbe30257fd": {
+  "box": [
+   0.4203,
+   0.5579,
+   0.1745,
+   0.1579
+  ],
+  "frame": 108672,
+  "judge": "claude",
+  "label": "MALE_GENITALIA_EXPOSED",
+  "score": 0.4139,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "f2911dc70cb024e9": {
   "box": [
    0.5328,
@@ -9195,6 +14539,38 @@
   "set": "pos_got_s05",
   "true": false
  },
+ "f313ef0a80e8673b": {
+  "box": [
+   0.0,
+   0.1375,
+   0.2445,
+   0.2407
+  ],
+  "frame": 137268,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3342,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "f324d5330d867347": {
+  "box": [
+   0.5823,
+   0.4194,
+   0.0247,
+   0.0546
+  ],
+  "frame": 93624,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.6204,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "f327312c776f009a": {
   "box": [
    0.4578,
@@ -9207,6 +14583,22 @@
   "label": "FEMALE_GENITALIA_EXPOSED",
   "score": 0.1546,
   "set": "cln_castaway",
+  "true": false
+ },
+ "f3cb6dedaccdaaa5": {
+  "box": [
+   0.2216,
+   0.5042,
+   0.0945,
+   0.1866
+  ],
+  "frame": 81984,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1948,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "f3ee3fd50848aa0c": {
@@ -9236,6 +14628,22 @@
   "set": "pos_got_e02",
   "true": true
  },
+ "f46821e261faf395": {
+  "box": [
+   0.2833,
+   0.1528,
+   0.0849,
+   0.2051
+  ],
+  "frame": 112332,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2434,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "f4f9cda1c448dc0a": {
   "box": [
    0.3919,
@@ -9252,6 +14660,38 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "f5091fadd494f7ab": {
+  "box": [
+   0.6555,
+   0.1843,
+   0.0609,
+   0.1301
+  ],
+  "frame": 14436,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2407,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "f5b930c48a6172f4": {
+  "box": [
+   0.7958,
+   0.2981,
+   0.0901,
+   0.0847
+  ],
+  "frame": 112392,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2944,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "f5e94444f35d24ba": {
   "box": [
    0.5422,
@@ -9264,6 +14704,22 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.3749,
   "set": "cln_junglebook",
+  "true": false
+ },
+ "f6271b72080bcf8c": {
+  "box": [
+   0.6221,
+   0.5389,
+   0.1247,
+   0.1699
+  ],
+  "frame": 14508,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3895,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "f62e23fe4d6a8584": {
@@ -9324,6 +14780,38 @@
   "set": "cln_castaway",
   "true": false
  },
+ "f730512031e899c2": {
+  "box": [
+   0.7534,
+   0.156,
+   0.1182,
+   0.1741
+  ],
+  "frame": 26856,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.7147,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "f77dcb48aab39e18": {
+  "box": [
+   0.8815,
+   0.6167,
+   0.1068,
+   0.1134
+  ],
+  "frame": 94872,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2534,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "f787ac9c89215807": {
   "box": [
    0.3414,
@@ -9352,6 +14840,22 @@
   "label": "MALE_GENITALIA_EXPOSED",
   "score": 0.6072,
   "set": "cln_castaway",
+  "true": false
+ },
+ "f79b0202e7197b7d": {
+  "box": [
+   0.3849,
+   0.1495,
+   0.2078,
+   0.1898
+  ],
+  "frame": 21168,
+  "judge": "claude",
+  "label": "BUTTOCKS_EXPOSED",
+  "score": 0.3343,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "f804c91e07eca616": {
@@ -9484,6 +14988,22 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "f9574fdda688337a": {
+  "box": [
+   0.6714,
+   0.6907,
+   0.0289,
+   0.0588
+  ],
+  "frame": 93768,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.5803,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
  "f98392e7443ffb67": {
   "box": [
    0.5312,
@@ -9530,6 +15050,54 @@
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
   "true": false
  },
+ "f9ed7db40a2ddb7f": {
+  "box": [
+   0.6406,
+   0.7611,
+   0.0909,
+   0.1005
+  ],
+  "frame": 9948,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.2407,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
+ "fa57385512c2a346": {
+  "box": [
+   0.2727,
+   0.6389,
+   0.1333,
+   0.2032
+  ],
+  "frame": 95316,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8549,
+  "set": "drive",
+  "tier": "frame",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
+ "fa9133c8ddff2631": {
+  "box": [
+   0.8206,
+   0.6167,
+   0.0646,
+   0.0949
+  ],
+  "frame": 94416,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.2726,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "fb1aa2e24b6b8dfa": {
   "box": [
    0.0,
@@ -9556,6 +15124,22 @@
   "score": 0.5305,
   "set": "pos_americanpie",
   "true": true
+ },
+ "fc3be845185790b7": {
+  "box": [
+   0.219,
+   0.187,
+   0.1086,
+   0.1574
+  ],
+  "frame": 128484,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1675,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
  },
  "fc64f36d43befaef": {
   "box": [
@@ -9619,6 +15203,22 @@
   "set": "cln_castaway",
   "true": false
  },
+ "fcfed5d26fe50923": {
+  "box": [
+   0.6435,
+   0.7819,
+   0.069,
+   0.0861
+  ],
+  "frame": 67548,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.312,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": false
+ },
  "fd0448affef5a617": {
   "box": [
    0.2711,
@@ -9633,6 +15233,22 @@
   "set": "train_hg2",
   "tier": "tile",
   "title": "1280906775-6e79e23a9fbbade468422a811e433bbc",
+  "true": false
+ },
+ "fd176d3aca2ed69e": {
+  "box": [
+   0.0,
+   0.144,
+   0.0276,
+   0.1255
+  ],
+  "frame": 112452,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.3687,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "fdab1616a1cddc94": {
@@ -9661,6 +15277,38 @@
   "label": "FEMALE_BREAST_EXPOSED",
   "score": 0.6128,
   "set": "cln_50firstdates",
+  "true": false
+ },
+ "fe90fb172a9d03e5": {
+  "box": [
+   0.294,
+   0.4167,
+   0.0208,
+   0.0417
+  ],
+  "frame": 94308,
+  "judge": "claude",
+  "label": "FEMALE_BREAST_EXPOSED",
+  "score": 0.8263,
+  "set": "drive",
+  "tier": "person",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
+  "true": true
+ },
+ "fecb966c7010163b": {
+  "box": [
+   0.1565,
+   0.4394,
+   0.0635,
+   0.1583
+  ],
+  "frame": 38616,
+  "judge": "claude",
+  "label": "FEMALE_GENITALIA_EXPOSED",
+  "score": 0.1714,
+  "set": "drive",
+  "tier": "tile",
+  "title": "47400494055-98d389072692f68f37f184290030caad",
   "true": false
  },
  "fede6946579f0f64": {
