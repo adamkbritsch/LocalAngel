@@ -346,12 +346,13 @@ class LanguageSourcesTests(unittest.TestCase):
         m = moments.language_moments([(0, self._w("hell", 1000, 1040), "profanity", 1)], "24/1", [(0, 100000)])
         self.assertEqual(m[0]["sources"], ["asr"])
 
-    def test_the_video_start_time_moves_the_frames(self):
-        """Language never got the picture clock's correction (found 2026-10-07)."""
-        rows = [(0, self._w("hell", 1000, 1040), "profanity", 1)]
-        a = moments.language_moments(rows, "24/1", [(0, 100000)])[0]["start_frame"]
-        b = moments.language_moments(rows, "24/1", [(0, 100000)], start_time=1.0)[0]["start_frame"]
-        self.assertEqual(a - b, 24)
+    def test_a_words_seconds_survive_the_round_trip_to_the_render(self):
+        """Language frames stay on the AUDIO clock: pass2 turns them back into seconds as frame/rate,
+        so a word's mute must come back where the word was (review 2026-10-07)."""
+        import pass2
+        m = moments.language_moments([(0, self._w("hell", 1000, 1040), "profanity", 1)], "24/1", [(0, 100000)])[0]
+        lo, hi = pass2.mute_spans([dict(m, decision="mute")], "24/1")[0]
+        self.assertTrue(lo <= 10.0 and hi >= 10.4, (lo, hi))
 
     def test_merging_keeps_every_source(self):
         rows = [(0, self._w("jesus", 1000, 1040), "deity", 2),
@@ -359,6 +360,15 @@ class LanguageSourcesTests(unittest.TestCase):
         m = moments.language_moments(rows, "24/1", [(0, 100000)])
         self.assertEqual(len(m), 1)
         self.assertEqual(m[0]["sources"], ["asr", "subtitle"])
+
+    def test_a_merged_card_that_is_partly_read_only_still_says_so(self):
+        """Review 2026-10-07: the union of sources made a half-guessed card read "heard + subtitles"."""
+        rows = [(0, self._w("jesus", 1000, 1040), "deity", 2),
+                (None, self._w("christ", 1030, 1070, sources=["subtitle"], unheard=True,
+                               subtitle={"text": "cue", "agreed": False}), "deity", 2)]
+        m = moments.language_moments(rows, "24/1", [(0, 100000)])[0]
+        self.assertEqual(m["unheard"], 1)
+        self.assertFalse(m["subtitle"]["agreed"])
 
 if __name__ == "__main__":
     unittest.main()

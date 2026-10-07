@@ -706,7 +706,10 @@ def build_tools(maps_dir=None, state_dir=None, base=None, opener=None, run=None,
                          "Each row carries the label and what it means, the detector's confidence, "
                          "the bucket, the shot span and timecodes, whether the span was extended to "
                          "its whole shot, what else fired, what the calibration says about the label, "
-                         "and which decisions the moment's category will accept."),
+                         "and which decisions the moment's category will accept. A language row also "
+                         "says where its word came from (`sources`: asr = heard, subtitle = read in the "
+                         "subtitles; [\"subtitle\"] alone = read but never heard, so get_transcript "
+                         "will not show it — see `subtitle` for the line and how it was placed)."),
          "inputSchema": {"type": "object", "properties": {
              "fingerprint": {"type": "string", "description": "from list_films"},
              "limit": {"type": "integer", "description": "default 40, max 200"},

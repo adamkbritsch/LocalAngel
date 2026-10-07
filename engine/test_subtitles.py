@@ -45,9 +45,11 @@ class TrackTests(unittest.TestCase):
         got = st.pick_tracks([self._s(3, "dvd_subtitle")])
         self.assertEqual(got[0]["kind"], "unsupported")
 
-    def test_extraction_keeps_the_container_clock(self):
+    def test_extraction_shares_the_wavs_clock(self):
+        """No -copyts: the WAV starts at the input's start, so must the cues (measured 2026-10-07 on a
+        file starting at 0.977 s: cue 1.00 s with -copyts, 0.02 s without, audio at 0.023 s)."""
         argv = st.build_extract_command("ffmpeg", "/f.mkv", {"index": 6, "kind": "pgs"}, "/o.sup")
-        self.assertIn("-copyts", argv)
+        self.assertNotIn("-copyts", argv)
         self.assertEqual(argv[argv.index("-map") + 1], "0:6")
         self.assertIn("sup", argv)
         argv = st.build_extract_command("ffmpeg", "/f.mkv", {"index": 3, "kind": "text"}, "/o.srt")
@@ -62,7 +64,22 @@ class TrackTests(unittest.TestCase):
                                        ("Drive (2011).srt", "full")])
 
 
+class SidecarStrictnessTests(unittest.TestCase):
+    def test_another_edition_or_another_film_is_not_ours(self):
+        """Review 2026-10-07: "X.mkv" took "X {edition-Final Cut}.en.srt", and "Up.mkv" took "Upgrade"."""
+        self.assertEqual(st.match_sidecars("X (1982).mkv", ["X (1982) {edition-Final Cut}.en.srt"]), [])
+        self.assertEqual(st.match_sidecars("Up.mkv", ["Upgrade.en.srt"]), [])
+        self.assertEqual(st.match_sidecars("Up (2009).mkv", ["Up (2009) {edition-Filtered PG}.en.srt"]), [])
+
+
 class ReadingTests(unittest.TestCase):
+    def test_a_missing_blank_line_does_not_fold_cues_together(self):
+        text = "1\n00:00:01,000 --> 00:00:02,000\nfirst\n2\n00:00:03,000 --> 00:00:04,000\nsecond\n"
+        self.assertEqual([c["text"] for c in st.parse_srt(text)], ["first", "second"])
+
+    def test_hash_masks_survive_but_music_hashes_do_not(self):
+        self.assertEqual(st.tokens(st.clean("# la la # shut the f### up")), ["la", "la", "shut", "the", "f###", "up"])
+
     def test_srt_with_markup_bom_and_dots(self):
         text = "﻿1\n00:01:02,500 --> 00:01:04,250\n<i>Hello</i> there\n\n" \
                "00:01:05.000 --> 00:01:06.000\n{\\an8}Second line\n"
@@ -128,6 +145,32 @@ class CrossReferenceTests(unittest.TestCase):
         h = x["read_only"][0]
         self.assertTrue(29940 - 50 <= h["start_cs"] <= 30160, h)
 
+    def test_a_word_read_twice_and_heard_once_is_one_heard_and_one_read(self):
+        """Review 2026-10-07: one heard word "corroborated" every copy, so the second got no moment."""
+        words = [W("oh", 1000, 1020), W("hell", 1030, 1070), W("no", 1080, 1100)]
+        x = st.cross_reference(words, [cue(990, 1400, "Oh hell no, hell")], LX, lexicon, "G")
+        self.assertEqual((x["stats"]["corroborated"], x["stats"]["read_only"]), (1, 1))
+
+    def test_a_word_said_twice_in_one_line_is_two_hits(self):
+        """Review 2026-10-07: the dedupe meant for two tracks collapsed two utterances on one."""
+        x = st.cross_reference([], [cue(1000, 1150, "hell hell hell")], LX, lexicon, "G")
+        self.assertEqual(len(x["read_only"]), 3)
+
+    def test_two_tracks_of_a_word_said_twice_pair_up_one_to_one(self):
+        cues = [cue(1000, 1200, "hell, hell", "s6_full"), cue(1000, 1200, "hell, hell", "s7_sdh", "sdh")]
+        self.assertEqual(len(st.cross_reference([], cues, LX, lexicon, "G")["read_only"]), 2)
+
+    def test_a_missing_word_is_placed_in_the_gap_not_its_first_half(self):
+        """Review 2026-10-07: the interpolation divided by one too many."""
+        words = [W("get", 1000, 1040), W("out", 1160, 1200)]
+        h = st.cross_reference(words, [cue(950, 1250, "get hell out")], LX, lexicon, "G")["read_only"][0]
+        self.assertEqual((h["start_cs"], h["end_cs"]), (1040.0, 1160.0))
+
+    def test_a_reverent_line_read_but_not_heard_opens_as_not_counting(self):
+        x = st.cross_reference([], [cue(1000, 1200, "God bless you")], LX, lexicon, "G")
+        rows = st.flagged_with_sources([], x, LX, "G")
+        self.assertTrue(rows and len(rows[0]) > 4 and rows[0][4])
+
     def test_a_loop_copy_the_subtitles_carry_is_corroborated(self):
         self.assertTrue(st.corroborates("No, no, no", 1000, 1150, [cue(990, 1200, "No, no, no!")], lexicon))
         self.assertFalse(st.corroborates("No, no, no", 9000, 9150, [cue(990, 1200, "No, no, no!")], lexicon))
@@ -152,6 +195,20 @@ class RefineTests(unittest.TestCase):
         st.refine(hits, "/a.wav", "/tmp/x", LX, lambda *a, **k: ([W("oh", 1010, 1030)], "ok"))
         self.assertEqual((hits[0]["start_cs"], hits[0]["refined"]), (est, False))
 
+    def test_timing_that_is_not_a_words_is_not_accepted_as_measured(self):
+        """Review 2026-10-07: a window's first word starts on its first sample, and was once taken as
+        a measurement that stretched a mute a second before its line."""
+        hits = st.cross_reference([], [cue(1000, 1200, "hell")], LX, lexicon, "G")["read_only"]
+        st.refine(hits, "/a.wav", "/tmp/x", LX, lambda *a, **k: ([W("hell", 900, 1207)], "ok"))
+        self.assertEqual((hits[0]["refined"], hits[0]["reheard"]), (False, True))
+
+    def test_a_listen_that_never_ran_is_not_reported_as_one(self):
+        hits = st.cross_reference([], [cue(1000, 1200, "hell")], LX, lexicon, "G")["read_only"]
+        st.refine(hits, "/a.wav", "/tmp/x", LX, lambda *a, **k: (None, "whisper missing"))
+        self.assertEqual((hits[0]["refined"], hits[0]["reheard"]), (False, False))
+        rows = st.flagged_with_sources([], {"read_only": hits}, LX, "G")
+        self.assertEqual(rows[0][1]["prob"], 0.0, "no invented confidence")
+
     def test_regroup_keeps_a_measurement_over_a_new_estimate(self):
         old = [{"base": "hell", "cue": {"start_cs": 1000}, "refined": True, "start_cs": 1061, "end_cs": 1098,
                 "how": "heard again with the subtitle line", "prob": 0.8}]
@@ -174,6 +231,20 @@ class FlaggedRowsTests(unittest.TestCase):
         self.assertEqual(by_text["crap"][0], None)
         self.assertEqual(by_text["crap"][1]["sources"], ["subtitle"])
         self.assertFalse(by_text["crap"][1]["subtitle"]["agreed"])
+
+
+class KeepAndStandInTests(unittest.TestCase):
+    def test_a_cue_rescues_one_loop_copy_only(self):
+        """Review 2026-10-07: every copy in a cue's loose window passed, and merged into one long mute."""
+        keep = st.make_keep([cue(990, 1300, "No, no, no!")], lexicon)
+        seg = lambda a: {"text": "No, no, no", "offsets": {"from": a * 10, "to": (a + 100) * 10}}
+        self.assertEqual([keep(seg(1000)), keep(seg(1100)), keep(seg(1200))], [True, False, False])
+
+    def test_the_subtitles_stand_in_as_the_transcript_when_whisper_failed(self):
+        cues = [cue(1000, 1200, "Get in the car", "s6_full"), cue(1000, 1200, "[ENGINE] Get in the car", "s7_sdh", "sdh")]
+        words = st.cue_words(cues)
+        self.assertEqual([w["text"] for w in words], ["Get", "in", "the", "car"])
+        self.assertTrue(all(w["from_subtitles"] for w in words))
 
 
 class ReadAllTests(unittest.TestCase):
@@ -211,6 +282,19 @@ class ReadAllTests(unittest.TestCase):
         self.assertEqual(cues[1]["role"], "sdh")
         self.assertIn("extraction failed", rep["tracks"][1]["skipped"])
         self.assertEqual(rep["sidecars"], 1)
+
+    def test_a_malformed_image_track_is_skipped_not_fatal(self):
+        """Review 2026-10-07: a truncated PGS raised IndexError straight out of the scan."""
+        streams = [{"index": 6, "codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle",
+                    "tags": {"language": "eng"}, "disposition": {}}]
+
+        def run(argv, abort):
+            with open(argv[-1], "wb") as f:
+                f.write(b"PG" + b"\x00" * 8 + bytes([0x15]) + b"\x00\x02" + b"\x00\x01")
+            return self._R()
+        cues, rep = st.read_all("/film.mkv", streams, self.d, "ffmpeg", ocr=None, run=run)
+        self.assertEqual(cues, [])
+        self.assertIn("unreadable", rep["tracks"][0]["skipped"])
 
     def test_pgs_tracks_go_through_ocr(self):
         import test_pgs

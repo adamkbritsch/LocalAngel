@@ -139,5 +139,15 @@ class MigrateTests(unittest.TestCase):
         pg.begin(p, "subtitles", 1.0)
         self.assertEqual(pg.running(p)["key"], "subtitles")
 
+    def test_a_pass_that_already_ran_without_the_step_shows_it_skipped_not_pending(self):
+        p = pg.new()
+        p["steps"] = [s for s in p["steps"] if s["key"] != "subtitles"]
+        for s in p["steps"]:
+            if s["key"] in ("download", "extract", "structure", "transcribe", "detect"):
+                s["status"] = "done"
+        pg.migrate(p)
+        sub = [s for s in p["steps"] if s["key"] == "subtitles"][0]
+        self.assertEqual(sub["status"], "skipped")
+
 if __name__ == "__main__":
     unittest.main()

@@ -5,8 +5,9 @@ then cross reference that with the subtitles, that way we know where specific wo
 sure we don't miss certain words".
 
 The audio transcript stays the primary signal; the subtitles are a second, independent reading of the
-same dialogue on the same clock (pass1's WAV is pinned to container time 0, and tracks are extracted
-with -copyts). For every listed word the subtitles carry:
+same dialogue on the same clock (both pass1's WAV and the tracks are extracted WITHOUT -copyts, so
+both start at the input's start — see build_extract_command). For every listed word the subtitles
+carry:
 
   - HEARD AND READ: the transcript has the same word (same lexicon entry) in or near that cue. The
     moment keeps the transcript's word-level timing — the precise "where" — and records the cue.
@@ -79,9 +80,12 @@ def pick_tracks(streams):
 def build_extract_command(ffmpeg, src, track, out_path):
     """PURE. ffmpeg argv extracting one subtitle stream.
 
-    -copyts keeps the cue times on the container clock — the same clock as pass1's WAV. Without it
-    ffmpeg shifts every cue by the input's start_time (measured: 1.000 s on a test file)."""
-    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y", "-copyts", "-i", src,
+    NO -copyts: pass1's WAV is extracted without it, so its sample 0 is the input's START, and the cues
+    must be on that same clock. Measured 2026-10-07 on a file starting at 0.977 s: with -copyts a cue
+    came out at 1.00 s, without it at 0.02 s, and the WAV put the matching audio at 0.023 s. (The first
+    version used -copyts on the reasoning that the WAV was pinned to container time 0; review caught
+    that it is pinned to the input's start, which is not 0 on every file.)"""
+    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", src,
            "-map", "0:%d" % int(track["index"])]
     if track["kind"] == "pgs":
         cmd += ["-c", "copy", "-f", "sup"]
@@ -93,7 +97,9 @@ def build_extract_command(ffmpeg, src, track, out_path):
 # ---- sidecar files ------------------------------------------------------------------------------
 
 SIDECAR_EXT = (".srt",)
-_SIDECAR_LANG = re.compile(r"\.(en|eng|english)(\.(sdh|cc|hi))?$", re.I)
+# The WHOLE tail after the film's own name must be a language (and maybe an SDH tag): "Up.mkv" must not
+# take "Upgrade.en.srt", nor "X.mkv" another edition's "X {edition-Final Cut}.en.srt" (review 2026-10-07).
+_SIDECAR_TAIL = re.compile(r"(\.(en|eng|english))?(\.(sdh|cc|hi))?", re.I)
 
 
 def match_sidecars(film_name, names):
@@ -108,7 +114,7 @@ def match_sidecars(film_name, names):
         tail = base[len(stem):]
         if "forced" in tail.lower():
             continue
-        if tail == "" or _SIDECAR_LANG.search(tail):
+        if _SIDECAR_TAIL.fullmatch(tail):
             role = "sdh" if re.search(r"\.(sdh|cc|hi)$", tail, re.I) else "full"
             out.append((n, role))
     return out
@@ -125,21 +131,25 @@ def _cs(m):
 
 
 def parse_srt(text):
-    """PURE. SRT text -> [{start_cs, end_cs, text}] in file order. Tolerant of a missing index line,
-    '.' for ',' and a BOM; markup (<i>, {\\an8}) is removed."""
-    out = []
-    for block in re.split(r"\r?\n\s*\r?\n", (text or "").lstrip("﻿")):
-        lines = [l for l in block.splitlines() if l.strip()]
-        for k, l in enumerate(lines):
-            if "-->" in l:
-                a, b = l.split("-->", 1)
-                ma, mb = _SRT_TIME.search(a), _SRT_TIME.search(b)
-                if not (ma and mb):
-                    break
-                body = "\n".join(lines[k + 1:])
-                body = re.sub(r"<[^>]+>|\{[^}]*\}", "", body)
-                out.append({"start_cs": _cs(ma), "end_cs": _cs(mb), "text": body})
-                break
+    """PURE. SRT text -> [{start_cs, end_cs, text}] in file order. A cue starts at every TIMING line,
+    not after a blank line — a hand-edited file missing one folded the next cue into the last (review
+    2026-10-07). A bare number just before a timing line is its index, not text. Tolerant of '.' for
+    ',' and a BOM; markup (<i>, {\\an8}) is removed."""
+    out, cur = [], None
+    for l in (text or "").lstrip("\ufeff").splitlines():
+        if "-->" in l:
+            a, b = l.split("-->", 1)
+            ma, mb = _SRT_TIME.search(a), _SRT_TIME.search(b)
+            if ma and mb:
+                if cur is not None and cur["lines"] and re.fullmatch(r"\s*\d+\s*", cur["lines"][-1]):
+                    cur["lines"].pop()
+                cur = {"start_cs": _cs(ma), "end_cs": _cs(mb), "lines": []}
+                out.append(cur)
+                continue
+        if cur is not None and l.strip():
+            cur["lines"].append(l)
+    for c in out:
+        c["text"] = re.sub(r"<[^>]+>|\{[^}]*\}", "", "\n".join(c.pop("lines")))
     return out
 
 
@@ -151,24 +161,27 @@ def clean(text):
     """PURE. Cue text -> what was SAID: SDH annotations ([door slams], (laughs)), speaker labels
     ("DRIVER:"), dialogue dashes and music marks removed; sung words (inside the notes) are KEPT —
     Whisper is weakest on lyrics, which is exactly where the subtitles help. Common OCR misreads of
-    a capital I ("l've", "|") are repaired."""
+    a capital I ("l've", "|") are repaired. A '#' against a letter is a censor mask and stays."""
     out = []
     for line in (text or "").splitlines():
         line = _ANNOT.sub(" ", line)
         line = _SPEAKER.sub(" ", line)
-        line = re.sub(r"^\s*[-–—]\s*", " ", line)
-        line = line.replace("♪", " ").replace("#", " ").replace("|", "I")
-        line = re.sub(r"\bl(?=['’](ve|ll|m|d)\b)", "I", line)
+        line = re.sub(r"^\s*[-\u2013\u2014]\s*", " ", line)
+        line = line.replace("\u266a", " ").replace("|", "I")
+        line = re.sub(r"(?<![A-Za-z#])#+(?![A-Za-z#])", " ", line)
+        line = re.sub(r"\bl(?=['\u2019](ve|ll|m|d)\b)", "I", line)
         line = re.sub(r"(?<![\w'])l(?=\s)", "I", line)
         out.append(line)
     return " ".join(" ".join(out).split())
 
 
-_TOKEN = re.compile(r"[A-Za-z0-9*#@$%]+(?:['’\-][A-Za-z0-9*#@$%]+)*")
+_TOKEN = re.compile(r"[A-Za-z0-9*#@$%]+(?:(?:['\u2019]|-+|\u2014+)[A-Za-z0-9*#@$%]+)*(?:-{2,}|\u2014+)?")
 
 
 def tokens(text):
-    """PURE. Words of cleaned cue text, masks kept ("f***"), apostrophes and hyphens inside a word kept."""
+    """PURE. Words of cleaned cue text, masks kept ("f***", "f--k", "f###"), apostrophes and hyphens
+    inside a word kept. A trailing run of dashes stays on the word so a dash-masked word can be read;
+    lexicon.match_censored decides whether that is a mask or just a line breaking off."""
     return _TOKEN.findall(text or "")
 
 
@@ -220,7 +233,9 @@ def _estimate_raw(k, cue, cue_toks, anchors, words):
         lo, hi = float(w1["end_cs"]), float(w2["start_cs"])
         if hi < lo:
             hi = lo
-        step = (hi - lo) / (j2 - j1)
+        # The gap holds (j2 - j1 - 1) missing words, each given an equal share (the first version divided
+        # by j2 - j1, pulling every estimate early and leaving the gap's tail uncovered).
+        step = (hi - lo) / max(1, j2 - j1 - 1)
         s = lo + step * (k - j1 - 1)
         return s, max(s + EST_WORD_CS, s + step), "between heard words"
     if before:
@@ -242,12 +257,18 @@ def cross_reference(words, cues, lx, lexicon_mod, tier="PG"):
     """PURE. The two readings compared, for every listed word the subtitles carry at this tier.
 
     Returns {"corroborated": {word index: cue dict}, "read_only": [hit], "stats": {...}}, where a hit is
-    {text, base, category, severity, start_cs, end_cs, how, cue: {track, role, start_cs, end_cs, text}}.
-    `lx` is a lexicon.Lexicon; its match_any covers censored forms such as "f***"."""
+    {text, base, category, severity, start_cs, end_cs, how, reverent, censored, cue: {...}}.
+
+    ONE HEARD WORD ANSWERS ONE READ WORD, per track (review 2026-10-07). A cue carrying a word twice
+    against a transcript that heard it once is one heard-and-read and one read-not-heard — the first
+    version let a single heard word "corroborate" every copy, and the second utterance got no moment.
+    The fallback search for another form of the same entry is bounded to the cue, skips words with
+    impossible timing, and skips words another token already took."""
     thresholds = lexicon_mod.TIERS.get(tier) or lexicon_mod.TIERS["PG"]
     corroborated, read_only = {}, []
     n_flagged = 0
     words = words or []
+    claimed = {}                                    # track -> transcript indices already answering
     for cue in sorted(cues or [], key=lambda c: c["start_cs"]):
         if cue.get("end_cs") is None:
             cue = dict(cue, end_cs=cue["start_cs"] + 300)
@@ -258,6 +279,8 @@ def cross_reference(words, cues, lx, lexicon_mod, tier="PG"):
         idxs = [i for i, w in enumerate(words)
                 if float(w["end_cs"]) >= lo and float(w["start_cs"]) <= hi]
         anchors = _anchors(toks, words, idxs, lexicon_mod) if idxs else {}
+        taken = claimed.setdefault(cue.get("track"), set())
+        cue_words = [{"text": t} for t in toks]
         for k, t in enumerate(toks):
             hit = lx.match_any(t)
             if not hit:
@@ -270,26 +293,41 @@ def cross_reference(words, cues, lx, lexicon_mod, tier="PG"):
             cue_ref = {"track": cue.get("track"), "role": cue.get("role"),
                        "start_cs": cue["start_cs"], "end_cs": cue["end_cs"],
                        "text": clean(cue.get("text"))[:300]}
-            # Heard as this very word (the alignment paired them)?
             j = anchors.get(k)
+            if j is not None and j in taken:
+                j = None
             if j is None:
-                # Or heard as another form of the same entry nearby ("fuckin" against "fucking").
                 est = _estimate(k, cue, toks, anchors, words)[0]
-                same = [i for i in idxs if (lx.match(words[i].get("text")) or (None, None, None))[2] == base]
+                used = taken | set(v for kk, v in anchors.items() if kk != k)
+                same = [i for i in idxs
+                        if i not in used
+                        and float(words[i]["end_cs"]) - float(words[i]["start_cs"]) <= ANCHOR_MAX_CS
+                        and cue["start_cs"] - WINDOW_CS <= float(words[i]["start_cs"]) <= cue["end_cs"] + 50
+                        and (lx.match(words[i].get("text")) or (None, None, None))[2] == base]
                 if same:
                     j = min(same, key=lambda i: abs(float(words[i]["start_cs"]) - est))
             if j is not None:
+                taken.add(j)
                 corroborated.setdefault(j, cue_ref)
                 continue
             s, e, how = _estimate(k, cue, toks, anchors, words)
+            reverent = cat == "deity" and lexicon_mod.reverent_use(cue_words, k)
             read_only.append({"text": t, "base": base, "category": cat, "severity": int(sev),
                               "start_cs": round(s, 1), "end_cs": round(e, 1), "how": how,
+                              "reverent": bool(reverent),
                               "censored": bool(len(hit) > 3 and hit[3]), "cue": cue_ref})
-    # The same line on two tracks is one word.
+    # The same line on two TRACKS is one word; two utterances on one track are two (the first version
+    # collapsed a word said twice in one line). Each hit pairs with at most one hit from another track,
+    # compared against every kept hit nearby, so a different word in between cannot defeat it.
     read_only.sort(key=lambda h: h["start_cs"])
-    kept = []
+    kept, paired = [], set()
     for h in read_only:
-        if kept and kept[-1]["base"] == h["base"] and h["start_cs"] - kept[-1]["start_cs"] <= DEDUPE_CS:
+        mate = next((n for n, p in enumerate(kept)
+                     if n not in paired and p["base"] == h["base"]
+                     and p["cue"]["track"] != h["cue"]["track"]
+                     and abs(h["start_cs"] - p["start_cs"]) <= DEDUPE_CS), None)
+        if mate is not None:
+            paired.add(mate)
             continue
         kept.append(h)
     return {"corroborated": corroborated, "read_only": kept,
@@ -301,24 +339,37 @@ REFINE_PAD_CS = 100        # heard with a second either side of the cue
 REFINE_MAX = 60            # windows per film; beyond this the estimates stand
 
 
-def refine(read_only, wav, work_prefix, lx, transcribe, abort=None, limit=REFINE_MAX):
+def refine(read_only, wav, work_prefix, lx, transcribe, abort=None, limit=REFINE_MAX, on_progress=None):
     """Pin down each word read but not heard by hearing its cue again — a few seconds of the film's
     WAV, primed with the cue's own text, with the decoder's context reset. When the re-hearing carries
-    the same lexicon entry, the hit takes that word's DTW timing (the same timing every other mute is
-    cut from) and is marked `refined`; otherwise its estimate stands and it goes to review as such.
-    One window per cue, shared by every hit in it. Mutates and returns `read_only`."""
+    the same lexicon entry WITH A WORD'S TIMING, the hit takes it and is marked `refined`; otherwise its
+    estimate stands. `reheard` records whether the re-hearing ran at all, so the card never claims a
+    second listen that did not happen. One window per cue, shared by every hit in it. Mutates and
+    returns `read_only`."""
     by_cue = {}
     for h in read_only:
         c = h["cue"]
         by_cue.setdefault((c["start_cs"], c["end_cs"], c["text"]), []).append(h)
-    for n, ((a, b, text), hits) in enumerate(sorted(by_cue.items())[:limit]):
+    items = sorted(by_cue.items())
+    for n, ((a, b, text), hits) in enumerate(items[:limit]):
         if abort is not None and abort.is_set():
             break
-        got, _why = transcribe(wav, a - REFINE_PAD_CS, b + REFINE_PAD_CS,
+        win_lo = a - REFINE_PAD_CS
+        got, _why = transcribe(wav, win_lo, b + REFINE_PAD_CS,
                                "%s.cue%03d" % (work_prefix, n), prompt=text, max_context=0, abort=abort)
+        if on_progress:
+            on_progress(n + 1, min(len(items), limit))
         for h in hits:
+            h["reheard"] = got is not None
+            # A MEASUREMENT ONLY (review 2026-10-07): trusted when its timing is a word's — no longer than
+            # an anchor may be, inside the cue give or take its loose edges, and not starting on the
+            # window's first sample (a window's first word always does: an artefact of words_from_tokens
+            # that once stretched a mute a second before its line and called it measured).
             same = [w for w in (got or [])
-                    if (lx.match_any(w.get("text")) or (None, None, None))[2] == h["base"]]
+                    if (lx.match_any(w.get("text")) or (None, None, None))[2] == h["base"]
+                    and float(w["end_cs"]) - float(w["start_cs"]) <= ANCHOR_MAX_CS
+                    and a - 50 <= float(w["start_cs"]) <= b + 50
+                    and float(w["start_cs"]) > win_lo + 1]
             if same:
                 w = min(same, key=lambda x: abs(float(x["start_cs"]) - h["start_cs"]))
                 h["start_cs"], h["end_cs"] = round(float(w["start_cs"]), 1), round(float(w["end_cs"]), 1)
@@ -331,8 +382,7 @@ def refine(read_only, wav, work_prefix, lx, transcribe, abort=None, limit=REFINE
 
 
 def corroborates(seg_text, seg_from_cs, seg_to_cs, cues, lexicon_mod, need=0.6):
-    """PURE. Does a subtitle cue overlapping this transcript segment say the same thing? Used to KEEP a
-    segment the loop filter would drop: a repeated line the subtitles also carry was really said."""
+    """PURE. Does a subtitle cue overlapping this transcript segment say the same thing?"""
     seg = [lexicon_mod.normalize(t) for t in tokens(seg_text)]
     seg = [t for t in seg if t]
     if not seg:
@@ -347,10 +397,57 @@ def corroborates(seg_text, seg_from_cs, seg_to_cs, cues, lexicon_mod, need=0.6):
     return False
 
 
+def make_keep(cues, lexicon_mod):
+    """A loop-filter `keep` predicate (asr.drop_hallucinated_loops) under which each cue rescues AT
+    MOST ONE copy (review 2026-10-07: a line Whisper looped right after it was said sits inside its
+    cue's loose window several times, every copy passed, and the duplicates merged into one over-long
+    mute). Stateful: a cue that rescued a copy is spent."""
+    spent = set()
+
+    def seg_cs(seg, end=False):
+        v = ((seg or {}).get("offsets") or {}).get("to" if end else "from")
+        return float(v) / 10.0 if v is not None else 0.0
+
+    def keep(seg):
+        lo, hi = seg_cs(seg), seg_cs(seg, end=True)
+        for n, c in enumerate(cues or []):
+            if n not in spent and corroborates(seg.get("text"), lo, hi, [c], lexicon_mod):
+                spent.add(n)
+                return True
+        return False
+    return keep
+
+
+def cue_words(cues):
+    """PURE. A stand-in transcript from ONE track's cues (a full track if there is one), each word timed
+    by its position in its cue — for a film whose transcription failed, so the innuendo read is still
+    possible (review 2026-10-07: such a film reached review with subtitle cards and no transcript at
+    all, and the gate let it through unread). Every word says it came from the subtitles."""
+    if not cues:
+        return []
+    tracks = {}
+    for c in cues:
+        tracks.setdefault(c.get("track"), []).append(c)
+    full = sorted(t for t, cs in tracks.items() if all(c.get("role") != "sdh" for c in cs))
+    pick = tracks[(full or sorted(tracks, key=str))[0]]
+    out = []
+    for c in sorted(pick, key=lambda c: c["start_cs"]):
+        toks = tokens(clean(c.get("text")))
+        if not toks:
+            continue
+        end = c["end_cs"] if c.get("end_cs") is not None else c["start_cs"] + 300
+        span = max(1.0, float(end) - float(c["start_cs"]))
+        for k, t in enumerate(toks):
+            st = float(c["start_cs"]) + span * k / len(toks)
+            out.append({"text": t, "start_cs": round(st, 1), "end_cs": round(st + span / len(toks), 1),
+                        "prob": 0.0, "from_subtitles": True})
+    return out
+
+
 def flagged_with_sources(words, xref, lx, tier="PG"):
     """PURE. lexicon.flagged() rows for the HEARD words — each marked heard-and-read when a cue agreed —
     plus a row for every word READ but not heard, ready for moments.language_moments. A read-only row
-    has index None and a word built from the hit: its refined (or estimated) times, and the cue."""
+    has index None, carries `unheard`, and keeps the reverent reading the heard path would have made."""
     corr = (xref or {}).get("corroborated") or {}
     out = []
     for row in lx.flagged(words, tier):
@@ -362,12 +459,15 @@ def flagged_with_sources(words, xref, lx, tier="PG"):
         out.append((i, w) + tuple(row[2:]))
     for h in (xref or {}).get("read_only") or []:
         refined = bool(h.get("refined"))
+        # CONFIDENCE is whisper's own probability when the word was heard again, and 0 otherwise —
+        # never an invented number (review 2026-10-07).
         w = {"text": h["text"], "start_cs": h["start_cs"], "end_cs": h["end_cs"],
-             "prob": float(h.get("prob") or (0.5 if refined else 0.3)),
-             "sources": ["subtitle"],
-             "subtitle": dict(h["cue"], how=h.get("how"), refined=refined,
+             "prob": float(h.get("prob") or 0.0) if refined else 0.0,
+             "sources": ["subtitle"], "unheard": True,
+             "subtitle": dict(h["cue"], how=h.get("how"), refined=refined, reheard=h.get("reheard"),
                               censored=bool(h.get("censored")), agreed=False)}
-        out.append((None, w, h["category"], int(h["severity"])))
+        row = (None, w, h["category"], int(h["severity"]))
+        out.append(row + (True,) if h.get("reverent") else row)
     return out
 
 
@@ -416,8 +516,12 @@ def read_all(source, streams, work_dir, ffmpeg, ocr, custom_words=None, run=None
             entry["skipped"] = "extraction failed: %s" % ((r.stderr or "").strip().splitlines()[-1:] or ["?"])[0][:200]
             continue
         if t["kind"] == "text":
-            with open(out, encoding="utf-8", errors="replace") as f:
-                got = parse_srt(f.read())
+            try:
+                with open(out, encoding="utf-8", errors="replace") as f:
+                    got = parse_srt(f.read())
+            except Exception as e:  # noqa: BLE001
+                entry["skipped"] = "unreadable: %s" % e
+                continue
             for c in got:
                 c.update(track=name, role=t["role"])
             cues += got
@@ -425,8 +529,8 @@ def read_all(source, streams, work_dir, ffmpeg, ocr, custom_words=None, run=None
         else:
             try:
                 m = pgs.write_cues(out, os.path.join(sdir, name), name)
-            except (OSError, ValueError) as e:
-                entry["skipped"] = "PGS unreadable: %s" % e
+            except Exception as e:  # noqa: BLE001 — one bad track is skipped, never the scan
+                entry["skipped"] = "PGS unreadable: %s: %s" % (type(e).__name__, e)
                 continue
             mpath = os.path.join(sdir, name + ".manifest.json")
             save_json(mpath, m)

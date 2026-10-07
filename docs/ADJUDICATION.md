@@ -166,7 +166,17 @@ Every field is there because a verdict from a picture alone gets it wrong someti
   deliberately cannot suppress anything. Your eyes beat it.
 - **`suggested_decision`** — what the card opens showing. A suggestion, not a recommendation from
   anybody who looked.
-- **`text`** — for a language moment, the transcribed word or phrase.
+- **`text`** — for a language moment, the transcribed word or phrase — or, when the word was only
+  READ in the subtitles (below), the subtitle's own spelling, which may be censored ("f***").
+- **`sources`** — for a language moment, where the word came from: `["asr"]` heard in the transcript
+  only; `["asr", "subtitle"]` heard AND read in the subtitles at that moment (corroborated);
+  `["subtitle"]` read in the subtitles but never heard by the transcript. A merged card can mix them;
+  `unheard` counts its read-only words.
+- **`subtitle`** — the subtitle line the word was read in (`text`, times) and, for a read-only word,
+  how it was placed: `refined: true` means that line's few seconds were heard again and the word found
+  there, so the mute sits on it; `reheard: true` with `refined: false` means it was heard again and the
+  word not found; `reheard` false or absent means it was never heard again. A read-only word's
+  `confidence` is whisper's probability from that second hearing, or 0 — not a detector score.
 
 ## Language moments
 
@@ -178,6 +188,13 @@ plausible and the category fits the tier. Two specific cases:
   exclamatory one ("God damn it") is `mute`.
 - **The transcription may be wrong.** If the flagged word is implausible in context, say
   `doesnt_count` and give the reason. Muting a word nobody said costs a hole in the dialogue.
+
+- **A word READ but not heard** (`sources: ["subtitle"]`). The subtitles are a second, independent
+  record of the dialogue, and the transcript is known to miss words — that is why this card exists.
+  `get_transcript` will usually NOT show the word: that absence is expected and is not evidence
+  against it. Judge it from the subtitle line (`subtitle.text`) and the transcript around it: mute it
+  when the line reads as dialogue that was spoken, and say `unsure` rather than `doesnt_count` when you
+  cannot tell — Adam can listen; you cannot.
 
 Slurs are severity 5 and muted at every tier. Do not second-guess that one.
 

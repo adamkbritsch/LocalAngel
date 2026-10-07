@@ -60,7 +60,9 @@ def load_words(work_dir):
             doc = json.load(f)
     except (OSError, ValueError) as e:
         return None, "unreadable transcript: %s" % e
-    words, _dropped = asr.words_from_doc(doc)
+    # A film scanned before words.json existed keeps the loop rule it was scanned with, so the word
+    # indices its innuendo mutes stored still name the same words (asr.legacy_words_from_doc).
+    words, _dropped = asr.legacy_words_from_doc(doc)
     if not words:
         return None, "the transcript carries no timed words"
     return words, "%d word(s)" % len(words)

@@ -33,10 +33,10 @@ SCHEMA_VERSION = 1
 # core count is already competing hard enough that the number means nothing.
 CONTENDED_LOAD = 21.0
 
-STAGES = ("download", "extract", "asr", "detect", "group", "assets", "upload",
+STAGES = ("download", "extract", "asr", "subtitles", "detect", "group", "assets", "upload",
           "review", "pass2_download", "tracks", "render", "mux", "verify", "pass2_upload")
 
-PASS1_STAGES = ("download", "extract", "asr", "detect", "group", "assets", "upload")
+PASS1_STAGES = ("download", "extract", "asr", "subtitles", "detect", "group", "assets", "upload")
 PASS2_STAGES = ("pass2_download", "tracks", "render", "mux", "verify", "pass2_upload")
 
 
@@ -257,7 +257,7 @@ def format_report(run, clean_only=False):
 # reader following a log, and this module names them for a row in a table, and the two drifting
 # apart silently would drop a stage from every report without failing anything.
 REPORT_STAGES = {
-    "extract": "extract", "structure": "extract", "asr": "asr", "subtitles": "asr", "detect": "detect",
+    "extract": "extract", "structure": "extract", "asr": "asr", "subtitles": "subtitles", "detect": "detect",
     "audio_events": "detect", "probes": "detect", "veto": "detect", "assets": "assets",
     "download": "download", "upload": "upload",
     "tracks": "tracks", "render": "render", "mux": "mux", "verify": "verify",

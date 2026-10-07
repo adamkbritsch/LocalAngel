@@ -104,6 +104,9 @@ struct SubtitleRefDTO: Decodable {
     var end_cs: Double?
     var how: String?
     var refined: Bool?
+    /// True: the line was played again (refined says whether the word was found). False or absent:
+    /// it never was — no audio, the window limit, or whisper failed — so the card must not claim it.
+    var reheard: Bool?
     var censored: Bool?
     var agreed: Bool?
 }
@@ -126,6 +129,8 @@ struct MomentDTO: Decodable, Identifiable {
     var text: String?
     var also: [String]?
     var subtitle: SubtitleRefDTO?
+    /// Words of this (possibly merged) moment that were READ in the subtitles but never heard.
+    var unheard: Int?
     var shot_extended: Bool?
     var review_assets: ReviewAssetsDTO?
     /// The representative box, normalised against the ACTIVE picture area, as [x, y, w, h].
@@ -142,9 +147,17 @@ struct MomentDTO: Decodable, Identifiable {
 
     var identity: String { id ?? "\(start_frame ?? 0)-\(label ?? "?")" }
     var isLanguage: Bool { category == "language" }
-    /// Heard (transcript), read (subtitles), or both — for a language moment.
+    /// Heard (transcript), read (subtitles), or both — only for LEXICON language moments: an innuendo
+    /// mute or a hand-added moment (sources "me"/"ai") is neither, and must not wear either label
+    /// (review 2026-10-07: every innuendo row showed the subtitles-only marker).
+    var isLexiconLanguage: Bool {
+        isLanguage && (sources ?? ["asr"]).contains { $0 == "asr" || $0 == "subtitle" }
+    }
     var heard: Bool { (sources ?? ["asr"]).contains("asr") }
     var read: Bool { (sources ?? []).contains("subtitle") }
+    /// Any part of this card is a subtitle reading the transcript never heard — the one language card
+    /// worth a listen, even when merged with a heard neighbour.
+    var readOnlyPart: Bool { isLexiconLanguage && ((unheard ?? 0) > 0 || (read && !heard)) }
     var isDecided: Bool { (decision ?? "pending") != "pending" }
 }
 

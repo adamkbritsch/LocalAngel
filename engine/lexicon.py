@@ -225,21 +225,34 @@ class Lexicon(object):
         return self.index.get(n)
 
     def match_censored(self, word):
-        """PURE-ish. (category, severity, base, True) for a CENSORED spelling — "f***", "sh*t",
-        "m*****f*****" — or None. Subtitles censor; the transcript never does, so without this a cue
-        that prints "f***" proves nothing and the cross-check could not see the word it marks.
+        """PURE-ish. (category, severity, base, True) for a CENSORED spelling — "f***", "sh*t", "f###",
+        "f--k", "f\u2014" — or None. Subtitles censor; the transcript never does, so without this a cue
+        that prints a masked word proves nothing and the cross-check could not see the word it marks.
 
-        Each mask character stands for exactly one letter and the visible letters must match in
-        place. Of the forms that fit, a SLUR wins only when nothing else fits: "f***" fits a slur as
+        "*", "#", "@", "$", "%" and each hyphen of a run of two or more stand for one letter; an em dash
+        stands for one or more. A single hyphen is just a hyphen ("all-right"). A mask at the END is
+        only read as one after at most two visible letters — "I was--" is a line breaking off, "f--"
+        is a word. Of the forms that fit, a SLUR wins only when nothing else fits: "f***" fits a slur as
         well as the word it nearly always is, and reading it as the slur would mute it at every tier
-        on a guess. Otherwise the most severe fit wins (it was censored because it is offensive). At
-        least one real letter is required — "****" alone could be anything."""
+        on a guess. Otherwise the most severe fit wins. At least one real letter is required."""
         w = (word or "").lower().strip("'\u2019")
-        if not _MASK.search(w) or not any(ch.isalpha() for ch in w):
+        if not (_MASK.search(w) or re.search(r"-{2,}|\u2014", w)) or not any(ch.isalpha() for ch in w):
             return None
-        rx = re.compile("^" + "".join("[a-z]" if _MASK.match(ch) else re.escape(ch) for ch in w) + "$")
-        fits = [hit for form, hit in self.index.items()
-                if len(form) == len(w) and rx.match(form) and form not in self.allow]
+        parts = re.findall(r"-{2,}|\u2014+|[*#@$%]|.", w)
+        if re.fullmatch(r"-{2,}|\u2014+", parts[-1]) and sum(ch.isalpha() for ch in w) > 2:
+            return None
+        rx_parts = []
+        for part in parts:
+            if part.startswith("--"):
+                rx_parts.append("[a-z]{%d}" % len(part))
+            elif part.startswith("\u2014"):
+                rx_parts.append("[a-z]+")
+            elif _MASK.fullmatch(part):
+                rx_parts.append("[a-z]")
+            else:
+                rx_parts.append(re.escape(part))
+        rx = re.compile("^" + "".join(rx_parts) + "$")
+        fits = [hit for form, hit in self.index.items() if rx.match(form) and form not in self.allow]
         if not fits:
             return None
         plain = [h for h in fits if h[0] != "slur"] or fits

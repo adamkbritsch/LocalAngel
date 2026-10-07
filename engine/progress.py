@@ -50,8 +50,20 @@ def migrate(p):
     have = {s["key"]: s for s in p.get("steps") or []}
     if all(k in have for k in KEYS):
         return p
-    p["steps"] = [have.get(k) or {"key": k, "title": t, "pass": ps, "status": "pending"}
-                  for k, t, ps in STEPS] + [s for s in p.get("steps") or [] if s["key"] not in KEYS]
+    steps = []
+    for n, (k, t, ps) in enumerate(STEPS):
+        if k in have:
+            steps.append(have[k])
+            continue
+        # A step that did not exist when this film's pass ran is SKIPPED, not pending, once a later step
+        # of that pass has started — otherwise it sits "still to come" forever between done steps
+        # (review 2026-10-07).
+        later = [have[k2] for k2, _t2, ps2 in STEPS[n + 1:] if ps2 == ps and k2 in have]
+        started = any(x.get("status") not in (None, "pending") for x in later)
+        steps.append({"key": k, "title": t, "pass": ps, "status": "skipped",
+                      "detail": "not part of this scan"} if started else
+                     {"key": k, "title": t, "pass": ps, "status": "pending"})
+    p["steps"] = steps + [s for s in p.get("steps") or [] if s["key"] not in KEYS]
     return p
 
 

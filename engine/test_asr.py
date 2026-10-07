@@ -149,10 +149,18 @@ class LoopRepairTests(unittest.TestCase):
     def test_a_loop_becomes_one_region_from_its_head_to_its_last_copy(self):
         doc = self._doc(["before"] + ["see you"] * 8 + ["after"])
         segs = doc["transcription"]
-        regions = asr.loop_regions(segs, asr.loop_copies(segs))
+        regions = asr.loop_regions(segs, asr.loop_clusters(segs))
         self.assertEqual(len(regions), 1)
         a, b = regions[0]
         self.assertTrue(a <= 300 and b >= 2700, regions)
+
+    def test_one_line_looping_twice_far_apart_is_two_regions_not_one(self):
+        """Review 2026-10-07: grouping by line alone spanned the real dialogue between two loops."""
+        texts = ["see you"] * 6 + ["line %d" % i for i in range(40)] + ["see you"] * 6
+        segs = self._doc(texts)["transcription"]
+        regions = asr.loop_regions(segs, asr.loop_clusters(segs))
+        self.assertEqual(len(regions), 2)
+        self.assertLess(regions[0][1], regions[1][0])
 
     def test_the_looped_stretch_is_replaced_by_what_is_heard_again(self):
         doc = self._doc(["before"] + ["see you"] * 8 + ["after"])

@@ -125,9 +125,6 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                         timing.frames_to_seconds(total_frames, rate) or 0.0,
                         rate, width, height, tb, dv_profile, tier)
     sm["media"]["total_frames"] = total_frames
-    # The video's container start, for anything that turns a time into a frame later without the
-    # source in hand (regroup's language rebuild, 2026-10-07).
-    sm["media"]["start_time"] = float(vs.get("start_time") or 0.0)
     # Through pass1_queued, not straight to pass1_running: the machine refuses
     # unscanned -> pass1_running, and set_state returns (ok, reason) rather than raising — so
     # ignoring it left the film in `unscanned` with a fully populated map (live-caught 2026-09-23).
@@ -279,17 +276,18 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     if raw_doc is not None:
         # Loops: drop the copies, KEEP a copy the subtitles carry at that moment, and hear every looped
         # stretch again with the decoder's context reset (asr.repair_loops).
-        keep = (lambda seg: subtitles.corroborates(seg.get("text"), asr._seg_cs(seg),
-                                                   asr._seg_cs(seg, end=True), cues, lexicon)) \
-            if cues else None
-        words, repair = asr.repair_loops(raw_doc, wav, os.path.join(out_dir, "subs", "repair"),
-                                         keep=keep, abort=abort)
+        keep = subtitles.make_keep(cues, lexicon) if cues else None
+        words, repair = asr.repair_loops(
+            raw_doc, wav, os.path.join(out_dir, "subs", "repair"), keep=keep, abort=abort,
+            on_region=lambda d, t: progress.progress("subtitles", d, t, "looped stretches re-heard"))
         if cancel.stopped(abort):
             return _cancelled()
         xref = subtitles.cross_reference(words, cues, lx, lexicon, tier)
         if xref["read_only"]:
             subtitles.refine(xref["read_only"], wav, os.path.join(out_dir, "subs", "refine"), lx,
-                             asr.transcribe_window, abort=abort)
+                             asr.transcribe_window, abort=abort,
+                             on_progress=lambda d, t: progress.progress("subtitles", d, t,
+                                                                         "subtitle lines heard again"))
         if cancel.stopped(abort):
             return _cancelled()
         language = {"words": words, "xref": xref, "repair": repair}
@@ -298,21 +296,27 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                              "xref": language["xref"], "repair": language["repair"]})
     if language["words"] is not None:
         flagged = subtitles.flagged_with_sources(language["words"], language["xref"], lx, tier)
-        lang = moments_mod.language_moments(flagged, rate, shot_list,
-                                            start_time=vs.get("start_time") or 0.0)
+        lang = moments_mod.language_moments(flagged, rate, shot_list)
         new_moments += lang
         # A transcript exists, so the review is not done until someone has read all of it for
         # innuendo (segmap.ready_for_pass2; user-dictated 2026-10-06).
         if language["words"]:
             sm["needs_transcript_review"] = True
     elif cues:
-        # NO TRANSCRIPT, BUT SUBTITLES: every listed word they carry still reaches review, placed by
-        # the subtitles alone, rather than the film arriving with no language review at all.
+        # NO TRANSCRIPT, BUT SUBTITLES: every listed word they carry still reaches review — heard again
+        # where the audio allows — and the subtitles stand in as the transcript, so the innuendo read is
+        # possible and still required (review 2026-10-07: such a film used to pass the gate unread).
         xref = subtitles.cross_reference([], cues, lx, lexicon, tier)
+        if xref["read_only"] and os.path.exists(wav):
+            subtitles.refine(xref["read_only"], wav, os.path.join(out_dir, "subs", "refine"), lx,
+                             asr.transcribe_window, abort=abort)
         flagged = subtitles.flagged_with_sources([], xref, lx, tier)
-        new_moments += moments_mod.language_moments(flagged, rate, shot_list,
-                                                    start_time=vs.get("start_time") or 0.0)
+        new_moments += moments_mod.language_moments(flagged, rate, shot_list)
         language["xref"] = xref
+        stand_in = subtitles.cue_words(cues)
+        if stand_in:
+            subtitles.save_json(os.path.join(out_dir, "words.json"), stand_in)
+            sm["needs_transcript_review"] = True
     st = (language["xref"] or {}).get("stats") or {}
     report["stages"]["subtitles"] = {"load_start": _load0, "load_end": batch.load_average(),
                                      "seconds": round(time.time() - t0, 1), "cues": len(cues),
@@ -321,7 +325,14 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     _say("subtitles: %d cue(s) from %d track(s); loops re-heard %s; heard-and-read %s, read-not-heard %s"
          % (len(cues), len(sub_report.get("tracks") or []),
             (language["repair"] or {}).get("reheard", 0), st.get("corroborated", 0), st.get("read_only", 0)))
-    if not cues:
+    # DONE WITH WHAT HAPPENED, not left at the OCR's 100% (review 2026-10-07); skipped only when there
+    # was truly nothing to do here.
+    rep_ = language["repair"] or {}
+    if cues or rep_.get("regions"):
+        progress.done("subtitles", "%d subtitle line(s); %d looped stretch(es) re-heard; %d heard and "
+                                   "read; %d read, not heard"
+                      % (len(cues), rep_.get("reheard", 0), st.get("corroborated", 0), st.get("read_only", 0)))
+    else:
         progress.skipped("subtitles", "no English subtitles to read" if not sub_report.get("tracks")
                          else "subtitles unreadable")
 

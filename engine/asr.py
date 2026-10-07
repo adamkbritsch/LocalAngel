@@ -102,22 +102,18 @@ def _seg_cs(seg, end=False):
     return float(v) / 10.0 if v is not None else 0.0
 
 
-def loop_copies(segs, max_repeats=MAX_SEGMENT_REPEATS):
-    """PURE. {segment index: loop key} for every segment that is a LOOP COPY: the second and later
-    members of a cluster of more than `max_repeats` identical segments, each close to the one before.
-    Four in a row is still dialogue (a chant, a name called across a room)."""
+def loop_clusters(segs, max_repeats=MAX_SEGMENT_REPEATS):
+    """PURE. [(key, [segment indices])] for every LOOP: more than `max_repeats` identical segments, each
+    within LOOP_GAP_SEGMENTS and LOOP_GAP_CS of the one before. The first index is the cluster's head
+    (kept); the rest are its copies. Four in a row is still dialogue (a chant, a name called across a
+    room). One line that loops twice minutes apart is TWO clusters (review 2026-10-07: grouping by line
+    alone made one region span the real dialogue between them, and re-heard it)."""
     by_key = {}
     for i, seg in enumerate(segs or []):
         k = _loop_key(seg.get("text"))
         if k:
             by_key.setdefault(k, []).append(i)
-    out = {}
-
-    def flush(cluster, key):
-        if len(cluster) > max_repeats:
-            for i in cluster[1:]:
-                out[i] = key
-
+    out = []
     for key, pos in by_key.items():
         cluster = [pos[0]]
         for i in pos[1:]:
@@ -127,10 +123,18 @@ def loop_copies(segs, max_repeats=MAX_SEGMENT_REPEATS):
             if near:
                 cluster.append(i)
             else:
-                flush(cluster, key)
+                if len(cluster) > max_repeats:
+                    out.append((key, cluster))
                 cluster = [i]
-        flush(cluster, key)
+        if len(cluster) > max_repeats:
+            out.append((key, cluster))
+    out.sort(key=lambda kc: kc[1][0])
     return out
+
+
+def loop_copies(segs, max_repeats=MAX_SEGMENT_REPEATS):
+    """PURE. {segment index: loop key} for every loop COPY (every cluster member but its head)."""
+    return {i: key for key, cluster in loop_clusters(segs, max_repeats) for i in cluster[1:]}
 
 
 def drop_hallucinated_loops(doc, max_repeats=MAX_SEGMENT_REPEATS, keep=None):
@@ -315,6 +319,24 @@ def transcribe(wav, out_prefix, model=DEFAULT_MODEL, whisper=WHISPER,
     return words_from_tokens(tokens), why
 
 
+def legacy_words_from_doc(doc, max_repeats=MAX_SEGMENT_REPEATS):
+    """(words, dropped) under the loop rule films were scanned with BEFORE 2026-10-07 — a line counted
+    across the whole film, every copy dropped. Kept for exactly one reason: an innuendo mute stores the
+    WORD INDICES it covered, and a film scanned before the new rule (no words.json) must keep reading
+    the same list, or its Transcript tab marks the wrong words (review 2026-10-07: only 58 of 4,391
+    indices named the same word in both lists on Drive)."""
+    segs = list((doc or {}).get("transcription") or [])
+    counts = {}
+    for seg in segs:
+        k = _loop_key(seg.get("text"))
+        if k:
+            counts[k] = counts.get(k, 0) + 1
+    kept = [seg for seg in segs if counts.get(_loop_key(seg.get("text")), 0) <= max_repeats]
+    out = dict(doc or {})
+    out["transcription"] = kept
+    return words_from_tokens(parse_tokens(out)), len(segs) - len(kept)
+
+
 def words_from_doc(doc, keep=None):
     """(words, dropped). Words from a whisper -ojf document with loop copies removed — THE way every
     reader turns a transcript into words (pass1, the Transcript tab, regroup), so they all agree on
@@ -334,26 +356,13 @@ LOOP_REGION_MERGE_CS = 500      # stretches this close are heard as one
 LOOP_REGION_MAX_CS = 60000      # longest single window handed to whisper (10 min)
 
 
-def loop_regions(segs, copies):
-    """PURE. [(start_cs, end_cs)] covering each loop cluster — from its kept first copy to its last
-    dropped copy — merged where they touch and split where longer than LOOP_REGION_MAX_CS."""
-    if not copies:
-        return []
-    keys = {}
-    for i, k in copies.items():
-        keys.setdefault(k, []).append(i)
+def loop_regions(segs, clusters):
+    """PURE. [(start_cs, end_cs)] covering each loop cluster from its head to its last copy, padded,
+    merged where they touch and split where longer than LOOP_REGION_MAX_CS."""
     spans = []
-    for k, idx in keys.items():
-        first = idx[0]
-        # the cluster's kept head is the nearest earlier segment with the same key
-        for j in range(first - 1, -1, -1):
-            if _loop_key(segs[j].get("text")) == k:
-                first = j
-                break
-            if first - j > LOOP_GAP_SEGMENTS:
-                break
-        spans.append((_seg_cs(segs[first]) - LOOP_REGION_PAD_CS,
-                      _seg_cs(segs[max(idx)], end=True) + LOOP_REGION_PAD_CS))
+    for _key, cluster in clusters or []:
+        spans.append((_seg_cs(segs[cluster[0]]) - LOOP_REGION_PAD_CS,
+                      _seg_cs(segs[cluster[-1]], end=True) + LOOP_REGION_PAD_CS))
     spans.sort()
     merged = []
     for a, b in spans:
@@ -377,15 +386,15 @@ def _mid(w):
 
 def repair_loops(doc, wav, work_prefix, keep=None, transcribe=None, abort=None, on_region=None):
     """(words, report). The transcript's words with every looped stretch heard again (see
-    LOOP_REGION_PAD_CS). A stretch whose re-hearing fails keeps the filtered words it had, so a failure
-    here can only leave things as they were. `transcribe` is injectable for tests."""
+    LOOP_REGION_PAD_CS). Regions come from the loop clusters BEFORE `keep` rescues any copy, so a copy
+    the subtitles vouched for is re-heard with the rest of its stretch rather than left to merge with
+    the head into one long mute (review 2026-10-07); `keep` only matters where a re-hearing fails, and
+    then the filtered words — with the rescued copies — stand. `transcribe` is injectable for tests."""
     transcribe = transcribe or transcribe_window
     segs = list((doc or {}).get("transcription") or [])
-    copies = loop_copies(segs)
-    if keep is not None:
-        copies = {i: k for i, k in copies.items() if not keep(segs[i])}
+    clusters = loop_clusters(segs)
     words, dropped = words_from_doc(doc, keep=keep)
-    regions = loop_regions(segs, copies)
+    regions = loop_regions(segs, clusters)
     report = {"dropped": dropped, "regions": len(regions), "reheard": 0, "failed": 0,
               "words_before": len(words), "seconds": 0.0}
     if not regions:
@@ -461,6 +470,9 @@ def transcribe_window(wav, start_cs, end_cs, work_prefix, prompt=None, model=DEF
             doc = json.load(f)
     except (OSError, ValueError) as e:
         return None, "window json unreadable: %s" % e
+    # THE SAME LOOP FILTER as the full transcript (review 2026-10-07): a re-hearing over music can loop
+    # again, and its copies went straight into the film's words as "heard".
+    doc, dropped, _phrases = drop_hallucinated_loops(doc)
     tokens = parse_tokens(doc)
     ok, why = require_dtw(tokens)
     if not ok:
@@ -469,7 +481,7 @@ def transcribe_window(wav, start_cs, end_cs, work_prefix, prompt=None, model=DEF
     for w in words:
         w["start_cs"] = float(w["start_cs"]) + offset
         w["end_cs"] = float(w["end_cs"]) + offset
-    return words, "%d word(s)" % len(words)
+    return words, "%d word(s)%s" % (len(words), ("; dropped %d looped" % dropped) if dropped else "")
 
 
 def merge_spans(spans, gap_cs=0.0):

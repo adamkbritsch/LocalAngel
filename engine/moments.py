@@ -318,16 +318,21 @@ def apply_veto(moments, veto_by_frame, threshold=VETO_THRESHOLD):
     return moments
 
 
-def language_moments(flagged, rate, shots, stride=1, start_time=0.0):
+def language_moments(flagged, rate, shots, stride=1):
     """PURE. Lexicon hits -> language moments, one per flagged word.
 
     Language is not localised in space, so these carry no boxes and default to `mute`. They are
     NOT shot-propagated: a word occupies its own span and nothing is gained by widening it to a cut.
 
     A word may carry `sources` (["asr"], ["asr", "subtitle"] — heard and read — or ["subtitle"] — read,
-    not heard) and `subtitle` (the cue it was read in); both ride onto the moment (2026-10-07,
-    subtitle cross-check). `start_time` is the VIDEO stream's container start: every other frame in a
-    scan is on the picture clock, and language never got the correction (found 2026-10-07)."""
+    not heard), `unheard` and `subtitle` (the cue it was read in); they ride onto the moment (2026-10-07,
+    subtitle cross-check).
+
+    THE AUDIO CLOCK, deliberately — no video start_time. A first version subtracted it, "correcting"
+    language onto the picture clock; review caught that pass2.mute_spans turns these frames back into
+    seconds as frame/rate on the AUDIO filter's clock and never adds it back, so every mute would have
+    landed early by the video's start offset. Words, cues and mutes all live on the clock of pass1's
+    WAV (the input's start), and frames here are just that clock counted in frames."""
     import asr
     import shots as shots_mod
     out = []
@@ -337,7 +342,7 @@ def language_moments(flagged, rate, shots, stride=1, start_time=0.0):
         _i, word, cat, sev = row[0], row[1], row[2], row[3]
         reverent = bool(row[4]) if len(row) > 4 else False
         lo_cs, hi_cs = asr.mute_span_cs(word)
-        frames = asr.spans_to_frames([(lo_cs, hi_cs)], rate, start_time or 0.0)
+        frames = asr.spans_to_frames([(lo_cs, hi_cs)], rate)
         if not frames:
             continue
         a, b = frames[0]
@@ -351,6 +356,9 @@ def language_moments(flagged, rate, shots, stride=1, start_time=0.0):
             "confidence": float(word.get("prob") or 0.0),
             "bucket": "review",
             "sources": list(word.get("sources") or ["asr"]),
+            # How many words of this moment were READ but never heard — kept through merges so a card
+            # that is partly a subtitle estimate still says so (review 2026-10-07).
+            "unheard": 1 if word.get("unheard") else 0,
             "subtitle": word.get("subtitle"),
             "coarse_boxes": [],
             # A reverent "God bless you" still becomes a card, because the two-word window rule is
@@ -402,7 +410,12 @@ def merge_overlapping_language(ms):
             prev["text"] = ("%s %s" % (prev.get("text") or "", m.get("text") or "")).strip()
             prev["merged"] = int(prev.get("merged") or 1) + 1
             prev["sources"] = sorted(set(prev.get("sources") or []) | set(m.get("sources") or []))
-            prev["subtitle"] = prev.get("subtitle") or m.get("subtitle")
+            prev["unheard"] = int(prev.get("unheard") or 0) + int(m.get("unheard") or 0)
+            # The read-only part's cue wins: it is the one the reviewer must be warned about.
+            if m.get("unheard") and m.get("subtitle"):
+                prev["subtitle"] = m.get("subtitle")
+            else:
+                prev["subtitle"] = prev.get("subtitle") or m.get("subtitle")
             continue
         out.append(dict(m))
     return out

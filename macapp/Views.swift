@@ -410,7 +410,7 @@ private struct MomentRow: View {
                     if moment.shot_extended == true {
                         Image(systemName: "arrow.left.and.right").font(.system(size: 8))
                     }
-                    if moment.isLanguage && !moment.heard {
+                    if moment.readOnlyPart {
                         // Read in the subtitles, never heard: the one language row worth a listen.
                         Image(systemName: "captions.bubble").font(.system(size: 8))
                             .help("In the subtitles, not in the transcript")
@@ -480,10 +480,12 @@ private struct FocusedMoment: View {
                     .font(.system(size: 12)).foregroundStyle(DS.steel)
                     .multilineTextAlignment(.center).lineLimit(3)
                     .padding(.horizontal, 20)
-                if !m.heard {
+                if m.readOnlyPart {
                     Text(sub.refined == true
                          ? "Not in the transcript. Heard when that line was played again, so the mute is placed on the word."
-                         : "Not in the transcript and not heard on a second listen: placed \(sub.how ?? "from the subtitle"). Listen before deciding.")
+                         : (sub.reheard == true
+                            ? "Not in the transcript, and not found when the line was played again: placed \(sub.how ?? "from the subtitle"). Listen before deciding."
+                            : "Not in the transcript: placed \(sub.how ?? "from the subtitle"). The line was not played again. Listen before deciding."))
                         .font(.system(size: 10)).foregroundStyle(DS.steelDim)
                         .multilineTextAlignment(.center).padding(.horizontal, 24)
                 }
@@ -499,10 +501,11 @@ private struct FocusedMoment: View {
             Pill(systemImage: "tag", text: m.label ?? "—")
             Pill(systemImage: "gauge.medium", text: "sev \(m.severity ?? 0)")
             Pill(systemImage: "percent", text: String(format: "%.2f", m.confidence ?? 0))
-            if m.isLanguage {
+            if m.isLexiconLanguage {
                 // Heard, read, or both: brightness and glyph, never hue.
-                Pill(systemImage: m.read ? (m.heard ? "checkmark.bubble" : "captions.bubble") : "waveform",
-                     text: m.read ? (m.heard ? "heard + subtitles" : "subtitles only") : "heard only")
+                Pill(systemImage: m.readOnlyPart ? "captions.bubble" : (m.read ? "checkmark.bubble" : "waveform"),
+                     text: m.readOnlyPart ? (m.heard ? "partly subtitles only" : "subtitles only")
+                         : (m.read ? "heard + subtitles" : "heard only"))
             }
             if m.shot_extended == true { Pill(systemImage: "arrow.left.and.right", text: "whole shot") }
             Text("\(Timecode.label(m.start_frame ?? 0, num: num, den: den)) – \(Timecode.label(m.end_frame ?? 0, num: num, den: den))")

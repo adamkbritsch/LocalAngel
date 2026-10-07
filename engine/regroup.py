@@ -138,7 +138,8 @@ def rederive_language(sm, work_dir, tier=None):
         except (OSError, ValueError):
             words = None
     if not words:
-        words, dropped = asr.words_from_doc(doc)
+        # Scanned before words.json: the old loop rule, the list its Transcript tab still reads.
+        words, dropped = asr.legacy_words_from_doc(doc)
     if not words:
         return None, "the transcript carries no timed words"
     lx, lwhy = lexicon.load(os.path.expanduser("~/.expurgate/lexicon.json"))
@@ -154,8 +155,7 @@ def rederive_language(sm, work_dir, tier=None):
     flagged = subtitles.flagged_with_sources(words, xref, lx, use_tier)
     shots = [tuple(x) for x in (sm.get("shots") or [])] or [(0, int(media.get("total_frames") or 1))]
     out = [segmap.shape_moment(None, m)
-           for m in sorted(moments_mod.language_moments(flagged, rate, shots,
-                                                       start_time=media.get("start_time") or 0.0),
+           for m in sorted(moments_mod.language_moments(flagged, rate, shots),
                            key=lambda x: x["start_frame"])]
     why = ("%d word(s), %d flagged, %d moment(s); lexicon %s" % (len(words), len(flagged), len(out), lwhy))
     if dropped:
