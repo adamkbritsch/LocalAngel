@@ -47,6 +47,7 @@ import maskqc
 import masks
 import pairing
 import probe
+import progress
 import procs
 import render
 import segmap
@@ -805,9 +806,11 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
 
     t0, _load0 = time.time(), batch.load_average()
     seg_paths = []
+    progress.step("render", total=len(plan), unit="segments")
     for i, (kind, a, b) in enumerate(plan):
         if cancel.stopped(abort):
             return None, {"error": cancel.REASON, "cancelled": True}
+        progress.progress("render", i, len(plan), "segments")
         seg_hevc = os.path.join(segdir, "seg%04d.hevc" % i)
         seg_paths.append(seg_hevc)
         if os.path.exists(seg_hevc) and render.hevc_frame_count(seg_hevc) == b - a:
@@ -972,6 +975,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # It probes control points outside each box as well as inside, so a render that blacked out the
     # whole frame cannot pass by covering everything, and it fails on an unreadable probe rather
     # than skipping it. Like every other gate here it ships nothing on failure.
+    progress.step("qc")
     mok, mreport = maskqc.check(out_path, sm, tracks=track_list)
     report["mask_qc"] = mreport
     if not mok:
@@ -1021,11 +1025,16 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         import streamgate
         # Not while Plex is streaming (streamgate): a filtered edition is tens of gigabytes.
         if not streamgate.wait_for_no_stream(
-                abort=abort, on_wait=lambda why, waited: _say("upload waiting: %s (%d min)"
-                                                              % (why, waited // 60))):
+                abort=abort, on_wait=lambda why, waited: (progress.waiting(why),
+                                                          _say("upload waiting: %s (%d min)"
+                                                               % (why, waited // 60)))):
             return None, {"error": cancel.REASON, "cancelled": True, "output": out_path}
         t0, _load0 = time.time(), batch.load_average()
-        ok, remote, uwhy = transfer.upload(out_path, upload_to)
+        progress.step("upload", unit="bytes")
+        ok, remote, uwhy = transfer.upload(
+            out_path, upload_to, on_progress=lambda d, t: progress.progress("upload", d, t, "bytes"))
+        if ok:
+            progress.done("upload")
         if not ok:
             return None, {"error": "upload failed: %s" % uwhy, "output": out_path}
         report["stages"]["upload"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1), "remote": remote,

@@ -335,6 +335,11 @@ final class AppStore: ObservableObject {
     /// setting: the same source can legitimately yield a G and a PG-13 edition.
     var automation: AutomationDTO { state.automation ?? AutomationDTO() }
     var isRunning: Bool { automation.running == true }
+    /// Activated: running and not asked to stop. After Deactivate the runner can still be finishing
+    /// a step, which is `isRunning && !isArmed` and is drawn as Stopping.
+    var isArmed: Bool { automation.enabled ?? isRunning }
+    /// Visionary is actually yielding to us right now.
+    var visionaryPaused: Bool { isRunning && automation.current != nil && (automation.lease?.held ?? false) }
 
     /// Arm or disarm the supervisor. Arming STARTS it; disarming signals it and it finishes the
     /// unit of work it is on rather than being killed mid-render — the same courtesy Visionary's
@@ -401,7 +406,24 @@ final class AppStore: ObservableObject {
     /// to say the state the app is in the first time anyone uses it.
     var selectedFilm: FilmDTO? {
         let q = state.queue ?? []
+        if let k = focusKey, let f = q.first(where: { $0.key == k }) { return f }
         return q.first { $0.fingerprint != nil && $0.fingerprint == state.selected } ?? q.first
+    }
+
+    /// The sidebar's selection, kept HERE rather than only on the engine: an unscanned film has no
+    /// fingerprint to post, and it still has a pipeline worth watching.
+    @Published var focusKey: String?
+
+    /// The moments on screen belong to the engine's selected map; a focused film that is not that
+    /// map (unscanned, or the select is still in flight) has none to show yet.
+    var reviewMatchesFocus: Bool {
+        guard let f = selectedFilm, let fp = f.fingerprint else { return false }
+        return fp == state.selected
+    }
+
+    func choose(_ film: FilmDTO) async {
+        focusKey = film.key
+        if film.fingerprint != nil, film.fingerprint != state.selected { await select(film) }
     }
 
     /// The moment under the cursor on the active tab, or nil.

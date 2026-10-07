@@ -139,6 +139,57 @@ class Pass1Tests(Harness):
         self.assertEqual(kinds, ["take", "release"])
 
 
+class PipelineRecordTests(Harness):
+    def test_a_scan_leaves_a_live_record_the_app_can_draw(self):
+        """2026-10-06, "I want to see what's happening": the step a film reached and how long each
+        took are kept on disk beside the work list, not only in an event log."""
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup()
+        s.tick()
+        p = s.pipeline_for("/Media/a.mkv")
+        steps = dict((x["key"], x["status"]) for x in p["steps"])
+        self.assertEqual(steps["download"], "done")
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "pipelines.json")))
+
+    def test_a_failed_scan_is_recorded_on_the_film(self):
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup(scan=lambda l, t, abort=None: (None, {"error": "worker exited 1"}))
+        s.tick()
+        self.assertIn("worker exited 1", s.pipeline_for("/Media/a.mkv")["error"]["message"])
+
+
+class DisarmTests(Harness):
+    def test_deactivate_gives_the_lease_back_before_the_pass_ends(self):
+        """Visionary yields only while Expurgate is activated (user-dictated 2026-10-06); a pass
+        that runs on after Deactivate must not hold it off."""
+        seen = {}
+
+        def scan(local, tier, abort=None):
+            seen["armed_before"] = s.armed()
+            s.disarm()
+            seen["leases_at_disarm"] = [k for k, _w in self.leases]
+            return None, {"error": "stopped"}
+
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup(scan=scan, lease_renew_seconds=60)
+        s._thread = type("T", (), {"is_alive": lambda self: True})()
+        s.tick()
+        self.assertTrue(seen["armed_before"])
+        self.assertEqual(seen["leases_at_disarm"], ["take", "release"])
+        self.assertFalse(s.armed())
+
+    def test_a_disarmed_supervisor_takes_no_new_lease(self):
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup(scan=lambda l, t, abort=None: (None, {"error": "boom"}))
+        s.disarm()
+        s.tick()
+        self.assertNotIn("take", [k for k, _w in self.leases])
+
+
 class Pass2Tests(Harness):
     def _ready_map(self, fp="f1"):
         m = {"id": "m0", "category": "nudity", "label": "X", "start_frame": 10, "end_frame": 20,

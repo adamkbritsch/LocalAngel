@@ -1,0 +1,274 @@
+"""Each film's live pipeline record: which step it is on, how far along, why it is waiting, what broke.
+
+User-dictated 2026-10-06: "I want to see what's happening". Until this module the only live signal
+was a 25-line event log and the film's coarse state; every stage of a scan printed its progress to a
+log nobody sees, and a film waiting on a Plex stream or a dead NAS looked exactly like a film that
+had stalled. This is the record the app draws its timeline from.
+
+Two halves:
+  - PURE functions over a pipeline dict (`new`, `begin`, `tick`, `finish`, `fail`, `wait`, ...), so
+    the shape is tested without a supervisor or a clock;
+  - an ACTIVE handle (`activate` / `step` / `progress` / `done` / `waiting` / `failed`) that the
+    supervisor points at the film it is working on, so pass1, pass2, the downloader and the stream
+    gate can report without a new argument threaded through every signature. One supervisor works
+    one film at a time, so one active pipeline is the whole truth.
+"""
+
+import threading
+import time
+
+# (key, title, pass). The order is the order a film goes through them.
+STEPS = (
+    ("download", "Download", 1),
+    ("extract", "Extract frames", 1),
+    ("structure", "Shots and framing", 1),
+    ("transcribe", "Transcribe", 1),
+    ("detect", "Detect nudity", 1),
+    ("checks", "Gore and audio checks", 1),
+    ("previews", "Review previews", 1),
+    ("review", "Review", 0),
+    ("fetch", "Fetch for render", 2),
+    ("render", "Render", 2),
+    ("qc", "Quality check", 2),
+    ("upload", "Upload", 2),
+)
+KEYS = tuple(k for k, _t, _p in STEPS)
+STATUSES = ("pending", "running", "done", "failed", "skipped")
+
+
+def new():
+    """PURE. A pipeline with every step pending."""
+    return {"steps": [{"key": k, "title": t, "pass": p, "status": "pending"} for k, t, p in STEPS],
+            "waiting": None, "error": None, "updated": None}
+
+
+def _step(p, key):
+    for s in p["steps"]:
+        if s["key"] == key:
+            return s
+    raise KeyError(key)
+
+
+def reset_pass(p, which):
+    """PURE-ish. Every step of pass `which` back to pending — a retry or a re-render starts clean."""
+    for s in p["steps"]:
+        if s["pass"] == which:
+            for k in list(s):
+                if k not in ("key", "title", "pass"):
+                    del s[k]
+            s["status"] = "pending"
+    p["waiting"] = None
+    if p.get("error") and _step(p, p["error"]["step"])["pass"] == which:
+        p["error"] = None
+    return p
+
+
+def begin(p, key, now, total=None, unit=None):
+    """Mutates. `key` is running; any EARLIER step of the same pass still running is done (a stage
+    that never said it finished has, by definition, when the next one starts)."""
+    target = _step(p, key)
+    for s in p["steps"]:
+        if s is target:
+            break
+        if s["pass"] == target["pass"] and s["status"] == "running":
+            _close(s, now)
+    target.update({"status": "running", "started": now, "done": 0})
+    for k in ("finished", "seconds", "eta_seconds", "detail"):
+        target.pop(k, None)
+    if total is not None:
+        target["total"] = total
+    if unit:
+        target["unit"] = unit
+    p["waiting"] = None
+    p["updated"] = now
+    return p
+
+
+def tick(p, key, done, total, now, unit=None):
+    """Mutates. Progress inside `key` (begun if it was not), with a remaining-time estimate from the
+    rate so far."""
+    s = _step(p, key)
+    if s["status"] != "running":
+        begin(p, key, now)
+    s["done"], s["total"] = int(done), int(total) if total else None
+    if unit:
+        s["unit"] = unit
+    started = s["started"] if s.get("started") is not None else now
+    elapsed = max(0.0, float(now) - float(started))
+    if done and total and elapsed > 1.0:
+        s["eta_seconds"] = round(elapsed * (float(total) - float(done)) / float(done), 1)
+    p["waiting"] = None
+    p["updated"] = now
+    return p
+
+
+def _close(s, now, detail=None):
+    s["status"] = "done"
+    s["finished"] = now
+    started = s["started"] if s.get("started") is not None else now
+    s["seconds"] = round(float(now) - float(started), 1)
+    s.pop("eta_seconds", None)
+    if detail:
+        s["detail"] = str(detail)[:200]
+
+
+def finish(p, key, now, detail=None):
+    """Mutates. `key` is done, with how long it took."""
+    s = _step(p, key)
+    if s["status"] != "running" and s.get("started") is None:
+        s["started"] = now
+    _close(s, now, detail)
+    p["updated"] = now
+    return p
+
+
+def skip(p, key, now, detail=None):
+    """Mutates. A step that does not apply to this film (no audio track, no trained probe)."""
+    s = _step(p, key)
+    s.update({"status": "skipped", "finished": now})
+    if detail:
+        s["detail"] = str(detail)[:200]
+    p["updated"] = now
+    return p
+
+
+def fail(p, key, error, now):
+    """Mutates. `key` failed; the engine's own words are kept on the film, not lost in a log."""
+    s = _step(p, key)
+    s["status"] = "failed"
+    s["finished"] = now
+    s["detail"] = str(error or "failed")[:400]
+    p["error"] = {"step": key, "message": str(error or "failed")[:400], "at": now}
+    p["waiting"] = None
+    p["updated"] = now
+    return p
+
+
+def wait(p, reason, now):
+    """Mutates. Why nothing is moving, and since when (kept while the reason stays the same)."""
+    cur = p.get("waiting") or {}
+    since = cur.get("since") if cur.get("reason") == reason else now
+    p["waiting"] = {"reason": str(reason)[:200], "since": since}
+    p["updated"] = now
+    return p
+
+
+def running(p):
+    """PURE. The step currently running, or None."""
+    for s in p.get("steps") or []:
+        if s.get("status") == "running":
+            return s
+    return None
+
+
+def review_step(sm, transcript_pending=False):
+    """PURE. The Review step, computed from the film's map rather than reported: it is a person's
+    (or an AI's) work, done between passes, and the map is where its progress lives."""
+    import segmap
+    if not sm:
+        return {"status": "pending"}
+    state = sm.get("state") or ""
+    if state in ("ready_for_pass_2", "pass2_queued", "pass2_running", "awaiting_mask_qc", "done"):
+        return {"status": "done"}
+    if state != "awaiting_review":
+        return {"status": "pending"}
+    counts = segmap.counts_by_bucket(sm)
+    total = sum(v.get("total", 0) for b, v in counts.items() if b in ("high_confidence", "review"))
+    done = sum(v.get("decided", 0) for b, v in counts.items() if b in ("high_confidence", "review"))
+    bits = []
+    if total - done:
+        bits.append("%d to decide" % (total - done))
+    if transcript_pending:
+        bits.append("transcript not read")
+    return {"status": "running", "done": done, "total": total,
+            "detail": ", ".join(bits) or "ready to send to render"}
+
+
+def view(p, sm=None, transcript_pending=False):
+    """PURE. The record as the app draws it: the stored steps with the Review step filled in from
+    the map."""
+    out = {"steps": [dict(s) for s in (p or new())["steps"]],
+           "waiting": (p or {}).get("waiting"), "error": (p or {}).get("error"),
+           "updated": (p or {}).get("updated")}
+    for s in out["steps"]:
+        if s["key"] == "review":
+            s.update(review_step(sm, transcript_pending))
+    return out
+
+
+def summary(p):
+    """PURE. One line for a sidebar row: what it is doing, why it is waiting, or what broke."""
+    if p.get("error"):
+        return "failed at %s: %s" % (_step(p, p["error"]["step"])["title"].lower(), p["error"]["message"])
+    if p.get("waiting"):
+        return "waiting: %s" % p["waiting"]["reason"]
+    s = running(p)
+    if s:
+        if s.get("total"):
+            return "%s %d%%" % (s["title"], int(100 * s.get("done", 0) / float(s["total"])))
+        return s["title"]
+    return ""
+
+
+# ---- the active film -----------------------------------------------------------------------------
+
+_LOCK = threading.Lock()
+_ACTIVE = {"film": None, "p": None, "on_change": None}
+
+
+def activate(film, p, on_change=None):
+    """The supervisor points reporting at `film`'s pipeline for the length of one unit of work."""
+    with _LOCK:
+        _ACTIVE.update({"film": film, "p": p, "on_change": on_change})
+
+
+def deactivate():
+    with _LOCK:
+        _ACTIVE.update({"film": None, "p": None, "on_change": None})
+
+
+def _apply(fn, *args, **kw):
+    with _LOCK:
+        p, cb = _ACTIVE["p"], _ACTIVE["on_change"]
+        if p is None:
+            return
+        try:
+            fn(p, *args, now=time.time(), **kw)
+        except KeyError:
+            return
+    if cb:
+        cb(p)
+
+
+def step(key, total=None, unit=None):
+    _apply(begin, key, total=total, unit=unit)
+
+
+def progress(key, done, total, unit=None):
+    _apply(tick, key, done, total, unit=unit)
+
+
+def progress_running(done, total, unit=None):
+    """Progress for whichever step is running — the downloader serves both Download (pass 1) and
+    Fetch for render (pass 2) and does not know which."""
+    with _LOCK:
+        p = _ACTIVE["p"]
+        s = running(p) if p else None
+    if s:
+        progress(s["key"], done, total, unit=unit)
+
+
+def done(key, detail=None):
+    _apply(finish, key, detail=detail)
+
+
+def skipped(key, detail=None):
+    _apply(skip, key, detail=detail)
+
+
+def failed(key, error):
+    _apply(fail, key, error)
+
+
+def waiting(reason):
+    _apply(wait, reason)

@@ -82,7 +82,8 @@ film at a time by design, and a 29 GB leftover per test fills 740 GB quickly.
   stdio protocol. The engine never imports it; it never imports the engine. This quarantines the ML
   dependency mess behind one process boundary.
 - `macapp/` — SwiftUI + AppKit, forked from Visionary's sources and recoloured. Bare `swiftc`, no
-  Xcode project. Window is 1080x620, identical to Visionary's.
+  Xcode project. Window is a fixed 1280x800 (2026-10-06 live-pipeline redesign: a sidebar of
+  films beside the selected film's step timeline and review).
 - Server on **:8766** (Visionary owns 8765). UI polls `GET /api/state` every 1.5 s.
 
 ## Working on the code
@@ -105,7 +106,7 @@ film at a time by design, and a 29 GB leftover per test fills 740 GB quickly.
 
 ## The app
 
-- `bash macapp/build.sh` must print `built:`. It compiles the thirteen `macapp/*.swift` files with a
+- `bash macapp/build.sh` must print `built:`. It compiles the fourteen `macapp/*.swift` files with a
   bare `swiftc` (no Xcode project), assembles the bundle by hand, and signs. A new Swift file must
   be added to that `swiftc` list by hand.
 - **`-target` is explicit and load-bearing.** `swiftc` otherwise defaults the deployment target to

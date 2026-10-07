@@ -7,15 +7,13 @@ import ServiceManagement
 // would only reintroduce bugs Visionary already paid for.
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
-    /// 1080 wide, as Visionary is. Everything below is derived FROM that width rather than chosen.
-    static let windowWidth: CGFloat = 1080
-
-    /// Visionary's height. The window does NOT have to be tall enough to show everything at once:
-    /// the column scrolls, so the focused frame keeps the full pane width it was widened for
-    /// (ReviewScreen.bodyHeight holds that) and the review card simply extends past the fold.
-    /// Growing the window to 880 to avoid scrolling put it within 112 pt of the usable height of
-    /// the 16" panel for no gain the scroll does not already give.
-    static let windowHeight: CGFloat = 620
+    /// FIXED at 1280x800 (2026-10-06, the live-pipeline redesign; Adam: "just make sure it's a
+    /// fixed size"). Visionary's 1080x620 held one column of cards; this window holds a 260 pt
+    /// sidebar of films beside the selected film's timeline and review, and the review frame keeps
+    /// its full pane width (ReviewScreen.bodyHeight). 800 tall leaves the folded timeline and the
+    /// whole review above the fold, and still clears the 16" panel's usable height comfortably.
+    static let windowWidth: CGFloat = 1280
+    static let windowHeight: CGFloat = 800
 
     var window: NSWindow!
     var engine: Process?
@@ -111,9 +109,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         try? pkill.run()
         pkill.waitUntilExit()
 
+        // ISOLATED (2026-10-06). Visionary now grants its yield lease only to the engine this signed
+        // app launched, so nothing from outside the bundle may run inside it: `-I` drops
+        // PYTHONPATH, PYTHONSTARTUP and the user site-packages, and the environment is rebuilt from
+        // nothing rather than inherited. Every tool the engine runs is an absolute path
+        // (versions.py), so PATH only has to carry the system directories and Homebrew's; HOME is
+        // what finds ~/.expurgate and the worker's model caches.
+        let inherited = ProcessInfo.processInfo.environment
+        var env: [String: String] = [
+            "PATH": "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+            "HOME": NSHomeDirectory(),
+            "LANG": "en_US.UTF-8",
+        ]
+        for key in ["USER", "LOGNAME", "TMPDIR"] {
+            if let v = inherited[key] { env[key] = v }
+        }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        p.arguments = [server]
+        p.arguments = ["-I", server]
+        p.environment = env
         p.currentDirectoryURL = URL(fileURLWithPath: res + "/engine/dashboard")
         try? p.run()
         engine = p                        // a CHILD of the app, so it inherits any TCC grants

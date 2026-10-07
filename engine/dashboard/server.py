@@ -22,6 +22,7 @@ import calibration  # noqa: E402
 import cancel  # noqa: E402
 import coverage  # noqa: E402
 import transcript as transcript_mod  # noqa: E402
+import progress  # noqa: E402
 import propagate  # noqa: E402
 import runners  # noqa: E402
 import timing  # noqa: E402
@@ -67,9 +68,25 @@ def supervisor():
         return _SUP["supervisor"]
 
 
+def event_text(kind, detail):
+    """PURE. One readable line for the app's log: the event's name, then its fields, film paths cut
+    to the file name. The app cannot decode an arbitrary dict, and a log line is all it needs."""
+    bits = []
+    for k, v in sorted((detail or {}).items()):
+        if isinstance(v, str) and "/" in v:
+            v = os.path.basename(v)
+        elif isinstance(v, (dict, list)):
+            v = json.dumps(v, sort_keys=True)
+        bits.append("%s %s" % (k, v))
+    text = kind.replace("_", " ") + (": " + ", ".join(bits) if bits else "")
+    return text[:240]
+
+
 def _record_event(kind, detail):
     """A bounded ring of what the runner did, so the UI can show a reason rather than a spinner."""
-    _SUP["events"].append({"kind": kind, "detail": detail})
+    import time
+    _SUP["events"].append({"kind": kind, "detail": detail, "at": time.time(),
+                           "text": event_text(kind, detail)})
     if len(_SUP["events"]) > MAX_EVENTS:
         del _SUP["events"][:-MAX_EVENTS]
 
@@ -287,6 +304,72 @@ def cancel_in_flight(remote_path, source_name=None, supervisor=None):
     return False, why
 
 
+_PIPES = {"mtime": None, "data": {}}
+
+
+def _persisted_pipelines():
+    """POLL-SAFE. The supervisor's last saved records, for when no supervisor is in memory (the app
+    just launched and nothing is armed). Re-read only when the file changes."""
+    path = os.path.join(STATE_DIR, "pipelines.json")
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return {}
+    if mtime != _PIPES["mtime"]:
+        try:
+            with open(path) as f:
+                _PIPES["data"] = json.load(f)
+        except (OSError, ValueError):
+            _PIPES["data"] = {}
+        _PIPES["mtime"] = mtime
+    return _PIPES["data"]
+
+
+def _pipeline_view(remote_path, sm, transcript_pending, sup):
+    """POLL-SAFE. One film's timeline as the app draws it: the live record while the supervisor holds
+    it, the saved one otherwise, with the Review step filled in from the map."""
+    p = None
+    if remote_path:
+        p = sup.pipeline_for(remote_path) if sup else None
+        if p is None:
+            p = _persisted_pipelines().get(remote_path)
+    v = progress.view(p, sm, transcript_pending)
+    v["summary"] = progress.summary(v)
+    return v
+
+
+def status_line(automation, rows):
+    """PURE. The one sentence under the title: is it on, what is it doing, and if nothing — why.
+
+    User-dictated 2026-10-06: "I want to see what's happening". The old header said Running or
+    Stopped, which is true of a film downloading at 80 MB/s and of one sitting behind a Plex stream
+    for an hour alike."""
+    current = automation.get("current")
+    if automation.get("running") and not automation.get("enabled"):
+        return "Deactivated. Finishing the current step, then stopping."
+    if not automation.get("running"):
+        if automation.get("last_error"):
+            return "Off: %s" % automation["last_error"]
+        if automation.get("waiting"):
+            return "Off. %d film%s queued; activate the pipeline to start." % (
+                automation["waiting"], "" if automation["waiting"] == 1 else "s")
+        return "Off."
+    if current:
+        kind, path = current[0], current[1]
+        row = next((r for r in rows if r.get("remote_path") == path), None) or {}
+        name = row.get("title") or os.path.basename(path or "")
+        doing = "Scanning" if kind == "pass1" else "Rendering"
+        pipe = row.get("pipeline") or {}
+        tail = pipe.get("summary") or ""
+        return "%s %s%s" % (doing, name, (". " + tail[0].upper() + tail[1:]) if tail else "")
+    review = [r for r in rows if r.get("state") == "awaiting_review"]
+    if automation.get("waiting"):
+        return "Starting the next film."
+    if review:
+        return "Idle. %d film%s waiting for review." % (len(review), "" if len(review) == 1 else "s")
+    return "Idle. Nothing queued."
+
+
 def build_state(selected=None):
     """PURE-ish. The whole /api/state payload.
 
@@ -343,9 +426,17 @@ def build_state(selected=None):
     # from _SUP directly rather than through supervisor(), because that accessor CREATES one and a
     # poll must never do that — creating is cheap but it is still a side effect on a read path.
     sup = _SUP["supervisor"]
+    for r in rows:
+        r["pipeline"] = _pipeline_view(r.get("remote_path"), by_fp.get(r.get("fingerprint")),
+                                       bool(r.get("transcript_pending")), sup)
     wl_items = wl.get("items") or []
     automation = {
         "running": bool(sup and sup.running()),
+        # ARMED: running and not asked to stop. Visionary prefers this over `running` when deciding
+        # whether to keep yielding (2026-10-06), because `running` stays true after Deactivate
+        # until the current pass ends.
+        "enabled": bool(sup and sup.armed()),
+        "lease": sup.lease_state if sup else None,
         "current": list(sup.current) if (sup and sup.current) else None,
         "last_error": sup.last_error if sup else None,
         # What the runner would actually find to do. The queue it drains is the WORKLIST, and a
@@ -358,6 +449,7 @@ def build_state(selected=None):
     }
     return {
         "status": "idle" if not rows else "ready",
+        "status_line": status_line(automation, rows),
         "automation": automation,
         "queue": rows,
         "max_queue": versions.MAX_QUEUE,
@@ -938,8 +1030,10 @@ class Handler(BaseHTTPRequestHandler):
                 started = sup.start()
                 self._json({"ok": True, "running": sup.running(), "started": started})
             else:
-                sup.stop(timeout=0)      # signal only; the worker finishes its current item
-                self._json({"ok": True, "running": sup.running(),
+                # The worker finishes its current item, but the Visionary lease goes back NOW
+                # (user-dictated 2026-10-06: Visionary pauses only while Expurgate is activated).
+                sup.disarm()
+                self._json({"ok": True, "running": sup.running(), "enabled": sup.armed(),
                             "reason": "will stop after the current unit of work"})
         elif self.path.startswith("/api/library"):
             self._json(*_library_action(body))

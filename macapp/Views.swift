@@ -93,9 +93,15 @@ struct HeaderBar: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Expurgate").font(.system(size: 16, weight: .bold))
                     .foregroundStyle(DS.text)
-                Text("Content filter").font(.system(size: 11)).foregroundStyle(.secondary)
+                // WHAT IT IS DOING, in a sentence (2026-10-06, "I want to see what's happening").
+                // The engine composes it, so it says the same thing the timeline does.
+                Text(store.reachable ? (store.state.status_line ?? "") : "Engine offline: the app cannot reach it on :8766.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(store.reachable ? DS.steel : DS.fault)
+                    .lineLimit(1).truncationMode(.tail)
+                    .help(store.state.status_line ?? "")
             }
-            Spacer()
+            Spacer(minLength: 16)
             readout
             RevealToggle(revealed: store.revealed,
                          individually: store.revealedIDs.count) { store.toggleReveal() }
@@ -123,17 +129,19 @@ struct HeaderBar: View {
             // nothing in the app could start it, so a queued film simply sat there with no way to
             // begin its scan. Send-to-render moved to the pipeline card, where the review-to-ready
             // transition it performs actually lives, so the two are not competing on this bar.
-            Button { Task { await store.setAutomation(!store.isRunning) } } label: {
+            Button { Task { await store.setAutomation(!store.isArmed) } } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "power").font(.system(size: 11, weight: .bold))
-                    Text(store.isRunning ? "Activated" : "Activate")
+                    Text(store.isArmed ? "Activated" : (store.isRunning ? "Stopping" : "Activate"))
                         .font(.system(size: 13, weight: .semibold))
                 }
             }
-            .buttonStyle(SteelButtonStyle(lit: store.isRunning))
-            .help(store.isRunning
-                  ? "Working the queue. Deactivating stops it after the current film, never mid-render."
-                  : "Work the queue: scan every film that needs it, then render the ones review has released.")
+            .buttonStyle(SteelButtonStyle(lit: store.isArmed))
+            .help(store.isArmed
+                  ? "Working the queue, with Visionary paused while it does. Deactivating hands Visionary back at once and stops after the current step."
+                  : (store.isRunning
+                     ? "Deactivated: finishing the current step, then stopping. Visionary is no longer held."
+                     : "Work the queue: scan every film that needs it, then render the ones review has released."))
         }
         // Top tighter than bottom: the traffic lights overlay this bar (.fullSizeContentView) and
         // symmetric padding left them floating above the elements. Same numbers as Visionary.
@@ -144,279 +152,17 @@ struct HeaderBar: View {
         .overlay(alignment: .bottom) { DS.line.frame(height: 1) }
     }
 
-    /// BARE TEXT, no capsule: a readout, not a control. Grouping by spacing, not separators.
+    /// BARE TEXT, no capsule: a readout, not a control. The sentence beside the title says what
+    /// the pipeline is doing; this says the one thing about the MACHINE that it does not.
     @ViewBuilder private var readout: some View {
-        HStack(spacing: 13) {
-            if !store.reachable {
-                Text("engine offline")
-            } else {
-                if store.state.visionary_held == true {
-                    HStack(spacing: 4) {
-                        Image(systemName: "pause.circle").font(.system(size: 10))
-                        Text("Visionary held")
-                    }
-                }
-                // THE ONE NUMBER: what is left to decide on the film in front of you. Visionary's
-                // readout is the percentage of the item nearest to shipping; this is its analogue.
-                // The queue count lives on the Films card, where the queue is.
-                if let e = store.automation.last_error, !e.isEmpty {
-                    Text(e).foregroundStyle(DS.fault).lineLimit(1)
-                } else if store.isRunning {
-                    // What it is actually on. "Armed and idle" is a real and confusing state —
-                    // the queue it drains is the work list, and a film present only as a segment
-                    // map gives it nothing to do — so it is named rather than left blank.
-                    if let c = store.automation.current, c.count >= 2 {
-                        Text("\(c[0]): \(URL(fileURLWithPath: c[1]).lastPathComponent)").lineLimit(1)
-                    } else {
-                        Text((store.automation.waiting ?? 0) > 0 ? "starting" : "armed, nothing to scan")
-                    }
-                } else if (store.automation.waiting ?? 0) > 0 {
-                    Text("\(store.automation.waiting ?? 0) waiting to scan")
-                } else if let f = store.selectedFilm {
-                    if f.isFailed {
-                        Text("failed").foregroundStyle(DS.fault)
-                    } else if f.undecided > 0 {
-                        Text("\(f.undecided) to decide")
-                    } else if (f.state ?? "") == "awaiting_review" {
-                        Text("all decided")
-                    }
-                }
+        if store.visionaryPaused {
+            HStack(spacing: 4) {
+                Image(systemName: "pause.circle").font(.system(size: 10))
+                Text("Visionary paused")
             }
-        }
-        .font(.system(size: 12, weight: .medium))
-        .monospacedDigit()
-        .foregroundStyle(DS.steelDim)
-    }
-}
-
-// MARK: - Films
-//
-// Visionary's Current-series card: a segmented nav across the top (the mode bar) and, under it, the
-// pipeline strip showing where the current item is. Here the segments are the queued films and the
-// strip is the film's state machine — scan, review, ready, render, done — which is the same shape
-// as download → topaz → resolve → remux → upload and deserves the same treatment: a progression you
-// read at a glance, with the live step lit.
-
-private struct FilmStage { let key: String; let name: String; let symbol: String }
-private let FILM_STAGES: [FilmStage] = [
-    FilmStage(key: "scan",   name: "Scan",   symbol: "magnifyingglass"),
-    FilmStage(key: "review", name: "Review", symbol: "checklist"),
-    FilmStage(key: "ready",  name: "Ready",  symbol: "checkmark.seal"),
-    FilmStage(key: "render", name: "Render", symbol: "film"),
-    FilmStage(key: "done",   name: "Done",   symbol: "tray.and.arrow.up"),
-]
-
-/// Visionary's PipelineCard, for a film rather than an episode: where the SELECTED film is in its
-/// own state machine, at the top of the column where the pipeline belongs. It is pure progress —
-/// the controls that act on a film (tier, removal) live with the films, on the card below.
-struct PipelineCard: View {
-    @ObservedObject var store: AppStore
-
-    var body: some View {
-        let film = store.selectedFilm
-        Card(title: "Pipeline", systemImage: "arrow.triangle.branch",
-             hint: film?.shortTitle,
-             // Offered only when the film is genuinely ready, because a submit that silently does
-             // nothing teaches the user the control is decorative. It sits here rather than on the
-             // header bar because this IS the review-to-ready transition the strip below draws.
-             accessory: (film?.canSubmit ?? false) ? AnyView(
-                Button { if let f = film { Task { await store.submitReview(f) } } } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "film").font(.system(size: 10, weight: .semibold))
-                        Text("send to render").font(.system(size: 11, weight: .medium))
-                    }
-                }
-                .buttonStyle(SteelButtonStyle(lit: false))
-                .help("Release this film for rendering — Pass 2 runs while you review the next one")) : nil) {
-            if let film {
-                StageStrip(film: film)
-            } else {
-                Text("No film selected")
-                    .font(.system(size: 12)).foregroundStyle(DS.steelDim)
-            }
-        }
-    }
-}
-
-struct FilmCard: View {
-    @ObservedObject var store: AppStore
-
-    var body: some View {
-        let films = store.state.queue ?? []
-        let cap = store.state.max_queue ?? 5
-        Card(title: "Films", hint: films.isEmpty ? nil : "\(films.count) of \(cap)",
-             accessory: AnyView(
-                HStack(spacing: 8) {
-                    if let film = store.selectedFilm {
-                        FilmControls(film: film,
-                                     onTier: { t in Task { await store.setTier(film, t) } })
-                    }
-                    if films.count < cap {
-                        Button { store.addingFilm = true } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "plus").font(.system(size: 10, weight: .semibold))
-                                Text("add a film").font(.system(size: 11, weight: .medium))
-                            }
-                            .foregroundStyle(DS.steelDim)
-                        }
-                        .buttonStyle(.plain)
-                        .help("Browse the library and queue a film — at most \(cap) at once")
-                    }
-                })) {
-            if films.isEmpty {
-                Text("No films queued")
-                    .font(.system(size: 12)).foregroundStyle(DS.steelDim)
-            } else {
-                nav(films)
-            }
-        }
-    }
-
-    /// The mode bar's pattern: a recessed track, the selected film a raised chip that SLIDES.
-    private func nav(_ films: [FilmDTO]) -> some View {
-        HStack(spacing: 4) {
-            ForEach(films) { film in
-                let on = film.fingerprint != nil && film.fingerprint == store.state.selected
-                // A PLAIN ROW OF TWO BUTTONS. Everything clever here was removed after the x
-                // refused to work: the chip used to be an animated, matchedGeometryEffect
-                // container with the x as an overlay inside it, and a click on the x reached a
-                // button but never presented anything. The sliding-chip flourish is also the sort
-                // of thing the flat language explicitly bans, so it went rather than being
-                // debugged — the selected chip is now just a filled rectangle, which is what a
-                // flat UI wanted anyway.
-                HStack(spacing: 0) {
-                    Button {
-                        if !on { Task { await store.select(film) } }
-                    } label: {
-                        HStack(spacing: 6) {
-                            PulseDot(color: film.isFailed ? DS.fault
-                                     : (on ? DS.steelBright : DS.steelDim.opacity(DS.dotQuiet)))
-                            Text(film.shortTitle)
-                                .font(.system(size: 12, weight: .semibold))
-                                .lineLimit(1).truncationMode(.tail)
-                            if film.undecided > 0 {
-                                Text("\(film.undecided)")
-                                    .font(.system(size: 10, weight: .medium)).monospacedDigit()
-                                    .foregroundStyle(on ? DS.steel : DS.steelDim)
-                            }
-                            Spacer(minLength: 6)
-                        }
-                        .foregroundStyle(on ? DS.steelBright : DS.steelDim)
-                        .padding(.leading, 8)
-                        .padding(.vertical, 7)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(film.display)
-
-                    // Hidden while a pass is running, not greyed: removing a film mid-render would
-                    // orphan the work in flight, and the house rule is to hide an inert control.
-                    if !["pass1_running", "pass2_running"].contains(film.state ?? "") {
-                        Button {
-                            store.confirmingRemoval = film
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(on ? DS.steel : DS.muted)
-                                .frame(width: 30, height: 30)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("Remove \(film.shortTitle) from the queue")
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .background(on ? DS.bg4 : Color.clear)
-                .overlay(Rectangle().strokeBorder(on ? DS.lineStrong : Color.clear, lineWidth: 1)
-                    .allowsHitTesting(false))
-            }
-        }
-        .padding(4)
-        .panel(DS.radiusControl, inset: true)
-    }
-}
-
-/// The film's state machine as a strip. The live step is lit and carries its detail; the steps
-/// behind it sit at `steel`, the ones ahead at `steelDim` — brightness, never hue, except a failure.
-private struct StageStrip: View {
-    let film: FilmDTO
-
-    var body: some View {
-        let (at, live) = film.step
-        HStack(spacing: 6) {
-            ForEach(Array(FILM_STAGES.enumerated()), id: \.offset) { i, st in
-                let isLive = live && i == at
-                let behind = i < at || (i == at && !live && film.isFailed)
-                let tone: Color = isLive ? DS.steelBright : (behind ? DS.steel : DS.steelDim)
-                HStack(spacing: 5) {
-                    Image(systemName: st.symbol).font(.system(size: 11, weight: .medium))
-                    Text(st.name.uppercased()).font(.system(size: 9, weight: .semibold)).tracking(0.6)
-                    if isLive, let d = detail(i) {
-                        Text(d).font(.system(size: 10)).foregroundStyle(DS.steel).monospacedDigit()
-                    }
-                }
-                .foregroundStyle(tone)
-                .padding(.horizontal, 9).padding(.vertical, 6)
-                .background {
-                    if isLive {
-                        RoundedRectangle(cornerRadius: DS.radiusChip, style: .continuous)
-                            .fill(DS.bg3)
-                            .overlay(RoundedRectangle(cornerRadius: DS.radiusChip, style: .continuous)
-                                .strokeBorder(DS.lineStrong, lineWidth: 1))
-                    }
-                }
-                if i < FILM_STAGES.count - 1 {
-                    Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(.tertiary)
-                }
-            }
-            if film.isFailed, let note = film.note, !note.isEmpty {
-                // The reason, not just the word. "failed" alone is a dead end.
-                Text(note).font(.system(size: 10)).foregroundStyle(DS.fault)
-                    .lineLimit(1).truncationMode(.tail)
-            } else if !film.isFailed, (film.state ?? "") == "unscanned" {
-                Text("waiting to scan").font(.system(size: 10)).foregroundStyle(DS.steelDim)
-            }
-            Spacer(minLength: 8)
-            // What the film IS, beside where it has got to — both are properties of this one film,
-            // and keeping them together reclaims a whole row from the card below.
-            Pill(systemImage: "slider.horizontal.3", text: film.tier ?? "PG")
-            if let dv = film.dv_profile { Pill(systemImage: "sparkles.tv", text: "DV \(dv)") }
-            if let d = film.duration_s, d > 0 {
-                Pill(systemImage: "clock", text: Timecode.duration(d))
-            }
-        }
-    }
-
-    private func detail(_ i: Int) -> String? {
-        switch i {
-        case 0: return film.step.live ? "scanning" : nil
-        case 1: return film.undecided > 0 ? "\(film.undecided) to decide" : "all decided"
-        case 2: return "queued for render"
-        case 3: return film.step.live ? "rendering" : nil
-        default: return nil
-        }
-    }
-
-}
-
-/// What the selected film IS and what may be done to it. Beside the films, not on the pipeline:
-/// the pipeline says where the work has got to, which is a different question from how the film is
-/// configured. Hidden rather than disabled, each for its own reason — a tier change re-derives the
-/// film's suggestions, so it is offered only before a scan, and removing a film mid-render would
-/// orphan the work in flight.
-private struct FilmControls: View {
-    let film: FilmDTO
-    let onTier: (String) -> Void
-
-    var body: some View {
-        HStack(spacing: 6) {
-            if (film.state ?? "") == "unscanned" {
-                Menu {
-                    ForEach(["G", "PG", "PG-13"], id: \.self) { t in Button(t) { onTier(t) } }
-                } label: { Text("tier").font(.system(size: 10)) }
-                .menuStyle(.borderlessButton).fixedSize()
-            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(DS.steelDim)
+            .help("Visionary is yielding the machine to this pass. It resumes when the pass ends or you deactivate.")
         }
     }
 }
@@ -431,19 +177,15 @@ private struct FilmControls: View {
 struct ReviewScreen: View {
     @ObservedObject var store: AppStore
 
-    static let listWidth: CGFloat = 300
+    static let listWidth: CGFloat = 280
 
-    /// Sized so the focused frame still fills the WIDTH of its pane — the thing the taller window
-    /// bought, kept now that the window is back to Visionary's 620 and the column scrolls instead.
+    /// Sized so the focused frame fills the WIDTH of its pane in the 1280x800 window:
     ///
-    ///   1080 − 40 (RootView padding 20) − 32 (Card padding)  = 1008 card interior
-    ///   1008 − 300 (list) − 12 (spacing)                     =  696 pane width
-    ///   696 / (16/9)                                         =  392 pt of picture
-    ///   + 8 spacing + 26 facts row + 8 spacing + 30 decisions =  464
-    ///
-    /// So the review card is taller than the viewport and you scroll to it, which is the trade
-    /// Adam took: a frame at full pane width beats one that fits above the fold.
-    static let bodyHeight: CGFloat = 464
+    ///   1280 − 260 (sidebar) − 40 (detail padding) − 32 (Card padding) = 948 card interior
+    ///   948 − 280 (list) − 12 (spacing)                                = 656 pane width
+    ///   656 / (16/9)                                                   = 369 pt of picture
+    ///   + 8 spacing + 26 facts row + 8 spacing + 30 decisions          = 441
+    static let bodyHeight: CGFloat = 441
 
     private var shown: [MomentDTO] { store.shownMoments }
 
@@ -512,9 +254,6 @@ struct ReviewScreen: View {
         }
         .sheet(item: $store.editing) { m in
             BoxEditor(moment: m, store: store) { store.editing = nil }
-        }
-        .sheet(isPresented: $store.addingFilm) {
-            AddFilmSheet(store: store) { store.addingFilm = false }
         }
         .sheet(isPresented: Binding(get: { store.addingAt != nil },
                                     set: { if !$0 { store.addingAt = nil } })) {
@@ -819,36 +558,13 @@ struct RootView: View {
     var body: some View {
         VStack(spacing: 0) {
             HeaderBar(store: store)
-
-            // VISIONARY'S SHAPE: the header is fixed and everything else is one scrolling column of
-            // cards, pipeline first. The previous layout refused an outer ScrollView because the
-            // moment grid's own ScrollView then had unbounded height and pushed the coverage strip
-            // off the bottom; ReviewScreen.bodyHeight bounds it instead, so the column may scroll.
-            ScrollView {
-                VStack(spacing: 16) {
-                    PipelineCard(store: store)
-                    FilmCard(store: store)
-                    Card(title: "Review") { ReviewScreen(store: store) }
-                    // Below the review, where it is used: the bulk bar is what you reach for BEFORE
-                    // working through the moments and the strip is what you reach for after, to find
-                    // what never became a moment at all.
-                    if !store.showLanguage, !store.showTranscript, store.state.coverage != nil {
-                        CoverageStripView(
-                            coverage: store.state.coverage,
-                            onSeek: { frame in store.focusNear(frame: frame) },
-                            onAdd: { a, b in store.addingAt = (a, b) })
-                    }
-                }
-                .padding(20)
-                .frame(maxWidth: 1080)
-                .frame(maxWidth: .infinity)
+            // LAYOUT C (2026-10-06): every film down the left with what it is doing, the selected
+            // film on the right — its step timeline first, its review under it.
+            HStack(spacing: 0) {
+                FilmsSidebar(store: store)
+                FilmDetail(store: store)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            // ANCHORED TO THE TOP. The moment list inside has its own ScrollViewReader keeping the
-            // cursor centred, and scrollTo asks every ANCESTOR scroll view to bring the target into
-            // view too — so centring row 0 on appear dragged this column to the bottom and the
-            // window opened on the middle of the review card, with the pipeline and the films
-            // scrolled off entirely. The pipeline being first is the whole point of the layout.
-            .defaultScrollAnchor(.top)
         }
         .background(
             DS.bg.ignoresSafeArea()
@@ -882,6 +598,13 @@ struct RootView: View {
     }
 
     private func handle(_ key: String) {
+        // NO REVIEW ON SCREEN, NO DECISIONS. A focused film with no moments drawn (unscanned, or
+        // the select still in flight) would otherwise let a bare key decide a moment of the
+        // engine's OTHER selected film, out of sight.
+        guard store.reviewMatchesFocus else {
+            if key == "e" { store.toggleReveal() }
+            return
+        }
         // ON THE TRANSCRIPT TAB ONLY THE COVER KEY WORKS. Every other bare key is a decision on the
         // moment under the cursor, and that moment is not on screen while the dialogue is.
         if store.showTranscript {

@@ -32,6 +32,7 @@ import linearhead
 import models
 import moments as moments_mod
 import probe
+import progress
 import segmap
 import shots as shots_mod
 import timing
@@ -143,6 +144,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     t0, _load0 = time.time(), batch.load_average()
     cuts_file = os.path.join(out_dir, "cuts.txt")
     crop_file = os.path.join(out_dir, "crop.txt")
+    progress.step("extract")
     ok, why = frames_mod.extract(source, fdir, proxy, wav, rate, hdr, stride=stride,
                                  audio_index=aidx or 0, with_audio=aidx is not None,
                                  cuts_file=cuts_file, crop_file=crop_file,
@@ -185,6 +187,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                         "infer_size": size or None}
 
     # --- geometry and structure (read off the SAME decode, no extra passes) --------------------
+    progress.step("structure")
     t0, _load0 = time.time(), batch.load_average()
     proxy_h = frames_mod.PROXY_HEIGHT
     proxy_w = int(round(width * proxy_h / float(height))) if height else 0
@@ -217,6 +220,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     new_moments = []
 
     # --- language ---------------------------------------------------------------------------
+    progress.step("transcribe")
     if cancel.stopped(abort):
         return _cancelled()
     if not skip_asr and aidx is not None and os.path.exists(wav):
@@ -243,8 +247,10 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                  (len(words), len(flagged), tier, time.time() - t0))
     else:
         _say("asr: skipped (%s)" % ("no audio track" if aidx is None else "--skip-asr"))
+        progress.skipped("transcribe", "no audio track" if aidx is None else "skipped")
 
     # --- nudity ------------------------------------------------------------------------------
+    progress.step("detect")
     if cancel.stopped(abort):
         return _cancelled()
     if not skip_detect:
@@ -254,7 +260,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         t0, _load0 = time.time(), batch.load_average()
         djson = os.path.join(out_dir, "detections.json")
         ok, why = worker.run_detect(fdir, djson, stride, size=size,
-                                    on_progress=lambda d, t: None,
+                                    on_progress=lambda d, t: progress.progress("detect", d, t, "frames"),
                                     detail_dir=ddir, person_limit=person_limit, abort=abort)
         if cancel.stopped(abort):
             return _cancelled()
@@ -334,6 +340,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
              (len(dets), len(vis), time.time() - t0))
 
     # --- audio events, for the concepts whose visual half needs corroboration -----------------
+    progress.step("checks")
     if cancel.stopped(abort):
         return _cancelled()
     audio_matrix = None
@@ -421,6 +428,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                                               time.time() - t0))
 
     # --- who is under the box ------------------------------------------------------------------
+    progress.step("previews")
     if cancel.stopped(abort):
         return _cancelled()
     # Only the frames that belong to a moment, never the whole film: identification is ~1.3 s a frame
@@ -511,6 +519,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     report["counts"] = segmap.counts_by_bucket(sm)
     report["map"] = path
     report["total_seconds"] = round(time.time() - t_start, 1)
+    progress.done("previews", "%d moment(s) to review" % len(sm.get("moments") or []))
     return sm, report
 
 

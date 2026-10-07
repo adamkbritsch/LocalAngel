@@ -30,8 +30,16 @@ struct FilmDTO: Decodable, Identifiable {
     var note: String?
     /// The whole-transcript innuendo read the engine's submit gate waits for (Transcript tab).
     var transcript_pending: Bool?
+    /// The live step-by-step record (engine/progress.py): what it is on, how far, why it waits.
+    var pipeline: PipelineDTO?
 
     var id: String { fingerprint ?? source_name ?? UUID().uuidString }
+
+    /// What the sidebar selects BY. Not the fingerprint: a film has none until Pass 1 mints it, and
+    /// a selection keyed on it would jump away from the film the moment its scan finished.
+    var key: String { remote_path ?? fingerprint ?? source_name ?? "" }
+
+    var isRunning: Bool { ["pass1_running", "pass2_running"].contains(state ?? "") }
 
     var display: String { title ?? source_name ?? "unknown" }
 
@@ -58,20 +66,6 @@ struct FilmDTO: Decodable, Identifiable {
         guard (state ?? "") == "awaiting_review" else { return nil }
         if undecided > 0 { return "\(undecided) still to decide" }
         return (transcript_pending ?? false) ? "transcript not yet read for innuendo" : nil
-    }
-
-    /// Where the film is, as a step on the strip: 0 scan, 1 review, 2 ready, 3 render, 4 done.
-    /// (`stage` is the engine's own field — the running pass's stage name — so this is `step`.)
-    /// `live` is whether that step is doing something right now, as opposed to waiting.
-    var step: (index: Int, live: Bool) {
-        switch state ?? "" {
-        case "pass1_running":                    return (0, true)
-        case "awaiting_review":                  return (1, true)
-        case "ready_for_pass_2", "pass2_queued": return (2, true)
-        case "pass2_running", "awaiting_mask_qc": return (3, true)
-        case "done":                             return (4, true)
-        default:                                 return (0, false)   // unscanned / queued / failed
-        }
     }
 
     var isFailed: Bool { (state ?? "") == "failed" }
@@ -140,8 +134,70 @@ struct MomentDTO: Decodable, Identifiable {
 /// `waiting` are what it would actually find to do, which the UI needs in order to say why arming
 /// it changed nothing: the queue it drains is the WORK LIST, and a film can appear in the app as a
 /// segment map with no work-list entry at all — real work to review, nothing to scan.
+/// One step of a film's pipeline. `done`/`total` are in `unit` (frames, bytes, segments).
+struct StepDTO: Decodable, Identifiable {
+    var key: String?
+    var title: String?
+    var pass: Int?
+    var status: String?
+    var started: Double?
+    var finished: Double?
+    var seconds: Double?
+    var done: Double?
+    var total: Double?
+    var unit: String?
+    var eta_seconds: Double?
+    var detail: String?
+
+    var id: String { key ?? title ?? "" }
+    var fraction: Double? {
+        guard let t = total, t > 0 else { return nil }
+        return min(1, max(0, (done ?? 0) / t))
+    }
+}
+
+struct WaitDTO: Decodable {
+    var reason: String?
+    var since: Double?
+}
+
+struct PipelineErrorDTO: Decodable {
+    var step: String?
+    var message: String?
+    var at: Double?
+}
+
+struct PipelineDTO: Decodable {
+    var steps: [StepDTO]?
+    var waiting: WaitDTO?
+    var error: PipelineErrorDTO?
+    var updated: Double?
+    var summary: String?
+
+    var running: StepDTO? { (steps ?? []).first { $0.status == "running" } }
+}
+
+/// What Visionary last said about the yield lease. `held` is read from the grant's own wording,
+/// because a refused lease still reports ok (refusal is benign by design).
+struct LeaseDTO: Decodable {
+    var held: Bool?
+    var why: String?
+    var at: Double?
+}
+
+/// One line of the runner's event ring, already formatted by the engine.
+struct EventDTO: Decodable, Identifiable {
+    var kind: String?
+    var text: String?
+    var at: Double?
+    var id: String { "\(at ?? 0)-\(kind ?? "")" }
+}
+
 struct AutomationDTO: Decodable {
     var running: Bool?
+    /// ARMED: running and not asked to stop. Visionary keys its yield on this.
+    var enabled: Bool?
+    var lease: LeaseDTO?
     var current: [String]?
     var last_error: String?
     var queued: Int?
@@ -150,13 +206,15 @@ struct AutomationDTO: Decodable {
 
 struct StateDTO: Decodable {
     var status: String?
+    /// The one sentence under the title: on or off, what it is doing, and if nothing, why.
+    var status_line: String?
+    var events: [EventDTO]?
     var generated_at: String?
     var queue: [FilmDTO]?
     var max_queue: Int?
     var selected: String?
     var moments: [MomentDTO]?
     var message: String?
-    var visionary_held: Bool?
     var automation: AutomationDTO?
     /// The coverage strip for the SELECTED film only. Sent with the poll rather than fetched
     /// separately because it is small, it changes on every decision, and a second round trip would

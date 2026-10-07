@@ -22,6 +22,7 @@ review assets and deletes its source before the next film starts, because the la
 at a time (user-dictated) and a 33 GB source cannot sit around waiting for a human decision.
 """
 
+import json
 import os
 import shutil
 import threading
@@ -30,6 +31,7 @@ import traceback
 
 import batch
 import cancel
+import progress
 import segmap
 import versions
 import worklist
@@ -98,12 +100,12 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
         import streamgate
         # NEVER WHILE PLEX IS STREAMING (Adam's rule; see streamgate). The queue simply waits here,
         # and removing the film still cancels it.
+        import progress
         if not streamgate.wait_for_no_stream(
-                abort=abort, on_wait=lambda why, waited: print(
-                    "waiting to download %s: %s (%d min)" % (os.path.basename(remote_path), why,
-                                                             waited // 60), flush=True)):
+                abort=abort, on_wait=lambda why, waited: progress.waiting(why)):
             return False, os.path.join(local_dir, os.path.basename(remote_path)), cancel.REASON
-        return transfer.download(remote_path, local_dir, abort=abort)
+        return transfer.download(remote_path, local_dir, abort=abort,
+                                 on_progress=lambda d, t: progress.progress_running(d, t, "bytes"))
 
     def scan(source, tier, abort=None):
         import pass1
@@ -184,6 +186,61 @@ class Supervisor(object):
         self._batch = None
         self.last_error = None
         self.current = None                 # (kind, remote_path) while working
+        # LIVE PIPELINE RECORDS (progress.py), one per film, saved beside the work list. Only this
+        # supervisor writes the file; the server reads live copies through pipeline_for().
+        self._pipes = None
+        self._pipe_lock = threading.Lock()
+        self._pipe_saved = 0.0
+        self.lease_state = None             # what Visionary last said about the lease, for the header
+        self._lease_stop = None             # the running pass's renewer, so disarm() can end it early
+
+    # ---- live pipeline records -----------------------------------------------------------------
+
+    def _pipes_path(self):
+        return os.path.join(self.state_dir, "pipelines.json")
+
+    def _pipes_loaded(self):
+        if self._pipes is None:
+            try:
+                with open(self._pipes_path()) as f:
+                    self._pipes = json.load(f)
+            except (OSError, ValueError):
+                self._pipes = {}
+        return self._pipes
+
+    def _pipe(self, path):
+        with self._pipe_lock:
+            pipes = self._pipes_loaded()
+            if path not in pipes:
+                pipes[path] = progress.new()
+            return pipes[path]
+
+    def pipeline_for(self, path):
+        """A copy of `path`'s live record for the app, or None if this film has never run."""
+        with self._pipe_lock:
+            p = self._pipes_loaded().get(path)
+            return json.loads(json.dumps(p)) if p else None
+
+    def _pipe_changed(self, _p):
+        if time.time() - self._pipe_saved > 2.0:
+            self._save_pipes()
+
+    def _save_pipes(self):
+        with self._pipe_lock:
+            pipes = self._pipes_loaded()
+            try:
+                os.makedirs(self.state_dir, exist_ok=True)
+                tmp = self._pipes_path() + ".part"
+                with open(tmp, "w") as f:
+                    json.dump(pipes, f)
+                os.replace(tmp, self._pipes_path())
+                self._pipe_saved = time.time()
+            except OSError:
+                pass
+
+    def _pipe_failed(self, p, error):
+        s = progress.running(p)
+        progress.failed(s["key"] if s else "detect", error)
 
     # ---- state -------------------------------------------------------------------------------
 
@@ -394,8 +451,13 @@ class Supervisor(object):
         wedging the upscaling queue, so it stays short and this keeps asking. The renewer is a daemon
         thread and it is joined before the release, so it can never re-take a lease the pass has just
         given back."""
+        # A DISARMED SUPERVISOR TAKES NO LEASE. Deactivate can land between the loop's check and the
+        # pass reaching here, and the finishing pass must not pause Visionary all over again.
+        if self._stop.is_set():
+            return lambda: None
         ok, detail = self._take_lease(why)
         self._on_event("lease", {"ok": ok, "detail": detail, "why": why})
+        self._note_lease(ok, detail, why)
         if not ok or not self._lease_renew_seconds:
             return lambda: None
         done = threading.Event()
@@ -404,6 +466,7 @@ class Supervisor(object):
             while not done.wait(self._lease_renew_seconds):
                 rok, rdetail = self._take_lease(why)
                 self._on_event("lease_renewed", {"ok": rok, "detail": rdetail, "why": why})
+                self._note_lease(rok, rdetail, why)
 
         t = threading.Thread(target=_renew, name="expurgate-lease", daemon=True)
         t.start()
@@ -412,7 +475,14 @@ class Supervisor(object):
             done.set()
             t.join(5.0)
 
+        self._lease_stop = stop
         return stop
+
+    def _note_lease(self, ok, detail, why):
+        """What the header shows about Visionary. `ok` is true even for a refused lease (refusal is
+        benign by design, visionary.take), so HELD is read from the grant's own wording."""
+        self.lease_state = {"ok": ok, "held": bool(ok) and str(detail).startswith("held for"),
+                            "detail": str(detail), "why": why, "at": time.time()}
 
     def _batch_run(self):
         """The batch record this supervisor is measuring into, created on first use.
@@ -452,17 +522,24 @@ class Supervisor(object):
         # there is nothing for `cancel.cancel` to set, which is why the work list is re-read on the
         # next line rather than trusted from `next_work`.
         token = cancel.token(path)
+        pipe = self._pipe(path)
+        progress.reset_pass(pipe, 1)
+        progress.activate(path, pipe, self._pipe_changed)
         stop_lease = self._lease("Pass 1 on %s" % os.path.basename(path))
         try:
             if not self._still_queued(path):
                 return self._cancelled("pass1", path)
             local = None
             if self._download:
+                progress.step("download", unit="bytes")
                 ok, local, why = self._download(path, os.path.join(self.scratch, "in"),
                                                 abort=token)
+                if ok:
+                    progress.done("download")
                 if not ok:
                     if cancel.stopped(token) or not self._still_queued(path):
                         return self._cancelled("pass1", path)
+                    progress.waiting("download failed, will retry: %s" % why)
                     # Not marked failed and not reported as work: a download can fail for a reason
                     # that is gone by the next tick, and _loop's sleep is what keeps the retry from
                     # being a spin. A SCAN failure below is the engine refusing the film, which
@@ -482,6 +559,7 @@ class Supervisor(object):
             self._measure(os.path.basename(path), report, sm)
             if sm is None:
                 self._on_event("pass1_failed", {"path": path, "error": report.get("error")})
+                self._pipe_failed(pipe, report.get("error") or "scan failed")
                 # ON THE ITEM, because there is no map to carry it. This branch used to write only a
                 # `note`, which state_of does not read — so the film still reported `unscanned`, which
                 # is in PASS1_READY, and it was re-downloaded and re-scanned on every tick while the
@@ -501,10 +579,14 @@ class Supervisor(object):
         finally:
             # The source goes NOW, not when the batch ends: the laptop holds one film at a time and a
             # 33 GB file cannot sit waiting for a human decision.
+            progress.deactivate()
+            self._save_pipes()
             stop_lease()
+            self._lease_stop = None
             cancel.release(path)
             self._cleanup_source(item)
             self._release_lease("Pass 1 finished")
+            self._note_lease(False, "released", "pass 1 finished")
 
     def _run_pass2(self, item, maps):
         """Download again, render, upload the edition, delete the local source."""
@@ -522,6 +604,9 @@ class Supervisor(object):
             return None, "not ready: %s" % why
         self._on_event("pass2_start", {"path": path})
         token = cancel.token(path)
+        pipe = self._pipe(path)
+        progress.reset_pass(pipe, 2)
+        progress.activate(path, pipe, self._pipe_changed)
         stop_lease = self._lease("Pass 2 on %s" % os.path.basename(path))
         mpath = segmap.map_path(self._maps_dir(), fp)
         try:
@@ -529,11 +614,15 @@ class Supervisor(object):
                 return self._cancelled("pass2", path)
             local = None
             if self._download:
+                progress.step("fetch", unit="bytes")
                 ok, local, dwhy = self._download(path, os.path.join(self.scratch, "in"),
                                                  abort=token)
+                if ok:
+                    progress.done("fetch")
                 if not ok:
                     if cancel.stopped(token) or not self._still_queued(path):
                         return self._cancelled("pass2", path)
+                    progress.waiting("download failed, will retry: %s" % dwhy)
                     # Left in ready_for_pass_2 on purpose: a download can fail for a reason that is
                     # gone by the next tick, and the sleep in _loop is what keeps a retry from being
                     # a spin. A RENDER failure below is the engine refusing the film, which retrying
@@ -559,6 +648,7 @@ class Supervisor(object):
             self._measure(os.path.basename(path), report, sm)
             if not out:
                 self._on_event("pass2_failed", {"path": path, "error": report.get("error")})
+                self._pipe_failed(pipe, report.get("error") or "render failed")
                 ok, _ = segmap.set_state(sm, "failed", (report.get("error") or "")[:400])
                 if ok:
                     segmap.save(sm, mpath, self._now())
@@ -574,10 +664,14 @@ class Supervisor(object):
             self._on_event("pass2_done", {"path": path, "output": out})
             return "pass2", "rendered %s" % os.path.basename(out)
         finally:
+            progress.deactivate()
+            self._save_pipes()
             stop_lease()
+            self._lease_stop = None
             cancel.release(path)
             self._cleanup_source(item)
             self._release_lease("Pass 2 finished")
+            self._note_lease(False, "released", "pass 2 finished")
 
     def _cleanup_source(self, item):
         local = os.path.join(self.scratch, "in", os.path.basename(item.get("remote_path") or ""))
@@ -636,6 +730,25 @@ class Supervisor(object):
 
     def running(self):
         return bool(self._thread and self._thread.is_alive())
+
+    def armed(self):
+        """Running AND not asked to stop. `running()` stays true after Deactivate until the current
+        pass ends; Visionary reads THIS (as automation.enabled) to decide whether to keep yielding."""
+        return self.running() and not self._stop.is_set()
+
+    def disarm(self):
+        """Deactivate (user-dictated 2026-10-06: Visionary pauses only while Expurgate is open AND
+        activated). Signals the thread to stop after its current unit of work and gives the lease
+        back NOW rather than when that unit ends — a pass that runs on after Deactivate runs without
+        holding Visionary off. The renewer is joined before the release so it cannot re-take it."""
+        self._stop.set()
+        stop, self._lease_stop = self._lease_stop, None
+        if stop:
+            stop()
+            ok, detail = self._release_lease("Expurgate deactivated")
+            self._on_event("lease_released", {"ok": ok, "detail": detail, "why": "deactivated"})
+            self._note_lease(False, detail, "deactivated")
+        return self.running()
 
     def _loop(self):
         while not self._stop.is_set():

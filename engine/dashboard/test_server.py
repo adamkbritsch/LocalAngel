@@ -76,6 +76,75 @@ class TestState(_Maps):
         self.assertEqual(len(server.build_state()["queue"]), 1)
 
 
+class LivePipelineTests(_Maps):
+    """2026-10-06, "I want to see what's happening"."""
+
+    def tearDown(self):
+        server._SUP["supervisor"] = None
+        super(LivePipelineTests, self).tearDown()
+
+    def test_every_row_carries_its_timeline(self):
+        st = server.build_state()
+        pipe = st["queue"][0]["pipeline"]
+        self.assertEqual([x["key"] for x in pipe["steps"]][:2], ["download", "extract"])
+        self.assertIn("status_line", st)
+
+    def test_a_saved_record_is_shown_when_nothing_is_armed(self):
+        import progress
+        wl = worklist.new_list()
+        worklist.add(wl, "/Media/A Film.mkv", "PG")
+        wl["items"][-1]["fingerprint"] = "fp1"
+        worklist.save(wl, worklist.list_path(self.d))
+        p = progress.new()
+        progress.fail(p, "detect", "worker exited 1", 10.0)
+        with open(os.path.join(self.d, "pipelines.json"), "w") as f:
+            json.dump({"/Media/A Film.mkv": p}, f)
+        row = server.build_state()["queue"][0]
+        self.assertIn("worker exited 1", row["pipeline"]["summary"])
+
+    def test_enabled_drops_the_moment_deactivate_is_asked(self):
+        """Visionary keys its yield on `enabled`; `running` stays true until the pass ends."""
+        class _Sup(object):
+            current, last_error, lease_state = ("pass1", "/Media/A Film.mkv"), None, None
+
+            def running(self):
+                return True
+
+            def armed(self):
+                return False
+
+            def pipeline_for(self, path):
+                return None
+
+        server._SUP["supervisor"] = _Sup()
+        st = server.build_state()
+        self.assertEqual((st["automation"]["running"], st["automation"]["enabled"]), (True, False))
+        self.assertIn("Deactivated", st["status_line"])
+
+
+class StatusLineTests(unittest.TestCase):
+    def test_off_with_work_says_what_to_do(self):
+        self.assertIn("activate", server.status_line({"running": False, "waiting": 2}, []))
+
+    def test_working_names_the_film_and_the_step(self):
+        rows = [{"remote_path": "/M/a.mkv", "title": "a.mkv",
+                 "pipeline": {"summary": "waiting: someone is streaming from Plex"}}]
+        line = server.status_line({"running": True, "enabled": True,
+                                   "current": ["pass1", "/M/a.mkv"]}, rows)
+        self.assertEqual(line, "Scanning a.mkv. Waiting: someone is streaming from Plex")
+
+    def test_idle_counts_what_is_waiting_for_review(self):
+        line = server.status_line({"running": True, "enabled": True},
+                                  [{"state": "awaiting_review"}])
+        self.assertIn("1 film waiting for review", line)
+
+
+class EventTextTests(unittest.TestCase):
+    def test_a_log_line_names_the_film_not_its_whole_path(self):
+        line = server.event_text("pass1_start", {"path": "/MediaVolume3/Movies/Drive (2011)/Drive.mkv"})
+        self.assertEqual(line, "pass1 start: path Drive.mkv")
+
+
 class CancelInFlightTests(_Maps):
     """Removal has to stop the work, not just hide the row (user-dictated 2026-09-24)."""
 
