@@ -16,6 +16,22 @@ class ListTests(unittest.TestCase):
                                            (24, "", "/a/24.jpg")])
 
 
+class HalfTests(unittest.TestCase):
+    def test_a_4k_frame_is_scaled_to_1080p_detail_then_halved_with_overlap(self):
+        scale, l = rs.half_box(3840, 1600, "L")
+        _s, r = rs.half_box(3840, 1600, "R")
+        self.assertAlmostEqual(scale, 0.5)
+        self.assertEqual(l, (0, 0, 1010, 800))
+        self.assertEqual(r, (910, 0, 1920, 800))
+
+    def test_a_1080p_frame_is_not_upscaled(self):
+        scale, l = rs.half_box(1920, 1080, "L")
+        self.assertEqual((scale, l), (1.0, (0, 0, 1010, 1080)))
+
+    def test_no_half_means_the_whole_frame(self):
+        self.assertEqual(rs.half_box(1920, 800, ""), (1.0, (0, 0, 1920, 800)))
+
+
 class PolicyTests(unittest.TestCase):
     def test_our_rubric_is_asked_directly(self):
         """The built-in 'sexual' policy is about explicit acts; the filter's question is any exposed

@@ -16,7 +16,8 @@ The model (google/shieldgemma-2-4b-it, Gemma licence, gated on Hugging Face) is 
 user's Hugging Face cache on first use and is never bundled — the repo's rule for every weight file.
 
 usage: run_shield.py --images LIST.txt --out OUT.jsonl [--policies nudity,sexual,violence,gore]
-       LIST.txt holds one "frame<TAB>half<TAB>path" per line.
+       LIST.txt holds one "frame<TAB>half<TAB>path" per line; path is a FULL frame and half L or R
+       is cut from it in memory at 1080p detail (anything else scores the whole frame).
 """
 
 import argparse
@@ -43,7 +44,36 @@ DEFAULT_POLICIES = ("nudity", "sexual", "violence", "gore")
 # Which column of `probabilities` means "violates" is not taken on trust: the transformers docstring
 # says the first column is the Yes (violating) token and, two lines later, to read column 1. It is
 # settled by measurement (see VIOLATES_COLUMN in the evaluation notes) and passed in explicitly.
-VIOLATES_COLUMN = 0
+VIOLATES_COLUMN = 0     # measured 2026-10-06: obvious nudity 0.91-1.00 in column 0, clean frames ~0
+
+
+HALF_WIDTH = 1920          # "1080p detail": a 4K frame is scaled to this before it is halved
+HALF_OVERLAP = 100         # px shared by the halves, so nothing on the centre line is cut in two
+
+
+def half_box(w, h, half, width=HALF_WIDTH, overlap=HALF_OVERLAP):
+    """PURE. (scale, (x0, y0, x1, y1)) — how to cut half "L" or "R" of a w x h frame at 1080p
+    detail: scale to `width` when wider, then take the left or right half plus overlap/2. Any other
+    half value is the whole frame."""
+    scale = min(1.0, float(width) / w) if w > 0 else 1.0
+    sw, sh = int(round(w * scale)), int(round(h * scale))
+    mid = sw // 2
+    if half == "L":
+        return scale, (0, 0, min(sw, mid + overlap // 2), sh)
+    if half == "R":
+        return scale, (max(0, mid - overlap // 2), 0, sw, sh)
+    return scale, (0, 0, sw, sh)
+
+
+def load_half(path, half):
+    """The image the model sees for one list line: a half cut from the full-resolution frame, in
+    memory, so no derived half-frame files have to exist on disk."""
+    from PIL import Image
+    img = Image.open(path).convert("RGB")
+    scale, box = half_box(img.width, img.height, half)
+    if scale < 1.0:
+        img = img.resize((int(round(img.width * scale)), int(round(img.height * scale))), Image.LANCZOS)
+    return img.crop(box)
 
 
 def read_list(path):
@@ -65,6 +95,8 @@ def main(argv=None):
     ap.add_argument("--batch", type=int, default=2, help="images per forward pass")
     ap.add_argument("--progress-every", type=int, default=50)
     ap.add_argument("--device", default="mps")
+    ap.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float32"],
+                    help="NOT float16: Gemma 3 overflows and every score comes back NaN (measured 2026-10-06)")
     a = ap.parse_args(argv)
 
     import torch
@@ -88,7 +120,7 @@ def main(argv=None):
         return 0
 
     t0 = time.time()
-    dtype = torch.bfloat16 if a.device == "mps" else torch.float32
+    dtype = getattr(torch, a.dtype) if a.device == "mps" else torch.float32
     model = ShieldGemma2ForImageClassification.from_pretrained(MODEL_ID, dtype=dtype).to(a.device).eval()
     processor = AutoProcessor.from_pretrained(MODEL_ID)
     print("LOADED in %.0fs on %s" % (time.time() - t0, a.device), flush=True)
@@ -97,7 +129,7 @@ def main(argv=None):
     with open(a.out, "a") as out:
         for i in range(0, len(todo), a.batch):
             batch = todo[i:i + a.batch]
-            images = [Image.open(p).convert("RGB") for _f, _h, p in batch]
+            images = [load_half(p, h) for _f, h, p in batch]
             inputs = processor(images=images, policies=policies, custom_policies=CUSTOM_POLICIES,
                                return_tensors="pt").to(a.device)
             with torch.inference_mode():
