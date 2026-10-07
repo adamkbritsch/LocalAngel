@@ -1,0 +1,8 @@
+{
+  "ftp_hosts": ["192.168.1.10", "nas.local"],
+  "ftp_port": 21,
+  "ftp_user": "your-nas-user",
+  "ftp_pass": "your-nas-password",
+  "plex_url": "http://192.168.1.10:32400",
+  "plex_token": "your-plex-token"
+}

@@ -116,9 +116,21 @@ environment on your machine. See `ATTRIBUTION.md` for why that distinction matte
 
 ## Using it
 
+First run — Expurgate needs nothing from Visionary, only its own settings:
+
 ```
-bash macapp/build.sh          # prints: built: .../Discretion.app
-open Discretion.app
+cp config.example.json ~/.expurgate/config.json
+chmod 600 ~/.expurgate/config.json     # it holds your NAS password and Plex token
+```
+
+Fill in `ftp_hosts` (tried in order), `ftp_user`, `ftp_pass` (and `ftp_port` if it is not 21) for the
+NAS that holds the library, and `plex_url` / `plex_token` for cast names on the review cards (optional:
+without them captions stay generic). Setup in the app's Settings, and `python3 engine/preflight.py`,
+say what is missing.
+
+```
+bash macapp/build.sh          # prints: built: .../Expurgate.app
+open Expurgate.app
 ```
 
 Add a film with **add a film**, pick its tier (G, PG or PG-13), and arm the runner. Pass 1 scans and

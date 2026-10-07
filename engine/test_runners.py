@@ -205,12 +205,21 @@ class SettingsLeaseTests(Harness):
     def tearDown(self):
         import settings
         settings.STATE_DIR = self._real_state
+        if getattr(self, "_real_running", None):
+            self._real_running[0].running = self._real_running[1]
         super(SettingsLeaseTests, self).tearDown()
+
+    def _pin_running(self, visionary, value):
+        """Never the live machine's answer: whether Visionary happens to be running here must not
+        decide a test (the take now asks visionary.running() first)."""
+        self._real_running = (visionary, visionary.running)
+        visionary.running = lambda *a, **k: value
 
     def test_switched_off_the_take_never_reaches_visionary(self):
         import settings
         import visionary
         settings.set_settings({"yield_to_visionary": False})
+        self._pin_running(visionary, True)
         real, calls = visionary.take, []
         visionary.take = lambda *a, **k: calls.append(a) or (True, "held for 900s")
         try:
@@ -223,6 +232,7 @@ class SettingsLeaseTests(Harness):
 
     def test_switched_on_the_take_asks_visionary(self):
         import visionary
+        self._pin_running(visionary, True)
         real, calls = visionary.take, []
         visionary.take = lambda *a, **k: calls.append(a) or (True, "held for 900s")
         try:
@@ -591,8 +601,9 @@ class LeaseTests(Harness):
         # reads the Settings file — both kept off the live machine here (review 2026-10-06).
         import settings
         import visionary
-        real = (settings.STATE_DIR, visionary._post)
+        real = (settings.STATE_DIR, visionary._post, visionary.running)
         settings.STATE_DIR = self.tmp
+        visionary.running = lambda *a, **k: True     # it answers the identity check, then refuses
         posts = []
         visionary._post = lambda path, body, base=None: (posts.append(path) or
                                                           (False, "URLError: connection refused"))
@@ -603,7 +614,7 @@ class LeaseTests(Harness):
                                    render=None, now=lambda: "t", sleep=lambda s: None)
             self.assertEqual(s.tick()[0], "pass1")
         finally:
-            settings.STATE_DIR, visionary._post = real
+            settings.STATE_DIR, visionary._post, visionary.running = real
         self.assertEqual(posts, ["/api/yield", "/api/yield"], "take and release were both attempted")
         self.assertFalse(os.path.exists(os.path.expanduser("~/.expurgate/settings.json")))
 

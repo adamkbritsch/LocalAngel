@@ -267,7 +267,10 @@ class LeaseRenewalTests(Harness):
         takes = [w for k, w in self.leases if k == "take"]
         self.assertGreater(len(takes), 1,
                            "a 900 s TTL against a 90-minute pass means Visionary resumes mid-scan")
-        self.assertIn("lease_renewed", [k for k, _d in self.events])
+        # ...and the log says so ONCE: an unchanged answer every renewal buried the runner log's real
+        # events (review 2026-10-07). The renewals are counted above, in the takes.
+        lease_lines = [k for k, _d in self.events if k in ("lease", "lease_renewed")]
+        self.assertEqual(lease_lines, ["lease"])
 
     def test_the_renewer_stops_before_the_release(self):
         """A renewal landing after the release would hold Visionary with nothing running."""

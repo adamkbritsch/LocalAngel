@@ -80,13 +80,16 @@ class PipelineWithoutVisionaryTests(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         os.makedirs(os.path.join(self.tmp, "maps"))
         import settings
-        self._real = (settings.STATE_DIR, visionary._post)
+        self._real = (settings.STATE_DIR, visionary._post, visionary.running)
         settings.STATE_DIR = self.tmp
-        visionary._post = lambda path, body, base=None: (False, "URLError: [Errno 61] Connection refused")
+        self.posts = []
+        visionary._post = lambda path, body, base=None: (self.posts.append(path) or
+                                                          (False, "URLError: [Errno 61] Connection refused"))
+        visionary.running = lambda *a, **k: False          # no Visionary on this Mac
 
     def tearDown(self):
         import settings
-        settings.STATE_DIR, visionary._post = self._real
+        settings.STATE_DIR, visionary._post, visionary.running = self._real
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_a_scan_completes_and_nothing_claims_visionary_is_paused(self):
@@ -107,6 +110,70 @@ class PipelineWithoutVisionaryTests(unittest.TestCase):
         kind, detail = sup.tick()
         self.assertEqual(kind, "pass1", detail)
         self.assertFalse(sup.lease_state["held"], "no Visionary, so nothing may say it is paused")
+        self.assertEqual(self.posts, [], "nothing is asked of a Visionary that is not running")
+
+
+class IdentityTests(unittest.TestCase):
+    """Review 2026-10-07: AnkiConnect's default port is also 8765."""
+
+    def test_only_visionarys_own_engine_counts(self):
+        self.assertTrue(visionary.is_visionary_command(
+            "/usr/bin/python3 /Users/x/topaz-overnight-pipeline/Visionary.app/Contents/Resources/engine/dashboard/server.py"))
+        self.assertFalse(visionary.is_visionary_command("/Applications/Anki.app/Contents/MacOS/anki"))
+        self.assertFalse(visionary.is_visionary_command(""))
+
+    def test_a_stranger_on_the_port_is_not_visionary(self):
+        self.assertFalse(visionary.running(connect=lambda: True,
+                                           command=lambda port: "/Applications/Anki.app/Contents/MacOS/anki"))
+        self.assertFalse(visionary.running(connect=lambda: False, command=lambda port: self.fail("asked")))
+
+    def test_an_odd_reply_never_raises(self):
+        """A lease exception reaches tick() and fails the FILM."""
+        real = visionary._post
+        visionary._post = lambda path, body, base=None: (True, None)
+        try:
+            self.assertTrue(visionary.take("x")[0])
+            self.assertTrue(visionary.release("x")[0])
+        finally:
+            visionary._post = real
+
+
+class LeaseLogTests(unittest.TestCase):
+    def test_a_repeated_lease_answer_is_logged_once(self):
+        events = []
+        sup = runners.Supervisor(state_dir=tempfile.mkdtemp(), scratch=tempfile.mkdtemp(),
+                                 take_lease=lambda w: (True, "x"), release_lease=lambda w: (True, "y"),
+                                 on_event=lambda k, d: events.append(k))
+        for _ in range(3):
+            sup._lease_event("lease_renewed", True, runners.NO_VISIONARY, "Pass 1")
+            sup._note_lease(True, runners.NO_VISIONARY, "Pass 1")
+        self.assertEqual(events, ["lease_renewed"])
+
+
+class NasSettingsTests(unittest.TestCase):
+    """A fresh Mac has nothing but Expurgate's own config to say where the NAS is."""
+
+    def test_missing_keys_are_named_never_their_values(self):
+        import transfer
+        d = tempfile.mkdtemp()
+        real = transfer.CONFIG_FILE
+        transfer.CONFIG_FILE = os.path.join(d, "config.json")
+        saved = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("EXPURGATE_NAS_FTP_")}
+        try:
+            self.assertEqual(transfer.config_problems(), ["ftp_hosts", "ftp_user", "ftp_pass"])
+            with open(transfer.CONFIG_FILE, "w") as f:
+                json.dump({"ftp_hosts": ["h"], "ftp_user": "u", "ftp_pass": "secret"}, f)
+            self.assertEqual(transfer.config_problems(), [])
+        finally:
+            transfer.CONFIG_FILE = real
+            os.environ.update(saved)
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_the_example_config_names_every_key_the_engine_reads(self):
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(here, "config.example.json")) as f:
+            keys = set(json.load(f))
+        self.assertEqual(keys, {"ftp_hosts", "ftp_port", "ftp_user", "ftp_pass", "plex_url", "plex_token"})
 
 
 if __name__ == "__main__":

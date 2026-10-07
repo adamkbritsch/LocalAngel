@@ -42,6 +42,19 @@ def nas_hosts():
     return list(_config().get("ftp_hosts") or [])
 
 
+def config_problems():
+    """PURE-ish. What is missing for the NAS — key NAMES only, never values. [] when complete."""
+    missing = []
+    if not nas_hosts():
+        missing.append("ftp_hosts")
+    s = ftp_settings()
+    if not s["user"]:
+        missing.append("ftp_user")
+    if not s["passwd"]:
+        missing.append("ftp_pass")
+    return missing
+
+
 def ftp_settings():
     """Port/user/password from env first, then ~/.expurgate/config.json. Never committed."""
     c = _config()
@@ -103,8 +116,9 @@ def connect(timeout=15):
     hosts = nas_hosts()
     if not hosts:
         raise ftplib.error_perm(
-            "no NAS FTP host configured — set `ftp_host` (or `ftp_hosts`) in "
-            "~/.expurgate/config.json, or export EXPURGATE_NAS_FTP_HOST")
+            "no NAS FTP host configured — copy config.example.json to ~/.expurgate/config.json "
+            "(chmod 600) and set ftp_hosts, ftp_user, ftp_pass (ftp_port if not 21), or export "
+            "EXPURGATE_NAS_FTP_HOST / _USER / _PASS / _PORT")
     errors = []
     for host in hosts:
         try:

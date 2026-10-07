@@ -88,6 +88,9 @@ def waiting_on_people(wl, maps, parked=None):
     return out
 
 
+NO_VISIONARY = "no Visionary running on this Mac — nothing to yield to"
+
+
 def settings_lease_pair():
     """(take, release) that ask the Settings switch "Pause Visionary while working" at CALL time.
 
@@ -105,9 +108,16 @@ def settings_lease_pair():
             on = True
         if not on:
             return True, "yielding disabled in Settings"
+        # NOTHING TO ASK where Visionary is not running (2026-10-07: Expurgate works completely
+        # without it). Asking anyway POSTed to whatever held the port and logged a refusal every
+        # renewal; checked at every take, so a Visionary started mid-pass is asked at the next one.
+        if not visionary.running():
+            return True, NO_VISIONARY
         return visionary.take(why)
 
     def release(why):
+        if not visionary.running():
+            return True, NO_VISIONARY
         return visionary.release(why)
 
     return take, release
@@ -573,7 +583,7 @@ class Supervisor(object):
             if self._stop.is_set():
                 return lambda: None
             ok, detail = self._take_lease(why)
-            self._on_event("lease", {"ok": ok, "detail": detail, "why": why})
+            self._lease_event("lease", ok, detail, why)
             self._note_lease(ok, detail, why)
             if not ok or not self._lease_renew_seconds:
                 return lambda: None
@@ -587,7 +597,7 @@ class Supervisor(object):
         def _renew():
             while not done.wait(self._lease_renew_seconds):
                 rok, rdetail = self._take_lease(why)
-                self._on_event("lease_renewed", {"ok": rok, "detail": rdetail, "why": why})
+                self._lease_event("lease_renewed", rok, rdetail, why)
                 self._note_lease(rok, rdetail, why)
 
         t = threading.Thread(target=_renew, name="expurgate-lease", daemon=True)
@@ -611,6 +621,14 @@ class Supervisor(object):
             self._lease_stop = self._lease_why = None
             self._release_lease(why)
             self._note_lease(False, "released", why.lower())
+
+    def _lease_event(self, kind, ok, detail, why):
+        """Log a lease answer only when it CHANGES. The renewal repeats every 450 s, and a steady
+        "held" or "no Visionary on this Mac" every few minutes buried the runner log's real events —
+        a six-hour render left nothing but lease lines in the last 25 (review 2026-10-07)."""
+        if (self.lease_state or {}).get("detail") == str(detail):
+            return
+        self._on_event(kind, {"ok": ok, "detail": detail, "why": why})
 
     def _note_lease(self, ok, detail, why):
         """What the header shows about Visionary. `ok` is true even for a refused lease (refusal is

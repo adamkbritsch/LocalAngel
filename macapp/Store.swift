@@ -388,8 +388,10 @@ final class AppStore: ObservableObject {
     // MARK: - settings
 
     var settings: SettingsDTO { state.settings ?? SettingsDTO() }
-    /// Visionary is on this Mac. Unknown (an older engine) counts as present, so nothing vanishes.
-    var visionaryHere: Bool { state.visionary?.present ?? true }
+    /// Visionary is on this Mac. Unknown (no answer from the engine yet) counts as ABSENT: the
+    /// Visionary controls can do nothing without a live engine anyway, and showing them on a Mac
+    /// without Visionary until the first poll lands was the inert control the house rule forbids.
+    var visionaryHere: Bool { state.visionary?.present ?? false }
 
     /// A protection switched off — the gear comes forward so it is never forgotten. Pause Visionary
     /// only counts where there is a Visionary to pause.

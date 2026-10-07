@@ -158,6 +158,18 @@ def check_visionary():
     return [_check("visionary:presence", True, detail, "", severity="warn")]
 
 
+def check_nas_config():
+    """Every film comes from the NAS, so its settings are a hard requirement — and Expurgate's OWN:
+    on a Mac that never had Visionary nothing else documents them (review 2026-10-07)."""
+    import transfer
+    missing = transfer.config_problems()
+    fix = ("cp config.example.json ~/.expurgate/config.json; chmod 600 ~/.expurgate/config.json; "
+           "fill in ftp_hosts, ftp_user, ftp_pass (ftp_port if not 21)")
+    if not missing:
+        return [_check("nas:settings", True, "NAS host, user and password set in Expurgate's own config", fix)]
+    return [_check("nas:settings", False, "missing: %s" % ", ".join(missing), fix)]
+
+
 def check_plex():
     """Cast names come from Plex. EXPURGATE'S OWN settings, so a Mac without Visionary keeps them;
     Visionary's config still works as a fallback, flagged so it can be moved."""
@@ -337,6 +349,7 @@ def run_all(deep=False, network=False):
     checks += check_ffmpeg_features()
     checks += check_worker()
     checks += check_engine_deps()
+    checks += check_nas_config()
     checks += check_plex()
     checks += check_visionary()
     checks += check_models(deep=deep)

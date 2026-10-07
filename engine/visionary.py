@@ -83,6 +83,10 @@ def take(reason, seconds=LEASE_SECONDS, base=BASE):
                                    "reason": str(reason or "")}, base)
     if not ok:
         return True, "no lease taken (%s) — carrying on without it" % doc
+    if not isinstance(doc, dict):
+        # NEVER RAISE (review 2026-10-07): whatever answers on this port may not be Visionary, and
+        # a lease exception reaches tick() and fails the FILM.
+        return True, "no lease taken (unexpected reply) — carrying on without it"
     if not doc.get("ok"):
         # Visionary refused: usually another holder. Still not a reason to stop working.
         return True, "lease refused (%s) — carrying on without it" % doc.get("detail")
@@ -100,6 +104,8 @@ def release(reason="", base=BASE):
                                    "reason": str(reason or "")}, base)
     if not ok:
         return True, "could not release (%s) — the lease will lapse on its own" % doc
+    if not isinstance(doc, dict):
+        return True, "could not release (unexpected reply) — the lease will lapse on its own"
     return True, doc.get("detail") or "released"
 
 
@@ -138,8 +144,38 @@ def listening(host="127.0.0.1", port=8765, timeout=0.3):
         return False
 
 
+def listener_command(port=8765, timeout=5):
+    """The command line of whatever LISTENS on `port`, or "" (lsof + ps, ~50 ms)."""
+    import subprocess
+    try:
+        pids = subprocess.run(["/usr/sbin/lsof", "-nP", "-iTCP:%d" % port, "-sTCP:LISTEN", "-t"],
+                              capture_output=True, text=True, timeout=timeout).stdout.split()
+        if not pids:
+            return ""
+        return subprocess.run(["/bin/ps", "-o", "command=", "-p", pids[0]],
+                              capture_output=True, text=True, timeout=timeout).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def is_visionary_command(command):
+    """PURE. Visionary's engine runs from inside its app bundle."""
+    return "Visionary.app/" in (command or "")
+
+
+def running(port=8765, connect=None, command=None):
+    """Visionary — not merely SOMETHING — is listening on its port (review 2026-10-07: AnkiConnect's
+    default port is also 8765, and a bare connect counted it as Visionary, showed Visionary
+    controls and sent it lease requests). The connect is first because a closed port refuses at
+    once; only a listener is identified."""
+    if not (connect or listening)():
+        return False
+    return is_visionary_command((command or listener_command)(port))
+
+
 def presence(paths=APP_PATHS, probe=None):
-    """{installed, running, present}. `present` = installed or running."""
+    """{installed, running, present}. `present` = installed or running — a Mac with Visionary
+    installed but stopped still shows its setting, because it applies the next time it runs."""
     inst = installed(paths)
-    run = (probe or listening)()
+    run = bool((probe or running)())
     return {"installed": inst, "running": run, "present": bool(inst or run)}

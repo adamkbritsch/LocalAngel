@@ -153,20 +153,7 @@ struct HeaderBar: View {
                 }
             }
             .buttonStyle(SteelButtonStyle(lit: store.isArmed))
-            .help(!store.visionaryHere
-                  ? (store.isArmed
-                     ? "Working the queue. Deactivating stops after the current step."
-                     : (store.isRunning ? "Deactivated: finishing the current step, then stopping. Activate again to keep going."
-                        : "Work the queue: scan every film that needs it, then render the ones review has released. It switches itself off when only your part is left."))
-                  : store.isArmed
-                  ? (store.settings.yield_to_visionary == false
-                     ? "Working the queue, sharing the machine with Visionary (Pause Visionary is off in Settings). Deactivating stops after the current step."
-                     : "Working the queue, with Visionary paused while it does. Deactivating hands Visionary back at once and stops after the current step.")
-                  : (store.isRunning
-                     ? "Deactivated: finishing the current step, then stopping. Visionary is no longer held. Activate again to keep going."
-                     : (store.automation.stopped?.auto == true && (store.automation.waiting ?? 0) == 0
-                        ? "Switched itself off: everything it can do on its own is done, and what is left needs you. Send to render starts it again by itself."
-                        : "Work the queue: scan every film that needs it, then render the ones review has released. It switches itself off when only your part is left.")))
+            .help(activateHelp)
         }
         // Top tighter than bottom: the traffic lights overlay this bar (.fullSizeContentView) and
         // symmetric padding left them floating above the elements. Same numbers as Visionary.
@@ -175,6 +162,32 @@ struct HeaderBar: View {
         .frame(maxWidth: .infinity)
         .background(DS.bg)
         .overlay(alignment: .bottom) { DS.line.frame(height: 1) }
+    }
+
+    /// The Activate button's tooltip. One place for every case (review 2026-10-07: the nested
+    /// version dropped the switched-itself-off message on a Mac without Visionary, and claimed
+    /// "Visionary paused" from the setting rather than from a lease actually held).
+    private var activateHelp: String {
+        let here = store.visionaryHere
+        if store.isArmed {
+            if !here { return "Working the queue. Deactivating stops after the current step." }
+            if store.settings.yield_to_visionary == false {
+                return "Working the queue, sharing the machine with Visionary (Pause Visionary is off in Settings). Deactivating stops after the current step."
+            }
+            if store.visionaryPaused {
+                return "Working the queue, with Visionary paused while it does. Deactivating hands Visionary back at once and stops after the current step."
+            }
+            return "Working the queue. Visionary is not paused right now. Deactivating stops after the current step."
+        }
+        if store.isRunning {
+            return here
+                ? "Deactivated: finishing the current step, then stopping. Visionary is no longer held. Activate again to keep going."
+                : "Deactivated: finishing the current step, then stopping. Activate again to keep going."
+        }
+        if store.automation.stopped?.auto == true && (store.automation.waiting ?? 0) == 0 {
+            return "Switched itself off: everything it can do on its own is done, and what is left needs you. Send to render starts it again by itself."
+        }
+        return "Work the queue: scan every film that needs it, then render the ones review has released. It switches itself off when only your part is left."
     }
 
     /// BARE TEXT, no capsule: a readout, not a control. The sentence beside the title says what
