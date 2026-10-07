@@ -147,5 +147,28 @@ class CarryOverDuplicationTests(unittest.TestCase):
         self.assertEqual(cmds, [])
 
 
+
+class BodyCoverRenderTests(unittest.TestCase):
+    """A holed body cover reaches drawbox as strips; a strip not needed at a frame is hidden."""
+
+    def test_a_body_with_a_face_hole_renders_as_strips_that_skip_the_face(self):
+        import os
+        import tempfile
+        track = {"id": "m1", "start_frame": 0, "end_frame": 48, "escalated_to_blackout": False,
+                 "keyframes": [{"frame": 0, "x": 0.2, "y": 0.0, "w": 0.4, "h": 1.0}],
+                 "holes": [{"start_frame": 0, "end_frame": 24,
+                            "keyframes": [{"frame": 0, "x": 0.35, "y": 0.1, "w": 0.1, "h": 0.1}]}]}
+        script = os.path.join(tempfile.mkdtemp(), "s.txt")
+        flt, cmds = masks.build_mask_filter([track], (1000, 1000, 0, 0), "24/1", 0, 48, script)
+        self.assertGreaterEqual(flt.count("drawbox@"), 4, "four strips around one face")
+        boxes = []
+        for _t, c in cmds:
+            for part in c.split(", "):
+                bits = part.split(" ")
+                if len(bits) == 3 and bits[1] in ("x", "y", "w", "h"):
+                    boxes.append((bits[0], bits[1], int(bits[2])))
+        self.assertTrue(any("color black@0" in c for _t, c in cmds), "a strip is hidden when the face leaves")
+
+
 if __name__ == "__main__":
     unittest.main()

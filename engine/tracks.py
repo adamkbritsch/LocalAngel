@@ -377,7 +377,7 @@ def should_escalate(dense, raw, area_limit=ESCALATE_AREA, accel_limit=ESCALATE_A
     return False, ""
 
 
-def build_track(moment, samples, rate, stride, pad_fraction=PAD_FRACTION):
+def build_track(moment, samples, rate, stride, pad_fraction=PAD_FRACTION, area_limit=ESCALATE_AREA):
     """Assemble one moment's mask track. Returns a dict for the segment map.
 
     Order matters and is not arbitrary: merge raw observations first (so two detections on one
@@ -401,7 +401,7 @@ def build_track(moment, samples, rate, stride, pad_fraction=PAD_FRACTION):
     dense = densify(merged, moment["start_frame"], moment["end_frame"])
     dense = [(f, enforce_min(pad(b, pad_fraction))) for f, b in dense]
 
-    escalate, why = should_escalate(dense, raw)
+    escalate, why = should_escalate(dense, raw, area_limit=area_limit)
     keys = keyframes(dense)
     return {
         "id": moment.get("id"),

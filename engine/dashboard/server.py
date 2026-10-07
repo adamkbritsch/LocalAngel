@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import bodymask  # noqa: E402
 import bulk  # noqa: E402
 import calibration  # noqa: E402
 import cancel  # noqa: E402
@@ -164,6 +165,18 @@ def _mask_boxes(moment, sm):
     aw, ah, ax, ay = float(aw), float(ah), float(ax), float(ay)
 
     decision = moment.get("decision") or "pending"
+    to_frame = lambda b: [(ax + b[0] * aw) / width, (ay + b[1] * ah) / height,
+                          (b[2] * aw) / width, (b[3] * ah) / height]
+
+    # WHOLE BODY, FACES CUT OUT, DETECTION ON TOP (bodymask, user-dictated 2026-10-06), at the frame
+    # the card shows — what the render will paint there. A hand-edited box still wins below.
+    if not moment.get("box") and (moment.get("bodies") or moment.get("faces")):
+        stride = int((sm.get("extraction") or {}).get("stride") or 12)
+        frame = int(moment.get("peak_frame", moment.get("start_frame") or 0))
+        rects = bodymask.preview_rects(moment, frame, blackout=(decision == "blackout"), stride=stride)
+        if rects:
+            return [to_frame(r) for r in rects]
+
     if decision == "blackout":
         return [[ax / width, ay / height, aw / width, ah / height]]
 

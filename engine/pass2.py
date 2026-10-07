@@ -40,6 +40,7 @@ import sys
 import time
 
 import batch
+import bodymask
 import cancel
 import channels
 import maskqc
@@ -183,30 +184,81 @@ def samples_for(moment, detections=None):
     return sorted(by_frame.items())
 
 
+def body_samples_for(moment, samples):
+    """PURE. Per sampled frame, the cover the BODY needs: the person box the detection belongs to
+    (padded by bodymask.BODY_PAD), or — where no person box held it — the detection's own box padded
+    as it always was. Already padded, so the track is built with pad_fraction 0."""
+    bodies = {}
+    for row in moment.get("bodies") or []:
+        bodies.setdefault(int(row[0]), []).append(tuple(float(v) for v in row[1:5]))
+    out = []
+    for frame, boxes in samples:
+        if frame in bodies:
+            out.append((frame, [tracks_mod.pad(b, bodymask.BODY_PAD) for b in bodies[frame]]))
+        else:
+            out.append((frame, [tracks_mod.pad(b) for b in boxes]))
+    return out
+
+
+def _with_faces(track, moment, stride):
+    """The track with its face cut-outs, for a nudity moment that saw faces (bodymask)."""
+    faces = moment.get("faces") or []
+    if faces and moment.get("category") == "nudity":
+        track["holes"] = bodymask.hole_tracks(faces, track["start_frame"], track["end_frame"], stride)
+    return track
+
+
 def track_for(moment, rate, stride):
     """One moment -> one mask track, with the blackout fallback where localisation is not real.
 
     A `blackout` decision is honoured directly. A `black_box` with no detections in its span has
     nothing to track: it falls back to its coarse box if it has one, and to a full-frame blackout if
-    it does not — never to a guessed rectangle, which is the one outcome the spec rules out."""
+    it does not — never to a guessed rectangle, which is the one outcome the spec rules out.
+
+    WHOLE BODY, FACE CUT OUT, DETECTION ON TOP (user-dictated 2026-10-06). A nudity moment that
+    knows its bodies is covered by them; every face it saw is cut out of that cover (and out of a
+    blackout), and out of the detected parts' 35% padding too; and each detected part's CORE is
+    painted over the result, so a face hole never uncovers the nudity itself. A body is allowed to be large: the area rule
+    that turns a big box into a blackout was written for part boxes, and applying it to a whole
+    person would black out the room around every close-up."""
     if moment.get("decision") == "blackout":
-        return {"id": moment.get("id"), "label": moment.get("label"),
-                "start_frame": int(moment["start_frame"]),
-                "end_frame": int(moment["end_frame"]),
-                "keyframes": [], "escalated_to_blackout": True,
-                "escalation_reason": "blacked out in review"}
+        return _with_faces({"id": moment.get("id"), "label": moment.get("label"),
+                            "start_frame": int(moment["start_frame"]),
+                            "end_frame": int(moment["end_frame"]),
+                            "keyframes": [], "escalated_to_blackout": True,
+                            "escalation_reason": "blacked out in review"}, moment, stride)
     samples = samples_for(moment)
     if not samples:
         coarse = moment.get("coarse_boxes") or []
         if not coarse:
-            return {"id": moment.get("id"), "label": moment.get("label"),
-                    "start_frame": int(moment["start_frame"]),
-                    "end_frame": int(moment["end_frame"]),
-                    "keyframes": [], "escalated_to_blackout": True,
-                    "escalation_reason": "approved for a box but nothing was localised in its span"}
+            return _with_faces({"id": moment.get("id"), "label": moment.get("label"),
+                                "start_frame": int(moment["start_frame"]),
+                                "end_frame": int(moment["end_frame"]),
+                                "keyframes": [], "escalated_to_blackout": True,
+                                "escalation_reason": "approved for a box but nothing was localised "
+                                                     "in its span"}, moment, stride)
         samples = [(int(moment.get("peak_frame", moment["start_frame"])),
                     [tuple(coarse[0])])]
-    return tracks_mod.build_track(moment, samples, rate, stride)
+    part = tracks_mod.build_track(moment, samples, rate, stride)
+    if not (moment.get("bodies") or moment.get("faces")) or moment.get("category") != "nudity":
+        return part
+    track = tracks_mod.build_track(moment, body_samples_for(moment, samples), rate, stride,
+                                   pad_fraction=0.0, area_limit=float("inf"))
+    # The detection in two layers (bodymask): its padded box, cut by faces like the body, and its
+    # core, painted over everything — the nudity itself outranks a face; its padding does not.
+    core = tracks_mod.build_track(moment, samples, rate, stride, pad_fraction=bodymask.CORE_PAD)
+    track["parts"] = [] if part.get("escalated_to_blackout") else [
+        {"start_frame": part["start_frame"], "end_frame": part["end_frame"],
+         "keyframes": part["keyframes"]}]
+    track["cores"] = [] if core.get("escalated_to_blackout") else [
+        {"start_frame": core["start_frame"], "end_frame": core["end_frame"],
+         "keyframes": core["keyframes"]}]
+    if part.get("escalated_to_blackout"):
+        # The parts themselves would not track (unstable or huge): the whole picture goes, faces
+        # still cut out.
+        track["escalated_to_blackout"] = True
+        track["escalation_reason"] = part.get("escalation_reason")
+    return _with_faces(track, moment, stride)
 
 
 def build_tracks(sm, stride):
@@ -251,6 +303,10 @@ def decisions_digest(sm):
                                          int(m["start_frame"]), int(m["end_frame"])))
         for row in m.get("observations") or []:
             parts.append("  o|" + "|".join(str(v) for v in row))
+        for row in m.get("bodies") or []:
+            parts.append("  b|" + "|".join(str(v) for v in row))
+        for row in m.get("faces") or []:
+            parts.append("  f|" + "|".join(str(v) for v in row))
         for box in m.get("coarse_boxes") or []:
             parts.append("  c|" + "|".join(str(v) for v in box))
         for k in (m.get("tracks") or {}).get("keyframes") or []:

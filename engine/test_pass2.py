@@ -141,6 +141,49 @@ class TrackFallbackTests(unittest.TestCase):
         self.assertEqual(out[0]["keyframes"][0]["x"], 0.5)
 
 
+class BodyCoverTests(unittest.TestCase):
+    """User-dictated 2026-10-06: the whole body is covered, the face is cut out of the cover, and a
+    detection is never uncovered by that cut-out."""
+
+    def _moment(self, **kw):
+        m = _m("a", "nudity", "FEMALE_BREAST_EXPOSED", 0, 48, "black_box",
+               observations=[[12, 0.42, 0.40, 0.06, 0.06], [24, 0.42, 0.41, 0.06, 0.06]],
+               bodies=[[12, 0.30, 0.10, 0.30, 0.85], [24, 0.30, 0.11, 0.30, 0.85]],
+               faces=[[12, 0.40, 0.12, 0.08, 0.12], [24, 0.40, 0.13, 0.08, 0.12]])
+        m.update(kw)
+        return m
+
+    def test_the_cover_is_the_body_with_the_face_cut_out_and_the_detection_on_top(self):
+        t = pass2.track_for(self._moment(), "24/1", 12)
+        k = t["keyframes"][0]
+        self.assertGreater(k["w"] * k["h"], 0.25, "the body, not the 6% part box")
+        self.assertEqual(len(t["holes"]), 1)
+        self.assertEqual(len(t["parts"]), 1)
+        self.assertFalse(t["escalated_to_blackout"], "a big body is not a blackout")
+        import bodymask
+        self.assertFalse(bodymask.paints(t, 18, (0.44, 0.15)), "the face is visible")
+        self.assertTrue(bodymask.paints(t, 18, (0.45, 0.43)), "the breast is covered")
+        self.assertTrue(bodymask.paints(t, 18, (0.33, 0.8)), "the rest of the body is covered")
+
+    def test_a_blackout_cuts_the_face_out_too(self):
+        t = pass2.track_for(self._moment(decision="blackout"), "24/1", 12)
+        self.assertTrue(t["escalated_to_blackout"])
+        self.assertEqual(len(t["holes"]), 1)
+
+    def test_a_moment_without_bodies_or_faces_is_covered_as_before(self):
+        m = self._moment()
+        del m["bodies"]
+        del m["faces"]
+        t = pass2.track_for(m, "24/1", 12)
+        self.assertNotIn("holes", t)
+        self.assertLess(t["keyframes"][0]["w"], 0.2)
+
+    def test_bodies_and_faces_are_part_of_what_a_render_is_reused_for(self):
+        sm = {"moments": [self._moment()]}
+        moved = {"moments": [self._moment(faces=[[12, 0.5, 0.12, 0.08, 0.12]])]}
+        self.assertNotEqual(pass2.decisions_digest(sm), pass2.decisions_digest(moved))
+
+
 class DigestTests(unittest.TestCase):
     def _sm(self, **kw):
         m = _m("a", "nudity", "X", 10, 20, "black_box")

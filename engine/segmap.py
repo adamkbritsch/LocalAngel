@@ -111,7 +111,9 @@ def new_moment(mid, category, label, start_frame, end_frame, shot_id,
 # The keys a raw grouper moment may carry beyond new_moment's arguments. They are OPTIONAL by
 # design — a language moment has `text` and no `shot_extended`, a visual one the reverse — so they
 # are copied when present rather than defaulted, which would put an empty `text` on every box.
-MOMENT_EXTRA_KEYS = ("text", "also", "observations", "character", "shot_extended")
+# `bodies` and `faces` (bodymask.attach, 2026-10-06) are the whole-body cover and its face cut-outs;
+# dropped here they would silently shrink every cover back to the detected part.
+MOMENT_EXTRA_KEYS = ("text", "also", "observations", "character", "shot_extended", "bodies", "faces")
 
 
 def shape_moment(mid, m):

@@ -94,6 +94,28 @@ def detect_people(cgimg, min_confidence=MIN_PERSON_CONFIDENCE):
     return out
 
 
+# Faces are CUT OUT of every body cover (user-dictated 2026-10-06: "the face takes priority, and gets
+# cut out so it's not covered"), so a missed face is a covered face. The floor stays low for that.
+MIN_FACE_CONFIDENCE = 0.30
+
+
+def detect_faces(cgimg, min_confidence=MIN_FACE_CONFIDENCE):
+    """[(x, y, w, h, confidence)] normalised TOP-LEFT, one per face, clamped like every Vision box.
+
+    Vision's face rectangle runs from brow to chin and ear to ear — the region a cover must leave
+    visible. Cheap: the same in-process request family as detect_people."""
+    req = Vision.VNDetectFaceRectanglesRequest.alloc().init()
+    _perform(req, cgimg)
+    out = []
+    for obs in (req.results() or []):
+        conf = float(obs.confidence())
+        if conf < min_confidence:
+            continue
+        x, y, w, h = _flip(obs.boundingBox())
+        out.append((x, y, w, h, conf))
+    return out
+
+
 def torso_boxes(cgimg, min_joint_confidence=MIN_JOINT_CONFIDENCE):
     """[(x, y, w, h)] normalised TOP-LEFT torso regions from pose landmarks.
 

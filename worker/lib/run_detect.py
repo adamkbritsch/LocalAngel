@@ -94,6 +94,10 @@ def main(argv=None):
     out, t0 = [], time.time()
     crops_run, people_seen, missing_detail = 0, 0, 0
     tiles_run, tiled_frames, face_suppressed = 0, 0, 0
+    # PEOPLE AND FACES ARE KEPT, not just used. A nudity cover is the whole body of the person the
+    # detection belongs to, with every face cut out of it (user-dictated 2026-10-06), and both come
+    # from Vision on this full-resolution frame. Normalised to the FRAME like the detection boxes.
+    people_rows, face_rows = [], []
     # The tile tier needs full-resolution frames for the same reason the crop tier does: tiling the
     # 640px inference frames would hand the detector a ninth of 640 pixels, which is worse than the
     # whole frame it is meant to improve on.
@@ -126,6 +130,12 @@ def main(argv=None):
             cgimg = vp.cgimage_from_file(detail_path)
             people = vp.detect_people(cgimg) if cgimg is not None else []
             people_seen += len(people)
+            for (px, py, pw, ph, pc) in people:
+                people_rows.append([source_frame, round(px, 5), round(py, 5), round(pw, 5),
+                                    round(ph, 5), round(pc, 3)])
+            for (fx, fy, fw, fh, fc) in (vp.detect_faces(cgimg) if cgimg is not None else []):
+                face_rows.append([source_frame, round(fx, 5), round(fy, 5), round(fw, 5),
+                                  round(fh, 5), round(fc, 3)])
             crop_dets, ran = pp.detect_persons(
                 sess, img, people, dn.detect, vp.crop_pixels, nl.ORDER, nl.score_floor, a.size,
                 pad=a.person_pad, limit=a.person_limit, exclusive_group=nl.exclusive_group)
@@ -179,7 +189,7 @@ def main(argv=None):
                              "tile_face_suppressed": face_suppressed,
                              "tile_size": a.tile_size or a.size,
                              "by_tier": pp.tier_counts(out)},
-                   "detections": out}, f)
+                   "detections": out, "people": people_rows, "faces": face_rows}, f)
     print("PROGRESS %d/%d" % (total, total), flush=True)
     print("DETECTIONS %s" % a.out, flush=True)
     return 0

@@ -172,6 +172,13 @@ def rederive(sm, doc, cal=None, tier=None, language_rederived=False):
 
     vis = moments_mod.group_detections(dets, shot_list, stride, tier, cal=cal)
     vis = moments_mod.merge_same_shot_labels(vis, tier=tier)
+    # Whole-body covers and their face cut-outs, as pass1 attaches them (bodymask).
+    import bodymask
+    conv = lambda box: tracks.to_active(box, width, height, active)
+    people = bodymask.boxes_by_frame(doc.get("people"), conv)
+    faces = bodymask.boxes_by_frame(doc.get("faces"), conv)
+    if people or faces:
+        bodymask.attach(vis, people, faces)
     # SHAPE FIRST, then carry. The grouper returns bare dicts; a map written straight from them has
     # no `id`, no `review_assets` slot and no `decision` key, and six downstream consumers key on
     # those. carry_decisions and carry_assets then fill the slots shape_moment created.

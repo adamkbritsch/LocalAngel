@@ -1334,6 +1334,41 @@ class PaintedSpanTests(unittest.TestCase):
         self.assertEqual(maskqc.paints_pixel(point, self.CASES[1][2], (active, w, h)), "clear")
 
 
+
+class BodyCoverQCTests(unittest.TestCase):
+    """Whole-body covers (bodymask): the gate must expect the FACE in a face hole, and black where a
+    detected part is painted over the hole."""
+
+    def _moment(self, cores=None):
+        track = {"id": "m1", "start_frame": 0, "end_frame": 48, "escalated_to_blackout": False,
+                 "keyframes": [{"frame": 0, "x": 0.2, "y": 0.05, "w": 0.4, "h": 0.9}],
+                 "holes": [{"start_frame": 0, "end_frame": 48,
+                            "keyframes": [{"frame": 0, "x": 0.35, "y": 0.1, "w": 0.1, "h": 0.12}]}],
+                 "cores": cores or []}
+        return {"id": "m1", "decision": "black_box", "start_frame": 0, "end_frame": 48,
+                "tracks": track}
+
+    def test_a_face_hole_is_probed_expecting_the_face(self):
+        rows = maskqc.sample_plan([self._moment()], per_moment=3, rate="24/1")
+        holes = [r for r in rows if r["role"] == "face_hole"]
+        self.assertTrue(holes)
+        self.assertTrue(all(not r["expect_masked"] for r in holes))
+        inside = [r for r in rows if r["role"] not in ("face_hole",) and r["expect_masked"]
+                  and r["point"] is not None]
+        import bodymask
+        for r in inside:
+            hole = (0.35, 0.1, 0.1, 0.12)
+            self.assertFalse(hole[0] < r["point"][0] < hole[0] + hole[2]
+                             and hole[1] < r["point"][1] < hole[1] + hole[3])
+
+    def test_a_detected_part_painted_over_the_face_hole_is_expected_black(self):
+        core = [{"start_frame": 0, "end_frame": 48,
+                 "keyframes": [{"frame": 0, "x": 0.36, "y": 0.11, "w": 0.08, "h": 0.1}]}]
+        rows = maskqc.sample_plan([self._moment(core)], per_moment=3, rate="24/1")
+        holes = [r for r in rows if r["role"] == "face_hole"]
+        self.assertTrue(holes and all(r["expect_masked"] for r in holes))
+
+
 if __name__ == "__main__":
     unittest.main()
 

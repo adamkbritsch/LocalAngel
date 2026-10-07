@@ -70,6 +70,7 @@ import os
 import random
 import subprocess
 
+import bodymask
 import masks
 import shots as shots_mod
 import timing
@@ -316,6 +317,17 @@ def approved_painter_at(painters, frame, point, geom=None, slack=EDGE_SLACK_PX):
     while the renderer rasterises. See `point_in_box` for the 3840x2160 encode that failed."""
     edge = None
     for t in painters or []:
+        if t.get("holes") or t.get("parts") or t.get("cores"):
+            # A WHOLE-BODY COVER WITH ITS FACES CUT OUT (bodymask): it paints the strips around the
+            # faces and the detected parts on top, not its body rectangle — a point in a face hole is
+            # NOT painted by it, and saying otherwise would pass a render that covered the face.
+            for rect in bodymask.cover_at(t, frame):
+                state = paints_pixel(point, rect, geom, slack)
+                if state == "paints":
+                    return (t.get("id"), False)
+                if state == "edge" and edge is None:
+                    edge = t.get("id")
+            continue
         box = painted_box_at(t, frame)
         if box is None:
             continue
@@ -505,7 +517,31 @@ def sample_plan(moments, per_moment=DEFAULT_PER_MOMENT, rate=None, insets=INSETS
         masked_frames = [(f, "first" if f == a else ("last" if f == b - 1 else "interior"))
                          for f in sorted(set(ends + inner))]
 
+        holed = bool(track.get("holes") or track.get("parts") or track.get("cores"))
         for frame, when in masked_frames:
+            if holed:
+                # WHOLE BODY, FACES CUT OUT, PARTS ON TOP (bodymask). Probe inside every painted
+                # strip, and probe the middle of every face hole expecting the FACE — unless a
+                # detected part is painted over it, which the user ranks above the face.
+                rects = bodymask.cover_at(track, frame)
+                if not rects:
+                    probes.append(_unprobeable(mid, frame, when, UNPAINTED))
+                    continue
+                for rect in rects:
+                    for role, p in interior_points(rect, insets):
+                        probes.append(_row(mid, frame, when, role, p, True, rect, rate))
+                for hole in bodymask.holes_at(track, frame):
+                    p = (hole[0] + hole[2] / 2.0, hole[1] + hole[3] / 2.0)
+                    painter, undecided = approved_painter_at(painters, frame, p, geom)
+                    probes.append(_row(mid, frame, when, "face_hole", p,
+                                       painter is not None or undecided, hole, rate, painter,
+                                       undecided))
+                body = (0.0, 0.0, 1.0, 1.0) if blackout else box_at_frame(keys, frame)
+                for role, p in (control_points(body, control_gap) if body and not blackout else []):
+                    painter, undecided = approved_painter_at(painters, frame, p, geom)
+                    probes.append(_row(mid, frame, when, role, p, painter is not None or undecided,
+                                       body, rate, painter, undecided))
+                continue
             # A blackout is the full picture, which is what masks.commands_for paints for it
             # (w=0:h=0 means full width/height in drawbox) — not the track's rectangle.
             box = (0.0, 0.0, 1.0, 1.0) if blackout else box_at_frame(keys, frame)

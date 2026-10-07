@@ -21,6 +21,7 @@ import asr
 import assets
 import audioset
 import batch
+import bodymask
 import cancel
 import calibration
 import cast
@@ -317,6 +318,14 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                 report["stages"]["veto"] = {"labels": sorted(vetoes), "pre_dismissed": applied}
                 _say("veto: %s" % ", ".join("%s pre-dismissed %d" % (k, v)
                                             for k, v in sorted(applied.items())))
+        # WHOLE-BODY COVERS (user-dictated 2026-10-06): each nudity moment learns the body of the
+        # person its detections belong to and the faces that must stay visible. A detections file
+        # from before the worker kept people and faces simply has neither, and covers stay parts.
+        conv = lambda box: tracks.to_active(box, width, height, active)
+        people = bodymask.boxes_by_frame(doc.get("people"), conv)
+        faces = bodymask.boxes_by_frame(doc.get("faces"), conv)
+        if people or faces:
+            bodymask.attach(vis, people, faces)
         new_moments += vis
         report["stages"]["detect"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
                                       "raw_detections": len(dets), "moments": len(vis),

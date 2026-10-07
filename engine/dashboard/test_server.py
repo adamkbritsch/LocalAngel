@@ -518,6 +518,30 @@ class TranscriptEndpointTests(_Maps):
         self.assertIn("no transcript", payload["error"])
 
 
+
+class BodyCoverPreviewTests(unittest.TestCase):
+    """The review card shows the cover the render will paint: the body, the face cut out, the
+    detection on top."""
+
+    def test_the_preview_is_the_body_around_the_face(self):
+        sm = {"media": {"width": 1000, "height": 1000, "active_area": [1000, 1000, 0, 0]},
+              "extraction": {"stride": 12}}
+        m = {"id": "m1", "category": "nudity", "decision": "pending", "start_frame": 0,
+             "end_frame": 48, "peak_frame": 12,
+             "observations": [[12, 0.42, 0.4, 0.06, 0.06]],
+             "bodies": [[12, 0.3, 0.1, 0.3, 0.85]],
+             "faces": [[12, 0.4, 0.12, 0.08, 0.12]]}
+        boxes = server._mask_boxes(m, sm)
+        self.assertGreater(len(boxes), 2, "strips around the face, plus the part")
+        import bodymask
+        face = bodymask.tracks_mod.pad((0.4, 0.12, 0.08, 0.12), bodymask.FACE_PAD)
+        part = bodymask.tracks_mod.enforce_min(bodymask.tracks_mod.pad((0.42, 0.4, 0.06, 0.06)))
+        for b in boxes:
+            if tuple(round(v, 6) for v in b) != tuple(round(v, 6) for v in part):
+                self.assertIsNone(bodymask.intersect(tuple(b), face))
+        self.assertGreater(sum(b[2] * b[3] for b in boxes), 0.2)
+
+
 if __name__ == "__main__":
     unittest.main()
 

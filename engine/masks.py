@@ -117,8 +117,14 @@ def commands_for(slots_and_tracks, active, rate, segment_start=0, captions_by_id
             cmds.append((t, ", ".join(parts)))
         else:
             for k in keys:
-                px, py, pw, ph = to_pixels((k["x"], k["y"], k["w"], k["h"]), active)
                 t = timing.sendcmd_seconds(int(k["frame"]), rate, segment_start)
+                if k.get("hidden"):
+                    # A body strip not needed at this frame (bodymask.expand): the face it framed has
+                    # left, so fewer strips tile the body. Hidden the same way a track ends.
+                    cmds.append((t, ", ".join(["%s w 1" % name, "%s h 1" % name,
+                                               "%s color black@0" % name])))
+                    continue
+                px, py, pw, ph = to_pixels((k["x"], k["y"], k["w"], k["h"]), active)
                 parts = ["%s x %d" % (name, px), "%s y %d" % (name, py),
                          "%s w %d" % (name, pw), "%s h %d" % (name, ph),
                          "%s color black@1" % name]
@@ -180,6 +186,11 @@ def write_script(path, commands):
     return path
 
 
+def bodymask_mod():
+    import bodymask
+    return bodymask
+
+
 def captions_mod():
     """Imported lazily so masks stays importable on a machine with no font and no captions work."""
     import captions
@@ -197,6 +208,9 @@ def build_mask_filter(tracks, active, rate, segment_start, segment_end, script_p
     # drawbox instances drawing identical geometry. The pixels happened to agree, so the only symptom
     # was that the mid-shot-split path had never actually been exercised as designed (found
     # 2026-09-23).
+    # WHOLE-BODY COVERS WITH THE FACE CUT OUT are drawn as the strips that tile the body around each
+    # face, plus the detected parts on top (bodymask.expand). drawbox paints rectangles only.
+    tracks = bodymask_mod().expand(tracks or [])
     inside = [t for t in (tracks or [])
               if segment_start <= int(t["start_frame"]) < segment_end]
     inside = inside + carry_over(tracks, segment_start)
