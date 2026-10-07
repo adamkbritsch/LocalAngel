@@ -377,8 +377,8 @@ class ToolSurfaceTests(unittest.TestCase):
         # Pinned, so a new tool is a deliberate change here. The transcript three (2026-10-06) mute
         # dialogue and undo their own mutes; none of them submits, renders or changes a film's state.
         self.assertEqual(sorted(names), ["get_moment_evidence", "get_transcript", "list_films",
-                                        "list_pending_moments", "mute_transcript_span",
-                                        "queue_status", "record_decision",
+                                        "list_pending_moments", "mark_transcript_read",
+                                        "mute_transcript_span", "queue_status", "record_decision",
                                         "unmute_transcript_span"])
 
     def test_planning_is_possible_without_fetching_a_single_picture(self):
@@ -488,10 +488,26 @@ class TranscriptToolTests(unittest.TestCase):
         self.assertTrue(r.get("isError"))
         self.assertEqual(self.eng.requests, [])
 
+    def test_the_transcript_cannot_be_marked_read_before_every_line_was_served(self):
+        adjudicate._SERVED.clear()
+        r = self._call("mark_transcript_read", {"fingerprint": "fp1", "summary": "nothing found"})
+        self.assertTrue(r.get("isError"))
+        self.assertIn("L0", r["content"][0]["text"])
+        self.assertEqual(self.eng.requests, [])
+        self._call("get_transcript", {"fingerprint": "fp1", "count": 1})
+        self.assertTrue(self._call("mark_transcript_read", {"fingerprint": "fp1", "summary": "x"})
+                        .get("isError"), "one line of two is not the whole transcript")
+        self._call("get_transcript", {"fingerprint": "fp1", "start_line": 1})
+        r = self._call("mark_transcript_read", {"fingerprint": "fp1", "summary": "none muted"})
+        self.assertFalse(r.get("isError"), r)
+        self.assertTrue(self.eng.requests[-1]["url"].endswith("/api/transcript/read"))
+        self.assertEqual(self.eng.requests[-1]["body"]["source"], "ai")
+
     def test_the_briefing_explains_the_transcript_tools(self):
         here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         text = io.open(os.path.join(here, "docs", "ADJUDICATION.md"), encoding="utf-8").read()
-        for name in ("get_transcript", "mute_transcript_span", "unmute_transcript_span", "innuendo"):
+        for name in ("get_transcript", "mute_transcript_span", "unmute_transcript_span",
+                     "mark_transcript_read", "innuendo"):
             self.assertIn(name, text)
 
 

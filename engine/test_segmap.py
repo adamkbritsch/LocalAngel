@@ -168,6 +168,29 @@ class TestGating(unittest.TestCase):
                         mom("b", bucket="high_confidence", decision="doesnt_count")]
         self.assertTrue(segmap.ready_for_pass2(m)[0])
 
+    def test_a_film_whose_transcript_was_never_read_is_not_ready(self):
+        """User-dictated 2026-10-06: the reviewer "goes through the entire transcript and checks for
+        innuendos". Every moment can be decided while nobody has read the dialogue at all."""
+        m = segmap.new_map("f", "s.mkv", 1.0, "24/1", 1920, 1080)
+        m["moments"] = [mom("a", bucket="review", decision="black_box")]
+        m["needs_transcript_review"] = True
+        ok, why = segmap.ready_for_pass2(m)
+        self.assertFalse(ok)
+        self.assertIn("transcript", why)
+        m["transcript_review"] = {"by": "me", "at": 1.0}
+        self.assertTrue(segmap.ready_for_pass2(m)[0])
+
+    def test_undecided_moments_are_reported_before_the_transcript(self):
+        m = segmap.new_map("f", "s.mkv", 1.0, "24/1", 1920, 1080)
+        m["moments"] = [mom("a", bucket="review")]
+        m["needs_transcript_review"] = True
+        self.assertIn("undecided", segmap.ready_for_pass2(m)[1])
+
+    def test_a_map_from_before_the_rule_is_not_held_by_it(self):
+        m = segmap.new_map("f", "s.mkv", 1.0, "24/1", 1920, 1080)
+        m["moments"] = [mom("a", bucket="review", decision="black_box")]
+        self.assertTrue(segmap.ready_for_pass2(m)[0])
+
     def test_counts_by_bucket(self):
         m = segmap.new_map("f", "s.mkv", 1.0, "24/1", 1920, 1080)
         m["moments"] = [mom("a", bucket="review", decision="black_box"),

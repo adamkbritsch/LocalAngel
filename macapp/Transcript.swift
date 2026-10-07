@@ -33,6 +33,14 @@ struct TranscriptDTO: Decodable {
     var lines: [TranscriptLineDTO]?
     var marks: [String: TranscriptMarkDTO]?
     var error: String?
+    /// The whole-transcript innuendo read the submit gate waits for.
+    var required: Bool?
+    var reviewed: TranscriptReadDTO?
+}
+
+struct TranscriptReadDTO: Decodable {
+    var by: String?
+    var at: Double?
 }
 
 /// Lays words out left to right and wraps them, the way text does — but each word stays its own
@@ -70,6 +78,10 @@ struct TranscriptPane: View {
     @State private var anchor: Int?
     @State private var end: Int?
     @State private var reason = ""
+    /// Set when the LAST line has been on screen. "Mark transcript read" is offered only then: the
+    /// gate it releases means "someone read all of it", and a button reachable from the first line
+    /// would let it mean "someone opened the tab".
+    @State private var reachedEnd = false
 
     private var doc: TranscriptDTO? { store.transcript }
     private var range: ClosedRange<Int>? {
@@ -85,11 +97,13 @@ struct TranscriptPane: View {
                     LazyVStack(alignment: .leading, spacing: 6) {
                         ForEach(lines.indices, id: \.self) { n in
                             line(lines[n], words, d.marks ?? [:])
+                                .onAppear { if n == lines.count - 1 { reachedEnd = true } }
                         }
                     }
                     .padding(.vertical, 4)
                 }
                 actionBar(words, d.marks ?? [:])
+                readBar(d)
             } else {
                 Text(doc?.error ?? "Loading the transcript…")
                     .font(.system(size: 12)).foregroundStyle(DS.steelDim)
@@ -168,6 +182,24 @@ struct TranscriptPane: View {
         } else {
             Text("Click a word to start a selection, shift-click to extend it, then give a reason and mute it.")
                 .font(.system(size: 10)).foregroundStyle(DS.steelDim)
+        }
+    }
+
+    @ViewBuilder
+    private func readBar(_ d: TranscriptDTO) -> some View {
+        if let r = d.reviewed {
+            Text("Read for innuendo by \(r.by == "ai" ? "Claude" : "you")")
+                .font(.system(size: 10)).foregroundStyle(DS.steelDim)
+        } else if d.required == true {
+            HStack {
+                Text(reachedEnd ? "You have reached the end." : "Read to the last line to mark the transcript read.")
+                    .font(.system(size: 10)).foregroundStyle(DS.steelDim)
+                Spacer()
+                if reachedEnd {
+                    Button("Mark transcript read") { Task { await store.markTranscriptRead() } }
+                        .buttonStyle(SteelButtonStyle(lit: true))
+                }
+            }
         }
     }
 

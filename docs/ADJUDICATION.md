@@ -44,7 +44,9 @@ answer; see below.
    Adam audits a verdict he did not make.
 5. `get_transcript` — the film's whole dialogue in pages of numbered lines. Read it after the queue.
 6. `mute_transcript_span` — mute a run of words as one `innuendo` moment, with a reason.
-   `unmute_transcript_span` undoes one of yours.
+   `unmute_transcript_span` undoes one of yours. `mark_transcript_read` records that you read the
+   whole transcript — the film cannot be submitted until someone has, and it is refused until every
+   line has been served to you.
 7. `queue_status` — what is left, and whether the render is still blocked.
 
 There is no tool that submits a film for rendering, deliberately. When nothing is pending, say so and
@@ -226,7 +228,8 @@ been said; list it instead.
    two figures in frame"), not what you inferred ("high confidence").
 5. When a page is done, `list_pending_moments` again. Repeat until `queue_status` reports nothing
    pending.
-6. Read the whole transcript for innuendo (above) and mute what you find.
+6. Read the whole transcript for innuendo (above), mute what you find, then `mark_transcript_read`
+   with a summary of what you muted and what you found ambiguous.
 7. Report back: how many you decided, how they broke down, every mute you made from the transcript,
    and **every moment you left `unsure` and every line you thought ambiguous, with why**. That list is
    the handover to a human and it is the most important thing you produce.

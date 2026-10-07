@@ -492,6 +492,25 @@ class TranscriptEndpointTests(_Maps):
         self.assertTrue(server.delete_manual_moment("fp1", mid)[0])
         self.assertFalse(server.delete_manual_moment("fp1", "m1")[0])
 
+    def test_reading_the_transcript_is_what_releases_the_submit_gate(self):
+        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
+        for m in sm["moments"]:
+            m["decision"] = "black_box" if m["category"] == "nudity" else "mute"
+        sm["needs_transcript_review"] = True
+        segmap.save(sm, segmap.map_path(self.d, "fp1"))
+        row = [r for r in server.build_state()["queue"] if r["fingerprint"] == "fp1"][0]
+        self.assertTrue(row["transcript_pending"])
+        payload, _ = server.transcript_get("fp1")
+        self.assertEqual((payload["required"], payload["reviewed"]), (True, None))
+        ok, why = server.transcript_mark_read("fp1", "me")
+        self.assertTrue(ok, why)
+        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
+        self.assertTrue(segmap.ready_for_pass2(sm)[0])
+        self.assertEqual(sm["transcript_review"]["by"], "me")
+
+    def test_only_a_person_or_the_ai_can_mark_it_read(self):
+        self.assertFalse(server.transcript_mark_read("fp1", "asr")[0])
+
     def test_a_film_with_no_transcript_says_so(self):
         self.tr.SCRATCH = os.path.join(self.d, "nowhere")
         payload, code = server.transcript_get("fp1")

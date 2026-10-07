@@ -613,6 +613,9 @@ def _status_tool(args, maps_dir=None, state_dir=None):
 
 TRANSCRIPT_PAGE = 150
 TRANSCRIPT_PAGE_MAX = 400
+# Lines this server has handed out, per film. "Read the whole transcript" is a gate on submitting a
+# film, so an AI may only mark it read once every line has actually been served to it.
+_SERVED = {}
 
 
 def _transcript_tool(args, maps_dir=None):
@@ -626,6 +629,7 @@ def _transcript_tool(args, maps_dir=None):
     start = max(0, int(args.get("start_line") or 0))
     count = max(1, min(int(args.get("count") or TRANSCRIPT_PAGE), TRANSCRIPT_PAGE_MAX))
     text, meta = tr.export_text(sm, words, start, count)
+    _SERVED.setdefault(sm.get("fingerprint"), set()).update(range(meta["from"], meta["to"]))
     head = {"film": sm.get("source_name"), "tier": sm.get("tier") or "PG",
             "lines_total": meta["lines"], "from_line": meta["from"], "to_line": meta["to"],
             "next_start_line": meta["to"] if meta["to"] < meta["lines"] else None,
@@ -650,6 +654,29 @@ def _mute_span_tool(args, base=None, opener=None):
     if ok:
         msg = "muted as %s: %s" % (payload.get("moment"), msg)
     return {"content": [mcp_stdio.text(msg)], "isError": not ok}
+
+
+def _mark_read_tool(args, maps_dir=None, base=None, opener=None):
+    import transcript as tr
+    sm, why = load_film(args.get("fingerprint"), maps_dir)
+    if not sm:
+        return {"content": [mcp_stdio.text(why)], "isError": True}
+    words, wwhy = tr.load_words(tr.work_dir_for(sm))
+    if words is None:
+        return {"content": [mcp_stdio.text(wwhy)], "isError": True}
+    total = len(tr.lines(words))
+    seen = _SERVED.get(sm.get("fingerprint"), set())
+    unread = [n for n in range(total) if n not in seen]
+    if unread:
+        return {"content": [mcp_stdio.text(
+            "%d of %d line(s) have not been read in this session, starting at L%d — read them with "
+            "get_transcript before marking the transcript read" % (len(unread), total, unread[0]))],
+            "isError": True}
+    payload, pwhy = post("/api/transcript/read", {
+        "fingerprint": sm.get("fingerprint"), "source": "ai",
+        "note": args.get("summary") or ""}, base=base, opener=opener)
+    ok = bool(payload and payload.get("ok"))
+    return {"content": [mcp_stdio.text((payload or {}).get("reason") or pwhy)], "isError": not ok}
 
 
 def _unmute_span_tool(args, base=None, opener=None):
@@ -746,6 +773,16 @@ def build_tools(maps_dir=None, state_dir=None, base=None, opener=None, run=None,
              "confidence": {"type": "number", "description": "0-1, your own, optional"}},
              "required": ["fingerprint", "first_word", "last_word", "reason"]},
          "call": lambda a: _mute_span_tool(a, base, opener)},
+        {"name": "mark_transcript_read",
+         "description": ("Record that you have read the WHOLE transcript for innuendo. The film cannot "
+                         "be submitted until this is done, and it is refused until get_transcript has "
+                         "served you every line in this session. Give a one-paragraph summary: what "
+                         "you muted and every line you found ambiguous."),
+         "inputSchema": {"type": "object", "properties": {
+             "fingerprint": {"type": "string"},
+             "summary": {"type": "string"}},
+             "required": ["fingerprint", "summary"]},
+         "call": lambda a: _mark_read_tool(a, maps_dir, base, opener)},
         {"name": "unmute_transcript_span",
          "description": ("Undo a mute made with mute_transcript_span (its moment id, inn####). Only "
                          "hand-made mutes can be undone this way; a flagged word is answered with "

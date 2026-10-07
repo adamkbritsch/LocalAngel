@@ -231,6 +231,10 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             flagged = lx.flagged(words, tier)
             lang = moments_mod.language_moments(flagged, rate, shot_list)
             new_moments += lang
+            # A transcript exists, so the review is not done until someone has read all of it for
+            # innuendo (segmap.ready_for_pass2; user-dictated 2026-10-06).
+            if words:
+                sm["needs_transcript_review"] = True
             report["stages"]["asr"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
                                        "words": len(words), "flagged": len(flagged),
                                        "lexicon": lwhy}

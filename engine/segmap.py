@@ -365,6 +365,13 @@ def ready_for_pass2(segmap):
         return False, ("%d moment(s) carry a decision that does nothing for their category (e.g. %s "
                        "on a %s moment) — that reads as reviewed but renders nothing"
                        % (len(inert), inert[0].get("decision"), inert[0].get("category")))
+    # THE DIALOGUE, read whole (user-dictated 2026-10-06: the reviewer "goes through the entire
+    # transcript and checks for innuendos"). The lexicon only flags words; innuendo is a line, so a
+    # film is not reviewed until someone — Adam in the Transcript tab, or an AI that was served every
+    # line — has read all of it. Set by Pass 1 when there is a transcript; a map scanned before the
+    # rule carries no flag and is not held by it.
+    if segmap.get("needs_transcript_review") and not segmap.get("transcript_review"):
+        return False, "the transcript has not been read for innuendo yet"
     return True, "all gating moments decided"
 
 

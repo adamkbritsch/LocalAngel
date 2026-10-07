@@ -28,6 +28,8 @@ struct FilmDTO: Decodable, Identifiable {
     /// The scan's own error text, kept on the worklist item because a film that failed before
     /// producing a map has nowhere else to put it. "failed" with no reason is a dead end.
     var note: String?
+    /// The whole-transcript innuendo read the engine's submit gate waits for (Transcript tab).
+    var transcript_pending: Bool?
 
     var id: String { fingerprint ?? source_name ?? UUID().uuidString }
 
@@ -48,11 +50,14 @@ struct FilmDTO: Decodable, Identifiable {
     /// that a separate daemon drains, and the only thing that puts a film on that list is a
     /// submitted review. Offered only when the film is actually ready, because a submit that
     /// silently does nothing teaches the user that the button is decorative.
-    var canSubmit: Bool { (state ?? "") == "awaiting_review" && undecided == 0 }
+    var canSubmit: Bool {
+        (state ?? "") == "awaiting_review" && undecided == 0 && !(transcript_pending ?? false)
+    }
 
     var submitBlockedReason: String? {
         guard (state ?? "") == "awaiting_review" else { return nil }
-        return undecided > 0 ? "\(undecided) still to decide" : nil
+        if undecided > 0 { return "\(undecided) still to decide" }
+        return (transcript_pending ?? false) ? "transcript not yet read for innuendo" : nil
     }
 
     /// Where the film is, as a step on the strip: 0 scan, 1 review, 2 ready, 3 render, 4 done.

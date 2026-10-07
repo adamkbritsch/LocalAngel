@@ -130,6 +130,8 @@ def _film_row(sm):
         "rate": media.get("rate"),
         "dv_profile": media.get("dv_profile"),
         "counts": segmap.counts_by_bucket(sm),
+        # The whole-transcript innuendo read the submit gate waits for (segmap.ready_for_pass2).
+        "transcript_pending": bool(sm.get("needs_transcript_review") and not sm.get("transcript_review")),
     }
 
 
@@ -576,7 +578,27 @@ def transcript_get(fingerprint):
     words, wwhy = transcript_mod.load_words(transcript_mod.work_dir_for(sm))
     if words is None:
         return {"error": wwhy}, 404
-    return transcript_mod.view(sm, words), 200
+    payload = transcript_mod.view(sm, words)
+    payload["required"] = bool(sm.get("needs_transcript_review"))
+    payload["reviewed"] = sm.get("transcript_review")
+    return payload, 200
+
+
+def transcript_mark_read(fingerprint, source="me", note=""):
+    """(ok, reason). Record that the whole transcript has been read for innuendo — the step the submit
+    gate waits for. `source` is "me" from the app (shown only once the last line has been on screen)
+    or "ai" from the adjudication tools (refused there until every line has been served)."""
+    import time as _time
+    if source not in transcript_mod.SOURCES:
+        return False, "source must be one of %s" % (transcript_mod.SOURCES,)
+    path = segmap.map_path(MAPS_DIR, fingerprint or "")
+    with _LOCK:
+        sm, why = segmap.load(path)
+        if not sm:
+            return False, why
+        sm["transcript_review"] = {"by": source, "at": _time.time(), "note": str(note or "")[:500]}
+        segmap.save(sm, path)
+    return True, "transcript marked read by %s" % source
 
 
 def transcript_mute(fingerprint, first, last, reason, source="me", confidence=None):
@@ -831,6 +853,10 @@ class Handler(BaseHTTPRequestHandler):
                                            body.get("last"), body.get("reason") or "", src,
                                            body.get("confidence"))
             self._json({"ok": ok, "reason": why, "moment": mid}, 200 if ok else 400)
+        elif self.path.startswith("/api/transcript/read"):
+            src = body.get("source") if body.get("source") in transcript_mod.SOURCES else "me"
+            ok, why = transcript_mark_read(body.get("fingerprint"), src, body.get("note") or "")
+            self._json({"ok": ok, "reason": why}, 200 if ok else 400)
         elif self.path.startswith("/api/transcript/unmute"):
             ok, why = delete_manual_moment(body.get("fingerprint"), body.get("moment"))
             self._json({"ok": ok, "reason": why}, 200 if ok else 400)

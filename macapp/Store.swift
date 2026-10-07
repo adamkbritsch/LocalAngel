@@ -185,6 +185,13 @@ final class AppStore: ObservableObject {
         return ok
     }
 
+    func markTranscriptRead() async {
+        guard let fp = state.selected else { return }
+        _ = await postChecked("/api/transcript/read", ["fingerprint": fp])
+        transcript = nil
+        await loadTranscript()
+    }
+
     func unmuteSpan(_ moment: String) async {
         guard let fp = state.selected else { return }
         _ = await postChecked("/api/transcript/unmute", ["fingerprint": fp, "moment": moment])
