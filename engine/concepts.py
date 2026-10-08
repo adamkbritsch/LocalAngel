@@ -145,7 +145,11 @@ def spans_hysteresis(frames, scores, seed, extend, window_frames, min_consecutiv
     Gore is a scene, not a flash: where the probe is sure of one shot, the shots beside it deserve a
     lower bar, and nowhere else does. Seed 0.10, extend 0.02, 60 s: 2 of 144 missed held out, at
     about 60% more false moments than before — a miss ships to the family, a false card costs a
-    glance."""
+    glance.
+
+    RE-MEASURED 2026-10-07 on NINE titles with whole-film truth (each held out in turn): the old
+    single threshold missed 15 of 168 regions; 0.10 / 0.02 / 60 s missed 3, and 120 s missed 1 (a
+    3-second laptop photo in Barry) for about 17% more cards than 60 s. The head ships with 120 s."""
     seeds = spans_above(frames, scores, seed, min_consecutive, max_gap, stride)
     if not seeds:
         return []
