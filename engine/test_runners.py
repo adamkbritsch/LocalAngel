@@ -796,6 +796,23 @@ class DeactivateStopsTheWorkTests(Harness):
                         "a paused film keeps its 47 GB source")
         self.assertTrue(any(k == "paused" for k, _d in self.events))
 
+    def test_a_failed_download_keeps_its_bytes_for_the_retry(self):
+        """Review 2026-10-07: a whole file whose read-back verify hit a NAS blip was deleted by the
+        supervisor and fetched again from byte 0 — transfer.download deletes a bad copy itself."""
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup()
+
+        def download(p, into, abort=None):
+            local = os.path.join(into, "a.mkv")
+            os.makedirs(into, exist_ok=True)
+            with open(local, "wb") as f:
+                f.write(b"x" * 100)
+            return False, local, "download verify failed: timed out"
+        s._download = download
+        s.tick()
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "scratch", "in", "a.mkv")))
+
     def test_a_removed_film_still_loses_its_source(self):
         self._map("f1", "unscanned")
         self._queue(("/Media/a.mkv", "f1", "PG"))

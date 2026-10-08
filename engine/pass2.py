@@ -667,6 +667,24 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     out_dir = out_dir or os.path.join(SCRATCH, "pass2", sm["fingerprint"])
     os.makedirs(out_dir, exist_ok=True)
 
+    # A GATED EDITION OF THIS SOURCE FROM THESE DECISIONS ALREADY EXISTS — a pass stopped during its
+    # upload (Deactivate) or failed by the NAS after the gates. Ship that file rather than render a
+    # new one: the gates already passed on exactly these bytes, and the same bytes are what lets the
+    # staged upload continue (review 2026-10-07).
+    _done_path = os.path.join(out_dir, render.edition_name(sm["source_name"], sm.get("tier") or "PG"))
+    _rec = verified_output(_done_path, fp, render_digest(sm))
+    if _rec:
+        report.update({"output": _done_path, "verify": _rec.get("verify"), "reused": True})
+        _say("reusing the gated edition from an earlier run: %s" % _rec.get("verify"))
+        progress.reused("render", "the gated edition from an earlier run")
+        progress.reused("qc", _rec.get("verify") or "passed on an earlier run")
+        if upload_to:
+            failed = _ship(_done_path, upload_to, abort, report)
+            if failed:
+                return None, failed
+        report["total_seconds"] = round(time.time() - t_start, 1)
+        return _done_path, report
+
     # AUDIO PRECONDITIONS, BEFORE ANY ENCODE. These used to sit next to the audio stage, which is
     # after the RPU extract, the keyframe scan and every segment — so a film that could never be
     # muxed was refused only once hours of x265 had already been spent on it, and the start-offset
@@ -942,7 +960,10 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # --- mux and gate --------------------------------------------------------------------------
     out_name = render.edition_name(sm["source_name"], sm.get("tier") or "PG")
     out_path = os.path.join(out_dir, out_name)
-    cmd = render.build_mux_command(versions.MKVMERGE, bl, audio_path, out_path, fps=None)
+    if os.path.exists(out_path + VERIFIED_SUFFIX):
+        os.unlink(out_path + VERIFIED_SUFFIX)
+    cmd = render.build_mux_command(versions.MKVMERGE, bl, audio_path, out_path, fps=None,
+                                   seed=render_digest(sm)[:16])
     r = procs.run_capture(cmd, abort=abort)
     if r.aborted:
         return None, {"error": cancel.REASON, "cancelled": True}
@@ -987,6 +1008,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
 
     report["output"] = out_path
     report["verify"] = why
+    mark_verified(out_path, fp, render_digest(sm), why)
     _say("verified: %s" % why)
 
     # --- reclaim the intermediates -------------------------------------------------------------
@@ -1021,35 +1043,96 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
 
     # --- upload --------------------------------------------------------------------------------
     if upload_to:
-        import transfer
-        import streamgate
-        # Not while Plex is streaming (streamgate): a filtered edition is tens of gigabytes.
-        if not streamgate.wait_for_no_stream(
-                abort=abort, on_wait=lambda why, waited: (progress.waiting(why),
-                                                          _say("upload waiting: %s (%d min)"
-                                                               % (why, waited // 60)))):
-            return None, {"error": cancel.REASON, "cancelled": True, "output": out_path}
-        t0, _load0 = time.time(), batch.load_average()
-        progress.step("upload", unit="bytes")
-        report = progress.TransferReport(key="upload", link=transfer.link_now)
-        limiter = streamgate.StreamLimiter(on_change=report.throttled)
-        # abort reaches the upload now (2026-10-07): Deactivate stops it between 8 MiB blocks, and
-        # the staged bytes stay on the NAS for the next attempt to continue from.
-        ok, remote, uwhy = transfer.upload(
-            out_path, upload_to, limit=limiter, abort=abort,
-            on_progress=report.bytes, on_wait=progress.waiting)
-        if not ok and cancel.stopped(abort):
-            return None, {"error": cancel.REASON, "cancelled": True, "output": out_path}
-        if ok:
-            progress.done("upload")
-        if not ok:
-            return None, {"error": "upload failed: %s" % uwhy, "output": out_path}
-        report["stages"]["upload"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1), "remote": remote,
-                                      "detail": uwhy}
-        _say("upload: %s" % uwhy)
+        failed = _ship(out_path, upload_to, abort, report)
+        if failed:
+            return None, failed
 
     report["total_seconds"] = round(time.time() - t_start, 1)
     return out_path, report
+
+
+
+def render_digest(sm):
+    """PURE. What a rendered edition depends on in the map: every moment as decided, and the tier. A
+    state change, a re-save or a note does not move it; a decision, a box or a span does."""
+    keep = ("id", "category", "label", "start_frame", "end_frame", "decision", "observations",
+            "coarse_boxes", "manual_box", "tracks", "body_box", "faces")
+    moments = [dict((k, m.get(k)) for k in keep if k in m) for m in sm.get("moments") or []]
+    blob = json.dumps({"tier": sm.get("tier"), "moments": moments}, sort_keys=True, default=str)
+    return hashlib.sha1(blob.encode("utf-8")).hexdigest()
+
+
+VERIFIED_SUFFIX = ".verified.json"
+
+
+def mark_verified(out_path, fingerprint, digest, verify):
+    """Atomic. Written only after every gate passed: this edition, of this source, from these
+    decisions, is the one to ship."""
+    rec = {"fingerprint": fingerprint, "digest": digest, "size": os.path.getsize(out_path),
+           "verify": verify}
+    tmp = out_path + VERIFIED_SUFFIX + ".part"
+    with open(tmp, "w") as f:
+        json.dump(rec, f)
+    os.replace(tmp, out_path + VERIFIED_SUFFIX)
+
+
+def verified_output(out_path, fingerprint, digest):
+    """The marker record when `out_path` is a gated edition of this source from these decisions,
+    else None.
+
+    WHY (review 2026-10-07): Deactivate now reaches the upload, but the segments and elementary
+    stream are reclaimed after the gate — so a stopped upload used to cost a full re-render, and
+    mkvmerge's random SegmentUID made the new file's head differ, so the staged upload was thrown
+    away too. Reusing the gated file keeps the bytes, and with them the stage, identical."""
+    try:
+        with open(out_path + VERIFIED_SUFFIX) as f:
+            rec = json.load(f)
+    except (OSError, ValueError):
+        return None
+    try:
+        size = os.path.getsize(out_path)
+    except OSError:
+        return None
+    if rec.get("fingerprint") != fingerprint or rec.get("digest") != digest or rec.get("size") != size:
+        return None
+    return rec
+
+
+def _ship(out_path, upload_to, abort, report, sm=None):
+    """Upload the gated edition. Returns None on success, else the failure report."""
+    import transfer
+    import streamgate
+    on_wait = lambda why, waited: (progress.waiting(why),
+                                   _say("upload waiting: %s (%d min)" % (why, waited // 60)))
+    # Not while Plex is streaming (streamgate): a filtered edition is tens of gigabytes. Asked
+    # again once the transfer gate is held (transfer._gated), because a wait for the gate can make
+    # this answer stale (review 2026-10-07).
+    if not streamgate.wait_for_no_stream(abort=abort, on_wait=on_wait):
+        return {"error": cancel.REASON, "cancelled": True, "output": out_path}
+
+    def ready(block):
+        if block:
+            return streamgate.wait_for_no_stream(abort=abort, on_wait=on_wait)
+        return not (streamgate.throttle_enabled() and streamgate.streaming()[0])
+    t0, _load0 = time.time(), batch.load_average()
+    progress.step("upload", unit="bytes")
+    xfer = progress.TransferReport(key="upload", link=transfer.link_now)
+    limiter = streamgate.StreamLimiter(on_change=xfer.throttled)
+    # abort reaches the upload (2026-10-07): Deactivate stops it, and the staged bytes stay on the
+    # NAS for the next attempt — which re-sends the SAME gated file (verified_output), so they match.
+    ok, remote, uwhy = transfer.upload(
+        out_path, upload_to, limit=limiter, abort=abort,
+        on_progress=xfer.bytes, on_wait=progress.waiting, ready=ready)
+    if not ok and cancel.stopped(abort):
+        return {"error": cancel.REASON, "cancelled": True, "output": out_path}
+    if not ok:
+        return {"error": "upload failed: %s" % uwhy, "output": out_path}
+    progress.done("upload")
+    report["stages"]["upload"] = {"load_start": _load0, "load_end": batch.load_average(),
+                                  "seconds": round(time.time() - t0, 1), "remote": remote,
+                                  "detail": uwhy}
+    _say("upload: %s" % uwhy)
+    return None
 
 
 def main(argv=None):

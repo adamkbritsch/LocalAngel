@@ -174,10 +174,19 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
         # and the running step says so instead of just looking slow.
         # The step line says how fast and over which link (progress.TransferReport), and a wait
         # (Ethernet only with no cable, an overloaded NAS, another transfer) says why it waits.
-        report = progress.TransferReport(link=transfer.link_now)
-        limiter = streamgate.StreamLimiter(on_change=report.throttled)
+        xfer = progress.TransferReport(link=transfer.link_now)
+        limiter = streamgate.StreamLimiter(on_change=xfer.throttled)
+
+        def ready(block):
+            # ASKED AGAIN once the transfer gate is held (transfer._gated): a wait for the gate
+            # behind another app's transfer can make the answer above stale (review 2026-10-07).
+            if block:
+                return streamgate.wait_for_no_stream(
+                    abort=abort, on_wait=lambda why, waited: progress.waiting(why))
+            return not (streamgate.throttle_enabled() and streamgate.streaming()[0])
         ok, local, why = transfer.download(remote_path, local_dir, abort=abort, limit=limiter,
-                                           on_progress=report.bytes, on_wait=progress.waiting)
+                                           on_progress=xfer.bytes, on_wait=progress.waiting,
+                                           ready=ready)
         if ok:
             why = "%s; %s" % (why, _sidecars(remote_path, local))
         return ok, local, why
@@ -705,6 +714,7 @@ class Supervisor(object):
         progress.reset_pass(pipe, 1)
         progress.activate(path, pipe, self._pipe_changed)
         stop_lease = self._lease("Pass 1 on %s" % os.path.basename(path))
+        keep_source = False
         try:
             if not self._still_queued(path):
                 return self._cancelled("pass1", path)
@@ -719,6 +729,10 @@ class Supervisor(object):
                 if not ok:
                     if cancel.stopped(token) or not self._still_queued(path):
                         return self._cancelled("pass1", path)
+                    # KEPT (review 2026-10-07): transfer.download deletes a copy that fails its
+                    # byte check itself, so what is left is good bytes — a whole file whose read-back
+                    # hit a blip, or a partial to continue from. Deleting it here undid the resume.
+                    keep_source = True
                     self._download_failed(path, "download", why)
                     # Not marked failed and not reported as work: a download can fail for a reason
                     # that is gone by the next tick, and _loop's sleep is what keeps the retry from
@@ -768,7 +782,7 @@ class Supervisor(object):
             cancel.release(path)
             if paused:
                 self._on_event("paused", {"path": path})
-            else:
+            elif not (keep_source and self._still_queued(path)):
                 self._cleanup_source(item)
             self._end_lease("Pass 1 finished")
 
@@ -806,6 +820,7 @@ class Supervisor(object):
         progress.activate(path, pipe, self._pipe_changed)
         stop_lease = self._lease("Pass 2 on %s" % os.path.basename(path))
         mpath = segmap.map_path(self._maps_dir(), fp)
+        keep_source, report = False, None
         try:
             if not self._still_queued(path):
                 return self._cancelled("pass2", path)
@@ -820,6 +835,7 @@ class Supervisor(object):
                 if not ok:
                     if cancel.stopped(token) or not self._still_queued(path):
                         return self._cancelled("pass2", path)
+                    keep_source = True              # see Pass 1: the bytes left are good bytes
                     self._download_failed(path, "fetch", dwhy)
                     # Left in ready_for_pass_2 on purpose: a download can fail for a reason that is
                     # gone by the next tick, and the sleep in _loop is what keeps a retry from being
@@ -850,6 +866,7 @@ class Supervisor(object):
                 ok, _ = segmap.set_state(sm, "failed", (report.get("error") or "")[:400])
                 if ok:
                     segmap.save(sm, mpath, self._now())
+                self._discard_stage(path, report)
                 return "pass2", "render failed: %s" % report.get("error")
             # AND ADVANCE IT. A successful render used to leave the film in ready_for_pass_2, so the
             # supervisor picked the same film again on the very next tick and re-downloaded and
@@ -868,12 +885,32 @@ class Supervisor(object):
             # PAUSED, NOT FINISHED: Deactivate stopped this pass and the film is still queued — the
             # source stays so Activate continues instead of downloading it again (2026-10-07).
             paused = cancel.stopped(token) and self._still_queued(path)
+            still = self._still_queued(path)
             cancel.release(path)
+            if not still:
+                # REMOVED mid-pass: an upload it had begun leaves a stage on the NAS that nothing
+                # else would ever delete (review 2026-10-07).
+                self._discard_stage(path, report)
             if paused:
                 self._on_event("paused", {"path": path})
-            else:
+            elif not (keep_source and still):
                 self._cleanup_source(item)
             self._end_lease("Pass 2 finished")
+
+    def _discard_stage(self, path, report):
+        """Delete the staged upload of a film that will not finish, when the pass got far enough to
+        name its edition. Best-effort and never raises: housekeeping must not fail a pass."""
+        out = (report or {}).get("output") if isinstance(report, dict) else None
+        if not out or not path:
+            return
+        try:
+            import transfer
+            ok, why = transfer.discard_stage(os.path.dirname(path).rstrip("/") + "/"
+                                             + os.path.basename(out))
+            self._on_event("stage_discarded" if ok else "stage_discard_failed",
+                           {"path": path, "why": why})
+        except Exception as e:  # noqa: BLE001
+            self._on_event("stage_discard_failed", {"path": path, "why": str(e)[:200]})
 
     def _cleanup_source(self, item):
         local = os.path.join(self.scratch, "in", os.path.basename(item.get("remote_path") or ""))

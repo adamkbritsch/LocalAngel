@@ -951,6 +951,52 @@ class MuteSelectorTests(unittest.TestCase):
         self.assertIn("renders nothing", why)
 
 
+class ShipAndResumeTests(unittest.TestCase):
+    """Review of the 2026-10-07 transfer port."""
+
+    def test_the_runs_report_is_never_rebound(self):
+        """The port rebound `report` to a TransferReport, so every successful upload crashed at
+        report["stages"]["upload"] and a shipped film was marked failed."""
+        import ast
+        import inspect
+        import textwrap
+        for fn in (pass2.run, pass2._ship):
+            tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
+            binds = [n for n in ast.walk(tree) if isinstance(n, ast.Assign)
+                     for t in n.targets if isinstance(t, ast.Name) and t.id == "report"]
+            self.assertLessEqual(len(binds), 1, fn.__name__)
+
+    def test_a_gated_edition_is_reused_only_for_the_same_source_and_decisions(self):
+        d = tempfile.mkdtemp()
+        out = os.path.join(d, "Film {edition-Filtered PG}.mkv")
+        with open(out, "wb") as f:
+            f.write(b"edition")
+        sm = {"tier": "PG", "moments": [{"id": "m1", "decision": "black_box", "start_frame": 0,
+                                         "end_frame": 10}]}
+        dig = pass2.render_digest(sm)
+        pass2.mark_verified(out, "fp1", dig, "frames ok")
+        self.assertEqual(pass2.verified_output(out, "fp1", dig)["verify"], "frames ok")
+        self.assertIsNone(pass2.verified_output(out, "fp2", dig), "another source")
+        sm["moments"][0]["decision"] = "blackout"
+        self.assertIsNone(pass2.verified_output(out, "fp1", pass2.render_digest(sm)), "new decisions")
+        with open(out, "ab") as f:
+            f.write(b"x")
+        self.assertIsNone(pass2.verified_output(out, "fp1", dig), "a file that changed")
+
+    def test_a_state_change_does_not_invalidate_the_edition(self):
+        sm = {"tier": "PG", "state": "pass2_running", "moments": [{"id": "m1", "decision": "skip"}]}
+        a = pass2.render_digest(sm)
+        sm["state"] = "pass2_queued"
+        sm["moments"][0]["note"] = "checked"
+        self.assertEqual(pass2.render_digest(sm), a)
+
+    def test_the_mux_is_deterministic(self):
+        import render
+        cmd = render.build_mux_command("mkvmerge", "v.hevc", "a.eac3", "out.mkv", seed="abc123")
+        self.assertEqual(cmd[3:5], ["--deterministic", "abc123"])
+        self.assertIn("seed=render_digest(sm)", __import__("inspect").getsource(pass2.run))
+
+
 if __name__ == "__main__":
     unittest.main()
 

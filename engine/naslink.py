@@ -374,6 +374,7 @@ def forget():
     not yet back."""
     with _lock:
         _cache.clear()
+        _mac_cache.clear()
         for k, v in list(_ts_seen.items()):
             _ts_seen[k] = (0.0,) + tuple(v[1:])
         _ifc_cache.update(at=0.0, ifaces=None)
@@ -498,12 +499,18 @@ def tailscale_lan_ip(ts_ip, wait=True):
 # the whole of Visionary's objection to literals. Learning costs nothing new: the plain host order
 # already logs in to the literal; this only remembers who answered.
 
-def parse_arp(text, ip):
-    """PURE. The hardware addresses `arp -n <ip>` reports for `ip`, normalised (zero-padded, lower)."""
+def parse_arp(text, ip, iface=None):
+    """PURE. The hardware addresses `arp -n <ip>` reports for `ip`, normalised (zero-padded, lower) —
+    only those seen on `iface` when one is given: a proof on one link must not authorise a binding
+    to another (review 2026-10-07)."""
     out = set()
     for line in (text or "").splitlines():
         if "(%s)" % ip not in line:
             continue
+        if iface is not None:
+            m = re.search(r" on (\S+)", line)
+            if not m or m.group(1) != iface:
+                continue
         m = re.search(r" at ((?:[0-9a-fA-F]{1,2}:){5}[0-9a-fA-F]{1,2})\b", line)
         if m:
             out.add(":".join("%02x" % int(b, 16) for b in m.group(1).split(":")))
@@ -528,14 +535,14 @@ def _known_macs():
         return {}
 
 
-def _arp_macs(ip, populate=True):
-    macs = parse_arp(_run([ARP, "-n", ip]), ip)
+def _arp_macs(ip, populate=True, iface=None):
+    macs = parse_arp(_run([ARP, "-n", ip]), ip, iface)
     if not macs and populate and not _under_test():
         try:                           # no entry yet: one SYN fills it, no login, no credentials
             socket.create_connection((ip, 21), timeout=1.0).close()
         except OSError:
             pass
-        macs = parse_arp(_run([ARP, "-n", ip]), ip)
+        macs = parse_arp(_run([ARP, "-n", ip]), ip, iface)
     return macs
 
 
@@ -560,30 +567,36 @@ def learn(host):
             json.dump({"macs": known, "learned": time.time()}, f, indent=1, sort_keys=True)
         os.replace(tmp, STATE_FILE)
     except OSError:
-        pass
+        return
+    with _lock:
+        _mac_cache.clear()             # a False cached a moment ago must not outlive the new record
 
 
-_mac_cache = {}                 # (host, network signature) -> (monotonic time, proven)
+_mac_cache = {}                 # (host, attachment, iface) -> (monotonic time, proven)
 
 
-def literal_proven(host):
+def literal_proven(host, iface=None, wait=True):
     """A configured private literal answers with the hardware address recorded at its last good
-    login, on a network this Mac is attached to. Cached CACHE_SECS per network."""
+    login, on a network this Mac is attached to — through `iface` when given. Cached CACHE_SECS per
+    attachment and interface. `wait=False` (a running leg's 2 s check) never sends the SYN that fills
+    an empty ARP entry, and an answer reached without it is not cached as a refusal."""
     if not _private_literal(host):
         return False
     ifaces = _ifaces_now()
-    if not attachment(host, ifaces):
+    att = attachment(host, ifaces)
+    if not att:
         return False
-    key = (host, net_signature(ifaces))
+    key = (host, att, iface)
     with _lock:
         hit = _mac_cache.get(key)
     if hit and time.monotonic() - hit[0] < CACHE_SECS:
         return hit[1]
     known = _known_macs().get(host)
-    macs = _arp_macs(host) if known else set()
+    macs = _arp_macs(host, populate=wait, iface=iface) if known else set()
     proven = bool(known) and macs == {known}
-    with _lock:
-        _mac_cache[key] = (time.monotonic(), proven)
+    if proven or wait or macs:
+        with _lock:
+            _mac_cache[key] = (time.monotonic(), proven)
     return proven
 
 
@@ -606,10 +619,12 @@ def lan_link(hosts, wait=True):
         if ln.get("bound") and ln.get("src") and ln.get("ip"):
             return ln
     for h in hosts or ():
-        if literal_proven(h):
-            ln = detect(h)
-            if ln.get("bound") and ln.get("src") and ln.get("ip"):
-                return dict(ln, proof="hardware address")
+        if not _private_literal(h):
+            continue
+        ln = detect(h)                  # the interface it would bind, THEN the proof on that one
+        if ln.get("bound") and ln.get("src") and ln.get("ip") and \
+                literal_proven(h, iface=ln.get("iface"), wait=wait):
+            return dict(ln, proof="hardware address")
     return None
 
 

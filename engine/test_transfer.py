@@ -87,17 +87,21 @@ class SafetyTests(unittest.TestCase):
                              "%s must not exist in Discretion's transfer" % name)
 
     def test_the_only_deletes_are_of_the_upload_target_and_its_own_stage(self):
-        """2026-10-07 port: uploads now stage at the share root and rename into place, so the stage
-        is the one other name upload() may delete — and it is built from `final` alone."""
+        """2026-10-07 port: uploads stage at the share root and rename into place, so the stage is the
+        one other name upload() may delete — built from `final` alone — and every delete goes through
+        the idempotent _drop, which is the module's only DELE."""
         import inspect
         import re
         src = inspect.getsource(transfer.upload)
-        targets = set(re.findall(r"ftp\.delete\((\w+)\)", src))
-        self.assertEqual(targets, {"final", "stage"})
+        self.assertEqual(set(re.findall(r"_drop\(ftp, (\w+)\)", src)), {"final", "stage"})
+        self.assertNotIn("ftp.delete(", src)
         self.assertIn("stage = stage_path_for(final)", src)
-        # `final` is built from the local file's own basename, which by construction carries
-        # the {edition-Filtered ...} tag — so it can never name an original.
         self.assertIn('os.path.basename(local_file)', src)
+        module = inspect.getsource(transfer)
+        self.assertEqual(module.count("ftp.delete("), 1)
+        self.assertIn("ftp.delete(path)", inspect.getsource(transfer._drop))
+        # discard_stage deletes only the stage of a given final name
+        self.assertIn("stage = stage_path_for(final)", inspect.getsource(transfer.discard_stage))
 
 
 class PacerTests(unittest.TestCase):
@@ -277,6 +281,10 @@ class _Conn(object):
     def sendall(self, b):
         self.sink(b)
 
+    def send(self, b):
+        self.sink(bytes(b))
+        return len(b)
+
     def close(self):
         pass
 
@@ -294,10 +302,10 @@ class _Harness(unittest.TestCase):
         transfer.NOLINK_POLL_SECS = 0
         naslink.priority_setting = lambda: "ethernet"
         self.verified = []
-        transfer.verify_copy = lambda local, remote, abort=None: self.verified.append(remote)
+        transfer.verify_copy = lambda local, remote, abort=None, on_wait=None: self.verified.append(remote)
         self.real_head = transfer._same_head
         self.head = True
-        transfer._same_head = lambda local, remote, have, abort=None: self.head
+        transfer._same_head = lambda local, remote, have, abort=None, on_wait=None: self.head
 
     def tearDown(self):
         import naslink
@@ -335,7 +343,7 @@ class DownloadResumeTests(_Harness):
 
             def close(self):
                 pass
-        transfer.connect = lambda timeout=None, lan_only=False: _F()
+        transfer.connect = lambda timeout=None, lan_only=False, abort=None: _F()
         ok, path, why = transfer.download("/M/film.mkv", self.d, abort=abort, on_progress=on_progress)
         got = None
         if os.path.exists(local):
@@ -398,7 +406,7 @@ class DownloadResumeTests(_Harness):
         self.assertEqual(len(got), transfer.CHUNK)
 
     def test_a_copy_that_differs_is_deleted_not_resumed_onto(self):
-        def bad(local, remote, abort=None):
+        def bad(local, remote, abort=None, on_wait=None):
             raise transfer.Mismatch("differs")
         transfer.verify_copy = bad
         ok, got, rests, why = self._run(b"abc", None)
@@ -413,6 +421,8 @@ class UploadTests(_Harness):
     def _nas(self, files, drops=()):
         drops = list(drops)
         log = []
+        keep = []
+        self.addCleanup(lambda: [x.close() for pair in keep for x in pair])
 
         class _F(object):
             def voidcmd(self, cmd):
@@ -447,6 +457,16 @@ class UploadTests(_Harness):
             def voidresp(self):
                 return "226"
 
+            @property
+            def sock(self):
+                # _await_reply selects on the control socket before reading the 226: a real,
+                # readable socket stands in for it.
+                import socket
+                a, b = socket.socketpair()
+                b.send(b"2")
+                keep.append((a, b))
+                return a
+
             def rename(self, a, b):
                 files[b] = files.pop(a)
                 log.append(("rename", a, b))
@@ -460,7 +480,7 @@ class UploadTests(_Harness):
 
             def close(self):
                 pass
-        transfer.connect = lambda timeout=None, lan_only=False: _F()
+        transfer.connect = lambda timeout=None, lan_only=False, abort=None: _F()
         return log
 
     def _local(self, data):
@@ -502,7 +522,7 @@ class UploadTests(_Harness):
         self.assertFalse([e for e in log if e[0] == "stor"])
 
     def test_nothing_appears_under_the_film_until_the_copy_is_proven(self):
-        def bad(local, remote, abort=None):
+        def bad(local, remote, abort=None, on_wait=None):
             raise transfer.Mismatch("differs")
         transfer.verify_copy = bad
         files = {}
@@ -534,11 +554,11 @@ class VerifyCopyTests(unittest.TestCase):
         with open(p, "wb") as f:
             f.write(b"a" * 100)
         real = transfer._read_range
-        transfer._read_range = lambda path, off, n, abort=None: b"a" * (n - 1) + b"b"
+        transfer._read_range = lambda path, off, n, abort=None, on_wait=None: b"a" * (n - 1) + b"b"
         try:
             with self.assertRaises(transfer.Mismatch):
                 transfer.verify_copy(p, "/M/f")
-            transfer._read_range = lambda path, off, n, abort=None: b"a" * n
+            transfer._read_range = lambda path, off, n, abort=None, on_wait=None: b"a" * n
             transfer.verify_copy(p, "/M/f")
         finally:
             transfer._read_range = real
@@ -552,11 +572,10 @@ class LegTests(unittest.TestCase):
     def tearDown(self):
         transfer.FAIL_PAUSE_SECS, transfer.NOLINK_POLL_SECS = self.saved
 
-    def test_a_relink_is_free_and_a_wait_is_not_a_failure(self):
-        """Ethernet only with no cable, and an overloaded NAS, wait instead of spending attempts."""
+    def test_a_relink_is_free_and_an_overload_wait_is_not_a_failure(self):
+        """An overloaded NAS waits instead of spending attempts; a relink costs nothing."""
         have = [0]
-        plan = [transfer._Relink(), transfer.NoLink("no cable"), transfer.NasBusy("busy")] + \
-            [None]
+        plan = [transfer._Relink(), transfer.NasBusy("busy"), None]
         waits = []
 
         def run_leg(start):
@@ -566,7 +585,41 @@ class LegTests(unittest.TestCase):
             have[0] = 10
         err = transfer._legs(run_leg, lambda: have[0], 10, None, on_wait=waits.append)
         self.assertIsNone(err)
-        self.assertEqual(waits, ["no cable", "busy"])
+        self.assertEqual(waits, ["busy"])
+
+    def test_no_cable_gives_the_gate_back_while_it_waits(self):
+        """Review 2026-10-07: waiting for a cable while holding the cross-app gate blocked every
+        other app's transfer while this one moved nothing."""
+        calls, held = [], []
+        real = transfer._link
+        transfer._link = lambda: {"unavailable": False}
+
+        def body():
+            held.append(transfer._GATE.locked())
+            calls.append(1)
+            if len(calls) == 1:
+                raise transfer.NoLink("no cable")
+            return "done"
+        waits = []
+        try:
+            out = transfer._gated(None, None, waits.append, body)
+        finally:
+            transfer._link = real
+        self.assertEqual(out, "done")
+        self.assertEqual(held, [True, True])
+        self.assertFalse(transfer._GATE.locked())
+        self.assertEqual(waits, ["no cable"])
+
+    def test_the_stream_gate_is_asked_again_once_the_gate_is_held(self):
+        answers = iter([True, False, True, True])      # block, now(busy), block, now(clear)
+        seen = []
+
+        def ready(block):
+            seen.append(block)
+            return next(answers)
+        out = transfer._gated(ready, None, None, lambda: "ran")
+        self.assertEqual(out, "ran")
+        self.assertEqual(seen, [True, False, True, False])
 
     def test_twelve_dropped_legs_fail_the_transfer(self):
         calls = []
@@ -625,6 +678,117 @@ class BreakerTests(unittest.TestCase):
                                  checking=True)
         transfer._observe(0.4)
         self.assertIsNone(transfer.nas_busy())
+
+
+class ReviewFixTests(unittest.TestCase):
+    """The 2026-10-07 review of the transfer port, each finding pinned."""
+
+    def setUp(self):
+        self.saved = (transfer.NOLINK_POLL_SECS, transfer.connect)
+        transfer.NOLINK_POLL_SECS = 0
+
+    def tearDown(self):
+        transfer.NOLINK_POLL_SECS, transfer.connect = self.saved
+
+    def test_an_overloaded_nas_is_waited_out_by_short_exchanges(self):
+        calls, waits = [], []
+
+        class _F(object):
+            def quit(self):
+                pass
+
+        def connect(timeout=15, lan_only=False, abort=None):
+            calls.append(timeout)
+            if len(calls) < 3:
+                raise transfer.NasBusy("NAS overloaded")
+            return _F()
+        transfer.connect = connect
+        self.assertEqual(transfer._short(lambda ftp: "answer", on_wait=waits.append), "answer")
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(waits, ["NAS overloaded"])         # said once, not every poll
+
+    def test_verify_hears_deactivate_between_samples(self):
+        import threading
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "f")
+        with open(p, "wb") as f:
+            f.write(b"a" * (20 * 1024 * 1024))
+        ev = threading.Event()
+        reads = []
+        real = transfer._read_range
+
+        def rr(path, off, n, abort=None, on_wait=None):
+            reads.append(off)
+            ev.set()
+            return b"a" * n
+        transfer._read_range = rr
+        try:
+            with self.assertRaises(transfer.Stopped):
+                transfer.verify_copy(p, "/M/f", abort=ev)
+        finally:
+            transfer._read_range = real
+        self.assertEqual(len(reads), 1)
+
+    def test_a_dele_whose_reply_was_lost_is_not_a_failure(self):
+        class _F(object):
+            def delete(self, path):
+                raise ftplib.error_perm("550 no such file")
+
+            def voidcmd(self, cmd):
+                return "200"
+
+            def size(self, path):
+                raise ftplib.error_perm("550 not there")
+        transfer._drop(_F(), "/S/_expurgate-tmp/x.part")      # no exception
+
+    def test_a_stalled_upload_send_hears_deactivate(self):
+        import socket
+        import threading
+        ev = threading.Event()
+
+        class _C(object):
+            def settimeout(self, t):
+                pass
+
+            def send(self, b):
+                ev.set()
+                raise socket.timeout("stalled")
+        write = transfer._sender(_C(), ev, 300, None)
+        with self.assertRaises(transfer.Stopped):
+            write(b"x" * 10)
+
+    def test_a_nas_file_that_grows_mid_download_fails_and_keeps_its_bytes(self):
+        d = tempfile.mkdtemp()
+        sizes = iter([100, 100, 150])        # before, inside the gate, after the legs
+        data = b"y" * 100
+
+        class _F(object):
+            def voidcmd(self, cmd):
+                return "200"
+
+            def size(self, path):
+                return next(sizes)
+
+            def transfercmd(self, cmd, rest=None):
+                return _Conn(data, rest)
+
+            def quit(self):
+                pass
+
+            def close(self):
+                pass
+        real = (transfer.verify_copy, transfer._link, transfer._relinker)
+        transfer.connect = lambda timeout=None, lan_only=False, abort=None: _F()
+        transfer.verify_copy = lambda *a, **k: None
+        transfer._link = lambda: {"iface": None, "bound": False}
+        transfer._relinker = lambda ftp: (lambda: False)
+        try:
+            ok, local, why = transfer.download("/M/film.mkv", d)
+        finally:
+            transfer.verify_copy, transfer._link, transfer._relinker = real
+        self.assertFalse(ok)
+        self.assertIn("changed size", why)
+        self.assertEqual(os.path.getsize(local), 100)
 
 
 if __name__ == "__main__":

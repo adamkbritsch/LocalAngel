@@ -132,6 +132,12 @@ class HardwareProofTests(unittest.TestCase):
                "? (192.168.1.1) at 11:22:33:44:55:66 on en12 ifscope [ethernet]\n")
         self.assertEqual(naslink.parse_arp(out, "192.168.1.195"), {"6c:1f:f7:0a:0b:0c"})
 
+    def test_a_proof_on_one_link_does_not_count_for_another(self):
+        out = ("? (192.168.1.195) at 6c:1f:f7:0a:0b:0c on en0 ifscope [ethernet]\n"
+               "? (192.168.1.195) at aa:bb:cc:dd:ee:ff on en12 ifscope [ethernet]\n")
+        self.assertEqual(naslink.parse_arp(out, "192.168.1.195", iface="en12"), {"aa:bb:cc:dd:ee:ff"})
+        self.assertEqual(naslink.parse_arp(out, "192.168.1.195", iface="en7"), set())
+
     def test_a_tailscale_or_public_literal_is_never_a_candidate(self):
         self.assertFalse(naslink._private_literal("100.101.1.2"))
         self.assertFalse(naslink._private_literal("8.8.8.8"))

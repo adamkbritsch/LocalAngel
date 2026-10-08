@@ -224,13 +224,19 @@ def build_audio_command(ffmpeg, src, audio_index, mute_spans, out_path, rate,
     return cmd
 
 
-def build_mux_command(mkvmerge, hevc, audio, out, subs_from=None, fps=None):
+def build_mux_command(mkvmerge, hevc, audio, out, subs_from=None, fps=None, seed=None):
     """PURE. Mux the injected elementary stream with the filtered audio.
 
     mkvmerge, not ffmpeg's mp4 muxer: measured 2026-09-23, the mov/mp4 muxer STRIPS the Dolby
     Vision configuration record on a plain stream copy while matroska preserves it. The library is
-    96.7% MKV anyway."""
+    96.7% MKV anyway.
+
+    `seed` -> `--deterministic`: the same inputs mux to the same bytes. Without it mkvmerge writes a
+    random SegmentUID and the date near the head, so a re-render of an unchanged film could never
+    continue a staged upload of the first one (review 2026-10-07)."""
     cmd = [mkvmerge, "-o", out]
+    if seed:
+        cmd += ["--deterministic", str(seed)]
     if fps:
         cmd += ["--default-duration", "0:%sfps" % fps]
     cmd += [hevc]
