@@ -257,6 +257,30 @@ struct HeaderBar: View {
     }
 }
 
+/// VidAngel's pinned stats row, mirrored (2026-12-26): plain dim label, bold bright number,
+/// sitting above the film band — "Filters 12/18" and "Skipped Time 4:32" over there.
+private struct FilterStatsRow: View {
+    let decided: Int
+    let total: Int
+    let skipped: String
+
+    var body: some View {
+        HStack(spacing: 16) {
+            stat(label: "Filters", value: total == 0 ? "—" : "\(decided)/\(total)")
+            stat(label: "Skipped Time", value: skipped)
+            Spacer()
+        }
+    }
+
+    private func stat(label: String, value: String) -> some View {
+        HStack(spacing: 5) {
+            Text(label).font(.system(size: 10)).foregroundStyle(DS.steelDim)
+            Text(value).font(.system(size: 11, weight: .semibold))
+                .monospacedDigit().foregroundStyle(DS.steelBright)
+        }
+    }
+}
+
 // MARK: - Review
 //
 // A LIST and a FOCUSED MOMENT, not a grid of small cards. The review is keyboard-driven — j/k
@@ -278,6 +302,23 @@ struct ReviewScreen: View {
     static let bodyHeight: CGFloat = 441
 
     private var shown: [MomentDTO] { store.shownMoments }
+
+    /// VidAngel's "Skipped Time", computed the way theirs is: the footage the enabled decisions
+    /// REMOVE (skip / cut / cut+mask — mute and box keep the timeline, so they add nothing here),
+    /// frames converted with the measured rate and printed m:ss the way their bundle prints it.
+    private var skippedTime: String {
+        var frames = 0
+        for m in shown {
+            switch DecisionKind.of(m.decision) {
+            case .skip, .cut, .cutMask: frames += max(0, (m.end_frame ?? 0) - (m.start_frame ?? 0))
+            default: break
+            }
+        }
+        let n = max(1, store.state.coverage?.rate_num ?? 24000)
+        let d = max(1, store.state.coverage?.rate_den ?? 1001)
+        let secs = Int(Int64(frames) * Int64(d) / Int64(n))
+        return String(format: "%d:%02d", secs / 60, secs % 60)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -320,13 +361,17 @@ struct ReviewScreen: View {
                     .foregroundStyle(DS.steelDim)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             } else {
-                // THE VIDANGEL DECIDER (2026-12-26): the whole film on top as one band, the
-                // focused moment's own trim handles under it, the list kept beside because a
+                // THE VIDANGEL FILTER SCREEN, top to bottom (2026-12-26): the pinned stats row
+                // ("Filters N/M", "Skipped Time m:ss"), then the flat film band, then the work
+                // below it — the focused moment's trim handles and the list kept beside because a
                 // short moment at film scale is sub-point wide and the band cannot answer
                 // "which one is next" on its own.
-                VStack(spacing: 10) {
+                VStack(spacing: 8) {
+                    FilterStatsRow(decided: shown.filter { $0.isDecided }.count,
+                                   total: shown.count,
+                                   skipped: skippedTime)
                     FilmTimeline(store: store, shown: shown)
-                        .frame(height: 44)
+                        .frame(height: 26)
                     HStack(alignment: .top, spacing: 12) {
                         VStack(spacing: 6) {
                             SegmentEditor(store: store, moment: store.focusedMoment)
