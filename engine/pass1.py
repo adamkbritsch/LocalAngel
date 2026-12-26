@@ -688,15 +688,18 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                                 sorted(new_moments, key=lambda x: x["start_frame"]))
         va = sm.get("vidangel") or {}
         if va.get("matched"):
-            _say("vidangel: %s (%s) score %.2f, %d anchor(s), confidence %s — %d seed(s), %d tag(s) unmapped"
-                 % (va.get("title") or "?", va.get("year") or "?", va.get("match_score") or 0.0,
-                    va.get("n_anchors") or 0, va.get("confidence"), va.get("seeded") or 0,
-                    va.get("unmapped_tags") or 0))
+            # The cut check (2026-12-26): a runtime beyond 2% from VidAngel's copy means a
+            # different cut was fitted (theatrical vs director's) — it rides along in the log and
+            # on the step, where Adam reads the film, not just in the map's JSON.
+            drift = va.get("runtime_warning")
+            if drift:
+                _say("vidangel: runtime drift — %s" % drift)
             progress.done("vidangel",
-                          "%s (%s) — %d seed(s) over %d tag(s), %d unmapped"
+                          "%s (%s) — %d seed(s) over %d tag(s), %d unmapped%s"
                           % (va.get("title") or "?", va.get("year") or "?",
                              va.get("seeded") or 0, va.get("tags") or 0,
-                             va.get("unmapped_tags") or 0))
+                             va.get("unmapped_tags") or 0,
+                             (" — " + drift) if drift else ""))
         else:
             _say("vidangel: scan-only (%s)" % (va.get("reason") or "no timeline"))
             progress.done("vidangel", "scan-only: %s" % (va.get("reason") or "no timeline"))

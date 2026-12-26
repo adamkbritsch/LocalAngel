@@ -154,6 +154,31 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual((rows[0]["va_start"], rows[0]["va_end"]), (150.0, 200.0))
 
 
+class RuntimeWarningTests(unittest.TestCase):
+    """The cut check (2026-12-26, Adam importing a "Director's Cut" of Saw): a file whose length
+    differs from the VidAngel copy beyond score_work's 2% boundary is a different cut, and every
+    timestamp would land on the wrong scene even when the fit is confident."""
+
+    def test_ordinary_reencode_drift_is_silent(self):
+        self.assertIsNone(vidalign.runtime_warning(1000.0, 1006.0))  # 0.6%
+        self.assertIsNone(vidalign.runtime_warning(1020.0, 1000.0))  # exactly at the boundary
+
+    def test_a_different_cut_warns_and_names_the_side(self):
+        w = vidalign.runtime_warning(5860.0, 6172.0)  # local 5% shorter than VA
+        self.assertIn("shorter", w)
+        self.assertIn("5%", w)
+        self.assertIn("different cut", w)
+        w2 = vidalign.runtime_warning(6600.0, 6172.0)  # local longer
+        self.assertIn("longer", w2)
+
+    def test_missing_non_positive_or_garbage_runtimes_are_silent(self):
+        """A show's work.runtime is 0; the episode chain supplies the real one before this runs.
+        Missing or junk runtime is no signal, not a warning."""
+        for lr, vr in ((None, 6000.0), (1000.0, None), (1000.0, 0), (0, 1000.0),
+                       (1000.0, -5), ("junk", 1000.0), (1000.0, "junk")):
+            self.assertIsNone(vidalign.runtime_warning(lr, vr), "%s vs %s" % (lr, vr))
+
+
 class AttachTests(unittest.TestCase):
     def _sm(self):
         return {"media": {"rate": RATE, "duration_s": 1000.0}}
@@ -269,6 +294,24 @@ class AttachTests(unittest.TestCase):
         self.assertEqual(len(seeds), 1)  # the episode-runtime fit still seeds the tag
         # The episode seam got the episode arguments; the movie chain never ran.
         self.assertEqual(got, [("Better Call Saul", 2015, 3, "S03E07")])
+
+    def test_a_different_cut_rides_on_the_attached_record(self):
+        """The 1000 s file fitted onto a 6480 s (108 min) work is a theatrical cut on a
+        director's-cut timeline: attach() must say so, and pass1 must be able to print it."""
+        timeline = {"work": {"runtime": 6480.0}, "work_id": 5, "tags": []}
+        sm = self._sm()
+        vidalign.attach(sm, DRIVE_PATH, [], fetch=lambda *a, **k: (timeline, None))
+        w = sm["vidangel"]["runtime_warning"]
+        self.assertIsNotNone(w)
+        self.assertIn("shorter", w)
+        self.assertIn("108 min", w)
+
+    def test_the_fit_carries_no_runtime_at_all_falls_back_to_the_preview(self):
+        timeline = {"work": {"runtime": 0}, "preview": {"runtime": 6480.0},
+                    "work_id": 5, "tags": []}
+        sm = self._sm()
+        vidalign.attach(sm, DRIVE_PATH, [], fetch=lambda *a, **k: (timeline, None))
+        self.assertIn("shorter", sm["vidangel"]["runtime_warning"] or "")
 
     def test_tv_season_without_episode_number_stops(self):
         # "Season 2/one.mkv": the season is known, the episode is not — the episode chain

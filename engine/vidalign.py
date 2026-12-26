@@ -202,6 +202,37 @@ def timeline_rows(fit, tags, local_runtime):
     return out
 
 
+# The runtime-drift check (2026-12-26, Adam importing Saw): a file labeled "Director's Cut" must be
+# checked against the length of the VidAngel copy the fit scales it onto, because a different cut
+# makes every timestamp land on the wrong scene even when the fit is "confident". The 2% boundary
+# is score_work's (runtime within 2% earns the full +0.25 there): inside it, drift is ordinary
+# re-encode noise the fit absorbs; beyond it, expect theatrical-vs-director's and say so.
+RUNTIME_DRIFT_PCT = 2.0
+
+
+def runtime_warning(local_runtime, vidangel_runtime):
+    """PURE. A one-line warning when the local file and the VidAngel copy they are fitted together
+    differ by more than RUNTIME_DRIFT_PCT, else None — and None also when either runtime is
+    missing or non-positive (a show's work.runtime is 0; the episode chain supplies the real one
+    before this runs), so the check is a movie-cut check by construction. TOTAL: garbage in, None
+    out, never raises (attach() is total and this runs inside it)."""
+    try:
+        lr = float(local_runtime)
+        vr = float(vidangel_runtime)
+    except (TypeError, ValueError):
+        return None
+    if lr <= 0 or vr <= 0:
+        return None
+    pct = abs(lr - vr) / vr * 100.0
+    if pct <= RUNTIME_DRIFT_PCT:
+        return None
+    side = "longer" if lr > vr else "shorter"
+    return ("local file is %.0f%% %s than VidAngel's copy (%.0f min vs %.0f min) — "
+            "possibly a different cut (e.g. theatrical vs director's cut); timestamps will be "
+            "scaled onto a runtime that is not the one on disk"
+            % (pct, side, lr / 60.0, vr / 60.0))
+
+
 def attach(sm, source, local_moments, fetch=None, cache_dir=None, refresh=False,
            fetch_episode=None):
     """NOT pure (it may hit the network) but total: it never raises. Resolves title+year from
@@ -265,8 +296,13 @@ def attach(sm, source, local_moments, fetch=None, cache_dir=None, refresh=False,
     lbc = local_by_cat(local_moments, rate)
     # Shows carry runtime 0 (VidAngel does not fill it in), which is falsy and would fail the
     # fit; the EPISODE's runtime is the per-episode truth for shows (live-caught 2026-12-26).
-    fit = align.fit_alignment(vbc, lbc, (timeline.get("work") or {}).get("runtime")
-                              or timeline.get("episode_runtime"), local_runtime)
+    va_runtime = ((timeline.get("work") or {}).get("runtime")
+                  or timeline.get("episode_runtime"))
+    fit = align.fit_alignment(vbc, lbc, va_runtime, local_runtime)
+    # The drift check compares the two lengths the fit above just scaled against each other; when
+    # the work carries no runtime at all, the preview timeline's runtime is the next-best truth.
+    warn = runtime_warning(local_runtime,
+                           va_runtime or (timeline.get("preview") or {}).get("runtime"))
     seeds = seed_moments(fit, tags, local_moments, rate, local_runtime)
     info.update({
         "matched": True,
@@ -275,6 +311,9 @@ def attach(sm, source, local_moments, fetch=None, cache_dir=None, refresh=False,
         "match_reason": timeline.get("match_reason"),
         "scale": fit.get("scale"),
         "offset": fit.get("offset"),
+        # The cut check (2026-12-26): pass1 appends this to the step's done detail so a
+        # director's-cut import is never silently fitted onto a theatrical timeline.
+        "runtime_warning": warn,
         "n_anchors": fit.get("n_anchors"),
         "mad": fit.get("mad"),
         "confidence": fit.get("confidence"),
