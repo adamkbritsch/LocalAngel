@@ -66,6 +66,14 @@ class TestState(_Maps):
         self.assertEqual(st["selected"], "fp1")
         self.assertEqual(len(st["moments"]), 4)
 
+    def test_the_state_carries_the_selected_films_vidangel_record(self):
+        # V4 (docs/VIDANGEL.md): absent when the film was never joined to VidAngel — the review
+        # UI must be able to tell "not joined" from "joined, confidence 0".
+        self.assertIsNone(server.build_state()["vidangel"])
+        self.sm["vidangel"] = {"matched": True, "confidence": 0.4, "zones": [[10.0, 20.0]]}
+        segmap.save(self.sm, segmap.map_path(self.d, "fp1"))
+        self.assertEqual(server.build_state()["vidangel"]["confidence"], 0.4)
+
     def test_max_queue_comes_from_the_pins(self):
         self.assertEqual(server.build_state()["max_queue"], 5)
 

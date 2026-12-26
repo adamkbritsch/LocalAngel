@@ -41,6 +41,7 @@ swiftc \
   "$ROOT/macapp/RemoveFilmSheet.swift" \
   "$ROOT/macapp/AddFilmSheet.swift" \
   "$ROOT/macapp/CalibrationCard.swift" \
+  "$ROOT/macapp/VidAngelCard.swift" \
   "$ROOT/macapp/CoverageStrip.swift" \
   "$ROOT/macapp/BulkBar.swift" \
   "$ROOT/macapp/BoxEditor.swift" \

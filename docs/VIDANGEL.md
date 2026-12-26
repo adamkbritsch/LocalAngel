@@ -5,8 +5,9 @@ codebase integration map (Explore agent) and further API probes. V0 (Drive calib
 V1 (engine/vidangel.py fetch+match chain) built and tested 2026-12-25 — all three suites green.
 V2 (engine/align.py affine alignment) built, tested, measured on the Drive fixture 2026-12-25
 (see "V2 results"). V3 (cut render: engine/cutlist.py, the pass2 fork, cut-mode audio, maskqc
-remap) built and tested 2026-12-26 (see "V3 results"); V4 (review UI) and V5 (real batch) are the
-remaining steps. Adam: the
+remap) built and tested 2026-12-26 (see "V3 results"). V4 (review UI: engine/vidalign.py attach,
+the server plumbing, macapp VidAngelCard) built 2026-12-26 (see "V4 results"); V5 (real batch,
+Atmos measurement) is the remaining step. Adam: the
 open questions below were decided with defaults (see "Decisions"); say so if any should flip.
 
 ## What this update is
@@ -184,6 +185,52 @@ for them; `maskqc` derives cut state internally and remaps only probe seconds. F
 8. **Atmos survival is still unmeasured** (Decision #1 left it for V3): no source over ~1 GB
    exists under `$HOME` to run a real multi-track Atmos re-encode against, so the measurement stays
    open for V5 on the NAS library. Nothing in the code assumes either outcome.
+
+## V4 results — the review UI, built 2026-12-26
+
+Landed: `engine/vidalign.py` (`attach`: title/year from the source path, timeline fetch through
+V1's cached chain, affine fit through V2's align, seed moments) + `engine/test_vidalign.py`; the
+pass1 wiring (`attach` between the local moments and the asset loop, `--no-vidangel` flag, a
+`_say` line per film); the dashboard plumbing (`server.py` sends `sm["vidangel"]` with the poll;
+`test_server.py` asserts absent-when-never-joined vs joined); the app (`macapp/VidAngelCard.swift`,
+`VidAngelDTO` in Models.swift, `showVidAngel` in Store.swift, the HeaderBar sparkles button and
+popover in Views.swift, build.sh entry). Full suite green (2271 tests); `macapp/build.sh` prints
+`built:`. Decisions and limitations recorded while building it:
+
+1. **Seeds are merged BEFORE the asset loop, not after.** attach runs once the local moments
+   exist (they are the fit's anchors) and before pass1 shapes moments, so seeded scenes get the
+   same filmstrips and previews as detected ones — a seeded card without a photograph is a card a
+   reviewer cannot judge, and the seeds are the whole point of the join.
+2. **attach is TOTAL by design.** A dead chain, an unresolvable title or no work match all degrade
+   that one film to scan-only with `matched: false` plus a reason — per the "Titles VidAngel
+   doesn't have" rule, a scan never fails because of a join. `--no-vidangel` is the manual bypass.
+3. **Title/year come from the file's own path.** The worklist has no title/year metadata (it keys
+   on the remote path), so `title_year_from_path` treats folder components before the filename as
+   the metadata source — total, so a weird path yields no title (scan-only), never an exception.
+4. **PAD_S = 0.5 s.** Seeds are padded half a second (two frames at 24 fps, the Tracker #4 handle
+   pattern) so affine-fit jitter cannot clip a seed against a real detected moment's boundary.
+5. **Suggested stance: language mutes, nudity and violence cut.** Language tags carry no word
+   text (V0's measurement), so there is nothing to localise — mute needs only *when*. Visual seeds
+   carry no coarse boxes, and a mask needs a box while a cut does not; a seeded nudity moment
+   opens on `cut`, and the reviewer can flip it to `cut+mask` or a box decision.
+6. **Shortcut keys c / x.** Cut takes "c" and cut+mask "x": e/p/j/k are already the cursor and
+   reveal keys in the review flow, so the cut pair sits on the next-open home-row keys (the WHY
+   comment is in `Views.swift`'s DecisionKind).
+7. **bleep stays out of the UI enum on purpose.** The engine's `DECISIONS` still offers bleep and
+   it remains reachable through other paths, but the review's key-driven decision list does not
+   carry it — that enum is what a reviewer can pick with one key, and bleep has no key.
+8. **"Per-speaker controls leave the default path" needed no UI surgery.** The review UI never had
+   per-speaker controls (Decision #2 already removed identity from the delivery path); mask review
+   has lived behind "p"/MaskToggle since the mask-off default. V4's scope was the join's
+   disclosure and the cut decisions, both landed.
+9. **The header's brightness signal is ANY unreliable zone.** The sparkles glyph sits steel when
+   the join is sound and steelBright when any unreliable zone exists — partial zones or the
+   whole-film sentinel — because that is the fact a reviewer must see before trusting a seeded
+   card's position. State is brightness, never hue; `DS.fault` stays reserved for blocking.
+10. **Glyphs verified at build time.** "sparkles" and "arrow.left.and.right" were confirmed with
+    compiled `NSImage(systemSymbolName:)` checks; the natural `scissors.badge.viewfinder` and its
+    siblings do not exist on this macOS (verified 2026-12-26) — an unknown systemName renders
+    blank, silently.
 
 ## Accuracy reality check — what caps the 98% question
 

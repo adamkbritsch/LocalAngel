@@ -579,6 +579,10 @@ def build_state(selected=None):
         "calibration": _calibration_view(),
         "adjudication": _adjudication_view(moments),
         "undo_depth": len(bulk.undoable(_UNDO[sel])) if sel in _UNDO else 0,
+        # V4 (docs/VIDANGEL.md): the VidAngel match + fit record for the SELECTED film, so the
+        # review UI can show alignment confidence and unreliable zones. Absent for unscanned
+        # films and films scanned with --no-vidangel — the UI must treat missing as "not joined".
+        "vidangel": (sm or {}).get("vidangel"),
     }
 
 

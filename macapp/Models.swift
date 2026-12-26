@@ -288,6 +288,31 @@ struct VisionaryDTO: Decodable {
     var present: Bool?
 }
 
+/// The VidAngel join for the SELECTED film (engine/vidalign.py, stored as sm["vidangel"]). What
+/// the free no-auth tag timeline matched, how well, and where on the local timeline the alignment
+/// is not trustworthy. All fields optional: an unmatched film still carries matched=false plus a
+/// reason, and older state files carry nothing at all.
+struct VidAngelDTO: Decodable {
+    var matched: Bool?
+    var title: String?
+    var year: Int?
+    var reason: String?
+    var tags: Int?
+    var unmapped_tags: Int?
+    var seeded: Int?
+    var work_id: Int?
+    var match_score: Double?
+    var match_reason: String?
+    var scale: Double?
+    var offset: Double?
+    var n_anchors: Int?
+    var mad: Double?
+    var confidence: Double?
+    var reasons: [String]?
+    var unreliable: [Double]?
+    var zones: [[Double]]?
+}
+
 struct StateDTO: Decodable {
     var status: String?
     var visionary: VisionaryDTO?
@@ -312,4 +337,7 @@ struct StateDTO: Decodable {
     /// What the measurements decided about each detector label. See CalibrationCard: a calibration
     /// that silently disables a label looks exactly like a clean film unless something says so.
     var calibration: CalibrationDTO?
+    /// The VidAngel join for the selected film, or nothing when the film was scanned before V4 or
+    /// the join was never possible. See VidAngelCard.
+    var vidangel: VidAngelDTO?
 }

@@ -1,0 +1,224 @@
+#!/usr/bin/python3
+"""engine/vidalign.py — V4: the VidAngel timeline joined to a scanned film (docs/VIDANGEL.md).
+
+Pass 1 has its own eyes. VidAngel's tags only become review material once they (a) resolve a local
+title+year from the source path, (b) fit onto the local timeline with the scan's own findings as
+anchors (align.fit_alignment), and (c) become moments that pass1's asset loop can photograph. This
+module is (a)+(b)+(c); pass1 stays the caller that owns the asset loop, so seeded scenes get the
+same filmstrips and previews as detected ones.
+
+TOTAL by design: a dead VidAngel chain degrades a film to scan-only, not a failed scan
+(vidangel.timeline_for and align.fit_alignment never raise, and neither does attach() here —
+the 2026-12-25 Drive chain was the proof: no title in the pipeline, a +10.5 s offset, and
+sparse anchors were all survivable outcomes)."""
+import re
+
+import align
+import timing
+import vidangel
+
+# The roots seeds are drawn from. ROOT_MAP produces language/nudity/violence only; local
+# "sexual" has no VidAngel root at all, so it stays detector-only (docs/VIDANGEL.md
+# Decision #3 keeps the label-tree dump for later).
+SEED_CATS = ("language", "nudity", "violence")
+
+# Suggested decisions for seeded moments. Language tags carry no word text (V0), so reverent
+# and profane are indistinguishable — "mute" is the honest default and review re-decides it.
+# Visual seeds have no coarse_boxes to mask, and Decision #2 leaves cut mode ON by default,
+# so "cut" keeps the default path one keystroke for both.
+SUGGESTED = {"language": "mute", "nudity": "cut", "violence": "cut"}
+
+# Handle padding for seeded spans (docs/VIDANGEL.md Tracker #4: "handle padding for cut
+# boundaries"). VA bounds are approximations (start_approx/end_approx) and a cut landing a
+# frame early eats the first syllable; PAD_S is the two frames at 24 fps it takes to protect
+# dialogue without eating into the neighbouring shot.
+PAD_S = 0.5
+
+
+def title_year_from_path(path):
+    """PURE. (title, year) from a Radarr-style path component — "/Movies/Drive (2011)/Drive (2011)
+    {edition-Theatrical} [...].mkv". The pipeline stores no title or year anywhere (worklist items
+    are {remote_path, tier} only), so the path IS the metadata source. Folder components are tried
+    before the filename because the folder is the clean name; (None, None) when nothing matches.
+    Never raises — a weird filename is a scan-only film, not a crash."""
+    parts = [p for p in re.split(r"[/\\]+", str(path or "")) if p]
+    if not parts:
+        return None, None
+    # Parents first, filename last: the folder is the Radarr-clean "Title (Year)"; the filename
+    # may carry edition/quality noise the regex would otherwise cut into.
+    for comp in parts[1:-1] + parts[-1:]:
+        m = re.search(r"^(.+?)\s*\((\d{4})\)", comp)
+        if m and m.group(1).strip():
+            return m.group(1).strip(), int(m.group(2))
+    return None, None
+
+
+def va_by_cat(tags):
+    """PURE. {cat: [(start_s, end_s)]} for mapped tags. "unmapped" leaves are dropped: the
+    anonymous-tree gap has no Expurgate category to anchor or seed (V0 measured it on Drive:
+    leaves 13 and 26)."""
+    out = {}
+    for t in tags or []:
+        if not isinstance(t, dict):
+            continue
+        cat = t.get("mapped_to")
+        if not cat or cat == vidangel.UNMAPPED:
+            continue
+        try:
+            a, b = float(t.get("start", 0)), float(t.get("end", 0))
+        except (TypeError, ValueError):
+            continue
+        out.setdefault(cat, []).append((min(a, b), max(a, b)))
+    return out
+
+
+def local_by_cat(moments, rate):
+    """PURE. Local raw moments (frames) -> {cat: [(start_s, end_s)]} seconds. fit_alignment is
+    domain-agnostic on purpose; this is the timing.py conversion its docstring asks callers to do."""
+    out = {}
+    for m in moments or []:
+        if not isinstance(m, dict):
+            continue
+        try:
+            s = timing.frames_to_seconds(m["start_frame"], rate)
+            e = timing.frames_to_seconds(m["end_frame"], rate)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if s is None or e is None:
+            continue
+        out.setdefault(m.get("category") or "", []).append((min(s, e), max(s, e)))
+    return out
+
+
+def seed_moments(fit, tags, local_moments, rate, local_runtime):
+    """PURE. Raw-shape moments for the mapped VA tags the local scan did NOT find.
+
+    Each mapped tag is mapped through the fit (align.map_span clamps to the film), padded by
+    PAD_S, and skipped when it overlaps a local moment of the same category — the scan's own
+    findings are already review cards, and seeding on top would show Adam the same scene twice.
+    Seeds that overlap each other are merged greedily (adjacent duplicate tags are one event).
+    Raw shape (no id, no frames, no coarse_boxes): pass1's loop shapes them, gives them ids and
+    photographs them exactly like detector moments."""
+    if not fit or not fit.get("scale"):
+        return []
+    try:
+        lr = float(local_runtime)
+    except (TypeError, ValueError):
+        return []
+    if lr <= 0:
+        return []
+    found = local_by_cat(local_moments, rate)
+    out = []
+    taken = {cat: list(spans) for cat, spans in found.items()}
+    confidence = fit.get("confidence") or 0.0
+
+    def _start(t):  # total sort key: garbage entries sort to 0 instead of raising
+        try:
+            return float(t.get("start", 0) or 0)
+        except (AttributeError, TypeError, ValueError):
+            return 0
+
+    for t in sorted(tags or [], key=_start):
+        if not isinstance(t, dict):
+            continue
+        cat = t.get("mapped_to")
+        if cat not in SEED_CATS:
+            continue
+        try:
+            a, b = float(t.get("start", 0)), float(t.get("end", 0))
+        except (TypeError, ValueError):
+            continue
+        span = align.map_span(min(a, b), max(a, b), fit, limit=lr)
+        if span is None:
+            continue
+        lo, hi = align.pad_span(span[0], span[1], PAD_S)
+        lo, hi = max(0.0, lo), min(lr, hi)
+        if hi <= lo:
+            continue
+        if any(lo < e and hi > s for s, e in taken.get(cat, [])):
+            continue
+        taken.setdefault(cat, []).append((lo, hi))
+        fa = timing.seconds_to_frames(lo, rate)
+        fb = timing.seconds_to_frames(hi, rate)
+        if fa is None or fb is None:
+            continue
+        if fb <= fa:
+            fb = fa + 1
+        leaf = (t.get("leaf") or "").strip() or cat
+        out.append({
+            "category": cat,
+            "label": leaf,
+            "start_frame": int(fa),
+            "end_frame": int(fb),
+            "shot_id": None,
+            "severity": 1,
+            "confidence": confidence,
+            "bucket": "review",
+            "sources": ["vidangel"],
+            "coarse_boxes": [],
+            "suggested_decision": SUGGESTED.get(cat, "review"),
+            "note": "VidAngel seed: %s (tag %s)" % (leaf, t.get("tag_id")),
+        })
+    return out
+
+
+def attach(sm, source, local_moments, fetch=None, cache_dir=None, refresh=False):
+    """NOT pure (it may hit the network) but total: it never raises. Resolves title+year from
+    `source`, fetches the VidAngel timeline, fits it against `local_moments`, stores the whole
+    picture on sm["vidangel"] for the review UI, and RETURNS raw seed moments for the caller to
+    merge before its asset loop — seeds must exist before shapes so they get photographs.
+
+    `fetch`/`cache_dir`/`refresh` are the test seam (the runners.py pattern): `fetch` stands in
+    for vidangel.timeline_for. A film with no resolvable title, no work match, or a dead API gets
+    a matched:False record and [] back — scan-only, never a failed film."""
+    media = (sm or {}).get("media") or {}
+    rate = media.get("rate")
+    local_runtime = media.get("duration_s")
+    title, year = title_year_from_path(source or "")
+    info = {"matched": False, "title": title, "year": year, "reason": None,
+            "tags": 0, "unmapped_tags": 0, "seeded": 0}
+    if not title:
+        info["reason"] = "no title/year in source path"
+        sm["vidangel"] = info
+        return []
+    get = fetch or vidangel.timeline_for
+    kw = {"refresh": refresh}
+    if cache_dir:
+        kw["cache_dir"] = cache_dir
+    try:
+        timeline, why = get(title, year, local_runtime, **kw)
+    except Exception as exc:  # vidangel.timeline_for is total, but a seam or wrapper may not be
+        info["reason"] = "vidangel fetch failed: %s" % exc
+        sm["vidangel"] = info
+        return []
+    if timeline is None:
+        info["reason"] = why or "no timeline"
+        sm["vidangel"] = info
+        return []
+    tags = timeline.get("tags") or []
+    vbc = va_by_cat(tags)
+    lbc = local_by_cat(local_moments, rate)
+    fit = align.fit_alignment(vbc, lbc, (timeline.get("work") or {}).get("runtime"),
+                              local_runtime)
+    seeds = seed_moments(fit, tags, local_moments, rate, local_runtime)
+    info.update({
+        "matched": True,
+        "work_id": timeline.get("work_id"),
+        "match_score": timeline.get("match_score"),
+        "match_reason": timeline.get("match_reason"),
+        "scale": fit.get("scale"),
+        "offset": fit.get("offset"),
+        "n_anchors": fit.get("n_anchors"),
+        "mad": fit.get("mad"),
+        "confidence": fit.get("confidence"),
+        "reasons": fit.get("reasons") or [],
+        "unreliable": list(fit.get("unreliable") or (0.0, local_runtime or 0.0)),
+        "zones": [list(z) for z in align.unreliable_zones(fit, local_runtime)],
+        "per_category": fit.get("per_category") or {},
+        "tags": len(tags),
+        "unmapped_tags": sum(1 for t in tags
+                             if isinstance(t, dict) and t.get("mapped_to") == vidangel.UNMAPPED),
+        "seeded": len(seeds),
+    })
+    sm["vidangel"] = info
+    return seeds

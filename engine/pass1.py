@@ -42,6 +42,7 @@ import subtitles
 import timing
 import tracks
 import versions
+import vidalign
 import worker
 
 SCRATCH = os.path.expanduser("~/expurgate-scratch")
@@ -140,7 +141,8 @@ def _detections_on_disk(djson, stride, frames, persons, size):
 
 def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=False,
         target_fps=TARGET_FPS, skip_probe=False, embed_revision=2, skip_faces=False,
-        no_calibration=False, persons=True, person_limit=None, abort=None):
+        no_calibration=False, persons=True, person_limit=None, abort=None,
+        use_vidangel=True):
     """Scan one film. Returns (segmap_dict, report_dict).
 
     `abort` is a threading.Event that means "this film has left the queue; stop". It is checked at
@@ -742,8 +744,24 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         return _cancelled()
     t0, _load0 = time.time(), batch.load_average()
     adir = os.path.join(out_dir, "assets")
+    raws = sorted(new_moments, key=lambda x: x["start_frame"])
+    # --- V4: VidAngel seeds (docs/VIDANGEL.md). Joined AFTER the local moments exist (they are the
+    # fit's anchors) and BEFORE the asset loop, so seeded scenes get the same filmstrips and
+    # previews as detected ones. attach is total: a dead chain degrades this film to scan-only,
+    # never a failed scan.
+    if use_vidangel:
+        seeds = vidalign.attach(sm, source, raws)
+        va = sm.get("vidangel") or {}
+        if va.get("matched"):
+            _say("vidangel: %s (%s) score %.2f, %d anchor(s), confidence %s — %d seed(s), %d tag(s) unmapped"
+                 % (va.get("title") or "?", va.get("year") or "?", va.get("match_score") or 0.0,
+                    va.get("n_anchors") or 0, va.get("confidence"), va.get("seeded") or 0,
+                    va.get("unmapped_tags") or 0))
+        else:
+            _say("vidangel: scan-only (%s)" % (va.get("reason") or "no timeline"))
+        raws += seeds
     built = []
-    for i, m in enumerate(sorted(new_moments, key=lambda x: x["start_frame"])):
+    for i, m in enumerate(raws):
         # Decisions are left PENDING deliberately: suggested_decision is what the card opens showing,
         # and a pre-filled decision would make segmap.ready_for_pass2 think Adam had reviewed it.
         mm = segmap.shape_moment("m%04d" % i, m)
@@ -790,13 +808,15 @@ def main(argv=None):
                          "for measuring its contribution, not a speed setting to reach for.")
     ap.add_argument("--person-limit", type=int, default=None,
                     help="crops per frame, largest first (default %d)" % 8)
+    ap.add_argument("--no-vidangel", action="store_true",
+                    help="skip the VidAngel timeline seed (V4): scan-only, no tags merged")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
 
     sm, report = run(a.source, a.out, a.tier, a.size, a.skip_asr, a.skip_detect,
                      a.fps, a.skip_probe, a.embed_revision, a.skip_faces,
                      a.no_calibration, persons=not a.no_persons,
-                     person_limit=a.person_limit)
+                     person_limit=a.person_limit, use_vidangel=not a.no_vidangel)
     if a.json:
         print(json.dumps(report, indent=1))
     elif sm is None:

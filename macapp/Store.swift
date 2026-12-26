@@ -88,6 +88,10 @@ final class AppStore: ObservableObject {
     @Published var confirmingRemoval: FilmDTO?
     /// Header popover, like Visionary's gear: a way IN, never an action competing on the bar.
     @Published var showCalibration = false
+    /// V4: the same kind of way IN for the VidAngel join — which work the free tag timeline matched,
+    /// how much of it landed, and where the alignment is unreliable. Not persisted: like the
+    /// calibration popover it is opened to answer a question, not a working state.
+    @Published var showVidAngel = false
     /// The Settings popover on the header gear (and Settings… on Cmd-, in the app menu).
     @Published var showSettings = false
     /// The Setup section's checks. Fetched once at launch and again on Recheck — never on the poll,

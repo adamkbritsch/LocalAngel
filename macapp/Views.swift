@@ -15,6 +15,11 @@ enum DecisionKind: String, CaseIterable {
     case skip         = "skip"
     case doesntCount  = "doesnt_count"
     case mute         = "mute"
+    // V4 (docs/VIDANGEL.md): cut decisions — the whole point of the VidAngel update. The engine
+    // has accepted these since V3 (segmap.DECISIONS); until they existed here a suggested
+    // "cut"/"cut+mask" card fell back to .pending, so seeded scenes opened showing "Undecided".
+    case cut          = "cut"
+    case cutMask      = "cut+mask"
     case pending      = "pending"
 
     var glyph: String {
@@ -24,6 +29,11 @@ enum DecisionKind: String, CaseIterable {
         case .skip:        return "forward.end.fill"         // jump past it
         case .doesntCount: return "slash.circle"             // no action taken
         case .mute:        return "speaker.slash.fill"       // silenced
+        case .cut:         return "scissors"                 // removed from the picture
+        // V4: no cut+mask symbol exists in this macOS's set (scissors.badge.viewfinder,
+        // scissors.and.rectangle and friends all verified absent 2026-12-26); the ellipsis badge
+        // stands for "and the mask is on top of it".
+        case .cutMask:     return "scissors.badge.ellipsis"   // removed AND covered
         case .pending:     return "questionmark.circle"      // not yet decided
         }
     }
@@ -35,6 +45,8 @@ enum DecisionKind: String, CaseIterable {
         case .skip:        return "Skip"
         case .doesntCount: return "Doesn't count"
         case .mute:        return "Mute"
+        case .cut:         return "Cut"
+        case .cutMask:     return "Cut + mask"
         case .pending:     return "Undecided"
         }
     }
@@ -50,6 +62,8 @@ enum DecisionKind: String, CaseIterable {
     }
 
     /// The single key that applies this decision. Chosen so the hand never leaves the home row.
+    /// V4 exception: cut takes "c" and cut+mask "x" — e/p/j/k are already the cursor and reveal
+    /// keys in the review flow, so the cut pair sits on the next-open home-row keys instead.
     var key: String {
         switch self {
         case .blackBox:    return "b"
@@ -57,6 +71,8 @@ enum DecisionKind: String, CaseIterable {
         case .skip:        return "s"
         case .doesntCount: return "d"
         case .mute:        return "m"
+        case .cut:         return "c"
+        case .cutMask:     return "x"
         case .pending:     return "u"
         }
     }
@@ -83,6 +99,23 @@ struct HeaderBar: View {
     private var offLabels: Int {
         (store.state.calibration?.labels ?? []).filter { $0.verdict == "off" }.count
     }
+    /// The join cannot be trusted where it extrapolates: zones are the (lo, hi) second-pairs from
+    /// align.unreliable_zones, and a single zone starting at 0 is the whole-film sentinel — no
+    /// anchors at all, everything scaled. Both cases light the glyph, because both mean a cut
+    /// landed there has no local evidence under it.
+    private var vidAngelUnreliable: Bool {
+        guard let v = store.state.vidangel, v.matched == true else { return false }
+        if let z = v.zones, z.count == 1, z.first?.count == 2, (z.first?[0] ?? 1) <= 0 { return true }
+        return (v.zones?.isEmpty ?? true) == false
+    }
+    private var vidAngelHelp: String {
+        guard let v = store.state.vidangel else { return "VidAngel — not joined for this film" }
+        if v.matched != true { return "VidAngel — \(v.reason ?? "not joined")" }
+        let stance = vidAngelUnreliable
+            ? "alignment unreliable in places"
+            : "alignment holds across the film"
+        return "VidAngel — \((v.title ?? "?")) (\(v.year.map(String.init) ?? "?")), \(v.seeded ?? 0) seeded, \(stance)"
+    }
 
     var body: some View {
         HStack(spacing: 14) {
@@ -104,6 +137,25 @@ struct HeaderBar: View {
             readout
             RevealToggle(revealed: store.revealed,
                          individually: store.revealedIDs.count) { store.toggleReveal() }
+            // THE VIDANGEL JOIN, as a disclosure beside the calibration: the join is invisible in
+            // the review itself (a seeded card looks exactly like a scanned one), so this is where
+            // a reviewer finds out whether the film was joined at all and, more than that, WHERE
+            // the alignment is extrapolation — the fact that changes how much to trust a card.
+            // Brightness carries the signal: forward while the alignment is not trustworthy, back
+            // when anchors hold it (V4).
+            Button { store.showVidAngel.toggle() } label: {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundStyle(vidAngelUnreliable ? DS.steelBright : DS.steel)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(vidAngelHelp)
+            .popover(isPresented: $store.showVidAngel, arrowEdge: .bottom) {
+                VidAngelCard(info: store.state.vidangel)
+                    .padding(14).frame(width: 520)
+                    .background(DS.bgBase)
+            }
             Button { store.showCalibration.toggle() } label: {
                 // Brightness carries the one at-a-glance signal: a calibration that has switched
                 // labels OFF is something a reviewer must know before reading an empty queue as a
@@ -685,7 +737,7 @@ struct RootView: View {
         switch key {
         case "\u{F701}", "j": store.moveCursor(1, within: list.count)
         case "\u{F700}", "k": store.moveCursor(-1, within: list.count)
-        // `e` for eye. b/f/s/d/m/u are decisions and j/k move the cursor, so this is the only
+        // `e` for eye. b/f/s/d/m/c/x/u are decisions and j/k move the cursor, so this is the only
         // mnemonic letter left that cannot be confused with an action on a moment.
         case "e": store.toggleReveal()
         // `p` for peek. `b` and `m` would both be better mnemonics for a mask and both are already
