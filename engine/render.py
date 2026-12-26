@@ -224,6 +224,57 @@ def build_audio_command(ffmpeg, src, audio_index, mute_spans, out_path, rate,
     return cmd
 
 
+def build_cut_audio_command(ffmpeg, src, audio_indices, kept, rate, mute_spans, out_path,
+                            bitrate=AUDIO_BITRATE):
+    """PURE. The cut-mode audio: every source track, trimmed to the KEPT frame ranges and
+    concatenated back in order, then muted on the remapped spans.
+
+    Why every track and no channels: in cut mode the frames themselves are removed, so audio
+    is cut with them — the plan (docs/VIDANGEL.md) mutes the whole of every track rather than
+    isolating speakers, because a per-channel analysis keyed to source timestamps no longer
+    describes a timeline the output has. `channel_mutes` is deliberately absent here.
+
+    The trim is per kept range: `atrim` at the ORIGINAL frame bounds (encode slices the
+    source there — same rule as the video), `asetpts=PTS-STARTPTS` to rebaseline each piece,
+    then `concat` in kept order. Only the concat output is labeled for the mutes, so the
+    `volume=enable='between(t,...)'` windows read as CUT-timeline seconds — which is exactly
+    what cutlist.remap_spans produces once the caller converts frames to seconds. Mutes are
+    applied AFTER concat, never per piece: a mute spanning a cut boundary would otherwise
+    need two clipped windows per piece.
+
+    Multi-track output needs a container: one elementary stream cannot hold several tracks,
+    so out_path is a Matroska (mkvmerge consumes it and takes every audio track out of it).
+    Returns None when `kept` is empty — nothing survived, so there is no audio to build —
+    and raises ValueError if the rate does not parse, because seconds cannot be computed
+    and a cut render without them would silently ship the untrimmed tracks."""
+    import timing
+    if not kept:
+        return None
+    fc = []
+    for idx in audio_indices:
+        labels = []
+        for j, (a, b) in enumerate(kept):
+            sa, sb = (timing.frames_to_seconds(a, rate),
+                      timing.frames_to_seconds(b, rate))
+            if sa is None or sb is None:
+                raise ValueError("cannot trim track %d for the cut: rate %r does not parse"
+                                 % (idx, rate))
+            label = "k%d_%d" % (idx, j)
+            fc.append("[%d:a]atrim=start=%.6f:end=%.6f,asetpts=PTS-STARTPTS[%s]"
+                      % (idx, sa, sb, label))
+            labels.append("[%s]" % label)
+        fc.append("".join(labels) + "concat=n=%d:v=0:a=1[c%d]" % (len(kept), idx))
+        parts = ["volume=enable='between(t,%.3f,%.3f)':volume=0" % (lo, hi)
+                 for lo, hi in mute_spans or []]
+        fc.append("[c%d]%s[a%d]" % (idx, ",".join(parts) if parts else "anull", idx))
+    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+           "-i", src, "-filter_complex", ";".join(fc)]
+    for idx in audio_indices:
+        cmd += ["-map", "[a%d]" % idx]
+    cmd += ["-vn", "-c:a", "eac3", "-b:a", bitrate, out_path]
+    return cmd
+
+
 def build_mux_command(mkvmerge, hevc, audio, out, subs_from=None, fps=None, seed=None):
     """PURE. Mux the injected elementary stream with the filtered audio.
 
@@ -496,9 +547,14 @@ def verify_audio(path, expected_seconds, expected_tracks, ffprobe=FFPROBE):
     j = probe.probe(path, ffprobe)
     streams = probe.audio_streams(j)
     if len(streams) != expected_tracks:
-        return False, ("output carries %d audio track(s), expected %d — the filtered edition ships "
-                       "exactly one, because an unfiltered track is a hole in the filter"
-                       % (len(streams), expected_tracks))
+        # The reason clause used to assert "exactly one" unconditionally, which reads wrong on a
+        # cut-mode output that ships every source track (V3). Each mode gets its own sentence.
+        why = ("the filtered edition ships exactly one, because an unfiltered track is a hole in "
+               "the filter" if expected_tracks == 1 else
+               "nothing is filtered in this edition, so none should be here" if not expected_tracks
+               else "cut mode ships every source track, so every one has to survive the encode")
+        return False, ("output carries %d audio track(s), expected %d — %s"
+                       % (len(streams), expected_tracks, why))
     if not expected_tracks:
         return True, "no audio expected, none present"
     got = audio_duration(path, ffprobe)

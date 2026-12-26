@@ -95,6 +95,64 @@ class TestAudio(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("-af") + 1], "anull")
 
 
+class TestCutAudio(unittest.TestCase):
+    """V3 cut-mode audio: every track trimmed to the kept ranges and concatenated, mutes
+    applied after concat in cut-timeline seconds."""
+
+    KEPT = [(0, 100), (200, 1000)]  # frames; removed (100,200)
+
+    def cut(self, indices=(0, 1), mutes=(), rate="24/1"):
+        return render.build_cut_audio_command(
+            "ffmpeg", "/s.mkv", list(indices), self.KEPT, rate,
+            list(mutes), "/a.mkv")
+
+    def test_every_track_is_trimmed_and_mapped(self):
+        cmd = self.cut(indices=(0, 1, 2))
+        fc = cmd[cmd.index("-filter_complex") + 1]
+        self.assertEqual(fc.count("atrim="), 6)  # 3 tracks x 2 kept ranges
+        self.assertEqual([cmd[i + 1] for i, x in enumerate(cmd) if x == "-map"],
+                         ["[a0]", "[a1]", "[a2]"])
+
+    def test_trims_are_at_original_frame_bounds_in_seconds(self):
+        cmd = self.cut(indices=(0,))
+        fc = cmd[cmd.index("-filter_complex") + 1]
+        # rate 24/1: frame 200 -> 8.333333 s; the cut boundaries are ORIGINAL-domain.
+        self.assertIn("atrim=start=0.000000:end=4.166667", fc)
+        self.assertIn("atrim=start=8.333333:end=41.666667", fc)
+        # concat in kept order, rebaselined per piece.
+        self.assertIn("concat=n=2:v=0:a=1", fc)
+        self.assertIn("asetpts=PTS-STARTPTS", fc)
+
+    def test_mutes_are_applied_after_concat(self):
+        """A mute spanning a cut boundary must not need clipping per piece — the volume
+        filter runs on the concat output, where t is cut-timeline seconds."""
+        cmd = self.cut(indices=(0,), mutes=[(5.0, 9.0)])
+        fc = cmd[cmd.index("-filter_complex") + 1]
+        tail = fc.split("concat=n=2:v=0:a=1[c0]")[1]
+        self.assertIn("volume=enable='between(t,5.000,9.000)':volume=0", tail)
+
+    def test_no_mutes_still_produces_a_valid_filter(self):
+        cmd = self.cut(indices=(0,), mutes=[])
+        fc = cmd[cmd.index("-filter_complex") + 1]
+        self.assertTrue(fc.endswith("[c0]anull[a0]"))
+
+    def test_empty_kept_has_no_audio_to_build(self):
+        self.assertIsNone(render.build_cut_audio_command(
+            "ffmpeg", "/s.mkv", [0], [], "24/1", [], "/a.mkv"))
+
+    def test_unparseable_rate_is_loud(self):
+        with self.assertRaises(ValueError):
+            self.cut(indices=(0,), rate="not-a-rate")
+
+    def test_multi_track_output_is_a_container_not_an_elementary_stream(self):
+        """One elementary stream cannot hold several tracks, so the cut edition's audio
+        output must be a container mkvmerge can read back."""
+        cmd = self.cut()
+        self.assertTrue(cmd[-1].endswith(".mkv"))
+        self.assertIn("eac3", cmd)
+        self.assertIn("-vn", cmd)
+
+
 class TestMux(unittest.TestCase):
     def test_uses_mkvmerge_not_the_mp4_muxer(self):
         """MEASURED: ffmpeg's mov/mp4 muxer STRIPS the Dolby Vision configuration record on a plain

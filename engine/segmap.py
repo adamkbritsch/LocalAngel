@@ -38,7 +38,8 @@ _TRANSITIONS = {
 
 CATEGORIES = ("nudity", "violence", "sexual", "language")
 BUCKETS = ("high_confidence", "review", "low_confidence")
-DECISIONS = ("pending", "black_box", "blackout", "skip", "mute", "bleep", "doesnt_count")
+DECISIONS = ("pending", "black_box", "blackout", "skip", "mute", "bleep", "doesnt_count",
+             "cut", "cut+mask")
 ACTIONS = ("none", "mute", "bleep", "black_box", "blackout", "skip")
 TIERS = ("G", "PG", "PG-13")
 
@@ -317,11 +318,14 @@ def carry_assets(old_moments, new_moments, min_overlap=0.5):
 # a mask decision) and ACCEPTED by the mute selector (which had no category filter), so 16.7 seconds
 # of dialogue and score were silenced while the nudity stayed fully visible — and the film reported
 # ready. The mirror case, `black_box` on a language moment, shipped the profanity unmuted.
+# "cut"/"cut+mask" (VidAngel V3, docs/VIDANGEL.md): cut mode re-encodes only what survives, so
+# every kept span must be encoded anyway — a cut-category mask rides on the same encode pass
+# (that is "cut+mask"). Language cutting is just silence, so it never needs the mask pass.
 DECISIONS_FOR_CATEGORY = {
-    "language": ("mute", "bleep", "skip", "doesnt_count"),
-    "nudity": ("black_box", "blackout", "skip", "doesnt_count"),
-    "violence": ("black_box", "blackout", "skip", "doesnt_count"),
-    "sexual": ("black_box", "blackout", "skip", "doesnt_count"),
+    "language": ("mute", "bleep", "skip", "doesnt_count", "cut"),
+    "nudity": ("black_box", "blackout", "skip", "doesnt_count", "cut", "cut+mask"),
+    "violence": ("black_box", "blackout", "skip", "doesnt_count", "cut", "cut+mask"),
+    "sexual": ("black_box", "blackout", "skip", "doesnt_count", "cut", "cut+mask"),
 }
 
 

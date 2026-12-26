@@ -43,6 +43,7 @@ import batch
 import bodymask
 import cancel
 import channels
+import cutlist
 import maskqc
 import masks
 import pairing
@@ -152,6 +153,51 @@ def mute_spans(moments, rate):
     spans.sort()
     out = []
     for lo, hi in spans:
+        if out and lo <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], hi))
+        else:
+            out.append((lo, hi))
+    return out
+
+
+def approved_cut_masks(sm):
+    """PURE. Moments that need the mask filter painted in CUT mode (V3): the non-language
+    MASK_DECISIONS moments PLUS the `cut+mask` ones, which carry a mask but are removed by
+    the cut, so the ordinary approved_visual would drop them and the surviving kept span
+    would ship unmasked. The mask rides the same encode pass as the cut, which is why its
+    frames stay ORIGINAL-domain — encode_segment slices the source there (docs/VIDANGEL.md
+    "V3"). `skip`/`doesnt_count` are absent for the same reasons approved_visual drops them."""
+    keep = MASK_DECISIONS + ("cut+mask",)
+    return sorted([m for m in sm.get("moments") or []
+                   if m.get("category") != "language"
+                   and m.get("decision") in keep],
+                  key=lambda m: int(m["start_frame"]))
+
+
+def cut_mute_spans(moments, kept, total_frames, rate):
+    """PURE. Approved mutes -> merged [(start_seconds, end_seconds)] on the CUT timeline.
+    The frame-domain remap has to interpose BEFORE mute_spans' frames->seconds conversion
+    (the remap is exact integer arithmetic; see cutlist.remap_spans), so this is the
+    moments' frame spans run through cutlist.remap_spans and THEN the same seconds
+    conversion and merge mute_spans does. Risk 5 (docs/VIDANGEL.md): an implementation
+    that forgets the shift returns un-shifted seconds, and the test_pass2 test that
+    asserts the shifted value fails on it.
+    Fully-removed mutes vanish; straddling ones shrink — remap_spans guarantees one
+    output span per input span."""
+    r = timing.parse_rate(rate)
+    if r is None:
+        return []
+    spans = []
+    for m in moments or []:
+        try:
+            a, b = int(m["start_frame"]), int(m["end_frame"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if b > a:
+            spans.append((a, b))
+    out = []
+    for a, b in cutlist.remap_spans(spans, kept, total_frames):
+        lo, hi = a / r, b / r
         if out and lo <= out[-1][1]:
             out[-1] = (out[-1][0], max(out[-1][1], hi))
         else:
@@ -639,6 +685,24 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         return None, {"error": "source is %d frames but the map was built against %d — the file "
                                "changed under the review" % (actual, total_frames)}
 
+    # --- V3 CUT STATE -------------------------------------------------------------------------
+    # Derived once, here, and every fork below reads it. An EMPTY removed list is the
+    # "nothing decided to cut" signal and means NOT cut mode — kept_ranges([], total) is
+    # the whole film, so out_frames == total_frames and every downstream comparison is
+    # unchanged for a non-cut run. Frame coordinates stay ORIGINAL-domain everywhere (see
+    # cutlist's docstring); only the OUTPUT timeline shifts.
+    cut_removed = cutlist.removed_spans(cutlist.cut_moments(sm.get("moments") or []),
+                                        total_frames)
+    is_cut = bool(cut_removed)
+    kept = cutlist.kept_ranges(cut_removed, total_frames)
+    out_frames = cutlist.kept_frame_total(kept)
+    if is_cut:
+        report["cut"] = {"removed_spans": [list(s) for s in cut_removed],
+                         "removed_frames": total_frames - out_frames,
+                         "out_frames": out_frames}
+        _say("cut: %d span(s), %d frame(s) removed (%d -> %d kept)"
+             % (len(cut_removed), total_frames - out_frames, total_frames, out_frames))
+
     dv = probe.dv_info(vs)
     ok, why = probe.maskable_verdict(dv[0] if dv else None, dv[1] if dv else None,
                                      vs.get("color_transfer"))
@@ -795,15 +859,27 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # exists so a threshold change never re-runs anything.
     cut_frames = shots_mod.shot_cuts([(f, s) for f, s in (sm.get("cuts") or [])])
     t0, _load0 = time.time(), batch.load_average()
-    kf = probe.keyframes(source, rate, sm["media"].get("time_base") or "1/1000",
-                         vs.get("start_time") or 0) if allow_copy else []
-    spans = mask_spans(track_list)
-    plan = plan_render(spans, kf, cut_frames, total_frames, rate, seg_seconds, allow_copy)
-    copied = copy_frames_planned(plan)
+    if is_cut:
+        # Cut mode does NOT scan keyframes. A copy region must begin and end at a source
+        # keyframe and a cut boundary is a content boundary, not a keyframe; widening kept
+        # ranges out to keyframes would mean re-inserting removed footage to keep a copy.
+        # Measured 2026-09-23 the encode side is where the cost is anyway (1,440 frames:
+        # 0.09 s copy vs 183 s encode), so the whole kept film re-encodes and copied is an
+        # honest 0. The plan stays in ORIGINAL coordinates — encode_segment slices the
+        # source there; only the OUTPUT timeline shifts (cutlist's one rule).
+        plan = cutlist.cut_plan(kept, cut_frames, rate, seg_seconds)
+        kf = []
+        copied = cutlist.plan_copied_frames(plan)
+    else:
+        kf = probe.keyframes(source, rate, sm["media"].get("time_base") or "1/1000",
+                             vs.get("start_time") or 0) if allow_copy else []
+        spans = mask_spans(track_list)
+        plan = plan_render(spans, kf, cut_frames, total_frames, rate, seg_seconds, allow_copy)
+        copied = copy_frames_planned(plan)
+        _say("keyframes: %d found in %.0fs" % (len(kf), time.time() - t0))
     report["stages"]["plan"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1), "keyframes": len(kf),
                                 "segments": len(plan), "copy_frames": copied,
-                                "encode_frames": total_frames - copied}
-    _say("keyframes: %d found in %.0fs" % (len(kf), time.time() - t0))
+                                "encode_frames": (out_frames if is_cut else total_frames) - copied}
 
     segdir, reused = ensure_segdir(os.path.join(out_dir, "segments"),
                                    manifest_identity(sm, total_frames, rpu_frames, plan))
@@ -815,12 +891,22 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     master_display, max_cll, md_why = render.source_mastering(source)
     if md_why:
         return None, {"error": md_why}
-    _say("plan: %d segment(s)%s — %d frames copied untouched (%.1f%%), %d re-encoded; "
-         "cap %d Mbps, master-display %s, max-cll %s" %
-         (len(plan), " (resuming)" if reused else "", copied,
-          100.0 * copied / total_frames, total_frames - copied, VIDEO_CAP_MBPS,
-          master_display or "none (the source carries none, so neither will the output)",
-          max_cll or "none"))
+    if is_cut:
+        # Honest about what a cut edition is: nothing is copied and the shipped film is
+        # SHORTER than the source, so the percentage is of the KEPT frames, not the source.
+        _say("plan: %d segment(s)%s — CUT mode, all %d kept frames re-encoded (%d of %d "
+             "removed); cap %d Mbps, master-display %s, max-cll %s" %
+             (len(plan), " (resuming)" if reused else "", out_frames,
+              total_frames - out_frames, total_frames, VIDEO_CAP_MBPS,
+              master_display or "none (the source carries none, so neither will the output)",
+              max_cll or "none"))
+    else:
+        _say("plan: %d segment(s)%s — %d frames copied untouched (%.1f%%), %d re-encoded; "
+             "cap %d Mbps, master-display %s, max-cll %s" %
+             (len(plan), " (resuming)" if reused else "", copied,
+              100.0 * copied / total_frames, total_frames - copied, VIDEO_CAP_MBPS,
+              master_display or "none (the source carries none, so neither will the output)",
+              max_cll or "none"))
 
     t0, _load0 = time.time(), batch.load_average()
     seg_paths = []
@@ -861,7 +947,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         # area, not the coded height, so the text sits inside the picture on a letterboxed source.
         mask_filter, cmds = masks.build_mask_filter(
             track_list, active, rate, a, b, script,
-            moments=approved_visual(sm), frame_height=int(active[1]))
+            moments=(approved_cut_masks(sm) if is_cut else approved_visual(sm)),
+            frame_height=int(active[1]))
         ok, why = encode_segment(source, a, b, seg_rpu, seg_hevc, rate, mask_filter,
                                  master_display, max_cll, abort=abort)
         if not ok:
@@ -874,9 +961,11 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
 
     bl = concat_segments(seg_paths, os.path.join(out_dir, "masked.hevc"))
     n = render.hevc_frame_count(bl)
-    if n != total_frames:
+    if n != out_frames:
+        # out_frames == total_frames when nothing is decided to cut, so this gate is
+        # unconditional — a cut render is expected to be SHORTER than its source.
         return None, {"error": "concatenated stream is %d frames, expected %d"
-                               % (n, total_frames)}
+                               % (n, out_frames)}
 
     # --- audio -------------------------------------------------------------------------------
     t0, _load0 = time.time(), batch.load_average()
@@ -894,46 +983,75 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         # APPROVED MASK over most of the picture (or a sex scene, where the sound is the scene), so
         # no sound is ever silenced on the strength of the audio alone.
         paired, pair_notes = paired_mute_spans(sm, track_list, rate)
-        spans = mute_spans(approved_mutes(sm) + paired, rate)
         if pair_notes:
             report["paired_mutes"] = pair_notes
             _say("audio: %d mute(s) earned by a mask — %s"
                  % (len(paired), "; ".join(pair_notes[:3])))
 
-        # PER SPEAKER, which is what Adam asked for and what the renderer was not doing: "all mutes
-        # should be speaker based, no mute should mute every single speaker, just the source that
-        # the sound comes from". build_audio_command has supported channel_mutes since the day it
-        # was written; pass2 called it without them, so every mute took the whole mix and the
-        # measured 10.6 dB dialogue lead in the centre channel bought nothing.
-        astream = (probe.audio_streams(j) or [])[aidx] if aidx < len(probe.audio_streams(j)) else {}
-        layout = astream.get("channel_layout")
-        nch = astream.get("channels")
-        targets, isolated, note = channels.dialogue_channels(layout, nch)
-        channel_mutes = None
-        if targets:
-            channel_mutes = dict((c, list(spans)) for c in targets)
-            report["audio_channels"] = {"layout": layout, "muted": list(targets),
-                                        "isolated": isolated, "note": note}
-            _say("audio: muting %s — %s" % (", ".join(targets), note))
+        if is_cut:
+            # V3 cut-mode audio. TWO differences from the copy-mode branch below, both
+            # deliberate. (1) EVERY track is carried, not just the English one: the cut
+            # edition is a VidAngel-master copy, and dropping the surround commentary
+            # tracks would be a loss no mute asked for. Indices are positions within the
+            # container's audio stream list — the same domain probe.audio_streams and
+            # `-map 0:a:%d` use. (2) The mutes are REMAPPED original -> cut BEFORE the
+            # seconds conversion (cutlist.remap_spans), then applied after concat in
+            # cut-timeline seconds by build_cut_audio_command, so a mute spanning a cut
+            # boundary never needs clipping per piece. Output is a container mkv: one
+            # elementary stream cannot hold several tracks.
+            #
+            # LIMITATION (docs/VIDANGEL.md): paired_mute_spans is still keyed on
+            # approved_visual, so a "cut+mask" moment earns NO paired mutes — its frames
+            # are gone anyway, but a mask that was partially removed shrinks the picture
+            # without muting the sound that caused it. Recorded; revisit with V4 review UI.
+            spans = cut_mute_spans(approved_mutes(sm) + paired, kept, total_frames, rate)
+            report["audio_channels"] = {
+                "layout": None, "muted": [], "isolated": False,
+                "note": "cut mode carries all %d track(s) and mutes them whole — "
+                        "per-channel mutes skipped" % len(_astreams)}
+            _say("audio: cut mode — per-channel mutes skipped, all %d track(s) carried whole"
+                 % len(_astreams))
+            audio_path = os.path.join(out_dir, "audio.mkv")
+            r = procs.run_capture(render.build_cut_audio_command(
+                versions.FFMPEG, source, list(range(len(_astreams))), kept, rate, spans,
+                audio_path), abort=abort)
         else:
-            # No speaker can be isolated. The whole-track fallback still runs, because a mute that
-            # does not happen is worse than one that takes the music with it — but it is REPORTED,
-            # since Adam asked for the opposite and is entitled to know when he did not get it.
-            report["audio_channels"] = {"layout": layout, "muted": [], "isolated": False,
-                                        "note": note}
-            _say("audio: %s — falling back to muting the whole mix" % note)
-        audio_path = os.path.join(out_dir, "audio.eac3")
-        r = procs.run_capture(render.build_audio_command(versions.FFMPEG, source, aidx, spans,
-                                                        audio_path, rate, layout=layout,
-                                                        channel_mutes=channel_mutes,
-                                                        source_channels=nch), abort=abort)
+            spans = mute_spans(approved_mutes(sm) + paired, rate)
+            # PER SPEAKER, which is what Adam asked for and what the renderer was not doing: "all mutes
+            # should be speaker based, no mute should mute every single speaker, just the source that
+            # the sound comes from". build_audio_command has supported channel_mutes since the day it
+            # was written; pass2 called it without them, so every mute took the whole mix and the
+            # measured 10.6 dB dialogue lead in the centre channel bought nothing.
+            astream = (probe.audio_streams(j) or [])[aidx] if aidx < len(probe.audio_streams(j)) else {}
+            layout = astream.get("channel_layout")
+            nch = astream.get("channels")
+            targets, isolated, note = channels.dialogue_channels(layout, nch)
+            channel_mutes = None
+            if targets:
+                channel_mutes = dict((c, list(spans)) for c in targets)
+                report["audio_channels"] = {"layout": layout, "muted": list(targets),
+                                            "isolated": isolated, "note": note}
+                _say("audio: muting %s — %s" % (", ".join(targets), note))
+            else:
+                # No speaker can be isolated. The whole-track fallback still runs, because a mute that
+                # does not happen is worse than one that takes the music with it — but it is REPORTED,
+                # since Adam asked for the opposite and is entitled to know when he did not get it.
+                report["audio_channels"] = {"layout": layout, "muted": [], "isolated": False,
+                                            "note": note}
+                _say("audio: %s — falling back to muting the whole mix" % note)
+            audio_path = os.path.join(out_dir, "audio.eac3")
+            r = procs.run_capture(render.build_audio_command(versions.FFMPEG, source, aidx, spans,
+                                                            audio_path, rate, layout=layout,
+                                                            channel_mutes=channel_mutes,
+                                                            source_channels=nch), abort=abort)
         if r.aborted:
             return None, {"error": cancel.REASON, "cancelled": True}
         if r.returncode != 0:
             return None, {"error": "audio encode failed: %s" % (r.stderr or "").strip()[:300]}
         # Gate the encoded track BEFORE muxing, on its duration rather than its exit code — the exit
-        # code is 0 for a track that stopped twenty minutes early.
-        picture_seconds = timing.frames_to_seconds(total_frames, rate) or 0.0
+        # code is 0 for a track that stopped twenty minutes early. In cut mode the track covers the
+        # KEPT frames, so the expectation is the output frame count, not the source length.
+        picture_seconds = timing.frames_to_seconds(out_frames, rate) or 0.0
         got = render.audio_duration(audio_path)
         if got is None:
             return None, {"error": "filtered audio duration is unreadable against %.3fs of picture — "
@@ -974,13 +1092,19 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         # text is recorded either way rather than swallowed.
         report["mux_warnings"] = (r.stdout or "").strip()[-500:]
 
-    ok, why = render.verify_output(out_path, total_frames, rpu_frames, expect_dv=has_dv,
-                                  expect_mastering=master_display is not None)
+    # The gates compare the SHIPPED file: in cut mode that is the KEPT frames, so the expectation
+    # is out_frames on both sides, not the source length (out_frames == total_frames when not
+    # cut — kept_ranges([], total) is the whole film). rpu_frames from the source no longer
+    # describes the output; the concat gate above already proved the segment arithmetic.
+    ok, why = render.verify_output(out_path, out_frames, out_frames, expect_dv=has_dv,
+                                   expect_mastering=master_display is not None)
     if not ok:
         os.unlink(out_path)
         return None, {"error": "output rejected: %s (shipped nothing)" % why}
-    aok, awhy = render.verify_audio(out_path, timing.frames_to_seconds(total_frames, rate) or 0.0,
-                                    1 if audio_path else 0)
+    # Cut mode ships EVERY track in a container; copy mode ships the single filtered E-AC3.
+    aok, awhy = render.verify_audio(
+        out_path, timing.frames_to_seconds(out_frames, rate) or 0.0,
+        len(_astreams) if (is_cut and audio_path) else (1 if audio_path else 0))
     if not aok:
         os.unlink(out_path)
         return None, {"error": "output rejected: %s (shipped nothing)" % awhy}
@@ -1036,9 +1160,17 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     stem = os.path.splitext(out_path)[0]
     side = {"ass": sidecars.write_ass(stem + ".ass", track_list, active, rate,
                                       int(sm["media"]["width"]), int(sm["media"]["height"]))}
+    # The EDL's timecodes are frames/rate — ORIGINAL domain. After a cut the first removed span
+    # makes every later row point the wrong way (the shipped file is shorter, and frames drift
+    # apart by the removed length), so in cut mode it is skipped with a note rather than shipped
+    # subtly wrong. The ASS overlay has the same original-domain timestamps and stays written for
+    # now; recorded as a limitation in docs/VIDANGEL.md "V3".
     mutes = approved_mutes(sm)
-    if mutes:
+    if mutes and not is_cut:
         side["edl"] = sidecars.write_edl(stem + ".edl", mutes, rate)
+    elif mutes and is_cut:
+        side["edl"] = "skipped: original-domain timecodes are wrong after a cut"
+        report["sidecars_skip"] = "edl"
     report["sidecars"] = side
 
     # --- upload --------------------------------------------------------------------------------

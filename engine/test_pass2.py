@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 
+import cutlist
 import pass2
 import render
 import segmap
@@ -64,6 +65,58 @@ class MuteSpanTests(unittest.TestCase):
 
     def test_empty_span_is_dropped(self):
         self.assertEqual(pass2.mute_spans([_m("a", "language", "p", 10, 10, "mute")], "24/1"), [])
+
+
+class CutModeTests(unittest.TestCase):
+    """V3 (docs/VIDANGEL.md): a cut decision REMOVES frames instead of painting them —
+    except `cut+mask`, which rides the same encode pass and whose mask must still be
+    painted on the kept fragments. Risk 5: anything anchored in frames that is measured
+    against the shipped file must come back SHIFTED by the removed frames."""
+
+    def _sm(self):
+        return {"moments": [
+            _m("a", "nudity", "X", 10, 20, "black_box"),
+            _m("b", "nudity", "X", 30, 40, "cut"),
+            _m("c", "nudity", "X", 50, 60, "cut+mask"),
+            _m("d", "language", "p", 70, 80, "mute"),
+        ]}
+
+    def test_approved_cut_masks_adds_cut_plus_mask_but_not_cuts(self):
+        # approved_visual drops "cut" (nothing to paint) and drops "cut+mask" with it —
+        # which is why the kept fragment would ship unmasked. The kept list adds only the
+        # masked kind: a pure cut has no boxes, and language moments are never masks.
+        ids = [m["id"] for m in pass2.approved_cut_masks(self._sm())]
+        self.assertEqual(ids, ["a", "c"])
+
+    def test_cut_mute_spans_shifts_by_the_removed_frames(self):
+        # RISK 5: removed (100,200), so a mute at (300,400) lands at (200,300) — at
+        # 24/1 that is (8.3333, 12.5) s. An implementation that forgets the shift
+        # returns (12.5, 16.6667) and mutes a second of footage that still exists.
+        kept = cutlist.kept_ranges([(100, 200)], 1000)
+        spans = pass2.cut_mute_spans([_m("m", "language", "p", 300, 400, "mute")],
+                                     kept, 1000, "24/1")
+        self.assertEqual(len(spans), 1)
+        self.assertAlmostEqual(spans[0][0], 200 / 24.0, places=6)
+        self.assertAlmostEqual(spans[0][1], 300 / 24.0, places=6)
+
+    def test_cut_mute_spans_fully_removed_vanishes_straddling_shrinks(self):
+        # removed (100,200): (120,180) has no frames left to mute and vanishes;
+        # (150,350) covers 50 removed frames — ONE span, shorter: (100,250).
+        kept = cutlist.kept_ranges([(100, 200)], 1000)
+        spans = pass2.cut_mute_spans(
+            [_m("m1", "language", "p", 120, 180, "mute"),
+             _m("m2", "language", "p", 150, 350, "mute")],
+            kept, 1000, "24/1")
+        self.assertEqual(len(spans), 1)
+        self.assertAlmostEqual(spans[0][0], 100 / 24.0, places=6)
+        self.assertAlmostEqual(spans[0][1], 250 / 24.0, places=6)
+
+    def test_cut_mute_spans_unparseable_rate_is_empty_not_a_crash(self):
+        # Same contract as mute_spans: a rate that does not parse yields no spans, the
+        # stage fails downstream loudly rather than shipping the untrimmed tracks.
+        spans = pass2.cut_mute_spans([_m("m", "language", "p", 0, 10, "mute")],
+                                     [(0, 1000)], 1000, "not-a-rate")
+        self.assertEqual(spans, [])
 
 
 class SampleTests(unittest.TestCase):
@@ -859,7 +912,7 @@ class AudioGateTests(unittest.TestCase):
     def test_an_extra_track_is_rejected_because_one_unfiltered_track_is_a_hole(self):
         ok, why = render.verify_audio(self.ok_path, 10.0, 0)
         self.assertFalse(ok)
-        self.assertIn("hole in the filter", why)
+        self.assertIn("none should be here", why)
 
     def test_tolerance_allows_framing_but_not_content(self):
         self.assertGreater(render.AUDIO_TOLERANCE_S, 0.032, "one E-AC3 frame is 32 ms")

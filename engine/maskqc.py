@@ -71,6 +71,7 @@ import random
 import subprocess
 
 import bodymask
+import cutlist
 import masks
 import shots as shots_mod
 import timing
@@ -148,8 +149,11 @@ UNPAINTED = ("is inside an approved mask that the renderer paints nothing on —
              "uncovered")
 
 # The decisions that paint pixels. A `mute` is the audio gate's business and has nothing to check
-# here; `skip` and `doesnt_count` paint nothing by design.
-MASK_DECISIONS = ("black_box", "blackout")
+# here; `skip` and `doesnt_count` paint nothing by design. V3 adds `cut+mask`: it paints pixels AND
+# removes frames (the mask rides the cut encode — pass2.approved_cut_masks). The pixel gate verifies
+# the mask, so it probes these too; the removal itself is checked by the frame-count gate in pass2,
+# not here.
+MASK_DECISIONS = ("black_box", "blackout", "cut+mask")
 
 
 # ---- pure: what black is ---------------------------------------------------------------------
@@ -989,6 +993,23 @@ def check(path, sm, tracks=None, per_moment=DEFAULT_PER_MOMENT, limit=DEFAULT_MA
     probes = sample_plan(chosen, per_moment, rate, total_frames=total,
                          painters=painting_tracks(masked), active=active, width=width,
                          height=height)
+    # V3 cut mode (docs/VIDANGEL.md "V3 — the cut render"): the map's moments may carry
+    # cut decisions and the file on disk is the CUT render. Everything about WHAT is painted
+    # stays original-domain — the probe frames, the boxes, the bleed check — and only the
+    # SECONDS the reader seeks with live on the cut timeline, so only they are remapped
+    # here (cutlist's one rule: coordinates never change, only where a frame lands does).
+    # The after_end suppression still compares the original `b` against the original
+    # `total`: a mask running to the film's end has no next frame in either domain.
+    removed = cutlist.removed_spans(cutlist.cut_moments(moments), int(total or 0))
+    kept = cutlist.kept_ranges(removed, int(total or 0))
+    if removed:
+        out_frames = cutlist.kept_frame_total(kept)
+        report["cut"] = {"out_frames": out_frames,
+                         "removed_frames": int(total or 0) - out_frames}
+        for p in probes:
+            if p.get("seconds") is not None:
+                p["seconds"] = timing.seek_seconds(
+                    cutlist.cut_offset(int(p["frame"]), kept), rate)
     readings = read_probes(path, probes, active, width, height, ffmpeg, depth)
     verdict = judge(probes, readings, tolerance, depth)
     report["judge"] = verdict

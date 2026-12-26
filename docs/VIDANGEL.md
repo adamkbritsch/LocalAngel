@@ -4,8 +4,9 @@ Status: IN PROGRESS. Written 2026-12-25 by the local pane, deepened the same day
 codebase integration map (Explore agent) and further API probes. V0 (Drive calibration) PASSED;
 V1 (engine/vidangel.py fetch+match chain) built and tested 2026-12-25 — all three suites green.
 V2 (engine/align.py affine alignment) built, tested, measured on the Drive fixture 2026-12-25
-(see "V2 results"); V3 (cut render) next; V4 (review UI) and V5 (real batch) are the remaining
-steps. Adam: the
+(see "V2 results"). V3 (cut render: engine/cutlist.py, the pass2 fork, cut-mode audio, maskqc
+remap) built and tested 2026-12-26 (see "V3 results"); V4 (review UI) and V5 (real batch) are the
+remaining steps. Adam: the
 open questions below were decided with defaults (see "Decisions"); say so if any should flip.
 
 ## What this update is
@@ -137,6 +138,52 @@ loudly") is measured against real data, not hand-made numbers. Decisions made wh
 5. **fit_alignment never raises** — no anchors, unusable runtimes, garbage inputs all return a
    dict with confidence, reasons and the (0.0, local_runtime) unreliable sentinel; `unreliable_
    zones` reads that sentinel as the WHOLE film unverified, never zero zones.
+
+## V3 results — the cut render, built 2026-12-26
+
+Landed: `engine/cutlist.py` (pure cut arithmetic: `removed_spans`, `kept_ranges`, `cut_offset`,
+`remap_spans`, `cut_plan`) + `engine/test_cuts.py` (20 tests); the pass2 cut fork (cut state,
+plan fork, all-track cut audio, gates against kept-frame totals); `render.build_cut_audio_command`
++ cut-mode tests; `segmap.DECISIONS` extended with `cut`/`cut+mask` and the category table opened
+for them; `maskqc` derives cut state internally and remaps only probe seconds. Full suite green
+(2248 tests). Decisions and limitations recorded while building it:
+
+1. **Frame coordinates stay ORIGINAL-domain everywhere** — the segment plan, RPU slices, resume
+   gates, mask sendcmd scripts and maskqc probe frames all name source frames; only the OUTPUT
+   timeline shifts, and only at the two places cutlist.py's docstring lists (mute remap, gate
+   expectations). maskqc's V3 change keeps that invariant: `check()` imports cutlist, derives the
+   removed/kept ranges from the sm moments itself (no import cycle — cutlist imports only shots
+   and timing), remaps only each probe's `seconds` via `cut_offset`, and leaves frames/boxes/bleed
+   in the original domain. The after_end suppression test still compares ORIGINAL b against the
+   ORIGINAL total. The report gains a `cut` key (`out_frames`, `removed_frames`) when anything was
+   removed.
+2. **The removal itself is NOT probed by maskqc** — it is checked by pass2's frame-count gate
+   (`out_frames` against `verify_output`) and the audio gate. maskqc probes pixels of what
+   survives; a removed frame has no output frame to probe.
+3. **Cut mode is a full re-encode, by design and by measurement.** A copy region must start and
+   end on source keyframes and cut boundaries are content boundaries, so `cut_plan` emits only
+   `("encode", a, b)` entries. Cost measured earlier in the tree's history (cited in cutlist.py):
+   1,440 frames — 0.09 s copy vs 183 s encode. Resumability and the mask sendcmd scripts are
+   unaffected: each kept range splits at its own interior shot cuts.
+4. **Cut-mode audio ships EVERY source track** (Decisions #1) via `build_cut_audio_command`:
+   each track trimmed per kept range with `atrim` at ORIGINAL frame bounds, rebaselined with
+   `asetpts`, concatenated in kept order, then muted on spans remapped through `cutlist.remap_spans`
+   and converted to seconds AFTER the remap (frame-domain remap keeps integer arithmetic). Mutes
+   apply after concat, never per piece — a mute spanning a cut boundary must not need two clipped
+   windows. Output is a container `.mkv` (one elementary stream cannot hold several tracks).
+   `verify_audio`'s reason clause is now per-mode; the "hole in the filter" wording is reserved
+   for the one-track filtered edition.
+5. **EDL is skipped in cut mode.** The EDL's frame anchors are original-domain; remapping it is
+   more machinery than the shipped file needs, and every gate compares the container anyway.
+6. **Known limitation — paired mutes do not earn paired mutes in cut mode.** `paired_mute_spans`
+   is unchanged, so a `cut+mask` moment gets no paired-track mute logic; the whole-track cut mutes
+   still cover its span. Recorded, not fixed: per-speaker pairing is on its way out of the product.
+7. **Known limitation — ASS subtitle sidecars stay in the original domain.** Their timings are not
+   remapped onto the cut timeline; a cut+subtitle edition would show subtitles against the wrong
+   seconds. Cut mode with burned-in or no subtitles is unaffected; noted for V4/V5.
+8. **Atmos survival is still unmeasured** (Decision #1 left it for V3): no source over ~1 GB
+   exists under `$HOME` to run a real multi-track Atmos re-encode against, so the measurement stays
+   open for V5 on the NAS library. Nothing in the code assumes either outcome.
 
 ## Accuracy reality check — what caps the 98% question
 
