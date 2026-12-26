@@ -340,7 +340,10 @@ def done(key, detail=None):
 
 
 def reused(key, detail=None):
-    _apply(mark_reused, detail=detail)
+    # `key` must be forwarded positionally (live-caught 2026-12-26: the relaunch resumed Saw's
+    # extract from the orphaned run's frames, called this, and died with "missing 1 required
+    # positional argument: 'key'" — latent since 65dbf40 because nothing called it until then).
+    _apply(mark_reused, key, detail=detail)
 
 
 def skipped(key, detail=None):

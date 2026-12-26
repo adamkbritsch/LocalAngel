@@ -161,6 +161,19 @@ class ReusedTests(unittest.TestCase):
         pg.begin(p, "detect", 200.0)
         self.assertNotIn("reused", [x for x in p["steps"] if x["key"] == "detect"][0], "a re-run is not reused")
 
+    def test_the_active_handle_forwards_the_key(self):
+        """Live-caught 2026-12-26: pg.reused("extract") raised "missing 1 required positional
+        argument: 'key'" — the handle dropped it, and the first resume that hit it killed the scan.
+        The test above called the pure mark_reused directly and could not see this."""
+        p = pg.new()
+        pg.activate("film.mkv", p)
+        try:
+            pg.reused("extract", "reused from an earlier run")
+        finally:
+            pg.deactivate()
+        s = [x for x in p["steps"] if x["key"] == "extract"][0]
+        self.assertEqual((s["status"], s.get("reused")), ("done", True))
+
 if __name__ == "__main__":
     unittest.main()
 
