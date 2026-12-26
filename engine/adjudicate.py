@@ -54,6 +54,7 @@ import nudity_labels
 import segmap
 import timing
 import versions
+import vidalign
 
 STATE_DIR = os.path.expanduser("~/.expurgate")
 MAPS_DIR = os.path.join(STATE_DIR, "maps")
@@ -691,6 +692,132 @@ def _unmute_span_tool(args, base=None, opener=None):
     ok = bool(payload and payload.get("ok"))
     return {"content": [mcp_stdio.text((payload or {}).get("reason") or why)], "isError": not ok}
 
+# ---- VidAngel's timestamps as a seam (Task B, 2026-12-26) -----------------------------------------
+#
+# Adam: "have it's inner engine present it's timestamps to a local ai (you, basically what happens in
+# magnet) and you can then figure out how to 100 percent it according to those timestamps." The map
+# already carries one row per raw tag (vidalign.timeline_rows, persisted by attach); these three tools
+# are how a local AI reads them, finds the gaps a seeded timeline left, and fills them — the same
+# read-then-write shape Magnet runs over its own data.
+
+
+def _timeline_tool(args, maps_dir=None):
+    """get_vidangel_timeline. The fit's picture plus one row per raw tag, each marked covered or gap
+    against the local moments of the same category, so the gaps are what add_span is for. Never
+    raises: a film without a match says why and stops."""
+    sm, why = load_film(args.get("fingerprint"), maps_dir)
+    if not sm:
+        return {"content": [mcp_stdio.text(why)], "isError": True}
+    info = sm.get("vidangel") or {}
+    if not info.get("matched"):
+        return {"content": [mcp_stdio.text(
+            "no VidAngel match for this film: %s — nothing to complete from timestamps"
+            % (info.get("reason") or "no record"))], "isError": True}
+    rate = (sm.get("media") or {}).get("rate")
+    found = vidalign.local_by_cat(sm.get("moments") or [], rate)
+    rows = []
+    for r in info.get("timeline") or []:
+        row = dict(r)
+        cat = r.get("category")
+        if cat in vidalign.SEED_CATS and r.get("local_start") is not None \
+                and r.get("local_end") is not None:
+            # covered = a local moment of the SAME category already overlaps this row: the scene
+            # exists on the timeline, decided or not, and seeding around it would show it twice.
+            row["covered"] = any(lo < r["local_end"] and r["local_start"] < hi
+                                 for lo, hi in found.get(cat, []))
+        else:
+            # unmapped (no Expurgate category) or a fit that could not place it locally: no local
+            # span can cover it, so it is a gap by definition.
+            row["covered"] = False
+        rows.append(row)
+    return [mcp_stdio.text({
+        "film": sm.get("source_name"),
+        "match": {"title": info.get("title"), "year": info.get("year"),
+                  "match_score": info.get("match_score"), "match_reason": info.get("match_reason")},
+        "fit": {"scale": info.get("scale"), "offset": info.get("offset"),
+                "n_anchors": info.get("n_anchors"), "confidence": info.get("confidence"),
+                "unreliable": info.get("unreliable"), "zones": info.get("zones")},
+        "rows": rows,
+        "note": ("covered:false rows are the gaps. A gap in a SEED_CATS category (language, nudity, "
+                 "violence) can be filled with add_span at its local_start..local_end; an unmapped "
+                 "row has no category to fill into — it is VidAngel telling you about a region the "
+                 "seed step could not place, not something to mute blindly. A row inside "
+                 "fit.unreliable is an approximation, not a fact.")})]
+
+
+def _add_span_tool(args, maps_dir=None, base=None, opener=None):
+    """add_span. A span the AI reasoned onto the timeline from VidAngel's timestamps, in local
+    SECONDS, written as one AI-attributed moment. The seconds are the seam's unit because the
+    timeline rows speak seconds; frames are the engine's, so the conversion happens here with the
+    film's own rate rather than asking a caller to do frame math."""
+    if not (args.get("reason") or "").strip():
+        return {"content": [mcp_stdio.text("an added span needs a stated reason — it is how Adam "
+                                           "audits a region an AI placed on his film")],
+                "isError": True}
+    sm, why = load_film(args.get("fingerprint"), maps_dir)
+    if not sm:
+        return {"content": [mcp_stdio.text(why)], "isError": True}
+    category = args.get("category") or "nudity"
+    if category not in segmap.CATEGORIES:
+        return {"content": [mcp_stdio.text("unknown category %r; a span is one of %s"
+                                           % (category, ", ".join(segmap.CATEGORIES)))],
+                "isError": True}
+    try:
+        start_s = float(args.get("start_s"))
+        end_s = float(args.get("end_s"))
+    except (TypeError, ValueError):
+        return {"content": [mcp_stdio.text("start_s and end_s are local seconds (from the "
+                                           "timeline's local_start/local_end, or list_pending "
+                                           "timecodes)")], "isError": True}
+    if end_s <= start_s:
+        return {"content": [mcp_stdio.text("end_s must be after start_s")], "isError": True}
+    rate = (sm.get("media") or {}).get("rate")
+    fa = timing.seconds_to_frames(max(0.0, start_s), rate)
+    fb = timing.seconds_to_frames(end_s, rate)
+    if fa is None or fb is None:
+        return {"content": [mcp_stdio.text("the film's frame rate %r cannot convert seconds" % rate)],
+                "isError": True}
+    fa, fb = int(fa), int(fb)
+    if fb <= fa:
+        fb = fa + 1
+    decision = args.get("decision")
+    if decision and decision not in segmap.DECISIONS:
+        return {"content": [mcp_stdio.text("unknown decision %r; try one of %s"
+                                           % (decision, ", ".join(DECISION_HELP)))],
+                "isError": True}
+    if decision and not segmap.decision_fits(category, decision):
+        return {"content": [mcp_stdio.text("%r renders nothing for a %s moment — this category "
+                                           "accepts %s" % (decision, category,
+                                                           ", ".join(d for d in segmap.DECISIONS
+                                                                     if segmap.decision_fits(
+                                                                         category, d))))],
+                "isError": True}
+    payload, pwhy = post("/api/moment", {
+        "fingerprint": args.get("fingerprint"), "category": category,
+        "start_frame": fa, "end_frame": fb, "decision": decision,
+        "label": args.get("label") or None,
+        # /api/moment takes no "reason" key: the reason rides in as the note so it lands on the
+        # moment itself, where the review card and a later reader will both see it.
+        "note": str(args.get("reason"))[:2000], "source": "ai"}, base=base, opener=opener)
+    ok = bool(payload and payload.get("ok"))
+    msg = (payload or {}).get("reason") or pwhy
+    if ok:
+        msg = "added %s (%s, %.1fs-%.1fs): %s" % (payload.get("moment"), category, start_s, end_s, msg)
+    return {"content": [mcp_stdio.text(msg)], "isError": not ok}
+
+
+def _delete_span_tool(args, base=None, opener=None):
+    """delete_span. Removes an ADDED span (man####). Detected moments are evidence — dismissing
+    those is record_decision's doesnt_count, not this."""
+    if not (args.get("moment_id") or "").strip():
+        return {"content": [mcp_stdio.text("no moment_id given")], "isError": True}
+    payload, why = post("/api/moment", {
+        "delete": True, "fingerprint": args.get("fingerprint"),
+        "moment": args.get("moment_id")}, base=base, opener=opener)
+    ok = bool(payload and payload.get("ok"))
+    return {"content": [mcp_stdio.text((payload or {}).get("reason") or why)], "isError": not ok}
+
+
 def build_tools(maps_dir=None, state_dir=None, base=None, opener=None, run=None, ffmpeg=None):
     """The tool table. Every dependency is injected, so a test drives the real tools against a
     temporary maps directory and a fake engine without a socket or a subprocess anywhere."""
@@ -806,6 +933,44 @@ def build_tools(maps_dir=None, state_dir=None, base=None, opener=None, run=None,
                          "properties": {"fingerprint": {"type": "string"}},
                          "required": ["fingerprint"]},
          "call": lambda a: _status_tool(a, maps_dir, state_dir)},
+        {"name": "get_vidangel_timeline",
+         "description": ("One film's VidAngel picture AS DATA: the fit (scale, offset, confidence, "
+                         "unreliable zones) and one row per raw tag — category, leaf, VidAngel "
+                         "seconds, local seconds — each marked covered (a local moment of the same "
+                         "category already spans it) or gap. The gap rows are what add_span is for. "
+                         "No images; a film without a match says why and stops."),
+         "inputSchema": {"type": "object",
+                         "properties": {"fingerprint": {"type": "string"}},
+                         "required": ["fingerprint"]},
+         "call": lambda a: _timeline_tool(a, maps_dir)},
+        {"name": "add_span",
+         "description": ("Add a span the timestamps imply, in LOCAL SECONDS, as one moment "
+                         "attributed to \"ai\" — the way to complete a timeline past what the scan "
+                         "and the seed step already found. Only the SEED_CATS categories (language, "
+                         "nudity, violence) can be placed from VidAngel's data; a gap in one of "
+                         "those, at the row's local_start..local_end, is what this is for. A "
+                         "reason is required."),
+         "inputSchema": {"type": "object", "properties": {
+             "fingerprint": {"type": "string"},
+             "category": {"type": "string", "enum": list(segmap.CATEGORIES),
+                          "description": "default nudity"},
+             "start_s": {"type": "number", "description": "local seconds, from the timeline row"},
+             "end_s": {"type": "number"},
+             "decision": {"type": "string", "enum": sorted(DECISION_HELP),
+                          "description": "optional; must fit the category"},
+             "label": {"type": "string", "description": "optional; the tag's leaf, say"},
+             "reason": {"type": "string", "description": "what the timestamps implied and why "
+                                                         "this span completes the film"}},
+             "required": ["fingerprint", "start_s", "end_s", "reason"]},
+         "call": lambda a: _add_span_tool(a, maps_dir, base, opener)},
+        {"name": "delete_span",
+         "description": ("Remove a span added with add_span (its man#### id). Detected moments are "
+                         "evidence: dismissing one is record_decision's doesnt_count, not this."),
+         "inputSchema": {"type": "object", "properties": {
+             "fingerprint": {"type": "string"},
+             "moment_id": {"type": "string", "description": "a man#### id from add_span"}},
+             "required": ["fingerprint", "moment_id"]},
+         "call": lambda a: _delete_span_tool(a, base, opener)},
     ]
 
 
@@ -817,6 +982,9 @@ INSTRUCTIONS = ("Discretion's review queue. Each moment is a region a nudity det
                 "list_pending_moments, fetch evidence in batches, decide one at a time with a reason. "
                 "Then read the whole dialogue with get_transcript and mute innuendo the word list "
                 "cannot catch with mute_transcript_span, each with a reason. "
+                "VidAngel's timestamps complete what the scan cannot see: read them with "
+                "get_vidangel_timeline, fill every gap in a seedable category with add_span, and "
+                "undo a mistaken one with delete_span. "
                 "See docs/ADJUDICATION.md for the full briefing.")
 
 

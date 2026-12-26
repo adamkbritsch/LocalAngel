@@ -397,4 +397,13 @@ already trusts, the whole update shrinks to "language seeds + violence proposer"
 4. **Blasphemy stays MUTE.** It rides under the Language root (V0's CATMAP), which is the
    category where agreement is strongest and cuts are safest — but no separate cut treatment is
    introduced for it. Category-level cut-vs-mask policy is a review decision (V4), not a special
-   case in the engine.
+   case in the engine.5. **Task B (local pane, 2026-12-26): VidAngel's timestamps go to a local AI, and the AI completes
+   them.** The engine now presents the timeline as data — `vidalign.timeline_rows` persists one row
+   per raw tag (mapped or not) on the map under `vidangel["timeline"]`, and
+   `adjudicate.get_vidangel_timeline` serves those rows over MCP with `covered` against the local
+   moments of the same category. Gaps in language/nudity/violence are filled with `add_span` (local
+   seconds, a stated reason, source `ai` through the engine) and undone with `delete_span`. This is
+   the same read-then-write shape Magnet runs over its own data: the engine's inner timestamps are
+   the source, the local AI is the adjudicator, and every completion is auditable because a span
+   without a reason is refused. Seeds and rows are separate views of the same tags: seeds are the
+   scan's merge path, rows are what a reader sees, including the tags the seed step skipped.

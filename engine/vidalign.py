@@ -163,6 +163,45 @@ def seed_moments(fit, tags, local_moments, rate, local_runtime):
     return out
 
 
+def timeline_rows(fit, tags, local_runtime):
+    """PURE. One row per raw VidAngel tag — the timeline as DATA, not just as seeds (2026-12-26,
+    Task B: the engine's timestamps presented to a local AI over MCP so it can reason over what
+    VidAngel said, including what the seed step chose not to seed).
+
+    A row carries: tag_id, category (the mapped one, or "unmapped"), leaf, va_start/va_end in
+    VidAngel seconds, and local_start/local_end on the local timeline (seconds, clamped to the
+    film) — None for an unmapped tag or a fit with no scale, so a reader can see the fit's edges
+    without redoing the math. TOTAL: garbage tags and rates are skipped or degraded to None,
+    never raised (attach() is total and this runs inside it)."""
+    try:
+        lr = float(local_runtime)
+    except (TypeError, ValueError):
+        lr = None
+    limit = lr if lr and lr > 0 else None
+    out = []
+    for t in tags or []:
+        if not isinstance(t, dict):
+            continue
+        try:
+            a, b = float(t.get("start", 0)), float(t.get("end", 0))
+        except (TypeError, ValueError):
+            continue
+        if b < a:
+            a, b = b, a
+        cat = t.get("mapped_to") or vidangel.UNMAPPED
+        row = {"tag_id": t.get("tag_id"), "category": cat,
+               "leaf": (t.get("leaf") or "").strip() or None,
+               "va_start": round(a, 3), "va_end": round(b, 3),
+               "local_start": None, "local_end": None}
+        if cat != vidangel.UNMAPPED:
+            span = align.map_span(a, b, fit if isinstance(fit, dict) else {}, limit=limit)
+            if span is not None:
+                row["local_start"] = round(span[0], 3)
+                row["local_end"] = round(span[1], 3)
+        out.append(row)
+    return out
+
+
 def attach(sm, source, local_moments, fetch=None, cache_dir=None, refresh=False,
            fetch_episode=None):
     """NOT pure (it may hit the network) but total: it never raises. Resolves title+year from
@@ -247,6 +286,9 @@ def attach(sm, source, local_moments, fetch=None, cache_dir=None, refresh=False,
         "unmapped_tags": sum(1 for t in tags
                              if isinstance(t, dict) and t.get("mapped_to") == vidangel.UNMAPPED),
         "seeded": len(seeds),
+        # One row per raw tag, mapped or not (2026-12-26): the adjudication seam reads this off the
+        # map to present VidAngel's timestamps to a local AI, seeds or no seeds.
+        "timeline": timeline_rows(fit, tags, local_runtime),
     })
     sm["vidangel"] = info
     return seeds

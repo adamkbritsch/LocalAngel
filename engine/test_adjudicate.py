@@ -375,8 +375,10 @@ class ToolSurfaceTests(unittest.TestCase):
         for banned in ("submit", "render", "set_state", "add_moment", "delete_moment"):
             self.assertNotIn(banned, names)
         # Pinned, so a new tool is a deliberate change here. The transcript three (2026-10-06) mute
-        # dialogue and undo their own mutes; none of them submits, renders or changes a film's state.
-        self.assertEqual(sorted(names), ["get_moment_evidence", "get_transcript", "list_films",
+        # dialogue and undo their own mutes; the VidAngel three (2026-12-26) present timestamps and
+        # add/remove AI spans; none of them submits, renders or changes a film's state.
+        self.assertEqual(sorted(names), ["add_span", "delete_span", "get_moment_evidence",
+                                        "get_transcript", "get_vidangel_timeline", "list_films",
                                         "list_pending_moments", "mark_transcript_read",
                                         "mute_transcript_span", "queue_status", "record_decision",
                                         "unmute_transcript_span"])
@@ -508,6 +510,124 @@ class TranscriptToolTests(unittest.TestCase):
         text = io.open(os.path.join(here, "docs", "ADJUDICATION.md"), encoding="utf-8").read()
         for name in ("get_transcript", "mute_transcript_span", "unmute_transcript_span",
                      "mark_transcript_read", "innuendo"):
+            self.assertIn(name, text)
+
+
+class VidAngelTimelineToolTests(unittest.TestCase):
+    """Task B (2026-12-26): the engine's VidAngel timestamps, read and completed by a local AI.
+    get_vidangel_timeline presents the persisted timeline rows with gaps marked; add_span and
+    delete_span write the completion back through the engine as "ai", like every other write here."""
+
+    RATE = "24000/1001"
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.state = tempfile.mkdtemp()
+        a_map(self.d)
+        # Inject a matched record the way attach() would persist one: rows carry local seconds,
+        # and the fixture's own moments (nudity ~4.2-12.5s, language ~25.0-25.9s) drive covered.
+        sm, _why = segmap.load(segmap.map_path(self.d, "fp1"))
+        sm["vidangel"] = {
+            "matched": True, "title": "A Film", "year": 2011, "match_score": 0.9,
+            "match_reason": "title+year", "scale": 1.0, "offset": 0.0, "n_anchors": 1,
+            "confidence": 0.8, "unreliable": [0.0, 100.0], "zones": [[0.0, 100.0]],
+            "timeline": [
+                {"tag_id": 1, "category": "language", "leaf": "Profanity",
+                 "va_start": 25.0, "va_end": 26.0, "local_start": 25.2, "local_end": 25.7},
+                {"tag_id": 2, "category": "nudity", "leaf": "Rear",
+                 "va_start": 40.0, "va_end": 45.0, "local_start": 40.0, "local_end": 45.0},
+                {"tag_id": 3, "category": "unmapped", "leaf": None,
+                 "va_start": 60.0, "va_end": 62.0, "local_start": None, "local_end": None}]}
+        segmap.save(sm, segmap.map_path(self.d, "fp1"))
+        self.eng = _Engine({"ok": True, "reason": "1 moment(s) added", "moment": "man0001"})
+        self.tools = adjudicate.build_tools(maps_dir=self.d, state_dir=self.state, opener=self.eng)
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+        shutil.rmtree(self.state, ignore_errors=True)
+
+    def _call(self, name, args):
+        import mcp_stdio
+        return mcp_stdio.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                 "params": {"name": name, "arguments": args}}, self.tools)["result"]
+
+    def test_the_timeline_arrives_with_gaps_marked(self):
+        """covered means a local moment of the same category already sits on the row: the nudity
+        row at 40-45s has nothing near it, so it is a gap add_span exists for; the language row
+        overlaps the fixture's m1 and is covered; the unmapped row can never be covered."""
+        r = self._call("get_vidangel_timeline", {"fingerprint": "fp1"})
+        self.assertFalse(r.get("isError"), r)
+        body = json.loads(r["content"][0]["text"])
+        self.assertEqual(body["film"], "A Film.mkv")
+        self.assertEqual(body["match"]["title"], "A Film")
+        self.assertEqual([row["covered"] for row in body["rows"]], [True, False, False])
+        self.assertIn("add_span", body["note"])
+
+    def test_a_film_without_a_match_says_why(self):
+        """Scan-only films carry no vidangel record; the tool must say so instead of presenting
+        an empty timeline the model would read as "nothing to do"."""
+        sm, _why = segmap.load(segmap.map_path(self.d, "fp1"))
+        del sm["vidangel"]
+        segmap.save(sm, segmap.map_path(self.d, "fp1"))
+        r = self._call("get_vidangel_timeline", {"fingerprint": "fp1"})
+        self.assertTrue(r.get("isError"))
+        self.assertIn("no VidAngel match", r["content"][0]["text"])
+
+    def test_an_added_span_goes_through_the_engine_as_ai(self):
+        """The seconds are the seam's unit, frames are the engine's: the conversion happens here
+        with the film's own rate, and the reason rides as the note so it lands on the moment."""
+        import timing
+        r = self._call("add_span", {"fingerprint": "fp1", "category": "language",
+                                    "start_s": 20.0, "end_s": 30.0, "decision": "mute",
+                                    "reason": "VidAngel tag 1 has no local moment here"})
+        self.assertFalse(r.get("isError"), r)
+        self.assertEqual(len(self.eng.requests), 1)
+        self.assertTrue(self.eng.requests[0]["url"].endswith("/api/moment"))
+        body = self.eng.requests[0]["body"]
+        self.assertEqual(body["source"], "ai")
+        self.assertEqual(body["category"], "language")
+        self.assertEqual(body["decision"], "mute")
+        self.assertEqual(body["start_frame"], int(timing.seconds_to_frames(20.0, self.RATE)))
+        self.assertEqual(body["end_frame"], int(timing.seconds_to_frames(30.0, self.RATE)))
+        self.assertIn("VidAngel tag 1", body["note"])
+
+    def test_an_inverted_span_is_refused_before_anything_is_posted(self):
+        r = self._call("add_span", {"fingerprint": "fp1", "start_s": 30.0, "end_s": 20.0,
+                                    "reason": "inverted"})
+        self.assertTrue(r.get("isError"))
+        self.assertEqual(self.eng.requests, [])
+
+    def test_a_decision_that_renders_nothing_is_refused_before_anything_is_posted(self):
+        """The same gate record_decision runs: "mute" on a nudity moment would silence nothing."""
+        r = self._call("add_span", {"fingerprint": "fp1", "category": "nudity",
+                                    "start_s": 5.0, "end_s": 6.0, "decision": "mute",
+                                    "reason": "test"})
+        self.assertTrue(r.get("isError"))
+        self.assertEqual(self.eng.requests, [])
+
+    def test_an_unstated_reason_is_refused(self):
+        """A span is a region an AI placed on Adam's film; without a reason there is no audit."""
+        r = self._call("add_span", {"fingerprint": "fp1", "start_s": 5.0, "end_s": 6.0,
+                                    "reason": " "})
+        self.assertTrue(r.get("isError"))
+        self.assertEqual(self.eng.requests, [])
+
+    def test_a_delete_is_marked_as_delete_and_carries_the_id(self):
+        r = self._call("delete_span", {"fingerprint": "fp1", "moment_id": "man0001"})
+        self.assertFalse(r.get("isError"), r)
+        body = self.eng.requests[0]["body"]
+        self.assertEqual(body["delete"], True)
+        self.assertEqual(body["moment"], "man0001")
+
+    def test_a_delete_without_an_id_is_refused(self):
+        r = self._call("delete_span", {"fingerprint": "fp1", "moment_id": " "})
+        self.assertTrue(r.get("isError"))
+        self.assertEqual(self.eng.requests, [])
+
+    def test_the_briefing_explains_the_vidangel_tools(self):
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        text = io.open(os.path.join(here, "docs", "ADJUDICATION.md"), encoding="utf-8").read()
+        for name in ("get_vidangel_timeline", "add_span", "delete_span"):
             self.assertIn(name, text)
 
 

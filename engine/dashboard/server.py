@@ -709,7 +709,7 @@ def _coverage_view(sm):
 
 
 def add_manual_moment(fingerprint, category, start_frame, end_frame, label=None, box=None,
-                      decision=None, note=""):
+                      decision=None, note="", source="me"):
     """Write a moment Adam found himself. Returns (ok, reason, moment_id).
 
     THIS MATTERS MORE THAN EDITING A BOX, and the reason is asymmetric: a box that is too loose is
@@ -720,7 +720,12 @@ def add_manual_moment(fingerprint, category, start_frame, end_frame, label=None,
     A manual moment is born DECIDED — Adam just told us what it is by creating it — and its source is
     recorded as `me` so the accuracy harness can tell hand-found regions from detected ones. It goes
     in the `review` bucket rather than high_confidence so it still gates: created is not the same as
-    confirmed, and a typo in a frame number should be catchable."""
+    confirmed, and a typo in a frame number should be catchable. `source` is "me" from the app or
+    "ai" from the adjudication tools (Task B, 2026-12-26): a span an AI reasoned onto the timeline
+    from VidAngel's timestamps must stay tellable apart from a span Adam scrubbed to himself, same
+    reason the accuracy harness exists."""
+    if source not in ("me", "ai"):
+        return False, "source must be 'me' or 'ai'", None
     path = segmap.map_path(MAPS_DIR, fingerprint)
     with _LOCK:
         sm, why = segmap.load(path)
@@ -751,11 +756,12 @@ def add_manual_moment(fingerprint, category, start_frame, end_frame, label=None,
         mid = "man%04d" % n
         m = segmap.new_moment(mid, category, label or "manual", a, b, shot,
                               severity=5, confidence=1.0, bucket="review",
-                              sources=["me"], coarse_boxes=[list(box)] if box else [],
+                              sources=[source], coarse_boxes=[list(box)] if box else [],
                               suggested=decision)
         m["decision"] = decision
-        m["decision_source"] = "me"
-        m["note"] = note or "added by hand from the coverage strip"
+        m["decision_source"] = source
+        m["note"] = note or ("added by hand from the coverage strip" if source == "me"
+                             else "added by the AI from VidAngel's timeline")
         m["manual"] = True
         if box:
             # A hand-drawn box is an observation like any other, so the renderer's track builder can
@@ -1121,7 +1127,8 @@ class Handler(BaseHTTPRequestHandler):
                     body.get("fingerprint"), body.get("category") or "nudity",
                     body.get("start_frame"), body.get("end_frame"),
                     label=body.get("label"), box=body.get("box"),
-                    decision=body.get("decision"), note=body.get("note") or "")
+                    decision=body.get("decision"), note=body.get("note") or "",
+                    source=body.get("source") if body.get("source") in ("me", "ai") else "me")
                 self._json({"ok": ok, "reason": why, "moment": mid}, 200 if ok else 400)
         elif self.path.startswith("/api/queue"):
             action = (body.get("action") or "").strip()

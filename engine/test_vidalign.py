@@ -121,6 +121,39 @@ class SeedTests(unittest.TestCase):
         self.assertNotIn("frames", s)
 
 
+class TimelineTests(unittest.TestCase):
+    """The timeline as data (2026-12-26): one row per raw tag, mapped or not, so an AI
+    reader sees everything VidAngel said — including the tags seeding skipped."""
+    FIT = {"scale": 1.0, "offset": 10.0, "confidence": 0.8}
+
+    def test_rows_map_each_tag(self):
+        rows = vidalign.timeline_rows(self.FIT, [_tag(100, 105)], 1000.0)
+        self.assertEqual(len(rows), 1)
+        r = rows[0]
+        self.assertEqual((r["category"], r["leaf"], r["tag_id"]), ("language", "Profanity", 7))
+        self.assertEqual((r["va_start"], r["va_end"]), (100.0, 105.0))
+        self.assertEqual((r["local_start"], r["local_end"]), (110.0, 115.0))
+
+    def test_unmapped_rows_stay_with_null_local(self):
+        rows = vidalign.timeline_rows(
+            self.FIT, [_tag(100, 105, mapped_to=vidangel.UNMAPPED)], 1000.0)
+        self.assertEqual(rows[0]["category"], vidangel.UNMAPPED)
+        self.assertEqual((rows[0]["local_start"], rows[0]["local_end"]), (None, None))
+
+    def test_no_scale_means_null_local_but_rows_survive(self):
+        rows = vidalign.timeline_rows({"scale": None}, [_tag(100, 105)], 1000.0)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["local_start"], rows[0]["local_end"]), (None, None))
+
+    def test_inverted_and_garbage_are_total(self):
+        self.assertEqual(vidalign.timeline_rows(None, None, None), [])
+        rows = vidalign.timeline_rows(self.FIT, ["junk", {"start": "x", "end": 5},
+                                                  _tag(200, 150)], 1000.0)
+        self.assertEqual(len(rows), 1)
+        # 200-150 arrives inverted; rows keep order, not raise.
+        self.assertEqual((rows[0]["va_start"], rows[0]["va_end"]), (150.0, 200.0))
+
+
 class AttachTests(unittest.TestCase):
     def _sm(self):
         return {"media": {"rate": RATE, "duration_s": 1000.0}}
@@ -172,6 +205,14 @@ class AttachTests(unittest.TestCase):
         self.assertEqual(info["match_score"], 0.95)
         self.assertEqual(info["tags"], 3)
         self.assertEqual(info["unmapped_tags"], 1)
+        # one row per raw tag, persisted on the map for the adjudication seam to read (2026-12-26)
+        rows = info["timeline"]
+        self.assertEqual(len(rows), 3)
+        self.assertEqual([r["category"] for r in rows], ["language", "nudity", vidangel.UNMAPPED])
+        self.assertIsNone(rows[2]["local_start"])
+        # the fit here is runtime-only (1000/1006), so the mapped rows land where map_span says
+        self.assertAlmostEqual(rows[0]["local_start"], 100.0 * 1000.0 / 1006.0, places=2)
+        self.assertLess(rows[0]["local_end"], rows[0]["local_start"] + 6)
         self.assertEqual(info["seeded"], len(seeds))
         self.assertEqual({s["category"] for s in seeds}, {"language", "nudity"})
         # fit landed via runtime scale 1000/1006 and no anchors (no local moments):

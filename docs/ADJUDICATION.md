@@ -47,7 +47,16 @@ answer; see below.
    `unmute_transcript_span` undoes one of yours. `mark_transcript_read` records that you read the
    whole transcript — the film cannot be submitted until someone has, and it is refused until every
    line has been served to you.
-7. `queue_status` — what is left, and whether the render is still blocked.
+7. `get_vidangel_timeline` — VidAngel's own timestamps for the film, one row per tag: what it
+   said, where it lands on the local timeline, and whether a local moment of the same category
+   already covers it (`covered: true`). Rows marked `covered: false` in language, nudity or
+   violence are gaps — regions VidAngel saw that the scan did not.
+8. `add_span` — fill a gap: one span of local seconds, in the film's own categories, with a
+   stated reason. It goes through the engine as source `ai`, so it reads like any other moment
+   and carries your reason as its note.
+9. `delete_span` — remove one span YOU or a previous AI added (an `man####` id). Detected
+   moments are evidence: dismissing those is `record_decision`'s `doesnt_count`, not this.
+10. `queue_status` — what is left, and whether the render is still blocked.
 
 There is no tool that submits a film for rendering, deliberately. When nothing is pending, say so and
 stop. Pressing Submit is Adam's.

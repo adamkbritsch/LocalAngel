@@ -600,6 +600,21 @@ class ManualMomentTests(unittest.TestCase):
         self.assertEqual(m["sources"], ["me"])
         self.assertTrue(m["manual"])
 
+    def test_an_ai_source_is_recorded_apart_from_me(self):
+        """Task B (2026-12-26): a span an AI reasoned onto the timeline must stay tellable apart
+        from one Adam scrubbed to himself — the same reason the accuracy harness exists."""
+        ok, why, _mid = server.add_manual_moment("fp1", "language", 100, 110, source="ai")
+        self.assertTrue(ok, why)
+        m = self._load()["moments"][0]
+        self.assertEqual(m["sources"], ["ai"])
+        self.assertEqual(m["decision_source"], "ai")
+        self.assertIn("VidAngel", m["note"])
+
+    def test_a_junk_source_is_refused(self):
+        ok, why, _m = server.add_manual_moment("fp1", "nudity", 100, 200, source="robot")
+        self.assertFalse(ok)
+        self.assertIn("me", why)
+
     def test_it_still_gates_because_created_is_not_confirmed(self):
         server.add_manual_moment("fp1", "nudity", 100, 200)
         self.assertEqual(self._load()["moments"][0]["bucket"], "review")
