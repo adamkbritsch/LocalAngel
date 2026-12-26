@@ -1177,6 +1177,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(*_bulk_action(body))
         elif self.path.startswith("/api/box"):
             self._json(*_box_action(body))
+        elif self.path.startswith("/api/trim"):
+            self._json(*_trim_action(body))
         else:
             self._json({"error": "not found"}, 404)
 
@@ -1401,6 +1403,52 @@ def _box_action(body):
         target["manual_box"] = True
         segmap.save(sm, path)
     return {"ok": True, "report": report}, 200
+
+
+def _trim_action(body):
+    """Move a moment's start or end frame. Returns (payload, http status).
+
+    THE DECIDER'S TRIM HANDLES ARE THE FIRST WAY TO CHANGE A MOMENT'S BOUNDS AT ALL (2026-12-26).
+    Boxes and decisions could be edited on the card, but a moment that started or ended the wrong
+    frame had nowhere to be fixed. Same validation posture as add_manual_moment — frames inside the
+    film, end after start — because a trim that pushed a moment past the end of the media would
+    produce a card whose review assets could never be built.
+
+    peak_frame follows the trim: the card opens on it and the filmstrip is spread over
+    start..end, so a peak left outside the new bounds would point the reviewer at a frame the
+    moment no longer covers. observations and track keys are NOT rewritten — they are evidence of
+    what the detector saw at those frames, and the renderer samples within the bounds anyway."""
+    fp, mid = body.get("fingerprint"), body.get("moment")
+    if not fp or not mid:
+        return {"error": "need a film and a moment"}, 400
+    try:
+        a, b = int(body.get("start_frame")), int(body.get("end_frame"))
+    except (TypeError, ValueError):
+        return {"error": "start and end must be frame numbers"}, 400
+    if b <= a:
+        return {"error": "end frame must be after start frame"}, 400
+    path = segmap.map_path(MAPS_DIR, fp)
+    with _LOCK:
+        sm, why = segmap.load(path)
+        if not sm:
+            return {"error": why}, 404
+        target = None
+        for m in sm.get("moments") or []:
+            if m.get("id") == mid:
+                target = m
+                break
+        if target is None:
+            return {"error": "no moment %r in this film" % mid}, 404
+        total = int((sm.get("media") or {}).get("total_frames") or 0)
+        if total and (a < 0 or b > total):
+            return {"error": "frames %d-%d are outside the film's %d" % (a, b, total)}, 400
+        target["start_frame"] = a
+        target["end_frame"] = b
+        peak = target.get("peak_frame")
+        if isinstance(peak, int):
+            target["peak_frame"] = min(max(a, peak), b - 1)
+        segmap.save(sm, path)
+    return {"ok": True, "moment": mid, "start_frame": a, "end_frame": b}, 200
 
 
 def main():

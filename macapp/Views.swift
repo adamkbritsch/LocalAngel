@@ -320,24 +320,36 @@ struct ReviewScreen: View {
                     .foregroundStyle(DS.steelDim)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             } else {
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(spacing: 6) {
-                        MomentList(store: store, shown: shown)
-                        if store.dismissedCount > 0 {
-                            DismissedFold(count: store.dismissedCount, folded: store.hideDismissed) {
-                                store.toggleDismissed()
+                // THE VIDANGEL DECIDER (2026-12-26): the whole film on top as one band, the
+                // focused moment's own trim handles under it, the list kept beside because a
+                // short moment at film scale is sub-point wide and the band cannot answer
+                // "which one is next" on its own.
+                VStack(spacing: 10) {
+                    FilmTimeline(store: store, shown: shown)
+                        .frame(height: 44)
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(spacing: 6) {
+                            SegmentEditor(store: store, moment: store.focusedMoment)
+                            MomentList(store: store, shown: shown)
+                            if store.dismissedCount > 0 {
+                                DismissedFold(count: store.dismissedCount, folded: store.hideDismissed) {
+                                    store.toggleDismissed()
+                                }
                             }
                         }
+                        .frame(width: ReviewScreen.listWidth)
+                        FocusedMoment(store: store, moment: store.focusedMoment)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    .frame(width: ReviewScreen.listWidth)
-                    FocusedMoment(store: store, moment: store.focusedMoment)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 // DEFINITE, and it has to be. The column scrolls as a whole now, and a ScrollView
                 // gives its content unbounded height — so the moment list's OWN ScrollView would
                 // expand to fit every row instead of scrolling, which is the exact failure that
                 // pushed the coverage strip off the bottom of the window before. Giving the body a
                 // fixed height bounds the inner list and lets the card size itself around it.
+                // The total did NOT grow for the band: the window is 1280x800 and the 441 budget
+                // was set by it, so the band and editor take their room out of the picture, which
+                // FocusedMoment's .fit shrinks to — the image was never the fixed part.
                 .frame(height: ReviewScreen.bodyHeight)
             }
             }

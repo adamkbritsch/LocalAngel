@@ -43,6 +43,7 @@ swiftc \
   "$ROOT/macapp/CalibrationCard.swift" \
   "$ROOT/macapp/VidAngelCard.swift" \
   "$ROOT/macapp/CoverageStrip.swift" \
+  "$ROOT/macapp/Decider.swift" \
   "$ROOT/macapp/BulkBar.swift" \
   "$ROOT/macapp/BoxEditor.swift" \
   "$ROOT/macapp/Transcript.swift" \

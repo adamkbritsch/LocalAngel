@@ -225,7 +225,11 @@ final class AppStore: ObservableObject {
         do {
             let (data, _) = try await URLSession.shared.data(for: req)
             let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            if (obj?["ok"] as? Bool) != true { lastError = obj?["reason"] as? String ?? "not recorded" }
+            // "reason" for the verdict-style refusals, "error" for the action endpoints (box, trim,
+            // moment) — both are the engine telling the reviewer why nothing happened (2026-12-26).
+            if (obj?["ok"] as? Bool) != true {
+                lastError = (obj?["reason"] as? String) ?? (obj?["error"] as? String) ?? "not recorded"
+            }
             await refresh()
             return (obj?["ok"] as? Bool) == true
         } catch {
@@ -450,6 +454,17 @@ final class AppStore: ObservableObject {
                                    "start_frame": startFrame, "end_frame": endFrame,
                                    "note": note])
         addingAt = nil
+    }
+
+    /// The decider's trim handles (2026-12-26): the first way to move a moment's bounds at all.
+    /// A moment that started or ended the wrong frame had nowhere to be fixed before this.
+    /// postChecked, not post — a refused trim (bounds outside the film, inverted span) must not
+    /// silently leave the handles drawn where the engine refuses to put them.
+    @discardableResult
+    func trim(_ moment: MomentDTO, startFrame: Int, endFrame: Int) async -> Bool {
+        guard let mid = moment.id, let film = state.selected else { return false }
+        return await postChecked("/api/trim", ["fingerprint": film, "moment": mid,
+                                               "start_frame": startFrame, "end_frame": endFrame])
     }
 
     // MARK: - derived

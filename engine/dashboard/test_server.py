@@ -664,6 +664,81 @@ class ManualMomentTests(unittest.TestCase):
 
 
 
+class TrimActionTests(unittest.TestCase):
+    """The decider's trim handles, 2026-12-26: the first way to change a moment's bounds at all.
+    A moment that started or ended the wrong frame had nowhere to be fixed — boxes and decisions
+    had cards, bounds had nothing."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.olds = server.STATE_DIR, server.MAPS_DIR
+        server.STATE_DIR = self.tmp
+        server.MAPS_DIR = os.path.join(self.tmp, "maps")
+        os.makedirs(server.MAPS_DIR, exist_ok=True)
+        sm = segmap.new_map("fp1", "a.mkv", 100.0, "24000/1001", 3840, 2160)
+        sm["media"]["total_frames"] = 2400
+        sm["shots"] = [[0, 1200], [1200, 2400]]
+        m = segmap.new_moment("m0001", "nudity", "X", 500, 600, 0)
+        m["peak_frame"] = 550
+        sm["moments"] = [m]
+        segmap.save(sm, segmap.map_path(server.MAPS_DIR, "fp1"), "t")
+
+    def tearDown(self):
+        server.STATE_DIR, server.MAPS_DIR = self.olds
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _load(self):
+        return segmap.load(segmap.map_path(server.MAPS_DIR, "fp1"))[0]
+
+    def _trim(self, a, b, mid="m0001"):
+        return server._trim_action({"fingerprint": "fp1", "moment": mid,
+                                    "start_frame": a, "end_frame": b})
+
+    def test_it_moves_the_bounds(self):
+        payload, code = self._trim(520, 640)
+        self.assertEqual(code, 200, payload)
+        m = self._load()["moments"][0]
+        self.assertEqual((m["start_frame"], m["end_frame"]), (520, 640))
+
+    def test_the_peak_frame_follows_the_trim(self):
+        """The card opens on peak_frame and the filmstrip spreads over start..end; a peak left
+        outside the new bounds would point the reviewer at a frame the moment no longer covers."""
+        self._trim(560, 700)
+        self.assertEqual(self._load()["moments"][0]["peak_frame"], 560)
+        self._trim(300, 520)
+        self.assertEqual(self._load()["moments"][0]["peak_frame"], 519)
+
+    def test_a_peak_inside_the_new_bounds_is_left_alone(self):
+        self._trim(400, 700)
+        self.assertEqual(self._load()["moments"][0]["peak_frame"], 550)
+
+    def test_frames_outside_the_film_are_refused(self):
+        payload, code = self._trim(2300, 9000)
+        self.assertEqual(code, 400)
+        self.assertIn("outside the film", payload["error"])
+        self.assertEqual((self._load()["moments"][0]["start_frame"],
+                          self._load()["moments"][0]["end_frame"]), (500, 600))
+
+    def test_an_inverted_span_is_refused(self):
+        payload, code = self._trim(600, 500)
+        self.assertEqual(code, 400)
+        self.assertIn("after start", payload["error"])
+
+    def test_a_missing_moment_is_a_404(self):
+        payload, code = self._trim(100, 200, mid="m9999")
+        self.assertEqual(code, 404)
+        self.assertIn("no moment", payload["error"])
+
+    def test_a_missing_film_or_moment_is_refused(self):
+        self.assertEqual(server._trim_action({"moment": "m1"})[1], 400)
+        self.assertEqual(server._trim_action({"fingerprint": "fp1"})[1], 400)
+
+    def test_frames_must_be_numbers(self):
+        self.assertEqual(server._trim_action({"fingerprint": "fp1", "moment": "m0001",
+                                              "start_frame": "x", "end_frame": 200})[1], 400)
+
+
+
 class TranscriptEndpointTests(_Maps):
     """The whole dialogue at review time, and a phrase muted by a person or the AI."""
 
