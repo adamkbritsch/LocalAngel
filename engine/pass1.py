@@ -68,7 +68,8 @@ def _extract_on_disk(fdir, ddir, proxy, wav, cuts_file, crop_file, stride, rate,
                      need_wav, probe_json):
     """(ok, why). Is a COMPLETE extraction for this file already on disk? The same coverage and
     numbering checks the scan applies to a fresh one, plus the side outputs a kill mid-decode leaves
-    broken: the proxy must be readable at the film's length, the WAV long enough."""
+    broken: the proxy must be readable at the film's length, the WAV long enough, and cuts.txt must
+    cover every frame (its "frame:" count is the one exact invariant the side files carry)."""
     try:
         if not os.path.isdir(fdir):
             return False, "no frames"
@@ -84,6 +85,14 @@ def _extract_on_disk(fdir, ddir, proxy, wav, cuts_file, crop_file, stride, rate,
         for path in (cuts_file, crop_file, proxy):
             if not (os.path.exists(path) and os.path.getsize(path) > 0):
                 return False, "missing %s" % os.path.basename(path)
+        # cuts.txt has a strict invariant size>0 cannot see (2026-12-26): scdet's metadata=print
+        # writes one "frame:" line per decoded frame, so an orphaned first run of Saw's import was
+        # adopted at 12:49:42 with its cuts.txt still a truncated prefix while its ffmpeg flushed
+        # until 12:56. crop.txt stays size>0: its line count is not derivable (6,164 selections
+        # vs 12,332 expected samples on that same file — keys are not per-frame).
+        cuts_n = frames_mod.cuts_frame_count(cuts_file)
+        if cuts_n != int(total_frames):
+            return False, "cuts.txt incomplete (%d of %d frames)" % (cuts_n, total_frames)
         film_s = timing.frames_to_seconds(total_frames, rate) or 0.0
         pj = probe.probe(proxy)
         pdur = float(((pj or {}).get("format") or {}).get("duration") or 0)

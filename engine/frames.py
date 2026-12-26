@@ -384,6 +384,28 @@ def expected_samples(total_frames, stride):
     return (int(total_frames) - 1) // int(stride) + 1
 
 
+def cuts_frame_count(cuts_file):
+    """(count). How many `frame:` lines a cuts.txt written by the scdet metadata=print path holds.
+
+    metadata=print emits a `frame:<n>` line and three `lavfi.scd.*` lines for EVERY decoded frame,
+    so a complete cuts.txt holds exactly one `frame:` line per source frame (verified on Saw's
+    director's cut 2026-12-26: 147,980 frames, 591,920 lines, every key exactly 147,980 times).
+    Only `frame:` is counted because it is the key ffmpeg does not rename between versions.
+
+    Read in binary and counted with Python on purpose: a kill mid-decode leaves a correct PREFIX
+    of this file that a size>0 check accepts, and BSD grep -c disagreed with itself by a few lines
+    on the 591k-line file while this was being written down."""
+    n = 0
+    try:
+        with open(cuts_file, "rb") as f:
+            for raw in f:
+                if raw.startswith(b"frame:"):
+                    n += 1
+    except OSError:
+        return 0
+    return n
+
+
 def sample_consistency(frames_dir, stride, rate=None, time_base=None, start_time=None):
     """(ok, reason). Confirms the filenames agree with the ordinal rule under SOME interpretation.
 

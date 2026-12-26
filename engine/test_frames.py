@@ -286,6 +286,37 @@ class ExpectedSamplesTests(unittest.TestCase):
         self.assertNotEqual(40, frames.expected_samples(12000, 12))
 
 
+class CutsFrameCountTests(unittest.TestCase):
+    """The cuts.txt invariant behind extract's reuse gate (2026-12-26, Saw): metadata=print writes
+    one "frame:" line per decoded frame, so a truncated prefix that a size>0 check accepted is
+    caught here by counting, the same way expected_samples catches short frames."""
+
+    def _write(self, lines):
+        f = tempfile.NamedTemporaryFile("wb", suffix=".txt", delete=False)
+        f.write(lines)
+        f.close()
+        self.addCleanup(lambda: os.remove(f.name))
+        return f.name
+
+    def test_a_complete_file_counts_every_frame_line(self):
+        # one frame: + three lavfi.scd.* per frame, the real cuts.txt shape
+        body = (b"frame:12\nlavfi.scd.score=0.1\nlavfi.scd.decision=KEEP\nlavfi.scd.forced=NONE\n"
+                b"frame:24\nlavfi.scd.score=0.2\nlavfi.scd.decision=CHANGE\nlavfi.scd.forced=NONE\n")
+        self.assertEqual(frames.cuts_frame_count(self._write(body)), 2)
+
+    def test_a_truncated_prefix_counts_only_what_survived(self):
+        body = (b"frame:12\nlavfi.scd.score=0.1\n"
+                b"frame:24\nlavfi.scd.scor")   # killed mid-line
+        self.assertEqual(frames.cuts_frame_count(self._write(body)), 2)
+
+    def test_missing_or_empty_counts_zero_not_raise(self):
+        self.assertEqual(frames.cuts_frame_count("/no/such/cuts.txt"), 0)
+        self.assertEqual(frames.cuts_frame_count(self._write(b"")), 0)
+
+    def test_lines_that_only_look_like_frame_lines_do_not_count(self):
+        self.assertEqual(frames.cuts_frame_count(self._write(b"lavfi.frame:12\n")), 0)
+
+
 
 class FilterPathTests(unittest.TestCase):
     """2026-10-06, Drive (2011): a release name's "[2160p ...]" in the scratch path was read as a pad
