@@ -26,6 +26,10 @@ STEPS = (
     ("subtitles", "Subtitles and word check", 1),
     ("detect", "Detect nudity", 1),
     ("checks", "Gore and audio checks", 1),
+    # VidAngel timestamps (2026-12-26): the pipeline gained a metadata stage — VidAngel tags
+    # fitted onto the local timeline seed review moments — and it must be visible in the
+    # step list, not just run inside "previews".
+    ("vidangel", "VidAngel timestamps", 1),
     ("previews", "Review previews", 1),
     ("review", "Review", 0),
     ("fetch", "Fetch for render", 2),

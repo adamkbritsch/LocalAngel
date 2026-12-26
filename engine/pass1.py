@@ -674,6 +674,35 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                 _say("probes: %s in %.0fs" % (found or "nothing above threshold",
                                               time.time() - t0))
 
+    # --- V4: VidAngel seeds (docs/VIDANGEL.md) -------------------------------------------------
+    # A pipeline step in its own right (2026-12-26): the step list shows "VidAngel timestamps"
+    # before "Review previews", and the work runs in that order too — begin() closes any earlier
+    # step still running, so a step that ran out of order would show the wrong one as done.
+    # Joined AFTER the local moments exist (they are the fit's anchors) and BEFORE the previews and
+    # asset loops, so seeded scenes get the same filmstrips and previews as detected ones. attach
+    # is total: a dead chain degrades this film to scan-only, never a failed scan.
+    seeds = []
+    if use_vidangel:
+        progress.step("vidangel")
+        seeds = vidalign.attach(sm, source,
+                                sorted(new_moments, key=lambda x: x["start_frame"]))
+        va = sm.get("vidangel") or {}
+        if va.get("matched"):
+            _say("vidangel: %s (%s) score %.2f, %d anchor(s), confidence %s — %d seed(s), %d tag(s) unmapped"
+                 % (va.get("title") or "?", va.get("year") or "?", va.get("match_score") or 0.0,
+                    va.get("n_anchors") or 0, va.get("confidence"), va.get("seeded") or 0,
+                    va.get("unmapped_tags") or 0))
+            progress.done("vidangel",
+                          "%s (%s) — %d seed(s) over %d tag(s), %d unmapped"
+                          % (va.get("title") or "?", va.get("year") or "?",
+                             va.get("seeded") or 0, va.get("tags") or 0,
+                             va.get("unmapped_tags") or 0))
+        else:
+            _say("vidangel: scan-only (%s)" % (va.get("reason") or "no timeline"))
+            progress.done("vidangel", "scan-only: %s" % (va.get("reason") or "no timeline"))
+    else:
+        progress.skipped("vidangel", "VidAngel off for this scan")
+
     # --- who is under the box ------------------------------------------------------------------
     progress.step("previews")
     if cancel.stopped(abort):
@@ -745,21 +774,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     t0, _load0 = time.time(), batch.load_average()
     adir = os.path.join(out_dir, "assets")
     raws = sorted(new_moments, key=lambda x: x["start_frame"])
-    # --- V4: VidAngel seeds (docs/VIDANGEL.md). Joined AFTER the local moments exist (they are the
-    # fit's anchors) and BEFORE the asset loop, so seeded scenes get the same filmstrips and
-    # previews as detected ones. attach is total: a dead chain degrades this film to scan-only,
-    # never a failed scan.
-    if use_vidangel:
-        seeds = vidalign.attach(sm, source, raws)
-        va = sm.get("vidangel") or {}
-        if va.get("matched"):
-            _say("vidangel: %s (%s) score %.2f, %d anchor(s), confidence %s — %d seed(s), %d tag(s) unmapped"
-                 % (va.get("title") or "?", va.get("year") or "?", va.get("match_score") or 0.0,
-                    va.get("n_anchors") or 0, va.get("confidence"), va.get("seeded") or 0,
-                    va.get("unmapped_tags") or 0))
-        else:
-            _say("vidangel: scan-only (%s)" % (va.get("reason") or "no timeline"))
-        raws += seeds
+    raws += seeds  # computed above, in the "vidangel" step; merged before the asset loop
     built = []
     for i, m in enumerate(raws):
         # Decisions are left PENDING deliberately: suggested_decision is what the card opens showing,
