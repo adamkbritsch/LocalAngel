@@ -162,6 +162,31 @@ class PureTests(unittest.TestCase):
                 {"id": 6, "display_title": "B", "child_ids": [5]}]
         self.assertIn(vidangel.root_of(5, cats), (5, 6))  # terminates, no hang
 
+    def test_root_of_walks_unlisted_leaves(self):
+        # 2026-12-26 (Saw preview 40714): live category lists carry the root nodes only; the
+        # leaf ids appear just inside a root's child_ids. root_of must resolve them too —
+        # before, the entry guard made every such leaf return itself, i.e. unmapped.
+        cats = [{"id": 1, "display_title": "Profanity", "child_ids": [33, 152]}]
+        self.assertEqual(vidangel.root_of(33, cats), 1)
+        self.assertEqual(vidangel.root_of(152, cats), 1)
+
+    def test_root_map_live_titles(self):
+        # 2026-12-26: live previews key on second-tier titles ("Profanity", "Gore", ...) and
+        # never on "Language"/"Nudity"/"Violence". Kissing and Credits & Extras stay unmapped
+        # on purpose (a kiss has no word and no wound; credits are not the film).
+        for title, cat in (("Profanity", "language"), ("Blasphemy", "language"),
+                           ("Racial & Bigoted Slurs", "language"),
+                           ("Sexual Reference", "language"),
+                           ("Sex", "nudity"), ("Nudity & Immodesty", "nudity"),
+                           ("Graphic Violence", "violence"),
+                           ("Non-graphic Violence", "violence"),
+                           ("Gore", "violence"), ("Medical & Body Process", "violence"),
+                           ("Language", "language"), ("Nudity", "nudity"),
+                           ("Violence", "violence")):
+            self.assertEqual(vidangel.ROOT_MAP.get(title), cat)
+        self.assertNotIn("Kissing", vidangel.ROOT_MAP)
+        self.assertNotIn("Credits & Extras", vidangel.ROOT_MAP)
+
     def test_extract_tags_maps_and_sorts(self):
         tags = vidangel.extract_tags(PREVIEW)
         self.assertEqual([t["start"] for t in tags], [50.0, 70.0, 100.0])

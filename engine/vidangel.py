@@ -51,6 +51,24 @@ ROOT_MAP = {
     "Language": "language",
     "Nudity": "nudity",
     "Violence": "violence",
+    # 2026-12-26: LIVE previews list second-tier titles, not the fixture names above. Saw
+    # (preview 40714) and Gladiator both return Profanity, Blasphemy, Sexual Reference, Sex,
+    # Nudity & Immodesty, Gore, Graphic/Non-graphic Violence and Medical & Body Process, with
+    # no "Language"/"Nudity"/"Violence" node anywhere — every tag fell through to unmapped
+    # (257/257 on Saw), so the step showed "matched" with zero seeds for every film. The old
+    # keys stay: test fixtures and older caches use them. Kissing and Credits & Extras are
+    # deliberately left unmapped: a kiss is content with no word and no wound, and credits
+    # are not the film.
+    "Profanity": "language",
+    "Blasphemy": "language",
+    "Racial & Bigoted Slurs": "language",
+    "Sexual Reference": "language",
+    "Sex": "nudity",
+    "Nudity & Immodesty": "nudity",
+    "Graphic Violence": "violence",
+    "Non-graphic Violence": "violence",
+    "Gore": "violence",
+    "Medical & Body Process": "violence",
 }
 UNMAPPED = "unmapped"  # leaves under no root at all: the anonymous-tree gap (Babe leaves 13, 26;
 #                      Drive leaves 74, 13). Generic label; the scan is the source of truth there.
@@ -165,11 +183,16 @@ def slug_candidates(index, title):
 
 def root_of(category_id, categories):
     """PURE. Leaf -> top-level category id (the 9 roots), or the id itself if it is already a
-    root. Cycle-safe: an anonymous-tree leaf can point nowhere (Drive leaves 74, 13)."""
+    root. Cycle-safe: an anonymous-tree leaf can point nowhere (Drive leaves 74, 13).
+    2026-12-26: walk UP via child_ids membership even when the leaf's own id is not listed as
+    a category — live previews carry root nodes whose child_ids name leaves that have no entry
+    of their own (Saw: 255 of 257 tag leaf ids absent from the categories list). The old entry
+    guard returned the leaf id itself for those, so root_of never resolved them and every tag
+    fell to unmapped."""
     by_id = {c.get("id"): c for c in categories or []}
     cid = category_id
     seen = set()
-    while cid in by_id and cid not in seen:
+    while cid not in seen:
         seen.add(cid)
         parent = None
         for c in by_id.values():
