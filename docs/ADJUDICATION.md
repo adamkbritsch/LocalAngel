@@ -243,6 +243,41 @@ are the only thing that can find them. So after the visual and language queue:
 The transcript is machine-made. If a line is garbled or implausible, do not mute what may not have
 been said; list it instead.
 
+## Completing a film from VidAngel's timestamps
+
+The queue only knows what the detector found. VidAngel's tags are a second, independent record of
+the same film, and where VidAngel saw something the scan did not, nothing else will ever cover it —
+this is the one source of moments that arrive by no other route. The job is measurable: every
+language, nudity and violence row of `get_vidangel_timeline` `covered: true`, and `queue_status`
+reporting nothing pending. How:
+
+1. Read `fit` before the rows. `scale` and `offset` are what turn VidAngel seconds into local
+   seconds; `confidence` and `unreliable` say whether that conversion is trustworthy. A row whose
+   local time falls inside `fit.unreliable` is an approximation from a runtime-only scale, not a
+   fact. A low-confidence fit still justifies filling a gap — say so in your report.
+2. A row `covered: false` in language, nudity or violence is a gap: a region VidAngel saw that the
+   scan did not. Fill each with `add_span` at the row's `local_start`..`local_end`, the row's
+   category and leaf, and a decision the category accepts (language: `mute` unless the word list
+   says otherwise; nudity or violence: `black_box`, unless the region is unlocalisable or nearly
+   frame-wide, then `blackout`). The reason must name the tag — "VidAngel nudity 'Rear',
+   12:03–12:08, no local moment there" — because `add_span` refuses a span without one.
+3. Timeline rows are RAW spans: no padding, unlike the moments the seed step creates. Widen a span
+   slightly when you are not sure it fully covers the region — an oversized box was designed for
+   (the asymmetry at the top of this document); an under-sized one can leave the region half visible.
+4. `covered: true` is a pointer, not a verdict. It means a local moment of the same category
+   already overlaps the tag; that moment still needs its own adjudication from the queue like any
+   other.
+5. `unmapped` rows — and rows whose `local_start`/`local_end` is null — are not gaps to fill
+   blindly: there is no category to place them in. If the fit is reliable around them you may
+   convert the VidAngel seconds yourself (`start × scale + offset`, clamped to the film) and add a
+   span in the category you judge correct, saying why. Otherwise list them in your report.
+6. `delete_span` undoes one span YOU added (a `man####` id). Detected moments are never deleted by
+   it; disagreeing with one is `record_decision`'s `doesnt_count`.
+7. Re-run `get_vidangel_timeline` and `queue_status`. Done means no `covered: false` row in a
+   seedable category remains and nothing is pending.
+
+A film with no VidAngel match is not behind: the queue and the transcript are the whole job there.
+
 ## Working a queue
 
 1. `list_films`, pick the film with pending moments.
@@ -256,8 +291,11 @@ been said; list it instead.
    pending.
 6. Read the whole transcript for innuendo (above), mute what you find, then `mark_transcript_read`
    with a summary of what you muted and what you found ambiguous.
-7. Report back: how many you decided, how they broke down, every mute you made from the transcript,
-   and **every moment you left `unsure` and every line you thought ambiguous, with why**. That list is
+7. If the film has a VidAngel match, complete it from the timestamps (section above), then re-run
+   `get_vidangel_timeline` and `queue_status` to confirm nothing is left.
+8. Report back: how many you decided, how they broke down, every mute you made from the transcript,
+   the gaps you filled from VidAngel and every row you could not place, and **every moment you left
+   `unsure` and every line you thought ambiguous, with why**. That list is
    the handover to a human and it is the most important thing you produce.
 
 Do not batch-guess. Do not decide a moment you did not look at. Do not mark something
