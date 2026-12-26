@@ -1,0 +1,209 @@
+# VidAngel update — plan, risks, open questions
+
+Status: DRAFT, pending Adam. Written 2026-12-25 by the local pane, deepened the same day with a
+codebase integration map (Explore agent) and further API probes. Nothing here is built.
+
+## What this update is
+
+Adam's direction, 2026-12-25: Expurgate becomes a VidAngel-style filter over OUR files, not a
+covering filter. Three changes:
+
+1. **Cuts replace covers.** Offending segments are skipped out of the output instead of being
+   masked with tracked black rectangles. (VidAngel's own model: it serves a stream with the
+   segments removed; nothing is covered.)
+2. **All tracks mute instead of per-speaker.** Diarization and speaker identity leave the
+   delivery path. Only *when* matters, never *who*.
+3. **VidAngel's timestamps seed the scan.** We fetch its per-second tag timeline for a film at no
+   cost (no subscription, no auth — verified), align it to the local file, and use it as a
+   starting map that Expurgate's own detectors confirm or correct.
+
+The result is "a copy of VidAngel's master built from our own files", simplified: the tracked
+rectangle renderer, the mask pipeline and per-speaker muting are no longer the product.
+
+## What the research established (2026-12-25, unauthenticated, verified)
+
+Chain, all plain GETs on `https://api.vidangel.com/api/`, curl `-sL -A 'Mozilla/5.0'`:
+
+1. `content/v2/works/?query=<title>` — search. Returns id, slug, title, year, runtime,
+   mpaa_rating, tag_count, season_count, subtitles. NO IMDB/TMDB ids — matching is by
+   title+year+runtime and nothing stronger.
+2. `filtering/filter-summary/?catalog_item_id=<id>` — returns `tag_set_id` plus counts
+   (`f_words`, `profanity`, `blasphemy`, `sex_nudity_minutes`, `extreme_violence_minutes`).
+3. `bff/filter-preview/<tag_set_id>/` — THE timeline: `runtime` plus every tag as
+   `{id, category_id, type: audio|audiovisual, start_approx, end_approx}` in seconds, plus a
+   `categories[]` with `child_ids`. Babe: 75 tags; BB S1E1: 133 tags. No rate limit observed
+   (40 rapid GETs, all 200).
+
+TV: `content/v2/shows/<show_id>/` embeds `seasons[].episodes[]` (id, runtime, tag_count);
+same steps 2-3 per episode. BB S1E1: episode id 300933, runtime 2940 s, summary tag_set 48020
+(f_words 11, profanity 43, blasphemy 20, sex_nudity_minutes 3.58, extreme_violence_minutes 0.17).
+
+Known facts that shape the design:
+
+- **Tags carry NO word text** — only category and timing. VidAngel says when and how-bad, never
+  which word. Expurgate's ASR still supplies the words for the review UI.
+- All timings are `*_approx`, calibrated to VidAngel's **streaming master**, not the catalog
+  runtime (Babe: preview 5564 s vs catalog 5520 s, ~0.8% drift). They are seeds, never exact.
+- The anonymous tree is **provably incomplete**: Babe's tags use category leaves 13 and 26 which
+  appear in NO `child_ids` list in the same preview's `categories[]`. `bff/tag-sets/<id>/` and
+  `bff/default-filters/` both re-confirmed **401 anonymous** (2026-12-25). Category ids are
+  title-independent, so ONE free-account login can dump the labeled tree once and we cache it;
+  everything after runs unauthenticated. Without the dump, unknown leaves get a generic label.
+- The `bff/` endpoints are undocumented internal API. They can change or start requiring auth
+  without notice.
+- Accuracy against VidAngel's own stream is unmeasurable from outside (no subscription, no
+  published metrics). Dialogue categories are likely strongest; visual boundaries are scene-level.
+
+## Accuracy reality check — what caps the 98% question
+
+From `README.md` (2026-12-25 re-read): nudity works and is calibrated (budget-first posture trades
+recall for a short queue); language works; **violence and sexual-content-without-nudity have no
+trained probes** (`docs/VIOLENCE.md`). So:
+
+- End-to-end boundary accuracy for violence/sex-without-nudity is not measurable yet — there is
+  nothing on the local side to correct VidAngel with.
+- Silver lining: for violence, VidAngel's tags may become the PRIMARY signal rather than a seed,
+  since the local probe does not exist (`docs/VIOLENCE.md`'s cold-start circle needs a proposer;
+  VidAngel's timeline is exactly that — it tells pass 1 which frames to look at instead of mining
+  red frames, which measured 0/36 gore hits). That inverts the usual trust order for one category
+  and is the strongest reason to do this update beyond simplification.
+- "98%" is achievable as *seeds that are right about which segments exist* for language; it is not
+  achievable today as exact cut boundaries for the untrained categories.
+
+## The alignment tracker (Adam's model, 2026-12-25)
+
+The film body is the same content on both sides, so mismatch is uniform: one scale factor
+(runtime ratio) plus one offset. The ENDS are unpredictable — studio logos/full-screen intros on
+one master but not the other, credit and post-credit lengths that differ by edition.
+
+Design: affine alignment.
+
+1. Scale VidAngel time by local/preview runtime ratio.
+2. Anchor points: VidAngel tag boundaries that Expurgate's own scan independently finds near the
+   scaled position. Least-squares fit over anchors -> offset (+ optionally refine scale).
+3. Flag a zone at each end (outside the anchor span) UNRELIABLE: those segments are verified by
+   Expurgate's scan, not by the mapping.
+4. Cut boundaries get handle padding (cuts are less forgiving than masks: a mask 3 s too big is
+   invisible; a cut 3 s too big eats dialogue or a reaction shot).
+
+Weakness, stated plainly: VidAngel gives sparse anchors — no video, no transcript, only tag
+timestamps. Language gives many tight anchors; visually sparse titles lean mostly on the runtime
+ratio. Films whose tags are few and whose cuts differ get a low confidence score and a bigger
+unreliable zone. The score must be visible in review, not hidden.
+
+Greenfield confirmed: `engine/timing.py` is pure frame/rational arithmetic only (`parse_rate`,
+`pts_to_frame`, `frame_to_pts`, `seconds_to_frames`...) with NO offset/scale/drift machinery
+anywhere in the repo. Nearest prior art is ASR start-anchored alignment (`asr.py:257`, DTW). The
+new module reuses timing.py conversions and adds the map on top.
+
+## Where it lands in the code (integration map, 2026-12-25)
+
+Verified against the repo by a read-only pass; line numbers as of `a432dd1`.
+
+**Segment model** — one JSON per film at `~/.expurgate/maps/<fingerprint>.json`
+(`segmap.py:405` path builder, `:410` atomic save; `adjudicate.py:59`). A moment
+(`segmap.py:86`, canonical shape `:119`) is `{id, category, label, start_frame/end_frame,
+shot_id, severity, confidence, bucket, sources, coarse_boxes, decision, decision_source,
+tracks}`; decisions are the fixed set at `segmap.py:40`. **New decision values for cut mode
+(mute-everything, cut, cut+mask) extend that set — review flow follows automatically.**
+
+**VidAngel fetcher** — new `engine/vidangel.py`. No HTTP framework exists to reuse: house style
+is stdlib `urllib.request` (`cast.py:149-177`, `visionary.py:43-60`, `adjudicate.py:420`), so
+urllib + json only, no new `engine-site` deps. Cache precedent is `cast.cache_thumbs`
+(`cast.py:167`); no external-API cache framework exists — build one under
+`~/.expurgate/vidangel/` with `.part`+`os.replace` publishes like everything else.
+
+**Alignment** — new `engine/align.py`, PURE fit functions per house rules, converting through
+timing.py. Attach point: pass1 after moments exist (seeds review + pass2), and it also feeds
+VIOLENCE.md's cold-start by proposing violent frames from VidAngel spans.
+
+**Cut render** — the big one. Pass 2 (`pass2.py:597 run()`) today: load+gate map -> probe/
+fingerprint/DV checks -> audio preflight -> RPU extract -> keyframe scan -> `build_tracks`
+(`:265`) -> `mask_spans` (`:359`) -> `plan_render` (`:392`) producing [("copy"|"encode", a, b)]
+-> per-segment copy/encode (`:504`, `render.py:107`) -> byte-concat (`:581`) -> paired-mute audio
+-> mux (`render.py:227`) -> verify. Key structural fact: **a cut breaks copy-span contiguity, so
+every segment between two cuts must re-encode — no packet copy across a cut.** `plan_render`'s
+copy/encode planner is the piece to fork; the cut step slots between `mask_spans`/`build_tracks`
+(~`pass2.py:865-875`) and `plan_render`, replacing the video-stage input. Cost implication: cut
+mode is a full re-encode of the film, always — measure in V3, do not estimate.
+
+**All-track mute** — today ONE E-AC3 640k track, decided at `render.py:45` +
+`build_audio_command` (`render.py:186-225`, `-c:a eac3` at `:223`), track picked by
+`probe.pick_english_audio` (`probe.py:190`). Per-speaker mutes build
+`channel_mutes {channel:[(lo_s,hi_s)]}` at `pass2.py:~884-925` via
+`channels.build_channel_mute_filter` (`channels.py:135`); whole-track
+`volume=enable=between()` fallback at `render.py:210-215`. Muting all tracks = drop
+`channel_mutes`, pass spans to the fallback, re-encode every track. **Mute spans are in seconds
+and assume uncut video (`pass2.py mute_spans:134`, `paired_mute_spans:107`) — cut mode must
+remap them onto the cut timeline; forgetting this mutes the wrong seconds.**
+
+**Review flow** — `POST /api/decision` (`dashboard/server.py:1067`) -> `apply_decision`
+(`server.py:924`) writes `decision`+`decision_source` into the segmap; MCP `adjudicate.record`
+posts there (`adjudicate.py:467`). Cut-vs-mask approval diverges at the new decision values and
+at `approved_visual` (`pass2.py:79`) vs `approved_mutes` (`pass2.py:91`). Worklist
+(`worklist.py:122`) drives runners unchanged.
+
+**Tests at risk** (all in `engine/`, all must stay green; cut mode adds new ones):
+`test_render.py`, `test_tracks.py`, `test_segmap.py`, `test_timing.py`, `test_pass2.py`,
+`test_masks.py`, `test_channels.py`, `test_worklist.py`, `test_adjudicate.py`,
+`dashboard/test_server.py`. Engine edits need `bash macapp/build.sh` (must print `built:`).
+
+**Gates** — "never ship a failing gate" now applies to a file whose runtime CHANGED: frame-count
+and audio-length gates must compare against the cut timeline's expected duration, and the verify
+stage must know the cut list. This is a real rework of `pass2.py`'s verification, not a detail.
+
+## Build order
+
+| Phase | Deliverable | Gate |
+|---|---|---|
+| V0 | **Calibration experiment**: one owned film already scanned by Expurgate; fetch its VidAngel timeline, align, count per-category agreement and boundary error. No product code — a script, not a module. | Real numbers decide whether V1+ is worth it. Answers "how accurate" with data, not estimates. |
+| V1 | `engine/vidangel.py`: fetch chain + on-disk cache under `~/.expurgate/vidangel/` + one-time label-tree dump (free account) + title/year/runtime matcher with confidence score. Stdlib urllib/json only. | Unit-tested; matcher picks the right work for a fixture set. |
+| V2 | `engine/align.py`: affine fit, anchor detection against pass-1 results, unreliable zones, per-category confidence. PURE decision functions. | V0's film reproduces the measured alignment; sparse-anchor and cut-mismatch cases degrade loudly. |
+| V3 | Cut render: fork the copy/encode planner, cut-list generation between `mask_spans` and `plan_render`, all-track mute via the `volume=enable` fallback, mute-span remap onto cut timeline, gates recomputed for the cut runtime. | A cut file passes every gate with a real 4K source; full-re-encode cost measured. |
+| V4 | Review UI: approve/reject SEGMENTS (cut decisions), alignment confidence + unreliable zones visible. Per-speaker controls and mask review leave the default path. | Adam can review a film end to end. |
+| V5 | Measure a real batch; replace every estimate in this doc with a measurement. | — |
+
+V0 first, always. If V0 shows VidAngel agreement below seed quality for the categories Expurgate
+already trusts, the whole update shrinks to "language seeds + violence proposer".
+
+## Hard-rule collisions — decide before V3
+
+- **Audio**: today the filtered edition ships ONE E-AC3 640k track ("a mute forces an audio
+  re-encode and Atmos survives none", `PLAN.md` settled list). Muting ALL tracks means
+  re-encoding every audio track in the file. Either the all-tracks promise expands to "all tracks
+  re-encoded, Atmos included (probably lost per-track)", or it doesn't survive contact with the
+  settled decision. Adam's call.
+- **Masks stay or go**: masks are still the only working localisation for nudity, and a cut can't
+  fix mid-shot nudity without amputating. Recommend keeping the mask renderer as the FALLBACK for
+  segments that cannot be cut cleanly, rather than deleting it. Mask mode off by default, cut mode
+  on.
+- **Titles VidAngel doesn't have**: full Expurgate scan, as today. VidAngel is an accelerator for
+  matched titles, never a dependency. The pipeline must not fail when the fetch chain is down or
+  gated.
+
+## Risks, highest first
+
+1. **Cut render is a full re-encode.** No packet copy across a cut means the cheap "copy the
+   untouched parts" path mostly dies. Measure in V3 before committing to cut-by-default.
+2. **API fragility.** `bff/` endpoints are internal. Mitigation: cache everything fetched
+   (`~/.expurgate/vidangel/`), degrade to scan-only when the chain fails, and keep the label-tree
+   dump so a re-auth is the only recovery needed if gating returns.
+3. **Cut mismatch.** Theatrical vs extended cuts can be minutes off and no affine map fixes that.
+   Runtime agreement is the first matcher filter; residual mismatch shows up as a low V2
+   confidence score.
+4. **Sparse anchors on visual categories.** Language anchors are plentiful; nudity/violence tags
+   are few and coarse (Babe: 75 tags over 92 min). Alignment confidence must be per-category, not
+   global.
+5. **Mute-span remap bugs.** Existing mute spans assume uncut video; a cut timeline shifts every
+   span after the first cut. Silent-wrong-second risk — needs a test that fails on the shift.
+6. **VidAngel data quality is unknown.** V0 exists precisely for this. If its dialogue timings are
+   sloppy even against its own stream, seeds get weaker and review gets longer.
+
+## Open questions (Adam)
+
+- Atmos / multi-track: re-encode all tracks (Atmos likely lost) or keep one-track editions?
+- Keep the mask renderer as fallback (recommended) or delete it outright for the simplification?
+- The one-time label-tree dump needs a VidAngel login — free account, whose credentials, and where
+  does the dump get stored so it survives an API change?
+- Does "muting" for language become "muting" for blasphemy too, or does Blasphemy get cut like
+  violence?
