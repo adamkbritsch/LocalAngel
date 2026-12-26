@@ -17,6 +17,8 @@ Two halves:
 import threading
 import time
 
+import eta
+
 # (key, title, pass). The order is the order a film goes through them.
 STEPS = (
     ("download", "Download", 1),
@@ -103,7 +105,7 @@ def begin(p, key, now, total=None, unit=None):
         if s["pass"] == target["pass"] and s["status"] == "running":
             _close(s, now)
     target.update({"status": "running", "started": now, "done": 0})
-    for k in ("finished", "seconds", "eta_seconds", "detail", "reused"):
+    for k in ("finished", "seconds", "eta_seconds", "detail", "reused", "eta_bank"):
         target.pop(k, None)
     if total is not None:
         target["total"] = total
@@ -115,17 +117,27 @@ def begin(p, key, now, total=None, unit=None):
 
 
 def tick(p, key, done, total, now, unit=None):
-    """Mutates. Progress inside `key` (begun if it was not), with a remaining-time estimate from the
-    rate so far."""
+    """Mutates. Progress inside `key` (begun if it was not), with a remaining-time estimate from
+    the step's own rate bank (eta.py, Visionary's model, ported 2026-12-26). Until the bank has
+    two minutes of moving evidence the naive `elapsed * left / done` stands in, so every step
+    shows an ETA from its first report and the model takes over when it means something."""
     s = _step(p, key)
     if s["status"] != "running":
         begin(p, key, now)
     s["done"], s["total"] = int(done), int(total) if total else None
     if unit:
         s["unit"] = unit
+    bank = s.get("eta_bank")
+    if bank is None:
+        bank = eta.new_bank()
+        s["eta_bank"] = bank
+    eta.feed(bank, done, float(now))
     started = s["started"] if s.get("started") is not None else now
     elapsed = max(0.0, float(now) - float(started))
-    if done and total and elapsed > 1.0:
+    model_eta = eta.eta_seconds(bank, done, total)
+    if model_eta is not None:
+        s["eta_seconds"] = round(model_eta, 1)
+    elif done and total and elapsed > 1.0:
         s["eta_seconds"] = round(elapsed * (float(total) - float(done)) / float(done), 1)
     p["waiting"] = None
     p["updated"] = now
@@ -250,6 +262,9 @@ def view(p, sm=None, transcript_pending=False):
            "waiting": (p or {}).get("waiting"), "error": (p or {}).get("error"),
            "updated": (p or {}).get("updated")}
     for s in out["steps"]:
+        # The rate bank is engine-side working state (eta.py): the app draws the ETA it produced,
+        # not the samples it was produced from, so it never crosses into the app's record.
+        s.pop("eta_bank", None)
         if s["key"] == "review":
             s.update(review_step(sm, transcript_pending))
     return out
