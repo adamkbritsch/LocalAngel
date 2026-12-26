@@ -26,7 +26,13 @@ Chain, all plain GETs on `https://api.vidangel.com/api/`, curl `-sL -A 'Mozilla/
 
 1. `content/v2/works/?query=<title>` — search. Returns id, slug, title, year, runtime,
    mpaa_rating, tag_count, season_count, subtitles. NO IMDB/TMDB ids — matching is by
-   title+year+runtime and nothing stronger.
+   title+year+runtime and nothing stronger. **The search index is INCOMPLETE**: Drive (2011)
+   and Nomadland are absent from it entirely. Fallbacks proven 2026-12-25: the vidangel.com
+   sitemap lists 3453 movie slugs, and the type-specific endpoint
+   `content/v2/movies/?slug=<slug>` resolves a slug to the work record (Drive: id 1249) —
+   found by network-capturing the site app. The generic `works/?slug=` does NOT filter;
+   every other param guess (title, q, search, term, slugs, work_slug...) returns the
+   unfiltered recent list.
 2. `filtering/filter-summary/?catalog_item_id=<id>` — returns `tag_set_id` plus counts
    (`f_words`, `profanity`, `blasphemy`, `sex_nudity_minutes`, `extreme_violence_minutes`).
 3. `bff/filter-preview/<tag_set_id>/` — THE timeline: `runtime` plus every tag as
@@ -53,6 +59,86 @@ Known facts that shape the design:
   without notice.
 - Accuracy against VidAngel's own stream is unmeasurable from outside (no subscription, no
   published metrics). Dialogue categories are likely strongest; visual boundaries are scene-level.
+
+## V0 results — Drive (2011), measured 2026-12-25
+
+The gate experiment, run as a throwaway script (`/tmp/va_drive/v0.py`, not product code) against
+the only owned+scanned film. Data: work id 1249, tag_set 40613, 85 tags, preview runtime 6028 s
+vs local 6034.5 s (144683 frames @ 23.976). 82/85 tags mapped to top-level categories; 3 tags
+(leaves 74 and 13) sit under no root — the anonymous-tree gap, live-confirmed again. Category
+correspondence used: language <- Profanity+Blasphemy+Slurs+Sexual Reference; nudity <- Sex+
+Nudity & Immodesty; violence <- Graphic+Non-graphic Violence. Local side: 49 pending language
+moments (unadjudicated), 3 curated truth regions (nudity) + 29 (violence) merged with surviving
+segmap spans.
+
+Method: scale = runtime ratio (1.001076), then grid-search a constant offset per category by
+maximising tag/span overlap; score matched pairs at a 10 s center tolerance.
+
+**All three categories independently pick the same offset (9.0-11.0 s), and one global offset
+(~10.5 s) scores as well as any per-category fit.** The affine model holds on a real film.
+
+At the global fit:
+
+| Category | VA tags matched | Local spans covered | Median boundary err (start/end) | Max center err |
+|---|---|---|---|---|
+| language | 47/50 | 45/48 | ~1.1 s / ~1.1 s | 6.9 s |
+| nudity | 3/5 | 3/3 | ~1.3 s / ~2.8 s | 2.4 s |
+| violence | 17/25 | 20/29 | ~1.9 s / ~2.8 s | 7.8 s |
+
+Reading:
+
+- **Gate PASSED for the trusted categories.** Language agreement (94% tag match, 94% local
+  coverage, ~1 s boundaries) is at least seed quality; nudity covers every local span. The
+  update does NOT shrink to "language seeds + violence proposer".
+- Offset 0 (runtime ratio only) is measurably worse (language match drops 47->42, center errors
+  ~3x) — the anchor fit is load-bearing, confirming V2's least-squares design.
+- **Violence recall is the honest gap**: VidAngel covers only 20/29 local spans (69%). It works
+  as the VIOLENCE.md cold-start PROPOSER (points pass 1 at frames) but must not be the sole
+  source; Expurgate's own scan still runs. The 3 unmatched nudity VA tags are either VA
+  over-tagging or spans the curated truth rejected — one film cannot tell which.
+- Caveats: one film; local language moments are pending (never adjudicated), so "agreement"
+  is against lexicon-derived timing; truth regions are claude-provenance, not Adam-approved.
+  Boundaries are seconds, not frames — cut-mode handle padding absorbs this.
+
+## V0 results — Drive (2011), measured 2026-12-25
+
+The gate experiment, run as a throwaway script (`/tmp/va_drive/v0.py`, not product code) against
+the only owned+scanned film. Data: work id 1249, tag_set 40613, 85 tags, preview runtime 6028 s
+vs local 6034.5 s (144683 frames @ 23.976). 82/85 tags mapped to top-level categories; 3 tags
+(leaves 74 and 13) sit under no root — the anonymous-tree gap, live-confirmed again. Category
+correspondence used: language <- Profanity+Blasphemy+Slurs+Sexual Reference; nudity <- Sex+
+Nudity & Immodesty; violence <- Graphic+Non-graphic Violence. Local side: 49 pending language
+moments (unadjudicated), 3 curated truth regions (nudity) + 29 (violence) merged with surviving
+segmap spans.
+
+Method: scale = runtime ratio (1.001076), then grid-search a constant offset per category by
+maximising tag/span overlap; score matched pairs at a 10 s center tolerance.
+
+**All three categories independently pick the same offset (9.0-11.0 s), and one global offset
+(~10.5 s) scores as well as any per-category fit.** The affine model holds on a real film.
+
+At the global fit:
+
+| Category | VA tags matched | Local spans covered | Median boundary err (start/end) | Max center err |
+|---|---|---|---|---|
+| language | 47/50 | 45/48 | ~1.1 s / ~1.1 s | 6.9 s |
+| nudity | 3/5 | 3/3 | ~1.3 s / ~2.8 s | 2.4 s |
+| violence | 17/25 | 20/29 | ~1.9 s / ~2.8 s | 7.8 s |
+
+Reading:
+
+- **Gate PASSED for the trusted categories.** Language agreement (94% tag match, 94% local
+  coverage, ~1 s boundaries) is at least seed quality; nudity covers every local span. The
+  update does NOT shrink to "language seeds + violence proposer".
+- Offset 0 (runtime ratio only) is measurably worse (language match drops 47->42, center errors
+  ~3x) — the anchor fit is load-bearing, confirming V2's least-squares design.
+- **Violence recall is the honest gap**: VidAngel covers only 20/29 local spans (69%). It works
+  as the VIOLENCE.md cold-start PROPOSER (points pass 1 at frames) but must not be the sole
+  source; Expurgate's own scan still runs. The 3 unmatched nudity VA tags are either VA
+  over-tagging or spans the curated truth rejected — one film cannot tell which.
+- Caveats: one film; local language moments are pending (never adjudicated), so "agreement"
+  is against lexicon-derived timing; truth regions are claude-provenance, not Adam-approved.
+  Boundaries are seconds, not frames — cut-mode handle padding absorbs this.
 
 ## Accuracy reality check — what caps the 98% question
 
