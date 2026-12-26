@@ -36,6 +36,14 @@ DEFAULT_CACHE = os.path.expanduser("~/.expurgate/vidangel")
 # Matcher floor. Below this, the film gets a full scan and no seeds.
 MIN_SCORE = 0.60
 
+# Shows get a lower floor, and only as a second pass (2026-12-26): a show's year on VidAngel is
+# the SERIES' year (BB 2008), while most local libraries are yearless at the show level, so a
+# title-exact match scores 0.50 — below the movie floor, where "title exact" alone is already a
+# confident match. Retrying with min_score=SHOW_MIN_SCORE and year=None lets ONLY the exact
+# title through (title partial 0.30 < 0.50 still fails), so a same-name movie or wrong year can
+# never steal a show.
+SHOW_MIN_SCORE = 0.50
+
 # V0's measured correspondence (docs/VIDANGEL.md "V0 results"): VidAngel top-level titles ->
 # Expurgate categories. Keyed by the ROOT title string, so VidAngel renaming a leaf is
 # survivable; only a renamed ROOT costs a mapping.
@@ -202,6 +210,73 @@ def extract_tags(preview):
     return out
 
 
+def find_episode(detail, season, episode):
+    """PURE. A show record (content/v2/shows/<id>/) + (season, episode) -> the matching episode
+    dict, or None. `episode` may be "S03E07" (the parsed local key) or a bare number; its
+    season wins over the `season` argument when both are given. An episode dict's OWN
+    season_number is absent on some records, so the PARENT season's `number` is the fallback.
+    Returns (episode_dict, None) when found, else None — the caller turns it into a reason."""
+    if not isinstance(detail, dict):
+        return None
+    want_season = want_ep = None
+    m = re.search(r"[sS](\d{1,3})[eE](\d{1,3})|(?:^|\s|-)(\d{1,2})x(\d{1,3})(?:\s|$)",
+                  str(episode or ""))
+    if m:
+        want_season, want_ep = m.groups()[:2]
+        if want_ep is None:
+            # '9x01' convention: its numbers land in groups 3-4, and [:2] alone would drop
+            # them — the episode number would go unfiltered (caught writing these tests,
+            # 2026-12-26).
+            want_season, want_ep = m.groups()[2:4]
+    else:
+        want_ep = str(episode) if episode not in (None, "") else None
+    if want_ep is not None:
+        try:
+            want_ep = int(want_ep)
+        except (TypeError, ValueError):
+            want_ep = None
+    if want_season is not None:
+        try:
+            want_season = int(want_season)
+        except (TypeError, ValueError):
+            want_season = None
+    elif season not in (None, ""):
+        try:
+            want_season = int(season)
+        except (TypeError, ValueError):
+            want_season = None
+    for s in detail.get("seasons") or []:
+        if not isinstance(s, dict):
+            continue
+        try:
+            snum = int(s.get("number"))
+        except (TypeError, ValueError):
+            snum = None
+        if want_season is not None and snum is not None and snum != want_season:
+            continue
+        for ep in s.get("episodes") or []:
+            if not isinstance(ep, dict):
+                continue
+            ep_season = ep.get("season_number", snum)
+            try:
+                ep_num = int(ep.get("episode_number"))
+            except (TypeError, ValueError):
+                ep_num = None
+            if want_ep is not None and ep_num != want_ep:
+                continue
+            try:
+                es = int(ep_season) if ep_season is not None else None
+            except (TypeError, ValueError):
+                es = None
+            if want_season is not None and es is not None and es != want_season:
+                continue
+            return ep
+        if want_season is not None and snum == want_season:
+            # The right season answered and had no matching episode number in it.
+            return None
+    return None
+
+
 def cache_path(cache_dir, key):
     """PURE. Where a fetched response is cached. Key-named so the same tag_set is fetched
     once however it was requested."""
@@ -228,6 +303,13 @@ def url_summary(catalog_item_id):
 def url_preview(tag_set_id):
     """PURE. Step 4 of the chain."""
     return BASE + "bff/filter-preview/%s/" % urllib.parse.quote(str(tag_set_id))
+
+
+def url_show(show_id):
+    """PURE. The show record: seasons[] with their episodes[] (verified live 2026-12-26 — BB
+    655396 carries 11 season objects). The works SEARCH index returns show rows too (with
+    season_count), so this is step 2 of the SHOW chain, not its entry point."""
+    return BASE + "content/v2/shows/%s/" % urllib.parse.quote(str(show_id))
 
 
 def parse_sitemap(xml_text):
@@ -342,6 +424,16 @@ def filter_preview(tag_set_id, cache_dir=DEFAULT_CACHE, refresh=False, timeout=T
         return None
 
 
+def show_detail(show_id, cache_dir=DEFAULT_CACHE, refresh=False, timeout=TIMEOUT):
+    """The show record (seasons[] -> episodes[]), cached like everything else. None when the
+    show cannot be read."""
+    try:
+        d = get_json(url_show(show_id), cache_dir, "show-%s" % show_id, refresh, timeout)
+        return d if isinstance(d, dict) else None
+    except Exception:
+        return None
+
+
 def timeline_for(local_title, local_year, local_runtime_s, cache_dir=DEFAULT_CACHE,
                  refresh=False, timeout=TIMEOUT):
     """(timeline, None) or (None, reason). NEVER raises: a dead chain means scan-only, not a
@@ -382,3 +474,68 @@ def timeline_for(local_title, local_year, local_runtime_s, cache_dir=DEFAULT_CAC
         "preview": preview,
         "tags": extract_tags(preview),
     }, None
+
+
+def timeline_for_episode(local_title, local_year, season, episode, cache_dir=DEFAULT_CACHE,
+                         refresh=False, timeout=TIMEOUT):
+    """(timeline, None) or (None, reason). NEVER raises — the episode sibling of timeline_for
+    (2026-12-26, the Visionary-port task: TV shows get the same timeline as movies).
+
+    The chain differs from the movie's in three places, all from the live API (verified
+    2026-12-26 on Breaking Bad, show 655396, S1E1 -> 300933):
+      - works search FIRST, and only works with a truthy season_count are candidates — a
+        movie sharing the show's name (there are several) would otherwise win on title alone;
+      - the local runtime is NOT used for matching (shows carry runtime 0, and a season's
+        episodes vary); the episode's OWN runtime comes back in the timeline instead, so the
+        fit is per-episode;
+      - the tag chain runs on the EPISODE's catalog id (filter-summary accepts it), not the
+        show's, because tags are per episode.
+    Matching: title exact + year exact 0.75 (year None -> title exact alone hits SHOW_MIN_SCORE
+    on the second pass). The timeline shape extends timeline_for's with show/season/episode/
+    episode_id/episode_title/episode_runtime."""
+    if not normalize_title(local_title):
+        return None, "no title"
+    candidates = [w for w in search_works(local_title, cache_dir, refresh, timeout)
+                  if isinstance(w, dict) and w.get("season_count")]
+    if not candidates:
+        return None, "no VidAngel show matched %r (search returned no show)" % local_title
+    show, score, reason = pick_work(candidates, local_title, local_year, None)
+    if show is None:
+        # Yearless local show: only an exact title can clear the lower floor (a partial title
+        # scores 0.30 < 0.50 even with year None).
+        show, score, reason = pick_work(candidates, local_title, None, None,
+                                        min_score=SHOW_MIN_SCORE)
+    if show is None:
+        return None, "no VidAngel show matched %r (%s, best score %.2f)" % (
+            local_title, reason, score)
+    show_id = show.get("id")
+    detail = show_detail(show_id, cache_dir, refresh, timeout)
+    ep = find_episode(detail, season, episode)
+    if not ep:
+        return None, "show %s matched but season %s episode %s not found" % (
+            show_id, season, episode)
+    ep_id = ep.get("id")
+    summary = filter_summary(ep_id, cache_dir, refresh, timeout)
+    tag_set_id = (summary or {}).get("tag_set_id")
+    if not tag_set_id:
+        return None, "episode %s matched but filter-summary returned no tag_set_id" % ep_id
+    preview = filter_preview(tag_set_id, cache_dir, refresh, timeout)
+    if not preview or not preview.get("tags"):
+        return None, "tag_set %s returned no tags" % tag_set_id
+    timeline = {
+        "work": show,
+        "work_id": show_id,
+        "tag_set_id": tag_set_id,
+        "match_score": score,
+        "match_reason": reason,
+        "summary": summary or {},
+        "preview": preview,
+        "tags": extract_tags(preview),
+        "show": show.get("title"),
+        "season": season,
+        "episode": episode,
+        "episode_id": ep_id,
+        "episode_title": ep.get("title"),
+        "episode_runtime": ep.get("runtime"),
+    }
+    return timeline, None

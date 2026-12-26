@@ -44,6 +44,24 @@ SITEMAP_XML = (
     "</urlset>"
 )
 
+# Show fixtures, trimmed from the live API (verified 2026-12-26: BB is show 655396, S1E1
+# "Pilot" is catalog item 300933 with runtime 2940). Shows carry runtime 0 and a truthy
+# season_count — the two fields that mark a search result as a SHOW rather than a film.
+SHOW_BB = {"id": 655396, "title": "Breaking Bad", "year": 2008, "runtime": 0,
+           "season_count": 5}
+SHOW_MOVIE_NAMESAKE = {"id": 777, "title": "Breaking Bad", "year": 2019, "runtime": 5400}
+SHOW_DETAIL = {
+    "seasons": [
+        {"number": 1, "episodes": [
+            {"id": 300933, "title": "Pilot", "episode_number": 1, "runtime": 2940},
+        ]},
+        {"number": 3, "episodes": [
+            {"id": 300950, "title": "Sunset", "episode_number": 7,
+             "season_number": 3, "runtime": 2820},
+        ]},
+    ]
+}
+
 
 class FakeUrlopen:
     """Replaces vidangel.urllib.request.urlopen. Routes by URL substring; every call is
@@ -169,6 +187,24 @@ class PureTests(unittest.TestCase):
                       vidangel.url_summary(1249))
         self.assertIn("bff/filter-preview/40613/", vidangel.url_preview(40613))
         self.assertIn("content/v2/works/?query=", vidangel.url_search("Drive"))
+        self.assertEqual(vidangel.url_show(655396),
+                         "https://api.vidangel.com/api/content/v2/shows/655396/")
+
+    def test_find_episode(self):
+        # "S03E07" from a parsed local key: the key's season wins over the argument.
+        ep = vidangel.find_episode(SHOW_DETAIL, 1, "S03E07")
+        self.assertEqual(ep["id"], 300950)
+        # The '9x01' convention names the show in the file too; same episode.
+        self.assertEqual(vidangel.find_episode(SHOW_DETAIL, 3, "3x07")["id"], 300950)
+        # A bare number with the season argument: the argument is the only season source.
+        self.assertEqual(vidangel.find_episode(SHOW_DETAIL, 1, "1")["id"], 300933)
+        # The key's season (01) wins over the argument (3): Pilot, not Sunset.
+        self.assertEqual(vidangel.find_episode(SHOW_DETAIL, 3, "S01E01")["id"], 300933)
+        # The right season answered with no matching episode number inside: None (an early
+        # exit — a later season must not be searched for an episode the key already fixed).
+        self.assertIsNone(vidangel.find_episode(SHOW_DETAIL, 1, "S01E03"))
+        self.assertIsNone(vidangel.find_episode(None, 1, "S01E01"))
+        self.assertIsNone(vidangel.find_episode("junk", 1, "S01E01"))
 
     def test_parse_sitemap_empty(self):
         self.assertEqual(vidangel.parse_sitemap(""), [])
@@ -257,6 +293,85 @@ class FetchTests(unittest.TestCase):
 
     def test_timeline_no_title(self):
         tl, err = vidangel.timeline_for("   ", None, None, cache_dir=self.dir)
+        self.assertIsNone(tl)
+        self.assertEqual(err, "no title")
+
+    # ---- the episode chain (timeline_for_episode) --------------------------
+    # Route order matters: "content/v2/shows/" must precede any looser route that could
+    # also match a show-detail URL (FakeUrlopen takes the FIRST substring match).
+
+    def ep_routes(self, summary=None, preview=PREVIEW, results=None):
+        return [("content/v2/shows/", SHOW_DETAIL),
+                ("filter-preview", preview),
+                ("filter-summary", summary if summary is not None
+                 else {"catalog_item_id": 300933, "tag_set_id": 48020}),
+                ("works/", {"count": 1,
+                            "results": results if results is not None else [SHOW_BB]})]
+
+    def test_timeline_for_episode_happy(self):
+        # Title exact 0.50 + year exact 0.25 = 0.75, over MIN_SCORE on the first pass; the
+        # local runtime is deliberately unused (shows carry runtime 0), and the episode's
+        # OWN runtime 2940 comes back on the timeline for the fit.
+        fake, _ = self._stub(self.ep_routes())
+        tl, err = vidangel.timeline_for_episode("Breaking Bad", 2008, 1, "S01E01",
+                                                cache_dir=self.dir)
+        self.assertIsNone(err)
+        self.assertEqual(tl["work_id"], 655396)
+        self.assertEqual(tl["episode_id"], 300933)
+        self.assertEqual(tl["episode_runtime"], 2940)
+        self.assertEqual(tl["season"], 1)
+        self.assertEqual(tl["episode"], "S01E01")
+        self.assertEqual(len(tl["tags"]), 3)
+        # The show-detail GET really ran, and the tag chain ran on the EPISODE's catalog id.
+        self.assertTrue(any("content/v2/shows/655396/" in u for u in fake.calls))
+        self.assertTrue(any("catalog_item_id=300933" in u for u in fake.calls))
+
+    def test_timeline_for_episode_yearless_retry(self):
+        # Year None: title exact alone is 0.50, under MIN_SCORE — the SHOW_MIN_SCORE retry
+        # is what carries it.
+        self._stub(self.ep_routes())
+        tl, err = vidangel.timeline_for_episode("Breaking Bad", None, 1, "S01E01",
+                                                cache_dir=self.dir)
+        self.assertIsNone(err)
+        self.assertEqual(tl["work_id"], 655396)
+
+    def test_timeline_for_episode_movie_namesake_never_matches(self):
+        # A FILM sharing the show's name has no season_count and is filtered out before
+        # scoring — it must not win on title alone (live: several "Breaking Bad" films).
+        self._stub(self.ep_routes(results=[SHOW_MOVIE_NAMESAKE]))
+        tl, err = vidangel.timeline_for_episode("Breaking Bad", 2019, 1, "S01E01",
+                                                cache_dir=self.dir)
+        self.assertIsNone(tl)
+        self.assertIn("search returned no show", err)
+
+    def test_timeline_for_episode_not_found(self):
+        # The show matched but the season/episode is not in it: the reason says so, with
+        # the show id and the key it was looking for.
+        self._stub(self.ep_routes())
+        tl, err = vidangel.timeline_for_episode("Breaking Bad", 2008, 99, "S99E99",
+                                                cache_dir=self.dir)
+        self.assertIsNone(tl)
+        self.assertIn("season 99 episode S99E99 not found", err)
+
+    def test_timeline_for_episode_no_tag_set(self):
+        # summary without a tag_set_id (the tag chain runs on the episode's catalog id).
+        self._stub(self.ep_routes(summary={"catalog_item_id": 300933}))
+        tl, err = vidangel.timeline_for_episode("Breaking Bad", 2008, 1, "S01E01",
+                                                cache_dir=self.dir)
+        self.assertIsNone(tl)
+        self.assertIn("filter-summary returned no tag_set_id", err)
+
+    def test_timeline_for_episode_no_tags(self):
+        self._stub(self.ep_routes(preview={"runtime": 2940, "categories": [], "tags": []}))
+        tl, err = vidangel.timeline_for_episode("Breaking Bad", 2008, 1, "S01E01",
+                                                cache_dir=self.dir)
+        self.assertIsNone(tl)
+        self.assertIn("returned no tags", err)
+
+    def test_timeline_for_episode_no_title(self):
+        # No stub installed: the guard must fire before ANY network call.
+        tl, err = vidangel.timeline_for_episode("   ", None, 1, "S01E01",
+                                                cache_dir=self.dir)
         self.assertIsNone(tl)
         self.assertEqual(err, "no title")
 

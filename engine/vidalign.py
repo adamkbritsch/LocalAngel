@@ -14,6 +14,7 @@ sparse anchors were all survivable outcomes)."""
 import re
 
 import align
+import series
 import timing
 import vidangel
 
@@ -162,32 +163,57 @@ def seed_moments(fit, tags, local_moments, rate, local_runtime):
     return out
 
 
-def attach(sm, source, local_moments, fetch=None, cache_dir=None, refresh=False):
+def attach(sm, source, local_moments, fetch=None, cache_dir=None, refresh=False,
+           fetch_episode=None):
     """NOT pure (it may hit the network) but total: it never raises. Resolves title+year from
     `source`, fetches the VidAngel timeline, fits it against `local_moments`, stores the whole
     picture on sm["vidangel"] for the review UI, and RETURNS raw seed moments for the caller to
     merge before its asset loop — seeds must exist before shapes so they get photographs.
 
-    `fetch`/`cache_dir`/`refresh` are the test seam (the runners.py pattern): `fetch` stands in
-    for vidangel.timeline_for. A film with no resolvable title, no work match, or a dead API gets
-    a matched:False record and [] back — scan-only, never a failed film."""
+    TV paths (series.parse_path answers) route to the EPISODE chain (vidangel.timeline_for_episode,
+    via `fetch_episode`); movie paths keep the existing chain. That is Visionary's split: the path
+    decides which API a file is fetched from, and the episode's own runtime (not the show's 0)
+    drives the fit.
+
+    `fetch`/`cache_dir`/`refresh`/`fetch_episode` are the test seam (the runners.py pattern):
+    `fetch` stands in for vidangel.timeline_for, `fetch_episode` for timeline_for_episode. A film
+    with no resolvable title, no work match, or a dead API gets a matched:False record and []
+    back — scan-only, never a failed film."""
     media = (sm or {}).get("media") or {}
     rate = media.get("rate")
     local_runtime = media.get("duration_s")
-    title, year = title_year_from_path(source or "")
+    tv = series.parse_path(source or "")
+    if tv and tv.get("show"):
+        title, year = tv["show"], tv["year"]
+    else:
+        title, year = title_year_from_path(source or "")
     info = {"matched": False, "title": title, "year": year, "reason": None,
             "tags": 0, "unmapped_tags": 0, "seeded": 0}
+    if tv and tv.get("show"):
+        info["show"] = tv["show"]
+        info["season"] = tv["season"]
+        info["episode"] = tv["ep"]
     if not title:
         info["reason"] = "no title/year in source path"
         sm["vidangel"] = info
         return []
-    get = fetch or vidangel.timeline_for
     kw = {"refresh": refresh}
     if cache_dir:
         kw["cache_dir"] = cache_dir
     try:
-        timeline, why = get(title, year, local_runtime, **kw)
-    except Exception as exc:  # vidangel.timeline_for is total, but a seam or wrapper may not be
+        if tv and tv.get("show"):
+            if tv["ep"] is None:
+                # "Season 3/one.mkv": the season is known but the episode number is not, and
+                # the episode chain cannot pick a timeline without one.
+                info["reason"] = "season known but episode number missing"
+                sm["vidangel"] = info
+                return []
+            get_ep = fetch_episode or vidangel.timeline_for_episode
+            timeline, why = get_ep(title, year, tv["season"], tv["ep"], **kw)
+        else:
+            get = fetch or vidangel.timeline_for
+            timeline, why = get(title, year, local_runtime, **kw)
+    except Exception as exc:  # the vidangel chain is total, but a seam or wrapper may not be
         info["reason"] = "vidangel fetch failed: %s" % exc
         sm["vidangel"] = info
         return []
@@ -198,8 +224,10 @@ def attach(sm, source, local_moments, fetch=None, cache_dir=None, refresh=False)
     tags = timeline.get("tags") or []
     vbc = va_by_cat(tags)
     lbc = local_by_cat(local_moments, rate)
-    fit = align.fit_alignment(vbc, lbc, (timeline.get("work") or {}).get("runtime"),
-                              local_runtime)
+    # Shows carry runtime 0 (VidAngel does not fill it in), which is falsy and would fail the
+    # fit; the EPISODE's runtime is the per-episode truth for shows (live-caught 2026-12-26).
+    fit = align.fit_alignment(vbc, lbc, (timeline.get("work") or {}).get("runtime")
+                              or timeline.get("episode_runtime"), local_runtime)
     seeds = seed_moments(fit, tags, local_moments, rate, local_runtime)
     info.update({
         "matched": True,

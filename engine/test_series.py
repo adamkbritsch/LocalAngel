@@ -1,0 +1,123 @@
+"""The TV-show side of the library: episode parsing, ordering, featurettes, path parsing.
+
+These are the rules ported from Visionary's series.py, and they carry the incidents that
+earned them: numeric sort, featurettes last, "1920x1080" never read as an episode, the
+volume map rebuilt per pass, and unreadable-vs-empty on listings."""
+
+import unittest
+
+import series
+
+
+class ParseEpisodeTests(unittest.TestCase):
+    def test_standard_and_xp_patterns(self):
+        eps = series.parse_episodes([
+            "Show S01E02.mkv",
+            "The Office - 9x01 - New Guys.mkv",
+            "Show S01E10.mkv",
+        ])
+        self.assertEqual([e["ep"] for e in eps], ["S01E02", "S01E10", "S09E01"])
+
+    def test_numeric_not_lexicographic(self):
+        # "S01E10" sorts BEFORE "S01E2" lexicographically; zero-padded keys must not.
+        eps = series.parse_episodes(["A S01E2.mkv", "A S01E10.mkv"])
+        self.assertEqual([e["ep"] for e in eps], ["S01E02", "S01E10"])
+
+    def test_resolution_never_matches(self):
+        # 1920x1080 has the shape of 9x01; word boundaries and the .mp4 suffix carry it.
+        eps = series.parse_episodes(["Show.S02E03.1920x1080.BluRay.mkv"])
+        self.assertEqual([e["ep"] for e in eps], ["S02E03"])
+
+    def test_sxxexx_wins_over_xpattern(self):
+        # "S09E01" also contains nothing like 9x01 — but "9x01" must not re-read SxxExx first.
+        eps = series.parse_episodes(["S09E01 Intro.mkv"])
+        self.assertEqual([e["ep"] for e in eps], ["S09E01"])
+
+    def test_non_video_and_unmatched_skipped(self):
+        eps = series.parse_episodes(["notes.txt", "Sample.mkv", "A S01E01.mkv"])
+        self.assertEqual([e["ep"] for e in eps], ["S01E01"])
+
+    def test_duplicate_episode_key_first_wins(self):
+        eps = series.parse_episodes(["A S01E01 v1.mkv", "A S01E01 v2.mkv"])
+        self.assertEqual(eps[0]["name"], "A S01E01 v1.mkv")
+
+
+class FeaturetteTests(unittest.TestCase):
+    def test_specials_sort_last(self):
+        # Visionary, 2026-09-05: "S00" sorts first numerically, which puts every special
+        # ahead of the season — the opposite of what the queue is for.
+        q = series.build_queue([
+            "Lost S00E01 Missing Pieces.mkv",
+            "Lost S01E01 Pilot.mkv",
+            "Lost S00E02 Another Special.mkv",
+            "Lost S01E02 .mkv",
+        ])
+        self.assertEqual(q["remaining"], ["S01E01", "S01E02", "S00E01", "S00E02"])
+        self.assertEqual(q["featurette_count"], 2)
+        self.assertEqual(q["next"], {"ep": "S01E01", "name": "Lost S01E01 Pilot.mkv"})
+
+    def test_is_featurette(self):
+        self.assertTrue(series.is_featurette("S00E01"))
+        self.assertFalse(series.is_featurette("S10E01"))
+        self.assertFalse(series.is_featurette(None))
+
+
+class ParsePathTests(unittest.TestCase):
+    def test_full_remote_path(self):
+        p = series.parse_path("/Media/TV-Shows/Better Call Saul (2015)/Season 3/BSCS S03E07.mkv")
+        self.assertEqual(p["show"], "Better Call Saul")
+        self.assertEqual(p["year"], 2015)
+        self.assertEqual(p["season"], 3)
+        self.assertEqual(p["ep"], "S03E07")
+        self.assertEqual(p["basename"], "BSCS S03E07.mkv")
+
+    def test_season_folder_number_when_filename_bare(self):
+        p = series.parse_path("/Media/TV-Shows/Freaks and Geeks (1999)/Season 2/one.mkv")
+        self.assertEqual(p["season"], 2)
+        self.assertIsNone(p["ep"])
+        self.assertEqual(p["show"], "Freaks and Geeks")
+
+    def test_xpattern_in_filename(self):
+        p = series.parse_path("/Media/TV-Shows/Scrubs (2001)/S09/Scrubs 9x01.mkv")
+        self.assertEqual(p["ep"], "S09E01")
+
+    def test_movie_path_returns_none(self):
+        # vidalign handles "Movie (2015).mkv"; parse_path is the episode sibling only.
+        self.assertIsNone(series.parse_path("/Media/Movies/Dune (2021)/Dune (2021).mkv"))
+
+    def test_unparseable_returns_none(self):
+        self.assertIsNone(series.parse_path("/Media/TV-Shows/Some Show/notes.txt"))
+        self.assertIsNone(series.parse_path(""))
+
+    def test_yearless_show_still_parses(self):
+        p = series.parse_path("/Media/TV-Shows/Some Show/Season 1/one.mkv")
+        self.assertEqual(p["show"], "Some Show")
+        self.assertIsNone(p["year"])
+        self.assertEqual(p["season"], 1)
+
+
+class TvRootsTests(unittest.TestCase):
+    def test_defaults_when_unconfigured(self):
+        # Expurgate's repo ships no addresses; the defaults are the three NAS TV volumes.
+        # Patched, not read live: Adam's own config.json must not decide a unit test.
+        real = series.transfer._config
+        series.transfer._config = lambda: {}
+        try:
+            self.assertEqual(series.tv_roots(), series.DEFAULT_TV_ROOTS)
+        finally:
+            series.transfer._config = real
+
+    def test_config_overrides_and_bads_fall_back(self):
+        real = series.transfer._config
+        try:
+            series.transfer._config = lambda: {"tv_roots": ["/Media/TV-Shows", "/TV/"]}
+            self.assertEqual(series.tv_roots(), ["/Media/TV-Shows", "/TV"])
+            for bad in ([], "nope", ["/ok", 7]):
+                series.transfer._config = lambda bad=bad: {"tv_roots": bad}
+                self.assertEqual(series.tv_roots(), series.DEFAULT_TV_ROOTS)
+        finally:
+            series.transfer._config = real
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -5,6 +5,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1426,3 +1427,69 @@ class CalibrationEvidenceOnTheStateTests(unittest.TestCase):
         view = server._calibration_view()
         self.assertIn("evidence", view)
         self.assertEqual(view["evidence"], [])
+
+
+class TestTVLibraryBrowse(unittest.TestCase):
+    """The TV arm of /api/library (2026-12-26, Visionary parity): the same endpoint the movie
+    browse uses, listing series instead of directories. No map or state dir is involved — every
+    NAS touch is behind a seam (transfer.connect / series.*), patched here, so this stays pure
+    logic like the rest of this file."""
+
+    def test_the_show_list_rows_are_dirs_carrying_show_paths(self):
+        shows = ["Show A (2010)", "Show B (2020)"]
+        with mock.patch("transfer.connect") as connect, \
+                mock.patch("series.tv_roots", return_value=["/Media/TV-Shows"]), \
+                mock.patch("series.list_series", return_value=shows), \
+                mock.patch("series.show_path",
+                           side_effect=lambda n: "/Media/TV-Shows/%s" % n):
+            body, code = server._library_action({"mode": "tv"})
+        self.assertEqual(code, 200)
+        self.assertIsNone(body["error"])
+        self.assertEqual(body["path"], "/Media/TV-Shows")
+        self.assertEqual([r["name"] for r in body["rows"]], shows)
+        self.assertTrue(all(r["dir"] for r in body["rows"]))
+        # Each row's path is the show's full remote location, which is what browsing into it needs.
+        self.assertEqual(body["rows"][1]["path"], "/Media/TV-Shows/Show B (2020)")
+        # The probe ran: list_series answers [] for an outage and for an empty root alike, so the
+        # connection check is what lets the app tell the two apart.
+        connect.assert_called_once()
+
+    def test_an_unreachable_nas_reports_an_error_not_an_empty_root(self):
+        with mock.patch("transfer.connect", side_effect=OSError("ftp down")):
+            body, code = server._library_action({"mode": "tv"})
+        self.assertEqual(code, 200)
+        self.assertEqual(body["rows"], [])
+        self.assertIn("ftp down", body["error"])
+
+    def test_episode_rows_carry_the_full_remote_path_and_the_episode_key(self):
+        eps = [{"ep": "S03E07", "name": "S03E07.mkv",
+                "path": "/Media/TV-Shows/Show (2010)/Season 3/S03E07.mkv"},
+               {"ep": "S03E08", "name": "S03E08.mkv",
+                "path": "/Media/TV-Shows/Show (2010)/Season 3/S03E08.mkv"}]
+        with mock.patch("series.list_episodes", return_value=eps) as episodes:
+            body, code = server._library_action(
+                {"mode": "tv", "path": "/Media/TV-Shows/Show (2010)"})
+        self.assertEqual(code, 200)
+        self.assertIsNone(body["error"])
+        # The episode order is series.py's (episode-ordered); the row order must not reshuffle it.
+        self.assertEqual([r["ep"] for r in body["rows"]], ["S03E07", "S03E08"])
+        # The row path is the exact file the worklist queues — retrieval and send-back, no dir map.
+        self.assertEqual(body["rows"][0]["path"], eps[0]["path"])
+        episodes.assert_called_once_with("Show (2010)")
+
+    def test_an_unreadable_show_says_so_instead_of_rendering_an_empty_show(self):
+        """list_episodes returns None for unreadable and [] for genuinely empty; the None case has
+        to surface as an error, or a sleeping NAS looks like a show with no episodes."""
+        with mock.patch("series.list_episodes", return_value=None):
+            body, code = server._library_action(
+                {"mode": "tv", "path": "/Media/TV-Shows/Show (2010)"})
+        self.assertEqual(code, 200)
+        self.assertEqual(body["rows"], [])
+        self.assertIsNotNone(body["error"])
+
+    def test_movies_mode_still_requires_a_path(self):
+        """The tv arm must not have made the movie arm's required path optional: a movie browse
+        without a path used to be a 400, and silently listing something else would be a new
+        surprise with no UI behind it."""
+        _, code = server._library_action({})
+        self.assertEqual(code, 400)

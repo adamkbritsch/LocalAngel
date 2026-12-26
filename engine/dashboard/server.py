@@ -1206,6 +1206,8 @@ def _library_action(body):
     if action == "cached":
         return {"path": _LIBRARY["path"], "rows": _LIBRARY["rows"],
                 "error": _LIBRARY["error"]}, 200
+    if (body.get("mode") or "movies").strip() == "tv":
+        return _library_tv(body)
     path = (body.get("path") or "").strip()
     if not path:
         return {"error": "need a remote path to browse"}, 400
@@ -1238,6 +1240,54 @@ def _library_action(body):
     out.sort(key=lambda r: (not r["dir"], r["name"].lower()))
     _LIBRARY.update({"path": path, "rows": out, "error": None})
     return {"path": path, "rows": out, "error": None}, 200
+
+
+def _library_tv(body):
+    """TV browse (2026-12-26, Visionary parity): the same queue endpoint the movie browse uses,
+    listing series instead of directories. No path -> the show list across every configured TV
+    root; a path -> that show's episodes, each row carrying its FULL remote file path (the thing
+    the worklist queues — the episode's exact path is its retrieval and its send-back location,
+    so no learned dir map is involved) plus the "S03E07" key the row is drawn with.
+
+    The outage distinction series.py keeps is preserved here, and it is load-bearing: its
+    list_series() answers [] both for an unreachable NAS and for a genuinely empty root, so the
+    show list probes the connection FIRST and reports the failure, while list_episodes() (which
+    returns None for unreadable, [] for empty) needs no probe — an unreadable show says so
+    instead of rendering an empty show during exactly the moments FTP is least likely to answer.
+
+    Rows keep the movie shape (name/size/dir/path) so the app's row DTO decodes unchanged; the
+    extra "ep" key is optional on the Swift side. Poll-safety is untouched: this whole branch
+    runs only on an explicit browse, never from /api/state."""
+    path = (body.get("path") or "").strip()
+    try:
+        import series
+        import transfer
+        if not path:
+            ftp = transfer.connect(timeout=10)
+            try:
+                ftp.quit()
+            except Exception:
+                pass
+            names = series.list_series()
+            roots = series.tv_roots()
+            rows = [{"name": n, "size": 0, "dir": True,
+                     "path": series.show_path(n)} for n in names]
+            out_path = roots[0] if roots else None
+        else:
+            show = path.rstrip("/").rsplit("/", 1)[-1]
+            eps = series.list_episodes(show)
+            if eps is None:
+                err = "the NAS could not be read (asleep?); try again"
+                _LIBRARY.update({"path": path, "rows": [], "error": err})
+                return {"path": path, "rows": [], "error": err}, 200
+            rows = [{"name": e["name"], "size": 0, "dir": False,
+                     "path": e["path"], "ep": e["ep"]} for e in eps]
+            out_path = path
+    except Exception as e:
+        _LIBRARY.update({"path": path or None, "rows": [], "error": str(e)[:300]})
+        return {"path": path, "rows": [], "error": str(e)[:300]}, 200
+    _LIBRARY.update({"path": out_path, "rows": rows, "error": None})
+    return {"path": out_path, "rows": rows, "error": None}, 200
 
 
 def _bulk_action(body):

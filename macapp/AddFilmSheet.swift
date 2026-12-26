@@ -19,6 +19,10 @@ struct LibraryRowDTO: Decodable, Identifiable {
     var size: Int?
     var dir: Bool?
     var path: String?
+    // The episode key ("S03E07") the TV browse sends; absent on movie rows. Optional on purpose —
+    // the engine ships the movie shape unchanged, and a newer engine's extra key must not break an
+    // older build's decode (the DTO convention this file's header describes).
+    var ep: String?
     var id: String { path ?? name ?? UUID().uuidString }
 
     var sizeLabel: String {
@@ -45,6 +49,10 @@ struct AddFilmSheet: View {
     @State private var busy = false
     @State private var filter = ""
     @State private var tier = "PG"
+    // Visionary's split, on the same endpoint: Movies browses the directory tree; TV lists series
+    // from the configured TV roots, then a show's episodes, and queues the exact file each row
+    // carries (retrieval and send-back, no dir map). Chosen 2026-12-26.
+    @State private var tv = false
 
     private var shown: [LibraryRowDTO] {
         guard !filter.isEmpty else { return rows }
@@ -54,9 +62,24 @@ struct AddFilmSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Add a film").font(.system(size: 12, weight: .semibold))
+                Text(tv ? "Add an episode" : "Add a film")
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(DS.steelBright)
                 Spacer()
+                // The Movies|TV toggle: switching reloads that mode's own listing, because the two
+                // modes' paths mean different things (a directory vs. a show) and mixing them in
+                // one list would offer rows the current mode cannot open.
+                ForEach(["Movies", "TV"], id: \.self) { m in
+                    let isTV = m == "TV"
+                    Button {
+                        guard tv != isTV else { return }
+                        tv = isTV
+                        rows = []
+                        error = nil
+                        if isTV { browseRoot() } else { browse("/Media/Movies") }
+                    } label: { Text(m).font(.system(size: 10)) }
+                        .buttonStyle(SteelButtonStyle(lit: tv == isTV))
+                }
                 // The tier is chosen HERE, with the film, because it is a property of this copy and
                 // not a global setting — the same source can legitimately yield a G and a PG-13.
                 ForEach(["G", "PG", "PG-13"], id: \.self) { t in
@@ -71,7 +94,7 @@ struct AddFilmSheet: View {
                 TextField("remote path", text: $path)
                     .textFieldStyle(.roundedBorder).font(.system(size: 11))
                     .onSubmit { browse(path) }
-                Button { browse(path) } label: {
+                Button { tv ? browseRoot() : browse(path) } label: {
                     Text(busy ? "…" : "go").font(.system(size: 10))
                 }
                 .buttonStyle(SteelButtonStyle(lit: true))
@@ -92,11 +115,16 @@ struct AddFilmSheet: View {
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    if path != "/" {
+                    // No ".." in TV mode: the show list's root is not a directory, and its way
+                    // back is the go button (which reloads the root) — parent() of a series path
+                    // would be a movie-tree location the TV browse cannot list.
+                    if !tv && path != "/" {
                         row(name: "..", isDir: true, size: "", action: { browse(parent(path)) })
                     }
                     ForEach(shown) { r in
-                        row(name: r.name ?? "", isDir: r.dir == true, size: r.sizeLabel) {
+                        // TV rows show their episode key where the movie list shows a file size.
+                        row(name: r.name ?? "", isDir: r.dir == true,
+                            size: tv ? (r.ep ?? "") : r.sizeLabel) {
                             if r.dir == true {
                                 browse(r.path ?? path)
                             } else if let p = r.path {
@@ -111,7 +139,8 @@ struct AddFilmSheet: View {
             }
             .frame(height: 300)
 
-            Text("A folder opens. A film is added to the queue at \(tier).")
+            Text(tv ? "A show opens. An episode is added to the queue at \(tier)."
+                    : "A folder opens. A film is added to the queue at \(tier).")
                 .font(.system(size: 9)).foregroundStyle(DS.steelDim)
         }
         .padding(14)
@@ -153,10 +182,29 @@ struct AddFilmSheet: View {
         busy = true
         error = nil
         Task {
-            let got = await store.browseLibrary(path: p)
+            let got = await store.browseLibrary(path: p, mode: tv ? "tv" : "movies")
             await MainActor.run {
                 busy = false
                 path = got?.path ?? p
+                rows = got?.rows ?? []
+                error = got?.error
+                filter = ""
+            }
+        }
+    }
+
+    /// The TV root listing (2026-12-26): no path — the engine probes the NAS, lists every series
+    /// across the configured TV roots, and answers with the root it used, which becomes the path
+    /// the text field shows. The engine decides the root, not this client, so the roots stay a
+    /// settings matter and not something hardcoded in the sheet.
+    private func browseRoot() {
+        busy = true
+        error = nil
+        Task {
+            let got = await store.browseLibrary(mode: "tv")
+            await MainActor.run {
+                busy = false
+                path = got?.path ?? ""
                 rows = got?.rows ?? []
                 error = got?.error
                 filter = ""

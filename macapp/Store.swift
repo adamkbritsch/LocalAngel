@@ -346,8 +346,12 @@ final class AppStore: ObservableObject {
     // The engine has enforced a five-slot limit and accepted add/remove/tier since Phase 6, and
     // nothing here called any of it — so the queue card displayed a queue there was no way to fill.
 
-    func browseLibrary(path: String) async -> LibraryDTO? {
-        await postJSON("/api/library", ["action": "browse", "path": path], as: LibraryDTO.self)
+    // mode "tv" (2026-12-26, Visionary parity) lists series with no path and a show's episodes
+    // with its path; movies mode is the old directory browse and needs its path as before.
+    func browseLibrary(path: String? = nil, mode: String = "movies") async -> LibraryDTO? {
+        var body: [String: Any] = ["action": "browse", "mode": mode]
+        if let p = path { body["path"] = p }
+        return await postJSON("/api/library", body, as: LibraryDTO.self)
     }
 
     /// The tier travels WITH the film, because it is a property of this copy rather than a global

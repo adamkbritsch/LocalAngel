@@ -201,6 +201,49 @@ class AttachTests(unittest.TestCase):
         self.assertIsInstance(info["zones"], list)
 
 
+    def test_tv_path_routes_to_the_episode_chain(self):
+        # Visionary's split: the path decides which API a file is fetched from. The show's
+        # runtime is 0 (VidAngel does not fill it in); the EPISODE's runtime drives the fit.
+        got = []
+
+        def fetch_episode(*a, **k):
+            got.append(a)
+            return ({"work": {"runtime": 0, "id": 655396}, "work_id": 655396,
+                     "episode_runtime": 2940, "match_score": 0.75,
+                     "tags": [_tag(100, 105)]}, None)
+
+        def fetch(*a, **k):
+            got.append(("movie-chain", a))
+            return ({"work": {"runtime": 1006.0}}, None)
+
+        sm = self._sm()
+        seeds = vidalign.attach(
+            sm, "/Media/TV-Shows/Better Call Saul (2015)/Season 3/BSCS S03E07.mkv",
+            [], fetch=fetch, fetch_episode=fetch_episode)
+        info = sm["vidangel"]
+        self.assertTrue(info["matched"])
+        self.assertEqual((info["title"], info["year"]), ("Better Call Saul", 2015))
+        self.assertEqual((info["show"], info["season"], info["episode"]),
+                         ("Better Call Saul", 3, "S03E07"))
+        self.assertEqual(len(seeds), 1)  # the episode-runtime fit still seeds the tag
+        # The episode seam got the episode arguments; the movie chain never ran.
+        self.assertEqual(got, [("Better Call Saul", 2015, 3, "S03E07")])
+
+    def test_tv_season_without_episode_number_stops(self):
+        # "Season 2/one.mkv": the season is known, the episode is not — the episode chain
+        # cannot pick a timeline, so this degrades instead of guessing.
+        def fetch_episode(*a, **k):
+            raise AssertionError("must not reach the network")
+
+        sm = self._sm()
+        seeds = vidalign.attach(sm, "/Media/TV-Shows/Freaks and Geeks (1999)/Season 2/one.mkv",
+                                [], fetch_episode=fetch_episode)
+        self.assertEqual(seeds, [])
+        info = sm["vidangel"]
+        self.assertFalse(info["matched"])
+        self.assertEqual(info["reason"], "season known but episode number missing")
+
+
 class TotalsTests(unittest.TestCase):
     def test_attach_survives_garbage_inputs(self):
         sm = {}
