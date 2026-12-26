@@ -1,0 +1,294 @@
+#!/usr/bin/python3
+"""Tests for engine/vidangel.py — PURE matcher logic plus the cached fetch chain with
+urllib stubbed out (no test ever touches the network)."""
+import json
+import os
+import shutil
+import tempfile
+import unittest
+
+import vidangel
+
+# Drive-shaped fixtures, trimmed from the live responses (2026-12-25).
+WORK_1249 = {"id": 1249, "title": "Drive", "year": 2011, "runtime": 6000,
+             "slug": "drive-6bfce", "tag_count": 85}
+WORK_DRIFT = {"id": 9999, "title": "Drive", "year": 2011, "runtime": 5400}
+WORK_WRONG = {"id": 8888, "title": "Mulholland Drive", "year": 2001, "runtime": 7860}
+SEARCH_RESPONSE = {"count": 3, "results": [WORK_WRONG, WORK_1249]}
+PREVIEW = {
+    "runtime": 6028,
+    "categories": [
+        {"id": 1, "display_title": "Language", "child_ids": [10, 11]},
+        {"id": 2, "display_title": "Nudity", "child_ids": [20]},
+        {"id": 3, "display_title": "Violence", "child_ids": [30, 31]},
+        {"id": 10, "display_title": "Profanity", "child_ids": []},
+        {"id": 11, "display_title": "Blasphemy", "child_ids": []},
+        {"id": 20, "display_title": "Sex", "child_ids": []},
+        {"id": 30, "display_title": "Graphic Violence", "child_ids": []},
+        {"id": 31, "display_title": "Non-graphic Violence", "child_ids": []},
+    ],
+    "tags": [
+        {"id": 5, "category_id": 30, "type": "audio", "start_approx": 100.0,
+         "end_approx": 104.0},
+        {"id": 1, "category_id": 10, "type": "audio", "start_approx": 50.0,
+         "end_approx": 52.0},
+        {"id": 2, "category_id": 74, "type": "audio", "start_approx": 70.0,
+         "end_approx": 72.0},
+    ],
+}
+SITEMAP_XML = (
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+    "<loc>https://www.vidangel.com/movie/drive-6bfce/</loc>"
+    "<loc>https://www.vidangel.com/movie/show-some-show-abc123/</loc>"
+    "<loc>https://www.vidangel.com/</loc>"
+    "</urlset>"
+)
+
+
+class FakeUrlopen:
+    """Replaces vidangel.urllib.request.urlopen. Routes by URL substring; every call is
+    recorded so cache tests can prove a second call never hit the network."""
+
+    def __init__(self, routes):
+        self.routes = routes  # [(url-substring, payload-dict-or-str)]
+        self.calls = []
+
+    def __call__(self, req, timeout=None):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        self.calls.append(url)
+        for sub, payload in self.routes:
+            if sub in url:
+                body = (payload if isinstance(payload, str)
+                        else json.dumps(payload)).encode("utf-8")
+
+                class _Resp:
+                    # urlopen's result is a context manager; get_json uses `with`.
+                    def read(self):
+                        return body
+
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *a):
+                        return False
+
+                return _Resp()
+        raise OSError("no route for %s" % url)
+
+
+class PureTests(unittest.TestCase):
+    def test_normalize_title(self):
+        self.assertEqual(vidangel.normalize_title("The Drive (2011)"), "drive")
+        self.assertEqual(vidangel.normalize_title("  Mulholland Drive!! "),
+                         "mulholland drive")
+        self.assertEqual(vidangel.normalize_title(""), "")
+        self.assertEqual(vidangel.normalize_title(None), "")
+
+    def test_slugify(self):
+        self.assertEqual(vidangel.slugify("The Drive (2011)"), "drive")
+        self.assertEqual(vidangel.slugify("A Quiet Place"), "a-quiet-place")
+
+    def test_score_work_exact(self):
+        score, reasons = vidangel.score_work("Drive (2011)", 2011, 6034.5, WORK_1249)
+        self.assertGreaterEqual(score, 0.9)
+        self.assertIn("title exact", reasons)
+        self.assertIn("year exact", reasons)
+        self.assertIn("runtime within 2%", "; ".join(reasons))
+
+    def test_score_work_runtime_out_of_band_subtracts(self):
+        # WORK_DRIFT: 5400 vs 6034.5 is 10.5% off — over the 10% band, must subtract.
+        score, reasons = vidangel.score_work("Drive", 2011, 6034.5, WORK_DRIFT)
+        self.assertLess(score, 0.5)
+        self.assertTrue(any("runtime mismatch" in r for r in reasons))
+
+    def test_score_work_wrong_film_below_floor(self):
+        score, reasons = vidangel.score_work("Drive", 2011, 6034.5, WORK_WRONG)
+        self.assertLess(score, vidangel.MIN_SCORE)
+        self.assertTrue(any("title partial" in r for r in reasons))
+
+    def test_pick_work_prefers_exact(self):
+        work, score, reason = vidangel.pick_work(
+            [WORK_WRONG, WORK_1249, WORK_DRIFT], "Drive", 2011, 6034.5)
+        self.assertEqual(work, WORK_1249)
+        self.assertGreaterEqual(score, 0.9)
+
+    def test_pick_work_none_below_floor(self):
+        work, score, reason = vidangel.pick_work(
+            [WORK_WRONG], "Drive", 2011, 6034.5)
+        self.assertIsNone(work)
+        # pick_work reports the best attempt's reason even below the floor
+        self.assertIn("title partial", reason)
+
+    def test_pick_work_empty(self):
+        work, score, reason = vidangel.pick_work([], "Drive", 2011, 6034.5)
+        self.assertIsNone(work)
+        self.assertIn("no candidates", reason)
+
+    def test_slug_candidates_strips_hash_suffix(self):
+        slugs = vidangel.parse_sitemap(SITEMAP_XML)
+        self.assertEqual(slugs, ["drive-6bfce", "show-some-show-abc123"])
+        self.assertEqual(vidangel.slug_candidates(slugs, "The Drive (2011)"),
+                         ["drive-6bfce"])
+        self.assertEqual(vidangel.slug_candidates(slugs, "Drive"), ["drive-6bfce"])
+        self.assertEqual(vidangel.slug_candidates(slugs, ""), [])
+
+    def test_root_of_walks_parents(self):
+        cats = PREVIEW["categories"]
+        self.assertEqual(vidangel.root_of(10, cats), 1)
+        self.assertEqual(vidangel.root_of(31, cats), 3)
+        self.assertEqual(vidangel.root_of(1, cats), 1)  # already a root
+        self.assertEqual(vidangel.root_of(74, cats), 74)  # orphan leaf -> itself
+
+    def test_root_of_cycle_safe(self):
+        cats = [{"id": 5, "display_title": "A", "child_ids": [6]},
+                {"id": 6, "display_title": "B", "child_ids": [5]}]
+        self.assertIn(vidangel.root_of(5, cats), (5, 6))  # terminates, no hang
+
+    def test_extract_tags_maps_and_sorts(self):
+        tags = vidangel.extract_tags(PREVIEW)
+        self.assertEqual([t["start"] for t in tags], [50.0, 70.0, 100.0])
+        self.assertEqual(tags[0]["mapped_to"], "language")
+        self.assertEqual(tags[1]["mapped_to"], "unmapped")  # orphan leaf 74
+        self.assertEqual(tags[2]["mapped_to"], "violence")
+        self.assertEqual(tags[0]["root"], "Language")
+
+    def test_extract_tags_garbage(self):
+        self.assertEqual(vidangel.extract_tags(None), [])
+        self.assertEqual(vidangel.extract_tags({}), [])
+
+    def test_cache_path_sanitizes(self):
+        p = vidangel.cache_path("/tmp/x", "preview/../weird key?")
+        self.assertTrue(p.startswith("/tmp/x/"))
+        self.assertNotIn("..", os.path.basename(p))
+        self.assertTrue(p.endswith(".json"))
+
+    def test_url_builders(self):
+        self.assertEqual(vidangel.url_movie_by_slug("drive-6bfce"),
+                         "https://api.vidangel.com/api/content/v2/movies/?slug=drive-6bfce")
+        self.assertIn("filtering/filter-summary/?catalog_item_id=1249",
+                      vidangel.url_summary(1249))
+        self.assertIn("bff/filter-preview/40613/", vidangel.url_preview(40613))
+        self.assertIn("content/v2/works/?query=", vidangel.url_search("Drive"))
+
+    def test_parse_sitemap_empty(self):
+        self.assertEqual(vidangel.parse_sitemap(""), [])
+        self.assertEqual(vidangel.parse_sitemap(None), [])
+
+
+class FetchTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="vidangel-test-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self._real = vidangel.urllib.request.urlopen
+
+    def tearDown(self):
+        vidangel.urllib.request.urlopen = self._real
+
+    def routes(self, **kw):
+        base = [
+            ("filter-preview", PREVIEW),
+            ("filter-summary", {"catalog_item_id": 1249, "tag_set_id": 40613}),
+            ("movies/?slug=", {"results": [WORK_1249]}),
+            ("works/", SEARCH_RESPONSE),
+            ("sitemap.xml", SITEMAP_XML),
+        ]
+        return [(k, r) for k, r in base if kw.get(k, True)]
+
+    def test_timeline_for_drive_via_sitemap(self):
+        # Search returns only the wrong film; Drive must come through the slug fallback.
+        fake, _ = self._stub([("works/", {"count": 1, "results": [WORK_WRONG]}),
+                              ("sitemap.xml", SITEMAP_XML),
+                              ("movies/?slug=", {"results": [WORK_1249]}),
+                              ("filter-summary",
+                               {"catalog_item_id": 1249, "tag_set_id": 40613}),
+                              ("filter-preview", PREVIEW)])
+        tl, err = vidangel.timeline_for("Drive", 2011, 6034.5, cache_dir=self.dir)
+        self.assertIsNone(err)
+        self.assertEqual(tl["work_id"], 1249)
+        self.assertEqual(tl["tag_set_id"], 40613)
+        self.assertEqual(len(tl["tags"]), 3)
+        self.assertEqual(tl["match_score"] >= vidangel.MIN_SCORE, True)
+        # the sitemap fallback really ran
+        self.assertTrue(any("sitemap.xml" in u for u in fake.calls))
+        self.assertTrue(any("movies/?slug=drive-6bfce" in u for u in fake.calls))
+
+    def test_timeline_cache_second_call_no_network(self):
+        self._stub(self.routes())
+        tl1, _ = vidangel.timeline_for("Drive", 2011, 6034.5, cache_dir=self.dir)
+        n1 = len([c for c in self.fake.calls])
+        self._stub(self.routes())  # fresh fake: any new call would be recorded
+        tl2, _ = vidangel.timeline_for("Drive", 2011, 6034.5, cache_dir=self.dir)
+        self.assertEqual(len(self.fake.calls), 0,
+                         "second call must be pure cache: %s" % self.fake.calls)
+        self.assertGreater(n1, 0)
+        self.assertEqual(tl1["tag_set_id"], tl2["tag_set_id"])
+
+    def test_timeline_corrupt_cache_recovers(self):
+        self._stub(self.routes())
+        vidangel.timeline_for("Drive", 2011, 6034.5, cache_dir=self.dir)
+        p = vidangel.cache_path(self.dir, "preview-40613")
+        with open(p, "w") as f:
+            f.write("{not json")
+        self._stub(self.routes())
+        tl, err = vidangel.timeline_for("Drive", 2011, 6034.5, cache_dir=self.dir)
+        self.assertIsNone(err)
+        self.assertEqual(len(tl["tags"]), 3)
+        self.assertTrue(any("filter-preview" in u for u in self.fake.calls),
+                        "corrupt cache must be deleted and refetched")
+
+    def test_timeline_dead_chain_never_raises(self):
+        fake, _ = self._stub([("works/", OSError("boom")),
+                              ("sitemap.xml", OSError("boom"))])
+        tl, err = vidangel.timeline_for("Drive", 2011, 6034.5, cache_dir=self.dir)
+        self.assertIsNone(tl)
+        self.assertIn("no VidAngel work matched", err)
+
+    def test_timeline_no_tags(self):
+        self._stub([
+            ("filter-preview", {"runtime": 100, "categories": [], "tags": []}),
+            ("filter-summary", {"tag_set_id": 40613}),
+            ("works/", SEARCH_RESPONSE),
+            ("movies/?slug=", {"results": [WORK_1249]}),
+            ("sitemap.xml", SITEMAP_XML),
+        ])
+        tl, err = vidangel.timeline_for("Drive", 2011, 6034.5, cache_dir=self.dir)
+        self.assertIsNone(tl)
+        self.assertIn("no tags", err)
+
+    def test_timeline_no_title(self):
+        tl, err = vidangel.timeline_for("   ", None, None, cache_dir=self.dir)
+        self.assertIsNone(tl)
+        self.assertEqual(err, "no title")
+
+    def test_work_by_slug_missing(self):
+        self._stub([("movies/?slug=", {"results": []})])
+        self.assertIsNone(vidangel.work_by_slug("nope-abc", cache_dir=self.dir))
+
+    def test_search_works_network_failure(self):
+        self._stub([("works/", OSError("boom"))])
+        self.assertEqual(vidangel.search_works("Drive", cache_dir=self.dir), [])
+
+    def test_sitemap_bad_xml_gives_no_slugs(self):
+        self._stub([("sitemap.xml", "not xml at all")])
+        self.assertEqual(vidangel.sitemap_movie_slugs(cache_dir=self.dir), [])
+
+    def test_get_json_refresh_bypasses_cache(self):
+        self._stub([("works/", SEARCH_RESPONSE)])
+        vidangel.get_json(vidangel.url_search("Drive"), self.dir, "search-drive",
+                          refresh=True)
+        n = len(self.fake.calls)
+        vidangel.get_json(vidangel.url_search("Drive"), self.dir, "search-drive",
+                          refresh=True)
+        self.assertEqual(len(self.fake.calls), n + 1, "refresh must refetch")
+        vidangel.get_json(vidangel.url_search("Drive"), self.dir, "search-drive")
+        self.assertEqual(len(self.fake.calls), n + 1, "cached read adds no calls")
+
+    def _stub(self, routes):
+        fake = FakeUrlopen(routes)
+        vidangel.urllib.request.urlopen = fake
+        self.fake = fake
+        return fake, None
+
+
+if __name__ == "__main__":
+    unittest.main()

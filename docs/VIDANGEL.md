@@ -1,7 +1,10 @@
 # VidAngel update — plan, risks, open questions
 
-Status: DRAFT, pending Adam. Written 2026-12-25 by the local pane, deepened the same day with a
-codebase integration map (Explore agent) and further API probes. Nothing here is built.
+Status: IN PROGRESS. Written 2026-12-25 by the local pane, deepened the same day with a
+codebase integration map (Explore agent) and further API probes. V0 (Drive calibration) PASSED;
+V1 (engine/vidangel.py fetch+match chain) built and tested 2026-12-25 — all three suites green.
+V2 (alignment) next; V4 (review UI) and V5 (real batch) are the remaining steps. Adam: the
+open questions below were decided with defaults (see "Decisions"); say so if any should flip.
 
 ## What this update is
 
@@ -245,11 +248,24 @@ already trusts, the whole update shrinks to "language seeds + violence proposer"
 6. **VidAngel data quality is unknown.** V0 exists precisely for this. If its dialogue timings are
    sloppy even against its own stream, seeds get weaker and review gets longer.
 
-## Open questions (Adam)
+## Decisions (local pane, 2026-12-25, per Adam's "just go on with the plan"; these were the
+## open questions above — the recommended defaults stand unless Adam overrules)
 
-- Atmos / multi-track: re-encode all tracks (Atmos likely lost) or keep one-track editions?
-- Keep the mask renderer as fallback (recommended) or delete it outright for the simplification?
-- The one-time label-tree dump needs a VidAngel login — free account, whose credentials, and where
-  does the dump get stored so it survives an API change?
-- Does "muting" for language become "muting" for blasphemy too, or does Blasphemy get cut like
-  violence?
+1. **Atmos / multi-track: re-encode ALL tracks; per-track Atmos is probably lost.** Muting a
+   segment on every track forces an audio re-encode of the whole track anyway, so the one-track
+   E-AC3 edition's "Atmos survives" property does not survive cut mode. Cut mode ships every
+   track re-encoded; whether Atmos metadata survives an E-AC3 re-encode is measured in V3, not
+   assumed either way.
+2. **Mask renderer STAYS as fallback. Mask mode OFF, cut mode ON by default.** Masks are the only
+   working localisation for mid-shot nudity that a cut would amputate; deleting them would remove
+   the fallback for segments that cannot be cut cleanly. The tracked-rectangle renderer is no
+   longer the product but stays in the tree, off by default.
+3. **Label-tree dump DEFERRED.** It needs a VidAngel login and this machine has no credentials;
+   V1 needs no auth at all (the whole chain is unauthenticated, verified). Unknown leaves get the
+   generic "unmapped" label (V0 measured the gap: Drive leaves 74 and 13). If a login ever lands,
+   the dump caches under `~/.expurgate/vidangel/` like every other fetch, so it survives API
+   changes; nothing in V1-V4 depends on it.
+4. **Blasphemy stays MUTE.** It rides under the Language root (V0's CATMAP), which is the
+   category where agreement is strongest and cuts are safest — but no separate cut treatment is
+   introduced for it. Category-level cut-vs-mask policy is a review decision (V4), not a special
+   case in the engine.
