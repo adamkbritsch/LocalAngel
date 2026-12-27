@@ -336,6 +336,12 @@ class DecisionFitTests(unittest.TestCase):
             for gone in ("black_box", "cut+mask", "cut", "skip", "mute", "bleep"):
                 self.assertFalse(segmap.decision_fits(cat, gone), gone)
 
+    def test_a_word_shown_on_screen_is_black_with_the_sound_off_and_nothing_else(self):
+        self.assertEqual(segmap.DECISIONS_FOR_CATEGORY[segmap.ONSCREEN],
+                         ("blackout+mute", "doesnt_count"))
+        for gone in ("blackout", "mute", "bleep", "cut", "skip"):
+            self.assertFalse(segmap.decision_fits(segmap.ONSCREEN, gone), gone)
+
     def test_a_word_is_muted_never_cut_out(self):
         for gone in ("cut", "skip", "blackout", "blackout+mute"):
             self.assertFalse(segmap.decision_fits("language", gone), gone)

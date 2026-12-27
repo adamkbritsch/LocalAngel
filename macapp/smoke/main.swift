@@ -39,7 +39,15 @@ let planJSON = """
   {"key": "scene:Graphic Violence", "kind": "scene", "category": "violence", "section": "Violence",
    "root": "Graphic Violence", "title": "Graphic Violence", "count": 1, "seconds": 36,
    "actions": ["filter", "keep"], "default": "filter", "choice": "filter", "locked": false,
-   "tags": [{"id": "9", "start": 2532, "end": 2562, "choice": "filter"}]}
+   "tags": [{"id": "9", "start": 2532, "end": 2562, "choice": "filter"}]},
+  {"key": "scene:Profanity", "kind": "scene", "category": "language", "section": "Language", "root": "Profanity",
+   "title": "Profanity, shown on screen", "count": 1, "seconds": 12, "actions": ["filter", "keep"],
+   "default": "filter", "choice": "filter", "locked": false,
+   "tags": [{"id": "10", "start": 1878, "end": 1884, "choice": "filter"}]},
+  {"key": "sound:Nudity & Immodesty", "kind": "sound", "category": "nudity", "section": "Sex & Nudity",
+   "root": "Nudity & Immodesty", "title": "Nudity & Immodesty, sound only", "count": 2, "seconds": 0,
+   "actions": ["mute", "keep"], "default": "mute", "choice": "mute", "locked": false,
+   "tags": [{"id": "11", "start": 4100, "end": 4100, "choice": "mute"}, {"id": "12", "start": 4200, "end": 4200, "choice": "mute"}]}
  ]}
 """
 

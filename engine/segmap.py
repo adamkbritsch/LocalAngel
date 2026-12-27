@@ -338,7 +338,17 @@ DECISIONS_FOR_CATEGORY = {
     "nudity": ("blackout", "blackout+mute", "doesnt_count"),
     "violence": ("blackout", "blackout+mute", "doesnt_count"),
     "sexual": ("blackout", "blackout+mute", "doesnt_count"),
+    # A tag under one of VidAngel's WORD headings that takes the picture (ONSCREEN, below). Its
+    # sound never stays: the line spoken over that picture is what the tag is about.
+    "onscreen": ("blackout+mute", "doesnt_count"),
 }
+# A WORD THAT IS SHOWN (2026-12-27). VidAngel types every tag "audio" or "audiovisual"
+# (vidangel.picture). An audiovisual tag under Profanity, Blasphemy, Slurs or Sexual Reference is
+# a word written on a wall, a gesture, or a line removed with its shot: the picture has to go,
+# which a `language` moment cannot do (it only ever mutes). So it is a picture moment of its own
+# category. Not in CATEGORIES on purpose: that list is what a person may file a moment under, and
+# nobody files one here — only VidAngel's list makes them (vidalign.visual_seeds).
+ONSCREEN = "onscreen"
 # What a decision made before 2026-12-27 means now. A map on disk keeps Adam's intent — the thing
 # is still hidden — by the treatments that are left: a box becomes the whole screen; anything
 # that REMOVED the moment becomes the black screen with the sound off (picture and sound both

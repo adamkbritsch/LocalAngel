@@ -502,6 +502,9 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             va_stats = None
             if vidalign.lean(join):
                 va_rows, unheard = vidalign.unheard_rows(join, lx, lang_tier)
+                # A marked word nobody heard, under a filter that is switched OFF, is neither
+                # listened for again nor muted as a slot: both exist only to mute it.
+                unheard = plan_mod.unheard_wanted(va_rows, unheard, join["tags"], plan_n, lx, tier)
                 reheard = None
                 if unheard and os.path.exists(wav):
                     rdir = os.path.join(out_dir, "subs", "rehear")
@@ -528,8 +531,13 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             seed_join = join if plan_n is None else dict(
                 join, tags=plan_mod.filtered_tags(join["tags"], plan_n, lx, tier))
             seeds = vidalign.visual_seeds(seed_join, rate, film_s)
+            # WHERE VIDANGEL TAKES ONLY THE SOUND under a scene heading, the sound goes and the
+            # picture stays (vidalign.sound_seeds). In the mute lane, so they join the words.
+            sounds = vidalign.sound_seeds(seed_join, rate, film_s)
+            new_moments += sounds
             va["timeline"] = vidalign.timeline_rows(join, film_s, va_rows)
-            va["seeded"] = len(seeds) + int((va_stats or {}).get("cards_added") or 0) \
+            va["seeded"] = len(seeds) + len(sounds) \
+                + int((va_stats or {}).get("cards_added") or 0) \
                 + int((va_stats or {}).get("reheard") or 0)
             va["language"] = va_stats
             sm["vidangel"] = va
@@ -538,12 +546,15 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             report["stages"]["vidangel"] = {"seconds": round(time.time() - t0, 1),
                                             "verdict": fit.get("verdict"), "offset": fit.get("offset"),
                                             "matched": fit.get("matched"), "typed": fit.get("typed"),
-                                            "scenes": len(seeds), "language": va_stats}
+                                            "scenes": len(seeds), "sound_only": len(sounds),
+                                            "language": va_stats}
             if vidalign.lean(join):
                 line = ("%s (%s): this file matches VidAngel's version (%d of %d marked words found, "
                         "%+.1f s). %d scene(s) placed"
                         % (va.get("title") or "?", va.get("year") or "?", int(fit.get("matched") or 0),
                            int(fit.get("typed") or 0), float(fit.get("offset") or 0.0), len(seeds)))
+                if sounds:
+                    line += "; %d stretch(es) muted where only the sound is marked" % len(sounds)
                 if va_stats and va_stats.get("cards_added"):
                     line += ("; %d marked word(s) not heard, covered as 6-second stretches"
                              % va_stats["cards_added"])

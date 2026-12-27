@@ -999,6 +999,19 @@ class FullMuteTests(unittest.TestCase):
         self.assertEqual([(m["start_frame"], m["end_frame"], m["paired_with"]) for m in full],
                          [(1000, 1400, "s1")])
 
+    def test_a_sound_only_tag_takes_every_speaker_and_no_picture(self):
+        """A VidAngel tag typed "audio" under a scene heading (vidalign.sound_seeds): the sound
+        IS the content, and it is not a word in the dialogue speaker, so the whole mix goes for
+        the stretch. Nothing is blacked out for it."""
+        heard = dict(_m("a1", "language", "Sex", 1000, 1200, "mute"),
+                     vidangel={"tags": [7], "sound_only": True})
+        kept = dict(_m("a2", "language", "Sex", 2000, 2200, "doesnt_count"),
+                    vidangel={"tags": [8], "sound_only": True})
+        sm = self._sm([heard, kept, _m("L1", "language", "profanity", 300, 340, "mute")])
+        self.assertEqual([(m["start_frame"], m["end_frame"], m["paired_with"])
+                          for m in pass2.full_mute_moments(sm)], [(1000, 1200, "a1")])
+        self.assertEqual(pass2.approved_visual(sm), [])
+
     def test_full_mutes_become_spans_through_the_SAME_span_builder_as_language(self):
         """Two ways to turn a decision into a silence is two places for them to disagree."""
         sm = self._sm([_m("s1", "sexual", None, 2400, 4800, "blackout+mute")])

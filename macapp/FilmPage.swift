@@ -344,18 +344,27 @@ struct FilmPage: View {
     private var outcome: String {
         var black = 0.0
         var muted = 0
+        var sounds = 0
         for g in groups {
             if g.kind == "scene" {
                 for t in g.tags ?? [] where picks.isOn(t, in: g) { black += Self.slotLength(t) }
+            } else if g.kind == "sound" {
+                // Where VidAngel takes the sound and leaves the picture: a mute, but not a word.
+                sounds += picks.onCount(g)
             } else {
                 muted += picks.onCount(g)
             }
         }
-        let words = "\(muted) word\(muted == 1 ? "" : "s") muted"
-        if black > 0 && muted > 0 { return "Black screen for up to \(Fmt.duration(black)), \(words)." }
-        if black > 0 { return "Black screen for up to \(Fmt.duration(black)). No word is muted." }
-        if muted > 0 { return "\(words.prefix(1).uppercased() + words.dropFirst()). The picture is untouched." }
-        return "Every filter is off: the edition would be the film as it is."
+        var parts: [String] = []
+        if black > 0 { parts.append("black screen for up to \(Fmt.duration(black))") }
+        if muted > 0 { parts.append("\(muted) word\(muted == 1 ? "" : "s") muted") }
+        if sounds > 0 { parts.append("\(sounds) other sound\(sounds == 1 ? "" : "s") muted") }
+        if parts.isEmpty { return "Every filter is off: the edition would be the film as it is." }
+        let line = parts.joined(separator: ", ")
+        let said = line.prefix(1).uppercased() + line.dropFirst() + "."
+        if black == 0 { return said + " The picture is untouched." }
+        if muted == 0 && sounds == 0 { return said + " No word is muted." }
+        return said
     }
 
     // MARK: - the filters
@@ -461,7 +470,13 @@ struct FilmPage: View {
     private func label(_ g: PlanGroupDTO, alone: Bool) -> String {
         let title = g.title ?? g.key ?? ""
         let root = g.root ?? ""
-        if !root.isEmpty, title == "\(root), other words" { return alone ? root : "other words" }
+        if root.isEmpty || alone {
+            return title == "\(root), other words" ? root : title
+        }
+        // Under its heading a row says only what sets it apart: "other words", "sound only",
+        // "shown on screen"; and the heading's own scenes are "scenes" once they share it.
+        if title == root { return g.kind == "scene" ? "scenes" : title }
+        if title.hasPrefix("\(root), ") { return String(title.dropFirst(root.count + 2)) }
         return title
     }
 

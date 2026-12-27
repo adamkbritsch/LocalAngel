@@ -6,6 +6,7 @@ import unittest
 
 import lexicon
 import slotfit
+import segmap
 import timing
 import vidalign
 import vidangel
@@ -281,6 +282,60 @@ class VisualTests(unittest.TestCase):
                       self.ev)
         seeds = vidalign.visual_seeds(j, RATE, 6000.0)
         self.assertEqual(sorted(s["label"] for s in seeds), ["Nudity & Immodesty", "Sex"])
+
+    def test_a_word_tag_that_takes_the_picture_is_a_black_screen_with_the_sound_off(self):
+        """VidAngel files a word written on a wall, a gesture, or a line it removes with its shot
+        under the WORD headings, typed "audiovisual" (13 on Pulp Fiction, 1 on Drive at 31:18).
+        Until 2026-12-27 the type was dropped: the scan listened for a word, heard none, and
+        muted the dialogue speaker for six seconds while the picture stayed on screen."""
+        seen = dict(_tag(600, 606, "language", 61, tag_id=9001, root="Profanity"),
+                    type="audiovisual")
+        j, _s = _join(self.words + [seen], self.ev)
+        (sp,) = vidalign.visual_spans(j, 6000.0)
+        self.assertEqual(sp["category"], segmap.ONSCREEN)
+        (seed,) = vidalign.visual_seeds(j, RATE, 6000.0)
+        self.assertEqual((seed["category"], seed["label"]), (segmap.ONSCREEN, "Profanity"))
+        self.assertEqual(seed["suggested_decision"], "blackout+mute")
+        self.assertEqual(seed["vidangel"]["tags"], [9001])
+        # ... and the detector is still only pointed at the nudity scenes.
+        self.assertEqual(vidalign.visual_spans(j, 6000.0, ("nudity",)), [])
+        # No "not heard, six seconds muted" card for it: the black screen already covers it.
+        rows, unheard = vidalign.unheard_rows(j, LX, "PG")
+        self.assertNotIn(9001, [rows[i]["tag_id"] for i in unheard])
+        self.assertIn(9001, [r["tag_id"] for r in rows])
+
+    def test_a_scene_tag_that_is_sound_only_mutes_and_leaves_the_picture(self):
+        """Three of Pulp Fiction's tags under Sex are typed "audio": VidAngel mutes there and
+        shows the picture. They were black screens, and where somebody spoke during one the
+        black screen KEPT its sound, which is the one thing the tag asks to lose."""
+        heard = dict(_tag(600, 600, "nudity", 46, tag_id=9002, root="Sex"), type="audio")
+        shown = dict(_tag(900, 912, "nudity", 46, tag_id=9003, root="Sex"), type="audiovisual")
+        j, _s = _join(self.words + [heard, shown], self.ev)
+        self.assertEqual([s["tags"][0]["tag_id"] for s in vidalign.visual_spans(j, 6000.0)], [9003])
+        self.assertEqual([s["vidangel"]["tags"] for s in vidalign.visual_seeds(j, RATE, 6000.0)],
+                         [[9003]])
+        (m,) = vidalign.sound_seeds(j, RATE, 6000.0)
+        off = j["fit"]["offset"]
+        self.assertEqual((m["category"], m["label"], m["suggested_decision"]),
+                         ("language", "Sex", "mute"))
+        self.assertEqual(m["vidangel"]["tags"], [9002])
+        self.assertTrue(m["vidangel"]["sound_only"])
+        self.assertEqual(m["start_frame"],
+                         int(timing.seconds_to_frames(600 + off - vidalign.PAD_S, RATE)))
+        self.assertEqual(m["end_frame"],
+                         int(timing.seconds_to_frames(606 + off + vidalign.PAD_S, RATE)))
+        self.assertNotIn("id", m)
+
+    def test_sound_only_stretches_merge_under_one_heading_and_never_across(self):
+        tags = [dict(_tag(600, 600, "nudity", 46, tag_id=1, root="Sex"), type="audio"),
+                dict(_tag(606, 606, "nudity", 46, tag_id=2, root="Sex"), type="audio"),
+                dict(_tag(606, 606, "violence", 15, tag_id=3, root="Gore"), type="audio")]
+        j, _s = _join(self.words + tags, self.ev)
+        got = vidalign.sound_seeds(j, RATE, 6000.0)
+        self.assertEqual(sorted((m["label"], m["vidangel"]["tags"]) for m in got),
+                         [("Gore", [3]), ("Sex", [1, 2])])
+        self.assertEqual(vidalign.sound_seeds(None, RATE, 6000.0), [])
+        self.assertEqual(vidalign.sound_seeds(j, "abc", 6000.0), [])
 
     def test_an_unverified_film_places_scenes_wide_and_says_so(self):
         ev = _events(n=2)

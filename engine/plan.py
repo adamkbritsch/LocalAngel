@@ -18,8 +18,10 @@ to decide on up front. Those keep the review stop: `decide` is only called on a 
 
 Everything here is PURE and total: garbage in gives an empty answer, never a raise."""
 import lexicon
+import segmap
 import slotfit
 import vidalign
+import vidangel
 
 WORD_ACTIONS = ("mute", "keep")
 # A scene is filtered or kept. HOW it is filtered is not a choice: the screen goes black, and
@@ -44,16 +46,23 @@ _SECTION_OF = {"language": "Language", "nudity": "Sex & Nudity", "violence": "Vi
 # A kiss is offered because VidAngel offers it; it is on at G and off above, where filtering
 # every kiss would black out half a romance nobody asked to lose.
 SCENES_OFF_BY_DEFAULT = {"Kissing": ("PG", "PG-13")}
+# The same for a WORD heading whose tags name no listed word. "A word VidAngel marked and nobody
+# can name is muted" is right for a slur; for Childish Language ("butt", "poop") it would mute
+# six seconds at a time in an edition whose tier keeps "hell". On at G, where everything goes.
+WORDS_OFF_BY_DEFAULT = {"Childish Language": ("PG", "PG-13")}
 
 
 def default_for(group, lx, tier):
     """PURE. Where a filter's switch starts for this film's tier: a word the tier mutes is on,
     a marked scene is on unless it is one of SCENES_OFF_BY_DEFAULT at this tier."""
     if group["kind"] == "word":
+        if group.get("kinds") is None \
+                and tier in WORDS_OFF_BY_DEFAULT.get(group.get("root") or "", ()):
+            return "keep"
         return "mute" if vidalign._would_mute(group.get("kinds"), lx, tier) else "keep"
     if tier in SCENES_OFF_BY_DEFAULT.get(group.get("root") or "", ()):
         return "keep"
-    return "filter"
+    return "mute" if group["kind"] == "sound" else "filter"
 
 
 def filtered_tags(tags, plan, lx, tier):
@@ -61,10 +70,33 @@ def filtered_tags(tags, plan, lx, tier):
     has to be pinned, so its card can be marked kept instead of left undecided."""
     out = []
     for t in tags or []:
-        if isinstance(t, dict) and t.get("mapped_to") in vidalign.VISUAL_CATS \
-                and action_for(plan, t, lx, tier) == "keep":
+        g = group_of(t)
+        if g is not None and g["kind"] != "word" and action_for(plan, t, lx, tier) == "keep":
             continue
         out.append(t)
+    return out
+
+
+def unheard_wanted(rows, unheard, tags, plan, lx, tier):
+    """PURE. `unheard` (indices into `rows`, vidalign.unheard_rows) without the marked words the
+    chosen filters KEEP: a word nobody heard is listened for again and then muted as a whole
+    slot, and neither is worth doing for a filter that is switched off. A tag the plan cannot
+    speak for stays in (it is muted, the cautious side), and with no plan every index stays."""
+    if not isinstance(plan, dict):
+        return list(unheard or [])
+    by_id = {}
+    for t in tags or []:
+        if isinstance(t, dict) and t.get("tag_id") is not None:
+            by_id[str(t["tag_id"])] = t
+    out = []
+    for i in unheard or []:
+        try:
+            t = by_id.get(str(rows[i]["tag_id"]))
+        except (IndexError, KeyError, TypeError):
+            continue
+        if t is not None and action_for(plan, t, lx, tier) == "keep":
+            continue
+        out.append(i)
     return out
 
 
@@ -139,6 +171,20 @@ def group_of(tag):
         return None
     cat = tag.get("mapped_to")
     root = str(tag.get("root") or "").strip()
+    # WHAT VIDANGEL TAKES AWAY IS PART OF THE CHOICE (2026-12-27). A tag under a word heading
+    # that takes the PICTURE is a black screen, not a muted word; a tag under a scene heading
+    # that takes only the SOUND is a mute, not a black screen. Each is filed under its heading,
+    # on its heading's shelf, as its own switch: it does something different to the film from
+    # the rest of the heading, and the count beside a switch has to be the count of that thing.
+    takes_picture = vidangel.picture(tag)
+    if cat == "language" and takes_picture:
+        root = root or "Language"
+        return {"key": "scene:" + root, "kind": "scene", "category": cat,
+                "title": "%s, shown on screen" % root, "kinds": None, "root": root}
+    if cat in vidalign.VISUAL_CATS and not takes_picture:
+        root = root or cat.capitalize()
+        return {"key": "sound:" + root, "kind": "sound", "category": cat,
+                "title": "%s, sound only" % root, "kinds": None, "root": root}
     if cat == "language":
         try:
             fam = FAMILIES.get(int(tag.get("leaf_id")))
@@ -190,7 +236,7 @@ def summary(tags, tier, lx):
     out = []
     for key in order:
         g = groups[key]
-        g["actions"] = list(WORD_ACTIONS if g["kind"] == "word" else SCENE_ACTIONS)
+        g["actions"] = list(SCENE_ACTIONS if g["kind"] == "scene" else WORD_ACTIONS)
         g["default"] = default_for(g, lx, tier)
         g["locked"] = False
         g["section"] = _SECTION_OF.get(g["category"], "Other")
@@ -223,7 +269,7 @@ def normalize(raw):
 def _allowed(group, action):
     if action is None:
         return None
-    ok = WORD_ACTIONS if group["kind"] == "word" else SCENE_ACTIONS
+    ok = SCENE_ACTIONS if group["kind"] == "scene" else WORD_ACTIONS
     return action if action in ok else None
 
 
@@ -326,6 +372,9 @@ def decide(moments, tags, plan, lx, tier):
         else:
             opens = m.get("suggested_decision")
             decision = opens if opens in SCENE_DECISIONS else "blackout+mute"
+            if m.get("category") == segmap.ONSCREEN:
+                # A word shown on screen: the sound never stays, whoever speaks over it.
+                decision = "blackout+mute"
         m["decision"] = decision
         m["decision_source"] = "plan"
         stats["decided"] += 1

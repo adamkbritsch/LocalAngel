@@ -64,6 +64,9 @@ ROOT_MAP = {
     "Blasphemy": "language",
     "Racial & Bigoted Slurs": "language",
     "Sexual Reference": "language",
+    # 2026-12-27: a heading VidAngel offers that was falling through to unmapped (three tags on
+    # Pulp Fiction), so it had no switch. plan.WORDS_OFF_BY_DEFAULT keeps it off above G.
+    "Childish Language": "language",
     "Sex": "nudity",
     "Nudity & Immodesty": "nudity",
     "Kissing": "nudity",
@@ -207,22 +210,53 @@ def root_of(category_id, categories):
     return cid
 
 
+# WHAT VIDANGEL TAKES AWAY AT A TAG. "audio": it mutes. "audiovisual": it removes the picture
+# as well. Every tag says which, and every heading has a default (Profanity "audio", Sex
+# "audiovisual") that most of its tags follow — but not all: on Pulp Fiction 3 tags under Sex
+# are sound only, and 13 tags under the language headings take the picture (a word written on
+# a wall, a gesture, a line cut with its shot).
+TAG_TYPES = ("audio", "audiovisual")
+_PICTURE_BY_HEADING = ("nudity", "violence")
+
+
+def picture(tag):
+    """PURE. Does VidAngel take the PICTURE at this tag (True), or only the sound (False)?
+
+    The tag's own `type` decides. A tag without one (a join stored before 2026-12-27, a test
+    fixture) is read off its heading — scenes are pictures, words are sounds — which is what
+    every tag was treated as before the field was kept."""
+    if not isinstance(tag, dict):
+        return False
+    kind = tag.get("type")
+    if kind in TAG_TYPES:
+        return kind == "audiovisual"
+    return tag.get("mapped_to") in _PICTURE_BY_HEADING
+
+
 def extract_tags(preview):
     """PURE. Preview JSON -> normalized tag list, each
-    {start, end, tag_id, leaf_id, leaf, root, mapped_to}. `mapped_to` is the Expurgate
+    {start, end, tag_id, leaf_id, leaf, root, mapped_to, type}. `mapped_to` is the Expurgate
     category via ROOT_MAP on the ROOT title, or 'unmapped' when the leaf resolves to no
-    known root — V0 measured exactly that gap (Drive leaves 74 and 13)."""
+    known root — V0 measured exactly that gap (Drive leaves 74 and 13). `type` is what VidAngel
+    takes away there (TAG_TYPES): the tag's own, else its heading's default, else None."""
     if not isinstance(preview, dict):
         return []
     cats = preview.get("categories") or []
     titles = {c.get("id"): c.get("display_title") for c in cats if isinstance(c, dict)}
+    defaults = {c.get("id"): c.get("default_type") for c in cats if isinstance(c, dict)}
     out = []
     for t in preview.get("tags") or []:
         if not isinstance(t, dict):
             continue
         root_id = root_of(t.get("category_id"), cats)
         root_title = titles.get(root_id) or ""
+        kind = t.get("type")
+        if kind not in TAG_TYPES:
+            kind = defaults.get(t.get("category_id"))
+        if kind not in TAG_TYPES:
+            kind = defaults.get(root_id)
         out.append({
+            "type": kind if kind in TAG_TYPES else None,
             "start": float(t.get("start_approx", 0) or 0),
             "end": float(t.get("end_approx", 0) or 0),
             "tag_id": t.get("id"),

@@ -108,6 +108,14 @@ class AnnotateTests(unittest.TestCase):
         self.assertEqual(dialogue.annotate(None, RATE, None, None),
                          {"blackout": 0, "blackout+mute": 0})
 
+    def test_a_word_shown_on_screen_never_opens_with_its_sound_kept(self):
+        """Under a word heading the line spoken over the picture is what VidAngel removed, so
+        "somebody speaks" is no reason to keep the sound (segmap.ONSCREEN)."""
+        ms = [{"category": "onscreen", "start_frame": 2400, "end_frame": 3100,
+               "suggested_decision": "blackout+mute"}]
+        dialogue.annotate(ms, RATE, [_cue(105, 109, "Nobody move. This is a robbery.")], [])
+        self.assertEqual(ms[0]["suggested_decision"], "blackout+mute")
+
 
 if __name__ == "__main__":
     unittest.main()

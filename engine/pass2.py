@@ -116,11 +116,20 @@ def full_mute_moments(sm):
     said "[moans]", or nobody speaks and nothing said is lost): dialogue.py makes that call from
     the film's subtitles, and it is the ONLY thing that mutes a picture moment. The older
     pairing rule (a mask "earning" event mutes from an audio classifier) is no longer consulted:
-    a moment decided plain `blackout` keeps all of its sound, as its decision says."""
+    a moment decided plain `blackout` keeps all of its sound, as its decision says.
+
+    AND THE SOUND-ONLY TAGS (2026-12-27): where VidAngel takes the sound and leaves the picture
+    under a SCENE heading (vidalign.sound_seeds — a moan off screen, a scream), the moment is in
+    the mute lane with nothing to black out, and it is every speaker for the same reason: the
+    sound is the content, and it is not a word sitting in the dialogue speaker."""
+    full = [m for m in approved_visual(sm) if m.get("decision") in FULL_MUTE_DECISIONS]
+    full += [m for m in approved_mutes(sm)
+             if isinstance(m.get("vidangel"), dict) and m["vidangel"].get("sound_only")]
+    full.sort(key=lambda m: int(m["start_frame"]))
     return [{"category": "language", "label": "blackout", "decision": "mute",
              "start_frame": int(m["start_frame"]), "end_frame": int(m["end_frame"]),
              "paired_with": m.get("id")}
-            for m in approved_visual(sm) if m.get("decision") in FULL_MUTE_DECISIONS]
+            for m in full]
 
 
 def mute_spans(moments, rate):

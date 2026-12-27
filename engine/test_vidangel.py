@@ -187,7 +187,7 @@ class PureTests(unittest.TestCase):
                            ("Violence", "violence")):
             self.assertEqual(vidangel.ROOT_MAP.get(title), cat)
         self.assertNotIn("Credits & Extras", vidangel.ROOT_MAP)
-        self.assertNotIn("Credits & Extras", vidangel.ROOT_MAP)
+        self.assertEqual(vidangel.ROOT_MAP.get("Childish Language"), "language")
 
     def test_extract_tags_maps_and_sorts(self):
         tags = vidangel.extract_tags(PREVIEW)
@@ -196,6 +196,42 @@ class PureTests(unittest.TestCase):
         self.assertEqual(tags[1]["mapped_to"], "unmapped")  # orphan leaf 74
         self.assertEqual(tags[2]["mapped_to"], "violence")
         self.assertEqual(tags[0]["root"], "Language")
+
+    def test_a_tag_carries_what_vidangel_takes_away(self):
+        """Every VidAngel tag is "audio" (the sound goes) or "audiovisual" (the picture goes
+        too). The field was dropped until 2026-12-27, so a sound-only tag filed under Sex became
+        a black screen whose sound could be KEPT, and a profanity SHOWN on screen stayed on
+        screen (Pulp Fiction: 3 of the first kind, 13 of the second)."""
+        preview = {"categories": [
+            {"id": 1, "display_title": "Profanity", "child_ids": [10], "default_type": "audio"},
+            {"id": 2, "display_title": "Sex", "child_ids": [20], "default_type": "audiovisual"}],
+            "tags": [
+                {"id": 1, "category_id": 10, "type": "audio", "start_approx": 6, "end_approx": 6},
+                {"id": 2, "category_id": 10, "type": "audiovisual", "start_approx": 12,
+                 "end_approx": 18},
+                {"id": 3, "category_id": 20, "type": "audio", "start_approx": 24, "end_approx": 24},
+                {"id": 4, "category_id": 20, "type": "audiovisual", "start_approx": 30,
+                 "end_approx": 60},
+                {"id": 5, "category_id": 20, "start_approx": 66, "end_approx": 66},
+                {"id": 6, "category_id": 10, "type": "smellovision", "start_approx": 72,
+                 "end_approx": 72}]}
+        tags = {t["tag_id"]: t for t in vidangel.extract_tags(preview)}
+        self.assertEqual([tags[i]["type"] for i in (1, 2, 3, 4)],
+                         ["audio", "audiovisual", "audio", "audiovisual"])
+        # A tag that does not say takes what its heading takes by default.
+        self.assertEqual(tags[5]["type"], "audiovisual")
+        self.assertEqual(tags[6]["type"], "audio")
+        self.assertEqual([vidangel.picture(tags[i]) for i in (1, 2, 3, 4, 5, 6)],
+                         [False, True, False, True, True, False])
+
+    def test_a_tag_from_before_the_type_was_kept_is_read_off_its_heading(self):
+        """A join stored in a map before 2026-12-27 has no `type`: scenes stay pictures and
+        words stay sounds, which is what every one of them was treated as then."""
+        self.assertTrue(vidangel.picture({"mapped_to": "nudity"}))
+        self.assertTrue(vidangel.picture({"mapped_to": "violence"}))
+        self.assertFalse(vidangel.picture({"mapped_to": "language"}))
+        self.assertFalse(vidangel.picture({"mapped_to": "unmapped"}))
+        self.assertFalse(vidangel.picture(None))
 
     def test_extract_tags_garbage(self):
         self.assertEqual(vidangel.extract_tags(None), [])

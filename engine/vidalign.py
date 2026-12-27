@@ -31,6 +31,7 @@ import bisect
 import os
 import re
 
+import segmap
 import series
 import slotfit
 import timing
@@ -41,7 +42,32 @@ SEED_CATS = ("language", "nudity", "violence")
 VISUAL_CATS = ("nudity", "violence")
 
 # What a seeded card opens showing. Language mutes; the visual categories CUT (docs/VIDANGEL.md).
-SUGGESTED = {"language": "mute", "nudity": "cut", "violence": "cut"}
+SUGGESTED = {"language": "mute", "nudity": "cut", "violence": "cut",
+             segmap.ONSCREEN: "blackout+mute"}
+# Every category a marked scene can black the screen under: the scene headings, and a word
+# heading's tag that takes the picture (segmap.ONSCREEN).
+PICTURE_CATS = VISUAL_CATS + (segmap.ONSCREEN,)
+
+
+def scene_category(tag):
+    """PURE. The picture category this tag blacks the screen under, or None when it does not:
+    its heading's own for a scene, segmap.ONSCREEN for a tag under a WORD heading that takes the
+    picture (vidangel.picture), None for a sound-only tag and for a tag with no filter."""
+    if not isinstance(tag, dict) or not vidangel.picture(tag):
+        return None
+    cat = tag.get("mapped_to")
+    if cat in VISUAL_CATS:
+        return cat
+    return segmap.ONSCREEN if cat == "language" else None
+
+
+def sound_category(tag):
+    """PURE. The scene heading's category for a tag under it that takes ONLY the sound, else
+    None. (A word heading's sound tag is a word: slotfit pins it, this does not see it.)"""
+    if not isinstance(tag, dict) or vidangel.picture(tag):
+        return None
+    cat = tag.get("mapped_to")
+    return cat if cat in VISUAL_CATS else None
 
 # Slack beyond the slot on each side of a marked scene, seconds.
 PAD_S = slotfit.TOL_S
@@ -331,15 +357,29 @@ def _placing(join):
     return {"scale": 1.0, "offset": float(f.get("offset") or 0.0)}, UNVERIFIED_PAD_S
 
 
-def visual_spans(join, local_runtime, cats=VISUAL_CATS):
-    """PURE. Where VidAngel marks picture content, on the LOCAL clock, merged per category AND
+def visual_spans(join, local_runtime, cats=PICTURE_CATS):
+    """PURE. Where VidAngel takes the PICTURE, on the LOCAL clock, merged per category AND
     per VidAngel heading ("Sex" and "Nudity & Immodesty" stay two scenes even where they overlap:
     they are two separate choices in the plan made before the scan, and a scene that mixed them
     could not follow both):
     [{category, lo, hi, tags: [tag, ...]}] sorted by start. Each tag covers its whole slot range
     (slotfit.slot_window) because its start may be anywhere in its first slot and its end
     anywhere in its last — the safe cut is the wide one. [] when nothing can be placed (no join,
-    a rejected fit, no runtime)."""
+    a rejected fit, no runtime).
+
+    Which tags: the ones VidAngel types "audiovisual" (scene_category) — so a scene heading's
+    sound-only tag is NOT here (sound_spans has it), and a word heading's tag that takes the
+    picture is, under segmap.ONSCREEN."""
+    return _marked_spans(join, local_runtime, lambda t: scene_category(t), cats)
+
+
+def sound_spans(join, local_runtime, cats=VISUAL_CATS):
+    """PURE. Where VidAngel takes only the SOUND under a scene heading, in visual_spans' shape
+    and merged the same way (per category and per heading)."""
+    return _marked_spans(join, local_runtime, lambda t: sound_category(t), cats)
+
+
+def _marked_spans(join, local_runtime, pick, cats):
     if not join or slotfit.rejects(join.get("fit")):
         return []
     try:
@@ -351,8 +391,8 @@ def visual_spans(join, local_runtime, cats=VISUAL_CATS):
     f, pad = _placing(join)
     per = {}
     for t in join.get("tags") or []:
-        cat = t.get("mapped_to")
-        if cat not in cats:
+        cat = pick(t)
+        if cat is None or cat not in cats:
             continue
         try:
             a, b = float(t.get("start", 0)), float(t.get("end", 0))
@@ -462,6 +502,51 @@ def visual_seeds(join, rate, local_runtime):
     return out
 
 
+def sound_seeds(join, rate, local_runtime):
+    """PURE. One raw MUTE-lane moment per stretch where VidAngel takes only the sound under a
+    scene heading (sound_spans): Pulp Fiction has three under Sex. Until 2026-12-27 they were
+    black screens like the rest of their heading, and a black screen keeps its sound while
+    somebody speaks — so the one thing the tag asks to lose could stay, behind a picture nobody
+    asked to hide.
+
+    The moment is in the `language` lane because that is the lane that mutes; `sound_only` tells
+    the renderer to take every speaker for it (pass2.full_mute_moments), not the dialogue
+    speaker a spoken word takes. Raw shape, like visual_seeds."""
+    confirmed = lean(join)
+    conf = float(((join or {}).get("fit") or {}).get("confidence") or 0.0)
+    out = []
+    for sp in sound_spans(join, local_runtime):
+        fa = timing.seconds_to_frames(sp["lo"], rate)
+        fb = timing.seconds_to_frames(sp["hi"], rate)
+        if fa is None or fb is None:
+            continue
+        fa, fb = int(fa), int(fb)
+        if fb <= fa:
+            fb = fa + 1
+        label = _root_label(sp["tags"], sp["category"])
+        ids = [t.get("tag_id") for t in sp["tags"]]
+        out.append({
+            "category": "language",
+            "label": label,
+            "start_frame": fa,
+            "end_frame": fb,
+            "shot_id": None,
+            "severity": 1,
+            "confidence": conf,
+            "bucket": "review",
+            "sources": ["vidangel"],
+            "coarse_boxes": [],
+            "suggested_decision": "mute",
+            "text": "",
+            "frames": [],
+            "vidangel": {"tags": ids, "confirmed": confirmed, "slot": True, "sound_only": True},
+            "note": ("VidAngel takes only the sound here: %s (%d tag%s). Every speaker is muted "
+                     "for the stretch the timestamp can mean, and the picture stays."
+                     % (label, len(ids), "" if len(ids) == 1 else "s")),
+        })
+    return out
+
+
 def absorb_detections(seeds, local, slack_frames=0):
     """Mutates `seeds`; returns the local moments that stay cards of their own.
 
@@ -546,8 +631,14 @@ def unheard_rows(join, lx, tier):
     if not lean(join):
         return [], []
     rows = slotfit.assign(join["tags"], join["events"], join["fit"])
+    # A word heading's tag that takes the PICTURE is a black screen with the sound off for its
+    # whole stretch (visual_seeds, segmap.ONSCREEN). It is often a word nobody says — written on
+    # a wall, a gesture — so "not heard" is expected, and a six-second mute card under the black
+    # screen would only be the same silence twice.
+    shown = set(t.get("tag_id") for t in join["tags"] if scene_category(t) is not None)
     return rows, [i for i, r in enumerate(rows)
-                  if not r["events"] and _would_mute(r["kinds"], lx, tier)]
+                  if not r["events"] and r["tag_id"] not in shown
+                  and _would_mute(r["kinds"], lx, tier)]
 
 
 def rehear(rows, unheard, lx, hear, known=None, on_progress=None, abort=None, limit=REHEAR_MAX):
