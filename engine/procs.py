@@ -17,6 +17,8 @@ whisper.cpp, and a Python worker whose parallelism is threads — so killing the
 work. Putting them in their own session would make the kill broader than the thing being cancelled.
 """
 
+import os
+import signal
 import subprocess
 import threading
 import time
@@ -26,6 +28,62 @@ import time
 POLL_SECONDS = 0.25
 # How long a child gets between SIGTERM and SIGKILL.
 GRACE_SECONDS = 5.0
+
+# THE LIVE-CHILD REGISTRY (2026-12-26, the Ally move: pause an AI session on the same GPU). Every
+# child this module starts is parked here while it works, so freeze() can SIGSTOP all of them at
+# once and unfreeze() SIGCONT them back. Because run_capture and watchdog are the ONLY two doors
+# children come through, this one registry covers every ffmpeg, whisper.cpp and worker the engine
+# spawns — no caller has to know freezing exists. A child frozen mid-write is safe: it is stopped,
+# not killed, and SIGCONT resumes the very same instruction.
+_LIVE_LOCK = threading.Lock()
+_LIVE = []
+
+
+def _register(p):
+    with _LIVE_LOCK:
+        _LIVE.append(p)
+
+
+def _unregister(p):
+    with _LIVE_LOCK:
+        try:
+            _LIVE.remove(p)
+        except ValueError:
+            pass
+
+
+def _signal_live(sig):
+    """Send `sig` to every live child that is still running. Pure plumbing for freeze/unfreeze;
+    a child that has just exited raises a harmless OSError and is skipped."""
+    with _LIVE_LOCK:
+        kids = list(_LIVE)
+    moved = 0
+    for k in kids:
+        if k.poll() is not None:
+            continue
+        try:
+            os.kill(k.pid, sig)
+            moved += 1
+        except (OSError, AttributeError, ValueError):
+            pass
+    return moved
+
+
+def freeze():
+    """SIGSTOP every live child, freeing the GPU and CPU for whoever else wants them (an AI
+    session on the same Ally, 2026-12-26). Returns how many were stopped. A SIGTERM sent while
+    stopped stays pending — the watchdog's kill still lands, SIGKILL works on a stopped child."""
+    if not hasattr(signal, "SIGSTOP"):  # Windows has no stop signal; pause degrades to no-op here
+        return 0
+    return _signal_live(signal.SIGSTOP)
+
+
+def unfreeze():
+    """SIGCONT every live child back. Returns how many were resumed. Safe to call when nothing
+    was ever frozen."""
+    if not hasattr(signal, "SIGCONT"):
+        return 0
+    return _signal_live(signal.SIGCONT)
 
 
 class Result(object):
@@ -73,20 +131,24 @@ def run_capture(cmd, timeout=None, abort=None, poll=POLL_SECONDS, grace=GRACE_SE
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     except (OSError, ValueError) as e:
         raise subprocess.SubprocessError("could not start %r: %s" % (cmd[:1], e))
+    _register(p)
     deadline = None if timeout is None else time.monotonic() + timeout
-    while True:
-        try:
-            out, err = p.communicate(timeout=poll)
-            return Result(p.returncode, out or "", err or "", aborted=False)
-        except subprocess.TimeoutExpired:
-            if abort is not None and abort.is_set():
-                terminate(p, grace)
-                out, err = p.communicate()
-                return Result(p.returncode, out or "", err or "", aborted=True)
-            if deadline is not None and time.monotonic() >= deadline:
-                terminate(p, grace)
-                p.communicate()
-                raise subprocess.TimeoutExpired(cmd, timeout)
+    try:
+        while True:
+            try:
+                out, err = p.communicate(timeout=poll)
+                return Result(p.returncode, out or "", err or "", aborted=False)
+            except subprocess.TimeoutExpired:
+                if abort is not None and abort.is_set():
+                    terminate(p, grace)
+                    out, err = p.communicate()
+                    return Result(p.returncode, out or "", err or "", aborted=True)
+                if deadline is not None and time.monotonic() >= deadline:
+                    terminate(p, grace)
+                    p.communicate()
+                    raise subprocess.TimeoutExpired(cmd, timeout)
+    finally:
+        _unregister(p)
 
 
 def watchdog(p, abort, poll=POLL_SECONDS, grace=GRACE_SECONDS):
@@ -114,11 +176,15 @@ def watchdog(p, abort, poll=POLL_SECONDS, grace=GRACE_SECONDS):
 
     if abort is None:
         return lambda: None
+    for k in kids:
+        _register(k)
     t = threading.Thread(target=_watch, name="procs-watchdog", daemon=True)
     t.start()
 
     def stop():
         done.set()
         t.join(grace)
+        for k in kids:
+            _unregister(k)
 
     return stop

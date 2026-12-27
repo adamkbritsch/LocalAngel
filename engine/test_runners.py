@@ -131,6 +131,16 @@ class Pass1Tests(Harness):
         wl, _w = worklist.load(worklist.list_path(self.tmp))
         self.assertIn("500/21", wl["items"][0]["note"])
 
+    def test_a_failed_scan_keeps_its_source_for_the_retry(self):
+        """Live-caught 2026-12-26 on the Ally: a scan failure deleted a 46 GB download, so the retry
+        fetched the whole film again. Frames and passes survive a failure — so must the source, and
+        transfer.download skips a verified-complete local copy."""
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup(scan=lambda local, tier, abort=None: (None, {"error": "container declares 500/21"}))
+        s.tick()
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "scratch", "in", "a.mkv")))
+
     def test_a_failed_download_does_not_scan(self):
         self._map("f1", "unscanned")
         self._queue(("/Media/a.mkv", "f1", "PG"))
@@ -538,6 +548,16 @@ class Pass2Tests(Harness):
         self._sup().tick()
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "scratch", "in", "a.mkv")))
 
+    def test_a_failed_render_keeps_its_source_for_the_retry(self):
+        """Same reasoning as Pass 1's failed scan (2026-12-26): a failed render's source used to be
+        deleted too, so the retry re-downloaded the whole film for want of a 46 GB file."""
+        self._ready_map()
+        self._queue(("/Media/Movies/a.mkv", "f1", "PG"))
+        s = self._sup()
+        s._render = lambda source, sm, remote, abort=None: (None, {"error": "refused: frame mismatch"})
+        s.tick()
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "scratch", "in", "a.mkv")))
+
 
 class ReconcileTests(Harness):
     def test_a_film_left_running_is_requeued(self):
@@ -932,3 +952,127 @@ class MeasurementTests(Harness):
         kind, detail = self._sup(scan=_scan).tick()
         self.assertEqual(kind, "pass1")
         self.assertIn("scanned", detail)
+
+
+class AiPauseTests(Harness):
+    """The AI-session auto-pause (2026-12-26, the Ally move): while local-ai's backend is awake,
+    the runner stops starting work and freezes its children; when it idles out, the machine comes
+    back. The state machine is tested here with an injected probe — no network, no ~/.expurgate."""
+
+    def _pause(self, probe, **kw):
+        self.pause_events = []
+        return runners.AiSessionPause(
+            probe=probe,
+            on_pause=lambda n: self.pause_events.append(("pause", n)),
+            on_resume=lambda n: self.pause_events.append(("resume", n)),
+            sleep=lambda _s: None, **kw)
+
+    def test_it_never_pauses_before_the_session_has_answered_once(self):
+        """The Mac engine before the move has nothing on 11435 forever; a supervisor that paused
+        on "not answering" would freeze its passes for good. First success arms the latch."""
+        ap = self._pause(lambda: False)
+        for _ in range(5):
+            self.assertFalse(ap.check())
+        self.assertEqual(self.pause_events, [])
+
+    def test_two_failed_probes_pause_and_one_success_resumes(self):
+        """Hysteresis both ways: one refused probe must not freeze a half-finished pass, while a
+        session that really started pauses within seconds."""
+        up = [True]
+        ap = self._pause(lambda: up[0])
+        self.assertFalse(ap.check())            # armed
+        up[0] = False
+        self.assertFalse(ap.check())            # fail 1 of 2 — still running
+        self.assertTrue(ap.check())             # fail 2 — pause
+        self.assertTrue(ap.paused)
+        self.assertEqual([k for k, _n in self.pause_events], ["pause"])
+        up[0] = True
+        self.assertFalse(ap.check())            # one success is enough to resume
+        self.assertEqual([k for k, _n in self.pause_events], ["pause", "resume"])
+
+    def test_a_probe_that_raises_counts_as_down_and_never_kills_the_watcher(self):
+        up = [False]
+
+        def _probe():
+            if up[0]:
+                return True
+            raise OSError("connection refused")
+
+        ap = self._pause(_probe)
+        up[0] = True
+        ap.check()                              # armed
+        up[0] = False
+        ap.check()
+        self.assertTrue(ap.check())             # raised probes are failed probes
+        # The loop itself: one cycle whose check() raises nowhere fatal, then stop is set and the
+        # watcher exits instead of spinning forever.
+        import threading
+        stop = threading.Event()
+        ap2 = self._pause(_probe)
+        ap2._sleep = lambda _s: stop.set()
+        ap2.run(stop)
+
+    def test_switching_the_setting_off_resumes_at_once(self):
+        """The toggle's point: hand the machine back NOW, not when a probe next succeeds."""
+        state = {"on": True, "up": True}
+        ap = self._pause(lambda: state["up"], enabled=lambda: state["on"])
+        ap.check()                              # armed
+        state["up"] = False
+        ap.check()
+        self.assertTrue(ap.check())             # paused
+        state["on"] = False
+        self.assertFalse(ap.check())            # off -> resumed with the session still down
+        self.assertEqual([k for k, _n in self.pause_events], ["pause", "resume"])
+
+    def test_the_supervisor_stops_starting_work_while_paused(self):
+        self._map("f1", "unscanned")
+        self._map("f2", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"), ("/Media/b.mkv", "f2", "PG"))
+        state = {"up": True}
+        s = self._sup(ai_probe=lambda: state["up"], ai_enabled=lambda: True)
+        self.assertEqual(s.tick()[0], "pass1")  # session up (or never armed): work proceeds
+        s._ai.check()                           # the watcher thread is not run in tests; this
+                                                # successful probe is what arms the latch
+        state["up"] = False
+        s._ai.check()                           # fail 1
+        self.assertTrue(s._ai.check())          # fail 2 — pause
+        kind, why = s.tick()
+        self.assertIsNone(kind)
+        self.assertEqual(why, runners.AiSessionPause.REASON)
+        self.assertEqual(len(self.scans), 1)    # the paused tick started nothing new
+        state["up"] = True
+        s._ai.check()
+        kind, _why = s.tick()
+        self.assertEqual(kind, "pass1")         # resumed: the next film goes
+
+    def test_freeze_and_unfreeze_really_stop_a_child(self):
+        """The plumbing under the state machine, on a real process: SIGSTOP parks it, and
+        os.waitpid says so; SIGCONT lets it run again."""
+        import procs
+        import subprocess
+        import sys
+        import threading
+        import time
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        stop = procs.watchdog(p, threading.Event())
+        try:
+            self.assertGreaterEqual(procs.freeze(), 1)
+            stopped = False
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                try:
+                    _pid, st = os.waitpid(p.pid, os.WNOHANG | os.WUNTRACED)
+                    stopped = os.WIFSTOPPED(st)
+                except OSError:
+                    stopped = False
+                if stopped:
+                    break
+                time.sleep(0.05)
+            self.assertTrue(stopped, "the child never reported stopped")
+            self.assertGreaterEqual(procs.unfreeze(), 1)
+            time.sleep(0.2)
+            self.assertIsNone(p.poll())         # still alive, running again
+        finally:
+            p.kill()
+            stop()
+            p.wait()

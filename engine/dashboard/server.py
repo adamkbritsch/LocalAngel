@@ -10,8 +10,10 @@ the outage (Visionary live-caught exactly that).
 
 import json
 import os
+import secrets
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -22,7 +24,10 @@ import bodymask  # noqa: E402
 import bulk  # noqa: E402
 import calibration  # noqa: E402
 import cancel  # noqa: E402
+import concepts  # noqa: E402
 import coverage  # noqa: E402
+import lexicon  # noqa: E402
+import nudity_labels  # noqa: E402
 import transcript as transcript_mod  # noqa: E402
 import progress  # noqa: E402
 import propagate  # noqa: E402
@@ -39,6 +44,59 @@ STATE_DIR = os.path.expanduser("~/.expurgate")
 MAPS_DIR = os.path.join(STATE_DIR, "maps")
 TOKEN_PATH = os.path.join(STATE_DIR, "remote_token")
 _LOOPBACK = ("127.0.0.1", "::1", "localhost")
+
+
+def read_remote_token(path=None):
+    """The token a non-loopback caller must present, or "" when there is none."""
+    try:
+        with open(path or TOKEN_PATH) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def ensure_remote_token(path=None):
+    """Write the remote token on first run and NEVER overwrite it (2026-12-26, remote connections):
+    _authorized() gates every non-loopback request on this file, but until now nothing wrote it, so
+    a remote app got 403 forever. A restart must not mint a new one either — a phone that already
+    saved the old token would be locked out by a rotation it never asked for."""
+    path = path or TOKEN_PATH
+    if read_remote_token(path):
+        return None
+    token = secrets.token_hex(16)
+    d = os.path.dirname(path)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    with open(path, "w") as f:
+        f.write(token + "\n")
+    return token
+
+
+# The reachable URLs, cached: /api/state is polled 40x a minute and ifconfig is a subprocess.
+_REACH = {"at": 0.0, "urls": None}
+
+
+def remote_view():
+    """POLL-SAFE. The URLs this engine can be reached on besides loopback, the port, and the token a
+    remote caller presents (2026-12-26: remote movies — nothing told a phone on another network which
+    address or token to use). The token rides the state because a remote caller already holds it by
+    definition, while the LOCAL app is loopback-trusted and can read it from here — so it can offer
+    it in Settings without being pasted twice. A broken ifconfig or absent Tailscale yields fewer
+    URLs, never an exception on the state path."""
+    now = time.time()
+    if _REACH["urls"] is None or now - _REACH["at"] > 30:
+        urls = []
+        try:
+            import naslink
+            lan, ts = naslink.own_addresses()
+        except Exception:  # noqa: BLE001
+            lan = ts = None
+        for ip in (lan, ts):
+            if ip:
+                urls.append("http://%s:%d" % (ip, versions.DISCRETION_PORT))
+        _REACH.update(at=now, urls=urls)
+    return {"urls": list(_REACH["urls"]), "port": versions.DISCRETION_PORT,
+            "token": read_remote_token()}
 
 _LOCK = threading.Lock()          # segment maps are read-modify-written by several handlers
 _SELECTED = {"fingerprint": None}
@@ -155,6 +213,63 @@ def _film_row(sm):
         # The whole-transcript innuendo read the submit gate waits for (segmap.ready_for_pass2).
         "transcript_pending": bool(sm.get("needs_transcript_review") and not sm.get("transcript_review")),
     }
+
+
+def _suggested_under_tier(m, tier, cal):
+    """PURE. What this moment's card should open showing under `tier`, or None when the tier does
+    not speak to this moment at all (leave its suggestion alone).
+
+    Added 2026-12-27 for the review editor's tier PRESETS (Adam: the tiers belong inside the
+    editor, live). Before this, a tier change moved only the work-list item — the segment map's
+    own tier, which adjudicate.py and everything downstream reads, stayed at scan time and no
+    card re-opened under the new policy. The three tables ARE the policy: lexicon.TIERS for
+    language (a word is muted at or above its category's floor, reverent use never mutes),
+    nudity_labels for body-part labels, concepts for probe concepts. Violence detector labels
+    sit in none of the three, which is the engine's tier-blindness for violence, kept honest
+    here rather than papered over."""
+    cat, label = m.get("category"), m.get("label")
+    if cat == "language":
+        floor = (lexicon.TIERS.get(tier) or {}).get(label)
+        if floor is None:
+            return None
+        if m.get("reverent"):
+            return "doesnt_count"
+        return "mute" if int(m.get("severity") or 0) >= floor else "doesnt_count"
+    if cat == "nudity" and nudity_labels.severity(label) > 0:
+        return nudity_labels.suggested_decision(label, tier, cal)
+    if concepts.CONCEPTS.get(label):
+        return concepts.suggested_decision(label, tier)
+    return None
+
+
+def _retier_map(fingerprint, tier):
+    """Mutates the film's segment map in place: set its tier and re-derive every PENDING moment's
+    suggestion under it. (ok, reason). Decided moments keep their decisions — a preset changes
+    what the cards open showing, not what Adam already answered.
+
+    ONE KNOWN LIMIT, by construction: pass 1 only emitted words at or above the scan-time floor,
+    so a LOOSER tier cannot add moments — it can only downgrade suggestions to "doesnt_count".
+    A TIGHTER tier (toward G) can upgrade nothing either, because a word below the old floor was
+    never scanned into a moment at all; the scan would have to rerun for that (the queue's retry
+    action does exactly that)."""
+    if not fingerprint:
+        return False, "not scanned yet"
+    path = segmap.map_path(MAPS_DIR, fingerprint)
+    sm, why = segmap.load(path)
+    if not sm:
+        return False, why or "no map"
+    cal, _cwhy = calibration.load(calibration.calibration_path(STATE_DIR))
+    sm["tier"] = tier
+    changed = 0
+    for m in sm.get("moments") or []:
+        if (m.get("decision") or "pending") != "pending":
+            continue
+        sug = _suggested_under_tier(m, tier, cal)
+        if sug is not None and sug != m.get("suggested_decision"):
+            m["suggested_decision"] = sug
+            changed += 1
+    segmap.save(sm, path)
+    return True, "map retiered to %s; %d suggestion(s) re-derived" % (tier, changed)
 
 
 def _mask_boxes(moment, sm):
@@ -552,6 +667,9 @@ def build_state(selected=None):
                     if (sup and sup.stopped_because) else None),
         "current": list(sup.current) if (sup and sup.current) else None,
         "last_error": sup.last_error if sup else None,
+        # Frozen for a local AI session (runners.AiSessionPause, 2026-12-26) — the app shows it in
+        # the header so "why is nothing moving" has an answer while a chat holds the GPU.
+        "ai_paused": bool(sup and sup.ai_paused),
         # What the runner would actually find to do. The queue it drains is the WORKLIST, and a
         # film shown here can be a map with no worklist entry — real work to review, nothing to
         # scan. Without this the button would arm an empty runner and look broken.
@@ -583,6 +701,9 @@ def build_state(selected=None):
         # review UI can show alignment confidence and unreliable zones. Absent for unscanned
         # films and films scanned with --no-vidangel — the UI must treat missing as "not joined".
         "vidangel": (sm or {}).get("vidangel"),
+        # Remote reachability (2026-12-26): LAN/Tailscale URLs, port and token, so an app configured
+        # to talk to this engine over a non-loopback link can learn all three from a first poll.
+        "remote": remote_view(),
     }
 
 
@@ -818,6 +939,46 @@ def transcript_get(fingerprint):
     return payload, 200
 
 
+_ASSET_CTYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+                 ".webp": "image/webp", ".mp4": "video/mp4", ".json": "application/json"}
+
+
+def asset_get(path):
+    """(path, content_type, code) for /api/asset (2026-12-26, the Ally move). ONLY the two roots the
+    engine itself writes — scratch assets and the state directory — are served, so the token gate is
+    not turned into a hole in the filesystem: a remote caller cannot read /etc/passwd by walking up
+    with ../ (realpath kills the walk) or by naming an absolute path outside the roots."""
+    if not path:
+        return {"error": "no path"}, "application/json", 400
+    real = os.path.realpath(os.path.expanduser(path))
+    roots = (os.path.realpath(runners.SCRATCH), os.path.realpath(runners.STATE_DIR))
+    if not any(real == root or real.startswith(root + os.sep) for root in roots):
+        return ({"error": "path outside the served roots", "roots": roots}, "application/json", 403)
+    if not os.path.isfile(real):
+        return {"error": "no such file"}, "application/json", 404
+    ctype = _ASSET_CTYPES.get(os.path.splitext(real)[1].lower(), "application/octet-stream")
+    return real, ctype, 200
+
+
+_MOVIE_CTYPES = {".mkv": "video/x-matroska", ".mp4": "video/mp4", ".m4v": "video/x-m4v",
+                 ".ts": "video/mp2t", ".mov": "video/quicktime"}
+
+# The NAS as FTP sees it (2026-12-26, in-editor playback). The engine reaches the NAS only by FTP,
+# so /api/movie streams a film by relaying RETR bytes; the whitelist keeps that relay from becoming
+# a read-anywhere hole the way an open proxy would — only the media roots, only video files.
+_MOVIE_ROOTS = ("/Media", "/MediaVolume2", "/MediaVolume3")
+
+
+def movie_path_ok(path):
+    """PURE. A whitelisted FTP-side movie path: under one of the media roots, no parent-directory
+    walks, and a video extension the app's player can be asked to play."""
+    if not path or ".." in path.split("/"):
+        return False
+    if not any(path == root or path.startswith(root + "/") for root in _MOVIE_ROOTS):
+        return False
+    return path.lower().endswith(VIDEO_EXT)
+
+
 def transcript_mark_read(fingerprint, source="me", note=""):
     """(ok, reason). Record that the whole transcript has been read for innuendo — the step the submit
     gate waits for. `source` is "me" from the app (shown only once the last line has been on screen)
@@ -1019,12 +1180,21 @@ class Handler(BaseHTTPRequestHandler):
     def _authorized(self):
         if (self.client_address or ("",))[0] in _LOOPBACK:
             return True
-        try:
-            with open(TOKEN_PATH) as f:
-                want = f.read().strip()
-        except OSError:
+        want = read_remote_token()
+        if not want:
             return False
-        return bool(want) and self.headers.get("X-Expurgate-Token") == want
+        if self.headers.get("X-Expurgate-Token") == want:
+            return True
+        # AVPlayer cannot set request headers on every leg of a media request (2026-12-26, the
+        # in-editor movie player), so the one streaming route also accepts the token as a query
+        # parameter. It travels in the URL, which is fine here: loopback-or-token, no secrets
+        # written to disk beyond the app's own defaults.
+        from urllib.parse import parse_qs, urlparse
+        try:
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            return q.get("token") == want
+        except Exception:  # noqa: BLE001
+            return False
 
     def _json(self, payload, code=200):
         body = json.dumps(payload).encode()
@@ -1058,6 +1228,115 @@ class Handler(BaseHTTPRequestHandler):
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
             payload, code = transcript_get(q.get("fingerprint"))
             self._json(payload, code)
+        elif self.path.startswith("/api/asset"):
+            # Review images over HTTP (2026-12-26, the Ally move): the app reads frame assets off
+            # local disk while the engine and the scratch live on the same machine, but a remote
+            # app has no disk in common. Same token gate as every other route (loopback trusted).
+            from urllib.parse import parse_qs, urlparse
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            payload, ctype, code = asset_get(q.get("path"))
+            if code != 200:
+                self._json(payload, code)
+                return
+            try:
+                size = os.path.getsize(payload)
+            except OSError:
+                size = 0
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", "max-age=3600")
+            self.end_headers()
+            with open(payload, "rb") as fh:
+                while True:
+                    chunk = fh.read(256 * 1024)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        elif self.path.startswith("/api/movie"):
+            # In-editor playback (2026-12-26): the engine's only reach to the film files is FTP, so
+            # the route relays RETR bytes. Range is honoured because AVPlayer seeks by byte offset —
+            # without 206 it would either download the whole 60 GB or refuse to seek.
+            from urllib.parse import parse_qs, urlparse
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            mpath = q.get("path") or ""
+            if not movie_path_ok(mpath):
+                self._json({"error": "not a playable movie path", "path": mpath}, 400)
+                return
+            import transfer
+            try:
+                ftp = transfer.connect(timeout=15)
+            except Exception as e:  # noqa: BLE001
+                self._json({"error": "NAS unreachable: %s" % transfer.describe(e)}, 502)
+                return
+            try:
+                try:
+                    size = transfer._size_strict(ftp, mpath)
+                except Exception as e:  # noqa: BLE001
+                    self._json({"error": transfer.describe(e)}, 502)
+                    return
+                if size is None:
+                    self._json({"error": "no such file", "path": mpath}, 404)
+                    return
+                # Range: bytes=<start>-<end> | <start>- | -<suffix>. Anything unparseable or
+                # out-of-bounds falls back to the whole file, which is the safest answer a media
+                # player can act on.
+                start, end, status = 0, size - 1, 200
+                rng = self.headers.get("Range") or ""
+                if rng.startswith("bytes="):
+                    spec = rng[6:].split(",")[0].strip()
+                    try:
+                        if spec.startswith("-"):
+                            start = max(size - int(spec[1:]), 0)
+                        elif "-" in spec:
+                            a, b = spec.split("-", 1)
+                            start = int(a)
+                            if b:
+                                end = int(b)
+                        else:
+                            start = int(spec)
+                    except ValueError:
+                        start, end = 0, size - 1
+                    end = min(end, size - 1)
+                    if start > end or start >= size:
+                        self.send_response(416)
+                        self.send_header("Content-Range", "bytes */%d" % size)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    status = 206
+                ctype = _MOVIE_CTYPES.get(os.path.splitext(mpath)[1].lower(),
+                                          "application/octet-stream")
+                self.send_response(status)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Accept-Ranges", "bytes")
+                if status == 206:
+                    self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
+                self.send_header("Content-Length", str(end - start + 1))
+                self.end_headers()
+                # rest=<start> is the range itself; a truncated transfer means the client went
+                # away mid-stream, and the control connection must be closed HARD or the server
+                # may still have RETR bytes in flight (transfer._read_range's lesson).
+                conn = ftp.transfercmd("RETR " + mpath, rest=start)
+                remaining = end - start + 1
+                complete = True
+                try:
+                    while remaining > 0:
+                        chunk = conn.recv(min(256 * 1024, remaining))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        remaining -= len(chunk)
+                except (BrokenPipeError, ConnectionResetError):
+                    complete = False
+                finally:
+                    conn.close()
+                    if not complete:
+                        transfer._close(ftp, hard=True)
+                        ftp = None
+            finally:
+                if ftp is not None:
+                    transfer._close(ftp)
         elif self.path.startswith("/healthz"):
             self._json({"ok": True, "service": "discretion"})
         else:
@@ -1149,8 +1428,18 @@ class Handler(BaseHTTPRequestHandler):
                         if stopped:
                             why = "%s; %s" % (why, swhy)
                 elif action == "tier":
-                    ok, why = worklist.set_tier(wl, (body.get("remote_path") or "").strip(),
-                                                body.get("tier") or "PG")
+                    rpath = (body.get("remote_path") or "").strip()
+                    tier = body.get("tier") or "PG"
+                    ok, why = worklist.set_tier(wl, rpath, tier)
+                    if ok:
+                        # 2026-12-27: the review editor's tier presets need the SCAN to follow the
+                        # queue item, not just the item itself — see _retier_map. A failure here
+                        # (film not scanned yet) is normal, not an error: the work-list tier is
+                        # what the scan reads when it runs.
+                        fp = next((i.get("fingerprint") for i in wl.get("items") or []
+                                   if i.get("remote_path") == rpath), None)
+                        _mok, _mwhy = _retier_map(fp, tier)
+                        why = "%s; %s" % (why, _mwhy)
                 elif action == "retry":
                     ok, why = worklist.retry(wl, (body.get("remote_path") or "").strip())
                 else:
@@ -1510,6 +1799,7 @@ def _trim_action(body):
 
 def main():
     os.makedirs(MAPS_DIR, exist_ok=True)
+    ensure_remote_token()          # 2026-12-26: nothing wrote the file _authorized() had always read
     srv = ThreadingHTTPServer(("0.0.0.0", versions.DISCRETION_PORT), Handler)
     srv.serve_forever()
 

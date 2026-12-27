@@ -146,3 +146,26 @@ class HardwareProofTests(unittest.TestCase):
     def test_nothing_is_learned_or_proven_from_a_test(self):
         naslink.learn("192.168.1.195")
         self.assertFalse(naslink.literal_proven("192.168.1.195"))
+
+
+class OwnAddressesTests(unittest.TestCase):
+    """(lan, tailscale) of this Mac for the engine's remote URLs (2026-12-26): a phone on another
+    network must be told an address that actually leads here."""
+
+    def test_a_private_active_link_is_the_lan_and_the_cgnat_range_is_tailscale(self):
+        ifaces = {"en0": {"inet": "192.168.1.50", "mask": 24, "active": True, "media": ""},
+                  "utun4": {"inet": "100.101.1.2", "mask": 32, "active": True, "media": ""}}
+        self.assertEqual(naslink.parse_own(ifaces), ("192.168.1.50", "100.101.1.2"))
+
+    def test_a_tunnel_is_never_the_lan_even_when_private(self):
+        ifaces = {"utun0": {"inet": "10.9.8.7", "mask": 30, "active": True, "media": ""}}
+        self.assertEqual(naslink.parse_own(ifaces), (None, None))
+
+    def test_an_inactive_or_public_link_is_not_the_lan(self):
+        ifaces = {"en0": {"inet": "192.168.1.50", "mask": 24, "active": False, "media": ""},
+                  "en5": {"inet": "8.8.8.8", "mask": 24, "active": True, "media": ""}}
+        self.assertEqual(naslink.parse_own(ifaces), (None, None))
+
+    def test_junk_yields_no_addresses_and_never_raises(self):
+        for junk in (None, {}, {"en0": {"inet": "not-an-ip", "active": True}}, {"en0": None}):
+            self.assertEqual(naslink.parse_own(junk), (None, None))

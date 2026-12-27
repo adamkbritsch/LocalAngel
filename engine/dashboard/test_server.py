@@ -24,6 +24,10 @@ class _Maps(unittest.TestCase):
         self.d = tempfile.mkdtemp()
         self._real = server.MAPS_DIR
         self._real_state = server.STATE_DIR
+        self._real_token = server.TOKEN_PATH
+        # TOKEN_PATH too (2026-12-26): build_state now publishes the remote token, and reading the
+        # real ~/.expurgate/remote_token here would put a live credential into every state assertion.
+        server.TOKEN_PATH = os.path.join(self.d, "remote_token")
         server.MAPS_DIR = self.d
         # STATE_DIR TOO, and it was missing. build_state reads the work list from
         # worklist.list_path(STATE_DIR) as well as the maps from MAPS_DIR, so patching only the
@@ -48,6 +52,7 @@ class _Maps(unittest.TestCase):
     def tearDown(self):
         server.MAPS_DIR = self._real
         server.STATE_DIR = self._real_state
+        server.TOKEN_PATH = self._real_token
         server._SELECTED["fingerprint"] = None
         # The undo stacks are module state keyed by fingerprint, and every test here uses "fp1".
         # Leaving them behind let one test's apply be undone by the next test's "nothing to undo"
@@ -116,6 +121,7 @@ class LivePipelineTests(_Maps):
         class _Sup(object):
             current, last_error, lease_state = ("pass1", "/Media/A Film.mkv"), None, None
             stopped_because = None
+            ai_paused = False
 
             def running(self):
                 return True
@@ -204,6 +210,7 @@ class StoppedCountsTests(_Maps):
         class _Sup(object):
             current, last_error, lease_state = None, None, None
             stopped_because = {"auto": True, "why": "finished", "at": 1.0}
+            ai_paused = False
 
             def running(self):
                 return False
@@ -1508,3 +1515,131 @@ class TestTVLibraryBrowse(unittest.TestCase):
         surprise with no UI behind it."""
         _, code = server._library_action({})
         self.assertEqual(code, 400)
+
+
+class RemoteRoutingTests(unittest.TestCase):
+    """Remote access (2026-12-26): the engine mints its own token and must tell the local app which
+    addresses lead to it besides loopback, so a phone on another network can pull movies."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.addCleanup(mock.patch.stopall)
+
+    def _token_file(self):
+        return os.path.join(self.d, "remote_token")
+
+    def test_the_first_run_writes_a_token_a_restart_never_rotates(self):
+        path = self._token_file()
+        token = server.ensure_remote_token(path)
+        self.assertTrue(token and len(token) >= 16)
+        self.assertEqual(server.read_remote_token(path), token)
+        self.assertIsNone(server.ensure_remote_token(path))
+        self.assertEqual(server.read_remote_token(path), token)
+
+    def test_a_missing_file_reads_as_empty_not_an_error(self):
+        self.assertEqual(server.read_remote_token(self._token_file()), "")
+
+    def test_the_view_lists_lan_and_tailscale_urls_and_the_token(self):
+        server.ensure_remote_token(self._token_file())
+        mock.patch.object(server, "TOKEN_PATH", self._token_file()).start()
+        mock.patch.object(server, "_REACH", {"at": 0.0, "urls": None}).start()
+        own = mock.patch("naslink.own_addresses",
+                         return_value=("192.168.1.50", "100.101.1.2")).start()
+        view = server.remote_view()
+        self.assertEqual(view["urls"], ["http://192.168.1.50:%d" % server.versions.DISCRETION_PORT,
+                                        "http://100.101.1.2:%d" % server.versions.DISCRETION_PORT])
+        self.assertEqual(view["token"], server.read_remote_token(self._token_file()))
+        # The 30 s cache is the point of _REACH: /api/state is polled 40x a minute and ifconfig is
+        # a subprocess, so the second call must not look at the addresses again.
+        self.assertEqual(own.call_count, 1)
+        server.remote_view()
+        self.assertEqual(own.call_count, 1)
+
+    def test_a_broken_naslink_still_yields_a_view_with_the_token(self):
+        server.ensure_remote_token(self._token_file())
+        mock.patch.object(server, "TOKEN_PATH", self._token_file()).start()
+        mock.patch.object(server, "_REACH", {"at": 0.0, "urls": None}).start()
+        mock.patch("naslink.own_addresses", side_effect=OSError("no ifconfig")).start()
+        view = server.remote_view()
+        self.assertEqual(view["urls"], [])
+        self.assertTrue(view["token"])
+
+    def test_the_state_publishes_the_remote_view(self):
+        tok = os.path.join(self.d, "remote_token")
+        server.ensure_remote_token(tok)
+        mock.patch.object(server, "TOKEN_PATH", tok).start()
+        mock.patch.object(server, "MAPS_DIR", self.d).start()
+        mock.patch.object(server, "STATE_DIR", self.d).start()
+        mock.patch.object(server, "_REACH", {"at": 0.0, "urls": None}).start()
+        st = server.build_state()
+        self.assertIn("remote", st)
+        self.assertEqual(st["remote"]["token"], server.read_remote_token(tok))
+        self.assertIn("urls", st["remote"])
+
+
+class TestAsset(unittest.TestCase):
+    """The /api/asset route (2026-12-26, the Ally move). Only pure-function tests: the route itself is
+    a few lines of do_GET wrapping asset_get, and every refusal the route can make happens there."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self._scratch = server.runners.SCRATCH
+        self._state = server.runners.STATE_DIR
+        server.runners.SCRATCH = os.path.join(self.d, "scratch")
+        server.runners.STATE_DIR = os.path.join(self.d, "state")
+        os.makedirs(server.runners.SCRATCH)
+        os.makedirs(server.runners.STATE_DIR)
+
+    def tearDown(self):
+        server.runners.SCRATCH = self._scratch
+        server.runners.STATE_DIR = self._state
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def _put(self, rel, ctype_path=None):
+        p = os.path.join(self.d, "scratch", rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as fh:
+            fh.write(b"x")
+        return p
+
+    def test_a_file_under_scratch_is_served_with_its_content_type(self):
+        p = self._put("assets/a.jpg")
+        real, ctype, code = server.asset_get(p)
+        self.assertEqual(code, 200)
+        self.assertEqual(ctype, "image/jpeg")
+        self.assertEqual(real, os.path.realpath(p))
+
+    def test_an_unknown_extension_falls_back_to_octet_stream(self):
+        p = self._put("assets/a.xyz")
+        _, ctype, code = server.asset_get(p)
+        self.assertEqual((code, ctype), (200, "application/octet-stream"))
+
+    def test_a_state_dir_file_is_served_too(self):
+        p = os.path.join(self.d, "state", "calibration.json")
+        with open(p, "w") as fh:
+            fh.write("{}")
+        _, ctype, code = server.asset_get(p)
+        self.assertEqual((code, ctype), (200, "application/json"))
+
+    def test_a_path_that_walks_out_of_the_roots_is_refused(self):
+        # realpath kills the ../ walk, and the roots are checked after it, so this cannot escape.
+        payload, _, code = server.asset_get(os.path.join(self.d, "scratch", "..", "..", "etc", "passwd"))
+        self.assertEqual(code, 403)
+        self.assertIn("roots", payload)
+
+    def test_an_absolute_path_outside_the_roots_is_refused(self):
+        _, _, code = server.asset_get("/etc/passwd")
+        self.assertEqual(code, 403)
+
+    def test_a_missing_file_is_a_404_and_an_empty_path_a_400(self):
+        _, _, code = server.asset_get(os.path.join(server.runners.SCRATCH, "nope.jpg"))
+        self.assertEqual(code, 404)
+        _, _, code = server.asset_get("")
+        self.assertEqual(code, 400)
+        _, _, code = server.asset_get(None)
+        self.assertEqual(code, 400)
+
+    def test_a_directory_is_not_a_file(self):
+        _, _, code = server.asset_get(server.runners.SCRATCH)
+        self.assertEqual(code, 404)

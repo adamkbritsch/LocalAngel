@@ -237,6 +237,7 @@ struct FilmDetail: View {
 
     var body: some View {
         if let film = store.selectedFilm {
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 16) {
                     FilmHeader(store: store, film: film)
@@ -244,6 +245,7 @@ struct FilmDetail: View {
                         .id(film.key)
                     if showsReview(film) {
                         Card(title: "Review") { ReviewScreen(store: store) }
+                            .id("review")
                         if !store.showLanguage, !store.showTranscript, store.state.coverage != nil {
                             CoverageStripView(
                                 coverage: store.state.coverage,
@@ -259,6 +261,18 @@ struct FilmDetail: View {
             // scrollTo asks every ancestor scroll view to follow — so without this the window opened
             // on the middle of the review with the timeline scrolled off.
             .defaultScrollAnchor(.top)
+            // AUTO-OPEN THE REVIEW (Adam, 2026-12-26): when a film's scan finishes it arrives at
+            // awaiting_review and the review is where Adam's attention is supposed to land — but the
+            // window stayed parked on the timeline. Fire on the TRANSITION only, so an already-open
+            // review is never yanked back; the scrollTo is deferred a runloop turn because the card
+            // appears in the very same update this onChange runs in.
+            .onChange(of: film.state ?? "") { _, new in
+                guard new == "awaiting_review", store.reviewMatchesFocus else { return }
+                Task { @MainActor in
+                    proxy.scrollTo("review", anchor: .top)
+                }
+            }
+            }
         } else {
             VStack(spacing: 10) {
                 Image(systemName: "film.stack").font(.system(size: 28)).foregroundStyle(DS.steelDim)
@@ -303,9 +317,12 @@ private struct FilmHeader: View {
                             Text("Tier \(film.tier ?? "PG")").font(.system(size: 11, weight: .medium))
                         }
                         .menuStyle(.borderlessButton).fixedSize()
-                        .help("The rating this edition is filtered to")
+                        // Not just the letter: hover says what the tier cuts, in the same words
+                        // the Add sheet's breakdown uses (Adam, 2026-12-26 — filters must explain).
+                        .help(TierGuide.blurb(film.tier ?? "PG"))
                     } else {
                         Pill(systemImage: "slider.horizontal.3", text: film.tier ?? "PG")
+                            .help(TierGuide.blurb(film.tier ?? "PG"))
                     }
                     if let dv = film.dv_profile { Pill(systemImage: "sparkles.tv", text: "DV \(dv)") }
                     if let d = film.duration_s, d > 0 { Pill(systemImage: "clock", text: Timecode.duration(d)) }

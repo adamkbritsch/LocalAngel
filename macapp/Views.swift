@@ -127,7 +127,14 @@ struct HeaderBar: View {
                     .foregroundStyle(DS.text)
                 // WHAT IT IS DOING, in a sentence (2026-10-06, "I want to see what's happening").
                 // The engine composes it, so it says the same thing the timeline does.
-                Text(store.reachable ? (store.state.status_line ?? "") : "Engine offline: the app cannot reach it on :8766.")
+                Text(store.reachable
+                     ? (store.state.status_line ?? "")
+                     // NAME WHERE IT TRIES TO GO (2026-12-26): a blank "engine offline" sends people
+                     // to check the engine on a Mac that was never the target — the address is the
+                     // first thing to check when a remote connection fails.
+                     : (store.isRemoteEngine
+                        ? "Engine offline: the app cannot reach it at \(store.engineBaseInUse)."
+                        : "Engine offline: the app cannot reach it on :8766."))
                     .font(.system(size: 11))
                     .foregroundStyle(store.reachable ? DS.steel : DS.fault)
                     .lineLimit(1).truncationMode(.tail)
@@ -347,6 +354,9 @@ struct ReviewScreen: View {
                     .help("Decide many moments at once — pick a label, bucket or state, preview, then apply")
                 }
             }
+            // THE EDITOR'S OWN CONTROLS (2026-12-26, Adam: "the tiers should be there, but
+            // inside the editor as fixed presets ... just copy vidangel's current editor").
+            if !store.showTranscript { EditorToolbar(store: store) }
             if store.showBulk, !store.showLanguage, !store.showTranscript { BulkBar(store: store) }
             if store.showTranscript {
                 TranscriptPane(store: store)
@@ -408,6 +418,91 @@ struct ReviewScreen: View {
                 ManualMomentSheet(startFrame: at.0, endFrame: at.1, store: store)
             }
         }
+    }
+}
+
+// THE EDITOR'S OWN TOOLBAR, VidAngel's arrangement (2026-12-26, Adam: "the tiers should be
+// there, but inside the editor as fixed presets, and the editor itself needs to be more in
+// depth and intuitive. Just copy vidangel's current editor"). Fixed tier buttons on the left —
+// tiers live HERE, not only in the add sheet, because a tier is a property of a copy the engine
+// re-derives pending moments under (server.py's queue "tier" action), so switching one must show
+// the list change the way their preset buttons do — then the tab's category chips with their
+// counts, the flattened version of VidAngel's filter tree. ONE row: every extra row takes its
+// ~30pt out of the fixed 441 body budget.
+private struct EditorToolbar: View {
+    @ObservedObject var store: AppStore
+    @State private var guideOpen = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(["G", "PG", "PG-13"], id: \.self) { t in
+                let film = store.selectedFilm
+                Button {
+                    if let film, film.tier != t { Task { await store.setTier(film, t) } }
+                } label: {
+                    Text(t).font(.system(size: 10, weight: .semibold))
+                }
+                .buttonStyle(SteelButtonStyle(lit: film?.tier == t))
+                .disabled(film == nil || film?.remote_path == nil)
+                .help(TierGuide.blurb(t))
+            }
+            Button { guideOpen.toggle() } label: {
+                Image(systemName: "info.circle").font(.system(size: 11))
+            }
+            .buttonStyle(SteelButtonStyle(lit: guideOpen))
+            .help("What this tier cuts, category by category")
+            .popover(isPresented: $guideOpen, arrowEdge: .bottom) {
+                TierGuideCard(tier: store.selectedFilm?.tier ?? "PG")
+            }
+            Rectangle().fill(DS.steelDim).frame(width: 1, height: 14)
+            ForEach(store.activeLeafOrder, id: \.self) { leaf in
+                let n = store.leafCount(leaf, language: store.showLanguage)
+                let on = store.activeLeafFilter.contains(leaf)
+                Button { store.toggleLeaf(leaf) } label: {
+                    Text("\(leaf) (\(n))").font(.system(size: 10))
+                }
+                .buttonStyle(SteelButtonStyle(lit: on))
+                .disabled(n == 0 && !on)
+                .help("Filter the list to \(leaf)")
+            }
+            if !store.activeLeafFilter.isEmpty {
+                Button { store.clearLeafFilter() } label: {
+                    Text("clear").font(.system(size: 9))
+                }
+                .buttonStyle(SteelButtonStyle(lit: false))
+                .help("Show every category again")
+            }
+            Spacer()
+        }
+    }
+}
+
+// The breakdown itself, one click from the tier buttons — a popover rather than inline rows so
+// the fixed 441pt body budget keeps every row on screen (Adam's window is 1280x800).
+private struct TierGuideCard: View {
+    let tier: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("\(tier) cuts")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(DS.steelBright)
+            ForEach(TierGuide.lines[tier] ?? []) { line in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(line.category)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(DS.steelBright)
+                    Text(line.treatment)
+                        .font(.system(size: 9))
+                        .foregroundStyle(DS.steelDim)
+                }
+            }
+            Text(TierGuide.footnote)
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(DS.muted)
+                .padding(.top, 3)
+        }
+        .padding(10)
+        .frame(width: 360)
     }
 }
 
@@ -554,13 +649,21 @@ private struct FocusedMoment: View {
             VStack(alignment: .leading, spacing: 8) {
                 if m.isLanguage {
                     languageBody(m)
+                } else if let url = store.movieURL(path: store.selectedFilm?.remote_path ?? "") {
+                    // THE FILM ITSELF (2026-12-27): one representative frame is not enough to judge
+                    // a cut, so the picture section streams the actual movie through the engine's
+                    // /api/movie. The still stays as the fallback for a film whose remote_path the
+                    // engine has not given back.
+                    MoviePlayer(store: store, moment: m, url: url)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     FilmImage(path: m.review_assets?.representative,
                               revealed: store.mayShow(m),
                               height: nil, contentMode: .fit,
                               caption: m.label,
                               masks: store.showMasks ? (m.mask_boxes ?? []) : [],
-                              onReveal: { store.reveal(m) })
+                              onReveal: { store.reveal(m) },
+                              store: store)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 facts(m)

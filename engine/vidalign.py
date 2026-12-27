@@ -91,7 +91,7 @@ def local_by_cat(moments, rate):
     return out
 
 
-def seed_moments(fit, tags, local_moments, rate, local_runtime):
+def seed_moments(fit, tags, local_moments, rate, local_runtime, va_authority=False):
     """PURE. Raw-shape moments for the mapped VA tags the local scan did NOT find.
 
     Each mapped tag is mapped through the fit (align.map_span clamps to the film), padded by
@@ -99,7 +99,12 @@ def seed_moments(fit, tags, local_moments, rate, local_runtime):
     findings are already review cards, and seeding on top would show Adam the same scene twice.
     Seeds that overlap each other are merged greedily (adjacent duplicate tags are one event).
     Raw shape (no id, no frames, no coarse_boxes): pass1's loop shapes them, gives them ids and
-    photographs them exactly like detector moments."""
+    photographs them exactly like detector moments.
+
+    `va_authority` (2026-12-26, Saw) exempts NUDITY tags from the overlap skip: detect-nudity is
+    the unreliable one, so where VidAngel says nudity is, VidAngel owns the cut and a local
+    nudity moment overlapping a VA tag no longer hides it. Adjacent VA nudity tags still merge
+    against each other; language and violence keep the skip either way."""
     if not fit or not fit.get("scale"):
         return []
     try:
@@ -111,6 +116,9 @@ def seed_moments(fit, tags, local_moments, rate, local_runtime):
     found = local_by_cat(local_moments, rate)
     out = []
     taken = {cat: list(spans) for cat, spans in found.items()}
+    # Spans seeded from VA tags ALONE, so adjacent duplicate tags merge even when va_authority
+    # exempts nudity from the local-overlap check (2026-12-26, Saw).
+    va_spans = []
     confidence = fit.get("confidence") or 0.0
 
     def _start(t):  # total sort key: garbage entries sort to 0 instead of raising
@@ -136,8 +144,14 @@ def seed_moments(fit, tags, local_moments, rate, local_runtime):
         lo, hi = max(0.0, lo), min(lr, hi)
         if hi <= lo:
             continue
-        if any(lo < e and hi > s for s, e in taken.get(cat, [])):
+        if any(lo < e and hi > s for s, e in va_spans):
             continue
+        # The VA-authority exemption (2026-12-26, Saw): a nudity tag still seeds where a local
+        # nudity moment already covers it. Language and violence keep the skip.
+        if not (va_authority and cat == "nudity"):
+            if any(lo < e and hi > s for s, e in taken.get(cat, [])):
+                continue
+        va_spans.append((lo, hi))
         taken.setdefault(cat, []).append((lo, hi))
         fa = timing.seconds_to_frames(lo, rate)
         fb = timing.seconds_to_frames(hi, rate)
@@ -160,6 +174,114 @@ def seed_moments(fit, tags, local_moments, rate, local_runtime):
             "suggested_decision": SUGGESTED.get(cat, "review"),
             "note": "VidAngel seed: %s (tag %s)" % (leaf, t.get("tag_id")),
         })
+    return out
+
+
+def nudity_windows(timeline, local_runtime, rate):
+    """PURE. Source-frame windows for a VIDANGEL-SCOPED detect run (2026-12-26, Saw).
+
+    The full-timeline nudity pass costs ~3 h on a 2160p film and is the unreliable one; VidAngel's
+    timestamps say where the nudity is, so detection runs only inside padded windows around those
+    tags and the rest of the timeline is VidAngel's to cut. At this point in the pipeline no local
+    moments exist yet (detect runs BEFORE the scan's findings), so the fit is RUNTIME-ONLY —
+    align.fit_alignment with no anchors, the same fallback the 2026-12-25 Drive sparse-anchor case
+    degraded to — and each nudity tag is mapped through it, padded by PAD_S, clamped to the film,
+    and converted to source frames at the film's rate.
+
+    Returns a sorted, merged list of (first_frame, last_frame) tuples — the format run_detect's
+    --windows spec is built from — and [] when nothing can be computed (no fit, no runtime, no
+    nudity tags, a garbage rate) so the caller falls back to a full detect. TOTAL: never raises."""
+    try:
+        lr = float(local_runtime)
+    except (TypeError, ValueError):
+        return []
+    if lr <= 0:
+        return []
+    tags = (timeline or {}).get("tags") or []
+    vbc = va_by_cat(tags)
+    if "nudity" not in vbc:
+        return []
+    va_runtime = ((timeline.get("work") or {}).get("runtime")
+                  or timeline.get("episode_runtime"))
+    fit = align.fit_alignment(vbc, {}, va_runtime, lr)
+    if not fit or not fit.get("scale"):
+        return []
+    spans = []
+    for (a, b) in vbc["nudity"]:
+        span = align.map_span(a, b, fit, limit=lr)
+        if span is None:
+            continue
+        lo, hi = align.pad_span(span[0], span[1], PAD_S)
+        lo, hi = max(0.0, lo), min(lr, hi)
+        if hi <= lo:
+            continue
+        fa = timing.seconds_to_frames(lo, rate)
+        fb = timing.seconds_to_frames(hi, rate)
+        if fa is None or fb is None:
+            continue
+        fa, fb = int(fa), int(fb)
+        if fb <= fa:
+            fb = fa + 1
+        spans.append((fa, fb))
+    if not spans:
+        return []
+    spans.sort()
+    merged = [list(spans[0])]
+    for lo, hi in spans[1:]:
+        if lo <= merged[-1][1] + 1:      # touching or overlapping merge, the same rule run_detect's
+            merged[-1][1] = max(merged[-1][1], hi)   # --windows parser uses
+        else:
+            merged.append([lo, hi])
+    return [(lo, hi) for lo, hi in merged]
+
+
+def residual_frames(sampled, windows):
+    """PURE. The frames the local AI looks at to verify VidAngel's cuts actually removed the nudity
+    (2026-12-26, Saw): for every window, the nearest sampled frame OUTSIDE each edge (just before
+    the window's start, just after its end) and the nearest sampled frame INSIDE each edge.
+
+    `sampled` is the frames-mod shape — a list of (source_frame, path) tuples, sorted by frame;
+    `windows` the (lo, hi) tuples a scoped detect run was asked for. A row per edge that has a
+    frame on BOTH sides — {"window": [lo, hi], "edge": "start"|"end", "side": "inside"|"outside",
+    "frame": source_frame, "path": path} — so a window that falls entirely inside one sampled
+    gap on a side simply contributes no rows for that edge rather than a row with a missing file.
+    One linear pass: sampled is sorted, windows are sorted and disjoint (nudity_windows merges
+    them), so the walk never re-scans. TOTAL: garbage sampled entries, garbage windows and
+    (None, None) in, [] out, never raises — the caller records this and shows it; a broken
+    verification list degrades the review, it must not fail the scan."""
+    out = []
+    try:
+        pts = [(int(f), p) for f, p in (sampled or [])]
+        wins = sorted((int(lo), int(hi)) for lo, hi in (windows or []))
+    except (TypeError, ValueError, IndexError):
+        return out
+    pts = sorted((f, p) for f, p in pts if p is not None)
+    if not pts or not wins:
+        return out
+
+    def _row(lo, hi, edge, side, pick):
+        if pick is None:
+            return
+        out.append({"window": [lo, hi], "edge": edge, "side": side,
+                    "frame": pick[0], "path": pick[1]})
+
+    for (lo, hi) in wins:
+        outside_start = inside_start = inside_end = outside_end = None
+        for (f, p) in pts:
+            if f < lo:
+                outside_start = (f, p)
+            elif f <= hi:
+                if inside_start is None:
+                    inside_start = (f, p)
+                inside_end = (f, p)
+            else:
+                if outside_end is None:
+                    outside_end = (f, p)
+                    break
+        _row(lo, hi, "start", "outside", outside_start)
+        _row(lo, hi, "start", "inside", inside_start)
+        _row(lo, hi, "end", "inside", inside_end)
+        _row(lo, hi, "end", "outside", outside_end)
     return out
 
 
@@ -303,7 +425,11 @@ def attach(sm, source, local_moments, fetch=None, cache_dir=None, refresh=False,
     # the work carries no runtime at all, the preview timeline's runtime is the next-best truth.
     warn = runtime_warning(local_runtime,
                            va_runtime or (timeline.get("preview") or {}).get("runtime"))
-    seeds = seed_moments(fit, tags, local_moments, rate, local_runtime)
+    # VA authority for nudity (2026-12-26, Saw): the detect pass is now VIDANGEL-SCOPED (windows
+    # around VA nudity tags) and Adam's rule is to lean on VidAngel entirely for nudity cuts, so a
+    # VA nudity tag seeds even where a local nudity moment already covers it — the local moment is
+    # the unreliable one there. pass1 suppresses those local moments once the scan's findings exist.
+    seeds = seed_moments(fit, tags, local_moments, rate, local_runtime, va_authority=True)
     info.update({
         "matched": True,
         "work_id": timeline.get("work_id"),

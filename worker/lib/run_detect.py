@@ -28,6 +28,41 @@ import tiles as tl              # noqa: E402
 vp = None
 
 
+def parse_windows(spec):
+    """The --windows spec (2026-12-26, Saw): "start-end,start-end" in SOURCE frames, inclusive.
+    Returns a sorted merged list of (lo, hi) tuples, None when no windows were asked for, or an
+    error STRING on anything malformed — garbage must fail loudly here rather than silently run
+    the full timeline (the exact mistake this flag exists to prevent)."""
+    if spec is None or spec == "":
+        return None
+    out = []
+    for part in str(spec).split(","):
+        piece = part.strip()
+        if not piece:
+            continue
+        if "-" not in piece:
+            return "expected start-end, got %r" % piece
+        a_s, _, b_s = piece.partition("-")
+        try:
+            lo, hi = int(a_s), int(b_s)
+        except ValueError:
+            return "expected integer source frames, got %r" % piece
+        if lo < 0 or hi < lo:
+            return "window not ordered or negative: %r" % piece
+        out.append((lo, hi))
+    if not out:
+        return "no windows parsed from %r" % spec
+    out.sort()
+    merged = [list(out[0])]
+    for lo, hi in out[1:]:
+        # merge overlapping or touching ranges so the loop check is a single interval test
+        if lo <= merged[-1][1] + 1:
+            merged[-1][1] = max(merged[-1][1], hi)
+        else:
+            merged.append([lo, hi])
+    return [(lo, hi) for lo, hi in merged]
+
+
 def _load_vision():
     global vp
     if vp is None:
@@ -64,7 +99,17 @@ def main(argv=None):
                     help="tile grid as COLSxROWS")
     ap.add_argument("--tile-size", type=int, default=None,
                     help="detector input size for tiles (default: --size)")
+    ap.add_argument("--windows", default=None,
+                    help="source-frame ranges to run on, as start-end,start-end (2026-12-26, Saw: "
+                         "the full-timeline nudity pass cost 3 h; VidAngel's timestamps say where "
+                         "the nudity is, so detection only runs around those and the rest is "
+                         "VidAngel's to cut)")
     a = ap.parse_args(argv)
+    windows = parse_windows(a.windows)
+    if isinstance(windows, str):          # the error text, not a crash: strict on purpose
+        print("ERR --windows must be start-end,start-end in source frames, got %r" % a.windows,
+              flush=True)
+        return 1
 
     use_persons = bool(a.detail) and not a.no_persons
     if use_persons:
@@ -117,6 +162,10 @@ def main(argv=None):
     header = {"stride": a.stride, "size": a.size, "total": total, "persons": bool(use_persons),
               "tiles": bool(use_tiles), "grid": [tcols, trows], "tile_size": a.tile_size or a.size,
               "person_limit": a.person_limit, "person_pad": a.person_pad,
+              # The windows belong in the checkpoint header (2026-12-26, Saw): resuming a
+              # window-scoped run with DIFFERENT windows must not replay the old progress as if
+              # it were valid, any more than a stride change would.
+              "windows": [list(w) for w in windows] if windows else None,
               "names": hashlib.sha1("\n".join(os.path.basename(p) for _f, p in names)
                                     .encode("utf-8")).hexdigest()}
     replay = []
@@ -159,6 +208,12 @@ def main(argv=None):
         # The ORDINAL is authoritative for the source frame index, not the filename — the
         # -frame_pts value is written in the filter graph's output timebase, which varies.
         source_frame = k * a.stride
+        # VIDANGEL-SCOPED DETECTION (2026-12-26, Saw): outside the requested windows the sample is
+        # skipped IN PLACE — the enumerate stays whole so ordinal k remains authoritative for every
+        # detection that IS written, and PROGRESS keeps counting all k so a scoped run reports the
+        # same total the engine asked it to cover.
+        if windows and not any(lo <= source_frame <= hi for lo, hi in windows):
+            continue
         f_people, f_faces = [], []
         d_crops = d_people = d_missing = d_tiles = d_tiled = d_fs = 0
         # Both tiers read the SAME image, because a merge needs one pixel space and because the
@@ -250,6 +305,10 @@ def main(argv=None):
     # ATOMIC: a kill mid-write used to leave a truncated detections.json that looked like a file.
     with open(a.out + ".part", "w") as f:
         json.dump({"stride": a.stride, "size": a.size, "frames": total,
+                   # The windows ride in the output doc (2026-12-26, Saw) so the engine's reuse
+                   # gate can tell a scoped detections.json from a full-run one and never adopt
+                   # the wrong one: both can have the same stride and frames count.
+                   "windows": [list(w) for w in windows] if windows else None,
                    "seconds": round(time.time() - t0, 2),
                    "tiers": {"persons": bool(use_persons), "crops": crops_run,
                              "people": people_seen, "missing_detail": missing_detail,

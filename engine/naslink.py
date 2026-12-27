@@ -313,6 +313,43 @@ def local_address_active(addr):
                for i in _ifaces_now().values())
 
 
+def parse_own(ifaces):
+    """PURE. (lan, tailscale) IPv4 of THIS Mac from parse_ifconfig output — the addresses the engine
+    publishes so a remote app knows which URL can reach it (2026-12-26: with none of this, a phone on
+    another network could only be pointed at by hand, and had no way to learn the token either).
+    lan: the first ACTIVE private IPv4 on a link outside _NOT_A_LINK — tunnels and bridges carry
+    addresses too easily, and the one that works from another network is a physical link. tailscale:
+    an address in the CGNAT range on ANY interface — Tailscale's interface is usually a utun, which
+    is exactly why the lan scan skips that family."""
+    lan = None
+    for dev, info in sorted((ifaces or {}).items()):
+        if (not isinstance(info, dict) or dev.startswith(_NOT_A_LINK)
+                or info.get("active") is not True or not info.get("inet")):
+            continue
+        try:
+            if ipaddress.ip_address(info["inet"]).is_private:
+                lan = info["inet"]
+                break
+        except ValueError:
+            continue
+    ts = None
+    for dev, info in sorted((ifaces or {}).items()):
+        if not isinstance(info, dict):
+            continue
+        try:
+            if info.get("inet") and ipaddress.ip_address(info["inet"]) in _TAILSCALE_NET:
+                ts = info["inet"]
+                break
+        except ValueError:
+            continue
+    return lan, ts
+
+
+def own_addresses():
+    """parse_own over a live snapshot."""
+    return parse_own(_ifaces_now())
+
+
 def nas_ipv4(host, sig=None):
     """The NAS's IPv4 for a name or address. A name is resolved through the system (mDNS for .local)
     and waited on for RESOLVE_DEADLINE; an ANSWER is kept KNOWN_SECS with the network it came from, a

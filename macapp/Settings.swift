@@ -30,6 +30,7 @@ struct SettingsPopover: View {
                 Text("Settings").font(.system(size: 15, weight: .semibold)).foregroundStyle(DS.text)
                 PlexThrottleRow(store: store)
                 NasNetworkRow(store: store)
+                EngineRow(store: store)
                 // ONLY WHERE THERE IS A VISIONARY (2026-10-07): Expurgate runs completely without it,
                 // and a switch for a sibling that is not on this Mac would be inert.
                 if store.visionaryHere {
@@ -173,6 +174,74 @@ private struct NasNetworkRow: View {
                     .accessibilityValue(lit ? "selected" : "")
                 }
             }
+        }
+    }
+}
+
+/// Where the engine is and what token a remote caller presents (2026-12-26, remote movies): the app
+/// is normally next to the engine, but over Tailscale it must be told an address that leads there.
+/// Both fields are blank-by-default on purpose: an empty URL means loopback and an empty token means
+/// the one the engine publishes in /api/state, so a typical setup fills in neither.
+private struct EngineRow: View {
+    @ObservedObject var store: AppStore
+    @State private var base = ""
+    @State private var token = ""
+    @State private var didLoad = false
+    @State private var saved = false
+
+    private var fieldStyle: some View {
+        RoundedRectangle(cornerRadius: DS.radiusControl, style: .continuous)
+            .strokeBorder(DS.lineStrong, lineWidth: 1)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Engine connection").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.text)
+            Text("Normally left as it is: the app talks to the engine on this Mac. To reach an engine "
+                 + "on another network, paste one of the addresses below and save.")
+                .font(.system(size: 11)).foregroundStyle(DS.steel)
+                .fixedSize(horizontal: false, vertical: true)
+            TextField("Engine address (blank = this Mac, http://127.0.0.1:8766)", text: $base)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(DS.text)
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(fieldStyle)
+            TextField("Remote token (blank = taken from the engine)", text: $token)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(DS.text)
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(fieldStyle)
+            if let reachable = store.state.remote?.urls, !reachable.isEmpty {
+                Text("Reachable at: " + reachable.joined(separator: ", "))
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(DS.steelDim)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                Button {
+                    store.saveEngineAddress(base: base, token: token)
+                    saved = true
+                    Task {
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        saved = false
+                    }
+                } label: {
+                    Text(saved ? "Saved" : "Save").font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(SteelButtonStyle(lit: false))
+                Text("This app now points at \(store.engineBaseInUse)")
+                    .font(.system(size: 11)).foregroundStyle(DS.steelDim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        // Filled from what is SAVED, never from the defaults, so the empty state stays visible and
+        // saving a blank does not write the default back into UserDefaults (2026-12-26).
+        .onAppear {
+            guard !didLoad else { return }
+            base = store.savedEngineBase
+            token = store.savedEngineToken
+            didLoad = true
         }
     }
 }

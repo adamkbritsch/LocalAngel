@@ -33,6 +33,12 @@ DEFAULT_SETTINGS = {
     # work down while a pass runs. Off: Expurgate shares the machine. Read at every take and renewal,
     # so switching it off hands Visionary back at once (Supervisor.release_now).
     "yield_to_visionary": True,
+    # PAUSE FOR A LOCAL AI SESSION (Adam, 2026-12-26, the Ally move). On: while local-ai's backend
+    # is awake on 127.0.0.1:11435 (an AI session the model answers between our passes), the runner
+    # stops starting work and in-flight subprocesses are frozen (SIGSTOP), so a chat does not fight
+    # a 33 GB scan for the GPU. Off: Expurgate processes at full tilt regardless. Read every tick,
+    # so switching it off hands the machine back at once.
+    "pause_for_ai_session": True,
     # NAS NETWORK (user-dictated 2026-10-07, "the ethernet prioritization, everything visionary
     # does"): which link a transfer to the NAS is bound to — naslink.PRIORITIES. "ethernet" (Ethernet
     # first, then Wi-Fi), "wifi" (the reverse), "ethernet_only" (no cable: a film waits rather than
@@ -69,6 +75,7 @@ def _nas_network(v):
 VALIDATORS = {
     "plex_throttle": _protective_bool,
     "yield_to_visionary": _protective_bool,
+    "pause_for_ai_session": _protective_bool,
     "nas_network": _nas_network,
 }
 
@@ -129,5 +136,14 @@ def yield_to_visionary(path=None):
     """The live coexistence switch, read at every lease take and renewal. Fails safe to ON."""
     try:
         return get_settings(path)["yield_to_visionary"]
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def pause_for_ai_session(path=None):
+    """The live AI-session pause switch, read every tick by the watcher (runners). Fails safe to
+    ON — a typo should freeze a pass, not fight a chat for the GPU."""
+    try:
+        return get_settings(path)["pause_for_ai_session"]
     except Exception:  # noqa: BLE001
         return True

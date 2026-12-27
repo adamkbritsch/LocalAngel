@@ -29,6 +29,7 @@ said where to look.
 """
 
 import os
+import sys
 
 import cv2
 import numpy as np
@@ -64,6 +65,12 @@ def make_session(model=MODEL, coreml=True, log_severity=3):
     silence them — verified, they still reach stderr at severity 3, because they come from the
     CoreML framework rather than from ORT's logger. Ignore them; a fixed-shape re-export would
     remove them properly."""
+    # COREML IS MACONLY (2026-12-26, the Ally move). Ask for it only where it exists: on Linux the
+    # EP simply is not registered, ORT drops it from the provider list, and the guard below read
+    # that as a refusal and killed a 40-minute scan at its last stage. CPU is the only door here,
+    # so the ~5x tax is a fact of Linux, not an error.
+    if coreml and sys.platform != "darwin":
+        coreml = False
     so = ort.SessionOptions()
     so.log_severity_level = log_severity
     providers = ([("CoreMLExecutionProvider", COREML_OPTIONS), "CPUExecutionProvider"]

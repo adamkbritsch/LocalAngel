@@ -33,38 +33,17 @@ struct FilmImage: View {
     /// Nil makes the cover inert — used where a tap already means something else and the reveal
     /// belongs to an enclosing control.
     var onReveal: (() -> Void)?
+    /// The app's store (2026-12-26, the Ally move). The engine may live on another machine, and a
+    /// path into its scratch or state directory is not a local file — the store knows the engine's
+    /// base and token and serves the fallback fetch through /api/asset.
+    var store: AppStore?
 
     var body: some View {
         Group {
             if !revealed {
                 cover
-            } else if let p = path, let img = NSImage(contentsOfFile: p) {
-                Image(nsImage: img).resizable().aspectRatio(contentMode: contentMode)
-                    // OVERLAID ON THE IMAGE, not on the pane. aspectRatio makes this view's frame
-                    // the FITTED image, so the overlay's coordinate space is the picture itself —
-                    // which is the whole trick. Measuring against the pane instead puts every box
-                    // off by the letterbox whenever the pane's aspect differs from the frame's,
-                    // and it differs constantly because the pane is whatever the window leaves.
-                    .overlay {
-                        GeometryReader { g in
-                            ForEach(masks.indices, id: \.self) { i in
-                                let b = masks[i]
-                                if b.count >= 4 {
-                                    Rectangle()
-                                        .fill(Color.black)
-                                        // A hairline rim, which the render does NOT draw. Without
-                                        // it a black box on a dark shot is invisible and the card
-                                        // cannot be judged at all; it reads as a UI edge rather
-                                        // than as part of the picture.
-                                        .overlay(Rectangle().strokeBorder(DS.lineStrong, lineWidth: 1))
-                                        .frame(width: max(1, g.size.width * b[2]),
-                                               height: max(1, g.size.height * b[3]))
-                                        .position(x: g.size.width * (b[0] + b[2] / 2),
-                                                  y: g.size.height * (b[1] + b[3] / 2))
-                                }
-                            }
-                        }
-                    }
+            } else if let p = path {
+                FilmFrame(path: p, store: store, contentMode: contentMode, masks: masks)
             } else {
                 missing
             }
@@ -110,6 +89,63 @@ struct FilmImage: View {
         Rectangle().fill(DS.bg3)
             .overlay(Image(systemName: "photo")
                 .font(.system(size: 16)).foregroundStyle(DS.steelDim.opacity(0.5)))
+    }
+}
+
+/// The picture half of FilmImage, split out so the load can be ASYNC (2026-12-26, the Ally move).
+/// The engine may run on the Ally, where the review-asset paths are not local files at all, so the
+/// local read is tried first and a failure falls back to fetching the same bytes over /api/asset.
+/// While a remote fetch is in flight the box says "loading", not "missing": those are different facts
+/// and the cover's own comment already makes the case for not confusing them.
+private struct FilmFrame: View {
+    let path: String
+    let store: AppStore?
+    let contentMode: ContentMode
+    let masks: [[Double]]
+    @State private var img: NSImage?
+
+    var body: some View {
+        Group {
+            if let img {
+                Image(nsImage: img).resizable().aspectRatio(contentMode: contentMode)
+                    // OVERLAID ON THE IMAGE, not on the pane. aspectRatio makes this view's frame
+                    // the FITTED image, so the overlay's coordinate space is the picture itself —
+                    // which is the whole trick. Measuring against the pane instead puts every box
+                    // off by the letterbox whenever the pane's aspect differs from the frame's,
+                    // and it differs constantly because the pane is whatever the window leaves.
+                    .overlay {
+                        GeometryReader { g in
+                            ForEach(masks.indices, id: \.self) { i in
+                                let b = masks[i]
+                                if b.count >= 4 {
+                                    Rectangle()
+                                        .fill(Color.black)
+                                        // A hairline rim, which the render does NOT draw. Without
+                                        // it a black box on a dark shot is invisible and the card
+                                        // cannot be judged at all; it reads as a UI edge rather
+                                        // than as part of the picture.
+                                        .overlay(Rectangle().strokeBorder(DS.lineStrong, lineWidth: 1))
+                                        .frame(width: max(1, g.size.width * b[2]),
+                                               height: max(1, g.size.height * b[3]))
+                                        .position(x: g.size.width * (b[0] + b[2] / 2),
+                                                  y: g.size.height * (b[1] + b[3] / 2))
+                                }
+                            }
+                        }
+                    }
+            } else {
+                Rectangle().fill(DS.bg3)
+                    .overlay(ProgressView().controlSize(.small).tint(DS.steelDim))
+            }
+        }
+        .task(id: path) {
+            let local = NSImage(contentsOfFile: path)
+            if let local {
+                img = local
+            } else if let store {
+                img = await store.assetImage(path: path)
+            }
+        }
     }
 }
 

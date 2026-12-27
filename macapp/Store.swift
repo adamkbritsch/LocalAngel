@@ -108,7 +108,89 @@ final class AppStore: ObservableObject {
     var undoAvailable: Int { state.undo_depth ?? 0 }
     var labelsPresent: [String] { state.labels_present ?? [] }
 
-    private let base = "http://127.0.0.1:8766"
+    // The engine's address and the remote token (2026-12-26, remote movies). The base is saved in
+    // Settings because the app is routinely run over Tailscale rather than loopback; the token
+    // defaults to the one /api/state publishes (a loopback caller is trusted and may read it there)
+    // and a manually saved one wins.
+    private static let baseKey = "engineBase"
+    private static let tokenKey = "engineToken"
+
+    private var base: String {
+        let s = UserDefaults.standard.string(forKey: AppStore.baseKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return s.isEmpty ? "http://127.0.0.1:8766" : s
+    }
+
+    private var token: String {
+        let saved = UserDefaults.standard.string(forKey: AppStore.tokenKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return saved.isEmpty ? (state.remote?.token ?? "") : saved
+    }
+
+    /// The base actually in use, default included, for the Settings row's "pointing at" line.
+    var engineBaseInUse: String { base }
+
+    /// True when the configured engine is NOT loopback — the connection-state display uses this to
+    /// say "remote" rather than the bare offline error (2026-12-26).
+    var isRemoteEngine: Bool {
+        let b = base.lowercased()
+        return !(b.contains("127.0.0.1") || b.contains("localhost") || b.contains("[::1]"))
+    }
+
+    /// Every request carries the token: the engine trusts loopback callers outright, and a request
+    /// from anywhere else must present it or get a 403 back.
+    private func auth(_ req: URLRequest) -> URLRequest {
+        var req = req
+        if !token.isEmpty { req.setValue(token, forHTTPHeaderField: "X-Expurgate-Token") }
+        return req
+    }
+
+    // Review assets over HTTP (2026-12-26, the Ally move). The engine may run on another machine,
+    // where the paths it publishes are not local files; /api/asset serves exactly the two roots it
+    // writes, so this is the same bytes a local engine would have read off disk. Cached by path —
+    // the grid asks for the same frame on every re-render.
+    private let assetCache = NSCache<NSString, NSImage>()
+
+    func assetImage(path: String) async -> NSImage? {
+        if let hit = assetCache.object(forKey: path as NSString) { return hit }
+        let enc = path.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        guard let url = URL(string: base + "/api/asset?path=" + enc) else { return nil }
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: auth(URLRequest(url: url)))
+            guard (resp as? HTTPURLResponse)?.statusCode == 200, let img = NSImage(data: data) else { return nil }
+            assetCache.setObject(img, forKey: path as NSString)
+            return img
+        } catch {
+            return nil
+        }
+    }
+
+    // PLAYING THE FILM ITSELF (2026-12-27). The engine's /api/movie Range-streams a video file
+    // off the NAS, but AVPlayer issues its OWN requests, which never pass auth() above — so the
+    // token rides in the query string (the engine's _authorized accepts either form) instead of a
+    // header. Built here, not in the view: base and token are private to the Store.
+    func movieURL(path: String) -> URL? {
+        guard !path.isEmpty else { return nil }
+        let enc = path.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        var s = base + "/api/movie?path=" + enc
+        if !token.isEmpty { s += "&token=" + token }
+        return URL(string: s)
+    }
+
+    // The values as SAVED, for the Settings fields: blank means the default, so the field can show
+    // the empty state rather than pasting the default back into itself (2026-12-26).
+    var savedEngineBase: String { UserDefaults.standard.string(forKey: AppStore.baseKey) ?? "" }
+    var savedEngineToken: String { UserDefaults.standard.string(forKey: AppStore.tokenKey) ?? "" }
+
+    /// Saves the engine address from Settings. Empty means default: the loopback base, and a token
+    /// taken from what the engine publishes. Re-polls immediately so a changed address takes effect
+    /// without a restart.
+    func saveEngineAddress(base: String, token: String) {
+        UserDefaults.standard.set(base, forKey: AppStore.baseKey)
+        UserDefaults.standard.set(token, forKey: AppStore.tokenKey)
+        Task { await refresh() }
+    }
+
     private var polling = false
 
     func start() {
@@ -132,7 +214,7 @@ final class AppStore: ObservableObject {
     func refresh() async {
         guard let url = URL(string: base + "/api/state") else { return }
         do {
-            let (data, _) = try await URLSession.shared.data(from: url)
+            let (data, _) = try await URLSession.shared.data(for: auth(URLRequest(url: url)))
             state = try JSONDecoder().decode(StateDTO.self, from: data)
             reachable = true
             lastError = nil
@@ -152,6 +234,7 @@ final class AppStore: ObservableObject {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        req = auth(req)
         do {
             _ = try await URLSession.shared.data(for: req)
             await refresh()
@@ -182,7 +265,7 @@ final class AppStore: ObservableObject {
               let url = URL(string: base + "/api/transcript?fingerprint=\(fp)") else { return }
         if transcript?.fingerprint == fp { return }
         do {
-            let (data, _) = try await URLSession.shared.data(from: url)
+            let (data, _) = try await URLSession.shared.data(for: auth(URLRequest(url: url)))
             transcript = try JSONDecoder().decode(TranscriptDTO.self, from: data)
         } catch {
             transcript = TranscriptDTO(error: error.localizedDescription)
@@ -222,6 +305,7 @@ final class AppStore: ObservableObject {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        req = auth(req)
         do {
             let (data, _) = try await URLSession.shared.data(for: req)
             let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -286,6 +370,7 @@ final class AppStore: ObservableObject {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        req = auth(req)
         do {
             let (data, _) = try await URLSession.shared.data(for: req)
             return try JSONDecoder().decode(T.self, from: data)
@@ -427,7 +512,7 @@ final class AppStore: ObservableObject {
         preflightInFlight = true
         defer { preflightInFlight = false }
         do {
-            let (data, _) = try await URLSession.shared.data(from: url)
+            let (data, _) = try await URLSession.shared.data(for: auth(URLRequest(url: url)))
             preflight = try JSONDecoder().decode(PreflightDTO.self, from: data)
         } catch {
             lastError = error.localizedDescription
@@ -539,7 +624,16 @@ final class AppStore: ObservableObject {
     /// as the tab mix-up that silenced sixteen seconds of dialogue.
     var shownMoments: [MomentDTO] {
         let all = showLanguage ? languageMoments : visualMoments
-        return hideDismissed ? all.filter { !isDismissed($0) } : all
+        var list = hideDismissed ? all.filter { !isDismissed($0) } : all
+        // The editor's category chips (2026-12-26) narrow this SAME list the cursor indexes, so
+        // the keys, bulk selection and the strip follow a chip with no extra plumbing. An empty
+        // set means no filter; a moment whose label is not in the tree ("paired" merge spans,
+        // hand-made moments) hides only while a chip is lit.
+        let chips = showLanguage ? languageLeafFilter : visualLeafFilter
+        if !chips.isEmpty {
+            list = list.filter { EditorLeaves.of($0).map(chips.contains) == true }
+        }
+        return list
     }
 
     /// How many of the ACTIVE tab's moments the fold is holding. Zero hides the control entirely.
@@ -556,6 +650,57 @@ final class AppStore: ObservableObject {
     func toggleDismissed() {
         let keep = focusedMoment?.identity
         hideDismissed.toggle()
+        if let k = keep, let i = shownMoments.firstIndex(where: { $0.identity == k }) {
+            cursor = i
+        } else {
+            cursor = 0
+        }
+    }
+
+    // MARK: - category chips, the editor's own filter tree
+    //
+    // Adam, 2026-12-26: "the editor itself needs to be more in depth and intuitive. Just copy
+    // vidangel's current editor." VidAngel's editor narrows its list with a tree of category
+    // leaves under a row of fixed tier presets; these chips are that tree flattened to one row,
+    // carrying the leaf names VidAngel's own editor lists (engine/vidangel.py ROOT_MAP, the
+    // same names TierGuide speaks).
+
+    /// Per-tab selections, because the two tabs list different moments and a chip lit on one
+    /// tab must not silently filter the other. Empty means no filter.
+    @Published var visualLeafFilter: Set<String> = []
+    @Published var languageLeafFilter: Set<String> = []
+
+    var activeLeafFilter: Set<String> { showLanguage ? languageLeafFilter : visualLeafFilter }
+    var activeLeafOrder: [String] { showLanguage ? EditorLeaves.language : EditorLeaves.visual }
+
+    /// How many moments the tab's LIST holds under a leaf — counted from the same fold the tab
+    /// counts use, so the chips and the tab numbers add up. VidAngel counts its tree the same way.
+    func leafCount(_ leaf: String, language: Bool) -> Int {
+        let all = language ? languageMoments : visualMoments
+        let base = hideDismissed ? all.filter { !isDismissed($0) } : all
+        return base.filter { EditorLeaves.of($0) == leaf }.count
+    }
+
+    /// Toggle a chip, keeping the focused moment focused exactly the way toggleDismissed does.
+    func toggleLeaf(_ leaf: String) {
+        let keep = focusedMoment?.identity
+        if showLanguage {
+            if languageLeafFilter.contains(leaf) { languageLeafFilter.remove(leaf) } else { languageLeafFilter.insert(leaf) }
+        } else {
+            if visualLeafFilter.contains(leaf) { visualLeafFilter.remove(leaf) } else { visualLeafFilter.insert(leaf) }
+        }
+        if let k = keep, let i = shownMoments.firstIndex(where: { $0.identity == k }) {
+            cursor = i
+        } else {
+            cursor = 0
+        }
+    }
+
+    /// Deselect every chip on the active tab — one click back out of a narrowed list, keeping
+    /// the focused moment when the widened list still holds it.
+    func clearLeafFilter() {
+        let keep = focusedMoment?.identity
+        if showLanguage { languageLeafFilter = [] } else { visualLeafFilter = [] }
         if let k = keep, let i = shownMoments.firstIndex(where: { $0.identity == k }) {
             cursor = i
         } else {
@@ -604,6 +749,34 @@ final class AppStore: ObservableObject {
     func moveCursor(_ delta: Int, within count: Int) {
         guard count > 0 else { cursor = 0; return }
         cursor = min(max(0, cursor + delta), count - 1)
+    }
+}
+
+
+/// The category leaves the editor's chips carry — VidAngel's own editor names, so a chip and a
+/// tier row speak the same vocabulary as the filter tree Adam knows (engine/vidangel.py ROOT_MAP).
+/// `of` returns nil for anything outside the tree: the engine's "paired" merge spans (pass2.py)
+/// carry no lexicon label, and a hand-made moment carries whatever category it was added as.
+enum EditorLeaves {
+    static let visual = ["Nudity & Immodesty", "Violence & Gore", "Sex"]
+    static let language = ["Profanity", "Blasphemy", "Racial & Bigoted Slurs", "Sexual Reference", "Crude & Bodily"]
+
+    static func of(_ m: MomentDTO) -> String? {
+        switch m.category ?? "" {
+        case "language":
+            switch m.label ?? "" {
+            case "slur": return "Racial & Bigoted Slurs"
+            case "deity": return "Blasphemy"
+            case "profanity": return "Profanity"
+            case "sexual": return "Sexual Reference"
+            case "crude": return "Crude & Bodily"
+            default: return nil
+            }
+        case "nudity": return "Nudity & Immodesty"
+        case "violence": return "Violence & Gore"
+        case "sexual": return "Sex"
+        default: return nil
+        }
     }
 }
 

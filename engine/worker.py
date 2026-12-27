@@ -29,12 +29,16 @@ _ERR = re.compile(r"^ERR (.+)$")
 
 def build_detect_command(frames_dir, out_json, stride, size=None, cpu=False,
                          python=WORKER_PY, script=RUN_DETECT, detail_dir=None,
-                         person_limit=None):
+                         person_limit=None, windows=None):
     """PURE.
 
     `detail_dir` turns on the person-crop tier. It is a directory rather than a flag because the tier
     cannot run against the inference frames at all: cropping a person out of a 640-wide frame recovers
-    no resolution, so without full-resolution frames to crop there is nothing to offer."""
+    no resolution, so without full-resolution frames to crop there is nothing to offer.
+
+    `windows` is the spec string ("start-end,start-end" in SOURCE frames) for a VIDANGEL-SCOPED run
+    (2026-12-26, Saw): detection only runs around the nudity VidAngel found instead of the whole
+    timeline. The caller owns the spec format; this passes it through untouched."""
     cmd = [python, script, "--frames", frames_dir, "--out", out_json, "--stride", str(stride)]
     if size:
         cmd += ["--size", str(size)]
@@ -44,6 +48,8 @@ def build_detect_command(frames_dir, out_json, stride, size=None, cpu=False,
         cmd += ["--detail", detail_dir]
     if person_limit:
         cmd += ["--person-limit", str(person_limit)]
+    if windows:
+        cmd += ["--windows", windows]
     return cmd
 
 
@@ -75,7 +81,7 @@ def parse_marker(line):
 
 
 def run_detect(frames_dir, out_json, stride, size=None, cpu=False, on_progress=None, timeout=None,
-               detail_dir=None, person_limit=None, abort=None):
+               detail_dir=None, person_limit=None, abort=None, windows=None):
     """(ok, reason). Streams the worker's markers so the UI can show progress live.
 
     `abort` is watched by a thread rather than checked per line. Detection is the longest stage of a
@@ -87,7 +93,8 @@ def run_detect(frames_dir, out_json, stride, size=None, cpu=False, on_progress=N
     like a crashed one; reporting it as "worker exited -15" would mark a film failed for having been
     removed."""
     cmd = build_detect_command(frames_dir, out_json, stride, size, cpu,
-                              detail_dir=detail_dir, person_limit=person_limit)
+                              detail_dir=detail_dir, person_limit=person_limit,
+                              windows=windows)
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     except OSError as e:

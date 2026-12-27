@@ -20,6 +20,7 @@ Every choice below was MEASURED on this machine on 2026-09-22 against a real 21-
 import os
 import re
 import subprocess
+import sys
 
 import cancel
 import procs
@@ -27,6 +28,11 @@ import timing
 import versions
 
 FFMPEG = versions.FFMPEG
+
+# VideoToolbox exists on macOS only. On Linux (the ROG Ally worker host, 2026-12-26) decoding is
+# software and the same graph runs on CPU scale instead of scale_vt, so the hwaccel default
+# flips per platform in one place and no caller has to know about it.
+DEFAULT_HWACCEL = sys.platform != "linux"
 
 INFER_WIDTH = 640             # what the WHOLE-FRAME detector sees
 INFER_HEIGHT = 360
@@ -108,7 +114,7 @@ def tonemap_chain(npl=NOMINAL_PEAK_NITS, tonemap="hable", desat=0):
 
 
 def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,
-                         proxy_h=PROXY_HEIGHT, hwaccel=True, proxy_div=PROXY_FRAME_DIVISOR,
+                         proxy_h=PROXY_HEIGHT, hwaccel=DEFAULT_HWACCEL, proxy_div=PROXY_FRAME_DIVISOR,
                          cuts_file=None, crop_file=None, crop_div=CROP_SAMPLE_DIVISOR,
                          pix_fmt="yuv420p10le", detail=False, detail_h=DETAIL_HEIGHT):
     """PURE. ONE decode feeding everything Pass 1 needs.
@@ -188,7 +194,7 @@ def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,
 
 
 def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
-                          stride, hdr, audio_index=0, hwaccel=True, with_audio=True,
+                          stride, hdr, audio_index=0, hwaccel=DEFAULT_HWACCEL, with_audio=True,
                           infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT, proxy_h=PROXY_HEIGHT,
                           cuts_file=None, crop_file=None, pix_fmt="yuv420p10le",
                           detail_dir=None, detail_h=DETAIL_HEIGHT):
@@ -251,7 +257,7 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
     return cmd
 
 
-def build_cropdetect_command(ffmpeg, src, stride, hdr, samples=200, hwaccel=True):
+def build_cropdetect_command(ffmpeg, src, stride, hdr, samples=200, hwaccel=DEFAULT_HWACCEL):
     """PURE. Letterbox detection, sampled and accumulated.
 
     Per-frame cropdetect is NOT trustworthy — MEASURED: one sampled frame reported w=3626 x=214,
@@ -447,7 +453,7 @@ def sample_consistency(frames_dir, stride, rate=None, time_base=None, start_time
 
 
 def extract(src, frames_dir, proxy_path, audio_path, rate, hdr, stride=None,
-            audio_index=0, hwaccel=True, with_audio=True, ffmpeg=FFMPEG, timeout=None,
+            audio_index=0, hwaccel=DEFAULT_HWACCEL, with_audio=True, ffmpeg=FFMPEG, timeout=None,
             cuts_file=None, crop_file=None, pix_fmt="yuv420p10le", detail_dir=None,
             abort=None):
     """Run the single decode. Returns (ok, reason).

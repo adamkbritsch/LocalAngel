@@ -32,6 +32,7 @@ import traceback
 import batch
 import cancel
 import progress
+import procs
 import segmap
 import versions
 import worklist
@@ -254,6 +255,112 @@ def file_is_open(path, lsof="/usr/sbin/lsof"):
     return True
 
 
+# THE AI-SESSION PAUSE (Adam, 2026-12-26, the Ally move: "an ai session should automatically pause
+# any processing in expurgate until the ai session is done"). local-ai's proxy on 127.0.0.1:11435
+# answers whenever the backend is awake, and stays answered between a session's requests — the
+# session IS the backend's lifetime, so a poll of /health tells us exactly whether a chat is close.
+# While it answers, Expurgate stops starting new work and SIGSTOPs its children (procs.freeze) so a
+# chat does not fight a 33 GB scan for the GPU; when the backend idles out (IDLE_STOP) or is closed
+# explicitly, the children are SIGCONTed back. Any HTTP answer counts as up — even a 400 from the
+# gated proxy means something is listening.
+AI_HEALTH_URL = "http://127.0.0.1:11435/health"
+AI_POLL_SECONDS = 2.0
+AI_PROBE_TIMEOUT = 1.5
+# TWO failed polls before pausing, ONE success before resuming: a single refused probe must not
+# freeze a half-finished pass over a momentary hiccup, while a real session start pauses within
+# seconds. Hysteresis on the resume side too, so the pipeline does not flap at the idle threshold.
+AI_FAILS_TO_PAUSE = 2
+
+
+def _http_probe(url=AI_HEALTH_URL):
+    """True when something answers on the health port. Pure plumbing: HTTPError (a 4xx/5xx answer)
+    is proof of life too; only refused/timeout/DNS failures mean the session is gone."""
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(url)
+    try:
+        with urllib.request.urlopen(req, timeout=AI_PROBE_TIMEOUT) as r:
+            r.read()
+        return True
+    except urllib.error.HTTPError:
+        return True
+    except Exception:  # noqa: BLE001 — anything else is "no session"
+        return False
+
+
+class AiSessionPause(object):
+    """The pause switch's other half: watches the AI session and freezes the engine's children.
+
+    `check()` is one polling cycle, synchronous, with everything injectable so the whole state
+    machine is testable without a network. The armed latch matters: on a machine where local-ai has
+    never run (the Mac engine before the move) nothing listens on 11435, and a supervisor that
+    paused on "not answering" would freeze its passes forever. First successful probe arms it; the
+    latch is one-way for the process's life — a session that stops running entirely is not a case
+    the engine can pause for anyway, since the proxy answers as long as it exists."""
+
+    REASON = "local AI session — paused"
+
+    def __init__(self, probe=None, on_pause=None, on_resume=None, sleep=None,
+                 poll=AI_POLL_SECONDS, enabled=None):
+        self._probe = probe or _http_probe
+        self._on_pause = on_pause or (lambda n: None)
+        self._on_resume = on_resume or (lambda n: None)
+        self._sleep = sleep or time.sleep
+        self._poll = poll
+        self._enabled = enabled          # callable; None reads the Settings switch each cycle
+        self._armed = False
+        self._paused = False
+        self._fails = 0
+
+    @property
+    def paused(self):
+        return self._paused
+
+    def _setting_on(self):
+        if self._enabled is not None:
+            return bool(self._enabled())
+        try:
+            import settings
+            return settings.pause_for_ai_session()
+        except Exception:  # noqa: BLE001 — unreadable: keep protecting the session
+            return True
+
+    def check(self):
+        """One poll. Returns the paused state after applying the transitions. Idempotent; safe to
+        call at any cadence."""
+        try:
+            up = bool(self._probe())
+        except Exception:  # noqa: BLE001 — a probe that raises is a probe that failed
+            up = False
+        if up:
+            self._armed = True
+            self._fails = 0
+        elif self._armed:
+            self._fails += 1
+        on = self._setting_on()
+        if self._paused:
+            # Off resumes even with the session still down (2026-12-26): the point of the toggle
+            # is to hand the machine back at once, not to wait for a probe to succeed again.
+            if not on or up:
+                self._paused = False
+                self._on_resume(procs.unfreeze())
+        elif on and self._armed and self._fails >= AI_FAILS_TO_PAUSE:
+            self._paused = True
+            self._on_pause(procs.freeze())
+            progress.waiting(self.REASON)
+        return self._paused
+
+    def run(self, stop=None):
+        """The watcher loop, until `stop` (an Event) sets. Runs on the supervisor's helper thread;
+        any exception is a failed poll, never a dead watcher."""
+        while stop is None or not stop.is_set():
+            try:
+                self.check()
+            except Exception:  # noqa: BLE001
+                pass
+            self._sleep(self._poll)
+
+
 class Supervisor(object):
     """Drains the work list. Survives restart. Never runs two stages at once."""
 
@@ -261,7 +368,8 @@ class Supervisor(object):
                  batch_id=None,
                  scan=None, render=None, take_lease=None, release_lease=None, now=None,
                  on_event=None, sleep=None, yield_to_visionary=True,
-                 lease_renew_seconds=LEASE_RENEW_SECONDS, is_open=None, auto_stop=True):
+                 lease_renew_seconds=LEASE_RENEW_SECONDS, is_open=None, auto_stop=True,
+                 ai_probe=None, ai_sleep=None, ai_enabled=None):
         self.state_dir = state_dir
         self.scratch = scratch
         self._download = download
@@ -311,6 +419,11 @@ class Supervisor(object):
         self.stopped_because = None         # {"auto", "why", "at"} for the header
         self._dl_fails = {}                 # remote path -> consecutive download failures
         self._parked = {}                   # remote path -> why it is skipped until the next start
+        # AI-SESSION PAUSE: the watcher thread, started idempotently with start(). Probe, cadence and
+        # the Settings read are injectable so tests drive the state machine without a backend.
+        self._ai = AiSessionPause(probe=ai_probe, sleep=ai_sleep, enabled=ai_enabled,
+                                  on_pause=self._ai_paused, on_resume=self._ai_resumed)
+        self._ai_thread = None
 
     # ---- live pipeline records -----------------------------------------------------------------
 
@@ -439,6 +552,12 @@ class Supervisor(object):
 
         Synchronous and side-effect-injected so the whole ordering and failure story is testable
         without a network."""
+        # PAUSED FOR A CHAT: no new work starts while the AI session holds the GPU (2026-12-26).
+        # Returned as (None, REASON), which is what _loop already handles as "no work this tick" —
+        # and _finish_if_drained re-checks the REAL work list under its lock, so a paused tick can
+        # never auto-stop a pipeline that has films left.
+        if self._ai.paused:
+            return None, AiSessionPause.REASON
         wl = self.load_list()
         maps, bad = self.load_maps_report()
         kind, item = worklist.next_work(self._workable(wl), maps)
@@ -736,8 +855,8 @@ class Supervisor(object):
                     self._download_failed(path, "download", why)
                     # Not marked failed and not reported as work: a download can fail for a reason
                     # that is gone by the next tick, and _loop's sleep is what keeps the retry from
-                    # being a spin. A SCAN failure below is the engine refusing the film, which
-                    # retrying cannot change.
+                    # being a spin. (A SCAN failure below used to be argued un-retryable and had its
+                    # source deleted too; 2026-12-26 showed that wrong — it keeps the source now.)
                     return None, "download failed: %s" % why
             # ASKED AGAIN AFTER THE DOWNLOAD. Ten minutes passed; the abort event covers the transfer
             # itself, and this covers a removal that landed in the moment between it finishing and
@@ -752,6 +871,14 @@ class Supervisor(object):
                 return self._cancelled("pass1", path)
             self._measure(os.path.basename(path), report, sm)
             if sm is None:
+                # KEPT TOO (2026-12-26, the Ally move). This branch used to leave keep_source False,
+                # so cleanup deleted a 46 GB download the moment a scan failed — and the retry that
+                # follows a fixed worker re-downloaded all of it. A scan failure can be a bug in OUR
+                # code (a Mac-only CoreML request killed the first Ally scan at its last step), which
+                # retrying after a fix CAN change; the source is what makes that retry cheap, since
+                # transfer.download verifies and skips a good local copy. It still goes on success,
+                # and on removal, exactly as before.
+                keep_source = True
                 self._on_event("pass1_failed", {"path": path, "error": report.get("error")})
                 self._pipe_failed(pipe, report.get("error") or "scan failed")
                 # ON THE ITEM, because there is no map to carry it. This branch used to write only a
@@ -839,8 +966,8 @@ class Supervisor(object):
                     self._download_failed(path, "fetch", dwhy)
                     # Left in ready_for_pass_2 on purpose: a download can fail for a reason that is
                     # gone by the next tick, and the sleep in _loop is what keeps a retry from being
-                    # a spin. A RENDER failure below is the engine refusing the film, which retrying
-                    # cannot change, so that one is recorded as failed.
+                    # a spin. (A RENDER failure below is recorded as failed but keeps its source too,
+                    # 2026-12-26 — the same retry argument applies to it.)
                     return None, "download failed: %s" % dwhy
             # PERSIST pass2_running BEFORE the render. Nothing used to write it, which made
             # reconcile() unreachable: the states it resets could not exist on disk, so a killed
@@ -861,6 +988,10 @@ class Supervisor(object):
                 return self._cancelled("pass2", path)
             self._measure(os.path.basename(path), report, sm)
             if not out:
+                # KEPT FOR THE RETRY (2026-12-26, same reasoning as Pass 1): a render failure can be
+                # a bug that a fix changes, and deleting the download here made every retry pay the
+                # full transfer again. Still deleted on success and on removal.
+                keep_source = True
                 self._on_event("pass2_failed", {"path": path, "error": report.get("error")})
                 self._pipe_failed(pipe, report.get("error") or "render failed")
                 ok, _ = segmap.set_state(sm, "failed", (report.get("error") or "")[:400])
@@ -951,6 +1082,7 @@ class Supervisor(object):
         Activate in that window used to find the thread alive, return False and change nothing, and
         the pipeline went off a moment later with the button having been pressed. The loop's exit
         check and this run under the same lock, so either the thread is kept or a new one starts."""
+        self._ensure_ai_watcher()
         with self._lock:
             if self._thread and self._thread.is_alive():
                 if not self._stop.is_set():
@@ -1038,6 +1170,29 @@ class Supervisor(object):
         """Running AND not asked to stop. `running()` stays true after Deactivate until the current
         pass ends; Visionary reads THIS (as automation.enabled) to decide whether to keep yielding."""
         return self.running() and not self._stop.is_set()
+
+    # ---- the AI-session pause watcher ------------------------------------------------------------
+
+    def _ensure_ai_watcher(self):
+        """The polling thread, started once and RESTARTED on re-arm: Deactivate and auto-deactivate
+        set `_stop`, which ends the watcher with the loop. Idempotent — an alive thread is kept."""
+        t = self._ai_thread
+        if t and t.is_alive():
+            return
+        self._ai_thread = threading.Thread(target=self._ai.run, args=(self._stop,),
+                                           name="ai-session-pause", daemon=True)
+        self._ai_thread.start()
+
+    def _ai_paused(self, frozen):
+        self._on_event("ai_paused", {"frozen": frozen})
+
+    def _ai_resumed(self, resumed):
+        self._on_event("ai_resumed", {"resumed": resumed})
+
+    @property
+    def ai_paused(self):
+        """True while the engine is frozen waiting out a local AI session, for the app's header."""
+        return self._ai.paused
 
     def release_now(self, why):
         """Give the lease back NOW without ending the pass's renewer — for "Pause Visionary" being

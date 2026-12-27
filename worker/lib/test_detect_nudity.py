@@ -138,12 +138,17 @@ class TestSessionConfig(unittest.TestCase):
         self.assertGreater(dn.INFERENCE_RESOLUTION, 640)
 
     def test_session_refuses_to_run_on_cpu_when_coreml_was_asked_for(self):
-        """A silent fall back to CPU costs ~5x and nobody would notice until a batch ran overnight."""
+        """A silent fall back to CPU costs ~5x and nobody would notice until a batch ran overnight.
+        On Linux (the Ally, 2026-12-26) the CoreML EP does not exist, so make_session drops the
+        request instead of raising — CPU is the only door there."""
         model = os.path.expanduser("~/discretion/worker/models/640m.onnx")
         if not os.path.exists(model):
             self.skipTest("model not present")
         sess = dn.make_session(coreml=True)
-        self.assertEqual(sess.get_providers()[0], "CoreMLExecutionProvider")
+        if sys.platform == "darwin":
+            self.assertEqual(sess.get_providers()[0], "CoreMLExecutionProvider")
+        else:
+            self.assertEqual(sess.get_providers()[0], "CPUExecutionProvider")
 
 
 if __name__ == "__main__":

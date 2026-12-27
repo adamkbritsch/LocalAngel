@@ -82,9 +82,13 @@ struct AddFilmSheet: View {
                 }
                 // The tier is chosen HERE, with the film, because it is a property of this copy and
                 // not a global setting — the same source can legitimately yield a G and a PG-13.
+                // The breakdown under these buttons moved into the editor on 2026-12-26 (Adam:
+                // "the tiers should be there, but inside the editor as fixed presets"), so the
+                // sheet keeps only the picker and its hover help.
                 ForEach(["G", "PG", "PG-13"], id: \.self) { t in
                     Button { tier = t } label: { Text(t).font(.system(size: 10)) }
                         .buttonStyle(SteelButtonStyle(lit: tier == t))
+                        .help(TierGuide.blurb(t))
                 }
                 Button { onClose() } label: { Image(systemName: "xmark").font(.system(size: 11)) }
                     .buttonStyle(SteelButtonStyle(lit: false))

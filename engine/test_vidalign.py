@@ -340,5 +340,108 @@ class TotalsTests(unittest.TestCase):
         self.assertEqual(vidalign.seed_moments({}, [None], None, None, 10.0), [])
 
 
+class NudityWindowsTests(unittest.TestCase):
+    """The windows the detection worker runs on (2026-12-26, Saw): the full-timeline nudity pass
+    cost 3 h, and VidAngel's tags already say where the nudity is."""
+
+    def _timeline(self, tags, work_runtime=1000.0):
+        return {"work": {"runtime": work_runtime}, "tags": tags}
+
+    def _frames(self, *seconds):
+        return tuple(int(timing.seconds_to_frames(s, RATE)) for s in seconds)
+
+    def test_a_nudity_tag_becomes_its_padded_window(self):
+        wins = vidalign.nudity_windows(self._timeline([_tag(100, 105, mapped_to="nudity")]),
+                                       1000.0, RATE)
+        self.assertEqual(wins, [self._frames(99.5, 105.5)])
+
+    def test_a_tag_past_the_end_is_clamped(self):
+        wins = vidalign.nudity_windows(self._timeline([_tag(990, 1010, mapped_to="nudity")]),
+                                       1000.0, RATE)
+        self.assertTrue(wins)
+        self.assertLessEqual(wins[0][1], int(timing.seconds_to_frames(1000.0, RATE)))
+
+    def test_overlapping_tags_merge_to_one_window(self):
+        tags = [_tag(100, 105, mapped_to="nudity"), _tag(102, 108, mapped_to="nudity")]
+        wins = vidalign.nudity_windows(self._timeline(tags), 1000.0, RATE)
+        self.assertEqual(wins, [self._frames(99.5, 108.5)])
+
+    def test_episode_runtime_is_the_fallback(self):
+        tl = {"work": {"runtime": 0}, "episode_runtime": 1000.0,
+              "tags": [_tag(100, 105, mapped_to="nudity")]}
+        self.assertEqual(vidalign.nudity_windows(tl, 1000.0, RATE), [self._frames(99.5, 105.5)])
+
+    def test_garbage_degrades_to_no_windows(self):
+        tag = _tag(100, 105, mapped_to="nudity")
+        self.assertEqual(vidalign.nudity_windows(None, None, None), [])
+        self.assertEqual(vidalign.nudity_windows({"tags": [tag]}, 1000.0, RATE), [])
+        # no nudity at all: a language-only timeline seeds nothing here
+        self.assertEqual(vidalign.nudity_windows(self._timeline([_tag(100, 105)]), 1000.0, RATE), [])
+        for bad in ("junk", 0, -5, None):
+            self.assertEqual(vidalign.nudity_windows(self._timeline([tag], work_runtime=bad),
+                                                     1000.0, RATE), [])
+            self.assertEqual(vidalign.nudity_windows(self._timeline([tag]), bad, RATE), [])
+        self.assertEqual(vidalign.nudity_windows(self._timeline([tag]), 1000.0, "abc"), [])
+
+
+class ResidualFramesTests(unittest.TestCase):
+    """The sample frames around each window that the local AI must look at to confirm nothing is
+    still visible after the cut (2026-12-26, Saw)."""
+
+    def test_both_edges_are_reported_inside_and_outside(self):
+        sampled = [(0, "a.jpg"), (100, "b.jpg"), (200, "c.jpg"), (300, "d.jpg")]
+        rows = vidalign.residual_frames(sampled, [(50, 150)])
+        self.assertEqual([(r["edge"], r["side"], r["frame"]) for r in rows],
+                         [("start", "outside", 0), ("start", "inside", 100),
+                          ("end", "inside", 100), ("end", "outside", 200)])
+        self.assertEqual(rows[0]["window"], [50, 150])
+        self.assertEqual(rows[0]["path"], "a.jpg")
+
+    def test_a_window_covering_the_only_sample_has_no_outside_rows(self):
+        rows = vidalign.residual_frames([(100, "b.jpg")], [(50, 150)])
+        self.assertEqual([(r["edge"], r["side"]) for r in rows],
+                         [("start", "inside"), ("end", "inside")])
+
+    def test_garbage_degrades_to_no_rows(self):
+        self.assertEqual(vidalign.residual_frames(None, None), [])
+        self.assertEqual(vidalign.residual_frames([(0, "a.jpg")], None), [])
+        self.assertEqual(vidalign.residual_frames([("x", "y")], [(1, 2)]), [])
+        self.assertEqual(vidalign.residual_frames([(100, None)], [(50, 150)]), [])
+
+
+class VaAuthorityTests(unittest.TestCase):
+    """va_authority (2026-12-26, Saw): the local nudity detection proved unreliable, so VidAngel's
+    timestamps become the only source of cuts — a local finding overlapping them must not suppress
+    the seed. Non-nudity categories keep yielding to local findings."""
+
+    FIT = {"scale": 1.0, "offset": 10.0, "confidence": 0.8}
+    # 2400-2640 frames at 24000/1001 is 100.1-110.1 s; VA (90,95) maps to local (100,105) — overlap.
+    LOCAL_NUDITY = [{"category": "nudity", "start_frame": 2400, "end_frame": 2640}]
+
+    def _seeds(self, tags, **kw):
+        return vidalign.seed_moments(self.FIT, tags, self.LOCAL_NUDITY, RATE, 1000.0, **kw)
+
+    def test_authority_seeds_over_a_local_finding_that_said_nothing(self):
+        tags = [_tag(90, 95, mapped_to="nudity")]
+        self.assertEqual(self._seeds(tags), [], "without authority the overlap suppresses the seed")
+        seeds = self._seeds(tags, va_authority=True)
+        self.assertEqual(len(seeds), 1)
+        self.assertEqual(seeds[0]["sources"], ["vidangel"])
+
+    def test_authority_does_not_leak_to_other_categories(self):
+        # the overlap skip is per-category: a language tag over a local LANGUAGE finding keeps
+        # yielding to it even with va_authority on
+        langs = [{"category": "language", "start_frame": 2400, "end_frame": 2640}]
+        seeds = vidalign.seed_moments(self.FIT, [_tag(90, 95)], langs, RATE, 1000.0,
+                                      va_authority=True)
+        self.assertEqual(seeds, [])
+
+    def test_overlapping_authority_tags_still_merge(self):
+        # the va_spans overlap check runs BEFORE the authority exemption: two nudity tags mapping
+        # to overlapping spans are one moment, not two
+        tags = [_tag(90, 95, mapped_to="nudity"), _tag(93, 98, mapped_to="nudity")]
+        self.assertEqual(len(self._seeds(tags, va_authority=True)), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

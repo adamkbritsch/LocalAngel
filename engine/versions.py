@@ -4,24 +4,80 @@ Mirrors Visionary's engine/versions.py. Preflight gates on these; never weaken a
 machine pass, install the right build instead.
 """
 
-# External binaries. Hardcoded Homebrew paths, exactly as Visionary does — launchd gives the
+import os
+import shutil
+import sys
+
+# External binaries. Hardcoded Homebrew paths on macOS, exactly as Visionary does — launchd gives the
 # server a minimal PATH, so a `which` lookup finds nothing at runtime.
-FFMPEG = "/opt/homebrew/bin/ffmpeg"
-FFPROBE = "/opt/homebrew/bin/ffprobe"
-X265 = "/opt/homebrew/bin/x265"
-DOVI_TOOL = "/opt/homebrew/bin/dovi_tool"
-MKVMERGE = "/opt/homebrew/bin/mkvmerge"
-MKVEXTRACT = "/opt/homebrew/bin/mkvextract"
-WHISPER_CLI = "/opt/homebrew/bin/whisper-cli"
+#
+# LINUX (the ROG Ally worker host, 2026-12-26): launchd does not exist and neither does
+# /opt/homebrew. Bazzite's system ffmpeg (9.x, /usr/bin) carries zscale, tonemap and libx265
+# out of the box, so it is used as-is; the rest come from linuxbrew. The engine runs as a
+# systemd user service, which gets a clean-but-real PATH, yet the paths are still pinned here
+# so a shell alias or a stale ~/.profile can never change what the engine runs.
+_IS_LINUX = sys.platform == "linux"
 
-BREW_TOOLS = ("ffmpeg", "ffprobe", "x265", "dovi_tool", "mkvmerge")
-BREW_INSTALL_HINT = "brew install ffmpeg x265 dovi_tool mkvtoolnix whisper-cpp"
 
-# ffmpeg features Discretion cannot run without. Checked by name against `-filters` / `-encoders`,
-# because a Homebrew rebuild can silently drop one (Visionary lost libboost out of mkvmerge this way).
-REQUIRED_FILTERS = ("zscale", "tonemap", "scale_vt", "drawbox", "sendcmd", "select", "cropdetect")
-REQUIRED_ENCODERS = ("libx265", "hevc_videotoolbox", "eac3")
+def _linux_tool(name):
+    """Where a linuxbrew tool lives on Linux, checked in order: the service's PATH (systemd
+    supplies a real one, and it wins if Adam ever moves these), the two linuxbrew prefixes
+    (~/.linuxbrew is a symlink on Bazzite; the second spelling covers an install for another
+    user), and finally /usr/bin in case Bazzite ever ships the tool itself."""
+    found = shutil.which(name)
+    if found:
+        return found
+    for prefix in (os.path.expanduser("~/.linuxbrew/bin"),
+                   "/home/linuxbrew/.linuxbrew/bin", "/usr/bin"):
+        candidate = os.path.join(prefix, name)
+        if os.path.exists(candidate):
+            return candidate
+    return os.path.join("/home/linuxbrew/.linuxbrew/bin", name)   # preflight reports it missing
+
+
+if _IS_LINUX:
+    FFMPEG = "/usr/bin/ffmpeg"
+    FFPROBE = "/usr/bin/ffprobe"
+    X265 = _linux_tool("x265")
+    DOVI_TOOL = _linux_tool("dovi_tool")
+    MKVMERGE = _linux_tool("mkvmerge")
+    MKVEXTRACT = _linux_tool("mkvextract")
+    WHISPER_CLI = _linux_tool("whisper-cli")
+
+    # ffmpeg is NOT installed via brew here (system build), so preflight checks the rest.
+    BREW_TOOLS = ("x265", "dovi_tool", "mkvmerge")
+    BREW_INSTALL_HINT = ("system ffmpeg 9.x with zscale/tonemap, plus: "
+                         "brew install x265 dovi_tool mkvtoolnix whisper-cpp")
+    # scale_vt and hevc_videotoolbox are the VideoToolbox pair — they exist on macOS only.
+    REQUIRED_FILTERS = ("zscale", "tonemap", "scale", "drawbox", "sendcmd", "select", "cropdetect")
+    REQUIRED_ENCODERS = ("libx265", "eac3")
+else:
+    FFMPEG = "/opt/homebrew/bin/ffmpeg"
+    FFPROBE = "/opt/homebrew/bin/ffprobe"
+    X265 = "/opt/homebrew/bin/x265"
+    DOVI_TOOL = "/opt/homebrew/bin/dovi_tool"
+    MKVMERGE = "/opt/homebrew/bin/mkvmerge"
+    MKVEXTRACT = "/opt/homebrew/bin/mkvextract"
+    WHISPER_CLI = "/opt/homebrew/bin/whisper-cli"
+
+    BREW_TOOLS = ("ffmpeg", "ffprobe", "x265", "dovi_tool", "mkvmerge")
+    BREW_INSTALL_HINT = "brew install ffmpeg x265 dovi_tool mkvtoolnix whisper-cpp"
+
+    # ffmpeg features Discretion cannot run without. Checked by name against `-filters` /
+    # `-encoders`, because a Homebrew rebuild can silently drop one (Visionary lost libboost
+    # out of mkvmerge this way).
+    REQUIRED_FILTERS = ("zscale", "tonemap", "scale_vt", "drawbox", "sendcmd", "select", "cropdetect")
+    REQUIRED_ENCODERS = ("libx265", "hevc_videotoolbox", "eac3")
+
 REQUIRED_BSFS = ("hevc_mp4toannexb",)
+
+
+def tool_path(name):
+    """Where a BREW_TOOLS entry should live on THIS machine, for preflight. The old code
+    hardcoded /opt/homebrew/bin and would have called every Ally tool missing."""
+    if _IS_LINUX:
+        return _linux_tool(name)
+    return os.path.join("/opt/homebrew/bin", name)
 
 # The worker venv. Models are fetched at first run and NEVER vendored — nudenet's weights carry
 # license='AGPL-3.0 License' inside their own ONNX metadata_props (verified 2026-09-22).

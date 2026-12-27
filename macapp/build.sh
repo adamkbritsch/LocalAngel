@@ -35,6 +35,7 @@ fi
 
 swiftc \
   "$ROOT/macapp/Models.swift" \
+  "$ROOT/macapp/TierGuide.swift" \
   "$ROOT/macapp/Store.swift" \
   "$ROOT/macapp/Design.swift" \
   "$ROOT/macapp/Reveal.swift" \
@@ -46,6 +47,7 @@ swiftc \
   "$ROOT/macapp/Decider.swift" \
   "$ROOT/macapp/BulkBar.swift" \
   "$ROOT/macapp/BoxEditor.swift" \
+  "$ROOT/macapp/MoviePlayer.swift" \
   "$ROOT/macapp/Transcript.swift" \
   "$ROOT/macapp/Pipeline.swift" \
   "$ROOT/macapp/Settings.swift" \
@@ -69,6 +71,15 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>$MIN_MACOS</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppTransportSecurity</key><dict>
+    <!-- 2026-12-26, the Ally move. The engine can live on another machine reached over plain
+         HTTP on Tailscale (100.64.0.0/10), which ATS does not treat as a local range the way
+         it treats loopback — with no exemption here the app refused to even open a socket to
+         it, failing instantly with no connection while the identical request worked from
+         command-line tools (which are not ATS-bound). The engine serves no secrets beyond
+         LAN/Tailscale reach; arbitrary loads are the honest setting for a local app. -->
+    <key>NSAllowsArbitraryLoads</key><true/>
+  </dict>
 </dict></plist>
 PLIST
 

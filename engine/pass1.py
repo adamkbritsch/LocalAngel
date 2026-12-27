@@ -37,12 +37,14 @@ import procs
 import progress
 import resume
 import segmap
+import series
 import shots as shots_mod
 import subtitles
 import timing
 import tracks
 import versions
 import vidalign
+import vidangel
 import worker
 
 SCRATCH = os.path.expanduser("~/expurgate-scratch")
@@ -132,8 +134,12 @@ def _embeddings_on_disk(npz, revision, frames):
         return False
 
 
-def _detections_on_disk(djson, stride, frames, persons, size):
-    """A finished detection of these frames with these settings (the worker writes it atomically)."""
+def _detections_on_disk(djson, stride, frames, persons, size, windows=None):
+    """A finished detection of these frames with these settings (the worker writes it atomically).
+
+    `windows` is the vidangel scoping in source frames (2026-12-26, Saw): a scoped detections.json
+    and a full-run one can share stride and frames count, so the doc's windows must match what this
+    run would ask for, or the reuse gate adopts the wrong one."""
     try:
         with open(djson) as f:
             doc = json.load(f)
@@ -143,9 +149,39 @@ def _detections_on_disk(djson, stride, frames, persons, size):
             return False
         if size and int(doc.get("size") or 0) != int(size):
             return False
+        if [list(w) for w in (windows or [])] != [list(w) for w in (doc.get("windows") or [])]:
+            return False
         return isinstance(doc.get("detections"), list)
     except Exception:  # noqa: BLE001
         return False
+
+
+def _pre_detect_timeline(source, local_runtime):
+    """(timeline, reason) for the VIDANGEL-SCOPED detect pass (2026-12-26, Saw). NEVER raises.
+
+    Fetched BEFORE detection so the pass can scope itself to the padded windows around vidangel's
+    nudity tags instead of the whole timeline; attach later re-fetches from the same cache, so on a
+    warm cache this costs nothing. Same routing as vidalign.attach: an episode path goes through
+    timeline_for_episode, a film through timeline_for. `local_runtime` is the LOCAL film's runtime in
+    seconds — the fit anchor for episode runtimes, which the vidangel timeline alone may not have."""
+    try:
+        tv = series.parse_path(source or "")
+    except Exception:  # noqa: BLE001
+        tv = None
+    if tv and tv.get("show"):
+        if tv["ep"] is None:
+            return None, "season known but episode number missing"
+        try:
+            return vidangel.timeline_for_episode(tv["show"], tv["year"], tv["season"], tv["ep"])
+        except Exception as e:  # noqa: BLE001
+            return None, "vidangel fetch failed: %s" % e
+    title, year = vidalign.title_year_from_path(source or "")
+    if not title:
+        return None, "no title/year in source path"
+    try:
+        return vidangel.timeline_for(title, year, local_runtime)
+    except Exception as e:  # noqa: BLE001
+        return None, "vidangel fetch failed: %s" % e
 
 
 def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=False,
@@ -479,16 +515,36 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     progress.step("detect")
     if cancel.stopped(abort):
         return _cancelled()
+    # VIDANGEL-SCOPED DETECTION (2026-12-26, Saw): the full-timeline pass took 3 h and was not even
+    # reliable, so VidAngel — not the detector — is the nudity-cut authority. Detection only runs
+    # around the padded windows of its nudity tags; everything outside them is VidAngel's to cut.
+    # The windows are fetched BEFORE the pass here; vidalign.attach re-fetches from the same cache
+    # later, so a warm cache makes this scoping free.
+    detect_windows = None
+    residual_rows = []
+    if not skip_detect and use_vidangel:
+        local_runtime = timing.frames_to_seconds(total_frames, rate) or 0.0
+        va_timeline, va_why = _pre_detect_timeline(source, local_runtime)
+        if va_timeline is None:
+            _say("detect: vidangel unavailable (%s) — full-timeline detection" % va_why)
+        else:
+            detect_windows = vidalign.nudity_windows(va_timeline, local_runtime, rate) or None
+            if detect_windows:
+                _say("detect: scoping to %d vidangel nudity window(s); the rest is VidAngel's to cut"
+                     % len(detect_windows))
     if not skip_detect:
         ok, why = models.verify("nudenet-640m")
         if not ok:
             return None, {"error": "detector model unusable: %s" % why}
         t0, _load0 = time.time(), batch.load_average()
         djson = os.path.join(out_dir, "detections.json")
+        windows_spec = ",".join("%d-%d" % (lo, hi) for lo, hi in detect_windows) if detect_windows else None
         params_d = {"stride": stride, "size": size, "persons": bool(ddir), "person_limit": person_limit,
-                    "frames": len(sampled)}
+                    "frames": len(sampled),
+                    "windows": [list(w) for w in detect_windows] if detect_windows else None}
         reuse_d = resume.reusable(out_dir, fp, "detect", params_d) and os.path.exists(djson)
-        if not reuse_d and _detections_on_disk(djson, stride, len(sampled), bool(ddir), size):
+        if not reuse_d and _detections_on_disk(djson, stride, len(sampled), bool(ddir), size,
+                                               windows=detect_windows):
             resume.done(out_dir, fp, "detect", params_d, adopted=True)
             reuse_d = True
         if reuse_d:
@@ -500,7 +556,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             resume.forget(out_dir, "detect")
             ok, why = worker.run_detect(fdir, djson, stride, size=size,
                                         on_progress=lambda d, t: progress.progress("detect", d, t, "frames"),
-                                        detail_dir=ddir, person_limit=person_limit, abort=abort)
+                                        detail_dir=ddir, person_limit=person_limit, abort=abort,
+                                        windows=windows_spec)
             if cancel.stopped(abort):
                 return _cancelled()
             if not ok:
@@ -531,6 +588,23 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         report["stages"]["calibration"] = {"applied": bool(cal), "detail": cal_why}
         vis = moments_mod.group_detections(dets, shot_list, stride, tier, cal=cal)
         vis = moments_mod.merge_same_shot_labels(vis, tier=tier)
+        # The detector only saw inside the windows, so a nudity moment that reaches OUTSIDE one is
+        # evidence VidAngel missed nudity there — those survive. A moment wholly inside a window
+        # would just restate VidAngel's own tags, and the pass was not reliable enough to overrule
+        # them (2026-12-26, Saw).
+        dropped = 0
+        if detect_windows:
+            kept = []
+            for m in vis:
+                if (m.get("category") == "nudity"
+                        and any(lo <= int(m["end_frame"]) and int(m["start_frame"]) <= hi
+                                for lo, hi in detect_windows)):
+                    dropped += 1
+                    continue
+                kept.append(m)
+            vis = kept
+            if dropped:
+                _say("detect: %d nudity moment(s) inside vidangel windows left to VidAngel" % dropped)
         # --- the veto, if one has been trained and proved itself on held-out FILMS -------------
         # It can only change what a card opens showing. See moments.apply_veto for why the contract
         # is deliberately weaker than suppression.
@@ -575,10 +649,25 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         faces = bodymask.boxes_by_frame(doc.get("faces"), conv)
         if people or faces:
             bodymask.attach(vis, people, faces)
+        # RESIDUAL CHECK: frames just inside and just outside each window edge, for the local AI to
+        # confirm nothing nude is visible AFTER VidAngel's cuts are applied (2026-12-26, Saw). Rows
+        # point at the sampled frames on disk; with the detail tier on, the full-resolution crop is
+        # the better look, so the row is re-pointed there when one exists.
+        residual_rows = vidalign.residual_frames(sampled, detect_windows) if detect_windows else []
+        if ddir:
+            for row in residual_rows:
+                p2 = os.path.join(ddir, os.path.basename(row["path"]))
+                if os.path.exists(p2):
+                    row["path"] = p2
         new_moments += vis
         report["stages"]["detect"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
                                       "raw_detections": len(dets), "moments": len(vis),
-                                      "worker_seconds": doc.get("seconds")}
+                                      "worker_seconds": doc.get("seconds"),
+                                      "scoped_windows": [list(w) for w in detect_windows]
+                                                        if detect_windows else None,
+                                      "residual_check": {"windows": [list(w) for w in detect_windows]
+                                                                     if detect_windows else None,
+                                                         "rows": residual_rows}}
         _say("detect: %d raw detections -> %d moments in %.0fs" %
              (len(dets), len(vis), time.time() - t0))
 
@@ -703,6 +792,13 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             drift = va.get("runtime_warning")
             if drift:
                 _say("vidangel: runtime drift — %s" % drift)
+            # Carry the scoped-detect windows and the residual-check rows onto the vidangel step,
+            # so the review UI can show the frames around each cut timestamp next to the tags they
+            # verify (2026-12-26, Saw). Empty when the detect pass was not vidangel-scoped.
+            if detect_windows:
+                va["residual_check"] = {"windows": [list(w) for w in detect_windows],
+                                        "rows": residual_rows}
+                sm["vidangel"] = va
             progress.done("vidangel",
                           "%s (%s) — %d seed(s) over %d tag(s), %d unmapped%s"
                           % (va.get("title") or "?", va.get("year") or "?",
@@ -738,8 +834,14 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                     json.dump([{"actor": a, "character": c, "file": p} for a, c, p in cached], f)
                 want = sorted({int(x) for m in new_moments for x in (m.get("frames") or [])})
                 fj = os.path.join(out_dir, "faces.json")
+                # The faces worker has been printing PROGRESS markers all along (run_faces.py:85);
+                # nobody listened. Route them into the same previews step as the asset loop below —
+                # faces are identification for this step's moments, not a step of their own
+                # (Adam, 2026-12-26: the step must not be silent while it works).
                 ok, why = worker.run_faces(fdir, cj, models.model_path("arcface-r100"), fj,
-                                           only=want or None, abort=abort)
+                                           only=want or None, abort=abort,
+                                           on_progress=lambda d, t: progress.progress(
+                                               "previews", d, t, "frames identified"))
                 if cancel.stopped(abort):
                     return _cancelled()
                 if not ok:
@@ -796,6 +898,12 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                                               active=active, frame_size=(width, height))
         mm["review_assets"] = a
         built.append(mm)
+        # LIVE PROGRESS (Adam, 2026-12-26): a film's previews took 12 quiet minutes on the Ally —
+        # the step said "running" and nothing else, and "is it stuck or is it working" had no
+        # answer. The total is known up front (the moments all exist by now), so tick inside the
+        # loop and the step shows a bar, a count and an ETA like every other long step.
+        if (i + 1) % 10 == 0 or (i + 1) == len(raws):
+            progress.progress("previews", i + 1, len(raws), "moment(s) previewed")
     sm["moments"] = built
     ok, why = segmap.set_state(sm, "awaiting_review")
     if not ok:

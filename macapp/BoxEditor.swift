@@ -112,7 +112,8 @@ struct BoxEditor: View {
                           revealed: store.mayShow(moment),
                           height: nil,
                           contentMode: .fit,
-                          onReveal: { store.reveal(moment) })
+                          onReveal: { store.reveal(moment) },
+                          store: store)
                 let r = rect(in: geo.size)
                 Rectangle()
                     .strokeBorder(DS.steelBright, lineWidth: 1.5)

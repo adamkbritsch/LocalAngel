@@ -340,4 +340,16 @@ struct StateDTO: Decodable {
     /// The VidAngel join for the selected film, or nothing when the film was scanned before V4 or
     /// the join was never possible. See VidAngelCard.
     var vidangel: VidAngelDTO?
+    /// Where this engine can be reached besides loopback, plus the token a remote caller must
+    /// present (2026-12-26, remote movies). The local app is loopback-trusted and reads the token
+    /// from here, so Settings can offer it without being pasted twice.
+    var remote: RemoteDTO?
+}
+
+struct RemoteDTO: Decodable {
+    /// Reachable base URLs, e.g. http://192.168.1.50:8766 (LAN) or http://100.x.y.z:8766 (Tailscale).
+    var urls: [String]?
+    var port: Int?
+    /// The token non-loopback callers present as X-Expurgate-Token; "" when the file is missing.
+    var token: String?
 }

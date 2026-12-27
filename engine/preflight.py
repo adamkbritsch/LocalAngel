@@ -40,7 +40,7 @@ def _ffmpeg_list(kind, ffmpeg=versions.FFMPEG):
 def check_tools():
     out = []
     for tool in versions.BREW_TOOLS:
-        path = os.path.join("/opt/homebrew/bin", tool)
+        path = versions.tool_path(tool)   # was hardcoded /opt/homebrew/bin — every Ally tool read missing
         out.append(_check("tool:" + tool, os.path.exists(path),
                           path if os.path.exists(path) else "missing",
                           versions.BREW_INSTALL_HINT))
