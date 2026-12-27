@@ -30,7 +30,8 @@ class DefaultTests(Harness):
     def test_an_untouched_install_behaves_as_before_the_settings_existed(self):
         self.assertEqual(st.get_settings(self.path), {"plex_throttle": True, "yield_to_visionary": True,
                                                        "pause_for_ai_session": True,
-                                                       "nas_network": "ethernet"})
+                                                       "nas_network": "ethernet",
+                                                       "deliver_to": ""})
 
     def test_the_default_path_follows_the_redirected_state_dir(self):
         self.assertEqual(st.path_for(), self.path)
@@ -48,7 +49,7 @@ class ValidatorTests(Harness):
         self._write({"plex_throttle": "off", "yield_to_visionary": "maybe"})
         self.assertEqual(st.get_settings(self.path), {"plex_throttle": False, "yield_to_visionary": True,
                                                        "pause_for_ai_session": True,
-                                                       "nas_network": "ethernet"})
+                                                       "nas_network": "ethernet", "deliver_to": ""})
 
     def test_the_nas_network_is_one_of_three_or_ethernet_first(self):
         """2026-10-07: a hand-edited value the app cannot show must never reach its picker."""
@@ -56,6 +57,15 @@ class ValidatorTests(Harness):
             self.assertEqual(st._nas_network(v), v)
         for v in ("Ethernet", "cable", None, 3, True):
             self.assertEqual(st._nas_network(v), "ethernet")
+
+    def test_deliver_to_is_a_plain_nas_folder_or_the_default(self):
+        """A typo must never send a 40 GB edition somewhere nobody chose: anything that is not
+        plainly an absolute folder falls back to "beside the original"."""
+        self._write({"deliver_to": "/MediaVolume3/expurgate-out/"})
+        self.assertEqual(st.deliver_to(self.path), "/MediaVolume3/expurgate-out")
+        for bad in ("relative/folder", "/Media/../etc", "", None, 7, ["/Media"], "/Media/a\nb"):
+            self._write({"deliver_to": bad})
+            self.assertEqual(st.deliver_to(self.path), "", repr(bad))
 
     def test_unknown_keys_are_neither_served_nor_kept(self):
         self._write({"plex_throttle": False, "legacy_knob": 7})
@@ -74,7 +84,7 @@ class WriteTests(Harness):
         st.set_settings({"yield_to_visionary": False}, self.path)
         out = st.set_settings({"plex_throttle": False}, self.path)
         self.assertEqual(out, {"plex_throttle": False, "yield_to_visionary": False,
-                               "pause_for_ai_session": True, "nas_network": "ethernet"})
+                               "pause_for_ai_session": True, "nas_network": "ethernet", "deliver_to": ""})
 
     def test_the_write_is_atomic(self):
         st.set_settings({"plex_throttle": False}, self.path)

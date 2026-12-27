@@ -135,6 +135,14 @@ def default_lease_pair(enabled=True):
     return visionary.lease_pair(enabled=enabled)
 
 
+def film_dir(scratch, source):
+    """PURE. One film's own scan folder: scratch/pass1/<file name without its extension>. Module
+    level because the server needs the same answer to find the film's review proxy, and a second
+    spelling of the rule would point the player at a folder the scan never wrote."""
+    stem = os.path.splitext(os.path.basename(source or ""))[0]
+    return os.path.join(scratch, "pass1", stem or "film")
+
+
 def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
     """(download, scan, render, upload) wired to the real engine.
 
@@ -161,8 +169,7 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
         return any(os.path.basename(i.get("remote_path") or "") == name for i in (wl.get("items") or []))
 
     def _film_dir(source):
-        stem = os.path.splitext(os.path.basename(source))[0]
-        return os.path.join(scratch, "pass1", stem or "film")
+        return film_dir(scratch, source)
 
     def download(remote_path, local_dir, abort=None):
         import transfer
@@ -230,8 +237,12 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
 
     def render(source, sm, remote_dir, abort=None):
         import pass2
+        import settings as settings_mod
         mpath = segmap_mod.map_path(os.path.join(state_dir, "maps"), sm["fingerprint"])
-        return pass2.run(mpath, source, upload_to=remote_dir, abort=abort)
+        # Beside the original unless the "deliver_to" setting names another folder (read here, at
+        # use time, so a change applies to the next film without a relaunch).
+        dest = settings_mod.deliver_to(settings_mod.path_for(state_dir)) or remote_dir
+        return pass2.run(mpath, source, upload_to=dest, abort=abort)
 
     # No pass1 upload function. The review assets stay in scratch, which _cleanup_source does not
     # touch — it deletes the 33 GB source and nothing else — so review works from the local copy.

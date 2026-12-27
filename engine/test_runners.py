@@ -760,6 +760,26 @@ class WiringTests(Harness):
         self.assertIsNone(kind)
         self.assertIn("no scan", detail)
 
+    def test_an_edition_goes_beside_the_original_unless_a_folder_is_set(self):
+        """The "deliver_to" setting (2026-12-27): empty sends the edition to the film's own
+        library folder; a folder sends it there instead, so a run can be proven end to end
+        without writing into a Plex library."""
+        import pass2
+        import settings as settings_mod
+        sent = []
+        real = pass2.run
+        try:
+            pass2.run = lambda mpath, source, upload_to=None, abort=None, **k: (sent.append(upload_to), {})[1]
+            _dl, _scan, render_fn, _u = runners.default_work_functions(state_dir=self.tmp)
+            sm = {"fingerprint": "f1"}
+            render_fn("/local/a.mkv", sm, "/Media/Movies/A (2001)")
+            settings_mod.set_settings({"deliver_to": "/MediaVolume3/expurgate-out"},
+                                      settings_mod.path_for(self.tmp))
+            render_fn("/local/a.mkv", sm, "/Media/Movies/A (2001)")
+        finally:
+            pass2.run = real
+        self.assertEqual(sent, ["/Media/Movies/A (2001)", "/MediaVolume3/expurgate-out"])
+
     def test_each_film_scans_into_its_own_directory(self):
         """Review asset names are per-moment, so a shared scratch made film 2 overwrite film 1."""
         seen = []

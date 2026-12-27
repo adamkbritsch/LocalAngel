@@ -45,6 +45,12 @@ DEFAULT_SETTINGS = {
     # cross the air). Ethernet first is what routing already did on this Mac while the cable's
     # service led the order, so the default changes nothing that worked.
     "nas_network": "ethernet",
+    # WHERE A FINISHED EDITION IS SENT (2026-12-27). Empty, the default: beside the original, in
+    # its own library folder, which is where Plex shows it as an edition of the same film. A
+    # folder on the NAS (as the transfer lane names it, e.g. "/MediaVolume3/expurgate-out"): every
+    # edition goes there instead. It exists so a run can be proven end to end without writing into
+    # a Plex library — Adam's rule is that nothing lands in the library folders without his yes.
+    "deliver_to": "",
 }
 
 _WRITE_LOCK = threading.Lock()
@@ -72,7 +78,20 @@ def _nas_network(v):
     return v if v in ("ethernet", "wifi", "ethernet_only") else "ethernet"
 
 
+def _deliver_to(v):
+    """PURE. An absolute NAS folder with no parent-directory walks, without a trailing slash; any
+    other value is "" (beside the original). A typo must never send a 40 GB edition to a path
+    nobody chose, so anything that is not plainly a folder path falls back to the default."""
+    if not isinstance(v, str):
+        return ""
+    v = v.strip()
+    if not v.startswith("/") or ".." in v.split("/") or "\n" in v or "\r" in v:
+        return ""
+    return v.rstrip("/")
+
+
 VALIDATORS = {
+    "deliver_to": _deliver_to,
     "plex_throttle": _protective_bool,
     "yield_to_visionary": _protective_bool,
     "pause_for_ai_session": _protective_bool,
@@ -130,6 +149,15 @@ def plex_throttle(path=None):
         return get_settings(path)["plex_throttle"]
     except Exception:  # noqa: BLE001 — unreadable: keep protecting the stream
         return True
+
+
+def deliver_to(path=None):
+    """Where a finished edition is sent, read at use time: a NAS folder, or "" for beside the
+    original. Unreadable settings mean the default."""
+    try:
+        return get_settings(path)["deliver_to"]
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def yield_to_visionary(path=None):
