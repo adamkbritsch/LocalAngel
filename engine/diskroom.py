@@ -1,0 +1,80 @@
+"""Room for one film on the disk the engine works on, asked before the film's first byte.
+
+A FILM IS ON DISK SEVERAL TIMES OVER WHILE IT RENDERS. MEASURED 2026-12-27 on Drive (2011), a
+44.1 GB file whose picture is 34.6 GB: the render folder held every segment of the picture
+(35 GB), the joined stream (34.6 GB) and then the edition (another 35), beside the download:
+149 GB, 3.4 times the file. A film whose sound is small comes to four times. Nothing asked
+whether that would fit. The Setup check compared the disk with one fixed 120 GB, a number taken
+from this Mac, and the engine is as often the Ally, where the same number says nothing about
+whether a given film fits (2026-12-27: 196 GB free there, enough for a 49 GB film and not for a
+50 GB one). So the need is worked out from the film itself and checked wherever the engine is.
+
+PURE apart from `free_gb` (one statvfs) and `held_gb` (file sizes).
+"""
+import os
+
+GIB = 1024.0 ** 3
+
+# The download, the picture's segments, the joined stream and the edition, each at most the
+# size of the file. The upper end of what was measured, so a film that is let in fits.
+COPIES = 4
+
+
+def free_gb(path, statvfs=None):
+    """GB this user may still write on the volume holding `path`, or None when that cannot be
+    read. `path` need not exist yet (the scratch folder is made on first use): the nearest folder
+    above it that does is asked."""
+    statvfs = statvfs or os.statvfs
+    p = os.path.abspath(path or "/")
+    while p and not os.path.exists(p):
+        up = os.path.dirname(p)
+        if up == p:
+            break
+        p = up
+    try:
+        st = statvfs(p)
+        return st.f_bavail * st.f_frsize / GIB
+    except (OSError, AttributeError, ValueError):
+        return None
+
+
+def held_gb(paths, walk=None, getsize=None):
+    """GB already on disk under `paths` (files, or folders counted whole); what is not there
+    counts nothing. A film's own download, and a render it will carry on from, are room it has
+    already taken out of the free space."""
+    walk, getsize = walk or os.walk, getsize or os.path.getsize
+    total = 0
+    for p in paths or ():
+        files = [p]
+        if os.path.isdir(p):
+            files = [os.path.join(d, n) for d, _dirs, names in walk(p) for n in names]
+        for f in files:
+            try:
+                total += getsize(f)
+            except (OSError, TypeError, ValueError):
+                pass
+    return total / GIB
+
+
+def need_gb(size_bytes):
+    """PURE. GB a film of `size_bytes` occupies at the most crowded moment of its render, or
+    None when its size is not known."""
+    if (isinstance(size_bytes, bool) or not isinstance(size_bytes, (int, float))
+            or size_bytes <= 0):
+        return None
+    return COPIES * size_bytes / GIB
+
+
+def verdict(free, size_bytes, held=0.0):
+    """PURE. (ok, why). Room when the `free` GB plus what the film already `held` reach what it
+    needs. A disk or a size that could not be read is not a refusal: the run's own failure would
+    say more than a guess."""
+    need = need_gb(size_bytes)
+    if free is None or need is None:
+        return True, ""
+    more = need - max(0.0, held or 0.0)
+    if free >= more:
+        return True, ""
+    return False, ("not enough room: this film is %d GB and a render holds about %d times that, "
+                   "so it still needs about %d GB, and the disk Expurgate works on has %d GB free"
+                   % (round(size_bytes / GIB), COPIES, int(more) + 1, int(free)))

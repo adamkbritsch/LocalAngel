@@ -1412,6 +1412,135 @@ class AiPauseTests(Harness):
             p.wait()
 
 
+class RoomForTheFilmTests(Harness):
+    """A film does not start on a disk that cannot hold its render (diskroom.py, 2026-12-27). The
+    need is the film's own, diskroom.COPIES times its size on the NAS, and the disk is the one
+    THIS engine works on. It was one fixed number taken from the Mac, read only by Setup."""
+
+    PATH = "/Media/Movies/a.mkv"
+    GIB = 2 ** 30
+
+    def _film(self, state="unscanned", moments=()):
+        self._map("f1", state, list(moments))
+        self._queue((self.PATH, "f1", "PG"))
+
+    def _room(self, free, size_gb=50):
+        return self._sup(disk_free=lambda folder: free,
+                         remote_size=lambda nas: size_gb * self.GIB)
+
+    def test_a_scan_does_not_start_without_room_and_the_film_is_set_aside(self):
+        self._film()
+        s = self._room(196.0)                   # the Ally's disk that day; 50 GB needs 200
+        kind, detail = s.tick()
+        self.assertIsNone(kind)
+        self.assertIn("this film is 50 GB", detail)
+        self.assertIn("196 GB free", detail)
+        self.assertEqual(self.downloads, [], "not one byte was asked for")
+        self.assertIn("not enough room", s.parked()[self.PATH])
+        self.assertIn("Activate to try again", s.pipeline_for(self.PATH)["error"]["message"])
+        self.assertEqual([d["path"] for k, d in self.events if k == "download_parked"], [self.PATH])
+
+    def test_the_same_disk_takes_a_smaller_film(self):
+        self._film()
+        s = self._room(196.0, size_gb=49)
+        self.assertEqual(s.tick()[0], "pass1")
+        self.assertEqual(s.parked(), {})
+
+    def test_a_render_does_not_start_without_room_either(self):
+        m = {"id": "m0", "category": "nudity", "label": "X", "start_frame": 10, "end_frame": 20,
+             "shot_id": 0, "severity": 4, "bucket": "review", "decision": "black_box"}
+        self._film("ready_for_pass_2", [m])
+        s = self._room(20.0)
+        kind, _detail = s.tick()
+        self.assertIsNone(kind)
+        self.assertEqual((self.downloads, self.renders), ([], []))
+        self.assertIn(self.PATH, s.parked())
+
+    def test_the_disk_asked_is_the_engines_own_and_the_size_is_the_nas_files(self):
+        self._film()
+        disks, sizes = [], []
+        s = self._sup(disk_free=lambda folder: disks.append(folder) or 2000.0,
+                      remote_size=lambda nas: sizes.append(nas) or 50 * self.GIB)
+        self.assertEqual(s.tick()[0], "pass1")
+        self.assertEqual(disks, [os.path.join(self.tmp, "scratch")])
+        self.assertEqual(sizes, [self.PATH])
+
+    def test_what_the_film_already_holds_is_not_held_against_it(self):
+        """A restart far into a download, or a render to carry on from: the disk is short
+        BECAUSE the film is on it (Drive, 2026-12-27: 44 GB downloaded and 70 GB rendered)."""
+        import diskroom
+        from unittest import mock
+        self._film()
+        s = self._room(80.0)                    # needs 200, holds 130: 70 more, and 80 is free
+        with mock.patch.object(diskroom, "held_gb", return_value=130.0) as held:
+            self.assertEqual(s.tick()[0], "pass1")
+        scratch = os.path.join(self.tmp, "scratch")
+        self.assertEqual(held.call_args[0][0], [os.path.join(scratch, "in", "a.mkv"),
+                                                os.path.join(scratch, "pass2", "f1")])
+
+    def test_a_disk_that_cannot_be_asked_does_not_stop_a_film(self):
+        self._film()
+
+        def broken(folder):
+            raise OSError("stale handle")
+        s = self._sup(disk_free=broken, remote_size=lambda nas: 50 * self.GIB)
+        self.assertEqual(s.tick()[0], "pass1")
+
+    def test_a_disk_that_gives_no_answer_does_not_stop_a_film(self):
+        self._film()
+        self.assertEqual(self._room(None).tick()[0], "pass1")
+
+    def test_a_size_that_cannot_be_read_does_not_stop_a_film(self):
+        self._film()
+        s = self._sup(disk_free=lambda folder: 1.0, remote_size=lambda nas: None)
+        self.assertEqual(s.tick()[0], "pass1")
+
+    def test_a_runner_not_handed_both_readers_asks_nothing(self):
+        """Every other test in this file: none of them depends on this machine's free space."""
+        self._film()
+        self.assertEqual(self._sup(disk_free=lambda folder: 1.0).tick()[0], "pass1")
+
+
+class TriesSettingTests(Harness):
+    """"Tries before a film is set aside" (Visionary's "Retries before skipping", 2026-12-27)."""
+
+    PATH = "/Media/a.mkv"
+
+    def _failing(self, tries):
+        import settings
+        settings.set_settings({"download_attempts": tries}, settings.path_for(self.tmp))
+        self._map("f1", "unscanned")
+        self._queue((self.PATH, "f1", "PG"))
+        s = self._sup()
+        s._download = lambda p, into, abort=None: (False, os.path.join(into, "a.mkv"), "550 gone")
+        return s
+
+    def test_one_try_sets_the_film_aside_at_the_first_failure(self):
+        s = self._failing(1)
+        s.tick()
+        self.assertIn("download failed once: 550 gone", s.parked()[self.PATH])
+
+    def test_five_tries_means_five(self):
+        s = self._failing(5)
+        for n in range(1, 5):
+            s.tick()
+            self.assertEqual(s.parked(), {}, "try %d" % n)
+            self.assertIn("attempt %d of 5" % n, s.pipeline_for(self.PATH)["waiting"]["reason"])
+        s.tick()
+        self.assertIn("download failed 5 times", s.parked()[self.PATH])
+
+    def test_untouched_it_is_three_as_it_always_was(self):
+        self._map("f1", "unscanned")
+        self._queue((self.PATH, "f1", "PG"))
+        s = self._sup()
+        s._download = lambda p, into, abort=None: (False, os.path.join(into, "a.mkv"), "550 gone")
+        for _ in range(runners.DOWNLOAD_ATTEMPTS - 1):
+            s.tick()
+        self.assertEqual(s.parked(), {})
+        s.tick()
+        self.assertIn("download failed 3 times", s.parked()[self.PATH])
+
+
 class FreezeTests(unittest.TestCase):
     """procs.freeze under the AI pause (review 2026-12-27): three ways a "frozen" engine kept
     working or broke itself."""

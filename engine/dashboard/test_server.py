@@ -166,6 +166,22 @@ class SettingsEndpointTests(_Maps):
         self.assertIs(st["settings"]["yield_to_visionary"], True)
         self.assertIn("busy", st["plex"])
 
+    def test_the_tries_are_served_as_a_number_and_saved_through_the_same_door(self):
+        """The app decodes it as Int (2026-12-27)."""
+        self.assertEqual(server.build_state()["settings"]["download_attempts"], 3)
+        code, payload = server.apply_settings({"download_attempts": 7}, None)
+        self.assertEqual((code, payload["settings"]["download_attempts"]), (200, 7))
+        code, payload = server.apply_settings({"download_attempts": "nine"}, None)
+        self.assertEqual((code, payload["settings"]["download_attempts"]), (200, 3))
+        self.assertEqual(server.build_state()["settings"]["download_attempts"], 3)
+
+    def test_the_runner_is_handed_the_disk_and_the_films_size_to_ask(self):
+        """Room for a film is checked on the disk THIS engine works on (diskroom.py)."""
+        import inspect
+        src = inspect.getsource(server.supervisor)
+        self.assertIn("disk_free=diskroom.free_gb", src)
+        self.assertIn("remote_size=transfer.size", src)
+
     def test_a_write_lands_under_the_redirected_state_dir(self):
         code, payload = server.apply_settings({"plex_throttle": False, "junk": 1}, None)
         self.assertEqual((code, payload["settings"]["plex_throttle"]), (200, False))

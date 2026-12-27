@@ -83,6 +83,23 @@ let states: [(name: String, film: String, running: Bool)] = [
     ("done", filmJSON(#""state": "done", "decide": "needed", "plan": {"groups": {}, "tags": {}}"#), false),
 ]
 
+/// The gear's popover, from the engine's own state shape: a stream on with one recent failure,
+/// and a quiet engine with the throttle off, one download try and no failures.
+let settingsStates: [(name: String, state: String)] = [
+    ("settings", #"""
+     {"settings": {"plex_throttle": true, "yield_to_visionary": true, "nas_network": "ethernet",
+                   "download_attempts": 3, "pause_for_ai_session": true, "deliver_to": ""},
+      "plex": {"busy": true, "why": "someone is streaming from Plex", "at": 1798403765.0},
+      "visionary": {"present": true},
+      "events": [{"kind": "download_failed", "at": 1798403000.0,
+                  "text": "download failed: path a.mkv, why not found on the NAS (SIZE refused)"}]}
+     """#),
+    ("settings-quiet", #"""
+     {"settings": {"plex_throttle": false, "nas_network": "ethernet_only", "download_attempts": 1},
+      "visionary": {"present": false}, "events": []}
+     """#),
+]
+
 @MainActor func run() {
     let out = CommandLine.arguments.count > 1 ? URL(fileURLWithPath: CommandLine.arguments[1]) : nil
     let app = NSApplication.shared
@@ -119,6 +136,22 @@ let states: [(name: String, film: String, running: Bool)] = [
         hosts.append((st.name, host, window))
     }
 
+    for (i, st) in settingsStates.enumerated() {
+        guard let state = try? decoder.decode(StateDTO.self, from: Data(st.state.utf8)) else {
+            say("page smoke FAILED: the engine's state shape no longer decodes (\(st.name))")
+            exit(1)
+        }
+        let store = AppStore()
+        store.state = state
+        let host = NSHostingView(rootView: AnyView(SettingsPopover(store: store, forDrawing: true)))
+        let window = NSWindow(contentRect: NSRect(x: -32000, y: -30000 - CGFloat(i) * 1400, width: 430, height: 1200),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        hosts.append((st.name, host, window))
+    }
+
     // Two turns of the run loop: the page's own load (a .task) lands on the first.
     Timer.scheduledTimer(withTimeInterval: 1.0, repeats: false) { _ in
         MainActor.assumeIsolated {
@@ -137,7 +170,7 @@ let states: [(name: String, film: String, running: Bool)] = [
                         .write(to: out.appendingPathComponent("page-\(name).png"))
                 }
             }
-            print("page smoke: the film's page drawn in \(hosts.count) states")
+            print("page smoke: the film's page drawn in \(states.count) states, Settings in \(settingsStates.count)")
             exit(0)
         }
     }

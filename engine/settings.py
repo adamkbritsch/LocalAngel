@@ -51,6 +51,18 @@ DEFAULT_SETTINGS = {
     # edition goes there instead. It exists so a run can be proven end to end without writing into
     # a Plex library — Adam's rule is that nothing lands in the library folders without his yes.
     "deliver_to": "",
+    # TRIES BEFORE A FILM IS SET ASIDE (Visionary's "Retries before skipping", brought over
+    # 2026-12-27, user-dictated: "any other settings you find for visionary that are useful to
+    # expurgate"): downloads that fail in a row before the film is parked and the run moves on.
+    # Was runners.DOWNLOAD_ATTEMPTS. The only one of Visionary's numbers that means the same
+    # thing on whatever machine the engine runs on: its charger and disk-floor settings are
+    # about one MacBook, and the engine is as often the Ally.
+    "download_attempts": 3,
+}
+
+# (lowest, highest) a number may be set to. The app's steppers use the same bounds.
+RANGES = {
+    "download_attempts": (1, 20),
 }
 
 _WRITE_LOCK = threading.Lock()
@@ -90,7 +102,26 @@ def _deliver_to(v):
     return v.rstrip("/")
 
 
+def _whole(key):
+    """PURE factory. A validator for the whole-number setting `key`: a number outside RANGES is
+    pulled to the nearest end (a hand-edited 0 tries becomes one try, not none);
+    anything that is not a number, a true/false included, is the default."""
+    lo, hi = RANGES[key]
+    default = DEFAULT_SETTINGS[key]
+
+    def clamp(v):
+        if isinstance(v, bool):
+            return default
+        try:
+            n = int(float(v))
+        except (TypeError, ValueError, OverflowError):
+            return default
+        return max(lo, min(hi, n))
+    return clamp
+
+
 VALIDATORS = {
+    "download_attempts": _whole("download_attempts"),
     "deliver_to": _deliver_to,
     "plex_throttle": _protective_bool,
     "yield_to_visionary": _protective_bool,
@@ -175,3 +206,11 @@ def pause_for_ai_session(path=None):
         return get_settings(path)["pause_for_ai_session"]
     except Exception:  # noqa: BLE001
         return True
+
+
+def whole(key, path=None):
+    """A whole-number setting (RANGES), read at use time. Unreadable settings mean its default."""
+    try:
+        return get_settings(path)[key]
+    except Exception:  # noqa: BLE001
+        return DEFAULT_SETTINGS[key]

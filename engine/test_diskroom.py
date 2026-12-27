@@ -1,0 +1,99 @@
+"""diskroom: does one film fit on the disk the engine works on."""
+import os
+import shutil
+import tempfile
+import unittest
+
+import diskroom
+
+GIB = 2 ** 30
+
+
+class NeedTests(unittest.TestCase):
+    def test_a_film_needs_room_for_every_copy_a_render_holds(self):
+        self.assertEqual(diskroom.need_gb(50 * GIB), 50 * diskroom.COPIES)
+
+    def test_what_was_measured_on_drive_fits_inside_what_is_asked_for(self):
+        """2026-12-27: a 44.1 GB file was 149 GB on disk when its edition was written."""
+        self.assertGreaterEqual(diskroom.need_gb(47400494055), 149)
+
+    def test_a_size_that_is_not_known_has_no_need(self):
+        for junk in (None, 0, -1, True, "47400494055", []):
+            self.assertIsNone(diskroom.need_gb(junk), repr(junk))
+
+
+class VerdictTests(unittest.TestCase):
+    def test_a_film_that_fits_starts(self):
+        self.assertEqual(diskroom.verdict(196.0, 49 * GIB), (True, ""))
+        self.assertEqual(diskroom.verdict(200.0, 50 * GIB), (True, ""), "exactly enough is enough")
+
+    def test_a_film_that_does_not_fit_is_told_both_numbers(self):
+        ok, why = diskroom.verdict(196.4, 50 * GIB)
+        self.assertFalse(ok)
+        self.assertEqual(why, "not enough room: this film is 50 GB and a render holds about 4 "
+                              "times that, so it still needs about 201 GB, and the disk "
+                              "Expurgate works on has 196 GB free")
+
+    def test_what_the_film_already_holds_counts_toward_it(self):
+        self.assertEqual(diskroom.verdict(80.0, 50 * GIB, held=130.0), (True, ""))
+        ok, why = diskroom.verdict(60.0, 50 * GIB, held=130.0)
+        self.assertFalse(ok)
+        self.assertIn("still needs about 71 GB", why)
+
+    def test_a_disk_that_was_not_read_is_not_a_refusal(self):
+        self.assertEqual(diskroom.verdict(None, 50 * GIB), (True, ""))
+
+    def test_a_size_that_was_not_read_is_not_a_refusal(self):
+        self.assertEqual(diskroom.verdict(1.0, None), (True, ""))
+
+
+class _Stat(object):
+    def __init__(self, blocks, size):
+        self.f_bavail, self.f_frsize = blocks, size
+
+
+class FreeTests(unittest.TestCase):
+    def test_it_is_what_this_user_may_still_write(self):
+        self.assertEqual(diskroom.free_gb("/", statvfs=lambda p: _Stat(196 * 262144, 4096)), 196.0)
+
+    def test_a_folder_not_made_yet_asks_the_one_above_it(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        asked = []
+        diskroom.free_gb(os.path.join(tmp, "scratch", "in"),
+                         statvfs=lambda p: asked.append(p) or _Stat(1, 1))
+        self.assertEqual(asked, [tmp])
+
+    def test_a_disk_that_cannot_be_read_gives_no_answer(self):
+        def broken(p):
+            raise OSError("stale handle")
+        self.assertIsNone(diskroom.free_gb("/", statvfs=broken))
+
+
+class HeldTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def _file(self, rel, nbytes):
+        p = os.path.join(self.tmp, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(b"\0" * nbytes)
+        return p
+
+    def test_a_file_and_a_whole_folder_are_added_up(self):
+        src = self._file("in/a.mkv", 3000)
+        self._file("pass2/f1/masked.hevc", 2000)
+        self._file("pass2/f1/segments/seg0000.hevc", 1000)
+        got = diskroom.held_gb([src, os.path.join(self.tmp, "pass2", "f1")])
+        self.assertAlmostEqual(got * GIB, 6000, places=3)
+
+    def test_what_is_not_there_counts_nothing(self):
+        self.assertEqual(diskroom.held_gb([os.path.join(self.tmp, "nope.mkv"),
+                                           os.path.join(self.tmp, "pass2", "nope")]), 0)
+        self.assertEqual(diskroom.held_gb(None), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

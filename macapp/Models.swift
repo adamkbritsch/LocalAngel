@@ -216,6 +216,9 @@ struct SettingsDTO: Decodable {
     var plex_throttle: Bool?
     var yield_to_visionary: Bool?
     var nas_network: String?        // "ethernet" | "wifi" | "ethernet_only" (engine/naslink.py)
+    // The one number of Visionary's Advanced settings that means the same on any machine the
+    // engine runs on (2026-12-27; engine/settings.py RANGES).
+    var download_attempts: Int?     // failed downloads in a row before a film is set aside
 }
 
 /// What the stream gate last saw (streamgate.last). The poll never asks the NAS itself.

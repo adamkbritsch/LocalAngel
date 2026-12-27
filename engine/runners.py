@@ -406,12 +406,18 @@ class Supervisor(object):
                  scan=None, render=None, take_lease=None, release_lease=None, now=None,
                  on_event=None, sleep=None, yield_to_visionary=True,
                  lease_renew_seconds=LEASE_RENEW_SECONDS, is_open=None, auto_stop=True,
-                 ai_probe=None, ai_sleep=None, ai_enabled=None, refresh=None):
+                 ai_probe=None, ai_sleep=None, ai_enabled=None, refresh=None,
+                 disk_free=None, remote_size=None):
         self.state_dir = state_dir
         self.scratch = scratch
         # `refresh(queued path) -> bool`: read Magnet's rename record now and say whether this
         # film moved (renames.refresh). None in tests and wherever nothing follows renames.
         self._refresh = refresh
+        # ROOM FOR THE FILM, asked before its first byte (diskroom.py): `disk_free(folder)` is the
+        # GB free where THIS engine works and `remote_size(nas path)` the film's bytes on the NAS.
+        # Either one None: nothing is asked, which is every test that does not hand both in.
+        self._disk_free = disk_free
+        self._remote_size = remote_size
         self._download = download
         self._upload = upload
         self._scan = scan
@@ -467,6 +473,12 @@ class Supervisor(object):
         self._ai = AiSessionPause(probe=ai_probe, sleep=ai_sleep, enabled=ai_enabled,
                                   on_pause=self._ai_paused, on_resume=self._ai_resumed)
         self._ai_thread = None
+
+    def _setting(self, key):
+        """A whole-number setting, read now from THIS supervisor's state folder (a test's is its
+        own temp folder, so no test reads the real settings file)."""
+        import settings
+        return settings.whole(key, settings.path_for(self.state_dir))
 
     # ---- live pipeline records -----------------------------------------------------------------
 
@@ -724,19 +736,45 @@ class Supervisor(object):
         return freed
 
     def _download_failed(self, path, step, why):
-        """Count a failed download; park the film after DOWNLOAD_ATTEMPTS in a row, saying so on the
-        film's own step so the timeline shows what needs doing."""
+        """Count a failed download; park the film after the "Tries before a film is set aside"
+        setting in a row (DOWNLOAD_ATTEMPTS by default), saying so on the film's own step so the
+        timeline shows what needs doing."""
         n = self._dl_fails.get(path, 0) + 1
         self._dl_fails[path] = n
-        if n < DOWNLOAD_ATTEMPTS:
+        limit = self._setting("download_attempts")
+        if n < limit:
             progress.waiting("download failed (attempt %d of %d), will retry: %s"
-                             % (n, DOWNLOAD_ATTEMPTS, why))
+                             % (n, limit, why))
             return
-        reason = "download failed %d times: %s" % (n, why)
+        self._set_aside(path, step, "download failed %s: %s"
+                        % ("once" if n == 1 else "%d times" % n, why))
+
+    def _set_aside(self, path, step, reason):
+        """Park the film until the next Activate, with the reason on its own step."""
         self._parked[path] = reason
         self._dl_fails.pop(path, None)
         progress.failed(step, "%s. Activate to try again." % reason)
         self._on_event("download_parked", {"path": path, "why": reason})
+
+    def _no_room(self, item):
+        """Why this film may not start for lack of disk, or None when it may. The need is the
+        film's own, from its size on the NAS, against the disk THIS engine works on, wherever
+        that is; what the film already holds there (its download, a render to carry on from) is
+        room it has paid for. A size or a disk that cannot be read is not a refusal."""
+        if not (self._disk_free and self._remote_size):
+            return None
+        import diskroom
+        path = item["remote_path"]
+        try:
+            size = self._remote_size(self._nas(item))
+            free = self._disk_free(self.scratch)
+        except Exception:  # noqa: BLE001 — what cannot be asked is not a refusal
+            return None
+        mine = [os.path.join(self.scratch, "in", os.path.basename(path))]
+        if item.get("fingerprint"):
+            mine.append(os.path.join(self.scratch, "pass2", item["fingerprint"]))
+        ok, why = diskroom.verdict(free, size, diskroom.held_gb(mine))
+        return None if ok else why
 
     def _fail(self, item, maps, reason):
         """Record the failure ON THE FILM, so review shows it instead of the queue quietly stalling."""
@@ -967,6 +1005,11 @@ class Supervisor(object):
             local = None
             if self._download:
                 progress.step("download", unit="bytes")
+                short = self._no_room(item)
+                if short:
+                    keep_source = True
+                    self._set_aside(path, "download", short)
+                    return None, short
                 ok, local, why, src = self._fetch(item, token)
                 if ok:
                     progress.done("download")
@@ -1096,6 +1139,11 @@ class Supervisor(object):
             local = None
             if self._download:
                 progress.step("fetch", unit="bytes")
+                short = self._no_room(item)
+                if short:
+                    keep_source = True
+                    self._set_aside(path, "fetch", short)
+                    return None, short
                 ok, local, dwhy, src = self._fetch(item, token)
                 if ok:
                     progress.done("fetch")

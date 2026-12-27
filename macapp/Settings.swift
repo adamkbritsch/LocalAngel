@@ -12,6 +12,9 @@ import SwiftUI
 
 struct SettingsPopover: View {
     @ObservedObject var store: AppStore
+    /// For the off-screen draw in every build (macapp/smoke): laid out flat with Advanced open,
+    /// and without the Setup check, which would ask a live engine from inside a build.
+    var forDrawing = false
     @State private var advanced = false
 
     /// The runner's own failures from its event ring — what Visionary shows as "Recent issues".
@@ -23,9 +26,19 @@ struct SettingsPopover: View {
     }
 
     var body: some View {
-        ScrollView {
+        if forDrawing {
+            rows.frame(width: 430).background(DS.bgBase)
+        } else {
+            ScrollView { rows }
+                .frame(width: 430)
+                .frame(maxHeight: 560)
+                .background(DS.bgBase)
+        }
+    }
+
+    private var rows: some View {
             VStack(alignment: .leading, spacing: 14) {
-                SetupSection(store: store)
+                SetupSection(store: store, checks: !forDrawing)
                 Divider()
                 Text("Settings").font(.system(size: 15, weight: .semibold)).foregroundStyle(DS.text)
                 PlexThrottleRow(store: store)
@@ -36,13 +49,27 @@ struct SettingsPopover: View {
                 if store.visionaryHere {
                     VisionaryRow(store: store)
                 }
-                // ONLY WHEN THERE IS SOMETHING IN IT (house rule: hide what is inert). Visionary keeps
-                // its recent issues behind Advanced too, so a clean run never shows a red line.
-                if !issues.isEmpty {
-                    Divider()
-                    DisclosureGroup(isExpanded: $advanced) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            SettingsGroupLabel(text: "Recent issues").padding(.top, 6)
+                Divider()
+                // ADVANCED, as Visionary lays it out (user-dictated 2026-12-27: "any other settings
+                // you find for visionary that are useful to expurgate"). ONE of its rows means
+                // the same thing here: how often a failed download is tried. The rest have
+                // nothing behind them: one film is worked on at a time, so there is no "Shows at
+                // once", "Remux lanes" or "Download ahead"; the run switches itself off when
+                // nothing is left, so there is no "Re-check interval"; the screen is never held
+                // on, so there is nothing to dim. "Required adapter" and "Keep free" were here
+                // for a day and went (user, 2026-12-27: "the backend of expurgate isn't even
+                // this mac"): 140 W and a GB floor are one MacBook's numbers, and on the Ally a
+                // charger's watts cannot be read at all. Room is worked out per film by the
+                // engine instead (engine/diskroom.py), on whatever disk it is working on.
+                DisclosureGroup(isExpanded: Binding(get: { advanced || forDrawing },
+                                                    set: { advanced = $0 })) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        SettingsGroupLabel(text: "When things go wrong").padding(.top, 6)
+                        TriesRow(store: store)
+                        // Recent failures live HERE and nowhere else, as in Visionary, and only
+                        // when there are any: a clean run never shows a red line.
+                        if !issues.isEmpty {
+                            SettingsGroupLabel(text: "Recent issues").padding(.top, 4)
                             ForEach(Array(issues.suffix(6).reversed().enumerated()), id: \.offset) { _, e in
                                 HStack(alignment: .top, spacing: 8) {
                                     Text(Fmt.clock(e.at)).monospacedDigit().foregroundStyle(DS.steelDim)
@@ -53,19 +80,15 @@ struct SettingsPopover: View {
                                 .font(.system(size: 10, design: .monospaced))
                             }
                         }
-                    } label: {
-                        Text("Advanced").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.text)
                     }
+                } label: {
+                    Text("Advanced settings").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.text)
                 }
                 Divider()
                 Text("These apply to every film. What a film is filtered to lives on the film.")
                     .font(.system(size: 11)).foregroundStyle(DS.steelDim)
             }
             .padding(16)
-        }
-        .frame(width: 430)
-        .frame(maxHeight: 560)
-        .background(DS.bgBase)
     }
 }
 
@@ -101,6 +124,88 @@ private struct SwitchRow: View {
             Spacer(minLength: 10)
             SteelSwitch(isOn: isOn, label: title, onChange: onChange)
         }
+    }
+}
+
+/// Visionary's SettingRow in this app's steel: a number with a minus and a plus. `stops` is every
+/// value the buttons can land on. A button with nowhere left to go is not drawn (house rule: hide
+/// what is inert), and its space is kept so the number does not jump.
+///
+/// A PRESS SHOWS AT ONCE. saveSettings is not optimistic (a switch only ever shows what the engine
+/// saved), which is right for one press and wrong for five in a row: each read the value the
+/// engine had not answered with yet, so four of them did nothing. The number asked for is shown
+/// and stepped from until the engine's answer to the LAST press is in.
+private struct NumberRow: View {
+    @ObservedObject var store: AppStore
+    let title: String
+    let blurb: String
+    let key: String
+    let value: Int
+    let stops: [Int]
+
+    @State private var asked: Int?
+
+    private var shown: Int { asked ?? value }
+    private var below: Int? { stops.last(where: { $0 < shown }) }
+    private var above: Int? { stops.first(where: { $0 > shown }) }
+    private var text: String { "\(shown)" }
+
+    private func set(_ n: Int) {
+        asked = n
+        Task {
+            await store.saveSettings([key: n])
+            if asked == n { asked = nil }
+        }
+    }
+
+    private func step(_ symbol: String, to target: Int?, says: String) -> some View {
+        Button { if let target { set(target) } } label: {
+            Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(DS.steelBright)
+                .frame(width: 22, height: 20)
+                .background(RoundedRectangle(cornerRadius: DS.radiusControl, style: .continuous).fill(DS.bg4))
+                .overlay(RoundedRectangle(cornerRadius: DS.radiusControl, style: .continuous)
+                    .strokeBorder(DS.lineStrong, lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(target == nil ? 0 : 1)
+        .allowsHitTesting(target != nil)
+        .accessibilityHidden(target == nil)
+        .accessibilityLabel("\(title): \(says)")
+        .help(says)
+    }
+
+    var body: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(DS.text)
+                Text(blurb).font(.system(size: 11)).foregroundStyle(DS.steel)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 10)
+            Text(text).font(.system(size: 13, weight: .medium)).monospacedDigit()
+                .foregroundStyle(DS.text)
+                .accessibilityLabel("\(title): \(text)")
+            HStack(spacing: 4) {
+                step("minus", to: below, says: "less")
+                step("plus", to: above, says: "more")
+            }
+        }
+    }
+}
+
+/// Visionary's "Retries before skipping", for the one thing here that is retried: a download.
+private struct TriesRow: View {
+    @ObservedObject var store: AppStore
+    private var value: Int { store.settings.download_attempts ?? 3 }
+
+    var body: some View {
+        NumberRow(store: store, title: "Download tries",
+                  blurb: value == 1
+                    ? "A film whose download fails is set aside at once and the run moves on to the next. Activate tries it again."
+                    : "A film whose download fails \(value) times in a row is set aside and the run moves on to the next. Activate tries it again.",
+                  key: "download_attempts", value: value, stops: Array(1...20))
     }
 }
 
@@ -274,6 +379,7 @@ private struct VisionaryRow: View {
 /// lines bury the one that matters.
 private struct SetupSection: View {
     @ObservedObject var store: AppStore
+    var checks = true
     @State private var expanded: Bool?
     @State private var checking = false
 
@@ -317,7 +423,7 @@ private struct SetupSection: View {
         }
         // EVERY OPEN RE-CHECKS, as Visionary's Setup does: a check that broke since launch (a tool
         // uninstalled, the scratch disk filling) shows the next time anyone looks.
-        .task { await store.fetchPreflight() }
+        .task { if checks { await store.fetchPreflight() } }
     }
 }
 

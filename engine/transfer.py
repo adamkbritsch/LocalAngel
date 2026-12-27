@@ -903,6 +903,16 @@ def _connect_waiting(timeout, abort=None, on_wait=None):
             _pause(abort, NOLINK_POLL_SECS)
 
 
+def size(remote_path, abort=None):
+    """The NAS file's size in bytes, or None when it cannot be learned (not there, the NAS not
+    reachable, stopped). One short exchange. For asking how much room a film needs before its
+    first byte (diskroom.py): None there means "do not refuse", never zero."""
+    try:
+        return _short(lambda ftp: _size_strict(ftp, remote_path), abort)
+    except Exception:  # noqa: BLE001 — every failure is the same answer here: unknown
+        return None
+
+
 def _retrying(fn, abort=None, waits=(5, 20)):
     """fn() on a fresh connection, tried again after a connection blip — never on a 5xx (the
     answer) or Stopped. (An overloaded NAS never reaches here: _connect_waiting waits it out.)"""

@@ -75,6 +75,22 @@ race would be lost for good.
 Measured on this Mac: ~160-190 MB/s on the 2.5 GbE cable when the NAS is idle. Most of the speed
 gap is NAS contention (Visionary's own transfers), not block size.
 
+## Room for a film (engine/diskroom.py)
+
+**Room is asked per film, on the disk the engine is working on.** A render holds a film about
+four times over: MEASURED 2026-12-27 on Drive (2011), a 44 GB file was 149 GB at the mux (the
+download, the picture's segments, the joined stream, the edition). Before a film's first byte
+the runner compares four times its size on the NAS with the free space under THIS engine's
+scratch folder, counts what the film already holds there, and sets the film aside with both
+numbers when it will not fit. A size or a disk that cannot be read is never a refusal.
+
+**Nothing about one machine is a setting (user, 2026-12-27: "the backend of expurgate isn't
+even this mac").** The engine is as often the Ally as this Mac. Visionary's "Required adapter"
+(140 W) and "Keep free" (a GB floor) were ported for a day and removed: both are one MacBook's
+numbers, and on the Ally a charger's watts cannot be read at all. Of Visionary's Advanced
+settings only "Download tries" means the same everywhere. The removed work, a pause on battery
+included, is parked on the branch `parked/settings-with-power-pause`.
+
 ## Hard rules (do NOT)
 
 - **Never depend on Visionary.** Expurgate must work completely on a Mac where Visionary is not
@@ -188,7 +204,7 @@ gap is NAS contention (Visionary's own transfers), not block size.
 - `bash macapp/build.sh` must print `built:`. It compiles the `macapp/*.swift` files with a
   bare `swiftc` (no Xcode project), assembles the bundle by hand, and signs. A new Swift file must
   be added to that `swiftc` list by hand.
-- **Every build draws the film's page off screen** (`macapp/smoke.sh`, five states, from the
+- **Every build draws the film's page off screen** (`macapp/smoke.sh`, five states, and the settings menu in two, from the
   engine's own JSON shapes) and refuses to build if it aborts or draws nothing. A typecheck and
   a clean compile once passed on a view that aborted the app the first time it appeared
   (2026-12-27: a bare `swiftc` linked SwiftUI's video overlay without AVKit). `bash

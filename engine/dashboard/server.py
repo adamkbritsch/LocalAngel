@@ -26,6 +26,7 @@ import calibration  # noqa: E402
 import cancel  # noqa: E402
 import concepts  # noqa: E402
 import coverage  # noqa: E402
+import diskroom  # noqa: E402
 import lexicon  # noqa: E402
 import nudity_labels  # noqa: E402
 import plan as plan_mod  # noqa: E402
@@ -200,10 +201,13 @@ def supervisor():
     """The one supervisor, created lazily."""
     with _LOCK:
         if _SUP["supervisor"] is None:
+            import transfer
             dl, scan, render_fn, up = runners.default_work_functions(state_dir=STATE_DIR)
             _SUP["supervisor"] = runners.Supervisor(state_dir=STATE_DIR, on_event=_record_event,
                                                     download=dl, scan=scan, render=render_fn,
-                                                    upload=up, refresh=_refresh_renames)
+                                                    upload=up, refresh=_refresh_renames,
+                                                    disk_free=diskroom.free_gb,
+                                                    remote_size=transfer.size)
         return _SUP["supervisor"]
 
 
