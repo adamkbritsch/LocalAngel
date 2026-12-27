@@ -24,6 +24,7 @@ import audioset
 import batch
 import bodymask
 import cancel
+import dialogue
 import calibration
 import cast
 import concepts
@@ -33,22 +34,33 @@ import linearhead
 import models
 import moments as moments_mod
 import probe
+import plan as plan_mod
 import procs
 import progress
 import resume
 import segmap
-import series
+import shutil
 import shots as shots_mod
+import slotfit
 import subtitles
 import timing
 import tracks
 import versions
 import vidalign
-import vidangel
 import worker
 
 SCRATCH = os.path.expanduser("~/expurgate-scratch")
 TARGET_FPS = 2.0
+# Either side of a VidAngel nudity scene, for the detector and the full-resolution frames: the scene
+# is already as wide as its timestamps can mean (vidalign.visual_spans), this is only so a box that
+# starts on the scene's first frame has a frame before it.
+DETECT_MARGIN_S = 1.0
+# Past this many scenes the windows stop going into the decode's filter (each is a term in one
+# expression) and the full-resolution frames are written for the whole film, as before.
+MAX_DETAIL_WINDOWS = 120
+# Fewer transcript words than this and there is nothing to check a version against: the film is
+# "cannot tell", never "wrong version".
+MIN_WORDS_TO_CHECK = 200
 
 
 def _cancelled():
@@ -67,7 +79,7 @@ def _say(msg):
 
 
 def _extract_on_disk(fdir, ddir, proxy, wav, cuts_file, crop_file, stride, rate, tb, vs, total_frames,
-                     need_wav, probe_json):
+                     need_wav, probe_json, detail_expected=None):
     """(ok, why). Is a COMPLETE extraction for this file already on disk? The same coverage and
     numbering checks the scan applies to a fresh one, plus the side outputs a kill mid-decode leaves
     broken: the proxy must be readable at the film's length, the WAV long enough, and cuts.txt must
@@ -82,8 +94,13 @@ def _extract_on_disk(fdir, ddir, proxy, wav, cuts_file, crop_file, stride, rate,
                                                          start_time=vs.get("start_time"))
         if not consistent:
             return False, cwhy
-        if ddir and len([n for n in os.listdir(ddir) if n.endswith(".jpg")]) != len(sampled):
-            return False, "detail frames incomplete"
+        if ddir:
+            # A windowed run expects only the frames inside its windows; a folder holding EVERY
+            # detail frame (a run from before the windows) has those and more, so it still serves.
+            nd = len([n for n in os.listdir(ddir) if n.endswith(".jpg")])
+            want = len(sampled) if detail_expected is None else int(detail_expected)
+            if nd != want and nd != len(sampled):
+                return False, "detail frames incomplete"
         for path in (cuts_file, crop_file, proxy):
             if not (os.path.exists(path) and os.path.getsize(path) > 0):
                 return False, "missing %s" % os.path.basename(path)
@@ -156,39 +173,31 @@ def _detections_on_disk(djson, stride, frames, persons, size, windows=None):
         return False
 
 
-def _pre_detect_timeline(source, local_runtime):
-    """(timeline, reason) for the VIDANGEL-SCOPED detect pass (2026-12-26, Saw). NEVER raises.
-
-    Fetched BEFORE detection so the pass can scope itself to the padded windows around vidangel's
-    nudity tags instead of the whole timeline; attach later re-fetches from the same cache, so on a
-    warm cache this costs nothing. Same routing as vidalign.attach: an episode path goes through
-    timeline_for_episode, a film through timeline_for. `local_runtime` is the LOCAL film's runtime in
-    seconds — the fit anchor for episode runtimes, which the vidangel timeline alone may not have."""
-    try:
-        tv = series.parse_path(source or "")
-    except Exception:  # noqa: BLE001
-        tv = None
-    if tv and tv.get("show"):
-        if tv["ep"] is None:
-            return None, "season known but episode number missing"
-        try:
-            return vidangel.timeline_for_episode(tv["show"], tv["year"], tv["season"], tv["ep"])
-        except Exception as e:  # noqa: BLE001
-            return None, "vidangel fetch failed: %s" % e
-    title, year = vidalign.title_year_from_path(source or "")
-    if not title:
-        return None, "no title/year in source path"
-    try:
-        return vidangel.timeline_for(title, year, local_runtime)
-    except Exception as e:  # noqa: BLE001
-        return None, "vidangel fetch failed: %s" % e
-
-
 def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=False,
         target_fps=TARGET_FPS, skip_probe=False, embed_revision=2, skip_faces=False,
         no_calibration=False, persons=True, person_limit=None, abort=None,
-        use_vidangel=True):
+        use_vidangel=True, plan=None):
     """Scan one film. Returns (segmap_dict, report_dict).
+
+    THE ORDER (rebuilt 2026-12-27). Sound first, picture second:
+
+        sound -> transcript -> subtitles -> VidAngel version check -> one picture decode ->
+        shots -> detection -> checks -> previews
+
+    The transcript is what proves a file is the cut VidAngel's timestamps were made for
+    (slotfit), and it costs a minute of audio plus the transcription — not the forty-minute
+    picture decode that used to run before anything was known. So a wrong version is REJECTED
+    before any picture work (Adam: "reject it if it can't match to the vidangel version"), and a
+    right one tells every picture step where to look (Adam: "I don't think we need to do as much
+    processing ... now that we have the map vidangel has"): full-resolution frames and the
+    detector only inside VidAngel's nudity scenes, no gore or audio checks at all.
+
+    `plan` is the set of decisions made BEFORE the scan (plan.py; Adam: "the deciding happens
+    before everything, then all the processing happens until it spits out the final file"). On a
+    confirmed fit it decides every card, the detector and the previews are skipped — a cut scene
+    needs no boxes and nobody is going to look at a card — and the map leaves here already
+    `ready_for_pass_2`. Without a confirmed fit there is nothing a plan can be placed on, and
+    the film stops at review as before.
 
     `abort` is a threading.Event that means "this film has left the queue; stop". It is checked at
     every stage boundary and handed to every child process, because the stages are tens of minutes
@@ -257,7 +266,6 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         if not ok:
             return None, {"error": "state machine refused %s: %s" % (state, why)}
 
-    # --- one decode, three artifacts -------------------------------------------------------
     fdir = os.path.join(out_dir, "frames")
     # THE PERSON-CROP TIER'S INPUT. Full-resolution sampled frames, written by the same single decode.
     # Measured on real dense content: the whole-frame pass at 640 found 3 explicit detections where
@@ -267,118 +275,46 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     wav = os.path.join(out_dir, "audio.wav")
     audio_streams = probe.audio_streams(j)
     aidx = probe.pick_english_audio(audio_streams)
-    t0, _load0 = time.time(), batch.load_average()
     cuts_file = os.path.join(out_dir, "cuts.txt")
     crop_file = os.path.join(out_dir, "crop.txt")
-    progress.step("extract")
-    # RESUME (user-dictated 2026-10-07): a finished extraction for this exact file and these settings
-    # is not decoded again — 14 minutes on Drive (2011). A folder from before stages.json existed is
-    # adopted when its output passes the same coverage checks below plus a readable proxy and WAV.
-    params_x = {"stride": stride, "persons": bool(persons), "hdr": bool(hdr), "audio_index": aidx,
-                "total_frames": total_frames, "size": size}
-    reuse_x = resume.reusable(out_dir, fp, "extract", params_x)
-    if not reuse_x:
-        okx, whyx = _extract_on_disk(fdir, ddir, proxy, wav, cuts_file, crop_file, stride, rate, tb,
-                                     vs, total_frames, aidx is not None, j)
-        if okx:
-            resume.done(out_dir, fp, "extract", params_x, adopted=True)
-            reuse_x = True
-    if reuse_x:
-        _say("extract: reusing the finished extraction from an earlier run")
-        ok, why = True, "reused"
-        progress.reused("extract", "reused from an earlier run")
-    else:
-        resume.forget(out_dir, "extract")
-        ok, why = frames_mod.extract(source, fdir, proxy, wav, rate, hdr, stride=stride,
-                                     audio_index=aidx or 0, with_audio=aidx is not None,
-                                     cuts_file=cuts_file, crop_file=crop_file,
-                                     pix_fmt=vs.get("pix_fmt"), detail_dir=ddir, abort=abort)
-        if cancel.stopped(abort):
-            return _cancelled()
-        if not ok:
-            return None, {"error": why}
-        # A fresh extraction makes any half-finished detection checkpoint meaningless.
-        try:
-            os.unlink(os.path.join(out_dir, "detections.json.progress.jsonl"))
-        except OSError:
-            pass
-    consistent, cwhy = frames_mod.sample_consistency(fdir, stride, rate, tb,
-                                                     start_time=vs.get("start_time"))
-    if not consistent:
-        return None, {"error": "sampled frame numbering is untrustworthy: %s" % cwhy}
-    sampled = frames_mod.sampled_frames(fdir, stride)
-    # COVERAGE, not just consistency. A decode that dies partway through and still exits 0 leaves a
-    # correct PREFIX — every sampled name is exactly k*stride, so the consistency check passes — and
-    # Pass 1 then reports success having looked at the first few percent of the film. Nothing
-    # downstream can catch it: Pass 2's gates are all frame-count identities between the source, the
-    # RPU and the output, and a short SCAN disturbs none of them. The film ships full length with
-    # everything after the truncation point unmasked (found 2026-09-23).
-    expected = frames_mod.expected_samples(total_frames, stride)
-    if len(sampled) != expected:
-        return None, {"error": "extraction is short: %d sampled frames, expected %d for %d source "
-                               "frames at stride %d — refusing to review a fraction of the film "
-                               "and call it scanned" % (len(sampled), expected, total_frames,
-                                                        stride)}
-    report["stages"]["extract"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
-                                   "frames": len(sampled), "consistency": cwhy}
-    ndetail = len([n for n in os.listdir(ddir) if n.endswith(".jpg")]) if ddir and os.path.isdir(ddir) else 0
-    if ddir and ndetail != len(sampled):
-        # Reported, not fatal: the whole-frame tier still works and is what the pipeline had before.
-        # Silently running the person tier over a fraction of the film is the thing to avoid.
-        _say("extract: WARNING %d detail frames against %d sampled — the person tier can only run on "
-             "the ones that exist" % (ndetail, len(sampled)))
-    report["stages"]["extract"]["detail_frames"] = ndetail
-    report["stages"]["extract"]["reused"] = bool(reuse_x)
-    if not reuse_x:
-        resume.done(out_dir, fp, "extract", params_x)
-    _say("extract: %d frames%s in %.0fs (%s)"
-         % (len(sampled), " + %d detail" % ndetail if ddir else "", time.time() - t0, cwhy))
-
-    sm["extraction"] = {"stride": stride, "target_fps": target_fps, "hdr": hdr,
-                        "tonemap": frames_mod.tonemap_chain() if hdr else None,
-                        "infer_size": size or None}
-
-    # --- geometry and structure (read off the SAME decode, no extra passes) --------------------
-    progress.step("structure")
-    t0, _load0 = time.time(), batch.load_average()
-    proxy_h = frames_mod.PROXY_HEIGHT
-    proxy_w = int(round(width * proxy_h / float(height))) if height else 0
-    crop_text = open(crop_file).read() if os.path.exists(crop_file) else ""
-    active = frames_mod.accumulate_crop_metadata(crop_text, width, height, proxy_w, proxy_h)
-    sm["media"]["active_area"] = list(active)
-
-    cut_text = open(cuts_file).read() if os.path.exists(cuts_file) else ""
-    cuts = shots_mod.parse_cuts(cut_text, rate, tb, vs.get("start_time") or 0)
-    # The threshold comes from THIS film's score distribution, not a constant: the scale is
-    # content-dependent, and an inherited 0.40 found zero cuts on a 4K DV sitcom (3 shots for a
-    # whole minute) because its scores never exceeded 0.27.
-    shot_cut_frames = shots_mod.shot_cuts(cuts)
-    shot_list = shots_mod.shots_from_cuts(shot_cut_frames, total_frames)
-    if not shot_list:
-        return None, {"error": "no shots derived from %d frames — the shot lookup would discard "
-                               "every detection" % total_frames}
-    sm["cuts"] = [[f, s] for f, s in cuts]
-    sm["shots"] = [[a, b] for a, b in shot_list]
-    report["stages"]["structure"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
-                                     "scored_frames": len(cuts), "cuts": len(shot_cut_frames),
-                                     "shots": len(shot_list), "active_area": list(active),
-                                     "threshold": round(shots_mod.natural_threshold(
-                                         [sc for _f, sc in cuts]), 3)}
-    _say("structure: %d frames scored -> %d cuts, %d shots (threshold %.2f), active %dx%d+%d+%d "
-         "in %.0fs" % (len(cuts), len(shot_cut_frames), len(shot_list),
-                       shots_mod.natural_threshold([sc for _f, sc in cuts]),
-                       active[0], active[1], active[2], active[3], time.time() - t0))
-
+    film_s = timing.frames_to_seconds(total_frames, rate) or 0.0
     new_moments = []
+
+    # --- the sound, by itself, first ------------------------------------------------------------
+    # No picture is decoded for this: two and a half hours of film take about a minute. Everything
+    # up to the version check runs on the sound alone.
+    progress.step("transcribe")
+    if cancel.stopped(abort):
+        return _cancelled()
+    if aidx is not None:
+        t0 = time.time()
+        params_a = {"audio_index": aidx}
+        recorded = (resume.load(out_dir).get("stages") or {}).get("audio")
+        # A WAV from before the sound had a step of its own (the old single decode wrote it) is
+        # adopted when it is the film's length; one recorded for another track is not.
+        whole = (os.path.exists(wav)
+                 and os.path.getsize(wav) >= max(0.0, film_s - 3.0) * 32000
+                 and (recorded is None or resume.reusable(out_dir, fp, "audio", params_a)))
+        if whole:
+            if recorded is None:
+                resume.done(out_dir, fp, "audio", params_a, adopted=True)
+            _say("audio: reusing the sound pulled by an earlier run")
+        else:
+            resume.forget(out_dir, "audio")
+            ok, why = frames_mod.extract_audio(source, wav, aidx, abort=abort)
+            if cancel.stopped(abort):
+                return _cancelled()
+            if not ok:
+                return None, {"error": why}
+            resume.done(out_dir, fp, "audio", params_a)
+            _say("audio: pulled in %.0fs" % (time.time() - t0))
+        report["stages"]["audio"] = {"seconds": round(time.time() - t0, 1), "reused": bool(whole)}
 
     # --- language ---------------------------------------------------------------------------
     # Heard first (the transcript), then READ (the subtitles), then cross-checked (user-dictated
     # 2026-10-07: "check the language the way it does now, but then cross reference that with the
     # subtitles, that way we know where specific words are, while making sure we don't miss certain
     # words"). See subtitles.py for what each outcome means.
-    progress.step("transcribe")
-    if cancel.stopped(abort):
-        return _cancelled()
     raw_doc = None
     if not skip_asr and aidx is not None and os.path.exists(wav):
         t0, _load0 = time.time(), batch.load_average()
@@ -469,9 +405,10 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         subtitles.save_json(os.path.join(out_dir, "words.json"), words)
     subtitles.save(out_dir, {"schema": 1, "tier": tier, "report": sub_report, "cues": cues,
                              "xref": language["xref"], "repair": language["repair"]})
+    flagged = []
     if language["words"] is not None:
         flagged = subtitles.flagged_with_sources(language["words"], language["xref"], lx, tier)
-        lang = moments_mod.language_moments(flagged, rate, shot_list)
+        lang = moments_mod.language_moments(flagged, rate, [])
         new_moments += lang
         # A transcript exists, so the review is not done until someone has read all of it for
         # innuendo (segmap.ready_for_pass2; user-dictated 2026-10-06).
@@ -486,7 +423,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             subtitles.refine(xref["read_only"], wav, os.path.join(out_dir, "subs", "refine"), lx,
                              asr.transcribe_window, abort=abort)
         flagged = subtitles.flagged_with_sources([], xref, lx, tier)
-        new_moments += moments_mod.language_moments(flagged, rate, shot_list)
+        new_moments += moments_mod.language_moments(flagged, rate, [])
         language["xref"] = xref
         stand_in = subtitles.cue_words(cues)
         if stand_in:
@@ -511,28 +448,248 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         progress.skipped("subtitles", "no English subtitles to read" if not sub_report.get("tracks")
                          else "subtitles unreadable")
 
+    # --- VidAngel: is this the cut its timestamps were made for? --------------------------------
+    # Runs on the transcript alone, BEFORE any picture work. Three outcomes:
+    #   fits          every tag is pinned to its word or scene; the picture steps go lean
+    #   wrong version the scan FAILS here with the reason, having cost only the sound
+    #   cannot tell   (no list for the title, or too few words to check) the full local scan runs
+    join, va_rows, seeds = None, None, []
+    plan_n = plan_mod.normalize(plan)
+    if use_vidangel:
+        progress.step("vidangel")
+        if cancel.stopped(abort):
+            return _cancelled()
+        t0 = time.time()
+        heard = list(language["words"] or [])
+        # Words the subtitles carry and the transcript missed are evidence too.
+        heard += [row[1] for row in flagged if isinstance(row[1], dict)
+                  and "asr" not in (row[1].get("sources") or ["asr"])]
+        # WITHOUT A TRANSCRIPT NOTHING CAN BE CHECKED, and "nothing lined up" would then read as
+        # "wrong version" for a film whose only fault is a failed transcription.
+        checkable = len(language["words"] or []) >= MIN_WORDS_TO_CHECK
+        join = vidalign.open_join(sm, source, slotfit.word_events(heard, lx), checkable=checkable)
+        va = sm.get("vidangel") or {}
+        reject = vidalign.rejection(join)
+        if reject:
+            _say("vidangel: REJECTED — %s" % reject)
+            return None, {"error": reject, "rejected": "vidangel",
+                          "vidangel": {k: va.get(k) for k in ("title", "year", "verdict", "offset",
+                                                              "typed", "n_anchors", "reasons")}}
+        if join is None:
+            _say("vidangel: no list (%s) — full local scan" % (va.get("reason") or "no timeline"))
+            progress.done("vidangel", "no VidAngel list for this title (%s) — full local scan"
+                          % (va.get("reason") or "no timeline"))
+        else:
+            va_stats = None
+            if vidalign.lean(join):
+                va_rows, unheard = vidalign.unheard_rows(join, lx, tier)
+                reheard = None
+                if unheard and os.path.exists(wav):
+                    rdir = os.path.join(out_dir, "subs", "rehear")
+                    os.makedirs(rdir, exist_ok=True)
+
+                    def _hear(lo_cs, hi_cs, n):
+                        got, _why = asr.transcribe_window(wav, lo_cs, hi_cs,
+                                                          os.path.join(rdir, "s%04d" % n),
+                                                          abort=abort)
+                        return got
+
+                    reheard = vidalign.rehear(
+                        va_rows, unheard, lx, _hear, known=join["events"], abort=abort,
+                        on_progress=lambda d, t: progress.progress("vidangel", d, t,
+                                                                    "marked words heard again"))
+                    if cancel.stopped(abort):
+                        return _cancelled()
+                added, va_stats = vidalign.join_language(join, new_moments, rate, lx, tier,
+                                                         va_rows, unheard, reheard)
+                new_moments += added
+            seeds = vidalign.visual_seeds(join, rate, film_s)
+            va["timeline"] = vidalign.timeline_rows(join, film_s, va_rows)
+            va["seeded"] = len(seeds) + int((va_stats or {}).get("cards_added") or 0) \
+                + int((va_stats or {}).get("reheard") or 0)
+            va["language"] = va_stats
+            sm["vidangel"] = va
+            drift = va.get("runtime_warning")
+            fit = join["fit"]
+            report["stages"]["vidangel"] = {"seconds": round(time.time() - t0, 1),
+                                            "verdict": fit.get("verdict"), "offset": fit.get("offset"),
+                                            "matched": fit.get("matched"), "typed": fit.get("typed"),
+                                            "scenes": len(seeds), "language": va_stats}
+            if vidalign.lean(join):
+                line = ("%s (%s): this file matches VidAngel's version (%d of %d marked words found, "
+                        "%+.1f s). %d scene(s) placed"
+                        % (va.get("title") or "?", va.get("year") or "?", int(fit.get("matched") or 0),
+                           int(fit.get("typed") or 0), float(fit.get("offset") or 0.0), len(seeds)))
+                if va_stats and va_stats.get("cards_added"):
+                    line += ("; %d marked word(s) not heard, covered as 6-second stretches"
+                             % va_stats["cards_added"])
+            else:
+                line = ("%s (%s): too few marked words to prove this is VidAngel's version — full "
+                        "local scan, %d scene(s) placed loosely for review"
+                        % (va.get("title") or "?", va.get("year") or "?", len(seeds)))
+            _say("vidangel: %s" % line)
+            progress.done("vidangel", line + ((" — " + drift) if drift else ""))
+    else:
+        progress.skipped("vidangel", "VidAngel off for this scan")
+
+    # --- one picture decode: the proxy, the shots, the framing, the frames ---------------------
+    # WHERE TO LOOK (2026-12-27). On a confirmed fit VidAngel's list says where the nudity is, so
+    # the full-resolution frames (a 4K tonemap and a JPEG each — the expensive branch of this
+    # decode) are only written inside those scenes, and the detector only reads there. The small
+    # sampled frames are still written for the WHOLE film: every consumer counts them ("the k-th
+    # file is source frame k*stride", frames.sampled_frames and the worker), and they are cheap.
+    # With the decisions already made (`planned`) no detection runs at all.
+    lean_scan = vidalign.lean(join)
+    planned = lean_scan and plan_n is not None
+    detect_windows, detect_why = None, None
+    if lean_scan:
+        nud = [(sp["lo"], sp["hi"]) for sp in vidalign.visual_spans(join, film_s, ("nudity",))]
+        detect_windows = vidalign.frame_windows(nud, rate, total_frames, margin_s=DETECT_MARGIN_S,
+                                                snap=stride) or None
+        if planned:
+            detect_why = ("not needed: the decisions were made before the scan, and a scene that "
+                          "is cut needs no boxes")
+        elif not detect_windows:
+            detect_why = "not needed: VidAngel marks no nudity in this film"
+    want_detect = not skip_detect and detect_why is None
+    detail_windows = None
+    if lean_scan:
+        if not want_detect:
+            ddir = None
+        elif len(detect_windows) <= MAX_DETAIL_WINDOWS:
+            detail_windows = detect_windows
+    t0, _load0 = time.time(), batch.load_average()
+    progress.step("extract")
+    # RESUME (user-dictated 2026-10-07): a finished extraction for this exact file and these settings
+    # is not decoded again — 14 minutes on Drive (2011). A folder from before stages.json existed is
+    # adopted when its output passes the same coverage checks below plus a readable proxy and WAV.
+    params_x = {"stride": stride, "persons": bool(ddir), "hdr": bool(hdr),
+                "total_frames": total_frames, "size": size,
+                "detail_windows": [list(w) for w in detail_windows] if detail_windows else None}
+    detail_expected = (frames_mod.expected_samples_in(total_frames, stride, detail_windows)
+                       if detail_windows else None)
+    reuse_x = resume.reusable(out_dir, fp, "extract", params_x)
+    if not reuse_x:
+        okx, whyx = _extract_on_disk(fdir, ddir, proxy, wav, cuts_file, crop_file, stride, rate, tb,
+                                     vs, total_frames, False, j,
+                                     detail_expected=detail_expected)
+        if okx:
+            resume.done(out_dir, fp, "extract", params_x, adopted=True)
+            reuse_x = True
+    if reuse_x:
+        _say("extract: reusing the finished extraction from an earlier run")
+        ok, why = True, "reused"
+        progress.reused("extract", "reused from an earlier run")
+    else:
+        resume.forget(out_dir, "extract")
+        if ddir:
+            # A detail folder from a run with OTHER windows would leave frames this run never
+            # asked for, and the count below could not tell them from its own.
+            shutil.rmtree(ddir, ignore_errors=True)
+        ok, why = frames_mod.extract(source, fdir, proxy, wav, rate, hdr, stride=stride,
+                                     audio_index=aidx or 0, with_audio=aidx is not None,
+                                     cuts_file=cuts_file, crop_file=crop_file,
+                                     pix_fmt=vs.get("pix_fmt"), detail_dir=ddir, abort=abort,
+                                     detail_windows=detail_windows, asr_audio=False)
+        if cancel.stopped(abort):
+            return _cancelled()
+        if not ok:
+            return None, {"error": why}
+        # A fresh extraction makes any half-finished detection checkpoint meaningless.
+        try:
+            os.unlink(os.path.join(out_dir, "detections.json.progress.jsonl"))
+        except OSError:
+            pass
+    consistent, cwhy = frames_mod.sample_consistency(fdir, stride, rate, tb,
+                                                     start_time=vs.get("start_time"))
+    if not consistent:
+        return None, {"error": "sampled frame numbering is untrustworthy: %s" % cwhy}
+    sampled = frames_mod.sampled_frames(fdir, stride)
+    # COVERAGE, not just consistency. A decode that dies partway through and still exits 0 leaves a
+    # correct PREFIX — every sampled name is exactly k*stride, so the consistency check passes — and
+    # Pass 1 then reports success having looked at the first few percent of the film. Nothing
+    # downstream can catch it: Pass 2's gates are all frame-count identities between the source, the
+    # RPU and the output, and a short SCAN disturbs none of them. The film ships full length with
+    # everything after the truncation point unmasked (found 2026-09-23).
+    expected = frames_mod.expected_samples(total_frames, stride)
+    if len(sampled) != expected:
+        return None, {"error": "extraction is short: %d sampled frames, expected %d for %d source "
+                               "frames at stride %d — refusing to review a fraction of the film "
+                               "and call it scanned" % (len(sampled), expected, total_frames,
+                                                        stride)}
+    report["stages"]["extract"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
+                                   "frames": len(sampled), "consistency": cwhy}
+    ndetail = len([n for n in os.listdir(ddir) if n.endswith(".jpg")]) if ddir and os.path.isdir(ddir) else 0
+    want_detail = detail_expected if detail_expected is not None else len(sampled)
+    if ddir and ndetail != want_detail:
+        # Reported, not fatal: the whole-frame tier still works and is what the pipeline had before.
+        # Silently running the person tier over a fraction of the film is the thing to avoid.
+        _say("extract: WARNING %d detail frames against %d expected — the person tier can only run on "
+             "the ones that exist" % (ndetail, want_detail))
+    report["stages"]["extract"]["detail_frames"] = ndetail
+    report["stages"]["extract"]["reused"] = bool(reuse_x)
+    if not reuse_x:
+        resume.done(out_dir, fp, "extract", params_x)
+    _say("extract: %d frames%s in %.0fs (%s)"
+         % (len(sampled), " + %d detail" % ndetail if ddir else "", time.time() - t0, cwhy))
+
+    sm["extraction"] = {"stride": stride, "target_fps": target_fps, "hdr": hdr,
+                        "tonemap": frames_mod.tonemap_chain() if hdr else None,
+                        "infer_size": size or None, "lean": bool(lean_scan),
+                        "detail_windows": [list(w) for w in detail_windows] if detail_windows else None}
+
+    # --- geometry and structure (read off the SAME decode, no extra passes) --------------------
+    progress.step("structure")
+    t0, _load0 = time.time(), batch.load_average()
+    proxy_h = frames_mod.PROXY_HEIGHT
+    proxy_w = int(round(width * proxy_h / float(height))) if height else 0
+    crop_text = open(crop_file).read() if os.path.exists(crop_file) else ""
+    active = frames_mod.accumulate_crop_metadata(crop_text, width, height, proxy_w, proxy_h)
+    sm["media"]["active_area"] = list(active)
+
+    cut_text = open(cuts_file).read() if os.path.exists(cuts_file) else ""
+    cuts = shots_mod.parse_cuts(cut_text, rate, tb, vs.get("start_time") or 0)
+    # The threshold comes from THIS film's score distribution, not a constant: the scale is
+    # content-dependent, and an inherited 0.40 found zero cuts on a 4K DV sitcom (3 shots for a
+    # whole minute) because its scores never exceeded 0.27.
+    shot_cut_frames = shots_mod.shot_cuts(cuts)
+    shot_list = shots_mod.shots_from_cuts(shot_cut_frames, total_frames)
+    if not shot_list:
+        return None, {"error": "no shots derived from %d frames — the shot lookup would discard "
+                               "every detection" % total_frames}
+    sm["cuts"] = [[f, s] for f, s in cuts]
+    sm["shots"] = [[a, b] for a, b in shot_list]
+    report["stages"]["structure"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
+                                     "scored_frames": len(cuts), "cuts": len(shot_cut_frames),
+                                     "shots": len(shot_list), "active_area": list(active),
+                                     "threshold": round(shots_mod.natural_threshold(
+                                         [sc for _f, sc in cuts]), 3)}
+    _say("structure: %d frames scored -> %d cuts, %d shots (threshold %.2f), active %dx%d+%d+%d "
+         "in %.0fs" % (len(cuts), len(shot_cut_frames), len(shot_list),
+                       shots_mod.natural_threshold([sc for _f, sc in cuts]),
+                       active[0], active[1], active[2], active[3], time.time() - t0))
+
+    # Language cards were made before any shot existed (the sound comes first now).
+    for m in new_moments:
+        if m.get("shot_id") is None:
+            m["shot_id"] = shots_mod.shot_index_for_frame(shot_list, int(m["start_frame"]))
+
     # --- nudity ------------------------------------------------------------------------------
     progress.step("detect")
     if cancel.stopped(abort):
         return _cancelled()
-    # VIDANGEL-SCOPED DETECTION (2026-12-26, Saw): the full-timeline pass took 3 h and was not even
-    # reliable, so VidAngel — not the detector — is the nudity-cut authority. Detection only runs
-    # around the padded windows of its nudity tags; everything outside them is VidAngel's to cut.
-    # The windows are fetched BEFORE the pass here; vidalign.attach re-fetches from the same cache
-    # later, so a warm cache makes this scoping free.
-    detect_windows = None
+    # WHERE THE DETECTOR LOOKS (2026-12-26, Saw: the full-timeline pass took 3 h and was not even
+    # reliable; rebuilt 2026-12-27). On a confirmed fit VidAngel — not the detector — says where the
+    # nudity is, so the detector only reads inside those scenes, to give them boxes. The windows
+    # were worked out before the decode (`detect_windows`), which wrote full-resolution frames for
+    # exactly these frames and no others.
     residual_rows = []
-    if not skip_detect and use_vidangel:
-        local_runtime = timing.frames_to_seconds(total_frames, rate) or 0.0
-        va_timeline, va_why = _pre_detect_timeline(source, local_runtime)
-        if va_timeline is None:
-            _say("detect: vidangel unavailable (%s) — full-timeline detection" % va_why)
-        else:
-            detect_windows = vidalign.nudity_windows(va_timeline, local_runtime, rate) or None
-            if detect_windows:
-                _say("detect: scoping to %d vidangel nudity window(s); the rest is VidAngel's to cut"
-                     % len(detect_windows))
-    if not skip_detect:
+    if detect_why and not skip_detect:
+        _say("detect: skipped — %s" % detect_why)
+        progress.skipped("detect", detect_why)
+    elif detect_windows:
+        _say("detect: looking inside %d VidAngel nudity scene(s) only" % len(detect_windows))
+    if want_detect:
         ok, why = models.verify("nudenet-640m")
         if not ok:
             return None, {"error": "detector model unusable: %s" % why}
@@ -588,23 +745,6 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         report["stages"]["calibration"] = {"applied": bool(cal), "detail": cal_why}
         vis = moments_mod.group_detections(dets, shot_list, stride, tier, cal=cal)
         vis = moments_mod.merge_same_shot_labels(vis, tier=tier)
-        # The detector only saw inside the windows, so a nudity moment that reaches OUTSIDE one is
-        # evidence VidAngel missed nudity there — those survive. A moment wholly inside a window
-        # would just restate VidAngel's own tags, and the pass was not reliable enough to overrule
-        # them (2026-12-26, Saw).
-        dropped = 0
-        if detect_windows:
-            kept = []
-            for m in vis:
-                if (m.get("category") == "nudity"
-                        and any(lo <= int(m["end_frame"]) and int(m["start_frame"]) <= hi
-                                for lo, hi in detect_windows)):
-                    dropped += 1
-                    continue
-                kept.append(m)
-            vis = kept
-            if dropped:
-                _say("detect: %d nudity moment(s) inside vidangel windows left to VidAngel" % dropped)
         # --- the veto, if one has been trained and proved itself on held-out FILMS -------------
         # It can only change what a card opens showing. See moments.apply_veto for why the contract
         # is deliberately weaker than suppression.
@@ -619,7 +759,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                     vetoes[lb] = head
                 else:
                     _say("veto: %s head unusable — %s" % (lb, hwhy))
-        if vetoes:
+        if vetoes and not lean_scan:
             npz = os.path.join(out_dir, "embeddings.npz")
             eok, ewhy = (True, npz) if os.path.exists(npz) else \
                 worker.run_embed(fdir, npz, embed_revision, abort=abort)
@@ -659,6 +799,18 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                 p2 = os.path.join(ddir, os.path.basename(row["path"]))
                 if os.path.exists(p2):
                     row["path"] = p2
+        # VidAngel owns WHERE, the detector knows WHAT. A detection inside a marked scene gives
+        # that scene its boxes, bodies and faces and stops being a second card for it. (The first
+        # join DROPPED them: 41 nudity moments on Pulp Fiction, every VidAngel scene left boxless.)
+        # After bodymask.attach on purpose, so the bodies and faces travel with the boxes.
+        if seeds:
+            n_vis = len(vis)
+            vis = vidalign.absorb_detections(seeds, vis, slack_frames=stride)
+            _say("detect: %d moment(s) gave their boxes to VidAngel's scenes; %d stay cards of "
+                 "their own" % (n_vis - len(vis), len(vis)))
+        if detect_windows and isinstance(sm.get("vidangel"), dict):
+            sm["vidangel"]["residual_check"] = {"windows": [list(w) for w in detect_windows],
+                                                "rows": residual_rows}
         new_moments += vis
         report["stages"]["detect"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
                                       "raw_detections": len(dets), "moments": len(vis),
@@ -675,6 +827,14 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     progress.step("checks")
     if cancel.stopped(abort):
         return _cancelled()
+    if lean_scan and not skip_probe:
+        # NOT RUN ON A CONFIRMED FIT (2026-12-27). These checks exist to FIND violence and sexual
+        # content when nothing else knows where it is: an audio tagger over the whole film and an
+        # embedding of every sampled frame, for a head that misses 1 region in 168 at about 750
+        # false cards a film. VidAngel's list already marks those scenes, by hand.
+        skip_probe = True
+        _say("checks: skipped — VidAngel's list already marks this film's violence and sexual content")
+        progress.skipped("checks", "not needed: VidAngel's list already marks these scenes")
     audio_matrix = None
     if not skip_probe and aidx is not None and os.path.exists(wav):
         ok, cwhy = models.verify("ced-base")
@@ -772,45 +932,6 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                 _say("probes: %s in %.0fs" % (found or "nothing above threshold",
                                               time.time() - t0))
 
-    # --- V4: VidAngel seeds (docs/VIDANGEL.md) -------------------------------------------------
-    # A pipeline step in its own right (2026-12-26): the step list shows "VidAngel timestamps"
-    # before "Review previews", and the work runs in that order too — begin() closes any earlier
-    # step still running, so a step that ran out of order would show the wrong one as done.
-    # Joined AFTER the local moments exist (they are the fit's anchors) and BEFORE the previews and
-    # asset loops, so seeded scenes get the same filmstrips and previews as detected ones. attach
-    # is total: a dead chain degrades this film to scan-only, never a failed scan.
-    seeds = []
-    if use_vidangel:
-        progress.step("vidangel")
-        seeds = vidalign.attach(sm, source,
-                                sorted(new_moments, key=lambda x: x["start_frame"]))
-        va = sm.get("vidangel") or {}
-        if va.get("matched"):
-            # The cut check (2026-12-26): a runtime beyond 2% from VidAngel's copy means a
-            # different cut was fitted (theatrical vs director's) — it rides along in the log and
-            # on the step, where Adam reads the film, not just in the map's JSON.
-            drift = va.get("runtime_warning")
-            if drift:
-                _say("vidangel: runtime drift — %s" % drift)
-            # Carry the scoped-detect windows and the residual-check rows onto the vidangel step,
-            # so the review UI can show the frames around each cut timestamp next to the tags they
-            # verify (2026-12-26, Saw). Empty when the detect pass was not vidangel-scoped.
-            if detect_windows:
-                va["residual_check"] = {"windows": [list(w) for w in detect_windows],
-                                        "rows": residual_rows}
-                sm["vidangel"] = va
-            progress.done("vidangel",
-                          "%s (%s) — %d seed(s) over %d tag(s), %d unmapped%s"
-                          % (va.get("title") or "?", va.get("year") or "?",
-                             va.get("seeded") or 0, va.get("tags") or 0,
-                             va.get("unmapped_tags") or 0,
-                             (" — " + drift) if drift else ""))
-        else:
-            _say("vidangel: scan-only (%s)" % (va.get("reason") or "no timeline"))
-            progress.done("vidangel", "scan-only: %s" % (va.get("reason") or "no timeline"))
-    else:
-        progress.skipped("vidangel", "VidAngel off for this scan")
-
     # --- who is under the box ------------------------------------------------------------------
     progress.step("previews")
     if cancel.stopped(abort):
@@ -818,7 +939,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     # Only the frames that belong to a moment, never the whole film: identification is ~1.3 s a frame
     # on CPU, and a film's worth of it would be an hour spent on faces nobody will read. The result
     # goes ON THE MAP, because Pass 2 renders from the map and the source alone.
-    if not skip_faces and new_moments:
+    if not skip_faces and new_moments and not planned:
         fok, fwhy = models.verify("arcface-r100")
         if not fok:
             _say("faces: ArcFace unavailable (%s) — captions stay generic" % fwhy)
@@ -887,15 +1008,33 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         return _cancelled()
     t0, _load0 = time.time(), batch.load_average()
     adir = os.path.join(out_dir, "assets")
-    raws = sorted(new_moments, key=lambda x: x["start_frame"])
-    raws += seeds  # computed above, in the "vidangel" step; merged before the asset loop
+    raws = sorted(new_moments + seeds, key=lambda x: x["start_frame"])
+    # BLACK SCREEN, SOUND ON OR OFF (user-dictated 2026-12-27): a picture moment is blacked out
+    # whole, and whether its sound goes too is read off what is said during it — the film's own
+    # subtitles first, the transcript where there are none (dialogue.py). Done here, before the
+    # cards are shaped, so every card opens with the treatment its lines call for and the plan
+    # below only has to say filter or keep.
+    dstats = dialogue.annotate(raws, rate, cues, language["words"])
+    report["dialogue"] = dstats
+    if dstats["blackout"] or dstats["blackout+mute"]:
+        _say("picture moments: %d keep their sound (someone speaks), %d are muted too"
+             % (dstats["blackout"], dstats["blackout+mute"]))
     built = []
     for i, m in enumerate(raws):
         # Decisions are left PENDING deliberately: suggested_decision is what the card opens showing,
         # and a pre-filled decision would make segmap.ready_for_pass2 think Adam had reviewed it.
         mm = segmap.shape_moment("m%04d" % i, m)
-        a, _cmds = assets.build_moment_assets(mm, sampled, adir, rate, proxy=proxy,
-                                              active=active, frame_size=(width, height))
+        if planned:
+            # NO PREVIEWS when the decisions were made before the scan: nobody is going to look at
+            # a card, and photographing them was ten ffmpeg starts a moment — 12 minutes on Pulp
+            # Fiction's 680.
+            a = {"representative": None, "filmstrip": [], "preview": None}
+        else:
+            # A word has no picture worth a filmstrip: its card gets the clip (to hear it) and one
+            # frame, two ffmpeg starts instead of ten.
+            a, _cmds = assets.build_moment_assets(
+                mm, sampled, adir, rate, proxy=proxy, active=active, frame_size=(width, height),
+                count=0 if mm.get("category") == "language" else assets.FILMSTRIP_FRAMES)
         mm["review_assets"] = a
         built.append(mm)
         # LIVE PROGRESS (Adam, 2026-12-26): a film's previews took 12 quiet minutes on the Ally —
@@ -908,6 +1047,31 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     ok, why = segmap.set_state(sm, "awaiting_review")
     if not ok:
         return None, {"error": "state machine refused awaiting_review: %s" % why}
+    # --- the decisions made before the scan ----------------------------------------------------
+    plan_line = None
+    if plan_n is not None:
+        sm["plan"] = plan_n
+    if planned:
+        pstats = plan_mod.decide(built, join["tags"], plan_n, lx, tier)
+        sm["plan_result"] = pstats
+        report["plan"] = pstats
+        plan_line = plan_mod.describe(pstats)
+        if not pstats["left"]:
+            # THE READ FOR INNUENDO (user-dictated 2026-10-06) IS A REVIEW STEP, and this film has
+            # none (user-dictated 2026-12-27: decide first, then process to the final file). What
+            # stands in for it is VidAngel's own "Sexual Reference" tags, which a person placed.
+            sm.pop("needs_transcript_review", None)
+            ready, rwhy = segmap.ready_for_pass2(sm)
+            if ready:
+                segmap.set_state(sm, "ready_for_pass_2", "decided before the scan")
+            else:
+                plan_line += " — stopped for review: %s" % rwhy
+        _say("plan: %s" % plan_line)
+    elif plan_n is not None:
+        plan_line = ("the choices made before the scan could not be applied: VidAngel's list was "
+                     "not confirmed for this file, so the film stops for review")
+        sm["plan_result"] = {"unused": plan_line}
+        _say("plan: %s" % plan_line)
     report["stages"]["assets"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1), "moments": len(built)}
 
     map_dir = os.path.join(out_dir, "maps")
@@ -917,7 +1081,11 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     report["counts"] = segmap.counts_by_bucket(sm)
     report["map"] = path
     report["total_seconds"] = round(time.time() - t_start, 1)
-    progress.done("previews", "%d moment(s) to review" % len(sm.get("moments") or []))
+    if planned:
+        progress.done("previews", "decided before the scan: %s" % plan_line)
+    else:
+        progress.done("previews", "%d moment(s) to review%s"
+                      % (len(sm.get("moments") or []), ("; " + plan_line) if plan_line else ""))
     return sm, report
 
 

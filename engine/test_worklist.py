@@ -203,5 +203,67 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(worklist.retry(wl, "/M/a.mkv"), (False, "not failed"))
 
 
+class DecideFirstTests(unittest.TestCase):
+    """User-dictated 2026-12-27: "the deciding happens before everything, then all the processing
+    happens until it spits out the final file." A film with a VidAngel list waits for its choices
+    BEFORE it is downloaded; once it has them it goes straight through, scan then render."""
+
+    def _item(self, wl, path):
+        return next(i for i in wl["items"] if i["remote_path"] == path)
+
+    def test_a_new_film_has_no_choices_and_is_not_held(self):
+        """Held only once the lookup says there is something to choose: a film queued by an older
+        engine, or one whose lookup never ran, is scanned as before."""
+        wl = _wl(("/M/a.mkv", None, "PG"))
+        self.assertEqual((wl["items"][0]["plan"], wl["items"][0]["decide"]), (None, None))
+        self.assertFalse(worklist.needs_decision(wl["items"][0]))
+
+    def test_a_film_waits_while_vidangel_is_asked_and_while_its_list_is_unanswered(self):
+        wl = _wl(("/M/a.mkv", None, "PG"))
+        for value, held in (("checking", True), ("needed", True), ("none", False)):
+            self.assertEqual(worklist.set_decide(wl, "/M/a.mkv", value), (True, "recorded"))
+            self.assertEqual(worklist.needs_decision(wl["items"][0]), held, value)
+        self.assertFalse(worklist.set_decide(wl, "/M/a.mkv", "maybe")[0])
+        self.assertEqual(worklist.set_decide(wl, "/M/zzz.mkv", "none"), (False, "not queued"))
+
+    def test_choosing_releases_it_and_an_empty_plan_is_a_choice(self):
+        wl = _wl(("/M/a.mkv", None, "PG"))
+        worklist.set_decide(wl, "/M/a.mkv", "needed")
+        self.assertTrue(worklist.set_plan(wl, "/M/a.mkv", {"groups": {}, "tags": {}})[0])
+        self.assertFalse(worklist.needs_decision(wl["items"][0]))
+        self.assertFalse(worklist.set_plan(wl, "/M/a.mkv", "mute it all")[0])
+        self.assertEqual(worklist.set_plan(wl, "/M/zzz.mkv", {}), (False, "not queued"))
+        self.assertTrue(worklist.set_plan(wl, "/M/a.mkv", None)[0])
+        self.assertTrue(worklist.needs_decision(wl["items"][0]))
+
+    def test_an_undecided_film_is_not_scanned_and_does_not_block_the_one_behind_it(self):
+        wl = _wl(("/M/a.mkv", None, "PG"), ("/M/b.mkv", None, "PG"))
+        worklist.set_decide(wl, "/M/a.mkv", "needed")
+        kind, item = worklist.next_work(wl, {})
+        self.assertEqual((kind, item["remote_path"]), ("pass1", "/M/b.mkv"))
+        self.assertEqual([i["remote_path"] for i in worklist.awaiting_decision(wl, {})],
+                         ["/M/a.mkv"])
+        worklist.set_decide(wl, "/M/b.mkv", "checking")
+        self.assertEqual(worklist.next_work(wl, {}), (None, None))
+
+    def test_a_decided_film_renders_before_the_next_film_is_scanned(self):
+        """Its download is still on disk; scanning another first would mean fetching it twice."""
+        wl = _wl(("/M/a.mkv", "fa", "PG"), ("/M/b.mkv", None, "PG"))
+        worklist.set_plan(wl, "/M/a.mkv", {"groups": {}, "tags": {}})
+        kind, item = worklist.next_work(wl, _maps(fa="ready_for_pass_2"))
+        self.assertEqual((kind, item["remote_path"]), ("pass2", "/M/a.mkv"))
+
+    def test_a_film_that_was_reviewed_by_hand_keeps_the_batch_shape(self):
+        """Every scan before any render, so the review queue opens all at once."""
+        wl = _wl(("/M/a.mkv", "fa", "PG"), ("/M/b.mkv", None, "PG"))
+        kind, item = worklist.next_work(wl, _maps(fa="ready_for_pass_2"))
+        self.assertEqual((kind, item["remote_path"]), ("pass1", "/M/b.mkv"))
+
+    def test_a_film_already_scanned_is_not_waiting_for_choices(self):
+        wl = _wl(("/M/a.mkv", "fa", "PG"))
+        worklist.set_decide(wl, "/M/a.mkv", "needed")
+        self.assertEqual(worklist.awaiting_decision(wl, _maps(fa="awaiting_review")), [])
+
+
 if __name__ == "__main__":
     unittest.main()

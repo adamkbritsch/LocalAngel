@@ -113,11 +113,35 @@ def tonemap_chain(npl=NOMINAL_PEAK_NITS, tonemap="hable", desat=0):
     ])
 
 
+def window_expr(windows, divisor=1):
+    """PURE. The `select` term that is 1 inside any of `windows` — inclusive (first, last) SOURCE
+    frames — and 0 outside, or "" for no windows (keep everything). `divisor` rescales to a
+    branch that already dropped frames: `n` in a select is the count of frames THAT FILTER has
+    seen, so after the proxy's every-2nd-frame select a source frame f arrives as n = f/2. The
+    windows must be disjoint (vidalign.frame_windows merges them) so the terms sum to 0 or 1."""
+    terms = []
+    for lo, hi in windows or []:
+        lo, hi = int(lo), int(hi)
+        a = -((-lo) // divisor)          # ceil: the first surviving frame at or after lo
+        b = hi // divisor
+        if b >= a:
+            terms.append("between(n,%d,%d)" % (a, b))
+    return "+".join(terms)
+
+
 def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,
                          proxy_h=PROXY_HEIGHT, hwaccel=DEFAULT_HWACCEL, proxy_div=PROXY_FRAME_DIVISOR,
                          cuts_file=None, crop_file=None, crop_div=CROP_SAMPLE_DIVISOR,
-                         pix_fmt="yuv420p10le", detail=False, detail_h=DETAIL_HEIGHT):
+                         pix_fmt="yuv420p10le", detail=False, detail_h=DETAIL_HEIGHT,
+                         windows=None, detail_windows=None):
     """PURE. ONE decode feeding everything Pass 1 needs.
+
+    `windows` / `detail_windows` (2026-12-27, the lean scan): when VidAngel's map fits the file,
+    sampled frames are only wanted inside its marked scenes, and full-resolution detail frames
+    only inside its nudity scenes. The windows go INTO the existing selects, so the expensive
+    part of each branch (a 4K download, tonemap and JPEG per sampled frame) simply does not run
+    for the rest of the film. The proxy, the cut detector and the crop detector still see every
+    frame: review plays the whole film and shots are a property of all of it.
 
     Pass 1 used to decode the film THREE times — once to extract, once for cropdetect, once for
     scene scores — and the two structure passes cost more than the extraction they followed
@@ -146,8 +170,9 @@ def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,
         chains.append("[0:v:0]split=2[dsrc][vmain]")
         src_label = "[vmain]"
         dchain = "[dsrc]"
-        if stride > 1:
-            dchain += "select='not(mod(n,%d))'," % stride
+        dwin = window_expr(detail_windows if detail_windows is not None else windows)
+        if stride > 1 or dwin:
+            dchain += "select='not(mod(n,%d))%s'," % (max(1, stride), ("*(%s)" % dwin) if dwin else "")
         if hwaccel:
             dchain += ("scale_vt=w=-2:h=%d," % detail_h if detail_h else "")
             dchain += "hwdownload,format=%s," % hw_download_format(pix_fmt)
@@ -186,8 +211,10 @@ def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,
     else:
         chains.append("[sdr]split=2[p][i]")
     chains.append("[p]null[proxy]")
-    if inner > 1:
-        chains.append("[i]select='not(mod(n,%d))',scale=w=%d:h=%d[infer]" % (inner, infer_w, infer_h))
+    iwin = window_expr(windows, proxy_div)
+    if inner > 1 or iwin:
+        chains.append("[i]select='not(mod(n,%d))%s',scale=w=%d:h=%d[infer]"
+                      % (max(1, inner), ("*(%s)" % iwin) if iwin else "", infer_w, infer_h))
     else:
         chains.append("[i]scale=w=%d:h=%d[infer]" % (infer_w, infer_h))
     return ";".join(chains)
@@ -197,8 +224,13 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
                           stride, hdr, audio_index=0, hwaccel=DEFAULT_HWACCEL, with_audio=True,
                           infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT, proxy_h=PROXY_HEIGHT,
                           cuts_file=None, crop_file=None, pix_fmt="yuv420p10le",
-                          detail_dir=None, detail_h=DETAIL_HEIGHT):
+                          detail_dir=None, detail_h=DETAIL_HEIGHT, windows=None,
+                          detail_windows=None, asr_audio=True):
     """PURE. The single-decode command: inference JPEGs + review proxy + ASR audio in one pass.
+
+    `asr_audio=False` leaves the WAV out: since 2026-12-27 the audio is pulled FIRST, by itself
+    (build_audio_command), so the transcript and the VidAngel version check exist before this
+    decode starts. The proxy keeps its own audio either way.
 
     `-frame_pts 1` names each JPEG by its SOURCE pts, which is the whole point: combined with
     `-fps_mode passthrough` the sampled frames keep their native timebase, so the filename converts
@@ -217,7 +249,8 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
             "-filter_complex", build_filter_complex(stride, hdr, infer_w, infer_h, proxy_h, hwaccel,
                                                     cuts_file=cuts_file, crop_file=crop_file,
                                                     pix_fmt=pix_fmt, detail=bool(detail_dir),
-                                                    detail_h=detail_h)]
+                                                    detail_h=detail_h, windows=windows,
+                                                    detail_windows=detail_windows)]
     # inference frames
     cmd += ["-map", "[infer]", "-fps_mode", "passthrough", "-frame_pts", "1", "-q:v", "3",
             os.path.join(frames_dir, "%d.jpg")]
@@ -241,7 +274,7 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
         cmd += ["-ac", "2", "-c:a", "aac", "-b:a", "128k"]
     cmd += ["-movflags", "+faststart", proxy_path]
     # ASR audio — omitted entirely when there is none, never emitted as an empty output
-    if with_audio:
+    if with_audio and asr_audio:
         # `first_pts=0` pads the head with silence so the WAV's sample 0 IS container time 0. Raw PCM
         # has nowhere to record a start offset, so without this a source whose audio stream starts
         # late (3.000 s on a real release here) yields a transcript on a clock shifted by exactly that
@@ -255,6 +288,54 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
     if crop_file:
         cmd += ["-map", "[cropout]", "-f", "null", "-"]
     return cmd
+
+
+def build_audio_command(ffmpeg, src, audio_path, audio_index=0):
+    """PURE. The ASR WAV by itself — no picture decoded at all, so two and a half hours of film
+    take about a minute. EXACTLY the audio arguments the single decode used (mono, 16 kHz,
+    `first_pts=0` so the WAV's sample 0 is container time 0): the transcript's clock must not
+    depend on which command made the WAV."""
+    return [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", src,
+            "-map", "0:a:%d" % audio_index, "-vn", "-sn", "-dn", "-ac", "1", "-ar", str(ASR_RATE),
+            "-af", "aresample=async=1:first_pts=0", "-c:a", "pcm_s16le", "-f", "wav",
+            audio_path + ".part"]
+
+
+def extract_audio(src, audio_path, audio_index=0, ffmpeg=FFMPEG, timeout=None, abort=None):
+    """Run it. (ok, reason). Published atomically: a killed run must not leave half a WAV that a
+    resume would transcribe as the whole film."""
+    cmd = build_audio_command(ffmpeg, src, audio_path, audio_index)
+    try:
+        r = procs.run_capture(cmd, timeout=timeout, abort=abort)
+    except (subprocess.SubprocessError, OSError) as e:
+        return False, "audio extract failed to start: %s" % e
+    if r.aborted:
+        return False, cancel.REASON
+    part = audio_path + ".part"
+    if r.returncode != 0 or not os.path.exists(part) or os.path.getsize(part) < 1024:
+        try:
+            os.unlink(part)
+        except OSError:
+            pass
+        return False, "audio extract failed: %s" % "\n".join((r.stderr or "").splitlines()[-4:])
+    os.replace(part, audio_path)
+    return True, "extracted"
+
+
+def expected_samples_in(total_frames, stride, windows):
+    """PURE. expected_samples for a WINDOWED extraction: how many multiples of `stride` below
+    total_frames fall inside the (disjoint, inclusive) windows. The coverage check must stay
+    exact in the lean scan too — a decode that dies halfway leaves a correct prefix of the
+    windows exactly as it leaves a correct prefix of the film."""
+    if total_frames <= 0 or stride <= 0:
+        return 0
+    n = 0
+    for lo, hi in windows or []:
+        lo, hi = max(0, int(lo)), min(int(hi), int(total_frames) - 1)
+        if hi < lo:
+            continue
+        n += hi // stride - (lo + stride - 1) // stride + 1
+    return n
 
 
 def build_cropdetect_command(ffmpeg, src, stride, hdr, samples=200, hwaccel=DEFAULT_HWACCEL):
@@ -455,7 +536,7 @@ def sample_consistency(frames_dir, stride, rate=None, time_base=None, start_time
 def extract(src, frames_dir, proxy_path, audio_path, rate, hdr, stride=None,
             audio_index=0, hwaccel=DEFAULT_HWACCEL, with_audio=True, ffmpeg=FFMPEG, timeout=None,
             cuts_file=None, crop_file=None, pix_fmt="yuv420p10le", detail_dir=None,
-            abort=None):
+            abort=None, windows=None, detail_windows=None, asr_audio=True):
     """Run the single decode. Returns (ok, reason).
 
     `abort` is a threading.Event. The decode is the longest uninterruptible thing in a scan — forty
@@ -472,7 +553,8 @@ def extract(src, frames_dir, proxy_path, audio_path, rate, hdr, stride=None,
     cmd = build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
                                 stride, hdr, audio_index, hwaccel, with_audio,
                                 cuts_file=cuts_file, crop_file=crop_file, pix_fmt=pix_fmt,
-                                detail_dir=detail_dir)
+                                detail_dir=detail_dir, windows=windows,
+                                detail_windows=detail_windows, asr_audio=asr_audio)
     try:
         r = procs.run_capture(cmd, timeout=timeout, abort=abort)
     except (subprocess.SubprocessError, OSError) as e:

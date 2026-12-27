@@ -51,7 +51,12 @@ def new_item(path, tier="PG", fingerprint=None):
     `path` is the film's location on the NAS, not locally: the laptop holds one film at a time and
     the work list outlives every local copy."""
     return {"remote_path": path, "tier": tier if tier in segmap.TIERS else "PG",
-            "fingerprint": fingerprint, "added": None, "note": ""}
+            "fingerprint": fingerprint, "added": None, "note": "",
+            # THE DECISIONS, made before anything is processed (plan.py, user-dictated 2026-12-27).
+            # `plan` None = not decided; `decide` says whether there is anything to decide FROM:
+            # "checking" (VidAngel is being asked), "needed" (it has a list: the film waits for the
+            # choices), "none" (no list: the film is scanned and stops for review, as before).
+            "plan": None, "decide": None}
 
 
 def add(wl, path, tier="PG"):
@@ -102,6 +107,35 @@ def set_tier(wl, path, tier):
     return False, "not queued"
 
 
+def needs_decision(item):
+    """PURE. Is this film waiting for a PERSON before any processing? True while VidAngel is
+    still being asked, and while it has a list nobody has chosen from yet."""
+    return item.get("plan") is None and item.get("decide") in ("checking", "needed")
+
+
+def set_plan(wl, path, plan):
+    """Mutates. (ok, reason). Store the choices for a queued film. `plan` must already be
+    normalised (plan.normalize); None clears it."""
+    if plan is not None and not isinstance(plan, dict):
+        return False, "not a plan"
+    for i in wl.get("items") or []:
+        if i.get("remote_path") == path:
+            i["plan"] = plan
+            return True, "choices saved" if plan is not None else "choices cleared"
+    return False, "not queued"
+
+
+def set_decide(wl, path, value):
+    """Mutates. (ok, reason). Record what the VidAngel lookup found for a queued film."""
+    if value not in ("checking", "needed", "none", None):
+        return False, "unknown value %r" % (value,)
+    for i in wl.get("items") or []:
+        if i.get("remote_path") == path:
+            i["decide"] = value
+            return True, "recorded"
+    return False, "not queued"
+
+
 def state_of(item, maps):
     """PURE. The film's state, read from its segment map, or `unscanned` when it has none.
 
@@ -125,13 +159,28 @@ def next_work(wl, maps):
     Pass 1 first, for EVERY film, before any Pass 2 — that is the user-dictated batch shape, and it
     is what makes the review queue open all at once instead of trickling."""
     items = wl.get("items") or []
+    # A FILM DECIDED UP FRONT GOES STRAIGHT THROUGH (user-dictated 2026-12-27: "all the
+    # processing happens until it spits out the final file"). Its scan left it ready to render
+    # with its download still on disk, so its render comes before the next film's scan — the
+    # laptop holds one film at a time, and scanning another first would mean fetching this one
+    # twice. The batch shape below still serves films that stop for review.
     for item in items:
-        if state_of(item, maps) in PASS1_READY:
+        if item.get("plan") is not None and state_of(item, maps) in PASS2_READY:
+            return "pass2", item
+    for item in items:
+        # A film waiting for its choices is a person's, not the pipeline's.
+        if state_of(item, maps) in PASS1_READY and not needs_decision(item):
             return "pass1", item
     for item in items:
         if state_of(item, maps) in PASS2_READY:
             return "pass2", item
     return None, None
+
+
+def awaiting_decision(wl, maps):
+    """PURE. The films waiting for Adam to choose what to filter, in queue order."""
+    return [i for i in (wl.get("items") or [])
+            if needs_decision(i) and state_of(i, maps) in PASS1_READY]
 
 
 def counts(wl, maps):

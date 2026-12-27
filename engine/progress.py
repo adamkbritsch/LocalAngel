@@ -21,17 +21,24 @@ import eta
 
 # (key, title, pass). The order is the order a film goes through them.
 STEPS = (
+    # FIRST, and a person's (user-dictated 2026-12-27: "the deciding happens before everything,
+    # then all the processing happens until it spits out the final file"). Like Review it is not
+    # reported by the engine but read off the film's record (decide_step).
+    ("decide", "Decide what to filter", 0),
     ("download", "Download", 1),
-    ("extract", "Extract frames", 1),
-    ("structure", "Shots and framing", 1),
+    # THE ORDER CHANGED 2026-12-27 (Adam: "reject it if it can't match to the vidangel version",
+    # and "I don't think we need to do as much processing ... now that we have the map vidangel
+    # has"). Sound first: the transcript is what proves a file is the cut VidAngel's timestamps
+    # were made for, and it costs a minute of audio instead of a forty-minute picture decode. So
+    # a wrong version fails HERE, at the fourth step, and a right one tells every picture step
+    # after it where to look.
     ("transcribe", "Transcribe", 1),
     ("subtitles", "Subtitles and word check", 1),
+    ("vidangel", "VidAngel version check", 1),
+    ("extract", "Extract frames", 1),
+    ("structure", "Shots and framing", 1),
     ("detect", "Detect nudity", 1),
     ("checks", "Gore and audio checks", 1),
-    # VidAngel timestamps (2026-12-26): the pipeline gained a metadata stage — VidAngel tags
-    # fitted onto the local timeline seed review moments — and it must be visible in the
-    # step list, not just run inside "previews".
-    ("vidangel", "VidAngel timestamps", 1),
     ("previews", "Review previews", 1),
     ("review", "Review", 0),
     ("fetch", "Fetch for render", 2),
@@ -55,6 +62,15 @@ def migrate(p):
     _step raises KeyError and the active handle swallows it."""
     have = {s["key"]: s for s in p.get("steps") or []}
     if all(k in have for k in KEYS):
+        # Same steps, older ORDER (a record saved before 2026-12-27): put them in today's order
+        # and take today's titles, or the list would show the picture steps above the version
+        # check that now runs before them.
+        order = [s["key"] for s in p["steps"] if s["key"] in KEYS]
+        if order != list(KEYS):
+            extra = [s for s in p["steps"] if s["key"] not in KEYS]
+            p["steps"] = [have[k] for k in KEYS] + extra
+        for k, t, _ps in STEPS:
+            have[k]["title"] = t
         return p
     steps = []
     for n, (k, t, ps) in enumerate(STEPS):
@@ -232,6 +248,26 @@ def running(p):
     return None
 
 
+def decide_step(plan, decide=None, started=False):
+    """PURE. The Decide step, read off the film's queue record: `plan` is the stored choices (or
+    None), `decide` what the queue knows about whether there is anything to choose from
+    ("checking" | "needed" | "none" | None), `started` whether the film's processing has begun."""
+    if isinstance(plan, dict):
+        n = len(plan.get("groups") or {}) + len(plan.get("tags") or {})
+        return {"status": "done",
+                "detail": ("%d choice%s made" % (n, "" if n == 1 else "s")) if n
+                else "every default kept"}
+    if decide == "checking":
+        return {"status": "running", "detail": "looking this title up on VidAngel"}
+    if decide == "needed" and not started:
+        return {"status": "running", "detail": "waiting for you: choose what to filter"}
+    if decide == "none":
+        return {"status": "skipped",
+                "detail": "VidAngel has no list for this title: it is scanned, then stops for review"}
+    return {"status": "skipped" if started else "pending",
+            "detail": "nothing was decided up front: this film stops for review" if started else None}
+
+
 def review_step(sm, transcript_pending=False):
     """PURE. The Review step, computed from the film's map rather than reported: it is a person's
     (or an AI's) work, done between passes, and the map is where its progress lives."""
@@ -240,6 +276,11 @@ def review_step(sm, transcript_pending=False):
         return {"status": "pending"}
     state = sm.get("state") or ""
     if state in ("ready_for_pass_2", "pass2_queued", "pass2_running", "awaiting_mask_qc", "done"):
+        res = sm.get("plan_result")
+        if isinstance(res, dict) and "unused" not in res and not res.get("left"):
+            # Nobody reviewed this film and nobody had to: say so, instead of a "done" that
+            # reads as if a person had gone through it.
+            return {"status": "skipped", "detail": "not needed: decided before the scan"}
         return {"status": "done"}
     if state != "awaiting_review":
         return {"status": "pending"}
@@ -255,9 +296,9 @@ def review_step(sm, transcript_pending=False):
             "detail": ", ".join(bits) or "ready to send to render"}
 
 
-def view(p, sm=None, transcript_pending=False):
-    """PURE. The record as the app draws it: the stored steps with the Review step filled in from
-    the map."""
+def view(p, sm=None, transcript_pending=False, plan=None, decide=None):
+    """PURE. The record as the app draws it: the stored steps with the Decide step filled in from
+    the queue record and the Review step from the map."""
     out = {"steps": [dict(s) for s in migrate(dict(p, steps=list((p or {}).get("steps") or [])) if p else new())["steps"]],
            "waiting": (p or {}).get("waiting"), "error": (p or {}).get("error"),
            "updated": (p or {}).get("updated")}
@@ -267,6 +308,14 @@ def view(p, sm=None, transcript_pending=False):
         s.pop("eta_bank", None)
         if s["key"] == "review":
             s.update(review_step(sm, transcript_pending))
+    started = bool(sm) or any(s.get("status") != "pending" for s in out["steps"]
+                              if s["key"] not in ("decide", "review"))
+    if plan is None and isinstance((sm or {}).get("plan"), dict):
+        plan = sm["plan"]
+    for s in out["steps"]:
+        if s["key"] == "decide":
+            got = decide_step(plan, decide, started)
+            s.update({k: v for k, v in got.items() if v is not None})
     return out
 
 

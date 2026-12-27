@@ -74,13 +74,15 @@ def waiting_on_people(wl, maps, parked=None):
     """PURE. What the queue still holds that only a person can move: {review, mask_qc, failed,
     stuck} counts, for the line the header shows when the pipeline switches itself off. `stuck` is a
     film parked after repeated download failures (see DOWNLOAD_ATTEMPTS)."""
-    out = {"review": 0, "mask_qc": 0, "failed": 0, "stuck": 0}
+    out = {"review": 0, "mask_qc": 0, "failed": 0, "stuck": 0, "decide": 0}
     for item in wl.get("items") or []:
         if item.get("remote_path") in (parked or {}):
             out["stuck"] += 1
             continue
         st = worklist.state_of(item, maps)
-        if st == "awaiting_review":
+        if st in worklist.PASS1_READY and worklist.needs_decision(item):
+            out["decide"] += 1
+        elif st == "awaiting_review":
             out["review"] += 1
         elif st == "awaiting_mask_qc":
             out["mask_qc"] += 1
@@ -210,9 +212,10 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
                                            subtitles.match_sidecars)
         return "sidecars: %s" % why
 
-    def scan(source, tier, abort=None):
+    def scan(source, tier, abort=None, plan=None):
         import pass1
-        sm, report = pass1.run(source, out_dir=_film_dir(source), tier=tier, abort=abort)
+        sm, report = pass1.run(source, out_dir=_film_dir(source), tier=tier, abort=abort,
+                               plan=plan)
         if (report or {}).get("cancelled"):
             # A REMOVED film's frames go with it — nothing else would ever take them (a cancelled
             # 48-minute episode leaves about a gigabyte). A film still QUEUED was paused by Deactivate
@@ -881,7 +884,10 @@ class Supervisor(object):
             # the scan starting.
             if cancel.stopped(token) or not self._still_queued(path):
                 return self._cancelled("pass1", path)
-            sm, report = self._scan(local or path, item.get("tier") or "PG", abort=token)
+            # The choices made before the scan ride with it (plan.py). Passed only when there
+            # ARE some, so a scan seam that predates them keeps its three-argument shape.
+            extra = {"plan": item["plan"]} if item.get("plan") is not None else {}
+            sm, report = self._scan(local or path, item.get("tier") or "PG", abort=token, **extra)
             if (report or {}).get("cancelled"):
                 # BEFORE _measure. A cancelled scan's report holds the stages that happened to
                 # finish, and folding those into the batch record would put a fraction of a film into
@@ -896,7 +902,10 @@ class Supervisor(object):
                 # retrying after a fix CAN change; the source is what makes that retry cheap, since
                 # transfer.download verifies and skips a good local copy. It still goes on success,
                 # and on removal, exactly as before.
-                keep_source = True
+                # EXCEPT A WRONG VERSION (2026-12-27). A file rejected because it is not the cut
+                # VidAngel's timestamps were made for will be rejected again however often it is
+                # retried: what fixes it is a DIFFERENT file, and 46 GB of this one helps nobody.
+                keep_source = not report.get("rejected")
                 self._on_event("pass1_failed", {"path": path, "error": report.get("error")})
                 self._pipe_failed(pipe, report.get("error") or "scan failed")
                 # ON THE ITEM, because there is no map to carry it. This branch used to write only a
@@ -913,6 +922,11 @@ class Supervisor(object):
             self.save_list(wl)
             if self._upload:
                 self._upload("pass1", sm, report)
+            if sm.get("state") == "ready_for_pass_2":
+                # DECIDED UP FRONT: the render is next (worklist.next_work), so the download
+                # stays — deleting it here only to fetch it again for the render was the whole
+                # film over the network twice.
+                keep_source = True
             self._on_event("pass1_done", {"path": path, "counts": segmap.counts_by_bucket(sm)})
             return "pass1", "scanned %s" % os.path.basename(path)
         finally:

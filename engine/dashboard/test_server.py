@@ -100,7 +100,7 @@ class LivePipelineTests(_Maps):
     def test_every_row_carries_its_timeline(self):
         st = server.build_state()
         pipe = st["queue"][0]["pipeline"]
-        self.assertEqual([x["key"] for x in pipe["steps"]][:2], ["download", "extract"])
+        self.assertEqual([x["key"] for x in pipe["steps"]][:2], ["decide", "download"])
         self.assertIn("status_line", st)
 
     def test_a_saved_record_is_shown_when_nothing_is_armed(self):
@@ -413,11 +413,11 @@ class RemoveFilmTests(_Maps):
 
 class TestDecision(_Maps):
     def test_single_moment(self):
-        ok, why, n = server.apply_decision("fp1", "black_box", moment_id="m0")
+        ok, why, n = server.apply_decision("fp1", "blackout", moment_id="m0")
         self.assertTrue(ok)
         self.assertEqual(n, 1)
         sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
-        self.assertEqual(sm["moments"][0]["decision"], "black_box")
+        self.assertEqual(sm["moments"][0]["decision"], "blackout")
         self.assertEqual(sm["moments"][0]["decision_source"], "me")
 
     def test_bulk_by_label_hits_every_match(self):
@@ -438,7 +438,7 @@ class TestDecision(_Maps):
         """The review screen's U key. It had never worked: `pending` fits no category, so the
         inert-decision gate refused it every time and a misplaced keystroke on one moment could
         only be undone by the bulk undo, which does not cover single decisions."""
-        server.apply_decision("fp1", "black_box", moment_id="m0")
+        server.apply_decision("fp1", "blackout", moment_id="m0")
         ok, why, n = server.apply_decision("fp1", "pending", moment_id="m0")
         self.assertTrue(ok, why)
         self.assertEqual(n, 1)
@@ -483,7 +483,7 @@ class TestSubmitGate(_Maps):
 
     def test_low_confidence_does_not_block(self):
         """m3 is low_confidence and stays pending; the other three decide the gate."""
-        for mid, dec in (("m0", "black_box"), ("m1", "mute"), ("m2", "mute")):
+        for mid, dec in (("m0", "blackout"), ("m1", "mute"), ("m2", "mute")):
             server.apply_decision("fp1", dec, moment_id=mid)
         sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
         self.assertTrue(segmap.ready_for_pass2(sm)[0])
@@ -602,7 +602,7 @@ class ManualMomentTests(unittest.TestCase):
         self.assertTrue(ok, why)
         m = self._load()["moments"][0]
         self.assertEqual(m["id"], mid)
-        self.assertEqual(m["decision"], "black_box")
+        self.assertEqual(m["decision"], "blackout")
         self.assertEqual(m["decision_source"], "me")
         self.assertEqual(m["sources"], ["me"])
         self.assertTrue(m["manual"])
@@ -821,7 +821,7 @@ class TranscriptEndpointTests(_Maps):
     def test_reading_the_transcript_is_what_releases_the_submit_gate(self):
         sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
         for m in sm["moments"]:
-            m["decision"] = "black_box" if m["category"] == "nudity" else "mute"
+            m["decision"] = "blackout" if m["category"] == "nudity" else "mute"
         sm["needs_transcript_review"] = True
         segmap.save(sm, segmap.map_path(self.d, "fp1"))
         row = [r for r in server.build_state()["queue"] if r["fingerprint"] == "fp1"][0]
@@ -845,31 +845,31 @@ class TranscriptEndpointTests(_Maps):
 
 
 
-class BodyCoverPreviewTests(unittest.TestCase):
-    """The review card shows the cover the render will paint: the body, the face cut out, the
-    detection on top."""
+class WholeScreenPreviewTests(unittest.TestCase):
+    """The review card shows what the render will paint. Since 2026-12-27 that is the whole
+    picture for a moment decided "black screen" (with or without the mute) and nothing for any
+    other: there is no box, body cover or face cut-out to preview."""
 
-    def test_the_preview_is_the_body_around_the_face(self):
-        sm = {"media": {"width": 1000, "height": 1000, "active_area": [1000, 1000, 0, 0]},
-              "extraction": {"stride": 12}}
-        m = {"id": "m1", "category": "nudity", "decision": "pending", "start_frame": 0,
-             "end_frame": 48, "peak_frame": 12,
-             "observations": [[12, 0.42, 0.4, 0.06, 0.06]],
-             "bodies": [[12, 0.3, 0.1, 0.3, 0.85]],
-             "faces": [[12, 0.4, 0.12, 0.08, 0.12]]}
-        boxes = server._mask_boxes(m, sm)
-        self.assertGreater(len(boxes), 2, "strips around the face, plus the part")
-        import bodymask
-        face = bodymask.tracks_mod.pad((0.4, 0.12, 0.08, 0.12), bodymask.FACE_PAD)
-        part = bodymask.tracks_mod.enforce_min(bodymask.tracks_mod.pad((0.42, 0.4, 0.06, 0.06)))
-        for b in boxes:
-            if tuple(round(v, 6) for v in b) != tuple(round(v, 6) for v in part):
-                self.assertIsNone(bodymask.intersect(tuple(b), face))
-        self.assertGreater(sum(b[2] * b[3] for b in boxes), 0.2)
+    SM = {"media": {"width": 1000, "height": 1000, "active_area": [1000, 800, 0, 100]},
+          "extraction": {"stride": 12}}
 
+    def _m(self, decision):
+        return {"id": "m1", "category": "nudity", "decision": decision, "start_frame": 0,
+                "end_frame": 48, "peak_frame": 12, "observations": [[12, 0.42, 0.4, 0.06, 0.06]],
+                "bodies": [[12, 0.3, 0.1, 0.3, 0.85]], "faces": [[12, 0.4, 0.12, 0.08, 0.12]],
+                "coarse_boxes": [[0.4, 0.4, 0.1, 0.1]]}
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_a_blacked_out_moment_previews_the_whole_picture(self):
+        for decision in ("blackout", "blackout+mute"):
+            self.assertEqual(server._mask_boxes(self._m(decision), self.SM),
+                             [[0.0, 0.1, 1.0, 0.8]], decision)
+
+    def test_an_undecided_or_dismissed_moment_previews_nothing(self):
+        for decision in ("pending", "doesnt_count"):
+            self.assertEqual(server._mask_boxes(self._m(decision), self.SM), [], decision)
+
+    def test_a_map_with_no_dimensions_previews_nothing_rather_than_dividing_by_zero(self):
+        self.assertEqual(server._mask_boxes(self._m("blackout"), {"media": {}}), [])
 
 
 class TestCoverageInTheState(_Maps):
@@ -1076,7 +1076,7 @@ class UndoEscapeTests(_Maps):
         restoring to a non-pending value does not change how many moments are decided, so the only
         case the count could see was a restore to `pending`."""
         self._apply("blackout", category="nudity")
-        self._apply("skip", category="nudity")
+        self._apply("blackout+mute", category="nudity")
         got = self._undo()
         self.assertGreater(got["undone"], 0)
         sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
@@ -1240,17 +1240,17 @@ class AdjudicationWriteTests(_Maps):
         """The whole value of decision_source is that a later reader can tell who decided. A verdict
         from a vision model that saw one 640 px crop is not a person watching the film."""
         ok, why, changed = server.apply_decision(
-            "fp1", "black_box", moment_id="m0", source="ai", reason="a bare breast, centre frame")
+            "fp1", "blackout", moment_id="m0", source="ai", reason="a bare breast, centre frame")
         self.assertTrue(ok, why)
         m = segmap.load(segmap.map_path(self.d, "fp1"))[0]["moments"][0]
-        self.assertEqual((m["decision"], m["decision_source"]), ("black_box", "ai"))
+        self.assertEqual((m["decision"], m["decision_source"]), ("blackout", "ai"))
         self.assertEqual(m["adjudication"]["by"], "ai")
         self.assertIn("bare breast", m["adjudication"]["reason"])
 
     def test_the_app_still_gets_exactly_what_it_always_got(self):
         """The app sends no source, no reason and no confidence. A change in this route's defaults
         would silently re-attribute every decision Adam makes by hand."""
-        server.apply_decision("fp1", "black_box", moment_id="m0")
+        server.apply_decision("fp1", "blackout", moment_id="m0")
         m = segmap.load(segmap.map_path(self.d, "fp1"))[0]["moments"][0]
         self.assertEqual(m["decision_source"], "me")
         self.assertNotIn("adjudication", m)
@@ -1258,7 +1258,7 @@ class AdjudicationWriteTests(_Maps):
     def test_an_unknown_source_is_refused_rather_than_stored(self):
         """A typo'd source reads as "not a human decision" for the rest of the film's life, so the
         next bulk rule would overwrite work that was meant to be attributed to a person."""
-        ok, why, _c = server.apply_decision("fp1", "black_box", moment_id="m0", source="adam")
+        ok, why, _c = server.apply_decision("fp1", "blackout", moment_id="m0", source="adam")
         self.assertFalse(ok)
         self.assertIn("unknown decision source", why)
         m = segmap.load(segmap.map_path(self.d, "fp1"))[0]["moments"][0]
@@ -1293,7 +1293,7 @@ class AdjudicationWriteTests(_Maps):
     def test_the_state_payload_says_how_much_an_ai_answered_and_what_it_could_not(self):
         """The number that matters to a person is "how many did a machine answer, and how many did it
         hand back to me"."""
-        server.apply_decision("fp1", "black_box", moment_id="m0", source="ai", reason="clear")
+        server.apply_decision("fp1", "blackout", moment_id="m0", source="ai", reason="clear")
         server.apply_decision("fp1", "unsure", moment_id="m1", source="ai", reason="cannot tell")
         view = server.build_state("fp1")["adjudication"]
         self.assertEqual(view, {"decided_by_ai": 1, "unsure": 1})
@@ -1310,22 +1310,22 @@ class AdjudicationWriteTests(_Maps):
         self.assertEqual(m["decision"], "mute")
 
     def test_unsure_is_refused_on_a_moment_that_is_already_answered(self):
-        """Live-caught 2026-09-24 in an end-to-end run: an unsure recorded after a black_box left the
-        map reading decision=black_box with verdict=unsure beside it and the REASON FOR THE BOX GONE,
+        """Live-caught 2026-09-24 in an end-to-end run: an unsure recorded after a blackout left the
+        map reading decision=blackout with verdict=unsure beside it and the REASON FOR THE BOX GONE,
         because `adjudication` is one field and the last writer wins. It also buys nothing — an
         answered moment blocks no render — so it is refused with the two moves that do work."""
-        server.apply_decision("fp1", "black_box", moment_id="m0", source="ai", reason="bare breast")
+        server.apply_decision("fp1", "blackout", moment_id="m0", source="ai", reason="bare breast")
         ok, why, _c = server.apply_decision("fp1", "unsure", moment_id="m0", source="ai",
                                             reason="second thoughts")
         self.assertFalse(ok)
         self.assertIn("already carries", why)
         m = segmap.load(segmap.map_path(self.d, "fp1"))[0]["moments"][0]
         self.assertEqual(m["adjudication"]["reason"], "bare breast")
-        self.assertEqual(m["decision"], "black_box")
+        self.assertEqual(m["decision"], "blackout")
 
     def test_clearing_to_pending_reopens_it_for_an_unsure_verdict(self):
         """The escape the refusal names has to work, or the refusal is a dead end."""
-        server.apply_decision("fp1", "black_box", moment_id="m0", source="ai", reason="bare breast")
+        server.apply_decision("fp1", "blackout", moment_id="m0", source="ai", reason="bare breast")
         server.apply_decision("fp1", "pending", moment_id="m0")
         ok, why, _c = server.apply_decision("fp1", "unsure", moment_id="m0", source="ai",
                                            reason="mostly shadow")
@@ -1767,3 +1767,142 @@ class AiPauseStatusTests(unittest.TestCase):
     def test_off_wins_over_paused(self):
         line = server.status_line({"running": False, "ai_paused": True, "waiting": 0}, [])
         self.assertTrue(line.startswith("Off"))
+
+
+class DecideFirstTests(_Maps):
+    """User-dictated 2026-12-27: "the deciding happens before everything, then all the processing
+    happens until it spits out the final file." VidAngel's list needs only the title and year in
+    the path, so the choices are offered, stored and counted before a film is downloaded."""
+
+    PATH = "/MediaVolume3/Movies/A Film (2001)/A Film (2001).mkv"
+    TAGS = [
+        {"tag_id": 1, "leaf_id": 61, "leaf": "", "root": "Profanity", "mapped_to": "language",
+         "start": 600, "end": 600},
+        {"tag_id": 2, "leaf_id": 62, "leaf": "", "root": "Profanity", "mapped_to": "language",
+         "start": 700, "end": 700},                              # hell: PG keeps it
+        {"tag_id": 3, "leaf_id": 46, "leaf": "", "root": "Sex", "mapped_to": "nudity",
+         "start": 900, "end": 912},
+    ]
+
+    def _queue(self, **fields):
+        wl = worklist.new_list()
+        worklist.add(wl, self.PATH, "PG")
+        wl["items"][0].update(fields)
+        worklist.save(wl, worklist.list_path(self.d))
+
+    def _item(self):
+        wl, _why = worklist.load(worklist.list_path(self.d))
+        return wl["items"][0]
+
+    def _carried(self, path, runtime):
+        self.asked = getattr(self, "asked", []) + [(path, runtime)]
+        return {"tags": self.TAGS}, {"title": "A Film", "year": 2001, "reason": None}
+
+    @staticmethod
+    def _unknown(path, runtime):
+        return None, {"title": "A Film", "year": 2001, "reason": "no VidAngel match"}
+
+    def test_the_choices_are_offered_before_the_film_is_downloaded(self):
+        self._queue()
+        view = server.plan_view(self.PATH, fetch=self._carried)
+        self.assertEqual(self.asked, [(self.PATH, None)], "title and year only: no file, no runtime")
+        self.assertTrue(view["matched"] and view["queued"])
+        by = {g["key"]: g for g in view["groups"]}
+        self.assertEqual((by["word:fuck"]["choice"], by["word:fuck"]["actions"]),
+                         ("mute", ["mute", "keep"]))
+        self.assertEqual((by["scene:Sex"]["choice"], by["scene:Sex"]["actions"]),
+                         ("filter", ["filter", "keep"]))
+        self.assertTrue(by["word:hell"]["locked"])
+        self.assertEqual(by["word:hell"]["choice"], "keep")
+
+    def test_a_stored_choice_is_what_the_row_shows_and_a_locked_row_ignores_one(self):
+        self._queue(plan={"groups": {"word:fuck": "keep", "word:hell": "mute"}, "tags": {}})
+        by = {g["key"]: g for g in server.plan_view(self.PATH, fetch=self._carried)["groups"]}
+        self.assertEqual(by["word:fuck"]["choice"], "keep")
+        self.assertEqual(by["word:hell"]["choice"], "keep", "the tier keeps it: nothing to act on")
+
+    def test_a_title_vidangel_does_not_carry_has_nothing_to_choose(self):
+        self._queue()
+        view = server.plan_view(self.PATH, fetch=self._unknown)
+        self.assertEqual((view["matched"], view["groups"], view["reason"]),
+                         (False, [], "no VidAngel match"))
+
+    def test_the_lookup_decides_whether_the_film_waits(self):
+        self._queue(decide="checking")
+        self.assertEqual(server.resolve_decide(self.PATH, fetch=self._carried), "needed")
+        self.assertEqual(self._item()["decide"], "needed")
+        self.assertEqual(server.resolve_decide(self.PATH, fetch=self._unknown), "none")
+        self.assertEqual(self._item()["decide"], "none")
+
+    def test_a_lookup_that_blows_up_never_leaves_a_film_held(self):
+        self._queue(decide="checking")
+
+        def boom(path, runtime):
+            raise RuntimeError("vidangel is down")
+
+        self.assertEqual(server.resolve_decide(self.PATH, fetch=boom), "none")
+        self.assertEqual(self._item()["decide"], "none")
+
+    def test_importing_the_server_never_starts_a_lookup(self):
+        """Only the real server (main) switches lookups on: a test or a tool adding a film must
+        not reach the network or leave the film at "checking"."""
+        self.assertFalse(server.DECIDE_LOOKUPS["on"])
+        self.assertIsNone(server.resolve_decide_async(self.PATH))
+
+    def test_saving_the_choices_normalises_them_and_releases_the_film(self):
+        self._queue(decide="needed")
+        ok, why = server.save_plan(self.PATH, {"groups": {"word:fuck": "keep", "x": "explode"},
+                                               "junk": 1})
+        self.assertTrue(ok, why)
+        item = self._item()
+        self.assertEqual(item["plan"], {"groups": {"word:fuck": "keep"}, "tags": {}})
+        self.assertFalse(worklist.needs_decision(item))
+
+    def test_saving_is_refused_for_garbage_and_for_a_film_that_is_not_queued(self):
+        self._queue(decide="needed")
+        self.assertEqual(server.save_plan(self.PATH, "mute it all"), (False, "not a set of choices"))
+        self.assertEqual(server.save_plan("/Media/other.mkv", {}), (False, "not queued"))
+        self.assertIsNone(self._item()["plan"])
+
+    def test_changing_the_choices_after_a_scan_runs_the_scan_again_with_them(self):
+        """Cheap: every finished step is reused, and only the join and the decisions are redone."""
+        for state in ("awaiting_review", "ready_for_pass_2"):
+            self.sm["state"] = state
+            segmap.save(self.sm, segmap.map_path(self.d, "fp1"))
+            self._queue(decide="needed", fingerprint="fp1")
+            ok, why = server.save_plan(self.PATH, {"groups": {}})
+            self.assertTrue(ok, why)
+            sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
+            self.assertEqual(sm["state"], "pass1_queued", state)
+
+    def test_a_film_already_rendering_or_finished_keeps_the_choices_it_was_made_with(self):
+        for state in ("pass2_running", "done"):
+            self.sm["state"] = state
+            segmap.save(self.sm, segmap.map_path(self.d, "fp1"))
+            self._queue(decide="needed", fingerprint="fp1")
+            ok, why = server.save_plan(self.PATH, {"groups": {}})
+            self.assertFalse(ok)
+            self.assertIn("already", why)
+            self.assertIsNone(self._item()["plan"])
+
+    def test_the_state_says_which_film_is_waiting_for_choices(self):
+        self._queue(decide="needed")
+        st = server.build_state()
+        row = [r for r in st["queue"] if r.get("remote_path") == self.PATH][0]
+        self.assertTrue(row["needs_decision"])
+        self.assertEqual((row["decide"], row["plan"]), ("needed", None))
+        step = [s for s in row["pipeline"]["steps"] if s["key"] == "decide"][0]
+        self.assertEqual(step["status"], "running")
+        self.assertIn("choose what to filter", step["detail"])
+        # Not "queued" in the sense Activate means: Activate will not start it.
+        self.assertEqual((st["automation"]["waiting"], st["automation"]["undecided"]), (0, 1))
+        self.assertIn("waiting for you to choose what to filter", st["status_line"])
+
+    def test_once_chosen_it_is_ordinary_queued_work(self):
+        self._queue(decide="needed", plan={"groups": {}, "tags": {}})
+        st = server.build_state()
+        row = [r for r in st["queue"] if r.get("remote_path") == self.PATH][0]
+        self.assertFalse(row["needs_decision"])
+        self.assertEqual((st["automation"]["waiting"], st["automation"]["undecided"]), (1, 0))
+        step = [s for s in row["pipeline"]["steps"] if s["key"] == "decide"][0]
+        self.assertEqual((step["status"], step["detail"]), ("done", "every default kept"))

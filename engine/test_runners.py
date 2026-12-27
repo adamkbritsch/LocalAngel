@@ -159,6 +159,85 @@ class Pass1Tests(Harness):
         self.assertEqual(kinds, ["take", "release"])
 
 
+class DecideFirstTests(Harness):
+    """User-dictated 2026-12-27: "the deciding happens before everything, then all the processing
+    happens until it spits out the final file"."""
+
+    PLAN = {"groups": {"word:fuck": "keep"}, "tags": {}}
+
+    def _queue_one(self, plan=None, decide=None):
+        self._map("f1", "unscanned")
+        wl = self._queue(("/Media/a.mkv", "f1", "PG"))
+        wl["items"][0]["plan"], wl["items"][0]["decide"] = plan, decide
+        worklist.save(wl, worklist.list_path(self.tmp), "2026-09-23T00:00:00Z")
+
+    def test_a_film_waiting_for_its_choices_is_not_even_downloaded(self):
+        self._queue_one(decide="needed")
+        s = self._sup()
+        s.tick()
+        self.assertEqual((self.downloads, self.scans), ([], []))
+        left = runners.waiting_on_people(*self._state())
+        self.assertEqual(left["decide"], 1)
+
+    def test_the_choices_ride_with_the_scan(self):
+        self._queue_one(plan=self.PLAN, decide="needed")
+        seen = []
+
+        def scan(local, tier, abort=None, plan=None):
+            seen.append(plan)
+            return self._map("newfp", "awaiting_review"), {"ok": True}
+
+        self._sup(scan=scan).tick()
+        self.assertEqual(seen, [self.PLAN])
+
+    def test_a_film_with_no_choices_is_scanned_the_way_it_always_was(self):
+        """The scan seam is called with a plan only when there is one."""
+        self._queue_one(decide="none")
+        self._sup().tick()                       # the harness scan takes no `plan` at all
+        self.assertEqual(len(self.scans), 1)
+
+    def test_a_film_decided_up_front_keeps_its_source_and_renders_next(self):
+        """No review stop: the scan leaves it ready, the download is still on disk, and the very
+        next unit of work is its render — not a second download."""
+        self._queue_one(plan=self.PLAN, decide="needed")
+
+        def scan(local, tier, abort=None, plan=None):
+            return self._map("newfp", "ready_for_pass_2"), {"ok": True}
+
+        s = self._sup(scan=scan)
+        s.tick()
+        local = os.path.join(self.tmp, "scratch", "in", "a.mkv")
+        self.assertTrue(os.path.exists(local), "the source is what the render needs next")
+        s.tick()
+        self.assertEqual(len(self.renders), 1)
+        # Rendered from the copy already here: the render's own download step is handed the same
+        # path, and transfer.download answers "already downloaded" for a verified local copy.
+        self.assertEqual(self.renders[0][:2], (local, "newfp"))
+
+    def test_a_file_that_is_the_wrong_version_is_not_kept(self):
+        """It will be refused again however often it is retried: 40 GB kept for nothing."""
+        self._queue_one(plan=self.PLAN, decide="needed")
+
+        def scan(local, tier, abort=None, plan=None):
+            return None, {"error": "this file is a different cut from the one VidAngel's "
+                                   "timestamps were made for", "rejected": "vidangel"}
+
+        kind, detail = self._sup(scan=scan).tick()
+        self.assertIn("different cut", detail)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "scratch", "in", "a.mkv")))
+        wl, _w = worklist.load(worklist.list_path(self.tmp))
+        self.assertIn("different cut", wl["items"][0]["note"])
+
+    def _state(self):
+        wl, _w = worklist.load(worklist.list_path(self.tmp))
+        maps = {}
+        for name in os.listdir(self.maps_dir):
+            sm, _why = segmap.load(os.path.join(self.maps_dir, name))
+            if sm:
+                maps[sm["fingerprint"]] = sm
+        return wl, maps
+
+
 class PipelineRecordTests(Harness):
     def test_a_scan_leaves_a_live_record_the_app_can_draw(self):
         """2026-10-06, "I want to see what's happening": the step a film reached and how long each
@@ -335,7 +414,7 @@ class AutoStopTests(Harness):
         self.assertFalse(s.armed())
         self.assertTrue(s.stopped_because["auto"])
         left = [d for k, d in self.events if k == "auto_deactivated"][0]["left"]
-        self.assertEqual(left, {"review": 1, "mask_qc": 0, "failed": 0, "stuck": 0})
+        self.assertEqual(left, {"review": 1, "mask_qc": 0, "failed": 0, "stuck": 0, "decide": 0})
 
     def test_it_does_the_mechanical_work_first(self):
         self._map("f1", "unscanned")
@@ -400,8 +479,11 @@ class AutoStopTests(Harness):
             wl["items"][-1]["fingerprint"] = fp
         wl["items"][2]["failed"] = "extract failed"
         maps = {"f1": {"state": "awaiting_review"}, "f2": {"state": "awaiting_mask_qc"}}
+        wl["items"].append(dict(worklist.new_item("/Media/Undecided (2001).mkv"), decide="needed"))
+        self.assertEqual(runners.waiting_on_people(wl, maps)["decide"], 1)
+        wl["items"].pop()
         self.assertEqual(runners.waiting_on_people(wl, maps),
-                         {"review": 1, "mask_qc": 1, "failed": 1, "stuck": 0})
+                         {"review": 1, "mask_qc": 1, "failed": 1, "stuck": 0, "decide": 0})
         self.assertEqual(runners.waiting_on_people(wl, maps, {"/a": "x"})["stuck"], 1)
 
     def test_a_reopened_film_goes_back_to_review_and_it_switches_off(self):

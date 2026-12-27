@@ -122,7 +122,7 @@ class ActiveTests(unittest.TestCase):
         pg.done("download")
         pg.waiting("NAS not answering")
         self.assertEqual(seen[0], "Download 50%")
-        self.assertEqual(p["steps"][0]["status"], "done")
+        self.assertEqual([s for s in p["steps"] if s["key"] == "download"][0]["status"], "done")
         self.assertEqual(p["waiting"]["reason"], "NAS not answering")
 
 
@@ -173,6 +173,48 @@ class ReusedTests(unittest.TestCase):
             pg.deactivate()
         s = [x for x in p["steps"] if x["key"] == "extract"][0]
         self.assertEqual((s["status"], s.get("reused")), ("done", True))
+
+class DecideStepTests(unittest.TestCase):
+    """The first step in every film's list (user-dictated 2026-12-27: "the deciding happens
+    before everything")."""
+
+    def test_it_is_the_first_step_and_an_older_saved_record_gains_it(self):
+        self.assertEqual(pg.new()["steps"][0]["key"], "decide")
+        old = pg.new()
+        old["steps"] = [s for s in old["steps"] if s["key"] != "decide"]
+        self.assertEqual(pg.migrate(old)["steps"][0]["key"], "decide")
+
+    def test_what_it_says_follows_the_queue_record(self):
+        self.assertEqual(pg.decide_step(None, "checking")["status"], "running")
+        waiting = pg.decide_step(None, "needed")
+        self.assertEqual(waiting["status"], "running")
+        self.assertIn("choose what to filter", waiting["detail"])
+        none = pg.decide_step(None, "none")
+        self.assertEqual(none["status"], "skipped")
+        self.assertIn("stops for review", none["detail"])
+        self.assertEqual(pg.decide_step({"groups": {"word:fuck": "keep"}, "tags": {}}),
+                         {"status": "done", "detail": "1 choice made"})
+        self.assertEqual(pg.decide_step({"groups": {}, "tags": {}})["detail"], "every default kept")
+        self.assertEqual(pg.decide_step(None, None)["status"], "pending")
+        self.assertEqual(pg.decide_step(None, None, started=True)["status"], "skipped")
+
+    def test_the_view_carries_it(self):
+        v = pg.view(None, None, False, plan=None, decide="needed")
+        step = [s for s in v["steps"] if s["key"] == "decide"][0]
+        self.assertEqual(step["status"], "running")
+        v = pg.view(None, None, False, plan={"groups": {}, "tags": {}}, decide="needed")
+        self.assertEqual([s for s in v["steps"] if s["key"] == "decide"][0]["status"], "done")
+
+    def test_a_film_decided_up_front_shows_review_as_not_needed(self):
+        sm = {"state": "ready_for_pass_2", "moments": [],
+              "plan_result": {"decided": 4, "left": 0}}
+        got = pg.review_step(sm)
+        self.assertEqual(got["status"], "skipped")
+        self.assertIn("decided before the scan", got["detail"])
+        # ...but one where the plan left cards for a person, or could not be used, was reviewed.
+        for res in ({"decided": 4, "left": 2}, {"unused": "not confirmed"}, None):
+            self.assertNotEqual(pg.review_step(dict(sm, plan_result=res))["status"], "skipped")
+
 
 if __name__ == "__main__":
     unittest.main()

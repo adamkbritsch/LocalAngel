@@ -21,7 +21,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import deps  # noqa: E402
 deps.activate()   # the isolated engine's own numpy (deps.py): live-caught 2026-10-07
 
-import bodymask  # noqa: E402
 import bulk  # noqa: E402
 import calibration  # noqa: E402
 import cancel  # noqa: E402
@@ -29,6 +28,7 @@ import concepts  # noqa: E402
 import coverage  # noqa: E402
 import lexicon  # noqa: E402
 import nudity_labels  # noqa: E402
+import plan as plan_mod  # noqa: E402
 import transcript as transcript_mod  # noqa: E402
 import progress  # noqa: E402
 import propagate  # noqa: E402
@@ -37,8 +37,8 @@ import timing  # noqa: E402
 import segmap
 import settings as settings_mod  # noqa: E402
 import streamgate  # noqa: E402
-import tracks  # noqa: E402
 import versions  # noqa: E402
+import vidalign  # noqa: E402
 import worklist  # noqa: E402
 
 STATE_DIR = os.path.expanduser("~/.expurgate")
@@ -338,6 +338,10 @@ def _retier_map(fingerprint, tier):
         if (m.get("decision") or "pending") != "pending":
             continue
         sug = _suggested_under_tier(m, tier, cal)
+        if sug == "blackout":
+            # Sound on or off is read from what is said during the moment (dialogue.py), not
+            # from the tier: the tier only says whether the moment counts.
+            sug = ((m.get("dialogue") or {}).get("method")) or sug
         if sug is not None and sug != m.get("suggested_decision"):
             m["suggested_decision"] = sug
             changed += 1
@@ -346,67 +350,25 @@ def _retier_map(fingerprint, tier):
 
 
 def _mask_boxes(moment, sm):
-    """WHERE THE RENDER WOULD ACTUALLY PUT BLACK, as fractions of the whole frame.
+    """WHERE THE RENDER WOULD PUT BLACK, as fractions of the whole frame.
 
-    Three corrections over the raw detection, all of which change what the reviewer sees:
+    The whole picture, for a moment decided "black screen" (with or without the mute), and nothing
+    for any other. There is no partial cover (user-dictated 2026-12-27), so there is no box to
+    preview: an undecided card shows its still as it is, and a decided one shows what the render
+    paints — everything.
 
-      1. THE RENDER PADS. tracks.pad grows every box by PAD_FRACTION — 0.35 per side, user-dictated
-         over-coverage — and tracks.enforce_min floors it at MIN_BOX. A preview drawn on the bare
-         detection understates the real mask by a third on each edge, which is exactly the margin
-         the reviewer is being asked to judge. Both functions are imported rather than reimplemented
-         so the preview cannot drift from the renderer.
-      2. A BLACKOUT IS THE WHOLE PICTURE. `blackout`, and a `black_box` that localised nothing, both
-         render as a full-frame fill (masks.build_mask_filter uses w/h of 0, which drawbox reads as
-         full width/height). Showing a neat rectangle for either would be a picture of something the
-         render will never produce.
-      3. ACTIVE AREA, NOT FRAME. Boxes are normalised to the active picture area so a letterboxed
-         source and a clean one carry the same numbers; the review asset is the WHOLE frame. Without
-         the offset every box on a letterboxed film sits too high by the size of the top bar.
-
-    A hand-edited `box` wins over the detector's `coarse_boxes`, because that edit is the reviewer
-    telling the renderer where the mask goes."""
+    ACTIVE AREA, NOT FRAME: the review asset is the WHOLE frame, and on a letterboxed film the
+    picture is only part of it, so the rectangle is the picture's own."""
     media = sm.get("media") or {}
     width = float(media.get("width") or 0)
     height = float(media.get("height") or 0)
     if width <= 0 or height <= 0:
         return []
+    if (moment.get("decision") or "pending") not in ("blackout", "blackout+mute"):
+        return []
     aw, ah, ax, ay = (media.get("active_area") or [width, height, 0, 0])[:4]
     aw, ah, ax, ay = float(aw), float(ah), float(ax), float(ay)
-
-    decision = moment.get("decision") or "pending"
-    to_frame = lambda b: [(ax + b[0] * aw) / width, (ay + b[1] * ah) / height,
-                          (b[2] * aw) / width, (b[3] * ah) / height]
-
-    # WHOLE BODY, FACES CUT OUT, DETECTION ON TOP (bodymask, user-dictated 2026-10-06), at the frame
-    # the card shows — what the render will paint there. A hand-edited box still wins below.
-    if not moment.get("box") and (moment.get("bodies") or moment.get("faces")):
-        stride = int((sm.get("extraction") or {}).get("stride") or 12)
-        frame = int(moment.get("peak_frame", moment.get("start_frame") or 0))
-        rects = bodymask.preview_rects(moment, frame, blackout=(decision == "blackout"), stride=stride)
-        if rects:
-            return [to_frame(r) for r in rects]
-
-    if decision == "blackout":
-        return [[ax / width, ay / height, aw / width, ah / height]]
-
-    raw = [moment["box"]] if moment.get("box") else list(moment.get("coarse_boxes") or [])
-    if not raw:
-        # A box approved with nothing localised in its span escalates to a blackout in pass2; an
-        # undecided one simply has nothing to draw yet.
-        if decision == "black_box":
-            return [[ax / width, ay / height, aw / width, ah / height]]
-        return []
-
-    out = []
-    for b in raw:
-        try:
-            box = tracks.enforce_min(tracks.pad(tuple(float(v) for v in b[:4])))
-        except (TypeError, ValueError, IndexError):
-            continue
-        x, y, w, h = box
-        out.append([(ax + x * aw) / width, (ay + y * ah) / height,
-                    (w * aw) / width, (h * ah) / height])
-    return out
+    return [[ax / width, ay / height, aw / width, ah / height]]
 
 
 def _with_mask_boxes(moment, sm):
@@ -517,15 +479,124 @@ def _persisted_pipelines():
     return _PIPES["data"]
 
 
-def _pipeline_view(remote_path, sm, transcript_pending, sup):
+def _queue_item(wl, remote_path):
+    return next((i for i in (wl.get("items") or []) if i.get("remote_path") == remote_path), None)
+
+
+def plan_view(remote_path, fetch=None):
+    """NOT poll-safe (it may ask VidAngel; the answer is cached on disk). The choices for one
+    film BEFORE anything is processed (user-dictated 2026-12-27): VidAngel's list for the title
+    needs only the title and year in the path, so this works on a film that has not been
+    downloaded. {ok, matched, title, year, tier, groups: [...], plan, reason}; each group carries
+    `choice`, what is currently set for it (the stored choice, else its default)."""
+    wl, _why = worklist.load(worklist.list_path(STATE_DIR))
+    item = _queue_item(wl, remote_path) or {}
+    tier = item.get("tier") or "PG"
+    stored = plan_mod.normalize(item.get("plan"))
+    timeline, info = (fetch or vidalign.fetch_timeline)(remote_path, None)
+    out = {"ok": True, "matched": timeline is not None, "remote_path": remote_path,
+           "title": info.get("title"), "year": info.get("year"), "tier": tier,
+           "queued": bool(item), "plan": stored, "groups": [], "reason": info.get("reason")}
+    if timeline is None:
+        return out
+    lx, _lwhy = lexicon.load(os.path.join(STATE_DIR, "lexicon.json"))
+    chosen = (stored or {}).get("groups") or {}
+    for g in plan_mod.summary(timeline.get("tags"), tier, lx):
+        g["choice"] = chosen.get(g["key"]) if chosen.get(g["key"]) in g["actions"] else g["default"]
+        if g["locked"]:
+            g["choice"] = g["default"]
+        out["groups"].append(g)
+    return out
+
+
+def resolve_decide(remote_path, fetch=None):
+    """Ask VidAngel whether there is anything to DECIDE for a queued film, and record it on the
+    film: "needed" (it has a list: the film waits for the choices) or "none" (no list, or
+    VidAngel could not be reached: the film is scanned and stops for review, as before — a film
+    is never held back by a lookup that failed)."""
+    try:
+        view = plan_view(remote_path, fetch=fetch)
+        value = "needed" if view.get("groups") else "none"
+    except Exception:  # noqa: BLE001 — total: an odd answer must not leave a film at "checking"
+        value = "none"
+    path = worklist.list_path(STATE_DIR)
+    with _LOCK:
+        wl, _why = worklist.load(path)
+        item = _queue_item(wl, remote_path)
+        if item is None or item.get("decide") == value:
+            return value
+        worklist.set_decide(wl, remote_path, value)
+        worklist.save(wl, path)
+    return value
+
+
+# Only the real server asks VidAngel when a film is queued (main() switches this on). Imported —
+# by a test, by a tool — the module never starts a network lookup or holds a film at "checking".
+DECIDE_LOOKUPS = {"on": False}
+
+
+def resolve_decide_async(remote_path):
+    if not DECIDE_LOOKUPS["on"]:
+        return None
+    t = threading.Thread(target=resolve_decide, args=(remote_path,), daemon=True,
+                         name="decide-lookup")
+    t.start()
+    return t
+
+
+def recheck_decides():
+    """At start: a lookup that was in flight when the engine last stopped left its film at
+    "checking", which nothing else would ever move."""
+    wl, _why = worklist.load(worklist.list_path(STATE_DIR))
+    for i in wl.get("items") or []:
+        if i.get("decide") == "checking" and i.get("remote_path"):
+            resolve_decide_async(i["remote_path"])
+
+
+def save_plan(remote_path, raw):
+    """(ok, reason). Store the choices for a queued film. A film already scanned is scanned
+    again with them — cheap, because every finished step is reused (resume.py) and only the
+    join and the decisions are redone. A film already rendering or finished is refused."""
+    plan = plan_mod.normalize(raw)
+    if plan is None:
+        return False, "not a set of choices"
+    path = worklist.list_path(STATE_DIR)
+    with _LOCK:
+        wl, _why = worklist.load(path)
+        item = _queue_item(wl, remote_path)
+        if item is None:
+            return False, "not queued"
+        fp = item.get("fingerprint")
+        if fp:
+            mpath = segmap.map_path(MAPS_DIR, fp)
+            sm, _mwhy = segmap.load(mpath)
+            state = (sm or {}).get("state")
+            if sm and state not in ("unscanned", "pass1_queued", "awaiting_review",
+                                    "ready_for_pass_2", "failed"):
+                return False, "this film is already %s" % state.replace("_", " ")
+            if sm and state in ("awaiting_review", "ready_for_pass_2"):
+                if state == "ready_for_pass_2":
+                    segmap.set_state(sm, "awaiting_review", "choices changed")
+                ok, why = segmap.set_state(sm, "pass1_queued", "choices changed")
+                if not ok:
+                    return False, why
+                segmap.save(sm, mpath)
+        ok, why = worklist.set_plan(wl, remote_path, plan)
+        if ok:
+            worklist.save(wl, path)
+    return ok, why
+
+
+def _pipeline_view(remote_path, sm, transcript_pending, sup, plan=None, decide=None):
     """POLL-SAFE. One film's timeline as the app draws it: the live record while the supervisor holds
-    it, the saved one otherwise, with the Review step filled in from the map."""
+    it, the saved one otherwise, with the Decide step filled in from the queue record and the
+    Review step from the map."""
     p = None
     if remote_path:
         p = sup.pipeline_for(remote_path) if sup else None
         if p is None:
             p = _persisted_pipelines().get(remote_path)
-    v = progress.view(p, sm, transcript_pending)
+    v = progress.view(p, sm, transcript_pending, plan=plan, decide=decide)
     v["summary"] = progress.summary(v)
     return v
 
@@ -607,7 +678,8 @@ def arm_pipeline(why, get=None):
 def _people_left(left):
     """PURE. {review, mask_qc, failed} as a phrase, or "" when nothing is waiting on anyone."""
     bits = []
-    for key, one, many in (("review", "film waiting for review", "films waiting for review"),
+    for key, one, many in (("decide", "film waiting for your choices", "films waiting for your choices"),
+                           ("review", "film waiting for review", "films waiting for review"),
                            ("mask_qc", "render waiting for mask QC", "renders waiting for mask QC"),
                            ("failed", "film failed", "films failed"),
                            ("stuck", "film could not be downloaded (activate to retry)",
@@ -637,6 +709,10 @@ def status_line(automation, rows):
         if stopped.get("auto"):
             left = _people_left(stopped.get("left"))
             return ("Off. Finished everything it can do on its own%s." % (": " + left if left else ""))
+        if automation.get("undecided"):
+            n = automation["undecided"]
+            return ("Off. %d film%s waiting for you to choose what to filter."
+                    % (n, " is" if n == 1 else "s are"))
         if automation.get("last_error"):
             return "Off: %s" % automation["last_error"]
         return "Off."
@@ -660,6 +736,10 @@ def status_line(automation, rows):
     if failed:
         return "Idle. %d film%s failed; select %s to see why." % (
             len(failed), "" if len(failed) == 1 else "s", "it" if len(failed) == 1 else "one")
+    if automation.get("undecided"):
+        n = automation["undecided"]
+        return ("Idle. %d film%s waiting for you to choose what to filter."
+                % (n, " is" if n == 1 else "s are"))
     if review:
         return "Idle. %d film%s waiting for review." % (len(review), "" if len(review) == 1 else "s")
     return "Idle. Nothing queued."
@@ -694,6 +774,11 @@ def build_state(selected=None):
                    "state": "unscanned", "state_detail": "", "tier": item.get("tier") or "PG",
                    "counts": {}}
         row["remote_path"] = item.get("remote_path")
+        # The choices made before the scan (plan.py), and whether the film is waiting for them.
+        row["plan"] = item.get("plan")
+        row["decide"] = item.get("decide")
+        row["needs_decision"] = bool(worklist.needs_decision(item)
+                                     and row.get("state") in worklist.PASS1_READY)
         # A SCAN THAT FAILED BEFORE A MAP EXISTED keeps its failure on the work-list item
         # (worklist.state_of). Drawn as `unscanned` it read as queued — and counted as waiting, so
         # the header said "Starting the next film." over a film that would never start (2026-10-06).
@@ -729,7 +814,8 @@ def build_state(selected=None):
     sup = _SUP["supervisor"]
     for r in rows:
         r["pipeline"] = _pipeline_view(r.get("remote_path"), by_fp.get(r.get("fingerprint")),
-                                       bool(r.get("transcript_pending")), sup)
+                                       bool(r.get("transcript_pending")), sup,
+                                       r.get("plan"), r.get("decide"))
     wl_items = wl.get("items") or []
     automation = {
         "running": bool(sup and sup.running()),
@@ -754,8 +840,17 @@ def build_state(selected=None):
         "queued": len(wl_items),
         "waiting": sum(1 for i in wl_items
                        if not (i.get("failed") and not by_fp.get(i.get("fingerprint")))
+                       and not worklist.needs_decision(i)
                        and (by_fp.get(i.get("fingerprint")) or {}).get("state")
                        in (None, "unscanned", "pass1_queued")),
+        # Films waiting for a PERSON before anything is processed: not "queued" in the sense the
+        # Activate button means, or the header would say "1 film queued; activate" over a film
+        # that Activate will not start.
+        "undecided": sum(1 for i in wl_items
+                         if not (i.get("failed") and not by_fp.get(i.get("fingerprint")))
+                         and worklist.needs_decision(i)
+                         and (by_fp.get(i.get("fingerprint")) or {}).get("state")
+                         in (None, "unscanned", "pass1_queued")),
     }
     return {
         "status": "idle" if not rows else "ready",
@@ -941,7 +1036,7 @@ def add_manual_moment(fingerprint, category, start_frame, end_frame, label=None,
             return False, ("frames %d-%d are outside the film's %d" % (a, b, total)), None
         if category not in segmap.CATEGORIES:
             return False, "unknown category %r" % category, None
-        decision = decision or ("mute" if category == "language" else "black_box")
+        decision = decision or ("mute" if category == "language" else "blackout")
         if not segmap.decision_fits(category, decision):
             return False, "%r does nothing for a %s moment" % (decision, category), None
         shots = sm.get("shots") or []
@@ -1332,6 +1427,19 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.startswith("/api/settings"):
             self._json({"settings": settings_mod.get_settings(settings_path()),
                         "defaults": settings_mod.DEFAULT_SETTINGS})
+        elif self.path.startswith("/api/plan"):
+            # The choices for one film, before it is downloaded. Not part of the poll: it may ask
+            # VidAngel (cached on disk afterwards).
+            from urllib.parse import parse_qs, urlparse
+            q = parse_qs(urlparse(self.path).query)
+            rpath = (q.get("path") or [""])[0].strip()
+            if not rpath:
+                self._json({"ok": False, "reason": "no path"}, 400)
+                return
+            view = plan_view(rpath)
+            if view.get("queued"):
+                resolve_decide(rpath)
+            self._json(view)
         elif self.path.startswith("/api/preflight"):
             self._json(preflight_view())
         elif self.path.startswith("/api/transcript"):
@@ -1496,6 +1604,11 @@ class Handler(BaseHTTPRequestHandler):
                     decision=body.get("decision"), note=body.get("note") or "",
                     source=body.get("source") if body.get("source") in ("me", "ai") else "me")
                 self._json({"ok": ok, "reason": why, "moment": mid}, 200 if ok else 400)
+        elif self.path.startswith("/api/plan"):
+            rpath = (body.get("remote_path") or "").strip()
+            ok, why = save_plan(rpath, body.get("plan"))
+            self._json({"ok": ok, "reason": why, "plan": plan_view(rpath) if ok else None},
+                       200 if ok else 400)
         elif self.path.startswith("/api/queue"):
             action = (body.get("action") or "").strip()
             path = worklist.list_path(STATE_DIR)
@@ -1504,6 +1617,11 @@ class Handler(BaseHTTPRequestHandler):
                 if action == "add":
                     ok, why = worklist.add(wl, (body.get("remote_path") or "").strip(),
                                            body.get("tier") or "PG")
+                    if ok and DECIDE_LOOKUPS["on"]:
+                        # HELD until VidAngel has been asked (resolve_decide_async below): a film
+                        # with a list waits for its choices, and Activate pressed in the second
+                        # the lookup takes must not start it without them.
+                        worklist.set_decide(wl, (body.get("remote_path") or "").strip(), "checking")
                 elif action == "remove":
                     rpath = (body.get("remote_path") or "").strip() or None
                     ok, why, _touched = remove_film(
@@ -1535,6 +1653,8 @@ class Handler(BaseHTTPRequestHandler):
                     worklist.save(wl, path)
             if ok and action == "retry":
                 arm_pipeline("failed scan retried")
+            if ok and action == "add":
+                resolve_decide_async((body.get("remote_path") or "").strip())
             self._json({"ok": ok, "reason": why, "worklist": _worklist_view()},
                        200 if ok else 400)
         elif self.path.startswith("/api/settings"):
@@ -1887,6 +2007,8 @@ def _trim_action(body):
 def main():
     os.makedirs(MAPS_DIR, exist_ok=True)
     ensure_remote_token()          # 2026-12-26: nothing wrote the file _authorized() had always read
+    DECIDE_LOOKUPS["on"] = True
+    recheck_decides()
     srv = ThreadingHTTPServer(("0.0.0.0", versions.DISCRETION_PORT), Handler)
     srv.serve_forever()
 

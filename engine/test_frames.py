@@ -338,5 +338,99 @@ class FilterPathTests(unittest.TestCase):
         self.assertIn("file=/w/\\[x\\]/crop.txt[cropout]", g)
 
 
+
+class TestWindowedExtraction(unittest.TestCase):
+    """The lean scan (2026-12-27): sampled frames only inside VidAngel's marked scenes."""
+
+    def test_no_windows_is_the_old_filter_exactly(self):
+        self.assertEqual(frames.build_filter_complex(12, True, windows=None),
+                         frames.build_filter_complex(12, True))
+        self.assertEqual(frames.window_expr(None), "")
+        self.assertEqual(frames.window_expr([]), "")
+
+    def test_the_windows_go_into_both_sampling_selects_and_nowhere_else(self):
+        fc = frames.build_filter_complex(12, True, detail=True, cuts_file="/t/cuts.txt",
+                                         windows=[(24, 59), (120, 240)], detail_windows=[(36, 47)])
+        # detail branch: source frame numbers
+        self.assertIn("select='not(mod(n,12))*(between(n,36,47))'", fc)
+        # inference branch: AFTER the proxy kept every 2nd frame, so n is the source frame / 2
+        self.assertIn("select='not(mod(n,6))*(between(n,12,29)+between(n,60,120))'", fc)
+        # the proxy and the cut detector still see the whole film
+        self.assertIn("[tm]select='not(mod(n,2))',", fc)
+        self.assertIn("scdet=threshold=0", fc)
+
+    def test_odd_edges_round_inward_on_a_decimated_branch(self):
+        self.assertEqual(frames.window_expr([(25, 59)], 2), "between(n,13,29)")
+        self.assertEqual(frames.window_expr([(25, 25)], 2), "")       # no surviving frame in it
+
+    def test_expected_samples_in_windows(self):
+        self.assertEqual(frames.expected_samples_in(1000, 12, [(24, 59)]), 3)       # 24 36 48
+        self.assertEqual(frames.expected_samples_in(1000, 12, [(0, 0), (25, 35)]), 1)
+        self.assertEqual(frames.expected_samples_in(50, 12, [(24, 999)]), 3)        # clamped: 24 36 48
+        self.assertEqual(frames.expected_samples_in(1000, 12, [(0, 999)]),
+                         frames.expected_samples(1000, 12))
+        self.assertEqual(frames.expected_samples_in(0, 12, [(0, 10)]), 0)
+        self.assertEqual(frames.expected_samples_in(1000, 12, None), 0)
+
+    def test_the_command_can_leave_the_asr_wav_out(self):
+        base = frames.build_extract_command("ffmpeg", "/s.mkv", "/f", "/p.mp4", "/a.wav", 12, False)
+        lean = frames.build_extract_command("ffmpeg", "/s.mkv", "/f", "/p.mp4", "/a.wav", 12, False,
+                                            asr_audio=False)
+        self.assertIn("/a.wav", base)
+        self.assertNotIn("/a.wav", lean)
+        self.assertIn("aac", lean)                    # the proxy keeps its own sound
+
+    def test_the_audio_only_command_matches_the_single_decode_audio_arguments(self):
+        cmd = frames.build_audio_command("ffmpeg", "/s.mkv", "/a.wav", 2)
+        self.assertEqual(cmd[-1], "/a.wav.part")
+        for arg in ("-vn", "0:a:2", "aresample=async=1:first_pts=0", "pcm_s16le", "16000"):
+            self.assertIn(arg, cmd)
+        self.assertEqual(cmd[cmd.index("-f") + 1], "wav")   # .part has no extension to infer from
+        base = frames.build_extract_command("ffmpeg", "/s.mkv", "/f", "/p.mp4", "/a.wav", 12, False,
+                                            audio_index=2)
+        self.assertIn("aresample=async=1:first_pts=0", base)
+
+    def test_real_ffmpeg_writes_exactly_the_frames_inside_the_windows(self):
+        """Not an argv assertion: `n` inside a select counts frames THAT FILTER saw, which is the
+        whole reason the inference windows are halved. Proven on a real decode."""
+        import shutil
+        import subprocess
+        import tempfile
+        ff = frames.FFMPEG
+        if not (ff and os.path.exists(ff)):
+            self.skipTest("no ffmpeg at %s" % ff)
+        d = tempfile.mkdtemp()
+        try:
+            src = os.path.join(d, "src.mkv")
+            r = subprocess.run([ff, "-v", "error", "-y", "-f", "lavfi", "-i",
+                                "testsrc2=size=640x360:rate=24:duration=5", "-c:v", "libx264",
+                                "-pix_fmt", "yuv420p", src], capture_output=True)
+            if r.returncode != 0:
+                self.skipTest("ffmpeg cannot build the test clip")
+
+            def run(tag, **kw):
+                fd, dd = os.path.join(d, tag + "_f"), os.path.join(d, tag + "_d")
+                os.makedirs(fd)
+                os.makedirs(dd)
+                cmd = frames.build_extract_command(ff, src, fd, os.path.join(d, tag + ".mp4"),
+                                                   os.path.join(d, tag + ".wav"), 12, False,
+                                                   hwaccel=False, with_audio=False, pix_fmt="yuv420p",
+                                                   detail_dir=dd, **kw)
+                r = subprocess.run(cmd, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr[-400:])
+                key = lambda n: int(n.split(".")[0])
+                return sorted(os.listdir(fd), key=key), sorted(os.listdir(dd), key=key)
+
+            full_f, full_d = run("full")
+            self.assertEqual(len(full_f), 10)                       # 120 frames, every 12th
+            self.assertEqual(full_f, full_d)
+            win_f, win_d = run("win", windows=[(24, 59), (96, 107)], detail_windows=[(36, 47)])
+            self.assertEqual(win_f, [full_f[2], full_f[3], full_f[4], full_f[8]])   # 24 36 48 96
+            self.assertEqual(win_d, [full_f[3]])                                     # 36
+            self.assertEqual(len(win_f), frames.expected_samples_in(120, 12, [(24, 59), (96, 107)]))
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()

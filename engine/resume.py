@@ -26,7 +26,10 @@ import time
 
 FILE_NAME = "stages.json"
 # What each stage's output is built on. Re-running a stage forgets its dependents.
-DEPENDENTS = {"extract": ("transcribe", "subtitles", "detect")}
+# 2026-12-27: the sound is pulled by itself, before the picture, so the transcript is built on
+# "audio" and no longer on "extract" — re-running the picture decode (new VidAngel windows) must
+# not throw away twenty minutes of transcription. The subtitle read depends on neither.
+DEPENDENTS = {"audio": ("transcribe",), "extract": ("detect",)}
 
 
 def _path(out_dir):

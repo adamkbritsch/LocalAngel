@@ -27,7 +27,16 @@ class StageRecordTests(unittest.TestCase):
             resume.done(self.d, "fp1", st, {})
         resume.forget(self.d, "extract")
         self.assertFalse(resume.reusable(self.d, "fp1", "detect", {}))
+        # The transcript is built on the SOUND, which has had its own step since 2026-12-27.
+        self.assertTrue(resume.reusable(self.d, "fp1", "transcribe", {}))
+
+    def test_pulling_the_sound_again_forgets_the_transcript_and_keeps_the_picture(self):
+        for st in ("audio", "extract", "transcribe", "detect", "subtitles"):
+            resume.done(self.d, "fp1", st, {})
+        resume.forget(self.d, "audio")
         self.assertFalse(resume.reusable(self.d, "fp1", "transcribe", {}))
+        for st in ("extract", "detect", "subtitles"):
+            self.assertTrue(resume.reusable(self.d, "fp1", st, {}))
 
     def test_re_transcribing_keeps_a_detection_that_never_read_the_transcript(self):
         """2 h 42 min of detection on Drive must not be thrown away for a 6-minute transcript."""
@@ -85,76 +94,6 @@ class DetectionsWindowsTests(unittest.TestCase):
         self.assertFalse(pass1._detections_on_disk(p2, 12, 10, False, None, windows=[(100, 200)]))
         self.assertFalse(pass1._detections_on_disk(os.path.join(d, "nope.json"), 12, 10, False, None))
         shutil.rmtree(d, ignore_errors=True)
-
-
-class PreDetectTimelineTests(unittest.TestCase):
-    """The scoped-detect pass fetches the timeline BEFORE detection. The helper must never raise:
-    a failed fetch degrades the scan to full-timeline detection, it must not kill it."""
-
-    def setUp(self):
-        import pass1
-        self.pass1 = pass1
-
-    def _patch(self, module, name, value):
-        old = getattr(module, name)
-        setattr(module, name, value)
-        self.addCleanup(setattr, module, name, old)
-
-    def test_an_episode_path_goes_to_the_episode_chain(self):
-        got = []
-        self._patch(self.pass1.series, "parse_path",
-                    lambda p: {"show": "Severance", "year": 2022, "season": 1, "ep": "S01E02"})
-        self._patch(self.pass1.vidangel, "timeline_for_episode",
-                    lambda *a: (got.append(a) or ({"tags": []}, None)))
-        tl, why = self.pass1._pre_detect_timeline("/Media/TV/x.mkv", 2700.0)
-        self.assertIsNone(why)
-        self.assertEqual(tl, {"tags": []})
-        self.assertEqual(got, [("Severance", 2022, 1, "S01E02")])
-
-    def test_a_season_without_an_episode_number_never_fetches(self):
-        self._patch(self.pass1.series, "parse_path",
-                    lambda p: {"show": "Freaks and Geeks", "year": 1999, "season": 2, "ep": None})
-        self._patch(self.pass1.vidangel, "timeline_for_episode",
-                    lambda *a: (_ for _ in ()).throw(AssertionError("must not reach the network")))
-        tl, why = self.pass1._pre_detect_timeline("/Media/TV/Fraggle Rock (1987)/s02/one.mkv", 1350.0)
-        self.assertIsNone(tl)
-        self.assertEqual(why, "season known but episode number missing")
-
-    def test_a_film_path_goes_to_the_title_chain(self):
-        got = []
-        self._patch(self.pass1.series, "parse_path", lambda p: None)
-        self._patch(self.pass1.vidangel, "timeline_for",
-                    lambda *a: (got.append(a) or ({"tags": []}, None)))
-        tl, why = self.pass1._pre_detect_timeline(
-            "/MediaVolume3/Movies/Drive (2011)/Drive (2011) [2160p].mkv", 1000.0)
-        self.assertIsNone(why)
-        self.assertEqual(tl, {"tags": []})
-        self.assertEqual(got, [("Drive", 2011, 1000.0)])
-
-    def test_an_unparseable_path_degrades_with_a_reason(self):
-        self._patch(self.pass1.series, "parse_path", lambda p: None)
-        tl, why = self.pass1._pre_detect_timeline("/media/movie.mkv", 100.0)
-        self.assertIsNone(tl)
-        self.assertEqual(why, "no title/year in source path")
-
-    def test_a_raising_fetcher_degrades_to_a_reason(self):
-        self._patch(self.pass1.series, "parse_path",
-                    lambda p: {"show": "X", "year": 2020, "season": 1, "ep": "S01E01"})
-
-        def boom(*a, **k):
-            raise RuntimeError("boom")
-
-        self._patch(self.pass1.vidangel, "timeline_for_episode", boom)
-        tl, why = self.pass1._pre_detect_timeline("/Media/TV/x.mkv", 100.0)
-        self.assertIsNone(tl)
-        self.assertEqual(why, "vidangel fetch failed: boom")
-
-    def test_never_raises_on_any_source(self):
-        self._patch(self.pass1.series, "parse_path", lambda p: None)
-        for junk in (None, "", 42, "/media/movie.mkv"):
-            tl, why = self.pass1._pre_detect_timeline(junk, 100.0)
-            self.assertIsNone(tl)
-            self.assertEqual(why, "no title/year in source path")
 
 
 if __name__ == "__main__":
