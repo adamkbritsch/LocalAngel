@@ -133,6 +133,18 @@ def parse_path(path):
         if tm:
             show, year = tm.group(1).strip(), int(tm.group(2))
             break
+    if show is None and m:
+        # THE FILENAME BEFORE ANY FOLDER (review 2026-12-27). The scan runs on the LOCAL copy,
+        # which sits flat in the scratch folder: ".../expurgate-scratch/in/Mad Men (2007) -
+        # S01E01 - ....mkv". No parent carries the year there, so the old fallback named the show
+        # after the folder — "in" — and every episode scanned locally missed VidAngel. What the
+        # file itself says before its episode code is the show.
+        lead = re.sub(r"[\s._\-]+$", "", fname[:m.start()])
+        tm = _TITLE_YEAR.match(lead)
+        if tm:
+            show, year = tm.group(1).strip(), int(tm.group(2))
+        elif lead.strip():
+            show = lead.strip()
     if show is None:
         for comp in reversed(parents):
             if _SEASON_DIR.search(comp):

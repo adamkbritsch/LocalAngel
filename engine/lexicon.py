@@ -89,7 +89,9 @@ DEFAULT_ENTRIES = [
     ("shit",        "crude",     3, ["shits", "shitty", "shitting", "bullshit", "horseshit",
                                      "dipshit", "shithead"]),
     ("dick",        "sexual",    3, ["dicks", "dickhead"]),
-    ("prick",       "sexual",    3, []),
+    # "pricks" was missing (review 2026-12-27, Pulp Fiction: "any of you fucking pricks move" —
+    # VidAngel tags it, the transcript had it, and the list only knew the singular).
+    ("prick",       "sexual",    3, ["pricks"]),
     ("sex",         "sexual",    2, ["sexy", "sexual"]),
     ("whore",       "sexual",    3, ["whores", "whoring"]),
     ("slut",        "sexual",    3, ["sluts", "slutty"]),

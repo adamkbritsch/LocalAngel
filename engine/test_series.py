@@ -119,5 +119,24 @@ class TvRootsTests(unittest.TestCase):
             series.transfer._config = real
 
 
+
+class FlatScratchPathTests(unittest.TestCase):
+    """The scan runs on the local copy, which sits flat in the scratch folder (review
+    2026-12-27): the show was read off the folder and came out as "in"."""
+
+    def test_the_show_comes_from_the_filename_when_no_folder_names_it(self):
+        got = series.parse_path("/Users/x/expurgate-scratch/in/Mad Men (2007) - S01E01 - "
+                                "Smoke Gets in Your Eyes (1080p BluRay x265 Silence).mkv")
+        self.assertEqual((got["show"], got["year"], got["season"], got["ep"]),
+                         ("Mad Men", 2007, 1, "S01E01"))
+
+    def test_a_filename_without_a_year_still_names_the_show(self):
+        got = series.parse_path("/scratch/in/Breaking.Bad.S02E03.1080p.mkv")
+        self.assertEqual((got["show"], got["season"], got["ep"]), ("Breaking.Bad", 2, "S02E03"))
+
+    def test_a_year_folder_still_wins(self):
+        got = series.parse_path("/Media/TV-Shows/Mad Men (2007)/Season 01/ep - S01E01.mkv")
+        self.assertEqual((got["show"], got["year"]), ("Mad Men", 2007))
+
 if __name__ == "__main__":
     unittest.main()

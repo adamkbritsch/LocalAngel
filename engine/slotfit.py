@@ -1,0 +1,434 @@
+#!/usr/bin/python3
+"""engine/slotfit.py — is this file the cut VidAngel's timestamps were made for, and which local
+word does each timestamp belong to?
+
+MEASURED 2026-12-27 on Pulp Fiction, Drive and Saw (none of this is VidAngel documentation):
+
+  * Every start/end in the free timeline is a multiple of 6 s. It is the true time FLOORED to a
+    6-second slot: a word tagged 606 starts somewhere in [606, 612). The first join treated the
+    number as the moment itself and padded it half a second, so it muted the wrong second of
+    dialogue for almost every tag.
+  * The same cut is the same film: local = vidangel + ONE constant offset, at scale 1.0 (Pulp
+    Fiction -1.0 s, Drive +9.5 s). The runtime ratio is NOT a speed factor — work.runtime is
+    rounded to the minute and the preview's runtime differs again — and fitting on it put 96 of
+    586 Pulp Fiction tags near a heard word where the constant offset puts 431 of 554.
+  * A DIFFERENT cut does not have one offset. Saw (a director's cut against VidAngel's theatrical
+    timeline) drifts from +1 s to +17 s to +30 s as added footage accumulates.
+  * Leaf category ids are words: 61 is the f-word, 63 "shit", and so on (LEAF_WORDS).
+
+THE RULE (Adam, 2026-12-27): "expurgate should automatically know if my file will suit vidangel's
+timestamps meant for a certain version, and reject it if it can't match to the vidangel version".
+So this module does not chase a drifting offset in sections. It fits one offset, checks that it
+holds in every stretch of the film, and returns a VERDICT the scan acts on:
+
+  fits            one offset explains the tags everywhere; every timestamp can be pinned
+  different_cut   some stretch lines up convincingly at ANOTHER offset — reject the file
+  no_match        nothing lines up better than chance — reject the file
+  unverified      too few spoken-word tags to tell (a clean film); the caller proceeds, visibly
+                  unconfirmed ("unknown is not a no")
+
+And (Adam, same day): "if you can correctly assign the right things to each vidangel timestamp,
+then it will be reliable" — assign() pins each word tag to ONE heard word of its own kind inside
+its slot, one to one.
+
+Everything here is PURE and total: garbage in, an 'unverified' fit or an empty assignment out.
+"""
+import bisect
+import math
+
+# VidAngel's timeline quantum, seconds (measured: every value in three films is a multiple).
+SLOT_S = 6.0
+# Slack on each side of a slot for the ASR's own word timing.
+TOL_S = 0.5
+
+# The offset search. +-300 s covers a studio logo reel and a recap; a real same-cut offset
+# measured so far is within 10 s.
+OFFSET_RANGE = 300.0
+OFFSET_STEP = 0.25
+
+# Speeds a same-cut master can differ by: none, NTSC pulldown either way, PAL speed-up either
+# way. 1.0 is tried first and wins ties — every film measured so far is 1.0.
+SCALES = (1.0, 1001.0 / 1000.0, 1000.0 / 1001.0, 25.0 / 24.0, 24.0 / 25.0)
+
+# Fewer word tags than this cannot confirm a version either way.
+MIN_TAGS = 5
+# A fit must be this unlikely to be luck AFTER allowing for every offset and speed that was tried
+# (review 2026-12-27: "four standard deviations" let a timeline for a different film pass, because
+# the best of twelve thousand tries is four deviations out by itself), and must pin at least this
+# many tags more than chance does.
+FIT_ODDS = 1e-3
+MIN_LIFT = 4
+# Sections for the same-offset-everywhere check: at least this many tags each.
+SECTION_TAGS = 10
+# A section "has its own offset" when it lines up at an offset at least this far from the fit.
+SECTION_SHIFT_S = 2.0
+
+# Leaf category id -> the lexicon BASE words it marks. Measured on Pulp Fiction by asking which
+# word sits in each leaf's slots at the fitted offset (61: the f-word in 224 of 238 slots; 63:
+# "shit" 64 of 78; 53: 29 of 40; 60/81 split damn / goddamn / god; 55: 11 of 12; 97: 15 of 21),
+# then checked against Saw's counts. A leaf not listed is matched against ANY listed word.
+LEAF_WORDS = {
+    61: ("fuck",),
+    63: ("shit",),
+    53: ("ass",),
+    # VidAngel tags "goddamn" TWICE — once as profanity (60) and once as blasphemy (81) — so the
+    # two leaves share a word, and the ASR often hears only the "damn" of it.
+    60: ("damn", "goddamn"),
+    81: ("goddamn", "god", "damn"),
+    55: ("bitch",),
+    62: ("hell",),
+    97: ("nigger",),
+    79: ("jesus", "christ"),
+    80: ("jesus", "christ"),
+    152: ("piss",),
+    135: ("prick", "dick"),
+}
+
+
+def kinds_for(leaf_id):
+    """PURE. The base words a leaf marks, as a frozenset, or None for "any listed word"."""
+    try:
+        words = LEAF_WORDS.get(int(leaf_id))
+    except (TypeError, ValueError):
+        words = None
+    return frozenset(words) if words else None
+
+
+def word_events(words, lx):
+    """PURE. Every word of the transcript the lexicon knows, AT ANY TIER, as dicts
+    {start, end, base, category, severity, index, text}, sorted by start. Any tier on purpose: a
+    VidAngel tag for "hell" must find the "hell" the PG tier keeps, or it would look unheard and
+    become a six-second mute of a word Adam's own tier allows."""
+    out = []
+    for i, w in enumerate(words or []):
+        if not isinstance(w, dict):
+            continue
+        try:
+            hit = lx.match(w.get("text"))
+            a = float(w.get("start_cs")) / 100.0
+            b = float(w.get("end_cs")) / 100.0
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if not hit:
+            continue
+        out.append({"start": a, "end": max(a, b), "base": hit[2], "category": hit[0],
+                    "severity": int(hit[1]), "index": i, "text": w.get("text") or ""})
+    out.sort(key=lambda e: e["start"])
+    return out
+
+
+def word_tags(tags):
+    """PURE. The LANGUAGE tags of a timeline as dicts {a, b, kinds, leaf_id, tag_id}, sorted by
+    start. Garbage entries are skipped, never raised."""
+    out = []
+    for t in tags or []:
+        if not isinstance(t, dict) or t.get("mapped_to") != "language":
+            continue
+        try:
+            a, b = float(t.get("start", 0)), float(t.get("end", 0))
+        except (TypeError, ValueError):
+            continue
+        if b < a:
+            a, b = b, a
+        out.append({"a": a, "b": b, "kinds": kinds_for(t.get("leaf_id")),
+                    "leaf_id": t.get("leaf_id"), "tag_id": t.get("tag_id")})
+    out.sort(key=lambda t: (t["a"], t["b"]))
+    return out
+
+
+def _index(events):
+    """{base: sorted start times} plus None -> every start time."""
+    by = {}
+    for e in events or []:
+        by.setdefault(e["base"], []).append(e["start"])
+        by.setdefault(None, []).append(e["start"])
+    for k in by:
+        by[k].sort()
+    return by
+
+
+def _times(by, kinds):
+    if kinds is None:
+        return by.get(None) or []
+    if len(kinds) == 1:
+        return by.get(next(iter(kinds))) or []
+    out = []
+    for k in kinds:
+        out.extend(by.get(k) or [])
+    out.sort()
+    return out
+
+
+def _nbins():
+    return int(round(2 * OFFSET_RANGE / OFFSET_STEP)) + 1
+
+
+def _bin_offset(i):
+    return -OFFSET_RANGE + i * OFFSET_STEP
+
+
+def _histogram(wtags, by, scale):
+    """Per offset bin: how many tags have a word of their own kind starting inside their slot.
+    A tag counts at most once per offset (its candidate intervals are merged first)."""
+    n = _nbins()
+    diff = [0] * (n + 1)
+    for t in wtags:
+        times = _times(by, t["kinds"])
+        if not times:
+            continue
+        a = t["a"] * scale
+        lo_t = a - OFFSET_RANGE - TOL_S
+        hi_t = a + OFFSET_RANGE + SLOT_S + TOL_S
+        i = bisect.bisect_left(times, lo_t)
+        last_hi = None
+        while i < len(times) and times[i] <= hi_t:
+            e = times[i]
+            i += 1
+            # e in [a + d - TOL, a + d + SLOT + TOL]  <=>  d in [e - a - SLOT - TOL, e - a + TOL]
+            lo = int(math.ceil((e - a - SLOT_S - TOL_S + OFFSET_RANGE) / OFFSET_STEP - 1e-9))
+            hi = int(math.floor((e - a + TOL_S + OFFSET_RANGE) / OFFSET_STEP + 1e-9))
+            lo, hi = max(lo, 0), min(hi, n - 1)
+            if hi < lo:
+                continue
+            if last_hi is not None and lo <= last_hi:
+                if hi <= last_hi:
+                    continue
+                lo = last_hi + 1          # merged with the previous interval: count once
+            diff[lo] += 1
+            diff[hi + 1] -= 1
+            last_hi = hi
+    out, run = [0] * n, 0
+    for j in range(n):
+        run += diff[j]
+        out[j] = run
+    return out
+
+
+def _peak(hist, near=None, within=None):
+    """(count, offset) of the best bin: the MIDDLE of the plateau around the first maximum, because
+    a floored slot makes every offset across about a second equally good and its edge is not the
+    estimate. `near`/`within` restrict the search to offsets within `within` seconds of `near`."""
+    if not hist:
+        return 0, 0.0
+    lo, hi = 0, len(hist) - 1
+    if near is not None and within is not None:
+        lo = max(0, int(math.ceil((near - within + OFFSET_RANGE) / OFFSET_STEP - 1e-9)))
+        hi = min(len(hist) - 1, int(math.floor((near + within + OFFSET_RANGE) / OFFSET_STEP + 1e-9)))
+        if hi < lo:
+            return 0, float(near)
+    best = max(hist[lo:hi + 1])
+    if near is None:
+        i = hist.index(best, lo, hi + 1)
+    else:
+        # the maximum bin closest to `near`
+        c = int(round((near + OFFSET_RANGE) / OFFSET_STEP))
+        i = min((j for j in range(lo, hi + 1) if hist[j] == best), key=lambda j: abs(j - c))
+    a = b = i
+    while a - 1 >= lo and hist[a - 1] == best:
+        a -= 1
+    while b + 1 <= hi and hist[b + 1] == best:
+        b += 1
+    return best, _bin_offset((a + b) / 2.0)
+
+
+def _chance(hist, n):
+    """(mean, p): how many of `n` tags line up at an ARBITRARY offset, and that as a per-tag
+    probability. The MEAN bin, not the median: where the listed words are sparse the median is 0,
+    and a chance of exactly nothing makes any match at all look like proof. In Pulp Fiction a
+    seventh of the tags find their word at any offset whatever."""
+    if not hist or n <= 0:
+        return 0.0, 0.0
+    mean = sum(hist) / float(len(hist))
+    return mean, min(max(mean / float(n), 1e-6), 1.0 - 1e-6)
+
+
+def _tail(n, p, k):
+    """PURE. P(at least k of n tags line up by chance), each with probability p. Summed in logs —
+    C(586, 482) times a probability to the 482nd power is not a float."""
+    k = int(k)
+    if k <= 0:
+        return 1.0
+    if k > n:
+        return 0.0
+    lp, lq = math.log(p), math.log(1.0 - p)
+    terms = [math.lgamma(n + 1) - math.lgamma(i + 1) - math.lgamma(n - i + 1) + i * lp + (n - i) * lq
+             for i in range(k, n + 1)]
+    top = max(terms)
+    return min(1.0, math.exp(top) * sum(math.exp(t - top) for t in terms))
+
+
+def _sections(wtags):
+    size = max(SECTION_TAGS, int(math.ceil(len(wtags) / 12.0)))
+    groups = [wtags[i:i + size] for i in range(0, len(wtags), size)]
+    if len(groups) > 1 and len(groups[-1]) < size / 2.0:
+        groups[-2].extend(groups.pop())
+    return groups
+
+
+def _clock(seconds):
+    s = int(max(0, round(seconds)))
+    return "%d:%02d:%02d" % (s // 3600, (s % 3600) // 60, s % 60)
+
+
+def fit(tags, events):
+    """PURE and TOTAL. Fit a VidAngel timeline's language tags onto the words heard locally.
+
+    Returns {verdict, scale, offset, typed, matched, chance, confidence, sections, reasons}:
+      verdict     'fits' | 'different_cut' | 'no_match' | 'unverified' (see the module docstring)
+      scale       the speed factor that won (1.0 unless a pulldown/PAL master)
+      offset      seconds: local = vidangel * scale + offset. 0.0 when nothing could be fitted.
+      typed       how many language tags took part
+      matched     how many of them have a word of their own kind inside their slot at the fit
+      chance      how many would at an arbitrary offset
+      confidence  0..1, the share of tags pinned beyond chance
+      sections    [{va_from, va_to, tags, matched, best, best_offset, own_offset}] in film order
+      reasons     plain sentences for the review card and the failure message"""
+    wtags = word_tags(tags)
+    by = _index(events)
+    n = len(wtags)
+    out = {"verdict": "unverified", "scale": 1.0, "offset": 0.0, "typed": n, "matched": 0,
+           "chance": 0.0, "confidence": 0.0, "sections": [], "reasons": []}
+    if n < MIN_TAGS:
+        out["reasons"].append(
+            "VidAngel marks only %d spoken word%s in this title, too few to check that this file "
+            "is the same cut" % (n, "" if n == 1 else "s"))
+        if n == 0 or not by:
+            return out
+    if not by:
+        out["reasons"].append("no listed words were heard in this file, so the version could not "
+                              "be checked against VidAngel's")
+        return out
+
+    best = None
+    for scale in SCALES:
+        hist = _histogram(wtags, by, scale)
+        count, offset = _peak(hist)
+        # 1.0 comes first and a later scale must beat it outright by a real margin: on a
+        # two-hour film a 0.1% speed change moves the last tag 7 s, which the slot half absorbs.
+        if best is None or count > best[0] + max(2, 0.03 * n):
+            best = (count, offset, scale, hist)
+    count, offset, scale, hist = best
+    mean, p = _chance(hist, n)
+    tries = _nbins() * len(SCALES)
+    out.update(scale=scale, offset=round(offset, 3), matched=int(count), chance=round(mean, 1),
+               confidence=round(max(0.0, (count - mean)) / float(n), 3) if n else 0.0)
+
+    secs, own = [], []
+    for group in _sections(wtags):
+        h = _histogram(group, by, scale)
+        at_fit, _o = _peak(h, near=offset, within=1.0)
+        top, top_offset = _peak(h)
+        g_mean, g_p = _chance(h, len(group))
+        # ITS OWN OFFSET: this stretch lines up somewhere ELSE too well to be the best of every
+        # offset tried, while at the film's offset it does no better than luck. Both halves are
+        # needed — a scene the ASR could not hear fails the second without passing the first
+        # (Pulp Fiction 1:36-1:50, where whisper looped: 17 of 49 at the fit and nowhere better).
+        elsewhere = _tail(len(group), g_p, top) * _nbins() < FIT_ODDS
+        lost = at_fit <= 0.3 * len(group) or _tail(len(group), g_p, at_fit) > 0.01
+        shifted = (abs(top_offset - offset) > SECTION_SHIFT_S and elsewhere and lost
+                   and top >= at_fit + 3 and top >= 0.5 * len(group))
+        row = {"va_from": group[0]["a"], "va_to": group[-1]["a"], "tags": len(group),
+               "matched": int(at_fit), "best": int(top), "best_offset": round(top_offset, 2),
+               "own_offset": bool(shifted)}
+        secs.append(row)
+        if shifted:
+            own.append(row)
+    out["sections"] = secs
+
+    if n < MIN_TAGS:
+        # Too few to check. The best offset is kept as a GUESS only when every tag agrees on it;
+        # otherwise the guess is zero, and either way the caller places things with wide slack.
+        if not (n >= 2 and count == n):
+            out["offset"] = 0.0
+        return out
+    significant = _tail(n, p, count) * tries < FIT_ODDS and count - mean >= MIN_LIFT
+    if own:
+        out["verdict"] = "different_cut"
+        first = own[0]
+        out["reasons"].append(
+            "this file is a different cut from the one VidAngel's timestamps were made for: "
+            "most of the film lines up %+.1f s from VidAngel, but from about %s it lines up "
+            "%+.1f s away (%d of %d words there), which is what added or removed footage does"
+            % (offset, _clock(first["va_from"]), first["best_offset"], first["best"],
+               first["tags"]))
+        if len(own) > 1:
+            out["reasons"].append("%d stretches of the film sit at their own offset"
+                                  % len(own))
+    elif not significant:
+        out["verdict"] = "no_match"
+        out["reasons"].append(
+            "VidAngel's timestamps do not line up with this file at any offset: the best one "
+            "places %d of %d marked words on a heard word, and %d would land by chance"
+            % (count, n, int(round(mean))))
+    else:
+        out["verdict"] = "fits"
+    return out
+
+
+def usable(f):
+    """PURE. May timestamps be mapped through this fit? Only a confirmed fit pins anything; an
+    unverified one is used at offset 0 by callers that choose to, and says so."""
+    return bool(f) and f.get("verdict") == "fits"
+
+
+def rejects(f):
+    """PURE. The verdicts that refuse the file outright (Adam's rule, 2026-12-27)."""
+    return bool(f) and f.get("verdict") in ("different_cut", "no_match")
+
+
+def to_local(f, va_seconds):
+    """PURE. One VidAngel time on the local clock through a fit."""
+    return float(va_seconds) * float((f or {}).get("scale") or 1.0) + float((f or {}).get("offset") or 0.0)
+
+
+def slot_window(f, a, b, pad=TOL_S):
+    """PURE. The local span a tag [a, b] can occupy: its start is anywhere in a's slot and its end
+    anywhere in b's, so the safe span runs from the start of the first slot to the END of the last."""
+    return to_local(f, a) - pad, to_local(f, b) + SLOT_S + pad
+
+
+def assign(tags, events, f):
+    """PURE. Pin each language tag to the local word it marks. Returns a list, one row per tag in
+    word_tags() order: {tag_id, leaf_id, kinds, window: (lo, hi), events: [event, ...]}.
+
+    One to one WITHIN A LEAF: a heard word is given to at most one tag of each leaf, earliest
+    window first, which is optimal for windows of equal length. Across leaves a word may be shared,
+    because VidAngel itself tags one "goddamn" under two leaves (measured on Pulp Fiction: 20 such
+    tags looked unheard while their word sat in the slot, claimed by its twin). Tags that name a
+    word go before tags that could be any word, so a vague tag never takes the word a precise one
+    needs. A tag longer than one slot is a STRETCH
+    (a rant, a song) and takes every word of its kind inside it. `events` rows are returned as
+    given, so a caller can carry its own keys (a moment's index) through."""
+    wtags = word_tags(tags)
+    rows = [{"tag_id": t["tag_id"], "leaf_id": t["leaf_id"], "kinds": t["kinds"],
+             "window": slot_window(f, t["a"], t["b"]), "events": [], "a": t["a"], "b": t["b"]}
+            for t in wtags]
+    evs = sorted((e for e in events or [] if isinstance(e, dict)), key=lambda e: e["start"])
+    starts = [e["start"] for e in evs]
+    taken = set()                       # (leaf id, event position)
+    claimed = set()                     # event positions any tag holds
+    order = sorted(range(len(rows)), key=lambda i: (rows[i]["kinds"] is None, rows[i]["window"][1]))
+    for i in order:
+        r = rows[i]
+        lo, hi = r["window"]
+        stretch = (r["b"] - r["a"]) > SLOT_S
+        if not stretch:
+            # A word tag: the word STARTS in the first slot (a straddling word ends in the next).
+            hi = to_local(f, r["a"]) + SLOT_S + TOL_S
+        j = bisect.bisect_left(starts, lo)
+        while j < len(evs) and starts[j] <= hi:
+            e = evs[j]
+            # A tag that cannot name its word takes only a word NOBODY holds: sharing the f-word
+            # in its slot would mark an unheard slur as found.
+            free = (j not in claimed) if r["kinds"] is None else ((r["leaf_id"], j) not in taken)
+            if free and (r["kinds"] is None or e["base"] in r["kinds"]):
+                taken.add((r["leaf_id"], j))
+                claimed.add(j)
+                r["events"].append(e)
+                if not stretch:
+                    break
+            j += 1
+    for r in rows:
+        r.pop("a", None)
+        r.pop("b", None)
+    return rows

@@ -1,39 +1,59 @@
 #!/usr/bin/python3
-"""engine/vidalign.py — V4: the VidAngel timeline joined to a scanned film (docs/VIDANGEL.md).
+"""engine/vidalign.py — the VidAngel timeline joined to a scanned film.
 
-Pass 1 has its own eyes. VidAngel's tags only become review material once they (a) resolve a local
-title+year from the source path, (b) fit onto the local timeline with the scan's own findings as
-anchors (align.fit_alignment), and (c) become moments that pass1's asset loop can photograph. This
-module is (a)+(b)+(c); pass1 stays the caller that owns the asset loop, so seeded scenes get the
-same filmstrips and previews as detected ones.
+REBUILT 2026-12-27. The first join mapped each tag through a runtime-ratio "scale" and padded it
+half a second. Both halves were wrong (see slotfit.py for the measurements), so on Pulp Fiction it
+put 96 of 586 word tags near a heard word, opened 234 language cards that were nobody's word, and
+left every nudity seed without a box. What replaced it, in the order a scan uses it:
 
-TOTAL by design: a dead VidAngel chain degrades a film to scan-only, not a failed scan
-(vidangel.timeline_for and align.fit_alignment never raise, and neither does attach() here —
-the 2026-12-25 Drive chain was the proof: no title in the pipeline, a +10.5 s offset, and
-sparse anchors were all survivable outcomes)."""
+  open_join()        fetch the timeline and CHECK THE VERSION against the words heard in this
+                     file. Adam, 2026-12-27: "expurgate should automatically know if my file will
+                     suit vidangel's timestamps meant for a certain version, and reject it if it
+                     can't match to the vidangel version".
+  rejection()        the sentence a scan of the wrong cut fails with — before any picture work.
+  visual_spans()     where VidAngel marks nudity and violence, on the local clock, as the full
+                     6-second slots the timestamps can mean. Also what the picture steps are
+                     NARROWED to (Adam, same day: "I don't think we need to do as much processing
+                     as we are currently doing now that we have the map vidangel has").
+  join_language()    pin each word tag to the heard word it marks (Adam: "if you can correctly
+                     assign the right things to each vidangel timestamp, then it will be
+                     reliable"); a tag whose word this tier keeps makes no card; a tag nothing
+                     was heard for is heard again, and only then becomes a slot-wide card.
+  visual_seeds()     one cut card per marked scene.
+  absorb_detections() local nudity detections inside a marked scene become that card's boxes
+                     instead of being thrown away.
+
+Nothing here raises: a film VidAngel does not carry, a dead API or a garbage tag degrades to a
+scan with the local detectors alone, never to a failed film. Only a timeline that EXISTS and does
+not fit refuses the file.
+"""
+import bisect
+import os
 import re
 
-import align
 import series
+import slotfit
 import timing
 import vidangel
 
-# The roots seeds are drawn from. ROOT_MAP produces language/nudity/violence only; local
-# "sexual" has no VidAngel root at all, so it stays detector-only (docs/VIDANGEL.md
-# Decision #3 keeps the label-tree dump for later).
+# The Expurgate categories a VidAngel tag can become a card in.
 SEED_CATS = ("language", "nudity", "violence")
+VISUAL_CATS = ("nudity", "violence")
 
-# Suggested decisions for seeded moments. Language tags carry no word text (V0), so reverent
-# and profane are indistinguishable — "mute" is the honest default and review re-decides it.
-# Visual seeds have no coarse_boxes to mask, and Decision #2 leaves cut mode ON by default,
-# so "cut" keeps the default path one keystroke for both.
+# What a seeded card opens showing. Language mutes; the visual categories CUT (docs/VIDANGEL.md).
 SUGGESTED = {"language": "mute", "nudity": "cut", "violence": "cut"}
 
-# Handle padding for seeded spans (docs/VIDANGEL.md Tracker #4: "handle padding for cut
-# boundaries"). VA bounds are approximations (start_approx/end_approx) and a cut landing a
-# frame early eats the first syllable; PAD_S is the two frames at 24 fps it takes to protect
-# dialogue without eating into the neighbouring shot.
-PAD_S = 0.5
+# Slack beyond the slot on each side of a marked scene, seconds.
+PAD_S = slotfit.TOL_S
+# A film too clean to check (fewer than slotfit.MIN_TAGS spoken-word tags) is used unconfirmed:
+# its scenes are placed with this much slack instead, because an unchecked offset has measured
+# anywhere from -1 s to +10 s, and the cards say so.
+UNVERIFIED_PAD_S = 15.0
+
+# Hearing an unheard slot again: at most this many (each is one short whisper run).
+REHEAR_MAX = 400
+# A re-heard word is only trusted with a word's own timing (subtitles.ANCHOR_MAX_CS's rule).
+REHEAR_WORD_MAX_CS = 250
 
 
 def title_year_from_path(path):
@@ -91,150 +111,6 @@ def local_by_cat(moments, rate):
     return out
 
 
-def seed_moments(fit, tags, local_moments, rate, local_runtime, va_authority=False):
-    """PURE. Raw-shape moments for the mapped VA tags the local scan did NOT find.
-
-    Each mapped tag is mapped through the fit (align.map_span clamps to the film), padded by
-    PAD_S, and skipped when it overlaps a local moment of the same category — the scan's own
-    findings are already review cards, and seeding on top would show Adam the same scene twice.
-    Seeds that overlap each other are merged greedily (adjacent duplicate tags are one event).
-    Raw shape (no id, no frames, no coarse_boxes): pass1's loop shapes them, gives them ids and
-    photographs them exactly like detector moments.
-
-    `va_authority` (2026-12-26, Saw) exempts NUDITY tags from the overlap skip: detect-nudity is
-    the unreliable one, so where VidAngel says nudity is, VidAngel owns the cut and a local
-    nudity moment overlapping a VA tag no longer hides it. Adjacent VA nudity tags still merge
-    against each other; language and violence keep the skip either way."""
-    if not fit or not fit.get("scale"):
-        return []
-    try:
-        lr = float(local_runtime)
-    except (TypeError, ValueError):
-        return []
-    if lr <= 0:
-        return []
-    found = local_by_cat(local_moments, rate)
-    out = []
-    taken = {cat: list(spans) for cat, spans in found.items()}
-    # Spans seeded from VA tags ALONE, so adjacent duplicate tags merge even when va_authority
-    # exempts nudity from the local-overlap check (2026-12-26, Saw).
-    va_spans = []
-    confidence = fit.get("confidence") or 0.0
-
-    def _start(t):  # total sort key: garbage entries sort to 0 instead of raising
-        try:
-            return float(t.get("start", 0) or 0)
-        except (AttributeError, TypeError, ValueError):
-            return 0
-
-    for t in sorted(tags or [], key=_start):
-        if not isinstance(t, dict):
-            continue
-        cat = t.get("mapped_to")
-        if cat not in SEED_CATS:
-            continue
-        try:
-            a, b = float(t.get("start", 0)), float(t.get("end", 0))
-        except (TypeError, ValueError):
-            continue
-        span = align.map_span(min(a, b), max(a, b), fit, limit=lr)
-        if span is None:
-            continue
-        lo, hi = align.pad_span(span[0], span[1], PAD_S)
-        lo, hi = max(0.0, lo), min(lr, hi)
-        if hi <= lo:
-            continue
-        if any(lo < e and hi > s for s, e in va_spans):
-            continue
-        # The VA-authority exemption (2026-12-26, Saw): a nudity tag still seeds where a local
-        # nudity moment already covers it. Language and violence keep the skip.
-        if not (va_authority and cat == "nudity"):
-            if any(lo < e and hi > s for s, e in taken.get(cat, [])):
-                continue
-        va_spans.append((lo, hi))
-        taken.setdefault(cat, []).append((lo, hi))
-        fa = timing.seconds_to_frames(lo, rate)
-        fb = timing.seconds_to_frames(hi, rate)
-        if fa is None or fb is None:
-            continue
-        if fb <= fa:
-            fb = fa + 1
-        leaf = (t.get("leaf") or "").strip() or cat
-        out.append({
-            "category": cat,
-            "label": leaf,
-            "start_frame": int(fa),
-            "end_frame": int(fb),
-            "shot_id": None,
-            "severity": 1,
-            "confidence": confidence,
-            "bucket": "review",
-            "sources": ["vidangel"],
-            "coarse_boxes": [],
-            "suggested_decision": SUGGESTED.get(cat, "review"),
-            "note": "VidAngel seed: %s (tag %s)" % (leaf, t.get("tag_id")),
-        })
-    return out
-
-
-def nudity_windows(timeline, local_runtime, rate):
-    """PURE. Source-frame windows for a VIDANGEL-SCOPED detect run (2026-12-26, Saw).
-
-    The full-timeline nudity pass costs ~3 h on a 2160p film and is the unreliable one; VidAngel's
-    timestamps say where the nudity is, so detection runs only inside padded windows around those
-    tags and the rest of the timeline is VidAngel's to cut. At this point in the pipeline no local
-    moments exist yet (detect runs BEFORE the scan's findings), so the fit is RUNTIME-ONLY —
-    align.fit_alignment with no anchors, the same fallback the 2026-12-25 Drive sparse-anchor case
-    degraded to — and each nudity tag is mapped through it, padded by PAD_S, clamped to the film,
-    and converted to source frames at the film's rate.
-
-    Returns a sorted, merged list of (first_frame, last_frame) tuples — the format run_detect's
-    --windows spec is built from — and [] when nothing can be computed (no fit, no runtime, no
-    nudity tags, a garbage rate) so the caller falls back to a full detect. TOTAL: never raises."""
-    try:
-        lr = float(local_runtime)
-    except (TypeError, ValueError):
-        return []
-    if lr <= 0:
-        return []
-    tags = (timeline or {}).get("tags") or []
-    vbc = va_by_cat(tags)
-    if "nudity" not in vbc:
-        return []
-    va_runtime = ((timeline.get("work") or {}).get("runtime")
-                  or timeline.get("episode_runtime"))
-    fit = align.fit_alignment(vbc, {}, va_runtime, lr)
-    if not fit or not fit.get("scale"):
-        return []
-    spans = []
-    for (a, b) in vbc["nudity"]:
-        span = align.map_span(a, b, fit, limit=lr)
-        if span is None:
-            continue
-        lo, hi = align.pad_span(span[0], span[1], PAD_S)
-        lo, hi = max(0.0, lo), min(lr, hi)
-        if hi <= lo:
-            continue
-        fa = timing.seconds_to_frames(lo, rate)
-        fb = timing.seconds_to_frames(hi, rate)
-        if fa is None or fb is None:
-            continue
-        fa, fb = int(fa), int(fb)
-        if fb <= fa:
-            fb = fa + 1
-        spans.append((fa, fb))
-    if not spans:
-        return []
-    spans.sort()
-    merged = [list(spans[0])]
-    for lo, hi in spans[1:]:
-        if lo <= merged[-1][1] + 1:      # touching or overlapping merge, the same rule run_detect's
-            merged[-1][1] = max(merged[-1][1], hi)   # --windows parser uses
-        else:
-            merged.append([lo, hi])
-    return [(lo, hi) for lo, hi in merged]
-
-
 def residual_frames(sampled, windows):
     """PURE. The frames the local AI looks at to verify VidAngel's cuts actually removed the nudity
     (2026-12-26, Saw): for every window, the nearest sampled frame OUTSIDE each edge (just before
@@ -285,45 +161,6 @@ def residual_frames(sampled, windows):
     return out
 
 
-def timeline_rows(fit, tags, local_runtime):
-    """PURE. One row per raw VidAngel tag — the timeline as DATA, not just as seeds (2026-12-26,
-    Task B: the engine's timestamps presented to a local AI over MCP so it can reason over what
-    VidAngel said, including what the seed step chose not to seed).
-
-    A row carries: tag_id, category (the mapped one, or "unmapped"), leaf, va_start/va_end in
-    VidAngel seconds, and local_start/local_end on the local timeline (seconds, clamped to the
-    film) — None for an unmapped tag or a fit with no scale, so a reader can see the fit's edges
-    without redoing the math. TOTAL: garbage tags and rates are skipped or degraded to None,
-    never raised (attach() is total and this runs inside it)."""
-    try:
-        lr = float(local_runtime)
-    except (TypeError, ValueError):
-        lr = None
-    limit = lr if lr and lr > 0 else None
-    out = []
-    for t in tags or []:
-        if not isinstance(t, dict):
-            continue
-        try:
-            a, b = float(t.get("start", 0)), float(t.get("end", 0))
-        except (TypeError, ValueError):
-            continue
-        if b < a:
-            a, b = b, a
-        cat = t.get("mapped_to") or vidangel.UNMAPPED
-        row = {"tag_id": t.get("tag_id"), "category": cat,
-               "leaf": (t.get("leaf") or "").strip() or None,
-               "va_start": round(a, 3), "va_end": round(b, 3),
-               "local_start": None, "local_end": None}
-        if cat != vidangel.UNMAPPED:
-            span = align.map_span(a, b, fit if isinstance(fit, dict) else {}, limit=limit)
-            if span is not None:
-                row["local_start"] = round(span[0], 3)
-                row["local_end"] = round(span[1], 3)
-        out.append(row)
-    return out
-
-
 # The runtime-drift check (2026-12-26, Adam importing Saw): a file labeled "Director's Cut" must be
 # checked against the length of the VidAngel copy the fit scales it onto, because a different cut
 # makes every timestamp land on the wrong scene even when the fit is "confident". The 2% boundary
@@ -355,25 +192,14 @@ def runtime_warning(local_runtime, vidangel_runtime):
             % (pct, side, lr / 60.0, vr / 60.0))
 
 
-def attach(sm, source, local_moments, fetch=None, cache_dir=None, refresh=False,
-           fetch_episode=None):
-    """NOT pure (it may hit the network) but total: it never raises. Resolves title+year from
-    `source`, fetches the VidAngel timeline, fits it against `local_moments`, stores the whole
-    picture on sm["vidangel"] for the review UI, and RETURNS raw seed moments for the caller to
-    merge before its asset loop — seeds must exist before shapes so they get photographs.
-
-    TV paths (series.parse_path answers) route to the EPISODE chain (vidangel.timeline_for_episode,
-    via `fetch_episode`); movie paths keep the existing chain. That is Visionary's split: the path
-    decides which API a file is fetched from, and the episode's own runtime (not the show's 0)
-    drives the fit.
-
-    `fetch`/`cache_dir`/`refresh`/`fetch_episode` are the test seam (the runners.py pattern):
-    `fetch` stands in for vidangel.timeline_for, `fetch_episode` for timeline_for_episode. A film
-    with no resolvable title, no work match, or a dead API gets a matched:False record and []
-    back — scan-only, never a failed film."""
-    media = (sm or {}).get("media") or {}
-    rate = media.get("rate")
-    local_runtime = media.get("duration_s")
+# ---- the join ----------------------------------------------------------------------------------------
+def fetch_timeline(source, local_runtime, fetch=None, cache_dir=None, refresh=False,
+                   fetch_episode=None):
+    """NOT pure (network), total. (timeline or None, info). TV paths (series.parse_path answers)
+    route to the EPISODE chain; movie paths to the work chain — Visionary's split: the path
+    decides which API a file is fetched from. `fetch`/`fetch_episode`/`cache_dir`/`refresh` are
+    the test seam. A film with no resolvable title, no match, or a dead API gets matched:False
+    and a reason: scan-only, never a failed film."""
     tv = series.parse_path(source or "")
     if tv and tv.get("show"):
         title, year = tv["show"], tv["year"]
@@ -387,8 +213,7 @@ def attach(sm, source, local_moments, fetch=None, cache_dir=None, refresh=False,
         info["episode"] = tv["ep"]
     if not title:
         info["reason"] = "no title/year in source path"
-        sm["vidangel"] = info
-        return []
+        return None, info
     kw = {"refresh": refresh}
     if cache_dir:
         kw["cache_dir"] = cache_dir
@@ -398,8 +223,7 @@ def attach(sm, source, local_moments, fetch=None, cache_dir=None, refresh=False,
                 # "Season 3/one.mkv": the season is known but the episode number is not, and
                 # the episode chain cannot pick a timeline without one.
                 info["reason"] = "season known but episode number missing"
-                sm["vidangel"] = info
-                return []
+                return None, info
             get_ep = fetch_episode or vidangel.timeline_for_episode
             timeline, why = get_ep(title, year, tv["season"], tv["ep"], **kw)
         else:
@@ -407,53 +231,528 @@ def attach(sm, source, local_moments, fetch=None, cache_dir=None, refresh=False,
             timeline, why = get(title, year, local_runtime, **kw)
     except Exception as exc:  # the vidangel chain is total, but a seam or wrapper may not be
         info["reason"] = "vidangel fetch failed: %s" % exc
-        sm["vidangel"] = info
-        return []
-    if timeline is None:
+        return None, info
+    if not isinstance(timeline, dict):
         info["reason"] = why or "no timeline"
-        sm["vidangel"] = info
-        return []
-    tags = timeline.get("tags") or []
-    vbc = va_by_cat(tags)
-    lbc = local_by_cat(local_moments, rate)
-    # Shows carry runtime 0 (VidAngel does not fill it in), which is falsy and would fail the
-    # fit; the EPISODE's runtime is the per-episode truth for shows (live-caught 2026-12-26).
+        return None, info
+    return timeline, info
+
+
+def open_join(sm, source, events, fetch=None, cache_dir=None, refresh=False, fetch_episode=None,
+              checkable=True):
+    """NOT pure (network), total. Fetch the film's VidAngel timeline and check it against the
+    words heard locally (`events`: slotfit.word_events of the transcript). Stores the whole
+    picture on sm["vidangel"] for the review card and returns the JOIN — a dict every later step
+    reads: {tags, fit, events, info} — or None when there is no timeline to join.
+
+    `checkable=False` says the local side had NOTHING to check with (no audio track, a failed
+    transcription): a fit that would reject the file is then recorded as `unverified` instead.
+    "Nothing lined up" is only evidence of a wrong version when there was something to line up."""
+    media = (sm or {}).get("media") or {}
+    local_runtime = media.get("duration_s")
+    timeline, info = fetch_timeline(source, local_runtime, fetch=fetch, cache_dir=cache_dir,
+                                    refresh=refresh, fetch_episode=fetch_episode)
+    if timeline is None:
+        if isinstance(sm, dict):
+            sm["vidangel"] = info
+        return None
+    tags = [t for t in (timeline.get("tags") or []) if isinstance(t, dict)]
+    events = [e for e in (events or []) if isinstance(e, dict) and "start" in e and "base" in e]
+    f = slotfit.fit(tags, events)
+    if not checkable and slotfit.rejects(f):
+        f = dict(f, verdict="unverified", scale=1.0, offset=0.0, confidence=0.0, sections=[],
+                 reasons=["there is no transcript of this file to check VidAngel's timestamps "
+                          "against"])
     va_runtime = ((timeline.get("work") or {}).get("runtime")
-                  or timeline.get("episode_runtime"))
-    fit = align.fit_alignment(vbc, lbc, va_runtime, local_runtime)
-    # The drift check compares the two lengths the fit above just scaled against each other; when
-    # the work carries no runtime at all, the preview timeline's runtime is the next-best truth.
-    warn = runtime_warning(local_runtime,
-                           va_runtime or (timeline.get("preview") or {}).get("runtime"))
-    # VA authority for nudity (2026-12-26, Saw): the detect pass is now VIDANGEL-SCOPED (windows
-    # around VA nudity tags) and Adam's rule is to lean on VidAngel entirely for nudity cuts, so a
-    # VA nudity tag seeds even where a local nudity moment already covers it — the local moment is
-    # the unreliable one there. pass1 suppresses those local moments once the scan's findings exist.
-    seeds = seed_moments(fit, tags, local_moments, rate, local_runtime, va_authority=True)
+                  or timeline.get("episode_runtime")
+                  or (timeline.get("preview") or {}).get("runtime"))
+    try:
+        lr = float(local_runtime or 0.0)
+    except (TypeError, ValueError):
+        lr = 0.0
     info.update({
         "matched": True,
         "work_id": timeline.get("work_id"),
         "match_score": timeline.get("match_score"),
         "match_reason": timeline.get("match_reason"),
-        "scale": fit.get("scale"),
-        "offset": fit.get("offset"),
-        # The cut check (2026-12-26): pass1 appends this to the step's done detail so a
-        # director's-cut import is never silently fitted onto a theatrical timeline.
-        "runtime_warning": warn,
-        "n_anchors": fit.get("n_anchors"),
-        "mad": fit.get("mad"),
-        "confidence": fit.get("confidence"),
-        "reasons": fit.get("reasons") or [],
-        "unreliable": list(fit.get("unreliable") or (0.0, local_runtime or 0.0)),
-        "zones": [list(z) for z in align.unreliable_zones(fit, local_runtime)],
-        "per_category": fit.get("per_category") or {},
+        # THE VERSION CHECK (2026-12-27). 'fits' | 'different_cut' | 'no_match' | 'unverified'.
+        "verdict": f["verdict"],
+        "scale": f["scale"],
+        "offset": f["offset"],
+        "typed": f["typed"],
+        "n_anchors": f["matched"],
+        "chance": f["chance"],
+        "confidence": f["confidence"],
+        "reasons": list(f["reasons"]),
+        "sections": f["sections"],
+        "runtime_warning": runtime_warning(local_runtime, va_runtime),
+        # Kept for readers of the old record: no spread statistic exists any more, and the only
+        # stretch that is not trusted is the whole of a film that could not be checked.
+        "mad": None,
+        "unreliable": [0.0, lr] if f["verdict"] != "fits" else [],
+        "zones": [[0.0, lr]] if f["verdict"] != "fits" else [],
+        "per_category": {},
         "tags": len(tags),
-        "unmapped_tags": sum(1 for t in tags
-                             if isinstance(t, dict) and t.get("mapped_to") == vidangel.UNMAPPED),
-        "seeded": len(seeds),
-        # One row per raw tag, mapped or not (2026-12-26): the adjudication seam reads this off the
-        # map to present VidAngel's timestamps to a local AI, seeds or no seeds.
-        "timeline": timeline_rows(fit, tags, local_runtime),
+        "unmapped_tags": sum(1 for t in tags if t.get("mapped_to") == vidangel.UNMAPPED),
+        "seeded": 0,
     })
-    sm["vidangel"] = info
-    return seeds
+    join = {"tags": tags, "fit": f, "events": events, "info": info}
+    info["timeline"] = timeline_rows(join, local_runtime)
+    if isinstance(sm, dict):
+        sm["vidangel"] = info
+    return join
+
+
+def rejection(join):
+    """PURE. The sentence a scan fails with when the timeline exists and does not fit this file,
+    else None. Plain words: it is what Adam reads on the failed film."""
+    if not join or not slotfit.rejects(join.get("fit")):
+        return None
+    info = join.get("info") or {}
+    reasons = (join.get("fit") or {}).get("reasons") or ["it does not line up with this file"]
+    return ("Wrong version for VidAngel: %s. Expurgate needs the same cut VidAngel filtered "
+            "(%s, usually the theatrical release) so its timestamps land on the right scenes."
+            % (reasons[0][0].upper() + reasons[0][1:],
+               "%s (%s)" % (info.get("title") or "this title", info.get("year") or "?")))
+
+
+def lean(join):
+    """PURE. May the picture steps be narrowed to VidAngel's marked scenes? Only on a CONFIRMED
+    fit: an unchecked or missing timeline keeps every local detector as the safety net."""
+    return bool(join) and slotfit.usable(join.get("fit"))
+
+
+def _placing(join):
+    """(fit to map through, pad seconds). A confirmed fit maps exactly; an unconfirmed one maps
+    at its best guess with wide slack."""
+    f = (join or {}).get("fit") or {}
+    if slotfit.usable(f):
+        return f, PAD_S
+    return {"scale": 1.0, "offset": float(f.get("offset") or 0.0)}, UNVERIFIED_PAD_S
+
+
+def visual_spans(join, local_runtime, cats=VISUAL_CATS):
+    """PURE. Where VidAngel marks picture content, on the LOCAL clock, merged per category AND
+    per VidAngel heading ("Sex" and "Nudity & Immodesty" stay two scenes even where they overlap:
+    they are two separate choices in the plan made before the scan, and a scene that mixed them
+    could not follow both):
+    [{category, lo, hi, tags: [tag, ...]}] sorted by start. Each tag covers its whole slot range
+    (slotfit.slot_window) because its start may be anywhere in its first slot and its end
+    anywhere in its last — the safe cut is the wide one. [] when nothing can be placed (no join,
+    a rejected fit, no runtime)."""
+    if not join or slotfit.rejects(join.get("fit")):
+        return []
+    try:
+        lr = float(local_runtime)
+    except (TypeError, ValueError):
+        return []
+    if lr <= 0:
+        return []
+    f, pad = _placing(join)
+    per = {}
+    for t in join.get("tags") or []:
+        cat = t.get("mapped_to")
+        if cat not in cats:
+            continue
+        try:
+            a, b = float(t.get("start", 0)), float(t.get("end", 0))
+        except (TypeError, ValueError):
+            continue
+        if b < a:
+            a, b = b, a
+        lo, hi = slotfit.slot_window(f, a, b, pad)
+        lo, hi = max(0.0, lo), min(lr, hi)
+        if hi <= lo:
+            continue
+        per.setdefault((cat, str(t.get("root") or "").strip()), []).append((lo, hi, t))
+    out = []
+    for (cat, _root), rows in per.items():
+        rows.sort(key=lambda r: (r[0], r[1]))
+        cur = None
+        for lo, hi, t in rows:
+            if cur is not None and lo <= cur["hi"]:
+                cur["hi"] = max(cur["hi"], hi)
+                cur["tags"].append(t)
+            else:
+                cur = {"category": cat, "lo": lo, "hi": hi, "tags": [t]}
+                out.append(cur)
+    out.sort(key=lambda s: (s["lo"], s["hi"]))
+    return out
+
+
+def frame_windows(spans, rate, total_frames=None, margin_s=0.0, snap=1):
+    """PURE. Seconds spans [{lo, hi}] or [(lo, hi)] -> sorted, merged, inclusive source-frame
+    windows [(first, last)], each widened by `margin_s` and snapped OUTWARD to multiples of `snap`
+    (the sampling stride, so a window's edges are frames that exist on disk). [] on a garbage
+    rate."""
+    wins = []
+    for sp in spans or []:
+        try:
+            lo, hi = (sp["lo"], sp["hi"]) if isinstance(sp, dict) else (sp[0], sp[1])
+            fa = timing.seconds_to_frames(max(0.0, float(lo) - margin_s), rate)
+            fb = timing.seconds_to_frames(float(hi) + margin_s, rate)
+        except (KeyError, IndexError, TypeError, ValueError):
+            continue
+        if fa is None or fb is None:
+            continue
+        fa, fb = int(fa), int(fb)
+        if snap and snap > 1:
+            fa = (fa // snap) * snap
+            fb = -((-fb) // snap) * snap
+        if total_frames:
+            fb = min(fb, int(total_frames) - 1)
+        if fb < fa:
+            continue
+        wins.append((fa, fb))
+    wins.sort()
+    merged = []
+    for lo, hi in wins:
+        if merged and lo <= merged[-1][1] + 1:
+            merged[-1][1] = max(merged[-1][1], hi)
+        else:
+            merged.append([lo, hi])
+    return [(lo, hi) for lo, hi in merged]
+
+
+def _root_label(tags, fallback):
+    """The VidAngel root the tags sit under ("Graphic Violence"), most common first. The free
+    timeline carries root titles only — a leaf's own title is not in it."""
+    seen = {}
+    for t in tags:
+        r = (t.get("root") or "").strip()
+        if r:
+            seen[r] = seen.get(r, 0) + 1
+    return max(seen.items(), key=lambda kv: kv[1])[0] if seen else fallback
+
+
+def visual_seeds(join, rate, local_runtime):
+    """PURE. One raw-shape CUT card per marked scene (visual_spans). Raw shape — no id, no
+    assets — so pass1's loop shapes and photographs them exactly like detector moments."""
+    confirmed = lean(join)
+    conf = float(((join or {}).get("fit") or {}).get("confidence") or 0.0)
+    out = []
+    for sp in visual_spans(join, local_runtime):
+        fa = timing.seconds_to_frames(sp["lo"], rate)
+        fb = timing.seconds_to_frames(sp["hi"], rate)
+        if fa is None or fb is None:
+            continue
+        fa, fb = int(fa), int(fb)
+        if fb <= fa:
+            fb = fa + 1
+        label = _root_label(sp["tags"], sp["category"])
+        ids = [t.get("tag_id") for t in sp["tags"]]
+        out.append({
+            "category": sp["category"],
+            "label": label,
+            "start_frame": fa,
+            "end_frame": fb,
+            "shot_id": None,
+            "severity": 1,
+            "confidence": conf,
+            "bucket": "review",
+            "sources": ["vidangel"],
+            "coarse_boxes": [],
+            "suggested_decision": SUGGESTED.get(sp["category"], "review"),
+            "vidangel": {"tags": ids, "confirmed": confirmed},
+            "note": ("VidAngel: %s (%d tag%s)%s"
+                     % (label, len(ids), "" if len(ids) == 1 else "s",
+                        "" if confirmed else " — placement NOT confirmed against this file; "
+                                             "check the edges")),
+        })
+    return out
+
+
+def absorb_detections(seeds, local, slack_frames=0):
+    """Mutates `seeds`; returns the local moments that stay cards of their own.
+
+    VidAngel owns WHERE the nudity is; the detector knows WHAT is on screen. So a local nudity
+    moment inside a marked scene gives that scene its boxes, frames, bodies and faces — what a
+    mask needs — and stops being a second card for the same scene. (The first join DROPPED them:
+    1,449 detections on Pulp Fiction, 41 moments, none kept, every seed boxless.) A moment that
+    reaches outside every marked scene stays: it is the detector saying VidAngel missed
+    something, and it still lends its boxes to a scene it overlaps."""
+    spans = sorted(((int(s["start_frame"]), int(s["end_frame"]), s) for s in seeds or []
+                    if isinstance(s, dict) and s.get("category") == "nudity"),
+                   key=lambda r: (r[0], r[1]))
+    kept = []
+    for m in local or []:
+        if not isinstance(m, dict) or m.get("category") != "nudity" or not spans:
+            kept.append(m)
+            continue
+        try:
+            a, b = int(m["start_frame"]), int(m["end_frame"])
+        except (KeyError, TypeError, ValueError):
+            kept.append(m)
+            continue
+        hosts = [s for lo, hi, s in spans if lo <= b and a <= hi]
+        if not hosts:
+            kept.append(m)
+            continue
+        for s in hosts:
+            for key in ("coarse_boxes", "frames", "observations", "bodies", "faces"):
+                got = m.get(key)
+                if isinstance(got, list) and got:
+                    s[key] = list(s.get(key) or []) + list(got)
+            if "detector" not in s["sources"]:
+                s["sources"] = list(s["sources"]) + ["detector"]
+            if m.get("character") and not s.get("character"):
+                s["character"] = m["character"]
+            s["severity"] = max(int(s.get("severity") or 1), int(m.get("severity") or 1))
+        inside = any(lo - slack_frames <= a and b <= hi + slack_frames for lo, hi, _s in spans)
+        if not inside:
+            # Marked, so a film whose decisions were made up front (plan.decide) can tell "the
+            # edge of a scene VidAngel already cuts" from "a detection nobody chose anything for".
+            m["vidangel"] = {"tags": [], "edge": True, "confirmed": False}
+            kept.append(m)
+    for _lo, _hi, s in spans:
+        if s.get("frames"):
+            s["frames"] = sorted({int(x) for x in s["frames"]})
+    return kept
+
+
+# ---- language: tag by tag ----------------------------------------------------------------------------
+def _would_mute(kinds, lx, tier):
+    """Does this tier mute ANY of the words a tag can mean? None (an unknown leaf) is treated as
+    yes: a word VidAngel marked and nobody can name is not one to wave through."""
+    if kinds is None:
+        return True
+    import lexicon
+    floors = lexicon.TIERS.get(tier) or lexicon.TIERS["PG"]
+    for base in kinds:
+        hit = lx.index.get(base)
+        if not hit:
+            continue
+        floor = floors.get(hit[0])
+        if floor is not None and hit[1] >= floor:
+            return True
+    return False
+
+
+def _kind_shape(kinds, lx):
+    """(label, severity, text) a card for an unheard tag opens with."""
+    best = None
+    for base in sorted(kinds or []):
+        hit = lx.index.get(base)
+        if hit and (best is None or hit[1] > best[1]):
+            best = hit
+    if best is None:
+        return "language", 3, ""
+    return best[0], int(best[1]), " / ".join(sorted(kinds))
+
+
+def unheard_rows(join, lx, tier):
+    """PURE. The assignment (slotfit.assign) plus the rows that found no word AND whose word this
+    tier would mute — the only ones worth hearing again or carding. (rows, unheard_indices)."""
+    if not lean(join):
+        return [], []
+    rows = slotfit.assign(join["tags"], join["events"], join["fit"])
+    return rows, [i for i, r in enumerate(rows)
+                  if not r["events"] and _would_mute(r["kinds"], lx, tier)]
+
+
+def rehear(rows, unheard, lx, hear, known=None, on_progress=None, abort=None, limit=REHEAR_MAX):
+    """Hear each unheard slot again, alone. `hear(lo_cs, hi_cs, n)` -> [word dicts] or None (the
+    test seam for asr.transcribe_window). A word of the tag's own kind, with a word's timing,
+    not on the window's first sample (that one is an artefact of the decoder) and not a word
+    already known at that instant, PINS the tag. One hearing per distinct slot, shared by every
+    tag in it. Returns {row index: word dict}; rows that still found nothing are simply absent."""
+    by_win = {}
+    for i in unheard:
+        by_win.setdefault(rows[i]["window"], []).append(i)
+    items = sorted(by_win.items())[:limit]
+    known = sorted(float(e["start"]) for e in (known or []))
+    out = {}
+    for n, ((lo, hi), idxs) in enumerate(items):
+        if abort is not None and abort.is_set():
+            break
+        lo_cs, hi_cs = max(0.0, lo * 100.0), hi * 100.0
+        try:
+            got = hear(lo_cs, hi_cs, n)
+        except Exception:  # noqa: BLE001 — one bad window must not cost the rest
+            got = None
+        if on_progress:
+            on_progress(n + 1, len(items))
+        used = set()
+        for i in idxs:
+            kinds = rows[i]["kinds"]
+            for k, w in enumerate(got or []):
+                if k in used or not isinstance(w, dict):
+                    continue
+                try:
+                    hit = lx.match(w.get("text"))
+                    a, b = float(w["start_cs"]), float(w["end_cs"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if not hit or (kinds is not None and hit[2] not in kinds):
+                    continue
+                if b - a > REHEAR_WORD_MAX_CS or a <= lo_cs + 1 or a > hi_cs:
+                    continue
+                j = bisect.bisect_left(known, a / 100.0 - 0.4)
+                if j < len(known) and known[j] <= a / 100.0 + 0.4:
+                    continue            # the word the full transcript already had, heard twice
+                used.add(k)
+                out[i] = dict(w, category=hit[0], severity=int(hit[1]), base=hit[2])
+                break
+    return out
+
+
+def join_language(join, moments, rate, lx, tier, rows=None, unheard=None, reheard=None):
+    """Mutates `moments` (the scan's own language moments gain the VidAngel tag that confirms
+    them) and returns (new raw moments, stats). Tag by tag:
+
+      pinned to a word that is already a card   -> that card is marked confirmed by VidAngel
+      pinned to a word this tier keeps          -> nothing: Adam's tier allows the word
+      heard again and found (`reheard`)         -> a precise new card, marked heard-again
+      still unheard, tier would mute its word   -> ONE slot-wide card per slot, marked unheard
+      unheard, tier keeps its word              -> nothing
+
+    Words the scan heard that VidAngel has no tag for are untouched: they stay ordinary cards, so
+    the join can only add coverage, never remove it."""
+    stats = {"tags": 0, "pinned": 0, "confirmed": 0, "kept_by_tier": 0, "reheard": 0,
+             "unheard": 0, "cards_added": 0}
+    if not lean(join):
+        return [], stats
+    if rows is None or unheard is None:
+        rows, unheard = unheard_rows(join, lx, tier)
+    stats["tags"] = len(rows)
+    lang = []
+    for m in moments or []:
+        if isinstance(m, dict) and m.get("category") == "language":
+            try:
+                lang.append((int(m["start_frame"]), int(m["end_frame"]), m))
+            except (KeyError, TypeError, ValueError):
+                continue
+    lang.sort(key=lambda r: (r[0], r[1]))
+    starts = [r[0] for r in lang]
+
+    def _moment_at(seconds):
+        fr = timing.seconds_to_frames(seconds, rate)
+        if fr is None:
+            return None
+        i = bisect.bisect_right(starts, int(fr) + 2)
+        for a, b, m in reversed(lang[max(0, i - 6):i]):
+            if a - 2 <= fr <= b + 2:
+                return m
+        return None
+
+    for r in rows:
+        if not r["events"]:
+            continue
+        stats["pinned"] += 1
+        carded = False
+        for e in r["events"]:
+            m = _moment_at(e["start"])
+            if m is None:
+                continue
+            carded = True
+            va = m.setdefault("vidangel", {"tags": [], "confirmed": True})
+            if r["tag_id"] not in va["tags"]:
+                va["tags"].append(r["tag_id"])
+            if "vidangel" not in (m.get("sources") or []):
+                m["sources"] = list(m.get("sources") or []) + ["vidangel"]
+        stats["confirmed" if carded else "kept_by_tier"] += 1
+
+    import moments as moments_mod
+    out = []
+    slots = {}
+    for i in unheard or []:
+        r = rows[i]
+        w = (reheard or {}).get(i)
+        if w is not None:
+            made = moments_mod.language_moments([(None, w, w["category"], w["severity"])], rate, [])
+            if made:
+                m = made[0]
+                m["sources"] = ["asr", "vidangel"]
+                m["vidangel"] = {"tags": [r["tag_id"]], "confirmed": True, "reheard": True}
+                m["note"] = "heard again inside the slot VidAngel marks"
+                out.append(m)
+                stats["reheard"] += 1
+                continue
+        slots.setdefault(r["window"], []).append(r)
+    for (lo, hi), group in sorted(slots.items()):
+        fa = timing.seconds_to_frames(max(0.0, lo), rate)
+        fb = timing.seconds_to_frames(hi, rate)
+        if fa is None or fb is None:
+            continue
+        kinds = set()
+        unknown = False
+        for r in group:
+            if r["kinds"] is None:
+                unknown = True
+            else:
+                kinds |= set(r["kinds"])
+        label, sev, text = _kind_shape(kinds, lx)
+        stats["unheard"] += len(group)
+        out.append({
+            "category": "language",
+            "label": label,
+            "start_frame": int(fa),
+            "end_frame": int(max(fb, fa + 1)),
+            "shot_id": None,
+            "severity": sev,
+            "confidence": 0.0,
+            "bucket": "review",
+            "sources": ["vidangel"],
+            "unheard": len(group),
+            "coarse_boxes": [],
+            "suggested_decision": "mute",
+            "text": text,
+            "frames": [],
+            "vidangel": {"tags": [r["tag_id"] for r in group], "confirmed": False, "slot": True},
+            "note": ("VidAngel marks %s here%s. It was not heard in this file%s, so the card "
+                     "covers the whole 6-second slot the timestamp can mean."
+                     % (("the word " + text) if text and not unknown else "a word",
+                        "" if len(group) == 1 else " (%d tags)" % len(group),
+                        ", even on a second listen" if reheard is not None else "")),
+        })
+    stats["cards_added"] = len(out)
+    return out, stats
+
+
+def timeline_rows(join, local_runtime, rows=None):
+    """PURE. One row per raw VidAngel tag — the timeline as DATA (the adjudication seam reads
+    it off the map): tag_id, category (the mapped one, or "unmapped"), leaf (the root title),
+    va_start/va_end in VidAngel seconds, local_start/local_end on the local clock (the slot the
+    tag can mean; None for an unmapped tag or a rejected fit), and for a word tag `word` and
+    `pinned` once the language join has run (`rows` = slotfit.assign's output). TOTAL."""
+    try:
+        lr = float(local_runtime)
+    except (TypeError, ValueError):
+        lr = None
+    fit_ok = bool(join) and not slotfit.rejects(join.get("fit"))
+    f, pad = _placing(join) if join else ({}, 0.0)
+    pinned = {}
+    for r in rows or []:
+        pinned[r.get("tag_id")] = r
+    out = []
+    for t in (join or {}).get("tags") or []:
+        if not isinstance(t, dict):
+            continue
+        try:
+            a, b = float(t.get("start", 0)), float(t.get("end", 0))
+        except (TypeError, ValueError):
+            continue
+        if b < a:
+            a, b = b, a
+        cat = t.get("mapped_to") or vidangel.UNMAPPED
+        row = {"tag_id": t.get("tag_id"), "category": cat,
+               "leaf": (t.get("leaf") or t.get("root") or "").strip() or None,
+               "va_start": round(a, 3), "va_end": round(b, 3),
+               "local_start": None, "local_end": None}
+        if cat != vidangel.UNMAPPED and fit_ok:
+            lo, hi = slotfit.slot_window(f, a, b, pad)
+            lo = max(0.0, lo)
+            if lr and lr > 0:
+                hi = min(lr, hi)
+            if hi >= lo:
+                row["local_start"], row["local_end"] = round(lo, 3), round(hi, 3)
+        r = pinned.get(t.get("tag_id"))
+        if r is not None and cat == "language":
+            row["pinned"] = bool(r["events"])
+            if r["events"]:
+                e = r["events"][0]
+                row["word"] = e.get("text") or e.get("base")
+                row["local_start"] = round(float(e["start"]), 3)
+                row["local_end"] = round(float(e.get("end") or e["start"]), 3)
+        out.append(row)
+    return out

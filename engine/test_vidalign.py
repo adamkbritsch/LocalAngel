@@ -1,23 +1,64 @@
 #!/usr/bin/python3
-"""Tests for engine/vidalign.py — V4 of docs/VIDANGEL.md ("seeds become review moments"):
-the path is the metadata source, the fit lands VidAngel tags on the local timeline, the scan's
-own findings are never seeded twice, and a dead chain degrades to scan-only without raising."""
+"""Tests for engine/vidalign.py — the VidAngel join, rebuilt 2026-12-27 around the version check
+(slotfit) and word-by-word assignment. No network: every fetch is a seam."""
+import random
 import unittest
 
-import align
+import lexicon
+import slotfit
 import timing
 import vidalign
 import vidangel
 
 RATE = "24000/1001"
-# The real queue.json path shape (Radarr layout): clean "Title (Year)" folder, noisy filename.
-DRIVE_PATH = ("/MediaVolume3/Movies/Drive (2011)/Drive (2011) {edition-Theatrical}"
-              " [2160p].mkv")
+DRIVE_PATH = ("/Media/Movies/Drive (2011)/Drive (2011) {edition-Theatrical} "
+              "[2160p UHD BluRay HEVC 10bit TrueHD 7.1 Atmos].mkv")
+LX = lexicon.Lexicon()
+LEAF_OF = {"fuck": 61, "shit": 63, "ass": 53, "hell": 62, "bitch": 55}
 
 
-def _tag(start, end, mapped_to="language", leaf="Profanity"):
-    return {"start": start, "end": end, "mapped_to": mapped_to, "leaf": leaf,
-            "tag_id": 7, "root": "language"}
+def _tag(start, end, mapped_to="language", leaf_id=61, tag_id=None, root=None):
+    return {"tag_id": tag_id if tag_id is not None else int(start * 10 + end), "leaf_id": leaf_id,
+            "leaf": "", "root": root or "", "mapped_to": mapped_to, "start": start, "end": end}
+
+
+def _events(n=80, runtime=6000.0, seed=3, bases=("fuck", "shit", "ass", "hell", "bitch")):
+    rnd = random.Random(seed)
+    out = []
+    for i in range(n):
+        t = rnd.uniform(60.0, runtime - 60.0)
+        b = rnd.choice(bases)
+        hit = LX.index[b]
+        out.append({"start": t, "end": t + 0.3, "base": b, "category": hit[0], "severity": hit[1],
+                    "index": i, "text": b})
+    return sorted(out, key=lambda e: e["start"])
+
+
+def _word_tags(events, offset_at):
+    out = []
+    for i, e in enumerate(events):
+        slot = int((e["start"] - offset_at(e["start"])) // 6) * 6
+        out.append(_tag(slot, slot, leaf_id=LEAF_OF[e["base"]], tag_id=1000 + i))
+    return out
+
+
+def _sm(duration=6000.0):
+    return {"media": {"rate": RATE, "duration_s": duration}}
+
+
+def _join(tags, events, duration=6000.0, sm=None):
+    timeline = {"tags": tags, "work": {"runtime": 6000}, "work_id": 7, "match_score": 0.9,
+                "match_reason": "slug"}
+    sm = sm if sm is not None else _sm(duration)
+    return vidalign.open_join(sm, DRIVE_PATH, events, fetch=lambda *a, **k: (timeline, None)), sm
+
+
+def _moment_for(e):
+    """The card pass1 would have made for a heard word (moments.language_moments' shape)."""
+    a = timing.seconds_to_frames(e["start"] - 0.08, RATE)
+    b = timing.seconds_to_frames(e["end"] + 0.12, RATE)
+    return {"category": "language", "label": e["category"], "start_frame": int(a),
+            "end_frame": int(max(b, a + 1)), "sources": ["asr"], "text": e["text"]}
 
 
 class TitleYearTests(unittest.TestCase):
@@ -34,7 +75,6 @@ class TitleYearTests(unittest.TestCase):
 
     def test_never_raises_on_nasty_component(self):
         self.assertEqual(vidalign.title_year_from_path("/x/((1999))").__len__(), 2)
-
 
 class MapTests(unittest.TestCase):
     def test_va_by_cat_drops_unmapped_and_garbage(self):
@@ -56,103 +96,6 @@ class MapTests(unittest.TestCase):
     def test_local_by_cat_bad_rate(self):
         self.assertEqual(vidalign.local_by_cat(
             [{"category": "x", "start_frame": 10, "end_frame": 20}], "abc"), {})
-
-
-class SeedTests(unittest.TestCase):
-    FIT = {"scale": 1.0, "offset": 10.0, "confidence": 0.8}
-
-    def _seed(self, tags, local_moments=None, runtime=1000.0, fit=None):
-        return vidalign.seed_moments(fit if fit is not None else self.FIT, tags,
-                                     local_moments or [], RATE, runtime)
-
-    def test_no_fit_or_bad_runtime(self):
-        self.assertEqual(self._seed([_tag(100, 105)], runtime=0), [])
-        self.assertEqual(self._seed([_tag(100, 105)], fit={"scale": None}), [])
-        self.assertEqual(self._seed([_tag(100, 105)], runtime="junk"), [])
-
-    def test_seed_shape_and_suggestions(self):
-        seeds = self._seed([_tag(100, 105, leaf="Hell")])
-        self.assertEqual(len(seeds), 1)
-        s = seeds[0]
-        lo = timing.seconds_to_frames(110 - vidalign.PAD_S, RATE)
-        hi = timing.seconds_to_frames(115 + vidalign.PAD_S, RATE)
-        self.assertEqual((s["start_frame"], s["end_frame"]), (lo, hi))
-        self.assertEqual(s["category"], "language")
-        self.assertEqual(s["label"], "Hell")
-        self.assertEqual(s["suggested_decision"], "mute")
-        self.assertEqual(s["bucket"], "review")
-        self.assertEqual(s["sources"], ["vidangel"])
-        self.assertEqual(s["confidence"], 0.8)
-        self.assertIn("Hell", s["note"])
-
-    def test_unmapped_tags_never_seed(self):
-        self.assertEqual(self._seed([_tag(100, 105, mapped_to=vidangel.UNMAPPED)]), [])
-
-    def test_scan_findings_are_not_seeded_twice(self):
-        # Local span 2400-2640 frames ~= 100.1-110.1 s.
-        local = [{"category": "language", "start_frame": 2400, "end_frame": 2640}]
-        # VA 120-125 -> mapped (130,135) + pad (129.5,135.5): clear of the local span, seeded.
-        self.assertEqual(len(self._seed([_tag(120, 125)], local)), 1)
-        # VA 90-95 -> mapped (100,105) + pad (99.5,105.5): overlaps the local span, skipped.
-        self.assertEqual(self._seed([_tag(90, 95)], local), [])
-
-    def test_overlap_is_per_category(self):
-        local = [{"category": "language", "start_frame": 2400, "end_frame": 2640}]
-        seeds = self._seed([_tag(85, 95, mapped_to="nudity", leaf="Full frontal")], local)
-        self.assertEqual([s["category"] for s in seeds], ["nudity"])
-
-    def test_duplicate_tags_merge_to_one_seed(self):
-        seeds = self._seed([_tag(100, 105), _tag(102, 108)])
-        self.assertEqual(len(seeds), 1)
-
-    def test_tag_past_the_end_is_dropped(self):
-        self.assertEqual(self._seed([_tag(5000, 5010)]), [])
-
-    def test_bad_entries_are_skipped(self):
-        self.assertEqual(self._seed(["junk", {"start": None, "end": 3}]), [])
-
-    def test_seed_is_pass1_raw_shape(self):
-        s = self._seed([_tag(100, 105)])[0]
-        for key in ("category", "label", "start_frame", "end_frame", "bucket",
-                    "sources", "note"):
-            self.assertIn(key, s)
-        # shaped by pass1's loop, so no id and no frames list here
-        self.assertNotIn("id", s)
-        self.assertNotIn("frames", s)
-
-
-class TimelineTests(unittest.TestCase):
-    """The timeline as data (2026-12-26): one row per raw tag, mapped or not, so an AI
-    reader sees everything VidAngel said — including the tags seeding skipped."""
-    FIT = {"scale": 1.0, "offset": 10.0, "confidence": 0.8}
-
-    def test_rows_map_each_tag(self):
-        rows = vidalign.timeline_rows(self.FIT, [_tag(100, 105)], 1000.0)
-        self.assertEqual(len(rows), 1)
-        r = rows[0]
-        self.assertEqual((r["category"], r["leaf"], r["tag_id"]), ("language", "Profanity", 7))
-        self.assertEqual((r["va_start"], r["va_end"]), (100.0, 105.0))
-        self.assertEqual((r["local_start"], r["local_end"]), (110.0, 115.0))
-
-    def test_unmapped_rows_stay_with_null_local(self):
-        rows = vidalign.timeline_rows(
-            self.FIT, [_tag(100, 105, mapped_to=vidangel.UNMAPPED)], 1000.0)
-        self.assertEqual(rows[0]["category"], vidangel.UNMAPPED)
-        self.assertEqual((rows[0]["local_start"], rows[0]["local_end"]), (None, None))
-
-    def test_no_scale_means_null_local_but_rows_survive(self):
-        rows = vidalign.timeline_rows({"scale": None}, [_tag(100, 105)], 1000.0)
-        self.assertEqual(len(rows), 1)
-        self.assertEqual((rows[0]["local_start"], rows[0]["local_end"]), (None, None))
-
-    def test_inverted_and_garbage_are_total(self):
-        self.assertEqual(vidalign.timeline_rows(None, None, None), [])
-        rows = vidalign.timeline_rows(self.FIT, ["junk", {"start": "x", "end": 5},
-                                                  _tag(200, 150)], 1000.0)
-        self.assertEqual(len(rows), 1)
-        # 200-150 arrives inverted; rows keep order, not raise.
-        self.assertEqual((rows[0]["va_start"], rows[0]["va_end"]), (150.0, 200.0))
-
 
 class RuntimeWarningTests(unittest.TestCase):
     """The cut check (2026-12-26, Adam importing a "Director's Cut" of Saw): a file whose length
@@ -178,212 +121,6 @@ class RuntimeWarningTests(unittest.TestCase):
                        (1000.0, -5), ("junk", 1000.0), (1000.0, "junk")):
             self.assertIsNone(vidalign.runtime_warning(lr, vr), "%s vs %s" % (lr, vr))
 
-
-class AttachTests(unittest.TestCase):
-    def _sm(self):
-        return {"media": {"rate": RATE, "duration_s": 1000.0}}
-
-    def test_no_title_is_scan_only(self):
-        calls = []
-
-        def fetch(*a, **k):
-            calls.append(a)
-            return {}, None
-
-        sm = self._sm()
-        self.assertEqual(vidalign.attach(sm, "/media/movie.mkv", [], fetch=fetch), [])
-        self.assertEqual(calls, [])  # never reaches the network
-        info = sm["vidangel"]
-        self.assertFalse(info["matched"])
-        self.assertIn("no title", info["reason"])
-
-    def test_dead_chain_degrades_with_reason(self):
-        sm = self._sm()
-        seeds = vidalign.attach(sm, DRIVE_PATH, [], fetch=lambda *a, **k: (None, "no work"))
-        self.assertEqual(seeds, [])
-        self.assertFalse(sm["vidangel"]["matched"])
-        self.assertEqual(sm["vidangel"]["reason"], "no work")
-
-    def test_raising_fetch_degrades_with_reason(self):
-        sm = self._sm()
-
-        def boom(*a, **k):
-            raise RuntimeError("api down")
-
-        seeds = vidalign.attach(sm, DRIVE_PATH, [], fetch=boom)
-        self.assertEqual(seeds, [])
-        self.assertIn("api down", sm["vidangel"]["reason"])
-
-    def test_happy_path_stores_fit_and_returns_seeds(self):
-        timeline = {
-            "work": {"runtime": 1006.0, "id": 1249},
-            "work_id": 1249, "tag_set_id": 40613, "match_score": 0.95,
-            "match_reason": "title+year",
-            "tags": [_tag(100, 105), _tag(300, 310, mapped_to="nudity", leaf="Rear"),
-                     _tag(500, 505, mapped_to=vidangel.UNMAPPED)],
-        }
-        sm = self._sm()
-        seeds = vidalign.attach(sm, DRIVE_PATH, [], fetch=lambda *a, **k: (timeline, None))
-        info = sm["vidangel"]
-        self.assertTrue(info["matched"])
-        self.assertEqual((info["title"], info["year"]), ("Drive", 2011))
-        self.assertEqual(info["match_score"], 0.95)
-        self.assertEqual(info["tags"], 3)
-        self.assertEqual(info["unmapped_tags"], 1)
-        # one row per raw tag, persisted on the map for the adjudication seam to read (2026-12-26)
-        rows = info["timeline"]
-        self.assertEqual(len(rows), 3)
-        self.assertEqual([r["category"] for r in rows], ["language", "nudity", vidangel.UNMAPPED])
-        self.assertIsNone(rows[2]["local_start"])
-        # the fit here is runtime-only (1000/1006), so the mapped rows land where map_span says
-        self.assertAlmostEqual(rows[0]["local_start"], 100.0 * 1000.0 / 1006.0, places=2)
-        self.assertLess(rows[0]["local_end"], rows[0]["local_start"] + 6)
-        self.assertEqual(info["seeded"], len(seeds))
-        self.assertEqual({s["category"] for s in seeds}, {"language", "nudity"})
-        # fit landed via runtime scale 1000/1006 and no anchors (no local moments):
-        # confidence 0, whole film unreliable — the seed spans still map by scale.
-        self.assertEqual(info["n_anchors"], 0)
-        self.assertEqual(info["confidence"], 0)
-        self.assertEqual(info["unreliable"], [0.0, 1000.0])
-        self.assertEqual(len(info["zones"]), 1)
-        limit = timing.seconds_to_frames(1000.0, RATE)
-        for seed in seeds:
-            self.assertGreaterEqual(seed["start_frame"], 0)
-            self.assertLessEqual(seed["end_frame"], limit)
-
-    def test_happy_path_anchors_and_skips_found_scenes(self):
-        # Local language span 100-110s (frames); VA tag 90-100s should pair and map onto it.
-        local = [{"category": "language", "start_frame": 2400, "end_frame": 2640}]
-        timeline = {"work": {"runtime": 1000.0}, "work_id": 1,
-                    "tags": [_tag(90, 100), _tag(700, 705)]}
-        sm = self._sm()
-        sm["media"]["duration_s"] = 1006.0
-        seeds = vidalign.attach(sm, DRIVE_PATH, local, fetch=lambda *a, **k: (timeline, None))
-        info = sm["vidangel"]
-        self.assertGreaterEqual(info["n_anchors"], 1)
-        # the 90-100s tag anchors onto the local 100-110s span: not seeded again
-        cats = [s["label"] for s in seeds]
-        self.assertEqual(cats, ["Profanity"])  # only the 700s tag survives
-        self.assertIsInstance(info["zones"], list)
-
-
-    def test_tv_path_routes_to_the_episode_chain(self):
-        # Visionary's split: the path decides which API a file is fetched from. The show's
-        # runtime is 0 (VidAngel does not fill it in); the EPISODE's runtime drives the fit.
-        got = []
-
-        def fetch_episode(*a, **k):
-            got.append(a)
-            return ({"work": {"runtime": 0, "id": 655396}, "work_id": 655396,
-                     "episode_runtime": 2940, "match_score": 0.75,
-                     "tags": [_tag(100, 105)]}, None)
-
-        def fetch(*a, **k):
-            got.append(("movie-chain", a))
-            return ({"work": {"runtime": 1006.0}}, None)
-
-        sm = self._sm()
-        seeds = vidalign.attach(
-            sm, "/Media/TV-Shows/Better Call Saul (2015)/Season 3/BSCS S03E07.mkv",
-            [], fetch=fetch, fetch_episode=fetch_episode)
-        info = sm["vidangel"]
-        self.assertTrue(info["matched"])
-        self.assertEqual((info["title"], info["year"]), ("Better Call Saul", 2015))
-        self.assertEqual((info["show"], info["season"], info["episode"]),
-                         ("Better Call Saul", 3, "S03E07"))
-        self.assertEqual(len(seeds), 1)  # the episode-runtime fit still seeds the tag
-        # The episode seam got the episode arguments; the movie chain never ran.
-        self.assertEqual(got, [("Better Call Saul", 2015, 3, "S03E07")])
-
-    def test_a_different_cut_rides_on_the_attached_record(self):
-        """The 1000 s file fitted onto a 6480 s (108 min) work is a theatrical cut on a
-        director's-cut timeline: attach() must say so, and pass1 must be able to print it."""
-        timeline = {"work": {"runtime": 6480.0}, "work_id": 5, "tags": []}
-        sm = self._sm()
-        vidalign.attach(sm, DRIVE_PATH, [], fetch=lambda *a, **k: (timeline, None))
-        w = sm["vidangel"]["runtime_warning"]
-        self.assertIsNotNone(w)
-        self.assertIn("shorter", w)
-        self.assertIn("108 min", w)
-
-    def test_the_fit_carries_no_runtime_at_all_falls_back_to_the_preview(self):
-        timeline = {"work": {"runtime": 0}, "preview": {"runtime": 6480.0},
-                    "work_id": 5, "tags": []}
-        sm = self._sm()
-        vidalign.attach(sm, DRIVE_PATH, [], fetch=lambda *a, **k: (timeline, None))
-        self.assertIn("shorter", sm["vidangel"]["runtime_warning"] or "")
-
-    def test_tv_season_without_episode_number_stops(self):
-        # "Season 2/one.mkv": the season is known, the episode is not — the episode chain
-        # cannot pick a timeline, so this degrades instead of guessing.
-        def fetch_episode(*a, **k):
-            raise AssertionError("must not reach the network")
-
-        sm = self._sm()
-        seeds = vidalign.attach(sm, "/Media/TV-Shows/Freaks and Geeks (1999)/Season 2/one.mkv",
-                                [], fetch_episode=fetch_episode)
-        self.assertEqual(seeds, [])
-        info = sm["vidangel"]
-        self.assertFalse(info["matched"])
-        self.assertEqual(info["reason"], "season known but episode number missing")
-
-
-class TotalsTests(unittest.TestCase):
-    def test_attach_survives_garbage_inputs(self):
-        sm = {}
-        self.assertEqual(vidalign.attach(sm, DRIVE_PATH, "junk",
-                                         fetch=lambda *a, **k: (None, "nope")), [])
-        self.assertIn("vidangel", sm)
-
-    def test_seed_moments_survives_garbage(self):
-        self.assertEqual(vidalign.seed_moments(None, None, None, None, None), [])
-        self.assertEqual(vidalign.seed_moments({}, [None], None, None, 10.0), [])
-
-
-class NudityWindowsTests(unittest.TestCase):
-    """The windows the detection worker runs on (2026-12-26, Saw): the full-timeline nudity pass
-    cost 3 h, and VidAngel's tags already say where the nudity is."""
-
-    def _timeline(self, tags, work_runtime=1000.0):
-        return {"work": {"runtime": work_runtime}, "tags": tags}
-
-    def _frames(self, *seconds):
-        return tuple(int(timing.seconds_to_frames(s, RATE)) for s in seconds)
-
-    def test_a_nudity_tag_becomes_its_padded_window(self):
-        wins = vidalign.nudity_windows(self._timeline([_tag(100, 105, mapped_to="nudity")]),
-                                       1000.0, RATE)
-        self.assertEqual(wins, [self._frames(99.5, 105.5)])
-
-    def test_a_tag_past_the_end_is_clamped(self):
-        wins = vidalign.nudity_windows(self._timeline([_tag(990, 1010, mapped_to="nudity")]),
-                                       1000.0, RATE)
-        self.assertTrue(wins)
-        self.assertLessEqual(wins[0][1], int(timing.seconds_to_frames(1000.0, RATE)))
-
-    def test_overlapping_tags_merge_to_one_window(self):
-        tags = [_tag(100, 105, mapped_to="nudity"), _tag(102, 108, mapped_to="nudity")]
-        wins = vidalign.nudity_windows(self._timeline(tags), 1000.0, RATE)
-        self.assertEqual(wins, [self._frames(99.5, 108.5)])
-
-    def test_episode_runtime_is_the_fallback(self):
-        tl = {"work": {"runtime": 0}, "episode_runtime": 1000.0,
-              "tags": [_tag(100, 105, mapped_to="nudity")]}
-        self.assertEqual(vidalign.nudity_windows(tl, 1000.0, RATE), [self._frames(99.5, 105.5)])
-
-    def test_garbage_degrades_to_no_windows(self):
-        tag = _tag(100, 105, mapped_to="nudity")
-        self.assertEqual(vidalign.nudity_windows(None, None, None), [])
-        self.assertEqual(vidalign.nudity_windows({"tags": [tag]}, 1000.0, RATE), [])
-        # no nudity at all: a language-only timeline seeds nothing here
-        self.assertEqual(vidalign.nudity_windows(self._timeline([_tag(100, 105)]), 1000.0, RATE), [])
-        for bad in ("junk", 0, -5, None):
-            self.assertEqual(vidalign.nudity_windows(self._timeline([tag], work_runtime=bad),
-                                                     1000.0, RATE), [])
-            self.assertEqual(vidalign.nudity_windows(self._timeline([tag]), bad, RATE), [])
-        self.assertEqual(vidalign.nudity_windows(self._timeline([tag]), 1000.0, "abc"), [])
-
-
 class ResidualFramesTests(unittest.TestCase):
     """The sample frames around each window that the local AI must look at to confirm nothing is
     still visible after the cut (2026-12-26, Saw)."""
@@ -408,39 +145,351 @@ class ResidualFramesTests(unittest.TestCase):
         self.assertEqual(vidalign.residual_frames([("x", "y")], [(1, 2)]), [])
         self.assertEqual(vidalign.residual_frames([(100, None)], [(50, 150)]), [])
 
+class OpenJoinTests(unittest.TestCase):
+    def test_no_title_is_scan_only(self):
+        sm = _sm()
+        called = []
+        j = vidalign.open_join(sm, "/media/movie.mkv", [], fetch=lambda *a, **k: called.append(1))
+        self.assertIsNone(j)
+        self.assertEqual(called, [])
+        self.assertFalse(sm["vidangel"]["matched"])
+        self.assertIn("no title", sm["vidangel"]["reason"])
 
-class VaAuthorityTests(unittest.TestCase):
-    """va_authority (2026-12-26, Saw): the local nudity detection proved unreliable, so VidAngel's
-    timestamps become the only source of cuts — a local finding overlapping them must not suppress
-    the seed. Non-nudity categories keep yielding to local findings."""
+    def test_dead_chain_and_raising_fetch_degrade_with_a_reason(self):
+        sm = _sm()
+        self.assertIsNone(vidalign.open_join(sm, DRIVE_PATH, [],
+                                             fetch=lambda *a, **k: (None, "no work")))
+        self.assertEqual(sm["vidangel"]["reason"], "no work")
 
-    FIT = {"scale": 1.0, "offset": 10.0, "confidence": 0.8}
-    # 2400-2640 frames at 24000/1001 is 100.1-110.1 s; VA (90,95) maps to local (100,105) — overlap.
-    LOCAL_NUDITY = [{"category": "nudity", "start_frame": 2400, "end_frame": 2640}]
+        def boom(*a, **k):
+            raise RuntimeError("socket")
+        self.assertIsNone(vidalign.open_join(sm, DRIVE_PATH, [], fetch=boom))
+        self.assertIn("socket", sm["vidangel"]["reason"])
 
-    def _seeds(self, tags, **kw):
-        return vidalign.seed_moments(self.FIT, tags, self.LOCAL_NUDITY, RATE, 1000.0, **kw)
+    def test_the_same_cut_is_recorded_as_fitting(self):
+        ev = _events()
+        j, sm = _join(_word_tags(ev, lambda t: 9.5), ev)
+        va = sm["vidangel"]
+        self.assertTrue(va["matched"])
+        self.assertEqual(va["verdict"], "fits")
+        self.assertEqual(va["scale"], 1.0)
+        self.assertAlmostEqual(va["offset"], 9.5, delta=1.0)
+        self.assertEqual(va["zones"], [])
+        self.assertEqual(len(va["timeline"]), len(ev))
+        self.assertIsNone(vidalign.rejection(j))
+        self.assertTrue(vidalign.lean(j))
 
-    def test_authority_seeds_over_a_local_finding_that_said_nothing(self):
-        tags = [_tag(90, 95, mapped_to="nudity")]
-        self.assertEqual(self._seeds(tags), [], "without authority the overlap suppresses the seed")
-        seeds = self._seeds(tags, va_authority=True)
-        self.assertEqual(len(seeds), 1)
-        self.assertEqual(seeds[0]["sources"], ["vidangel"])
+    def test_a_different_cut_is_rejected_in_plain_words(self):
+        """Adam, 2026-12-27: reject the file when it cannot match VidAngel's version."""
+        ev = _events(n=160, seed=11)
+        j, sm = _join(_word_tags(ev, lambda t: 2.0 if t < 2000 else 20.0), ev)
+        self.assertEqual(sm["vidangel"]["verdict"], "different_cut")
+        msg = vidalign.rejection(j)
+        self.assertTrue(msg.startswith("Wrong version for VidAngel"))
+        self.assertIn("different cut", msg)
+        self.assertIn("Drive (2011)", msg)
+        self.assertFalse(vidalign.lean(j))
+        # Nothing may be placed through a rejected fit.
+        self.assertEqual(vidalign.visual_spans(j, 6000.0), [])
+        self.assertEqual(vidalign.visual_seeds(j, RATE, 6000.0), [])
+        self.assertTrue(all(r["local_start"] is None for r in sm["vidangel"]["timeline"]))
 
-    def test_authority_does_not_leak_to_other_categories(self):
-        # the overlap skip is per-category: a language tag over a local LANGUAGE finding keeps
-        # yielding to it even with va_authority on
-        langs = [{"category": "language", "start_frame": 2400, "end_frame": 2640}]
-        seeds = vidalign.seed_moments(self.FIT, [_tag(90, 95)], langs, RATE, 1000.0,
-                                      va_authority=True)
-        self.assertEqual(seeds, [])
+    def test_a_film_too_clean_to_check_is_unverified_not_rejected(self):
+        ev = _events(n=2)
+        j, sm = _join(_word_tags(ev, lambda t: 0.0) + [_tag(600, 630, "violence", 15)], ev)
+        self.assertEqual(sm["vidangel"]["verdict"], "unverified")
+        self.assertIsNone(vidalign.rejection(j))
+        self.assertFalse(vidalign.lean(j))          # every local detector stays on
+        self.assertEqual(len(sm["vidangel"]["zones"]), 1)
 
-    def test_overlapping_authority_tags_still_merge(self):
-        # the va_spans overlap check runs BEFORE the authority exemption: two nudity tags mapping
-        # to overlapping spans are one moment, not two
-        tags = [_tag(90, 95, mapped_to="nudity"), _tag(93, 98, mapped_to="nudity")]
-        self.assertEqual(len(self._seeds(tags, va_authority=True)), 1)
+    def test_a_file_with_no_transcript_cannot_be_called_the_wrong_version(self):
+        """A failed transcription leaves almost nothing to line up (a few subtitle words at
+        most); that is not evidence of a wrong cut."""
+        ev = _events(n=120, seed=21)
+        other = _events(n=120, seed=22)                 # another film's words entirely
+        timeline = {"tags": _word_tags(other, lambda t: 0.0), "work": {"runtime": 6000}}
+        fetch = lambda *a, **k: (dict(timeline), None)
+        sm = _sm()
+        j = vidalign.open_join(sm, DRIVE_PATH, ev, fetch=fetch)
+        self.assertIsNotNone(vidalign.rejection(j))                 # a transcript that fits nothing
+        j = vidalign.open_join(sm, DRIVE_PATH, ev, fetch=fetch, checkable=False)
+        self.assertIsNone(vidalign.rejection(j))                    # ... unless there was none
+        self.assertEqual(sm["vidangel"]["verdict"], "unverified")
+        self.assertFalse(vidalign.lean(j))
+        self.assertEqual(vidalign.open_join(sm, DRIVE_PATH, [], fetch=fetch)["fit"]["verdict"],
+                         "unverified")                              # nothing heard at all
+
+    def test_tv_paths_route_to_the_episode_chain(self):
+        seen = {}
+
+        def ep(title, year, season, episode, **kw):
+            seen.update(title=title, season=season, episode=episode)
+            return {"tags": [], "episode_runtime": 2900}, None
+
+        sm = _sm(2900.0)
+        vidalign.open_join(sm, "/Media/TV-Shows/Mad Men (2007)/Season 01/"
+                               "Mad Men (2007) - S01E01 - Smoke Gets in Your Eyes.mkv", [],
+                           fetch=lambda *a, **k: self.fail("movie chain used"), fetch_episode=ep)
+        self.assertEqual((seen["title"], seen["season"], seen["episode"]), ("Mad Men", 1, "S01E01"))
+        self.assertTrue(sm["vidangel"]["matched"])
+
+    def test_garbage_is_total(self):
+        self.assertIsNone(vidalign.open_join(None, None, None, fetch=lambda *a, **k: (None, None)))
+        j = vidalign.open_join({}, DRIVE_PATH, "junk",
+                               fetch=lambda *a, **k: ({"tags": ["x", None, {"start": "q"}]}, None))
+        self.assertEqual(j["fit"]["verdict"], "unverified")
+        self.assertEqual(vidalign.visual_spans(j, "abc"), [])
+        self.assertEqual(vidalign.timeline_rows(None, None), [])
+
+
+class VisualTests(unittest.TestCase):
+    def setUp(self):
+        self.ev = _events()
+        self.words = _word_tags(self.ev, lambda t: 10.0)
+
+    def test_a_scene_covers_every_slot_its_timestamps_can_mean(self):
+        """A tag 600-612 starts somewhere in [600, 606) and ends somewhere in [612, 618): on a
+        file 10 s late that is 610..628, plus slack. The first join cut 609.5..622.5 and missed
+        up to five and a half seconds of the scene."""
+        j, _sm_ = _join(self.words + [_tag(600, 612, "nudity", 46, root="Nudity & Immodesty")],
+                        self.ev)
+        (sp,) = vidalign.visual_spans(j, 6000.0)
+        off = j["fit"]["offset"]
+        self.assertAlmostEqual(sp["lo"], 600 + off - vidalign.PAD_S, places=3)
+        self.assertAlmostEqual(sp["hi"], 618 + off + vidalign.PAD_S, places=3)
+        (seed,) = vidalign.visual_seeds(j, RATE, 6000.0)
+        self.assertEqual((seed["category"], seed["suggested_decision"]), ("nudity", "cut"))
+        self.assertEqual(seed["label"], "Nudity & Immodesty")
+        self.assertEqual(seed["sources"], ["vidangel"])
+        self.assertTrue(seed["vidangel"]["confirmed"])
+        self.assertNotIn("id", seed)
+
+    def test_scenes_merge_within_a_category_and_never_across(self):
+        """The first join kept ONE list of seeded spans for every category, so a nudity tag that
+        overlapped a violence tag was silently never seeded."""
+        j, _s = _join(self.words + [_tag(600, 612, "nudity", 46), _tag(612, 624, "nudity", 46),
+                                    _tag(606, 606, "violence", 15)], self.ev)
+        spans = vidalign.visual_spans(j, 6000.0)
+        self.assertEqual(sorted(s["category"] for s in spans), ["nudity", "violence"])
+        nud = [s for s in spans if s["category"] == "nudity"][0]
+        self.assertEqual(len(nud["tags"]), 2)
+
+    def test_two_vidangel_headings_stay_two_scenes_even_where_they_overlap(self):
+        """Each heading is its own choice in the plan made before the scan."""
+        j, _s = _join(self.words + [_tag(600, 612, "nudity", 46, root="Sex"),
+                                    _tag(606, 618, "nudity", 47, root="Nudity & Immodesty")],
+                      self.ev)
+        seeds = vidalign.visual_seeds(j, RATE, 6000.0)
+        self.assertEqual(sorted(s["label"] for s in seeds), ["Nudity & Immodesty", "Sex"])
+
+    def test_an_unverified_film_places_scenes_wide_and_says_so(self):
+        ev = _events(n=2)
+        j, _s = _join(_word_tags(ev, lambda t: 0.0) + [_tag(600, 612, "violence", 15)], ev)
+        (sp,) = vidalign.visual_spans(j, 6000.0)
+        self.assertLessEqual(sp["lo"], 600 - vidalign.UNVERIFIED_PAD_S + 0.01)
+        self.assertGreaterEqual(sp["hi"], 618 + vidalign.UNVERIFIED_PAD_S - 0.01)
+        (seed,) = vidalign.visual_seeds(j, RATE, 6000.0)
+        self.assertFalse(seed["vidangel"]["confirmed"])
+        self.assertIn("NOT confirmed", seed["note"])
+
+    def test_a_scene_past_the_end_is_clamped_or_dropped(self):
+        j, _s = _join(self.words + [_tag(5980, 5990, "violence", 15),
+                                    _tag(7000, 7010, "violence", 15)], self.ev)
+        spans = vidalign.visual_spans(j, 6000.0)
+        self.assertEqual(len(spans), 1)
+        self.assertEqual(spans[0]["hi"], 6000.0)
+
+    def test_frame_windows_snap_outward_to_the_stride_and_merge(self):
+        wins = vidalign.frame_windows([(10.0, 20.0), (20.2, 30.0), (100.0, 101.0)], RATE,
+                                      total_frames=3000, margin_s=0.5, snap=12)
+        self.assertEqual(len(wins), 2)
+        for lo, hi in wins:
+            self.assertEqual(lo % 12, 0)
+        self.assertLessEqual(wins[0][0], timing.seconds_to_frames(9.5, RATE))
+        self.assertGreaterEqual(wins[0][1], timing.seconds_to_frames(30.5, RATE))
+        self.assertLessEqual(wins[-1][1], 2999)
+        self.assertEqual(vidalign.frame_windows([(1, 2)], "abc"), [])
+        self.assertEqual(vidalign.frame_windows(None, RATE), [])
+
+
+class AbsorbTests(unittest.TestCase):
+    def _seed(self, a, b, cat="nudity"):
+        return {"category": cat, "start_frame": a, "end_frame": b, "sources": ["vidangel"],
+                "coarse_boxes": [], "severity": 1}
+
+    def _det(self, a, b, cat="nudity"):
+        return {"category": cat, "start_frame": a, "end_frame": b, "sources": ["detector"],
+                "coarse_boxes": [[0.1, 0.1, 0.2, 0.2]], "frames": [a, b - 12], "severity": 3,
+                "observations": [[a, 0.1, 0.1, 0.2, 0.2]]}
+
+    def test_a_detection_inside_a_scene_becomes_its_boxes(self):
+        """The first join DROPPED these: 41 nudity moments on Pulp Fiction, none kept, every
+        VidAngel nudity card boxless."""
+        seed = self._seed(1000, 2000)
+        kept = vidalign.absorb_detections([seed], [self._det(1200, 1300), self._det(1500, 1560)])
+        self.assertEqual(kept, [])
+        self.assertEqual(len(seed["coarse_boxes"]), 2)
+        self.assertEqual(seed["frames"], [1200, 1288, 1500, 1548])
+        self.assertEqual(seed["sources"], ["vidangel", "detector"])
+        self.assertEqual(seed["severity"], 3)
+        self.assertEqual(len(seed["observations"]), 2)
+
+    def test_a_detection_reaching_outside_stays_a_card_and_still_lends_its_boxes(self):
+        seed = self._seed(1000, 2000)
+        out = self._det(1900, 2400)
+        kept = vidalign.absorb_detections([seed], [out])
+        self.assertEqual(kept, [out])
+        self.assertEqual(len(seed["coarse_boxes"]), 1)
+
+    def test_an_edge_detection_is_marked_so_a_plan_can_tell_it_from_an_unchosen_one(self):
+        seed = self._seed(1000, 2000)
+        out, far = self._det(1900, 2400), self._det(5000, 5100)
+        vidalign.absorb_detections([seed], [out, far])
+        self.assertTrue(out["vidangel"]["edge"])
+        self.assertNotIn("vidangel", far)
+
+    def test_other_categories_and_far_detections_are_untouched(self):
+        seed = self._seed(1000, 2000)
+        far, viol = self._det(5000, 5100), self._det(1200, 1300, cat="violence")
+        self.assertEqual(vidalign.absorb_detections([seed], [far, viol]), [far, viol])
+        self.assertEqual(seed["coarse_boxes"], [])
+        vseed = self._seed(1000, 2000, cat="violence")
+        d = self._det(1200, 1300)
+        self.assertEqual(vidalign.absorb_detections([vseed], [d]), [d])
+
+    def test_garbage_is_total(self):
+        self.assertEqual(vidalign.absorb_detections(None, None), [])
+        self.assertEqual(vidalign.absorb_detections([None], ["x", {}]), ["x", {}])
+
+
+class LanguageJoinTests(unittest.TestCase):
+    def setUp(self):
+        self.ev = _events(n=90, seed=5)
+        self.tags = _word_tags(self.ev, lambda t: 9.5)
+
+    def _cards(self, tier="PG"):
+        """What the scan itself cards at a tier: every heard word the tier mutes."""
+        floors = lexicon.TIERS[tier]
+        return [_moment_for(e) for e in self.ev if e["severity"] >= floors[e["category"]]]
+
+    def test_heard_words_are_confirmed_and_nothing_new_is_carded(self):
+        j, _s = _join(self.tags, self.ev)
+        cards = self._cards()
+        new, st = vidalign.join_language(j, cards, RATE, LX, "PG")
+        self.assertEqual(new, [])
+        self.assertEqual(st["tags"], len(self.tags))
+        self.assertGreaterEqual(st["pinned"], 0.95 * len(self.tags))
+        confirmed = [c for c in cards if c.get("vidangel")]
+        self.assertGreaterEqual(len(confirmed), 0.95 * len(cards))
+        self.assertIn("vidangel", confirmed[0]["sources"])
+        self.assertTrue(confirmed[0]["vidangel"]["confirmed"])
+
+    def test_a_word_the_tier_keeps_makes_no_card(self):
+        """ "hell" is severity 1 and PG mutes profanity from 2: VidAngel tagging it changes
+        nothing. The first join opened a mute card for every one of them."""
+        j, _s = _join(self.tags, self.ev)
+        new, st = vidalign.join_language(j, self._cards(), RATE, LX, "PG")
+        hells = sum(1 for e in self.ev if e["base"] == "hell")
+        self.assertGreater(hells, 0)
+        self.assertGreaterEqual(st["kept_by_tier"], hells - 1)
+        self.assertEqual(st["cards_added"], 0)
+
+    def test_an_unheard_word_becomes_one_slot_card(self):
+        missing = [e for e in self.ev if e["base"] == "fuck"][:2]
+        heard = [e for e in self.ev if e not in missing]
+        j, _s = _join(self.tags, heard)
+        cards = [_moment_for(e) for e in heard if e["base"] != "hell"]
+        new, st = vidalign.join_language(j, cards, RATE, LX, "PG")
+        self.assertEqual(len(new), 2)
+        c = new[0]
+        self.assertEqual((c["category"], c["suggested_decision"]), ("language", "mute"))
+        self.assertEqual(c["sources"], ["vidangel"])
+        self.assertEqual(c["text"], "fuck")
+        self.assertTrue(c["vidangel"]["slot"])
+        self.assertFalse(c["vidangel"]["confirmed"])
+        secs = (c["end_frame"] - c["start_frame"]) / 23.976
+        self.assertTrue(6.5 < secs < 7.6, secs)                 # the slot plus slack, no more
+        lo = timing.frames_to_seconds(c["start_frame"], RATE)
+        hi = timing.frames_to_seconds(c["end_frame"], RATE)
+        self.assertTrue(any(lo <= m["start"] <= hi for m in missing))
+        self.assertNotIn("second listen", c["note"])
+
+    def test_an_unheard_word_the_tier_keeps_makes_no_card(self):
+        missing = [e for e in self.ev if e["base"] == "hell"][:1]
+        heard = [e for e in self.ev if e not in missing]
+        j, _s = _join(self.tags, heard)
+        new, _st = vidalign.join_language(j, [], RATE, LX, "PG")
+        self.assertEqual(new, [])
+
+    def test_a_second_listen_pins_the_word_instead_of_the_slot(self):
+        missing = [e for e in self.ev if e["base"] == "shit"][:1]
+        heard = [e for e in self.ev if e not in missing]
+        j, _s = _join(self.tags, heard)
+        rows, unheard = vidalign.unheard_rows(j, LX, "PG")
+        self.assertEqual(len(unheard), 1)
+        calls = []
+
+        def hear(lo_cs, hi_cs, n):
+            calls.append((lo_cs, hi_cs))
+            t = missing[0]["start"] * 100
+            return [{"text": "well", "start_cs": lo_cs, "end_cs": lo_cs + 20, "prob": 0.9},
+                    {"text": "Shit!", "start_cs": t, "end_cs": t + 30, "prob": 0.8}]
+
+        got = vidalign.rehear(rows, unheard, LX, hear, known=heard)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(list(got), unheard)
+        new, st = vidalign.join_language(j, [], RATE, LX, "PG", rows, unheard, got)
+        self.assertEqual(st["reheard"], 1)
+        (c,) = new
+        self.assertTrue(c["vidangel"]["reheard"])
+        self.assertEqual(c["sources"], ["asr", "vidangel"])
+        self.assertLess(c["end_frame"] - c["start_frame"], 24)   # a word, not a slot
+
+    def test_a_second_listen_ignores_the_wrong_word_a_known_word_and_the_first_sample(self):
+        missing = [e for e in self.ev if e["base"] == "shit"][:1]
+        heard = [e for e in self.ev if e not in missing]
+        j, _s = _join(self.tags, heard)
+        rows, unheard = vidalign.unheard_rows(j, LX, "PG")
+        lo, hi = rows[unheard[0]]["window"]
+        near = [e for e in heard if lo <= e["start"] <= hi]
+
+        def hear(lo_cs, hi_cs, n):
+            out = [{"text": "shit", "start_cs": lo_cs, "end_cs": lo_cs + 20},      # first sample
+                   {"text": "bitch", "start_cs": lo_cs + 100, "end_cs": lo_cs + 130},  # wrong word
+                   {"text": "shit", "start_cs": lo_cs + 200, "end_cs": lo_cs + 900}]   # no timing
+            out += [{"text": e["text"], "start_cs": e["start"] * 100, "end_cs": e["end"] * 100}
+                    for e in near]
+            return out
+
+        self.assertEqual(vidalign.rehear(rows, unheard, LX, hear, known=heard), {})
+        self.assertEqual(vidalign.rehear(rows, unheard, LX, lambda *a: None), {})
+        boom = lambda *a: (_ for _ in ()).throw(OSError("whisper"))
+        self.assertEqual(vidalign.rehear(rows, unheard, LX, boom), {})
+
+    def test_an_unverified_or_rejected_join_touches_nothing(self):
+        ev = _events(n=2)
+        j, _s = _join(_word_tags(ev, lambda t: 0.0), ev)
+        cards = [_moment_for(e) for e in ev]
+        new, st = vidalign.join_language(j, cards, RATE, LX, "PG")
+        self.assertEqual((new, st["tags"]), ([], 0))
+        self.assertFalse(any(c.get("vidangel") for c in cards))
+        self.assertEqual(vidalign.join_language(None, None, RATE, LX, "PG")[0], [])
+
+    def test_timeline_rows_say_which_word_each_tag_is(self):
+        j, sm = _join(self.tags + [_tag(600, 612, "nudity", 46), _tag(50, 60, "unmapped", 13)],
+                      self.ev)
+        rows, _u = vidalign.unheard_rows(j, LX, "PG")
+        out = vidalign.timeline_rows(j, 6000.0, rows)
+        self.assertEqual(len(out), len(self.tags) + 2)
+        word = [r for r in out if r["category"] == "language"][0]
+        self.assertTrue(word["pinned"])
+        self.assertIn(word["word"], LEAF_OF)
+        self.assertLess(word["local_end"] - word["local_start"], 1.0)
+        nud = [r for r in out if r["category"] == "nudity"][0]
+        self.assertAlmostEqual(nud["local_end"] - nud["local_start"], 18 + 2 * vidalign.PAD_S,
+                               places=2)
+        unm = [r for r in out if r["category"] == "unmapped"][0]
+        self.assertIsNone(unm["local_start"])
 
 
 if __name__ == "__main__":
