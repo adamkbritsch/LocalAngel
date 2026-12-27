@@ -586,8 +586,10 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         detect_windows = vidalign.frame_windows(nud, rate, total_frames, margin_s=DETECT_MARGIN_S,
                                                 snap=stride) or None
         if planned:
-            detect_why = ("not needed: the decisions were made before the scan, and a scene that "
-                          "is cut needs no boxes")
+            # Nothing is cut and nothing is boxed (user-dictated 2026-12-27): the step said "a
+            # scene that is cut needs no boxes" on the film's page long after both were gone.
+            detect_why = ("not needed: the decisions were made before the scan, and a black "
+                          "screen covers the whole picture")
         elif not detect_windows:
             detect_why = "not needed: VidAngel marks no nudity in this film"
     want_detect = not skip_detect and detect_why is None

@@ -209,6 +209,53 @@ def cut_mute_spans(moments, kept, total_frames, rate):
     return out
 
 
+# THE KEYFRAME INDEX IS KEPT (live-caught 2026-12-27). Finding where a 44 GB film can be joined
+# without re-encoding reads the whole file: 6 minutes on Drive (2011), at one core, before the
+# first segment. A render that is run again (a refused gate, a restart) asked the same question
+# of the same bytes every time. The answer depends on nothing but the file and the three numbers
+# that turn a timestamp into a frame, so it is saved beside the segments under exactly those.
+KEYFRAMES_NAME = "keyframes.json"
+
+
+def keyframes_identity(sm, rate, time_base, start_time):
+    """PURE. What a saved keyframe index belongs to. The fingerprint is the file (its size and a
+    hash of its bytes); the rest is how its timestamps were read."""
+    return {"fingerprint": str(sm.get("fingerprint") or ""), "rate": str(rate),
+            "time_base": str(time_base), "start_time": str(start_time)}
+
+
+def load_keyframes(path, identity):
+    """The saved index for exactly this file, or None. Unreadable, for another file, empty, or
+    not a list of frame numbers is None: scanning again is only slow, while a wrong index would
+    join the picture at a frame that is not a keyframe."""
+    try:
+        with open(path) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(d, dict) or not identity.get("fingerprint") or d.get("identity") != identity:
+        return None
+    kf = d.get("keyframes")
+    if not isinstance(kf, list) or not kf:
+        return None
+    if any(type(k) is not int or k < 0 for k in kf):
+        return None
+    return kf
+
+
+def save_keyframes(path, identity, kf):
+    """Atomic. A failure to save costs the next render its six minutes and nothing else."""
+    if not kf or not identity.get("fingerprint"):
+        return False
+    try:
+        with open(path + ".part", "w") as f:
+            json.dump({"identity": identity, "keyframes": list(kf)}, f)
+        os.replace(path + ".part", path)
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
 def track_for(moment, rate=None, stride=None):
     """PURE. One approved picture moment -> the WHOLE SCREEN for its span.
 
@@ -797,6 +844,14 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             _say("audio: WARNING chosen track %d is tagged '%s', not English — the language filter "
                  "reads an English lexicon" % (_aidx, lang))
 
+    # THE STEP IS RUNNING FROM HERE (live-caught 2026-12-27). It was first marked at the first
+    # segment, after the Dolby Vision data and a keyframe index of the whole file had been read:
+    # on Drive (2011) that was five minutes of "Rendering" above a step still shown as pending,
+    # with no child process doing anything a person would call rendering. It reads as a hang.
+    # The step is begun again at the first segment, so its clock and ETA are the segments' own.
+    progress.step("render")
+    progress.note("reading the film's Dolby Vision data")
+
     # --- RPU ---------------------------------------------------------------------------------
     #
     # SKIPPED ENTIRELY ON AN HDR10 SOURCE. A library is not uniformly Dolby Vision, and the renderer
@@ -906,6 +961,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                 (" — NOT ALL DRAWN: %s" % cap_why) if cap_why else ""))
 
     # --- segments ----------------------------------------------------------------------------
+    progress.note("finding where the picture can be joined without re-encoding")
     # Re-derived from the CACHED scores, not re-detected: the whole storage layout
     # exists so a threshold change never re-runs anything.
     cut_frames = shots_mod.shot_cuts([(f, s) for f, s in (sm.get("cuts") or [])])
@@ -922,12 +978,19 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         kf = []
         copied = cutlist.plan_copied_frames(plan)
     else:
-        kf = probe.keyframes(source, rate, sm["media"].get("time_base") or "1/1000",
-                             vs.get("start_time") or 0) if allow_copy else []
+        kf_path = os.path.join(out_dir, KEYFRAMES_NAME)
+        kf_id = keyframes_identity(sm, rate, sm["media"].get("time_base") or "1/1000",
+                                   vs.get("start_time") or 0)
+        kf = (load_keyframes(kf_path, kf_id) if allow_copy else None) or []
+        kf_kept = bool(kf)
+        if allow_copy and not kf:
+            kf = probe.keyframes(source, rate, kf_id["time_base"], vs.get("start_time") or 0)
+            save_keyframes(kf_path, kf_id, kf)
         spans = mask_spans(track_list)
         plan = plan_render(spans, kf, cut_frames, total_frames, rate, seg_seconds, allow_copy)
         copied = copy_frames_planned(plan)
-        _say("keyframes: %d found in %.0fs" % (len(kf), time.time() - t0))
+        _say("keyframes: %d %s" % (len(kf), "kept from an earlier render of this file" if kf_kept
+                                   else "found in %.0fs" % (time.time() - t0)))
     report["stages"]["plan"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1), "keyframes": len(kf),
                                 "segments": len(plan), "copy_frames": copied,
                                 "encode_frames": (out_frames if is_cut else total_frames) - copied}

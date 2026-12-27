@@ -44,6 +44,57 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual([m["id"] for m in pass2.approved_mutes(sm)], ["a"])
 
 
+class KeyframeIndexTests(unittest.TestCase):
+    """The keyframe index is kept beside the segments (2026-12-27: six minutes of reading a
+    44 GB file, asked again at every re-render of the same bytes)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.path = os.path.join(self.tmp, pass2.KEYFRAMES_NAME)
+        self.sm = {"fingerprint": "47400494055-98d3"}
+        self.id = pass2.keyframes_identity(self.sm, "24000/1001", "1/1000", 0)
+
+    def test_what_was_saved_is_read_back_for_the_same_file(self):
+        self.assertTrue(pass2.save_keyframes(self.path, self.id, [0, 24, 250, 9001]))
+        self.assertEqual(pass2.load_keyframes(self.path, self.id), [0, 24, 250, 9001])
+        self.assertFalse(os.path.exists(self.path + ".part"))
+
+    def test_another_file_or_another_clock_does_not_get_it(self):
+        pass2.save_keyframes(self.path, self.id, [0, 24])
+        for sm, rate, tb, start in (({"fingerprint": "1-other"}, "24000/1001", "1/1000", 0),
+                                    (self.sm, "25/1", "1/1000", 0),
+                                    (self.sm, "24000/1001", "1/90000", 0),
+                                    (self.sm, "24000/1001", "1/1000", 42)):
+            other = pass2.keyframes_identity(sm, rate, tb, start)
+            self.assertIsNone(pass2.load_keyframes(self.path, other), other)
+
+    def test_a_file_with_no_fingerprint_keeps_and_gets_nothing(self):
+        nobody = pass2.keyframes_identity({}, "24000/1001", "1/1000", 0)
+        self.assertFalse(pass2.save_keyframes(self.path, nobody, [0, 24]))
+        with open(self.path, "w") as f:
+            json.dump({"identity": nobody, "keyframes": [0, 24]}, f)
+        self.assertIsNone(pass2.load_keyframes(self.path, nobody))
+
+    def test_a_scan_that_found_nothing_is_not_kept(self):
+        """[] means the scan failed (probe.keyframes); kept, every later render would re-encode
+        the whole film."""
+        self.assertFalse(pass2.save_keyframes(self.path, self.id, []))
+        self.assertFalse(os.path.exists(self.path))
+
+    def test_what_is_not_a_list_of_frame_numbers_is_scanned_again(self):
+        for junk in ("{not json", json.dumps([0, 24]), json.dumps({"identity": self.id}),
+                     json.dumps({"identity": self.id, "keyframes": []}),
+                     json.dumps({"identity": self.id, "keyframes": [0, "24"]}),
+                     json.dumps({"identity": self.id, "keyframes": [0, 24.5]}),
+                     json.dumps({"identity": self.id, "keyframes": [0, -3]}),
+                     json.dumps({"identity": self.id, "keyframes": [0, True]})):
+            with open(self.path, "w") as f:
+                f.write(junk)
+            self.assertIsNone(pass2.load_keyframes(self.path, self.id), junk)
+        self.assertIsNone(pass2.load_keyframes(os.path.join(self.tmp, "nope.json"), self.id))
+
+
 class MuteSpanTests(unittest.TestCase):
     def test_frame_range_covers_whole_frames(self):
         # [24, 48) at 24 fps is exactly one second starting at t=1.0 — NOT the midpoint rule, which
