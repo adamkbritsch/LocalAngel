@@ -115,6 +115,26 @@ class FilterTests(unittest.TestCase):
         r = channels.build_channel_mute_filter("5.1", {"FC": [(1.0, 2.0), (5.0, 6.0)]})
         self.assertIn("between(t,1.000,2.000)+between(t,5.000,6.000)", r["filter"])
 
+    def test_more_words_than_ffmpeg_nests_are_still_one_gate_it_accepts(self):
+        """Pulp Fiction mutes 522 words at its defaults. Written as one flat sum the centre
+        channel's gate was 522 deep and ffmpeg takes 100: the audio stage failed, after the
+        encode (found 2026-12-27, before any film got that far)."""
+        import ffexpr
+        ranges = [(i * 10.0, i * 10.0 + 0.4) for i in range(522)]
+        f = channels.build_channel_mute_filter("5.1", {"FC": ranges})["filter"]
+        want = ffexpr.any_of(["between(t,%.3f,%.3f)" % r for r in ranges])
+        self.assertIn("[cFC]volume=enable='%s':volume=0[mFC]" % want, f)
+        self.assertNotIn("+".join("between(t,%.3f,%.3f)" % r for r in ranges[:ffexpr.FLAT + 1]), f)
+
+    def test_the_sound_is_regrouped_into_short_frames_before_any_gate(self):
+        """A gate switches per audio frame, so its timing was the source codec's frame: 32 ms
+        late on AC-3, 85 on FLAC (measured 2026-12-27), against a word's 80 ms of lead."""
+        for layout in ("5.1", "7.1"):
+            f = channels.build_channel_mute_filter(layout, {"FC": [(1.0, 2.0)]})["filter"]
+            self.assertIn(channels.REGROUP, f)
+            self.assertLess(f.index(channels.REGROUP), f.index("channelsplit"))
+        self.assertLessEqual(channels.GATE_FRAME_SAMPLES / 48000.0, 0.005)
+
     def test_an_empty_or_inverted_range_is_ignored(self):
         r = channels.build_channel_mute_filter("5.1", {"FC": [(2.0, 2.0), (5.0, 4.0)]})
         self.assertEqual(r["muted_channels"], [])

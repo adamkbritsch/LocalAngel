@@ -363,6 +363,16 @@ class TestWindowedExtraction(unittest.TestCase):
         self.assertEqual(frames.window_expr([(25, 59)], 2), "between(n,13,29)")
         self.assertEqual(frames.window_expr([(25, 25)], 2), "")       # no surviving frame in it
 
+    def test_more_windows_than_ffmpeg_nests_still_make_one_select(self):
+        """A violent film has more than a hundred marked scenes, and the lean scan puts one
+        window per scene into the select. ffmpeg refuses a flat sum past 100 terms."""
+        import ffexpr
+        wins = [(i * 100, i * 100 + 40) for i in range(250)]
+        expr = frames.window_expr(wins)
+        self.assertEqual(expr, ffexpr.any_of(["between(n,%d,%d)" % w for w in wins]))
+        self.assertEqual(expr.count("between("), 250)
+        self.assertNotIn("+".join("between(n,%d,%d)" % w for w in wins[:ffexpr.FLAT + 1]), expr)
+
     def test_expected_samples_in_windows(self):
         self.assertEqual(frames.expected_samples_in(1000, 12, [(24, 59)]), 3)       # 24 36 48
         self.assertEqual(frames.expected_samples_in(1000, 12, [(0, 0), (25, 35)]), 1)
@@ -428,6 +438,13 @@ class TestWindowedExtraction(unittest.TestCase):
             self.assertEqual(win_f, [full_f[2], full_f[3], full_f[4], full_f[8]])   # 24 36 48 96
             self.assertEqual(win_d, [full_f[3]])                                     # 36
             self.assertEqual(len(win_f), frames.expected_samples_in(120, 12, [(24, 59), (96, 107)]))
+            # MORE WINDOWS THAN FFMPEG NESTS (ffexpr): 105 one-frame windows written as a flat
+            # sum made a select ffmpeg refused to build, so the scan of a film with that many
+            # marked scenes would not have started.
+            many = [(k, k) for k in range(105)]
+            many_f, _many_d = run("many", windows=many)
+            self.assertEqual(many_f, full_f[:9])                                     # 0 12 .. 96
+            self.assertEqual(len(many_f), frames.expected_samples_in(120, 12, many))
         finally:
             shutil.rmtree(d, ignore_errors=True)
 

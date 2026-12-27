@@ -45,6 +45,7 @@ import channels
 import cutlist
 import maskqc
 import masks
+import muteqc
 import probe
 import progress
 import procs
@@ -854,6 +855,9 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     t0, _load0 = time.time(), batch.load_average()
     aidx = probe.pick_english_audio(probe.audio_streams(j))
     audio_path = None
+    # What the mute gate will listen for after the mux: exactly the spans and speakers the audio
+    # command below is given, so the two can never disagree about what was decided.
+    listen_for = None
     if aidx is not None:
         # LANGUAGE MUTES take the dialogue speaker; a picture moment decided "black screen and
         # muted" takes EVERY speaker for its span (full_mute_moments). Nothing else mutes.
@@ -911,6 +915,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                 report["audio_channels"] = {"layout": layout, "muted": [], "isolated": False,
                                             "note": note}
                 _say("audio: %s — falling back to muting the whole mix" % note)
+            listen_for = (list(spans), list(full), list(targets or ()))
             audio_path = os.path.join(out_dir, "audio.eac3")
             r = procs.run_capture(render.build_audio_command(versions.FFMPEG, source, aidx, spans,
                                                             audio_path, rate, layout=layout,
@@ -1005,6 +1010,24 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                                % (mreport.get("error") or mreport.get("verdict")
                                   or "mask QC failed")}
     why = why + "; " + (mreport.get("verdict") or "mask QC passed")
+
+    # THE MUTE GATE. The same question for the sound, and it had never been asked: the audio
+    # gates above count one track of the right length, and both numbers are unchanged on an
+    # edition whose mutes never happened. This one LISTENS to every muted span, on the speakers
+    # it was muted on, and ships nothing if a word or a muted stretch can be heard (muteqc;
+    # added 2026-12-27 after a synthetic track showed ffmpeg refusing a film-sized mute list).
+    if listen_for is not None:
+        qok, qreport = muteqc.check(out_path, listen_for[0], listen_for[1], listen_for[2],
+                                    abort=abort)
+        report["mute_qc"] = qreport
+        if not qok:
+            os.unlink(out_path)
+            if qreport.get("cancelled"):
+                return None, {"error": cancel.REASON, "cancelled": True}
+            return None, {"error": "output rejected: %s (shipped nothing)"
+                                   % (qreport.get("error") or "mute QC failed")}
+        _say(qreport["verdict"])
+        why = why + "; " + qreport["verdict"]
 
     report["output"] = out_path
     report["verify"] = why

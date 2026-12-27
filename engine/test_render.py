@@ -95,6 +95,92 @@ class TestAudio(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("-af") + 1], "anull")
 
 
+class TestAudioOnRealFfmpeg(unittest.TestCase):
+    """The audio command, RUN. Every other test here reads the argv, and the argv looked right
+    for three months while ffmpeg refused it: a film with more than a hundred muted words built
+    one expression a hundred-odd deep, and the stage failed after the encode (found 2026-12-27
+    on a synthetic track, before any film reached it)."""
+
+    def setUp(self):
+        import shutil
+        import subprocess
+        import tempfile
+        self.ff = versions.FFMPEG
+        if not (self.ff and os.path.exists(self.ff)):
+            self.skipTest("no ffmpeg at %s" % self.ff)
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.src = os.path.join(self.d, "src.mkv")
+        # A tone in every speaker, so a speaker that should be playing reads loud and a leak shows.
+        ins, n = [], 6
+        for i in range(n):
+            ins += ["-f", "lavfi", "-i", "sine=frequency=%d:sample_rate=48000:duration=30"
+                    % (220 * (i + 1))]
+        fc = "".join("[%d:a]" % i for i in range(n)) + \
+            "amerge=inputs=%d,aformat=channel_layouts=5.1[a]" % n
+        r = subprocess.run([self.ff, "-nostdin", "-v", "error", "-y"] + ins +
+                           ["-filter_complex", fc, "-map", "[a]", "-c:a", "ac3", "-b:a", "640k",
+                            self.src], capture_output=True, text=True)
+        if r.returncode != 0:
+            self.skipTest("ffmpeg cannot build the test track")
+
+    def _level(self, path, channel, start, dur):
+        import subprocess
+        import channels
+        r = subprocess.run(channels.build_probe_command(self.ff, path, 0, channel, start, dur),
+                           capture_output=True, text=True)
+        return channels.parse_rms_db(r.stderr)
+
+    def test_a_film_with_550_muted_words_gets_its_track_and_every_mute_lands(self):
+        import subprocess
+        words = [(1 + i * 0.05, 1 + i * 0.05 + 0.02) for i in range(549)] + [(29.0, 29.6)]
+        full = [(20.0, 22.0)]
+        out = os.path.join(self.d, "a.eac3")
+        cmd = render.build_audio_command(self.ff, self.src, 0, words, out, "24000/1001",
+                                         layout="5.1(side)", channel_mutes={"FC": list(words)},
+                                         source_channels=6, full_mutes=full)
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, (r.stderr or "")[-400:])
+        fc, fl = 2, 0
+        # the last word of the 550: the dialogue speaker is silent, the music is not
+        self.assertLess(self._level(out, fc, 29.1, 0.4), -80)
+        self.assertGreater(self._level(out, fl, 29.1, 0.4), -40)
+        # between words the dialogue speaker plays
+        self.assertGreater(self._level(out, fc, 28.5, 0.4), -40)
+        # a full mute takes every speaker, and gives them back
+        self.assertLess(self._level(out, fl, 20.3, 1.4), -80)
+        self.assertLess(self._level(out, fc, 20.3, 1.4), -80)
+        self.assertGreater(self._level(out, fl, 22.5, 1.0), -40)
+
+
+    def test_a_mute_starts_where_it_is_asked_not_at_the_sources_next_audio_frame(self):
+        """ffmpeg switches a gate per audio FRAME, at the frame's start. The test track is AC-3,
+        32 ms a frame, and this mute is asked for 2 ms into one: ungrouped, the whole frame
+        played and the word's first 30 ms with it."""
+        import subprocess
+        lo = 312 * 0.032 + 0.002                      # 9.986: just inside the frame at 9.984
+        out = os.path.join(self.d, "edge.eac3")
+        cmd = render.build_audio_command(self.ff, self.src, 0, [(lo, lo + 0.6)], out, "24000/1001",
+                                         layout="5.1(side)",
+                                         channel_mutes={"FC": [(lo, lo + 0.6)]}, source_channels=6)
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, (r.stderr or "")[-400:])
+        self.assertLess(self._level(out, 2, lo + 0.014, 0.014), -60)
+        self.assertGreater(self._level(out, 2, lo - 0.030, 0.014), -40)     # and not early
+
+    def test_the_whole_mix_fallback_is_regrouped_and_is_one_gate(self):
+        """No speaker to isolate: the gate takes the whole mix. One filter per span was 900
+        filters for a long film and fifteen seconds of work per two minutes of sound."""
+        import channels
+        spans = [(i * 2.0, i * 2.0 + 0.5) for i in range(300)]
+        cmd = render.build_audio_command("ffmpeg", "/s.mkv", 0, spans, "/a.eac3", "24/1",
+                                         full_mutes=[(700.0, 706.0)])
+        af = cmd[cmd.index("-af") + 1]
+        self.assertTrue(af.startswith(channels.REGROUP + ","), af[:60])
+        self.assertEqual(af.count("volume=enable"), 2)          # the words, and the full mutes
+        self.assertEqual(af.count("between("), 301)
+
+
 class TestCutAudio(unittest.TestCase):
     """V3 cut-mode audio: every track trimmed to the kept ranges and concatenated, mutes
     applied after concat in cut-timeline seconds."""

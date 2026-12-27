@@ -23,6 +23,7 @@ import subprocess
 import sys
 
 import cancel
+import ffexpr
 import procs
 import timing
 import versions
@@ -126,7 +127,9 @@ def window_expr(windows, divisor=1):
         b = hi // divisor
         if b >= a:
             terms.append("between(n,%d,%d)" % (a, b))
-    return "+".join(terms)
+    # NOT A FLAT SUM: ffmpeg nests one deeper per term and stops at 100 (ffexpr), and a violent
+    # film has more marked scenes than that.
+    return ffexpr.any_of(terms)
 
 
 def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,

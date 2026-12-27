@@ -28,6 +28,31 @@ that the filtered edition "preserves the 5.1/7.1 channel layout" is wrong for 7.
 where it is stated.
 """
 
+import ffexpr
+
+# A GATE IS SWITCHED PER AUDIO FRAME, at the frame's start: a frame that begins a millisecond
+# before a mute plays through whole. So a mute began up to one SOURCE frame late, and that frame
+# is the codec's — under a millisecond on TrueHD, 11 ms on DTS, 32 on AC-3 and E-AC-3, 85 on
+# FLAC. Measured 2026-12-27 on noise through the real command: +30 ms on AC-3 and +90 ms on
+# FLAC, against the 80 ms a word is padded by in front (asr.PAD_BEFORE_CS), so on FLAC the
+# word's first sound played. Regrouped into 5 ms frames before any gate, a mute lands within
+# 5 ms whatever the source is. It regroups and nothing else: no sample is changed.
+GATE_FRAME_SAMPLES = 240
+REGROUP = "asetnsamples=n=%d:p=0" % GATE_FRAME_SAMPLES
+
+
+def gate(ranges):
+    """PURE. ONE volume gate that silences every (start_s, end_s) in `ranges`, or None for no
+    ranges. One filter however many spans: a filter per span was 900 filters on a long film
+    (15 s of work per two minutes of sound, measured 2026-12-27), and one flat expression is
+    refused by ffmpeg past 100 terms (ffexpr)."""
+    good = sorted((float(a), float(b)) for a, b in ranges or [] if b > a)
+    if not good:
+        return None
+    return "volume=enable='%s':volume=0" % ffexpr.any_of(
+        ["between(t,%.3f,%.3f)" % r for r in good])
+
+
 # ffmpeg's channel order per layout, straight from `ffmpeg -layouts`.
 LAYOUTS = {
     "mono": ("FC",),
@@ -161,11 +186,13 @@ def build_channel_mute_filter(layout, mutes, channels=None, out_label="a", out_l
     if not names:
         return None
     stream = "[0:a:%d]" % int(audio_index or 0)
-    head = stream
+    # Short frames before any gate (REGROUP): the gates below, and the full mutes the renderer
+    # hangs on the joined output, then switch within 5 ms of where they were asked to.
+    head = "%s%s," % (stream, REGROUP)
     if target != layout:
         # aformat triggers ffmpeg's own downmix, which measurement showed lands within 0.24 dB of a
         # hand-built matrix — so there is nothing to gain from writing the matrix out.
-        head = "%saformat=channel_layouts=%s," % (stream, target)
+        head = "%saformat=channel_layouts=%s,%s," % (stream, target, REGROUP)
     # Requested channels are PLACED into the shipping layout, and anything that cannot be placed is
     # returned rather than dropped quietly.
     placed, dropped = {}, []
@@ -187,8 +214,7 @@ def build_channel_mute_filter(layout, mutes, channels=None, out_label="a", out_l
         if not ranges:
             joins.append("[c%s]" % n)
             continue
-        expr = "+".join("between(t,%.3f,%.3f)" % (a, b) for a, b in ranges)
-        parts.append("[c%s]volume=enable='%s':volume=0[m%s]" % (n, expr, n))
+        parts.append("[c%s]%s[m%s]" % (n, gate(ranges), n))
         joins.append("[m%s]" % n)
     parts.append("%sjoin=inputs=%d:channel_layout=%s[%s]"
                  % ("".join(joins), len(names), target, out_label))

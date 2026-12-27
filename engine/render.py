@@ -207,8 +207,7 @@ def build_audio_command(ffmpeg, src, audio_index, mute_spans, out_path, rate,
     Mutes are in SECONDS rather than frames, because audio has no frames; the caller converts from the
     frame-exact spans."""
     import channels as channels_mod
-    full = sorted((float(lo), float(hi)) for lo, hi in (full_mutes or []) if hi > lo)
-    whole = ["volume=enable='between(t,%.3f,%.3f)':volume=0" % (lo, hi) for lo, hi in full]
+    whole = [g for g in (channels_mod.gate(full_mutes),) if g]
     af, fc = None, None
     if channel_mutes and layout:
         built = channels_mod.build_channel_mute_filter(layout, channel_mutes,
@@ -220,11 +219,9 @@ def build_audio_command(ffmpeg, src, audio_index, mute_spans, out_path, rate,
             if whole:
                 fc += ";[spk]%s[a]" % ",".join(whole)
     if fc is None:
-        parts = []
-        for lo, hi in mute_spans or []:
-            parts.append("volume=enable='between(t,%.3f,%.3f)':volume=0" % (lo, hi))
-        parts += whole
-        af = ",".join(parts) if parts else "anull"
+        parts = [g for g in (channels_mod.gate(mute_spans),) if g] + whole
+        # Regrouped first for the same reason the per-speaker graph is (channels.REGROUP).
+        af = ",".join([channels_mod.REGROUP] + parts) if parts else "anull"
     cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
            "-i", src]
     if fc is not None:
