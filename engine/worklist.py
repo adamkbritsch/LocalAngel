@@ -113,6 +113,19 @@ def needs_decision(item):
     return item.get("plan") is None and item.get("decide") in ("checking", "needed")
 
 
+def unavailable(item):
+    """PURE. A film VidAngel has no filters for. The app is VidAngel's experience now (filters,
+    then Start; user-dictated 2026-12-27), so a title with no list has nothing to switch and
+    nothing to start: it is not scanned, and it says why. Before this it was scanned in full and
+    left at a review stop the app no longer has."""
+    return item.get("plan") is None and item.get("decide") == "none"
+
+
+def held(item):
+    """PURE. Is this film NOT the pipeline's to start: waiting for its filters, or without any?"""
+    return needs_decision(item) or unavailable(item)
+
+
 def set_plan(wl, path, plan):
     """Mutates. (ok, reason). Store the choices for a queued film. `plan` must already be
     normalised (plan.normalize); None clears it."""
@@ -169,7 +182,7 @@ def next_work(wl, maps):
             return "pass2", item
     for item in items:
         # A film waiting for its choices is a person's, not the pipeline's.
-        if state_of(item, maps) in PASS1_READY and not needs_decision(item):
+        if state_of(item, maps) in PASS1_READY and not held(item):
             return "pass1", item
     for item in items:
         if state_of(item, maps) in PASS2_READY:

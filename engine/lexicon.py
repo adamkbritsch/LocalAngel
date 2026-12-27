@@ -27,6 +27,13 @@ TIERS = {
     "PG":    {"slur": 1, "deity": 1, "sexual": 2, "profanity": 2, "crude": 3},
     "PG-13": {"slur": 1, "deity": 2, "sexual": 3, "profanity": 3, "crude": 4},
 }
+# NOT A TIER ANYONE PICKS (segmap.TIERS is that list). It is what a scan CARDS at when the
+# filters were chosen before it ran (plan.py): every listed word becomes a card, and the chosen
+# filters, not a floor, say which are muted. Without it a word the film's tier keeps ("hell" at
+# PG) could not be switched on at all, because the scan never made anything to mute
+# (user-dictated 2026-12-27: the experience mirrors VidAngel's, where every filter has a switch).
+EVERY = "EVERY"
+TIERS[EVERY] = {"slur": 1, "deity": 1, "sexual": 1, "profanity": 1, "crude": 1}
 
 # (word, category, severity, extra variants)
 # Variants exist for exactly one reason: the ASR's spelling must hit an entry. Fused forms

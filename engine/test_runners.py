@@ -191,11 +191,23 @@ class DecideFirstTests(Harness):
         self._sup(scan=scan).tick()
         self.assertEqual(seen, [self.PLAN])
 
-    def test_a_film_with_no_choices_is_scanned_the_way_it_always_was(self):
+    def test_a_film_nobody_asked_vidangel_about_is_scanned_the_way_it_always_was(self):
         """The scan seam is called with a plan only when there is one."""
-        self._queue_one(decide="none")
+        self._queue_one()                        # decide: None (lookups off: tests, the CLI)
         self._sup().tick()                       # the harness scan takes no `plan` at all
         self.assertEqual(len(self.scans), 1)
+
+    def test_a_title_vidangel_has_no_filters_for_is_not_scanned(self):
+        """The app is VidAngel's experience (filters, then Start; user-dictated 2026-12-27): with
+        no list there is nothing to switch and nothing to start. It used to be scanned in full
+        and left at a review stop the app no longer has."""
+        self._queue_one(decide="none")
+        s = self._sup()
+        s.tick()
+        self.assertEqual(self.scans, [])
+        wl, _why = worklist.load(worklist.list_path(self.tmp))
+        self.assertEqual(runners.waiting_on_people(wl, {})["unavailable"], 1)
+        self.assertEqual(worklist.next_work(wl, {}), (None, None))
 
     def test_a_film_decided_up_front_keeps_its_source_and_renders_next(self):
         """No review stop: the scan leaves it ready, the download is still on disk, and the very
@@ -415,7 +427,8 @@ class AutoStopTests(Harness):
         self.assertFalse(s.armed())
         self.assertTrue(s.stopped_because["auto"])
         left = [d for k, d in self.events if k == "auto_deactivated"][0]["left"]
-        self.assertEqual(left, {"review": 1, "mask_qc": 0, "failed": 0, "stuck": 0, "decide": 0})
+        self.assertEqual(left, {"review": 1, "mask_qc": 0, "failed": 0, "stuck": 0, "decide": 0,
+                                "unavailable": 0})
 
     def test_it_does_the_mechanical_work_first(self):
         self._map("f1", "unscanned")
@@ -484,7 +497,8 @@ class AutoStopTests(Harness):
         self.assertEqual(runners.waiting_on_people(wl, maps)["decide"], 1)
         wl["items"].pop()
         self.assertEqual(runners.waiting_on_people(wl, maps),
-                         {"review": 1, "mask_qc": 1, "failed": 1, "stuck": 0, "decide": 0})
+                         {"review": 1, "mask_qc": 1, "failed": 1, "stuck": 0, "decide": 0,
+                          "unavailable": 0})
         self.assertEqual(runners.waiting_on_people(wl, maps, {"/a": "x"})["stuck"], 1)
 
     def test_a_reopened_film_goes_back_to_review_and_it_switches_off(self):
@@ -698,6 +712,51 @@ class CrashTests(Harness):
         err = [d for k, d in self.events if k == "error"][0]
         self.assertIn("ValueError", err["error"])
         self.assertLessEqual(len(err["traceback"]), 2000)
+
+
+class LeaseWhileWaitingTests(Harness):
+    """User-dictated 2026-12-27: Visionary steps aside only while Expurgate needs the machine.
+    Live-caught the same hour: a film waiting at the download for a Plex stream to end held
+    Visionary paused for as long as the stream ran."""
+
+    def _sup(self):
+        self.calls = []
+        return runners.Supervisor(
+            state_dir=self.tmp, scratch=os.path.join(self.tmp, "scratch"), download=None,
+            scan=None, render=None, now=lambda: "t", sleep=lambda s: None,
+            take_lease=lambda why: (self.calls.append("take") or (True, "held")),
+            release_lease=lambda why: (self.calls.append("release") or (True, "released")),
+            lease_renew_seconds=0)
+
+    def test_the_lease_goes_back_while_the_pass_only_waits_and_returns_when_it_moves(self):
+        s = self._sup()
+        stop = s._lease("Pass 1 on a.mkv")
+        self.assertEqual(self.calls, ["take"])
+        s._pipe_changed({"waiting": {"reason": "someone is streaming from Plex", "since": 1}})
+        self.assertEqual(self.calls, ["take", "release"])
+        s._pipe_changed({"waiting": {"reason": "someone is streaming from Plex", "since": 1}})
+        self.assertEqual(self.calls, ["take", "release"], "still waiting: asked once, not every poll")
+        s._pipe_changed({"waiting": None})
+        self.assertEqual(self.calls, ["take", "release", "take"])
+        stop()
+        s._end_lease("Pass 1 finished")
+        self.assertEqual(self.calls[-1], "release")
+
+    def test_a_wait_with_no_pass_holding_the_lease_touches_nothing(self):
+        s = self._sup()
+        s._pipe_changed({"waiting": {"reason": "x", "since": 1}})
+        s._pipe_changed({"waiting": None})
+        self.assertEqual(self.calls, [])
+
+    def test_a_new_pass_starts_working_not_waiting(self):
+        s = self._sup()
+        s._lease("Pass 1 on a.mkv")
+        s._pipe_changed({"waiting": {"reason": "x", "since": 1}})
+        s._end_lease("Pass 1 finished")
+        del self.calls[:]
+        s._lease("Pass 2 on a.mkv")
+        s._pipe_changed({"waiting": None})
+        self.assertEqual(self.calls, ["take"], "no stale 'waiting' carried into the next pass")
 
 
 class LeaseTests(Harness):

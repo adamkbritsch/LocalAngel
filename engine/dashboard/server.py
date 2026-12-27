@@ -506,12 +506,38 @@ def forget_pipeline(remote_path):
     _PIPES["mtime"] = None          # the poll's cached copy of the file is stale now
 
 
+# What the film's page shows about the title, straight from VidAngel's own record of it. Only
+# these fields, and only as text: the record is a page of marketing data, and the app has no use
+# for the rest.
+_WORK_FACTS = ("title", "year", "rating", "mpaa_rating", "runtime", "description", "poster_url",
+               "backdrop_url")
+
+
+def _work_view(timeline):
+    work = (timeline or {}).get("work")
+    if not isinstance(work, dict):
+        return None
+    out = {}
+    for k in _WORK_FACTS:
+        v = work.get(k)
+        if isinstance(v, (str, int, float)) and not isinstance(v, bool):
+            out[k] = v
+    for k in ("poster_url", "backdrop_url"):
+        # A picture address the app will fetch: https or nothing.
+        if not str(out.get(k) or "").startswith("https://"):
+            out.pop(k, None)
+    out["rating"] = out.pop("mpaa_rating", None) or out.get("rating")
+    return out
+
+
 def plan_view(remote_path, fetch=None):
-    """NOT poll-safe (it may ask VidAngel; the answer is cached on disk). The choices for one
+    """NOT poll-safe (it may ask VidAngel; the answer is cached on disk). The filters for one
     film BEFORE anything is processed (user-dictated 2026-12-27): VidAngel's list for the title
     needs only the title and year in the path, so this works on a film that has not been
-    downloaded. {ok, matched, title, year, tier, groups: [...], plan, reason}; each group carries
-    `choice`, what is currently set for it (the stored choice, else its default)."""
+    downloaded. {ok, matched, title, year, tier, work, groups: [...], plan, reason}. Each group
+    carries `choice`, what is currently set for it (the stored choice, else where the tier
+    starts it), and each of its `tags` carries its own `choice` (its own switch if one was set,
+    else its group's)."""
     wl, _why = worklist.load(worklist.list_path(STATE_DIR))
     item = _queue_item(wl, remote_path) or {}
     tier = item.get("tier") or "PG"
@@ -519,15 +545,18 @@ def plan_view(remote_path, fetch=None):
     timeline, info = (fetch or vidalign.fetch_timeline)(remote_path, None)
     out = {"ok": True, "matched": timeline is not None, "remote_path": remote_path,
            "title": info.get("title"), "year": info.get("year"), "tier": tier,
-           "queued": bool(item), "plan": stored, "groups": [], "reason": info.get("reason")}
+           "queued": bool(item), "plan": stored, "groups": [], "reason": info.get("reason"),
+           "work": _work_view(timeline)}
     if timeline is None:
         return out
     lx, _lwhy = lexicon.load(os.path.join(STATE_DIR, "lexicon.json"))
     chosen = (stored or {}).get("groups") or {}
+    single = (stored or {}).get("tags") or {}
     for g in plan_mod.summary(timeline.get("tags"), tier, lx):
         g["choice"] = chosen.get(g["key"]) if chosen.get(g["key"]) in g["actions"] else g["default"]
-        if g["locked"]:
-            g["choice"] = g["default"]
+        for t in g.get("tags") or []:
+            own = single.get(t["id"])
+            t["choice"] = own if own in g["actions"] else g["choice"]
         out["groups"].append(g)
     return out
 
@@ -731,7 +760,8 @@ def arm_pipeline(why, get=None):
 def _people_left(left):
     """PURE. {review, mask_qc, failed} as a phrase, or "" when nothing is waiting on anyone."""
     bits = []
-    for key, one, many in (("decide", "film waiting for your choices", "films waiting for your choices"),
+    for key, one, many in (("decide", "film waiting for you to press Start", "films waiting for you to press Start"),
+                           ("unavailable", "film VidAngel has no filters for", "films VidAngel has no filters for"),
                            ("review", "film waiting for review", "films waiting for review"),
                            ("mask_qc", "render waiting for mask QC", "renders waiting for mask QC"),
                            ("failed", "film failed", "films failed"),
@@ -764,8 +794,9 @@ def status_line(automation, rows):
             return ("Off. Finished everything it can do on its own%s." % (": " + left if left else ""))
         if automation.get("undecided"):
             n = automation["undecided"]
-            return ("Off. %d film%s waiting for you to choose what to filter."
-                    % (n, " is" if n == 1 else "s are"))
+            return ("Off. %d film%s waiting for you to set its filters and press Start."
+                    % (n, " is" if n == 1 else "s are")) if n == 1 else \
+                ("Off. %d films are waiting for you to set their filters and press Start." % n)
         if automation.get("last_error"):
             return "Off: %s" % automation["last_error"]
         return "Off."
@@ -791,8 +822,9 @@ def status_line(automation, rows):
             len(failed), "" if len(failed) == 1 else "s", "it" if len(failed) == 1 else "one")
     if automation.get("undecided"):
         n = automation["undecided"]
-        return ("Idle. %d film%s waiting for you to choose what to filter."
-                % (n, " is" if n == 1 else "s are"))
+        return ("Idle. %d film%s waiting for you to set its filters and press Start."
+                % (n, " is" if n == 1 else "s are")) if n == 1 else \
+            ("Idle. %d films are waiting for you to set their filters and press Start." % n)
     if review:
         return "Idle. %d film%s waiting for review." % (len(review), "" if len(review) == 1 else "s")
     return "Idle. Nothing queued."
@@ -832,6 +864,9 @@ def build_state(selected=None):
         row["decide"] = item.get("decide")
         row["needs_decision"] = bool(worklist.needs_decision(item)
                                      and row.get("state") in worklist.PASS1_READY)
+        # VidAngel has no filters for it: not scanned, and the film's page says so.
+        row["unavailable"] = bool(worklist.unavailable(item)
+                                  and row.get("state") in worklist.PASS1_READY)
         # A SCAN THAT FAILED BEFORE A MAP EXISTED keeps its failure on the work-list item
         # (worklist.state_of). Drawn as `unscanned` it read as queued — and counted as waiting, so
         # the header said "Starting the next film." over a film that would never start (2026-10-06).
@@ -893,7 +928,7 @@ def build_state(selected=None):
         "queued": len(wl_items),
         "waiting": sum(1 for i in wl_items
                        if not (i.get("failed") and not by_fp.get(i.get("fingerprint")))
-                       and not worklist.needs_decision(i)
+                       and not worklist.held(i)
                        and (by_fp.get(i.get("fingerprint")) or {}).get("state")
                        in (None, "unscanned", "pass1_queued")),
         # Films waiting for a PERSON before anything is processed: not "queued" in the sense the

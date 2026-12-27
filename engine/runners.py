@@ -74,7 +74,7 @@ def waiting_on_people(wl, maps, parked=None):
     """PURE. What the queue still holds that only a person can move: {review, mask_qc, failed,
     stuck} counts, for the line the header shows when the pipeline switches itself off. `stuck` is a
     film parked after repeated download failures (see DOWNLOAD_ATTEMPTS)."""
-    out = {"review": 0, "mask_qc": 0, "failed": 0, "stuck": 0, "decide": 0}
+    out = {"review": 0, "mask_qc": 0, "failed": 0, "stuck": 0, "decide": 0, "unavailable": 0}
     for item in wl.get("items") or []:
         if item.get("remote_path") in (parked or {}):
             out["stuck"] += 1
@@ -82,6 +82,8 @@ def waiting_on_people(wl, maps, parked=None):
         st = worklist.state_of(item, maps)
         if st in worklist.PASS1_READY and worklist.needs_decision(item):
             out["decide"] += 1
+        elif st in worklist.PASS1_READY and worklist.unavailable(item):
+            out["unavailable"] += 1
         elif st == "awaiting_review":
             out["review"] += 1
         elif st == "awaiting_mask_qc":
@@ -443,6 +445,9 @@ class Supervisor(object):
         # lease" — from its first take to its final release.
         self._lease_lock = threading.Lock()
         self._lease_active = False
+        # THE PASS IS ONLY WAITING (a Plex stream, another transfer, a retry): it is not using the
+        # machine, so Visionary is not held off for it. Set by _pipe_changed from the live record.
+        self._lease_idle = False
         # AUTO-DEACTIVATE (user-dictated 2026-10-07): "once everything is done being processed in the
         # pipeline that can be processed mechanically, the activate needs to deactivate
         # automatically". What is left then needs a person — a review, a failed film, a mask QC —
@@ -496,8 +501,27 @@ class Supervisor(object):
         return True
 
     def _pipe_changed(self, _p):
+        self._follow_waiting(bool((_p or {}).get("waiting")))
         if time.time() - self._pipe_saved > 2.0:
             self._save_pipes()
+
+    def _follow_waiting(self, waiting):
+        """VISIONARY STEPS ASIDE ONLY WHILE EXPURGATE NEEDS THE MACHINE (user-dictated
+        2026-12-27: "visionary is using it and should step aside gracefully if expurgate needs
+        it"). Live-caught the same hour: a film held at the download because someone was
+        streaming from Plex kept Visionary paused the whole time, for a wait that uses nothing.
+        The live record says when a pass is only waiting (progress.wait) and when it moves again
+        (any step or tick clears it): the lease goes back at the first, and is taken again at the
+        second. The pass's renewer skips its takes in between."""
+        if waiting == self._lease_idle:
+            return
+        self._lease_idle = waiting
+        if not self._lease_active:
+            return
+        if waiting:
+            self.release_now("waiting, not working")
+        else:
+            self.lease_now()
 
     def _save_pipes(self):
         with self._pipe_lock:
@@ -778,6 +802,7 @@ class Supervisor(object):
             # Visionary switched back on (lease_now) must know a pass wants the lease (review
             # 2026-10-07: a Deactivate landing before this point left the re-armed pass unleased).
             self._lease_active, self._lease_why = True, why
+            self._lease_idle = False
             if self._stop.is_set():
                 return lambda: None
             ok, detail = self._take_lease(why)
@@ -794,6 +819,8 @@ class Supervisor(object):
 
         def _renew():
             while not done.wait(self._lease_renew_seconds):
+                if self._lease_idle:
+                    continue                # only waiting: nothing to hold Visionary off for
                 rok, rdetail = self._take_lease(why)
                 self._lease_event("lease_renewed", rok, rdetail, why)
                 self._note_lease(rok, rdetail, why)

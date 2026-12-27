@@ -17,6 +17,7 @@ A film VidAngel does not carry, or whose list cannot be confirmed against the fi
 to decide on up front. Those keep the review stop: `decide` is only called on a confirmed fit.
 
 Everything here is PURE and total: garbage in gives an empty answer, never a raise."""
+import lexicon
 import slotfit
 import vidalign
 
@@ -31,6 +32,68 @@ _STRENGTH = {"keep": 0, "mute": 1, "filter": 1}
 SCENE_DECISIONS = ("blackout", "blackout+mute")
 _CAT_ORDER = {"language": 0, "nudity": 1, "violence": 2}
 MAX_KEYS = 400            # a plan is a few dozen choices; anything past this is not a plan
+
+# VidAngel's own filter screen has three shelves, and its category names sit under them. The
+# screen here is laid out the same way (user-dictated 2026-12-27: "the experience of expurgate
+# should mirror the experience in vidangel").
+SECTIONS = ("Language", "Sex & Nudity", "Violence")
+_SECTION_OF = {"language": "Language", "nudity": "Sex & Nudity", "violence": "Violence"}
+
+
+# Scenes VidAngel lists that are NOT filtered unless switched on, and the tiers that holds at.
+# A kiss is offered because VidAngel offers it; it is on at G and off above, where filtering
+# every kiss would black out half a romance nobody asked to lose.
+SCENES_OFF_BY_DEFAULT = {"Kissing": ("PG", "PG-13")}
+
+
+def default_for(group, lx, tier):
+    """PURE. Where a filter's switch starts for this film's tier: a word the tier mutes is on,
+    a marked scene is on unless it is one of SCENES_OFF_BY_DEFAULT at this tier."""
+    if group["kind"] == "word":
+        return "mute" if vidalign._would_mute(group.get("kinds"), lx, tier) else "keep"
+    if tier in SCENES_OFF_BY_DEFAULT.get(group.get("root") or "", ()):
+        return "keep"
+    return "filter"
+
+
+def filtered_tags(tags, plan, lx, tier):
+    """PURE. `tags` without the SCENE tags the plan keeps. Word tags all stay: a kept word still
+    has to be pinned, so its card can be marked kept instead of left undecided."""
+    out = []
+    for t in tags or []:
+        if isinstance(t, dict) and t.get("mapped_to") in vidalign.VISUAL_CATS \
+                and action_for(plan, t, lx, tier) == "keep":
+            continue
+        out.append(t)
+    return out
+
+
+def card_tier(plan, tier):
+    """PURE. The tier the scan cards WORDS at. With the filters chosen up front that is every
+    listed word (lexicon.EVERY): the choices say what is muted, and a word the film's tier
+    keeps can only be switched on if the scan made a card for it. Without a plan the tier is
+    the only rule there is, so it stays the tier."""
+    return lexicon.EVERY if isinstance(plan, dict) else tier
+
+
+def prune_to_tier(moments, tier):
+    """PURE. `moments` without the word cards that exist only because the scan carded at
+    lexicon.EVERY: the ones this tier keeps. For a film whose choices could NOT be applied
+    (VidAngel's list not confirmed for the file), which stops for review under its tier like any
+    other, and must not open with cards for words the tier allows."""
+    floors = lexicon.TIERS.get(tier) or lexicon.TIERS["PG"]
+    out = []
+    for m in moments or []:
+        if isinstance(m, dict) and m.get("category") == "language":
+            floor = floors.get(m.get("label"))
+            try:
+                sev = int(m.get("severity") or 0)
+            except (TypeError, ValueError):
+                sev = 0
+            if floor is not None and sev < floor:
+                continue
+        out.append(m)
+    return out
 
 
 def _families():
@@ -83,25 +146,28 @@ def group_of(tag):
             fam = None
         if fam:
             return {"key": fam[0], "kind": "word", "category": cat, "title": fam[1],
-                    "kinds": fam[2]}
+                    "kinds": fam[2], "root": root or "Language"}
         root = root or "Language"
         return {"key": "words:" + root, "kind": "word", "category": cat,
-                "title": "%s, other words" % root, "kinds": None}
+                "title": "%s, other words" % root, "kinds": None, "root": root}
     if cat in vidalign.VISUAL_CATS:
         root = root or cat.capitalize()
         return {"key": "scene:" + root, "kind": "scene", "category": cat, "title": root,
-                "kinds": None}
+                "kinds": None, "root": root}
     return None
 
 
 def summary(tags, tier, lx):
-    """PURE. What VidAngel marks in a film, as the choices to make: [{key, kind, category,
-    title, count, seconds, actions, default, locked}], language first, most frequent first.
+    """PURE. What VidAngel marks in a film, as the filters to switch: [{key, kind, category,
+    section, root, title, count, seconds, actions, default, locked, tags}], language first,
+    most frequent first.
 
-    `default` is what happens if the row is left alone: a word the film's tier mutes is muted,
-    a marked scene is cut. `locked` is a word the TIER keeps ("hell" at PG): the scan never
-    cards those, so there is nothing for a choice to act on — the row says so instead of
-    offering a switch that would do nothing."""
+    `default` is where a switch starts: a word the film's tier mutes is on, a word it keeps is
+    off, and a marked scene is on. `tags` is every single entry under the row, in film order,
+    as {id, start, end} (VidAngel's seconds: each is the start of a 6-second slot) so one of them
+    can be switched on its own. `locked` is always False now and is kept only so an older app
+    still reads the row: every filter has a switch (user-dictated 2026-12-27), and the scan cards
+    every listed word when the filters are chosen up front (card_tier)."""
     groups, order = {}, []
     for t in tags or []:
         g = group_of(t)
@@ -109,29 +175,27 @@ def summary(tags, tier, lx):
             continue
         row = groups.get(g["key"])
         if row is None:
-            row = dict(g, count=0, seconds=0.0)
+            row = dict(g, count=0, seconds=0.0, tags=[])
             groups[g["key"]] = row
             order.append(g["key"])
         row["count"] += 1
+        try:
+            a, b = float(t.get("start", 0)), float(t.get("end", 0))
+        except (TypeError, ValueError):
+            a = b = 0.0
         if g["kind"] == "scene":
-            try:
-                a, b = float(t.get("start", 0)), float(t.get("end", 0))
-            except (TypeError, ValueError):
-                a = b = 0.0
             row["seconds"] += abs(b - a) + slotfit.SLOT_S
+        if t.get("tag_id") is not None:
+            row["tags"].append({"id": str(t["tag_id"]), "start": min(a, b), "end": max(a, b)})
     out = []
     for key in order:
         g = groups[key]
-        if g["kind"] == "word":
-            muted = vidalign._would_mute(g["kinds"], lx, tier)
-            g["actions"] = list(WORD_ACTIONS)
-            g["default"] = "mute" if muted else "keep"
-            g["locked"] = not muted
-        else:
-            g["actions"] = list(SCENE_ACTIONS)
-            g["default"] = "filter"
-            g["locked"] = False
+        g["actions"] = list(WORD_ACTIONS if g["kind"] == "word" else SCENE_ACTIONS)
+        g["default"] = default_for(g, lx, tier)
+        g["locked"] = False
+        g["section"] = _SECTION_OF.get(g["category"], "Other")
         g["seconds"] = round(g["seconds"], 1)
+        g["tags"].sort(key=lambda r: (r["start"], r["id"]))
         g.pop("kinds", None)
         out.append(g)
     out.sort(key=lambda g: (_CAT_ORDER.get(g["category"], 9), -g["count"], g["title"]))
@@ -174,17 +238,15 @@ def action_for(plan, tag, lx, tier):
     if a is None:
         a = _allowed(g, (plan.get("groups") or {}).get(g["key"]))
     if a is None:
-        if g["kind"] == "word":
-            a = "mute" if vidalign._would_mute(g["kinds"], lx, tier) else "keep"
-        else:
-            a = "filter"
+        a = default_for(g, lx, tier)
     return a
 
 
-def _heard_only_action(m, plan, lx):
+def _heard_only_action(m, plan, lx, tier):
     """A word the scan heard that VidAngel has no tag for. It follows the choice made for ITS
-    word ("shit: keep" keeps every one of them, tagged or not); a word with no choice is muted,
-    because the scan only cards words the tier mutes."""
+    word ("shit: keep" keeps every one of them, tagged or not); a word with no choice follows
+    the film's tier, exactly as a tagged one does (the scan cards every listed word now, so
+    "it is a card" no longer means "the tier mutes it")."""
     groups = (plan or {}).get("groups") or {}
     best = None
     words = str(m.get("text") or "").replace("/", " ").split()
@@ -192,14 +254,23 @@ def _heard_only_action(m, plan, lx):
         hit = lx.match(w) if lx is not None else None
         if not hit:
             continue
-        a = "mute"
+        a = "mute" if vidalign._would_mute((hit[2],), lx, tier) else "keep"
         for _leaf, (key, _title, kinds) in FAMILIES.items():
             if hit[2] in kinds and groups.get(key) in WORD_ACTIONS:
                 a = groups[key]
                 break
         if best is None or _STRENGTH[a] > _STRENGTH[best]:
             best = a
-    return best or "mute"
+    if best is not None:
+        return best
+    # Nothing in the card's text is a listed word (a slot-wide card, an older map): the card's
+    # own category and severity against the tier, and muted when even that cannot be read.
+    floor = (lexicon.TIERS.get(tier) or lexicon.TIERS["PG"]).get(m.get("label"))
+    try:
+        sev = int(m.get("severity") or 0)
+    except (TypeError, ValueError):
+        sev = 0
+    return "keep" if (floor is not None and sev and sev < floor) else "mute"
 
 
 def decide(moments, tags, plan, lx, tier):
@@ -240,7 +311,7 @@ def decide(moments, tags, plan, lx, tier):
             if m.get("reverent") or m.get("suggested_decision") == "doesnt_count":
                 action = "keep"
             else:
-                action = _heard_only_action(m, plan, lx)
+                action = _heard_only_action(m, plan, lx, tier)
         elif va.get("edge"):
             # A detection that reaches OUTSIDE the scene VidAngel marks: VidAngel watched this
             # film and drew the scene's edge where it did, so the spill is kept, not guessed at.

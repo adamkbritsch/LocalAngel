@@ -56,15 +56,17 @@ ROOT_MAP = {
     # Nudity & Immodesty, Gore, Graphic/Non-graphic Violence and Medical & Body Process, with
     # no "Language"/"Nudity"/"Violence" node anywhere — every tag fell through to unmapped
     # (257/257 on Saw), so the step showed "matched" with zero seeds for every film. The old
-    # keys stay: test fixtures and older caches use them. Kissing and Credits & Extras are
-    # deliberately left unmapped: a kiss is content with no word and no wound, and credits
-    # are not the film.
+    # keys stay: test fixtures and older caches use them. Credits & Extras is deliberately
+    # left unmapped: credits are not the film. Kissing was unmapped too until 2026-12-27; it is
+    # a filter VidAngel offers, so it is offered here (plan.SCENES_OFF_BY_DEFAULT keeps it off
+    # above G unless switched on), and it is a picture filter like the rest of its shelf.
     "Profanity": "language",
     "Blasphemy": "language",
     "Racial & Bigoted Slurs": "language",
     "Sexual Reference": "language",
     "Sex": "nudity",
     "Nudity & Immodesty": "nudity",
+    "Kissing": "nudity",
     "Graphic Violence": "violence",
     "Non-graphic Violence": "violence",
     "Gore": "violence",

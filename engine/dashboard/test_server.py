@@ -1856,14 +1856,46 @@ class DecideFirstTests(_Maps):
                          ("mute", ["mute", "keep"]))
         self.assertEqual((by["scene:Sex"]["choice"], by["scene:Sex"]["actions"]),
                          ("filter", ["filter", "keep"]))
-        self.assertTrue(by["word:hell"]["locked"])
+        # A word the tier keeps is a switch that starts off, not a locked row (2026-12-27).
+        self.assertFalse(by["word:hell"]["locked"])
         self.assertEqual(by["word:hell"]["choice"], "keep")
+        # Every single entry is there to switch on its own, carrying its kind's setting.
+        self.assertEqual([(t["id"], t["choice"]) for t in by["word:fuck"]["tags"]], [("1", "mute")])
+        self.assertEqual(by["scene:Sex"]["section"], "Sex & Nudity")
 
-    def test_a_stored_choice_is_what_the_row_shows_and_a_locked_row_ignores_one(self):
-        self._queue(plan={"groups": {"word:fuck": "keep", "word:hell": "mute"}, "tags": {}})
+    def test_a_stored_choice_is_what_the_row_shows_down_to_a_single_entry(self):
+        self._queue(plan={"groups": {"word:fuck": "keep", "word:hell": "mute"},
+                          "tags": {"3": "keep", "1": "nonsense"}})
         by = {g["key"]: g for g in server.plan_view(self.PATH, fetch=self._carried)["groups"]}
         self.assertEqual(by["word:fuck"]["choice"], "keep")
-        self.assertEqual(by["word:hell"]["choice"], "keep", "the tier keeps it: nothing to act on")
+        self.assertEqual(by["word:hell"]["choice"], "mute", "a word the tier keeps can be switched on")
+        self.assertEqual(by["scene:Sex"]["choice"], "filter")
+        self.assertEqual(by["scene:Sex"]["tags"][0]["choice"], "keep", "its own switch wins")
+        self.assertEqual(by["word:fuck"]["tags"][0]["choice"], "keep", "garbage falls back to its kind")
+
+    def test_the_title_facts_come_from_vidangels_own_record_and_only_a_few(self):
+        def carried(path, runtime):
+            return ({"tags": self.TAGS,
+                     "work": {"title": "A Film", "year": 2001, "mpaa_rating": "R", "runtime": 6000,
+                              "description": "Two people talk.", "id": 9, "purchase_only": False,
+                              "poster_url": "https://example.invalid/p.jpg",
+                              "backdrop_url": "http://example.invalid/b.jpg",
+                              "offering_groups": [{"x": 1}]}},
+                    {"title": "A Film", "year": 2001, "reason": None})
+        self._queue()
+        work = server.plan_view(self.PATH, fetch=carried)["work"]
+        self.assertEqual(work, {"title": "A Film", "year": 2001, "rating": "R", "runtime": 6000,
+                                "description": "Two people talk.",
+                                "poster_url": "https://example.invalid/p.jpg"})
+        self.assertIsNone(server.plan_view(self.PATH, fetch=self._carried)["work"])
+
+    def test_a_title_with_no_list_is_marked_unavailable_and_not_counted_as_waiting(self):
+        self._queue(decide="none")
+        st = server.build_state()
+        row = st["queue"][0]
+        self.assertTrue(row["unavailable"])
+        self.assertFalse(row["needs_decision"])
+        self.assertEqual((st["automation"]["waiting"], st["automation"]["undecided"]), (0, 0))
 
     def test_a_title_vidangel_does_not_carry_has_nothing_to_choose(self):
         self._queue()
@@ -1937,10 +1969,10 @@ class DecideFirstTests(_Maps):
         self.assertEqual((row["decide"], row["plan"]), ("needed", None))
         step = [s for s in row["pipeline"]["steps"] if s["key"] == "decide"][0]
         self.assertEqual(step["status"], "running")
-        self.assertIn("choose what to filter", step["detail"])
+        self.assertIn("press Start", step["detail"])
         # Not "queued" in the sense Activate means: Activate will not start it.
         self.assertEqual((st["automation"]["waiting"], st["automation"]["undecided"]), (0, 1))
-        self.assertIn("waiting for you to choose what to filter", st["status_line"])
+        self.assertIn("waiting for you to set its filters and press Start", st["status_line"])
 
     def test_once_chosen_it_is_ordinary_queued_work(self):
         self._queue(decide="needed", plan={"groups": {}, "tags": {}})

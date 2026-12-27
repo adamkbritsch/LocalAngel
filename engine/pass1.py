@@ -384,6 +384,12 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         subtitles.save(out_dir, {"schema": 1, "tier": tier, "report": sub_report, "cues": cues})
         resume.done(out_dir, fp, "subtitles", params_s)
     language = {"words": None, "xref": None, "repair": None}
+    # WITH THE FILTERS CHOSEN UP FRONT, EVERY LISTED WORD IS CARDED (plan.card_tier): the choices
+    # say which are muted, and a word the film's tier keeps can only be switched on if a card
+    # exists for it. `tier` itself is still the film's tier: it is what an unswitched filter
+    # defaults to, and what the map records.
+    plan_n = plan_mod.normalize(plan)
+    lang_tier = plan_mod.card_tier(plan_n, tier)
     if raw_doc is not None:
         # Loops: drop the copies, KEEP a copy the subtitles carry at that moment, and hear every looped
         # stretch again with the decoder's context reset (asr.repair_loops).
@@ -393,7 +399,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             on_region=lambda d, t: progress.progress("subtitles", d, t, "looped stretches re-heard"))
         if cancel.stopped(abort):
             return _cancelled()
-        xref = subtitles.cross_reference(words, cues, lx, lexicon, tier)
+        xref = subtitles.cross_reference(words, cues, lx, lexicon, lang_tier)
         if xref["read_only"]:
             subtitles.refine(xref["read_only"], wav, os.path.join(out_dir, "subs", "refine"), lx,
                              asr.transcribe_window, abort=abort,
@@ -407,7 +413,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                              "xref": language["xref"], "repair": language["repair"]})
     flagged = []
     if language["words"] is not None:
-        flagged = subtitles.flagged_with_sources(language["words"], language["xref"], lx, tier)
+        flagged = subtitles.flagged_with_sources(language["words"], language["xref"], lx, lang_tier)
         lang = moments_mod.language_moments(flagged, rate, [])
         new_moments += lang
         # A transcript exists, so the review is not done until someone has read all of it for
@@ -418,11 +424,11 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         # NO TRANSCRIPT, BUT SUBTITLES: every listed word they carry still reaches review — heard again
         # where the audio allows — and the subtitles stand in as the transcript, so the innuendo read is
         # possible and still required (review 2026-10-07: such a film used to pass the gate unread).
-        xref = subtitles.cross_reference([], cues, lx, lexicon, tier)
+        xref = subtitles.cross_reference([], cues, lx, lexicon, lang_tier)
         if xref["read_only"] and os.path.exists(wav):
             subtitles.refine(xref["read_only"], wav, os.path.join(out_dir, "subs", "refine"), lx,
                              asr.transcribe_window, abort=abort)
-        flagged = subtitles.flagged_with_sources([], xref, lx, tier)
+        flagged = subtitles.flagged_with_sources([], xref, lx, lang_tier)
         new_moments += moments_mod.language_moments(flagged, rate, [])
         language["xref"] = xref
         stand_in = subtitles.cue_words(cues)
@@ -454,7 +460,6 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     #   wrong version the scan FAILS here with the reason, having cost only the sound
     #   cannot tell   (no list for the title, or too few words to check) the full local scan runs
     join, va_rows, seeds = None, None, []
-    plan_n = plan_mod.normalize(plan)
     if use_vidangel:
         progress.step("vidangel")
         if cancel.stopped(abort):
@@ -475,6 +480,20 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             return None, {"error": reject, "rejected": "vidangel",
                           "vidangel": {k: va.get(k) for k in ("title", "year", "verdict", "offset",
                                                               "typed", "n_anchors", "reasons")}}
+        if plan_n is not None and not vidalign.lean(join):
+            # THE FILTERS WERE CHOSEN FROM VIDANGEL'S LIST, and they can only be applied where
+            # the list is proven to be this file's (user-dictated 2026-12-27: "reject it if it
+            # can't match to the vidangel version"). There is no review stop to fall back to any
+            # more, and timestamps placed on an unproven version black out the wrong scenes.
+            why = (va.get("reason") if join is None
+                   else ((join.get("fit") or {}).get("reasons") or [None])[0]) or \
+                "too little was heard in this file to check it against the list"
+            reject = ("VidAngel's filters could not be confirmed for this file: %s. Nothing was "
+                      "filtered." % why)
+            _say("vidangel: NOT CONFIRMED — %s" % reject)
+            return None, {"error": reject, "rejected": "vidangel",
+                          "vidangel": {k: va.get(k) for k in ("title", "year", "verdict", "offset",
+                                                              "typed", "n_anchors", "reasons")}}
         if join is None:
             _say("vidangel: no list (%s) — full local scan" % (va.get("reason") or "no timeline"))
             progress.done("vidangel", "no VidAngel list for this title (%s) — full local scan"
@@ -482,7 +501,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         else:
             va_stats = None
             if vidalign.lean(join):
-                va_rows, unheard = vidalign.unheard_rows(join, lx, tier)
+                va_rows, unheard = vidalign.unheard_rows(join, lx, lang_tier)
                 reheard = None
                 if unheard and os.path.exists(wav):
                     rdir = os.path.join(out_dir, "subs", "rehear")
@@ -500,10 +519,15 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                                                                     "marked words heard again"))
                     if cancel.stopped(abort):
                         return _cancelled()
-                added, va_stats = vidalign.join_language(join, new_moments, rate, lx, tier,
+                added, va_stats = vidalign.join_language(join, new_moments, rate, lx, lang_tier,
                                                          va_rows, unheard, reheard)
                 new_moments += added
-            seeds = vidalign.visual_seeds(join, rate, film_s)
+            # ONLY THE SCENES THAT ARE SWITCHED ON become black screens. Marked scenes that
+            # touch are merged into one stretch, so a scene switched off has to be left out
+            # BEFORE the merge: afterwards it is inside a stretch that is filtered as a whole.
+            seed_join = join if plan_n is None else dict(
+                join, tags=plan_mod.filtered_tags(join["tags"], plan_n, lx, tier))
+            seeds = vidalign.visual_seeds(seed_join, rate, film_s)
             va["timeline"] = vidalign.timeline_rows(join, film_s, va_rows)
             va["seeded"] = len(seeds) + int((va_stats or {}).get("cards_added") or 0) \
                 + int((va_stats or {}).get("reheard") or 0)
@@ -541,6 +565,10 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     # With the decisions already made (`planned`) no detection runs at all.
     lean_scan = vidalign.lean(join)
     planned = lean_scan and plan_n is not None
+    if lang_tier != tier and not planned:
+        # Carded at every word for choices that could not be applied after all (VidAngel off for
+        # this scan): the film is reviewed under its tier, so the words the tier keeps go.
+        new_moments = plan_mod.prune_to_tier(new_moments, tier)
     detect_windows, detect_why = None, None
     if lean_scan:
         nud = [(sp["lo"], sp["hi"]) for sp in vidalign.visual_spans(join, film_s, ("nudity",))]
@@ -1056,17 +1084,20 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         sm["plan_result"] = pstats
         report["plan"] = pstats
         plan_line = plan_mod.describe(pstats)
-        if not pstats["left"]:
-            # THE READ FOR INNUENDO (user-dictated 2026-10-06) IS A REVIEW STEP, and this film has
-            # none (user-dictated 2026-12-27: decide first, then process to the final file). What
-            # stands in for it is VidAngel's own "Sexual Reference" tags, which a person placed.
-            sm.pop("needs_transcript_review", None)
-            ready, rwhy = segmap.ready_for_pass2(sm)
-            if ready:
-                segmap.set_state(sm, "ready_for_pass_2", "decided before the scan")
-            else:
-                plan_line += " — stopped for review: %s" % rwhy
+        # THE READ FOR INNUENDO (user-dictated 2026-10-06) IS A REVIEW STEP, and this film has
+        # none (user-dictated 2026-12-27: decide first, then process to the final file). What
+        # stands in for it is VidAngel's own "Sexual Reference" tags, which a person placed.
+        sm.pop("needs_transcript_review", None)
+        ready, rwhy = (False, "%d moment(s) no filter speaks for" % pstats["left"]) \
+            if pstats["left"] else segmap.ready_for_pass2(sm)
         _say("plan: %s" % plan_line)
+        if not ready:
+            # THERE IS NO REVIEW TO STOP AT (2026-12-27: the app is VidAngel's experience, filters
+            # then Start). A film the filters cannot fully decide fails here with the reason,
+            # instead of waiting for ever at a step nobody can reach.
+            return None, {"error": "The filters could not be applied to this film: %s. Nothing "
+                                   "was filtered." % rwhy, "plan": pstats}
+        segmap.set_state(sm, "ready_for_pass_2", "decided before the scan")
     elif plan_n is not None:
         plan_line = ("the choices made before the scan could not be applied: VidAngel's list was "
                      "not confirmed for this file, so the film stops for review")

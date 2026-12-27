@@ -172,19 +172,21 @@ class PureTests(unittest.TestCase):
 
     def test_root_map_live_titles(self):
         # 2026-12-26: live previews key on second-tier titles ("Profanity", "Gore", ...) and
-        # never on "Language"/"Nudity"/"Violence". Kissing and Credits & Extras stay unmapped
-        # on purpose (a kiss has no word and no wound; credits are not the film).
+        # never on "Language"/"Nudity"/"Violence". Credits & Extras stays unmapped on purpose
+        # (credits are not the film). Kissing is a picture filter since 2026-12-27: VidAngel
+        # offers it, so Expurgate does (off above G unless switched on, plan.py).
         for title, cat in (("Profanity", "language"), ("Blasphemy", "language"),
                            ("Racial & Bigoted Slurs", "language"),
                            ("Sexual Reference", "language"),
                            ("Sex", "nudity"), ("Nudity & Immodesty", "nudity"),
+                           ("Kissing", "nudity"),
                            ("Graphic Violence", "violence"),
                            ("Non-graphic Violence", "violence"),
                            ("Gore", "violence"), ("Medical & Body Process", "violence"),
                            ("Language", "language"), ("Nudity", "nudity"),
                            ("Violence", "violence")):
             self.assertEqual(vidangel.ROOT_MAP.get(title), cat)
-        self.assertNotIn("Kissing", vidangel.ROOT_MAP)
+        self.assertNotIn("Credits & Extras", vidangel.ROOT_MAP)
         self.assertNotIn("Credits & Extras", vidangel.ROOT_MAP)
 
     def test_extract_tags_maps_and_sorts(self):

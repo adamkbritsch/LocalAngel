@@ -266,7 +266,7 @@ def decide_step(plan, decide=None, started=False, scanned=False):
         # said anything else would contradict the reason nothing is happening (live-caught
         # 2026-12-27: a film added again after an old run read "stops for review" while it sat
         # waiting for choices).
-        return {"status": "running", "detail": "waiting for you: choose what to filter"}
+        return {"status": "running", "detail": "waiting for you: set the filters and press Start"}
     if decide == "needed":
         # Scanned before anything was chosen: it is in review, and nothing holds it. The list is
         # still there to choose from, which decides every card at once.
@@ -274,7 +274,7 @@ def decide_step(plan, decide=None, started=False, scanned=False):
                 "detail": "not used: this film stops for review (the choices can still be made)"}
     if decide == "none":
         return {"status": "skipped",
-                "detail": "VidAngel has no list for this title: it is scanned, then stops for review"}
+                "detail": "VidAngel has no filters for this title, so there is nothing to filter it with"}
     return {"status": "skipped" if started else "pending",
             "detail": "nothing was decided up front: this film stops for review" if started else None}
 

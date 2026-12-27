@@ -21,7 +21,8 @@ TAGS = [
     _tag(7, "nudity", 46, "Sex"), _tag(8, "nudity", 47, "Nudity & Immodesty"),
     _tag(9, "violence", 15, "Graphic Violence", 100, 100),
     _tag(10, "violence", 16, "Non-graphic Violence"),
-    _tag(11, "unmapped", 13, "Kissing"),
+    _tag(11, "nudity", 13, "Kissing", 900, 906),
+    _tag(12, "unmapped", 33, "Credits & Extras"),
 ]
 
 
@@ -41,7 +42,7 @@ class SummaryTests(unittest.TestCase):
     def test_one_row_per_choice_language_first(self):
         self.assertEqual([r["category"] for r in self.rows][:4], ["language"] * 4)
         self.assertEqual(self.rows[-1]["category"], "violence")
-        self.assertNotIn("scene:Kissing", self.by)             # no filter for it: not offered
+        self.assertNotIn("scene:Credits & Extras", self.by)    # credits are not the film
         self.assertEqual(self.by["word:fuck"]["count"], 2)
 
     def test_leaves_that_share_a_word_are_one_choice(self):
@@ -51,15 +52,36 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(fam["count"], 2)
         self.assertIn("goddamn", fam["title"])
 
-    def test_defaults_follow_the_tier_and_a_word_the_tier_keeps_is_locked(self):
-        self.assertEqual((self.by["word:fuck"]["default"], self.by["word:fuck"]["locked"]),
-                         ("mute", False))
-        self.assertEqual((self.by["word:hell"]["default"], self.by["word:hell"]["locked"]),
-                         ("keep", True))
+    def test_every_filter_has_a_switch_and_starts_where_the_tier_puts_it(self):
+        """User-dictated 2026-12-27: the experience mirrors VidAngel's, where every filter can be
+        switched. A word the tier keeps used to be `locked` (nothing to act on); now it is a
+        switch that starts off."""
+        self.assertEqual(self.by["word:fuck"]["default"], "mute")
+        self.assertEqual(self.by["word:hell"]["default"], "keep")
+        self.assertEqual([r["locked"] for r in self.rows], [False] * len(self.rows))
+        self.assertEqual(self.by["word:hell"]["actions"], ["mute", "keep"])
         self.assertEqual(self.by["words:Sexual Reference"]["default"], "mute")
         # A scene is filtered or kept. Black screen or skip is not a choice (dialogue.py).
         self.assertEqual(self.by["scene:Sex"]["default"], "filter")
         self.assertEqual(self.by["scene:Sex"]["actions"], ["filter", "keep"])
+
+    def test_a_kiss_is_offered_and_is_off_above_g(self):
+        self.assertEqual(self.by["scene:Kissing"]["default"], "keep")
+        g = {r["key"]: r for r in plan.summary(TAGS, "G", LX)}
+        self.assertEqual(g["scene:Kissing"]["default"], "filter")
+        self.assertEqual(plan.action_for({}, TAGS[10], LX, "PG"), "keep")
+        self.assertEqual(plan.action_for({"groups": {"scene:Kissing": "filter"}}, TAGS[10], LX, "PG"),
+                         "filter")
+
+    def test_a_row_is_laid_out_the_way_vidangel_files_it(self):
+        """The shelf it sits on, VidAngel's own heading, and every single entry under it."""
+        f = self.by["word:fuck"]
+        self.assertEqual((f["section"], f["root"]), ("Language", "Profanity"))
+        self.assertEqual([t["id"] for t in f["tags"]], ["1", "2"])
+        self.assertEqual((f["tags"][0]["start"], f["tags"][0]["end"]), (600.0, 612.0))
+        self.assertEqual(self.by["scene:Sex"]["section"], "Sex & Nudity")
+        self.assertEqual(self.by["scene:Graphic Violence"]["section"], "Violence")
+        self.assertEqual({r["section"] for r in self.rows} - set(plan.SECTIONS), set())
 
     def test_scene_seconds_count_the_slot_each_timestamp_can_mean(self):
         self.assertEqual(self.by["scene:Graphic Violence"]["seconds"], 6.0)
@@ -70,6 +92,47 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(plan.summary(["x", {}, {"mapped_to": "nudity", "start": "q"}], "PG", LX)[0]
                          ["count"], 1)
         self.assertIsNone(plan.group_of("x"))
+
+
+class CardingTests(unittest.TestCase):
+    def test_chosen_filters_card_every_listed_word_and_no_plan_cards_the_tier(self):
+        self.assertEqual(plan.card_tier(plan.normalize({}), "PG"), lexicon.EVERY)
+        self.assertEqual(plan.card_tier(None, "PG"), "PG")
+        # EVERY is not a tier anyone picks: it mutes each category from its mildest word.
+        self.assertEqual(set(lexicon.TIERS[lexicon.EVERY].values()), {1})
+        self.assertEqual(set(lexicon.TIERS[lexicon.EVERY]), set(lexicon.TIERS["PG"]))
+        import segmap
+        self.assertNotIn(lexicon.EVERY, segmap.TIERS)
+
+    def test_every_word_is_flagged_at_the_carding_tier(self):
+        words = [{"text": "hell", "start_cs": 0, "end_cs": 10}, {"text": "fuck", "start_cs": 20, "end_cs": 30}]
+        self.assertEqual([r[1]["text"] for r in LX.flagged(words, "PG")], ["fuck"])
+        self.assertEqual([r[1]["text"] for r in LX.flagged(words, lexicon.EVERY)], ["hell", "fuck"])
+
+    def test_cards_the_tier_keeps_are_pruned_when_the_choices_cannot_be_applied(self):
+        hell = LX.match("hell")
+        fuck = LX.match("fuck")
+        ms = [{"category": "language", "label": hell[0], "severity": hell[1], "text": "hell"},
+              {"category": "language", "label": fuck[0], "severity": fuck[1], "text": "fuck"},
+              {"category": "language", "label": "innuendo", "severity": 1, "text": "a line"},
+              {"category": "nudity", "label": "Sex", "severity": 1}]
+        kept = plan.prune_to_tier(ms, "PG")
+        self.assertEqual([m.get("text") or m["label"] for m in kept], ["fuck", "a line", "Sex"])
+        self.assertEqual(len(plan.prune_to_tier(ms, "G")), 4)
+        self.assertEqual(plan.prune_to_tier(None, "PG"), [])
+
+    def test_a_scene_switched_off_is_left_out_before_scenes_are_merged(self):
+        """Marked scenes that touch become one black stretch (vidalign.visual_spans), so a scene
+        that is off must be dropped from the list first. Word tags all stay: a kept word is
+        still pinned, so its card can say kept."""
+        p = plan.normalize({"tags": {"9": "keep"}})
+        left = plan.filtered_tags(TAGS, p, LX, "PG")
+        ids = [t["tag_id"] for t in left]
+        self.assertNotIn(9, ids)                       # the one switched off
+        self.assertNotIn(11, ids)                      # a kiss: off at PG by default
+        self.assertIn(10, ids)
+        self.assertEqual([i for i in ids if i <= 6], [1, 2, 3, 4, 5, 6])
+        self.assertIn(11, [t["tag_id"] for t in plan.filtered_tags(TAGS, p, LX, "G")])
 
 
 class NormalizeTests(unittest.TestCase):
@@ -121,6 +184,25 @@ class DecideTests(unittest.TestCase):
         cards = [_card(text="shit"), _card(text="Fucking"), _card(text="zzz")]
         plan.decide(cards, TAGS, plan.normalize({"groups": {"word:fuck": "keep"}}), LX, "PG")
         self.assertEqual([c["decision"] for c in cards], ["mute", "doesnt_count", "mute"])
+
+    def test_a_heard_word_with_no_choice_follows_the_tier(self):
+        """Every listed word is a card now (card_tier), so "it is a card" no longer means "the
+        tier mutes it": an untagged "hell" at PG is kept, and muted once its switch is on."""
+        cards = [_card(text="hell"), _card(text="shit")]
+        plan.decide(cards, TAGS, plan.normalize({}), LX, "PG")
+        self.assertEqual([c["decision"] for c in cards], ["doesnt_count", "mute"])
+        cards = [_card(text="hell")]
+        plan.decide(cards, TAGS, plan.normalize({"groups": {"word:hell": "mute"}}), LX, "PG")
+        self.assertEqual(cards[0]["decision"], "mute")
+        cards = [_card(text="hell")]
+        plan.decide(cards, TAGS, plan.normalize({}), LX, "G")
+        self.assertEqual(cards[0]["decision"], "mute", "G mutes it without being asked")
+
+    def test_a_single_entry_can_be_switched_against_its_kind(self):
+        cards = [_card(tags=[3], text="hell"), _card(tags=[1], text="fuck"), _card(tags=[2], text="fuck")]
+        p = plan.normalize({"groups": {"word:fuck": "mute"}, "tags": {"3": "mute", "2": "keep"}})
+        plan.decide(cards, TAGS, p, LX, "PG")
+        self.assertEqual([c["decision"] for c in cards], ["mute", "mute", "doesnt_count"])
 
     def test_a_prayer_is_kept_unless_vidangel_tagged_it(self):
         cards = [_card(text="God", reverent=True, suggested_decision="doesnt_count"),
