@@ -59,7 +59,7 @@ enum Fmt {
 // MARK: - what a film is doing, in one word
 
 enum FilmPhase {
-    case working, waiting, failed, review, ready, rendered, queued
+    case working, waiting, failed, choose, review, ready, rendered, queued
 
     /// SF Symbol for the phase. `working` is drawn as a PulseDot instead, because motion is the one
     /// signal that says "this is moving right now" without any colour.
@@ -68,6 +68,7 @@ enum FilmPhase {
         case .working:  return "circle.fill"
         case .waiting:  return "hourglass"
         case .failed:   return "exclamationmark.triangle.fill"
+        case .choose:   return "slider.horizontal.3"
         case .review:   return "checklist"
         case .ready:    return "film"
         case .rendered: return "checkmark.circle.fill"
@@ -79,6 +80,9 @@ enum FilmPhase {
         let pipe = film.pipeline
         if film.isFailed || (pipe?.error != nil && !current) { return .failed }
         if current { return pipe?.waiting != nil ? .waiting : .working }
+        // Waiting for the choices comes before every other resting state: nothing else about the
+        // film is true yet, and it is the one thing only a person can move.
+        if film.awaitsChoices { return .choose }
         switch film.state ?? "" {
         case "awaiting_review":                                     return .review
         case "ready_for_pass_2", "pass2_queued", "awaiting_mask_qc": return .ready
@@ -108,6 +112,10 @@ extension AppStore {
             return "Waiting \(Fmt.duration(Fmt.since(w?.since))): \(w?.reason ?? "")"
         case .failed:
             return pipe?.error?.message ?? film.note ?? film.state_detail ?? "failed"
+        case .choose:
+            return (film.decide ?? "") == "checking"
+                ? "looking this title up on VidAngel"
+                : "choose what to filter"
         case .review:
             let review = (pipe?.steps ?? []).first { $0.key == "review" }
             return review?.detail ?? (film.undecided > 0 ? "\(film.undecided) to decide" : "ready to send to render")
@@ -241,6 +249,14 @@ struct FilmDetail: View {
             ScrollView {
                 VStack(spacing: 16) {
                     FilmHeader(store: store, film: film)
+                    // THE CHOICES COME FIRST (user-dictated 2026-12-27). While a film waits for
+                    // them the card is the step itself and sits above everything; afterwards it
+                    // opens only when asked for, from the header, and can be put away again.
+                    if film.awaitsChoices, (film.decide ?? "") != "checking" {
+                        ChoicesCard(store: store, film: film, onClose: nil)
+                    } else if store.choicesFor == film.key, film.choicesOpen {
+                        ChoicesCard(store: store, film: film) { store.choicesFor = nil }
+                    }
                     PipelineTimeline(film: film, current: store.isCurrent(film))
                         .id(film.key)
                     if showsReview(film) {
@@ -345,6 +361,19 @@ private struct FilmHeader: View {
                 .buttonStyle(SteelButtonStyle(lit: true))
                 .help("Scan this film again. It downloads afresh; the failed attempt left nothing behind.")
             }
+            // The choices, for a film that has some and has not started rendering: a mistake made
+            // before the scan must be fixable without removing the film. Hidden while the film
+            // waits for them (the card is already open) and while the runner is on it.
+            if film.choicesOpen, !film.awaitsChoices, !store.isCurrent(film), store.choicesFor != film.key {
+                Button { store.choicesFor = film.key } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "slider.horizontal.3").font(.system(size: 10, weight: .semibold))
+                        Text("Choices").font(.system(size: 11, weight: .medium))
+                    }
+                }
+                .buttonStyle(SteelButtonStyle(lit: false))
+                .help("See or change what is filtered in this film")
+            }
             if film.canSubmit {
                 Button { Task { await store.submitReview(film) } } label: {
                     HStack(spacing: 6) {
@@ -396,12 +425,17 @@ struct PipelineTimeline: View {
 
     private var steps: [StepDTO] { film.pipeline?.steps ?? [] }
     private var groups: [StepGroup] {
-        [StepGroup(title: "Scan", steps: steps.filter { $0.pass == 1 }),
-         StepGroup(title: "Review", steps: steps.filter { $0.pass == 0 }),
+        // In the order the film goes through them. "decide" and "review" are both a person's
+        // work (pass 0 in the engine's table), but they are at opposite ends of the scan.
+        [StepGroup(title: "Choose", steps: steps.filter { $0.key == "decide" }),
+         StepGroup(title: "Scan", steps: steps.filter { $0.pass == 1 }),
+         StepGroup(title: "Review", steps: steps.filter { $0.pass == 0 && $0.key != "decide" }),
          StepGroup(title: "Render", steps: steps.filter { $0.pass == 2 })]
+            .filter { !$0.steps.isEmpty }
     }
     private var autoFolded: Bool {
-        !current && film.pipeline?.error == nil && groups[0].status == "done"
+        !current && film.pipeline?.error == nil
+            && groups.first(where: { $0.title == "Scan" })?.status == "done"
     }
     private var folded: Bool { !(unfolded ?? !autoFolded) }
 
@@ -493,7 +527,7 @@ private struct GroupChip: View {
     }
 
     private func detail(_ st: String) -> String? {
-        if group.title == "Review" { return group.steps.first?.detail }
+        if group.title == "Review" || group.title == "Choose" { return group.steps.first?.detail }
         if st == "done", group.seconds > 0 { return Fmt.duration(group.seconds) }
         return nil
     }

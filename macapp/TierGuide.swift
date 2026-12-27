@@ -1,6 +1,6 @@
 import Foundation
 
-// WHAT EACH TIER ACTUALLY CUTS, IN VIDANGEL'S OWN EDITOR VOCABULARY.
+// WHAT EACH TIER ACTUALLY FILTERS, IN VIDANGEL'S OWN EDITOR VOCABULARY.
 //
 // Adam, 2026-12-26: "the filters themselves are not explaining at all, they should directly
 // reflect what would show up in VidAngel's editor." The tier picker was three bare letters
@@ -38,7 +38,7 @@ enum TierGuide {
             Line(category: "Racial & Bigoted Slurs", treatment: "Every slur \u{2014} they all rate severity 4\u{2013}5"),
             Line(category: "Blasphemy", treatment: "Every god-term, reverent use still carded"),
             Line(category: "Profanity", treatment: "Bitch and bastard up \u{2014} damn and hell survive"),
-            Line(category: "Sexual Reference", treatment: "Every mention \u{2014} the mildest rate severity 2 and are cut"),
+            Line(category: "Sexual Reference", treatment: "Every mention \u{2014} the mildest rate severity 2 and are muted"),
             Line(category: "Crude & Bodily", treatment: "Shit and up \u{2014} crap, ass and piss survive"),
             Line(category: "Nudity & Immodesty / Sex", treatment: "Full exposure only \u{2014} covered flesh survives"),
         ],
@@ -56,19 +56,21 @@ enum TierGuide {
     // TIER_THRESHOLD only gates nudity), so saying nothing about it would read as an omission;
     // one fixed line under the breakdown keeps the comparison to VidAngel's editor honest.
     static let footnote =
-        "Violence and gore behave the same at every tier \u{2014} the scan raises them as cards; "
-        + "a tier only moves language and nudity."
+        "Violence and gore are the same at every tier: with a VidAngel list they are chosen per "
+        + "film, by kind, and without one the scan raises them as cards. A tier only moves language "
+        + "and nudity. Nothing is ever cut out \u{2014} words are muted and scenes go to a black "
+        + "screen, so the film keeps its length."
 
     /// One line for hover help where there is no room for the breakdown (the film header's
     /// tier pill / menu).
     static func blurb(_ tier: String) -> String {
         switch tier {
         case "G":
-            return "Cuts every slur, every god-term, damn and hell, every sexual mention, ass-and-up crude words, and all but the mildest nudity."
+            return "Mutes every slur, every god-term, damn and hell, every sexual mention and ass-and-up crude words. Blacks out all but the mildest nudity."
         case "PG-13":
-            return "Cuts every slur, jesus/christ/goddamn, fuck and cunt only, dick/prick/slut/whore, no crude words, and full-exposure nudity."
+            return "Mutes every slur, jesus/christ/goddamn, fuck and cunt only, and dick/prick/slut/whore; no crude words. Blacks out full-exposure nudity."
         default:
-            return "Cuts every slur, every god-term, bitch-and-up profanity, every sexual mention, shit-and-up crude words, and full-exposure nudity."
+            return "Mutes every slur, every god-term, bitch-and-up profanity, every sexual mention and shit-and-up crude words. Blacks out full-exposure nudity."
         }
     }
 }

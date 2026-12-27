@@ -44,21 +44,6 @@ final class AppStore: ObservableObject {
     /// Whether this moment's frame may be drawn right now.
     func mayShow(_ m: MomentDTO) -> Bool { revealed || revealedIDs.contains(m.identity) }
 
-    /// Whether the preview draws the mask where the render will put it.
-    ///
-    /// ON by default, because the preview's job is to show the OUTPUT — a box you have to imagine
-    /// filled is not a preview of anything. But a filled box also hides the one thing the decision
-    /// turns on: whether what is under it is really what the label claims (user-dictated
-    /// 2026-09-24). So it lifts, and it lifts for the whole review rather than per card, because
-    /// checking one box against its neighbours is the comparison that settles a borderline call.
-    ///
-    /// NOT PERSISTED, and unlike the cover that is a convenience rather than a promise: the boxes
-    /// coming back on next launch is the safe default, not a safety guarantee. The cover is what
-    /// keeps frames off the screen, and hiding a box can never show a frame the cover is holding.
-    @Published var showMasks = true
-
-    func toggleMasks() { showMasks.toggle() }
-
     /// Global toggle. Covering again also drops every individual reveal, so "covered" means covered
     /// rather than covered-except-the-eleven-you-opened-earlier.
     func toggleReveal() {
@@ -79,7 +64,6 @@ final class AppStore: ObservableObject {
     @Published var bulkSelected: Int = 0
     @Published var bulkPending: String?
     @Published var bulkPreviewResult: BulkPreviewDTO?
-    @Published var editing: MomentDTO?
     @Published var addingFilm = false
     /// The film whose removal is waiting on a confirmation. Held here rather than in FilmCard for
     /// the same reason the bulk predicate is: the card is rebuilt on every 1.5 s poll, and a
@@ -151,9 +135,19 @@ final class AppStore: ObservableObject {
     // the grid asks for the same frame on every re-render.
     private let assetCache = NSCache<NSString, NSImage>()
 
+    /// A value made safe for a query string. `.urlQueryAllowed` alone leaves `&`, `+`, `=` and `#`
+    /// as they are, and the engine reads `+` as a space and `&` as the next parameter — so every
+    /// picture of a film whose name has "HDR10+" or "&" in it came back 404 from a remote engine
+    /// (review 2026-12-27; a local engine hid it, because local files are read off disk first).
+    static func queryValue(_ raw: String) -> String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&+=?#")
+        return raw.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+    }
+
     func assetImage(path: String) async -> NSImage? {
         if let hit = assetCache.object(forKey: path as NSString) { return hit }
-        let enc = path.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        let enc = AppStore.queryValue(path)
         guard let url = URL(string: base + "/api/asset?path=" + enc) else { return nil }
         do {
             let (data, resp) = try await URLSession.shared.data(for: auth(URLRequest(url: url)))
@@ -165,15 +159,17 @@ final class AppStore: ObservableObject {
         }
     }
 
-    // PLAYING THE FILM ITSELF (2026-12-27). The engine's /api/movie Range-streams a video file
-    // off the NAS, but AVPlayer issues its OWN requests, which never pass auth() above — so the
-    // token rides in the query string (the engine's _authorized accepts either form) instead of a
-    // header. Built here, not in the view: base and token are private to the Store.
-    func movieURL(path: String) -> URL? {
-        guard !path.isEmpty else { return nil }
-        let enc = path.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        var s = base + "/api/movie?path=" + enc
-        if !token.isEmpty { s += "&token=" + token }
+    // PLAYING THE FILM IN THE REVIEW (2026-12-27). The player gets the scan's own review proxy —
+    // 480p H.264 with stereo sound, written by the same decode that samples the frames — through
+    // /api/asset, which answers Range requests. NOT the film off the NAS: the first version asked
+    // /api/movie for the source, and AVFoundation cannot open an MKV at all, so the picture pane
+    // was a black box for every film in the library. AVPlayer issues its OWN requests, which never
+    // pass auth() above, so for a remote engine the token rides in the query string (the engine
+    // accepts that on this route only). Built here, not in the view: base and token are private.
+    var proxyURL: URL? {
+        guard let path = state.proxy, !path.isEmpty else { return nil }
+        var s = base + "/api/asset?path=" + AppStore.queryValue(path)
+        if !token.isEmpty { s += "&token=" + AppStore.queryValue(token) }
         return URL(string: s)
     }
 
@@ -519,21 +515,40 @@ final class AppStore: ObservableObject {
         }
     }
 
+    // MARK: - the choices (decide first)
+
+    /// VidAngel's list for one film as choices (GET /api/plan). Needs only the title and year in
+    /// the path, so it answers for a film that has not been downloaded. Nil = the engine could
+    /// not be asked; a film VidAngel does not carry answers with `matched` false and a reason.
+    func loadChoices(path: String) async -> PlanViewDTO? {
+        guard let url = URL(string: base + "/api/plan?path=" + AppStore.queryValue(path)) else { return nil }
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: auth(URLRequest(url: url)))
+            guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            return try JSONDecoder().decode(PlanViewDTO.self, from: data)
+        } catch {
+            return nil
+        }
+    }
+
+    /// Save the choices. postChecked, not post: the engine refuses a film that is already
+    /// rendering, and a refusal must be said rather than look like a save.
+    @discardableResult
+    func saveChoices(path: String, groups: [String: String]) async -> Bool {
+        await postChecked("/api/plan", ["remote_path": path, "plan": ["groups": groups]])
+    }
+
+    /// Whose choices are open in the panel (a film's `key`). The film waiting for them opens by
+    /// itself; this is for looking at, or changing, choices already made.
+    @Published var choicesFor: String?
+
     /// Scan a film again after a failure that happened before it had a map (worklist.retry).
     func retry(_ film: FilmDTO) async {
         guard let p = film.remote_path else { return }
         await post("/api/queue", ["action": "retry", "remote_path": p])
     }
 
-    // MARK: - box editing and manual moments
-
-    /// A hand-placed box, optionally carried through the shot. scope "none" means this frame only.
-    func editBox(_ moment: MomentDTO, box: [Double], mode: String, scope: String) async {
-        guard let mid = moment.id, let film = state.selected else { return }
-        await post("/api/box", ["fingerprint": film, "moment": mid,
-                                "frame": moment.start_frame ?? 0, "box": box,
-                                "mode": mode, "scope": scope])
-    }
+    // MARK: - manual moments
 
     /// The gesture that catches what the detector missed. See add_manual_moment in the engine:
     /// a region that never became a card cannot be found any other way.

@@ -114,16 +114,22 @@ struct BulkBar: View {
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(DS.steelBright)
 
+                    // THE DECISION ITSELF, not its shortcut letter (review 2026-12-27: this sent
+                    // "b" where the engine expects "blackout", so every bulk preview came back
+                    // "unknown decision" and nothing could ever be applied from here). Labelled
+                    // in words for the same reason: a lone letter says nothing about what a
+                    // press will do to thirty moments.
                     ForEach(DecisionKind.allCases.filter { $0 != .pending }, id: \.rawValue) { d in
                         Button {
-                            Task { await store.bulkPreview(d.key) }
+                            Task { await store.bulkPreview(d.rawValue) }
                         } label: {
-                            HStack(spacing: 3) {
+                            HStack(spacing: 4) {
                                 Image(systemName: d.glyph).font(.system(size: 10))
-                                Text(d.key).font(.system(size: 10))
+                                Text(d.label).font(.system(size: 10))
                             }
                         }
-                        .buttonStyle(SteelButtonStyle(lit: store.bulkPending == d.key))
+                        .buttonStyle(SteelButtonStyle(lit: store.bulkPending == d.rawValue))
+                        .help(d.explains)
                     }
                     Spacer()
                 }
@@ -149,7 +155,7 @@ struct BulkBar: View {
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(DS.steelBright)
             if (p.already ?? 0) > 0 {
-                Text("\(p.already ?? 0) already \(want)")
+                Text("\(p.already ?? 0) already \(DecisionKind.of(want).label.lowercased())")
                     .font(.system(size: 10)).foregroundStyle(DS.steelDim)
             }
             if (p.refused ?? 0) > 0 {

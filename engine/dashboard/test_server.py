@@ -872,6 +872,50 @@ class WholeScreenPreviewTests(unittest.TestCase):
         self.assertEqual(server._mask_boxes(self._m("blackout"), {"media": {}}), [])
 
 
+class ReviewProxyTests(unittest.TestCase):
+    """The app's player plays the scan's review proxy, because AVFoundation cannot open the MKV
+    the film is. The state names it only when it is really there, in the folder the scan itself
+    would use — and it must be a path /api/asset agrees to serve."""
+
+    def setUp(self):
+        import runners
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self._scratch = runners.SCRATCH
+        runners.SCRATCH = self.tmp
+        self.addCleanup(setattr, runners, "SCRATCH", self._scratch)
+        self.name = "Some Film (2011) [2160p HDR10+ DV & more].mkv"
+
+    def _make(self):
+        import runners
+        d = runners.film_dir(self.tmp, self.name)
+        os.makedirs(d)
+        p = os.path.join(d, "proxy.mp4")
+        with open(p, "wb") as f:
+            f.write(b"\x00" * 16)
+        return p
+
+    def test_no_proxy_until_the_scan_has_written_one(self):
+        self.assertIsNone(server._proxy_view({"source_name": self.name}))
+        self.assertIsNone(server._proxy_view(None))
+        self.assertIsNone(server._proxy_view({}))
+
+    def test_the_proxy_is_found_in_the_scans_own_folder(self):
+        p = self._make()
+        self.assertEqual(server._proxy_view({"source_name": self.name}), p)
+
+    def test_the_named_proxy_is_one_the_asset_route_serves(self):
+        p = self._make()
+        real, ctype, code = server.asset_get(server._proxy_view({"source_name": self.name}))
+        self.assertEqual((code, ctype), (200, "video/mp4"))
+        self.assertEqual(real, os.path.realpath(p))
+
+    def test_the_folder_rule_is_the_runners_own(self):
+        import runners
+        self.assertEqual(runners.film_dir("/s", "/x/y/A Film (2001).mkv"), "/s/pass1/A Film (2001)")
+        self.assertEqual(runners.film_dir("/s", ""), "/s/pass1/film")
+
+
 class TestCoverageInTheState(_Maps):
     """The strip ships inside the poll. It is the only instrument that can surface a MISSED region,
     so a poll that silently omits it would remove the app's only defence against a false negative."""

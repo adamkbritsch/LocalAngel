@@ -107,12 +107,12 @@ struct FilmTimeline: View {
         return 1.0
     }
 
-    /// What the decision does to the footage, as a brightness tier: gone or covered (cut family,
-    /// blackout, box) sits forward, altered-but-present (mute) mid, decided-and-unchanged faint,
-    /// undecided faintest. Their white-vs-near-black split, on a ramp that carries state.
+    /// What the decision does to the footage, as a brightness tier: a black screen sits forward,
+    /// a muted word mid, decided-and-unchanged faint, undecided faintest. Their white-vs-near-black
+    /// split, on a ramp that carries state.
     private func tier(_ m: MomentDTO) -> Color {
         switch DecisionKind.of(m.decision) {
-        case .cut, .cutMask, .skip, .blackout, .blackBox: return DS.steelBright
+        case .blackout, .blackoutMute: return DS.steelBright
         case .mute:      return DS.steel.opacity(0.80)
         case .doesntCount: return DS.steel.opacity(0.45)
         case .pending:   return DS.steelDim.opacity(0.35)

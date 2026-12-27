@@ -874,6 +874,7 @@ def build_state(selected=None):
         # review UI can show alignment confidence and unreliable zones. Absent for unscanned
         # films and films scanned with --no-vidangel — the UI must treat missing as "not joined".
         "vidangel": (sm or {}).get("vidangel"),
+        "proxy": _proxy_view(sm),
         # Remote reachability (2026-12-26): LAN/Tailscale URLs, port and token, so an app configured
         # to talk to this engine over a non-loopback link can learn all three from a first poll.
         "remote": remote_view(),
@@ -968,6 +969,19 @@ def _calibration_evidence(cal, store_path=None):
         return [{"label": "", "kind": "unavailable", "contradicts": False,
                  "detail": "the judged store could not be audited against this calibration (%s: %s)"
                            % (type(exc).__name__, exc)}]
+
+
+def _proxy_view(sm):
+    """POLL-SAFE (one stat). The selected film's review proxy as a path /api/asset will serve, or
+    None while there is none. The app's player plays THIS — 480p H.264 with stereo sound, written
+    by the scan's own decode — because AVFoundation cannot open the MKV the film is (review
+    2026-12-27: the player was pointed at the source on the NAS and showed a black box for every
+    film). Found by the same rule the scan names its folder with, so the two cannot disagree."""
+    name = (sm or {}).get("source_name")
+    if not name:
+        return None
+    path = os.path.join(runners.film_dir(runners.SCRATCH, name), "proxy.mp4")
+    return path if os.path.isfile(path) else None
 
 
 def _coverage_view(sm):

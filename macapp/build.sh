@@ -46,7 +46,7 @@ swiftc \
   "$ROOT/macapp/CoverageStrip.swift" \
   "$ROOT/macapp/Decider.swift" \
   "$ROOT/macapp/BulkBar.swift" \
-  "$ROOT/macapp/BoxEditor.swift" \
+  "$ROOT/macapp/ChoicesCard.swift" \
   "$ROOT/macapp/MoviePlayer.swift" \
   "$ROOT/macapp/Transcript.swift" \
   "$ROOT/macapp/Pipeline.swift" \

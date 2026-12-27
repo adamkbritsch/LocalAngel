@@ -3,51 +3,53 @@ import AppKit
 
 // MARK: - Decisions
 //
-// Five parallel decisions, distinguished by GLYPH plus brightness on the steel ramp — never by
-// hue. Visionary's rule ("state is brightness, never hue") holds because its states are one
-// progression; Discretion's are not, and five hues would have been the easy breach. SF Symbol
-// names are verified at build time by DecisionKind.allCases rendering in the palette below: an
-// unknown systemName renders BLANK rather than failing, so an untested one would ship invisible.
+// What may be done to a moment, distinguished by GLYPH plus brightness on the steel ramp — never
+// by hue. SF Symbol names are verified at build time by the palette rendering them: an unknown
+// systemName renders BLANK rather than failing, so an untested one would ship invisible (all four
+// below verified present on this macOS, 2026-12-27).
+//
+// THE WHOLE SCREEN, OR NOTHING (user-dictated 2026-12-27): "get rid of any selective 'black out'
+// settings", and "nothing should be all out skipped, it should just be muted fully and blacked
+// out, or just blacked out". So a picture moment has exactly two treatments, and no decision
+// removes a frame — which is also what keeps the Dolby Vision metadata lined up. The tracked box,
+// cut, cut + mask and skip are gone, and so are the box editor and the mask preview that only
+// existed to show where a box would land.
 
 enum DecisionKind: String, CaseIterable {
-    case blackBox     = "black_box"
     case blackout     = "blackout"
-    case skip         = "skip"
-    case doesntCount  = "doesnt_count"
+    case blackoutMute = "blackout+mute"
     case mute         = "mute"
-    // V4 (docs/VIDANGEL.md): cut decisions — the whole point of the VidAngel update. The engine
-    // has accepted these since V3 (segmap.DECISIONS); until they existed here a suggested
-    // "cut"/"cut+mask" card fell back to .pending, so seeded scenes opened showing "Undecided".
-    case cut          = "cut"
-    case cutMask      = "cut+mask"
+    case doesntCount  = "doesnt_count"
     case pending      = "pending"
 
     var glyph: String {
         switch self {
-        case .blackBox:    return "rectangle.inset.filled"   // a box covering part of the frame
-        case .blackout:    return "rectangle.fill"           // the whole frame filled
-        case .skip:        return "forward.end.fill"         // jump past it
-        case .doesntCount: return "slash.circle"             // no action taken
-        case .mute:        return "speaker.slash.fill"       // silenced
-        case .cut:         return "scissors"                 // removed from the picture
-        // V4: no cut+mask symbol exists in this macOS's set (scissors.badge.viewfinder,
-        // scissors.and.rectangle and friends all verified absent 2026-12-26); the ellipsis badge
-        // stands for "and the mask is on top of it".
-        case .cutMask:     return "scissors.badge.ellipsis"   // removed AND covered
-        case .pending:     return "questionmark.circle"      // not yet decided
+        case .blackout:     return "rectangle.fill"            // the whole picture, sound kept
+        case .blackoutMute: return "rectangle.slash.fill"      // the whole picture AND the sound
+        case .mute:         return "speaker.slash.fill"        // the word silenced
+        case .doesntCount:  return "slash.circle"              // no action taken
+        case .pending:      return "questionmark.circle"       // not yet decided
         }
     }
 
     var label: String {
         switch self {
-        case .blackBox:    return "Black box"
-        case .blackout:    return "Blackout"
-        case .skip:        return "Skip"
-        case .doesntCount: return "Doesn't count"
-        case .mute:        return "Mute"
-        case .cut:         return "Cut"
-        case .cutMask:     return "Cut + mask"
-        case .pending:     return "Undecided"
+        case .blackout:     return "Black screen"
+        case .blackoutMute: return "Black screen + muted"
+        case .mute:         return "Mute"
+        case .doesntCount:  return "Doesn't count"
+        case .pending:      return "Undecided"
+        }
+    }
+
+    /// What it does to the output, for the button's hover.
+    var explains: String {
+        switch self {
+        case .blackout:     return "The whole picture goes black for the moment. The sound plays."
+        case .blackoutMute: return "The whole picture goes black and everything is silent for the moment."
+        case .mute:         return "The word is silenced in the speaker's channel. The picture is untouched."
+        case .doesntCount:  return "Nothing is changed."
+        case .pending:      return "Not decided yet."
         }
     }
 
@@ -61,23 +63,36 @@ enum DecisionKind: String, CaseIterable {
         }
     }
 
-    /// The single key that applies this decision. Chosen so the hand never leaves the home row.
-    /// V4 exception: cut takes "c" and cut+mask "x" — e/p/j/k are already the cursor and reveal
-    /// keys in the review flow, so the cut pair sits on the next-open home-row keys instead.
+    /// The single key that applies this decision. Chosen so the hand never leaves the home row:
+    /// B for black, F for the full treatment (picture and sound), M, D, and U to undo.
     var key: String {
         switch self {
-        case .blackBox:    return "b"
-        case .blackout:    return "f"
-        case .skip:        return "s"
-        case .doesntCount: return "d"
-        case .mute:        return "m"
-        case .cut:         return "c"
-        case .cutMask:     return "x"
-        case .pending:     return "u"
+        case .blackout:     return "b"
+        case .blackoutMute: return "f"
+        case .mute:         return "m"
+        case .doesntCount:  return "d"
+        case .pending:      return "u"
         }
     }
 
-    static func of(_ raw: String?) -> DecisionKind { DecisionKind(rawValue: raw ?? "") ?? .pending }
+    /// The engine's own vocabulary also has "bleep", which this app has never offered; it is a
+    /// mute as far as the list is concerned. Anything else unknown reads as undecided.
+    static func of(_ raw: String?) -> DecisionKind {
+        if raw == "bleep" { return .mute }
+        return DecisionKind(rawValue: raw ?? "") ?? .pending
+    }
+
+    /// WHAT FITS THIS MOMENT. The engine refuses a decision that does not fit the category
+    /// (segmap.DECISIONS_FOR_CATEGORY), and a control that would be refused is hidden by house
+    /// rule: a word is muted or left alone, a picture moment is one of the two black screens or
+    /// left alone.
+    static func choices(language: Bool) -> [DecisionKind] {
+        language ? [.mute, .doesntCount] : [.blackout, .blackoutMute, .doesntCount]
+    }
+    static func choices(for m: MomentDTO) -> [DecisionKind] { choices(language: m.isLanguage) }
+
+    /// Does the footage change: a black screen or a silence, as against kept or undecided.
+    var filters: Bool { self == .blackout || self == .blackoutMute || self == .mute }
 }
 
 
@@ -99,22 +114,21 @@ struct HeaderBar: View {
     private var offLabels: Int {
         (store.state.calibration?.labels ?? []).filter { $0.verdict == "off" }.count
     }
-    /// The join cannot be trusted where it extrapolates: zones are the (lo, hi) second-pairs from
-    /// align.unreliable_zones, and a single zone starting at 0 is the whole-film sentinel — no
-    /// anchors at all, everything scaled. Both cases light the glyph, because both mean a cut
-    /// landed there has no local evidence under it.
+    /// THE VERSION CHECK (engine/slotfit.py). VidAngel's timestamps are for one cut of the film;
+    /// the scan proves this file is that cut by finding the listed words where the list says they
+    /// are. Anything but "fits" means the list was NOT used, which a reviewer must know before
+    /// reading the cards — so the glyph comes forward then. Older records carry no verdict and
+    /// are read from their zones, as before.
     private var vidAngelUnreliable: Bool {
         guard let v = store.state.vidangel, v.matched == true else { return false }
-        if let z = v.zones, z.count == 1, z.first?.count == 2, (z.first?[0] ?? 1) <= 0 { return true }
+        if let verdict = v.verdict { return verdict != "fits" }
         return (v.zones?.isEmpty ?? true) == false
     }
     private var vidAngelHelp: String {
-        guard let v = store.state.vidangel else { return "VidAngel — not joined for this film" }
-        if v.matched != true { return "VidAngel — \(v.reason ?? "not joined")" }
-        let stance = vidAngelUnreliable
-            ? "alignment unreliable in places"
-            : "alignment holds across the film"
-        return "VidAngel — \((v.title ?? "?")) (\(v.year.map(String.init) ?? "?")), \(v.seeded ?? 0) seeded, \(stance)"
+        guard let v = store.state.vidangel else { return "VidAngel — not checked for this film" }
+        if v.matched != true { return "VidAngel — \(v.reason ?? "no list for this film")" }
+        let name = "\(v.title ?? "?") (\(v.year.map(String.init) ?? "?"))"
+        return "VidAngel — \(name): \(VidAngelCard.verdictLine(v))"
     }
 
     var body: some View {
@@ -161,6 +175,7 @@ struct HeaderBar: View {
             .popover(isPresented: $store.showVidAngel, arrowEdge: .bottom) {
                 VidAngelCard(info: store.state.vidangel)
                     .padding(14).frame(width: 520)
+                    .closable { store.showVidAngel = false }
                     .background(DS.bgBase)
             }
             Button { store.showCalibration.toggle() } label: {
@@ -180,6 +195,7 @@ struct HeaderBar: View {
             .popover(isPresented: $store.showCalibration, arrowEdge: .bottom) {
                 CalibrationCard(calibration: store.state.calibration, asPopover: true)
                     .padding(14).frame(width: 520)
+                    .closable { store.showCalibration = false }
                     .background(DS.bgBase)
             }
             // THE GEAR, as in Visionary: a bare glyph between the ways in and the one lit action. It
@@ -198,6 +214,7 @@ struct HeaderBar: View {
                   : (store.protectionOff ? "Settings — a protection is switched off" : "Settings"))
             .popover(isPresented: $store.showSettings, arrowEdge: .bottom) {
                 SettingsPopover(store: store)
+                    .closable { store.showSettings = false }
             }
             // THE ONE LIT ACTION, as Activate is in Visionary — and until now it did not exist at
             // all. The engine has had /api/automation and a fully wired supervisor the whole time;
@@ -264,17 +281,18 @@ struct HeaderBar: View {
     }
 }
 
-/// VidAngel's pinned stats row, mirrored (2026-12-26): plain dim label, bold bright number,
-/// sitting above the film band — "Filters 12/18" and "Skipped Time 4:32" over there.
+/// The pinned stats row above the film band: plain dim label, bold bright number. VidAngel's
+/// version reads "Skipped Time"; nothing is skipped here (user-dictated 2026-12-27 — every
+/// decision keeps the film's length), so it says how long the screen is black instead.
 private struct FilterStatsRow: View {
     let decided: Int
     let total: Int
-    let skipped: String
+    let blackTime: String
 
     var body: some View {
         HStack(spacing: 16) {
             stat(label: "Filters", value: total == 0 ? "—" : "\(decided)/\(total)")
-            stat(label: "Skipped Time", value: skipped)
+            stat(label: "Black screen", value: blackTime)
             Spacer()
         }
     }
@@ -310,14 +328,13 @@ struct ReviewScreen: View {
 
     private var shown: [MomentDTO] { store.shownMoments }
 
-    /// VidAngel's "Skipped Time", computed the way theirs is: the footage the enabled decisions
-    /// REMOVE (skip / cut / cut+mask — mute and box keep the timeline, so they add nothing here),
-    /// frames converted with the measured rate and printed m:ss the way their bundle prints it.
-    private var skippedTime: String {
+    /// How long the picture is black in the edition, from the decisions on screen: the two black
+    /// screens, frames converted with the measured rate and printed m:ss.
+    private var blackTime: String {
         var frames = 0
         for m in shown {
             switch DecisionKind.of(m.decision) {
-            case .skip, .cut, .cutMask: frames += max(0, (m.end_frame ?? 0) - (m.start_frame ?? 0))
+            case .blackout, .blackoutMute: frames += max(0, (m.end_frame ?? 0) - (m.start_frame ?? 0))
             default: break
             }
         }
@@ -372,14 +389,14 @@ struct ReviewScreen: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             } else {
                 // THE VIDANGEL FILTER SCREEN, top to bottom (2026-12-26): the pinned stats row
-                // ("Filters N/M", "Skipped Time m:ss"), then the flat film band, then the work
+                // ("Filters N/M", "Black screen m:ss"), then the flat film band, then the work
                 // below it — the focused moment's trim handles and the list kept beside because a
                 // short moment at film scale is sub-point wide and the band cannot answer
                 // "which one is next" on its own.
                 VStack(spacing: 8) {
                     FilterStatsRow(decided: shown.filter { $0.isDecided }.count,
                                    total: shown.count,
-                                   skipped: skippedTime)
+                                   blackTime: blackTime)
                     FilmTimeline(store: store, shown: shown)
                         .frame(height: 26)
                     HStack(alignment: .top, spacing: 12) {
@@ -408,9 +425,6 @@ struct ReviewScreen: View {
                 .frame(height: ReviewScreen.bodyHeight)
             }
             }
-        }
-        .sheet(item: $store.editing) { m in
-            BoxEditor(moment: m, store: store) { store.editing = nil }
         }
         .sheet(isPresented: Binding(get: { store.addingAt != nil },
                                     set: { if !$0 { store.addingAt = nil } })) {
@@ -450,9 +464,10 @@ private struct EditorToolbar: View {
                 Image(systemName: "info.circle").font(.system(size: 11))
             }
             .buttonStyle(SteelButtonStyle(lit: guideOpen))
-            .help("What this tier cuts, category by category")
+            .help("What this tier filters, category by category")
             .popover(isPresented: $guideOpen, arrowEdge: .bottom) {
                 TierGuideCard(tier: store.selectedFilm?.tier ?? "PG")
+                    .closable { guideOpen = false }
             }
             Rectangle().fill(DS.steelDim).frame(width: 1, height: 14)
             ForEach(store.activeLeafOrder, id: \.self) { leaf in
@@ -483,7 +498,7 @@ private struct TierGuideCard: View {
     let tier: String
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("\(tier) cuts")
+            Text("\(tier) filters")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(DS.steelBright)
             ForEach(TierGuide.lines[tier] ?? []) { line in
@@ -649,11 +664,12 @@ private struct FocusedMoment: View {
             VStack(alignment: .leading, spacing: 8) {
                 if m.isLanguage {
                     languageBody(m)
-                } else if let url = store.movieURL(path: store.selectedFilm?.remote_path ?? "") {
-                    // THE FILM ITSELF (2026-12-27): one representative frame is not enough to judge
-                    // a cut, so the picture section streams the actual movie through the engine's
-                    // /api/movie. The still stays as the fallback for a film whose remote_path the
-                    // engine has not given back.
+                } else if store.mayShow(m), let url = store.proxyURL {
+                    // THE FILM ITSELF, once the frame may be seen: one still is not enough to judge
+                    // a moment, so the picture section plays the scan's review proxy. BEHIND THE
+                    // COVER like every other picture of the film (review 2026-12-27: the first
+                    // version played the movie whether or not the frame had been revealed, which
+                    // is the one thing the cover exists to prevent).
                     MoviePlayer(store: store, moment: m, url: url)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -661,12 +677,12 @@ private struct FocusedMoment: View {
                               revealed: store.mayShow(m),
                               height: nil, contentMode: .fit,
                               caption: m.label,
-                              masks: store.showMasks ? (m.mask_boxes ?? []) : [],
                               onReveal: { store.reveal(m) },
                               store: store)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 facts(m)
+                soundReading(m)
                 decisions(m)
             }
         } else {
@@ -726,21 +742,38 @@ private struct FocusedMoment: View {
                 Text("decided by \(src)").font(.system(size: 10)).foregroundStyle(DS.steelDim)
             }
             Spacer(minLength: 0)
-            // ON THE FACTS ROW, not over the picture. An overlay control would sit on top of the
-            // very pixels being judged, and the row is already the strip that describes this frame.
-            let boxes = m.mask_boxes ?? []
-            if store.mayShow(m), !boxes.isEmpty {
-                MaskToggle(showing: store.showMasks, count: boxes.count) {
-                    store.toggleMasks()
+        }
+    }
+
+    /// WHY THIS TREATMENT (engine/dialogue.py), in the engine's own sentence: what is said during
+    /// the moment is what picks between the two black screens, and a suggestion nobody can see the
+    /// reason for is one nobody can correct. Only for picture moments; a word has no such reading.
+    @ViewBuilder
+    private func soundReading(_ m: MomentDTO) -> some View {
+        if !m.isLanguage, let d = m.dialogue, let why = d.why, !why.isEmpty {
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: d.method == "blackout" ? "text.bubble" : "speaker.slash.fill")
+                    .font(.system(size: 10)).foregroundStyle(DS.steelDim)
+                    .frame(width: 14)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(why).font(.system(size: 10)).foregroundStyle(DS.steel)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let lines = d.lines, !lines.isEmpty {
+                        Text(lines.prefix(2).map { "\u{201C}\($0)\u{201D}" }.joined(separator: "  "))
+                            .font(.system(size: 10)).foregroundStyle(DS.steelDim)
+                            .lineLimit(1).truncationMode(.tail)
+                    }
                 }
+                Spacer(minLength: 0)
             }
         }
     }
 
     private func decisions(_ m: MomentDTO) -> some View {
         let current = DecisionKind.of(m.decision)
+        let suggested = DecisionKind.of(m.suggested_decision)
         return HStack(spacing: 6) {
-            ForEach(DecisionKind.allCases.filter { $0 != .pending }, id: \.rawValue) { d in
+            ForEach(DecisionKind.choices(for: m), id: \.rawValue) { d in
                 Button {
                     Task {
                         await store.decide(m, d.rawValue)
@@ -755,19 +788,15 @@ private struct FocusedMoment: View {
                     }
                 }
                 .buttonStyle(SteelButtonStyle(lit: current == d))
-                .help("\(d.label) — press \(d.key.uppercased())")
+                .help("\(d.explains) Press \(d.key.uppercased()).")
+            }
+            // What the scan would pick, while nothing is decided: the one fact that says which
+            // button the engine's reading points at without pressing it for the reviewer.
+            if current == .pending, suggested != .pending {
+                Text("suggested: \(suggested.label.lowercased())")
+                    .font(.system(size: 10)).foregroundStyle(DS.steelDim)
             }
             Spacer(minLength: 0)
-            if !m.isLanguage {
-                Button { store.editing = m } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "rectangle.dashed").font(.system(size: 10))
-                        Text("edit box").font(.system(size: 11, weight: .medium))
-                    }
-                }
-                .buttonStyle(SteelButtonStyle(lit: false))
-                .help("Move or resize the box, and carry the change through the shot")
-            }
         }
     }
 }
@@ -897,17 +926,17 @@ struct RootView: View {
         switch key {
         case "\u{F701}", "j": store.moveCursor(1, within: list.count)
         case "\u{F700}", "k": store.moveCursor(-1, within: list.count)
-        // `e` for eye. b/f/s/d/m/c/x/u are decisions and j/k move the cursor, so this is the only
+        // `e` for eye. b/f/d/m/u are decisions and j/k move the cursor, so this is the only
         // mnemonic letter left that cannot be confused with an action on a moment.
         case "e": store.toggleReveal()
-        // `p` for peek. `b` and `m` would both be better mnemonics for a mask and both are already
-        // decisions — and a key that WRITES a decision must never be within a typo of one that only
-        // changes what is drawn (live-caught 2026-09-24: a stray keystroke wrote `m0000 -> black_box`).
-        case "p": store.toggleMasks()
         default:
             guard let kind = DecisionKind.allCases.first(where: { $0.key == key }),
                   store.cursor < list.count else { return }
             let m = list[store.cursor]
+            // ONLY WHAT FITS THE MOMENT (2026-12-27): M on a picture moment or B on a word is a
+            // decision the engine refuses, and a refused keystroke that still advanced the cursor
+            // would look exactly like one that landed. U (undecided) fits everything.
+            guard kind == .pending || DecisionKind.choices(for: m).contains(kind) else { return }
             Task {
                 await store.decide(m, kind.rawValue)
                 store.advanceAfter(kind.rawValue)

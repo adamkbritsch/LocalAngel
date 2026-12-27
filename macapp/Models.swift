@@ -32,6 +32,13 @@ struct FilmDTO: Decodable, Identifiable {
     var transcript_pending: Bool?
     /// The live step-by-step record (engine/progress.py): what it is on, how far, why it waits.
     var pipeline: PipelineDTO?
+    /// DECIDE FIRST (user-dictated 2026-12-27). `decide` is what the lookup found: "checking",
+    /// "needed" (VidAngel has a list, so the choices are made before anything is downloaded) or
+    /// "none". `plan` is the saved choices, and `needs_decision` is the engine's own verdict that
+    /// this film is waiting for them — the app never works that out for itself.
+    var decide: String?
+    var plan: PlanDTO?
+    var needs_decision: Bool?
 
     var id: String { fingerprint ?? source_name ?? UUID().uuidString }
 
@@ -69,6 +76,16 @@ struct FilmDTO: Decodable, Identifiable {
     }
 
     var isFailed: Bool { (state ?? "") == "failed" }
+
+    /// Waiting for the choices, before any processing.
+    var awaitsChoices: Bool { needs_decision ?? false }
+    /// The choices were made up front, so this film has no review stop.
+    var isPlanned: Bool { plan != nil }
+    /// The choices can still be changed: the engine refuses once a render has started.
+    var choicesOpen: Bool {
+        guard (decide ?? "") == "needed" || plan != nil else { return false }
+        return ["unscanned", "pass1_queued", "awaiting_review", "ready_for_pass_2", "failed", ""].contains(state ?? "")
+    }
 
     /// Total moments still needing a decision in the buckets that gate Pass 2.
     var undecided: Int {
@@ -144,6 +161,9 @@ struct MomentDTO: Decodable, Identifiable {
     /// computes it with tracks.pad/enforce_min so the preview cannot drift from the renderer. Note
     /// this is a DIFFERENT space from `box` above, which is active-area-relative.
     var mask_boxes: [[Double]]?
+    /// What is SAID during a picture moment (engine/dialogue.py), which is what picks between the
+    /// two treatments: black screen with the sound kept, or black screen and muted.
+    var dialogue: DialogueDTO?
 
     var identity: String { id ?? "\(start_frame ?? 0)-\(label ?? "?")" }
     var isLanguage: Bool { category == "language" }
@@ -159,6 +179,54 @@ struct MomentDTO: Decodable, Identifiable {
     /// worth a listen, even when merged with a heard neighbour.
     var readOnlyPart: Bool { isLexiconLanguage && ((unheard ?? 0) > 0 || (read && !heard)) }
     var isDecided: Bool { (decision ?? "pending") != "pending" }
+}
+
+/// engine/dialogue.py's reading of one picture moment. `why` is the engine's own sentence and is
+/// shown verbatim: a second wording here would drift from the rule that made the choice.
+struct DialogueDTO: Decodable {
+    var method: String?
+    var why: String?
+    var speech_words: Int?
+    var lines: [String]?
+    var sexual_sounds: [String]?
+    var noises: Int?
+    var source: String?
+}
+
+/// The saved choices (engine/plan.py): one action per group key, plus per-tag exceptions.
+struct PlanDTO: Decodable {
+    var groups: [String: String]?
+    var tags: [String: String]?
+}
+
+/// One row of the choices: a word family or a kind of scene, with how much of it the film has.
+struct PlanGroupDTO: Decodable, Identifiable {
+    var key: String?
+    var kind: String?
+    var category: String?
+    var title: String?
+    var count: Int?
+    var seconds: Double?
+    var actions: [String]?
+    var `default`: String?
+    /// The tier already keeps these words, so there is nothing to choose.
+    var locked: Bool?
+    var choice: String?
+    var id: String { key ?? title ?? "" }
+}
+
+/// GET /api/plan: VidAngel's list for one film as choices, before anything is processed.
+struct PlanViewDTO: Decodable {
+    var ok: Bool?
+    var matched: Bool?
+    var remote_path: String?
+    var title: String?
+    var year: Int?
+    var tier: String?
+    var queued: Bool?
+    var plan: PlanDTO?
+    var groups: [PlanGroupDTO]?
+    var reason: String?
 }
 
 /// The runner. Expurgate is semi-automatic: films are hand-picked, then ONE supervisor drains the
@@ -246,6 +314,8 @@ struct AutomationDTO: Decodable {
     var last_error: String?
     var queued: Int?
     var waiting: Int?
+    /// Films waiting for their choices before anything is processed.
+    var undecided: Int?
 }
 
 /// engine/settings.py, validated by the engine before it is served, so a hand-edited file can never
@@ -303,6 +373,11 @@ struct VidAngelDTO: Decodable {
     var work_id: Int?
     var match_score: Double?
     var match_reason: String?
+    /// THE VERSION CHECK (engine/slotfit.py): "fits", "different_cut", "no_match" or "unverified".
+    var verdict: String?
+    /// How many of VidAngel's listed words could be checked against the transcript at all.
+    var typed: Int?
+    var chance: Double?
     var scale: Double?
     var offset: Double?
     var n_anchors: Int?
@@ -340,6 +415,9 @@ struct StateDTO: Decodable {
     /// The VidAngel join for the selected film, or nothing when the film was scanned before V4 or
     /// the join was never possible. See VidAngelCard.
     var vidangel: VidAngelDTO?
+    /// The selected film's review proxy (480p H.264, written by the scan), as a path for
+    /// /api/asset. The player plays this: AVFoundation cannot open the MKV the film itself is.
+    var proxy: String?
     /// Where this engine can be reached besides loopback, plus the token a remote caller must
     /// present (2026-12-26, remote movies). The local app is loopback-trusted and reads the token
     /// from here, so Settings can offer it without being pasted twice.

@@ -131,7 +131,7 @@ struct TranscriptPane: View {
     /// yet decided are underlined. Brightness and glyph, never hue — the app's rule.
     private func word(_ i: Int, _ text: String, _ mark: TranscriptMarkDTO?) -> some View {
         let selected = range?.contains(i) ?? false
-        let muted = ["mute", "bleep", "skip"].contains(mark?.decision ?? "")
+        let muted = ["mute", "bleep"].contains(mark?.decision ?? "")
         let pending = mark != nil && (mark?.decision ?? "pending") == "pending"
         return Text(text)
             .font(.system(size: 12))

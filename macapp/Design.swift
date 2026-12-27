@@ -266,6 +266,33 @@ struct Card<Content: View>: View {
     }
 }
 
+/// A VISIBLE WAY OUT of every panel that can be dismissed (universal rule, user-dictated): an X at
+/// the top right that does what Esc does. A popover that closes only on Esc or a click outside
+/// reads as having no way to get rid of it. The content is moved down by the X's own height so
+/// the button never sits on top of a control in the panel's first row.
+struct Closable: ViewModifier {
+    let close: () -> Void
+    func body(content: Content) -> some View {
+        content
+            .padding(.top, 12)
+            .overlay(alignment: .topTrailing) {
+                Button(action: close) {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(DS.steel)
+                        .frame(width: 22, height: 22).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                .help("Close")
+                .padding(4)
+            }
+    }
+}
+
+extension View {
+    func closable(_ close: @escaping () -> Void) -> some View { modifier(Closable(close: close)) }
+}
+
 struct Pill: View {
     let systemImage: String
     let text: String

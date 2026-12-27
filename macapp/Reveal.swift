@@ -26,10 +26,6 @@ struct FilmImage: View {
     /// would mean nothing on screen says WHICH moment each card is, and the cover would have to be
     /// switched off just to navigate.
     var caption: String?
-    /// WHERE THE MASK WILL LAND, as fractions of the whole frame. Drawn as the render draws it —
-    /// filled black — so the card shows the actual output rather than a rectangle you have to
-    /// imagine filled. Empty for a language moment, or for one with nothing localised yet.
-    var masks: [[Double]] = []
     /// Nil makes the cover inert — used where a tap already means something else and the reveal
     /// belongs to an enclosing control.
     var onReveal: (() -> Void)?
@@ -43,7 +39,7 @@ struct FilmImage: View {
             if !revealed {
                 cover
             } else if let p = path {
-                FilmFrame(path: p, store: store, contentMode: contentMode, masks: masks)
+                FilmFrame(path: p, store: store, contentMode: contentMode)
             } else {
                 missing
             }
@@ -101,38 +97,12 @@ private struct FilmFrame: View {
     let path: String
     let store: AppStore?
     let contentMode: ContentMode
-    let masks: [[Double]]
     @State private var img: NSImage?
 
     var body: some View {
         Group {
             if let img {
                 Image(nsImage: img).resizable().aspectRatio(contentMode: contentMode)
-                    // OVERLAID ON THE IMAGE, not on the pane. aspectRatio makes this view's frame
-                    // the FITTED image, so the overlay's coordinate space is the picture itself —
-                    // which is the whole trick. Measuring against the pane instead puts every box
-                    // off by the letterbox whenever the pane's aspect differs from the frame's,
-                    // and it differs constantly because the pane is whatever the window leaves.
-                    .overlay {
-                        GeometryReader { g in
-                            ForEach(masks.indices, id: \.self) { i in
-                                let b = masks[i]
-                                if b.count >= 4 {
-                                    Rectangle()
-                                        .fill(Color.black)
-                                        // A hairline rim, which the render does NOT draw. Without
-                                        // it a black box on a dark shot is invisible and the card
-                                        // cannot be judged at all; it reads as a UI edge rather
-                                        // than as part of the picture.
-                                        .overlay(Rectangle().strokeBorder(DS.lineStrong, lineWidth: 1))
-                                        .frame(width: max(1, g.size.width * b[2]),
-                                               height: max(1, g.size.height * b[3]))
-                                        .position(x: g.size.width * (b[0] + b[2] / 2),
-                                                  y: g.size.height * (b[1] + b[3] / 2))
-                                }
-                            }
-                        }
-                    }
             } else {
                 Rectangle().fill(DS.bg3)
                     .overlay(ProgressView().controlSize(.small).tint(DS.steelDim))
@@ -146,38 +116,6 @@ private struct FilmFrame: View {
                 img = await store.assetImage(path: path)
             }
         }
-    }
-}
-
-/// Lifts the mask boxes off the preview so what they cover can be judged.
-///
-/// Shown only when there is something to lift — a revealed frame with at least one box. A language
-/// moment has no boxes and a covered frame has no picture, and a control that is present but does
-/// nothing in both of those states is worse than one that is absent in them (universal rule: hide
-/// inert controls rather than disabling them).
-///
-/// States the CURRENT STATE, like the cover control, because the question at a glance is "am I
-/// looking at the output or at the source" — the two readings of the same card that mean opposite
-/// things.
-struct MaskToggle: View {
-    let showing: Bool
-    /// How many boxes are on this frame, so the label says what is at stake before it is pressed.
-    let count: Int
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: showing ? "rectangle.fill" : "rectangle.dashed")
-                    .font(.system(size: 10))
-                Text(showing ? (count == 1 ? "1 box" : "\(count) boxes") : "boxes lifted")
-                    .font(.system(size: 10, weight: showing ? .regular : .semibold))
-            }
-        }
-        .buttonStyle(SteelButtonStyle(lit: !showing))
-        .help(showing
-              ? "The mask is drawn where the render will put it. Press P to lift it and see what it covers."
-              : "The mask is lifted — this is the source frame, not the output. Press P to put it back.")
     }
 }
 
