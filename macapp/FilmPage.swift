@@ -136,6 +136,12 @@ struct FilmPage: View {
         // The tier is where the switches start, so a tier change asks again; so does the lookup
         // finishing, which is when the engine first has an answer for this title.
         .task(id: "\(film.key)|\(film.tier ?? "")|\(film.decide ?? "")") { await load() }
+        // THE ENGINE CAME BACK (a restart, a dropped link): its list may not be the one on the
+        // page any more, and a page that could not ask at all is still saying so. Asked again,
+        // unless switches have been moved and not yet started: those are not thrown away for it.
+        .onChange(of: store.reachable) { _, up in
+            if up && !dirty { Task { await load() } }
+        }
     }
 
     // MARK: - the title
@@ -342,18 +348,30 @@ struct FilmPage: View {
 
     /// What the edition will be with the switches as they stand, before any of it is made.
     private var outcome: String {
-        var black = 0.0
+        var spans: [(Double, Double)] = []
         var muted = 0
         var sounds = 0
         for g in groups {
             if g.kind == "scene" {
-                for t in g.tags ?? [] where picks.isOn(t, in: g) { black += Self.slotLength(t) }
+                for t in g.tags ?? [] where picks.isOn(t, in: g) {
+                    let a = t.start ?? 0
+                    spans.append((a, a + Self.slotLength(t)))
+                }
             } else if g.kind == "sound" {
                 // Where VidAngel takes the sound and leaves the picture: a mute, but not a word.
                 sounds += picks.onCount(g)
             } else {
                 muted += picks.onCount(g)
             }
+        }
+        // Scenes under different headings overlap (a sex scene is also nudity): the screen is
+        // black once for the stretch, so the lengths are merged before they are added up.
+        // Pulp Fiction at its PG defaults: 40m 24s summed, 33m 42s merged (2026-12-27).
+        var black = 0.0
+        var end = -Double.infinity
+        for (a, b) in spans.sorted(by: { $0.0 < $1.0 }) {
+            if a > end { black += b - a; end = b }
+            else if b > end { black += b - end; end = b }
         }
         var parts: [String] = []
         if black > 0 { parts.append("black screen for up to \(Fmt.duration(black))") }
