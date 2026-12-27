@@ -1171,10 +1171,13 @@ class Supervisor(object):
                 ok, swhy = segmap.set_state(sm, st)
                 if not ok:
                     return None, "state machine refused %s: %s" % (st, swhy)
-            segmap.save(sm, mpath, self._now())
             # BESIDE THE ORIGINAL WHERE IT IS NOW (asked again here, after the download): the
-            # edition goes into the folder the file is in today, not the one it was queued from.
-            beside = os.path.dirname(self._nas(item) or path)
+            # edition goes into the folder the file is in today, not the one it was queued from,
+            # and is named after the file as it is called today (pass2.edition_file_name).
+            today = self._nas(item) or path
+            sm["nas_name"] = os.path.basename(today)
+            segmap.save(sm, mpath, self._now())
+            beside = os.path.dirname(today)
             out, report = self._render(local or path, sm, beside, abort=token)
             if (report or {}).get("cancelled"):
                 # The map is left in pass2_running deliberately. Removal archived it, and an archived

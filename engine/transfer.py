@@ -7,7 +7,8 @@ source, so overwriting an original is correct there. Discretion's first hard rul
 original is never modified or overwritten — so the capability is absent rather than unused. A
 function that cannot be called cannot be called by mistake.
 
-Discretion only ever writes a NEW file: `<name> {edition-Filtered <tier>}.mkv`, into the directory
+Discretion only ever writes a NEW file: the source's name with its one edition tag reading
+`{edition-Filtered <tier>...}` (render.edition_name), into the directory
 the original already lives in, which is also what Plex's edition grouping requires.
 """
 

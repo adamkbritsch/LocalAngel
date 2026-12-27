@@ -354,6 +354,79 @@ class TestEditionName(unittest.TestCase):
         self.assertTrue(render.edition_name("A Film", "PG").endswith(".mkv"))
 
 
+class EditionTagTests(unittest.TestCase):
+    """One edition tag, the filtered one, with the custom filters in it (2026-12-27: Plex reads
+    the first tag in a name, and filed Drive's filtered copy under "Theatrical")."""
+
+    DRIVE = "Drive (2011) {edition-Theatrical} [2160p UHD BluRay HDR10 DV HEVC 10bit TrueHD 7.1 Atmos].mkv"
+
+    def test_drives_edition_has_one_tag_where_its_own_tag_was(self):
+        self.assertEqual(render.edition_name(self.DRIVE, "PG"),
+                         "Drive (2011) {edition-Filtered PG (Theatrical)} "
+                         "[2160p UHD BluRay HDR10 DV HEVC 10bit TrueHD 7.1 Atmos].mkv")
+
+    def test_a_name_never_carries_two_edition_tags(self):
+        for src in (self.DRIVE, "A (2016).mkv", "Already {edition-Filtered PG}.mkv",
+                    "X (2001) {edition-Extended} {Edition-Remastered} [4K].mkv"):
+            got = render.edition_name(src, "PG", {"also": ["hell"], "keeps": ["Kissing"]})
+            self.assertEqual(got.lower().count("{edition-"), 1, got)
+            self.assertIn("{edition-Filtered PG", got)
+
+    def test_the_films_own_edition_is_kept_in_brackets_every_one_of_them(self):
+        got = render.edition_name("X (2001) {edition-Extended} {Edition-Remastered} [4K].mkv", "G")
+        self.assertEqual(got, "X (2001) {edition-Filtered G (Extended, Remastered)} [4K].mkv")
+
+    def test_a_tag_that_is_not_an_edition_is_left_alone(self):
+        got = render.edition_name("Arrival (2016) {tmdb-329865} [2160p].mkv", "PG")
+        self.assertEqual(got, "Arrival (2016) {tmdb-329865} [2160p] {edition-Filtered PG}.mkv")
+
+    def test_the_custom_filters_follow_the_tier(self):
+        """User-dictated: "{edition-Filtered PG} ... start with this and add the custom filters"."""
+        self.assertEqual(render.edition_title("PG"), "Filtered PG")
+        self.assertEqual(render.edition_title("PG", {"also": ["hell", "ass"], "keeps": []}),
+                         "Filtered PG, also hell, ass")
+        self.assertEqual(render.edition_title("PG", {"also": [], "keeps": ["Kissing"]}),
+                         "Filtered PG, keeps Kissing")
+        self.assertEqual(
+            render.edition_title("PG-13", {"also": ["2 of Kissing"], "keeps": ["Sex"]}, "Theatrical"),
+            "Filtered PG-13, also 2 of Kissing, keeps Sex (Theatrical)")
+
+    def test_two_copies_at_one_tier_that_differ_by_a_switch_are_two_files(self):
+        a = render.edition_name("A (2016).mkv", "PG")
+        b = render.edition_name("A (2016).mkv", "PG", {"also": ["Kissing"], "keeps": []})
+        self.assertNotEqual(a, b)
+
+    def test_nothing_a_file_name_cannot_hold_reaches_it(self):
+        got = render.edition_name("A (2016).mkv", "PG", {"also": ["a/b:c", "{x}", "  "], "keeps": []})
+        self.assertEqual(got, "A (2016) {edition-Filtered PG, also a b c, x}.mkv")
+        self.assertNotIn("/", got)
+
+    def test_a_long_list_is_counted_and_a_name_too_long_for_the_nas_drops_it(self):
+        many = {"also": ["word%d" % i for i in range(30)], "keeps": []}
+        self.assertEqual(render.edition_name("A (2016).mkv", "PG", many),
+                         "A (2016) {edition-Filtered PG, 30 custom filters}.mkv")
+        one = {"also": ["hell"], "keeps": []}
+        long_src = "L" * 205 + " (1999).mkv"
+        got = render.edition_name(long_src, "PG", one)
+        self.assertTrue(got.endswith("{edition-Filtered PG}.mkv"), got)
+        self.assertEqual(render.edition_title("PG", one, detail="count"), "Filtered PG, 1 custom filter")
+
+    def test_every_name_that_can_fit_leaves_room_for_the_staged_upload(self):
+        many = {"also": ["w%d" % i for i in range(9)], "keeps": ["Graphic Violence", "Sex"]}
+        for n in (10, 80, 140, 170, 190):
+            got = render.edition_name("L" * n + " (1999) {edition-Theatrical}.mkv", "PG", many)
+            self.assertLessEqual(len((got + ".part").encode("utf-8")), 255, n)
+
+    def test_a_dot_in_a_title_with_no_extension_is_not_an_extension(self):
+        self.assertEqual(render.edition_name("Dr. Strangelove (1964)", "G"),
+                         "Dr. Strangelove (1964) {edition-Filtered G}.mkv")
+
+    def test_garbage_is_total(self):
+        for custom in (None, 7, "hell", [], {"also": "hell"}, {"also": [None, 3], "keeps": {}}):
+            self.assertTrue(render.edition_name("A (2016).mkv", "PG", custom).endswith(".mkv"))
+        self.assertEqual(render.edition_name(None, None), "{edition-Filtered PG}.mkv")
+
+
 if __name__ == "__main__":
     unittest.main()
 

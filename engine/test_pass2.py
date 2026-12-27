@@ -601,6 +601,18 @@ class EditionNameTests(unittest.TestCase):
         b = render.edition_name("A (2016).mkv", "PG-13")
         self.assertNotEqual(a, b)
 
+    def test_the_map_names_its_edition_from_todays_name_the_tier_and_the_custom_filters(self):
+        sm = {"source_name": "Drive (2011) {edition-Theatrical} [2160p HEVC].mkv", "tier": "PG",
+              "nas_name": "Drive (2011) {edition-Theatrical} [2160p HDR10 DV HEVC].mkv",
+              "plan_custom": {"also": ["hell"], "keeps": []}}
+        self.assertEqual(pass2.edition_file_name(sm),
+                         "Drive (2011) {edition-Filtered PG, also hell (Theatrical)} "
+                         "[2160p HDR10 DV HEVC].mkv")
+
+    def test_a_map_from_before_any_of_that_is_named_as_it_always_was(self):
+        self.assertEqual(pass2.edition_file_name({"source_name": "Arrival (2016) [2160p].mkv"}),
+                         "Arrival (2016) [2160p] {edition-Filtered PG}.mkv")
+
 
 
 class CopyPlanTests(unittest.TestCase):

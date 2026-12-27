@@ -815,7 +815,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # upload (Deactivate) or failed by the NAS after the gates. Ship that file rather than render a
     # new one: the gates already passed on exactly these bytes, and the same bytes are what lets the
     # staged upload continue (review 2026-10-07).
-    _done_path = os.path.join(out_dir, render.edition_name(sm["source_name"], sm.get("tier") or "PG"))
+    _done_path = os.path.join(out_dir, edition_file_name(sm))
     _rec = verified_output(_done_path, fp, render_digest(sm))
     if _rec:
         report.update({"output": _done_path, "verify": _rec.get("verify"), "reused": True})
@@ -1182,7 +1182,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         _say("audio: source has no audio track")
 
     # --- mux and gate --------------------------------------------------------------------------
-    out_name = render.edition_name(sm["source_name"], sm.get("tier") or "PG")
+    out_name = edition_file_name(sm)
     out_path = os.path.join(out_dir, out_name)
     if os.path.exists(out_path + VERIFIED_SUFFIX):
         os.unlink(out_path + VERIFIED_SUFFIX)
@@ -1312,6 +1312,16 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     report["total_seconds"] = round(time.time() - t_start, 1)
     return out_path, report
 
+
+
+def edition_file_name(sm):
+    """PURE. What this map's edition is called. Named after the file as it is called on the NAS
+    TODAY (`nas_name`, set by the runner as the render starts) and not as it was queued: Magnet
+    renames library files, the edition goes in beside the file where it is now, and Drive's
+    first edition said "[2160p UHD BluRay HEVC ...]" next to an original that by then said
+    "[2160p UHD BluRay HDR10 DV HEVC ...]" (2026-12-27)."""
+    return render.edition_name(sm.get("nas_name") or sm["source_name"], sm.get("tier") or "PG",
+                               sm.get("plan_custom"))
 
 
 def render_digest(sm):

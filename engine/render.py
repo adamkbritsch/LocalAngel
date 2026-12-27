@@ -24,6 +24,7 @@ the gates fail the stage and ship nothing.
 
 import json
 import os
+import re
 import subprocess
 
 import versions
@@ -314,13 +315,96 @@ def build_mux_command(mkvmerge, hevc, audio, out, subs_from=None, fps=None, seed
     return cmd
 
 
-def edition_name(source_name, tier):
-    """PURE. The filtered copy's filename, as a Plex EDITION beside the original.
+# ---- the edition's name -----------------------------------------------------------------------
+#
+# ONE EDITION TAG, AND IT IS THE FILTERED ONE (live-caught 2026-12-27, the first edition to reach
+# Plex). Drive's file is "Drive (2011) {edition-Theatrical} [2160p ...].mkv", and the edition was
+# named by adding " {edition-Filtered PG}" to the end of that. Plex reads the FIRST tag in a name
+# and nothing after it: it filed the filtered copy under "Theatrical", as a second version of
+# the original's own item, with nothing on screen to tell a 44 GB film from its filtered copy.
+# Asked the same hour (user-dictated): the edition "should say {edition - PG, followed by any
+# custom filters}", and of "{edition-Filtered PG}": "this is good starting point, start with
+# this and add the custom filters".
+#
+# So the name carries exactly one tag, where the film's own tag was (at the end when it had
+# none): "Filtered <tier>", then the custom filters (plan.custom), then the film's own edition
+# in brackets, which is his word for which cut this is and is not ours to drop. MEASURED on his
+# Plex that day: with one tag the two files are two items, and an 86-character edition title
+# with commas and brackets came back whole.
+EDITION_TAG = re.compile(r"\s*\{edition-([^{}]*)\}", re.IGNORECASE)
+# A name on the NAS may be 255 BYTES, and the upload stages it under the same name plus ".part".
+EDITION_NAME_BYTES = 240
+# Past this the title is a paragraph under the poster; the filters are counted, not listed.
+EDITION_TITLE_CHARS = 120
+_NOT_IN_A_NAME = re.compile(r'[\\/:*?"<>|{}\x00-\x1f]+')
 
-    The tier goes in the name: without it two filtered versions of one film are
-    indistinguishable in the client, and Adam can legitimately want both a G and a PG-13 copy."""
-    stem, ext = os.path.splitext(os.path.basename(source_name))
-    return "%s {edition-Filtered %s}%s" % (stem, tier, ext or ".mkv")
+
+def _in_a_name(text):
+    """PURE. `text` with nothing a file name, or the inside of a {tag}, cannot hold."""
+    return " ".join(_NOT_IN_A_NAME.sub(" ", str(text if text is not None else "")).split())
+
+
+def _listed(custom, key):
+    row = custom.get(key) if isinstance(custom, dict) else None
+    return [n for n in (_in_a_name(x) for x in (row if isinstance(row, (list, tuple)) else []))
+            if n]
+
+
+def edition_title(tier, custom=None, of=None, detail="full"):
+    """PURE. What Plex shows as the edition: "Filtered PG", "Filtered PG, also hell, keeps
+    Kissing", "Filtered PG (Theatrical)".
+
+    `custom` is plan.custom's {"also": [...], "keeps": [...]}: what is filtered although the
+    tier would leave it, and what is left in although the tier would filter it. "also" reads on
+    from "Filtered". `of` is the edition the source file already named. `detail` is "full",
+    "count" (the custom filters as a number) or "tier" (none of them)."""
+    also, keeps = _listed(custom, "also"), _listed(custom, "keeps")
+    parts = ["Filtered %s" % (_in_a_name(tier) or "PG")]
+    if detail == "full":
+        if also:
+            parts.append("also " + ", ".join(also))
+        if keeps:
+            parts.append("keeps " + ", ".join(keeps))
+    elif detail == "count" and (also or keeps):
+        n = len(also) + len(keeps)
+        parts.append("%d custom filter%s" % (n, "" if n == 1 else "s"))
+    title = ", ".join(parts)
+    of = _in_a_name(of)
+    return "%s (%s)" % (title, of) if of else title
+
+
+def _retagged(stem, title):
+    """PURE. `stem` carrying exactly one edition tag, `title`: where its first one was, or at
+    the end when it had none. Any other brace tag ({tmdb-603}) is not an edition and stays."""
+    tag = "{edition-%s}" % title
+    first = EDITION_TAG.search(stem)
+    if not first:
+        return ("%s %s" % (stem, tag)).strip()
+    head = stem[:first.start()]
+    return head + (" " if head else "") + tag + EDITION_TAG.sub("", stem[first.end():])
+
+
+def edition_name(source_name, tier, custom=None):
+    """PURE. The filtered copy's file name, as a Plex EDITION beside the original.
+
+    The tier goes in the name, and so do the custom filters: without them two filtered copies
+    of one film are one name, and Adam can legitimately want a G and a PG-13 copy, or two PG
+    copies that differ by a switch. A name too long for the NAS gives up detail before it
+    gives up anything else: the filters are counted, then left out, and the tier always stays.
+    It is never the source's own name: a source already named "Filtered PG" comes out as
+    "Filtered PG (Filtered PG)"."""
+    base = os.path.basename(str(source_name or ""))
+    stem, ext = os.path.splitext(base)
+    if not ext or len(ext) > 5 or " " in ext:      # "Dr. Strangelove (1964)" has no extension
+        stem, ext = base, ".mkv"
+    of = ", ".join(t for t in (_in_a_name(m.group(1)) for m in EDITION_TAG.finditer(stem)) if t)
+    name = None
+    for detail in ("full", "count", "tier"):
+        title = edition_title(tier, custom, of, detail)
+        name = _retagged(stem, title) + ext
+        if len(title) <= EDITION_TITLE_CHARS and len(name.encode("utf-8")) <= EDITION_NAME_BYTES:
+            break
+    return name
 
 
 # ---- HDR10 mastering carry-through ------------------------------------------------------

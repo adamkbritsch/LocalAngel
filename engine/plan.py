@@ -248,6 +248,52 @@ def summary(tags, tier, lx):
     return out
 
 
+def _name_in_a_title(g):
+    """PURE. A filter's name as it reads inside a LIST of filters. A row's own title can hold
+    commas ("damn, goddamn, god"; "Profanity, shown on screen"), and in a comma-separated list
+    that reads as three filters."""
+    title = str(g.get("title") or "")
+    if str(g.get("key") or "").startswith("word:"):
+        return title.replace(", ", "+")
+    return title.replace(", ", " ")
+
+
+def custom(tags, plan, lx, tier):
+    """PURE. The CUSTOM filters: how the chosen switches differ from where this film's tier
+    starts them, as {"also": [name], "keeps": [name]} in the filter screen's order. `also` is
+    filtered although the tier would leave it; `keeps` is left in although the tier would
+    filter it. A single entry switched against its own row is counted under that row
+    ("2 of Kissing").
+
+    User-dictated 2026-12-27, on the first edition to reach Plex: the edition's name "should
+    say {edition - PG, followed by any custom filters}". The tier alone told two editions of
+    one film apart only when their tiers differed; two PG copies, one with every kiss blacked
+    out, were the same name and the second replaced the first.
+
+    Total: no plan, or one that is not a plan, is "every default" and gives two empty lists."""
+    p = normalize(plan) or {"groups": {}, "tags": {}}
+    out = {"also": [], "keeps": []}
+    for g in summary(tags, tier, lx):
+        chosen = p["groups"].get(g["key"])
+        choice = chosen if chosen in g["actions"] else g["default"]
+        name = _name_in_a_title(g)
+        if choice != g["default"]:
+            out["keeps" if choice == "keep" else "also"].append(name)
+        on = off = 0
+        for t in g["tags"]:
+            own = p["tags"].get(t["id"])
+            if own in g["actions"] and own != choice:
+                if own == "keep":
+                    off += 1
+                else:
+                    on += 1
+        if on:
+            out["also"].append("%d of %s" % (on, name))
+        if off:
+            out["keeps"].append("%d of %s" % (off, name))
+    return out
+
+
 def normalize(raw):
     """PURE. A plan as stored: {"groups": {key: action}, "tags": {tag_id: action}}, with
     anything that is not a known action dropped. None when `raw` is not a plan at all — "no

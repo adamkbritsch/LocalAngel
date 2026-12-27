@@ -707,6 +707,27 @@ class RenamedOnTheNasTests(Pass2Tests):
         self.assertEqual(self.renders[0][2], "/MediaVolume3/movies-automated/Drive (2011)")
         self.assertEqual(os.path.basename(self.renders[0][0]), os.path.basename(self.OLD))
 
+    def test_the_edition_is_named_after_the_file_as_it_is_called_today(self):
+        """2026-12-27: Drive's first edition said "[2160p HEVC]" beside an original that by then
+        said "[2160p HDR10 DV HEVC]". The render reads the name from the map."""
+        self._ready_map()
+        self._renamed("f1")
+        seen = []
+        s = self._sup_named(render=lambda local, sm, remote, abort=None: (
+            seen.append(sm.get("nas_name")) or ("/out/x.mkv", {"ok": True})))
+        s.tick()
+        self.assertEqual(seen, [os.path.basename(self.NEW)])
+        saved = segmap.load(segmap.map_path(os.path.join(self.tmp, "maps"), "f1"))[0]
+        self.assertEqual(saved["nas_name"], os.path.basename(self.NEW), "pass2 loads the map")
+
+    def test_a_film_nobody_renamed_is_named_after_its_own_name(self):
+        self._ready_map()
+        self._queue((self.OLD, "f1", "PG"))
+        seen = []
+        self._sup(render=lambda local, sm, remote, abort=None: (
+            seen.append(sm.get("nas_name")) or ("/out/x.mkv", {"ok": True}))).tick()
+        self.assertEqual(seen, [os.path.basename(self.OLD)])
+
     def test_a_rename_during_the_download_still_decides_where_the_edition_goes(self):
         """The item a pass starts with is a copy from before it began."""
         self._ready_map()

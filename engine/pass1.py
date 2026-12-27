@@ -1095,6 +1095,9 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     if planned:
         pstats = plan_mod.decide(built, join["tags"], plan_n, lx, tier)
         sm["plan_result"] = pstats
+        # The edition is named for these (render.edition_name). Kept on the map because the
+        # render has neither VidAngel's list nor the word list to work them out again.
+        sm["plan_custom"] = plan_mod.custom(join["tags"], plan_n, lx, tier)
         report["plan"] = pstats
         plan_line = plan_mod.describe(pstats)
         # THE READ FOR INNUENDO (user-dictated 2026-10-06) IS A REVIEW STEP, and this film has
