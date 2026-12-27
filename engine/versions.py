@@ -35,6 +35,14 @@ def _linux_tool(name):
     return os.path.join("/home/linuxbrew/.linuxbrew/bin", name)   # preflight reports it missing
 
 
+# THE SOUND'S FILTERS, by name, because the list above them was checking the wrong things: it
+# asked for `drawbox` and `sendcmd` and never for `drawtext`, so when Homebrew's ffmpeg dropped
+# the text filter (2026-12-14) the setup check stayed green and the first covered stretch of the
+# first render died (found 2026-12-27). The picture needs no filter at all now (framepipe), so
+# none is asked for; the mutes and the gate that listens to them need every one of these.
+AUDIO_FILTERS = ("volume", "channelsplit", "join", "pan", "aformat", "asetnsamples",
+                 "aselect", "astats", "ametadata", "aresample")
+
 if _IS_LINUX:
     FFMPEG = "/usr/bin/ffmpeg"
     FFPROBE = "/usr/bin/ffprobe"
@@ -49,7 +57,7 @@ if _IS_LINUX:
     BREW_INSTALL_HINT = ("system ffmpeg 9.x with zscale/tonemap, plus: "
                          "brew install x265 dovi_tool mkvtoolnix whisper-cpp")
     # scale_vt and hevc_videotoolbox are the VideoToolbox pair — they exist on macOS only.
-    REQUIRED_FILTERS = ("zscale", "tonemap", "scale", "drawbox", "sendcmd", "select", "cropdetect")
+    REQUIRED_FILTERS = ("zscale", "tonemap", "scale", "select", "cropdetect") + AUDIO_FILTERS
     REQUIRED_ENCODERS = ("libx265", "eac3")
 else:
     FFMPEG = "/opt/homebrew/bin/ffmpeg"
@@ -66,7 +74,7 @@ else:
     # ffmpeg features Discretion cannot run without. Checked by name against `-filters` /
     # `-encoders`, because a Homebrew rebuild can silently drop one (Visionary lost libboost
     # out of mkvmerge this way).
-    REQUIRED_FILTERS = ("zscale", "tonemap", "scale_vt", "drawbox", "sendcmd", "select", "cropdetect")
+    REQUIRED_FILTERS = ("zscale", "tonemap", "scale_vt", "select", "cropdetect") + AUDIO_FILTERS
     REQUIRED_ENCODERS = ("libx265", "hevc_videotoolbox", "eac3")
 
 REQUIRED_BSFS = ("hevc_mp4toannexb",)

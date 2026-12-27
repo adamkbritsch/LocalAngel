@@ -100,94 +100,6 @@ class TextSourceTests(unittest.TestCase):
         self.assertEqual(source, "composed")
 
 
-class EscapeTests(unittest.TestCase):
-    def test_a_comma_and_semicolon_survive_inside_quotes(self):
-        """sendcmd separates commands with commas and ends entries with semicolons. Verified on
-        pixels with a caption containing both."""
-        out = captions.escape("Nudity covered, and a gunshot muted; picture returns")
-        self.assertTrue(out.startswith("'") and out.endswith("'"))
-        self.assertIn(", and a gunshot", out)
-        self.assertIn("; picture", out)
-        self.assertNotIn("\\,", out)
-
-    def test_commas_are_NOT_escaped_because_that_printed_backslashes(self):
-        self.assertNotIn("\\", captions.escape("a, b, c"))
-
-    def test_a_quote_is_escaped(self):
-        self.assertIn("\\'", captions.escape("it's fine"))
-
-    def test_backslashes_are_escaped_first(self):
-        """Or the escape of the quote gets escaped again."""
-        self.assertEqual(captions.escape("a\\b"), "'a\\\\b'")
-
-    def test_empty_text_is_still_a_valid_argument(self):
-        self.assertEqual(captions.escape(""), "''")
-        self.assertEqual(captions.escape(None), "''")
-
-
-class LayoutTests(unittest.TestCase):
-    def test_font_scales_with_the_frame(self):
-        self.assertEqual(captions.font_size(2160), 54)
-        self.assertGreater(captions.font_size(2160), captions.font_size(1080))
-
-    def test_a_caption_never_outgrows_its_own_box(self):
-        """Overflowing lands text on the picture, which is the thing the box exists to hide."""
-        self.assertLessEqual(captions.font_size(2160, 60), 30)
-
-    def test_there_is_a_floor_so_it_stays_readable(self):
-        self.assertGreaterEqual(captions.font_size(2160, 2), captions.MIN_FONT)
-
-    def test_it_centres_on_the_box_using_drawtexts_own_text_width(self):
-        """An expression, not a number: the text centres itself whatever its length."""
-        x, y = captions.position((400, 300, 900, 500), 54)
-        self.assertIn("text_w", x)
-        self.assertIn("max(", x)
-        self.assertEqual(y, "324")
-
-    def test_a_long_caption_cannot_start_left_of_its_box(self):
-        x, _y = captions.position((400, 300, 100, 500), 54)
-        self.assertTrue(x.startswith("max(4"))
-
-
-class ChainTests(unittest.TestCase):
-    def test_one_instance_per_slot_hidden_by_alpha(self):
-        """Hidden by alpha rather than empty text: an empty-text drawtext still costs a
-        measure-and-skip every frame."""
-        chain = captions.build_text_chain(3, "/f.ttf", 2160)
-        self.assertEqual(chain.count("drawtext@"), 3)
-        self.assertEqual(chain.count("alpha=0"), 3)
-
-    def test_no_font_means_no_chain_rather_than_a_broken_graph(self):
-        """A missing font is a cosmetic loss, not a reason to fail a render."""
-        self.assertEqual(captions.build_text_chain(2, None, 2160), "")
-
-    def test_commands_set_everything_the_caption_needs_at_once(self):
-        cmds = captions.commands_for(0, {"category": "nudity", "decision": "blackout"},
-                                     (100, 200, 800, 300), 2160)
-        keys = [k for k, _v in cmds]
-        self.assertIn("drawtext@t0 text", keys)
-        self.assertIn("drawtext@t0 alpha", keys)
-        self.assertIn("drawtext@t0 x", keys)
-
-    def test_expression_values_are_quoted_because_they_contain_commas(self):
-        """The centring expression contains a comma, which is sendcmd's own command separator. The
-        graph failed to initialise with "No command specified in interval #0, command #8" — a long
-        way from naming a comma."""
-        cmds = dict(captions.commands_for(0, {"category": "nudity", "decision": "blackout",
-                                              "label": "FEMALE_BREAST_EXPOSED"},
-                                          (100, 200, 800, 300), 2160))
-        x = cmds["drawtext@t0 x"]
-        self.assertTrue(x.startswith("'") and x.endswith("'"), x)
-        self.assertIn(",", x)
-
-    def test_the_caption_hides_with_its_box(self):
-        self.assertEqual(captions.hide_commands(0), [("drawtext@t0 alpha", "0")])
-
-    def test_a_font_is_actually_present_on_this_machine(self):
-        self.assertIsNotNone(captions.font_path())
-
-
-
 class CharacterTests(unittest.TestCase):
     """Identifying who is under the box. Measured: ArcFace with 5-point alignment scored 0.511 mean
     against a film's own Plex cast and 0.139 against a foreign cast, 84% of faces clearing both the
@@ -238,64 +150,126 @@ class CharacterTests(unittest.TestCase):
         self.assertEqual(a, c)
 
 
+class FontTests(unittest.TestCase):
+    def test_a_font_is_actually_present_on_this_machine(self):
+        self.assertIsNotNone(captions.font_path())
+
+    def test_no_font_is_none_not_a_guess(self):
+        self.assertIsNone(captions.font_path(("/nonexistent/a.ttf",)))
+
+
+class VidAngelWordingTests(unittest.TestCase):
+    """A moment made from VidAngel's list carries the heading as its label. Until 2026-12-27
+    every heading fell through to its shelf, so a kiss was captioned "Nudity"."""
+
+    def _say(self, category, label, decision):
+        return captions.caption_for({"id": "m", "category": category, "label": label,
+                                     "decision": decision, "shot_id": None})[0]
+
+    def test_each_heading_says_what_vidangel_filed_it_under(self):
+        self.assertEqual(self._say("nudity", "Kissing", "blackout"),
+                         "Kissing \u2014 picture blacked out")
+        self.assertEqual(self._say("nudity", "Sex", "blackout+mute"),
+                         "A sex scene \u2014 picture blacked out, sound muted")
+        self.assertEqual(self._say("violence", "Gore", "blackout"),
+                         "Gore \u2014 picture blacked out")
+        self.assertEqual(self._say("violence", "Non-graphic Violence", "blackout"),
+                         "Violence \u2014 picture blacked out")
+        self.assertEqual(self._say("violence", "Medical & Body Process", "blackout+mute"),
+                         "A medical or bodily scene \u2014 picture blacked out, sound muted")
+
+    def test_a_word_heading_that_takes_the_picture_is_not_called_onscreen(self):
+        self.assertEqual(self._say("onscreen", "Profanity", "blackout+mute"),
+                         "Profanity on screen \u2014 picture blacked out, sound muted")
+        # and a heading nobody has worded yet still reads as English
+        self.assertEqual(self._say("onscreen", "Something New", "blackout+mute"),
+                         "Language on screen \u2014 picture blacked out, sound muted")
+
+    def test_every_heading_the_engine_maps_has_words(self):
+        import vidangel
+        scene_roots = [r for r, cat in vidangel.ROOT_MAP.items()
+                       if r not in ("Language", "Nudity", "Violence")]
+        for root in scene_roots:
+            self.assertIn(root, captions.VIDANGEL_WORDS, root)
+
+    def test_a_vidangel_scene_never_counts_people(self):
+        """The count was evidence when a moment was one detected person. A VidAngel scene is a
+        tag, and it carries no shot, so nothing is counted."""
+        moments = [{"id": "a", "category": "nudity", "label": "Sex", "decision": "blackout",
+                    "shot_id": None},
+                   {"id": "b", "category": "nudity", "label": "Sex", "decision": "blackout",
+                    "shot_id": None}]
+        self.assertEqual(captions.peers_in_shot(moments[0], moments), 1)
+
+
+class LinesTests(unittest.TestCase):
+    MOMENTS = [{"id": "a", "category": "nudity", "label": "Sex", "decision": "blackout",
+                "shot_id": None},
+               {"id": "b", "category": "violence", "label": "Gore", "decision": "blackout+mute",
+                "shot_id": None}]
+
+    def test_one_line_per_black_screen_keyed_by_moment(self):
+        tracks = [{"id": "a"}, {"id": "b"}, {"id": "gone"}]
+        got = captions.lines_for(tracks, self.MOMENTS)
+        self.assertEqual(sorted(got), ["a", "b"])
+        self.assertIn("sound muted", got["b"])
+        self.assertNotIn("sound muted", got["a"])
+
+    def test_a_written_caption_wins(self):
+        m = dict(self.MOMENTS[0], caption="The proposal scene")
+        self.assertEqual(captions.lines_for([{"id": "a"}], [m]), {"a": "The proposal scene"})
+
+    def test_the_worker_draws_each_sentence_once_at_the_pictures_size(self):
+        texts = {"a": "One", "b": "One", "c": "Two"}
+        spec = captions.worker_spec(texts, "/f.ttf", (3840, 2160, 0, 0), "/d")
+        self.assertEqual([i["text"] for i in spec["items"]], ["One", "Two"])
+        self.assertEqual(spec["size"], 54)
+        self.assertEqual(spec["max_width"], 3840 - 2 * 24)
+        self.assertEqual(spec["font"], "/f.ttf")
+
+    def test_the_size_follows_the_picture_with_a_floor(self):
+        self.assertEqual(captions.base_size(2160), 54)
+        self.assertEqual(captions.base_size(1080), 27)
+        self.assertEqual(captions.base_size(240), captions.MIN_FONT)
+
+
+class PlacementTests(unittest.TestCase):
+    DRAWN = {"One": (1000, 70, 54), "Two": (500, 70, 54)}
+
+    def test_a_line_is_centred_across_the_top_of_the_picture(self):
+        got = captions.layout(("a",), {"a": "One"}, self.DRAWN, (3840, 2160, 0, 0))
+        self.assertEqual(got, [("One", (3840 - 1000) // 2, 24)])
+
+    def test_on_a_letterboxed_film_it_sits_inside_the_image_not_the_bar(self):
+        got = captions.layout(("a",), {"a": "One"}, self.DRAWN, (3840, 1600, 0, 280))
+        self.assertEqual(got[0][2], 280 + int(round(40 * captions.PAD_EM)))
+
+    def test_two_filters_on_one_frame_stack_and_do_not_overprint(self):
+        """Both used to be drawn at the same place, one on top of the other."""
+        got = captions.layout(("a", "b"), {"a": "One", "b": "Two"}, self.DRAWN,
+                              (3840, 2160, 0, 0))
+        self.assertEqual([t for t, _x, _y in got], ["One", "Two"])
+        self.assertGreaterEqual(got[1][2], got[0][2] + 70)
+
+    def test_the_same_sentence_twice_is_one_line(self):
+        got = captions.layout(("a", "b"), {"a": "One", "b": "One"}, self.DRAWN,
+                              (3840, 2160, 0, 0))
+        self.assertEqual(len(got), 1)
+
+    def test_a_line_the_worker_did_not_draw_is_left_out(self):
+        self.assertEqual(captions.layout(("a",), {"a": "Three"}, self.DRAWN,
+                                         (3840, 2160, 0, 0)), [])
+
+    def test_a_line_wider_than_the_picture_starts_at_its_edge(self):
+        got = captions.layout(("a",), {"a": "One"}, {"One": (5000, 70, 14)}, (3840, 2160, 0, 0))
+        self.assertEqual(got[0][1], 0)
+
+    def test_the_digest_moves_with_the_words_and_the_brightness(self):
+        a = captions.digest({"a": "One"}, 573)
+        self.assertEqual(a, captions.digest({"a": "One"}, 573))
+        self.assertNotEqual(a, captions.digest({"a": "Two"}, 573))
+        self.assertNotEqual(a, captions.digest({"a": "One"}, 940))
+
+
 if __name__ == "__main__":
     unittest.main()
-
-
-class FontSizeIsBuildTimeOnlyTests(unittest.TestCase):
-    """Commanding drawtext's `fontsize` to a value other than the one the graph was built with
-    SEGFAULTS ffmpeg 8.0. Measured directly 2026-09-24 on this machine: built 20 commanded 20
-    renders 273,436 bytes; built 20 commanded 15 exits 139 with a 48-byte file; built 15 with no
-    command renders fine. The option carries the `T` commandable flag and looks perfectly
-    addressable, which is exactly how it came to be commanded."""
-
-    def test_commands_for_never_emits_a_fontsize(self):
-        mom = {"category": "nudity", "label": "FEMALE_BREAST_EXPOSED", "decision": "blackout",
-               "severity": 4}
-        pairs = captions.commands_for(0, mom, (10, 10, 200, 120), 360)
-        self.assertTrue(pairs)
-        self.assertEqual([k for k, _v in pairs if "fontsize" in k], [])
-
-    def test_the_chain_carries_a_size_per_slot(self):
-        chain = captions.build_text_chain(3, "/System/Library/Fonts/SFNS.ttf", 360,
-                                          {0: 12, 1: 30, 2: 18})
-        self.assertIn("fontsize=12", chain)
-        self.assertIn("fontsize=30", chain)
-        self.assertIn("fontsize=18", chain)
-
-    def test_a_slot_with_no_size_falls_back_to_the_frame_default(self):
-        chain = captions.build_text_chain(1, "/System/Library/Fonts/SFNS.ttf", 360, {})
-        self.assertIn("fontsize=%d" % captions.font_size(360), chain)
-
-    def test_no_font_means_no_chain_rather_than_a_broken_one(self):
-        self.assertEqual(captions.build_text_chain(2, None, 360), "")
-
-
-class CaptionFitsItsBoxTests(unittest.TestCase):
-    """Rendered at 640x360 with a 288-px-wide box, "Lucy Whitmore — bare chest covered" ran to
-    478 px and spilled a third of its length onto the picture beside the mask — the exact failure
-    font_size's docstring already claimed to prevent, never having been rendered to check."""
-
-    TEXT = "Lucy Whitmore — bare chest covered"
-
-    def test_a_long_caption_on_a_narrow_box_is_shrunk(self):
-        wide = captions.font_size(360, 144, 900, self.TEXT)
-        narrow = captions.font_size(360, 144, 288, self.TEXT)
-        self.assertLess(narrow, wide)
-
-    def test_the_estimated_width_fits_inside_the_box(self):
-        for box_w in (160, 288, 480, 900):
-            size = captions.font_size(360, 144, box_w, self.TEXT)
-            pad = 2 * int(round(size * captions.PAD_EM))
-            est = len(self.TEXT) * size * captions.GLYPH_EM + pad
-            self.assertLessEqual(est, box_w + 1, "overflows a %d px box" % box_w)
-
-    def test_a_short_caption_is_not_shrunk_needlessly(self):
-        self.assertEqual(captions.font_size(360, 144, 288, "Bare chest"),
-                         captions.font_size(360, 144))
-
-    def test_the_height_cap_still_applies(self):
-        self.assertLessEqual(captions.font_size(2160, 40, 4000, "x"), 20)
-
-    def test_it_never_returns_a_size_below_one(self):
-        self.assertGreaterEqual(captions.font_size(360, 1, 1, "a very long caption indeed"), 1)

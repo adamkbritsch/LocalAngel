@@ -112,7 +112,7 @@ def check_worker(platform=None):
         return [_check("worker:venv", False, "no venv at %s" % WORKER_PY, WORKER_FIX)]
     probe = ("import json;"
              "m={};"
-             "exec('for n in (\"numpy\",\"onnxruntime\",\"cv2\",\"nudenet\",\"Vision\"):\\n"
+             "exec('for n in (\"numpy\",\"onnxruntime\",\"cv2\",\"nudenet\",\"Vision\",\"PIL\"):\\n"
              " try:\\n  __import__(n); m[n]=True\\n except Exception as e:\\n  m[n]=str(e)');"
              "print(json.dumps(m))")
     try:
@@ -131,6 +131,48 @@ def check_worker(platform=None):
                           "uv pip install --python %s -r ~/discretion/worker/requirements.txt"
                           % WORKER_PY))
     return out
+
+
+def check_captions(run=None, font=None):
+    """Can the words on a black screen actually be drawn on this machine? Asked for real: one
+    line, through the worker, read back.
+
+    A WARNING, not a failure: a film with no captions is still a correctly filtered film
+    (captions.font_path). But it is asked HERE, because the way this was last learned was a
+    render dying at its first covered stretch (2026-12-27, when the caption was an ffmpeg filter
+    Homebrew had stopped shipping)."""
+    import tempfile
+    import captions
+    import framepipe
+    import worker as worker_mod
+    fix = ("uv pip install --python %s -r ~/discretion/worker/requirements.txt" % WORKER_PY)
+    font = font or captions.font_path()
+    if not font:
+        return [_check("render:captions", False, "no font on this machine: black screens will "
+                       "carry no words", "install a sans font (Noto Sans, Liberation Sans)",
+                       severity="warn")]
+    d = tempfile.mkdtemp(prefix="expurgate-caption-")
+    try:
+        spec = captions.worker_spec({"x": "Picture blacked out"}, font, (1920, 1080, 0, 0), d)
+        spec_path, out = os.path.join(d, "spec.json"), os.path.join(d, "drawn.json")
+        with open(spec_path, "w") as f:
+            json.dump(spec, f)
+        ok, got = (run or worker_mod.run_caption)(spec_path, out)
+        if ok:
+            try:
+                with open(got) as f:
+                    res = json.load(f)["results"][0]
+                with open(res["pgm"], "rb") as f:
+                    w, h, _data = framepipe.read_pgm(f.read())
+                return [_check("render:captions", True,
+                               "drawn with %s (%dx%d)" % (os.path.basename(font), w, h), fix,
+                               severity="warn")]
+            except (OSError, ValueError, KeyError, IndexError, framepipe.PipeError) as e:
+                got = "the drawn line could not be read: %s" % e
+        return [_check("render:captions", False, "black screens will carry no words: %s"
+                       % str(got)[:160], fix, severity="warn")]
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def check_engine_deps():
@@ -368,6 +410,7 @@ def run_all(deep=False, network=False):
     checks += check_calibration_evidence()
     checks += check_ffmpeg_features()
     checks += check_worker()
+    checks += check_captions()
     checks += check_engine_deps()
     checks += check_nas_config()
     checks += check_plex()

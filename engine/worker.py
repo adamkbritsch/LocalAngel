@@ -17,6 +17,7 @@ RUN_EMBED = os.path.expanduser("~/discretion/worker/lib/run_embed.py")
 RUN_AUDIO = os.path.expanduser("~/discretion/worker/lib/run_audio.py")
 RUN_FACES = os.path.expanduser("~/discretion/worker/lib/run_faces.py")
 RUN_OCR = os.path.expanduser("~/discretion/worker/lib/run_ocr.py")
+RUN_CAPTION = os.path.expanduser("~/discretion/worker/lib/run_caption.py")
 
 _PROGRESS = re.compile(r"^PROGRESS (\d+)/(\d+)")
 _DETECTIONS = re.compile(r"^DETECTIONS (.+)$")
@@ -24,6 +25,7 @@ _EMBEDDINGS = re.compile(r"^EMBEDDINGS (.+)$")
 _AUDIO = re.compile(r"^AUDIO_EVENTS (.+)$")
 _FACES = re.compile(r"^FACES (.+)$")
 _OCR = re.compile(r"^OCR (.+)$")
+_CAPTIONS = re.compile(r"^CAPTIONS (.+)$")
 _ERR = re.compile(r"^ERR (.+)$")
 
 
@@ -74,6 +76,9 @@ def parse_marker(line):
     m = _OCR.match(line)
     if m:
         return ("ocr", m.group(1))
+    m = _CAPTIONS.match(line)
+    if m:
+        return ("captions", m.group(1))
     m = _ERR.match(line)
     if m:
         return ("error", m.group(1))
@@ -284,3 +289,42 @@ def run_ocr(manifests, out_json, custom_words=None, on_progress=None, timeout=No
         return False, last_err or "OCR worker exited %s" % p.returncode
     return True, produced
 
+
+def build_caption_command(spec_json, out_json, python=WORKER_PY, script=RUN_CAPTION):
+    """PURE. The caption worker (worker/lib/run_caption.py): each line of text drawn once as a
+    coverage map, for engine/framepipe.py to lay onto a black frame."""
+    return [python, script, "--spec", spec_json, "--out", out_json]
+
+
+def run_caption(spec_json, out_json, timeout=120, abort=None):
+    """(ok, path or reason). Same seam as run_ocr. Seconds of work, so the timeout is short: a
+    hung text renderer must not hold a film at the door of its render."""
+    cmd = build_caption_command(spec_json, out_json)
+    try:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             bufsize=1)
+    except OSError as e:
+        return False, "could not start the caption worker: %s" % e
+    stop = procs.watchdog(p, abort)
+    last_err, produced, tail = None, None, ""
+    try:
+        for line in p.stdout:
+            kind, payload = parse_marker(line)
+            if kind == "captions":
+                produced = payload
+            elif kind == "error":
+                last_err = payload
+            elif line.strip():
+                tail = line.strip()
+        try:
+            p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            return False, "the caption worker did not finish in %ds" % timeout
+    finally:
+        stop()
+    if cancel.stopped(abort):
+        return False, cancel.REASON
+    if p.returncode != 0 or not produced:
+        return False, last_err or tail[:200] or "caption worker exited %s" % p.returncode
+    return True, produced

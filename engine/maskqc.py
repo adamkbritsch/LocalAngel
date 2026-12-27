@@ -1,5 +1,10 @@
 """Reading the shipped pixels back, because every count can be right and the mask still wrong.
 
+(2026-12-27: the renderer no longer paints with `drawbox` driven by `sendcmd`. A covered frame is
+swapped whole, by frame number — engine/framepipe.py. What follows describes the incidents this
+gate was built on, in the terms of the renderer that had them, and every one of them is still a
+way a file can be wrong; the gate reads the file, not the renderer.)
+
 THE FRAME THIS GATE EXISTS FOR IS 737. Measured 2026-09-23 and written up in `timing.sendcmd_seconds`:
 in one render a box mask at frame 555 was exactly right while a blackout at frame 738 began at 737 —
 same code, same helper, same film. The frame-count gate passed, the RPU-count gate passed, the DV
@@ -144,9 +149,8 @@ FALLBACK_EDGE_SLACK = 1.0 / 480.0
 # apart because they send the reader to different places: one is a moment with no geometry at all,
 # the other a frame the renderer demonstrably leaves uncovered.
 NO_GEOMETRY = "has an approved mask decision and no track geometry to probe"
-UNPAINTED = ("is inside an approved mask that the renderer paints nothing on — drawbox is "
-             "initialised hidden and switched on at the first keyframe, so that frame ships "
-             "uncovered")
+UNPAINTED = ("is inside an approved black screen that the renderer does not cover, so that "
+             "frame ships as picture")
 
 # The decisions that paint pixels. A `mute` is the audio gate's business and has nothing to check
 # here; `skip` and `doesnt_count` paint nothing by design. V3 adds `cut+mask`: it paints pixels AND

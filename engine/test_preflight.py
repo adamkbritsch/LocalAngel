@@ -78,6 +78,64 @@ class VisionOnLinuxTests(unittest.TestCase):
         self.assertFalse(mac["worker:Vision"]["ok"])
 
 
+class RenderNeedsTests(unittest.TestCase):
+    def test_the_filters_asked_for_are_the_ones_the_engine_uses(self):
+        """The list asked for drawbox and sendcmd and never for drawtext, so the check stayed
+        green while no film could be rendered (found 2026-12-27). The picture uses no filter
+        now; the sound uses these."""
+        import versions
+        for gone in ("drawbox", "sendcmd", "drawtext"):
+            self.assertNotIn(gone, versions.REQUIRED_FILTERS)
+        for need in ("asetnsamples", "volume", "channelsplit", "aselect", "astats", "ametadata",
+                     "pan", "select", "cropdetect"):
+            self.assertIn(need, versions.REQUIRED_FILTERS)
+
+    def test_every_filter_named_on_a_command_line_is_checked_for(self):
+        """Read off the commands themselves, so a new filter cannot be used unchecked."""
+        import re
+        import muteqc
+        import render
+        import versions
+        cmds = [render.build_audio_command("ffmpeg", "/s.mkv", 0, [(1.0, 2.0)], "/o.eac3",
+                                           "24000/1001", full_mutes=[(3.0, 4.0)]),
+                render.build_audio_command("ffmpeg", "/s.mkv", 0, [(1.0, 2.0)], "/o.eac3",
+                                           "24000/1001", layout="7.1",
+                                           channel_mutes={"FC": [(1.0, 2.0)]}, source_channels=8,
+                                           full_mutes=[(3.0, 4.0)]),
+                muteqc.build_listen_command("ffmpeg", "/o.mkv", [(1.0, 2.0)], [2])]
+        used = set()
+        for cmd in cmds:
+            for flag in ("-af", "-filter_complex"):
+                if flag in cmd:
+                    used |= set(re.findall(r"(?:^|[,;\]])([a-z][a-z0-9_]*)=",
+                                           cmd[cmd.index(flag) + 1]))
+        self.assertIn("channelsplit", used)                 # the regex is reading real graphs
+        self.assertIn("ametadata", used)
+        for f in sorted(used):
+            self.assertIn(f, versions.REQUIRED_FILTERS, "%s is used and not checked for" % f)
+
+    def test_the_caption_check_draws_a_real_line_and_only_ever_warns(self):
+        rows = preflight.check_captions(font="/nonexistent/font.ttf", run=lambda a, b: (False, "boom"))
+        self.assertEqual(rows[0]["id"], "render:captions")
+        self.assertEqual(rows[0]["severity"], "warn")
+        self.assertFalse(rows[0]["ok"])
+        self.assertIn("boom", rows[0]["detail"])
+        self.assertTrue(rows[0]["fix"])
+        from unittest import mock
+        import captions
+        with mock.patch.object(captions, "font_path", return_value=None):
+            none = preflight.check_captions()
+        self.assertIn("no font", none[0]["detail"])
+        self.assertEqual(none[0]["severity"], "warn")
+
+    def test_on_this_machine_a_caption_can_be_drawn(self):
+        import worker
+        if not os.path.exists(worker.WORKER_PY):
+            self.skipTest("no worker venv here")
+        rows = preflight.check_captions()
+        self.assertTrue(rows[0]["ok"], rows[0]["detail"])
+
+
 class TestExitCodes(unittest.TestCase):
     def test_contract(self):
         """0 all pass, 1 hard failure, 2 warnings only — same as Visionary's, so the same scripts

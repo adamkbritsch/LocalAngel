@@ -8,7 +8,7 @@ fine right up until the moment it didn't.
 
 The shape of a run:
 
-    approved moments -> tracks -> per-segment sendcmd + drawbox -> native-DV x265 -> concat
+    approved moments -> tracks -> per-segment frame swap (framepipe) -> native-DV x265 -> concat
                                 -> E-AC3 audio with the approved mutes -> mkvmerge -> verify
 
 Three invariants do the load-bearing work, and all three are established before this module runs:
@@ -37,14 +37,16 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 import batch
 import cancel
+import captions
 import channels
 import cutlist
+import framepipe
 import maskqc
-import masks
 import muteqc
 import probe
 import progress
@@ -55,6 +57,7 @@ import shots as shots_mod
 import sidecars
 import timing
 import versions
+import worker
 
 SCRATCH = os.path.expanduser("~/expurgate-scratch")
 
@@ -249,7 +252,7 @@ def decisions_digest(sm):
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
-def manifest_identity(sm, source_frames, rpu_frames, plan=None):
+def manifest_identity(sm, source_frames, rpu_frames, plan=None, picture=None):
     """PURE. What a segment directory is allowed to be reused for. Any difference wipes it.
 
     The PLAN is part of the identity. seg0007 under one copy/encode split is a different range of
@@ -270,6 +273,11 @@ def manifest_identity(sm, source_frames, rpu_frames, plan=None):
             "active_area": list(media.get("active_area") or []),
             "rate": str(media.get("rate")),
             "stride": int((sm.get("extraction") or {}).get("stride") or 0),
+            # HOW a covered frame is made, and what its caption says and how bright. None of it
+            # is a decision, all of it is pixels: segments encoded by the 8-bit box filter must
+            # not be spliced into a render made by the frame swap, and a reworded caption must
+            # not keep its old wording on the segments that were already done.
+            "picture": dict({"rev": PICTURE_REV}, **(picture or {})),
             "plan": [[k, int(a), int(b)] for k, a, b in (plan or [])]}
 
 
@@ -431,51 +439,192 @@ def slice_rpu(rpu, a, b, total, out_path, dovi_tool=versions.DOVI_TOOL, cfg_path
     return True, "%d frames" % n
 
 
-def encode_segment(source, a, b, seg_rpu, out_hevc, rate, mask_filter,
-                   master_display, max_cll, cap_mbps=VIDEO_CAP_MBPS, abort=None):
-    """Decode [a, b) with the mask painted in, straight into x265. (ok, reason).
+# What a rendered picture depends on beyond the decisions: bump it when the way a covered frame
+# is made changes, so segments and editions made the old way are never taken for current ones.
+# 2: the frame swap (framepipe) replaced the drawbox/drawtext filters, 2026-12-27.
+PICTURE_REV = 2
 
-    The pipe is the whole point: ffmpeg's libx265 wrapper is never invoked, so `-dolbyvision 1`'s
-    23-frame RPU misalignment cannot happen here by construction."""
+
+def x265_error(text):
+    """PURE. The line of x265's log that says what went wrong. Its stderr is mostly progress, so
+    the first 300 characters (what used to be quoted) were the banner."""
+    lines = [ln.strip() for ln in (text or "").replace("\r", "\n").splitlines() if ln.strip()]
+    errs = [ln for ln in lines if "[error]" in ln]
+    return (errs[-1] if errs else (lines[-1] if lines else ""))[:300]
+
+
+def pipe_blame(dec_rc, dec_err, enc_rc, enc_err, pump_err):
+    """PURE. The one reason a segment's decode -> swap -> encode pipe failed, or None.
+
+    THE FIRST THING TO BREAK IS THE REASON, and it is not always the process that complained
+    loudest. Found 2026-12-27: the decode died on a missing filter, x265 was handed an empty
+    stream and said "unable to open input file", and that — the symptom — was what the film
+    reported. So a decode that failed on its own account is blamed first. A decode that only
+    stopped because its reader went away (a broken pipe) is not the cause; the encoder is."""
+    dec_err, enc_err = (dec_err or "").strip(), (enc_err or "").strip()
+    reader_left = isinstance(pump_err, OSError) or "broken pipe" in dec_err.lower() \
+        or dec_rc in (-13, 141)
+    if dec_rc not in (0, None) and not (reader_left and enc_rc not in (0, None)):
+        return "decode failed: %s" % (dec_err[-300:] or "ffmpeg exited %s" % dec_rc)
+    if isinstance(pump_err, framepipe.PipeError):
+        return "decode failed: %s%s" % (pump_err, ("; ffmpeg: " + dec_err[-200:]) if dec_err else "")
+    if enc_rc not in (0, None):
+        return "x265 failed: %s" % (x265_error(enc_err) or "exited %s" % enc_rc)
+    if pump_err is not None:
+        return "the picture pipe failed: %s" % pump_err
+    return None
+
+
+def encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
+                   master_display, max_cll, cap_mbps=VIDEO_CAP_MBPS, abort=None):
+    """Decode [a, b), swap its covered frames, straight into x265. (ok, reason).
+
+    `cover` is framepipe's [(lo, hi, frame)] for this segment and `size` the picture's (w, h).
+    The decode carries no filter at all: a frame that stays reaches x265 exactly as the decoder
+    made it, and a covered one is replaced whole, by frame number (framepipe.py says why the
+    filters went).
+
+    The pipe is still the whole point: ffmpeg's libx265 wrapper is never invoked, so
+    `-dolbyvision 1`'s 23-frame RPU misalignment cannot happen here by construction."""
     dec = render.build_seg_decode_command(versions.FFMPEG, source, timing.seek_seconds(a, rate),
-                                          b - a, mask_filter)
+                                          b - a)
     enc = render.build_x265_command(versions.X265, seg_rpu, out_hevc, cap_mbps,
                                     master_display, max_cll)
     part = out_hevc + ".part"
     enc = [x if x != out_hevc else part for x in enc]
-    p1 = subprocess.Popen(dec, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    p2 = subprocess.Popen(enc, stdin=p1.stdout, stdout=subprocess.DEVNULL,
-                          stderr=subprocess.PIPE)
-    p1.stdout.close()
-    # THE READER FIRST. Killing x265 makes the decode fail on EPIPE at once; killing the decode
-    # first leaves x265 grinding through whatever it has already buffered. Safe to kill mid-segment
-    # at all only because the encode writes `.part` and resume keys on the FINAL name with a
-    # frame-count verify — so a half-written segment is invisible to the next attempt.
-    stop = procs.watchdog([p2, p1], abort)
+    # Both logs go to files, not pipes: this process is busy moving frames, and a process whose
+    # unread stderr pipe fills up stops for ever (x265 writes a progress line every few frames).
+    e1, e2 = tempfile.TemporaryFile(), tempfile.TemporaryFile()
+    pump_err, frames, swapped = None, 0, 0
     try:
-        _o, e2 = p2.communicate()
-        e1 = p1.stderr.read()
-        p1.stderr.close()
-        p1.wait()
+        p1 = subprocess.Popen(dec, stdout=subprocess.PIPE, stderr=e1)
+        try:
+            p2 = subprocess.Popen(enc, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=e2)
+        except OSError as e:
+            p1.kill()
+            p1.wait()
+            return False, "x265 could not be started: %s" % e
+        # THE READER FIRST. Killing x265 makes the pump fail on EPIPE at once; killing the decode
+        # first leaves x265 grinding through whatever it has already buffered. Safe to kill
+        # mid-segment at all only because the encode writes `.part` and resume keys on the FINAL
+        # name with a frame-count verify — so a half-written segment is invisible to the next
+        # attempt.
+        stop = procs.watchdog([p2, p1], abort)
+        try:
+            try:
+                frames, swapped = framepipe.switch(p1.stdout, p2.stdin, size, cover)
+            except (framepipe.PipeError, OSError, ValueError) as e:
+                pump_err = e
+            for f in (p2.stdin, p1.stdout):
+                try:
+                    f.close()
+                except OSError as e:            # the encoder left with frames still buffered
+                    pump_err = pump_err or e
+            p2.wait()
+            p1.wait()
+        finally:
+            stop()
+        logs = []
+        for f in (e1, e2):
+            f.seek(0)
+            logs.append(f.read().decode("utf-8", "replace"))
     finally:
-        stop()
+        e1.close()
+        e2.close()
     if cancel.stopped(abort):
         try:
             os.unlink(part)
         except OSError:
             pass
         return False, cancel.REASON
-    if p2.returncode != 0:
-        return False, "x265 failed: %s" % (e2 or b"").decode("utf-8", "replace").strip()[:300]
-    if p1.returncode != 0:
-        return False, "decode failed: %s" % (e1 or b"").decode("utf-8", "replace").strip()[:300]
+    why = pipe_blame(p1.returncode, logs[0], p2.returncode, logs[1], pump_err)
+    if why:
+        try:
+            os.unlink(part)
+        except OSError:
+            pass
+        return False, why
+    if frames != b - a:
+        os.unlink(part)
+        return False, ("the decoder produced %d frames, expected %d — the segment would be "
+                       "misaligned with its Dolby Vision metadata" % (frames, b - a))
     n = render.hevc_frame_count(part)
     if n != b - a:
         os.unlink(part)
-        return False, ("segment encoded %d frames, expected %d — the mask filter must not add or "
-                       "drop a frame" % (n, b - a))
+        return False, ("segment encoded %d frames, expected %d — the picture pipe must not add "
+                       "or drop a frame" % (n, b - a))
     os.replace(part, out_hevc)
-    return True, "%d frames" % n
+    return True, "%d frames, %d covered" % (n, swapped)
+
+
+def draw_captions(texts, active, out_dir, abort=None, font=None):
+    """({text: (w, h, bytes, size)}, why). Every distinct caption line, drawn once by the worker.
+
+    A CAPTION THAT CANNOT BE DRAWN IS A COSMETIC LOSS, NOT A WRONG FILE (captions.font_path):
+    the screen is still black where it must be. So this never fails a render — it returns no
+    lines and SAYS WHY, and the caller puts that reason in the film's report. What it must not
+    do is what the Ally did until 2026-12-27: drop every caption and say nothing."""
+    if not texts:
+        return {}, ""
+    font = font or captions.font_path()
+    if not font:
+        return {}, "no font on this machine"
+    os.makedirs(out_dir, exist_ok=True)
+    spec = captions.worker_spec(texts, font, active, out_dir)
+    spec_path, out_json = os.path.join(out_dir, "spec.json"), os.path.join(out_dir, "drawn.json")
+    with open(spec_path + ".part", "w") as f:
+        json.dump(spec, f)
+    os.replace(spec_path + ".part", spec_path)
+    ok, got = worker.run_caption(spec_path, out_json, abort=abort)
+    if not ok:
+        return {}, str(got)
+    by_id = dict((it["id"], it["text"]) for it in spec["items"])
+    drawn = {}
+    try:
+        with open(got) as f:
+            results = json.load(f).get("results") or []
+        for r in results:
+            with open(r["pgm"], "rb") as f:
+                w, h, data = framepipe.read_pgm(f.read())
+            drawn[by_id[r["id"]]] = (w, h, data, int(r.get("size") or spec["size"]))
+    except (OSError, ValueError, KeyError, framepipe.PipeError) as e:
+        return {}, "the drawn captions could not be read: %s" % e
+    missing = [t for t in by_id.values() if t not in drawn]
+    return drawn, ("%d caption line(s) were not drawn" % len(missing) if missing else "")
+
+
+class BlackFrames(object):
+    """The frame that replaces a covered one, for a given set of filters: black, with their
+    caption lines. Made on demand and kept only a few at a time — one is 25 MB at 4K, and a
+    film's black screens say the same handful of sentences."""
+
+    KEEP = 3
+
+    def __init__(self, size, active, texts, drawn, level):
+        self.size, self.active, self.texts, self.level = size, active, texts or {}, int(level)
+        self.drawn = drawn or {}
+        self._made = []                              # [(key, bytes)], most recent last
+
+    def lines(self, ids):
+        """PURE. [(w, h, bytes, x, y)] for these moments' captions."""
+        sizes = dict((t, (v[0], v[1], v[3])) for t, v in self.drawn.items())
+        return [(self.drawn[t][0], self.drawn[t][1], self.drawn[t][2], x, y)
+                for t, x, y in captions.layout(ids, self.texts, sizes, self.active)]
+
+    def frame(self, ids):
+        key = tuple(t for t, _x, _y in captions.layout(
+            ids, self.texts, dict((t, (v[0], v[1], v[3])) for t, v in self.drawn.items()),
+            self.active))
+        for k, data in self._made:
+            if k == key:
+                return data
+        data = framepipe.compose(self.size[0], self.size[1], self.lines(ids), self.level)
+        self._made = (self._made + [(key, data)])[-self.KEEP:]
+        return data
+
+    def cover(self, a, b, tracks):
+        """framepipe's [(lo, hi, frame)] for the segment [a, b)."""
+        return [(lo, hi, self.frame(ids)) for lo, hi, ids in framepipe.cover_runs(a, b, tracks)]
 
 
 def copy_segment(source, a, b, out_hevc, rate, abort=None):
@@ -738,6 +887,24 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     for t in escalated:
         _say("  blackout %s: %s" % (t.get("id"), t.get("escalation_reason")))
 
+    # --- captions ------------------------------------------------------------------------------
+    # Drawn BEFORE anything is encoded: it takes a second, and a film must learn here, not an
+    # hour in, that its black screens will carry no words.
+    t0 = time.time()
+    size = (int(vs.get("width") or 0), int(vs.get("height") or 0))
+    level = framepipe.text_level(vs.get("color_transfer"))
+    texts = captions.lines_for(track_list, approved_cut_masks(sm) if is_cut else approved_visual(sm))
+    drawn, cap_why = draw_captions(texts, active, os.path.join(out_dir, "captions"), abort=abort)
+    if cancel.stopped(abort):
+        return None, {"error": cancel.REASON, "cancelled": True}
+    black = BlackFrames(size, active, texts, drawn, level)
+    report["captions"] = {"moments": len(texts), "lines": len(drawn), "level": level,
+                          "missing": cap_why, "seconds": round(time.time() - t0, 1)}
+    if texts:
+        _say("captions: %d line(s) for %d black screen(s), drawn at luma %d%s"
+             % (len(drawn), len(texts), level,
+                (" — NOT ALL DRAWN: %s" % cap_why) if cap_why else ""))
+
     # --- segments ----------------------------------------------------------------------------
     # Re-derived from the CACHED scores, not re-detected: the whole storage layout
     # exists so a threshold change never re-runs anything.
@@ -765,8 +932,10 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                                 "segments": len(plan), "copy_frames": copied,
                                 "encode_frames": (out_frames if is_cut else total_frames) - copied}
 
+    picture = {"captions": captions.digest(dict((i, t) for i, t in texts.items() if t in drawn),
+                                           level)}
     segdir, reused = ensure_segdir(os.path.join(out_dir, "segments"),
-                                   manifest_identity(sm, total_frames, rpu_frames, plan))
+                                   manifest_identity(sm, total_frames, rpu_frames, plan, picture))
     # A PROBE FAILURE IS A STAGE FAILURE, not a fallback. It used to substitute a fabricated 1000-nit
     # BT.2020 mastering display, so a film graded at 4000 nits whose probe timed out shipped telling
     # every display to tone-map a grade it had never been given — a degraded success, which this
@@ -824,23 +993,16 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                 if cancel.stopped(abort):
                     return None, {"error": cancel.REASON, "cancelled": True}
                 return None, {"error": "segment %d RPU: %s" % (i, why)}
-        script = os.path.join(segdir, "seg%04d.sendcmd" % i)
-        # The moments go in as well as the tracks, because the caption is composed from the
-        # EVIDENCE on the moment — its label, how many subjects share the shot, who was identified
-        # under the box — and none of that lives on a track. frame_height comes from the active
-        # area, not the coded height, so the text sits inside the picture on a letterboxed source.
-        mask_filter, cmds = masks.build_mask_filter(
-            track_list, active, rate, a, b, script,
-            moments=(approved_cut_masks(sm) if is_cut else approved_visual(sm)),
-            frame_height=int(active[1]))
-        ok, why = encode_segment(source, a, b, seg_rpu, seg_hevc, rate, mask_filter,
+        cover = black.cover(a, b, track_list)
+        ok, why = encode_segment(source, a, b, seg_rpu, seg_hevc, rate, cover, size,
                                  master_display, max_cll, abort=abort)
         if not ok:
             if cancel.stopped(abort):
                 return None, {"error": cancel.REASON, "cancelled": True}
             return None, {"error": "segment %d: %s" % (i, why)}
-        _say("  seg %d/%d encode [%d,%d) %d frames, %d mask command(s), %.0fs" %
-             (i + 1, len(plan), a, b, b - a, len(cmds), time.time() - st))
+        _say("  seg %d/%d encode [%d,%d) %d frames, %d black, %.0fs" %
+             (i + 1, len(plan), a, b, b - a, sum(hi - lo for lo, hi, _f in cover),
+              time.time() - st))
     report["stages"]["encode"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1), "segments": len(plan)}
 
     bl = concat_segments(seg_paths, os.path.join(out_dir, "masked.hevc"))
@@ -961,8 +1123,14 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     out_path = os.path.join(out_dir, out_name)
     if os.path.exists(out_path + VERIFIED_SUFFIX):
         os.unlink(out_path + VERIFIED_SUFFIX)
-    cmd = render.build_mux_command(versions.MKVMERGE, bl, audio_path, out_path, fps=None,
-                                   seed=render_digest(sm)[:16])
+    # THE RATE IS GIVEN (fps=rate), never left to the stream: mkvmerge otherwise stamps each
+    # stretch of a spliced stream from that stretch's own timing headers, and the source's
+    # packets and x265's need not agree (render.picture_length_verdict; it was None until
+    # 2026-12-27, and nothing downstream timed the picture).
+    cmd = render.build_mux_command(versions.MKVMERGE, bl, audio_path, out_path, fps=rate,
+                                   seed=render_digest(sm)[:16],
+                                   audio_language=(probe.audio_language(probe.audio_streams(j), aidx)
+                                                   if aidx is not None else None))
     r = procs.run_capture(cmd, abort=abort)
     if r.aborted:
         return None, {"error": cancel.REASON, "cancelled": True}
@@ -978,7 +1146,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # cut — kept_ranges([], total) is the whole film). rpu_frames from the source no longer
     # describes the output; the concat gate above already proved the segment arithmetic.
     ok, why = render.verify_output(out_path, out_frames, out_frames, expect_dv=has_dv,
-                                   expect_mastering=master_display is not None)
+                                   expect_mastering=master_display is not None, rate=rate)
     if not ok:
         os.unlink(out_path)
         return None, {"error": "output rejected: %s (shipped nothing)" % why}
@@ -1089,7 +1257,9 @@ def render_digest(sm):
     keep = ("id", "category", "label", "start_frame", "end_frame", "decision", "observations",
             "coarse_boxes", "manual_box", "tracks", "body_box", "faces")
     moments = [dict((k, m.get(k)) for k in keep if k in m) for m in sm.get("moments") or []]
-    blob = json.dumps({"tier": sm.get("tier"), "moments": moments}, sort_keys=True, default=str)
+    # PICTURE_REV: an edition made by an older renderer is not the edition this map makes now.
+    blob = json.dumps({"tier": sm.get("tier"), "moments": moments, "picture": PICTURE_REV},
+                      sort_keys=True, default=str)
     return hashlib.sha1(blob.encode("utf-8")).hexdigest()
 
 

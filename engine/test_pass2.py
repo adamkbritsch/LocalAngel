@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -491,15 +492,31 @@ class EncodeCommandTests(unittest.TestCase):
     def test_first_segment_has_no_seek(self):
         import timing
         self.assertIsNone(timing.seek_seconds(0, "24/1"))
-        cmd = render.build_seg_decode_command("ffmpeg", "in.mkv", None, 100, "")
+        cmd = render.build_seg_decode_command("ffmpeg", "in.mkv", None, 100)
         self.assertNotIn("-ss", cmd)
 
     def test_ffmpegs_libx265_wrapper_is_never_used(self):
         # The 23-frame RPU misalignment can only happen through ffmpeg's own encoder. Decode only.
-        cmd = render.build_seg_decode_command("ffmpeg", "in.mkv", 1.5, 100, "drawbox@m0=x=0")
+        cmd = render.build_seg_decode_command("ffmpeg", "in.mkv", 1.5, 100)
         self.assertNotIn("libx265", cmd)
         self.assertNotIn("-dolbyvision", cmd)
         self.assertIn("yuv4mpegpipe", cmd)
+
+    def test_the_decode_carries_no_filter_and_cannot_be_given_one(self):
+        """The black screen was painted here by drawbox, which takes 8-bit video only: ffmpeg
+        converted around it in silence and every frame of the stretch lost two bits, covered or
+        not (measured 2026-12-27). Covered frames are swapped in after the decode."""
+        import inspect
+        cmd = render.build_seg_decode_command("ffmpeg", "in.mkv", 1.5, 100)
+        for flag in ("-vf", "-filter:v", "-filter_complex"):
+            self.assertNotIn(flag, cmd)
+        self.assertEqual(cmd[cmd.index("-pix_fmt") + 1], "yuv420p10le")
+        self.assertEqual(list(inspect.signature(render.build_seg_decode_command).parameters),
+                         ["ffmpeg", "src", "seek_seconds", "frames"])
+        src = inspect.getsource(pass2.encode_segment)
+        self.assertIn("framepipe.switch", src)
+        for gone in ("drawbox", "drawtext", "sendcmd", "mask_filter"):
+            self.assertNotIn(gone, src)
 
     def test_x265_gets_the_rpu_and_a_hard_vbv_cap(self):
         cmd = render.build_x265_command("x265", "seg.rpu", "seg.hevc", 72)
@@ -621,6 +638,26 @@ class CopyPlanTests(unittest.TestCase):
         a = pass2.manifest_identity(sm, 1460, 1460, [("copy", 0, 1460)])
         b = pass2.manifest_identity(sm, 1460, 1460, [("encode", 0, 1460)])
         self.assertNotEqual(a, b)
+
+    def test_how_a_covered_frame_is_made_is_part_of_the_resume_identity(self):
+        """Segments encoded through the 8-bit box filter must never be spliced into a render made
+        by the frame swap, and a reworded caption must not keep its old words on finished
+        segments."""
+        sm = {"fingerprint": "x", "tier": "PG", "moments": []}
+        plan = [("encode", 0, 1460)]
+        a = pass2.manifest_identity(sm, 1460, 1460, plan, {"captions": "aaaa"})
+        self.assertEqual(a["picture"]["rev"], pass2.PICTURE_REV)
+        self.assertNotEqual(a, pass2.manifest_identity(sm, 1460, 1460, plan, {"captions": "bbbb"}))
+        self.assertGreaterEqual(pass2.PICTURE_REV, 2)
+
+    def test_an_edition_made_by_an_older_renderer_is_not_this_maps_edition(self):
+        from unittest import mock
+        sm = {"tier": "PG", "moments": [{"id": "m1", "category": "nudity", "label": "Sex",
+                                         "start_frame": 1, "end_frame": 9,
+                                         "decision": "blackout"}]}
+        now = pass2.render_digest(sm)
+        with mock.patch.object(pass2, "PICTURE_REV", pass2.PICTURE_REV + 1):
+            self.assertNotEqual(pass2.render_digest(sm), now)
 
 
 class CopySeekTests(unittest.TestCase):
@@ -853,6 +890,15 @@ class AudioGateTests(unittest.TestCase):
         mux = src.index("build_mux_command")
         self.assertLess(enc, gate)
         self.assertLess(gate, mux, "the duration gate must precede the mux, not follow it")
+
+    def test_the_mux_is_told_the_rate_and_the_gate_times_the_picture(self):
+        """Left at fps=None, mkvmerge stamped a spliced stream from its stretches' own headers
+        and no gate measured the result (found 2026-12-27)."""
+        import inspect
+        src = inspect.getsource(pass2.run)
+        self.assertNotIn("fps=None", src)
+        self.assertIn("fps=rate", src[src.index("build_mux_command"):][:200])
+        self.assertIn("rate=rate", src[src.index("render.verify_output"):][:250])
 
     def test_mkvmerge_warnings_are_recorded_not_swallowed(self):
         import inspect
@@ -1094,3 +1140,201 @@ class PerSpeakerMuteTests(unittest.TestCase):
     def test_the_report_records_which_speakers_were_silenced(self):
         import inspect
         self.assertIn("audio_channels", inspect.getsource(pass2.run))
+
+
+class PipeBlameTests(unittest.TestCase):
+    """The first thing to break is the reason. Found 2026-12-27: the decode died on a missing
+    filter, x265 was handed nothing and said so, and the film reported x265's line."""
+
+    X265_EMPTY = "x265 [error]: unable to open input file <->"
+
+    def test_a_decode_that_failed_is_blamed_before_the_encoder_it_starved(self):
+        why = pass2.pipe_blame(8, "No such filter: 'drawtext'", 1, self.X265_EMPTY,
+                               pass2.framepipe.PipeError("the decoder produced no picture"))
+        self.assertIn("decode failed", why)
+        self.assertIn("drawtext", why)
+        self.assertNotIn("x265", why)
+
+    def test_an_encoder_that_died_is_blamed_not_the_decode_it_hung_up_on(self):
+        why = pass2.pipe_blame(-13, "", 1, "x265 [info]: banner\nx265 [error]: bad --vbv-maxrate",
+                               BrokenPipeError(32, "Broken pipe"))
+        self.assertEqual(why, "x265 failed: x265 [error]: bad --vbv-maxrate")
+        why = pass2.pipe_blame(1, "av_interleaved_write_frame(): Broken pipe", 1,
+                               "x265 [error]: out of memory", BrokenPipeError(32, "Broken pipe"))
+        self.assertIn("out of memory", why)
+
+    def test_a_decoder_that_exits_cleanly_with_a_bad_stream_is_still_the_decode(self):
+        why = pass2.pipe_blame(0, "", 0, "", pass2.framepipe.PipeError("frame 3 is cut short"))
+        self.assertIn("decode failed: frame 3 is cut short", why)
+
+    def test_nothing_wrong_is_none(self):
+        self.assertIsNone(pass2.pipe_blame(0, "", 0, "encoded 100 frames", None))
+
+    def test_x265s_error_line_is_found_under_its_progress(self):
+        log = "x265 [info]: HEVC encoder version 4.1\r[10.0%] 5/50 frames\rx265 [error]: nope\n"
+        self.assertEqual(pass2.x265_error(log), "x265 [error]: nope")
+        self.assertEqual(pass2.x265_error("only\nthe last line"), "the last line")
+        self.assertEqual(pass2.x265_error(""), "")
+
+
+class BlackFrameTests(unittest.TestCase):
+    TRACKS = [{"id": "a", "start_frame": 10, "end_frame": 20},
+              {"id": "b", "start_frame": 15, "end_frame": 30}]
+
+    def _black(self, drawn=None, texts=None):
+        return pass2.BlackFrames((64, 48), (64, 48, 0, 0), texts or {}, drawn or {}, 573)
+
+    def test_every_covered_run_gets_a_whole_frame_of_the_right_size(self):
+        cover = self._black().cover(0, 40, self.TRACKS)
+        self.assertEqual([(lo, hi) for lo, hi, _f in cover], [(10, 15), (15, 20), (20, 30)])
+        for _lo, _hi, frame in cover:
+            self.assertEqual(len(frame), pass2.framepipe.frame_size(64, 48))
+
+    def test_with_no_captions_every_black_frame_is_the_same_object(self):
+        cover = self._black().cover(0, 40, self.TRACKS)
+        self.assertIs(cover[0][2], cover[1][2])
+
+    def test_a_caption_is_laid_into_its_own_moments_frames_only(self):
+        drawn = {"One": (4, 2, b"\xff" * 8, 54)}
+        cover = self._black(drawn, {"a": "One"}).cover(0, 40, self.TRACKS)
+        plain = pass2.framepipe.compose(64, 48)
+        self.assertNotEqual(cover[0][2], plain)        # a
+        self.assertNotEqual(cover[1][2], plain)        # a and b
+        self.assertEqual(cover[2][2], plain)           # b alone has nothing to say
+
+    def test_only_a_few_frames_are_kept(self):
+        b = self._black({"t%d" % i: (2, 1, b"\xff\xff", 54) for i in range(6)},
+                        {"m%d" % i: "t%d" % i for i in range(6)})
+        for i in range(6):
+            b.frame(("m%d" % i,))
+        self.assertLessEqual(len(b._made), pass2.BlackFrames.KEEP)
+
+
+class DrawCaptionsTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.d, True)
+
+    def test_nothing_to_say_asks_the_worker_nothing(self):
+        from unittest import mock
+        with mock.patch.object(pass2.worker, "run_caption") as run:
+            self.assertEqual(pass2.draw_captions({}, (3840, 2160, 0, 0), self.d), ({}, ""))
+        run.assert_not_called()
+
+    def test_no_font_is_no_captions_and_a_reason_never_a_failed_render(self):
+        from unittest import mock
+        with mock.patch.object(pass2.captions, "font_path", return_value=None):
+            drawn, why = pass2.draw_captions({"a": "One"}, (3840, 2160, 0, 0), self.d)
+        self.assertEqual(drawn, {})
+        self.assertIn("no font", why)
+
+    def test_a_worker_that_fails_gives_its_reason(self):
+        from unittest import mock
+        with mock.patch.object(pass2.worker, "run_caption", return_value=(False, "no PIL")):
+            drawn, why = pass2.draw_captions({"a": "One"}, (3840, 2160, 0, 0), self.d,
+                                             font="/f.ttf")
+        self.assertEqual((drawn, why), ({}, "no PIL"))
+
+    def test_the_workers_lines_come_back_keyed_by_their_text(self):
+        from unittest import mock
+
+        def fake(spec_path, out_json, abort=None):
+            with open(spec_path) as f:
+                spec = json.load(f)
+            res = []
+            for it in spec["items"]:
+                pgm = os.path.join(self.d, it["id"] + ".pgm")
+                with open(pgm, "wb") as f:
+                    f.write(b"P5\n3 1\n255\n\x00\x80\xff")
+                res.append({"id": it["id"], "pgm": pgm, "w": 3, "h": 1, "size": 40})
+            with open(out_json, "w") as f:
+                json.dump({"results": res}, f)
+            return True, out_json
+
+        with mock.patch.object(pass2.worker, "run_caption", side_effect=fake):
+            drawn, why = pass2.draw_captions({"a": "One", "b": "One", "c": "Two"},
+                                             (3840, 2160, 0, 0), self.d, font="/f.ttf")
+        self.assertEqual(why, "")
+        self.assertEqual(sorted(drawn), ["One", "Two"])
+        self.assertEqual(drawn["One"], (3, 1, b"\x00\x80\xff", 40))
+
+    def test_a_line_the_worker_skipped_is_reported(self):
+        from unittest import mock
+
+        def fake(spec_path, out_json, abort=None):
+            with open(out_json, "w") as f:
+                json.dump({"results": []}, f)
+            return True, out_json
+
+        with mock.patch.object(pass2.worker, "run_caption", side_effect=fake):
+            drawn, why = pass2.draw_captions({"a": "One"}, (3840, 2160, 0, 0), self.d,
+                                             font="/f.ttf")
+        self.assertEqual(drawn, {})
+        self.assertIn("not drawn", why)
+
+
+class EncodeSegmentOnRealTools(unittest.TestCase):
+    """The pipe itself: ffmpeg decode -> frame swap -> x265, on this machine's binaries."""
+
+    def setUp(self):
+        import tempfile
+        import versions
+        for tool in (versions.FFMPEG, versions.X265):
+            if not (tool and os.path.exists(tool)):
+                self.skipTest("needs ffmpeg and x265")
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.d, True)
+        self.src = os.path.join(self.d, "s.mkv")
+        r = subprocess.run([versions.FFMPEG, "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i",
+                            "testsrc2=size=320x180:rate=25,format=yuv420p10le", "-frames:v", "30",
+                            "-c:v", "ffv1", self.src], capture_output=True)
+        if r.returncode != 0:
+            self.skipTest("this ffmpeg cannot write the lossless test source")
+
+    def _luma_means(self, hevc):
+        import versions
+        import numpy as np
+        raw = subprocess.run([versions.FFMPEG, "-nostdin", "-v", "error", "-i", hevc, "-pix_fmt",
+                              "yuv420p10le", "-strict", "-1", "-f", "yuv4mpegpipe", "-"],
+                             capture_output=True).stdout
+        n = pass2.framepipe.frame_size(320, 180)
+        body = raw[raw.index(b"\n") + 1:]
+        out = []
+        for i in range(len(body) // (n + 6)):
+            y = np.frombuffer(body[i * (n + 6) + 6:i * (n + 6) + 6 + 320 * 180 * 2], dtype="<u2")
+            out.append((int(y.min()), int(y.max())))
+        return out
+
+    def test_covered_frames_come_out_black_and_only_those(self):
+        out = os.path.join(self.d, "seg.hevc")
+        black = pass2.framepipe.compose(320, 180)
+        ok, why = pass2.encode_segment(self.src, 0, 30, None, out, "25/1", [(10, 20, black)],
+                                       (320, 180), None, None)
+        self.assertTrue(ok, why)
+        self.assertIn("10 covered", why)
+        frames = self._luma_means(out)
+        self.assertEqual(len(frames), 30)
+        for i, (lo, hi) in enumerate(frames):
+            if 10 <= i < 20:
+                self.assertTrue(56 <= lo and hi <= 72, "frame %d is not black: %d..%d" % (i, lo, hi))
+            else:
+                self.assertGreater(hi - lo, 200, "frame %d lost its picture" % i)
+
+    def test_a_missing_source_is_reported_as_the_decode_not_as_x265(self):
+        out = os.path.join(self.d, "seg.hevc")
+        ok, why = pass2.encode_segment(os.path.join(self.d, "gone.mkv"), 0, 30, None, out,
+                                       "25/1", [], (320, 180), None, None)
+        self.assertFalse(ok)
+        self.assertIn("decode failed", why)
+        self.assertFalse(os.path.exists(out))
+        self.assertFalse(os.path.exists(out + ".part"))
+
+    def test_the_wrong_picture_size_is_refused(self):
+        out = os.path.join(self.d, "seg.hevc")
+        ok, why = pass2.encode_segment(self.src, 0, 30, None, out, "25/1", [], (640, 360),
+                                       None, None)
+        self.assertFalse(ok)
+        self.assertIn("320x180", why)
+        self.assertFalse(os.path.exists(out))
+

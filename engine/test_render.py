@@ -13,7 +13,7 @@ class TestDolbyVisionSafety(unittest.TestCase):
         `-dolbyvision auto`, the DEFAULT, silently emits no DV at all on a P8.1 source. The decode
         command must never carry it, because the whole design is that ffmpeg's libx265 wrapper is
         never in the path."""
-        cmd = render.build_seg_decode_command("ffmpeg", "/s.mkv", 1.0, 100, "drawbox@m0=x=1")
+        cmd = render.build_seg_decode_command("ffmpeg", "/s.mkv", 1.0, 100)
         self.assertNotIn("-dolbyvision", cmd)
         self.assertNotIn("libx265", cmd)
 
@@ -246,6 +246,96 @@ class TestMux(unittest.TestCase):
         cmd = render.build_mux_command("mkvmerge", "/v.hevc", "/a.eac3", "/out.mkv")
         self.assertEqual(cmd[0], "mkvmerge")
         self.assertEqual(cmd[cmd.index("-o") + 1], "/out.mkv")
+
+
+    def test_the_audio_track_keeps_its_language(self):
+        """A bare .eac3 has none, and the edition's only sound read "Unknown" in Plex."""
+        cmd = render.build_mux_command("mkvmerge", "/v.hevc", "/a.eac3", "/out.mkv",
+                                       audio_language="eng")
+        i = cmd.index("--language")
+        self.assertEqual(cmd[i:i + 3], ["--language", "0:eng", "/a.eac3"])
+        for none in (None, "", "und"):
+            self.assertNotIn("--language", render.build_mux_command(
+                "mkvmerge", "/v.hevc", "/a.eac3", "/out.mkv", audio_language=none))
+        self.assertNotIn("--language", render.build_mux_command(
+            "mkvmerge", "/v.hevc", None, "/out.mkv", audio_language="eng"))
+
+    def test_the_frame_rate_is_given_not_left_to_the_streams_own_headers(self):
+        """mkvmerge times an elementary stream from the timing each stretch of it declares, and
+        a spliced render is stretches from two writers: the source's own packets, and x265's.
+        Where they disagree the picture runs long against the sound."""
+        cmd = render.build_mux_command("mkvmerge", "/v.hevc", "/a.eac3", "/out.mkv",
+                                       fps="24000/1001")
+        i = cmd.index("--default-duration")
+        self.assertEqual(cmd[i + 1], "0:24000/1001fps")
+        self.assertLess(i, cmd.index("/v.hevc"))          # a per-file option goes before its file
+
+
+class TestPictureLength(unittest.TestCase):
+    def test_frames_at_the_films_rate_is_the_length(self):
+        ok, why = render.picture_length_verdict(58.4, 1460, "25/1")
+        self.assertTrue(ok, why)
+
+    def test_a_picture_stamped_longer_than_its_frames_is_refused_with_both_numbers(self):
+        """The September test clip: 1,460 frames at 25 a second, stamped across 85.81 s."""
+        ok, why = render.picture_length_verdict(85.81, 1460, "25/1")
+        self.assertFalse(ok)
+        self.assertIn("85.81", why)
+        self.assertIn("58.40", why)
+
+    def test_a_frame_or_two_of_rounding_is_not_a_fault(self):
+        self.assertTrue(render.picture_length_verdict(58.4 + 0.05, 1460, "25/1")[0])
+        self.assertFalse(render.picture_length_verdict(58.4 + 0.2, 1460, "25/1")[0])
+
+    def test_a_length_that_cannot_be_read_is_refused(self):
+        ok, why = render.picture_length_verdict(None, 1460, "25/1")
+        self.assertFalse(ok)
+        self.assertIn("cannot be read", why)
+
+    def test_the_wrong_cinema_rate_is_caught_on_a_film(self):
+        """24 against 23.976 is a tenth of a percent: nothing on a clip, six seconds on a film."""
+        frames = 144000                                     # 100 min at 24000/1001
+        self.assertFalse(render.picture_length_verdict(frames / 24.0, frames, "24000/1001")[0])
+
+    def test_real_mkvmerge_times_a_spliced_stream_by_the_rate_it_is_given(self):
+        """Two stretches written with different timing, joined, as a spliced render is. Left to
+        itself mkvmerge stamps each stretch its own way; given the rate, every frame is one
+        frame long."""
+        import shutil
+        import subprocess
+        import tempfile
+        import probe
+        ff, mk = versions.FFMPEG, versions.MKVMERGE
+        if not (ff and os.path.exists(ff) and mk and os.path.exists(mk)):
+            self.skipTest("needs ffmpeg and mkvmerge")
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        parts = []
+        for name, fps in (("a", "25"), ("b", "12.5")):
+            out = os.path.join(d, name + ".hevc")
+            r = subprocess.run([ff, "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i",
+                                "testsrc2=size=128x72:rate=%s" % fps, "-frames:v", "25",
+                                "-c:v", "libx265", "-x265-params", "log-level=error",
+                                "-pix_fmt", "yuv420p", "-f", "hevc", out],
+                               capture_output=True, text=True)
+            if r.returncode != 0:
+                self.skipTest("this ffmpeg cannot encode the test stretches")
+            parts.append(out)
+        joined = os.path.join(d, "joined.hevc")
+        with open(joined, "wb") as f:
+            for p in parts:
+                with open(p, "rb") as g:
+                    f.write(g.read())
+        loose, pinned = os.path.join(d, "loose.mkv"), os.path.join(d, "pinned.mkv")
+        subprocess.run(render.build_mux_command(mk, joined, None, loose), capture_output=True)
+        subprocess.run(render.build_mux_command(mk, joined, None, pinned, fps="25/1"),
+                       capture_output=True)
+        self.assertEqual(probe.packet_frame_count(pinned), 50)
+        self.assertTrue(render.picture_length_verdict(probe.video_span(pinned), 50, "25/1")[0],
+                        probe.video_span(pinned))
+        # and the reason the rate is given: the same stream, left to its own headers
+        self.assertFalse(render.picture_length_verdict(probe.video_span(loose), 50, "25/1")[0],
+                         probe.video_span(loose))
 
 
 class TestEditionName(unittest.TestCase):

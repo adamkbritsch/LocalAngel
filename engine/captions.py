@@ -25,17 +25,12 @@ caption at all.
 A moment's own `caption` still wins when somebody has written one, because a human who watched the
 scene can always say it better. The composed line is what appears when nobody has.
 
-VERIFIED ON PIXELS 2026-09-23: driven from the same sendcmd script as the boxes, a captioned box
-measured 97.5% black with 1.4% near-white text inside it, appearing on exactly the intended frame and
-gone on the intended frame. Every option this needs — text, x, y, fontsize, fontcolor, alpha — carries
-drawtext's `T` commandable flag, so the caption rides the mask's own keyframe stream and needs no
-second mechanism.
-
-A COMMA IN THE TEXT WOULD BREAK sendcmd, whose own syntax separates commands with commas, and a
-semicolon would end the entry. Single-quoting makes both safe, which is what lets a caption be a real
-sentence rather than a keyword — verified on pixels with a caption containing both characters. Only
-the quote and the backslash are escaped; escaping the commas too was the first version and it printed
-literal backslashes on screen.
+HOW IT REACHES THE SCREEN (since 2026-12-27). This module only decides the WORDS and where a line
+sits. The line is drawn once, by the worker, as a coverage map (worker/lib/run_caption.py), and
+engine/framepipe.py lays it onto the black frame that replaces a covered one. It used to be
+ffmpeg's `drawtext`, commanded through the same sendcmd script as a `drawbox`; framepipe's
+docstring records why that went (the box filter was 8-bit, the text filter left Homebrew's
+ffmpeg, and the text was drawn at the code for 10,000 nits).
 """
 
 import os
@@ -50,7 +45,6 @@ FALLBACK_FONTS = ("/System/Library/Fonts/Helvetica.ttc",
                   "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Regular.ttf",
                   "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf")
 
-TEXT_LABEL = "t%d"
 # Of the frame height. At 2160 this is 54 px — readable from a sofa without dominating a small box.
 FONT_FRACTION = 0.025
 MIN_FONT = 20
@@ -64,6 +58,28 @@ CATEGORY_WORDS = {
     "violence": "graphic violence",
     "sexual": "a sex scene",
     "language": "language",
+    "onscreen": "language on screen",
+}
+
+# VidAngel's own headings, in a viewer's words. A moment made from VidAngel's list carries the
+# heading as its label and nothing finer (the free list names headings only), and until
+# 2026-12-27 every one of them fell through to its SHELF: a kiss was captioned "Nudity", a
+# medical scene "Graphic violence", and a word on a wall "Onscreen". The caption must not claim
+# more than the evidence supports, so each heading says exactly what VidAngel filed it under.
+VIDANGEL_WORDS = {
+    "Sex": "a sex scene",
+    "Nudity & Immodesty": "nudity",
+    "Kissing": "kissing",
+    "Graphic Violence": "graphic violence",
+    "Non-graphic Violence": "violence",
+    "Gore": "gore",
+    "Medical & Body Process": "a medical or bodily scene",
+    # Under a word heading, with the picture taken (segmap.ONSCREEN): written, or a gesture.
+    "Profanity": "profanity on screen",
+    "Blasphemy": "blasphemy on screen",
+    "Racial & Bigoted Slurs": "a slur on screen",
+    "Sexual Reference": "a sexual reference on screen",
+    "Childish Language": "crude language on screen",
 }
 
 # Detector labels in the words a viewer would use, ranked by how much they reveal. The rank is what
@@ -106,20 +122,6 @@ def font_path(candidates=None):
     return None
 
 
-def escape(text):
-    """PURE. `text` as a single sendcmd argument.
-
-    sendcmd separates commands with commas and terminates entries with semicolons, so an UNQUOTED
-    caption containing either is parsed as syntax. Single-quoting is what makes them safe — verified
-    on pixels with a caption containing both — so only the quote character itself and the backslash
-    need escaping, and in that order: backslashes first, or the escape of the quote gets escaped
-    again. Escaping the commas as well was the first version, and it put literal backslashes on
-    screen."""
-    s = str(text or "")
-    s = s.replace("\\", "\\\\").replace("'", "\\'")
-    return "'%s'" % s
-
-
 def describe(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1, character=None):
     """PURE. What is under the box and what was muted, composed from the evidence on the map.
 
@@ -140,8 +142,8 @@ def describe(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1, char
         return "A word muted"
 
     labels = [moment.get("label")] + list(moment.get("also") or [])
-    subject = CONCEPT_WORDS.get(moment.get("label")) or label_phrase(labels) \
-        or CATEGORY_WORDS.get(category, category or "content")
+    subject = VIDANGEL_WORDS.get(moment.get("label")) or CONCEPT_WORDS.get(moment.get("label")) \
+        or label_phrase(labels) or CATEGORY_WORDS.get(category, category or "content")
 
     # Only for nudity. "Two people, a sex scene" reads badly, and for a graphic injury or a fight
     # the count is not the fact anybody wants — how many people are in a fight is not why the picture
@@ -205,100 +207,69 @@ def peers_in_shot(moment, moments):
                       if m.get("shot_id") == shot and m.get("category") != "language"))
 
 
-# Mean advance width of a glyph in the system sans face, as a fraction of the em. Measured by
-# rendering: a 30-px caption of 34 characters occupied ~478 px, which is 0.469 em per character.
-# 0.52 is used rather than the measured mean so a caption of mostly wide glyphs still fits.
-GLYPH_EM = 0.52
+# Between two stacked lines, in multiples of the font size.
+LINE_GAP_EM = 0.25
+# A line wider than the picture is drawn smaller, but never smaller than this: below it nobody
+# can read it from a sofa and the frame may as well clip it.
+MIN_FIT_FONT = 14
 
 
-def font_size(frame_height, box_height_px=None, box_width_px=None, text=None):
-    """PURE. Readable from a sofa, and never larger than the box it sits on — in EITHER dimension.
-
-    A caption that overflows its own box is worse than a small one: it lands on the picture, which is
-    the thing the box exists to hide. The height cap alone did not achieve that. Rendered at 640x360
-    with a 288-px-wide box, "Lucy Whitmore — bare chest covered" ran to 478 px and spilled a third of
-    its length onto the picture beside the mask — the exact failure this docstring already claimed to
-    prevent, and it had never been rendered to check.
-
-    Width is estimated rather than measured, because drawtext only knows `text_w` at evaluation time
-    and the size has to be chosen before the filter is built. The estimate is deliberately
-    pessimistic (see GLYPH_EM), and it only ever makes the caption SMALLER, so being wrong costs
-    legibility rather than coverage."""
-    base = max(MIN_FONT, int(round(int(frame_height) * FONT_FRACTION)))
-    if box_height_px:
-        base = min(base, max(MIN_FONT, int(box_height_px * 0.5)))
-    if box_width_px and text:
-        pad = 2 * int(round(base * PAD_EM))
-        room = max(1, int(box_width_px) - pad)
-        fit = int(room / max(1, len(text) * GLYPH_EM))
-        base = min(base, max(1, fit))
-    return int(max(1, base))
+def base_size(frame_height):
+    """PURE. Readable from a sofa: 54 px on a 2160-line picture."""
+    return max(MIN_FONT, int(round(int(frame_height) * FONT_FRACTION)))
 
 
-def position(box_px, size):
-    """PURE. (x_expr, y_expr) centring the caption across the top of the box.
+def lines_for(tracks, moments):
+    """PURE. {moment id: caption text} for every black screen that has something to say."""
+    by_id = dict((m.get("id"), m) for m in moments or [] if m.get("id"))
+    out = {}
+    for t in tracks or []:
+        mom = by_id.get(t.get("id") or t.get("moment"))
+        if not mom:
+            continue
+        text, _src = caption_for(mom, 0.0, None, peers_in_shot(mom, moments or []),
+                                 mom.get("character"))
+        if text and text.strip():
+            out[mom["id"]] = text.strip()
+    return out
 
-    Expressions, not numbers, because drawtext evaluates `x` per frame and knows `text_w` — so the
-    text centres itself whatever its length, and `max` keeps a long caption from starting off the left
-    edge of its own box."""
-    x, y, w, _h = [int(round(v)) for v in box_px]
+
+def worker_spec(texts, font, active, out_dir):
+    """PURE. What the caption worker is asked to draw: each DISTINCT line once (a film says
+    "Graphic violence — picture blacked out" forty times and needs it drawn once), at the size
+    for this picture, no wider than the picture less its padding. `active` is (w, h, x, y)."""
+    size = base_size(active[1])
     pad = int(round(size * PAD_EM))
-    return ("max(%d,%d+(%d-text_w)/2)" % (x + pad, x, w), "%d" % (y + pad))
+    distinct = sorted(set(t for t in (texts or {}).values() if t))
+    return {"font": font, "size": size, "min_size": MIN_FIT_FONT,
+            "max_width": max(1, int(active[0]) - 2 * pad), "dir": out_dir,
+            "items": [{"id": "line%04d" % i, "text": t} for i, t in enumerate(distinct)]}
 
 
-def build_text_chain(slots, font, frame_height, sizes=None):
-    """PURE. One hidden drawtext instance per mask slot, ready for sendcmd to address.
+def layout(ids, texts, drawn, active):
+    """PURE. [(text, x, y)] for the lines on one frame: centred across the top of the PICTURE
+    (the active area, so the text sits inside the image on a letterboxed film), stacked in the
+    order the filters began, one line per distinct sentence.
 
-    Hidden with alpha 0 rather than empty text: an instance has to exist in the graph from the first
-    frame for sendcmd to have something to talk to, and an empty-text drawtext still costs a
-    measure-and-skip on every frame while alpha 0 short-circuits.
-
-    THE SIZE IS FIXED HERE AND NEVER COMMANDED. Commanding drawtext's `fontsize` to a value other
-    than the one the graph was built with SEGFAULTS ffmpeg 8.0 — measured directly on 2026-09-24:
-    built 20 commanded 20 renders, built 20 commanded 15 exits 139 with a 48-byte file. The option
-    carries the `T` flag and looks commandable, which is how it got commanded in the first place.
-    `sizes` therefore carries one size per slot, chosen by the caller to fit every box that slot
-    will hold in this segment, and commands_for deliberately emits no fontsize at all."""
-    if not font:
-        return ""
-    parts = []
-    for i in range(max(0, slots)):
-        size = (sizes or {}).get(i) if isinstance(sizes, dict) else (
-            sizes[i] if sizes and i < len(sizes) else None)
-        size = int(size or font_size(frame_height))
-        parts.append("drawtext@%s=fontfile=%s:text='':fontcolor=white:fontsize=%d:x=0:y=0:alpha=0"
-                     % (TEXT_LABEL % i, font, size))
-    return ",".join(parts)
+    `drawn` is {text: (w, h, size)} from the worker. A line it did not draw is left out."""
+    aw, ah, ax, ay = [int(v) for v in active]
+    size = base_size(ah)
+    y = ay + int(round(size * PAD_EM))
+    out, seen = [], set()
+    for i in ids or ():
+        text = (texts or {}).get(i)
+        if not text or text in seen or text not in (drawn or {}):
+            continue
+        seen.add(text)
+        w, h, used = drawn[text]
+        out.append((text, ax + max(0, (aw - int(w)) // 2), y))
+        y += int(h) + int(round(int(used or size) * LINE_GAP_EM))
+    return out
 
 
-def commands_for(slot, moment, box_px, frame_height, muted_seconds=0.0,
-                 muted_events=None, peers=1, character=None):
-    """PURE. [(what, value)] pairs for one moment's caption, to append to its sendcmd entry.
-
-    Returned as pairs rather than a string so the mask builder can interleave them with its own box
-    commands at the same timestamp — the caption and the box it sits on must appear on the same frame,
-    and two entries at the same time are two chances to drift."""
-    name = "drawtext@" + (TEXT_LABEL % slot)
-    text, _source = caption_for(moment, muted_seconds, muted_events, peers, character)
-    size = font_size(frame_height,
-                     box_px[3] if box_px else None,
-                     box_px[2] if box_px else None,
-                     text)
-    x, y = position(box_px or (0, 0, int(frame_height), 0), size)
-    # The x/y VALUES are expressions and the centring one contains a comma — sendcmd's own command
-    # separator — so they are quoted exactly like the text is. Without this the graph failed to
-    # initialise with "No command specified in interval #0, command #8", which is a long way from
-    # naming a comma (caught by rendering at 4K, 2026-09-23).
-    # NO fontsize command. Commanding it to a value other than the built one segfaults ffmpeg 8.0
-    # (measured: built 20, commanded 15, exit 139). `size` is still computed because the caller
-    # needs it to build the instance at the right size and to place the text.
-    return [("%s text" % name, escape(text)),
-            ("%s x" % name, "'%s'" % x),
-            ("%s y" % name, "'%s'" % y),
-            ("%s alpha" % name, "1")]
-
-
-def hide_commands(slot):
-    """PURE. Put the caption away with its box."""
-    name = "drawtext@" + (TEXT_LABEL % slot)
-    return [("%s alpha" % name, "0")]
+def digest(texts, level):
+    """PURE. What the caption pixels depend on, for the segment cache's identity: a reworded
+    caption or a different brightness is a different picture."""
+    import hashlib
+    blob = "\n".join("%s|%s" % (k, v) for k, v in sorted((texts or {}).items()))
+    return hashlib.sha256(("%d\n%s" % (int(level), blob)).encode("utf-8")).hexdigest()[:16]

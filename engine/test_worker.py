@@ -51,5 +51,12 @@ class OcrSeamTests(unittest.TestCase):
     def test_the_ocr_marker_is_recognised(self):
         self.assertEqual(worker.parse_marker("OCR /x/ocr.json"), ("ocr", "/x/ocr.json"))
 
+    def test_the_caption_marker_and_command(self):
+        self.assertEqual(worker.parse_marker("CAPTIONS /x/drawn.json"),
+                         ("captions", "/x/drawn.json"))
+        cmd = worker.build_caption_command("/s.json", "/o.json", python="py", script="run.py")
+        self.assertEqual(cmd, ["py", "run.py", "--spec", "/s.json", "--out", "/o.json"])
+        self.assertTrue(worker.RUN_CAPTION.endswith("worker/lib/run_caption.py"))
+
 if __name__ == "__main__":
     unittest.main()

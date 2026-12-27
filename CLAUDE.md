@@ -77,7 +77,10 @@ gap is NAS contention (Visionary's own transfers), not block size.
 - **Never ship a file that fails a gate.** Inherited verbatim from Visionary's `dvcap.py`
   contract: there is NO uncapped, no-DV, no-frame-matched fallback. RPU missing, encode error,
   frame-count mismatch, DV lost, peak over cap, audio length changed -> the stage FAILS and ships
-  nothing. A broken file IS the failure, never a degraded success.
+  nothing. A broken file IS the failure, never a degraded success. Two gates read the EDITION
+  itself, because every count can be right and the file still wrong: `maskqc` reads the pixels of
+  each black screen (both ends of every one), and `muteqc` listens to every mute on the speakers
+  it was meant for.
 - **Refuse Dolby Vision Profile 5 sources.** A P5 base layer is in IPTPQc2, so a YUV triple that
   means black in BT.2020 is NOT black in P5. The mask would be the wrong colour. Detect and decline.
 - **Never use `-dolbyvision 1` on ffmpeg's libx265 wrapper.** MEASURED: it misaligns the RPU by
@@ -90,6 +93,24 @@ gap is NAS contention (Visionary's own transfers), not block size.
 - **Never derive a frame number from a float `pts_time`.** Parse the integer `pts:` and convert with
   `Fraction` arithmetic. `topaz.declared_rate_mismatch` is a HARD precondition — a container that
   lies about its rate makes every derived frame number silently wrong, drifting with runtime.
+- **Never put a filter on the picture decode.** MEASURED 2026-12-27 on ffmpeg 8.1.4, 9.1 and the
+  Ally's 9.0.2: `drawbox` takes 8-bit video only and ffmpeg converts around it without a word, so
+  every frame of a re-encoded stretch lost two bits, covered or not (408 luma codes became 103).
+  The decode writes untouched 10-bit y4m; `engine/framepipe.py` stands in the pipe and swaps the
+  covered frames, BY FRAME NUMBER, for a ready-made black frame. Nothing there is a timestamp.
+- **Never draw text with ffmpeg.** Homebrew's ffmpeg dropped `drawtext` on 2026-12-14 (no
+  libfreetype), which broke every render on the Mac while the setup check stayed green. The
+  caption is drawn once by the worker (`worker/lib/run_caption.py`, Pillow) as a coverage map and
+  blended into the black frame at HDR reference white (203 nits, BT.2408), not full-scale white,
+  which on a PQ frame is the code for 10,000 nits. A caption that cannot be drawn is a cosmetic
+  loss with a reason in the report, never a failed render.
+- **Never leave the mux to guess the frame rate.** `mkvmerge` is given `--default-duration`; a
+  spliced stream otherwise takes each stretch's own timing, and `render.picture_length_verdict`
+  refuses a picture whose stamped length is not frames / rate.
+- **Never build a long ffmpeg expression as a flat sum.** MEASURED 2026-12-27: ffmpeg refuses an
+  expression nested more than 100 deep ("Cannot allocate memory"), and `a+b+c+...` is as deep as
+  it is long. Use `ffexpr.any_of` (balanced). And regroup audio (`channels.REGROUP`) before any
+  `volume=enable=` gate: the gate switches per audio frame, so a mute began up to 90 ms late.
 - **Never bundle model weights or ffmpeg.** The repo is private today, but it must stay
   publishable without a licence problem. nudenet is AGPL in substance (the
   notice is inside the .onnx metadata) and the Homebrew ffmpeg is GPL. Both are installed/invoked on

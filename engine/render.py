@@ -104,12 +104,14 @@ def build_rpu_edit_config(a, b, total):
     return {"remove": remove}
 
 
-def build_seg_decode_command(ffmpeg, src, seek_seconds, frames, mask_filter=None):
-    """PURE. Decode [a, a+frames) to 10-bit y4m on stdout, with the mask painted in.
+def build_seg_decode_command(ffmpeg, src, seek_seconds, frames):
+    """PURE. Decode [a, a+frames) to 10-bit y4m on stdout, exactly as the decoder makes it.
 
-    The mask goes HERE rather than in a separate pass because an opaque rectangle needs no colour
-    management — it is a constant YUV triple — so painting it into the PQ-coded frames before they
-    reach the encoder is exact and costs nothing.
+    NO FILTER, and there must never be one here again. The black screen used to be painted in
+    this command by `drawbox`, which accepts 8-bit video only: ffmpeg wrapped it in converters
+    without a word and every frame of the stretch, covered or not, lost two bits (measured
+    2026-12-27; engine/framepipe.py). Covered frames are now swapped in after the decode, by
+    frame number, so what leaves here is the source's picture bit for bit.
 
     Input `-ss` at the frame's MIDPOINT, never at a/fps: that can round up to frame a+1 and
     silently misalign every RPU in the segment. And no container start_time term — ffmpeg's input
@@ -119,8 +121,6 @@ def build_seg_decode_command(ffmpeg, src, seek_seconds, frames, mask_filter=None
     if seek_seconds is not None:
         cmd += ["-ss", "%.6f" % seek_seconds]
     cmd += ["-i", src, "-map", "0:v:0", "-frames:v", str(frames)]
-    if mask_filter:
-        cmd += ["-vf", mask_filter]
     cmd += ["-pix_fmt", "yuv420p10le", "-strict", "-1", "-f", "yuv4mpegpipe", "-"]
     return cmd
 
@@ -283,7 +283,8 @@ def build_cut_audio_command(ffmpeg, src, audio_indices, kept, rate, mute_spans, 
     return cmd
 
 
-def build_mux_command(mkvmerge, hevc, audio, out, subs_from=None, fps=None, seed=None):
+def build_mux_command(mkvmerge, hevc, audio, out, subs_from=None, fps=None, seed=None,
+                      audio_language=None):
     """PURE. Mux the injected elementary stream with the filtered audio.
 
     mkvmerge, not ffmpeg's mp4 muxer: measured 2026-09-23, the mov/mp4 muxer STRIPS the Dolby
@@ -302,6 +303,11 @@ def build_mux_command(mkvmerge, hevc, audio, out, subs_from=None, fps=None, seed
     # A source with no audio track at all is rare but real (silent-era, some extras), and it must
     # mux rather than putting a literal None on the command line.
     if audio:
+        # The encoded track is a bare elementary stream and carries no language of its own, so
+        # the edition's only sound was "Unknown" in Plex (found 2026-12-27, on the first edition
+        # to pass every gate). It is the source track the mutes were made on; it keeps its tag.
+        if audio_language and audio_language not in ("und", "unknown"):
+            cmd += ["--language", "0:%s" % audio_language]
         cmd += [audio]
     if subs_from:
         cmd += ["--no-video", "--no-audio", subs_from]
@@ -575,8 +581,40 @@ def verify_audio(path, expected_seconds, expected_tracks, ffprobe=FFPROBE):
     return True, "audio %.3fs matches the picture within %.0f ms" % (got, AUDIO_TOLERANCE_S * 1000)
 
 
+# How far the picture's stamped length may sit from frames / rate. Two frames: container
+# rounding is under one, and the faults this exists for are seconds long.
+PICTURE_TOLERANCE_FRAMES = 2
+
+
+def picture_length_verdict(span_s, frames, rate, tolerance_frames=PICTURE_TOLERANCE_FRAMES):
+    """PURE. (ok, reason): do the picture's own timestamps cover its frames at the film's rate?
+
+    THE GATES COUNTED FRAMES AND NEVER TIMED THEM. A render is a splice — the source's own
+    packets where nothing is covered, x265's where something is — and mkvmerge stamps an
+    elementary stream from the timing each stretch of it declares. Where the two writers
+    disagree the frame count is right, the RPU count is right, the sound is the right length,
+    and the picture runs long against it. The September test edition did exactly that: 1,460
+    frames at 25 a second, stamped across 85.81 s, with every count passing (found 2026-12-27).
+    The mux is now told the rate (build_mux_command `fps`); this is what proves it listened."""
+    import timing
+    want = timing.frames_to_seconds(int(frames or 0), rate)
+    r = timing.parse_rate(rate)
+    if not want or r is None:
+        return False, "the picture's length cannot be checked: no frame count or rate"
+    if span_s is None:
+        return False, ("the picture's length cannot be read from the output — refusing a file "
+                       "whose timing cannot be checked")
+    slack = float(tolerance_frames) / float(r)
+    if abs(float(span_s) - want) > slack:
+        return False, ("the picture is stamped %.2fs long but its %d frames at %s are %.2fs — "
+                       "it would run %s against its sound"
+                       % (float(span_s), int(frames), rate, want,
+                          "slow" if span_s > want else "fast"))
+    return True, "picture %.2fs" % float(span_s)
+
+
 def verify_output(out_path, source_frames, rpu_frames, ffprobe=FFPROBE, expect_dv=True,
-                  expect_mastering=None):
+                  expect_mastering=None, rate=None):
     """(ok, reason). The ship gate. Inherited verbatim in spirit from Visionary's contract: there is
     NO degraded success. Any mismatch fails the stage and ships nothing, because a misaligned file
     IS the broken file.
@@ -599,6 +637,12 @@ def verify_output(out_path, source_frames, rpu_frames, ffprobe=FFPROBE, expect_d
     if rpu_frames and n != rpu_frames:
         return False, ("RPU/output frame mismatch: rpu %d != output %d — the RPU donor is not "
                        "frame-aligned with the shipped video (shipped nothing)" % (rpu_frames, n))
+    if rate:
+        # TIMED, not only counted (picture_length_verdict). `rate` is optional only so the older
+        # callers that never knew it keep working; the renderer always passes it.
+        tok, twhy = picture_length_verdict(probe.video_span(out_path, ffprobe), n, rate)
+        if not tok:
+            return False, twhy
     dv = probe.dv_info(vs)
     if not expect_dv:
         # AN HDR10 RENDER MUST NOT CLAIM DOLBY VISION. This is not a skipped check, it is the
