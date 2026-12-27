@@ -34,7 +34,10 @@ func say(_ line: String) { FileHandle.standardError.write((line + "\n").data(usi
         say("usage: smoke <movie file>")
         exit(2)
     }
-    let clip = URL(fileURLWithPath: CommandLine.arguments[1])
+    // A file for the build's own check; an http address to try the engine's real video route
+    // (bash macapp/smoke.sh is the first, and the second is run by hand against a live engine).
+    let arg = CommandLine.arguments[1]
+    let clip = (arg.hasPrefix("http://") || arg.hasPrefix("https://")) ? URL(string: arg)! : URL(fileURLWithPath: arg)
 
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
