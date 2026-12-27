@@ -91,6 +91,38 @@ numbers, and on the Ally a charger's watts cannot be read at all. Of Visionary's
 settings only "Download tries" means the same everywhere. The removed work, a pause on battery
 included, is parked on the branch `parked/settings-with-power-pause`.
 
+## The edition's name (render.edition_name)
+
+**One `{edition-...}` tag per file, and it reads `Filtered <tier>`, then the custom filters, then
+the film's own edition in brackets** (user-dictated 2026-12-27: "{edition-Filtered PG} ... start
+with this and add the custom filters"): `Drive (2011) {edition-Filtered PG, also hell, keeps
+Kissing (Theatrical)} [2160p ...].mkv`. The tag sits where the film's own tag was, or at the
+end when it had none.
+
+- MEASURED on his Plex that day: Plex reads the FIRST edition tag in a name and nothing after
+  it. Drive's first edition was the source name plus ` {edition-Filtered PG}`, so Plex filed it
+  under "Theatrical" as a second version of the original's own item. With one tag the two are
+  two items, and an 86-character title with commas and brackets came back whole.
+- The custom filters are `plan.custom`: every switch that is not where the film's tier starts
+  it. "also X" is filtered though the tier would leave it; "keeps X" is left in though the
+  tier would filter it; a single entry switched against its row is "2 of X". Pass 1 puts them
+  on the map (`plan_custom`); the render has no VidAngel list to work them out from.
+- The name is built from the file's name on the NAS TODAY (`nas_name`, set by the runner as the
+  render starts), not the name it was queued under: Magnet renames library files.
+- A name too long for the NAS (240 bytes, leaving room for the staged `.part`) counts the
+  filters, then drops them. The tier always stays.
+
+## Checking an edition: the debug reel (engine/debugreel.py)
+
+Not a feature and not called by the app (user, 2026-12-27: "it's just for me and you to bug
+test expurgate"). `/usr/bin/python3 engine/debugreel.py --map <map> --edition <edition.mkv>
+--out <reel.mkv>` cuts a FINISHED edition down to every black screen, whole, plus three muted
+words of each kind (heard, on VidAngel's list, found on a second listen, read in the
+subtitles, muted as a stretch), each with a few seconds either side, at 1080p HDR10. Each clip
+is a chapter and carries a subtitle label saying what it is and where it sits in the film.
+Drive's was 15 minutes. It goes up beside the edition by hand (Magnet), named `{edition-Filtered
+<tier> debug reel ...}` so Plex lists it as its own item.
+
 ## Hard rules (do NOT)
 
 - **Never depend on Visionary.** Expurgate must work completely on a Mac where Visionary is not
@@ -100,7 +132,8 @@ included, is parked on the branch `parked/settings-with-power-pause`.
   (`visionary.presence`). `test_standalone.py` runs without it; keep it green.
 
 - **Never modify or overwrite an original media file.** Every output is a new file or a sidecar.
-  The filtered edition is `{edition-Filtered <tier>}` beside the original, never in place.
+  The filtered edition is a new file beside the original, never in place (its name: "The
+  edition's name" above).
 - **Never ship a file that fails a gate.** Inherited verbatim from Visionary's `dvcap.py`
   contract: there is NO uncapped, no-DV, no-frame-matched fallback. RPU missing, encode error,
   frame-count mismatch, DV lost, peak over cap, audio length changed -> the stage FAILS and ships
