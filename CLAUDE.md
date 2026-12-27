@@ -14,6 +14,13 @@ VidAngel is the authority: each of its timestamps is pinned to the local word or
 is checked against the version the timestamps were made for (`engine/slotfit.py`) and REJECTED
 if it cannot be confirmed, and a title VidAngel has no filters for is not processed at all.
 
+**A tag is filed twice: by its heading and by what VidAngel takes away there.** Every tag is
+typed "audio" (VidAngel mutes) or "audiovisual" (it removes the picture too), and the type does
+not always follow the heading (`vidangel.picture`). A tag under Sex that is sound only is a full
+mute with the picture left alone (`vidalign.sound_seeds`); a tag under Profanity that takes the
+picture (a word on a wall, a gesture) is a black screen with the sound off (`segmap.ONSCREEN`).
+Each is its own switch under its heading. Reading a tag off its heading alone was the bug.
+
 It is a sibling to **Visionary** (`~/topaz-overnight-pipeline`) and deliberately reuses its Dolby
 Vision, HEVC and FTP code. Read `PLAN.md` for phases and open questions. The design spec and all
 Phase 0 verification results live in
