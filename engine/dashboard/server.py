@@ -8,6 +8,7 @@ the same rule Visionary uses. Everything here must be POLL-SAFE — no NAS or FT
 the outage (Visionary live-caught exactly that).
 """
 
+import hmac
 import json
 import os
 import secrets
@@ -59,17 +60,89 @@ def ensure_remote_token(path=None):
     """Write the remote token on first run and NEVER overwrite it (2026-12-26, remote connections):
     _authorized() gates every non-loopback request on this file, but until now nothing wrote it, so
     a remote app got 403 forever. A restart must not mint a new one either — a phone that already
-    saved the old token would be locked out by a rotation it never asked for."""
+    saved the old token would be locked out by a rotation it never asked for.
+
+    PRIVATE TO THE USER (review 2026-12-27): it was written with a bare open(), so it landed 0644 —
+    the one password for every route, readable by any account on the machine. Created 0600 now, and
+    an existing loose file is tightened in place rather than rotated."""
     path = path or TOKEN_PATH
     if read_remote_token(path):
+        try:
+            if os.stat(path).st_mode & 0o077:
+                os.chmod(path, 0o600)
+        except OSError:
+            pass
         return None
     token = secrets.token_hex(16)
     d = os.path.dirname(path)
     if d:
         os.makedirs(d, exist_ok=True)
-    with open(path, "w") as f:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
         f.write(token + "\n")
+    os.chmod(path, 0o600)          # O_CREAT's mode is masked by umask and ignored for an old file
     return token
+
+
+# The only routes a token in the URL may open: the two a media player fetches by itself. AVPlayer
+# makes its own requests and the app cannot put a header on them, so those two take `?token=`;
+# everywhere else the token is a header and never appears in a URL, a log line or a history list.
+_QUERY_TOKEN_ROUTES = ("/api/movie", "/api/asset")
+
+
+def authorized(client_ip, header_token, method, path, want):
+    """PURE. May this request proceed? Loopback is trusted outright; anything else must present the
+    remote token — in the X-Expurgate-Token header, or for a GET of the two media routes in the
+    query string (review 2026-12-27: `?token=` used to open EVERY route, contrary to its own
+    comment). No token on disk means no remote access at all. Compared in constant time."""
+    if client_ip in _LOOPBACK:
+        return True
+    if not want:
+        return False
+    if header_token and hmac.compare_digest(str(header_token), str(want)):
+        return True
+    if method != "GET":
+        return False
+    from urllib.parse import parse_qs, urlparse
+    try:
+        u = urlparse(path or "")
+        if u.path.rstrip("/") not in _QUERY_TOKEN_ROUTES:
+            return False
+        got = (parse_qs(u.query).get("token") or [""])[0]
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(got) and hmac.compare_digest(got, str(want))
+
+
+def parse_range(header, size):
+    """PURE. (start, end, status) for a Range header against a file of `size` bytes: 200 with the
+    whole file when there is no usable header, 206 with an inclusive clamped range, 416 when the
+    range starts past the end. One parser for /api/movie and /api/asset — a media player seeks by
+    byte offset and will not play from a server that ignores it."""
+    size = int(size or 0)
+    whole = (0, size - 1, 200)
+    h = (header or "").strip()
+    if not h.startswith("bytes="):
+        return whole
+    spec = h[6:].split(",")[0].strip()
+    try:
+        if spec.startswith("-"):
+            n = int(spec[1:])
+            if n <= 0:
+                return (0, 0, 416)
+            start, end = max(size - n, 0), size - 1
+        elif "-" in spec:
+            a, b = spec.split("-", 1)
+            start = int(a)
+            end = int(b) if b.strip() else size - 1
+        else:
+            return whole
+    except ValueError:
+        return whole
+    end = min(end, size - 1)
+    if size <= 0 or start < 0 or start > end:
+        return (0, 0, 416)
+    return (start, end, 206)
 
 
 # The reachable URLs, cached: /api/state is polled 40x a minute and ifconfig is a subprocess.
@@ -940,23 +1013,31 @@ def transcript_get(fingerprint):
 
 
 _ASSET_CTYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
-                 ".webp": "image/webp", ".mp4": "video/mp4", ".json": "application/json"}
+                 ".webp": "image/webp", ".mp4": "video/mp4"}
 
 
 def asset_get(path):
     """(path, content_type, code) for /api/asset (2026-12-26, the Ally move). ONLY the two roots the
     engine itself writes — scratch assets and the state directory — are served, so the token gate is
     not turned into a hole in the filesystem: a remote caller cannot read /etc/passwd by walking up
-    with ../ (realpath kills the walk) or by naming an absolute path outside the roots."""
+    with ../ (realpath kills the walk) or by naming an absolute path outside the roots.
+
+    AND ONLY WHAT THE APP FETCHES (review 2026-12-27): pictures and the review proxy. The state
+    directory is a served root because cast headshots live in it, and it also holds config.json
+    (the NAS and Plex credentials) and remote_token (the password for this very route) — which the
+    first version handed to any caller as octet-stream. The extension is read off the REAL path, so
+    a link named .jpg that points at a secret is refused as the secret it is."""
     if not path:
         return {"error": "no path"}, "application/json", 400
     real = os.path.realpath(os.path.expanduser(path))
     roots = (os.path.realpath(runners.SCRATCH), os.path.realpath(runners.STATE_DIR))
     if not any(real == root or real.startswith(root + os.sep) for root in roots):
-        return ({"error": "path outside the served roots", "roots": roots}, "application/json", 403)
+        return {"error": "path outside the served roots"}, "application/json", 403
+    ctype = _ASSET_CTYPES.get(os.path.splitext(real)[1].lower())
+    if ctype is None:
+        return {"error": "not a picture or a review video"}, "application/json", 403
     if not os.path.isfile(real):
         return {"error": "no such file"}, "application/json", 404
-    ctype = _ASSET_CTYPES.get(os.path.splitext(real)[1].lower(), "application/octet-stream")
     return real, ctype, 200
 
 
@@ -1178,23 +1259,48 @@ class Handler(BaseHTTPRequestHandler):
         pass                                # the poll would otherwise write a line every 1.5 s
 
     def _authorized(self):
-        if (self.client_address or ("",))[0] in _LOOPBACK:
-            return True
-        want = read_remote_token()
-        if not want:
-            return False
-        if self.headers.get("X-Expurgate-Token") == want:
-            return True
-        # AVPlayer cannot set request headers on every leg of a media request (2026-12-26, the
-        # in-editor movie player), so the one streaming route also accepts the token as a query
-        # parameter. It travels in the URL, which is fine here: loopback-or-token, no secrets
-        # written to disk beyond the app's own defaults.
-        from urllib.parse import parse_qs, urlparse
+        return authorized((self.client_address or ("",))[0], self.headers.get("X-Expurgate-Token"),
+                          self.command, self.path, read_remote_token())
+
+    def _send_file(self, real, ctype):
+        """A local file with Range honoured (review 2026-12-27): the review proxy plays through
+        this, and a player seeks by byte offset. A reader that goes away mid-body is normal for a
+        player and is not an error worth a traceback."""
         try:
-            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
-            return q.get("token") == want
-        except Exception:  # noqa: BLE001
-            return False
+            size = os.path.getsize(real)
+        except OSError:
+            self._json({"error": "no such file"}, 404)
+            return
+        start, end, status = parse_range(self.headers.get("Range"), size)
+        if status == 416:
+            self.send_response(416)
+            self.send_header("Content-Range", "bytes */%d" % size)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        if status == 206:
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
+        self.send_header("Content-Length", str(max(0, end - start + 1)))
+        self.send_header("Cache-Control", "max-age=3600")
+        self.end_headers()
+        remaining = end - start + 1
+        try:
+            with open(real, "rb") as fh:
+                fh.seek(start)
+                while remaining > 0:
+                    chunk = fh.read(min(256 * 1024, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        if remaining > 0:
+            # The promised length was not sent, so this connection cannot carry another request.
+            self.close_connection = True
 
     def _json(self, payload, code=200):
         body = json.dumps(payload).encode()
@@ -1238,21 +1344,7 @@ class Handler(BaseHTTPRequestHandler):
             if code != 200:
                 self._json(payload, code)
                 return
-            try:
-                size = os.path.getsize(payload)
-            except OSError:
-                size = 0
-            self.send_response(200)
-            self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(size))
-            self.send_header("Cache-Control", "max-age=3600")
-            self.end_headers()
-            with open(payload, "rb") as fh:
-                while True:
-                    chunk = fh.read(256 * 1024)
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
+            self._send_file(payload, ctype)
         elif self.path.startswith("/api/movie"):
             # In-editor playback (2026-12-26): the engine's only reach to the film files is FTP, so
             # the route relays RETR bytes. Range is honoured because AVPlayer seeks by byte offset —
@@ -1278,33 +1370,13 @@ class Handler(BaseHTTPRequestHandler):
                 if size is None:
                     self._json({"error": "no such file", "path": mpath}, 404)
                     return
-                # Range: bytes=<start>-<end> | <start>- | -<suffix>. Anything unparseable or
-                # out-of-bounds falls back to the whole file, which is the safest answer a media
-                # player can act on.
-                start, end, status = 0, size - 1, 200
-                rng = self.headers.get("Range") or ""
-                if rng.startswith("bytes="):
-                    spec = rng[6:].split(",")[0].strip()
-                    try:
-                        if spec.startswith("-"):
-                            start = max(size - int(spec[1:]), 0)
-                        elif "-" in spec:
-                            a, b = spec.split("-", 1)
-                            start = int(a)
-                            if b:
-                                end = int(b)
-                        else:
-                            start = int(spec)
-                    except ValueError:
-                        start, end = 0, size - 1
-                    end = min(end, size - 1)
-                    if start > end or start >= size:
-                        self.send_response(416)
-                        self.send_header("Content-Range", "bytes */%d" % size)
-                        self.send_header("Content-Length", "0")
-                        self.end_headers()
-                        return
-                    status = 206
+                start, end, status = parse_range(self.headers.get("Range"), size)
+                if status == 416:
+                    self.send_response(416)
+                    self.send_header("Content-Range", "bytes */%d" % size)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 ctype = _MOVIE_CTYPES.get(os.path.splitext(mpath)[1].lower(),
                                           "application/octet-stream")
                 self.send_response(status)
@@ -1331,6 +1403,16 @@ class Handler(BaseHTTPRequestHandler):
                     complete = False
                 finally:
                     conn.close()
+                    if remaining > 0:
+                        # Short body (the NAS or the player went away): the promised length was
+                        # not sent, so this HTTP connection cannot carry another request.
+                        complete = False
+                        self.close_connection = True
+                    if end < size - 1:
+                        # A range that stops before the file does leaves RETR bytes in flight on
+                        # the data socket just closed; a polite QUIT would wait on a 226 that is
+                        # an error reply (review 2026-12-27 — every seek is this case).
+                        complete = False
                     if not complete:
                         transfer._close(ftp, hard=True)
                         ftp = None

@@ -1610,23 +1610,49 @@ class TestAsset(unittest.TestCase):
         self.assertEqual(ctype, "image/jpeg")
         self.assertEqual(real, os.path.realpath(p))
 
-    def test_an_unknown_extension_falls_back_to_octet_stream(self):
+    def test_an_unknown_extension_is_refused(self):
+        """Review 2026-12-27: the route served ANY file under its roots as octet-stream, and one of
+        the roots is the state directory. A whitelist of what the app actually fetches (pictures and
+        the review proxy) is the only shape that cannot leak a file nobody thought of."""
         p = self._put("assets/a.xyz")
-        _, ctype, code = server.asset_get(p)
-        self.assertEqual((code, ctype), (200, "application/octet-stream"))
+        _, _, code = server.asset_get(p)
+        self.assertEqual(code, 403)
 
-    def test_a_state_dir_file_is_served_too(self):
-        p = os.path.join(self.d, "state", "calibration.json")
-        with open(p, "w") as fh:
-            fh.write("{}")
+    def test_the_state_dir_never_serves_credentials_or_json(self):
+        """config.json holds the NAS and Plex credentials and remote_token IS the remote password;
+        both sit inside a served root. Neither may ever leave over HTTP, whatever the caller holds."""
+        for name in ("config.json", "remote_token", "settings.json", "calibration.json",
+                     "naslink.json", "pipelines.json"):
+            p = os.path.join(self.d, "state", name)
+            with open(p, "w") as fh:
+                fh.write("{}")
+            payload, _, code = server.asset_get(p)
+            self.assertEqual(code, 403, name)
+            self.assertNotIn("roots", payload)   # a refusal does not describe the filesystem
+
+    def test_a_picture_in_the_state_dir_is_still_served(self):
+        p = os.path.join(self.d, "state", "cast", "a.jpg")
+        os.makedirs(os.path.dirname(p))
+        with open(p, "wb") as fh:
+            fh.write(b"x")
         _, ctype, code = server.asset_get(p)
-        self.assertEqual((code, ctype), (200, "application/json"))
+        self.assertEqual((code, ctype), (200, "image/jpeg"))
+
+    def test_a_symlink_to_a_secret_is_judged_by_where_it_points(self):
+        secret = os.path.join(self.d, "state", "config.json")
+        with open(secret, "w") as fh:
+            fh.write("{}")
+        link = os.path.join(self.d, "scratch", "innocent.jpg")
+        os.symlink(secret, link)
+        _, _, code = server.asset_get(link)
+        self.assertEqual(code, 403)
 
     def test_a_path_that_walks_out_of_the_roots_is_refused(self):
         # realpath kills the ../ walk, and the roots are checked after it, so this cannot escape.
         payload, _, code = server.asset_get(os.path.join(self.d, "scratch", "..", "..", "etc", "passwd"))
         self.assertEqual(code, 403)
-        self.assertIn("roots", payload)
+        self.assertIn("outside the served roots", payload["error"])
+        self.assertNotIn("roots", payload)     # the refusal no longer lists the real directories
 
     def test_an_absolute_path_outside_the_roots_is_refused(self):
         _, _, code = server.asset_get("/etc/passwd")
@@ -1642,4 +1668,80 @@ class TestAsset(unittest.TestCase):
 
     def test_a_directory_is_not_a_file(self):
         _, _, code = server.asset_get(server.runners.SCRATCH)
-        self.assertEqual(code, 404)
+        self.assertIn(code, (403, 404))      # never served; it has no picture extension either
+
+
+class RemoteAuthTests(unittest.TestCase):
+    """Who may call the engine from another machine (review 2026-12-27). The handler's check was
+    untestable where it lived and did more than its comment said: `?token=` opened EVERY route, so
+    the remote password travelled in the URL of ordinary API calls, and it was compared with `==`."""
+
+    TOKEN = "a" * 32
+
+    def test_loopback_is_trusted_without_a_token(self):
+        for ip in ("127.0.0.1", "::1"):
+            self.assertTrue(server.authorized(ip, None, "GET", "/api/state", ""))
+
+    def test_a_remote_caller_needs_the_header_token(self):
+        self.assertTrue(server.authorized("100.1.2.3", self.TOKEN, "GET", "/api/state", self.TOKEN))
+        self.assertTrue(server.authorized("100.1.2.3", self.TOKEN, "POST", "/api/queue", self.TOKEN))
+        self.assertFalse(server.authorized("100.1.2.3", "b" * 32, "GET", "/api/state", self.TOKEN))
+        self.assertFalse(server.authorized("100.1.2.3", None, "GET", "/api/state", self.TOKEN))
+
+    def test_no_token_on_disk_means_no_remote_access_at_all(self):
+        self.assertFalse(server.authorized("100.1.2.3", "", "GET", "/api/state", ""))
+        self.assertFalse(server.authorized("100.1.2.3", None, "GET", "/api/asset?token=", ""))
+
+    def test_the_query_token_opens_only_the_two_media_routes(self):
+        q = "?path=/x.mp4&token=" + self.TOKEN
+        self.assertTrue(server.authorized("100.1.2.3", None, "GET", "/api/movie" + q, self.TOKEN))
+        self.assertTrue(server.authorized("100.1.2.3", None, "GET", "/api/asset" + q, self.TOKEN))
+        self.assertFalse(server.authorized("100.1.2.3", None, "GET", "/api/state" + q, self.TOKEN))
+        self.assertFalse(server.authorized("100.1.2.3", None, "GET", "/api/settings" + q, self.TOKEN))
+        self.assertFalse(server.authorized("100.1.2.3", None, "POST", "/api/movie" + q, self.TOKEN))
+        self.assertFalse(server.authorized("100.1.2.3", None, "GET",
+                                           "/api/movie?token=" + "b" * 32, self.TOKEN))
+
+    def test_the_token_file_is_private_and_an_old_loose_one_is_tightened(self):
+        d = tempfile.mkdtemp()
+        try:
+            p = os.path.join(d, "remote_token")
+            server.ensure_remote_token(p)
+            self.assertEqual(os.stat(p).st_mode & 0o777, 0o600)
+            os.chmod(p, 0o644)                       # what every engine before this fix wrote
+            before = server.read_remote_token(p)
+            self.assertIsNone(server.ensure_remote_token(p))
+            self.assertEqual(os.stat(p).st_mode & 0o777, 0o600)
+            self.assertEqual(server.read_remote_token(p), before)   # tightened, never rotated
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+class RangeTests(unittest.TestCase):
+    """One Range parser for both media routes (review 2026-12-27). AVPlayer will not play a file
+    over HTTP from a server that ignores Range, and /api/asset ignored it."""
+
+    def test_no_header_is_the_whole_file(self):
+        self.assertEqual(server.parse_range(None, 100), (0, 99, 200))
+        self.assertEqual(server.parse_range("", 100), (0, 99, 200))
+
+    def test_the_three_forms(self):
+        self.assertEqual(server.parse_range("bytes=10-19", 100), (10, 19, 206))
+        self.assertEqual(server.parse_range("bytes=90-", 100), (90, 99, 206))
+        self.assertEqual(server.parse_range("bytes=-10", 100), (90, 99, 206))
+
+    def test_an_end_past_the_file_is_clamped(self):
+        self.assertEqual(server.parse_range("bytes=50-5000", 100), (50, 99, 206))
+
+    def test_a_start_past_the_file_is_unsatisfiable(self):
+        self.assertEqual(server.parse_range("bytes=100-", 100), (0, 0, 416))
+        self.assertEqual(server.parse_range("bytes=30-20", 100), (0, 0, 416))
+
+    def test_garbage_falls_back_to_the_whole_file(self):
+        for h in ("bytes=a-b", "items=0-5", "bytes=", "bytes=-", "bytes=-0"):
+            self.assertEqual(server.parse_range(h, 100)[2] in (200, 416), True, h)
+        self.assertEqual(server.parse_range("bytes=a-b", 100), (0, 99, 200))
+
+    def test_an_empty_file_never_divides_or_goes_negative(self):
+        self.assertEqual(server.parse_range(None, 0), (0, -1, 200))
+        self.assertEqual(server.parse_range("bytes=0-", 0), (0, 0, 416))
