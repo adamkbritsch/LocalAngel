@@ -61,6 +61,17 @@ The NAS's LAN address must be PROVEN before anything binds to it: a fresh mDNS a
 `tailscale ping`, or the hardware address recorded at the last good login
 (`~/.expurgate/naslink.json`). A bare literal never proves itself.
 
+**A queued film follows Magnet's renames (`engine/renames.py`, ported from Visionary
+2026-12-27, user-dictated).** Magnet's Automatic renames and moves library files on its own and
+writes each change to `/MediaVolume3/magnet/renames.jsonl`. The engine reads that record every
+60 s, pipeline on or off, from a saved byte offset, and from byte 0 the first time.
+`remote_path` stays the film's NAME for good (its scan folder, its downloaded copy, its plan
+and the app's page are found by it). Where the file is today is `nas_path` beside it, and
+every NAS access for a film goes through the queue module's `nas_path(item)`, not
+`remote_path`. A change to `queue.json` is made holding the queue module's `LOCK`, which the
+server's `_LOCK` also is: a followed rename is applied exactly once, so a write that lost a
+race would be lost for good.
+
 Measured on this Mac: ~160-190 MB/s on the 2.5 GbE cable when the NAS is idle. Most of the speed
 gap is NAS contention (Visionary's own transfers), not block size.
 
