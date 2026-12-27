@@ -93,7 +93,9 @@ def waiting_on_people(wl, maps, parked=None):
     return out
 
 
-NO_VISIONARY = "no Visionary running on this Mac — nothing to yield to"
+# "on this machine": the engine is as often the Ally as a Mac (user, 2026-12-27), and the
+# Ally's log said "on this Mac".
+NO_VISIONARY = "no Visionary running on this machine — nothing to yield to"
 
 
 def settings_lease_pair():

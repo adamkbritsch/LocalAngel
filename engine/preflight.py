@@ -216,7 +216,7 @@ def check_visionary():
     p = visionary.presence()
     detail = ("running — Expurgate takes a yield lease while it works" if p["running"]
               else ("installed but not running — nothing to yield to" if p["installed"]
-                    else "not on this Mac — Expurgate runs on its own"))
+                    else "not on this machine — Expurgate runs on its own"))
     return [_check("visionary:presence", True, detail, "", severity="warn")]
 
 

@@ -703,7 +703,7 @@ class _Slot(object):
             if self.abort is not None and self.abort.is_set():
                 raise Stopped("stopped")
             if self.on_wait and not told:
-                self.on_wait("waiting for another NAS transfer on this Mac to finish")
+                self.on_wait("waiting for another NAS transfer on this machine to finish")
                 told = True
         if _under_test():
             return self
