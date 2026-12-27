@@ -713,6 +713,69 @@ def sample_points(raw, width, height, points_px, depth=10):
 
 # ---- pure: the verdicts ----------------------------------------------------------------------
 
+# THE SOURCE IS A WITNESS (live-caught 2026-12-27, Drive (2011)). A point outside a scene that
+# reads black was always a failure, "because only a human looking at the frame can tell" a black
+# screen that ran long from a film that is dark there. Drive is a film of night streets: the
+# frame before two of its scenes is black at the centre in the film itself (frame 90407 reads
+# Y=72, frame 94003 Y=67, in the untouched source), and a correct edition was refused for those
+# two points out of 216. Nobody reviews a frame any more, so that refusal had nowhere to go.
+#
+# The render has the source beside it. Where the edition is black outside a scene, the same
+# frame and point are read from the source: when the source is black there too AND the edition
+# shows the same values, the edition is showing the film, and the point is counted and not
+# failed. When the source is not black, or cannot be read, the point fails as it always did.
+#
+# SOURCE_MATCH is how near "the same values" must be, per component, in 10-bit codes. A stretch
+# that was re-encoded moves a flat dark pixel by a code or two (Drive: Cr 511 against 512). A
+# painted frame is exactly 64/512/512, so over a source that reads Y=72 it is 8 away and is
+# still caught; over a source that reads Y=67 the two cannot be told apart, and neither can a
+# person's eye.
+SOURCE_MATCH = 4
+
+
+def same_as_source(reading, source_reading, tolerance=TOLERANCE, depth=10, match=SOURCE_MATCH):
+    """PURE. Is this black reading the film's own picture: the source black at the same frame
+    and point, and the edition within `match` codes of it on every component?"""
+    if reading is None or source_reading is None:
+        return False
+    try:
+        if not is_black(source_reading[0], source_reading[1], source_reading[2], tolerance, depth):
+            return False
+        near = match if int(depth) == 10 else max(1, match // 4)
+        return all(abs(int(a) - int(b)) <= near for a, b in zip(reading, source_reading))
+    except (TypeError, ValueError, IndexError):
+        return False
+
+
+def wants_source(probes, readings, tolerance=TOLERANCE, depth=10):
+    """PURE. The rows only the source can settle: a point where nothing was approved that the
+    edition reads black. Everything else is judged from the edition alone."""
+    out = []
+    for p in probes or []:
+        if p.get("expect_masked") or p.get("undecided") or p.get("point") is None:
+            continue
+        r = (readings or {}).get(probe_key(p))
+        if r is not None and is_black(r[0], r[1], r[2], tolerance, depth):
+            out.append(p)
+    return out
+
+
+def with_source(probes, readings, source_readings, tolerance=TOLERANCE, depth=10):
+    """PURE. Copies of `probes`; each row `wants_source` picks carries `source_reading` (None
+    when the source gave none) and `dark_in_source`, true only when the source settles it."""
+    asked = set(probe_key(p) for p in wants_source(probes, readings, tolerance, depth))
+    out = []
+    for p in probes or []:
+        key = probe_key(p)
+        if key in asked:
+            p = dict(p)
+            p["source_reading"] = (source_readings or {}).get(key)
+            p["dark_in_source"] = same_as_source((readings or {}).get(key), p["source_reading"],
+                                                 tolerance, depth)
+        out.append(p)
+    return out
+
+
 def judge(probes, readings, tolerance=TOLERANCE, depth=10):
     """PURE. Per-moment and overall pass/fail, with a message per failure.
 
@@ -722,10 +785,12 @@ def judge(probes, readings, tolerance=TOLERANCE, depth=10):
         "checked" is the whole class of bug this module exists to close.
       - a probe expecting black that is not black: the approved region is uncovered.
       - a probe expecting NOT-black that is black: either a mask covers frames nobody approved, or
-        the content there is genuinely black. Both are reported as a failure, because only a human
-        looking at the frame can tell them apart and the state machine has a place for exactly that
-        (`awaiting_mask_qc`). Guessing here in either direction would be worse: guessing "bleed"
-        cries wolf on night scenes, and guessing "dark content" reinstates frame 737.
+        the content there is genuinely black. Read from the edition alone the two cannot be told
+        apart, and guessing in either direction would be worse: guessing "bleed" cries wolf on
+        night scenes, and guessing "dark content" reinstates frame 737. So it is not guessed:
+        `check` asks the SOURCE (see SOURCE_MATCH above), and a row it settles arrives here with
+        `dark_in_source` set and is counted, not failed. A row the source did not settle (no
+        source at hand, unreadable, or not black there) fails.
 
         There WAS a third explanation — another approved mask legitimately paints that point — and
         this enumeration used to claim to be complete while that case failed correct renders by the
@@ -748,7 +813,7 @@ def judge(probes, readings, tolerance=TOLERANCE, depth=10):
     sentence is the one naming the real defect."""
     report = {"ok": True, "probes": len(probes or []), "read": 0, "controls": 0,
               "moments": {}, "failures": [], "whole_frame_blackout": False, "verdict": "",
-              "undecided": 0, "controls_witness": 0}
+              "undecided": 0, "controls_witness": 0, "dark_in_source": 0}
     if not probes:
         report["ok"] = False
         report["verdict"] = ("mask QC: no probes were planned, so nothing was verified — an "
@@ -790,6 +855,12 @@ def judge(probes, readings, tolerance=TOLERANCE, depth=10):
             # pressed into service as evidence that the picture was left open.
             report["undecided"] += 1
             continue
+        if black and not p.get("expect_masked") and p.get("dark_in_source"):
+            # The film itself is black at this frame and point and the edition shows the same
+            # values (with_source). Counted, not failed, and not pressed into service as a
+            # witness that the picture was left open either.
+            report["dark_in_source"] += 1
+            continue
         if is_control and not p.get("expect_masked"):
             controls_read += 1
             controls_black += 1 if black else 0
@@ -806,13 +877,21 @@ def judge(probes, readings, tolerance=TOLERANCE, depth=10):
                   % (mid, int(p["frame"]), p.get("when"), p.get("role"), p["point"][0],
                      p["point"][1], y, cb, cr, tolerance, BLACK.get(int(depth)), whose))
         elif not p.get("expect_masked") and black:
+            if "source_reading" not in p:
+                why = ("the mask covers a frame or a region outside the moment, or the content "
+                       "there is genuinely black; look at the frame")
+            elif p["source_reading"] is None:
+                why = ("and the source could not be read at that frame to say whether the film "
+                       "itself is black there")
+            else:
+                why = ("and the source reads Y=%d Cb=%d Cr=%d there, so this black is not the "
+                       "film's own: the black screen covers a frame outside its scene"
+                       % tuple(int(v) for v in p["source_reading"][:3]))
             _fail(report, slot,
                   "mask QC: moment %s frame %d (%s) probe %s at (%.4f, %.4f) reads Y=%d Cb=%d "
-                  "Cr=%d, which is black where nothing was approved — the mask covers a frame or a "
-                  "region outside the moment, or the content there is genuinely black; look at the "
-                  "frame (shipped nothing)"
+                  "Cr=%d, which is black where nothing was approved — %s (shipped nothing)"
                   % (mid, int(p["frame"]), p.get("when"), p.get("role"), p["point"][0],
-                     p["point"][1], y, cb, cr))
+                     p["point"][1], y, cb, cr, why))
 
     # Counted BEFORE the blackout diagnosis is inserted. INCIDENT (found 2026-09-23): the diagnosis
     # went into report["failures"] and len(failures) was then reported as the number of disagreeing
@@ -837,6 +916,10 @@ def judge(probes, readings, tolerance=TOLERANCE, depth=10):
             report["verdict"] += (" (%d of them landed within a pixel of an approved painted edge, "
                                   "where no reading can be predicted, and were read but not judged)"
                                   % report["undecided"])
+        if report["dark_in_source"]:
+            report["verdict"] += (" (%d point(s) outside a scene read black because the film "
+                                  "itself is black there: the source reads the same)"
+                                  % report["dark_in_source"])
     else:
         report["verdict"] = ("mask QC failed: %d of %d probe(s) disagree with the approved mask "
                             "across %d of %d moment(s) — %s"
@@ -967,7 +1050,7 @@ def read_probes(path, probes, active, width, height, ffmpeg=FFMPEG, depth=10, ti
 
 
 def check(path, sm, tracks=None, per_moment=DEFAULT_PER_MOMENT, limit=DEFAULT_MAX_MOMENTS,
-          ffmpeg=FFMPEG, depth=10, tolerance=TOLERANCE):
+          ffmpeg=FFMPEG, depth=10, tolerance=TOLERANCE, source=None):
     """(ok, report) for a rendered file against the map it was rendered from.
 
     Reads the geometry out of the map rather than taking it as arguments, because the active area is
@@ -977,7 +1060,11 @@ def check(path, sm, tracks=None, per_moment=DEFAULT_PER_MOMENT, limit=DEFAULT_MA
 
     A film with no mask decisions passes without probing, and says so. A film WITH mask decisions and
     an empty plan fails — that combination means the planner dropped something, and it is the one
-    case where "no probes" must not read as "nothing to check"."""
+    case where "no probes" must not read as "nothing to check".
+
+    `source` is the path of the film the edition was rendered from, when it is still at hand
+    (pass 2 has it). It is read only at points outside a scene that the edition reads black, to
+    tell the film's own darkness from a black screen that ran long (SOURCE_MATCH)."""
     media = sm.get("media") or {}
     width = int(media.get("width") or 0)
     height = int(media.get("height") or 0)
@@ -1031,6 +1118,15 @@ def check(path, sm, tracks=None, per_moment=DEFAULT_PER_MOMENT, limit=DEFAULT_MA
                 p["seconds"] = timing.seek_seconds(
                     cutlist.cut_offset(int(p["frame"]), kept), rate)
     readings = read_probes(path, probes, active, width, height, ffmpeg, depth)
+    # `source` is the film this edition was made from, same frames, same size. Not in cut mode:
+    # there the seconds above are on the cut timeline and the source is not.
+    if source and not removed:
+        ask = wants_source(probes, readings, tolerance, depth)
+        if ask:
+            probes = with_source(probes, readings,
+                                 read_probes(source, ask, active, width, height, ffmpeg, depth),
+                                 tolerance, depth)
+            report["source_asked"] = len(ask)
     verdict = judge(probes, readings, tolerance, depth)
     report["judge"] = verdict
     report["ok"] = bool(bok and verdict["ok"])

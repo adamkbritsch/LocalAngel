@@ -454,6 +454,127 @@ class JudgeTests(unittest.TestCase):
         self.assertIn("nothing outside it", r["verdict"])
 
 
+class SourceWitnessTests(unittest.TestCase):
+    """A point outside a scene that reads black: the source says whether the film is dark there
+    (2026-12-27, Drive: frames 90407 and 94003 are black at the centre in the film itself, and a
+    correct edition was refused for them)."""
+
+    def setUp(self):
+        self.probes = maskqc.sample_plan([moment(mid="m7", a=100, b=200, box=(0.0, 0.0, 1.0, 1.0),
+                                                 escalate=True)], 5, RATE, total_frames=300)
+        self.outside = [p for p in self.probes if not p.get("expect_masked")]
+        self.assertTrue(self.outside, "the plan reads the frame before and the frame after")
+        self.before = [p for p in self.outside if p.get("when") == "before_start"][0]
+
+    def readings(self, dark=()):
+        r = readings_for(self.probes)
+        for p, value in dark:
+            r[maskqc.probe_key(p)] = value
+        return r
+
+    # -- same_as_source ------------------------------------------------------------------------
+
+    def test_drives_own_frame_is_the_films_picture(self):
+        self.assertTrue(maskqc.same_as_source((72, 511, 512), (72, 511, 511)))
+
+    def test_a_painted_frame_over_a_dark_one_is_still_told_apart(self):
+        """The black screen is exactly 64/512/512. Over a source that reads Y=72 it is 8 away."""
+        self.assertFalse(maskqc.same_as_source((64, 512, 512), (72, 511, 511)))
+
+    def test_a_source_that_is_not_black_excuses_nothing(self):
+        self.assertFalse(maskqc.same_as_source((64, 512, 512), (500, 480, 530)))
+        self.assertFalse(maskqc.same_as_source((66, 512, 512), (66, 512, 600)), "dark but coloured")
+
+    def test_no_reading_on_either_side_excuses_nothing(self):
+        self.assertFalse(maskqc.same_as_source(None, (64, 512, 512)))
+        self.assertFalse(maskqc.same_as_source((64, 512, 512), None))
+        self.assertFalse(maskqc.same_as_source((64, 512, 512), ("x", 512, 512)))
+
+    # -- which rows are asked ------------------------------------------------------------------
+
+    def test_only_a_black_point_outside_a_scene_is_asked_about(self):
+        self.assertEqual(maskqc.wants_source(self.probes, self.readings()), [])
+        dark = self.readings([(self.before, (72, 511, 512))])
+        self.assertEqual(maskqc.wants_source(self.probes, dark), [self.before])
+
+    def test_a_point_inside_a_scene_is_never_excused_by_the_source(self):
+        """Inside, black is what is expected; a source black there settles nothing."""
+        r = self.readings()
+        marked = maskqc.with_source(self.probes, r, {maskqc.probe_key(p): (64, 512, 512)
+                                                    for p in self.probes})
+        self.assertFalse([p for p in marked if p.get("dark_in_source")])
+
+    # -- judge ---------------------------------------------------------------------------------
+
+    def test_without_the_source_a_black_point_outside_still_fails(self):
+        r = maskqc.judge(self.probes, self.readings([(self.before, (72, 511, 512))]))
+        self.assertFalse(r["ok"])
+        self.assertIn("look at the frame", r["failures"][0])
+
+    def test_the_films_own_darkness_is_counted_and_not_failed(self):
+        r = self.readings([(self.before, (72, 511, 512))])
+        marked = maskqc.with_source(self.probes, r, {maskqc.probe_key(self.before): (72, 511, 511)})
+        v = maskqc.judge(marked, r)
+        self.assertTrue(v["ok"], v["verdict"])
+        self.assertEqual(v["dark_in_source"], 1)
+        self.assertIn("the film itself is black there", v["verdict"])
+
+    def test_a_black_screen_one_frame_long_over_a_lit_frame_fails_and_says_what_the_source_reads(self):
+        r = self.readings([(self.before, (64, 512, 512))])
+        marked = maskqc.with_source(self.probes, r, {maskqc.probe_key(self.before): (500, 480, 530)})
+        v = maskqc.judge(marked, r)
+        self.assertFalse(v["ok"])
+        self.assertIn("the source reads Y=500 Cb=480 Cr=530 there", v["failures"][0])
+        self.assertIn("outside its scene", v["failures"][0])
+
+    def test_a_source_that_could_not_be_read_settles_nothing(self):
+        r = self.readings([(self.before, (72, 511, 512))])
+        v = maskqc.judge(maskqc.with_source(self.probes, r, {}), r)
+        self.assertFalse(v["ok"])
+        self.assertIn("the source could not be read", v["failures"][0])
+
+    # -- check() -------------------------------------------------------------------------------
+
+    def _check(self, edition_dark, source_value, **kw):
+        m = moment(mid="m7", a=100, b=200, box=(0.0, 0.0, 1.0, 1.0), escalate=True)
+        sm = {"fingerprint": "fp", "source_name": "x.mkv", "shots": [], "moments": [m],
+              "media": {"width": 320, "height": 240, "rate": RATE, "active_area": None,
+                        "total_frames": 300}}
+        asked = []
+
+        def fake(path, probes, *a, **k):
+            asked.append((path, len(probes)))
+            if path == "/src.mkv":
+                return {maskqc.probe_key(p): source_value for p in probes}
+            out = readings_for(probes)
+            for p in probes:
+                if p.get("when") == "before_start":
+                    out[maskqc.probe_key(p)] = edition_dark
+            return out
+        real, maskqc.read_probes = maskqc.read_probes, fake
+        try:
+            ok, report = maskqc.check("/edition.mkv", sm, **kw)
+        finally:
+            maskqc.read_probes = real
+        return ok, report, asked
+
+    def test_the_gate_asks_the_source_only_about_the_points_in_doubt(self):
+        ok, report, asked = self._check((72, 511, 512), (72, 511, 511), source="/src.mkv")
+        self.assertTrue(ok, report["verdict"])
+        self.assertEqual(asked[1], ("/src.mkv", report["source_asked"]))
+        self.assertLess(asked[1][1], asked[0][1], "a handful of points, not the whole plan")
+
+    def test_a_render_with_nothing_in_doubt_never_opens_the_source(self):
+        ok, report, asked = self._check((500, 480, 530), (0, 0, 0), source="/src.mkv")
+        self.assertTrue(ok, report["verdict"])
+        self.assertEqual([a[0] for a in asked], ["/edition.mkv"])
+
+    def test_handed_no_source_the_gate_is_what_it_was(self):
+        ok, report, asked = self._check((72, 511, 512), (72, 511, 511))
+        self.assertFalse(ok)
+        self.assertEqual([a[0] for a in asked], ["/edition.mkv"])
+
+
 class BleedCheckTests(unittest.TestCase):
     """A black screen is held to the scene it was approved for, not to a camera shot
     (2026-12-27: a black screen is a whole VidAngel scene, and a scene runs across cuts)."""

@@ -1233,7 +1233,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # whole frame cannot pass by covering everything, and it fails on an unreadable probe rather
     # than skipping it. Like every other gate here it ships nothing on failure.
     progress.step("qc")
-    mok, mreport = maskqc.check(out_path, sm, tracks=track_list)
+    mok, mreport = maskqc.check(out_path, sm, tracks=track_list, source=source)
     report["mask_qc"] = mreport
     if not mok:
         os.unlink(out_path)
