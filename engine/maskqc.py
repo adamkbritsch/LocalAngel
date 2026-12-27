@@ -853,41 +853,54 @@ def _fail(report, slot, message):
     report["failures"].append(message)
 
 
-def bleed_check(tracks, shots):
-    """PURE. (ok, problems). No mask keyframe may fall outside its own moment's shot.
+def bleed_check(tracks, moments):
+    """PURE. (ok, problems). No black screen may cover a frame outside the scene it was approved
+    for.
 
-    The exhaustive half of the gate, and it is free: the keyframes are already in memory, so this
-    runs over every track on the film while the pixel probe can only afford a handful. A mask that
-    crosses a cut covers a shot nobody reviewed — a different room, a different person — and
-    `shots.py` says in its own docstring that this is the expensive error, which is why cut detection
-    is tuned for recall.
+    THE UNIT OF APPROVAL IS THE SCENE, NOT THE CAMERA SHOT (live-caught 2026-12-27). This held
+    every track to the shot its first frame fell in, which was right while a mask was a box
+    followed through one shot: past the cut is a different room, a different person. A black
+    screen now covers a VidAngel scene for its whole length (user-dictated 2026-12-27,
+    pass2.track_for), and a scene runs across cuts. On Drive (2011) all 23 of them did, so the
+    first whole film to reach this gate was refused after its render had finished ("track m0005
+    last masked frame at frame 30730 is outside its own shot [30501, 30586)": 168 frames over
+    three shots, exactly as marked).
 
-    The anchor is the shot containing the track's FIRST frame, not the moment's stored `shot_id`. The
-    two should agree; deriving it from the geometry means a wrong `shot_id` cannot excuse a bleed,
-    and a track whose first frame is in no shot at all is itself reported rather than skipped.
+    What was approved is the moment's own span in the map, with a picture decision on it. So a
+    track is held to the moment that carries its id: every frame it covers (its start, its last
+    frame, any keyframe) must lie inside that moment's [start_frame, end_frame). One frame
+    outside is enough to fail. A track that names no moment approved for a black screen is
+    reported rather than skipped: skipping would make a wrong id the safest way through.
 
-    Blackout tracks are checked too. A blackout that runs one frame past a cut blacks out a frame of
-    the next shot, which is more visible than a box doing the same thing, not less."""
+    This is the exhaustive half of the gate and it is free: it reads the map, over every track
+    on the film, while the pixel probe can only afford a handful of decodes."""
+    approved = {}
+    for m in moments or []:
+        if m.get("decision") not in MASK_DECISIONS:
+            continue
+        try:
+            approved[m.get("id")] = (int(m["start_frame"]), int(m["end_frame"]))
+        except (KeyError, TypeError, ValueError):
+            continue
     problems = []
     for t in tracks or []:
         tid = t.get("id")
         a = int(t.get("start_frame") or 0)
         b = int(t.get("end_frame") or (a + 1))
-        anchor = shots_mod.shot_index_for_frame(shots or [], a)
-        if anchor is None:
-            problems.append("mask bleed: track %s starts at frame %d, which falls in no shot at all "
-                            "— its extent cannot be checked against a cut (shipped nothing)"
-                            % (tid, a))
+        if tid not in approved:
+            problems.append("mask bleed: track %s (frames %d to %d) belongs to no scene that was "
+                            "approved for a black screen, so nothing says this footage may be "
+                            "covered (shipped nothing)" % (tid, a, b - 1))
             continue
-        lo, hi = shots[anchor]
+        lo, hi = approved[tid]
         for frame, what in ([(a, "start")] + [(int(k["frame"]), "keyframe")
                                               for k in (t.get("keyframes") or [])]
                             + [(b - 1, "last masked frame")]):
             if lo <= frame < hi:
                 continue
-            problems.append("mask bleed: track %s %s at frame %d is outside its own shot "
-                            "[%d, %d) — the mask crosses a cut into footage that was never "
-                            "reviewed (shipped nothing)" % (tid, what, frame, lo, hi))
+            problems.append("mask bleed: track %s %s at frame %d is outside the scene it was "
+                            "approved for [%d, %d): the black screen covers footage nobody "
+                            "approved (shipped nothing)" % (tid, what, frame, lo, hi))
     return (not problems), problems
 
 
@@ -975,8 +988,11 @@ def check(path, sm, tracks=None, per_moment=DEFAULT_PER_MOMENT, limit=DEFAULT_MA
 
     report = {"ok": True, "error": None, "bleed": [], "judge": None,
               "moments_masked": 0, "moments_probed": 0}
-    bok, problems = bleed_check(tracks or [m.get("tracks") for m in moments if m.get("tracks")],
-                               [tuple(s) for s in (sm.get("shots") or [])])
+    # With no track list handed in, what is painted is the stored track of each moment that
+    # carries a picture decision (painting_tracks below); a track left on a moment that was not
+    # approved paints nothing and is not this gate's business.
+    bok, problems = bleed_check(tracks or [m.get("tracks") for m in moments if m.get("tracks")
+                                           and m.get("decision") in MASK_DECISIONS], moments)
     report["bleed"] = problems
     masked = [m for m in moments if m.get("decision") in MASK_DECISIONS]
     report["moments_masked"] = len(masked)

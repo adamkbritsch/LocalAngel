@@ -455,50 +455,64 @@ class JudgeTests(unittest.TestCase):
 
 
 class BleedCheckTests(unittest.TestCase):
-    SHOTS = [(0, 100), (100, 200), (200, 300)]
+    """A black screen is held to the scene it was approved for, not to a camera shot
+    (2026-12-27: a black screen is a whole VidAngel scene, and a scene runs across cuts)."""
 
-    def track(self, a, b, keys=None, escalate=False):
-        return {"id": "t1", "start_frame": a, "end_frame": b,
-                "keyframes": keys if keys is not None else [keyframe(a, (0.1, 0.1, 0.2, 0.2))],
-                "escalated_to_blackout": escalate}
+    def scene(self, a, b, mid="t1", decision="blackout"):
+        return {"id": mid, "start_frame": a, "end_frame": b, "decision": decision}
 
-    def test_a_track_inside_one_shot_passes(self):
-        ok, problems = maskqc.bleed_check([self.track(100, 200)], self.SHOTS)
+    def track(self, a, b, keys=None, mid="t1"):
+        return {"id": mid, "start_frame": a, "end_frame": b, "keyframes": keys or [],
+                "escalated_to_blackout": True}
+
+    def test_a_black_screen_over_its_whole_scene_passes(self):
+        ok, problems = maskqc.bleed_check([self.track(100, 200)], [self.scene(100, 200)])
         self.assertTrue(ok, problems)
 
-    def test_a_keyframe_past_a_cut_is_reported(self):
-        """A mask that crosses a cut covers a shot nobody reviewed — a different room, a different
-        person. shots.py tunes cut detection for recall for exactly this reason."""
-        keys = [keyframe(150, (0.1, 0.1, 0.2, 0.2)), keyframe(205, (0.1, 0.1, 0.2, 0.2))]
-        ok, problems = maskqc.bleed_check([self.track(150, 210, keys)], self.SHOTS)
+    def test_a_scene_that_runs_across_cuts_passes(self):
+        """INCIDENT 2026-12-27, Drive (2011): m0005 is 168 frames over three shots, [30501,
+        30586) being the first. Held to that shot, the finished edition was refused, and so
+        would every film have been: all 23 of its scenes cross a cut."""
+        ok, problems = maskqc.bleed_check([self.track(30563, 30731, mid="m0005")],
+                                          [self.scene(30563, 30731, mid="m0005")])
+        self.assertTrue(ok, problems)
+
+    def test_one_frame_past_either_end_of_the_scene_is_enough_to_fail(self):
+        ok, problems = maskqc.bleed_check([self.track(100, 201)], [self.scene(100, 200)])
         self.assertFalse(ok)
-        self.assertIn("frame 205", problems[0])
+        self.assertIn("last masked frame at frame 200", problems[0])
         self.assertIn("[100, 200)", problems[0])
-
-    def test_one_frame_past_the_cut_is_enough_to_fail(self):
-        """'No mask bleeds across a shot boundary by even one frame' is the stated target, so the
-        check is exclusive-end arithmetic and not a tolerance."""
-        ok, _p = maskqc.bleed_check([self.track(100, 201)], self.SHOTS)
+        ok, problems = maskqc.bleed_check([self.track(99, 200)], [self.scene(100, 200)])
         self.assertFalse(ok)
-        ok, _p = maskqc.bleed_check([self.track(100, 200)], self.SHOTS)
-        self.assertTrue(ok)
+        self.assertIn("start at frame 99", problems[0])
 
-    def test_a_blackout_track_is_checked_too(self):
-        """A blackout one frame past a cut blacks out a frame of the next shot, which is more
-        visible than a box doing the same thing, not less."""
-        ok, problems = maskqc.bleed_check([self.track(190, 220, escalate=True)], self.SHOTS)
+    def test_a_keyframe_outside_the_scene_is_reported(self):
+        keys = [keyframe(150, (0.1, 0.1, 0.2, 0.2)), keyframe(205, (0.1, 0.1, 0.2, 0.2))]
+        ok, problems = maskqc.bleed_check([self.track(150, 200, keys)], [self.scene(100, 200)])
         self.assertFalse(ok)
-        self.assertTrue(problems)
+        self.assertIn("keyframe at frame 205", problems[0])
 
-    def test_a_track_starting_in_no_shot_is_reported_not_skipped(self):
-        """Returning ok for a track it could not place would make an out-of-range track the safest
-        way to pass the gate."""
-        ok, problems = maskqc.bleed_check([self.track(900, 950)], self.SHOTS)
+    def test_a_track_for_no_approved_scene_is_reported_not_skipped(self):
+        """Returning ok for a track it could not place would make a wrong id the safest way to
+        pass the gate."""
+        for scenes in ([], [self.scene(100, 200, mid="other")],
+                       [self.scene(100, 200, decision="mute")],
+                       [self.scene(100, 200, decision="doesnt_count")],
+                       [self.scene(None, 200)]):
+            ok, problems = maskqc.bleed_check([self.track(100, 200)], scenes)
+            self.assertFalse(ok, scenes)
+            self.assertIn("no scene that was approved", problems[0])
+
+    def test_each_track_is_held_to_its_own_scene(self):
+        scenes = [self.scene(100, 200, mid="a"), self.scene(500, 900, mid="b")]
+        ok, problems = maskqc.bleed_check([self.track(100, 200, mid="a"),
+                                           self.track(500, 900, mid="b")], scenes)
+        self.assertTrue(ok, problems)
+        ok, problems = maskqc.bleed_check([self.track(500, 900, mid="a")], scenes)
         self.assertFalse(ok)
-        self.assertIn("no shot at all", problems[0])
 
     def test_no_tracks_passes(self):
-        self.assertEqual(maskqc.bleed_check([], self.SHOTS), (True, []))
+        self.assertEqual(maskqc.bleed_check([], [self.scene(100, 200)]), (True, []))
 
 
 class BufferTests(unittest.TestCase):
@@ -623,11 +637,18 @@ class CheckTests(unittest.TestCase):
 
     def test_a_keyframe_bleed_fails_the_gate_even_when_the_pixels_are_never_read(self):
         """bleed_check is exhaustive and free; it must not be gated behind a successful decode."""
-        m = moment(a=190, b=220)
+        m = moment(a=190, b=220, keys=[keyframe(190, (0.3, 0.3, 0.2, 0.2)),
+                                       keyframe(225, (0.3, 0.3, 0.2, 0.2))])
         ok, report = maskqc.check("/nonexistent.mkv", self.segmap([m]))
         self.assertFalse(ok)
         self.assertTrue(report["bleed"])
-        self.assertIn("crosses a cut", report["bleed"][0])
+        self.assertIn("outside the scene it was approved for [190, 220)", report["bleed"][0])
+
+    def test_a_scene_across_three_shots_is_not_a_bleed(self):
+        """2026-12-27: the map still lists the camera shots, and the gate no longer reads them."""
+        ok, report = maskqc.check("/nonexistent.mkv", self.segmap([moment(a=90, b=260)]))
+        self.assertEqual(report["bleed"], [])
+        self.assertIn("no reading", report["error"], "it fails for the missing file alone")
 
     def test_tracks_passed_separately_are_joined_onto_their_moments_by_id(self):
         """Pass 2 holds the track list beside the map for the length of a render. A positional join
@@ -1020,14 +1041,15 @@ class CheckPainterTests(unittest.TestCase):
     def test_a_bleed_failure_does_not_carry_a_verdict_that_reads_as_a_pass(self):
         """INCIDENT (defect, 2026-09-23): check() overwrote the headline verdict with judge's, so a
         gate that failed on a keyframe past a cut returned ok=False carrying the sentence "confirm
-        the mask covers the approved region and nothing outside it". pass2 prints this line."""
+        the mask covers the approved region and nothing outside it". pass2 prints this line.
+        (Since 2026-12-27 the bleed is a keyframe past the END OF THE SCENE, not past a cut.)"""
         m = moment(mid="m1", a=190, b=220,
-                   keys=[keyframe(190, (0.3, 0.3, 0.2, 0.2)), keyframe(210, (0.3, 0.3, 0.2, 0.2))])
+                   keys=[keyframe(190, (0.3, 0.3, 0.2, 0.2)), keyframe(230, (0.3, 0.3, 0.2, 0.2))])
         ok, report = self.with_perfect_render([m])
         self.assertFalse(ok)
         self.assertTrue(report["bleed"])
         self.assertNotIn("nothing outside it", report["verdict"])
-        self.assertIn("crosses a cut", report["verdict"])
+        self.assertIn("outside the scene it was approved for", report["verdict"])
 
 
 class RasterisedEdgeTests(unittest.TestCase):
