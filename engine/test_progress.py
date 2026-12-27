@@ -205,6 +205,26 @@ class DecideStepTests(unittest.TestCase):
         v = pg.view(None, None, False, plan={"groups": {}, "tags": {}}, decide="needed")
         self.assertEqual([s for s in v["steps"] if s["key"] == "decide"][0]["status"], "done")
 
+    def test_a_waiting_film_says_so_even_over_an_old_record(self):
+        """Live-caught 2026-12-27: Drive, queued again after an old run, carried that run's
+        steps — and the Decide step read "stops for review" while the film sat waiting for
+        its choices. The step follows the rule that holds the film, not the record."""
+        old = pg.new()
+        pg.begin(old, "download", 1.0)
+        pg.finish(old, "download", 2.0)
+        v = pg.view(old, None, False, plan=None, decide="needed")
+        step = [s for s in v["steps"] if s["key"] == "decide"][0]
+        self.assertEqual(step["status"], "running")
+        self.assertIn("choose what to filter", step["detail"])
+
+    def test_a_film_already_in_review_is_not_called_waiting(self):
+        """A film scanned before anything was chosen is held by nothing: its Decide step must
+        not claim it waits, though the list is still there to choose from."""
+        v = pg.view(None, {"state": "awaiting_review", "moments": []}, False, plan=None, decide="needed")
+        step = [s for s in v["steps"] if s["key"] == "decide"][0]
+        self.assertEqual(step["status"], "skipped")
+        self.assertIn("can still be made", step["detail"])
+
     def test_a_film_decided_up_front_shows_review_as_not_needed(self):
         sm = {"state": "ready_for_pass_2", "moments": [],
               "plan_result": {"decided": 4, "left": 0}}

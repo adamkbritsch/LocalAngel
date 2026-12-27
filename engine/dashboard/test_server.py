@@ -1950,3 +1950,43 @@ class DecideFirstTests(_Maps):
         self.assertEqual((st["automation"]["waiting"], st["automation"]["undecided"]), (1, 0))
         step = [s for s in row["pipeline"]["steps"] if s["key"] == "decide"][0]
         self.assertEqual((step["status"], step["detail"]), ("done", "every default kept"))
+
+
+    def test_a_film_queued_before_the_choices_existed_is_asked_at_start(self):
+        """Live 2026-12-27: Pulp Fiction was scanned the day before the choices existed, so its
+        queue record had never been asked and its list could not be reached. At start every
+        such film is asked, and held ("checking") while it is."""
+        self._queue()                                   # decide: None, no plan
+        self.assertEqual(server.recheck_decides(), [], "off outside the real server: asks nothing")
+        self.assertIsNone(self._item().get("decide"))
+        server.DECIDE_LOOKUPS["on"] = True
+        self.addCleanup(server.DECIDE_LOOKUPS.__setitem__, "on", False)
+        with mock.patch.object(server, "resolve_decide_async") as later:
+            self.assertEqual(server.recheck_decides(), [self.PATH])
+        later.assert_called_once_with(self.PATH)
+        self.assertEqual(self._item()["decide"], "checking")
+        # A film that already has its choices, or its answer, is not asked again.
+        self._queue(decide="none")
+        with mock.patch.object(server, "resolve_decide_async") as later:
+            self.assertEqual(server.recheck_decides(), [])
+        self._queue(plan={"groups": {}, "tags": {}})
+        with mock.patch.object(server, "resolve_decide_async") as later:
+            self.assertEqual(server.recheck_decides(), [])
+
+    def test_an_old_runs_step_record_is_dropped_when_the_film_is_queued_again(self):
+        """Live-caught 2026-12-27: pipelines.json kept a removed film's record for ever, so the
+        same film queued again opened with "download done" and a review count from October."""
+        self._queue()
+        pipes = os.path.join(self.d, "pipelines.json")
+        with open(pipes, "w") as f:
+            json.dump({self.PATH: {"steps": [{"key": "download", "status": "done"}]},
+                       "/Media/other.mkv": {"steps": []}}, f)
+        self.assertIn(self.PATH, server._persisted_pipelines())
+        server.forget_pipeline(self.PATH)
+        left = server._persisted_pipelines()
+        self.assertNotIn(self.PATH, left)
+        self.assertIn("/Media/other.mkv", left, "only the named film's record goes")
+        server.forget_pipeline(self.PATH)                       # twice is harmless
+        server.forget_pipeline("")
+        os.remove(pipes)
+        server.forget_pipeline(self.PATH)                       # and so is no file at all

@@ -1,6 +1,7 @@
 """The supervisor. Every side effect is injected, so these tests exercise the real ordering and
 failure handling without a NAS, a film, or forty minutes of encoding."""
 
+import json
 import os
 import shutil
 import tempfile
@@ -779,6 +780,18 @@ class WiringTests(Harness):
         finally:
             pass2.run = real
         self.assertEqual(sent, ["/Media/Movies/A (2001)", "/MediaVolume3/expurgate-out"])
+
+    def test_a_forgotten_step_record_is_gone_from_memory_and_disk(self):
+        s = runners.Supervisor(state_dir=self.tmp, take_lease=runners._noop_lease,
+                               release_lease=runners._noop_lease)
+        s._pipe("/Media/a.mkv")
+        s._pipe("/Media/b.mkv")
+        s._save_pipes()
+        self.assertTrue(s.forget_pipeline("/Media/a.mkv"))
+        self.assertIsNone(s.pipeline_for("/Media/a.mkv"))
+        with open(os.path.join(self.tmp, "pipelines.json")) as f:
+            self.assertEqual(sorted(json.load(f)), ["/Media/b.mkv"])
+        self.assertFalse(s.forget_pipeline("/Media/a.mkv"), "nothing left to forget")
 
     def test_each_film_scans_into_its_own_directory(self):
         """Review asset names are per-moment, so a shared scratch made film 2 overwrite film 1."""

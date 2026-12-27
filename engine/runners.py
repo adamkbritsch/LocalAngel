@@ -484,6 +484,17 @@ class Supervisor(object):
             p = self._pipes_loaded().get(path)
             return json.loads(json.dumps(p)) if p else None
 
+    def forget_pipeline(self, path):
+        """Drop `path`'s step record, in memory and on disk. A film taken off the queue, or put
+        on it afresh, starts a new life: the record of an earlier run would show steps as done
+        that this run has not started (live-caught 2026-12-27: Drive, queued again two months
+        after its last scan, opened with "download done" and its October review count)."""
+        with self._pipe_lock:
+            if self._pipes_loaded().pop(path, None) is None:
+                return False
+        self._save_pipes()
+        return True
+
     def _pipe_changed(self, _p):
         if time.time() - self._pipe_saved > 2.0:
             self._save_pipes()

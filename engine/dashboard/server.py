@@ -483,6 +483,29 @@ def _queue_item(wl, remote_path):
     return next((i for i in (wl.get("items") or []) if i.get("remote_path") == remote_path), None)
 
 
+def forget_pipeline(remote_path):
+    """Drop a film's saved step record: it has left the queue, or is starting a new life on it.
+    Through the supervisor when one is in memory (it holds the records), else straight on the
+    file. A display record must never fail a queue action, so every error here is swallowed."""
+    if not remote_path:
+        return
+    try:
+        sup = _SUP.get("supervisor")
+        if sup is not None:
+            sup.forget_pipeline(remote_path)
+        else:
+            path = os.path.join(STATE_DIR, "pipelines.json")
+            with open(path) as f:
+                data = json.load(f)
+            if isinstance(data, dict) and data.pop(remote_path, None) is not None:
+                with open(path + ".part", "w") as f:
+                    json.dump(data, f)
+                os.replace(path + ".part", path)
+    except (OSError, ValueError):
+        pass
+    _PIPES["mtime"] = None          # the poll's cached copy of the file is stale now
+
+
 def plan_view(remote_path, fetch=None):
     """NOT poll-safe (it may ask VidAngel; the answer is cached on disk). The choices for one
     film BEFORE anything is processed (user-dictated 2026-12-27): VidAngel's list for the title
@@ -545,12 +568,42 @@ def resolve_decide_async(remote_path):
 
 
 def recheck_decides():
-    """At start: a lookup that was in flight when the engine last stopped left its film at
-    "checking", which nothing else would ever move."""
-    wl, _why = worklist.load(worklist.list_path(STATE_DIR))
-    for i in wl.get("items") or []:
-        if i.get("decide") == "checking" and i.get("remote_path"):
-            resolve_decide_async(i["remote_path"])
+    """At start: ask VidAngel about every queued film that has no answer yet. A lookup that was
+    in flight when the engine last stopped left its film at "checking", which nothing else
+    would ever move; and a film queued before the choices existed has never been asked at all
+    (live 2026-12-27: Pulp Fiction, scanned on the Ally the day before, had a list and no way
+    to reach it). A film already rendering or finished is left alone: its choices are closed."""
+    if not DECIDE_LOOKUPS["on"]:
+        return []
+    path = worklist.list_path(STATE_DIR)
+    asked = []
+    with _LOCK:
+        wl, _why = worklist.load(path)
+        for i in wl.get("items") or []:
+            if not i.get("remote_path") or i.get("plan") is not None:
+                continue
+            if i.get("decide") == "checking":
+                asked.append(i["remote_path"])
+            elif i.get("decide") is None and _choices_open(i):
+                # HELD while it is asked, exactly as a film just added is: the runner must not
+                # start a film in the seconds before the answer says it has choices to make.
+                worklist.set_decide(wl, i["remote_path"], "checking")
+                asked.append(i["remote_path"])
+        if asked:
+            worklist.save(wl, path)
+    for rpath in asked:
+        resolve_decide_async(rpath)
+    return asked
+
+
+def _choices_open(item):
+    """May this film's choices still be made? Not once it is rendering or finished."""
+    fp = item.get("fingerprint")
+    if not fp:
+        return True
+    sm, _why = segmap.load(segmap.map_path(MAPS_DIR, fp))
+    return (sm or {}).get("state", "unscanned") in ("unscanned", "pass1_queued", "awaiting_review",
+                                                    "ready_for_pass_2", "failed")
 
 
 def save_plan(remote_path, raw):
@@ -1631,6 +1684,10 @@ class Handler(BaseHTTPRequestHandler):
                 if action == "add":
                     ok, why = worklist.add(wl, (body.get("remote_path") or "").strip(),
                                            body.get("tier") or "PG")
+                    if ok:
+                        # A NEW LIFE on the queue: whatever an earlier run recorded for this
+                        # path is not what this one has done.
+                        forget_pipeline((body.get("remote_path") or "").strip())
                     if ok and DECIDE_LOOKUPS["on"]:
                         # HELD until VidAngel has been asked (resolve_decide_async below): a film
                         # with a list waits for its choices, and Activate pressed in the second
@@ -1638,8 +1695,14 @@ class Handler(BaseHTTPRequestHandler):
                         worklist.set_decide(wl, (body.get("remote_path") or "").strip(), "checking")
                 elif action == "remove":
                     rpath = (body.get("remote_path") or "").strip() or None
-                    ok, why, _touched = remove_film(
-                        wl, (body.get("fingerprint") or "").strip() or None, rpath)
+                    fp_gone = (body.get("fingerprint") or "").strip() or None
+                    gone = [i.get("remote_path") for i in (wl.get("items") or [])
+                            if (fp_gone and i.get("fingerprint") == fp_gone)
+                            or (rpath and i.get("remote_path") == rpath)]
+                    ok, why, _touched = remove_film(wl, fp_gone, rpath)
+                    if ok:
+                        for g in gone:
+                            forget_pipeline(g)
                     if ok:
                         stopped, swhy = cancel_in_flight(
                             rpath, (body.get("source_name") or "").strip() or None,

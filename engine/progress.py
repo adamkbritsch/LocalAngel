@@ -248,10 +248,11 @@ def running(p):
     return None
 
 
-def decide_step(plan, decide=None, started=False):
+def decide_step(plan, decide=None, started=False, scanned=False):
     """PURE. The Decide step, read off the film's queue record: `plan` is the stored choices (or
     None), `decide` what the queue knows about whether there is anything to choose from
-    ("checking" | "needed" | "none" | None), `started` whether the film's processing has begun."""
+    ("checking" | "needed" | "none" | None), `started` whether the film's processing has begun,
+    `scanned` whether it already has a scan behind it (its map is past the queue)."""
     if isinstance(plan, dict):
         n = len(plan.get("groups") or {}) + len(plan.get("tags") or {})
         return {"status": "done",
@@ -259,8 +260,18 @@ def decide_step(plan, decide=None, started=False):
                 else "every default kept"}
     if decide == "checking":
         return {"status": "running", "detail": "looking this title up on VidAngel"}
-    if decide == "needed" and not started:
+    if decide == "needed" and not scanned:
+        # Whatever the rest of the record says. The rule that HOLDS the film (worklist.
+        # needs_decision, for a film not yet scanned) looks only at these facts, and a step that
+        # said anything else would contradict the reason nothing is happening (live-caught
+        # 2026-12-27: a film added again after an old run read "stops for review" while it sat
+        # waiting for choices).
         return {"status": "running", "detail": "waiting for you: choose what to filter"}
+    if decide == "needed":
+        # Scanned before anything was chosen: it is in review, and nothing holds it. The list is
+        # still there to choose from, which decides every card at once.
+        return {"status": "skipped",
+                "detail": "not used: this film stops for review (the choices can still be made)"}
     if decide == "none":
         return {"status": "skipped",
                 "detail": "VidAngel has no list for this title: it is scanned, then stops for review"}
@@ -314,7 +325,10 @@ def view(p, sm=None, transcript_pending=False, plan=None, decide=None):
         plan = sm["plan"]
     for s in out["steps"]:
         if s["key"] == "decide":
-            got = decide_step(plan, decide, started)
+            # "Scanned" is read from the MAP, never from the stored steps: those may be an
+            # earlier run's, and the map is what the runner itself goes by.
+            scanned = ((sm or {}).get("state") or "unscanned") not in ("unscanned", "pass1_queued")
+            got = decide_step(plan, decide, started, scanned)
             s.update({k: v for k, v in got.items() if v is not None})
     return out
 
