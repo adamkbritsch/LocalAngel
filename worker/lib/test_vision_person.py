@@ -4,7 +4,13 @@
 """
 import glob
 import os
+import sys
 import unittest
+
+# Apple's Vision and Quartz exist on macOS only. On the Ally this module could not even be
+# imported, which read as an ERROR in a suite with nothing wrong in it (found 2026-12-27).
+if sys.platform != "darwin":
+    raise unittest.SkipTest("Apple Vision is macOS only")
 
 import Quartz
 

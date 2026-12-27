@@ -54,10 +54,20 @@ class DrawTests(unittest.TestCase):
         self.assertGreater(w, 10 * h // 2)                  # a line, not a blob
 
     def test_a_long_line_is_drawn_smaller_to_fit(self):
-        text = "Graphic violence \u2014 picture blacked out, sound muted " * 3
-        w, _h, _d, used = run_caption.draw(text, self.font, 54, max_width=900)
-        self.assertLessEqual(w, 900)
+        # Two sentences into 1,400 px: it must shrink, and it can, on any of the fonts above.
+        # (Three into 900 fitted in San Francisco and not in Noto Sans, which is wider: at the
+        # 12 px floor it was still 918 px. Found on the Ally, 2026-12-27.)
+        text = "Graphic violence \u2014 picture blacked out, sound muted " * 2
+        w, _h, _d, used = run_caption.draw(text, self.font, 54, max_width=1400)
+        self.assertLessEqual(w, 1400)
         self.assertLess(used, 54)
+        self.assertGreater(used, 12)
+
+    def test_at_the_floor_a_line_is_left_too_wide_rather_than_unreadable(self):
+        text = "Graphic violence \u2014 picture blacked out, sound muted " * 6
+        w, _h, _d, used = run_caption.draw(text, self.font, 54, max_width=300, min_size=12)
+        self.assertEqual(used, 12)
+        self.assertGreater(w, 300)
 
     def test_main_writes_greymaps_and_says_where(self):
         spec = os.path.join(self.d, "spec.json")
