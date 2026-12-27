@@ -77,7 +77,11 @@ def check_ffmpeg_features():
     out.append(_check("ffmpeg:libplacebo", True,
                       "absent (expected) — tonemapping is CPU zscale+tonemap",
                       "", severity="warn") if "libplacebo" not in filters else
-               _check("ffmpeg:libplacebo", True, "present (unexpected, and welcome)", ""))
+               # Information either way, so warn severity either way: at the default this row
+               # read as a FAILABLE check with no fix on any ffmpeg that has the filter (the
+               # Ally's does; found 2026-12-27).
+               _check("ffmpeg:libplacebo", True, "present (unexpected, and welcome)", "",
+                      severity="warn"))
     return out
 
 
@@ -89,9 +93,21 @@ WORKER_FIX = ("cd ~/discretion/worker && uv venv --python %s .venv && "
               % versions.WORKER_PYTHON)
 
 
-def check_worker():
+# APPLE VISION IS macOS ONLY, so on Linux its absence is a fact about the machine, not a broken
+# install, and no command fixes it. As a hard failure it kept the Ally's gear red for good
+# (found 2026-12-27). What it costs there, with the filters chosen first and VidAngel's map
+# confirmed, is one thing: subtitles stored as PICTURES cannot be read (worker/lib/run_ocr.py).
+# The detector, the checks and the faces that also use Vision do not run in that pipeline.
+VISION_ON_LINUX = ("Apple Vision is macOS only: subtitles stored as pictures cannot be read on "
+                   "this machine (text subtitles and the transcript still are)")
+VISION_ON_LINUX_FIX = ("scan a film whose only English subtitles are pictures on the Mac, or "
+                       "give this machine another reader")
+
+
+def check_worker(platform=None):
     """The inference venv. A missing import here is the difference between a working detector and a
     stage that fails on the first film of an overnight batch."""
+    linux = (platform or sys.platform) == "linux"
     if not os.path.exists(WORKER_PY):
         return [_check("worker:venv", False, "no venv at %s" % WORKER_PY, WORKER_FIX)]
     probe = ("import json;"
@@ -106,6 +122,10 @@ def check_worker():
         return [_check("worker:venv", False, "probe failed: %s" % e, WORKER_FIX)]
     out = [_check("worker:venv", True, WORKER_PY, WORKER_FIX)]
     for name, val in sorted(mods.items()):
+        if name == "Vision" and linux and val is not True:
+            out.append(_check("worker:Vision", False, VISION_ON_LINUX, VISION_ON_LINUX_FIX,
+                              severity="warn"))
+            continue
         out.append(_check("worker:" + name, val is True,
                           "importable" if val is True else str(val)[:120],
                           "uv pip install --python %s -r ~/discretion/worker/requirements.txt"

@@ -53,6 +53,31 @@ class TestCheckShape(unittest.TestCase):
                 self.assertTrue(chk["fix"], "%s has no fix string" % chk["id"])
 
 
+class VisionOnLinuxTests(unittest.TestCase):
+    def test_no_apple_vision_on_linux_is_a_warning_that_says_what_it_costs(self):
+        """It is a fact about the machine and no command fixes it: as a hard failure it kept the
+        Ally's gear red for good (found 2026-12-27)."""
+        import subprocess
+        from unittest import mock
+
+        class R(object):
+            stdout = ('{"numpy": true, "onnxruntime": true, "cv2": true, "nudenet": true, '
+                      '"Vision": "No module named \'Vision\'"}')
+
+        with mock.patch.object(preflight.os.path, "exists", return_value=True), \
+                mock.patch.object(subprocess, "run", return_value=R()):
+            linux = dict((c["id"], c) for c in preflight.check_worker(platform="linux"))
+            mac = dict((c["id"], c) for c in preflight.check_worker(platform="darwin"))
+        self.assertEqual(linux["worker:Vision"]["severity"], "warn")
+        self.assertIn("pictures", linux["worker:Vision"]["detail"])
+        self.assertTrue(linux["worker:Vision"]["fix"])
+        self.assertEqual(linux["worker:numpy"]["severity"], "fail")     # the rest still gate
+        self.assertTrue(linux["worker:numpy"]["ok"])
+        # On the Mac a missing Vision is a broken install and stays a hard failure.
+        self.assertEqual(mac["worker:Vision"]["severity"], "fail")
+        self.assertFalse(mac["worker:Vision"]["ok"])
+
+
 class TestExitCodes(unittest.TestCase):
     def test_contract(self):
         """0 all pass, 1 hard failure, 2 warnings only — same as Visionary's, so the same scripts
@@ -62,7 +87,10 @@ class TestExitCodes(unittest.TestCase):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             rc = preflight.main(["--json"])
-        self.assertEqual(rc, 0)
+        # No HARD failure on the machine running the suite. Warnings only (2) is a machine that
+        # works with something worth knowing about it, which is the Ally's honest state: it has
+        # no Apple Vision and never will.
+        self.assertIn(rc, (0, 2))
         self.assertIn("hard_ok", buf.getvalue())
 
 

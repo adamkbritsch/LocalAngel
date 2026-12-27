@@ -42,8 +42,13 @@ import os
 
 # San Francisco ships with macOS and is a plain .ttf, so it needs no face index. A .ttc would.
 FONT = "/System/Library/Fonts/SFNS.ttf"
+# The last three are where a Fedora-family Linux keeps them (the Ally, 2026-12-27: with only the
+# Mac's paths listed there was no font at all there, and every caption was silently dropped).
 FALLBACK_FONTS = ("/System/Library/Fonts/Helvetica.ttc",
-                  "/System/Library/Fonts/Supplemental/Arial.ttf")
+                  "/System/Library/Fonts/Supplemental/Arial.ttf",
+                  "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
+                  "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Regular.ttf",
+                  "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf")
 
 TEXT_LABEL = "t%d"
 # Of the frame height. At 2160 this is 54 px — readable from a sofa without dominating a small box.

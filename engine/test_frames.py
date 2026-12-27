@@ -37,9 +37,12 @@ class TestHwDownloadFormat(unittest.TestCase):
         self.assertEqual(frames.hw_download_format(""), "p010le")
 
     def test_the_graph_uses_it_rather_than_a_hardcoded_format(self):
-        self.assertIn("format=nv12", frames.build_filter_complex(12, False, pix_fmt="yuv420p"))
+        # The download format only exists on the hardware path, so the path is named (the default
+        # is off on Linux, where this failed 2026-12-27).
+        self.assertIn("format=nv12", frames.build_filter_complex(12, False, pix_fmt="yuv420p",
+                                                                 hwaccel=True))
         self.assertIn("format=p010le",
-                      frames.build_filter_complex(12, True, pix_fmt="yuv420p10le"))
+                      frames.build_filter_complex(12, True, pix_fmt="yuv420p10le", hwaccel=True))
 
     def test_never_emits_a_format_list(self):
         """MEASURED: `format=p010le|nv12` is worse than the bug it appears to fix — 6 frames from
@@ -120,7 +123,10 @@ class TestExtractCommand(unittest.TestCase):
     def test_uses_videotoolbox_vld_not_plain_videotoolbox(self):
         """MEASURED: `videotoolbox` alone fails with a format-negotiation error, and it also
         downloads every frame instead of letting select discard them on the GPU."""
-        cmd = frames.build_extract_command("ffmpeg", "/s.mkv", "/d", "/p.mp4", "/a.wav", 12, True)
+        # hwaccel is NAMED: its default is the platform's (off on Linux), and this test is about
+        # what the hardware path emits. Left to the default it failed on the Ally (2026-12-27).
+        cmd = frames.build_extract_command("ffmpeg", "/s.mkv", "/d", "/p.mp4", "/a.wav", 12, True,
+                                           hwaccel=True)
         self.assertIn("videotoolbox_vld", cmd)
 
     def test_names_frames_by_pts_with_passthrough_timing(self):

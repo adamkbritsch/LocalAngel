@@ -206,7 +206,9 @@ class ConnectErrorTests(unittest.TestCase):
         import socket
         e = self._connect_with({"192.168.1.195": socket.timeout("timed out"),
                                 "nas.local": socket.gaierror(8, "nodename nor servname provided")})
-        self.assertIn("192.168.1.195: timeout: timed out", str(e))
+        # The class is spelled "timeout" on Python 3.9 and "TimeoutError" from 3.10 (the Ally
+        # runs 3.13): the same exception, named by whichever interpreter raised it.
+        self.assertIn("192.168.1.195: %s: timed out" % socket.timeout.__name__, str(e))
         self.assertIn("nas.local: gaierror", str(e))
         self.assertIsInstance(e, ftplib.Error)
 
