@@ -353,6 +353,34 @@ class DownloadResumeTests(_Harness):
                 got = f.read()
         return ok, got, rests, why
 
+    def test_a_renamed_film_is_saved_under_the_name_it_was_queued_with(self):
+        """Magnet renamed the file on the NAS (renames.py); the local copy keeps the film's own
+        name, so a partial download and the scan folder found by that name still belong to it."""
+        data = b"y" * 64
+
+        class _F(object):
+            def voidcmd(self, cmd):
+                return "200"
+
+            def size(self, path):
+                return len(data) if path == "/M/film [DV].mkv" else None
+
+            def transfercmd(self, cmd, rest=None):
+                assert cmd == "RETR /M/film [DV].mkv", cmd
+                return _Conn(data, rest, None)
+
+            def quit(self):
+                pass
+
+            def close(self):
+                pass
+        transfer.connect = lambda timeout=None, lan_only=False, abort=None: _F()
+        ok, path, why = transfer.download("/M/film [DV].mkv", self.d, local_name="film.mkv")
+        self.assertTrue(ok, why)
+        self.assertEqual(path, os.path.join(self.d, "film.mkv"))
+        self.assertEqual(os.listdir(self.d), ["film.mkv"])
+        self.assertEqual(self.verified, ["/M/film [DV].mkv"])       # checked against the NAS file
+
     def test_a_complete_file_is_not_fetched_again_but_is_verified(self):
         ok, got, rests, why = self._run(b"x" * 100, b"x" * 100)
         self.assertTrue(ok)

@@ -32,6 +32,7 @@ import plan as plan_mod  # noqa: E402
 import transcript as transcript_mod  # noqa: E402
 import progress  # noqa: E402
 import propagate  # noqa: E402
+import renames  # noqa: E402
 import runners  # noqa: E402
 import timing  # noqa: E402
 import segmap
@@ -171,7 +172,10 @@ def remote_view():
     return {"urls": list(_REACH["urls"]), "port": versions.DISCRETION_PORT,
             "token": read_remote_token()}
 
-_LOCK = threading.Lock()          # segment maps are read-modify-written by several handlers
+# Segment maps and the queue file are read-modify-written by several handlers. It IS the queue's
+# own lock (worklist.LOCK, re-entrant), so the runner's writes of queue.json and the rename
+# reader's (renames.py) wait their turn behind a handler's instead of racing it (2026-12-27).
+_LOCK = worklist.LOCK
 _SELECTED = {"fingerprint": None}
 
 # STRIP_BINS is far below coverage.DEFAULT_BINS on purpose. The strip ships inside every 1.5-second
@@ -199,8 +203,46 @@ def supervisor():
             dl, scan, render_fn, up = runners.default_work_functions(state_dir=STATE_DIR)
             _SUP["supervisor"] = runners.Supervisor(state_dir=STATE_DIR, on_event=_record_event,
                                                     download=dl, scan=scan, render=render_fn,
-                                                    upload=up)
+                                                    upload=up, refresh=_refresh_renames)
         return _SUP["supervisor"]
+
+
+def _refresh_renames(queued_path):
+    """A download found no file: read Magnet's rename record now (renames.refresh)."""
+    return renames.refresh(queued_path, state_dir=STATE_DIR)
+
+
+def _films_renamed(move, paths):
+    """renames.FOLLOWED: queued films whose file Magnet just moved. One parked as "not found"
+    under its old location gets its turn again without waiting for Activate."""
+    sup = _SUP["supervisor"]
+    if sup is not None:
+        sup.unpark(paths)
+
+
+def _renames_loop():
+    """Follow Magnet's rename record every renames.POLL_SECONDS, pipeline on or off (Visionary's
+    rule: a file renamed while the run is off must reach the queue before the run starts
+    again). The first pass is at once, so a film renamed since the app last ran is already
+    followed by the time Start can be pressed."""
+    while True:
+        try:
+            renames.poll(renames.fetch_record, STATE_DIR)
+        except Exception as e:  # noqa: BLE001 — poll never raises; this is the last guard
+            _record_event("rename_record_failed", {"why": "%s: %s" % (e.__class__.__name__, e)})
+        time.sleep(renames.POLL_SECONDS)
+
+
+def start_following_renames():
+    """Wire the rename reader to this server and start it. Only the real server does (main):
+    imported for a test, nothing here reaches the NAS."""
+    if _record_event not in renames.SAY:
+        renames.SAY.append(_record_event)
+    if _films_renamed not in renames.FOLLOWED:
+        renames.FOLLOWED.append(_films_renamed)
+    t = threading.Thread(target=_renames_loop, daemon=True, name="renames")
+    t.start()
+    return t
 
 
 def event_text(kind, detail):
@@ -978,6 +1020,9 @@ def build_state(selected=None):
         "settings": settings_mod.get_settings(settings_path()),
         "plex": streamgate.last(),
         "visionary": visionary_presence(),
+        # How far Magnet's rename record has been followed, and what (if anything) stops the
+        # reader. Read from its own small file: the poll never touches the NAS.
+        "renames": renames.view(STATE_DIR),
         "automation": automation,
         "queue": rows,
         "max_queue": versions.MAX_QUEUE,
@@ -2155,6 +2200,7 @@ def main():
     ensure_remote_token()          # 2026-12-26: nothing wrote the file _authorized() had always read
     DECIDE_LOOKUPS["on"] = True
     recheck_decides()
+    start_following_renames()
     srv = ThreadingHTTPServer(("0.0.0.0", versions.DISCRETION_PORT), Handler)
     srv.serve_forever()
 

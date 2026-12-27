@@ -656,6 +656,147 @@ class Pass2Tests(Harness):
         self.assertTrue(os.path.exists(os.path.join(self.tmp, "scratch", "in", "a.mkv")))
 
 
+class RenamedOnTheNasTests(Pass2Tests):
+    """Magnet renamed the film's file after it was queued (renames.py). The film keeps the name
+    it was queued under; everything that reaches the NAS goes where the file is now. Found
+    2026-12-27: Drive (2011) had been renamed three days earlier and was parked as "not found"."""
+
+    OLD = "/MediaVolume3/Movies/Drive (2011)/Drive (2011) [2160p HEVC].mkv"
+    NEW = "/MediaVolume3/Movies/Drive (2011)/Drive (2011) [2160p HDR10 DV HEVC].mkv"
+
+    def _renamed(self, fp, to=None):
+        wl = self._queue((self.OLD, fp, "PG"))
+        wl["items"][0]["nas_path"] = to or self.NEW
+        worklist.save(wl, worklist.list_path(self.tmp), "2026-09-23T00:00:00Z")
+
+    def _sup_named(self, **kw):
+        s = self._sup(**kw)
+
+        def download(path, into, abort=None, local_name=None):
+            self.downloads.append((path, local_name))
+            os.makedirs(into, exist_ok=True)
+            local = os.path.join(into, local_name or os.path.basename(path))
+            with open(local, "w") as f:
+                f.write("x" * 1024)
+            return True, local, "downloaded"
+        s._download = download
+        return s
+
+    def test_the_scan_downloads_the_renamed_file_under_the_queued_name(self):
+        self._map("f1", "unscanned")
+        self._renamed("f1")
+        s = self._sup_named()
+        kind, _detail = s.tick()
+        self.assertEqual(kind, "pass1")
+        self.assertEqual(self.downloads, [(self.NEW, os.path.basename(self.OLD))])
+        # the scan is handed the local copy, which still has the film's own name
+        self.assertEqual(os.path.basename(self.scans[0][0]), os.path.basename(self.OLD))
+
+    def test_a_film_nobody_renamed_is_downloaded_exactly_as_before(self):
+        """No extra argument: every download function written before this still fits."""
+        self._map("f1", "unscanned")
+        self._queue((self.OLD, "f1", "PG"))
+        self._sup().tick()
+        self.assertEqual(self.downloads, [self.OLD])
+
+    def test_the_edition_lands_beside_the_file_where_it_is_now(self):
+        self._ready_map()
+        self._renamed("f1", "/MediaVolume3/movies-automated/Drive (2011)/Drive (2011) [x].mkv")
+        kind, _detail = self._sup_named().tick()
+        self.assertEqual(kind, "pass2")
+        self.assertEqual(self.renders[0][2], "/MediaVolume3/movies-automated/Drive (2011)")
+        self.assertEqual(os.path.basename(self.renders[0][0]), os.path.basename(self.OLD))
+
+    def test_a_rename_during_the_download_still_decides_where_the_edition_goes(self):
+        """The item a pass starts with is a copy from before it began."""
+        self._ready_map()
+        self._queue((self.OLD, "f1", "PG"))
+        s = self._sup()
+        plain = s._download
+
+        def download(path, into, abort=None):
+            got = plain(path, into, abort=abort)
+            self._renamed("f1", "/MediaVolume2/Movies/Drive (2011)/d.mkv")   # it lands meanwhile
+            return got
+        s._download = download
+        s.tick()
+        self.assertEqual(self.renders[0][2], "/MediaVolume2/Movies/Drive (2011)")
+
+    def test_a_miss_that_the_record_explains_does_not_count_against_the_film(self):
+        self._map("f1", "unscanned")
+        self._queue((self.OLD, "f1", "PG"))
+        asked = []
+
+        def refresh(path):
+            asked.append(path)
+            self._renamed("f1")                     # the record had the line
+            return True
+        s = self._sup_named(refresh=refresh)
+        found = s._download
+        tries = []
+
+        def download(path, into, abort=None, local_name=None):
+            tries.append(path)
+            if path == self.OLD:
+                return False, os.path.join(into, os.path.basename(path)), \
+                    "not found on the NAS (SIZE refused) \u2014 kept 0 bytes"
+            return found(path, into, abort=abort, local_name=local_name)
+        s._download = download
+        kind, detail = s.tick()
+        self.assertIsNone(kind)
+        self.assertIn("renamed on the NAS", detail)
+        self.assertEqual(asked, [self.OLD])
+        self.assertEqual(s._dl_fails, {})
+        self.assertEqual(s.parked(), {})
+        kind, _detail = s.tick()                    # and the next turn finds it
+        self.assertEqual(kind, "pass1")
+        self.assertEqual(tries, [self.OLD, self.NEW])
+
+    def test_a_miss_the_record_does_not_explain_counts_as_it_always_did(self):
+        self._map("f1", "unscanned")
+        self._queue((self.OLD, "f1", "PG"))
+        s = self._sup(refresh=lambda path: False)
+        s._download = lambda p, into, abort=None: (False, os.path.join(into, "a.mkv"), "550")
+        s.tick()
+        self.assertEqual(s._dl_fails, {self.OLD: 1})
+
+    def test_a_refresh_that_fails_is_only_a_failed_download(self):
+        self._map("f1", "unscanned")
+        self._queue((self.OLD, "f1", "PG"))
+
+        def refresh(path):
+            raise OSError("the NAS is down")
+        s = self._sup(refresh=refresh)
+        s._download = lambda p, into, abort=None: (False, os.path.join(into, "a.mkv"), "550")
+        kind, detail = s.tick()
+        self.assertIn("download failed", detail)
+        self.assertEqual(s._dl_fails, {self.OLD: 1})
+        self.assertTrue([e for e in self.events if e[0] == "rename_refresh_failed"])
+
+    def test_a_parked_film_gets_its_turn_back_when_its_file_is_followed(self):
+        s = self._sup()
+        s._parked[self.OLD] = "download failed 3 times: not found on the NAS"
+        s._parked["/Media/b.mkv"] = "download failed 3 times: other"
+        s._dl_fails[self.OLD] = 2
+        self.assertEqual(s.unpark([self.OLD, "/Media/never-parked.mkv"]), [self.OLD])
+        self.assertEqual(list(s.parked()), ["/Media/b.mkv"])
+        self.assertEqual(s._dl_fails, {})
+        told = [d for k, d in self.events if k == "download_unparked"]
+        self.assertEqual([d["path"] for d in told], [self.OLD])
+
+    def test_a_staged_upload_is_discarded_where_it_was_staged(self):
+        import transfer
+        from unittest import mock
+        s = self._sup()
+        with mock.patch.object(transfer, "discard_stage", return_value=(True, "gone")) as gone:
+            s._discard_stage(self.OLD, {"output": "/tmp/out/Drive {edition-Filtered PG}.mkv"},
+                             "/MediaVolume2/Movies/Drive (2011)")
+            s._discard_stage(self.OLD, {"output": "/tmp/out/Drive {edition-Filtered PG}.mkv"})
+        self.assertEqual([c.args[0] for c in gone.call_args_list],
+                         ["/MediaVolume2/Movies/Drive (2011)/Drive {edition-Filtered PG}.mkv",
+                          "/MediaVolume3/Movies/Drive (2011)/Drive {edition-Filtered PG}.mkv"])
+
+
 class ReconcileTests(Harness):
     def test_a_film_left_running_is_requeued(self):
         """`*_running` means the process that was working on it is gone. Respecting that state would

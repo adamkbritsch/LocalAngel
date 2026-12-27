@@ -173,7 +173,9 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
     def _film_dir(source):
         return film_dir(scratch, source)
 
-    def download(remote_path, local_dir, abort=None):
+    def download(remote_path, local_dir, abort=None, local_name=None):
+        # `remote_path` is where the file is on the NAS NOW; `local_name` is the name the film
+        # was queued under when Magnet has renamed it since (worklist.nas_path, renames.py).
         import transfer
         import streamgate
         # NEVER WHILE PLEX IS STREAMING (Adam's rule; see streamgate). The queue simply waits here,
@@ -181,7 +183,8 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
         import progress
         if not streamgate.wait_for_no_stream(
                 abort=abort, on_wait=lambda why, waited: progress.waiting(why)):
-            return False, os.path.join(local_dir, os.path.basename(remote_path)), cancel.REASON
+            return (False, os.path.join(local_dir, local_name or os.path.basename(remote_path)),
+                    cancel.REASON)
         # A STREAM THAT STARTS MID-PULL slows it rather than stopping it (Plex throttle, Settings),
         # and the running step says so instead of just looking slow.
         # The step line says how fast and over which link (progress.TransferReport), and a wait
@@ -198,7 +201,7 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
             return not (streamgate.throttle_enabled() and streamgate.streaming()[0])
         ok, local, why = transfer.download(remote_path, local_dir, abort=abort, limit=limiter,
                                            on_progress=xfer.bytes, on_wait=progress.waiting,
-                                           ready=ready)
+                                           ready=ready, local_name=local_name)
         if ok:
             why = "%s; %s" % (why, _sidecars(remote_path, local))
         return ok, local, why
@@ -403,9 +406,12 @@ class Supervisor(object):
                  scan=None, render=None, take_lease=None, release_lease=None, now=None,
                  on_event=None, sleep=None, yield_to_visionary=True,
                  lease_renew_seconds=LEASE_RENEW_SECONDS, is_open=None, auto_stop=True,
-                 ai_probe=None, ai_sleep=None, ai_enabled=None):
+                 ai_probe=None, ai_sleep=None, ai_enabled=None, refresh=None):
         self.state_dir = state_dir
         self.scratch = scratch
+        # `refresh(queued path) -> bool`: read Magnet's rename record now and say whether this
+        # film moved (renames.refresh). None in tests and wherever nothing follows renames.
+        self._refresh = refresh
         self._download = download
         self._upload = upload
         self._scan = scan
@@ -667,6 +673,56 @@ class Supervisor(object):
         """A copy of the parked films, {remote path: why}, for the state payload."""
         return dict(self._parked)
 
+    def _nas(self, item):
+        """Where this film's file is on the NAS NOW, read from the queue file each time it is
+        asked. The `item` a pass was started with is a copy from before it began, and Magnet can
+        rename a file during an hour-long scan: the render must upload beside the file where it
+        is by then (Visionary re-points its work items before every stage for the same reason)."""
+        path = item.get("remote_path")
+        for i in (self.load_list().get("items") or []):
+            if i.get("remote_path") == path:
+                return worklist.nas_path(i)
+        return worklist.nas_path(item)
+
+    def _fetch(self, item, abort):
+        """Download the film from where it is now, under the name it was queued with.
+        (ok, local path, reason, the NAS path that was asked for)."""
+        path = item["remote_path"]
+        src = self._nas(item)
+        # Only a renamed film passes the name: every other call is exactly what it always was.
+        named = {"local_name": os.path.basename(path)} if src != path else {}
+        ok, local, why = self._download(src, os.path.join(self.scratch, "in"), abort=abort,
+                                        **named)
+        return ok, local, why, src
+
+    def _moved_meanwhile(self, item, src):
+        """A download failed asking for `src`. Read the rename record now; True when the film is
+        somewhere else because of it, so the miss is the old name's and not the film's. Without
+        this a rename written in the last minute costs the film one of its three attempts, and
+        three of them park it (2026-12-27: Drive, parked as "not found on the NAS")."""
+        if not self._refresh:
+            return False
+        try:
+            self._refresh(item.get("remote_path"))
+        except Exception as e:  # noqa: BLE001 — a failed re-read is just a failed download
+            self._on_event("rename_refresh_failed", {"path": item.get("remote_path"),
+                                                     "why": str(e)[:200]})
+            return False
+        return self._nas(item) != src
+
+    def unpark(self, paths):
+        """Films whose file Magnet has just moved (renames.FOLLOWED): a download parked under the
+        old location is free to try the new one at the next tick, with a clean count. Returns
+        the ones that were parked."""
+        freed = [p for p in paths if p in self._parked]
+        for p in paths:
+            self._parked.pop(p, None)
+            self._dl_fails.pop(p, None)
+        for p in freed:
+            self._on_event("download_unparked", {"path": p, "why": "its file was renamed on "
+                                                                  "the NAS and has been followed"})
+        return freed
+
     def _download_failed(self, path, step, why):
         """Count a failed download; park the film after DOWNLOAD_ATTEMPTS in a row, saying so on the
         film's own step so the timeline shows what needs doing."""
@@ -700,12 +756,13 @@ class Supervisor(object):
     def _mark_item_failed(self, item, reason):
         """Record a failure on the WORK LIST for a film that has no map to carry one."""
         path = item.get("remote_path")
-        wl = self.load_list()
-        for i in wl.get("items") or []:
-            if i.get("remote_path") == path:
-                i["failed"] = (reason or "")[:400]
-                i["note"] = (reason or "")[:300]
-        self.save_list(wl)
+        with worklist.LOCK:
+            wl = self.load_list()
+            for i in wl.get("items") or []:
+                if i.get("remote_path") == path:
+                    i["failed"] = (reason or "")[:400]
+                    i["note"] = (reason or "")[:300]
+            self.save_list(wl)
 
     def _still_queued(self, path):
         """Is `path` still on the work list?
@@ -910,14 +967,17 @@ class Supervisor(object):
             local = None
             if self._download:
                 progress.step("download", unit="bytes")
-                ok, local, why = self._download(path, os.path.join(self.scratch, "in"),
-                                                abort=token)
+                ok, local, why, src = self._fetch(item, token)
                 if ok:
                     progress.done("download")
                     self._dl_fails.pop(path, None)
                 if not ok:
                     if cancel.stopped(token) or not self._still_queued(path):
                         return self._cancelled("pass1", path)
+                    if self._moved_meanwhile(item, src):
+                        keep_source = True
+                        progress.waiting("the file was renamed on the NAS; following it")
+                        return None, "download: the file was renamed on the NAS; following it"
                     # KEPT (review 2026-10-07): transfer.download deletes a copy that fails its
                     # byte check itself, so what is left is good bytes — a whole file whose read-back
                     # hit a blip, or a partial to continue from. Deleting it here undid the resume.
@@ -964,11 +1024,12 @@ class Supervisor(object):
                 self._mark_item_failed(item, report.get("error") or "scan failed")
                 return "pass1", "scan failed: %s" % report.get("error")
             # The fingerprint is learned here, and it is what ties the film to its map from now on.
-            wl = self.load_list()
-            for i in wl.get("items") or []:
-                if i.get("remote_path") == path:
-                    i["fingerprint"] = sm["fingerprint"]
-            self.save_list(wl)
+            with worklist.LOCK:
+                wl = self.load_list()
+                for i in wl.get("items") or []:
+                    if i.get("remote_path") == path:
+                        i["fingerprint"] = sm["fingerprint"]
+                self.save_list(wl)
             if self._upload:
                 self._upload("pass1", sm, report)
             if sm.get("state") == "ready_for_pass_2":
@@ -1028,21 +1089,24 @@ class Supervisor(object):
         progress.activate(path, pipe, self._pipe_changed)
         stop_lease = self._lease("Pass 2 on %s" % os.path.basename(path))
         mpath = segmap.map_path(self._maps_dir(), fp)
-        keep_source, report = False, None
+        keep_source, report, beside = False, None, None
         try:
             if not self._still_queued(path):
                 return self._cancelled("pass2", path)
             local = None
             if self._download:
                 progress.step("fetch", unit="bytes")
-                ok, local, dwhy = self._download(path, os.path.join(self.scratch, "in"),
-                                                 abort=token)
+                ok, local, dwhy, src = self._fetch(item, token)
                 if ok:
                     progress.done("fetch")
                     self._dl_fails.pop(path, None)
                 if not ok:
                     if cancel.stopped(token) or not self._still_queued(path):
                         return self._cancelled("pass2", path)
+                    if self._moved_meanwhile(item, src):
+                        keep_source = True
+                        progress.waiting("the file was renamed on the NAS; following it")
+                        return None, "download: the file was renamed on the NAS; following it"
                     keep_source = True              # see Pass 1: the bytes left are good bytes
                     self._download_failed(path, "fetch", dwhy)
                     # Left in ready_for_pass_2 on purpose: a download can fail for a reason that is
@@ -1060,7 +1124,10 @@ class Supervisor(object):
                 if not ok:
                     return None, "state machine refused %s: %s" % (st, swhy)
             segmap.save(sm, mpath, self._now())
-            out, report = self._render(local or path, sm, os.path.dirname(path), abort=token)
+            # BESIDE THE ORIGINAL WHERE IT IS NOW (asked again here, after the download): the
+            # edition goes into the folder the file is in today, not the one it was queued from.
+            beside = os.path.dirname(self._nas(item) or path)
+            out, report = self._render(local or path, sm, beside, abort=token)
             if (report or {}).get("cancelled"):
                 # The map is left in pass2_running deliberately. Removal archived it, and an archived
                 # map is not listed; if it is ever restored, `reconcile` resets the running state on
@@ -1078,7 +1145,7 @@ class Supervisor(object):
                 ok, _ = segmap.set_state(sm, "failed", (report.get("error") or "")[:400])
                 if ok:
                     segmap.save(sm, mpath, self._now())
-                self._discard_stage(path, report)
+                self._discard_stage(path, report, beside)
                 return "pass2", "render failed: %s" % report.get("error")
             # AND ADVANCE IT. A successful render used to leave the film in ready_for_pass_2, so the
             # supervisor picked the same film again on the very next tick and re-downloaded and
@@ -1102,22 +1169,24 @@ class Supervisor(object):
             if not still:
                 # REMOVED mid-pass: an upload it had begun leaves a stage on the NAS that nothing
                 # else would ever delete (review 2026-10-07).
-                self._discard_stage(path, report)
+                self._discard_stage(path, report, beside)
             if paused:
                 self._on_event("paused", {"path": path})
             elif not (keep_source and still):
                 self._cleanup_source(item)
             self._end_lease("Pass 2 finished")
 
-    def _discard_stage(self, path, report):
+    def _discard_stage(self, path, report, folder=None):
         """Delete the staged upload of a film that will not finish, when the pass got far enough to
-        name its edition. Best-effort and never raises: housekeeping must not fail a pass."""
+        name its edition. `folder` is the NAS folder the render was told to upload into (beside
+        the file where it is now); without one it is the folder the film was queued from.
+        Best-effort and never raises: housekeeping must not fail a pass."""
         out = (report or {}).get("output") if isinstance(report, dict) else None
         if not out or not path:
             return
         try:
             import transfer
-            ok, why = transfer.discard_stage(os.path.dirname(path).rstrip("/") + "/"
+            ok, why = transfer.discard_stage((folder or os.path.dirname(path)).rstrip("/") + "/"
                                              + os.path.basename(out))
             self._on_event("stage_discarded" if ok else "stage_discard_failed",
                            {"path": path, "why": why})

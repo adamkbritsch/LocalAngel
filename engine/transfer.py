@@ -1008,7 +1008,7 @@ def _gated(ready, abort, on_wait, body):
 
 
 def download(remote_path, local_dir, timeout=None, on_progress=None, abort=None, limit=None,
-             on_wait=None, ready=None):
+             on_wait=None, ready=None, local_name=None):
     """Pull one film from the NAS. Returns (ok, local_path, reason).
 
     IT CONTINUES WHERE IT STOPPED (user-dictated 2026-10-07): a local file already at the remote
@@ -1025,9 +1025,13 @@ def download(remote_path, local_dir, timeout=None, on_progress=None, abort=None,
     lsof-guarded sweep can never unlink a download in progress (the harvest shares the folder).
 
     `limit` is a callable giving the current cap in bytes/s or None (streamgate.StreamLimiter);
-    `on_wait(reason)` hears why nothing is moving; `ready` is the stream gate (see _gated)."""
+    `on_wait(reason)` hears why nothing is moving; `ready` is the stream gate (see _gated).
+
+    `local_name` is what the local copy is called when that is not the NAS file's own name: a
+    film Magnet renamed after it was queued keeps its queued name here (renames.py), so a partial
+    download, the scan folder and everything else found by that name still belong to it."""
     os.makedirs(local_dir, exist_ok=True)
-    local = os.path.join(local_dir, os.path.basename(remote_path))
+    local = os.path.join(local_dir, local_name or os.path.basename(remote_path))
     size_of = lambda: _short(lambda ftp: _size_strict(ftp, remote_path), abort, on_wait=on_wait)
     try:
         total = size_of()

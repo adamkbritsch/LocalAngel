@@ -27,10 +27,18 @@ The work list holds only the ordering and the per-film tier.
 
 import json
 import os
+import threading
 
 import segmap
 
 MAX_QUEUE = 5
+
+# THE QUEUE FILE'S ONE LOCK. Every read-change-write of queue.json in this process holds it: the
+# server's handlers (its _LOCK is this object), the runner's two writes, and the rename reader.
+# Until 2026-12-27 the runner wrote the file with no lock at all, which could only lose something
+# that would be redone; a followed rename is applied exactly once, so that one must not be lost.
+# Re-entrant, because a handler that holds it calls helpers that take it again.
+LOCK = threading.RLock()
 
 # What a film in the list can be doing, in the order work is taken.
 PASS1_READY = ("unscanned", "pass1_queued")
@@ -59,10 +67,41 @@ def new_item(path, tier="PG", fingerprint=None):
             "plan": None, "decide": None}
 
 
+def nas_path(item):
+    """PURE. Where the film's file is on the NAS NOW.
+
+    `remote_path` is the path the film was queued under, and it stays the film's NAME for good:
+    the scan folder, the local copy, the plan and the app's page are all found by it. When Magnet
+    renames or moves the file afterwards (renames.py), where it went is kept beside the name as
+    `nas_path`, and everything that reaches the NAS for the film reads this."""
+    return (item or {}).get("nas_path") or (item or {}).get("remote_path")
+
+
+def follow_rename(wl, move):
+    """Mutates. The queued paths (`remote_path`) of the films one line of Magnet's rename record
+    moved. `move` is a renames.Move; a film it does not touch is left exactly as it was, and a
+    move that puts a file back where it was queued leaves no trace."""
+    changed = []
+    for i in wl.get("items") or []:
+        name = i.get("remote_path")
+        now = move.path(nas_path(i))
+        if not name or now is None:
+            continue
+        before = i.get("nas_path")
+        if now == name:
+            i.pop("nas_path", None)
+        else:
+            i["nas_path"] = now
+        if i.get("nas_path") != before:
+            changed.append(name)
+    return changed
+
+
 def add(wl, path, tier="PG"):
-    """Mutates. (ok, reason). Refuses a sixth film and a duplicate."""
+    """Mutates. (ok, reason). Refuses a sixth film and a duplicate, including the same file under
+    the name Magnet has since given it."""
     items = wl.setdefault("items", [])
-    if any(i.get("remote_path") == path for i in items):
+    if any(path in (i.get("remote_path"), nas_path(i)) for i in items):
         return False, "already in the queue"
     if len(items) >= MAX_QUEUE:
         return False, ("the queue holds %d films and that is a constant, not a setting — finish or "

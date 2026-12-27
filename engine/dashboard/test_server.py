@@ -2067,3 +2067,99 @@ class DecideFirstTests(_Maps):
         server.forget_pipeline("")
         os.remove(pipes)
         server.forget_pipeline(self.PATH)                       # and so is no file at all
+
+
+class RenameRecordTests(_Maps):
+    """Magnet's rename record is followed (engine/renames.py, ported from Visionary 2026-12-27)."""
+
+    OLD = "/MediaVolume3/Movies/Drive (2011)/Drive (2011) [2160p HEVC].mkv"
+    NEW = "/MediaVolume3/Movies/Drive (2011)/Drive (2011) [2160p HDR10 DV HEVC].mkv"
+
+    def setUp(self):
+        super().setUp()
+        import renames
+        self.renames = renames
+        renames._STATUS.clear()
+        self._say, self._followed = list(renames.SAY), list(renames.FOLLOWED)
+        self._sup = server._SUP["supervisor"]
+        self._events = list(server._SUP["events"])
+
+    def tearDown(self):
+        self.renames.SAY[:] = self._say
+        self.renames.FOLLOWED[:] = self._followed
+        server._SUP["supervisor"] = self._sup
+        server._SUP["events"][:] = self._events
+        super().tearDown()
+
+    def _record(self):
+        data = (json.dumps({"at": "2026-12-24T05:50:56Z", "old": "/queue" + self.OLD,
+                            "new": "/queue" + self.NEW, "by": "rename", "kind": "file"})
+                + "\n").encode()
+        return lambda offset: (len(data), data[offset:])
+
+    def _queue_drive(self):
+        wl = worklist.new_list()
+        worklist.add(wl, self.OLD, "PG")
+        worklist.save(wl, worklist.list_path(self.d))
+
+    def test_the_state_says_how_far_the_record_is_followed(self):
+        st = server.build_state()
+        self.assertEqual(st["renames"], {"offset": 0, "lines": 0, "at": None, "read_at": None,
+                                         "error": None})
+        self._queue_drive()
+        self.renames.poll(self._record(), self.d)
+        st = server.build_state()
+        self.assertEqual(st["renames"]["lines"], 1)
+        self.assertEqual(st["renames"]["at"], "2026-12-24T05:50:56Z")
+        json.dumps(st["renames"])
+
+    def test_the_film_keeps_its_name_in_the_queue_the_app_draws(self):
+        self._queue_drive()
+        self.renames.poll(self._record(), self.d)
+        row = server.build_state()["queue"][0]
+        self.assertEqual(row["remote_path"], self.OLD)
+
+    def test_the_queue_has_one_lock_and_the_server_holds_that_one(self):
+        self.assertIs(server._LOCK, worklist.LOCK)
+        with server._LOCK:
+            with worklist.LOCK:                     # a handler's helper may take it again
+                pass
+
+    def test_a_followed_film_is_unparked_and_the_log_says_so(self):
+        class _Sup(object):
+            def __init__(self):
+                self.freed = []
+
+            def unpark(self, paths):
+                self.freed.append(list(paths))
+        sup = _Sup()
+        server._SUP["supervisor"] = sup
+        self.renames.SAY[:] = [server._record_event]
+        self.renames.FOLLOWED[:] = [server._films_renamed]
+        self._queue_drive()
+        self.renames.poll(self._record(), self.d)
+        self.assertEqual(sup.freed, [[self.OLD]])
+        texts = [e["text"] for e in server._SUP["events"] if e["kind"] == "film_renamed"]
+        self.assertEqual(len(texts), 1)
+        self.assertIn("HDR10 DV", texts[0])
+
+    def test_with_no_supervisor_yet_a_followed_film_is_still_followed(self):
+        server._SUP["supervisor"] = None
+        self.renames.FOLLOWED[:] = [server._films_renamed]
+        self._queue_drive()
+        self.assertEqual(self.renames.poll(self._record(), self.d), 1)
+        self.assertIsNone(server._SUP["supervisor"], "following a rename builds no runner")
+
+    def test_the_runner_asks_this_servers_state_folder(self):
+        self._queue_drive()
+        from unittest import mock
+        with mock.patch.object(self.renames, "fetch_record", self._record()):
+            self.assertTrue(server._refresh_renames(self.OLD))
+        wl, _why = worklist.load(worklist.list_path(self.d))
+        self.assertEqual(wl["items"][0]["nas_path"], self.NEW)
+
+    def test_importing_the_server_follows_nothing(self):
+        """Only main() starts the reader: a test must never reach the NAS."""
+        import threading
+        self.assertFalse([t for t in threading.enumerate() if t.name == "renames"])
+
