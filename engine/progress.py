@@ -97,16 +97,23 @@ def _step(p, key):
 
 
 def reset_pass(p, which):
-    """PURE-ish. Every step of pass `which` back to pending — a retry or a re-render starts clean."""
+    """PURE-ish. Every step of pass `which`, and of the pass after it, back to pending — a retry
+    or a re-render starts clean.
+
+    A NEW SCAN MAKES THE LAST RENDER'S RECORD STALE TOO (live-caught 2026-12-27). Only the
+    pass being started was reset, so a film refused at its quality check and started again
+    showed "Scanning Drive (2011). Failed at quality check: ..." for the whole of the new scan,
+    with Render ticked done beside it: last run's verdict on this run's page. What the person
+    decided (pass 0) is never part of a run and is left alone."""
     migrate(p)
     for s in p["steps"]:
-        if s["pass"] == which:
+        if s["pass"] >= which:
             for k in list(s):
                 if k not in ("key", "title", "pass"):
                     del s[k]
             s["status"] = "pending"
     p["waiting"] = None
-    if p.get("error") and _step(p, p["error"]["step"])["pass"] == which:
+    if p.get("error") and _step(p, p["error"]["step"])["pass"] >= which:
         p["error"] = None
     return p
 

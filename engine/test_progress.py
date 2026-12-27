@@ -55,6 +55,29 @@ class StepTests(unittest.TestCase):
         self.assertIsNone(p["error"])
 
 
+    def test_a_new_scan_clears_what_the_last_render_said(self):
+        """INCIDENT 2026-12-27: Drive, refused at its quality check and started again, read
+        "Scanning. Failed at quality check" with Render ticked done, all through the new scan."""
+        p = pg.new()
+        pg.finish(p, "decide", 1.0)
+        for key in ("download", "fetch", "render"):
+            pg.finish(p, key, 10.0)
+        pg.fail(p, "qc", "output rejected: mask bleed", 20.0)
+        pg.reset_pass(p, 1)
+        status = {s["key"]: s["status"] for s in p["steps"]}
+        self.assertEqual([status[k] for k in ("download", "fetch", "render", "qc")],
+                         ["pending"] * 4)
+        self.assertEqual(status["decide"], "done", "what was decided is not part of a run")
+        self.assertIsNone(p["error"])
+        self.assertNotIn("Failed", pg.summary(p))
+
+    def test_a_scan_that_failed_stays_failed_when_only_the_render_is_reset(self):
+        p = pg.new()
+        pg.fail(p, "detect", "worker exited 1", 5.0)
+        pg.reset_pass(p, 2)
+        self.assertEqual(p["error"]["step"], "detect")
+
+
 class NoteTests(unittest.TestCase):
     def test_a_note_lands_on_the_running_step_and_clears(self):
         p = pg.new()
