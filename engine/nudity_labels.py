@@ -223,6 +223,8 @@ def suggested_decision(label, tier, cal=None):
     and the argument. Under the budget posture this is byte-for-byte what it always was."""
     if not masked_at(label, tier, None):
         return "doesnt_count"
+    # `blackout`, the whole screen: there is no partial cover since 2026-12-27. The scan then
+    # turns it into Skip where nobody speaks during the moment (dialogue.annotate).
     if cal is None:
-        return "black_box"
-    return "black_box" if calibration.opens_covered(cal, label) else "doesnt_count"
+        return "blackout"
+    return "blackout" if calibration.opens_covered(cal, label) else "doesnt_count"

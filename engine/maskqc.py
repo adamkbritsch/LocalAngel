@@ -153,7 +153,7 @@ UNPAINTED = ("is inside an approved mask that the renderer paints nothing on —
 # removes frames (the mask rides the cut encode — pass2.approved_cut_masks). The pixel gate verifies
 # the mask, so it probes these too; the removal itself is checked by the frame-count gate in pass2,
 # not here.
-MASK_DECISIONS = ("black_box", "blackout", "cut+mask")
+MASK_DECISIONS = ("blackout", "blackout+mute")   # the whole screen; no boxes since 2026-12-27
 
 
 # ---- pure: what black is ---------------------------------------------------------------------

@@ -38,9 +38,8 @@ _TRANSITIONS = {
 
 CATEGORIES = ("nudity", "violence", "sexual", "language")
 BUCKETS = ("high_confidence", "review", "low_confidence")
-DECISIONS = ("pending", "black_box", "blackout", "skip", "mute", "bleep", "doesnt_count",
-             "cut", "cut+mask")
-ACTIONS = ("none", "mute", "bleep", "black_box", "blackout", "skip")
+DECISIONS = ("pending", "blackout", "blackout+mute", "mute", "bleep", "doesnt_count")
+ACTIONS = ("none", "mute", "bleep", "blackout", "blackout+mute")
 TIERS = ("G", "PG", "PG-13")
 
 
@@ -114,7 +113,9 @@ def new_moment(mid, category, label, start_frame, end_frame, shot_id,
 # are copied when present rather than defaulted, which would put an empty `text` on every box.
 # `bodies` and `faces` (bodymask.attach, 2026-10-06) are the whole-body cover and its face cut-outs;
 # dropped here they would silently shrink every cover back to the detected part.
-MOMENT_EXTRA_KEYS = ("text", "also", "observations", "character", "shot_extended", "bodies", "faces", "subtitle", "unheard")
+# `vidangel` (2026-12-27): which VidAngel tags a moment answers and whether the placement is confirmed.
+MOMENT_EXTRA_KEYS = ("text", "also", "observations", "character", "shot_extended", "bodies", "faces", "subtitle", "unheard",
+                     "vidangel", "dialogue")
 
 
 def shape_moment(mid, m):
@@ -322,11 +323,46 @@ def carry_assets(old_moments, new_moments, min_overlap=0.5):
 # every kept span must be encoded anyway — a cut-category mask rides on the same encode pass
 # (that is "cut+mask"). Language cutting is just silence, so it never needs the mask pass.
 DECISIONS_FOR_CATEGORY = {
-    "language": ("mute", "bleep", "skip", "doesnt_count", "cut"),
-    "nudity": ("black_box", "blackout", "skip", "doesnt_count", "cut", "cut+mask"),
-    "violence": ("black_box", "blackout", "skip", "doesnt_count", "cut", "cut+mask"),
-    "sexual": ("black_box", "blackout", "skip", "doesnt_count", "cut", "cut+mask"),
+    "language": ("mute", "bleep", "doesnt_count"),
+    # TWO TREATMENTS FOR A PICTURE MOMENT, AND NOTHING ELSE (user-dictated 2026-12-27):
+    #   "get rid of any selective 'black out' settings, screen must either be fully blacked out
+    #    or skipped" — so no tracked rectangle (`black_box`) and no "cut + mask"; then
+    #   "actually nothing should be all out skipped, it should just be muted fully and blacked
+    #    out, or just blacked out. that'll make the dolby vision re-application step easier".
+    # `blackout` blacks the whole screen and keeps the sound; `blackout+mute` blacks the screen
+    # and silences every speaker for the span. NOTHING REMOVES FRAMES: the filtered edition has
+    # exactly the source's frame count, so every Dolby Vision payload stays on the frame it was
+    # made for. Which of the two a card opens with is read off what is said during it
+    # (dialogue.py). `skip` had also been accepted here for months while rendering NOTHING — the
+    # "decided but renders nothing" hole the gate below exists to close.
+    "nudity": ("blackout", "blackout+mute", "doesnt_count"),
+    "violence": ("blackout", "blackout+mute", "doesnt_count"),
+    "sexual": ("blackout", "blackout+mute", "doesnt_count"),
 }
+# What a decision made before 2026-12-27 means now. A map on disk keeps Adam's intent — the thing
+# is still hidden — by the treatments that are left: a box becomes the whole screen; anything
+# that REMOVED the moment becomes the black screen with the sound off (picture and sound both
+# gone, as a cut made them); a word that was cut out is muted.
+RETIRED_VISUAL = {"black_box": "blackout", "cut+mask": "blackout+mute", "cut": "blackout+mute",
+                  "skip": "blackout+mute"}
+RETIRED_LANGUAGE = {"cut": "mute", "skip": "mute", "cut+mask": "mute"}
+
+
+def modernise(sm):
+    """Mutates; returns how many values changed. Rewrites retired decisions (and retired
+    suggestions) to what they mean today, so a map reviewed last week is not refused by the gate
+    for carrying a word that no longer exists."""
+    n = 0
+    for m in (sm or {}).get("moments") or []:
+        if not isinstance(m, dict):
+            continue
+        table = RETIRED_LANGUAGE if m.get("category") == "language" else RETIRED_VISUAL
+        for key in ("decision", "suggested_decision"):
+            new = table.get(m.get(key))
+            if new:
+                m[key] = new
+                n += 1
+    return n
 
 
 def decision_fits(category, decision):
@@ -440,4 +476,5 @@ def load(path):
         return None, "not a segment map"
     if doc.get("schema") != SCHEMA_VERSION:
         return doc, "schema %s (expected %s) — migrate before writing" % (doc.get("schema"), SCHEMA_VERSION)
+    modernise(doc)
     return doc, "loaded"

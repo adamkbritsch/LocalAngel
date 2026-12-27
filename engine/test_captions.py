@@ -9,7 +9,7 @@ import captions
 class TextSourceTests(unittest.TestCase):
     def test_a_written_caption_wins_verbatim(self):
         """Only a human who has seen the scene can say what happened in it."""
-        m = {"category": "nudity", "decision": "black_box",
+        m = {"category": "nudity", "decision": "blackout",
              "caption": "Hank finds the letter and burns it"}
         text, source = captions.caption_for(m)
         self.assertEqual(text, "Hank finds the letter and burns it")
@@ -17,8 +17,11 @@ class TextSourceTests(unittest.TestCase):
 
     def test_it_says_what_is_under_the_box_in_plain_words(self):
         text, source = captions.caption_for(
-            {"category": "nudity", "decision": "black_box", "label": "FEMALE_BREAST_EXPOSED"})
-        self.assertEqual(text, "Bare chest covered")
+            {"category": "nudity", "decision": "blackout", "label": "FEMALE_BREAST_EXPOSED"})
+        self.assertEqual(text, "Bare chest — picture blacked out")
+        muted, _ = captions.caption_for(
+            {"category": "nudity", "decision": "blackout+mute", "label": "FEMALE_BREAST_EXPOSED"})
+        self.assertEqual(muted, "Bare chest — picture blacked out, sound muted")
         self.assertEqual(source, "composed")
 
     def test_a_blackout_says_the_picture_went(self):
@@ -56,7 +59,7 @@ class TextSourceTests(unittest.TestCase):
 
     def test_the_people_count_comes_from_moments_sharing_the_shot(self):
         text, _s = captions.caption_for(
-            {"category": "nudity", "decision": "black_box", "label": "FEMALE_BREAST_EXPOSED"},
+            {"category": "nudity", "decision": "blackout", "label": "FEMALE_BREAST_EXPOSED"},
             peers_in_shot=2)
         self.assertTrue(text.startswith("Two people,"))
 
@@ -71,7 +74,7 @@ class TextSourceTests(unittest.TestCase):
     def test_no_label_name_ever_reaches_the_screen(self):
         """A viewer is not reading FEMALE_BREAST_EXPOSED."""
         for label in ("FEMALE_BREAST_EXPOSED", "BUTTOCKS_EXPOSED", "MALE_GENITALIA_EXPOSED"):
-            text, _s = captions.caption_for({"category": "nudity", "decision": "black_box",
+            text, _s = captions.caption_for({"category": "nudity", "decision": "blackout",
                                              "label": label})
             self.assertNotIn("_", text)
             self.assertEqual(text, text.replace(label, ""))
@@ -86,13 +89,13 @@ class TextSourceTests(unittest.TestCase):
 
     def test_a_written_caption_still_wins(self):
         text, source = captions.caption_for(
-            {"category": "nudity", "decision": "black_box", "label": "FEMALE_BREAST_EXPOSED",
+            {"category": "nudity", "decision": "blackout", "label": "FEMALE_BREAST_EXPOSED",
              "caption": "Hank finds the letter"})
         self.assertEqual(source, "written")
         self.assertEqual(text, "Hank finds the letter")
 
     def test_an_empty_written_caption_falls_back(self):
-        text, source = captions.caption_for({"category": "nudity", "decision": "black_box",
+        text, source = captions.caption_for({"category": "nudity", "decision": "blackout",
                                              "label": "FEMALE_BREAST_EXPOSED", "caption": "   "})
         self.assertEqual(source, "composed")
 
@@ -159,7 +162,7 @@ class ChainTests(unittest.TestCase):
         self.assertEqual(captions.build_text_chain(2, None, 2160), "")
 
     def test_commands_set_everything_the_caption_needs_at_once(self):
-        cmds = captions.commands_for(0, {"category": "nudity", "decision": "black_box"},
+        cmds = captions.commands_for(0, {"category": "nudity", "decision": "blackout"},
                                      (100, 200, 800, 300), 2160)
         keys = [k for k, _v in cmds]
         self.assertIn("drawtext@t0 text", keys)
@@ -170,7 +173,7 @@ class ChainTests(unittest.TestCase):
         """The centring expression contains a comma, which is sendcmd's own command separator. The
         graph failed to initialise with "No command specified in interval #0, command #8" — a long
         way from naming a comma."""
-        cmds = dict(captions.commands_for(0, {"category": "nudity", "decision": "black_box",
+        cmds = dict(captions.commands_for(0, {"category": "nudity", "decision": "blackout",
                                               "label": "FEMALE_BREAST_EXPOSED"},
                                           (100, 200, 800, 300), 2160))
         x = cmds["drawtext@t0 x"]
@@ -190,12 +193,12 @@ class CharacterTests(unittest.TestCase):
     against a film's own Plex cast and 0.139 against a foreign cast, 84% of faces clearing both the
     floor and the margin."""
 
-    M = {"category": "nudity", "decision": "black_box", "label": "FEMALE_BREAST_EXPOSED"}
+    M = {"category": "nudity", "decision": "blackout", "label": "FEMALE_BREAST_EXPOSED"}
 
     def test_the_character_leads_the_caption(self):
         text, _s = captions.caption_for(self.M, character="Lucy Whitmore")
         self.assertTrue(text.startswith("Lucy Whitmore — "))
-        self.assertIn("bare chest covered", text)
+        self.assertIn("bare chest, picture blacked out", text)
 
     def test_naming_somebody_replaces_counting_them(self):
         """"Two people, Lucy Whitmore, bare chest covered" is worse English than either alone, and
@@ -247,7 +250,7 @@ class FontSizeIsBuildTimeOnlyTests(unittest.TestCase):
     addressable, which is exactly how it came to be commanded."""
 
     def test_commands_for_never_emits_a_fontsize(self):
-        mom = {"category": "nudity", "label": "FEMALE_BREAST_EXPOSED", "decision": "black_box",
+        mom = {"category": "nudity", "label": "FEMALE_BREAST_EXPOSED", "decision": "blackout",
                "severity": 4}
         pairs = captions.commands_for(0, mom, (10, 10, 200, 120), 360)
         self.assertTrue(pairs)

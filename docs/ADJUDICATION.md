@@ -65,9 +65,8 @@ stop. Pressing Submit is Adam's.
 
 | Decision | What happens |
 |---|---|
-| `black_box` | A tracked opaque rectangle covers the detected region for the moment's span. The shot plays normally around it. **This is the right answer for real nudity.** |
-| `blackout` | The whole frame goes black for the span. For a region that cannot be localised, or one so large that a box would cover most of the frame anyway. |
-| `skip` | The span is cut out of the film. The most destructive option — the story loses it. Reserve it for something that cannot be covered or muted, and prefer `blackout`. |
+| `blackout` | The whole screen goes black for the span and the sound keeps playing. **For a moment somebody speaks during:** the picture goes, the lines stay. |
+| `blackout+mute` | The whole screen goes black AND every speaker is silenced for the span. For a moment nobody speaks during, and for one whose SOUND is the problem (a caption says `[moans]`). The card opens with whichever of the two its subtitles call for (`dialogue` on the card says why); keep that unless you can see it is wrong. There is no partial cover and nothing is ever cut out of the film (Adam, 2026-12-27). |
 | `mute` | Audio is silenced across the span, per speaker where the mix allows. **Language moments only.** |
 | `bleep` | Audio is replaced with a tone across the span. Language only. |
 | `doesnt_count` | Not a finding. The film is untouched here. What a false positive gets. |
@@ -78,8 +77,8 @@ names what the category does accept. This is not pedantry: a `mute` written onto
 silenced 16.7 seconds of dialogue and left the nudity fully visible, while every automated gate
 reported the film ready to ship. Every moment row carries `allowed_decisions`; use it.
 
-Nudity, violence and sexual moments take `black_box`, `blackout`, `skip`, `doesnt_count`.
-Language moments take `mute`, `bleep`, `skip`, `doesnt_count`.
+Nudity, violence and sexual moments take `blackout`, `blackout+mute`, `doesnt_count`.
+Language moments take `mute`, `bleep`, `doesnt_count`.
 
 ## When to answer `unsure`
 
@@ -258,8 +257,8 @@ reporting nothing pending. How:
 2. A row `covered: false` in language, nudity or violence is a gap: a region VidAngel saw that the
    scan did not. Fill each with `add_span` at the row's `local_start`..`local_end`, the row's
    category and leaf, and a decision the category accepts (language: `mute` unless the word list
-   says otherwise; nudity or violence: `black_box`, unless the region is unlocalisable or nearly
-   frame-wide, then `blackout`). The reason must name the tag — "VidAngel nudity 'Rear',
+   says otherwise; nudity or violence: what the card opens with — `blackout` where somebody speaks
+   during it, `blackout+mute` where nobody does). The reason must name the tag — "VidAngel nudity 'Rear',
    12:03–12:08, no local moment there" — because `add_span` refuses a span without one.
 3. Timeline rows are RAW spans: no padding, unlike the moments the seed step creates. Widen a span
    slightly when you are not sure it fully covers the region — an oversized box was designed for

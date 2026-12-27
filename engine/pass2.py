@@ -40,13 +40,11 @@ import sys
 import time
 
 import batch
-import bodymask
 import cancel
 import channels
 import cutlist
 import maskqc
 import masks
-import pairing
 import probe
 import progress
 import procs
@@ -55,7 +53,6 @@ import segmap
 import shots as shots_mod
 import sidecars
 import timing
-import tracks as tracks_mod
 import versions
 
 SCRATCH = os.path.expanduser("~/expurgate-scratch")
@@ -67,7 +64,12 @@ SCRATCH = os.path.expanduser("~/expurgate-scratch")
 # actually proven to direct-play is this one.
 VIDEO_CAP_MBPS = versions.DV_STREAM_CEILING_MBPS - versions.TRUEHD_HEADROOM_MBPS
 
-MASK_DECISIONS = ("black_box", "blackout")
+# THE WHOLE SCREEN, AND NOTHING SMALLER (user-dictated 2026-12-27: "get rid of any selective
+# 'black out' settings ... it should just be muted fully and blacked out, or just blacked out").
+# Both decisions black the full picture for the moment's span; the second also silences every
+# speaker. Neither removes a frame.
+MASK_DECISIONS = ("blackout", "blackout+mute")
+FULL_MUTE_DECISIONS = ("blackout+mute",)
 MUTE_DECISIONS = ("mute", "bleep")
 
 
@@ -105,31 +107,20 @@ def approved_mutes(sm):
                   key=lambda m: int(m["start_frame"]))
 
 
-def paired_mute_spans(sm, tracks, rate):
-    """PURE. ([pseudo-moments], [notes]) — the mutes that an approved mask earned.
+def full_mute_moments(sm):
+    """PURE. The picture moments decided "black screen AND muted", in frame order.
 
-    Returned as moment-shaped dicts so they merge with the language mutes through the one span
-    builder rather than a second path: two ways to turn a decision into a silence is two places for
-    them to disagree, and the audio gate would catch neither.
-
-    The category stays `language` on the pseudo-moment for the same reason. approved_mutes refuses a
-    mute on a nudity moment — that guard exists because a `mute` written onto one silenced 16.7
-    seconds of dialogue while the nudity stayed visible — and these spans have already passed
-    pairing's own, stricter test."""
-    by_id = {t.get("id") or t.get("moment"): t for t in tracks or []}
-    out, notes = [], []
-    for m in approved_visual(sm):
-        track = by_id.get(m.get("id"))
-        if not track:
-            continue
-        spans, why = pairing.paired_mutes(m, track, rate)
-        for a, b in spans:
-            out.append({"category": "language", "label": "paired", "decision": "mute",
-                        "start_frame": int(a), "end_frame": int(b),
-                        "paired_with": m.get("id")})
-        if spans:
-            notes.append("%s: %s" % (m.get("id"), why))
-    return out, notes
+    Returned as moment-shaped dicts so they become spans through the one span builder
+    (mute_spans) rather than a second path. These are FULL mutes — every speaker, not just the
+    dialogue channel a spoken word takes — because the sound here is the moment itself (a caption
+    said "[moans]", or nobody speaks and nothing said is lost): dialogue.py makes that call from
+    the film's subtitles, and it is the ONLY thing that mutes a picture moment. The older
+    pairing rule (a mask "earning" event mutes from an audio classifier) is no longer consulted:
+    a moment decided plain `blackout` keeps all of its sound, as its decision says."""
+    return [{"category": "language", "label": "blackout", "decision": "mute",
+             "start_frame": int(m["start_frame"]), "end_frame": int(m["end_frame"]),
+             "paired_with": m.get("id")}
+            for m in approved_visual(sm) if m.get("decision") in FULL_MUTE_DECISIONS]
 
 
 def mute_spans(moments, rate):
@@ -205,123 +196,26 @@ def cut_mute_spans(moments, kept, total_frames, rate):
     return out
 
 
-def samples_for(moment, detections=None):
-    """PURE. [(frame, [box, ...])] — the boxes belonging to THIS moment, grouped by frame.
+def track_for(moment, rate=None, stride=None):
+    """PURE. One approved picture moment -> the WHOLE SCREEN for its span.
 
-    Read from the moment's own `observations`, which Pass 1 recorded per track. Association is NOT
-    re-derived here, and that is the whole point.
-
-    live-caught 2026-09-23: this function used to select by label and span. Two subjects in one shot
-    produce two moments carrying the SAME label over the SAME frames, so every box went to both
-    moments and their union spanned the full frame width — two people a room apart came out masked
-    as one 3840-pixel band. Nothing failed: the boxes were plausible, the count was right, and the
-    area stayed under the blackout-escalation threshold. Association belongs to the pass that saw
-    the detections arrive in order, and it belongs in the file.
-
-    `detections` is accepted and ignored so older callers keep working; a map without observations
-    falls back to its coarse box in track_for rather than to a re-derivation."""
-    lo, hi = int(moment["start_frame"]), int(moment["end_frame"])
-    by_frame = {}
-    for row in moment.get("observations") or []:
-        frame = int(row[0])
-        if not (lo <= frame < hi):
-            continue
-        by_frame.setdefault(frame, []).append((float(row[1]), float(row[2]),
-                                               float(row[3]), float(row[4])))
-    return sorted(by_frame.items())
+    There is no partial cover (user-dictated 2026-12-27): no tracked rectangle, no body cover,
+    and no face holes cut out of the black — "screen must be fully blacked out". The track keeps
+    the shape the mask builder and the pixel gate already read (`escalated_to_blackout` is the
+    one key masks.commands_for looks at), so a full-screen moment renders and is verified by the
+    path that has always handled blackouts. `rate`/`stride` are accepted and unused: every
+    caller still passes them."""
+    return {"id": moment.get("id"), "label": moment.get("label"),
+            "start_frame": int(moment["start_frame"]), "end_frame": int(moment["end_frame"]),
+            "keyframes": [], "escalated_to_blackout": True,
+            "escalation_reason": "the whole screen"}
 
 
-def body_samples_for(moment, samples):
-    """PURE. Per sampled frame, the cover the BODY needs: the person box the detection belongs to
-    (padded by bodymask.BODY_PAD), or — where no person box held it — the detection's own box padded
-    as it always was. Already padded, so the track is built with pad_fraction 0."""
-    bodies = {}
-    for row in moment.get("bodies") or []:
-        bodies.setdefault(int(row[0]), []).append(tuple(float(v) for v in row[1:5]))
-    out = []
-    for frame, boxes in samples:
-        if frame in bodies:
-            out.append((frame, [tracks_mod.pad(b, bodymask.BODY_PAD) for b in bodies[frame]]))
-        else:
-            out.append((frame, [tracks_mod.pad(b) for b in boxes]))
-    return out
-
-
-def _with_faces(track, moment, stride):
-    """The track with its face cut-outs, for a nudity moment that saw faces (bodymask)."""
-    faces = moment.get("faces") or []
-    if faces and moment.get("category") == "nudity":
-        track["holes"] = bodymask.hole_tracks(faces, track["start_frame"], track["end_frame"], stride)
-    return track
-
-
-def track_for(moment, rate, stride):
-    """One moment -> one mask track, with the blackout fallback where localisation is not real.
-
-    A `blackout` decision is honoured directly. A `black_box` with no detections in its span has
-    nothing to track: it falls back to its coarse box if it has one, and to a full-frame blackout if
-    it does not — never to a guessed rectangle, which is the one outcome the spec rules out.
-
-    WHOLE BODY, FACE CUT OUT, DETECTION ON TOP (user-dictated 2026-10-06). A nudity moment that
-    knows its bodies is covered by them; every face it saw is cut out of that cover (and out of a
-    blackout), and out of the detected parts' 35% padding too; and each detected part's CORE is
-    painted over the result, so a face hole never uncovers the nudity itself. A body is allowed to be large: the area rule
-    that turns a big box into a blackout was written for part boxes, and applying it to a whole
-    person would black out the room around every close-up."""
-    if moment.get("decision") == "blackout":
-        return _with_faces({"id": moment.get("id"), "label": moment.get("label"),
-                            "start_frame": int(moment["start_frame"]),
-                            "end_frame": int(moment["end_frame"]),
-                            "keyframes": [], "escalated_to_blackout": True,
-                            "escalation_reason": "blacked out in review"}, moment, stride)
-    samples = samples_for(moment)
-    if not samples:
-        coarse = moment.get("coarse_boxes") or []
-        if not coarse:
-            return _with_faces({"id": moment.get("id"), "label": moment.get("label"),
-                                "start_frame": int(moment["start_frame"]),
-                                "end_frame": int(moment["end_frame"]),
-                                "keyframes": [], "escalated_to_blackout": True,
-                                "escalation_reason": "approved for a box but nothing was localised "
-                                                     "in its span"}, moment, stride)
-        samples = [(int(moment.get("peak_frame", moment["start_frame"])),
-                    [tuple(coarse[0])])]
-    part = tracks_mod.build_track(moment, samples, rate, stride)
-    if not (moment.get("bodies") or moment.get("faces")) or moment.get("category") != "nudity":
-        return part
-    track = tracks_mod.build_track(moment, body_samples_for(moment, samples), rate, stride,
-                                   pad_fraction=0.0, area_limit=float("inf"))
-    # The detection in two layers (bodymask): its padded box, cut by faces like the body, and its
-    # core, painted over everything — the nudity itself outranks a face; its padding does not.
-    core = tracks_mod.build_track(moment, samples, rate, stride, pad_fraction=bodymask.CORE_PAD)
-    track["parts"] = [] if part.get("escalated_to_blackout") else [
-        {"start_frame": part["start_frame"], "end_frame": part["end_frame"],
-         "keyframes": part["keyframes"]}]
-    track["cores"] = [] if core.get("escalated_to_blackout") else [
-        {"start_frame": core["start_frame"], "end_frame": core["end_frame"],
-         "keyframes": core["keyframes"]}]
-    if part.get("escalated_to_blackout"):
-        # The parts themselves would not track (unstable or huge): the whole picture goes, faces
-        # still cut out.
-        track["escalated_to_blackout"] = True
-        track["escalation_reason"] = part.get("escalation_reason")
-    return _with_faces(track, moment, stride)
-
-
-def build_tracks(sm, stride):
-    """PURE-ish. Every approved visual moment's track, with manual keyframe edits preserved.
-
-    A track already stored on the moment with `manual: true` keyframes is NOT rebuilt — Adam's
-    edits are the one thing in this pipeline that cannot be re-derived."""
-    rate = sm["media"]["rate"]
-    out = []
-    for m in approved_visual(sm):
-        existing = m.get("tracks")
-        if existing and any(k.get("manual") for k in (existing.get("keyframes") or [])):
-            out.append(existing)
-            continue
-        out.append(track_for(m, rate, stride))
-    return out
+def build_tracks(sm, stride=None):
+    """PURE. Every approved picture moment's full-screen track, in frame order. A hand-edited
+    box stored on a moment by an older review is NOT honoured: there are no boxes any more."""
+    rate = (sm.get("media") or {}).get("rate")
+    return [track_for(m, rate, stride) for m in approved_visual(sm)]
 
 
 def decisions_digest(sm):
@@ -331,37 +225,17 @@ def decisions_digest(sm):
     threshold changes all three without changing a single approved mask, and a digest that moved
     would throw away hours of finished segments for nothing.
 
-    It must INCLUDE the geometry, and it did not. Found 2026-09-23: moment ids are positional and
-    spans come from shot bounds, so re-scanning a film at a different inference resolution — or
-    cropdetect resolving a different active area — left id, category, decision, start_frame and
-    end_frame byte-identical while every observation moved. The digest did not budge, resume
-    reported the segment directory reusable, and segments already on disk kept masks built from the
-    OLD boxes while the rest were built from the new ones. The concat frame count was right, the RPU
-    count was right, the ship gate passed. That is exactly the file this module's own docstring says
-    the manifest exists to prevent: "correct for 90 minutes and wrong for ten".
-
-    Observations and coarse boxes are already rounded to 5 dp upstream, so they are stable strings
-    rather than float repr."""
+    Since 2026-12-27 a mask is the WHOLE SCREEN for its moment's span, so the span and the
+    decision are all the geometry there is. The boxes, bodies, faces and hand-drawn keyframes
+    this used to fold in (found 2026-09-23: a re-scan moved every box while the digest stood
+    still, and old segments kept old masks) no longer reach a pixel, and keeping them here
+    would re-encode a film because a detector moved a rectangle nobody paints."""
     parts = []
     for m in sorted(sm.get("moments") or [], key=lambda x: str(x.get("id"))):
         if m.get("decision", "pending") == "pending":
             continue
         parts.append("%s|%s|%s|%d|%d" % (m.get("id"), m.get("category"), m.get("decision"),
                                          int(m["start_frame"]), int(m["end_frame"])))
-        for row in m.get("observations") or []:
-            parts.append("  o|" + "|".join(str(v) for v in row))
-        for row in m.get("bodies") or []:
-            parts.append("  b|" + "|".join(str(v) for v in row))
-        for row in m.get("faces") or []:
-            parts.append("  f|" + "|".join(str(v) for v in row))
-        for box in m.get("coarse_boxes") or []:
-            parts.append("  c|" + "|".join(str(v) for v in box))
-        for k in (m.get("tracks") or {}).get("keyframes") or []:
-            # Manual keyframes are Adam's edits; the rest are derived from the observations above,
-            # which are already in the digest.
-            if k.get("manual"):
-                parts.append("  k|%s|%s|%s|%s|%s" % (k.get("frame"), k.get("x"), k.get("y"),
-                                                     k.get("w"), k.get("h")))
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
@@ -972,21 +846,14 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     aidx = probe.pick_english_audio(probe.audio_streams(j))
     audio_path = None
     if aidx is not None:
-        # LANGUAGE MUTES, PLUS THE ONES A MASK EARNED. Adam asked for both halves and only the first
-        # was wired: "pair audio and video in such a way that it can mute things that are happening
-        # that are also blocked out, that way it won't mute every gun shot, only ones that cause
-        # visual harm" — and, in the same breath, "don't mute anything based purely on audio that's
-        # not a language thing". engine/pairing.py implements exactly that rule and nothing in the
-        # renderer called it, so a covered sex scene shipped with its sound intact.
-        #
-        # pairing.eligible is what keeps the second half honest: a mute is only ever earned by an
-        # APPROVED MASK over most of the picture (or a sex scene, where the sound is the scene), so
-        # no sound is ever silenced on the strength of the audio alone.
-        paired, pair_notes = paired_mute_spans(sm, track_list, rate)
-        if pair_notes:
-            report["paired_mutes"] = pair_notes
-            _say("audio: %d mute(s) earned by a mask — %s"
-                 % (len(paired), "; ".join(pair_notes[:3])))
+        # LANGUAGE MUTES take the dialogue speaker; a picture moment decided "black screen and
+        # muted" takes EVERY speaker for its span (full_mute_moments). Nothing else mutes.
+        full = mute_spans(full_mute_moments(sm), rate)
+        if full:
+            report["full_mutes"] = {"spans": len(full),
+                                    "seconds": round(sum(h - l for l, h in full), 2)}
+            _say("audio: %d blacked-out moment(s) muted whole, %.1fs"
+                 % (len(full), sum(h - l for l, h in full)))
 
         if is_cut:
             # V3 cut-mode audio. TWO differences from the copy-mode branch below, both
@@ -1000,11 +867,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             # boundary never needs clipping per piece. Output is a container mkv: one
             # elementary stream cannot hold several tracks.
             #
-            # LIMITATION (docs/VIDANGEL.md): paired_mute_spans is still keyed on
-            # approved_visual, so a "cut+mask" moment earns NO paired mutes — its frames
-            # are gone anyway, but a mask that was partially removed shrinks the picture
-            # without muting the sound that caused it. Recorded; revisit with V4 review UI.
-            spans = cut_mute_spans(approved_mutes(sm) + paired, kept, total_frames, rate)
+            spans = cut_mute_spans(approved_mutes(sm), kept, total_frames, rate)
             report["audio_channels"] = {
                 "layout": None, "muted": [], "isolated": False,
                 "note": "cut mode carries all %d track(s) and mutes them whole — "
@@ -1016,7 +879,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                 versions.FFMPEG, source, list(range(len(_astreams))), kept, rate, spans,
                 audio_path), abort=abort)
         else:
-            spans = mute_spans(approved_mutes(sm) + paired, rate)
+            spans = mute_spans(approved_mutes(sm), rate)
             # PER SPEAKER, which is what Adam asked for and what the renderer was not doing: "all mutes
             # should be speaker based, no mute should mute every single speaker, just the source that
             # the sound comes from". build_audio_command has supported channel_mutes since the day it
@@ -1043,7 +906,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             r = procs.run_capture(render.build_audio_command(versions.FFMPEG, source, aidx, spans,
                                                             audio_path, rate, layout=layout,
                                                             channel_mutes=channel_mutes,
-                                                            source_channels=nch), abort=abort)
+                                                            source_channels=nch,
+                                                            full_mutes=full), abort=abort)
         if r.aborted:
             return None, {"error": cancel.REASON, "cancelled": True}
         if r.returncode != 0:
@@ -1068,10 +932,13 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                                       "does not cover" if short else "runs past the end of")}
         report["stages"]["audio"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
                                      "mutes": len(spans),
+                                     "full_mutes": len(full),
                                      "duration_s": round(got, 3),
-                                     "muted_seconds": round(sum(h - l for l, h in spans), 2)}
-        _say("audio: E-AC3 640k with %d mute(s), %.1fs silenced, in %.0fs" %
-             (len(spans), sum(h - l for l, h in spans), time.time() - t0))
+                                     "muted_seconds": round(sum(h - l for l, h in spans), 2),
+                                     "full_muted_seconds": round(sum(h - l for l, h in full), 2)}
+        _say("audio: E-AC3 640k with %d word mute(s) (%.1fs) and %d full mute(s) (%.1fs), in %.0fs"
+             % (len(spans), sum(h - l for l, h in spans), len(full),
+                sum(h - l for l, h in full), time.time() - t0))
     else:
         _say("audio: source has no audio track")
 

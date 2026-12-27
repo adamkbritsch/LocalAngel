@@ -79,7 +79,7 @@ class VerdictTests(unittest.TestCase):
     def test_a_mask_label_still_masks(self):
         self.assertTrue(nudity_labels.masked_at("FEMALE_BREAST_EXPOSED", "PG", CAL))
         self.assertEqual(nudity_labels.suggested_decision("FEMALE_BREAST_EXPOSED", "PG", CAL),
-                         "black_box")
+                         "blackout")
 
     def test_the_calibrated_floor_replaces_the_built_in_one(self):
         self.assertEqual(nudity_labels.score_floor("FEMALE_BREAST_EXPOSED", CAL), 0.60)
@@ -232,7 +232,7 @@ class ProfileDecisionsAreNotCarriedTests(unittest.TestCase):
     def test_a_human_decision_is_still_carried(self):
         import segmap
         old = [segmap.new_moment("m0", "nudity", "FEMALE_BREAST_EXPOSED", 0, 100, 0, severity=4)]
-        old[0]["decision"] = "black_box"
+        old[0]["decision"] = "blackout"
         old[0]["decision_source"] = "me"
         new = [segmap.new_moment("m0", "nudity", "FEMALE_BREAST_EXPOSED", 0, 100, 0, severity=4)]
         out, carried, _ = segmap.carry_decisions(old, new)
@@ -313,7 +313,7 @@ class RecallFirstPostureTests(unittest.TestCase):
         adjudicator a pre-filled no on a moment that is real 43% of the time (BUTTOCKS_EXPOSED, 43 true
         of 100 judged), and a bulk accept or a skim then drops it with no trace."""
         self.assertEqual(nudity_labels.suggested_decision("BUTTOCKS_EXPOSED", "PG", RECALL_CAL),
-                         "black_box")
+                         "blackout")
         self.assertEqual(nudity_labels.suggested_decision("BUTTOCKS_EXPOSED", "PG", CAL),
                          "doesnt_count")
 
@@ -324,7 +324,7 @@ class RecallFirstPostureTests(unittest.TestCase):
         self.assertEqual(nudity_labels.suggested_decision("FEMALE_BREAST_COVERED", "PG", RECALL_CAL),
                          "doesnt_count")
         self.assertEqual(nudity_labels.suggested_decision("FEMALE_BREAST_COVERED", "G", RECALL_CAL),
-                         "black_box")
+                         "blackout")
 
     def test_the_moment_still_gates_pass_2(self):
         """Opening covered is a suggestion, not a decision: `decision` stays pending so Submit is

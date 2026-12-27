@@ -185,7 +185,7 @@ def build_x265_command(x265, rpu, out_hevc, cap_mbps, master_display=None, max_c
 
 def build_audio_command(ffmpeg, src, audio_index, mute_spans, out_path, rate,
                         bitrate=AUDIO_BITRATE, layout=None, channel_mutes=None,
-                        source_channels=None):
+                        source_channels=None, full_mutes=None):
     """PURE. The one filtered audio track: E-AC3, with the approved mutes applied PER SPEAKER.
 
     A mute changes PCM samples, so the track must be decoded and re-encoded — Atmos survives no
@@ -199,20 +199,31 @@ def build_audio_command(ffmpeg, src, audio_index, mute_spans, out_path, rate,
     precedence; `mute_spans` remains as the whole-track fallback for a layout where no speaker can be
     isolated, and for callers that have not been taught about channels yet.
 
+    `full_mutes` are spans where EVERY speaker goes silent (user-dictated 2026-12-27: a picture
+    moment is "muted fully and blacked out, or just blacked out"). They are applied to the whole
+    mix AFTER the per-speaker gates, on the shipping layout, so the two never have to agree
+    about channels: a word mute takes the dialogue speaker, a full mute takes all of them.
+
     Mutes are in SECONDS rather than frames, because audio has no frames; the caller converts from the
     frame-exact spans."""
     import channels as channels_mod
+    full = sorted((float(lo), float(hi)) for lo, hi in (full_mutes or []) if hi > lo)
+    whole = ["volume=enable='between(t,%.3f,%.3f)':volume=0" % (lo, hi) for lo, hi in full]
     af, fc = None, None
     if channel_mutes and layout:
         built = channels_mod.build_channel_mute_filter(layout, channel_mutes,
                                                        channels=source_channels,
-                                                       audio_index=audio_index)
+                                                       audio_index=audio_index,
+                                                       out_label="spk" if whole else "a")
         if built and built["filter"]:
             fc = built["filter"]
+            if whole:
+                fc += ";[spk]%s[a]" % ",".join(whole)
     if fc is None:
         parts = []
         for lo, hi in mute_spans or []:
             parts.append("volume=enable='between(t,%.3f,%.3f)':volume=0" % (lo, hi))
+        parts += whole
         af = ",".join(parts) if parts else "anull"
     cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
            "-i", src]

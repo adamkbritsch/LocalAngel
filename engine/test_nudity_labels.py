@@ -65,9 +65,9 @@ class TestTierBehaviour(unittest.TestCase):
             self.assertFalse(nl.masked_at("FACE_FEMALE", tier))
 
     def test_suggested_decision_follows_the_tier(self):
-        self.assertEqual(nl.suggested_decision("FEMALE_BREAST_EXPOSED", "PG"), "black_box")
+        self.assertEqual(nl.suggested_decision("FEMALE_BREAST_EXPOSED", "PG"), "blackout")
         self.assertEqual(nl.suggested_decision("FEMALE_BREAST_COVERED", "PG"), "doesnt_count")
-        self.assertEqual(nl.suggested_decision("FEMALE_BREAST_COVERED", "G"), "black_box")
+        self.assertEqual(nl.suggested_decision("FEMALE_BREAST_COVERED", "G"), "blackout")
 
     def test_unknown_tier_falls_back_rather_than_masking_nothing(self):
         self.assertTrue(nl.masked_at("FEMALE_BREAST_EXPOSED", "nonsense"))

@@ -55,7 +55,7 @@ CONCEPTS = {
 
 # What each tier does with a concept at its severity. Reuses nudity_labels.TIER_THRESHOLD so a tier
 # means one thing across the whole tool rather than two things that drift apart.
-DEFAULT_ACTION_LOCALISED = "black_box"
+DEFAULT_ACTION_LOCALISED = "blackout"   # no partial cover since 2026-12-27
 DEFAULT_ACTION_UNLOCALISED = "blackout"
 
 # A probe span has to persist to be believed. At 2 fps a single frame above threshold is noise;

@@ -54,15 +54,15 @@ class TestStateMachine(unittest.TestCase):
 class TestCarryDecisions(unittest.TestCase):
     def test_a_widened_moment_keeps_its_decision(self):
         """Lowering a threshold widens a moment. That is exactly when a decision must survive."""
-        old = [mom("m1", a=100, b=200, decision="black_box")]
+        old = [mom("m1", a=100, b=200, decision="blackout")]
         new = [mom("m1", a=90, b=240)]
         out, carried, dropped = segmap.carry_decisions(old, new)
-        self.assertEqual(out[0]["decision"], "black_box")
+        self.assertEqual(out[0]["decision"], "blackout")
         self.assertEqual((carried, dropped), (1, 0))
 
     def test_identity_ignores_frame_bounds_but_respects_label_and_shot(self):
         """A different label in the same shot is a DIFFERENT finding and must not inherit."""
-        old = [mom("m1", label="FEMALE_BREAST_EXPOSED", decision="black_box")]
+        old = [mom("m1", label="FEMALE_BREAST_EXPOSED", decision="blackout")]
         new = [mom("m2", label="BUTTOCKS_EXPOSED")]
         out, carried, dropped = segmap.carry_decisions(old, new)
         self.assertEqual(out[0]["decision"], "pending")
@@ -87,7 +87,7 @@ class TestCarryDecisions(unittest.TestCase):
 
     def test_barely_overlapping_moments_do_not_inherit(self):
         """If re-derivation moved a moment somewhere else in the shot, it is not the same finding."""
-        old = [mom("m1", a=100, b=200, decision="skip")]
+        old = [mom("m1", a=100, b=200, decision="blackout+mute")]
         new = [mom("m2", a=195, b=400)]
         out, carried, _ = segmap.carry_decisions(old, new, min_overlap=0.5)
         self.assertEqual(out[0]["decision"], "pending")
@@ -96,7 +96,7 @@ class TestCarryDecisions(unittest.TestCase):
     def test_reports_how_many_decisions_were_lost(self):
         """The number Adam cares about: how much of his review a config change just cost. A silent
         zero would let a tweak quietly discard an evening of work."""
-        old = [mom("a", a=100, b=200, decision="black_box"),
+        old = [mom("a", a=100, b=200, decision="blackout"),
                mom("b", a=500, b=600, shot=9, decision="blackout"),
                mom("c", a=900, b=950, shot=12, decision="doesnt_count")]
         new = [mom("a2", a=100, b=210)]
@@ -113,14 +113,14 @@ class TestCarryDecisions(unittest.TestCase):
     def test_one_old_decision_is_not_reused_for_two_new_moments(self):
         """A shot that splits into two moments must not have one decision cloned onto both — that
         would fabricate consent Adam never gave for the second."""
-        old = [mom("a", a=100, b=300, decision="black_box")]
+        old = [mom("a", a=100, b=300, decision="blackout")]
         new = [mom("x", a=100, b=200), mom("y", a=200, b=300)]
         out, carried, _ = segmap.carry_decisions(old, new)
         self.assertEqual(carried, 1)
-        self.assertEqual(sum(1 for m in out if m["decision"] == "black_box"), 1)
+        self.assertEqual(sum(1 for m in out if m["decision"] == "blackout"), 1)
 
     def test_does_not_mutate_the_inputs(self):
-        old = [mom("a", decision="black_box")]
+        old = [mom("a", decision="blackout")]
         new = [mom("a")]
         segmap.carry_decisions(old, new)
         self.assertEqual(new[0]["decision"], "pending")
@@ -164,7 +164,7 @@ class TestGating(unittest.TestCase):
 
     def test_all_decided_passes(self):
         m = segmap.new_map("f", "s.mkv", 1.0, "24/1", 1920, 1080)
-        m["moments"] = [mom("a", bucket="review", decision="black_box"),
+        m["moments"] = [mom("a", bucket="review", decision="blackout"),
                         mom("b", bucket="high_confidence", decision="doesnt_count")]
         self.assertTrue(segmap.ready_for_pass2(m)[0])
 
@@ -172,7 +172,7 @@ class TestGating(unittest.TestCase):
         """User-dictated 2026-10-06: the reviewer "goes through the entire transcript and checks for
         innuendos". Every moment can be decided while nobody has read the dialogue at all."""
         m = segmap.new_map("f", "s.mkv", 1.0, "24/1", 1920, 1080)
-        m["moments"] = [mom("a", bucket="review", decision="black_box")]
+        m["moments"] = [mom("a", bucket="review", decision="blackout")]
         m["needs_transcript_review"] = True
         ok, why = segmap.ready_for_pass2(m)
         self.assertFalse(ok)
@@ -188,12 +188,12 @@ class TestGating(unittest.TestCase):
 
     def test_a_map_from_before_the_rule_is_not_held_by_it(self):
         m = segmap.new_map("f", "s.mkv", 1.0, "24/1", 1920, 1080)
-        m["moments"] = [mom("a", bucket="review", decision="black_box")]
+        m["moments"] = [mom("a", bucket="review", decision="blackout")]
         self.assertTrue(segmap.ready_for_pass2(m)[0])
 
     def test_counts_by_bucket(self):
         m = segmap.new_map("f", "s.mkv", 1.0, "24/1", 1920, 1080)
-        m["moments"] = [mom("a", bucket="review", decision="black_box"),
+        m["moments"] = [mom("a", bucket="review", decision="blackout"),
                         mom("b", bucket="review"),
                         mom("c", bucket="low_confidence")]
         c = segmap.counts_by_bucket(m)
@@ -322,23 +322,47 @@ class GateSeverityTests(unittest.TestCase):
 
 
 class DecisionFitTests(unittest.TestCase):
-    def test_language_takes_mutes_not_boxes(self):
+    def test_language_takes_mutes_not_a_black_screen(self):
         self.assertTrue(segmap.decision_fits("language", "mute"))
         self.assertTrue(segmap.decision_fits("language", "bleep"))
-        self.assertFalse(segmap.decision_fits("language", "black_box"))
         self.assertFalse(segmap.decision_fits("language", "blackout"))
 
-    def test_visual_categories_take_boxes_not_mutes(self):
+    def test_a_picture_moment_is_blacked_out_with_or_without_its_sound_and_nothing_else(self):
+        """User-dictated 2026-12-27: "it should just be muted fully and blacked out, or just
+        blacked out". No tracked box, nothing cut out, and no `skip` (which rendered nothing)."""
         for cat in ("nudity", "violence", "sexual"):
-            self.assertTrue(segmap.decision_fits(cat, "black_box"))
-            self.assertTrue(segmap.decision_fits(cat, "blackout"))
-            self.assertFalse(segmap.decision_fits(cat, "mute"))
-            self.assertFalse(segmap.decision_fits(cat, "bleep"))
+            self.assertEqual(segmap.DECISIONS_FOR_CATEGORY[cat],
+                             ("blackout", "blackout+mute", "doesnt_count"))
+            for gone in ("black_box", "cut+mask", "cut", "skip", "mute", "bleep"):
+                self.assertFalse(segmap.decision_fits(cat, gone), gone)
 
-    def test_doesnt_count_and_skip_fit_everything(self):
+    def test_a_word_is_muted_never_cut_out(self):
+        for gone in ("cut", "skip", "blackout", "blackout+mute"):
+            self.assertFalse(segmap.decision_fits("language", gone), gone)
+
+    def test_doesnt_count_fits_everything(self):
         for cat in ("language", "nudity", "violence", "sexual"):
             self.assertTrue(segmap.decision_fits(cat, "doesnt_count"))
-            self.assertTrue(segmap.decision_fits(cat, "skip"))
+
+    def test_a_map_decided_before_the_rule_keeps_its_intent(self):
+        """A box becomes the whole screen; whatever REMOVED a moment becomes the black screen with
+        the sound off; a word that was cut out is muted. The thing is still hidden, and the gate
+        does not refuse last week's review for carrying a word that no longer exists."""
+        sm = {"moments": [{"category": "nudity", "decision": "black_box",
+                           "suggested_decision": "black_box"},
+                          {"category": "violence", "decision": "cut+mask"},
+                          {"category": "nudity", "decision": "skip"},
+                          {"category": "nudity", "decision": "cut"},
+                          {"category": "language", "decision": "cut"},
+                          {"category": "language", "decision": "mute"},
+                          {"category": "nudity", "decision": "pending"}, "junk"]}
+        self.assertEqual(segmap.modernise(sm), 6)
+        self.assertEqual([m["decision"] for m in sm["moments"][:7]],
+                         ["blackout", "blackout+mute", "blackout+mute", "blackout+mute", "mute",
+                          "mute", "pending"])
+        self.assertEqual(sm["moments"][0]["suggested_decision"], "blackout")
+        self.assertEqual(segmap.modernise(sm), 0)
+        self.assertEqual(segmap.modernise(None), 0)
 
     def test_pending_fits_nothing_because_it_is_the_absence_of_a_decision(self):
         for cat in ("language", "nudity"):
@@ -369,21 +393,21 @@ class IdentityAcrossAShotRederivationTests(unittest.TestCase):
         return m
 
     def test_a_decision_survives_a_shot_renumbering(self):
-        old = [self._m("m0", "FEMALE_BREAST_EXPOSED", 12163, 12363, 0, "black_box")]
+        old = [self._m("m0", "FEMALE_BREAST_EXPOSED", 12163, 12363, 0, "blackout")]
         new = [self._m("x0", "FEMALE_BREAST_EXPOSED", 12163, 12363, 144)]
         out, carried, dropped = segmap.carry_decisions(old, new)
         self.assertEqual((carried, dropped), (1, 0))
-        self.assertEqual(out[0]["decision"], "black_box")
+        self.assertEqual(out[0]["decision"], "blackout")
 
     def test_a_moment_that_moved_elsewhere_entirely_is_NOT_matched(self):
         """Overlap now does the work the shot index was pretending to do."""
-        old = [self._m("m0", "FEMALE_BREAST_EXPOSED", 0, 100, 0, "black_box")]
+        old = [self._m("m0", "FEMALE_BREAST_EXPOSED", 0, 100, 0, "blackout")]
         new = [self._m("x0", "FEMALE_BREAST_EXPOSED", 50000, 50100, 900)]
         _out, carried, dropped = segmap.carry_decisions(old, new)
         self.assertEqual((carried, dropped), (0, 1))
 
     def test_a_different_label_is_never_matched(self):
-        old = [self._m("m0", "FEMALE_BREAST_EXPOSED", 0, 100, 0, "black_box")]
+        old = [self._m("m0", "FEMALE_BREAST_EXPOSED", 0, 100, 0, "blackout")]
         new = [self._m("x0", "BUTTOCKS_EXPOSED", 0, 100, 0)]
         _out, carried, _d = segmap.carry_decisions(old, new)
         self.assertEqual(carried, 0)
@@ -392,10 +416,10 @@ class IdentityAcrossAShotRederivationTests(unittest.TestCase):
         """Two subjects carrying one label in one region: either answer describes the same finding,
         and a stable order beats whichever happened to be first in the list."""
         old = [self._m("far", "FEMALE_BREAST_EXPOSED", 0, 200, 7, "blackout"),
-               self._m("near", "FEMALE_BREAST_EXPOSED", 0, 200, 3, "black_box")]
+               self._m("near", "FEMALE_BREAST_EXPOSED", 0, 200, 3, "blackout")]
         new = [self._m("x", "FEMALE_BREAST_EXPOSED", 0, 200, 3)]
         out, _c, _d = segmap.carry_decisions(old, new)
-        self.assertEqual(out[0]["decision"], "black_box")
+        self.assertEqual(out[0]["decision"], "blackout")
 
 
 class CarryAssetsTests(unittest.TestCase):

@@ -147,8 +147,8 @@ def describe(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1, char
 
     if decision == "blackout":
         line = "%s — picture blacked out" % subject
-    elif decision == "black_box":
-        line = "%s covered" % subject
+    elif decision == "blackout+mute":
+        line = "%s — picture blacked out, sound muted" % subject
     else:
         line = subject
 

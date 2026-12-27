@@ -25,7 +25,7 @@ def keyframe(frame, box):
             "interpolated": False, "manual": False}
 
 
-def moment(mid="m1", a=100, b=200, decision="black_box", box=(0.3, 0.3, 0.2, 0.2),
+def moment(mid="m1", a=100, b=200, decision="blackout", box=(0.3, 0.3, 0.2, 0.2),
            keys=None, escalate=False, with_track=True):
     m = {"id": mid, "category": "nudity", "label": "FEMALE_BREAST_EXPOSED",
          "start_frame": a, "end_frame": b, "shot_id": 0, "severity": 4,
@@ -903,7 +903,7 @@ class BlackoutFlagTests(unittest.TestCase):
     def test_the_track_flag_alone_still_means_the_whole_picture(self):
         """The other direction: masks.commands_for paints w=0:h=0 for an escalated track whatever
         the decision string says."""
-        p = maskqc.sample_plan([moment(mid="m1", a=100, b=148, decision="black_box",
+        p = maskqc.sample_plan([moment(mid="m1", a=100, b=148, decision="blackout",
                                        escalate=True)], 5, RATE)
         self.assertTrue(all(r["box"] == (0.0, 0.0, 1.0, 1.0) for r in p if r["box"]))
 
@@ -1039,7 +1039,7 @@ class RasterisedEdgeTests(unittest.TestCase):
     render that was exactly what the reviewer approved, and `pass2` answered the failure by
     unlinking the finished film.
 
-    The film here is the reviewer's: four concurrent black_box moments at 3840x2160. m1's
+    The film here is the reviewer's: four concurrent blackout moments at 3840x2160. m1's
     control_right lands at (0.56435, 0.53646), 0.0001 inside m3's normalised bottom edge of
     0.53656 — and on pixel row 1159, where m3 paints rows 766..1158. A real ffmpeg encode reads
     (446, 512, 512) there; PaintedSpanTests pins that against a lossless one."""
@@ -1345,7 +1345,7 @@ class BodyCoverQCTests(unittest.TestCase):
                  "holes": [{"start_frame": 0, "end_frame": 48,
                             "keyframes": [{"frame": 0, "x": 0.35, "y": 0.1, "w": 0.1, "h": 0.12}]}],
                  "cores": cores or []}
-        return {"id": "m1", "decision": "black_box", "start_frame": 0, "end_frame": 48,
+        return {"id": "m1", "decision": "blackout", "start_frame": 0, "end_frame": 48,
                 "tracks": track}
 
     def test_a_face_hole_is_probed_expecting_the_face(self):

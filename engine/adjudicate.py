@@ -451,11 +451,11 @@ def post(path, body, base=None, timeout=10.0, opener=None):
 
 
 DECISION_HELP = {
-    "black_box": "cover the detected region with a tracked opaque rectangle; the rest of the shot "
-                 "plays normally. The default for real nudity.",
-    "blackout": "black the WHOLE frame for the moment's span. For a region that cannot be localised, "
-                "or one so large a box would cover most of the frame anyway.",
-    "skip": "cut the span out of the film entirely. The most destructive option; the story loses it.",
+    "blackout": "black the WHOLE screen for the moment's span and keep the sound. For a moment "
+                "somebody SPEAKS during: the picture goes, the lines stay.",
+    "blackout+mute": "black the whole screen AND silence every speaker for the span. For a moment "
+                     "nobody speaks during, and for one whose SOUND is the problem (a caption "
+                     "says [moans]). Nothing is ever cut out of the film.",
     "mute": "silence the audio across the span, per speaker where the mix allows. Language only.",
     "bleep": "replace the audio across the span with a tone. Language only.",
     "doesnt_count": "this is not a finding — leave the film untouched here. What a false positive "

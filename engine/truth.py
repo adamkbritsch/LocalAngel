@@ -167,7 +167,10 @@ def frame_overlap(a0, a1, b0, b1):
 
 # ---- import from a reviewed map --------------------------------------------------------------
 
-REVIEW_COUNTS = ("black_box", "blackout", "mute", "bleep", "skip")
+# Maps reviewed before 2026-12-27 carry the retired names (a box, a cut, a skip); they are read
+# here as they were written, so those still count as "this was real".
+REVIEW_COUNTS = ("blackout", "blackout+mute", "mute", "bleep",
+                 "black_box", "cut", "cut+mask", "skip")
 
 
 def from_segmap(sm, rid_prefix="r"):

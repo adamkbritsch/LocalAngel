@@ -57,7 +57,7 @@ def a_map(tmp, moments=None, tier="PG"):
 def _nudity(mid="m0", label="FEMALE_BREAST_EXPOSED", bucket="review", severity=4, conf=0.51,
             decision="pending"):
     m = segmap.new_moment(mid, "nudity", label, 100, 300, 0, severity=severity, confidence=conf,
-                          bucket=bucket, coarse_boxes=[[0.4, 0.3, 0.1, 0.2]], suggested="black_box")
+                          bucket=bucket, coarse_boxes=[[0.4, 0.3, 0.1, 0.2]], suggested="blackout")
     m["decision"] = decision
     m["observations"] = [[100, 0.4, 0.3, 0.1, 0.2], [112, 0.41, 0.3, 0.1, 0.2]]
     m["shot_extended"] = True
@@ -169,8 +169,8 @@ class MomentRowTests(unittest.TestCase):
         nudity = adjudicate.moment_row(self.sm, self.sm["moments"][0])
         language = adjudicate.moment_row(self.sm, self.sm["moments"][1])
         self.assertNotIn("mute", nudity["allowed_decisions"])
-        self.assertIn("black_box", nudity["allowed_decisions"])
-        self.assertNotIn("black_box", language["allowed_decisions"])
+        self.assertIn("blackout", nudity["allowed_decisions"])
+        self.assertNotIn("blackout", language["allowed_decisions"])
         self.assertIn("mute", language["allowed_decisions"])
 
     def test_it_says_the_span_was_extended_to_its_shot(self):
@@ -286,12 +286,12 @@ class RecordTests(unittest.TestCase):
         a second writer in another process would lose whichever update landed first — while Adam
         reviews in the app, which is exactly when an adjudicator runs."""
         eng = _Engine()
-        ok, why = adjudicate.record("fp1", "m0", "black_box", "a bare breast, centre frame",
+        ok, why = adjudicate.record("fp1", "m0", "blackout", "a bare breast, centre frame",
                                     maps_dir=self.d, opener=eng)
         self.assertTrue(ok, why)
         body = eng.requests[0]["body"]
         self.assertEqual((body["source"], body["decision"], body["moment"]),
-                         ("ai", "black_box", "m0"))
+                         ("ai", "blackout", "m0"))
         self.assertIn("bare breast", body["reason"])
         self.assertTrue(eng.requests[0]["url"].startswith("http://127.0.0.1:"))
 
@@ -302,14 +302,14 @@ class RecordTests(unittest.TestCase):
         ok, why = adjudicate.record("fp1", "m0", "mute", "sounds bad", maps_dir=self.d, opener=eng)
         self.assertFalse(ok)
         self.assertIn("renders nothing for a nudity moment", why)
-        self.assertIn("black_box", why)
+        self.assertIn("blackout", why)
         self.assertEqual(eng.requests, [])
 
     def test_a_decision_without_a_reason_is_refused(self):
         """A verdict nobody human made is only auditable if it says why. This is the one field that
         cannot be defaulted."""
         eng = _Engine()
-        ok, why = adjudicate.record("fp1", "m0", "black_box", "  ", maps_dir=self.d, opener=eng)
+        ok, why = adjudicate.record("fp1", "m0", "blackout", "  ", maps_dir=self.d, opener=eng)
         self.assertFalse(ok)
         self.assertIn("stated reason", why)
         self.assertEqual(eng.requests, [])
@@ -328,13 +328,13 @@ class RecordTests(unittest.TestCase):
         would move on and the moment would still be pending with nobody expecting it."""
         import urllib.error
         eng = _Engine(fail=urllib.error.URLError("connection refused"))
-        ok, why = adjudicate.record("fp1", "m0", "black_box", "clear", maps_dir=self.d, opener=eng)
+        ok, why = adjudicate.record("fp1", "m0", "blackout", "clear", maps_dir=self.d, opener=eng)
         self.assertFalse(ok)
         self.assertIn("nothing was recorded", why)
 
     def test_a_missing_moment_is_named_rather_than_posted(self):
         eng = _Engine()
-        ok, why = adjudicate.record("fp1", "m99", "black_box", "clear", maps_dir=self.d, opener=eng)
+        ok, why = adjudicate.record("fp1", "m99", "blackout", "clear", maps_dir=self.d, opener=eng)
         self.assertFalse(ok)
         self.assertIn("m99", why)
         self.assertEqual(eng.requests, [])

@@ -25,10 +25,10 @@ def _m(mid, category, label, a, b, decision="pending", **kw):
 class SelectionTests(unittest.TestCase):
     def test_only_mask_decisions_are_rendered(self):
         sm = {"moments": [
-            _m("a", "nudity", "X", 10, 20, "black_box"),
+            _m("a", "nudity", "X", 10, 20, "blackout+mute"),
             _m("b", "nudity", "X", 30, 40, "blackout"),
             _m("c", "nudity", "X", 50, 60, "doesnt_count"),
-            _m("d", "nudity", "X", 70, 80, "skip"),
+            _m("d", "nudity", "X", 70, 80, "black_box"),     # retired: a map is modernised on load
             _m("e", "nudity", "X", 90, 99, "pending"),
         ]}
         self.assertEqual([m["id"] for m in pass2.approved_visual(sm)], ["a", "b"])
@@ -75,7 +75,7 @@ class CutModeTests(unittest.TestCase):
 
     def _sm(self):
         return {"moments": [
-            _m("a", "nudity", "X", 10, 20, "black_box"),
+            _m("a", "nudity", "X", 10, 20, "blackout"),
             _m("b", "nudity", "X", 30, 40, "cut"),
             _m("c", "nudity", "X", 50, 60, "cut+mask"),
             _m("d", "language", "p", 70, 80, "mute"),
@@ -119,127 +119,48 @@ class CutModeTests(unittest.TestCase):
         self.assertEqual(spans, [])
 
 
-class SampleTests(unittest.TestCase):
-    def test_samples_come_from_the_moments_own_observations(self):
-        m = _m("a", "nudity", "BUTTOCKS_EXPOSED", 100, 200, "black_box",
-               observations=[[100, 0.1, 0.1, 0.2, 0.2], [112, 0.11, 0.1, 0.2, 0.2]])
-        self.assertEqual([f for f, _b in pass2.samples_for(m)], [100, 112])
+class WholeScreenTests(unittest.TestCase):
+    """User-dictated 2026-12-27: "get rid of any selective 'black out' settings ... it should
+    just be muted fully and blacked out, or just blacked out". Every approved picture moment is
+    the whole screen for its span: no box, no body cover, no face cut out of the black."""
 
-    def test_observations_outside_the_span_are_dropped(self):
-        m = _m("a", "nudity", "X", 100, 200, "black_box",
-               observations=[[100, 0.1, 0.1, 0.2, 0.2], [300, 0.9, 0.9, 0.05, 0.05]])
-        self.assertEqual([f for f, _b in pass2.samples_for(m)], [100])
-
-    def test_two_boxes_on_one_frame_stay_together(self):
-        m = _m("a", "nudity", "X", 0, 100, "black_box",
-               observations=[[12, 0.1, 0.1, 0.1, 0.1], [12, 0.6, 0.1, 0.1, 0.1]])
-        s = pass2.samples_for(m)
-        self.assertEqual(len(s), 1)
-        self.assertEqual(len(s[0][1]), 2)
-
-    def test_two_subjects_in_one_shot_do_not_share_boxes(self):
-        """The bug this field exists to prevent, live-caught 2026-09-23.
-
-        Two moments, same label, same frames, boxes at opposite sides of the picture. The old
-        label+span selection handed each moment BOTH boxes, and build_track unioned them into a
-        single full-width band — two people a room apart masked as one 3840-pixel rectangle, in a
-        file that passed every gate."""
-        left = _m("a", "nudity", "FEMALE_BREAST_COVERED", 555, 644, "black_box",
-                  observations=[[560, 0.00, 0.52, 0.20, 0.22], [572, 0.01, 0.52, 0.20, 0.22]])
-        right = _m("b", "nudity", "FEMALE_BREAST_COVERED", 555, 644, "black_box",
-                   observations=[[560, 0.70, 0.49, 0.20, 0.31], [572, 0.71, 0.49, 0.20, 0.31]])
-        sm = {"media": {"rate": "24000/1001"}, "moments": [left, right]}
-        ta, tb = pass2.build_tracks(sm, 12)
-        wa = max(k["w"] for k in ta["keyframes"])
-        wb = max(k["w"] for k in tb["keyframes"])
-        # 0.20 wide plus 35% padding per side is ~0.34; a union of both subjects would exceed 0.85.
-        self.assertLess(wa, 0.45, "left track swallowed the right subject")
-        self.assertLess(wb, 0.45, "right track swallowed the left subject")
-        # And they must still be on opposite sides.
-        self.assertLess(ta["keyframes"][0]["x"], 0.2)
-        self.assertGreater(tb["keyframes"][0]["x"], 0.5)
-
-    def test_a_moment_with_no_observations_yields_nothing_rather_than_guessing(self):
-        m = _m("a", "nudity", "X", 0, 100, "black_box")
-        self.assertEqual(pass2.samples_for(m), [])
-
-
-class TrackFallbackTests(unittest.TestCase):
-    def test_blackout_decision_is_honoured_directly(self):
-        t = pass2.track_for(_m("a", "nudity", "X", 10, 20, "blackout"), "24/1", 12)
-        self.assertTrue(t["escalated_to_blackout"])
-        self.assertEqual(t["keyframes"], [])
-
-    def test_box_with_no_detections_and_no_coarse_box_blacks_out(self):
-        # The spec's rule: fall back to blackout where localisation is not real, NEVER to a guess.
-        t = pass2.track_for(_m("a", "nudity", "X", 10, 20, "black_box"), "24/1", 12)
-        self.assertTrue(t["escalated_to_blackout"])
-        self.assertIn("nothing was localised", t["escalation_reason"])
-
-    def test_box_with_no_detections_falls_back_to_its_coarse_box(self):
-        m = _m("a", "nudity", "X", 10, 30, "black_box",
-               coarse_boxes=[(0.3, 0.3, 0.1, 0.1)], peak_frame=12)
-        t = pass2.track_for(m, "24/1", 12)
-        self.assertFalse(t["escalated_to_blackout"])
-        self.assertTrue(t["keyframes"])
-
-    def test_manual_keyframes_are_never_rebuilt(self):
-        edited = {"id": "a", "label": "X", "start_frame": 10, "end_frame": 20,
-                  "keyframes": [{"frame": 10, "x": 0.5, "y": 0.5, "w": 0.1, "h": 0.1,
-                                 "manual": True}],
-                  "escalated_to_blackout": False}
-        sm = {"media": {"rate": "24/1"},
-              "moments": [_m("a", "nudity", "X", 10, 20, "black_box", tracks=edited)]}
-        out = pass2.build_tracks(sm, 12)
-        self.assertEqual(out[0]["keyframes"][0]["x"], 0.5)
-
-
-class BodyCoverTests(unittest.TestCase):
-    """User-dictated 2026-10-06: the whole body is covered, the face is cut out of the cover, and a
-    detection is never uncovered by that cut-out."""
-
-    def _moment(self, **kw):
-        m = _m("a", "nudity", "FEMALE_BREAST_EXPOSED", 0, 48, "black_box",
+    def _moment(self, decision="blackout", **kw):
+        m = _m("a", "nudity", "FEMALE_BREAST_EXPOSED", 0, 48, decision,
                observations=[[12, 0.42, 0.40, 0.06, 0.06], [24, 0.42, 0.41, 0.06, 0.06]],
-               bodies=[[12, 0.30, 0.10, 0.30, 0.85], [24, 0.30, 0.11, 0.30, 0.85]],
-               faces=[[12, 0.40, 0.12, 0.08, 0.12], [24, 0.40, 0.13, 0.08, 0.12]])
+               bodies=[[12, 0.30, 0.10, 0.30, 0.85]], faces=[[12, 0.40, 0.12, 0.08, 0.12]],
+               coarse_boxes=[(0.3, 0.3, 0.1, 0.1)])
         m.update(kw)
         return m
 
-    def test_the_cover_is_the_body_with_the_face_cut_out_and_the_detection_on_top(self):
-        t = pass2.track_for(self._moment(), "24/1", 12)
-        k = t["keyframes"][0]
-        self.assertGreater(k["w"] * k["h"], 0.25, "the body, not the 6% part box")
-        self.assertEqual(len(t["holes"]), 1)
-        self.assertEqual(len(t["parts"]), 1)
-        self.assertFalse(t["escalated_to_blackout"], "a big body is not a blackout")
-        import bodymask
-        self.assertFalse(bodymask.paints(t, 18, (0.44, 0.15)), "the face is visible")
-        self.assertTrue(bodymask.paints(t, 18, (0.45, 0.43)), "the breast is covered")
-        self.assertTrue(bodymask.paints(t, 18, (0.33, 0.8)), "the rest of the body is covered")
+    def test_a_moment_is_the_whole_screen_whatever_was_detected_in_it(self):
+        for decision in ("blackout", "blackout+mute"):
+            t = pass2.track_for(self._moment(decision), "24/1", 12)
+            self.assertTrue(t["escalated_to_blackout"])
+            self.assertEqual(t["keyframes"], [])
+            self.assertEqual((t["start_frame"], t["end_frame"]), (0, 48))
+            for partial in ("holes", "parts", "cores"):
+                self.assertNotIn(partial, t, "no face hole and no part box: the WHOLE screen")
 
-    def test_a_blackout_cuts_the_face_out_too(self):
-        t = pass2.track_for(self._moment(decision="blackout"), "24/1", 12)
-        self.assertTrue(t["escalated_to_blackout"])
-        self.assertEqual(len(t["holes"]), 1)
+    def test_a_hand_drawn_box_from_an_older_review_is_not_honoured(self):
+        edited = {"id": "a", "label": "X", "start_frame": 0, "end_frame": 48,
+                  "keyframes": [{"frame": 10, "x": 0.5, "y": 0.5, "w": 0.1, "h": 0.1,
+                                 "manual": True}], "escalated_to_blackout": False}
+        sm = {"media": {"rate": "24/1"}, "moments": [self._moment(tracks=edited)]}
+        out = pass2.build_tracks(sm, 12)
+        self.assertEqual(len(out), 1)
+        self.assertTrue(out[0]["escalated_to_blackout"])
+        self.assertEqual(out[0]["keyframes"], [])
 
-    def test_a_moment_without_bodies_or_faces_is_covered_as_before(self):
-        m = self._moment()
-        del m["bodies"]
-        del m["faces"]
-        t = pass2.track_for(m, "24/1", 12)
-        self.assertNotIn("holes", t)
-        self.assertLess(t["keyframes"][0]["w"], 0.2)
-
-    def test_bodies_and_faces_are_part_of_what_a_render_is_reused_for(self):
-        sm = {"moments": [self._moment()]}
-        moved = {"moments": [self._moment(faces=[[12, 0.5, 0.12, 0.08, 0.12]])]}
-        self.assertNotEqual(pass2.decisions_digest(sm), pass2.decisions_digest(moved))
+    def test_only_approved_picture_moments_get_a_track(self):
+        sm = {"media": {"rate": "24/1"},
+              "moments": [self._moment("doesnt_count"), self._moment("pending"),
+                          _m("L", "language", "profanity", 5, 9, "mute")]}
+        self.assertEqual(pass2.build_tracks(sm, 12), [])
 
 
 class DigestTests(unittest.TestCase):
     def _sm(self, **kw):
-        m = _m("a", "nudity", "X", 10, 20, "black_box")
+        m = _m("a", "nudity", "X", 10, 20, "blackout")
         m.update(kw)
         return {"moments": [m]}
 
@@ -249,7 +170,7 @@ class DigestTests(unittest.TestCase):
 
     def test_changing_a_decision_changes_the_digest(self):
         self.assertNotEqual(pass2.decisions_digest(self._sm()),
-                            pass2.decisions_digest(self._sm(decision="blackout")))
+                            pass2.decisions_digest(self._sm(decision="doesnt_count")))
 
     def test_confidence_and_bucket_do_not_change_the_digest(self):
         # Re-running Pass 1 at a different threshold moves both without moving a single approved
@@ -263,11 +184,17 @@ class DigestTests(unittest.TestCase):
                             _m("z", "nudity", "X", 90, 99, "pending")]}
         self.assertEqual(pass2.decisions_digest(base), pass2.decisions_digest(plus))
 
-    def test_a_manual_keyframe_edit_changes_the_digest(self):
-        k = {"frame": 10, "x": 0.5, "y": 0.5, "w": 0.1, "h": 0.1, "manual": True}
-        a = self._sm(tracks={"keyframes": [k]})
-        b = self._sm(tracks={"keyframes": [dict(k, x=0.6)]})
-        self.assertNotEqual(pass2.decisions_digest(a), pass2.decisions_digest(b))
+    def test_a_box_nobody_paints_does_not_change_the_digest(self):
+        """A mask is the whole screen for its span: a detector moving a rectangle, or a face
+        found somewhere else, reaches no pixel and must not throw away finished segments."""
+        self.assertEqual(pass2.decisions_digest(self._sm()),
+                         pass2.decisions_digest(self._sm(
+                             observations=[[12, 0.1, 0.1, 0.2, 0.2]], faces=[[12, 0.4, 0.1, 0.1, 0.1]],
+                             coarse_boxes=[(0.3, 0.3, 0.1, 0.1)])))
+
+    def test_moving_the_span_changes_the_digest(self):
+        self.assertNotEqual(pass2.decisions_digest(self._sm()),
+                            pass2.decisions_digest(self._sm(end_frame=44)))
 
 
 class PlanTests(unittest.TestCase):
@@ -1054,64 +981,63 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class PairedMuteTests(unittest.TestCase):
-    """Adam asked for both halves and only the first was wired: "pair audio and video in such a way
-    that it can mute things that are happening that are also blocked out ... it won't mute every gun
-    shot, only ones that cause visual harm", and in the same breath "don't mute anything based
-    purely on audio that's not a language thing". engine/pairing.py implemented exactly that and
-    nothing in the renderer called it, so a covered sex scene shipped with its sound intact."""
+class FullMuteTests(unittest.TestCase):
+    """A picture moment decided "black screen AND muted" silences every speaker for its span, and
+    that decision — read from the film's subtitles (dialogue.py) — is the only thing that mutes a
+    picture moment. A plain `blackout` keeps all of its sound (user-dictated 2026-12-27: "it
+    should just be muted fully and blacked out, or just blacked out")."""
 
     def _sm(self, moments):
         return {"moments": moments, "media": {"rate": "24000/1001", "total_frames": 5000}}
 
-    def _track(self, mid, a, b, w=0.95, h=0.95):
-        return {"id": mid, "start_frame": a, "end_frame": b,
-                "keyframes": [{"frame": a, "x": 0.02, "y": 0.02, "w": w, "h": h}]}
+    def test_only_the_muted_kind_earns_a_full_mute(self):
+        sm = self._sm([_m("s1", "sexual", None, 1000, 1400, "blackout+mute"),
+                       _m("s2", "sexual", None, 2000, 2400, "blackout"),
+                       _m("s3", "nudity", "X", 3000, 3400, "pending"),
+                       _m("L1", "language", "profanity", 300, 340, "mute")])
+        full = pass2.full_mute_moments(sm)
+        self.assertEqual([(m["start_frame"], m["end_frame"], m["paired_with"]) for m in full],
+                         [(1000, 1400, "s1")])
 
-    def test_a_sex_scene_under_an_approved_mask_earns_a_whole_span_mute(self):
-        m = _m("s1", "sexual", None, 1000, 1400, "blackout")
-        spans, notes = pass2.paired_mute_spans(self._sm([m]), [self._track("s1", 1000, 1400)],
-                                               "24000/1001")
-        self.assertTrue(spans)
-        self.assertEqual((spans[0]["start_frame"], spans[0]["end_frame"]), (1000, 1400))
-        self.assertTrue(notes)
+    def test_full_mutes_become_spans_through_the_SAME_span_builder_as_language(self):
+        """Two ways to turn a decision into a silence is two places for them to disagree."""
+        sm = self._sm([_m("s1", "sexual", None, 2400, 4800, "blackout+mute")])
+        spans = pass2.mute_spans(pass2.full_mute_moments(sm), "24/1")
+        self.assertEqual(spans, [(100.0, 200.0)])
 
-    def test_a_small_box_earns_nothing(self):
-        """The rule is that the mask has to cover most of the picture. A box over one subject is
-        not a reason to silence the room."""
-        m = _m("n1", "nudity", "FEMALE_BREAST_EXPOSED", 1000, 1400, "black_box")
-        spans, _ = pass2.paired_mute_spans(self._sm([m]),
-                                           [self._track("n1", 1000, 1400, w=0.2, h=0.2)],
-                                           "24000/1001")
-        self.assertEqual(spans, [])
-
-    def test_an_UNAPPROVED_moment_earns_nothing(self):
-        m = _m("s1", "sexual", None, 1000, 1400, "pending")
-        spans, _ = pass2.paired_mute_spans(self._sm([m]), [self._track("s1", 1000, 1400)],
-                                           "24000/1001")
-        self.assertEqual(spans, [])
-
-    def test_a_moment_with_no_track_is_skipped_rather_than_guessed(self):
-        m = _m("s1", "sexual", None, 1000, 1400, "blackout")
-        spans, _ = pass2.paired_mute_spans(self._sm([m]), [], "24000/1001")
-        self.assertEqual(spans, [])
-
-    def test_paired_spans_merge_through_the_SAME_span_builder_as_language(self):
-        """Two ways to turn a decision into a silence is two places for them to disagree, and the
-        audio duration gate would catch neither."""
-        m = _m("s1", "sexual", None, 100, 200, "blackout")
-        paired, _ = pass2.paired_mute_spans(self._sm([m]), [self._track("s1", 100, 200)],
-                                            "24000/1001")
-        lang = _m("L1", "language", "profanity", 300, 340, "mute")
-        spans = pass2.mute_spans(paired + [lang], "24000/1001")
-        self.assertEqual(len(spans), 2)
-        self.assertLess(spans[0][0], spans[1][0])
-
-    def test_the_renderer_asks_for_paired_mutes_at_all(self):
+    def test_the_renderer_hands_the_full_mutes_to_the_audio_encode(self):
         import inspect
         src = inspect.getsource(pass2.run)
-        self.assertIn("paired_mute_spans", src)
-        self.assertLess(src.index("paired_mute_spans"), src.index("build_audio_command"))
+        self.assertIn("full_mute_moments", src)
+        self.assertIn("full_mutes=full", src)
+        self.assertLess(src.index("full_mute_moments"), src.index("build_audio_command"))
+        self.assertNotIn("paired_mute_spans", src)
+
+    def test_a_full_mute_takes_every_speaker_after_the_word_mutes_took_one(self):
+        import render
+        cmd = render.build_audio_command("ffmpeg", "in.mkv", 1, [(10.0, 11.0)], "out.eac3",
+                                         "24/1", layout="5.1(side)",
+                                         channel_mutes={"FC": [(10.0, 11.0)]}, source_channels=6,
+                                         full_mutes=[(100.0, 200.0)])
+        fc = cmd[cmd.index("-filter_complex") + 1]
+        self.assertIn("[spk]volume=enable='between(t,100.000,200.000)':volume=0[a]", fc)
+        self.assertIn("[0:a:1]", fc)
+        self.assertEqual(cmd[cmd.index("-map") + 1], "[a]")
+
+    def test_with_no_speaker_to_isolate_both_kinds_mute_the_whole_track(self):
+        import render
+        cmd = render.build_audio_command("ffmpeg", "in.mkv", 0, [(10.0, 11.0)], "out.eac3", "24/1",
+                                         full_mutes=[(100.0, 200.0), (5.0, 5.0)])
+        af = cmd[cmd.index("-af") + 1]
+        self.assertEqual(af.count("volume=0"), 2)
+        self.assertIn("between(t,100.000,200.000)", af)
+
+    def test_no_full_mutes_leaves_the_command_exactly_as_it_was(self):
+        import render
+        args = ("ffmpeg", "in.mkv", 1, [(10.0, 11.0)], "out.eac3", "24/1")
+        kw = dict(layout="5.1(side)", channel_mutes={"FC": [(10.0, 11.0)]}, source_channels=6)
+        self.assertEqual(render.build_audio_command(*args, **kw),
+                         render.build_audio_command(*args, full_mutes=[], **kw))
 
 
 class PerSpeakerMuteTests(unittest.TestCase):
