@@ -1878,6 +1878,7 @@ class DecideFirstTests(_Maps):
             return ({"tags": self.TAGS,
                      "work": {"title": "A Film", "year": 2001, "mpaa_rating": "R", "runtime": 6000,
                               "description": "Two people talk.", "id": 9, "purchase_only": False,
+                              "tagline": "They talk.",
                               "poster_url": "https://example.invalid/p.jpg",
                               "backdrop_url": "http://example.invalid/b.jpg",
                               "offering_groups": [{"x": 1}]}},
@@ -1885,7 +1886,7 @@ class DecideFirstTests(_Maps):
         self._queue()
         work = server.plan_view(self.PATH, fetch=carried)["work"]
         self.assertEqual(work, {"title": "A Film", "year": 2001, "rating": "R", "runtime": 6000,
-                                "description": "Two people talk.",
+                                "description": "Two people talk.", "tagline": "They talk.",
                                 "poster_url": "https://example.invalid/p.jpg"})
         self.assertIsNone(server.plan_view(self.PATH, fetch=self._carried)["work"])
 
@@ -1960,6 +1961,50 @@ class DecideFirstTests(_Maps):
             self.assertFalse(ok)
             self.assertIn("already", why)
             self.assertIsNone(self._item()["plan"])
+
+    def test_start_saves_the_filters_and_switches_the_pipeline_on(self):
+        """User-dictated 2026-12-27: "when you 'start' the movie in expurgate, you're starting
+        processing instead of the movie". One press, both halves."""
+        self._queue(decide="needed")
+        armed = []
+        ok, why = server.start_film(self.PATH, {"groups": {"word:fuck": "keep"},
+                                                "tags": {"3": "keep"}},
+                                    arm=lambda: armed.append(1))
+        self.assertTrue(ok, why)
+        self.assertEqual(self._item()["plan"], {"groups": {"word:fuck": "keep"}, "tags": {"3": "keep"}})
+        self.assertEqual(armed, [1])
+
+    def test_a_refused_start_switches_nothing_on(self):
+        armed = []
+        for decide, said in (("none", "no filters for this title"), ("checking", "still looking")):
+            self._queue(decide=decide)
+            ok, why = server.start_film(self.PATH, {"groups": {}}, arm=lambda: armed.append(1))
+            self.assertFalse(ok)
+            self.assertIn(said, why)
+            self.assertIsNone(self._item()["plan"])
+        self._queue(decide="needed")
+        self.assertFalse(server.start_film(self.PATH, "everything", arm=lambda: armed.append(1))[0])
+        self.assertEqual(armed, [])
+
+    def test_start_puts_a_failed_film_back_in_line(self):
+        # Failed before a map existed: the failure is the queue record's own.
+        self._queue(decide="needed", failed=True, note="download failed")
+        self.assertTrue(server.start_film(self.PATH, {"groups": {}}, arm=lambda: None)[0])
+        self.assertNotIn("failed", self._item())
+        self.assertNotIn("note", self._item())
+        # Failed with a map: the map goes back to the start of the scan.
+        self.sm["state"] = "failed"
+        segmap.save(self.sm, segmap.map_path(self.d, "fp1"))
+        self._queue(decide="needed", fingerprint="fp1")
+        self.assertTrue(server.start_film(self.PATH, {"groups": {}}, arm=lambda: None)[0])
+        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
+        self.assertEqual(sm["state"], "pass1_queued")
+        # Saving filters alone does not restart a failed film: only Start does.
+        self.sm["state"] = "failed"
+        segmap.save(self.sm, segmap.map_path(self.d, "fp1"))
+        self.assertTrue(server.save_plan(self.PATH, {"groups": {}})[0])
+        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
+        self.assertEqual(sm["state"], "failed")
 
     def test_the_state_says_which_film_is_waiting_for_choices(self):
         self._queue(decide="needed")

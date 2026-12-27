@@ -28,17 +28,15 @@ struct FilmDTO: Decodable, Identifiable {
     /// The scan's own error text, kept on the worklist item because a film that failed before
     /// producing a map has nowhere else to put it. "failed" with no reason is a dead end.
     var note: String?
-    /// The whole-transcript innuendo read the engine's submit gate waits for (Transcript tab).
-    var transcript_pending: Bool?
     /// The live step-by-step record (engine/progress.py): what it is on, how far, why it waits.
     var pipeline: PipelineDTO?
-    /// DECIDE FIRST (user-dictated 2026-12-27). `decide` is what the lookup found: "checking",
-    /// "needed" (VidAngel has a list, so the choices are made before anything is downloaded) or
-    /// "none". `plan` is the saved choices, and `needs_decision` is the engine's own verdict that
-    /// this film is waiting for them — the app never works that out for itself.
+    /// THE FILTERS COME FIRST (user-dictated 2026-12-27). `decide` is what the lookup found:
+    /// "checking", "needed" (VidAngel has filters for the title) or "none". `plan` is the
+    /// switches as saved by Start; nil means Start has not been pressed.
     var decide: String?
     var plan: PlanDTO?
-    var needs_decision: Bool?
+    /// VidAngel has no filters for this title, so there is nothing to switch and nothing to start.
+    var unavailable: Bool?
 
     var id: String { fingerprint ?? source_name ?? UUID().uuidString }
 
@@ -61,136 +59,7 @@ struct FilmDTO: Decodable, Identifiable {
         return t
     }
 
-    /// SUBMITTING IS THE STEP THE WHOLE DESIGN TURNS ON. Pass 2 is driven by a durable work list
-    /// that a separate daemon drains, and the only thing that puts a film on that list is a
-    /// submitted review. Offered only when the film is actually ready, because a submit that
-    /// silently does nothing teaches the user that the button is decorative.
-    var canSubmit: Bool {
-        (state ?? "") == "awaiting_review" && undecided == 0 && !(transcript_pending ?? false)
-    }
-
-    var submitBlockedReason: String? {
-        guard (state ?? "") == "awaiting_review" else { return nil }
-        if undecided > 0 { return "\(undecided) still to decide" }
-        return (transcript_pending ?? false) ? "transcript not yet read for innuendo" : nil
-    }
-
     var isFailed: Bool { (state ?? "") == "failed" }
-
-    /// Waiting for the choices, before any processing.
-    var awaitsChoices: Bool { needs_decision ?? false }
-    /// The choices were made up front, so this film has no review stop.
-    var isPlanned: Bool { plan != nil }
-    /// The choices can still be changed: the engine refuses once a render has started.
-    var choicesOpen: Bool {
-        guard (decide ?? "") == "needed" || plan != nil else { return false }
-        return ["unscanned", "pass1_queued", "awaiting_review", "ready_for_pass_2", "failed", ""].contains(state ?? "")
-    }
-
-    /// Total moments still needing a decision in the buckets that gate Pass 2.
-    var undecided: Int {
-        let gating = ["high_confidence", "review"]
-        return gating.reduce(0) { sum, key in
-            let c = counts?[key]
-            return sum + max(0, (c?.total ?? 0) - (c?.decided ?? 0))
-        }
-    }
-}
-
-/// Paths to FILM CONTENT. Every one of these is a picture of the thing the app exists to cover, so
-/// anything that renders one must go through `FilmImage` (or honour `AppStore.mayShow`) rather than
-/// loading it directly — that view is where the cover is enforced, by not reading the file at all.
-///
-/// Only `representative` is drawn today. `filmstrip` and `preview` are carried by the engine and
-/// displayed by nothing, and this codebase's recurring failure is a field that gets wired up months
-/// later by someone reading the DTO and not the rule — so the rule is written on the DTO.
-struct ReviewAssetsDTO: Decodable {
-    var representative: String?
-    var filmstrip: [String]?
-    var preview: String?
-}
-
-/// The subtitle line a language moment was READ in (engine/subtitles.py, 2026-10-07). `agreed` true =
-/// the transcript heard the same word there; false = read but not heard, placed by `how` (and
-/// `refined` when the window was heard again and the word found in it).
-struct SubtitleRefDTO: Decodable {
-    var text: String?
-    var track: String?
-    var role: String?
-    var start_cs: Double?
-    var end_cs: Double?
-    var how: String?
-    var refined: Bool?
-    /// True: the line was played again (refined says whether the word was found). False or absent:
-    /// it never was — no audio, the window limit, or whisper failed — so the card must not claim it.
-    var reheard: Bool?
-    var censored: Bool?
-    var agreed: Bool?
-}
-
-struct MomentDTO: Decodable, Identifiable {
-    var id: String?
-    var category: String?
-    var label: String?
-    var start_frame: Int?
-    var end_frame: Int?
-    var shot_id: Int?
-    var severity: Int?
-    var confidence: Double?
-    var bucket: String?
-    var sources: [String]?
-    var suggested_decision: String?
-    var decision: String?
-    var decision_source: String?
-    var note: String?
-    var text: String?
-    var also: [String]?
-    var subtitle: SubtitleRefDTO?
-    /// Words of this (possibly merged) moment that were READ in the subtitles but never heard.
-    var unheard: Int?
-    var shot_extended: Bool?
-    var review_assets: ReviewAssetsDTO?
-    /// The representative box, normalised against the ACTIVE picture area, as [x, y, w, h].
-    /// Active-area-relative rather than frame-relative so a letterboxed source and a clean one
-    /// carry the same numbers; the box editor draws in these coordinates directly.
-    var box: [Double]?
-    var manual_box: Bool?
-    /// WHERE THE RENDER WOULD PUT BLACK, as fractions of the WHOLE frame — already padded by the
-    /// renderer's own PAD_FRACTION and floored at MIN_BOX, already offset for the active area, and
-    /// already collapsed to the full picture where the moment escalates to a blackout. The engine
-    /// computes it with tracks.pad/enforce_min so the preview cannot drift from the renderer. Note
-    /// this is a DIFFERENT space from `box` above, which is active-area-relative.
-    var mask_boxes: [[Double]]?
-    /// What is SAID during a picture moment (engine/dialogue.py), which is what picks between the
-    /// two treatments: black screen with the sound kept, or black screen and muted.
-    var dialogue: DialogueDTO?
-
-    var identity: String { id ?? "\(start_frame ?? 0)-\(label ?? "?")" }
-    var isLanguage: Bool { category == "language" }
-    /// Heard (transcript), read (subtitles), or both — only for LEXICON language moments: an innuendo
-    /// mute or a hand-added moment (sources "me"/"ai") is neither, and must not wear either label
-    /// (review 2026-10-07: every innuendo row showed the subtitles-only marker).
-    var isLexiconLanguage: Bool {
-        isLanguage && (sources ?? ["asr"]).contains { $0 == "asr" || $0 == "subtitle" }
-    }
-    var heard: Bool { (sources ?? ["asr"]).contains("asr") }
-    var read: Bool { (sources ?? []).contains("subtitle") }
-    /// Any part of this card is a subtitle reading the transcript never heard — the one language card
-    /// worth a listen, even when merged with a heard neighbour.
-    var readOnlyPart: Bool { isLexiconLanguage && ((unheard ?? 0) > 0 || (read && !heard)) }
-    var isDecided: Bool { (decision ?? "pending") != "pending" }
-}
-
-/// engine/dialogue.py's reading of one picture moment. `why` is the engine's own sentence and is
-/// shown verbatim: a second wording here would drift from the rule that made the choice.
-struct DialogueDTO: Decodable {
-    var method: String?
-    var why: String?
-    var speech_words: Int?
-    var lines: [String]?
-    var sexual_sounds: [String]?
-    var noises: Int?
-    var source: String?
 }
 
 /// The saved choices (engine/plan.py): one action per group key, plus per-tag exceptions.
@@ -199,23 +68,50 @@ struct PlanDTO: Decodable {
     var tags: [String: String]?
 }
 
-/// One row of the choices: a word family or a kind of scene, with how much of it the film has.
+/// One single entry under a filter: one marked word or one marked scene, with its own switch.
+/// `start`/`end` are VidAngel's seconds, each the start of a 6-second slot.
+struct PlanTagDTO: Decodable, Identifiable {
+    var id: String
+    var start: Double?
+    var end: Double?
+    var choice: String?
+}
+
+/// One filter: a word family or a kind of scene, with how much of it the film has. `section` is
+/// the shelf it sits on (Language, Sex & Nudity, Violence) and `root` is VidAngel's own heading
+/// for it (Profanity, Blasphemy, Graphic Violence).
 struct PlanGroupDTO: Decodable, Identifiable {
     var key: String?
     var kind: String?
     var category: String?
+    var section: String?
+    var root: String?
     var title: String?
     var count: Int?
     var seconds: Double?
     var actions: [String]?
     var `default`: String?
-    /// The tier already keeps these words, so there is nothing to choose.
-    var locked: Bool?
     var choice: String?
+    var tags: [PlanTagDTO]?
     var id: String { key ?? title ?? "" }
+
+    /// What "on" means for this filter: mute for a word, filter for a scene.
+    var onAction: String { (actions ?? []).first { $0 != "keep" } ?? "filter" }
 }
 
-/// GET /api/plan: VidAngel's list for one film as choices, before anything is processed.
+/// What VidAngel's own record says about the title, for the film's page.
+struct WorkDTO: Decodable {
+    var title: String?
+    var year: Int?
+    var rating: String?
+    var runtime: Double?
+    var description: String?
+    var tagline: String?
+    var poster_url: String?
+    var backdrop_url: String?
+}
+
+/// GET /api/plan: VidAngel's filters for one film, before anything is processed.
 struct PlanViewDTO: Decodable {
     var ok: Bool?
     var matched: Bool?
@@ -227,13 +123,9 @@ struct PlanViewDTO: Decodable {
     var plan: PlanDTO?
     var groups: [PlanGroupDTO]?
     var reason: String?
+    var work: WorkDTO?
 }
 
-/// The runner. Expurgate is semi-automatic: films are hand-picked, then ONE supervisor drains the
-/// queue — Pass 1 for everything, then Pass 2 for whatever review has released. `queued` and
-/// `waiting` are what it would actually find to do, which the UI needs in order to say why arming
-/// it changed nothing: the queue it drains is the WORK LIST, and a film can appear in the app as a
-/// segment map with no work-list entry at all — real work to review, nothing to scan.
 /// One step of a film's pipeline. `done`/`total` are in `unit` (frames, bytes, segments).
 struct StepDTO: Decodable, Identifiable {
     var key: String?
@@ -358,36 +250,6 @@ struct VisionaryDTO: Decodable {
     var present: Bool?
 }
 
-/// The VidAngel join for the SELECTED film (engine/vidalign.py, stored as sm["vidangel"]). What
-/// the free no-auth tag timeline matched, how well, and where on the local timeline the alignment
-/// is not trustworthy. All fields optional: an unmatched film still carries matched=false plus a
-/// reason, and older state files carry nothing at all.
-struct VidAngelDTO: Decodable {
-    var matched: Bool?
-    var title: String?
-    var year: Int?
-    var reason: String?
-    var tags: Int?
-    var unmapped_tags: Int?
-    var seeded: Int?
-    var work_id: Int?
-    var match_score: Double?
-    var match_reason: String?
-    /// THE VERSION CHECK (engine/slotfit.py): "fits", "different_cut", "no_match" or "unverified".
-    var verdict: String?
-    /// How many of VidAngel's listed words could be checked against the transcript at all.
-    var typed: Int?
-    var chance: Double?
-    var scale: Double?
-    var offset: Double?
-    var n_anchors: Int?
-    var mad: Double?
-    var confidence: Double?
-    var reasons: [String]?
-    var unreliable: [Double]?
-    var zones: [[Double]]?
-}
-
 struct StateDTO: Decodable {
     var status: String?
     var visionary: VisionaryDTO?
@@ -400,24 +262,8 @@ struct StateDTO: Decodable {
     var queue: [FilmDTO]?
     var max_queue: Int?
     var selected: String?
-    var moments: [MomentDTO]?
     var message: String?
     var automation: AutomationDTO?
-    /// The coverage strip for the SELECTED film only. Sent with the poll rather than fetched
-    /// separately because it is small, it changes on every decision, and a second round trip would
-    /// let the strip disagree with the grid it sits under.
-    var coverage: CoverageDTO?
-    var labels_present: [String]?
-    var undo_depth: Int?
-    /// What the measurements decided about each detector label. See CalibrationCard: a calibration
-    /// that silently disables a label looks exactly like a clean film unless something says so.
-    var calibration: CalibrationDTO?
-    /// The VidAngel join for the selected film, or nothing when the film was scanned before V4 or
-    /// the join was never possible. See VidAngelCard.
-    var vidangel: VidAngelDTO?
-    /// The selected film's review proxy (480p H.264, written by the scan), as a path for
-    /// /api/asset. The player plays this: AVFoundation cannot open the MKV the film itself is.
-    var proxy: String?
     /// Where this engine can be reached besides loopback, plus the token a remote caller must
     /// present (2026-12-26, remote movies). The local app is loopback-trusted and reads the token
     /// from here, so Settings can offer it without being pasted twice.

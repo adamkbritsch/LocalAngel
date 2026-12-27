@@ -1,75 +1,136 @@
 import AppKit
-import AVFoundation
 import SwiftUI
 
-// THE PLAYER, ACTUALLY DRAWN (2026-12-27). A typecheck and a build both passed on a player that
-// aborted the whole app the first time it was put on screen: the binary linked SwiftUI's video
-// overlay without AVKit under it, and nothing short of drawing the view could show that. This
-// draws the real MoviePlayer in a window that is never shown, waits for AVFoundation to say the
-// clip is ready, and exits 0. Any abort on the way is the test failing.
+// THE FILM'S PAGE, ACTUALLY DRAWN, in every build. A typecheck and a clean compile both passed
+// on a view that aborted the whole app the first time it was put on screen (live-caught
+// 2026-12-27: the review player linked SwiftUI's video overlay without AVKit under it, and only
+// drawing it showed that). The player is gone; the lesson is not. This decodes the engine's own
+// JSON shapes, draws the real FilmPage in each state a film goes through in a window that is
+// never shown, and exits 0. An abort, a shape that no longer decodes, or a page that draws
+// nothing is the build failing.
 //
-// No Dock icon, no focus, nothing on screen: it runs inside every build.
-//
-// THIS FILE MUST NOT NAME ANYTHING FROM AVKit. The first draft looked for the player with
-// `as? AVPlayerView`, which made the HARNESS link AVKit, and the broken player passed inside
-// it. It links what the app's own sources link and nothing more, and finds the player view by
-// the name of its class.
+// No Dock icon, no focus, nothing on screen. Given a folder as its argument it also leaves a
+// PNG of each state there, which is how the page is looked at without taking the screen.
 
 func say(_ line: String) { FileHandle.standardError.write((line + "\n").data(using: .utf8)!) }
 
-@MainActor func playerView(in view: NSView) -> NSView? {
-    var cls: AnyClass? = type(of: view)
-    while let c = cls {
-        if NSStringFromClass(c) == "AVPlayerView" { return view }
-        cls = class_getSuperclass(c)
-    }
-    for s in view.subviews {
-        if let v = playerView(in: s) { return v }
-    }
-    return nil
+// The engine's shapes (GET /api/plan and a /api/state queue row), with a made-up title.
+let planJSON = """
+{"ok": true, "matched": true, "remote_path": "/Media/Movies/A Film (2001)/A Film (2001).mkv",
+ "title": "A Film", "year": 2001, "tier": "PG", "queued": true, "plan": null, "reason": null,
+ "work": {"title": "A Film", "year": 2001, "rating": "R", "runtime": 6000,
+          "description": "Two people talk for a hundred minutes, and one of them drives. The talk goes badly, the driving goes worse, and by the end nobody is where they meant to be."},
+ "groups": [
+  {"key": "word:fuck", "kind": "word", "category": "language", "section": "Language", "root": "Profanity",
+   "title": "fuck", "count": 3, "seconds": 0, "actions": ["mute", "keep"], "default": "mute", "choice": "mute", "locked": false,
+   "tags": [{"id": "1", "start": 288, "end": 288, "choice": "mute"}, {"id": "2", "start": 600, "end": 600, "choice": "keep"},
+            {"id": "3", "start": 3900, "end": 3900, "choice": "mute"}]},
+  {"key": "word:hell", "kind": "word", "category": "language", "section": "Language", "root": "Profanity",
+   "title": "hell", "count": 1, "seconds": 0, "actions": ["mute", "keep"], "default": "keep", "choice": "keep", "locked": false,
+   "tags": [{"id": "4", "start": 306, "end": 306, "choice": "keep"}]},
+  {"key": "words:Racial & Bigoted Slurs", "kind": "word", "category": "language", "section": "Language",
+   "root": "Racial & Bigoted Slurs", "title": "Racial & Bigoted Slurs, other words", "count": 2, "seconds": 0,
+   "actions": ["mute", "keep"], "default": "mute", "choice": "mute", "locked": false,
+   "tags": [{"id": "5", "start": 1308, "end": 1308, "choice": "mute"}, {"id": "6", "start": 1400, "end": 1400, "choice": "mute"}]},
+  {"key": "scene:Nudity & Immodesty", "kind": "scene", "category": "nudity", "section": "Sex & Nudity",
+   "root": "Nudity & Immodesty", "title": "Nudity & Immodesty", "count": 2, "seconds": 36,
+   "actions": ["filter", "keep"], "default": "filter", "choice": "filter", "locked": false,
+   "tags": [{"id": "7", "start": 3852, "end": 3870, "choice": "filter"}, {"id": "8", "start": 4000, "end": 4000, "choice": "filter"}]},
+  {"key": "scene:Graphic Violence", "kind": "scene", "category": "violence", "section": "Violence",
+   "root": "Graphic Violence", "title": "Graphic Violence", "count": 1, "seconds": 36,
+   "actions": ["filter", "keep"], "default": "filter", "choice": "filter", "locked": false,
+   "tags": [{"id": "9", "start": 2532, "end": 2562, "choice": "filter"}]}
+ ]}
+"""
+
+/// A title VidAngel does not carry, as the engine answers for one.
+let noPlanJSON = """
+{"ok": true, "matched": false, "remote_path": "/Media/Movies/A Film (2001)/A Film (2001).mkv",
+ "title": "A Film", "year": 2001, "tier": "PG", "queued": true, "plan": null, "groups": [],
+ "reason": "no VidAngel work matched 'A Film'", "work": null}
+"""
+
+func filmJSON(_ extra: String) -> String {
+    """
+    {"fingerprint": null, "source_name": "A Film (2001).mkv", "title": "A Film (2001).mkv", "tier": "PG",
+     "remote_path": "/Media/Movies/A Film (2001)/A Film (2001).mkv", "dv_profile": "8.1", \(extra)}
+    """
 }
 
-@MainActor func run() {
-    guard CommandLine.arguments.count > 1 else {
-        say("usage: smoke <movie file>")
-        exit(2)
-    }
-    // A file for the build's own check; an http address to try the engine's real video route
-    // (bash macapp/smoke.sh is the first, and the second is run by hand against a live engine).
-    let arg = CommandLine.arguments[1]
-    let clip = (arg.hasPrefix("http://") || arg.hasPrefix("https://")) ? URL(string: arg)! : URL(fileURLWithPath: arg)
+let steps = """
+"pipeline": {"waiting": null, "error": null, "summary": "downloading, 41%", "steps": [
+  {"key": "decide", "title": "Filters", "pass": 0, "status": "done"},
+  {"key": "download", "title": "Download", "pass": 1, "status": "running", "done": 19.4e9, "total": 47.4e9, "unit": "bytes", "eta_seconds": 420},
+  {"key": "transcribe", "title": "Transcribe", "pass": 1, "status": "pending"},
+  {"key": "render", "title": "Render", "pass": 2, "status": "pending"}]}
+"""
 
+/// Each state a film goes through, as the engine would describe it.
+let states: [(name: String, film: String, running: Bool)] = [
+    ("ready", filmJSON(#""state": "unscanned", "decide": "needed", "plan": null, "needs_decision": true"#), false),
+    ("working", filmJSON(#""state": "unscanned", "decide": "needed", "plan": {"groups": {"word:fuck": "mute"}, "tags": {"2": "keep"}}, "#
+                         + steps), true),
+    ("unavailable", filmJSON(#""state": "unscanned", "decide": "none", "plan": null, "unavailable": true"#), false),
+    ("failed", filmJSON(#""state": "failed", "decide": "needed", "plan": {"groups": {}, "tags": {}}, "note": "VidAngel's filters could not be confirmed for this file: too few of the listed words were found. Nothing was filtered.""#), false),
+    ("done", filmJSON(#""state": "done", "decide": "needed", "plan": {"groups": {}, "tags": {}}"#), false),
+]
+
+@MainActor func run() {
+    let out = CommandLine.arguments.count > 1 ? URL(fileURLWithPath: CommandLine.arguments[1]) : nil
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
 
-    let store = AppStore()
-    let host = NSHostingView(rootView: MoviePlayer(store: store, moment: nil, url: clip)
-        .frame(width: 640, height: 400))
-    let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 640, height: 400),
-                          styleMask: [.borderless], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = host
-    window.orderBack(nil)
+    let decoder = JSONDecoder()
+    guard let plan = try? decoder.decode(PlanViewDTO.self, from: Data(planJSON.utf8)),
+          let noPlan = try? decoder.decode(PlanViewDTO.self, from: Data(noPlanJSON.utf8)) else {
+        say("page smoke FAILED: the engine's filter shape no longer decodes")
+        exit(1)
+    }
+    var hosts: [(String, NSHostingView<AnyView>, NSWindow)] = []
+    for (i, st) in states.enumerated() {
+        guard let film = try? decoder.decode(FilmDTO.self, from: Data(st.film.utf8)) else {
+            say("page smoke FAILED: the engine's film shape no longer decodes (\(st.name))")
+            exit(1)
+        }
+        let store = AppStore()
+        if st.running, let path = film.remote_path {
+            // The runner is on this film: what the engine's state says while it works.
+            let auto = #"{"automation": {"running": true, "enabled": true, "current": ["pass1", "\#(path)"]}}"#
+            if let s = try? decoder.decode(StateDTO.self, from: Data(auto.utf8)) { store.state = s }
+        }
+        // ALWAYS seeded: a page with no seed asks the engine on this Mac, which asks VidAngel,
+        // and a build must reach neither (the first draft of this did, for the unavailable state).
+        let page = FilmPage(store: store, film: film, seed: st.name == "unavailable" ? noPlan : plan)
+            .padding(20).frame(width: 1020).background(DS.bg)
+        let host = NSHostingView(rootView: AnyView(page))
+        let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000 - CGFloat(i) * 1200, width: 1020, height: 900),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        hosts.append((st.name, host, window))
+    }
 
-    let started = Date()
-    Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in
+    // Two turns of the run loop: the page's own load (a .task) lands on the first.
+    Timer.scheduledTimer(withTimeInterval: 1.0, repeats: false) { _ in
         MainActor.assumeIsolated {
-            host.layoutSubtreeIfNeeded()
-            if let v = playerView(in: host),
-               let item = (v.value(forKey: "player") as? AVPlayer)?.currentItem {
-                if item.status == .readyToPlay {
-                    print("player smoke: drawn, and the clip is ready to play")
-                    exit(0)
-                }
-                if item.status == .failed {
-                    say("player smoke FAILED: the clip did not open: \(item.error?.localizedDescription ?? "?")")
+            for (name, host, window) in hosts {
+                host.layoutSubtreeIfNeeded()
+                let size = host.fittingSize
+                guard size.width > 100, size.height > 100 else {
+                    say("page smoke FAILED: the \(name) page drew nothing (\(Int(size.width)) x \(Int(size.height)))")
                     exit(1)
                 }
+                window.setContentSize(size)
+                host.layoutSubtreeIfNeeded()
+                if let out, let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?
+                        .write(to: out.appendingPathComponent("page-\(name).png"))
+                }
             }
-            if Date().timeIntervalSince(started) > 15 {
-                say("player smoke FAILED: no player view with a ready clip after 15 s")
-                exit(1)
-            }
+            print("page smoke: the film's page drawn in \(hosts.count) states")
+            exit(0)
         }
     }
     app.run()

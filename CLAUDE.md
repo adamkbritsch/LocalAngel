@@ -1,20 +1,31 @@
 # Claude instructions — Expurgate
 
-Expurgate (renamed from Discretion 2026-09-24; the repo directory is still `~/discretion`) scans
-movies from a 4K HDR/Dolby Vision Plex library, finds nudity, graphic violence
-and flagged language, lets Adam approve or reject each finding, then produces a filtered edition
-where offending regions are covered by tracked opaque black rectangles and profanity is muted.
+Expurgate (renamed from Discretion 2026-09-24; the repo directory is still `~/discretion`) makes
+a filtered edition of a movie from a 4K HDR/Dolby Vision Plex library. Since 2026-12-27 it is
+**VidAngel's experience with Start in place of Play** (user-dictated): a film opens on its title
+page (poster, rating, length, description) with VidAngel's filters for that title laid out on
+three shelves (Language, Sex & Nudity, Violence), every one with a switch, down to single
+entries. Start saves the switches and runs the film straight through to its edition.
+
+What a filter does is fixed, not a preference: a word is silenced where it is said; a scene is a
+whole black screen for its length, with its sound kept while someone speaks and muted otherwise.
+Nothing is cut, so the frame count never changes and the Dolby Vision metadata stays lined up.
+VidAngel is the authority: each of its timestamps is pinned to the local word or scene, the file
+is checked against the version the timestamps were made for (`engine/slotfit.py`) and REJECTED
+if it cannot be confirmed, and a title VidAngel has no filters for is not processed at all.
 
 It is a sibling to **Visionary** (`~/topaz-overnight-pipeline`) and deliberately reuses its Dolby
 Vision, HEVC and FTP code. Read `PLAN.md` for phases and open questions. The design spec and all
 Phase 0 verification results live in
 `~/.claude/plans/project-content-filtering-app-fancy-twilight.md`.
 
-## It is NOT an appliance
+## Filters first, then straight through
 
-Visionary is fully automatic. Expurgate is not: Adam hand-picks at most **5 films**, and a human
-review step sits in the middle of the pipeline. Pass 1 drains the whole queue, then review opens;
-submitting one film's review starts its Pass 2 while he reviews the next.
+Visionary is fully automatic. Expurgate takes one thing from a person, before anything is
+downloaded: the filter switches and a press of Start (`POST /api/start`). After that there is no
+stop in the middle: download, scan, render, checks, upload. Adam hand-picks at most **5 films**.
+There is no per-moment review, no player and no covered stills in the app any more; an edition is
+checked by watching it.
 
 ## Working with NAS media
 
@@ -105,8 +116,8 @@ gap is NAS contention (Visionary's own transfers), not block size.
   stdio protocol. The engine never imports it; it never imports the engine. This quarantines the ML
   dependency mess behind one process boundary.
 - `macapp/` — SwiftUI + AppKit, forked from Visionary's sources and recoloured. Bare `swiftc`, no
-  Xcode project. Window is a fixed 1280x800 (2026-10-06 live-pipeline redesign: a sidebar of
-  films beside the selected film's step timeline and review).
+  Xcode project. Window is a fixed 1280x800: a sidebar of films beside the selected film's
+  page (title, Start, filters, then its progress).
 - Server on **:8766** (Visionary owns 8765). UI polls `GET /api/state` every 1.5 s.
 
 ## Working on the code
@@ -135,9 +146,17 @@ gap is NAS contention (Visionary's own transfers), not block size.
 
 ## The app
 
-- `bash macapp/build.sh` must print `built:`. It compiles the fifteen `macapp/*.swift` files with a
+- `bash macapp/build.sh` must print `built:`. It compiles the `macapp/*.swift` files with a
   bare `swiftc` (no Xcode project), assembles the bundle by hand, and signs. A new Swift file must
   be added to that `swiftc` list by hand.
+- **Every build draws the film's page off screen** (`macapp/smoke.sh`, five states, from the
+  engine's own JSON shapes) and refuses to build if it aborts or draws nothing. A typecheck and
+  a clean compile once passed on a view that aborted the app the first time it appeared
+  (2026-12-27: a bare `swiftc` linked SwiftUI's video overlay without AVKit). `bash
+  macapp/smoke.sh <folder>` also leaves a PNG of each state there: that is how the page is looked
+  at without taking the screen.
+- `macapp/FilmPage.swift` is the film's page. Its switches are local until Start; the engine
+  holds them from then on.
 - **`-target` is explicit and load-bearing.** `swiftc` otherwise defaults the deployment target to
   the HOST OS, which is how Visionary ended up with a binary stamped minos 16.0 while its own
   Info.plist advertises macOS 13. Adding `-target` here immediately proved the point: at 13.0 the

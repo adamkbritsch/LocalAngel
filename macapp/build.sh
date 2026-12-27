@@ -38,17 +38,9 @@ swiftc \
   "$ROOT/macapp/TierGuide.swift" \
   "$ROOT/macapp/Store.swift" \
   "$ROOT/macapp/Design.swift" \
-  "$ROOT/macapp/Reveal.swift" \
   "$ROOT/macapp/RemoveFilmSheet.swift" \
   "$ROOT/macapp/AddFilmSheet.swift" \
-  "$ROOT/macapp/CalibrationCard.swift" \
-  "$ROOT/macapp/VidAngelCard.swift" \
-  "$ROOT/macapp/CoverageStrip.swift" \
-  "$ROOT/macapp/Decider.swift" \
-  "$ROOT/macapp/BulkBar.swift" \
-  "$ROOT/macapp/ChoicesCard.swift" \
-  "$ROOT/macapp/MoviePlayer.swift" \
-  "$ROOT/macapp/Transcript.swift" \
+  "$ROOT/macapp/FilmPage.swift" \
   "$ROOT/macapp/Pipeline.swift" \
   "$ROOT/macapp/Settings.swift" \
   "$ROOT/macapp/Views.swift" \
@@ -56,10 +48,10 @@ swiftc \
   -target "arm64-apple-macosx$MIN_MACOS" \
   -o "$BIN" -framework AppKit -framework SwiftUI
 
-# THE PLAYER IS DRAWN BEFORE THE APP IS ASSEMBLED (2026-12-27). A typecheck and a clean compile
-# both passed on a review player that aborted the app the first time it appeared; only drawing
-# it shows that. smoke.sh compiles the same sources with the same flags and draws it off screen.
-MIN_MACOS="$MIN_MACOS" bash "$ROOT/macapp/smoke.sh" || { echo "refusing to build an app whose player aborts"; exit 1; }
+# THE FILM'S PAGE IS DRAWN BEFORE THE APP IS ASSEMBLED (2026-12-27). A typecheck and a clean
+# compile both passed on a view that aborted the app the first time it appeared; only drawing it
+# shows that. smoke.sh compiles the same sources with the same flags and draws the page off screen.
+MIN_MACOS="$MIN_MACOS" bash "$ROOT/macapp/smoke.sh" || { echo "refusing to build an app whose page cannot be drawn"; exit 1; }
 
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/engine"
 cat > "$APP/Contents/Info.plist" <<PLIST

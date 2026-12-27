@@ -509,8 +509,8 @@ def forget_pipeline(remote_path):
 # What the film's page shows about the title, straight from VidAngel's own record of it. Only
 # these fields, and only as text: the record is a page of marketing data, and the app has no use
 # for the rest.
-_WORK_FACTS = ("title", "year", "rating", "mpaa_rating", "runtime", "description", "poster_url",
-               "backdrop_url")
+_WORK_FACTS = ("title", "year", "rating", "mpaa_rating", "runtime", "description", "tagline",
+               "poster_url", "backdrop_url")
 
 
 def _work_view(timeline):
@@ -635,10 +635,14 @@ def _choices_open(item):
                                                     "ready_for_pass_2", "failed")
 
 
-def save_plan(remote_path, raw):
+def save_plan(remote_path, raw, restart=False):
     """(ok, reason). Store the choices for a queued film. A film already scanned is scanned
     again with them — cheap, because every finished step is reused (resume.py) and only the
-    join and the decisions are redone. A film already rendering or finished is refused."""
+    join and the decisions are redone. A film already rendering or finished is refused.
+
+    `restart` is Start pressed on the film's page (start_film): a film that failed is put back
+    in line as well, and a title VidAngel has no filters for is refused, because there is
+    nothing to start it with."""
     plan = plan_mod.normalize(raw)
     if plan is None:
         return False, "not a set of choices"
@@ -648,6 +652,10 @@ def save_plan(remote_path, raw):
         item = _queue_item(wl, remote_path)
         if item is None:
             return False, "not queued"
+        if restart and item.get("plan") is None and item.get("decide") in ("none", "checking"):
+            return False, ("still looking this title up on VidAngel"
+                           if item.get("decide") == "checking"
+                           else "VidAngel has no filters for this title")
         fp = item.get("fingerprint")
         if fp:
             mpath = segmap.map_path(MAPS_DIR, fp)
@@ -663,10 +671,32 @@ def save_plan(remote_path, raw):
                 if not ok:
                     return False, why
                 segmap.save(sm, mpath)
+            elif sm and state == "failed" and restart:
+                ok, why = segmap.set_state(sm, "pass1_queued", "started again")
+                if not ok:
+                    return False, why
+                segmap.save(sm, mpath)
         ok, why = worklist.set_plan(wl, remote_path, plan)
         if ok:
+            if restart:
+                # A failure from before a map existed is the queue record's own (worklist.retry).
+                item.pop("failed", None)
+                item.pop("note", None)
             worklist.save(wl, path)
     return ok, why
+
+
+def start_film(remote_path, raw, arm=None):
+    """(ok, reason). START (user-dictated 2026-12-27: "the experience of expurgate should mirror
+    the experience in vidangel, except when you 'start' the movie in expurgate, you're starting
+    processing instead of the movie"). One press does all of it: the filters as they stand are
+    saved, a film that failed is put back in line, and the pipeline is switched on. Nothing is
+    switched on for a press that was refused."""
+    ok, why = save_plan(remote_path, raw, restart=True)
+    if not ok:
+        return False, why
+    (arm or (lambda: supervisor().start()))()
+    return True, "started"
 
 
 def _pipeline_view(remote_path, sm, transcript_pending, sup, plan=None, decide=None):
@@ -1711,6 +1741,10 @@ class Handler(BaseHTTPRequestHandler):
             ok, why = save_plan(rpath, body.get("plan"))
             self._json({"ok": ok, "reason": why, "plan": plan_view(rpath) if ok else None},
                        200 if ok else 400)
+        elif self.path.startswith("/api/start"):
+            rpath = (body.get("remote_path") or "").strip()
+            ok, why = start_film(rpath, body.get("plan"))
+            self._json({"ok": ok, "reason": why}, 200 if ok else 400)
         elif self.path.startswith("/api/queue"):
             action = (body.get("action") or "").strip()
             path = worklist.list_path(STATE_DIR)

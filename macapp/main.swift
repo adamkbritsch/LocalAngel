@@ -48,20 +48,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
-
-        // Single-key decisions. A local monitor rather than SwiftUI .keyboardShortcut so a plain
-        // letter works without a modifier — and it is gated on the responder NOT being a text
-        // field, or typing in a search box would fire decisions.
-        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if NSApp.keyWindow?.firstResponder is NSTextView { return event }
-            guard let chars = event.charactersIgnoringModifiers, !chars.isEmpty,
-                  !event.modifierFlags.contains(.command) else { return event }
-            // Bare keys are decisions on the review list, so only the MAIN window's keys reach it:
-            // a key pressed in a sheet or any other window must never write a black box behind it.
-            guard event.window === NSApp.mainWindow || event.window === self.window else { return event }
-            NotificationCenter.default.post(name: .expurgateKey, object: chars.lowercased())
-            return nil
-        }
     }
 
     /// Splits the difference between literal centre and where a window actually looks centred.
