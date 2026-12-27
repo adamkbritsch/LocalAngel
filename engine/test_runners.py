@@ -955,9 +955,15 @@ class MeasurementTests(Harness):
 
 
 class AiPauseTests(Harness):
-    """The AI-session auto-pause (2026-12-26, the Ally move): while local-ai's backend is awake,
-    the runner stops starting work and freezes its children; when it idles out, the machine comes
-    back. The state machine is tested here with an injected probe — no network, no ~/.expurgate."""
+    """The AI-session auto-pause (2026-12-26, the Ally move). Adam: "an ai session should
+    automatically pause any processing in expurgate until the ai session is done". The backend on
+    11435 answers only WHILE a session is awake, so: it answers -> freeze; it has stopped
+    answering -> carry on.
+
+    REVIEW 2026-12-27: the first version had this exactly backwards — it froze when the backend
+    went AWAY and resumed when a chat started, so every scan ran flat out against a live chat and
+    then sat frozen for good once the chat ended. These tests pinned that inversion; they now pin
+    the rule as dictated. Injected probe, no network, no ~/.expurgate."""
 
     def _pause(self, probe, **kw):
         self.pause_events = []
@@ -967,45 +973,49 @@ class AiPauseTests(Harness):
             on_resume=lambda n: self.pause_events.append(("resume", n)),
             sleep=lambda _s: None, **kw)
 
-    def test_it_never_pauses_before_the_session_has_answered_once(self):
-        """The Mac engine before the move has nothing on 11435 forever; a supervisor that paused
-        on "not answering" would freeze its passes for good. First success arms the latch."""
+    def test_a_machine_with_no_ai_backend_never_pauses(self):
+        """The Mac engine has nothing on 11435, ever. "Not answering" is the ordinary state and
+        must never freeze a pass."""
         ap = self._pause(lambda: False)
         for _ in range(5):
             self.assertFalse(ap.check())
         self.assertEqual(self.pause_events, [])
 
-    def test_two_failed_probes_pause_and_one_success_resumes(self):
-        """Hysteresis both ways: one refused probe must not freeze a half-finished pass, while a
-        session that really started pauses within seconds."""
-        up = [True]
+    def test_a_session_that_answers_pauses_at_once_and_resumes_when_it_is_gone(self):
+        up = [False]
         ap = self._pause(lambda: up[0])
-        self.assertFalse(ap.check())            # armed
-        up[0] = False
-        self.assertFalse(ap.check())            # fail 1 of 2 — still running
-        self.assertTrue(ap.check())             # fail 2 — pause
+        self.assertFalse(ap.check())
+        up[0] = True
+        self.assertTrue(ap.check())             # one answer is a session: pause now
         self.assertTrue(ap.paused)
         self.assertEqual([k for k, _n in self.pause_events], ["pause"])
-        up[0] = True
-        self.assertFalse(ap.check())            # one success is enough to resume
+        self.assertTrue(ap.check())             # still awake: still paused, and not re-announced
+        self.assertEqual([k for k, _n in self.pause_events], ["pause"])
+        up[0] = False
+        self.assertTrue(ap.check())             # one refused probe is a hiccup, not the end
+        self.assertFalse(ap.check())            # two in a row: the session is over
         self.assertEqual([k for k, _n in self.pause_events], ["pause", "resume"])
 
+    def test_one_refused_probe_inside_a_session_does_not_thaw_anything(self):
+        seq = iter([True, False, True, False, True])
+        ap = self._pause(lambda: next(seq))
+        for _ in range(5):
+            self.assertTrue(ap.check())
+        self.assertEqual([k for k, _n in self.pause_events], ["pause"])
+
     def test_a_probe_that_raises_counts_as_down_and_never_kills_the_watcher(self):
-        up = [False]
+        state = {"mode": "up"}
 
         def _probe():
-            if up[0]:
+            if state["mode"] == "up":
                 return True
             raise OSError("connection refused")
 
         ap = self._pause(_probe)
-        up[0] = True
-        ap.check()                              # armed
-        up[0] = False
+        self.assertTrue(ap.check())
+        state["mode"] = "raise"
         ap.check()
-        self.assertTrue(ap.check())             # raised probes are failed probes
-        # The loop itself: one cycle whose check() raises nowhere fatal, then stop is set and the
-        # watcher exits instead of spinning forever.
+        self.assertFalse(ap.check())            # raised probes are failed probes: resumed
         import threading
         stop = threading.Event()
         ap2 = self._pause(_probe)
@@ -1013,35 +1023,44 @@ class AiPauseTests(Harness):
         ap2.run(stop)
 
     def test_switching_the_setting_off_resumes_at_once(self):
-        """The toggle's point: hand the machine back NOW, not when a probe next succeeds."""
+        """The toggle's point: hand the machine back NOW, while the chat is still open."""
         state = {"on": True, "up": True}
         ap = self._pause(lambda: state["up"], enabled=lambda: state["on"])
-        ap.check()                              # armed
-        state["up"] = False
-        ap.check()
-        self.assertTrue(ap.check())             # paused
+        self.assertTrue(ap.check())
         state["on"] = False
-        self.assertFalse(ap.check())            # off -> resumed with the session still down
+        self.assertFalse(ap.check())
+        self.assertEqual([k for k, _n in self.pause_events], ["pause", "resume"])
+        self.assertFalse(ap.check())            # and it stays off while the session stays up
+        self.assertEqual(len(self.pause_events), 2)
+
+    def test_a_watcher_that_stops_while_paused_thaws_what_it_froze(self):
+        """Deactivate ends the watcher. Children left SIGSTOPped would hold their files and the
+        GPU with nobody left to wake them, and a SIGTERM cannot land on a stopped process."""
+        import threading
+        stop = threading.Event()
+        ap = self._pause(lambda: True)
+        ap._sleep = lambda _s: stop.set()
+        ap.run(stop)
+        self.assertFalse(ap.paused)
         self.assertEqual([k for k, _n in self.pause_events], ["pause", "resume"])
 
-    def test_the_supervisor_stops_starting_work_while_paused(self):
+    def test_the_supervisor_stops_starting_work_while_a_session_is_awake(self):
         self._map("f1", "unscanned")
         self._map("f2", "unscanned")
         self._queue(("/Media/a.mkv", "f1", "PG"), ("/Media/b.mkv", "f2", "PG"))
-        state = {"up": True}
+        state = {"up": False}
         s = self._sup(ai_probe=lambda: state["up"], ai_enabled=lambda: True)
-        self.assertEqual(s.tick()[0], "pass1")  # session up (or never armed): work proceeds
-        s._ai.check()                           # the watcher thread is not run in tests; this
-                                                # successful probe is what arms the latch
-        state["up"] = False
-        s._ai.check()                           # fail 1
-        self.assertTrue(s._ai.check())          # fail 2 — pause
+        s._ai.check()                           # the watcher thread is not run in tests
+        self.assertEqual(s.tick()[0], "pass1")  # no session: work proceeds
+        state["up"] = True
+        self.assertTrue(s._ai.check())          # a chat started
         kind, why = s.tick()
         self.assertIsNone(kind)
         self.assertEqual(why, runners.AiSessionPause.REASON)
         self.assertEqual(len(self.scans), 1)    # the paused tick started nothing new
-        state["up"] = True
+        state["up"] = False
         s._ai.check()
+        s._ai.check()                           # two refusals: the chat is over
         kind, _why = s.tick()
         self.assertEqual(kind, "pass1")         # resumed: the next film goes
 
@@ -1076,3 +1095,82 @@ class AiPauseTests(Harness):
             p.kill()
             stop()
             p.wait()
+
+
+class FreezeTests(unittest.TestCase):
+    """procs.freeze under the AI pause (review 2026-12-27): three ways a "frozen" engine kept
+    working or broke itself."""
+
+    def tearDown(self):
+        import procs
+        procs.unfreeze()
+
+    def _stopped(self, p, want=True, seconds=5.0):
+        import time
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            try:
+                _pid, st = os.waitpid(p.pid, os.WNOHANG | os.WUNTRACED | getattr(os, "WCONTINUED", 0))
+                if _pid and os.WIFSTOPPED(st):
+                    return True
+                if _pid and not want:
+                    return False
+            except OSError:
+                return False
+            time.sleep(0.05)
+        return False
+
+    def test_a_child_started_while_frozen_is_frozen_too(self):
+        """A pass between two children has nothing to stop; the NEXT ffmpeg it starts must not
+        run free against the chat."""
+        import procs
+        import subprocess
+        import sys
+        import threading
+        self.assertEqual(procs.freeze(), 0)
+        self.assertTrue(procs.frozen())
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        stop = procs.watchdog(p, threading.Event())
+        try:
+            self.assertTrue(self._stopped(p), "a child registered while frozen kept running")
+            self.assertGreaterEqual(procs.unfreeze(), 1)
+            self.assertFalse(procs.frozen())
+        finally:
+            p.kill()
+            stop()
+            p.wait()
+
+    def test_a_watchdog_without_an_abort_flag_still_registers_its_child(self):
+        import procs
+        import subprocess
+        import sys
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        stop = procs.watchdog(p, None)
+        try:
+            self.assertGreaterEqual(procs.freeze(), 1)
+            self.assertTrue(self._stopped(p), "a child with no abort flag was never frozen")
+        finally:
+            procs.unfreeze()
+            p.kill()
+            stop()
+            p.wait()
+
+    def test_a_timeout_does_not_run_while_the_child_is_frozen(self):
+        """A frozen child makes no progress, so the seconds are not its fault: a 1.5 s limit must
+        survive a 2 s freeze instead of killing a healthy step as "timed out"."""
+        import procs
+        import sys
+        import threading
+        import time
+
+        def _thaw():
+            time.sleep(2.0)
+            procs.unfreeze()
+
+        procs.freeze()
+        threading.Thread(target=_thaw, daemon=True).start()
+        t0 = time.time()
+        r = procs.run_capture([sys.executable, "-c", "print('done')"], timeout=1.5, poll=0.05)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("done", r.stdout)
+        self.assertGreaterEqual(time.time() - t0, 1.9)

@@ -358,6 +358,19 @@ def waiting(reason):
     _apply(wait, reason)
 
 
+def _unwait(p, reason, now):
+    """Mutates. Clear the waiting line, but only if it is still `reason` — a watcher thread that
+    ends ITS wait must not wipe "waiting for a Plex stream" set by the pass itself."""
+    if (p.get("waiting") or {}).get("reason") == str(reason)[:200]:
+        p["waiting"] = None
+        p["updated"] = now
+    return p
+
+
+def stop_waiting(reason):
+    _apply(_unwait, reason)
+
+
 def note(text):
     _apply(annotate, text)
 

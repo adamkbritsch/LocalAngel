@@ -37,11 +37,33 @@ GRACE_SECONDS = 5.0
 # not killed, and SIGCONT resumes the very same instruction.
 _LIVE_LOCK = threading.Lock()
 _LIVE = []
+# True between freeze() and unfreeze(). Kept as state, not just a signal sent once (review
+# 2026-12-27): a pass that is between two children when the pause lands has nothing to stop, and
+# the next ffmpeg it starts would run free against the chat it was supposed to yield to.
+_FROZEN = [False]
+
+
+def frozen():
+    """True while the engine's children are held for an AI session."""
+    return _FROZEN[0]
+
+
+def _stop_one(p):
+    try:
+        if p.poll() is None:
+            os.kill(p.pid, signal.SIGSTOP)
+            return True
+    except (OSError, AttributeError, ValueError):
+        pass
+    return False
 
 
 def _register(p):
     with _LIVE_LOCK:
         _LIVE.append(p)
+        late = _FROZEN[0] and hasattr(signal, "SIGSTOP")
+    if late:
+        _stop_one(p)
 
 
 def _unregister(p):
@@ -71,16 +93,21 @@ def _signal_live(sig):
 
 def freeze():
     """SIGSTOP every live child, freeing the GPU and CPU for whoever else wants them (an AI
-    session on the same Ally, 2026-12-26). Returns how many were stopped. A SIGTERM sent while
-    stopped stays pending — the watchdog's kill still lands, SIGKILL works on a stopped child."""
+    session on the same Ally, 2026-12-26), and hold every child started from now until
+    unfreeze(). Returns how many were stopped. SIGKILL still works on a stopped child; a SIGTERM
+    stays pending until it is continued, which is why terminate() continues it first."""
     if not hasattr(signal, "SIGSTOP"):  # Windows has no stop signal; pause degrades to no-op here
         return 0
+    with _LIVE_LOCK:
+        _FROZEN[0] = True
     return _signal_live(signal.SIGSTOP)
 
 
 def unfreeze():
     """SIGCONT every live child back. Returns how many were resumed. Safe to call when nothing
     was ever frozen."""
+    with _LIVE_LOCK:
+        _FROZEN[0] = False
     if not hasattr(signal, "SIGCONT"):
         return 0
     return _signal_live(signal.SIGCONT)
@@ -102,6 +129,10 @@ def terminate(p, grace=GRACE_SECONDS):
         return False
     try:
         p.terminate()
+        # A child held by freeze() cannot act on SIGTERM until it is continued; without this a
+        # cancelled film waits out the whole grace period and is then killed mid-write.
+        if hasattr(signal, "SIGCONT"):
+            os.kill(p.pid, signal.SIGCONT)
     except OSError:
         return False
     try:
@@ -133,12 +164,20 @@ def run_capture(cmd, timeout=None, abort=None, poll=POLL_SECONDS, grace=GRACE_SE
         raise subprocess.SubprocessError("could not start %r: %s" % (cmd[:1], e))
     _register(p)
     deadline = None if timeout is None else time.monotonic() + timeout
+    last = time.monotonic()
     try:
         while True:
             try:
                 out, err = p.communicate(timeout=poll)
                 return Result(p.returncode, out or "", err or "", aborted=False)
             except subprocess.TimeoutExpired:
+                now = time.monotonic()
+                if deadline is not None and _FROZEN[0]:
+                    # THE CLOCK STOPS WITH THE CHILD (review 2026-12-27). A step frozen for a
+                    # twenty-minute chat made no progress through no fault of its own; counting
+                    # those seconds turned every pause into a "timed out" failure afterwards.
+                    deadline += now - last
+                last = now
                 if abort is not None and abort.is_set():
                     terminate(p, grace)
                     out, err = p.communicate()
@@ -174,16 +213,20 @@ def watchdog(p, abort, poll=POLL_SECONDS, grace=GRACE_SECONDS):
                 return
             done.wait(poll)
 
-    if abort is None:
-        return lambda: None
+    # REGISTERED EVEN WITHOUT AN ABORT FLAG (review 2026-12-27): the early return for abort=None
+    # used to come first, so a worker started with no flag was invisible to freeze() and ran
+    # straight through an AI session. Only the watching thread is optional.
     for k in kids:
         _register(k)
-    t = threading.Thread(target=_watch, name="procs-watchdog", daemon=True)
-    t.start()
+    t = None
+    if abort is not None:
+        t = threading.Thread(target=_watch, name="procs-watchdog", daemon=True)
+        t.start()
 
     def stop():
         done.set()
-        t.join(grace)
+        if t is not None:
+            t.join(grace)
         for k in kids:
             _unregister(k)
 

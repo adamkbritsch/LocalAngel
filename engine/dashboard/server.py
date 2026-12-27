@@ -640,6 +640,11 @@ def status_line(automation, rows):
         if automation.get("last_error"):
             return "Off: %s" % automation["last_error"]
         return "Off."
+    if automation.get("ai_paused"):
+        # Said INSTEAD of "Scanning ...": the work is frozen, and a sentence that names a film
+        # beside a bar that does not move reads as a hang (review 2026-12-27).
+        return ("Paused while a local AI chat is open on this machine. "
+                "It carries on by itself when the chat ends.")
     if current:
         kind, path = current[0], current[1]
         row = next((r for r in rows if r.get("remote_path") == path), None) or {}

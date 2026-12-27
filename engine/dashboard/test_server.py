@@ -1745,3 +1745,25 @@ class RangeTests(unittest.TestCase):
     def test_an_empty_file_never_divides_or_goes_negative(self):
         self.assertEqual(server.parse_range(None, 0), (0, -1, 200))
         self.assertEqual(server.parse_range("bytes=0-", 0), (0, 0, 416))
+
+
+class AiPauseStatusTests(unittest.TestCase):
+    """The engine published `ai_paused` and nothing read it (review 2026-12-27): a scan frozen for
+    a chat showed "Scanning ..." with a bar that never moved."""
+
+    def test_a_frozen_pass_says_it_is_paused_and_why(self):
+        line = server.status_line({"running": True, "enabled": True, "ai_paused": True,
+                                   "current": ["pass1", "/Media/a.mkv"]},
+                                  [{"remote_path": "/Media/a.mkv", "title": "A"}])
+        self.assertIn("Paused", line)
+        self.assertIn("AI", line)
+        self.assertNotIn("Scanning", line)
+
+    def test_paused_with_nothing_running_still_says_so(self):
+        line = server.status_line({"running": True, "enabled": True, "ai_paused": True,
+                                   "waiting": 2}, [])
+        self.assertIn("Paused", line)
+
+    def test_off_wins_over_paused(self):
+        line = server.status_line({"running": False, "ai_paused": True, "waiting": 0}, [])
+        self.assertTrue(line.startswith("Off"))

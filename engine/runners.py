@@ -256,20 +256,17 @@ def file_is_open(path, lsof="/usr/sbin/lsof"):
 
 
 # THE AI-SESSION PAUSE (Adam, 2026-12-26, the Ally move: "an ai session should automatically pause
-# any processing in expurgate until the ai session is done"). local-ai's proxy on 127.0.0.1:11435
-# answers whenever the backend is awake, and stays answered between a session's requests — the
-# session IS the backend's lifetime, so a poll of /health tells us exactly whether a chat is close.
-# While it answers, Expurgate stops starting new work and SIGSTOPs its children (procs.freeze) so a
-# chat does not fight a 33 GB scan for the GPU; when the backend idles out (IDLE_STOP) or is closed
-# explicitly, the children are SIGCONTed back. Any HTTP answer counts as up — even a 400 from the
-# gated proxy means something is listening.
+# any processing in expurgate until the ai session is done"). local-ai's backend on 127.0.0.1:11435
+# answers only while it is awake, and stays awake between a session's requests — the session IS the
+# backend's lifetime, so a poll of /health says whether a chat is open. While it answers, Expurgate
+# starts no new work and SIGSTOPs its children (procs.freeze) so a chat does not fight a 33 GB scan
+# for the GPU; when the backend idles out or is closed, the children are SIGCONTed back. Any HTTP
+# answer counts as up — even a 400 from the gated proxy means something is listening.
 AI_HEALTH_URL = "http://127.0.0.1:11435/health"
 AI_POLL_SECONDS = 2.0
 AI_PROBE_TIMEOUT = 1.5
-# TWO failed polls before pausing, ONE success before resuming: a single refused probe must not
-# freeze a half-finished pass over a momentary hiccup, while a real session start pauses within
-# seconds. Hysteresis on the resume side too, so the pipeline does not flap at the idle threshold.
-AI_FAILS_TO_PAUSE = 2
+# ONE answer pauses, TWO refusals in a row resume (see AiSessionPause for why it is this way round).
+AI_FAILS_TO_RESUME = 2
 
 
 def _http_probe(url=AI_HEALTH_URL):
@@ -291,12 +288,22 @@ def _http_probe(url=AI_HEALTH_URL):
 class AiSessionPause(object):
     """The pause switch's other half: watches the AI session and freezes the engine's children.
 
+    THE RULE (Adam, 2026-12-26): "an ai session should automatically pause any processing in
+    expurgate until the ai session is done". The backend answers on 11435 only WHILE a session is
+    awake, so an answer means freeze and silence means carry on.
+
+    REVIEW 2026-12-27 — THE FIRST VERSION WAS INVERTED. It paused after two FAILED probes and
+    resumed on a success: scans ran flat out against a live chat, then sat frozen for good the
+    moment the chat ended (its "armed" latch existed only to keep a machine with no backend from
+    freezing forever under that upside-down rule). The latch is gone because the right rule does
+    not need it: a machine where nothing listens on 11435 simply never sees an answer.
+
+    One answer pauses (a refused connection cannot be mistaken for an answer, so there is nothing
+    to debounce). AI_FAILS_TO_RESUME refusals in a row resume, so one dropped probe in the middle
+    of a chat does not thaw a scan for two seconds.
+
     `check()` is one polling cycle, synchronous, with everything injectable so the whole state
-    machine is testable without a network. The armed latch matters: on a machine where local-ai has
-    never run (the Mac engine before the move) nothing listens on 11435, and a supervisor that
-    paused on "not answering" would freeze its passes forever. First successful probe arms it; the
-    latch is one-way for the process's life — a session that stops running entirely is not a case
-    the engine can pause for anyway, since the proxy answers as long as it exists."""
+    machine is testable without a network."""
 
     REASON = "local AI session — paused"
 
@@ -308,7 +315,6 @@ class AiSessionPause(object):
         self._sleep = sleep or time.sleep
         self._poll = poll
         self._enabled = enabled          # callable; None reads the Settings switch each cycle
-        self._armed = False
         self._paused = False
         self._fails = 0
 
@@ -325,6 +331,12 @@ class AiSessionPause(object):
         except Exception:  # noqa: BLE001 — unreadable: keep protecting the session
             return True
 
+    def _resume(self):
+        self._paused = False
+        self._fails = 0
+        self._on_resume(procs.unfreeze())
+        progress.stop_waiting(self.REASON)
+
     def check(self):
         """One poll. Returns the paused state after applying the transitions. Idempotent; safe to
         call at any cadence."""
@@ -332,19 +344,14 @@ class AiSessionPause(object):
             up = bool(self._probe())
         except Exception:  # noqa: BLE001 — a probe that raises is a probe that failed
             up = False
-        if up:
-            self._armed = True
-            self._fails = 0
-        elif self._armed:
-            self._fails += 1
+        self._fails = 0 if up else self._fails + 1
         on = self._setting_on()
         if self._paused:
-            # Off resumes even with the session still down (2026-12-26): the point of the toggle
-            # is to hand the machine back at once, not to wait for a probe to succeed again.
-            if not on or up:
-                self._paused = False
-                self._on_resume(procs.unfreeze())
-        elif on and self._armed and self._fails >= AI_FAILS_TO_PAUSE:
+            # Off resumes with the session still awake: the point of the toggle is to hand the
+            # machine back at once.
+            if not on or self._fails >= AI_FAILS_TO_RESUME:
+                self._resume()
+        elif on and up:
             self._paused = True
             self._on_pause(procs.freeze())
             progress.waiting(self.REASON)
@@ -352,13 +359,24 @@ class AiSessionPause(object):
 
     def run(self, stop=None):
         """The watcher loop, until `stop` (an Event) sets. Runs on the supervisor's helper thread;
-        any exception is a failed poll, never a dead watcher."""
-        while stop is None or not stop.is_set():
-            try:
-                self.check()
-            except Exception:  # noqa: BLE001
-                pass
-            self._sleep(self._poll)
+        any exception is a failed poll, never a dead watcher.
+
+        IT THAWS ON THE WAY OUT. Deactivate ends this loop; children left SIGSTOPped would hold
+        their files and the GPU with nobody left to wake them, and the SIGTERM that cancellation
+        sends cannot land on a stopped process."""
+        try:
+            while stop is None or not stop.is_set():
+                try:
+                    self.check()
+                except Exception:  # noqa: BLE001
+                    pass
+                self._sleep(self._poll)
+        finally:
+            if self._paused:
+                try:
+                    self._resume()
+                except Exception:  # noqa: BLE001
+                    self._paused = False
 
 
 class Supervisor(object):
