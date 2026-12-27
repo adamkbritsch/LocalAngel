@@ -18,6 +18,34 @@ import AVKit
 // The caller shows this only for a moment whose frame may be seen (AppStore.mayShow): it is a
 // picture of the film like any other, and the cover applies to it.
 
+/// AppKit's own player view, hosted directly. NOT SwiftUI's `VideoPlayer`, which took the whole
+/// app down the first time it was drawn (live 2026-12-27, three crash reports in two minutes:
+/// "failed to demangle superclass of VideoPlayerView from mangled name 'So12AVPlayerViewC'").
+/// `VideoPlayer` lives in the _AVKit_SwiftUI overlay and its view subclasses AVPlayerView; a bare
+/// `swiftc` build links the overlay but, with nothing in the sources naming an AVKit symbol,
+/// not AVKit itself, so the superclass does not exist in the process and the Swift runtime
+/// aborts. Naming AVPlayerView here is what links AVKit; macapp/smoke.sh draws this view on
+/// every build so the next such failure is a failed build and not a crash in the review.
+struct PlayerSurface: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let v = AVPlayerView()
+        v.controlsStyle = .inline
+        v.videoGravity = .resizeAspect
+        v.player = player
+        return v
+    }
+
+    func updateNSView(_ v: AVPlayerView, context: Context) {
+        if v.player !== player { v.player = player }
+    }
+
+    static func dismantleNSView(_ v: AVPlayerView, coordinator: ()) {
+        v.player = nil
+    }
+}
+
 struct MoviePlayer: View {
     @ObservedObject var store: AppStore
     let moment: MomentDTO?
@@ -92,7 +120,7 @@ struct MoviePlayer: View {
         VStack(spacing: 6) {
             ZStack {
                 if let p = player {
-                    VideoPlayer(player: p).background(Color.black)
+                    PlayerSurface(player: p).background(Color.black)
                 } else {
                     Color.black
                 }

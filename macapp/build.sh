@@ -56,6 +56,11 @@ swiftc \
   -target "arm64-apple-macosx$MIN_MACOS" \
   -o "$BIN" -framework AppKit -framework SwiftUI
 
+# THE PLAYER IS DRAWN BEFORE THE APP IS ASSEMBLED (2026-12-27). A typecheck and a clean compile
+# both passed on a review player that aborted the app the first time it appeared; only drawing
+# it shows that. smoke.sh compiles the same sources with the same flags and draws it off screen.
+MIN_MACOS="$MIN_MACOS" bash "$ROOT/macapp/smoke.sh" || { echo "refusing to build an app whose player aborts"; exit 1; }
+
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/engine"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
