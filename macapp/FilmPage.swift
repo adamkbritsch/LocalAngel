@@ -383,9 +383,19 @@ struct FilmPage: View {
 
     // MARK: - the filters
 
+    /// The level a started film is being made at, in the Filters header where the level menu
+    /// stood before Start. Seen 2026-12-28 on a real page of a running film: once Start is
+    /// pressed the menu goes (it would move no switch) and nothing on the page said whether
+    /// the edition being made was the G, the PG or the PG-13 one. Words, not a control.
+    private var startedFrom: String {
+        if film.plan == nil, editable { return "" }
+        guard let tier = view?.tier ?? film.tier, !tier.isEmpty else { return "" }
+        return "Started from \(tier) \u{00B7} "
+    }
+
     private var filters: some View {
         Card(title: "Filters", systemImage: "slider.horizontal.3",
-             hint: "\(filtersOn) of \(totalFilters) on",
+             hint: startedFrom + "\(filtersOn) of \(totalFilters) on",
              accessory: AnyView(HStack(spacing: 12) {
                 // Where the switches start. Offered only before the first Start: afterwards the
                 // switches themselves are the record, and a tier change would not move them.
