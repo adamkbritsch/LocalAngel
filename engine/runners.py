@@ -739,6 +739,19 @@ class Supervisor(object):
                                         **named)
         return ok, local, why, src
 
+    def _fetched(self, step, why):
+        """The film is on this disk, so `step` is finished. One that found it already here says
+        that and carries no time: Pulp Fiction's finished page read "Download 0.4 s" and "Fetch
+        for render 0.7 s" for a 46 GB film (live-caught 2026-12-28, the pipeline switched off
+        and on again mid-scan), the reading Adam called a bug on 2026-10-07 ("why was the
+        nudity check zero seconds")."""
+        import transfer
+        if transfer.already_here(why):
+            progress.reused(step, "already on this disk from an earlier run; checked against "
+                                  "the NAS")
+        else:
+            progress.done(step)
+
     def _moved_meanwhile(self, item, src):
         """A download failed asking for `src`. Read the rename record now; True when the film is
         somewhere else because of it, so the miss is the old name's and not the film's. Without
@@ -1056,7 +1069,7 @@ class Supervisor(object):
                     return None, short
                 ok, local, why, src = self._fetch(item, token)
                 if ok:
-                    progress.done("download")
+                    self._fetched("download", why)
                     self._dl_fails.pop(path, None)
                 if not ok:
                     if cancel.stopped(token) or not self._still_queued(path):
@@ -1190,7 +1203,7 @@ class Supervisor(object):
                     return None, short
                 ok, local, dwhy, src = self._fetch(item, token)
                 if ok:
-                    progress.done("fetch")
+                    self._fetched("fetch", dwhy)
                     self._dl_fails.pop(path, None)
                 if not ok:
                     if cancel.stopped(token) or not self._still_queued(path):

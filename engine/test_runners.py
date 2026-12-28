@@ -264,6 +264,51 @@ class PipelineRecordTests(Harness):
         self.assertEqual(steps["download"], "done")
         self.assertTrue(os.path.exists(os.path.join(self.tmp, "pipelines.json")))
 
+    def _already_here(self, s):
+        def download(path, into, abort=None):
+            os.makedirs(into, exist_ok=True)
+            local = os.path.join(into, os.path.basename(path))
+            with open(local, "w") as f:
+                f.write("x" * 1024)
+            return True, local, ("already downloaded: 1024 bytes (size and 8 sampled ranges "
+                                 "verified)")
+        s._download = download
+        return s
+
+    def test_a_film_already_on_this_disk_is_not_a_download_of_no_seconds(self):
+        """Live-caught 2026-12-28 on Pulp Fiction: the pipeline was switched off and on again
+        during its scan, the film was still on the disk, and its finished page read "Download
+        0.4 s" and "Fetch for render 0.7 s" for a 46 GB film. The same reading Adam called a
+        bug on 2026-10-07 ("why was the nudity check zero seconds"): a step that found its
+        work done carries the reused mark and no time."""
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._already_here(self._sup())
+        s.tick()
+        step = dict((x["key"], x) for x in s.pipeline_for("/Media/a.mkv")["steps"])["download"]
+        self.assertEqual(step["status"], "done")
+        self.assertTrue(step.get("reused"))
+        self.assertNotIn("seconds", step)
+        self.assertIn("already on this disk", step["detail"])
+
+    def test_a_film_that_was_downloaded_keeps_its_time(self):
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup()
+        s.tick()
+        step = dict((x["key"], x) for x in s.pipeline_for("/Media/a.mkv")["steps"])["download"]
+        self.assertFalse(step.get("reused"))
+        self.assertIn("seconds", step)
+
+    def test_the_renders_own_fetch_says_the_same(self):
+        self._map("f1", "ready_for_pass_2")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._already_here(self._sup())
+        s.tick()
+        step = dict((x["key"], x) for x in s.pipeline_for("/Media/a.mkv")["steps"])["fetch"]
+        self.assertTrue(step.get("reused"), step)
+        self.assertNotIn("seconds", step)
+
     def test_a_failed_scan_is_recorded_on_the_film(self):
         self._map("f1", "unscanned")
         self._queue(("/Media/a.mkv", "f1", "PG"))

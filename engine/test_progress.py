@@ -275,6 +275,24 @@ class DetailLengthTests(unittest.TestCase):
         pg.finish(p, "vidangel", 2.0, self.LINE)
         self.assertEqual(pg._step(p, "vidangel")["detail"], self.LINE)
 
+    # Pulp Fiction's, 2026-12-28, as the render wrote it.
+    VERIFY = ("verified 222274 frames, DV 8.1, mastering display carried through; audio "
+              "9270.688s matches the picture within 50 ms; mask QC: 216 probe(s) across 8 "
+              "moment(s) confirm the mask covers the approved region and nothing outside it; "
+              "edge QC: 92 frame(s) beside 46 black screen(s) are the film's own, and the black "
+              "frame next to each is black; mute QC: 405 muted word span(s) and 14 full mute(s) "
+              "listened to: silent (loudest -102.1 dB)")
+
+    def test_the_checks_line_is_kept_whole(self):
+        """The Quality check row is where the page says the edition passed. At 360 the line
+        lost its last gate, the one that listens to the mutes."""
+        self.assertGreater(len(self.VERIFY), 360)
+        self.assertEqual(pg.brief(self.VERIFY), self.VERIFY)
+        p = pg.new()
+        pg.begin(p, "qc", 1.0)
+        pg.finish(p, "qc", 2.0, self.VERIFY)
+        self.assertTrue(pg._step(p, "qc")["detail"].endswith("(loudest -102.1 dB)"))
+
     def test_a_longer_one_ends_on_a_word(self):
         long_ = " ".join(["word%d" % i for i in range(200)])
         got = pg.brief(long_)

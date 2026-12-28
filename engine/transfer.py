@@ -1031,6 +1031,18 @@ def _gated(ready, abort, on_wait, body):
                 break
 
 
+# How download() begins its reason when the film was already on this disk, whole, and checked
+# against the NAS. The runner asks (already_here) so the film's step can say so instead of
+# "done in 0.4 s", which reads as a step that broke (live-caught 2026-12-28 on Pulp Fiction,
+# after the pipeline was switched off and on again mid-scan).
+ALREADY = "already downloaded"
+
+
+def already_here(why):
+    """PURE. True when download()'s reason says nothing was fetched: the file was here."""
+    return str(why or "").startswith(ALREADY)
+
+
 def download(remote_path, local_dir, timeout=None, on_progress=None, abort=None, limit=None,
              on_wait=None, ready=None, local_name=None):
     """Pull one film from the NAS. Returns (ok, local_path, reason).
@@ -1077,7 +1089,7 @@ def download(remote_path, local_dir, timeout=None, on_progress=None, abort=None,
                 verify_copy(local, remote_path, abort, on_wait)
                 if on_progress:
                     on_progress(total, total)
-                return True, local, ("already downloaded: %d bytes (size and %d sampled ranges "
+                return True, local, (ALREADY + ": %d bytes (size and %d sampled ranges "
                                      "verified)" % (have, len(sample_ranges(total))))
             except Mismatch:
                 os.remove(local)

@@ -1430,6 +1430,10 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     report["verify"] = why
     mark_verified(out_path, fp, render_digest(sm, described), why)
     _say("verified: %s" % why)
+    # The step keeps what it found. It used to be closed only by the upload beginning, which
+    # keeps no line: a finished film's page read "Quality check 6m 39s" and nothing else,
+    # where an edition reused from an earlier run shows this same verdict (2026-12-28).
+    progress.done("qc", why)
 
     # --- reclaim the intermediates -------------------------------------------------------------
     # Only AFTER the gate. Until the output is verified these are the resumable work; once it is,

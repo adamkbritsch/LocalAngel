@@ -54,7 +54,9 @@ STATUSES = ("pending", "running", "done", "failed", "skipped")
 # Pulp Fiction's VidAngel step read "...muted where only the sound is marked; 57 marked word("
 # and the number that mattered (how many words nobody heard) was the part that went. The app
 # draws one line and gives the whole of it on hover, so the cap is only against a runaway.
-DETAIL_MAX = 360
+# 720 since the Quality check step keeps its verdict (pass2.run): Pulp Fiction's is 427
+# characters, and at 360 it lost the last gate, the one that listens to the mutes.
+DETAIL_MAX = 720
 
 
 def brief(text, limit=DETAIL_MAX):

@@ -800,6 +800,15 @@ class SummarySwitchTests(unittest.TestCase):
         self.assertIn("abort=abort, on_progress=beside)", gates)
         self.assertIn("on_stage=listening", gates)
 
+    def test_a_passed_check_leaves_its_verdict_on_the_step(self):
+        """Live-caught 2026-12-28 on Pulp Fiction's finished page: "Quality check 6m 39s" and
+        nothing else, where an edition REUSED from an earlier run shows the whole verdict. The
+        step was only ever closed by the upload beginning, which keeps no line."""
+        import inspect
+        src = inspect.getsource(pass2.run)
+        after = src[src.index("mark_verified(out_path"):]
+        self.assertIn('progress.done("qc", why)', after[:600])
+
     def test_the_render_hands_its_switch_to_that_step_and_to_the_editions_identity(self):
         import inspect
         src = inspect.getsource(pass2.run)

@@ -387,6 +387,12 @@ class DownloadResumeTests(_Harness):
         self.assertEqual(rests, [])
         self.assertIn("already downloaded", why)
         self.assertEqual(self.verified, ["/M/film.mkv"])
+        # ...and says so in a way the runner can ask about: a film already on this disk is
+        # not a download that took no time (2026-12-28).
+        self.assertTrue(transfer.already_here(why))
+        self.assertFalse(transfer.already_here("downloaded 100 bytes (size and 8 sampled "
+                                               "ranges verified) (continued from 40 bytes)"))
+        self.assertFalse(transfer.already_here(None))
 
     def test_a_partial_file_continues_from_its_last_byte(self):
         data = bytes(range(256)) * 4
