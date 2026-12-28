@@ -13,6 +13,7 @@ import runners
 import segmap
 import visionary
 import worklist
+from test_runners import nobody_on_the_machine
 
 
 class PlexWithoutVisionaryTests(unittest.TestCase):
@@ -77,6 +78,7 @@ class PipelineWithoutVisionaryTests(unittest.TestCase):
     """A whole pass with the REAL default lease path and nothing on Visionary's port."""
 
     def setUp(self):
+        nobody_on_the_machine(self)
         self.tmp = tempfile.mkdtemp()
         os.makedirs(os.path.join(self.tmp, "maps"))
         import settings

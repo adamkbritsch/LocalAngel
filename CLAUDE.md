@@ -820,7 +820,9 @@ waiting for.
   full floats are twice the file, 18 GB for this model, and the Ally has 14.
 - A test never asks for the real card: `EnsureTests` and `RealFfmpeg` stand in for
   `card.take`, and the deploy runs the suites there with the card hidden. On the Ally a test
-  that asked would wait for whoever has it.
+  that asked would wait for whoever has it. Nor does it ask whether a session is on
+  (`test_runners.nobody_on_the_machine`): the first deploy of this was refused by five runner
+  tests that had paused themselves for a real one.
 
 ## Checking an edition: the debug reel (engine/debugreel.py)
 

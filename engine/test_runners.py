@@ -20,8 +20,26 @@ def _stat(path):
         return None
 
 
+def nobody_on_the_machine(case):
+    """No local AI session, whatever this machine is doing. The deploy runs these suites on the
+    Ally, and on 2026-12-28 a real session there paused the runners under test: a good commit
+    was refused by five of them. A runner's session watcher ends with its test too: a tick()
+    called by hand starts one, and left alone it froze the children of the tests after it."""
+    for thing, name in ((runners.card, "session_in_use"), (runners, "_http_probe")):
+        case.addCleanup(setattr, thing, name, getattr(thing, name))
+        setattr(thing, name, lambda *_a, **_k: False)
+    real = runners.Supervisor._ensure_ai_watcher
+    case.addCleanup(setattr, runners.Supervisor, "_ensure_ai_watcher", real)
+
+    def watched(sup):
+        case.addCleanup(sup._stop.set)
+        real(sup)
+    runners.Supervisor._ensure_ai_watcher = watched
+
+
 class Harness(unittest.TestCase):
     def setUp(self):
+        nobody_on_the_machine(self)
         self.tmp = tempfile.mkdtemp()
         self.maps_dir = os.path.join(self.tmp, "maps")
         os.makedirs(self.maps_dir)
