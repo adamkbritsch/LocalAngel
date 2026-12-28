@@ -138,6 +138,8 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(spec["slack"], soundfill.SLACK)
         self.assertEqual(worker.build_fill_command("/s.json", "/o.json", python="py", script="run_fill.py"),
                          ["py", "run_fill.py", "--spec", "/s.json", "--out", "/o.json"])
+        self.assertEqual(worker.build_fill_command("/s.json", "/o.json", python="py", script="run_fill.py",
+                                                   device="cpu")[-2:], ["--device", "cpu"])
         self.assertEqual(worker.parse_marker("FILLS /w/fill/said.json"), ("fills", "/w/fill/said.json"))
 
 
@@ -404,6 +406,10 @@ class RealFfmpeg(unittest.TestCase):
         soundfill.model_ready = lambda model_dir=None: (True, "")
         worker.run_fill = fake_fill_worker()
         self.out = os.path.join(self.d, "audio.eac3")
+        # Never the machine's own card: on the Ally a test would wait for a real session.
+        self._take = soundfill.card.take
+        self.addCleanup(setattr, soundfill.card, "take", self._take)
+        soundfill.card.take = lambda *a, **k: (soundfill.card.Hold(), "")
 
     def track(self, words=None, full=None, stream=None, src=None, prove=muteqc.fill_proof, **kw):
         return soundfill.track(src or self.src, 0, stream or self.stream,
@@ -601,6 +607,37 @@ class RealFfmpeg(unittest.TestCase):
         os.unlink(rec["fills"])
         ok, rep = muteqc.check(self.out, self.WORDS, self.FULL, [], ffmpeg=self.ff, fills=rec)
         self.assertFalse(ok)
+
+    def test_a_session_that_takes_the_card_has_the_fill_made_again_whole(self):
+        """The pause ends the worker (procs.freeze) with some gaps filled and some not, and a
+        gap that holds a fill is no longer the silence the worker asks for. So the track is
+        decoded again and every gap filled from the start."""
+        turns, whole = [], fake_fill_worker()
+
+        def run(spec_json, out_json, **kw):
+            turns.append(1)
+            got = whole(spec_json, out_json, **kw)
+            return (False, soundfill.procs.GAVE_WAY) if len(turns) == 1 else got
+        worker.run_fill = run
+        rec, why = self.track()
+        self.assertEqual((why, len(turns)), ("", 2))
+        self.assertEqual(soundfill.summary(rec)[:2], (3, 3))
+
+    def test_a_card_that_never_comes_free_has_the_fill_made_on_the_processor(self):
+        """84 MB of model: slower, never a reason for silence. A cancel is a cancel."""
+        asked, whole = [], fake_fill_worker()
+
+        def run(spec_json, out_json, **kw):
+            asked.append(kw.get("device"))
+            return whole(spec_json, out_json, **kw)
+        worker.run_fill = run
+        soundfill.card.take = lambda *a, **k: (None, soundfill.card.BUSY)
+        rec, _why = self.track()
+        self.assertIsNotNone(rec)
+        self.assertEqual(asked, ["cpu"])
+        soundfill.card.take = lambda *a, **k: (None, soundfill.cancel.REASON)
+        self.assertEqual(self.track(), (None, soundfill.cancel.REASON))
+        self.assertEqual(asked, ["cpu"])
 
     def test_every_way_a_fill_cannot_be_made_is_a_reason_and_no_track(self):
         """Never a gate: each of these leaves the edition to the plain mutes."""

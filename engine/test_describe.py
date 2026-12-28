@@ -998,6 +998,33 @@ class EnsureTests(unittest.TestCase):
         self.says, self.says_gently, self.gently = {}, {}, []
         describe.procs.run_capture = fake_capture
         describe.worker.run_describe = fake_describe
+        # Never the machine's own card: on the Ally a test would wait for a real session.
+        self.taken, self._take = [], describe.card.take
+        self.addCleanup(setattr, describe.card, "take", self._take)
+
+        def fake_take(need_mib, abort=None, **_kw):
+            self.taken.append(need_mib)
+            return describe.card.Hold(), ""
+        describe.card.take = fake_take
+
+    def answering(self, *turns):
+        """The worker, one turn a call: how many answers it writes before it stops, and what
+        it says then ("" is finished)."""
+        real, left = describe.worker.run_describe, list(turns)
+
+        def run(spec_json, out_json, **kw):
+            n, why = left.pop(0)
+            real(spec_json, out_json, **kw)
+            with open(out_json) as f:
+                doc = json.load(f)
+            doc["results"] = doc["results"][:n]
+            if n:
+                with open(out_json, "w") as f:
+                    json.dump(doc, f)
+            else:
+                os.unlink(out_json)
+            return (True, out_json) if not why else (False, why)
+        describe.worker.run_describe = run
 
     def ensure(self, **kw):
         args = dict(model_dir=self.model, ffmpeg="/x/ffmpeg")
@@ -1015,6 +1042,65 @@ class EnsureTests(unittest.TestCase):
         self.assertEqual(got2, got)
         self.assertEqual(info2["asked"], 0)                    # answered from describe.json
         self.assertEqual(len(self.asked), 1)
+
+    def test_a_session_that_takes_the_card_costs_no_answer(self):
+        """The pause ENDS the worker that holds the card (procs.freeze). What it had already
+        said is kept, and only the rest is asked for once the session is over."""
+        self.says = {"d0001": "Two men argue in a kitchen.", "d0002": "A man leaves the house."}
+        self.answering((1, describe.procs.GAVE_WAY), (0, describe.procs.GAVE_WAY), (9, ""))
+        got, info = self.ensure()
+        self.assertEqual([n["text"] for n in got],
+                         ["Two men argue in a kitchen.", "A man leaves the house."])
+        self.assertEqual(self.asked, [["d0001", "d0002"], ["d0002"], ["d0002"]])
+        self.assertEqual((info["asked"], info["why"]), (2, ""))
+        self.assertEqual(len(self.taken), 3)                   # the card, asked for each time
+
+    def test_a_worker_that_fails_halfway_is_asked_for_the_rest(self):
+        """A card that fills up under it: until 2026-12-28 every answer of the film went with
+        the one that failed."""
+        self.says = {"d0001": "Two men argue in a kitchen.", "d0002": "A man leaves the house."}
+        self.answering((1, "the describing model failed on d0002: CUDA out of memory"), (9, ""))
+        got, info = self.ensure()
+        self.assertEqual((len(got), info["why"]), (2, ""))
+        self.assertEqual(self.asked, [["d0001", "d0002"], ["d0002"]])
+
+    def test_a_worker_that_fails_again_with_nothing_new_said_is_believed(self):
+        self.answering((1, "the describing model failed on d0002: boom"),
+                       (0, "the describing model failed on d0002: boom"))
+        got, info = self.ensure()
+        self.assertEqual(len(got), 1)                          # the one it did say is shown
+        self.assertIn("boom", info["why"])
+
+    def test_a_cancelled_film_keeps_what_was_said(self):
+        """User, of Deactivate: "it should continue where it left off when re-activated, not
+        at the beginning of the step"."""
+        self.says = {"d0001": "Two men argue in a kitchen.", "d0002": "A man leaves the house."}
+        self.answering((1, describe.cancel.REASON), (9, ""))
+        self.ensure()
+        got, info = self.ensure()
+        self.assertEqual((len(got), info["asked"]), (2, 1))
+        self.assertEqual(self.asked, [["d0001", "d0002"], ["d0002"]])
+
+    def test_an_old_runs_answers_are_never_read_as_this_ones(self):
+        """The spans are numbered again every time, so "d0001" in a file left by the run
+        before can be another scene."""
+        os.makedirs(self.work)
+        with open(os.path.join(self.work, "said.json"), "w") as f:
+            json.dump({"schema": 1, "results": [{"id": "d0001", "text": "A dog barks at a car."}]}, f)
+        describe.worker.run_describe = lambda *a, **k: (False, "could not start the describing worker")
+        got, _info = self.ensure()
+        self.assertEqual(got, [])
+
+    def test_a_card_that_never_comes_free_is_a_reason_not_a_failure(self):
+        describe.card.take = lambda *a, **k: (None, "another program is using the graphics card")
+        got, info = self.ensure()
+        self.assertEqual((got, info["why"]), ([], "another program is using the graphics card"))
+        self.assertEqual(self.asked, [])
+
+    def test_the_model_needs_its_own_size_and_a_little_more(self):
+        self.assertEqual(describe.card_need({"files": [{"bytes": 8 * 1024 ** 3}, {"bytes": 0}]}),
+                         8 * 1024 + describe.CARD_ROOM_MIB)
+        self.assertEqual(describe.card_need(None), describe.CARD_ROOM_MIB)
 
     def test_nothing_black_asks_nothing(self):
         self.tracks = []

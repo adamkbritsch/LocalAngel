@@ -43,6 +43,26 @@ _LIVE = []
 _FROZEN = [False]
 
 
+# WHAT A PAUSED CHILD KEEPS (2026-12-28). A stopped process holds every byte it held, and the
+# graphics card's memory is what the AI session is paused FOR: the describing model's 9 GB of the
+# Ally's 16 kept a session from loading at all. A child that uses the card (watchdog(card=True))
+# is ENDED by the pause. Its caller sees GAVE_WAY and asks again, for what is left, once the
+# session is over (card.take waits for that).
+GAVE_WAY = "gave the graphics card to a local AI session"
+
+
+def gave_way(p):
+    """True when freeze() ended this child to free the graphics card."""
+    return bool(getattr(p, "gave_way", False))
+
+
+def _let_go(p):
+    if p.poll() is not None:
+        return False
+    p.gave_way = True
+    return terminate(p)
+
+
 def frozen():
     """True while the engine's children are held for an AI session."""
     return _FROZEN[0]
@@ -63,7 +83,10 @@ def _register(p):
         _LIVE.append(p)
         late = _FROZEN[0] and hasattr(signal, "SIGSTOP")
     if late:
-        _stop_one(p)
+        if getattr(p, "on_card", False):
+            _let_go(p)
+        else:
+            _stop_one(p)
 
 
 def _unregister(p):
@@ -94,13 +117,15 @@ def _signal_live(sig):
 def freeze():
     """SIGSTOP every live child, freeing the GPU and CPU for whoever else wants them (an AI
     session on the same Ally, 2026-12-26), and hold every child started from now until
-    unfreeze(). Returns how many were stopped. SIGKILL still works on a stopped child; a SIGTERM
-    stays pending until it is continued, which is why terminate() continues it first."""
+    unfreeze(). A child that uses the graphics card is ended instead (GAVE_WAY). Returns how
+    many were stopped or ended. SIGKILL still works on a stopped child; a SIGTERM stays pending
+    until it is continued, which is why terminate() continues it first."""
     if not hasattr(signal, "SIGSTOP"):  # Windows has no stop signal; pause degrades to no-op here
         return 0
     with _LIVE_LOCK:
         _FROZEN[0] = True
-    return _signal_live(signal.SIGSTOP)
+        users = [k for k in _LIVE if getattr(k, "on_card", False)]
+    return sum([_let_go(k) for k in users]) + _signal_live(signal.SIGSTOP)
 
 
 def unfreeze():
@@ -239,8 +264,10 @@ def run_capture(cmd, timeout=None, abort=None, poll=POLL_SECONDS, grace=GRACE_SE
         _unregister(p)
 
 
-def watchdog(p, abort, poll=POLL_SECONDS, grace=GRACE_SECONDS):
+def watchdog(p, abort, poll=POLL_SECONDS, grace=GRACE_SECONDS, card=False):
     """Kill `p` when `abort` sets. Returns stop() — call it once the process is done.
+
+    `card`: it uses the graphics card, so a pause ends it instead of stopping it (GAVE_WAY).
 
     `p` may be one process or several. Pass 2's encode is a pipe pair — ffmpeg decoding into x265 —
     and killing only one end leaves the other blocked on a pipe that will never move again. They are
@@ -266,6 +293,7 @@ def watchdog(p, abort, poll=POLL_SECONDS, grace=GRACE_SECONDS):
     # used to come first, so a worker started with no flag was invisible to freeze() and ran
     # straight through an AI session. Only the watching thread is optional.
     for k in kids:
+        k.on_card = bool(card)
         _register(k)
     t = None
     if abort is not None:

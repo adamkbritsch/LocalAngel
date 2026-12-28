@@ -1544,6 +1544,21 @@ class AiPauseTests(Harness):
         ap2._sleep = lambda _s: stop.set()
         ap2.run(stop)
 
+    def test_a_session_still_loading_its_model_pauses_too(self):
+        """11435 answers only once the AI's model is on the card, and it cannot get there
+        while we hold the card (found 2026-12-28). Its unit has a process seconds earlier."""
+        real = (runners.card.session_in_use, runners._http_probe)
+        try:
+            for coming, answers, want in ((True, False, True), (False, True, True),
+                                          (False, False, False)):
+                runners.card.session_in_use = lambda: coming
+                runners._http_probe = lambda: answers
+                self.assertEqual(runners._session_probe(), want)
+                self.assertEqual(self._pause(None).check(), want)
+                runners.procs.unfreeze()
+        finally:
+            runners.card.session_in_use, runners._http_probe = real
+
     def test_switching_the_setting_off_resumes_at_once(self):
         """The toggle's point: hand the machine back NOW, while the chat is still open."""
         state = {"on": True, "up": True}

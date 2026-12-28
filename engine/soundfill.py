@@ -48,6 +48,7 @@ import os
 import subprocess
 
 import cancel
+import card
 import channels
 import describe
 import ffexpr
@@ -317,6 +318,13 @@ def summary(rec):
     return sum(1 for g in rows if g.get("filled")), len(rows), why
 
 
+# What the separation model wants free on the graphics card, and how long another program may
+# keep the card before the fill is made on the processor: 84 MB of model, so that is slower and
+# nothing worse.
+CARD_MIB = 3000
+CARD_PATIENCE = 600.0
+
+
 def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progress=None,
          model_dir=MODEL_DIR, ffmpeg=None, seed=0):
     """(rec, why). Decode `source`'s track through the mutes, have the worker fill the word
@@ -372,7 +380,15 @@ def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progr
         os.replace(spec_path + ".part", spec_path)
     except OSError as e:
         return None, "the fill's request could not be written: %s" % e
-    ok, got = worker.run_fill(spec_path, said, on_progress=on_progress, abort=abort)
+    hold, why = card.take(CARD_MIB, abort=abort, patience=CARD_PATIENCE)
+    if hold is None and why == cancel.REASON:
+        return None, cancel.REASON
+    try:
+        ok, got = worker.run_fill(spec_path, said, on_progress=on_progress, abort=abort,
+                                  device=None if hold else "cpu")
+    finally:
+        if hold:
+            hold.release()
     if not ok:
         return None, str(got)
     try:
@@ -416,8 +432,14 @@ def track(source, audio_index, stream, spans, full, out_dir, audio_path, abort=N
 
     The file of samples is 8 GB for a two-hour film and is gone when this returns."""
     ffmpeg = ffmpeg or versions.FFMPEG
-    rec, why = make(source, audio_index, stream, spans, full, out_dir, abort=abort,
-                    on_progress=on_progress, model_dir=model_dir, ffmpeg=ffmpeg, seed=seed)
+    while True:
+        rec, why = make(source, audio_index, stream, spans, full, out_dir, abort=abort,
+                        on_progress=on_progress, model_dir=model_dir, ffmpeg=ffmpeg, seed=seed)
+        # A local AI session took the card with some gaps filled. The worker fills only what it
+        # finds silent, so the track is decoded again and every gap made from the start
+        # (card.take, inside, waits the session out).
+        if rec is not None or why != procs.GAVE_WAY:
+            break
     pcm, done = os.path.join(out_dir, PCM_NAME), False
     try:
         if rec is None:

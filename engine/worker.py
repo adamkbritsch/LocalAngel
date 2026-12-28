@@ -372,14 +372,16 @@ DESCRIBE_TIMEOUT = 3600
 
 
 def run_describe(spec_json, out_json, on_progress=None, timeout=DESCRIBE_TIMEOUT, abort=None):
-    """(ok, path or reason). Same seam as run_ocr."""
+    """(ok, path or reason). Same seam as run_ocr. It holds the graphics card while it runs, so
+    a local AI session ends it: the reason is then procs.GAVE_WAY. Whatever the reason, the
+    answers it had given are in `out_json` (run_describe.py writes each as it gets it)."""
     cmd = build_describe_command(spec_json, out_json)
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                              bufsize=1)
     except OSError as e:
         return False, "could not start the describing worker: %s" % e
-    stop = procs.watchdog(p, abort)
+    stop = procs.watchdog(p, abort, card=True)
     last_err, produced, tail = None, None, ""
     try:
         for line in p.stdout:
@@ -402,14 +404,18 @@ def run_describe(spec_json, out_json, on_progress=None, timeout=DESCRIBE_TIMEOUT
     if cancel.stopped(abort):
         return False, cancel.REASON
     if p.returncode != 0 or not produced:
+        if procs.gave_way(p):
+            return False, procs.GAVE_WAY
         return False, last_err or tail[:200] or "describing worker exited %s" % p.returncode
     return True, produced
 
 
-def build_fill_command(spec_json, out_json, python=WORKER_PY, script=RUN_FILL):
+def build_fill_command(spec_json, out_json, python=WORKER_PY, script=RUN_FILL, device=None):
     """PURE. The fill worker (worker/lib/run_fill.py): the sound that goes where a muted word
-    was, made from the film either side of it (engine/soundfill.py)."""
-    return [python, script, "--spec", spec_json, "--out", out_json]
+    was, made from the film either side of it (engine/soundfill.py). `device` "cpu" keeps it
+    off a graphics card another program has."""
+    cmd = [python, script, "--spec", spec_json, "--out", out_json]
+    return cmd + ["--device", device] if device else cmd
 
 
 # The model loads in seconds and a window of sound is separated in about one on a graphics
@@ -417,15 +423,16 @@ def build_fill_command(spec_json, out_json, python=WORKER_PY, script=RUN_FILL):
 FILL_TIMEOUT = 3600
 
 
-def run_fill(spec_json, out_json, on_progress=None, timeout=FILL_TIMEOUT, abort=None):
-    """(ok, path or reason). Same seam as run_describe."""
-    cmd = build_fill_command(spec_json, out_json)
+def run_fill(spec_json, out_json, on_progress=None, timeout=FILL_TIMEOUT, abort=None,
+             device=None):
+    """(ok, path or reason). Same seam as run_describe, procs.GAVE_WAY included."""
+    cmd = build_fill_command(spec_json, out_json, device=device)
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                              bufsize=1)
     except OSError as e:
         return False, "could not start the fill worker: %s" % e
-    stop = procs.watchdog(p, abort)
+    stop = procs.watchdog(p, abort, card=device != "cpu")
     last_err, produced, tail = None, None, ""
     try:
         for line in p.stdout:
@@ -448,5 +455,7 @@ def run_fill(spec_json, out_json, on_progress=None, timeout=FILL_TIMEOUT, abort=
     if cancel.stopped(abort):
         return False, cancel.REASON
     if p.returncode != 0 or not produced:
+        if procs.gave_way(p):
+            return False, procs.GAVE_WAY
         return False, last_err or tail[:200] or "fill worker exited %s" % p.returncode
     return True, produced

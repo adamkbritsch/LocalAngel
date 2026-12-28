@@ -785,6 +785,37 @@ kept; these three second listens were not.
 - MEASURED with the real model on the Mac: three stretches 3.4 s the first run, 0.00 s the
   second, the same words and times.
 
+## The graphics card is shared, and an AI session comes first (engine/card.py)
+
+Adam, 2026-12-26: "an ai session should automatically pause any processing in expurgate until
+the ai session is done". `runners.AiSessionPause` watches for one and freezes the engine's
+children (SIGSTOP). Found 2026-12-28, before it had cost him a chat: a stopped child still
+HOLDS what it held. The describing model keeps about 9 GB of the Ally's 16 and the local AI
+needs about 12, and the pause only listened on 11435, which answers once the AI's model is
+LOADED. So the describing step would have sat there, stopped, keeping out the session it was
+waiting for.
+- **A session is known when it is on its way**: a process in its unit's cgroup
+  (`card.session_in_use`, the same reading Visionary's worker makes), which is there while it
+  loads and while it queues for the lock. The port is still asked too.
+- **A child on the card is ENDED by the pause, not stopped** (`procs.watchdog(card=True)`,
+  `procs.GAVE_WAY`): the describing worker and the fill's. Everything else still freezes and
+  carries on where it stood. A new worker that uses the card is started the same way.
+- **The card is taken before it is used** (`card.take`): the Ally's shared background lock
+  (`~/.local/state/ally-bg.lock`; the AI's start waits on it for 30 s, Visionary's worker and
+  the karaoke worker hold it for each piece of work) and enough free memory for the model
+  (`describe.card_need`, read off its manifest). A session is waited out with no limit, any
+  other program for an hour (ten minutes for the fill, which then runs on the processor). The
+  lock is never held while waiting for room. No lock file, no such unit, no `nvidia-smi`
+  (every Mac): the card is simply taken.
+- **The describing worker writes every answer as it gets it**, and the engine keeps what is
+  there however the worker ended: a session, a card that filled up, Deactivate ("it should
+  continue where it left off"). Until then one failure lost every answer of the film.
+- **The processor is a fallback only with the memory for it** (`run_describe.enough_memory`):
+  full floats are twice the file, 18 GB for this model, and the Ally has 14.
+- A test never asks for the real card: `EnsureTests` and `RealFfmpeg` stand in for
+  `card.take`, and the deploy runs the suites there with the card hidden. On the Ally a test
+  that asked would wait for whoever has it.
+
 ## Checking an edition: the debug reel (engine/debugreel.py)
 
 Not a feature and not called by the app (user, 2026-12-27: "it's just for me and you to bug

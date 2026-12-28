@@ -12,6 +12,7 @@ real subprocess kills are tested against /bin/sh, which is the only honest way t
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -166,6 +167,31 @@ class ProcsTests(unittest.TestCase):
             time.sleep(0.05)
         stop()
         self.assertEqual([p.poll() is not None for p in ps], [True, True])
+
+    def test_a_pause_ends_the_child_that_holds_the_graphics_card(self):
+        """A stopped child still holds what it held, and the describing model holds 9 GB of
+        the 16 the AI session wants 12 of (found 2026-12-28): a session could not load while
+        we waited for it. So that child is ended and says so, and its neighbour is stopped."""
+        sleeper = [sys.executable, "-c", "import time; time.sleep(30)"]
+        user, other = subprocess.Popen(sleeper), subprocess.Popen(sleeper)
+        stops = [procs.watchdog(user, None, card=True), procs.watchdog(other, None)]
+        try:
+            self.assertEqual(procs.freeze(), 2)
+            user.wait(timeout=5)
+            self.assertTrue(procs.gave_way(user))
+            self.assertIsNone(other.poll())
+            self.assertFalse(procs.gave_way(other))
+            # and one started while the pause is on never gets as far as the card
+            late = subprocess.Popen(sleeper)
+            stops.append(procs.watchdog(late, None, card=True))
+            late.wait(timeout=5)
+            self.assertTrue(procs.gave_way(late))
+        finally:
+            procs.unfreeze()
+            for k in (user, other):
+                procs.terminate(k)
+            for stop in stops:
+                stop()
 
     def test_the_watchdog_is_free_when_there_is_nothing_to_watch(self):
         p = subprocess.Popen(["/bin/sh", "-c", "exit 0"])

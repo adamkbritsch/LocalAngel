@@ -127,6 +127,56 @@ class MainTests(unittest.TestCase):
         with open(self.out) as f:
             self.assertEqual(json.load(f)["device"], "cpu")
 
+    def test_what_was_said_is_on_disk_before_the_next_question(self):
+        """The engine ends this worker the moment somebody opens a chat with the machine's
+        own AI (2026-12-28), and a card can fill up under it: what it has already said is
+        read back either way."""
+        a, seen = self.picture("a.jpg"), []
+
+        def describe(*_a, **_k):
+            if os.path.exists(self.out):
+                with open(self.out) as f:
+                    seen.append([r["id"] for r in json.load(f)["results"]])
+            else:
+                seen.append(None)
+            if len(seen) == 3:
+                raise RuntimeError("CUDA out of memory")
+            return "A man walks."
+        run_describe.describe = describe
+        code, lines = self.run_main({"model": self.model, "items": [
+            {"id": "d%d" % n, "images": [a], "question": "q"} for n in (1, 2, 3)]})
+        self.assertEqual(code, 1)
+        self.assertEqual(seen, [None, ["d1"], ["d1", "d2"]])
+        self.assertIn("ERR the describing model failed on d3", lines[-1])
+        with open(self.out) as f:
+            self.assertEqual(len(json.load(f)["results"]), 2)
+
+    def test_a_machine_without_the_memory_is_not_sent_to_its_processor(self):
+        """The Ally: 14 GB of memory, a 9 GB model, and full floats are twice the file. The
+        fallback would have had the machine swapping, not describing."""
+        gb = 1024 ** 3
+        self.assertFalse(run_describe.enough_memory(9 * gb, 11 * gb))
+        self.assertTrue(run_describe.enough_memory(9 * gb, 60 * gb))
+        self.assertTrue(run_describe.enough_memory(9 * gb, None))     # it cannot say: try
+        self.assertEqual(run_describe.parse_meminfo("MemTotal: 15 kB\nMemAvailable:  2048 kB\n"),
+                         2048 * 1024)
+        self.assertIsNone(run_describe.parse_meminfo("nothing"))
+
+        def load(model_dir, device):
+            self.loads.append(device)
+            raise RuntimeError("CUDA out of memory")
+        run_describe.load = load
+        real = run_describe.enough_memory
+        self.addCleanup(setattr, run_describe, "enough_memory", real)
+        run_describe.enough_memory = lambda *_a: False
+        buf = io.StringIO()
+        with open(self.spec, "w") as f:
+            json.dump({"model": self.model, "items": []}, f)
+        with redirect_stdout(buf):
+            code = run_describe.main(["--spec", self.spec, "--out", self.out, "--device", "cuda"])
+        self.assertEqual((code, self.loads), (1, ["cuda"]))
+        self.assertIn("not the memory", buf.getvalue())
+
     def test_a_model_that_fails_mid_film_fails_the_job(self):
         def describe(*a, **k):
             raise RuntimeError("boom")

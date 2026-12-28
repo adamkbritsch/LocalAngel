@@ -27,7 +27,8 @@ HOST="${EXPURGATE_BACKEND:?set EXPURGATE_BACKEND=user@host (the machine the engi
 SSH=(ssh -o ConnectTimeout=15 "$HOST")
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 COMMIT="$(git -C "$ROOT" rev-parse --short HEAD)"
-DIRTY="$(git -C "$ROOT" status --porcelain -- engine worker/lib docs config.example.json | head -1)"
+dirty() { git -C "$ROOT" status --porcelain -- engine worker/lib docs config.example.json | head -1; }
+DIRTY="$(dirty)"
 
 # What the engine there says it is doing, asked on its own loopback (trusted, no token needed).
 backend_state() {
@@ -64,6 +65,13 @@ echo "== suites here"
 ( cd "$ROOT/worker/lib" && ../.venv/bin/python -m unittest discover -p 'test_*.py' >/dev/null 2>&1 ) \
   || { echo "worker suite fails here: not deploying"; exit 1; }
 
+# Asked again: the suites take minutes, and an edit made meanwhile would have been sent under the
+# name of a commit it is not in.
+if [ -n "$(dirty)" ] || [ "$(git -C "$ROOT" rev-parse --short HEAD)" != "$COMMIT" ]; then
+  echo "refusing: the code changed while its suites ran. Commit, then run this again."
+  exit 1
+fi
+
 STATE="$(backend_state)"
 if [ "$STATE" = "running" ]; then
   echo "refusing: a film is running on $HOST. Deploy when it has finished."
@@ -82,7 +90,10 @@ echo "== sending $COMMIT"
 rsync -a "$ROOT/config.example.json" "$HOST:discretion/config.example.json"
 
 echo "== suites there"
+# Off the graphics card: a test that runs a real model there would take it from the local AI
+# session, or the film, that has it.
 if ! "${SSH[@]}" 'set -e
+    export CUDA_VISIBLE_DEVICES=
     rm -f /tmp/expurgate-deploy-engine.log /tmp/expurgate-deploy-dash.log /tmp/expurgate-deploy-worker.log
     cd ~/discretion/engine && ../worker/.venv/bin/python -m unittest discover -p "test_*.py" >/tmp/expurgate-deploy-engine.log 2>&1
     cd ~/discretion/engine/dashboard && ../../worker/.venv/bin/python -m unittest test_server >/tmp/expurgate-deploy-dash.log 2>&1

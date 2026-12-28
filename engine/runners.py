@@ -31,6 +31,7 @@ import traceback
 
 import batch
 import cancel
+import card
 import progress
 import procs
 import segmap
@@ -339,6 +340,13 @@ def _http_probe(url=AI_HEALTH_URL):
         return False
 
 
+def _session_probe():
+    """True from the moment a session is on its way: its unit has a process (card.py), or its
+    port answers. The port alone came too late (2026-12-28): it opens once the AI's model is on
+    the graphics card, and the model could not get there while this engine held the card."""
+    return card.session_in_use() or _http_probe()
+
+
 class AiSessionPause(object):
     """The pause switch's other half: watches the AI session and freezes the engine's children.
 
@@ -359,11 +367,11 @@ class AiSessionPause(object):
     `check()` is one polling cycle, synchronous, with everything injectable so the whole state
     machine is testable without a network."""
 
-    REASON = "local AI session — paused"
+    REASON = card.SESSION
 
     def __init__(self, probe=None, on_pause=None, on_resume=None, sleep=None,
                  poll=AI_POLL_SECONDS, enabled=None):
-        self._probe = probe or _http_probe
+        self._probe = probe or _session_probe
         self._on_pause = on_pause or (lambda n: None)
         self._on_resume = on_resume or (lambda n: None)
         self._sleep = sleep or time.sleep

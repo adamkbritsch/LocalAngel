@@ -56,6 +56,38 @@ def pick_dtype(device):
     return {"cuda": "bfloat16", "mps": "float16"}.get(device, "float32")
 
 
+def parse_meminfo(text):
+    """PURE. Bytes of memory a new program could have (Linux's /proc/meminfo), or None."""
+    for line in (text or "").splitlines():
+        if line.startswith("MemAvailable:"):
+            try:
+                return int(line.split()[1]) * 1024
+            except (IndexError, ValueError):
+                return None
+    return None
+
+
+def available_memory():
+    try:
+        with open("/proc/meminfo") as f:
+            return parse_meminfo(f.read())
+    except OSError:
+        return None
+
+
+def weights_bytes(model_dir):
+    return sum(os.path.getsize(os.path.join(model_dir, n)) for n in os.listdir(model_dir)
+               if n.endswith(".safetensors"))
+
+
+def enough_memory(weights, available):
+    """PURE. Can this machine hold the model on its processor? Its files are half floats and a
+    processor has to have full ones (pick_dtype), so it is twice the file. The Ally has 14 GB
+    and this model would take 18 (2026-12-28): the fallback below was no fallback there, it
+    was a machine out of memory. A machine that cannot say is tried."""
+    return available is None or weights * 2.2 < available
+
+
 def load(model_dir, device):
     import torch
     from transformers import AutoModelForImageTextToText, AutoProcessor
@@ -107,6 +139,9 @@ def main(argv=None):
             # its 16 GB while a chat is open) is not a reason to describe nothing.
             if device == "cpu":
                 raise
+            if not enough_memory(weights_bytes(model_dir), available_memory()):
+                raise RuntimeError("%s could not take it (%s), and there is not the memory to "
+                                   "run it on the processor" % (device, str(e)[:120]))
             print("NOTE %s could not take the model (%s); using the processor" % (
                 device, str(e)[:120]), flush=True)
             device = "cpu"
@@ -115,6 +150,15 @@ def main(argv=None):
         print("ERR could not load the describing model: %s" % str(e)[:300], flush=True)
         return 1
     results = []
+
+    def write():
+        """Everything said so far, whole. After EVERY answer: the engine ends this worker the
+        moment a local AI session wants the card (2026-12-28), and reads back what is here."""
+        with open(a.out + ".part", "w") as f:
+            json.dump({"schema": SCHEMA, "model": os.path.basename(os.path.normpath(model_dir)),
+                       "device": device, "results": results}, f)
+        os.replace(a.out + ".part", a.out)
+
     total = len(items)
     print("PROGRESS 0/%d" % total, flush=True)
     for n, item in enumerate(items, 1):
@@ -131,12 +175,9 @@ def main(argv=None):
                   flush=True)
             return 1
         results.append({"id": item.get("id"), "text": text})
+        write()
         print("PROGRESS %d/%d" % (n, total), flush=True)
-    part = a.out + ".part"
-    with open(part, "w") as f:
-        json.dump({"schema": SCHEMA, "model": os.path.basename(os.path.normpath(model_dir)),
-                   "device": device, "results": results}, f)
-    os.replace(part, a.out)
+    write()
     print("DESCRIPTIONS %s" % a.out, flush=True)
     return 0
 

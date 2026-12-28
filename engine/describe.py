@@ -52,6 +52,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import cancel
 import captions
+import card
 import procs
 import timing
 import versions
@@ -1776,6 +1777,25 @@ def model_ready(model_dir=MODEL_DIR):
     return True, ""
 
 
+# What the model needs on the card besides its own weights: the frames it is shown and what it
+# is working on. MEASURED 2026-12-27 on the Ally: 8.7 GB in use for 8.9 GB (decimal) of files.
+CARD_ROOM_MIB = 1200
+# A worker that fails with some answers given is asked for the rest: a card can fill up under
+# it. One that fails with nothing new said has said all it will.
+ASK_TRIES = 3
+
+
+def card_need(doc):
+    """PURE. The MiB of graphics memory the model in this manifest wants free."""
+    total = 0
+    for f in (doc or {}).get("files") or []:
+        try:
+            total += int(f["bytes"])
+        except (KeyError, TypeError, ValueError):
+            pass
+    return total // (1024 * 1024) + CARD_ROOM_MIB
+
+
 # Frames pulled from the proxy at once. MEASURED 2026-12-28 on the Ally, Pulp Fiction: one
 # ffmpeg a frame takes 0.22 s (the proxy has a keyframe every 3 to 20 s, so a seek decodes up
 # to 250 frames; "a seek costs milliseconds" was never true there) and, one after another, the
@@ -1883,6 +1903,19 @@ def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=Non
     cache = os.path.join(work_dir, FILE_NAME)
     answers = load_answers(cache, ident)
 
+    def keep(todo, path, gentle):
+        """How many of `todo` the worker's file answers; each goes into `answers` and to disk."""
+        with open(path) as f:
+            said = json.load(f)
+        by_id = dict((r["id"], r.get("text") or "") for r in said.get("results") or [])
+        info["device"] = said.get("device")
+        got = [s for s in todo if s["id"] in by_id]
+        for s in got:
+            answers[answer_key(s, tier, gentle=gentle)] = by_id[s["id"]]
+        if got:
+            save_answers(cache, answers, ident)
+        return len(got)
+
     def ask(todo, gentle):
         """(why, stopped). Puts the model's answers for `todo` into `answers`; `why` is what
         stood in the way, `stopped` that the render was cancelled while the frames were read."""
@@ -1895,30 +1928,46 @@ def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=Non
                                       abort=abort, on_frames=on_frames)
         if stopped:
             return stopped, True
-        spec = worker_spec(todo, images, model_dir, tier, gentle=gentle)
-        info["asked_gently" if gentle else "asked"] = len(spec["items"])
-        if not spec["items"]:
-            return "", False
-        spec_path = os.path.join(work_dir, "spec.json")
-        with open(spec_path + ".part", "w") as f:
-            json.dump(spec, f)
-        os.replace(spec_path + ".part", spec_path)
-        ok, got = worker.run_describe(spec_path, os.path.join(work_dir, "said.json"),
-                                      on_progress=on_progress, abort=abort)
-        if not ok:
-            return str(got), False
-        try:
-            with open(got) as f:
-                said = json.load(f)
-            by_id = dict((r["id"], r.get("text") or "") for r in said.get("results") or [])
-            info["device"] = said.get("device")
-            for s in todo:
-                if s["id"] in by_id:
-                    answers[answer_key(s, tier, gentle=gentle)] = by_id[s["id"]]
-            save_answers(cache, answers, ident)
-        except (OSError, ValueError, KeyError, TypeError) as e:
-            return "the descriptions could not be read: %s" % e, False
-        return "", False
+        total = len(worker_spec(todo, images, model_dir, tier, gentle=gentle)["items"])
+        info["asked_gently" if gentle else "asked"] = total
+        spec_path, said_path = (os.path.join(work_dir, n) for n in ("spec.json", "said.json"))
+        tries = 0
+        while True:
+            left = [s for s in todo if answer_key(s, tier, gentle=gentle) not in answers]
+            spec = worker_spec(left, images, model_dir, tier, gentle=gentle)
+            if not spec["items"]:
+                return "", False
+            with open(spec_path + ".part", "w") as f:
+                json.dump(spec, f)
+            os.replace(spec_path + ".part", spec_path)
+            # Spans are numbered afresh every render, so an answer file left by an earlier run
+            # would put its words on other scenes.
+            if os.path.exists(said_path):
+                os.unlink(said_path)
+            hold, why = card.take(card_need(manifest(model_dir)), abort=abort)
+            if hold is None:
+                return why, why == cancel.REASON
+            before = total - len(spec["items"])
+            try:
+                ok, got = worker.run_describe(
+                    spec_path, said_path, abort=abort,
+                    on_progress=on_progress and (lambda n, _t: on_progress(before + n, total)))
+            finally:
+                hold.release()
+            new = 0
+            if ok or os.path.exists(said_path):
+                try:
+                    new = keep(left, got if ok else said_path, gentle)
+                except (OSError, ValueError, KeyError, TypeError) as e:
+                    if ok:
+                        return "the descriptions could not be read: %s" % e, False
+            if ok:
+                return "", False
+            if got == procs.GAVE_WAY:
+                continue                       # the session is waited out by card.take
+            tries += 1
+            if got == cancel.REASON or not new or tries >= ASK_TRIES:
+                return str(got), False
 
     todo = [s for s in spans if answer_key(s, tier) not in answers]
     if todo:
