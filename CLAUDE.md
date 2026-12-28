@@ -434,6 +434,11 @@ dropped sentence leaves the reason alone and a line in the report.
   setting is set to 'g' then don't say they had sex, say they kissed, lying is okay or revising
   the statement if the plot is still maintained"). The question changes with the tier and
   `describe.soften` rewrites what slips through.
+- **And so does the reason above it** (2026-12-28: a G black screen read "A sex scene" over
+  "They kiss"). At G a sex scene's reason is "A kissing scene" (`captions.SOFT_SUBJECTS`,
+  through `lines_for(..., tier=)`): his words, applied to the line they were not said of, and
+  to nothing else (nudity, a gesture and violence are named as they are). The summary model
+  is still told the truth (`subject_of` without a tier): it has to know what to soften.
 - **It is a switch: Settings, "AI summaries"** (user-dictated 2026-12-27: "make the ai summaries
   optional behind a swatch in settings"; `settings.ai_summaries`, on by default). The runner
   reads it as each render starts. Off, the model is never loaded. The switch is part of the

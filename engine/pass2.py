@@ -1049,7 +1049,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     level = framepipe.text_level(vs.get("color_transfer"))
     # `rate`: a black screen too short to read its whole line in carries the brief one.
     texts = captions.lines_for(track_list,
-                               approved_cut_masks(sm) if is_cut else approved_visual(sm), rate)
+                               approved_cut_masks(sm) if is_cut else approved_visual(sm), rate,
+                               tier=sm.get("tier"))
     reasons = len(texts)
     # WHAT IS GOING ON, under the reason (user, 2026-12-27; describe.py). Made here, before
     # anything is encoded, for the same reason the captions are drawn here. Never a gate: with

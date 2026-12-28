@@ -293,7 +293,7 @@ def lead_chars(frame, tracks, lines):
     return sum(len(t) for t in seen)
 
 
-def plan(tracks, moments, shots, rate, limit=MAX_SPANS, busy=None):
+def plan(tracks, moments, shots, rate, limit=MAX_SPANS, busy=None, tier=None):
     """PURE. [{"id", "start_frame", "end_frame", "frames", "reasons", "lead", "words"}] for
     every black stretch with time to read a line in, one span after another through it. Ids
     are stable for a given plan ("d0001", in film order).
@@ -303,9 +303,11 @@ def plan(tracks, moments, shots, rate, limit=MAX_SPANS, busy=None):
     less than LEAST_SECONDS left after its reason carries the reason alone. `lead`: the
     characters the viewer reads in a span before its sentence, which is whatever `busy(lo,
     hi)` counts there (pass2 gives the film's own captions in a MUTED scene, where they are
-    read and not heard: spoken.py). `words`: how many the model is asked for (words_for)."""
+    read and not heard: spoken.py). `words`: how many the model is asked for (words_for).
+    `tier`: the edition's, because the reason is the one that edition shows (at G a sex
+    scene's reason is a longer line: captions.SOFT_SUBJECTS)."""
     fps = _fps(rate)
-    lines = captions.lines_for(tracks, moments, rate)
+    lines = captions.lines_for(tracks, moments, rate, tier=tier)
     out = []
     for a, b in covered(tracks):
         if fps <= 0:
@@ -1331,7 +1333,7 @@ def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=Non
     says what was asked, what was kept and, in "why", what stood in the way. `tier` is the
     edition's (G softens the lines). `on_frames(n, total)` while the spans' frames are read,
     `on_progress(n, total)` while the model answers."""
-    spans = plan(tracks, moments, shots, rate, busy=busy)
+    spans = plan(tracks, moments, shots, rate, busy=busy, tier=tier)
     ident = identity(model_dir)
     info = {"spans": len(spans), "asked": 0, "kept": 0, "dropped": {}, "why": "",
             "identity": ident}

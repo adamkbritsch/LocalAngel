@@ -202,6 +202,41 @@ class VidAngelWordingTests(unittest.TestCase):
                                               "label": vidangel.CONTENT_LABEL}),
                          "sexual content")
 
+    def test_at_g_the_reason_does_not_say_they_had_sex(self):
+        """User-dictated 2026-12-27, of the sentence under the reason: "if the setting is set
+        to 'g' then don't say they had sex, say they kissed, lying is okay or revising the
+        statement if the plot is still maintained". The reason above a G sentence that said
+        "They kiss" still read "A sex scene": one screen said both (seen 2026-12-28)."""
+        sex = {"id": "m", "category": "nudity", "label": "Sex", "decision": "blackout+mute",
+               "shot_id": None}
+        self.assertEqual(captions.caption_for(sex, tier="G")[0],
+                         "A kissing scene \u2014 picture blacked out, sound muted")
+        self.assertEqual(captions.caption_for(sex, tier="G", seconds=1.0)[0], "A kissing scene")
+        # the detector's own category and concept for one, the same
+        for m in ({"id": "m", "category": "sexual", "decision": "blackout+mute"},
+                  {"id": "m", "category": "nudity", "label": "sexual_act",
+                   "decision": "blackout+mute"}):
+            self.assertTrue(captions.caption_for(m, tier="G")[0].startswith("A kissing scene"), m)
+        # every other level says what it is, and so does a call that names no level
+        for tier in ("PG", "PG-13", None, ""):
+            self.assertEqual(captions.caption_for(sex, tier=tier)[0],
+                             "A sex scene \u2014 picture blacked out, sound muted", tier)
+        # and nothing else is reworded at G
+        for label, category, said in (("Nudity & Immodesty", "nudity", "Nudity"),
+                                      ("Crude gesture", "nudity", "A crude gesture"),
+                                      ("Graphic Violence", "violence", "Graphic violence"),
+                                      ("Kissing", "nudity", "Kissing")):
+            m = {"id": "m", "category": category, "label": label, "decision": "blackout"}
+            self.assertEqual(captions.caption_for(m, tier="G")[0],
+                             said + " \u2014 picture blacked out", label)
+        # the whole film's lines take the level too
+        self.assertEqual(captions.lines_for([{"id": "m"}], [sex], tier="G"),
+                         {"m": "A kissing scene \u2014 picture blacked out, sound muted"})
+        self.assertEqual(captions.lines_for([{"id": "m"}], [sex]),
+                         {"m": "A sex scene \u2014 picture blacked out, sound muted"})
+        # what the summary model is told stays the truth: it has to know what to soften
+        self.assertEqual(captions.subject_of(sex), "a sex scene")
+
     def test_immodesty_is_not_called_nudity(self):
         import vidangel
         self.assertEqual(self._say("nudity", vidangel.IMMODESTY_LABEL, "blackout"),

@@ -174,18 +174,32 @@ def font_path(candidates=None):
     return None
 
 
-def subject_of(moment):
+# AT G THE REASON SAYS LESS, LIKE THE SENTENCE UNDER IT (user-dictated 2026-12-27, of that
+# sentence: "if the setting is set to 'g' then don't say they had sex, say they kissed, lying
+# is okay or revising the statement if the plot is still maintained"). Seen 2026-12-28: a G
+# black screen read "A sex scene" above "They kiss". His words, applied to the line they
+# were not said of, and to nothing else: nudity, a gesture and violence are named as they are.
+SOFT_TIERS = ("G",)
+SOFT_SUBJECTS = {"a sex scene": "a kissing scene"}
+
+
+def subject_of(moment, tier=None):
     """PURE. What a moment was filtered FOR, in a viewer's words ("graphic violence", "a sex
     scene"). The caption leads with it, and describe.py hands the same words to the model that
-    says what is going on (user, 2026-12-27: "feed that model the reason the scene was cut")."""
+    says what is going on (user, 2026-12-27: "feed that model the reason the scene was cut").
+    `tier` is the edition's, and only a caption gives it: the model is told the truth, it
+    has to know what to soften."""
     category = moment.get("category")
     labels = [moment.get("label")] + list(moment.get("also") or [])
-    return VIDANGEL_WORDS.get(moment.get("label")) or CONCEPT_WORDS.get(moment.get("label")) \
+    words = VIDANGEL_WORDS.get(moment.get("label")) or CONCEPT_WORDS.get(moment.get("label")) \
         or label_phrase(labels) or CATEGORY_WORDS.get(category, category or "content")
+    if (tier or "") in SOFT_TIERS:
+        words = SOFT_SUBJECTS.get(words, words)
+    return words
 
 
 def describe(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1, character=None,
-             brief=False):
+             brief=False, tier=None):
     """PURE. What is under the box and what was muted, composed from the evidence on the map.
 
     Never claims more than the evidence supports, and never prints a muted word.
@@ -208,7 +222,7 @@ def describe(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1, char
         # saying nothing at all.
         return "A word muted"
 
-    subject = subject_of(moment)
+    subject = subject_of(moment, tier)
 
     # Only for nudity. "Two people, a sex scene" reads badly, and for a graphic injury or a fight
     # the count is not the fact anybody wants — how many people are in a fight is not why the picture
@@ -253,7 +267,7 @@ mechanical = describe
 
 
 def caption_for(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1,
-                character=None, seconds=None):
+                character=None, seconds=None, tier=None):
     """PURE. (text, source). `source` is "written" or "composed", so the UI can show which.
 
     `seconds` is how long the black screen lasts. A composed line that cannot be read in that
@@ -263,10 +277,11 @@ def caption_for(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1,
     if written:
         return written, "written"
     character = character or moment.get("character")
-    full = describe(moment, muted_seconds, muted_events, peers_in_shot, character)
+    full = describe(moment, muted_seconds, muted_events, peers_in_shot, character, tier=tier)
     if seconds is None or read_seconds(full) <= float(seconds):
         return full, "composed"
-    brief = describe(moment, muted_seconds, muted_events, peers_in_shot, character, brief=True)
+    brief = describe(moment, muted_seconds, muted_events, peers_in_shot, character, brief=True,
+                     tier=tier)
     if read_seconds(brief) > float(seconds) and brief.endswith(MUTED_TAIL):
         # A second and a half of black: what it is, and nothing else. The sound being off is
         # heard; a line that cannot be read tells nobody anything.
@@ -387,10 +402,10 @@ def wrap(text, width=WRAP_CHARS, most=MAX_SUMMARY_LINES):
     return best[1] if best else [flat]
 
 
-def lines_for(tracks, moments, rate=None):
+def lines_for(tracks, moments, rate=None, tier=None):
     """PURE. {moment id: caption text} for every black screen that has something to say.
     With `rate`, a black screen too short to read its whole line in carries the brief one
-    (caption_for)."""
+    (caption_for). `tier` is the edition's: at G a reason says less (SOFT_SUBJECTS)."""
     by_id = dict((m.get("id"), m) for m in moments or [] if m.get("id"))
     fps = _fps(rate) if rate else 0.0
     out, held = {}, {}
@@ -404,7 +419,7 @@ def lines_for(tracks, moments, rate=None):
             # A moment in two stretches is one line: the form its longest stretch can show.
             seconds = held[mom["id"]] = max(seconds, held.get(mom["id"], 0.0))
         text, _src = caption_for(mom, 0.0, None, peers_in_shot(mom, moments or []),
-                                 mom.get("character"), seconds=seconds)
+                                 mom.get("character"), seconds=seconds, tier=tier)
         if text and text.strip():
             out[mom["id"]] = text.strip()
     return out

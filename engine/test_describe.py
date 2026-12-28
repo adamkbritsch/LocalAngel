@@ -8,6 +8,7 @@ import threading
 import unittest
 
 import deps  # noqa: F401 — the engine's own site-packages, as the app runs it
+import captions
 import describe
 
 RATE = "24/1"          # one frame is 1/24 s, so the arithmetic below can be read
@@ -254,6 +255,27 @@ class PlanTests(unittest.TestCase):
         self.assertLess(got[0]["words"], plain[0]["words"])
         quiet = describe.plan(t, [moment("m1", "Graphic Violence")], [], RATE, busy=lambda a, b: 0)
         self.assertEqual(quiet, plain)
+
+
+class ReasonAtGTests(unittest.TestCase):
+    """The sentence waits for the reason the EDITION shows. At G a sex scene's reason is "A
+    kissing scene ..." (captions.SOFT_SUBJECTS), four letters longer than every other level's."""
+
+    def test_the_first_span_waits_for_the_g_reason(self):
+        t = [track("m1", 0, 480)]
+        m = [dict(moment("m1", "Sex", "nudity"), decision="blackout+mute")]
+        usual = describe.plan(t, m, None, 24)
+        soft = describe.plan(t, m, None, 24, tier="G")
+        line = captions.lines_for(t, m, 24)["m1"]
+        g_line = captions.lines_for(t, m, 24, tier="G")["m1"]
+        self.assertEqual(len(g_line) - len(line), 4)
+        wait = lambda text: int(-(-captions.read_seconds(len(text)) * 24 // 1))
+        self.assertEqual(usual[0]["start_frame"], wait(line))
+        self.assertEqual(soft[0]["start_frame"], wait(g_line))
+        self.assertGreater(soft[0]["start_frame"], usual[0]["start_frame"])
+        # what the model is asked about the scene is the truth at every level
+        self.assertEqual(soft[0]["reasons"], usual[0]["reasons"])
+        self.assertEqual(usual[0]["reasons"], ["a sex scene"])
 
 
 class QuestionTests(unittest.TestCase):
