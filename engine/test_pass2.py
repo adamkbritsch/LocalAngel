@@ -1663,6 +1663,22 @@ class SpokenWiringTests(unittest.TestCase):
         self.assertEqual(spoken.where_silent(pass2.build_tracks(loaded, 1),
                                              pass2.silent_frames(loaded)), [])
 
+    def test_only_a_scene_category_is_ever_blacked(self):
+        """The render's own list, whatever reached the map and however: a moment that is not
+        nudity, violence or a sex scene makes no black frame (the day-old category for a
+        swear word here, straight from a map that skipped the loader)."""
+        raw = {"moments": [
+            {"id": "a", "category": "onscreen", "decision": "blackout+mute",
+             "start_frame": 10, "end_frame": 40},
+            {"id": "b", "category": "something new", "decision": "blackout",
+             "start_frame": 50, "end_frame": 60},
+            {"id": "c", "category": "language", "decision": "blackout",
+             "start_frame": 70, "end_frame": 80},
+            {"id": "d", "category": "sexual", "decision": "blackout+mute",
+             "start_frame": 90, "end_frame": 99}]}
+        self.assertEqual([m["id"] for m in pass2.approved_visual(raw)], ["d"])
+        self.assertEqual(pass2.PICTURE_CATEGORIES, ("nudity", "violence", "sexual"))
+
 
 class BlackFrameTests(unittest.TestCase):
     TRACKS = [{"id": "a", "start_frame": 10, "end_frame": 20},

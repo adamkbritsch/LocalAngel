@@ -86,6 +86,13 @@ def _say(msg):
 
 # ---- pure selection and planning ---------------------------------------------------------
 
+# The only kinds of moment a black screen is ever made for (user-dictated 2026-12-28: "the
+# picture should never black out when the only trigger is a swear word"). A list of what MAY
+# be blacked, where this used to be "anything that is not language": for one day a swear word
+# reached the map under a category of its own (segmap.ONSCREEN) and that test let it through.
+PICTURE_CATEGORIES = ("nudity", "violence", "sexual")
+
+
 def approved_visual(sm):
     """PURE. Moments Adam approved for a visual mask, in frame order.
 
@@ -93,7 +100,7 @@ def approved_visual(sm):
     action (the whole premise is that the story keeps playing) and doesn't-count means exactly what
     it says."""
     return sorted([m for m in sm.get("moments") or []
-                   if m.get("category") != "language"
+                   if m.get("category") in PICTURE_CATEGORIES
                    and m.get("decision") in MASK_DECISIONS],
                   key=lambda m: int(m["start_frame"]))
 
@@ -176,7 +183,7 @@ def approved_cut_masks(sm):
     "V3"). `skip`/`doesnt_count` are absent for the same reasons approved_visual drops them."""
     keep = MASK_DECISIONS + ("cut+mask",)
     return sorted([m for m in sm.get("moments") or []
-                   if m.get("category") != "language"
+                   if m.get("category") in PICTURE_CATEGORIES
                    and m.get("decision") in keep],
                   key=lambda m: int(m["start_frame"]))
 
