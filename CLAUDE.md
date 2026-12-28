@@ -141,6 +141,30 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
   level, and the tags still under no switch, from the cached lists (`extract_tags` +
   `plan.summary`), before any render.
 
+## Another edition of a finished film (dashboard/server.save_plan, macapp/FilmPage.swift)
+
+On VidAngel a title's filters are changed and the film played again as often as you like.
+Until 2026-12-28 a finished film's page was locked and Start was refused ("this film is
+already done"), so a second level of the same film (G after PG) took Remove, add, wait for
+the lookup and Start, four steps nothing on the page led to.
+- **A finished film's switches move again, and its level menu is back.** While they say
+  what the edition was made with there is nothing to start (the same edition again is the
+  file it already has). Moved, the page offers "Start another edition".
+- **The level is the page's until Start**, like the switches. Moving the menu asks the
+  engine where THAT level starts every switch (`GET /api/plan?path=&tier=`, which changes
+  nothing and leaves the finished edition's saved choices out of the answer). Start sends
+  the level with the switches (`POST /api/start` `tier`); the engine honours it for a
+  finished film only. Before the first Start the level is still the queue's own.
+- **Start on a finished film does exactly what Remove, add and Start did**: the finished
+  edition's map is put away whole (`archive_map`), the film is in line as one never
+  scanned, at that level, with those choices, and its step list starts over. The map is
+  archived BEFORE the queue is saved. Its scan folder is kept, so the scan is seconds
+  (the transcript, the subtitle read and now every second listen are reused).
+- The edition already on the NAS is replaced only by one with the very same name (the same
+  level and the same custom filters, or a name so long the filters were dropped from it).
+- A film that is rendering is still refused, and saving filters without Start never
+  restarts anything.
+
 It is a sibling to **Visionary** (`~/topaz-overnight-pipeline`) and deliberately reuses its Dolby
 Vision, HEVC and FTP code. Read `PLAN.md` for phases and open questions. The design spec and all
 Phase 0 verification results live in
@@ -843,7 +867,7 @@ frames and 421 mutes in 32 minutes, nothing wrong.
 - `bash macapp/build.sh` must print `built:`. It compiles the `macapp/*.swift` files with a
   bare `swiftc` (no Xcode project), assembles the bundle by hand, and signs. A new Swift file must
   be added to that `swiftc` list by hand.
-- **Every build draws the film's page off screen** (`macapp/smoke.sh`, five states, the settings menu in two and the sidebar, from the
+- **Every build draws the film's page off screen** (`macapp/smoke.sh`, six states, the settings menu in two and the sidebar, from the
   engine's own JSON shapes) and refuses to build if it aborts or draws nothing. A typecheck and
   a clean compile once passed on a view that aborted the app the first time it appeared
   (2026-12-27: a bare `swiftc` linked SwiftUI's video overlay without AVKit). `bash

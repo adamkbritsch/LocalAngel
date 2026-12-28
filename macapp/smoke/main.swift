@@ -93,6 +93,8 @@ let states: [(name: String, film: String, running: Bool)] = [
     ("unavailable", filmJSON(#""state": "unscanned", "decide": "none", "plan": null, "unavailable": true"#), false),
     ("failed", filmJSON(#""state": "failed", "decide": "needed", "plan": {"groups": {}, "tags": {}}, "note": "VidAngel's filters could not be confirmed for this file: too few of the listed words were found. Nothing was filtered.""#), false),
     ("done", filmJSON(#""state": "done", "decide": "needed", "plan": {"groups": {}, "tags": {}}"#), false),
+    // A finished film whose level menu has been moved: another edition is one press away.
+    ("another", filmJSON(#""state": "done", "decide": "needed", "plan": {"groups": {}, "tags": {}}"#), false),
 ]
 
 /// The gear's popover, from the engine's own state shape: a stream on with one recent failure,
@@ -158,7 +160,8 @@ let sidebarJSON = """
         }
         // ALWAYS seeded: a page with no seed asks the engine on this Mac, which asks VidAngel,
         // and a build must reach neither (the first draft of this did, for the unavailable state).
-        let page = FilmPage(store: store, film: film, seed: st.name == "unavailable" ? noPlan : plan)
+        let page = FilmPage(store: store, film: film, seed: st.name == "unavailable" ? noPlan : plan,
+                            seedAgain: st.name == "another" ? "G" : nil)
             .padding(20).frame(width: 1020).background(DS.bg)
         let host = NSHostingView(rootView: AnyView(page))
         let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000 - CGFloat(i) * 1200, width: 1020, height: 900),

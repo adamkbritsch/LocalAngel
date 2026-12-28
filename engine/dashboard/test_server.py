@@ -2097,6 +2097,95 @@ class DecideFirstTests(_Maps):
         sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
         self.assertEqual(sm["state"], "failed")
 
+    # ANOTHER EDITION OF A FINISHED FILM (2026-12-28; user: "the experience of expurgate should
+    # mirror the experience in vidangel"). On VidAngel a title's filters can be changed and the
+    # film played again as often as you like. Here a finished film's page was locked, and a
+    # second level of the same film (G after PG) meant Remove, add, wait for the lookup, Start.
+
+    def _finished(self, **fields):
+        self.sm["state"] = "done"
+        segmap.save(self.sm, segmap.map_path(self.d, "fp1"))
+        self._queue(decide="needed", fingerprint="fp1",
+                    plan={"groups": {"word:fuck": "mute"}, "tags": {}}, **fields)
+
+    def test_start_on_a_finished_film_makes_another_edition(self):
+        self._finished()
+        armed = []
+        ok, why = server.start_film(self.PATH, {"groups": {"word:fuck": "mute", "word:hell": "mute"}},
+                                    tier="G", arm=lambda: armed.append(1))
+        self.assertTrue(ok, why)
+        item = self._item()
+        self.assertEqual(item["tier"], "G")
+        self.assertEqual(item["plan"]["groups"], {"word:fuck": "mute", "word:hell": "mute"})
+        # The finished edition's record is put away whole, never destroyed, exactly as Remove
+        # does it, and the film is in line as one that has not been scanned.
+        self.assertFalse(os.path.exists(segmap.map_path(self.d, "fp1")))
+        kept = os.path.join(self.d, server.ARCHIVE_DIRNAME, os.path.basename(segmap.map_path(self.d, "fp1")))
+        self.assertEqual(segmap.load(kept)[0]["state"], "done")
+        row = server.build_state()["queue"][0]
+        self.assertEqual((row["state"], row["tier"]), ("unscanned", "G"))
+        self.assertEqual(armed, [1])
+
+    def test_another_edition_at_the_same_level_needs_no_level(self):
+        self._finished()
+        self.assertTrue(server.start_film(self.PATH, {"groups": {"word:fuck": "keep"}},
+                                          arm=lambda: None)[0])
+        self.assertEqual(self._item()["tier"], "PG")
+        self.assertEqual(server.build_state()["queue"][0]["state"], "unscanned")
+
+    def test_a_level_nobody_offers_starts_nothing_and_puts_nothing_away(self):
+        self._finished()
+        armed = []
+        ok, why = server.start_film(self.PATH, {"groups": {}}, tier="R", arm=lambda: armed.append(1))
+        self.assertFalse(ok)
+        self.assertIn("tier", why)
+        self.assertTrue(os.path.exists(segmap.map_path(self.d, "fp1")))
+        self.assertEqual(self._item()["plan"], {"groups": {"word:fuck": "mute"}, "tags": {}})
+        self.assertEqual(armed, [])
+
+    def test_a_film_being_rendered_is_never_started_again(self):
+        self.sm["state"] = "pass2_running"
+        segmap.save(self.sm, segmap.map_path(self.d, "fp1"))
+        self._queue(decide="needed", fingerprint="fp1")
+        ok, why = server.start_film(self.PATH, {"groups": {}}, tier="G", arm=lambda: None)
+        self.assertFalse(ok)
+        self.assertIn("already", why)
+        self.assertEqual(self._item()["tier"], "PG")
+
+    def test_saving_filters_alone_never_restarts_a_finished_film(self):
+        self._finished()
+        ok, why = server.save_plan(self.PATH, {"groups": {}})
+        self.assertFalse(ok)
+        self.assertIn("already", why)
+        self.assertTrue(os.path.exists(segmap.map_path(self.d, "fp1")))
+
+    def test_a_level_sent_with_start_is_for_another_edition_only(self):
+        """Before the first Start the level is the queue's own (the page's menu sets it at
+        once); a film that failed is started again as it was."""
+        self._queue(decide="needed")
+        self.assertTrue(server.start_film(self.PATH, {"groups": {}}, tier="G", arm=lambda: None)[0])
+        self.assertEqual(self._item()["tier"], "PG")
+
+    def test_the_page_can_ask_where_another_level_starts_the_switches(self):
+        """The finished film's page offers the level again. Its switches must then show where
+        THAT level starts them, not what the finished edition was made with."""
+        self._finished()
+        wl, _why = worklist.load(worklist.list_path(self.d))
+        wl["items"][0]["plan"] = {"groups": {"word:hell": "keep", "word:fuck": "keep"}, "tags": {}}
+        worklist.save(wl, worklist.list_path(self.d))
+        made = {g["key"]: g["choice"] for g in server.plan_view(self.PATH, fetch=self._carried)["groups"]}
+        self.assertEqual((made["word:hell"], made["word:fuck"]), ("keep", "keep"))
+        view = server.plan_view(self.PATH, fetch=self._carried, tier="G")
+        at_g = {g["key"]: g for g in view["groups"]}
+        self.assertEqual(view["tier"], "G")
+        self.assertEqual((at_g["word:hell"]["choice"], at_g["word:fuck"]["choice"]), ("mute", "mute"))
+        self.assertEqual([t["choice"] for t in at_g["word:hell"]["tags"]], ["mute"])
+        # Asking changes nothing the engine holds.
+        self.assertEqual(self._item()["tier"], "PG")
+        self.assertEqual(self._item()["plan"]["groups"]["word:hell"], "keep")
+        # A level nobody offers is answered as the film's own.
+        self.assertEqual(server.plan_view(self.PATH, fetch=self._carried, tier="R")["tier"], "PG")
+
     def test_the_state_says_which_film_is_waiting_for_choices(self):
         self._queue(decide="needed")
         st = server.build_state()

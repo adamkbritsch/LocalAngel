@@ -282,8 +282,11 @@ final class AppStore: ObservableObject {
     /// VidAngel's filters for one film, with the title's own facts (GET /api/plan). Needs only the title and year in
     /// the path, so it answers for a film that has not been downloaded. Nil = the engine could
     /// not be asked; a film VidAngel does not carry answers with `matched` false and a reason.
-    func loadChoices(path: String) async -> PlanViewDTO? {
-        guard let url = URL(string: base + "/api/plan?path=" + AppStore.queryValue(path)) else { return nil }
+    /// With `tier`: where THAT level would start every switch, the film's saved choices left
+    /// out (a finished film's level menu, FilmPage.level). The engine changes nothing for it.
+    func loadChoices(path: String, tier: String? = nil) async -> PlanViewDTO? {
+        let level = tier.map { "&tier=" + AppStore.queryValue($0) } ?? ""
+        guard let url = URL(string: base + "/api/plan?path=" + AppStore.queryValue(path) + level) else { return nil }
         do {
             let (data, resp) = try await URLSession.shared.data(for: auth(URLRequest(url: url)))
             guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
@@ -296,10 +299,13 @@ final class AppStore: ObservableObject {
     /// START (FilmPage). One call saves the switches as they stand, puts a failed film back in
     /// line and switches the pipeline on (engine: start_film). nil = started; otherwise the
     /// engine's own reason for refusing, to be said on the page rather than look like a start.
-    func startFilm(path: String, groups: [String: String], tags: [String: String]) async -> String? {
+    /// `tier` is sent only for another edition of a finished film, at another level.
+    func startFilm(path: String, groups: [String: String], tags: [String: String],
+                   tier: String? = nil) async -> String? {
         lastError = nil
-        let ok = await postChecked("/api/start", ["remote_path": path,
-                                                  "plan": ["groups": groups, "tags": tags]])
+        var body: [String: Any] = ["remote_path": path, "plan": ["groups": groups, "tags": tags]]
+        if let tier { body["tier"] = tier }
+        let ok = await postChecked("/api/start", body)
         return ok ? nil : (lastError ?? "the engine did not start it")
     }
 

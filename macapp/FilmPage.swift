@@ -81,8 +81,13 @@ struct FilmPage: View {
     /// The filters as already fetched, for the off-screen draw in every build (macapp/smoke):
     /// with one the page asks nobody. The app never passes it.
     var seed: PlanViewDTO? = nil
+    /// For that same draw alone: a finished film's page with its level menu already moved.
+    var seedAgain: String? = nil
 
     @State private var view: PlanViewDTO?
+    /// ANOTHER EDITION of a finished film: the level its menu has been moved to, nil while it
+    /// stands where the finished edition was made. Local until Start, like the switches.
+    @State private var again: String?
     @State private var loading = true
     @State private var picks = FilterPicks()
     /// What the engine holds, to tell whether a switch has been moved since.
@@ -111,13 +116,23 @@ struct FilmPage: View {
     }
 
     /// The switches can still be moved: not while the film is being worked on, and not once its
-    /// render has started (the engine refuses then).
+    /// render has started (the engine refuses then). A FINISHED film's can (2026-12-28): on
+    /// VidAngel a title's filters are changed and the film played again as often as you like,
+    /// and here a second level of the same film took Remove, add and Start again. Moved, they
+    /// are another edition (`another`); the engine puts the finished one's record away.
     private var editable: Bool {
         guard !current, view?.matched == true else { return false }
-        return ["unscanned", "pass1_queued", "awaiting_review", "ready_for_pass_2", "failed", ""]
+        return ["unscanned", "pass1_queued", "awaiting_review", "ready_for_pass_2", "failed", "done", ""]
             .contains(film.state ?? "")
     }
     private var dirty: Bool { picks != saved }
+    /// A finished film whose switches or level no longer say what its edition was made with.
+    /// Only then is there anything to start: the same edition again is the file it already has.
+    private var another: Bool {
+        phase == .done && editable && (dirty || (again != nil && again != film.tier))
+    }
+    /// The level menu is on the page: before the first Start, and again once a film is finished.
+    private var levelOffered: Bool { editable && (film.plan == nil || phase == .done) }
     private var hasProgress: Bool {
         (film.pipeline?.steps ?? []).contains { ($0.pass ?? 0) > 0 && ["done", "running"].contains($0.status ?? "") }
     }
@@ -279,6 +294,13 @@ struct FilmPage: View {
                         .font(.system(size: 12, weight: .medium))
                 }
                 .foregroundStyle(DS.steelBright)
+                if another {
+                    HStack(spacing: 14) {
+                        startButton("Start another edition")
+                        Text(outcome).font(.system(size: 11)).foregroundStyle(DS.steelDim)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
             if let refused {
                 Text(refused).font(.system(size: 11)).foregroundStyle(DS.fault)
@@ -388,7 +410,7 @@ struct FilmPage: View {
     /// pressed the menu goes (it would move no switch) and nothing on the page said whether
     /// the edition being made was the G, the PG or the PG-13 one. Words, not a control.
     private var startedFrom: String {
-        if film.plan == nil, editable { return "" }
+        if levelOffered { return "" }
         guard let tier = view?.tier ?? film.tier, !tier.isEmpty else { return "" }
         return "Started from \(tier) \u{00B7} "
     }
@@ -397,19 +419,26 @@ struct FilmPage: View {
         Card(title: "Filters", systemImage: "slider.horizontal.3",
              hint: startedFrom + "\(filtersOn) of \(totalFilters) on",
              accessory: AnyView(HStack(spacing: 12) {
-                // Where the switches start. Offered only before the first Start: afterwards the
-                // switches themselves are the record, and a tier change would not move them.
-                if film.plan == nil, editable {
+                // Where the switches start. Offered before the first Start, and again on a
+                // finished film (another edition). In between the switches themselves are the
+                // record, and a tier change would not move them.
+                if levelOffered {
                     Menu {
                         ForEach(["G", "PG", "PG-13"], id: \.self) { t in
-                            Button(t) { Task { await store.setTier(film, t) } }
+                            Button(t) {
+                                Task {
+                                    // Before the first Start the level is the engine's at once;
+                                    // on a finished film it is the page's until Start.
+                                    if phase == .done { await level(t) } else { await store.setTier(film, t) }
+                                }
+                            }
                         }
                     } label: {
-                        Text("Starting from \(view?.tier ?? film.tier ?? "PG")")
+                        Text("Starting from \(again ?? view?.tier ?? film.tier ?? "PG")")
                             .font(.system(size: 11, weight: .medium))
                     }
                     .menuStyle(.borderlessButton).fixedSize()
-                    .help(TierGuide.blurb(view?.tier ?? film.tier ?? "PG"))
+                    .help(TierGuide.blurb(again ?? view?.tier ?? film.tier ?? "PG"))
                 }
                 if phase != .ready {
                     Button { unfolded = !filtersOpen } label: {
@@ -612,6 +641,7 @@ struct FilmPage: View {
         view = got
         picks = FilterPicks(groups: got?.groups ?? [])
         saved = picks
+        again = seed != nil ? seedAgain : nil
         // A kind with entries switched against it opens by itself: "2 of 3" with the odd one
         // out of sight would be a setting nobody can see.
         opened = Set((got?.groups ?? []).compactMap { g in
@@ -619,6 +649,26 @@ struct FilmPage: View {
             return (on > 0 && on < picks.total(g)) ? g.key : nil
         })
         loading = false
+    }
+
+    /// A finished film's level menu was moved: show where THAT level starts every switch
+    /// (the engine is asked, and changes nothing). `saved` stays what the finished edition was
+    /// made with, so the page knows these switches are another edition. The filters open,
+    /// because a menu that moved switches nobody can see would be a setting out of sight.
+    private func level(_ tier: String) async {
+        guard let path = film.remote_path, seed == nil else { return }
+        guard let got = await store.loadChoices(path: path, tier: tier), got.matched == true else {
+            refused = "The engine could not be asked where \(tier) starts the switches."
+            return
+        }
+        refused = nil
+        // Only the switches are taken: the title's facts and the finished edition's own level
+        // stay as they were fetched.
+        view?.groups = got.groups
+        picks = FilterPicks(groups: got.groups ?? [])
+        again = tier
+        opened = []
+        unfolded = true
     }
 
     private func start() {
@@ -631,11 +681,14 @@ struct FilmPage: View {
         let sent = picks
         busy = true
         refused = nil
+        // Another edition of a finished film goes at the level its menu stands on; any other
+        // film's level is already the engine's.
+        let level = phase == .done ? again : nil
         Task {
-            let why = await store.startFilm(path: path, groups: kinds, tags: sent.singles)
+            let why = await store.startFilm(path: path, groups: kinds, tags: sent.singles, tier: level)
             busy = false
             refused = why
-            if why == nil { saved = sent }
+            if why == nil { saved = sent; again = nil }
         }
     }
 

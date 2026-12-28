@@ -608,18 +608,24 @@ def _work_view(timeline):
     return out
 
 
-def plan_view(remote_path, fetch=None):
+def plan_view(remote_path, fetch=None, tier=None):
     """NOT poll-safe (it may ask VidAngel; the answer is cached on disk). The filters for one
     film BEFORE anything is processed (user-dictated 2026-12-27): VidAngel's list for the title
     needs only the title and year in the path, so this works on a film that has not been
     downloaded. {ok, matched, title, year, tier, work, groups: [...], plan, reason}. Each group
     carries `choice`, what is currently set for it (the stored choice, else where the tier
     starts it), and each of its `tags` carries its own `choice` (its own switch if one was set,
-    else its group's)."""
+    else its group's).
+
+    `tier` asks a different question, and changes nothing: where would THAT level start every
+    switch? It is what a finished film's page shows when its level menu is moved, before Start
+    makes another edition (save_plan). The stored choices are the finished edition's and are
+    left out of the answer; a level nobody offers is answered as the film's own."""
     wl, _why = worklist.load(worklist.list_path(STATE_DIR))
     item = _queue_item(wl, remote_path) or {}
-    tier = item.get("tier") or "PG"
-    stored = plan_mod.normalize(item.get("plan"))
+    asked = tier if tier in segmap.TIERS else None
+    tier = asked or item.get("tier") or "PG"
+    stored = None if asked else plan_mod.normalize(item.get("plan"))
     timeline, info = (fetch or vidalign.fetch_timeline)(remote_path, None)
     out = {"ok": True, "matched": timeline is not None, "remote_path": remote_path,
            "title": info.get("title"), "year": info.get("year"), "tier": tier,
@@ -713,18 +719,30 @@ def _choices_open(item):
                                                     "ready_for_pass_2", "failed")
 
 
-def save_plan(remote_path, raw, restart=False):
+def save_plan(remote_path, raw, restart=False, tier=None):
     """(ok, reason). Store the choices for a queued film. A film already scanned is scanned
     again with them — cheap, because every finished step is reused (resume.py) and only the
     join and the decisions are redone. A film already rendering or finished is refused.
 
     `restart` is Start pressed on the film's page (start_film): a film that failed is put back
     in line as well, and a title VidAngel has no filters for is refused, because there is
-    nothing to start it with."""
+    nothing to start it with.
+
+    ANOTHER EDITION (2026-12-28; user: "the experience of expurgate should mirror the experience
+    in vidangel"). On VidAngel a title's filters can be changed and the film played again as
+    often as you like. Here a FINISHED film refused Start, so a second level of the same film
+    (G after PG) took Remove, add, wait for the lookup, Start: four steps nothing on the page
+    led to. Start on a finished film now does what those four did, and nothing they did not:
+    the finished edition's map is put away whole (archive_map, as Remove does), the film is in
+    line again as one never scanned, with these choices and, when `tier` is given, at that
+    level. Its scan folder is kept, so the scan costs seconds. `tier` means nothing for any
+    other film: before the first Start the level is the queue's own, set from the page's menu.
+    The edition already on the NAS is not touched unless the new one has the very same name."""
     plan = plan_mod.normalize(raw)
     if plan is None:
         return False, "not a set of choices"
     path = worklist.list_path(STATE_DIR)
+    again = False
     with _LOCK:
         wl, _why = worklist.load(path)
         item = _queue_item(wl, remote_path)
@@ -739,8 +757,12 @@ def save_plan(remote_path, raw, restart=False):
             mpath = segmap.map_path(MAPS_DIR, fp)
             sm, _mwhy = segmap.load(mpath)
             state = (sm or {}).get("state")
-            if sm and state not in ("unscanned", "pass1_queued", "awaiting_review",
-                                    "ready_for_pass_2", "failed"):
+            if sm and state == "done" and restart:
+                if tier is not None and tier not in segmap.TIERS:
+                    return False, "unknown tier %r" % tier
+                again = True
+            elif sm and state not in ("unscanned", "pass1_queued", "awaiting_review",
+                                      "ready_for_pass_2", "failed"):
                 return False, "this film is already %s" % state.replace("_", " ")
             if sm and state in ("awaiting_review", "ready_for_pass_2"):
                 if state == "ready_for_pass_2":
@@ -755,22 +777,36 @@ def save_plan(remote_path, raw, restart=False):
                     return False, why
                 segmap.save(sm, mpath)
         ok, why = worklist.set_plan(wl, remote_path, plan)
+        if ok and again:
+            # The map first: with it put away and the queue not yet saved, the film is simply
+            # in line with the choices it had. The other order could leave new choices on a
+            # film whose finished map still refuses them.
+            ok, why = archive_map(fp)
+            if ok and tier is not None:
+                ok, why = worklist.set_tier(wl, remote_path, tier)
+            if ok:
+                why = "making another edition"
         if ok:
             if restart:
                 # A failure from before a map existed is the queue record's own (worklist.retry).
                 item.pop("failed", None)
                 item.pop("note", None)
             worklist.save(wl, path)
+    if ok and again:
+        # A NEW LIFE on the queue, as for a film that is added: the steps the page shows are
+        # this run's, not the finished edition's.
+        forget_pipeline(remote_path)
     return ok, why
 
 
-def start_film(remote_path, raw, arm=None):
+def start_film(remote_path, raw, arm=None, tier=None):
     """(ok, reason). START (user-dictated 2026-12-27: "the experience of expurgate should mirror
     the experience in vidangel, except when you 'start' the movie in expurgate, you're starting
     processing instead of the movie"). One press does all of it: the filters as they stand are
-    saved, a film that failed is put back in line, and the pipeline is switched on. Nothing is
-    switched on for a press that was refused."""
-    ok, why = save_plan(remote_path, raw, restart=True)
+    saved, a film that failed is put back in line, a film that is finished is put in line for
+    another edition (at `tier` when one is sent: save_plan), and the pipeline is switched on.
+    Nothing is switched on for a press that was refused."""
+    ok, why = save_plan(remote_path, raw, restart=True, tier=tier)
     if not ok:
         return False, why
     (arm or (lambda: supervisor().start()))()
@@ -1670,7 +1706,7 @@ class Handler(BaseHTTPRequestHandler):
             if not rpath:
                 self._json({"ok": False, "reason": "no path"}, 400)
                 return
-            view = plan_view(rpath)
+            view = plan_view(rpath, tier=(q.get("tier") or [""])[0].strip() or None)
             if view.get("queued"):
                 resolve_decide(rpath)
             self._json(view)
@@ -1845,7 +1881,8 @@ class Handler(BaseHTTPRequestHandler):
                        200 if ok else 400)
         elif self.path.startswith("/api/start"):
             rpath = (body.get("remote_path") or "").strip()
-            ok, why = start_film(rpath, body.get("plan"))
+            ok, why = start_film(rpath, body.get("plan"),
+                                 tier=(body.get("tier") or "").strip() or None)
             self._json({"ok": ok, "reason": why}, 200 if ok else 400)
         elif self.path.startswith("/api/queue"):
             action = (body.get("action") or "").strip()
