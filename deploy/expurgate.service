@@ -1,0 +1,27 @@
+# The engine's systemd USER unit on the backend: ~/.config/systemd/user/expurgate.service.
+# deploy/backend.sh puts this file there whenever the two differ.
+[Unit]
+Description=Expurgate engine (dashboard server)
+After=network-online.target
+
+[Service]
+# The worker venv, not the system python: it carries numpy/torch/cv2/onnxruntime, and the
+# engine needs numpy just to import (deps.activate() only helps the Mac layout).
+# PATH includes linuxbrew because versions.py resolves dovi_tool/mkvmerge/whisper-cli from there.
+ExecStart=%h/discretion/worker/.venv/bin/python %h/discretion/engine/dashboard/server.py
+WorkingDirectory=%h/discretion/engine
+Environment=PATH=/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=3
+# A film gives way to whatever Adam is doing on the machine (2026-12-28). The backend is a
+# games console, a render is sixteen threads of x265 for an hour, and both sit in app.slice,
+# where equal weights meant half the processor each. "idle" is the processor nobody else in the
+# slice wants: all of it when no game is on. The karaoke worker beside it runs the same way.
+CPUWeight=idle
+IOWeight=10
+# One child killed for memory is that child's failure, with its reason in the film's report.
+# systemd's default stops the whole engine for it.
+OOMPolicy=continue
+
+[Install]
+WantedBy=default.target

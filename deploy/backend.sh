@@ -27,7 +27,7 @@ HOST="${EXPURGATE_BACKEND:?set EXPURGATE_BACKEND=user@host (the machine the engi
 SSH=(ssh -o ConnectTimeout=15 "$HOST")
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 COMMIT="$(git -C "$ROOT" rev-parse --short HEAD)"
-dirty() { git -C "$ROOT" status --porcelain -- engine worker/lib docs config.example.json | head -1; }
+dirty() { git -C "$ROOT" status --porcelain -- engine worker/lib docs deploy config.example.json | head -1; }
 DIRTY="$(dirty)"
 
 # What the engine there says it is doing, asked on its own loopback (trusted, no token needed).
@@ -53,7 +53,7 @@ fi
 
 if [ -n "$DIRTY" ]; then
   echo "refusing: what goes to the backend (engine/, worker/lib/, docs/, config.example.json) has"
-  echo "uncommitted changes. What runs films must be a commit."
+  echo "uncommitted changes (or deploy/ does). What runs films must be a commit."
   exit 1
 fi
 
@@ -116,6 +116,15 @@ then
     rm -rf discretion-backups/restore-$STAMP"
   echo "the backend is on its old code and was not restarted."
   exit 1
+fi
+
+# The unit file too: until 2026-12-28 it existed on the backend alone.
+UNIT=.config/systemd/user/expurgate.service
+if ! "${SSH[@]}" "cat $UNIT 2>/dev/null" | cmp -s - "$ROOT/deploy/expurgate.service"; then
+  echo "== the service file differs: replacing it"
+  "${SSH[@]}" "mkdir -p discretion-backups .config/systemd/user; [ -f $UNIT ] && cp -p $UNIT discretion-backups/expurgate.service-$STAMP; true"
+  rsync -a "$ROOT/deploy/expurgate.service" "$HOST:$UNIT"
+  "${SSH[@]}" "systemctl --user daemon-reload"
 fi
 
 echo "== restarting the engine"

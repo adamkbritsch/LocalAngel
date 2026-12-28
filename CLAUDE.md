@@ -198,6 +198,12 @@ be on the mac" (and earlier that day: "the backend of expurgate isn't even this 
   (never the venv, never the model's weights); the suites again THERE; then `systemctl
   --user restart expurgate.service`. Never while a film is running there. A long job started
   over ssh needs `systemd-run --user`, or it dies with the connection.
+- **A film gives way to whatever Adam is doing there** (2026-12-28; the backend is a games
+  console). The unit is `deploy/expurgate.service`, sent by the deploy when it differs, and
+  runs at `CPUWeight=idle`: Steam's games are in the same slice, and equal weights gave a
+  render half the processor of a machine somebody was playing on. Alone, a film still has all
+  of it. Nothing DETECTS a game (Visionary's worker does, in several hundred lines): a game
+  that fills the graphics card is only another program that has it (`card.take`).
 - The engine still runs on a Mac (the suites do, which is why the Python 3.9 rule stays). The
   app just never starts one.
 
