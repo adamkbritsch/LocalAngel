@@ -436,7 +436,7 @@ class Supervisor(object):
                  on_event=None, sleep=None, yield_to_visionary=True,
                  lease_renew_seconds=LEASE_RENEW_SECONDS, is_open=None, auto_stop=True,
                  ai_probe=None, ai_sleep=None, ai_enabled=None, refresh=None,
-                 disk_free=None, remote_size=None):
+                 disk_free=None, remote_size=None, disk_settle=None):
         self.state_dir = state_dir
         self.scratch = scratch
         # `refresh(queued path) -> bool`: read Magnet's rename record now and say whether this
@@ -447,6 +447,9 @@ class Supervisor(object):
         # Either one None: nothing is asked, which is every test that does not hand both in.
         self._disk_free = disk_free
         self._remote_size = remote_size
+        # `disk_settle()`: have the disk write down what it has been told (diskroom.settle),
+        # called before a "no room" is believed. None: the first reading is the answer.
+        self._disk_settle = disk_settle
         self._download = download
         self._upload = upload
         self._scan = scan
@@ -802,7 +805,19 @@ class Supervisor(object):
         mine = [os.path.join(self.scratch, "in", os.path.basename(path))]
         if item.get("fingerprint"):
             mine.append(os.path.join(self.scratch, "pass2", item["fingerprint"]))
-        ok, why = diskroom.verdict(free, size, diskroom.held_gb(mine))
+        held = diskroom.held_gb(mine)
+        ok, why = diskroom.verdict(free, size, held)
+        if not ok and self._disk_settle:
+            # A "NO" IS ASKED TWICE (live-caught 2026-12-27 on the Ally): the film before this
+            # one was deleted a moment ago, and its room is not free until the disk has
+            # written that down (diskroom.settle). Drive was set aside for 35 GB that came
+            # back by itself seconds later, and a batch would have stopped after one film.
+            try:
+                self._disk_settle()
+                free = self._disk_free(self.scratch)
+            except Exception:  # noqa: BLE001 — the first reading stands
+                return why
+            ok, why = diskroom.verdict(free, size, held)
         return None if ok else why
 
     def _fail(self, item, maps, reason):

@@ -70,6 +70,22 @@ class FreeTests(unittest.TestCase):
         self.assertIsNone(diskroom.free_gb("/", statvfs=broken))
 
 
+class SettleTests(unittest.TestCase):
+    """A deleted file's room is not free until the disk has written the deletion down
+    (live-caught 2026-12-27 on the Ally's btrfs: 6 GB deleted read as 0 GB regained for 31 s,
+    and as all 6 GB 0.08 s after a sync)."""
+
+    def test_it_asks_the_disk_to_finish(self):
+        calls = []
+        self.assertTrue(diskroom.settle(sync=lambda: calls.append(1)))
+        self.assertEqual(calls, [1])
+
+    def test_a_disk_that_cannot_be_asked_is_an_answer_not_an_error(self):
+        def broken():
+            raise OSError("no")
+        self.assertFalse(diskroom.settle(sync=broken))
+
+
 class HeldTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()

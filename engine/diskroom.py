@@ -9,7 +9,7 @@ from this Mac, and the engine is as often the Ally, where the same number says n
 whether a given film fits (2026-12-27: 196 GB free there, enough for a 49 GB film and not for a
 50 GB one). So the need is worked out from the film itself and checked wherever the engine is.
 
-PURE apart from `free_gb` (one statvfs) and `held_gb` (file sizes).
+PURE apart from `free_gb` (one statvfs), `held_gb` (file sizes) and `settle` (one sync).
 """
 import os
 
@@ -36,6 +36,22 @@ def free_gb(path, statvfs=None):
         return st.f_bavail * st.f_frsize / GIB
     except (OSError, AttributeError, ValueError):
         return None
+
+
+def settle(sync=None):
+    """True when the disk was asked to finish what it has been told. Never raises.
+
+    A DELETED FILE IS NOT FREE ROOM UNTIL THE DELETION IS WRITTEN DOWN (live-caught 2026-12-27
+    on the Ally, whose disk is btrfs: a 37 GB edition had just been deleted and the next film
+    was refused with "101 GB free" on a disk that read 136 GB a moment later). MEASURED there:
+    6 GB deleted read as 0 GB regained for 31 s, its commit interval, and as all 6 GB 0.08 s
+    after a sync. A finished film is deleted the moment before the next one asks, so the
+    runner calls this before it believes a "no" (runners._no_room), and only then."""
+    try:
+        (sync or os.sync)()
+        return True
+    except (OSError, AttributeError, ValueError):
+        return False
 
 
 def held_gb(paths, walk=None, getsize=None):

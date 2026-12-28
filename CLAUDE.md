@@ -184,6 +184,14 @@ The setup check holds the disk to no number of its own: it says how big a film f
 failed HARD on the Ally at 101 GB free (live-caught 2026-12-27), so Setup read "broken" on the
 backend and the engine suite failed on the one machine films are made on.
 
+**A "no room" is asked twice** (`diskroom.settle`, live-caught 2026-12-27). The Ally's disk
+is btrfs, which counts a deleted file until the deletion is written down: MEASURED there, 6 GB
+deleted read as 0 GB regained for 31 s and as all 6 GB 0.08 s after a sync. Drive was set
+aside with "101 GB free" seconds after a 37 GB copy of its last edition was deleted (by hand,
+that time) on a disk that read 136 GB a moment later, and the pipeline switched itself off
+with a film still queued. The engine's own cleanup of one film sits just as close to the next
+film's question. Before it believes a "no", the runner has the disk sync and reads it again.
+
 **A finished film leaves the disk.** The download goes when its pass ends; the edition, the
 note that it passed and its sound go once THIS render's upload is verified on the NAS
 (`runners.render_leftovers`, live-caught 2026-12-27 on the Ally: Drive's 37.6 GB edition

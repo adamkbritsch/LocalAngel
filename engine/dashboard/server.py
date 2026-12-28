@@ -207,6 +207,7 @@ def supervisor():
                                                     download=dl, scan=scan, render=render_fn,
                                                     upload=up, refresh=_refresh_renames,
                                                     disk_free=diskroom.free_gb,
+                                                    disk_settle=diskroom.settle,
                                                     remote_size=transfer.size)
         return _SUP["supervisor"]
 

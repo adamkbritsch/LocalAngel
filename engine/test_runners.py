@@ -1621,6 +1621,55 @@ class RoomForTheFilmTests(Harness):
         s = self._sup(disk_free=lambda folder: 1.0, remote_size=lambda nas: None)
         self.assertEqual(s.tick()[0], "pass1")
 
+    def test_room_the_last_film_has_just_given_up_is_waited_for(self):
+        """Live-caught 2026-12-27 on the Ally: Drive was set aside for room ("101 GB free")
+        seconds after a 37 GB edition was deleted; the same disk read 136 GB a moment later.
+        Its filesystem counts a deleted file until the deletion is written down, up to 30 s,
+        and a finished film is deleted the moment before the next one asks."""
+        self._film()
+        readings, settled = [196.0, 233.0], []
+        s = self._sup(disk_free=lambda folder: readings.pop(0),
+                      remote_size=lambda nas: 50 * self.GIB,
+                      disk_settle=lambda: settled.append(1))
+        self.assertEqual(s.tick()[0], "pass1")
+        self.assertEqual(settled, [1])
+        self.assertEqual(s.parked(), {})
+
+    def test_a_disk_with_room_is_not_made_to_settle(self):
+        self._film()
+        settled = []
+        s = self._sup(disk_free=lambda folder: 2000.0, remote_size=lambda nas: 50 * self.GIB,
+                      disk_settle=lambda: settled.append(1))
+        self.assertEqual(s.tick()[0], "pass1")
+        self.assertEqual(settled, [])
+
+    def test_a_disk_still_short_once_settled_sets_the_film_aside_with_what_it_has_now(self):
+        self._film()
+        readings = [150.0, 196.0]
+        s = self._sup(disk_free=lambda folder: readings.pop(0),
+                      remote_size=lambda nas: 50 * self.GIB, disk_settle=lambda: None)
+        kind, detail = s.tick()
+        self.assertIsNone(kind)
+        self.assertIn("196 GB free", detail)
+        self.assertEqual(self.downloads, [])
+
+    def test_a_disk_that_cannot_settle_is_judged_on_what_it_said(self):
+        self._film()
+
+        def broken():
+            raise OSError("no")
+        s = self._sup(disk_free=lambda folder: 196.0, remote_size=lambda nas: 50 * self.GIB,
+                      disk_settle=broken)
+        kind, detail = s.tick()
+        self.assertIsNone(kind)
+        self.assertIn("196 GB free", detail)
+
+    def test_the_real_engine_hands_the_runner_the_disks_settle(self):
+        import io as _io
+        here = os.path.dirname(os.path.abspath(__file__))
+        with _io.open(os.path.join(here, "dashboard", "server.py"), encoding="utf-8") as f:
+            self.assertIn("disk_settle=diskroom.settle", f.read())
+
     def test_a_runner_not_handed_both_readers_asks_nothing(self):
         """Every other test in this file: none of them depends on this machine's free space."""
         self._film()
