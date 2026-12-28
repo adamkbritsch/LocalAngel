@@ -22,13 +22,30 @@ VidAngel is the authority: each of its timestamps is pinned to the local word or
 is checked against the version the timestamps were made for (`engine/slotfit.py`) and REJECTED
 if it cannot be confirmed, and a title VidAngel has no filters for is not processed at all.
 
-**A tag is filed twice: by its heading and by what VidAngel takes away there.** Every tag is
-typed "audio" (VidAngel mutes) or "audiovisual" (it removes the picture too), and the type does
-not always follow the heading (`vidangel.picture`). A tag under Sex that is sound only is a full
-mute with the picture left alone (`vidalign.sound_seeds`); a tag under Profanity that takes the
-picture (a word on a wall, a gesture, a line taken with its shot) is a black screen with the
-sound off (`segmap.ONSCREEN`).
-Each is its own switch under its heading. Reading a tag off its heading alone was the bug.
+**A scene heading's tag is filed twice: by its heading and by what VidAngel takes away
+there.** Every tag is typed "audio" (VidAngel mutes) or "audiovisual" (it removes the picture
+too), and the type does not always follow the heading (`vidangel.picture`). A tag under Sex
+that is sound only is a full mute with the picture left alone (`vidalign.sound_seeds`), and
+is its own switch under its heading. Reading a tag off its heading alone was the bug.
+
+**A swear word never blacks the picture** (user-dictated 2026-12-28: "the picture should never
+black out when the only trigger is a swear word"). VidAngel types some tags under its WORD
+headings "audiovisual": a line it removes with its shot, a word on a wall (13 on Pulp Fiction,
+1 on Drive at 31:18). For one day (2026-12-27) such a tag was a black screen with the sound
+off for its whole stretch: on Drive, fourteen seconds of two men talking in a garage, for one
+word that was pinned and muted on its own anyway.
+- Under a word heading the type decides nothing. The tag is a word: pinned to the word heard
+  in its slot and muted there, listened for again if nobody was heard, and muted as a
+  stretch only if it stays unheard, exactly like every other marked word
+  (`vidalign.scene_category` is None for it; `slotfit.word_tags` has always had it).
+- It is counted with its word on the film's page and has no row of its own ("Profanity,
+  black screen" is gone; a switch saved under that row's key changes nothing).
+- A black screen exists only for a scene heading (`vidalign.PICTURE_CATS`), so one that
+  overlaps a word is black for the scene's sake, never the word's.
+- A map written that day still holds such a moment (`segmap.ONSCREEN`). Loaded now
+  (`segmap.modernise`) its black screen is gone and its silence stays, on every speaker: the
+  cautious side, since that map cannot say whether the word was muted on its own. A fresh
+  scan makes no such moment.
 
 **And a leaf can be a different thing from its heading** (live-caught 2026-12-27; user, of
 Drive's debug reel: "it said 'sex scene' while the 2 men were talking in a restaurant"). The
@@ -46,7 +63,7 @@ goes.
   The heading stays on the moment (`vidangel.heading`).
 - **A caption never says more than the filing proves.** A word heading's tag that takes the
   picture read "Profanity on screen"; Drive's one (31:18) is a spoken line VidAngel removes
-  with its shot, nothing written. It reads "Profanity" and its row "Profanity, black screen".
+  with its shot, nothing written. (No black screen carries a word heading any more: above.)
 - Before wording an unfamiliar leaf, LOOK at it in two films: the scan's `proxy.mp4` at the
   tag's slot plus the fit's offset. A black screen is the tag's whole six-second slot, so what
   it covers is mostly the film either side of the thing itself.

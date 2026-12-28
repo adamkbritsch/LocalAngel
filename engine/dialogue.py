@@ -231,12 +231,6 @@ def annotate(moments, rate, cues, words, rating=None):
         read = reading(lo, hi, m.get("category"), cues, words)
         how = method(read, m, rating)
         m["dialogue"] = dict(read, method=how, why=why(read, m, rating))
-        if m.get("category") == "onscreen":
-            # A word SHOWN on screen (segmap.ONSCREEN): what is said over it is the tag itself,
-            # so it opens black with the sound off whoever speaks. The reading is still kept.
-            m["suggested_decision"] = SOUND_OFF
-            stats[SOUND_OFF] += 1
-            continue
         if m.get("suggested_decision") != "doesnt_count":
             m["suggested_decision"] = how
         stats[how] += 1

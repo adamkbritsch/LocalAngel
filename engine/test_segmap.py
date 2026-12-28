@@ -336,11 +336,44 @@ class DecisionFitTests(unittest.TestCase):
             for gone in ("black_box", "cut+mask", "cut", "skip", "mute", "bleep"):
                 self.assertFalse(segmap.decision_fits(cat, gone), gone)
 
-    def test_a_word_shown_on_screen_is_black_with_the_sound_off_and_nothing_else(self):
-        self.assertEqual(segmap.DECISIONS_FOR_CATEGORY[segmap.ONSCREEN],
-                         ("blackout+mute", "doesnt_count"))
-        for gone in ("blackout", "mute", "bleep", "cut", "skip"):
-            self.assertFalse(segmap.decision_fits(segmap.ONSCREEN, gone), gone)
+    def test_nothing_under_a_word_heading_is_a_picture_moment(self):
+        """User-dictated 2026-12-28: "the picture should never black out when the only trigger
+        is a swear word". The category a word heading's tag blacked the screen under for one
+        day has no treatment of its own any more."""
+        self.assertNotIn(segmap.ONSCREEN, segmap.DECISIONS_FOR_CATEGORY)
+        for cat, allowed in segmap.DECISIONS_FOR_CATEGORY.items():
+            if any(d.startswith("blackout") for d in allowed):
+                self.assertIn(cat, ("nudity", "violence", "sexual"))
+
+    def test_a_map_made_that_day_loses_the_black_screen_and_keeps_the_silence(self):
+        """Drive's map of 2026-12-27 holds one: the garage line, black with the sound off for
+        14 s. Read today the picture stays and the sound is still off for that stretch, on
+        every speaker (what that map decided for the sound, and the cautious side: the map
+        cannot say whether the word was ever pinned on its own)."""
+        sm = {"moments": [
+            {"id": "m0015", "category": "onscreen", "label": "Profanity", "decision": "blackout+mute",
+             "suggested_decision": "blackout+mute", "start_frame": 45248, "end_frame": 45585,
+             "vidangel": {"tags": [2506288], "confirmed": True, "slot": True}},
+            {"id": "m0090", "category": "onscreen", "label": "Profanity", "decision": "doesnt_count",
+             "suggested_decision": "blackout+mute", "start_frame": 100, "end_frame": 200},
+            {"id": "m0091", "category": "onscreen", "label": "Blasphemy", "decision": "pending",
+             "start_frame": 300, "end_frame": 400},
+            {"id": "m0034", "category": "violence", "decision": "blackout", "start_frame": 77616,
+             "end_frame": 77809}]}
+        self.assertGreaterEqual(segmap.modernise(sm), 3)
+        was, kept, undecided, scene = sm["moments"]
+        self.assertEqual((was["category"], was["decision"], was["suggested_decision"]),
+                         ("language", "mute", "mute"))
+        self.assertTrue(was["vidangel"]["sound_only"])
+        self.assertEqual(was["vidangel"]["tags"], [2506288])
+        self.assertEqual((kept["category"], kept["decision"]), ("language", "doesnt_count"))
+        self.assertEqual((undecided["category"], undecided["decision"]), ("language", "pending"))
+        self.assertTrue(undecided["vidangel"]["sound_only"])
+        self.assertEqual((scene["category"], scene["decision"]), ("violence", "blackout"))
+        for m in sm["moments"]:
+            self.assertTrue(m["decision"] == "pending"
+                            or segmap.decision_fits(m["category"], m["decision"]), m["id"])
+        self.assertEqual(segmap.modernise(sm), 0)
 
     def test_a_word_is_muted_never_cut_out(self):
         for gone in ("cut", "skip", "blackout", "blackout+mute"):

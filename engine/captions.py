@@ -89,7 +89,6 @@ CATEGORY_WORDS = {
     "violence": "graphic violence",
     "sexual": "a sex scene",
     "language": "language",
-    "onscreen": "language",
 }
 
 # VidAngel's own headings, in a viewer's words. A moment made from VidAngel's list carries the
@@ -108,11 +107,10 @@ VIDANGEL_WORDS = {
     "Non-graphic Violence": "violence",
     "Gore": "gore",
     "Medical & Body Process": "a medical or bodily scene",
-    # Under a word heading, with the picture taken (segmap.ONSCREEN). These read "... on
-    # screen" until 2026-12-27, which claimed a written word. MEASURED on Drive's one (31:18):
-    # nothing is written and nobody gestures; a man says one line that is profanity from end
-    # to end and VidAngel removes the line with its shot. So the heading alone: true of a
-    # word on a wall, a gesture and a line taken whole.
+    # The word headings. No black screen carries one (user-dictated 2026-12-28: "the picture
+    # should never black out when the only trigger is a swear word"; for one day a tag under
+    # them that takes the picture was a black screen). The heading alone, never "... on
+    # screen": Drive's one (31:18) is a spoken line, nothing written.
     "Profanity": "profanity",
     "Blasphemy": "blasphemy",
     "Racial & Bigoted Slurs": "a slur",

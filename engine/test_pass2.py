@@ -14,6 +14,7 @@ import cutlist
 import pass2
 import render
 import segmap
+import spoken
 import timing
 
 
@@ -1633,6 +1634,34 @@ class SpokenWiringTests(unittest.TestCase):
 
     def test_a_stretch_encoded_before_the_decode_stopped_repeating_frames_is_not_reused(self):
         self.assertGreaterEqual(pass2.PICTURE_REV, 7)
+
+    def test_a_swear_word_never_blacks_the_picture_in_the_render(self):
+        """User-dictated 2026-12-28: "the picture should never black out when the only trigger
+        is a swear word". A map made the day before still says "blackout+mute" under the word
+        heading's own category; loaded today it blacks no frame and its stretch is silent."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        sm = segmap.new_map("47400494055-abc", "/x/Drive.mkv", 6034.5, "24000/1001", 3840, 2160)
+        sm["media"]["total_frames"] = 144680
+        sm["moments"] = [
+            {"id": "m0015", "category": "onscreen", "label": "Profanity",
+             "decision": "blackout+mute", "start_frame": 45248, "end_frame": 45585,
+             "sources": ["vidangel"], "vidangel": {"tags": [2506288]}},
+            {"id": "m0016", "category": "language", "label": "profanity", "decision": "mute",
+             "start_frame": 45277, "end_frame": 45344, "sources": ["asr", "vidangel"]},
+            {"id": "m0034", "category": "violence", "label": "Graphic Violence",
+             "decision": "blackout", "start_frame": 77616, "end_frame": 77809,
+             "sources": ["vidangel"]}]
+        path = os.path.join(d, "map.json")
+        with open(path, "w") as f:
+            json.dump(sm, f)
+        loaded, why = segmap.load(path)
+        self.assertEqual(why, "loaded")
+        self.assertEqual([(m["id"]) for m in pass2.approved_visual(loaded)], ["m0034"])
+        self.assertEqual(pass2.mask_spans(pass2.build_tracks(loaded, 1)), [(77616, 77809)])
+        self.assertIn((45248, 45585), pass2.silent_frames(loaded))
+        self.assertEqual(spoken.where_silent(pass2.build_tracks(loaded, 1),
+                                             pass2.silent_frames(loaded)), [])
 
 
 class BlackFrameTests(unittest.TestCase):

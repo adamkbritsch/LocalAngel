@@ -163,31 +163,31 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(plan.unheard_wanted(None, None, None, {}, LX, "PG"), [])
 
     def test_a_tag_is_filed_by_its_heading_and_by_what_vidangel_takes_away(self):
-        """A word heading's tag that takes the picture is a scene on the Language shelf; a scene
-        heading's tag that is sound only is a mute on its own shelf. Each is its own switch,
-        because what it does to the film is different from the rest of its heading."""
+        """A scene heading's tag that is sound only is a mute on its own shelf: its own switch,
+        because what it does to the film is different from the rest of its heading. A WORD
+        heading's tag is a word whatever VidAngel takes there (user-dictated 2026-12-28: "the
+        picture should never black out when the only trigger is a swear word"): it is counted
+        with its word and has no row of its own."""
         tags = TAGS + [dict(_tag(20, "language", 61, "Profanity", 1878, 1884), type="audiovisual"),
                        dict(_tag(21, "nudity", 46, "Sex", 6036, 6036), type="audio"),
                        dict(_tag(22, "nudity", 46, "Sex", 6090, 6090), type="audio"),
                        dict(_tag(23, "nudity", 13, "Kissing", 950, 950), type="audio")]
         by = {r["key"]: r for r in plan.summary(tags, "PG", LX)}
-        seen = by["scene:Profanity"]
-        self.assertEqual((seen["kind"], seen["section"], seen["root"], seen["count"]),
-                         ("scene", "Language", "Profanity", 1))
-        self.assertEqual((seen["default"], seen["actions"]), ("filter", ["filter", "keep"]))
-        self.assertEqual(seen["seconds"], 12.0)
-        # What the row DOES, not a guess at why: Drive's one is a spoken line VidAngel takes
-        # with its shot, and "shown on screen" said a word was written there (2026-12-27).
-        self.assertEqual(seen["title"], "Profanity, black screen")
+        self.assertNotIn("scene:Profanity", by)
+        self.assertEqual([r["title"] for r in by.values() if "black screen" in r["title"]], [])
+        word = by["word:fuck"]
+        self.assertEqual((word["kind"], word["section"], word["count"]), ("word", "Language", 3))
+        self.assertIn("20", [str(t["id"]) for t in word["tags"]])
+        self.assertEqual(plan.group_of(tags[len(TAGS)]),
+                         plan.group_of(_tag(20, "language", 61, "Profanity", 1878, 1884)))
         heard = by["sound:Sex"]
         self.assertEqual((heard["kind"], heard["section"], heard["root"], heard["count"]),
                          ("sound", "Sex & Nudity", "Sex", 2))
         self.assertEqual((heard["default"], heard["actions"]), ("mute", ["mute", "keep"]))
         self.assertEqual(heard["seconds"], 0.0)          # no black screen: nothing to add up
         self.assertEqual(heard["title"], "Sex, sound only")
-        # The rest of each heading is where it was.
+        # The rest of the scene heading is where it was.
         self.assertEqual(by["scene:Sex"]["count"], 1)
-        self.assertEqual(by["word:fuck"]["count"], 2)
         # A kiss that is only heard starts off wherever a kiss that is seen does.
         self.assertEqual(by["sound:Kissing"]["default"], "keep")
 
@@ -364,33 +364,30 @@ class DecideTests(unittest.TestCase):
         self.assertEqual((st["blackout"], st["blackout+mute"], st["keep"]), (1, 1, 1))
         self.assertEqual(plan.describe(st), "1 blacked out, 1 blacked out and muted, 1 kept")
 
-    def test_a_sound_only_tag_mutes_and_a_shown_word_is_black_with_the_sound_off(self):
+    def test_a_sound_only_tag_mutes_and_a_word_vidangel_takes_the_picture_for_is_muted(self):
         tags = TAGS + [dict(_tag(20, "language", 61, "Profanity", 1878, 1884), type="audiovisual"),
                        dict(_tag(21, "nudity", 46, "Sex", 6036, 6036), type="audio")]
-        shown = _card(segmap.ONSCREEN, [20], suggested_decision="blackout",
-                      dialogue={"speech_words": 9})
         heard = _card("language", [21], vidangel={"tags": [21], "sound_only": True})
-        word = _card("language", [20], text="fuck")         # the same tag, pinned to a heard word
-        plan.decide([shown, heard, word], tags, {}, LX, "PG")
-        # Somebody speaks, and the sound still goes: under a word heading the line IS the tag.
-        self.assertEqual(shown["decision"], "blackout+mute")
-        self.assertEqual(heard["decision"], "mute")
+        word = _card("language", [20], text="fuck")         # the tag, pinned to a heard word
+        st = plan.decide([heard, word], tags, {}, LX, "PG")
+        self.assertEqual((heard["decision"], word["decision"]), ("mute", "mute"))
+        self.assertEqual((st["blackout"], st["blackout+mute"]), (0, 0))
+        off = {"groups": {"word:fuck": "keep", "sound:Sex": "keep"}}
+        heard, word = _card("language", [21]), _card("language", [20], text="fuck")
+        plan.decide([heard, word], tags, off, LX, "PG")
+        self.assertEqual([m["decision"] for m in (heard, word)], ["doesnt_count"] * 2)
+        # A switch saved for the row it used to have changes nothing: the row is gone.
+        word = _card("language", [20], text="fuck")
+        plan.decide([word], tags, {"groups": {"scene:Profanity": "keep"}}, LX, "PG")
         self.assertEqual(word["decision"], "mute")
-        off = {"groups": {"scene:Profanity": "keep", "sound:Sex": "keep"}}
-        shown, heard, word = (_card(segmap.ONSCREEN, [20]), _card("language", [21]),
-                              _card("language", [20], text="fuck"))
-        plan.decide([shown, heard, word], tags, off, LX, "PG")
-        self.assertEqual([m["decision"] for m in (shown, heard, word)], ["doesnt_count"] * 3)
-        for m in (shown, heard, word):
-            self.assertTrue(segmap.decision_fits(m["category"], m["decision"]))
 
-    def test_a_sound_or_shown_tag_switched_off_makes_no_seed(self):
+    def test_a_sound_tag_switched_off_makes_no_seed_and_a_word_tag_is_never_one(self):
         tags = [dict(_tag(20, "language", 61, "Profanity", 1878, 1884), type="audiovisual"),
                 dict(_tag(21, "nudity", 46, "Sex", 6036, 6036), type="audio"),
                 _tag(1, "language", 61, "Profanity")]
-        off = {"groups": {"scene:Profanity": "keep", "sound:Sex": "keep", "word:fuck": "keep"}}
-        self.assertEqual([t["tag_id"] for t in plan.filtered_tags(tags, off, LX, "PG")], [1])
-        self.assertEqual(len(plan.filtered_tags(tags, {}, LX, "PG")), 3)
+        off = {"groups": {"sound:Sex": "keep", "word:fuck": "keep"}}
+        # Word tags all stay (a kept word is still pinned); neither of them can seed a scene.
+        self.assertEqual([t["tag_id"] for t in plan.filtered_tags(tags, off, LX, "PG")], [20, 1])
 
     def test_nothing_is_ever_cut_out_not_even_a_word(self):
         """A stored "cut" from an older plan is not a choice any more: the word is muted."""

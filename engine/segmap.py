@@ -338,16 +338,14 @@ DECISIONS_FOR_CATEGORY = {
     "nudity": ("blackout", "blackout+mute", "doesnt_count"),
     "violence": ("blackout", "blackout+mute", "doesnt_count"),
     "sexual": ("blackout", "blackout+mute", "doesnt_count"),
-    # A tag under one of VidAngel's WORD headings that takes the picture (ONSCREEN, below). Its
-    # sound never stays: the line spoken over that picture is what the tag is about.
-    "onscreen": ("blackout+mute", "doesnt_count"),
 }
-# A WORD THAT IS SHOWN (2026-12-27). VidAngel types every tag "audio" or "audiovisual"
-# (vidangel.picture). An audiovisual tag under Profanity, Blasphemy, Slurs or Sexual Reference is
-# a word written on a wall, a gesture, or a line removed with its shot: the picture has to go,
-# which a `language` moment cannot do (it only ever mutes). So it is a picture moment of its own
-# category. Not in CATEGORIES on purpose: that list is what a person may file a moment under, and
-# nobody files one here — only VidAngel's list makes them (vidalign.visual_seeds).
+# A SWEAR WORD NEVER BLACKS THE PICTURE (user-dictated 2026-12-28: "the picture should never
+# black out when the only trigger is a swear word"). VidAngel types every tag "audio" or
+# "audiovisual" (vidangel.picture), and an audiovisual tag under Profanity, Blasphemy, Slurs or
+# Sexual Reference is a word written on a wall or a line it removes with its shot. For one day
+# (2026-12-27) that was a picture moment of this category, black with the sound off for the
+# tag's whole stretch. Nothing makes one any more (vidalign.scene_category) and the category
+# has no treatment: the name is kept only so a map written that day can be read (modernise).
 ONSCREEN = "onscreen"
 # What a decision made before 2026-12-27 means now. A map on disk keeps Adam's intent — the thing
 # is still hidden — by the treatments that are left: a box becomes the whole screen; anything
@@ -366,6 +364,19 @@ def modernise(sm):
     for m in (sm or {}).get("moments") or []:
         if not isinstance(m, dict):
             continue
+        if m.get("category") == ONSCREEN:
+            # The black screen goes; the silence that map decided stays, on every speaker
+            # (pass2.full_mute_moments reads `sound_only`). The cautious side: the map cannot
+            # say whether the word under it was ever pinned and muted on its own. A fresh scan
+            # of the film makes no such moment at all and mutes the word where it is said.
+            m["category"] = "language"
+            for key in ("decision", "suggested_decision"):
+                if m.get(key) in ("blackout", "blackout+mute"):
+                    m[key] = "mute"
+            va = dict(m["vidangel"]) if isinstance(m.get("vidangel"), dict) else {}
+            va["sound_only"] = True
+            m["vidangel"] = va
+            n += 1
         table = RETIRED_LANGUAGE if m.get("category") == "language" else RETIRED_VISUAL
         for key in ("decision", "suggested_decision"):
             new = table.get(m.get(key))

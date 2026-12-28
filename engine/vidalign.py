@@ -31,7 +31,6 @@ import bisect
 import os
 import re
 
-import segmap
 import series
 import slotfit
 import timing
@@ -42,23 +41,29 @@ SEED_CATS = ("language", "nudity", "violence")
 VISUAL_CATS = ("nudity", "violence")
 
 # What a seeded card opens showing. Language mutes; the visual categories CUT (docs/VIDANGEL.md).
-SUGGESTED = {"language": "mute", "nudity": "cut", "violence": "cut",
-             segmap.ONSCREEN: "blackout+mute"}
-# Every category a marked scene can black the screen under: the scene headings, and a word
-# heading's tag that takes the picture (segmap.ONSCREEN).
-PICTURE_CATS = VISUAL_CATS + (segmap.ONSCREEN,)
+SUGGESTED = {"language": "mute", "nudity": "cut", "violence": "cut"}
+# Every category a marked scene can black the screen under: the scene headings, and nothing
+# else (scene_category).
+PICTURE_CATS = VISUAL_CATS
 
 
 def scene_category(tag):
     """PURE. The picture category this tag blacks the screen under, or None when it does not:
-    its heading's own for a scene, segmap.ONSCREEN for a tag under a WORD heading that takes the
-    picture (vidangel.picture), None for a sound-only tag and for a tag with no filter."""
+    its heading's own for a scene; None for a sound-only tag, for a tag with no filter, and
+    for EVERY tag under a word heading.
+
+    A SWEAR WORD NEVER BLACKS THE PICTURE (user-dictated 2026-12-28: "the picture should never
+    black out when the only trigger is a swear word"). VidAngel types some tags under its word
+    headings "audiovisual" (13 on Pulp Fiction, 1 on Drive: a line it removes with its shot,
+    a word on a wall). From 2026-12-27 such a tag was a black screen with the sound off for
+    its whole stretch (segmap.ONSCREEN): on Drive, fourteen seconds of two men talking in a
+    garage, black and silent, for one word that was pinned and muted on its own anyway. What
+    VidAngel takes there no longer decides anything for a word heading: the tag is a word
+    (slotfit.word_tags has always had it), muted where it is said."""
     if not isinstance(tag, dict) or not vidangel.picture(tag):
         return None
     cat = tag.get("mapped_to")
-    if cat in VISUAL_CATS:
-        return cat
-    return segmap.ONSCREEN if cat == "language" else None
+    return cat if cat in VISUAL_CATS else None
 
 
 def sound_category(tag):
@@ -377,9 +382,9 @@ def visual_spans(join, local_runtime, cats=PICTURE_CATS):
     anywhere in its last — the safe cut is the wide one. [] when nothing can be placed (no join,
     a rejected fit, no runtime).
 
-    Which tags: the ones VidAngel types "audiovisual" (scene_category) — so a scene heading's
-    sound-only tag is NOT here (sound_spans has it), and a word heading's tag that takes the
-    picture is, under segmap.ONSCREEN."""
+    Which tags: the ones VidAngel types "audiovisual" under a SCENE heading (scene_category) —
+    so a scene heading's sound-only tag is not here (sound_spans has it), and no tag under a
+    word heading ever is."""
     return _marked_spans(join, local_runtime, lambda t: scene_category(t), cats)
 
 
@@ -652,14 +657,12 @@ def unheard_rows(join, lx, tier):
     if not lean(join):
         return [], []
     rows = slotfit.assign(join["tags"], join["events"], join["fit"])
-    # A word heading's tag that takes the PICTURE is a black screen with the sound off for its
-    # whole stretch (visual_seeds, segmap.ONSCREEN). It is often a word nobody says — written on
-    # a wall, a gesture — so "not heard" is expected, and a six-second mute card under the black
-    # screen would only be the same silence twice.
-    shown = set(t.get("tag_id") for t in join["tags"] if scene_category(t) is not None)
+    # Every word tag, the ones VidAngel takes the picture for included: until 2026-12-28 those
+    # were black screens with the sound off and were left out here ("the same silence twice").
+    # They are words now (scene_category), so one nobody heard is listened for again and, if
+    # it stays unheard, muted as a stretch like any other marked word.
     return rows, [i for i, r in enumerate(rows)
-                  if not r["events"] and r["tag_id"] not in shown
-                  and _would_mute(r["kinds"], lx, tier)]
+                  if not r["events"] and _would_mute(r["kinds"], lx, tier)]
 
 
 def rehear(rows, unheard, lx, hear, known=None, on_progress=None, abort=None, limit=REHEAR_MAX):

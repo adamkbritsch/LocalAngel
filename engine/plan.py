@@ -18,7 +18,6 @@ to decide on up front. Those keep the review stop: `decide` is only called on a 
 
 Everything here is PURE and total: garbage in gives an empty answer, never a raise."""
 import lexicon
-import segmap
 import slotfit
 import vidalign
 import vidangel
@@ -172,16 +171,16 @@ def group_of(tag):
         return None
     cat = tag.get("mapped_to")
     root = str(tag.get("root") or "").strip()
-    # WHAT VIDANGEL TAKES AWAY IS PART OF THE CHOICE (2026-12-27). A tag under a word heading
-    # that takes the PICTURE is a black screen, not a muted word; a tag under a scene heading
-    # that takes only the SOUND is a mute, not a black screen. Each is filed under its heading,
-    # on its heading's shelf, as its own switch: it does something different to the film from
-    # the rest of the heading, and the count beside a switch has to be the count of that thing.
+    # WHAT VIDANGEL TAKES AWAY IS PART OF THE CHOICE (2026-12-27) FOR A SCENE HEADING: a tag
+    # under one that takes only the SOUND is a mute, not a black screen. It is filed under its
+    # heading, on its heading's shelf, as its own switch: it does something different to the
+    # film from the rest of the heading, and the count beside a switch has to be the count of
+    # that thing.
+    # A WORD heading's tag is a word whatever VidAngel takes there (user-dictated 2026-12-28:
+    # "the picture should never black out when the only trigger is a swear word"). For a day
+    # one that takes the picture had a row of its own, "Profanity, black screen"; it is
+    # counted with its word now and its row is gone.
     takes_picture = vidangel.picture(tag)
-    if cat == "language" and takes_picture:
-        root = root or "Language"
-        return {"key": "scene:" + root, "kind": "scene", "category": cat,
-                "title": "%s, black screen" % root, "kinds": None, "root": root}
     if cat in vidalign.VISUAL_CATS and not takes_picture:
         root = root or cat.capitalize()
         return {"key": "sound:" + root, "kind": "sound", "category": cat,
@@ -427,9 +426,6 @@ def decide(moments, tags, plan, lx, tier):
         else:
             opens = m.get("suggested_decision")
             decision = opens if opens in SCENE_DECISIONS else "blackout+mute"
-            if m.get("category") == segmap.ONSCREEN:
-                # A word shown on screen: the sound never stays, whoever speaks over it.
-                decision = "blackout+mute"
         m["decision"] = decision
         m["decision_source"] = "plan"
         stats["decided"] += 1

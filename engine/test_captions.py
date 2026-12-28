@@ -188,12 +188,12 @@ class VidAngelWordingTests(unittest.TestCase):
                                               "label": vidangel.GESTURE_LABEL}),
                          "a crude gesture")
 
-    def test_a_word_heading_that_takes_the_picture_is_not_called_onscreen(self):
-        self.assertEqual(self._say("onscreen", "Profanity", "blackout+mute"),
-                         "Profanity \u2014 picture blacked out, sound muted")
-        # and a heading nobody has worded yet still reads as English
-        self.assertEqual(self._say("onscreen", "Something New", "blackout+mute"),
-                         "Language \u2014 picture blacked out, sound muted")
+    def test_no_black_screen_is_worded_for_a_word_heading(self):
+        """User-dictated 2026-12-28: "the picture should never black out when the only trigger
+        is a swear word". No black screen can carry a word heading, so none has words."""
+        self.assertNotIn("onscreen", captions.CATEGORY_WORDS)
+        for words in list(captions.CATEGORY_WORDS.values()) + list(captions.VIDANGEL_WORDS.values()):
+            self.assertNotIn("on screen", words)
 
     def test_every_heading_the_engine_maps_has_words(self):
         import vidangel

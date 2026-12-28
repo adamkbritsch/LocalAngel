@@ -307,26 +307,38 @@ class VisualTests(unittest.TestCase):
         seeds = vidalign.visual_seeds(j, RATE, 6000.0)
         self.assertEqual(sorted(s["label"] for s in seeds), ["Nudity & Immodesty", "Sex"])
 
-    def test_a_word_tag_that_takes_the_picture_is_a_black_screen_with_the_sound_off(self):
-        """VidAngel files a word written on a wall, a gesture, or a line it removes with its shot
-        under the WORD headings, typed "audiovisual" (13 on Pulp Fiction, 1 on Drive at 31:18).
-        Until 2026-12-27 the type was dropped: the scan listened for a word, heard none, and
-        muted the dialogue speaker for six seconds while the picture stayed on screen."""
+    def test_a_word_tag_never_blacks_the_picture_even_where_vidangel_takes_it(self):
+        """User-dictated 2026-12-28: "the picture should never black out when the only trigger
+        is a swear word". VidAngel types some tags under its WORD headings "audiovisual" (13 on
+        Pulp Fiction, 1 on Drive at 31:18: a line it removes with its shot). For a day such a
+        tag was a black screen with the sound off for its whole stretch, fourteen seconds of
+        a garage conversation for one word that already had its own mute. It is a word: it is
+        muted where it is said, and the picture stays."""
         seen = dict(_tag(600, 606, "language", 61, tag_id=9001, root="Profanity"),
                     type="audiovisual")
         j, _s = _join(self.words + [seen], self.ev)
-        (sp,) = vidalign.visual_spans(j, 6000.0)
-        self.assertEqual(sp["category"], segmap.ONSCREEN)
-        (seed,) = vidalign.visual_seeds(j, RATE, 6000.0)
-        self.assertEqual((seed["category"], seed["label"]), (segmap.ONSCREEN, "Profanity"))
-        self.assertEqual(seed["suggested_decision"], "blackout+mute")
-        self.assertEqual(seed["vidangel"]["tags"], [9001])
-        # ... and the detector is still only pointed at the nudity scenes.
-        self.assertEqual(vidalign.visual_spans(j, 6000.0, ("nudity",)), [])
-        # No "not heard, six seconds muted" card for it: the black screen already covers it.
+        self.assertIsNone(vidalign.scene_category(seen))
+        self.assertEqual(vidalign.visual_spans(j, 6000.0), [])
+        self.assertEqual(vidalign.visual_seeds(j, RATE, 6000.0), [])
+        self.assertEqual(vidalign.sound_seeds(j, RATE, 6000.0), [])
+        # It is one of the film's word tags like any other ...
         rows, unheard = vidalign.unheard_rows(j, LX, "PG")
-        self.assertNotIn(9001, [rows[i]["tag_id"] for i in unheard])
         self.assertIn(9001, [r["tag_id"] for r in rows])
+        # ... so a word nobody was heard saying is listened for again, as any marked word is.
+        # (It used to be left out: "the black screen already covers it".)
+        self.assertIn(9001, [rows[i]["tag_id"] for i in unheard])
+
+    def test_no_category_a_word_heading_can_reach_blacks_the_screen(self):
+        self.assertEqual(vidalign.PICTURE_CATS, vidalign.VISUAL_CATS)
+        self.assertNotIn(segmap.ONSCREEN, vidalign.SUGGESTED)
+        for kind in ("audio", "audiovisual", None):
+            t = dict(_tag(600, 606, "language", 61, tag_id=9001, root="Profanity"))
+            if kind:
+                t["type"] = kind
+            self.assertIsNone(vidalign.scene_category(t), kind)
+        # A scene heading is untouched by the rule.
+        self.assertEqual(vidalign.scene_category(
+            dict(_tag(600, 606, "nudity", 46, root="Sex"), type="audiovisual")), "nudity")
 
     def test_a_scene_tag_that_is_sound_only_mutes_and_leaves_the_picture(self):
         """Three of Pulp Fiction's tags under Sex are typed "audio": VidAngel mutes there and
