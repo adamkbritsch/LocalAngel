@@ -328,12 +328,18 @@ private struct EngineRow: View {
                  + "the token it asks for are saved here.")
                 .font(.system(size: 11)).foregroundStyle(DS.steel)
                 .fixedSize(horizontal: false, vertical: true)
+            // .plain: the border is fieldStyle's. Left to the default the system drew its own
+            // bezel inside it, a box in a box (seen in the smoke PNG, 2026-12-28).
             TextField("Engine address, for example http://100.64.0.10:8766", text: $base)
+                .textFieldStyle(.plain)
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(DS.text)
                 .padding(.horizontal, 8).padding(.vertical, 5)
                 .background(fieldStyle)
-            TextField("Token (the engine's remote_token)", text: $token)
+            // Never drawn in clear: whoever holds the token drives the engine, and a screenshot
+            // of Settings is exactly what gets pasted into a chat (2026-12-28).
+            SecureField("Token (the engine's remote_token)", text: $token)
+                .textFieldStyle(.plain)
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(DS.text)
                 .padding(.horizontal, 8).padding(.vertical, 5)
