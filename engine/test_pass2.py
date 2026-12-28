@@ -847,8 +847,34 @@ class SummarySwitchTests(unittest.TestCase):
         src = inspect.getsource(pass2.run)
         self.assertIn("summaries_for(sm, track_list, rate, proxy, out_dir, summaries, abort,", src)
         self.assertIn("described = describing(summaries)", src)
-        self.assertEqual(src.count("render_digest(sm, described)"), 3)
+        self.assertEqual(src.count("render_digest(sm, described, filled_by)"), 3)
         self.assertIs(inspect.signature(pass2.run).parameters["summaries"].default, True)
+
+    def test_the_render_hands_the_fill_switch_to_the_sound_and_to_the_editions_identity(self):
+        import inspect
+        src = inspect.getsource(pass2.run)
+        self.assertIn("filled_by = filling(sound_fill)", src)
+        self.assertIn("fill=filled_by", src)
+        self.assertIn("fills=fills", src)                       # and the gate is told of them
+        self.assertIs(inspect.signature(pass2.run).parameters["sound_fill"].default, True)
+
+    def test_switched_off_nothing_fills_the_edition_whatever_is_installed(self):
+        from unittest import mock
+        with mock.patch.object(pass2.soundfill, "model_ready", return_value=(True, "")):
+            self.assertIsNone(pass2.filling(False))
+            self.assertEqual(pass2.filling(True), pass2.soundfill.identity())
+        with mock.patch.object(pass2.soundfill, "model_ready", return_value=(False, "absent")):
+            self.assertIsNone(pass2.filling(True))
+
+    def test_an_edition_made_with_fills_is_not_the_one_made_without(self):
+        """And an edition made before there were fills, or with them off, keeps the very
+        digest it had: nothing made the old way is made again for the fill's sake alone
+        unless the fill is on and can be made."""
+        old = pass2.render_digest(self.SM, "model/w3/f3")
+        self.assertEqual(pass2.render_digest(self.SM, "model/w3/f3", None), old)
+        self.assertNotEqual(pass2.render_digest(self.SM, "model/w3/f3", "HTDemucs@abc/r1"), old)
+        self.assertNotEqual(pass2.render_digest(self.SM, "model/w3/f3", "HTDemucs@abc/r1"),
+                            pass2.render_digest(self.SM, "model/w3/f3", "HTDemucs@abc/r2"))
 
     def test_switched_off_nothing_describes_the_edition_whatever_is_installed(self):
         from unittest import mock
@@ -1505,7 +1531,103 @@ class ShipAndResumeTests(unittest.TestCase):
         import render
         cmd = render.build_mux_command("mkvmerge", "v.hevc", "a.eac3", "out.mkv", seed="abc123")
         self.assertEqual(cmd[3:5], ["--deterministic", "abc123"])
-        self.assertIn("seed=render_digest(sm, described)", __import__("inspect").getsource(pass2.run))
+        self.assertIn("seed=render_digest(sm, described, filled_by)", __import__("inspect").getsource(pass2.run))
+
+
+
+class SoundTrackTests(unittest.TestCase):
+    """The edition's one track: its muted words filled when the fill is on and can be made
+    (user, 2026-12-27: "you can use audio outside of that block to fill it in with ai"),
+    and the plain mutes, exactly as before, whenever it is off or cannot. Never a gate."""
+
+    SPANS, FULL = [(2.0, 3.0), (7.0, 7.5)], [(15.0, 17.0)]
+    STREAM = {"channel_layout": "5.1(side)", "channels": 6, "sample_rate": "48000"}
+
+    def setUp(self):
+        from unittest import mock
+        self.ran, self.asked = [], []
+        self.result = mock.Mock(aborted=False, returncode=0, stderr="")
+        self.answer = (None, "the track is 44100 Hz, and a fill is made at 48000")
+        p1 = mock.patch.object(pass2.procs, "run_capture",
+                               side_effect=lambda cmd, abort=None, **k: (self.ran.append(cmd), self.result)[1])
+        p2 = mock.patch.object(pass2.soundfill, "track",
+                               side_effect=lambda *a, **k: (self.asked.append((a, k)), self.answer)[1])
+        p3 = mock.patch.object(pass2.progress, "note")
+        for p in (p1, p2, p3):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def make(self, fill="HTDemucs@abc/r1", spans=None):
+        return pass2.sound_track("/in/film.mkv", 1, self.STREAM, self.SPANS if spans is None else spans,
+                                 self.FULL, "24000/1001", "/w", "/w/audio.eac3", fill=fill)
+
+    def test_switched_off_the_plain_mutes_are_made_and_no_fill_is_tried(self):
+        err, fills, info = self.make(fill=None)
+        self.assertEqual((err, fills, info), (None, None, {"off": True}))
+        self.assertEqual(self.asked, [])
+        self.assertEqual(len(self.ran), 1)
+        self.assertIn("eac3", self.ran[0])
+        self.assertEqual(self.ran[0], pass2.render.build_audio_command(
+            pass2.versions.FFMPEG, "/in/film.mkv", 1, self.SPANS, "/w/audio.eac3", "24000/1001",
+            layout="5.1(side)", channel_mutes=None, source_channels=6, full_mutes=self.FULL))
+
+    def test_a_film_with_no_muted_word_asks_for_no_fill(self):
+        err, fills, info = self.make(spans=[])
+        self.assertEqual((err, fills, self.asked, len(self.ran)), (None, None, [], 1))
+
+    def test_a_filled_track_is_the_track_and_the_plain_one_is_not_made(self):
+        rec = {"gaps": [{"filled": True, "why": ""}, {"filled": False, "why": "under a muted scene"}],
+               "identity": "HTDemucs@abc/r1", "device": "cuda"}
+        self.answer = (rec, "")
+        err, fills, info = self.make()
+        self.assertIsNone(err)
+        self.assertIs(fills, rec)
+        self.assertEqual(self.ran, [])
+        self.assertEqual(info, {"filled": 1, "of": 2, "left": {"under a muted scene": 1},
+                                "by": "HTDemucs@abc/r1", "device": "cuda"})
+        a, k = self.asked[0]
+        self.assertEqual(a[:7], ("/in/film.mkv", 1, self.STREAM, self.SPANS, self.FULL, "/w",
+                                 "/w/audio.eac3"))
+        self.assertTrue(callable(k["prove"]))                  # proven as it is encoded
+        self.assertTrue(callable(k["on_progress"]))
+
+    def test_a_fill_that_cannot_be_made_is_the_plain_mutes_and_a_reason(self):
+        err, fills, info = self.make()
+        self.assertEqual((err, fills), (None, None))
+        self.assertEqual(info, {"fallback": "the track is 44100 Hz, and a fill is made at 48000"})
+        self.assertEqual(len(self.ran), 1)
+
+    def test_a_cancel_during_the_fill_is_a_cancel(self):
+        self.answer = (None, pass2.cancel.REASON)
+        err, fills, _info = self.make()
+        self.assertEqual(err, {"error": pass2.cancel.REASON, "cancelled": True})
+        self.assertEqual(self.ran, [])
+
+    def test_the_plain_command_failing_is_still_a_failed_render(self):
+        self.result.returncode, self.result.stderr = 1, "boom"
+        err, _fills, _info = self.make(fill=None)
+        self.assertEqual(err, {"error": "audio encode failed: boom"})
+        self.result.aborted = True
+        err, _fills, _info = self.make(fill=None)
+        self.assertEqual(err, {"error": pass2.cancel.REASON, "cancelled": True})
+
+    def test_what_the_page_and_the_report_say(self):
+        self.assertEqual(pass2.fill_line({"off": True}),
+                         "muted words are plain silence, the fill is switched off in Settings")
+        self.assertEqual(pass2.fill_line({"fallback": "no model"}),
+                         "muted words are plain silence, the fill could not be made: no model")
+        self.assertEqual(pass2.fill_line({"filled": 48, "of": 50, "by": "HTDemucs@abc/r1", "device": "cuda",
+                                          "left": {"under a muted scene": 2}}),
+                         "48 of 50 muted word(s) filled from the sound round them by "
+                         "HTDemucs@abc/r1; 2 left silent (2 under a muted scene)")
+        self.assertEqual(pass2.fill_line({"filled": 3, "of": 3, "by": "M", "left": {}}),
+                         "3 of 3 muted word(s) filled from the sound round them by M")
+        seen = []
+        from unittest import mock
+        with mock.patch.object(pass2.progress, "note", side_effect=seen.append):
+            pass2.listening("fills", 48)
+            pass2.listening("fills", 1)
+        self.assertEqual(seen, ["listening to 48 filled words", "listening to 1 filled word"])
 
 
 if __name__ == "__main__":
@@ -1553,9 +1675,12 @@ class FullMuteTests(unittest.TestCase):
         import inspect
         src = inspect.getsource(pass2.run)
         self.assertIn("full_mute_moments", src)
-        self.assertIn("full_mutes=full", src)
-        self.assertLess(src.index("full_mute_moments"), src.index("build_audio_command"))
+        self.assertLess(src.index("full_mute_moments"), src.index("sound_track(source, aidx, astream, spans, full,"))
         self.assertNotIn("paired_mute_spans", src)
+        # sound_track hands them to the encode, and to the fill, which keeps clear of them
+        made = inspect.getsource(pass2.sound_track)
+        self.assertIn("full_mutes=full", made)
+        self.assertIn("soundfill.track(\n            source, aidx, astream, spans, full,", made)
 
     def test_a_full_mute_takes_every_speaker_after_the_word_mutes_took_one(self):
         import render
@@ -1597,8 +1722,12 @@ class EverySpeakerMuteTests(unittest.TestCase):
         import inspect
         src = inspect.getsource(pass2.run)
         self.assertNotIn("dialogue_channels(", src)
-        self.assertIn("targets, channel_mutes = (), None", src)
-        self.assertIn("channel_mutes=channel_mutes", src)
+        self.assertIn("targets = ()", src)
+        # the track itself is made by sound_track (2026-12-28), filled or plain: no speaker
+        # is named there either
+        made = inspect.getsource(pass2.sound_track)
+        self.assertNotIn("dialogue_channels(", made)
+        self.assertIn("channel_mutes=None", made)
 
     def test_a_word_span_silences_the_whole_mix(self):
         """With no speaker named, the audio command gates the track itself: one volume gate

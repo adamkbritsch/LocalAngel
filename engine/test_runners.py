@@ -748,8 +748,10 @@ class Pass2Tests(Harness):
 
     def test_what_goes_is_named_by_one_pure_rule(self):
         ok = {"stages": {"upload": {"remote": "/r/a.mkv"}}}
+        import soundfill
         self.assertEqual(runners.render_leftovers("/s/p/f1/a.mkv", ok),
-                         ["/s/p/f1/a.mkv", "/s/p/f1/a.mkv.verified.json", "/s/p/f1/audio.eac3"])
+                         ["/s/p/f1/a.mkv", "/s/p/f1/a.mkv.verified.json", "/s/p/f1/audio.eac3"]
+                         + ["/s/p/f1/fill/" + n for n in soundfill.WORK_FILES])
         for out, report in ((None, ok), ("", ok), ("/s/a.mkv", None), ("/s/a.mkv", {"stages": None})):
             self.assertEqual(runners.render_leftovers(out, report), [], (out, report))
 
@@ -1155,6 +1157,36 @@ class WiringTests(Harness):
         finally:
             pass2.run = real
         self.assertEqual(seen, [True, False, True])
+
+    def test_a_render_is_told_whether_muted_words_are_to_be_filled(self):
+        """The "sound_fill" setting, read as each render starts like the summaries' switch."""
+        import pass2
+        import settings as settings_mod
+        seen = []
+        real = pass2.run
+        try:
+            pass2.run = lambda mpath, source, upload_to=None, abort=None, **k: (
+                seen.append((k.get("sound_fill"), k.get("summaries"))), {})[1]
+            _dl, _scan, render_fn, _u = runners.default_work_functions(state_dir=self.tmp)
+            sm = {"fingerprint": "f1"}
+            render_fn("/local/a.mkv", sm, "/Media/Movies/A (2001)")
+            settings_mod.set_settings({"sound_fill": False}, settings_mod.path_for(self.tmp))
+            render_fn("/local/a.mkv", sm, "/Media/Movies/A (2001)")
+            settings_mod.set_settings({"sound_fill": True}, settings_mod.path_for(self.tmp))
+            render_fn("/local/a.mkv", sm, "/Media/Movies/A (2001)")
+        finally:
+            pass2.run = real
+        self.assertEqual(seen, [(True, True), (False, True), (True, True)])
+
+    def test_the_fills_working_files_leave_with_the_edition(self):
+        """The film's own sound in its muted words is kept for the mute gate and nothing
+        else (soundfill's `taken`): it goes when the edition's upload is verified."""
+        out = "/scratch/pass2/x/A (2001) {edition-Filtered PG}.mkv"
+        left = runners.render_leftovers(out, {"stages": {"upload": {"remote": "/Media/A.mkv"}}})
+        for name in ("taken.f32", "fills.f32", "fill.json"):
+            self.assertIn("/scratch/pass2/x/fill/" + name, left)
+        self.assertEqual(left[:3], [out, out + ".verified.json", "/scratch/pass2/x/audio.eac3"])
+        self.assertEqual(runners.render_leftovers(out, {"stages": {}}), [])
 
     def test_a_forgotten_step_record_is_gone_from_memory_and_disk(self):
         s = runners.Supervisor(state_dir=self.tmp, take_lease=runners._noop_lease,

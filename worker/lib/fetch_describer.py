@@ -38,12 +38,12 @@ WANTED_NAMES = ("LICENSE", "LICENSE.txt", "LICENSE.md", "NOTICE")
 WEIGHT_SUFFIXES = (".safetensors",)
 
 
-def wanted(name):
+def wanted(name, suffixes=WANTED_SUFFIXES):
     """PURE. Is this hub file part of the model as the worker loads it?"""
     base = os.path.basename(name or "")
     if not base or "/" in (name or "") or base == MANIFEST:
         return False                      # nothing in a sub-folder: quantised copies, examples
-    return base in WANTED_NAMES or base.lower().endswith(WANTED_SUFFIXES)
+    return base in WANTED_NAMES or base.lower().endswith(tuple(suffixes))
 
 
 def sha256_of(path, block=8 * 1024 * 1024):
@@ -127,15 +127,15 @@ def _progress(n, total):
     print("PROGRESS %d/%d" % (n, total), flush=True)
 
 
-def pin(source, model_dir=MODEL_DIR, revision=None):
+def pin(source, model_dir=MODEL_DIR, revision=None, suffixes=WANTED_SUFFIXES, license_name=None):
     from huggingface_hub import HfApi
     info = HfApi().model_info(source, revision=revision, files_metadata=True)
-    names = [s.rfilename for s in info.siblings if wanted(s.rfilename)]
+    names = [s.rfilename for s in info.siblings if wanted(s.rfilename, suffixes)]
     if not any(n.endswith(WEIGHT_SUFFIXES) for n in names):
         print("ERR %s has no weights this worker can load" % source, flush=True)
         return 1
-    license_name = next((t.split(":", 1)[1] for t in (info.tags or [])
-                         if t.startswith("license:")), "unknown")
+    license_name = license_name or next((t.split(":", 1)[1] for t in (info.tags or [])
+                                         if t.startswith("license:")), "unknown")
     os.makedirs(model_dir, exist_ok=True)
     old = load_manifest(model_dir)
     rows = []
@@ -158,15 +158,18 @@ def pin(source, model_dir=MODEL_DIR, revision=None):
     return 0
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description="Fetch and verify Expurgate's describing model")
-    ap.add_argument("--dir", default=MODEL_DIR)
+def main(argv=None, model_dir=MODEL_DIR, suffixes=WANTED_SUFFIXES, what="describing"):
+    """`model_dir`, `suffixes` and `what` are another model's (fetch_separator.py): the
+    fetching, the pinning and the proof are the same for every model this repo holds."""
+    ap = argparse.ArgumentParser(description="Fetch and verify Expurgate's %s model" % what)
+    ap.add_argument("--dir", default=model_dir)
     ap.add_argument("--check", action="store_true", help="verify only")
     ap.add_argument("--pin", metavar="REPO", help="choose a model (rewrites MODEL.json)")
     ap.add_argument("--revision", help="with --pin: a commit, else the model's latest")
+    ap.add_argument("--license", help="with --pin: the licence, when the hub does not say")
     a = ap.parse_args(argv)
     if a.pin:
-        return pin(a.pin, a.dir, a.revision)
+        return pin(a.pin, a.dir, a.revision, suffixes, a.license)
     manifest = load_manifest(a.dir)
     if manifest is None:
         print("ERR no %s in %s" % (MANIFEST, a.dir), flush=True)

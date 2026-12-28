@@ -250,6 +250,15 @@ class SettingsEndpointTests(_Maps):
         code, payload = server.apply_settings({"ai_summaries": "sometimes"}, None)
         self.assertEqual((code, payload["settings"]["ai_summaries"]), (200, True))
 
+    def test_the_sound_fill_switch_is_served_as_a_bool_and_saved_through_the_same_door(self):
+        self.assertIs(server.build_state()["settings"]["sound_fill"], True)
+        code, payload = server.apply_settings({"sound_fill": False}, None)
+        self.assertEqual((code, payload["settings"]["sound_fill"]), (200, False))
+        self.assertIs(server.build_state()["settings"]["sound_fill"], False)
+        self.assertIs(server.build_state()["settings"]["ai_summaries"], True)
+        code, payload = server.apply_settings({"sound_fill": "sometimes"}, None)
+        self.assertEqual((code, payload["settings"]["sound_fill"]), (200, True))
+
     def test_the_runner_is_handed_the_disk_and_the_films_size_to_ask(self):
         """Room for a film is checked on the disk THIS engine works on (diskroom.py)."""
         import inspect

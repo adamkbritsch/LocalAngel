@@ -24,3 +24,9 @@ pillow
 torchvision
 # fetch_describer.py: the weights, once, from the revision MODEL.json pins.
 huggingface_hub
+# The fill (run_fill.py, separator.py; worker/separator, HTDemucs, added 2026-12-28): takes the
+# voices out of the sound either side of a muted word. MIT. Pinned: separator.py loads the
+# model from its folder with this version's own functions (demucs.hf, demucs.apply). Like
+# torchvision above, install it WITH THE TORCH ALREADY THERE named on the same line
+# (uv pip install "torch==<installed>" demucs==4.1.0), or uv may move torch to suit it.
+demucs==4.1.0

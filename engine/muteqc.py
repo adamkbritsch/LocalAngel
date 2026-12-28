@@ -25,10 +25,13 @@ import bisect
 import re
 import subprocess
 
+import os
+
 import channels
 import ffexpr
 import probe
 import procs
+import soundfill
 import versions
 
 FFMPEG = versions.FFMPEG
@@ -147,29 +150,52 @@ def _listen(path, wins, channel_indexes, ffmpeg, abort, audio_index=0):
     return judge(parse_peaks(r.stdout), wins), None
 
 
+def fill_proof(path, fills, ffmpeg=FFMPEG, abort=None, audio_index=0, work_dir=None):
+    """(report, error): the filled gaps of the track at `path`, held to this gate's own
+    numbers. The question check() asks of the finished edition, asked of the encoded track
+    as soon as there is one (soundfill.track's `prove`), so a fill that cannot be proven is
+    taken back while the plain track can still be made, and never fails a finished film."""
+    return soundfill.listen(
+        path, fills, SILENT_DB, START_GUARD_S, END_GUARD_S, MIN_WINDOW_S,
+        work_dir or os.path.dirname(str(fills.get("fills") or "")) or os.path.dirname(path),
+        ffmpeg=ffmpeg, abort=abort, audio_index=audio_index)
+
+
 def check(path, word_spans, full_spans, muted_channels, ffmpeg=FFMPEG, abort=None,
-          audio_index=0, on_stage=None):
+          audio_index=0, on_stage=None, fills=None, work_dir=None):
     """(ok, report) for a rendered edition against the mutes it was rendered with.
 
-    `on_stage(key, n)` is called before each of the two listens ("words", then "full") with
-    how many spans it is about to hear: each is one pass over the whole track.
+    `on_stage(key, n)` is called before each listen ("words", "full", then "fills") with how
+    many spans it is about to hear: each is one pass over the whole track.
 
     `word_spans` are the spans muted on `muted_channels` (names, as the renderer asked for
     them; empty means the whole mix was muted because no speaker could be isolated).
     `full_spans` are the spans muted on every speaker. Both in seconds, as the audio command
-    took them."""
-    word_w, word_short = windows(word_spans)
+    took them.
+
+    `fills` is the film's fill record (soundfill.track) when its muted words were filled
+    from the sound round them. A word span that carries a fill is not silent and is not
+    asked to be: it is held to its fill (soundfill.listen), which is the stricter question,
+    the film's own sound from that time under THIS gate's limit in what is not the fill.
+    Every other span, and every scene, is heard as silence exactly as before. Without the
+    record a filled track is refused like any track with sound in a mute."""
+    carrying = soundfill.filled(fills) if fills else {}
+    word_w, word_short = windows([s for i, s in enumerate(word_spans or []) if i not in carrying])
     full_w, full_short = windows(full_spans)
     report = {"ok": True, "error": None, "limit_db": SILENT_DB,
               "channels": list(muted_channels or []),
               "words": dict(judge([], []), too_short=word_short),
-              "full": dict(judge([], []), too_short=full_short)}
+              "full": dict(judge([], []), too_short=full_short),
+              "fills": None}
 
     def fail(why):
         report["ok"], report["error"], report["verdict"] = False, why, why
         return False, report
 
-    if not word_w and not full_w:
+    if fills and len(fills.get("gaps") or []) != len(word_spans or []):
+        return fail("mute QC: the fill record is not this edition's (%d row(s) for %d muted "
+                    "word span(s))" % (len(fills.get("gaps") or []), len(word_spans or [])))
+    if not word_w and not full_w and not carrying:
         short = word_short + full_short
         report["verdict"] = ("mute QC: nothing was muted — there is nothing to listen for"
                              if not short else
@@ -200,6 +226,20 @@ def check(path, word_spans, full_spans, muted_channels, ffmpeg=FFMPEG, abort=Non
             return fail("mute QC: %s" % err)
         report[key].update(verdict)
 
+    if carrying:
+        if on_stage:
+            on_stage("fills", len(carrying))
+        heard, err = soundfill.listen(
+            path, fills, SILENT_DB, START_GUARD_S, END_GUARD_S, MIN_WINDOW_S,
+            work_dir or os.path.dirname(str(fills.get("fills") or "")) or os.path.dirname(path),
+            ffmpeg=ffmpeg, abort=abort, audio_index=audio_index,
+            edition_channels=len(names) or streams[audio_index].get("channels"))
+        report["fills"] = heard
+        if err:
+            if err == "cancelled":
+                report["cancelled"] = True
+            return fail("mute QC: %s" % err)
+
     w, f = report["words"], report["full"]
     if w["loud_count"]:
         worst = w["loud"][0]
@@ -216,10 +256,21 @@ def check(path, word_spans, full_spans, muted_channels, ffmpeg=FFMPEG, abort=Non
     if w["unheard"] or f["unheard"]:
         return fail("mute QC: %d muted span(s) could not be heard at all — the sound track "
                     "stops short of them" % (w["unheard"] + f["unheard"]))
+    g = report["fills"]
+    if g and g.get("bad"):
+        worst = g["bad"][0]
+        return fail("mute QC: the sound at %s where a muted word was filled %s%s"
+                    % (clock(worst["at"]), worst["why"],
+                       " and %d more" % (g["bad_count"] - 1) if g["bad_count"] > 1 else ""))
     peaks = [p for p in (w["peak_db"], f["peak_db"]) if p is not None]
-    short = word_short + full_short
+    short = word_short + full_short + (g["too_short"] if g else 0)
+    said = ""
+    if g and g["gaps"]:
+        said = ("; %d filled gap(s) held to their fill: %.1f dB clear of it at worst, the "
+                "film's own sound under %.1f dB" % (g["gaps"], g["worst_residual_db"],
+                                                    g["worst_leak_db"]))
     report["verdict"] = ("mute QC: %d muted word span(s) and %d full mute(s) listened to: silent "
-                         "(loudest %.1f dB)%s"
-                         % (len(word_w), len(full_w), max(peaks) if peaks else FLOOR_DB,
+                         "(loudest %.1f dB)%s%s"
+                         % (len(word_w), len(full_w), max(peaks) if peaks else FLOOR_DB, said,
                             "; %d too short to listen inside" % short if short else ""))
     return True, report

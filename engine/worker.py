@@ -19,6 +19,7 @@ RUN_FACES = os.path.expanduser("~/discretion/worker/lib/run_faces.py")
 RUN_OCR = os.path.expanduser("~/discretion/worker/lib/run_ocr.py")
 RUN_CAPTION = os.path.expanduser("~/discretion/worker/lib/run_caption.py")
 RUN_DESCRIBE = os.path.expanduser("~/discretion/worker/lib/run_describe.py")
+RUN_FILL = os.path.expanduser("~/discretion/worker/lib/run_fill.py")
 
 _PROGRESS = re.compile(r"^PROGRESS (\d+)/(\d+)")
 _DETECTIONS = re.compile(r"^DETECTIONS (.+)$")
@@ -28,6 +29,7 @@ _FACES = re.compile(r"^FACES (.+)$")
 _OCR = re.compile(r"^OCR (.+)$")
 _CAPTIONS = re.compile(r"^CAPTIONS (.+)$")
 _DESCRIPTIONS = re.compile(r"^DESCRIPTIONS (.+)$")
+_FILLS = re.compile(r"^FILLS (.+)$")
 _ERR = re.compile(r"^ERR (.+)$")
 
 
@@ -84,6 +86,9 @@ def parse_marker(line):
     m = _DESCRIPTIONS.match(line)
     if m:
         return ("descriptions", m.group(1))
+    m = _FILLS.match(line)
+    if m:
+        return ("fills", m.group(1))
     m = _ERR.match(line)
     if m:
         return ("error", m.group(1))
@@ -398,4 +403,50 @@ def run_describe(spec_json, out_json, on_progress=None, timeout=DESCRIBE_TIMEOUT
         return False, cancel.REASON
     if p.returncode != 0 or not produced:
         return False, last_err or tail[:200] or "describing worker exited %s" % p.returncode
+    return True, produced
+
+
+def build_fill_command(spec_json, out_json, python=WORKER_PY, script=RUN_FILL):
+    """PURE. The fill worker (worker/lib/run_fill.py): the sound that goes where a muted word
+    was, made from the film either side of it (engine/soundfill.py)."""
+    return [python, script, "--spec", spec_json, "--out", out_json]
+
+
+# The model loads in seconds and a window of sound is separated in about one on a graphics
+# chip; a film with five hundred muted words is some minutes. Past this it is stuck.
+FILL_TIMEOUT = 3600
+
+
+def run_fill(spec_json, out_json, on_progress=None, timeout=FILL_TIMEOUT, abort=None):
+    """(ok, path or reason). Same seam as run_describe."""
+    cmd = build_fill_command(spec_json, out_json)
+    try:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             bufsize=1)
+    except OSError as e:
+        return False, "could not start the fill worker: %s" % e
+    stop = procs.watchdog(p, abort)
+    last_err, produced, tail = None, None, ""
+    try:
+        for line in p.stdout:
+            kind, payload = parse_marker(line)
+            if kind == "progress" and on_progress:
+                on_progress(*payload)
+            elif kind == "fills":
+                produced = payload
+            elif kind == "error":
+                last_err = payload
+            elif line.strip():
+                tail = line.strip()
+        try:
+            p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            return False, "the fill worker did not finish in %ds" % timeout
+    finally:
+        stop()
+    if cancel.stopped(abort):
+        return False, cancel.REASON
+    if p.returncode != 0 or not produced:
+        return False, last_err or tail[:200] or "fill worker exited %s" % p.returncode
     return True, produced

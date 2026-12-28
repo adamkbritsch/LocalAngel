@@ -36,7 +36,7 @@ class DefaultTests(Harness):
                                                        "pause_for_ai_session": True,
                                                        "nas_network": "ethernet",
                                                        "deliver_to": "", "download_attempts": 3,
-                                                       "ai_summaries": True})
+                                                       "ai_summaries": True, "sound_fill": True})
 
     def test_the_default_path_follows_the_redirected_state_dir(self):
         self.assertEqual(st.path_for(), self.path)
@@ -54,7 +54,7 @@ class ValidatorTests(Harness):
         self._write({"plex_throttle": "off", "yield_to_visionary": "maybe"})
         self.assertEqual(st.get_settings(self.path), dict(NUMBERS, **{
             "plex_throttle": False, "yield_to_visionary": True, "pause_for_ai_session": True,
-            "nas_network": "ethernet", "deliver_to": "", "ai_summaries": True}))
+            "nas_network": "ethernet", "deliver_to": "", "ai_summaries": True, "sound_fill": True}))
 
     def test_the_nas_network_is_one_of_three_or_ethernet_first(self):
         """2026-10-07: a hand-edited value the app cannot show must never reach its picker."""
@@ -82,6 +82,27 @@ class ValidatorTests(Harness):
     def test_a_corrupt_file_reads_as_the_defaults(self):
         self._write("{truncated")
         self.assertEqual(st.get_settings(self.path), st.DEFAULT_SETTINGS)
+
+
+class FillTests(Harness):
+    """THE FILL IS A SWITCH, on until switched off (2026-12-28; he asked for the fill:
+    "you can use audio outside of that block to fill it in with ai")."""
+
+    def test_the_fill_is_on_until_switched_off(self):
+        self.assertIs(st.sound_fill(self.path), True)
+        st.set_settings({"sound_fill": False}, self.path)
+        self.assertIs(st.sound_fill(self.path), False)
+        self.assertIs(st.ai_summaries(self.path), True)              # and nothing else moved
+        st.set_settings({"sound_fill": True}, self.path)
+        self.assertIs(st.sound_fill(self.path), True)
+
+    def test_a_hand_edit_is_read_and_garbage_is_the_default(self):
+        for v, want in (("off", False), ("no", False), (0, False), ("on", True), ("maybe", True),
+                        (None, True), ([], True)):
+            self._write({"sound_fill": v})
+            self.assertIs(st.sound_fill(self.path), want, v)
+        self._write("{not json")
+        self.assertIs(st.sound_fill(self.path), True)
 
 
 class SummaryTests(Harness):
@@ -166,7 +187,7 @@ class WriteTests(Harness):
         out = st.set_settings({"plex_throttle": False}, self.path)
         self.assertEqual(out, dict(NUMBERS, **{
             "plex_throttle": False, "yield_to_visionary": False, "pause_for_ai_session": True,
-            "nas_network": "ethernet", "deliver_to": "", "ai_summaries": True}))
+            "nas_network": "ethernet", "deliver_to": "", "ai_summaries": True, "sound_fill": True}))
 
     def test_the_write_is_atomic(self):
         st.set_settings({"plex_throttle": False}, self.path)

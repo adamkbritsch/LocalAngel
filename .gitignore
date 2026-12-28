@@ -24,6 +24,11 @@ worker/models/
 # (worker/lib/fetch_describer.py).
 worker/describer/*.safetensors
 
+# The separation model's weights (worker/separator, 84 MB): fetched once per machine and
+# checked against its manifest too (worker/lib/fetch_separator.py). Its manifest and the
+# small files beside it ARE in git.
+worker/separator/*.safetensors
+
 # Scratch
 *.part
 .DS_Store

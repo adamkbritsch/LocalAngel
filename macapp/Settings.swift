@@ -51,6 +51,7 @@ struct SettingsPopover: View {
                     VisionaryRow(store: store)
                 }
                 AISummariesRow(store: store)
+                SoundFillRow(store: store)
                 Divider()
                 // ADVANCED, as Visionary lays it out (user-dictated 2026-12-27: "any other settings
                 // you find for visionary that are useful to expurgate"). ONE of its rows means
@@ -252,6 +253,26 @@ private struct AISummariesRow: View {
                 : "Off: a black screen shows only the reason it is black. Applies to films rendered from now on.",
             now: nil,
             isOn: on) { v in Task { await store.saveSettings(["ai_summaries": v]) } }
+    }
+}
+
+/// What a muted word leaves behind (engine/soundfill.py; user, 2026-12-27: "you can use audio
+/// outside of that block to fill it in with ai, but don't use any audio that happens at the same
+/// time as the swear word"). On, the background from just before and just after the word carries
+/// through the gap; off, the gap is silence, as in every edition before 2026-12-28. Read by the
+/// engine as each render starts, like the summaries' switch above.
+private struct SoundFillRow: View {
+    @ObservedObject var store: AppStore
+    private var on: Bool { store.settings.sound_fill ?? true }
+
+    var body: some View {
+        SwitchRow(
+            title: "Fill muted words",
+            blurb: on
+                ? "Where a word is muted, the room, traffic or music behind it carries through instead of dropping to silence. The word is as gone as before: nothing from the moment it is said is used. Applies to films rendered from now on."
+                : "Off: a muted word is plain silence. Applies to films rendered from now on.",
+            now: nil,
+            isOn: on) { v in Task { await store.saveSettings(["sound_fill": v]) } }
     }
 }
 

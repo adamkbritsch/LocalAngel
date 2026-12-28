@@ -129,3 +129,11 @@ if [ -n "$HERE_PIN" ] && [ "$HERE_PIN" != "$THERE_PIN" ]; then
   echo "note: the describing model pinned here is not the one on $HOST. Copy worker/describer's"
   echo "      small files there and run worker/lib/fetch_describer.py on it."
 fi
+# The same for the model the fill separates voices with (worker/separator, 84 MB, never sent).
+# Without it there a muted word is plain silence and Setup says so; this says it at deploy.
+HERE_PIN="$(shasum -a 256 "$ROOT/worker/separator/MODEL.json" 2>/dev/null | cut -d' ' -f1)"
+THERE_PIN="$("${SSH[@]}" 'sha256sum discretion/worker/separator/MODEL.json 2>/dev/null | cut -d" " -f1' || true)"
+if [ -n "$HERE_PIN" ] && [ "$HERE_PIN" != "$THERE_PIN" ]; then
+  echo "note: the separation model pinned here is not the one on $HOST. Copy worker/separator's"
+  echo "      small files there and run worker/lib/fetch_separator.py on it."
+fi

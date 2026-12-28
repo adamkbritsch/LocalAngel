@@ -603,6 +603,64 @@ is).
   `captions.FORMAT` 3, `pass2.PICTURE_REV` 4; 6 since they left the black screens that keep
   their sound).
 
+## What a muted word leaves behind: the fill (engine/soundfill.py)
+
+User, 2026-12-27, of "All audio tracks should mute when something bad is said": "you can use
+audio outside of that block to fill it in with ai, but don't use any audio that happens at
+the same time as the swear word". A muted word used to be a hole of pure silence in the room,
+the traffic or the music. Now the background from just before and just after it carries
+through the gap. The word is exactly as gone as it was.
+
+- **How his rule is kept.** ffmpeg decodes the track THROUGH the mutes to a float file, so
+  the word's own samples are zeros before anything else reads them. The worker
+  (`worker/lib/run_fill.py`, `fillcore.py`) is handed that file and nothing else: never the
+  film, never the sound inside the gap. It fills only exact silence it finds there, from the
+  sound either side with the voices taken out by a small separation model
+  (`worker/lib/separator.py`, HTDemucs). ffmpeg encodes the float file; with nothing filled
+  the track is byte for byte the plain one.
+- **Only WORD mutes are filled.** A muted scene stays silent (a sex scene's sound always
+  goes), and a word that overlaps a muted scene is never asked for (`soundfill.askable`) and
+  refused by the worker too: a fill there would put sound into the scene's silence and the
+  mute gate would refuse the film. A fill reaches at most 20 ms (`SLACK`) outside its plan,
+  inside the gate's own guards.
+- **The mute gate proves it, speaker by speaker** (`muteqc.check(fills=)`, `soundfill.listen`).
+  A filled gap leaves the plain-silence question and is held to a stricter one: what is in
+  the gap must BE its fill (what is not the fill at least 20 dB under it), and the film's own
+  sound from that time (kept aside in `fill/taken.f32` for this alone, never shown to the
+  worker) must be under the same -60 dB a silent mute is held to, in every speaker on its
+  own. A pooled reading under-read a centre-only word under loud music by 20 dB; the LFE is
+  left out of the "is it the fill" comparison only, because the encoder low-passes it.
+- **One delay for the whole track, never one a gap** (the E-AC3 decode lags 256 samples):
+  what most gaps that are SURE agree on. Searched per gap, a gap that did not hold its fill
+  "found" a delay in the loud film beside it and passed nonsense.
+- **Never a gate, ever a fallback.** `soundfill.track(prove=muteqc.fill_proof)` asks the
+  gate's own question of the track as it is encoded, while the plain one can still be made:
+  a gap whose fill cannot be proven goes back to silence on its own (`unfill`), the track is
+  encoded again, three rounds at most. A fill that cannot be made at all (no model, a rate
+  that is not 48 kHz, a worker that fails) is the plain mutes and a line in the report
+  (`pass2.sound_track`, `fill_line`). So the gate on the finished film is never where an
+  honest fill is first found out. The picture is made BEFORE the sound in `pass2`; the proof
+  is early for the track, not for the hour.
+- **Do not judge the gate with white noise.** E-AC3 codes full-band white noise at about
+  3 dB and low-passes the LFE; four tests failed on that and the gate was right. Real fills
+  are room-coloured: MEASURED on Drive's 50 muted words (72 gaps), every one filled, every
+  one passed, what is not the fill 41 dB under it at the median (27 at worst), the film's
+  own sound at -120 dB median and -68 at worst, about 5 s a word on the Mac. The film's own
+  word put back under the fill at -30 dB is refused in 49 of 50 (the other reads under a
+  mute's own limit), at -40 dB in 40.
+- **It is a switch: Settings, "Fill muted words"** (`settings.sound_fill`, on by default; the
+  runner reads it as each render starts). It is part of the edition's identity
+  (`pass2.filling`, `render_digest`'s `fill` key, there ONLY when filled, so no edition made
+  before it is made again). Setup warns when the model or demucs is missing
+  (`preflight.check_sound_fill`).
+- **The model is a second folder in the repo: `worker/separator/`**, pinned by `MODEL.json`
+  like the describing model, its 84 MB of weights out of git and fetched once per machine
+  (`worker/lib/fetch_separator.py`). demucs 4.1.0 is MIT; the hub page of the weights names
+  no licence (Adam's call, flagged).
+- The fill's working files leave with the edition (`runners.render_leftovers`,
+  `soundfill.leftovers`). `editioncheck.py --fill <fill.json>` holds filled words to the same
+  proof while those files are still there.
+
 ## Reading subtitles stored as pictures (worker/lib/run_ocr.py)
 
 Blu-ray subtitles are pictures (PGS). `engine/pgs.py` writes each one as a PNG and the worker
@@ -817,7 +875,8 @@ frames and 421 mutes in 32 minutes, nothing wrong.
   `volume=enable=` gate: the gate switches per audio frame, so a mute began up to 90 ms late.
 - **Never bundle model weights or ffmpeg.** ONE exception, user-dictated 2026-12-27: the
   describing model's folder (`worker/describer/`, Apache-2.0, a licence that allows it; its
-  weights still stay out of git for their size). The repo is private today, but it must stay
+  weights still stay out of git for their size). The fill's `worker/separator/` follows the
+  same shape (a pin and small config files in git, weights fetched). The repo is private today, but it must stay
   publishable without a licence problem. nudenet is AGPL in substance (the
   notice is inside the .onnx metadata) and the Homebrew ffmpeg is GPL. Both are installed/invoked on
   the user's machine, never vendored, never shipped.

@@ -150,6 +150,56 @@ class CheckTests(unittest.TestCase):
         self.assertIn("scene mute 2.00-4.00 s: -20.0 dB", rep["loud"][0])
         self.assertIn("1 louder than -60 dB", rep["sound"])
 
+    def test_a_filled_word_is_held_to_its_fill_and_not_to_silence(self):
+        """Since 2026-12-28 a muted word can carry the film's own background (soundfill).
+        It is not silent and is not a fault: with the film's fill record it is counted
+        apart and held to the mute gate's own question of it."""
+        fills = {"gaps": [{"span": [1.0, 1.4], "filled": True}, {"span": [5.0, 5.5], "filled": False}]}
+        words = [(1.0, 1.4), (5.0, 5.5)]
+        asked = []
+
+        def proof(path, rec):
+            asked.append(path)
+            return {"gaps": 1, "bad": [], "bad_count": 0, "worst_residual_db": -41.0,
+                    "worst_leak_db": -90.0}, None
+        ok, rep = editioncheck.check("/source.mkv", "/edition.mkv", [], words, [(2.0, 4.0)], RATE,
+                                     120, read=self._read(black=(0, 0)),
+                                     listen=self._listen(loud_at=1.2), say=lambda s: None,
+                                     fills=fills, proof=proof)
+        self.assertTrue(ok, rep)
+        self.assertEqual(asked, ["/edition.mkv"])
+        self.assertEqual((rep["word_mutes"], rep["filled"]), (1, 1))
+        self.assertIn("1 filled word held to its fill", rep["sound"])
+        # without the record the same edition is what it looks like: a word that can be heard
+        ok, rep = editioncheck.check("/source.mkv", "/edition.mkv", [], words, [], RATE, 120,
+                                     read=self._read(black=(0, 0)),
+                                     listen=self._listen(loud_at=1.2), say=lambda s: None)
+        self.assertFalse(ok)
+
+    def test_a_filled_word_with_the_film_in_it_is_wrong(self):
+        fills = {"gaps": [{"span": [1.0, 1.4], "filled": True}]}
+        bad = {"gaps": 1, "bad_count": 1, "worst_residual_db": -3.0, "worst_leak_db": -31.0,
+               "bad": [{"at": 1.05, "why": "has the film's own sound in it (-31.0 dB)"}]}
+        ok, rep = editioncheck.check("/source.mkv", "/edition.mkv", [], [(1.0, 1.4)], [], RATE, 120,
+                                     read=self._read(black=(0, 0)), listen=self._listen(),
+                                     say=lambda s: None, fills=fills, proof=lambda p, r: (bad, None))
+        self.assertFalse(ok)
+        self.assertIn("filled word at 1.05 s has the film's own sound in it", rep["loud"][0])
+        ok, rep = editioncheck.check("/source.mkv", "/edition.mkv", [], [(1.0, 1.4)], [], RATE, 120,
+                                     read=self._read(black=(0, 0)), listen=self._listen(),
+                                     say=lambda s: None, fills=fills,
+                                     proof=lambda p, r: ({}, "a fill could not be read back: x"))
+        self.assertFalse(ok)
+        self.assertIn("could not be read back", rep["loud"][0])
+
+    def test_a_fill_record_for_another_edition_is_refused(self):
+        fills = {"gaps": [{"span": [9.0, 9.4], "filled": True}]}
+        ok, rep = editioncheck.check("/source.mkv", "/edition.mkv", [], [(1.0, 1.4)], [], RATE, 120,
+                                     read=self._read(black=(0, 0)), listen=self._listen(),
+                                     say=lambda s: None, fills=fills, proof=lambda p, r: ({}, None))
+        self.assertFalse(ok)
+        self.assertIn("not this edition's", rep["loud"][0])
+
     def test_a_mute_that_could_not_be_listened_to_is_said(self):
         ok, rep = editioncheck.check("/source.mkv", "/edition.mkv", [], [(1.0, 1.4)], [], RATE,
                                      120, read=self._read(black=(0, 0)),

@@ -170,13 +170,31 @@ def _count(n, noun):
     return "%d %s%s" % (n, noun, "" if n == 1 else "s")
 
 
+def filled_spans(fills, word_spans):
+    """PURE. (set of indexes of word spans that carry a fill, error). `fills` is the film's
+    fill record (soundfill.load of the render's fill/fill.json), one row a word span."""
+    rows = (fills or {}).get("gaps") or []
+    if not fills:
+        return set(), None
+    if len(rows) != len(word_spans or []) or any(
+            abs(float(g["span"][0]) - a) > 1e-6 or abs(float(g["span"][1]) - b) > 1e-6
+            for g, (a, b) in zip(rows, word_spans or [])):
+        return set(), "the fill record is not this edition's"
+    return set(i for i, g in enumerate(rows) if g.get("filled")), None
+
+
 def check(source, edition, spans, word_spans, full_spans, rate, total, quick=False,
-          ffmpeg=FFMPEG, read=None, listen=None, say=print):
+          ffmpeg=FFMPEG, read=None, listen=None, say=print, fills=None, proof=None):
     """(ok, report). `spans` are the black ranges in frames (pass2.mask_spans), `word_spans`
     and `full_spans` the mutes in seconds (pass2.mute_spans). `read(path, n)` and
-    `listen(path, start, end)` are injectable."""
+    `listen(path, start, end)` are injectable.
+
+    `fills` is the film's fill record when its muted words were filled (soundfill; `--fill`).
+    A filled word is not silent, so it is not listened to for silence: it is held to the
+    mute gate's own question of it (`proof`, muteqc.fill_proof), all of them, quick or not."""
     read = read or (lambda path, n: _read(path, n, rate, ffmpeg))
     listen = listen or (lambda path, a, b: _listen(path, a, b, ffmpeg))
+    carrying, fill_error = filled_spans(fills, word_spans)
     spans = [(int(a), int(b)) for a, b in spans or []]
     todo = points(spans, total, quick)
     say("black ranges: %d (%d frames) | frames to compare: %d"
@@ -201,11 +219,13 @@ def check(source, edition, spans, word_spans, full_spans, rate, total, quick=Fal
     for line in rep["wrong"][:25]:
         say("   " + line)
 
-    mutes = [("word", a, b) for a, b in word_spans or []] + \
+    mutes = [("word", a, b) for i, (a, b) in enumerate(word_spans or []) if i not in carrying] + \
             [("scene", a, b) for a, b in full_spans or []]
     if quick:
         mutes = mutes[::4]
     worst = None
+    if fill_error:
+        rep["loud"].append(fill_error)
     for kind, a, b in mutes:
         win = window(a, b)
         db = listen(edition, win[0], win[1]) if win else None
@@ -217,14 +237,30 @@ def check(source, edition, spans, word_spans, full_spans, rate, total, quick=Fal
             rep["loud"].append("%s mute %.2f-%.2f s: %.1f dB inside" % (kind, a, b, db))
     rep["word_mutes"] = sum(1 for m in mutes if m[0] == "word")
     rep["scene_mutes"] = sum(1 for m in mutes if m[0] == "scene")
+    rep["filled"], held = len(carrying), ""
+    louder = len(rep["loud"])
+    if carrying:
+        if proof is None:
+            import muteqc
+            proof = lambda path, rec: muteqc.fill_proof(path, rec, ffmpeg=ffmpeg)  # noqa: E731
+        heard, err = proof(edition, fills)
+        if err:
+            rep["loud"].append("the filled words could not be checked: %s" % err)
+        else:
+            for b in heard.get("bad") or []:
+                rep["loud"].append("filled word at %.2f s %s" % (b["at"], b["why"]))
+            held = ("; %s held to its fill: %s wrong, %.1f dB clear of the fill at worst, the "
+                    "film's own sound under %.1f dB"
+                    % (_count(len(carrying), "filled word"), heard.get("bad_count") or 0,
+                       heard.get("worst_residual_db") or 0.0, heard.get("worst_leak_db") or 0.0))
     rep["sound"] = ("SOUND: %s and %s listened to on every speaker; loudest inside any of "
-                    "them %s; %d louder than %d dB%s"
+                    "them %s; %d louder than %d dB%s%s"
                     % (_count(rep["word_mutes"], "word mute"),
                        _count(rep["scene_mutes"], "scene mute"),
-                       "nothing" if worst is None else "%.1f dB" % worst, len(rep["loud"]),
+                       "nothing" if worst is None else "%.1f dB" % worst, louder,
                        SILENT_DB,
                        "; %d could not be listened to" % rep["unheard"] if rep["unheard"]
-                       else ""))
+                       else "", held))
     say(rep["sound"])
     for line in rep["loud"][:20]:
         say("   " + line)
@@ -253,15 +289,24 @@ def main(argv=None):
     ap.add_argument("--source", required=True)
     ap.add_argument("--edition", required=True)
     ap.add_argument("--quick", action="store_true")
+    ap.add_argument("--fill", help="the render's fill/fill.json, when its muted words were "
+                                   "filled (its fills.f32 and taken.f32 must still be there)")
     a = ap.parse_args(argv)
     plan, why = from_map(a.map)
     if not plan:
         print("edition check failed: %s" % why)
         return 1
+    fills = None
+    if a.fill:
+        import soundfill
+        fills = soundfill.load(a.fill)
+        if fills is None:
+            print("edition check failed: no fill record this version reads at %s" % a.fill)
+            return 1
 
     def say(line):
         print(line, flush=True)
-    ok, _rep = check(a.source, a.edition, *plan, quick=a.quick, say=say)
+    ok, _rep = check(a.source, a.edition, *plan, quick=a.quick, say=say, fills=fills)
     return 0 if ok else 1
 
 

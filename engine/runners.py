@@ -154,11 +154,15 @@ def render_leftovers(out, report):
     on the NAS, and with it there the next film was refused for room (diskroom) on a disk with
     142 GB free. "The laptop holds one film at a time" was true of the download and never of the
     render. The keyframe index, the Dolby Vision payload and the captions stay: they are small,
-    and a second render of the same file starts from them."""
+    and a second render of the same file starts from them. The fill's working files go too
+    (2026-12-28): one of them is the film's own sound in its muted words, kept for the mute
+    gate and for nothing after it."""
     up = ((report or {}).get("stages") or {}).get("upload") or {}
     if not out or not up.get("remote"):
         return []
-    return [out, out + RENDER_VERIFIED, os.path.join(os.path.dirname(out), RENDER_SOUND)]
+    import soundfill
+    return ([out, out + RENDER_VERIFIED, os.path.join(os.path.dirname(out), RENDER_SOUND)]
+            + soundfill.leftovers(os.path.dirname(out)))
 
 
 def film_dir(scratch, source):
@@ -274,9 +278,11 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
         # The scan's small copy of the film: the lines that say what is going on behind a
         # black screen are made from it (describe.py).
         # The "AI summaries" switch, read here for the same reason: off, the model is not asked.
+        # And the fill's: off, a muted word is plain silence and no model is loaded for it.
         return pass2.run(mpath, source, upload_to=dest, abort=abort,
                          proxy=os.path.join(_film_dir(source), "proxy.mp4"),
-                         summaries=settings_mod.ai_summaries(settings_mod.path_for(state_dir)))
+                         summaries=settings_mod.ai_summaries(settings_mod.path_for(state_dir)),
+                         sound_fill=settings_mod.sound_fill(settings_mod.path_for(state_dir)))
 
     # No pass1 upload function. The review assets stay in scratch, which _cleanup_source does not
     # touch — it deletes the 33 GB source and nothing else — so review works from the local copy.

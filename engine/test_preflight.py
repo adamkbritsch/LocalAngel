@@ -203,6 +203,49 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(seen["env"]["ORT_DISABLE_TELEMETRY"], "1")
 
 
+class FillModelTests(unittest.TestCase):
+    """The model that takes the voices out for a fill is out of git too. Without it a muted
+    word is plain silence, as it always was: a warning, and only while the fill is on."""
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def test_a_machine_without_the_model_is_warned_and_told_how_to_fetch_it(self):
+        row = preflight.check_sound_fill(on=True, model_dir=os.path.join(self.tmp, "absent"))[0]
+        self.assertEqual((row["id"], row["ok"], row["severity"]), ("render:sound_fill", False, "warn"))
+        self.assertIn("plain silence", row["detail"])
+        self.assertIn("fetch_separator.py", row["fix"])
+        self.assertEqual(preflight.summarize([row]), (True, 0, 1), "a warning, never a failed setup")
+
+    def test_a_machine_with_the_model_names_it(self):
+        import test_describe
+        d = test_describe.model_folder(os.path.join(self.tmp, "m"))
+        row = preflight.check_sound_fill(on=True, model_dir=d, worker_ok=lambda: (True, ""))[0]
+        self.assertTrue(row["ok"])
+        self.assertIn("Test-VL-1B@abcdef012345", row["detail"])
+
+    def test_a_model_the_worker_cannot_run_is_warned_of(self):
+        import test_describe
+        d = test_describe.model_folder(os.path.join(self.tmp, "m"))
+        row = preflight.check_sound_fill(on=True, model_dir=d,
+                                         worker_ok=lambda: (False, "No module named 'demucs'"))[0]
+        self.assertFalse(row["ok"])
+        self.assertIn("demucs", row["detail"])
+        self.assertIn("requirements.txt", row["fix"])
+
+    def test_switched_off_a_missing_model_is_nothing_to_report(self):
+        row = preflight.check_sound_fill(on=False, model_dir=os.path.join(self.tmp, "absent"))[0]
+        self.assertTrue(row["ok"])
+        self.assertIn("switched off", row["detail"])
+
+    def test_setup_asks(self):
+        import inspect
+        self.assertIn("check_sound_fill()", inspect.getsource(preflight.run_all))
+
+
 class SummaryModelTests(unittest.TestCase):
     """The AI summaries' model is out of git, so Setup says when a machine does not have it:
     as a warning, and only while the summaries are switched on."""

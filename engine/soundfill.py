@@ -1,0 +1,717 @@
+"""THE FILL: what a muted word leaves is filled with the film's own background, and the
+finished edition is held to that fill.
+
+WHY (user, 2026-12-28: "is there an ai in it yet that fills in the sound that's muted from
+swear words"; 2026-12-27, of muting every speaker: "you can use audio outside of that block
+to fill it in with ai, but don't use any audio that happens at the same time as the swear
+word"). A muted word was plain silence on every speaker, so the room, the traffic and the
+score dropped out with it for a second. Now the gap carries a steady texture with the colour
+of the film's background just before the word, turning into its colour just after
+(worker/lib/fillcore.py). The word is as gone as it was.
+
+HOW THE RULE IS KEPT: BY WHAT EACH PART IS GIVEN.
+  1. ffmpeg decodes the sound track THROUGH THE MUTES into a file of samples
+     (build_decode_command). The same gates the plain edition is made with, so every muted
+     word and every muted scene is exact silence in that file.
+  2. The fill worker (worker/lib/run_fill.py) is given that file and nothing else. It never
+     opens the film, so the time of a muted word is silence in the only sound it can read.
+     It writes each fill into the silence it finds and nowhere else, and keeps a copy.
+  3. ffmpeg encodes the file (build_encode_command). MEASURED 2026-12-28 on ffmpeg 8.1.4
+     (the Mac) and 9.0.2 (the Ally): with no fill written, this track is BYTE FOR BYTE the
+     track the plain command makes.
+
+ONLY A WORD IS FILLED. A scene whose sound goes (a sex scene, a stretch VidAngel mutes) stays
+silent: that silence is the filter, and its captions say what is said (spoken.py). A word
+that overlaps such a scene is left to the scene's silence (askable).
+
+NEVER A GATE, EVER A FALLBACK. No model on this machine, a track that is not 48 kHz, a
+decode or a worker that fails: the edition is made with the plain mutes, exactly as before,
+and the report says why. A gap the worker cannot fill stays silent. And a fill is PROVEN
+on the encoded track, while the plain one can still be made instead (track's `prove`, the
+mute gate's own question): a gap whose fill cannot be proven there goes back to silence by
+itself and the rest keep theirs. So the gate on the finished film, an hour's picture
+behind it, is never where an honest fill is first found out.
+
+AND THE MUTE GATE STILL LISTENS (muteqc.check, `fills`). A filled gap is not silent, so it
+is held to something stricter than a level: the edition's own sound there must BE the fill
+that was kept, and whatever is not the fill must hold none of the film's sound from that
+time. The film's sound from that time is kept for this one comparison (`taken`, cut by the
+same decode that made the samples, so the two line up to the sample); the engine reads it,
+the worker is never given it. MEASURED 2026-12-28 on Drive's muted words through the real
+codec (70 gaps): an honest fill comes back 41 dB clear of itself (worst 29) and what is left
+has 0.0004 of the film's sound at most; the word put back 30 dB down reads 0.0316, eighty
+times that.
+"""
+
+import json
+import os
+import subprocess
+
+import cancel
+import channels
+import describe
+import ffexpr
+import procs
+import versions
+import worker
+
+# Bumped when the fill would come out as different samples for the same film: the worker's
+# numbers (fillcore), how the model is asked (separator), or which mutes are filled.
+FILL_REV = 1
+
+MODEL_DIR = os.path.expanduser("~/discretion/worker/separator")
+FETCH_HINT = "cd ~/discretion/worker/lib && ../.venv/bin/python fetch_separator.py"
+
+# The fill's numbers are for this rate (fillcore's frames), and it is what a film's track is.
+RATE = 48000
+FRAME = channels.GATE_FRAME_SAMPLES
+# How far from where it was asked for a mute may begin or end, in samples: the gate is
+# switched on whole 5 ms frames (channels.REGROUP; MEASURED: 240 samples late at most, on
+# both machines' ffmpeg), and this is four of them. Handed to the worker; it has no number of
+# its own. Under muteqc's guards (50 ms and 30 ms), so a fill always covers what is listened
+# to (test_soundfill holds the two together).
+SLACK = 960
+# The shipped track comes back from its decoder a fixed 256 samples late (MEASURED, every
+# gap, both machines). The gate looks this far either way for where a fill sits.
+LAG_REACH = 2400
+
+# What ffmpeg's E-AC3 encoder takes as it is (`ffmpeg -h encoder=eac3`, 8.1.4 and 9.0.2).
+ENCODER_LAYOUTS = ("mono", "stereo", "3.0(back)", "3.0", "quad(side)", "quad", "4.0",
+                   "5.0(side)", "5.0", "2.1", "3.1", "4.1", "5.1(side)", "5.1")
+
+# THE GATE'S TWO NUMBERS, both from the measurement above.
+# What is in a filled gap besides its fill, against the fill: the codec's own error and no
+# more. An honest fill's worst was -28.8 dB; a gap holding something else as loud reads 0.
+# This is the check that the fill is WHERE the mute is; the word itself is the next number's.
+RESIDUAL_DB = -20.0
+# And how loud the film's own sound from that time may be in it: a mute's own limit
+# (muteqc.SILENT_DB, passed in). A filled gap is held to the same number a silent one is,
+# for the one thing the gate exists to keep out.
+# Which of the two a refusal names: the film's own sound, when it is this much of what is
+# in the gap besides the fill. Other sound lines up with the film's by chance a little
+# (MEASURED: 0.3 to 2% against a low rumble), the word put back is nearly all of it.
+OF_FILM = 0.25
+
+FILE_NAME = "fill.json"
+DIR_NAME = "fill"
+PCM_NAME = "audio.gated.f32"
+# How often the track is encoded again with the gaps that could not be proven put back to
+# silence. One is the rule; a second is for a neighbour the first change disturbed.
+PROOF_ROUNDS = 3
+# Everything this module leaves in a film's render folder (the 8 GB of samples is gone the
+# moment its track is encoded). `taken` is the film's own sound in its muted words, kept for
+# the mute gate alone: it leaves with the edition (runners.render_leftovers).
+WORK_FILES = ("taken.f32", "fills.f32", FILE_NAME, "spec.json", "said.json", "heard.f32")
+UNPROVEN = "its fill could not be proven once encoded"
+UNDER_SCENE = "under a muted scene"
+
+
+# --- the model ---------------------------------------------------------------------------
+
+def model_ready(model_dir=MODEL_DIR):
+    """(ok, why). Is the separation model's folder whole, each file at its manifest's size?
+    Sizes only, like the describing model's: the checksums are fetch_separator's to prove."""
+    doc = describe.manifest(model_dir)
+    if doc is None:
+        return False, "the separation model is not in %s (no %s): %s" % (
+            model_dir, describe.MANIFEST, FETCH_HINT)
+    missing = []
+    for f in doc["files"]:
+        try:
+            if os.path.getsize(os.path.join(model_dir, f["name"])) != int(f["bytes"]):
+                missing.append(f["name"])
+        except (OSError, KeyError, TypeError, ValueError):
+            missing.append(str((f or {}).get("name") if isinstance(f, dict) else f))
+    if missing:
+        return False, "the separation model in %s is not whole (%s): %s" % (
+            model_dir, ", ".join(missing[:4]), FETCH_HINT)
+    return True, ""
+
+
+def identity(model_dir=MODEL_DIR):
+    """What a fill depends on besides the film: which model, and this module's revision."""
+    return "%s/r%d" % (describe.model_name(describe.manifest(model_dir)), FILL_REV)
+
+
+# --- where, in samples -------------------------------------------------------------------
+
+def pcm_layout(layout, n_channels=None):
+    """PURE. (layout, names) the samples are written in and the track ships in, or None for
+    a track whose speakers cannot be named. A layout the encoder takes is kept; a wider one
+    is folded to 5.1 the way ffmpeg folds it for the plain edition (MEASURED: 7.1 ships as
+    5.1(side))."""
+    names = channels.channel_names(layout, n_channels)
+    if not names:
+        return None
+    if layout in ENCODER_LAYOUTS and layout in channels.LAYOUTS:
+        return layout, tuple(names)
+    if len(names) <= channels.MAX_ENCODER_CHANNELS:
+        for known in ENCODER_LAYOUTS:
+            if channels.LAYOUTS.get(known) == tuple(names):
+                return known, tuple(names)
+    target = "5.1(side)" if "SL" in names else "5.1"
+    return target, channels.LAYOUTS[target]
+
+
+def sample_spans(spans, rate=RATE):
+    """PURE. [(lo, hi)] in samples for [(start_s, end_s)], one for one and in the same
+    order (a span with no length keeps its place and has none)."""
+    out = []
+    for a, b in spans or []:
+        lo = int(round(float(a) * rate))
+        out.append((lo, max(lo, int(round(float(b) * rate)))))
+    return out
+
+
+def frame_ranges(windows, frame=FRAME):
+    """PURE. [(f0, f1)]: the whole frames of `frame` samples that cover every (lo, hi)
+    window, merged and ascending. What a second output of a decode can be cut to, exactly:
+    a frame has a number, a sample does not."""
+    rows = sorted((max(0, int(lo)) // frame, -(-int(hi) // frame))
+                  for lo, hi in windows or [] if hi > lo and hi > 0)
+    out = []
+    for f0, f1 in rows:
+        if out and f0 <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], f1))
+        else:
+            out.append((f0, f1))
+    return out
+
+
+def offset_in(ranges, sample, frame=FRAME):
+    """PURE. Where `sample` of the track sits in a file cut to `ranges`, or None when it was
+    not kept."""
+    at = 0
+    for f0, f1 in ranges or []:
+        if f0 * frame <= sample < f1 * frame:
+            return at + sample - f0 * frame
+        at += (f1 - f0) * frame
+    return None
+
+
+def kept_run(ranges, lo, hi, frame=FRAME):
+    """PURE. (offset, n) of the samples [lo, hi) in a file cut to `ranges`, or None unless
+    one range holds all of them."""
+    for f0, f1 in ranges or []:
+        if f0 * frame <= lo and hi <= f1 * frame:
+            return offset_in(ranges, lo, frame), hi - lo
+    return None
+
+
+def leftovers(out_dir):
+    """PURE. The fill's working files in a render folder."""
+    return [os.path.join(out_dir, DIR_NAME, name) for name in WORK_FILES]
+
+
+def askable(gaps, muted):
+    """PURE. [bool], one a gap: may a fill be asked for it? Not for a gap with no length,
+    and not for one that overlaps a span whose sound is off as a scene: the silence either
+    side of that word is the scene's, and a fill would run on into it.
+
+    WHY IT IS SAFE TO FILL THE REST: a fill never reaches more than SLACK outside its plan
+    (the worker's silent_run), and the gate listens to a muted scene from 50 ms in to 30 ms
+    short of its end (muteqc's guards, both more than SLACK). So a fill for a word that does
+    not overlap a scene can never be heard where the scene is held to silence."""
+    return [hi > lo and not any(lo < b and a < hi for a, b in muted or [])
+            for lo, hi in gaps or []]
+
+
+def wide(names):
+    """PURE. The indexes of the speakers that carry the whole range. The encoder keeps only
+    the bass of the LFE (MEASURED 2026-12-28: a full-range fill there came back 15 dB down),
+    so whether a gap holds its fill is read off the others. The film's own sound is looked
+    for on every speaker, the LFE included."""
+    keep = [i for i, n in enumerate(names or []) if n != "LFE"]
+    return keep or list(range(len(names or [])))
+
+
+def _select(ranges):
+    return ffexpr.any_of(["between(n,%d,%d)" % (f0, f1 - 1) for f0, f1 in ranges])
+
+
+# --- the three commands ------------------------------------------------------------------
+
+def build_decode_command(ffmpeg, src, audio_index, word_spans, full_spans, layout, pcm_path,
+                         taken_path, ranges):
+    """PURE. One decode, two files of 32-bit float samples in the shipping layout:
+    `pcm_path`, the whole track through the mutes (the plain edition's own gates,
+    channels.gate, after the same regrouping), and `taken_path`, the film's own sound in the
+    frames `ranges` and nothing else, for the mute gate.
+
+    Both come off ONE regrouped stream, so a sample's place in one is its place in the
+    other. The layout is fixed FIRST: a mute zeroes every speaker for whole frames, so
+    folding 7.1 to 5.1 before or after it is the same samples."""
+    gates = [g for g in (channels.gate(word_spans), channels.gate(full_spans)) if g]
+    graph = ("[0:a:%d]aformat=sample_fmts=flt:channel_layouts=%s,%s,asplit[g][t];"
+             "[g]%s[gated];[t]aselect='%s'[taken]"
+             % (int(audio_index or 0), layout, channels.REGROUP,
+                ",".join(gates) if gates else "anull", _select(ranges)))
+    return [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", src,
+            "-filter_complex", graph,
+            "-map", "[gated]", "-c:a", "pcm_f32le", "-f", "f32le", pcm_path,
+            "-map", "[taken]", "-c:a", "pcm_f32le", "-f", "f32le", taken_path]
+
+
+def build_encode_command(ffmpeg, pcm_path, layout, out_path, rate=RATE, bitrate=None):
+    """PURE. The edition's one track from the file of samples: E-AC3, as the plain command
+    makes it (render.build_audio_command)."""
+    import render
+    return [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "f32le", "-ar", str(int(rate)), "-ch_layout", layout, "-i", pcm_path,
+            "-c:a", "eac3", "-b:a", bitrate or render.AUDIO_BITRATE, out_path]
+
+
+def build_hear_command(ffmpeg, path, audio_index, ranges, out_path):
+    """PURE. The finished edition's own sound in the frames `ranges`, as samples, for the
+    gate. Cut by frame number after the same regrouping, so it lands where offset_in says."""
+    chain = "aformat=sample_fmts=flt,%s,aselect='%s'" % (channels.REGROUP, _select(ranges))
+    return [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", path,
+            "-map", "0:a:%d" % int(audio_index or 0), "-af", chain,
+            "-c:a", "pcm_f32le", "-f", "f32le", out_path]
+
+
+# --- making the fills --------------------------------------------------------------------
+
+def worker_spec(pcm_path, names, gaps, muted, fills_path, model_dir=MODEL_DIR, seed=0,
+                rate=RATE):
+    """PURE. What the fill worker is asked. No path to the film is in it."""
+    ask = askable(gaps, muted)
+    return {"pcm": pcm_path, "rate": int(rate), "channels": list(names),
+            "gaps": [list(g) for g, yes in zip(gaps, ask) if yes],
+            "muted": [list(m) for m in muted if m[1] > m[0]],
+            "model": model_dir, "seed": int(seed), "slack": SLACK, "fills": fills_path}
+
+
+def record(spans, gaps, result, layout, names, fills_path, taken_path, ranges, ident,
+           muted=None):
+    """PURE. What is kept of a film's fills (fill.json): one row a muted word span, in the
+    spans' own order, with where its fill is. `result` is the worker's answer; a gap that
+    was not asked for (askable) is not filled whatever the answer says."""
+    by_plan = dict(((int(g["lo"]), int(g["hi"])), g) for g in (result or {}).get("gaps") or [])
+    rows = []
+    for span, (lo, hi), asked in zip(spans, gaps, askable(gaps, muted)):
+        g = (by_plan.get((lo, hi)) or {}) if asked else {}
+        why = g.get("why") or ("" if g.get("filled") else
+                               "not asked" if asked or hi <= lo else UNDER_SCENE)
+        rows.append({"span": [float(span[0]), float(span[1])], "lo": lo, "hi": hi,
+                     "at": g.get("at"), "offset": g.get("offset"),
+                     "filled": bool(g.get("filled")), "why": why})
+    return {"rev": FILL_REV, "identity": ident, "rate": RATE, "layout": layout,
+            "channels": list(names), "fills": fills_path, "taken": taken_path,
+            "taken_ranges": [list(r) for r in ranges], "gaps": rows,
+            "device": (result or {}).get("device")}
+
+
+def filled(rec):
+    """PURE. {index of a word span: its row} for the spans that carry a fill."""
+    return dict((i, g) for i, g in enumerate((rec or {}).get("gaps") or []) if g.get("filled"))
+
+
+def summary(rec):
+    """PURE. (filled, of, {why: count}) for the report."""
+    rows = (rec or {}).get("gaps") or []
+    why = {}
+    for g in rows:
+        if not g.get("filled"):
+            why[g.get("why") or "not filled"] = why.get(g.get("why") or "not filled", 0) + 1
+    return sum(1 for g in rows if g.get("filled")), len(rows), why
+
+
+def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progress=None,
+         model_dir=MODEL_DIR, ffmpeg=None, seed=0):
+    """(rec, why). Decode `source`'s track through the mutes, have the worker fill the word
+    gaps, and return the record with "pcm" set to the file to encode; or (None, why) when
+    the edition is to be made with the plain mutes. Never raises; a cancel is
+    (None, cancel.REASON)."""
+    ffmpeg = ffmpeg or versions.FFMPEG
+    try:
+        rate = int((stream or {}).get("sample_rate") or 0)
+    except (TypeError, ValueError):
+        rate = 0
+    if rate != RATE:
+        return None, "the track is %s Hz, and a fill is made at %d" % (rate or "an unknown", RATE)
+    shape = pcm_layout((stream or {}).get("channel_layout"), (stream or {}).get("channels"))
+    if shape is None:
+        return None, "the track's speakers cannot be named (%r)" % (stream or {}).get("channel_layout")
+    layout, names = shape
+    gaps = sample_spans(spans)
+    if not any(hi > lo for lo, hi in gaps):
+        return None, "no muted word to fill"
+    ok, why = model_ready(model_dir)
+    if not ok:
+        return None, why
+    work = os.path.join(out_dir, DIR_NAME)
+    try:
+        os.makedirs(work, exist_ok=True)
+    except OSError as e:
+        return None, "no folder for the fills: %s" % e
+    pcm = os.path.join(out_dir, PCM_NAME)
+    taken, fills = os.path.join(work, "taken.f32"), os.path.join(work, "fills.f32")
+    muted = sample_spans(full)
+    ranges = frame_ranges([(lo - SLACK, hi + SLACK) for lo, hi in gaps if hi > lo])
+    try:
+        r = procs.run_capture(build_decode_command(ffmpeg, source, audio_index, spans, full,
+                                                   layout, pcm, taken, ranges), abort=abort)
+    except (subprocess.SubprocessError, OSError) as e:
+        return None, "the sound could not be decoded for filling: %s" % e
+    if r.aborted:
+        return None, cancel.REASON
+    if r.returncode != 0:
+        return None, "the sound could not be decoded for filling: %s" % (
+            (r.stderr or "").strip()[-200:] or "ffmpeg failed")
+    try:
+        size = os.path.getsize(pcm)
+    except OSError:
+        size = 0
+    if not size or size % (4 * len(names)):
+        return None, "the decoded sound is not whole frames (%d bytes)" % size
+    spec_path, said = os.path.join(work, "spec.json"), os.path.join(work, "said.json")
+    try:
+        with open(spec_path + ".part", "w") as f:
+            json.dump(worker_spec(pcm, names, gaps, muted, fills, model_dir, seed), f)
+        os.replace(spec_path + ".part", spec_path)
+    except OSError as e:
+        return None, "the fill's request could not be written: %s" % e
+    ok, got = worker.run_fill(spec_path, said, on_progress=on_progress, abort=abort)
+    if not ok:
+        return None, str(got)
+    try:
+        with open(got) as f:
+            result = json.load(f)
+    except (OSError, ValueError) as e:
+        return None, "the fills could not be read: %s" % e
+    rec = record(spans, gaps, result, layout, names, fills, taken, ranges, identity(model_dir),
+                 muted=muted)
+    if not filled(rec):
+        return None, "no gap could be filled (%s)" % "; ".join(
+            "%d %s" % (n, w) for w, n in sorted(summary(rec)[2].items()))
+    return dict(rec, pcm=pcm, path=os.path.join(work, FILE_NAME)), ""
+
+
+def unfill(pcm_path, rec, indexes, why=UNPROVEN):
+    """Put silence back where these gaps' fills are, in the file of samples, and say so in
+    the record. Two rows that share one fill (two plans for one silence) go together."""
+    gone = set(tuple(rec["gaps"][i]["at"]) for i in indexes if rec["gaps"][i].get("filled"))
+    width = len(rec["channels"]) * 4
+    with open(pcm_path, "r+b") as f:
+        for a, b in sorted(gone):
+            f.seek(a * width)
+            f.write(b"\0" * ((b - a) * width))
+    for g in rec["gaps"]:
+        if g.get("filled") and tuple(g["at"]) in gone:
+            g["filled"], g["why"] = False, why
+    return len(gone)
+
+
+def track(source, audio_index, stream, spans, full, out_dir, audio_path, abort=None,
+          on_progress=None, model_dir=MODEL_DIR, ffmpeg=None, seed=0, prove=None):
+    """(rec, why). The edition's one track WITH its muted words filled, written to
+    `audio_path`; or (None, why) with nothing of it left, when the edition is to be made
+    with the plain mutes (render.build_audio_command). Never raises.
+
+    `prove(audio_path, rec)` is the mute gate's own question, asked of the encoded track
+    (muteqc.fill_proof): (report, error). A gap it cannot pass goes back to silence, the
+    track is encoded again and asked again; what cannot be checked at all is no track.
+    The finished edition is asked the same question again by the gate (muteqc.check).
+
+    The file of samples is 8 GB for a two-hour film and is gone when this returns."""
+    ffmpeg = ffmpeg or versions.FFMPEG
+    rec, why = make(source, audio_index, stream, spans, full, out_dir, abort=abort,
+                    on_progress=on_progress, model_dir=model_dir, ffmpeg=ffmpeg, seed=seed)
+    pcm, done = os.path.join(out_dir, PCM_NAME), False
+    try:
+        if rec is None:
+            return None, why
+        for _round in range(PROOF_ROUNDS):
+            try:
+                r = procs.run_capture(build_encode_command(ffmpeg, pcm, rec["layout"],
+                                                           audio_path), abort=abort)
+            except (subprocess.SubprocessError, OSError) as e:
+                return None, "the filled sound could not be encoded: %s" % e
+            if r.aborted:
+                return None, cancel.REASON
+            if r.returncode != 0:
+                return None, "the filled sound could not be encoded: %s" % (
+                    (r.stderr or "").strip()[-200:] or "ffmpeg failed")
+            if prove is None:
+                break
+            report, err = prove(audio_path, rec)
+            if err == "cancelled":
+                return None, cancel.REASON
+            if err:
+                return None, "the filled sound could not be checked: %s" % err
+            bad = report.get("bad_indexes") or []
+            if not bad:
+                break
+            try:
+                unfill(pcm, rec, bad)
+            except (OSError, KeyError, TypeError, ValueError) as e:
+                return None, "an unproven fill could not be taken back: %s" % e
+            if not filled(rec):
+                return None, "no fill could be proven once encoded (%d gap(s))" % len(bad)
+        else:
+            return None, "the filled sound could not be proven in %d tries" % PROOF_ROUNDS
+        rec = dict((k, v) for k, v in rec.items() if k != "pcm")
+        try:
+            with open(rec["path"] + ".part", "w") as f:
+                json.dump(rec, f)
+            os.replace(rec["path"] + ".part", rec["path"])
+        except OSError as e:
+            return None, "the fills' record could not be written: %s" % e
+        done = True
+        return rec, ""
+    finally:
+        discard(pcm)
+        if not done:
+            discard(audio_path)
+
+
+def load(path):
+    """A film's fill record, or None when there is none that this version can read."""
+    try:
+        with open(path) as f:
+            rec = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(rec, dict) or rec.get("rev") != FILL_REV or not isinstance(rec.get("gaps"), list):
+        return None
+    return rec
+
+
+def discard(*paths):
+    for p in paths:
+        try:
+            if p:
+                os.unlink(p)
+        except OSError:
+            pass
+
+
+# --- the gate's arithmetic ---------------------------------------------------------------
+
+FLOOR_DB = -200.0
+
+
+def _db(power):
+    import math
+    return max(FLOOR_DB, 10.0 * math.log10(power)) if power > 0 else FLOOR_DB
+
+
+def best_lag(heard, fill, reach, wide=None):
+    """PURE. (lag, sureness). How many samples late `fill` ([n, C]) sits in `heard`
+    ([n + 2*reach, C], cut `reach` samples early), from -reach to +reach: where the two
+    agree most, and how alike they are there (1.0 the same sound, 0 nothing in common).
+    Over the `wide` speakers (all of them when not said)."""
+    import deps  # noqa: F401 — numpy, from the engine's own site-packages
+    import numpy as np
+    heard = np.asarray(heard, dtype=np.float64)
+    fill = np.asarray(fill, dtype=np.float64)
+    if wide is not None:
+        heard, fill = heard[:, wide], fill[:, wide]
+    n = len(fill)
+    size = 1
+    while size < len(heard) + n:
+        size *= 2
+    total = np.zeros(2 * reach + 1)
+    for c in range(fill.shape[1]):
+        spec = np.fft.rfft(heard[:, c], size) * np.conj(np.fft.rfft(fill[:, c], size))
+        total += np.fft.irfft(spec, size)[:2 * reach + 1]
+    k = int(np.argmax(total))
+    here = heard[k:k + n]
+    scale = float(np.sqrt((here ** 2).sum() * (fill ** 2).sum()))
+    return k - reach, (float(total[k]) / scale if scale > 0 else 0.0)
+
+
+# A gap says where the track sits only when it plainly holds its fill.
+SURE = 0.9
+# How many gaps are asked. The delay is the decoder's, one number for the whole track.
+LAG_GAPS = 24
+
+
+def track_lag(found):
+    """PURE. The track's delay from [(lag, sureness)]: what most of the gaps that plainly
+    hold their fill agree on, or None when none does."""
+    votes = {}
+    for lag, sure in found or []:
+        if sure >= SURE:
+            votes[lag] = votes.get(lag, 0) + 1
+    if not votes:
+        return None
+    return max(sorted(votes), key=lambda lag: votes[lag])
+
+
+def gap_verdict(heard, fill, taken, lag, reach=LAG_REACH, wide=None):
+    """PURE. What one filled gap of the edition holds. `fill` and `taken` are [n, C]: the
+    fill that was kept and the film's own sound, for the same n samples. `heard` is the
+    edition there, [n + 2*reach, C], cut `reach` early, and `lag` is the track's delay.
+
+    THE DELAY IS THE TRACK'S, NEVER LOOKED FOR IN THE GAP BEING JUDGED: a gap that does not
+    hold its fill agrees with it nowhere, and the best of nowhere is some stretch of the
+    loud film beside it (found by this module's first tests, 2026-12-28).
+
+    residual_db: what is in the gap that is not the fill, against the fill, on the `wide`
+    speakers.
+    leak_db: how loud the film's own sound from that time is in what is not the fill: the
+    share of a speaker's own sound found there times that sound's loudest sample, for the
+    speaker where that is most. SPEAKER BY SPEAKER, because a word is in the centre: pooled
+    with loud music left and right, a word back in the centre alone read 20 dB under itself.
+    of_film: how much of what is not the fill is the film's own sound, 0 to 1.
+    peak_db / other_db: the loudest sample of the gap, and of what is not the fill (wide)."""
+    import deps  # noqa: F401
+    import numpy as np
+    heard = np.asarray(heard, dtype=np.float64)
+    fill = np.asarray(fill, dtype=np.float64)
+    taken = np.asarray(taken, dtype=np.float64)
+    n = len(fill)
+    lag = max(-reach, min(reach, int(lag)))
+    here = heard[reach + lag:reach + lag + n]
+    rest = here - fill
+    cols = list(range(fill.shape[1])) if wide is None else list(wide)
+    f_pow, r_pow = float((fill[:, cols] ** 2).sum()), float((rest[:, cols] ** 2).sum())
+    leak, share, found = 0.0, 0.0, 0.0
+    for c in range(taken.shape[1]):
+        t_pow = float((taken[:, c] ** 2).sum())
+        if t_pow <= 0:
+            continue
+        dot = float((rest[:, c] * taken[:, c]).sum())
+        part = abs(dot) / t_pow
+        found += dot * dot / t_pow
+        level = part * float(np.abs(taken[:, c]).max())
+        if level > leak:
+            leak, share = level, part
+    all_rest = float((rest ** 2).sum())
+    return {"lag": lag,
+            "residual_db": round(_db(r_pow / f_pow) if f_pow > 0 else 0.0, 1),
+            "share": round(share, 6),
+            "of_film": round(found / all_rest, 4) if all_rest > 0 else 0.0,
+            "leak_db": round(_db(leak ** 2), 1),
+            "peak_db": round(_db(float(np.abs(here).max()) ** 2) if here.size else FLOOR_DB, 1),
+            "other_db": round(_db(float(np.abs(rest[:, cols]).max()) ** 2)
+                              if rest.size else FLOOR_DB, 1)}
+
+
+def gap_ok(v, silent_db, residual_db=RESIDUAL_DB):
+    """PURE. (ok, why not). A filled gap passes when it is the fill and nothing of the film:
+    the film's own sound from that time is under a mute's own limit in it, and what is not
+    the fill is the codec's error (or as quiet as a mute). A gap that is simply silent
+    passes as any mute does."""
+    if v["peak_db"] <= silent_db:
+        return True, ""
+    other = v["residual_db"] > residual_db and v["other_db"] > silent_db
+    film = v["leak_db"] > silent_db
+    # Either one refuses. The reason is the film's sound unless the gap plainly holds
+    # something else, which reads as a little of the film by chance.
+    if film and (not other or v.get("of_film", 1.0) >= OF_FILM):
+        return False, "has the film's own sound in it (%.1f dB)" % v["leak_db"]
+    if other or film:
+        return False, "is not the fill made for it (%.1f dB apart)" % v["residual_db"]
+    return True, ""
+
+
+def _read(path, n_channels, start, count):
+    """`count` frames of a float file from frame `start`, as [count, C]. Past the end of the
+    file is the end of the track: silence."""
+    import deps  # noqa: F401
+    import numpy as np
+    out = np.zeros((count, n_channels), dtype=np.float32)
+    if count <= 0:
+        return out
+    with open(path, "rb") as f:
+        f.seek(int(start) * n_channels * 4)
+        got = np.frombuffer(f.read(count * n_channels * 4), dtype="<f4")
+    got = got[:len(got) - len(got) % n_channels].reshape(-1, n_channels)
+    out[:len(got)] = got
+    return out
+
+
+def windows(rec, start_guard, end_guard, min_s):
+    """PURE. ([{"index", "lo", "hi", "at"}], too_short, uncovered): where each filled gap is
+    listened to, in samples, inside the same guards a silent mute is; how many are too short
+    to listen inside; and the indexes of those whose fill does not reach across what is
+    listened to (a fault: the rest of that mute would go unheard)."""
+    rate = int(rec.get("rate") or RATE)
+    out, short, uncovered = [], 0, []
+    for i, g in sorted(filled(rec).items()):
+        a, b = float(g["span"][0]) + start_guard, float(g["span"][1]) - end_guard
+        if b - a < min_s:
+            short += 1
+            continue
+        lo, hi = int(round(a * rate)), int(round(b * rate))
+        at = g.get("at") or [0, 0]
+        if lo < at[0] or hi > at[1]:
+            uncovered.append(i)
+            continue
+        out.append({"index": i, "lo": lo, "hi": hi, "at": list(at), "offset": int(g["offset"])})
+    return out, short, uncovered
+
+
+def listen(path, rec, silent_db, start_guard, end_guard, min_s, work_dir, ffmpeg=None,
+           abort=None, audio_index=0, edition_channels=None):
+    """(report, error). Every filled gap of the edition at `path`, heard and judged.
+    error is None, "cancelled", or why nothing could be judged (which fails the gate)."""
+    ffmpeg = ffmpeg or versions.FFMPEG
+    wins, short, uncovered = windows(rec, start_guard, end_guard, min_s)
+    report = {"ok": True, "gaps": len(wins), "too_short": short, "bad": [], "bad_count": 0,
+              "bad_indexes": [], "worst_residual_db": None, "worst_leak_db": None, "lags": []}
+    if uncovered:
+        return report, ("%d fill(s) do not reach across the mute they were made for"
+                        % len(uncovered))
+    if not wins:
+        return report, None
+    names = rec.get("channels") or []
+    c_n, full_range = len(names), wide(names)
+    if edition_channels is not None and int(edition_channels) != c_n:
+        return report, ("the edition's track has %s speakers and its fills were made for %d"
+                        % (edition_channels, c_n))
+    taken_ranges = [tuple(r) for r in rec.get("taken_ranges") or []]
+    ranges = frame_ranges([(w["lo"] - LAG_REACH, w["hi"] + LAG_REACH) for w in wins])
+    heard_path = os.path.join(work_dir, "heard.f32")
+    try:
+        r = procs.run_capture(build_hear_command(ffmpeg, path, audio_index, ranges, heard_path),
+                              abort=abort)
+    except (subprocess.SubprocessError, OSError) as e:
+        return report, "could not listen to the edition: %s" % e
+    try:
+        if r.aborted:
+            return report, "cancelled"
+        if r.returncode != 0:
+            return report, "could not listen to the edition: %s" % (
+                (r.stderr or "").strip()[-200:] or "ffmpeg failed")
+        def blocks(w):
+            n = w["hi"] - w["lo"]
+            where = kept_run(ranges, w["lo"] - LAG_REACH, w["hi"] + LAG_REACH)
+            source = kept_run(taken_ranges, w["lo"], w["hi"])
+            if where is None or source is None:
+                raise ValueError("a filled gap could not be found in what was kept of it")
+            return (_read(heard_path, c_n, where[0], where[1]),
+                    _read(rec["fills"], c_n, w["offset"] + (w["lo"] - w["at"][0]), n),
+                    _read(rec["taken"], c_n, source[0], n))
+
+        try:
+            step = max(1, len(wins) // LAG_GAPS)
+            lag = track_lag([best_lag(h, f, LAG_REACH, full_range)
+                             for h, f, _t in (blocks(w) for w in wins[::step][:LAG_GAPS])])
+            report["lags"] = [] if lag is None else [lag]
+            residuals, leaks = [], []
+            for w in wins:
+                heard, fill, taken = blocks(w)
+                # No gap says where the track sits: every one is judged where it was asked
+                # for, and a gap that holds its fill nowhere near there fails as it should.
+                v = gap_verdict(heard, fill, taken, lag or 0, wide=full_range)
+                ok, why = gap_ok(v, silent_db)
+                residuals.append(v["residual_db"])
+                leaks.append(v["leak_db"])
+                if not ok:
+                    report["bad"].append(dict(v, index=w["index"], why=why,
+                                              at=round(w["lo"] / float(rec.get("rate") or RATE), 3)))
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            return report, "a fill could not be read back: %s" % e
+        report.update(ok=not report["bad"], worst_residual_db=max(residuals),
+                      worst_leak_db=max(leaks))
+        report["bad"].sort(key=lambda b: -b["leak_db"])
+        report["bad_count"] = len(report["bad"])
+        report["bad_indexes"] = sorted(b["index"] for b in report["bad"])
+        report["bad"] = report["bad"][:10]
+        return report, None
+    finally:
+        discard(heard_path)

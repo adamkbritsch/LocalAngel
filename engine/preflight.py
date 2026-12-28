@@ -472,6 +472,44 @@ def check_summaries(on=None, model_dir=None):
                    % why, fix, severity="warn")]
 
 
+def _fill_worker_ok():
+    """(ok, why): can the worker's own python load what the fill needs?"""
+    probe = "import demucs.apply, demucs.hf, julius, yaml, safetensors, numpy"
+    try:
+        r = subprocess.run([WORKER_PY, "-c", probe], capture_output=True, text=True, timeout=180)
+    except (subprocess.SubprocessError, OSError) as e:
+        return False, str(e)
+    return r.returncode == 0, ((r.stderr or "").strip().splitlines() or [""])[-1][:160]
+
+
+def check_sound_fill(on=None, model_dir=None, worker_ok=None):
+    """Can a muted word be filled on THIS machine: is the separation model here (its weights
+    are out of git like the describing model's), and can the worker load it?
+
+    A WARNING, never a failure: without it a muted word is plain silence, as in every
+    edition before 2026-12-28, and the film is as filtered as ever. And only a question
+    while the fill is switched on."""
+    import settings
+    import soundfill
+    cid = "render:sound_fill"
+    if on is None:
+        on = settings.sound_fill()
+    if not on:
+        return [_check(cid, True, "the fill is switched off in Settings", "", severity="warn")]
+    ok, why = soundfill.model_ready(model_dir) if model_dir else soundfill.model_ready()
+    if not ok:
+        return [_check(cid, False, "muted words will be plain silence: %s" % why,
+                       soundfill.FETCH_HINT, severity="warn")]
+    ok, why = (worker_ok or _fill_worker_ok)()
+    if not ok:
+        return [_check(cid, False, "muted words will be plain silence: the worker cannot load "
+                       "the separation model (%s)" % why,
+                       "uv pip install --python %s -r ~/discretion/worker/requirements.txt"
+                       % WORKER_PY, severity="warn")]
+    return [_check(cid, True, "filled by %s" % (soundfill.identity(model_dir) if model_dir
+                                                else soundfill.identity()), "", severity="warn")]
+
+
 def run_all(deep=False, network=False):
     checks = []
     checks += check_tools()
@@ -482,6 +520,7 @@ def run_all(deep=False, network=False):
     checks += check_subtitle_reader()
     checks += check_captions()
     checks += check_summaries()
+    checks += check_sound_fill()
     checks += check_engine_deps()
     checks += check_nas_config()
     checks += check_plex()

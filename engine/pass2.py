@@ -59,6 +59,7 @@ import segmap
 import shots as shots_mod
 import spoken
 import sidecars
+import soundfill
 import timing
 import versions
 import worker
@@ -809,7 +810,8 @@ def concat_segments(paths, out_path):
 # ---- the driver ---------------------------------------------------------------------------
 
 def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
-        upload_to=None, allow_copy=True, abort=None, proxy=None, summaries=True):
+        upload_to=None, allow_copy=True, abort=None, proxy=None, summaries=True,
+        sound_fill=True):
     """Render one approved film. Returns (out_path, report). out_path is None on any failure.
 
     `proxy` is the scan's small copy of the film (pass 1's proxy.mp4). The lines that say what
@@ -915,7 +917,10 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # Asked ONCE: the edition reused here, the mux's seed and the mark left on the finished
     # file must all be for the same answer, switch and model both.
     described = describing(summaries)
-    _rec = verified_output(_done_path, fp, render_digest(sm, described))
+    # And what its muted words are filled by (settings.sound_fill, read by the runner the
+    # same way; None with the switch off or no model here: plain silence, as before).
+    filled_by = filling(sound_fill)
+    _rec = verified_output(_done_path, fp, render_digest(sm, described, filled_by))
     if _rec:
         report.update({"output": _done_path, "verify": _rec.get("verify"), "reused": True})
         _say("reusing the gated edition from an earlier run: %s" % _rec.get("verify"))
@@ -1242,7 +1247,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     audio_path = None
     # What the mute gate will listen for after the mux: exactly the spans and speakers the audio
     # command below is given, so the two can never disagree about what was decided.
-    listen_for = None
+    listen_for, fills = None, None
     if aidx is not None:
         # TWO KINDS OF MUTE, BOTH ON EVERY SPEAKER: a word where it is said (approved_mutes),
         # and a picture moment decided "black screen and muted" for its whole span
@@ -1289,21 +1294,27 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             # while the word is said is kept now. The edition carries this one track.
             astream = (probe.audio_streams(j) or [])[aidx] if aidx < len(probe.audio_streams(j)) else {}
             layout = astream.get("channel_layout")
-            nch = astream.get("channels")
-            targets, channel_mutes = (), None
+            targets = ()
             report["audio_channels"] = {"layout": layout, "muted": [], "isolated": False,
                                         "note": "every speaker is silent for a muted word"}
             _say("audio: %d muted word span(s), every speaker silent for each" % len(spans))
             listen_for = (list(spans), list(full), list(targets or ()))
             audio_path = os.path.join(out_dir, "audio.eac3")
-            r = procs.run_capture(render.build_audio_command(versions.FFMPEG, source, aidx, spans,
-                                                            audio_path, rate, layout=layout,
-                                                            channel_mutes=channel_mutes,
-                                                            source_channels=nch,
-                                                            full_mutes=full), abort=abort)
-        if r.aborted:
+            # THE WORD IS AS GONE AS IT WAS; what its silence took with it comes back (user,
+            # 2026-12-27: "you can use audio outside of that block to fill it in with ai, but
+            # don't use any audio that happens at the same time as the swear word"). Off, or
+            # whenever a fill cannot be made, this is the plain command it always was.
+            failed, fills, fill_info = sound_track(source, aidx, astream, spans, full, rate,
+                                                   out_dir, audio_path, fill=filled_by,
+                                                   abort=abort)
+            if failed:
+                return None, failed
+            report["sound_fill"] = fill_info
+            _say("audio: " + fill_line(fill_info))
+            r = None
+        if r is not None and r.aborted:
             return None, {"error": cancel.REASON, "cancelled": True}
-        if r.returncode != 0:
+        if r is not None and r.returncode != 0:
             return None, {"error": "audio encode failed: %s" % (r.stderr or "").strip()[:300]}
         # Gate the encoded track BEFORE muxing, on its duration rather than its exit code — the exit
         # code is 0 for a track that stopped twenty minutes early. In cut mode the track covers the
@@ -1346,7 +1357,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # packets and x265's need not agree (render.picture_length_verdict; it was None until
     # 2026-12-27, and nothing downstream timed the picture).
     cmd = render.build_mux_command(versions.MKVMERGE, bl, audio_path, out_path, fps=rate,
-                                   seed=render_digest(sm, described)[:16],
+                                   seed=render_digest(sm, described, filled_by)[:16],
                                    audio_language=(probe.audio_language(probe.audio_streams(j), aidx)
                                                    if aidx is not None else None))
     r = procs.run_capture(cmd, abort=abort)
@@ -1427,8 +1438,10 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # it was muted on, and ships nothing if a word or a muted stretch can be heard (muteqc;
     # added 2026-12-27 after a synthetic track showed ffmpeg refusing a film-sized mute list).
     if listen_for is not None:
+        # A filled word is held to its fill, the stricter question (muteqc.check, `fills`):
+        # the film's own sound from that time under the same limit a silent mute is held to.
         qok, qreport = muteqc.check(out_path, listen_for[0], listen_for[1], listen_for[2],
-                                    abort=abort, on_stage=listening)
+                                    abort=abort, on_stage=listening, fills=fills)
         report["mute_qc"] = qreport
         if not qok:
             os.unlink(out_path)
@@ -1441,7 +1454,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
 
     report["output"] = out_path
     report["verify"] = why
-    mark_verified(out_path, fp, render_digest(sm, described), why)
+    mark_verified(out_path, fp, render_digest(sm, described, filled_by), why)
     _say("verified: %s" % why)
     # The step keeps what it found. It used to be closed only by the upload beginning, which
     # keeps no line: a finished film's page read "Quality check 6m 39s" and nothing else,
@@ -1567,8 +1580,62 @@ def checking(what):
 def listening(key, count):
     """The mute gate's line: it hears all its words in one pass of the track, then all its
     scenes in another, so it can say what it is listening to and not how far it is."""
-    noun = ("muted word" if key == "words" else "muted scene") + ("" if count == 1 else "s")
-    progress.note("listening to %d %s" % (count, noun))
+    noun = {"words": "muted word", "fills": "filled word"}.get(key, "muted scene")
+    progress.note("listening to %d %s%s" % (count, noun, "" if count == 1 else "s"))
+
+
+FILLING = "filling the muted words"
+
+
+def sound_track(source, aidx, astream, spans, full, rate, out_dir, audio_path, fill=None,
+                abort=None):
+    """(failed, fills, info). The edition's one track at `audio_path`.
+
+    With the fill on (`fill` is filling()'s answer) and a word to fill, the track is made
+    with its muted words filled from the sound round them and PROVEN as it is encoded
+    (soundfill.track, muteqc.fill_proof); `fills` is then the record the mute gate holds
+    the finished edition to. Off, or whenever that cannot be made, it is the plain command
+    it always was (render.build_audio_command), `fills` is None and `info` says why. NEVER
+    A GATE: the only failures are the plain command's own and a cancel."""
+    info = {"off": True}
+    if fill and spans:
+        progress.note(FILLING)
+        fills, why = soundfill.track(
+            source, aidx, astream, spans, full, out_dir, audio_path, abort=abort,
+            on_progress=checking(FILLING),
+            prove=lambda path, rec: muteqc.fill_proof(path, rec, abort=abort))
+        if fills is not None:
+            n, of, left = soundfill.summary(fills)
+            return None, fills, {"filled": n, "of": of, "left": left,
+                                 "by": fills.get("identity"), "device": fills.get("device")}
+        if why == cancel.REASON or cancel.stopped(abort):
+            return {"error": cancel.REASON, "cancelled": True}, None, info
+        info = {"fallback": why}
+        progress.note(SOUNDING)
+    r = procs.run_capture(render.build_audio_command(
+        versions.FFMPEG, source, aidx, spans, audio_path, rate,
+        layout=(astream or {}).get("channel_layout"), channel_mutes=None,
+        source_channels=(astream or {}).get("channels"), full_mutes=full), abort=abort)
+    if r.aborted:
+        return {"error": cancel.REASON, "cancelled": True}, None, info
+    if r.returncode != 0:
+        return {"error": "audio encode failed: %s" % (r.stderr or "").strip()[:300]}, None, info
+    return None, None, info
+
+
+def fill_line(info):
+    """PURE. What the report says of a film's muted words."""
+    if info.get("off"):
+        return "muted words are plain silence, the fill is switched off in Settings"
+    if "fallback" in info:
+        return "muted words are plain silence, the fill could not be made: %s" % info["fallback"]
+    left = info.get("left") or {}
+    line = "%d of %d muted word(s) filled from the sound round them by %s" % (
+        info.get("filled") or 0, info.get("of") or 0, info.get("by"))
+    if left:
+        line += "; %d left silent (%s)" % (sum(left.values()), ", ".join(
+            "%d %s" % (n, why) for why, n in sorted(left.items())))
+    return line
 
 
 def summaries_for(sm, track_list, rate, proxy, out_dir, summaries=True, abort=None, busy=None):
@@ -1600,10 +1667,21 @@ def describing(summaries=True, model_dir=None):
     return describe.identity() if ready[0] else None
 
 
-def render_digest(sm, described=None):
-    """PURE. What a rendered edition depends on: every moment as decided, the tier, and what its
-    black screens are described by (`described`, from describing()). A state change, a re-save
-    or a note does not move it; a decision, a box or a span does."""
+def filling(sound_fill=True, model_dir=None):
+    """What an edition's muted words are filled by: soundfill.identity() (the model and the
+    fill's revision) while the fill is switched on AND its model is on this machine, else
+    None. One of the things an edition depends on (render_digest)."""
+    if not sound_fill:
+        return None
+    ready = soundfill.model_ready(model_dir) if model_dir else soundfill.model_ready()
+    return (soundfill.identity(model_dir) if model_dir else soundfill.identity()) if ready[0] else None
+
+
+def render_digest(sm, described=None, filled=None):
+    """PURE. What a rendered edition depends on: every moment as decided, the tier, what its
+    black screens are described by (`described`, from describing()) and what its muted words
+    are filled by (`filled`, from filling()). A state change, a re-save or a note does not
+    move it; a decision, a box or a span does."""
     keep = ("id", "category", "label", "start_frame", "end_frame", "decision", "observations",
             "coarse_boxes", "manual_box", "tracks", "body_box", "faces")
     moments = [dict((k, m.get(k)) for k in keep if k in m) for m in sm.get("moments") or []]
@@ -1612,9 +1690,14 @@ def render_digest(sm, described=None):
     # model or wording, or with the summaries switched the other way (2026-12-27). None with
     # the switch off or the model not on this machine, so an edition made without the lines is
     # made again once they can be written, and one made with them is not shipped as one without.
-    blob = json.dumps({"tier": sm.get("tier"), "moments": moments, "picture": PICTURE_REV,
-                       "describe": described},
-                      sort_keys=True, default=str)
+    what = {"tier": sm.get("tier"), "moments": moments, "picture": PICTURE_REV,
+            "describe": described}
+    # fill: the same for the sound in a muted word (2026-12-28). The key is there ONLY when
+    # the edition is filled, so every edition made before there were fills, or with them off,
+    # keeps the digest it has: none is made again for a feature it does not use.
+    if filled is not None:
+        what["fill"] = filled
+    blob = json.dumps(what, sort_keys=True, default=str)
     return hashlib.sha1(blob.encode("utf-8")).hexdigest()
 
 

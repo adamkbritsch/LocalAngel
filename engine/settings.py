@@ -67,6 +67,15 @@ DEFAULT_SETTINGS = {
     # (runners), so a change applies to the next film without a relaunch, and an edition made
     # the other way is never passed off as this one (pass2.render_digest).
     "ai_summaries": True,
+    # THE FILL (2026-12-28; user, 2026-12-27: "you can use audio outside of that block to
+    # fill it in with ai, but don't use any audio that happens at the same time as the swear
+    # word"). On: where a word is muted, the film's own background from just before and just
+    # after it carries through (soundfill.py, the model in worker/separator). Off: plain
+    # silence, as every edition before it. On is the default because he asked for the fill;
+    # a machine without the model, or a track it cannot be made for, gets the silence and a
+    # line in the report. Read as a render starts and part of the edition's identity, like
+    # the switch above.
+    "sound_fill": True,
 }
 
 # (lowest, highest) a number may be set to. The app's steppers use the same bounds.
@@ -154,6 +163,7 @@ VALIDATORS = {
     "pause_for_ai_session": _protective_bool,
     "nas_network": _nas_network,
     "ai_summaries": _switch("ai_summaries"),
+    "sound_fill": _switch("sound_fill"),
 }
 
 
@@ -241,6 +251,14 @@ def ai_summaries(path=None):
         return get_settings(path)["ai_summaries"]
     except Exception:  # noqa: BLE001
         return DEFAULT_SETTINGS["ai_summaries"]
+
+
+def sound_fill(path=None):
+    """The fill's switch, read as a render starts. Unreadable settings mean the default."""
+    try:
+        return get_settings(path)["sound_fill"]
+    except Exception:  # noqa: BLE001
+        return DEFAULT_SETTINGS["sound_fill"]
 
 
 def whole(key, path=None):

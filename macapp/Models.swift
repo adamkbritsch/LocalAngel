@@ -224,6 +224,9 @@ struct SettingsDTO: Decodable {
     // The line under the reason on a black screen that says what is going on (engine/describe.py;
     // user-dictated 2026-12-27: "make the ai summaries optional behind a swatch in settings").
     var ai_summaries: Bool?
+    // What a muted word leaves: the background carried through it, or silence
+    // (engine/soundfill.py, 2026-12-28).
+    var sound_fill: Bool?
 }
 
 /// What the stream gate last saw (streamgate.last). The poll never asks the NAS itself.
