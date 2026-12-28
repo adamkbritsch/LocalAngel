@@ -357,7 +357,11 @@ private struct EngineRow: View {
                     Text(saved ? "Saved" : "Save").font(.system(size: 11, weight: .medium))
                 }
                 .buttonStyle(SteelButtonStyle(lit: false))
-                Text("This app now points at \(store.engineBaseInUse)")
+                // With nothing saved the app is not "pointed" anywhere: it only looks on this Mac,
+                // where since 2026-12-27 no engine runs unless one was started by hand.
+                Text(store.savedEngineBase.isEmpty
+                     ? "No address saved: looking for an engine on this Mac."
+                     : "This app points at \(store.engineBaseInUse)")
                     .font(.system(size: 11)).foregroundStyle(DS.steelDim)
                     .fixedSize(horizontal: false, vertical: true)
             }
