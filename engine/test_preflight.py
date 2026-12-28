@@ -183,6 +183,26 @@ class RenderNeedsTests(unittest.TestCase):
         self.assertTrue(rows[0]["ok"], rows[0]["detail"])
 
 
+class ProbeTests(unittest.TestCase):
+    def test_an_import_probe_never_starts_the_librarys_telemetry(self):
+        env = preflight.probe_env({"PATH": "/usr/bin", "ORT_DISABLE_TELEMETRY": "0"})
+        self.assertEqual(env, {"PATH": "/usr/bin", "ORT_DISABLE_TELEMETRY": "1"})
+        self.assertEqual(preflight.probe_env()["ORT_DISABLE_TELEMETRY"], "1")
+        self.assertNotIn("ORT_DISABLE_TELEMETRY", os.environ, "and this process is not touched")
+
+    def test_the_workers_probe_is_run_with_it(self):
+        from unittest import mock
+        seen = {}
+
+        def fake(cmd, **k):
+            seen.update(k)
+            return mock.Mock(stdout="{}", returncode=0)
+        with mock.patch.object(preflight.os.path, "exists", return_value=True), \
+                mock.patch.object(preflight.subprocess, "run", side_effect=fake):
+            preflight.check_worker()
+        self.assertEqual(seen["env"]["ORT_DISABLE_TELEMETRY"], "1")
+
+
 class SummaryModelTests(unittest.TestCase):
     """The AI summaries' model is out of git, so Setup says when a machine does not have it:
     as a warning, and only while the summaries are switched on."""

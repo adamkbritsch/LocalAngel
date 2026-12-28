@@ -102,6 +102,16 @@ READER_FIX = ("this machine needs Tesseract's library with its English data: "
               "brew install tesseract")
 
 
+def probe_env(environ=None):
+    """PURE. The environment an import probe of the worker's python runs in: this one, with
+    onnxruntime's telemetry off. Importing that library is enough to start it posting to
+    Microsoft (worker/lib/quiet_ort.py, live-caught 2026-12-28), and a probe imports it
+    bare, so every look at Setup sent a report."""
+    env = dict(os.environ if environ is None else environ)
+    env["ORT_DISABLE_TELEMETRY"] = "1"
+    return env
+
+
 def check_worker(platform=None):
     """The inference venv. A missing import here is the difference between a working detector and a
     stage that fails on the first film of an overnight batch."""
@@ -114,7 +124,8 @@ def check_worker(platform=None):
              " try:\\n  __import__(n); m[n]=True\\n except Exception as e:\\n  m[n]=str(e)');"
              "print(json.dumps(m))")
     try:
-        r = subprocess.run([WORKER_PY, "-c", probe], capture_output=True, text=True, timeout=120)
+        r = subprocess.run([WORKER_PY, "-c", probe], capture_output=True, text=True, timeout=120,
+                           env=probe_env())
         mods = json.loads(r.stdout or "{}")
     except (subprocess.SubprocessError, OSError, ValueError) as e:
         return [_check("worker:venv", False, "probe failed: %s" % e, WORKER_FIX)]

@@ -9,7 +9,8 @@ inference, exactly as with the nudity detections.
 import wave
 
 import numpy as np
-import onnxruntime as ort
+
+from quiet_ort import onnxruntime as ort    # its telemetry off: quiet_ort.py says why
 
 SAMPLE_RATE = 16000
 WINDOW_SECONDS = 2.0

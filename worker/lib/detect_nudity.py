@@ -33,7 +33,8 @@ import sys
 
 import cv2
 import numpy as np
-import onnxruntime as ort
+
+from quiet_ort import onnxruntime as ort    # its telemetry off: quiet_ort.py says why
 
 MODEL = os.path.expanduser("~/discretion/worker/models/640m.onnx")
 

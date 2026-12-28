@@ -884,6 +884,14 @@ frames and 421 mutes in 32 minutes, nothing wrong.
   sees the user site and cannot catch it. Live-caught 2026-10-07: a scan died at the gore probe
   an hour in. The app no longer starts an engine (2026-12-27), so nothing on the Mac does this
   by itself.
+- **The worker loads onnxruntime one way: `from quiet_ort import onnxruntime as ort`**
+  (live-caught 2026-12-28, onnxruntime 1.30.0). Imported bare, the library posts telemetry
+  to Microsoft, and when the reply lands as Python shuts down the process ABORTS (exit 134)
+  with its work done: the worker suite did, once the fill's tests made it nine seconds
+  long, and the deploy script reads that as a failed suite. `disable_telemetry_events()`
+  does NOT stop it (MEASURED: 7 of 40 runs still aborted); `ORT_DISABLE_TELEMETRY=1` set
+  before the import does (0 of 80). A suite that passes and exits non-zero: read the crash
+  report in `~/Library/Logs/DiagnosticReports` before blaming a test.
 - **Engine and worker edits reach a film only by a deploy to the Ally** ("Where it runs"
   above). `macapp/build.sh` builds the front alone; rebuilding it changes nothing the pipeline
   does. On the machine the engine runs on, it invokes the WORKER by absolute path

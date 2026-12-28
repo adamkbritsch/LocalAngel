@@ -127,7 +127,7 @@ def face_boxes(path):
 
 
 def make_session(model_path, threads=6):
-    import onnxruntime as ort
+    from quiet_ort import onnxruntime as ort    # its telemetry off: quiet_ort.py says why
     opts = ort.SessionOptions()
     opts.intra_op_num_threads = int(threads)
     s = ort.InferenceSession(model_path, sess_options=opts, providers=["CPUExecutionProvider"])
