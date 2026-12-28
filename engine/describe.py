@@ -84,7 +84,8 @@ MANIFEST_SCHEMA = 1
 # 10: a G line names no drug and no drink (VidAngel's "Drugs & Alcohol" became a filter).
 # 11: "No one acts; the scene is silent and still." is not shown, and immodesty is named to
 #     the model as that, not as nudity.
-WORDING = 11
+# 12: a whole line never ends on a clause with no doing word ("...as woman with blood on her").
+WORDING = 12
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the
@@ -578,6 +579,54 @@ def _says_something(clause, opener=""):
     return False
 
 
+# Words that say where, or with what, and never what somebody does.
+_WHERE = frozenset((
+    "with", "in", "on", "at", "near", "by", "beside", "behind", "under", "over", "from", "of",
+    "inside", "outside", "next", "to", "around", "across", "along", "against", "between",
+    "among", "without", "within", "upon", "beneath", "toward", "towards", "through", "into",
+    "onto", "past"))
+
+
+def _only_where(clause):
+    """PURE. These words, a clause without the word that opened it, name somebody and only
+    where they are or what they have: "woman with blood on her", "another man in a suit".
+    Never True for a clause about more than one (its doing word has no "s" to know it by:
+    "men with guns wait") or one with a word that can be the doing word."""
+    ws = [w.lower().strip(",;:'\"") for w in clause]
+    if not ws or ws[0] in _MANY:
+        return False
+    i = 2 if (ws[0] in _NAMES_FOLLOW or ws[0] in _OWN_SUBJECT) else 1
+    if i >= len(ws) or ws[i] not in _WHERE:
+        return False
+    for j in range(i, len(ws)):
+        w = ws[j]
+        if w in _WHERE or w in _NAMES_FOLLOW:
+            continue
+        if w in ("is", "are", "and", "then") or (len(w) > 4 and w.endswith(("ing", "ed"))):
+            return False
+        if (len(w) > 2 and w.endswith("s") and not w.endswith(("ss", "us")) and "'" not in w
+                and ws[j - 1] not in _NAMES_FOLLOW and ws[j - 1] not in _WHERE):
+            return False        # "a man with a gun watches"
+    return True
+
+
+def whole_clauses(line):
+    """PURE. `line` without a last clause that never says what its subject does. The model
+    writes one when it runs out of the words it was allowed (MEASURED 2026-12-28, Pulp
+    Fiction at PG-13: "Man looks shocked as woman with blood on her."): a full stop and all,
+    so the cut's own check (shorten) never sees it. Only a clause both tests call empty goes:
+    _says_something alone would take "while women wait"."""
+    words = line.rstrip(" .,;:-").split(" ")
+    k, first = _open_clause(words)
+    if not k:
+        return line
+    opener = words[k].lower().strip(",;:'\"") if first > k else ""
+    tail = words[first:]
+    if _says_something(tail, opener) or not _only_where(tail):
+        return line
+    return " ".join(words[:k]).rstrip(" ,;:-")
+
+
 def shorten(line, limit=MAX_CHARS, cut_off=False):
     """PURE. `line` in at most `limit` characters, ending where a sentence can end. `cut_off`
     says the model ran out of room before its full stop, so the end is not to be trusted even
@@ -884,7 +933,7 @@ def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
     for i in range(len(words) - 3):
         if len(words[i]) > 2 and words[i] == words[i + 2] and words[i + 1] == words[i + 3]:
             return None, "repeats itself"
-    line = shorten(line, limit, cut_off)
+    line = shorten(whole_clauses(line), limit, cut_off)
     if len(_WORD.findall(line.lower())) < MIN_WORDS:
         return None, "says nothing"
     return line[0].upper() + line[1:] + ".", ""

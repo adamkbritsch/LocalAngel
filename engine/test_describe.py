@@ -1340,6 +1340,29 @@ class ViolenceTests(unittest.TestCase):
             self.assertEqual(describe.fitted(whole, limit), shown, whole)
             self.assertEqual(describe.fitted(whole, len(whole)), whole)
 
+    def test_a_whole_line_never_ends_on_a_clause_with_no_doing_word(self):
+        """MEASURED 2026-12-28 wording Pulp Fiction's revival scene at PG-13: "Man looks
+        shocked as woman with blood on her." came from the model whole, full stop and all, so
+        nothing was cut and nothing looked at its last clause. A last clause that only names
+        somebody and where they are goes. Of the 462 lines two editions show it is the only
+        one; "while women wait" and "while a gun and knife lie on a table" are left alone
+        (the cut's own test would have taken both)."""
+        V = ["graphic violence"]
+        for raw, shown in (
+                ("Man looks shocked as woman with blood on her.", "Man looks shocked."),
+                ("A man stands while another man in a suit.", "A man stands."),
+                ("A woman waits as a man with a gun.", "A woman waits."),
+                # these say what their subject does
+                ("A man talks on phone while women wait.", None),
+                ("A sheriff holds a knife while a gun and knife lie on a table.", None),
+                ("A man waits as a man with a gun watches.", None),
+                ("A man holds a gun while another watches from the doorway.", None),
+                ("A man looks out a window, then turns to face the wall.", None),
+                ("Two men are restrained; a guard points.", None),
+                # and a line that is one clause is never touched
+                ("A woman with a towel on her head.", None)):
+            self.assertEqual(describe.clean(raw, V, tier="PG-13"), (shown or raw, ""), raw)
+
     def test_a_clause_has_said_something_once_its_subject_does_something(self):
         for words, opener, said in (
                 (["a", "police", "officer"], "while", False),
