@@ -269,6 +269,18 @@ dropped sentence leaves the reason alone and a line in the report.
   spans of a violent scene are not the blow: those say what the people are doing ("A man
   stands with arms crossed"), and an answer that opens "No violence occurs in these frames;"
   loses that clause (`_NO_VIOLENCE`).
+- **A line cut to fit its time keeps the clause that names the violence** (`describe.act_clause`,
+  live-caught 2026-12-28 wording Drive's motel scene at all three tiers). The model tells
+  things in order and a line was cut from the end, so "A man enters a room, then attacks
+  another man with a tool." read "A man enters a room." for the seconds the attack is black.
+  The subject is borrowed from the opening clause only when it is plainly a person. And "One
+  man attacks another" is a whole sentence: it was cut to "One man attacks" and not shown.
+  MEASURED on 350 real answers at six span lengths: 33 lines change, 27 of them from nothing
+  shown, none for the worse (the commit message says 21; 27 is the count).
+- **A line that only says nothing happens is not shown** ("No action occurs in these frames."
+  was on a PG-13 black screen that day), and no kept line speaks of "these frames".
+- **Word a scene at all three tiers before trusting a wording change**: every fault above was
+  found by reading one scene's lines side by side, not by a suite.
 - **At G it is softened, and may say less than the truth** (user-dictated the same day: "if the
   setting is set to 'g' then don't say they had sex, say they kissed, lying is okay or revising
   the statement if the plot is still maintained"). The question changes with the tier and
