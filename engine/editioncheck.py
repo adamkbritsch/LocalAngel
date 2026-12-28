@@ -1,0 +1,269 @@
+#!/usr/bin/python3
+"""Checking an edition: the whole film against its source.
+
+NOT A FEATURE, and nothing in the app or the pipeline calls it (user, 2026-12-27, of the debug
+reel: "this isn't a feature, it's just for me and you to bug test expurgate"). It is the check
+that found what the counts and the gates could not: run by hand on Drive on 2026-12-28 it
+showed 479 of 480 frames right and one, the frame after a black screen, to be the hidden
+shot's last frame (a decode that repeated a frame; "Never let ffmpeg keep a clock on a decode
+that is counted in frames"). Until then it lived in a scratch folder. `edgeqc` now holds every
+render to the frames beside each black screen; this still reads everywhere else, and after a
+change to how the picture is made it is run on a whole edition before that change is called
+good.
+
+    /usr/bin/python3 editioncheck.py --map <map.json> --source <source.mkv> \\
+        --edition <edition.mkv> [--quick]
+
+Both files are LOCAL copies (never a path on the NAS: a decode over SMB is hours). An edition
+leaves the engine's disk once it is uploaded, so link or copy it and its source first.
+
+PICTURE. One frame at a time, small and grey, from each file, by frame number (edgeqc's own
+reader). A frame outside every black range must be the source's own frame: identical where
+the stretch was copied, very close where it was encoded again. A frame inside one must be
+dark (black with white writing on it). Looked at: sixteen frames round every black range,
+from two seconds before it to two seconds after, and 160 spread through the film (40 with
+--quick).
+
+SOUND. The middle of every mute, on every speaker of the edition's first sound track, by its
+loudest sample: a second pair of ears beside `muteqc`, which listens to the speakers a mute
+was meant for.
+
+MEASURED 2026-12-28 on the Ally, Pulp Fiction (46 black ranges, 421 mutes): 896 frames in 32
+minutes; 174 identical, 505 encoded again and matching, 217 black, none wrong; the loudest
+sample inside any mute -102.2 dB. A frame encoded again sits 0.1 to 0.3 from its source at
+this size, a leaked one 40.
+
+The planning and the judging are PURE; the reads at the bottom are the only part that runs
+anything."""
+import argparse
+import array
+import math
+import subprocess
+import sys
+import time
+
+import edgeqc
+import timing
+import versions
+
+FFMPEG = versions.FFMPEG
+W, H = edgeqc.W, edgeqc.H
+
+# Frames looked at round a black range, counted from its first frame and from its end (the
+# first frame after it). Two seconds either side: a copy that began a keyframe early showed a
+# second of the hidden scene AFTER its black screen (2026-12-27).
+AROUND_START = (-48, -24, -2, -1, 0, 1)
+AROUND_END = (-1, 0, 1, 2, 5, 12, 23, 24, 48)
+SPREAD = 160
+SPREAD_QUICK = 40
+
+CLOSE = 1.5             # mean difference a re-encode stays far inside (0.1 to 0.3 measured)
+DARK = 40               # a black screen's own pixels, with room for a 10-bit black read small
+MOSTLY_DARK = 0.80      # and its writing: three lines and two of captions left 86% dark
+
+SILENT_DB = -60.0
+FLOOR_DB = -200.0
+PAD_S = 0.12            # inside each end of a mute: a ramp is not a leak
+TIMEOUT = 180
+
+
+def covered(n, spans):
+    """PURE. Whether frame `n` is inside a black range (half-open [start, end))."""
+    return any(int(a) <= n < int(b) for a, b in spans or [])
+
+
+def points(spans, total, quick=False):
+    """PURE. The frames to look at, in film order: round every black range, its middle, and
+    evenly through the film."""
+    total = int(total or 0)
+    if total <= 0:
+        return []
+    out = set()
+    for a, b in spans or []:
+        a, b = int(a), int(b)
+        out.update(a + d for d in AROUND_START)
+        out.update(b + d for d in AROUND_END)
+        out.add((a + b) // 2)
+    step = max(1, total // (SPREAD_QUICK if quick else SPREAD))
+    out.update(range(step // 2, total, step))
+    return sorted(n for n in out if 0 <= n < total)
+
+
+def judge(n, spans, edition, source):
+    """PURE. (kind, why) for frame `n`: "same", "close" or "black" with nothing to say, or
+    "wrong" with the reason. `source` is not needed for a frame inside a black range."""
+    if not edition:
+        return "wrong", "the edition's frame could not be read"
+    if covered(n, spans):
+        e = bytearray(edition)
+        dark = sum(1 for v in e if v < DARK) / float(len(e))
+        if dark < MOSTLY_DARK:
+            return "wrong", ("inside a black range but only %d%% of it is dark"
+                             % int(round(100 * dark)))
+        return "black", ""
+    if not source:
+        return "wrong", "the source's frame could not be read"
+    d = edgeqc.difference(edition, source)
+    if d is None:
+        return "wrong", "the two frames are not the same size"
+    if d == 0:
+        return "same", ""
+    if d < CLOSE:
+        return "close", ""
+    why = "differs from the source's frame by %.1f" % d
+    if spans:
+        a, b = min(spans, key=lambda s: min(abs(n - int(s[0])), abs(n - int(s[1]))))
+        why += " (nearest black range %d-%d)" % (int(a), int(b))
+    return "wrong", why
+
+
+def clock(n, rate):
+    s = int(timing.frames_to_seconds(int(n), rate) or 0)
+    return "%d:%02d:%02d" % (s // 3600, (s % 3600) // 60, s % 60)
+
+
+def window(start, end, pad=PAD_S):
+    """PURE. The stretch of a mute that is listened to: its middle, a ramp's length in from
+    each end, a quarter of it at most. None for a mute with no length."""
+    start, end = float(start), float(end)
+    if end <= start:
+        return None
+    p = min(pad, (end - start) / 4.0)
+    return round(start + p, 3), round(end - p, 3)
+
+
+def build_listen_command(ffmpeg, path, start, end):
+    """PURE. Every speaker of the first sound track between two times, as 32-bit floats."""
+    return [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-ss", "%.3f" % start,
+            "-t", "%.3f" % (end - start), "-i", path, "-map", "0:a:0", "-vn", "-sn",
+            "-acodec", "pcm_f32le", "-f", "f32le", "-"]
+
+
+def peak_db(raw):
+    """PURE. The loudest sample in a run of 32-bit floats, in dB; None when there is none."""
+    raw = raw or b""
+    samples = array.array("f")
+    samples.frombytes(raw[:len(raw) - len(raw) % samples.itemsize])
+    if sys.byteorder != "little":
+        samples.byteswap()
+    if not len(samples):
+        return None
+    peak = max(max(samples), -min(samples))
+    return FLOOR_DB if not peak > 0 else max(FLOOR_DB, 20 * math.log10(peak))
+
+
+def _read(path, n, rate, ffmpeg):
+    got = edgeqc._read(path, n, 1, rate, ffmpeg, TIMEOUT)
+    return got[0] if got else None
+
+
+def _listen(path, start, end, ffmpeg):
+    try:
+        r = subprocess.run(build_listen_command(ffmpeg, path, start, end),
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return peak_db(r.stdout)
+
+
+def _count(n, noun):
+    return "%d %s%s" % (n, noun, "" if n == 1 else "s")
+
+
+def check(source, edition, spans, word_spans, full_spans, rate, total, quick=False,
+          ffmpeg=FFMPEG, read=None, listen=None, say=print):
+    """(ok, report). `spans` are the black ranges in frames (pass2.mask_spans), `word_spans`
+    and `full_spans` the mutes in seconds (pass2.mute_spans). `read(path, n)` and
+    `listen(path, start, end)` are injectable."""
+    read = read or (lambda path, n: _read(path, n, rate, ffmpeg))
+    listen = listen or (lambda path, a, b: _listen(path, a, b, ffmpeg))
+    spans = [(int(a), int(b)) for a, b in spans or []]
+    todo = points(spans, total, quick)
+    say("black ranges: %d (%d frames) | frames to compare: %d"
+        % (len(spans), sum(b - a for a, b in spans), len(todo)))
+    rep = {"same": 0, "close": 0, "black": 0, "wrong": [], "loud": [], "unheard": 0}
+    t0 = time.time()
+    for i, n in enumerate(todo):
+        e = read(edition, n)
+        s = None if (not e or covered(n, spans)) else read(source, n)
+        kind, why = judge(n, spans, e, s)
+        if kind == "wrong":
+            rep["wrong"].append("frame %d (%s): %s" % (n, clock(n, rate), why))
+        else:
+            rep[kind] += 1
+        if i and i % 60 == 0:
+            say("  ...%d of %d, %.0fs" % (i, len(todo), time.time() - t0))
+    rep["picture"] = ("PICTURE: %d identical to the source, %d re-encoded and matching, %d "
+                      "black as planned, %d WRONG (%.0fs)"
+                      % (rep["same"], rep["close"], rep["black"], len(rep["wrong"]),
+                         time.time() - t0))
+    say(rep["picture"])
+    for line in rep["wrong"][:25]:
+        say("   " + line)
+
+    mutes = [("word", a, b) for a, b in word_spans or []] + \
+            [("scene", a, b) for a, b in full_spans or []]
+    if quick:
+        mutes = mutes[::4]
+    worst = None
+    for kind, a, b in mutes:
+        win = window(a, b)
+        db = listen(edition, win[0], win[1]) if win else None
+        if db is None:
+            rep["unheard"] += 1
+            continue
+        worst = db if worst is None else max(worst, db)
+        if db > SILENT_DB:
+            rep["loud"].append("%s mute %.2f-%.2f s: %.1f dB inside" % (kind, a, b, db))
+    rep["word_mutes"] = sum(1 for m in mutes if m[0] == "word")
+    rep["scene_mutes"] = sum(1 for m in mutes if m[0] == "scene")
+    rep["sound"] = ("SOUND: %s and %s listened to on every speaker; loudest inside any of "
+                    "them %s; %d louder than %d dB%s"
+                    % (_count(rep["word_mutes"], "word mute"),
+                       _count(rep["scene_mutes"], "scene mute"),
+                       "nothing" if worst is None else "%.1f dB" % worst, len(rep["loud"]),
+                       SILENT_DB,
+                       "; %d could not be listened to" % rep["unheard"] if rep["unheard"]
+                       else ""))
+    say(rep["sound"])
+    for line in rep["loud"][:20]:
+        say("   " + line)
+    return not (rep["wrong"] or rep["loud"] or rep["unheard"]), rep
+
+
+def from_map(map_path):
+    """What an edition made from this map must be: (spans, word_spans, full_spans, rate,
+    total), or None and the reason."""
+    import pass2
+    import segmap
+    sm, why = segmap.load(map_path)
+    if not sm:
+        return None, why
+    rate = sm["media"]["rate"]
+    stride = int((sm.get("extraction") or {}).get("stride") or 1)
+    spans = pass2.mask_spans(pass2.build_tracks(sm, stride))
+    return (spans, pass2.mute_spans(pass2.approved_mutes(sm), rate),
+            pass2.mute_spans(pass2.full_mute_moments(sm), rate), rate,
+            int(sm["media"]["total_frames"])), ""
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Compare a finished edition with its source.")
+    ap.add_argument("--map", required=True)
+    ap.add_argument("--source", required=True)
+    ap.add_argument("--edition", required=True)
+    ap.add_argument("--quick", action="store_true")
+    a = ap.parse_args(argv)
+    plan, why = from_map(a.map)
+    if not plan:
+        print("edition check failed: %s" % why)
+        return 1
+
+    def say(line):
+        print(line, flush=True)
+    ok, _rep = check(a.source, a.edition, *plan, quick=a.quick, say=say)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

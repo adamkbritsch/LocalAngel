@@ -1,0 +1,214 @@
+"""The whole-film comparison of an edition with its source (engine/editioncheck.py)."""
+import array
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from fractions import Fraction
+
+import editioncheck
+
+RATE = Fraction(24000, 1001)
+W, H = editioncheck.W, editioncheck.H
+
+
+def px(v):
+    return bytes(bytearray([v]) * (W * H))
+
+
+class PointsTests(unittest.TestCase):
+    def test_the_frames_round_every_black_range_and_through_the_film(self):
+        pts = editioncheck.points([(1000, 1200)], 24000)
+        for n in (952, 976, 998, 999, 1000, 1001, 1100, 1199, 1200, 1201, 1202, 1205, 1212,
+                  1223, 1224, 1248):
+            self.assertIn(n, pts)
+        self.assertEqual(pts, sorted(set(pts)))
+        spread = [n for n in pts if n < 900 or n > 1300]
+        self.assertEqual(len(spread), editioncheck.SPREAD - 3)      # 150 frames apart
+        self.assertLess(len(editioncheck.points([(1000, 1200)], 24000, quick=True)), len(pts))
+
+    def test_nothing_outside_the_film(self):
+        pts = editioncheck.points([(0, 10), (110, 120)], 120)
+        self.assertEqual(min(pts), 0)
+        self.assertEqual(max(pts), 119)
+        self.assertEqual(editioncheck.points([], 0), [])
+
+    def test_a_film_with_no_black_screen_is_still_looked_through(self):
+        self.assertEqual(len(editioncheck.points([], 1600)), editioncheck.SPREAD)
+
+
+class JudgeTests(unittest.TestCase):
+    SPANS = [(30, 60)]
+
+    def test_outside_a_black_range_the_frame_is_the_sources_own(self):
+        self.assertEqual(editioncheck.judge(10, self.SPANS, px(90), px(90)), ("same", ""))
+        self.assertEqual(editioncheck.judge(10, self.SPANS, px(90), px(91))[0], "close")
+        kind, why = editioncheck.judge(60, self.SPANS, px(90), px(140))
+        self.assertEqual(kind, "wrong")
+        self.assertIn("differs from the source's frame by 50.0", why)
+        self.assertIn("30-60", why)
+
+    def test_inside_one_it_is_black_and_the_source_is_not_asked(self):
+        self.assertEqual(editioncheck.judge(30, self.SPANS, px(16), None), ("black", ""))
+        self.assertTrue(editioncheck.covered(59, self.SPANS))
+        self.assertFalse(editioncheck.covered(60, self.SPANS))
+        # writing on a black screen: most of it is still dark
+        written = bytearray(px(16))
+        written[:W * H // 10] = bytearray([200]) * (W * H // 10)
+        self.assertEqual(editioncheck.judge(40, self.SPANS, bytes(written), None)[0], "black")
+        kind, why = editioncheck.judge(40, self.SPANS, px(90), None)
+        self.assertEqual(kind, "wrong")
+        self.assertIn("inside a black range but only 0% of it is dark", why)
+
+    def test_a_frame_that_cannot_be_read_is_not_a_pass(self):
+        self.assertEqual(editioncheck.judge(10, self.SPANS, None, px(90)),
+                         ("wrong", "the edition's frame could not be read"))
+        self.assertEqual(editioncheck.judge(10, self.SPANS, px(90), b""),
+                         ("wrong", "the source's frame could not be read"))
+
+
+class SoundTests(unittest.TestCase):
+    def test_the_peak_of_any_speaker(self):
+        self.assertIsNone(editioncheck.peak_db(b""))
+        self.assertEqual(editioncheck.peak_db(array.array("f", [0.0] * 12).tobytes()),
+                         editioncheck.FLOOR_DB)
+        self.assertAlmostEqual(
+            editioncheck.peak_db(array.array("f", [0.0, 0.01, -0.5, 0.25]).tobytes()), -6.02, 2)
+
+    def test_the_middle_of_a_mute_is_what_is_listened_to(self):
+        self.assertEqual(editioncheck.window(10.0, 12.0), (10.12, 11.88))
+        self.assertEqual(editioncheck.window(10.0, 10.2), (10.05, 10.15))
+        self.assertIsNone(editioncheck.window(10.0, 10.0))
+
+    def test_the_listen_command(self):
+        cmd = editioncheck.build_listen_command("/ff", "/e.mkv", 10.12, 11.88)
+        self.assertEqual(cmd[0], "/ff")
+        self.assertEqual(cmd[cmd.index("-ss") + 1], "10.120")
+        self.assertEqual(cmd[cmd.index("-t") + 1], "1.760")
+        self.assertLess(cmd.index("-ss"), cmd.index("-i"))
+        self.assertEqual(cmd[cmd.index("-map") + 1], "0:a:0")
+        self.assertEqual(cmd[-3:], ["-f", "f32le", "-"])
+
+
+class CheckTests(unittest.TestCase):
+    """The whole check with the reads handed in: frame n of the source is the picture n."""
+
+    def _read(self, late=0, black=(30, 60)):
+        def read(path, n):
+            if path == "/source.mkv":
+                return px(40 + n)
+            if black[0] <= n < black[1]:
+                return px(16)
+            return px(40 + n - late)
+        return read
+
+    def _listen(self, loud_at=None):
+        def listen(path, a, b):
+            return -20.0 if loud_at is not None and a <= loud_at < b else -110.0
+        return listen
+
+    def test_a_right_edition(self):
+        said = []
+        ok, rep = editioncheck.check("/source.mkv", "/edition.mkv", [(30, 60)], [(1.0, 1.4)],
+                                     [(2.0, 4.0)], RATE, 120, read=self._read(),
+                                     listen=self._listen(), say=said.append)
+        self.assertTrue(ok, rep)
+        self.assertEqual(rep["wrong"], [])
+        self.assertEqual(rep["loud"], [])
+        self.assertEqual(rep["black"], 30)          # every frame of so short a film is looked at
+        self.assertEqual(rep["same"] + rep["close"], 90)
+        self.assertEqual((rep["word_mutes"], rep["scene_mutes"]), (1, 1))
+        self.assertIn("0 WRONG", rep["picture"])
+        self.assertIn("1 word mute and 1 scene mute", rep["sound"])
+        self.assertEqual(said[-2:], [rep["picture"], rep["sound"]])
+
+    def test_a_picture_a_frame_late_is_named_with_its_time(self):
+        ok, rep = editioncheck.check("/source.mkv", "/edition.mkv", [(30, 60)], [], [], RATE,
+                                     120, read=self._read(late=3), listen=self._listen(),
+                                     say=lambda s: None)
+        self.assertFalse(ok)
+        self.assertEqual(len(rep["wrong"]), 90)
+        self.assertIn("frame 0 (0:00:00)", rep["wrong"][0])
+        self.assertIn("differs from the source's frame by 3.0", rep["wrong"][0])
+
+    def test_a_black_screen_that_ends_early_is_wrong(self):
+        ok, rep = editioncheck.check("/source.mkv", "/edition.mkv", [(30, 60)], [], [], RATE,
+                                     120, read=self._read(black=(30, 59)),
+                                     listen=self._listen(), say=lambda s: None)
+        self.assertFalse(ok)
+        self.assertEqual(len(rep["wrong"]), 1)
+        self.assertIn("frame 59", rep["wrong"][0])
+        self.assertIn("inside a black range", rep["wrong"][0])
+
+    def test_a_mute_that_can_be_heard_is_wrong(self):
+        ok, rep = editioncheck.check("/source.mkv", "/edition.mkv", [], [(1.0, 1.4)],
+                                     [(2.0, 4.0)], RATE, 120, read=self._read(black=(0, 0)),
+                                     listen=self._listen(loud_at=3.0), say=lambda s: None)
+        self.assertFalse(ok)
+        self.assertEqual(len(rep["loud"]), 1)
+        self.assertIn("scene mute 2.00-4.00 s: -20.0 dB", rep["loud"][0])
+        self.assertIn("1 louder than -60 dB", rep["sound"])
+
+    def test_a_mute_that_could_not_be_listened_to_is_said(self):
+        ok, rep = editioncheck.check("/source.mkv", "/edition.mkv", [], [(1.0, 1.4)], [], RATE,
+                                     120, read=self._read(black=(0, 0)),
+                                     listen=lambda p, a, b: None, say=lambda s: None)
+        self.assertFalse(ok)
+        self.assertIn("1 could not be listened to", rep["sound"])
+
+
+class OnRealFfmpeg(unittest.TestCase):
+    """This machine's ffmpeg on a small film: an edition that is right, one whose black screen
+    ends a frame early and one whose mute was never made."""
+
+    def setUp(self):
+        import versions
+        if not (versions.FFMPEG and os.path.exists(versions.FFMPEG)):
+            self.skipTest("needs ffmpeg")
+        self.ff = versions.FFMPEG
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+
+    def _make(self, name, luma, sound="anull"):
+        path = os.path.join(self.d, name)
+        r = subprocess.run([self.ff, "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i",
+                            "color=c=gray:size=320x180:rate=24000/1001,format=gray,"
+                            "geq=lum='%s'" % luma,
+                            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+                            "-frames:v", "120", "-shortest", "-pix_fmt", "yuv420p10le",
+                            "-af", sound, "-c:v", "ffv1", "-c:a", "pcm_s16le", path],
+                           capture_output=True)
+        if r.returncode != 0:
+            self.skipTest("this ffmpeg cannot write the test film")
+        return path
+
+    def test_right_then_a_frame_short_then_never_muted(self):
+        shot = "40+40*floor(N/30)+X/8"
+        quiet = "volume=enable='between(t,2,3)':volume=0"
+        src = self._make("source.mkv", shot)
+        good = self._make("good.mkv", "if(between(N,30,59),16,%s)" % shot, quiet)
+        short = self._make("short.mkv", "if(between(N,30,58),16,%s)" % shot, quiet)
+        heard = self._make("heard.mkv", "if(between(N,30,59),16,%s)" % shot)
+        args = ([(30, 60)], [], [(2.0, 3.0)], RATE, 120)
+        quiet_say = lambda s: None
+        ok, rep = editioncheck.check(src, good, *args, quick=True, ffmpeg=self.ff,
+                                     say=quiet_say)
+        self.assertTrue(ok, rep)
+        self.assertEqual((len(rep["wrong"]), rep["scene_mutes"]), (0, 1))
+        self.assertGreaterEqual(rep["black"], 10)
+        self.assertGreaterEqual(rep["same"] + rep["close"], 30)
+        # the picture alone
+        ok, rep = editioncheck.check(src, short, *args, quick=True, ffmpeg=self.ff,
+                                     listen=lambda p, a, b: -120.0, say=quiet_say)
+        self.assertFalse(ok)
+        self.assertEqual(len(rep["wrong"]), 1)
+        self.assertIn("frame 59", rep["wrong"][0])
+        # the sound alone
+        ok, rep = editioncheck.check(src, heard, [], [], [(2.0, 3.0)], RATE, 120, quick=True,
+                                     ffmpeg=self.ff, read=lambda p, n: px(50), say=quiet_say)
+        self.assertFalse(ok)
+        self.assertEqual((len(rep["wrong"]), len(rep["loud"])), (0, 1))
+
+if __name__ == "__main__":
+    unittest.main()

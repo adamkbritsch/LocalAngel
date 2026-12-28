@@ -507,6 +507,23 @@ either track. A fault seen in a reel can be the reel's own: check which file has
 Drive's is 17 minutes. It goes up beside the edition by hand (Magnet), named `{edition-Filtered
 <tier> debug reel ...}` so Plex lists it as its own item.
 
+## Checking an edition: the whole film against its source (engine/editioncheck.py)
+
+Not a feature either, and not called by anything. `/usr/bin/python3 engine/editioncheck.py
+--map <map> --source <source.mkv> --edition <edition.mkv> [--quick]` reads frames from both
+files by frame number, small and grey (the edge gate's reader): sixteen round every black
+range, from two seconds before to two seconds after, and 160 through the film. Outside a
+black range the frame must be the source's own (identical where copied, under 1.5 apart where
+encoded again); inside one it must be dark. Then it listens to the middle of every mute on
+every speaker. It is the check that found the repeated frame on 2026-12-28 (479 of 480 right)
+and lived in a scratch folder until that evening. MEASURED on the Ally, Pulp Fiction: 896
+frames and 421 mutes in 32 minutes, nothing wrong.
+- **Both files must be on the engine's own disk, and the engine deletes both**: the download
+  when its pass ends, the edition once its upload is verified. Hard-link them somewhere else
+  while the render runs (`ln`, no bytes copied) and remove the links afterwards: with them a
+  46 GB film leaves too little room for the next one's four-times-its-size check.
+- Run it after any change to how the picture or the sound is made, before calling it good.
+
 ## Hard rules (do NOT)
 
 - **Never depend on Visionary.** Expurgate must work completely on a Mac where Visionary is not
@@ -588,7 +605,8 @@ Drive's is 17 minutes. It goes up beside the edition by hand (Magnet), named `{e
   one-frame slip caught at 13 of the 38 (2 by the first rule alone: black screens seldom end
   on a cut). A source that cannot be read refuses nothing and is said in the report. A slip
   in a shot nothing moves in cannot be seen by it, or by a viewer. After a change to how the
-  picture is made, still compare a whole edition with its source before calling it good.
+  picture is made, still compare a whole edition with its source before calling it good
+  (`engine/editioncheck.py`).
   **And the black side of each edge is held to black** (`edgeqc.inside`, 2026-12-28): a
   black screen that began a frame late or ended one early shows a frame of its scene with
   every frame OUTSIDE it right, and the mask gate reads the ends of eight black screens at
