@@ -299,19 +299,48 @@ def _worklist_view():
             "last_error": sup.last_error if sup else None}
 
 
+# The maps as last read, by path: (what the file was then, the map). See _maps.
+_MAP_CACHE = {}
+_MAP_LOCK = threading.Lock()
+
+
 def _maps():
-    """Every segment map on disk, newest first. Cheap enough to poll: a handful of small JSONs."""
-    out = []
+    """Every segment map on disk, in name order. READ-ONLY to its callers: the same object is
+    handed out again until the file changes.
+
+    A MAP IS READ FROM DISK ONCE, and again only when its file changes (2026-12-28). This used
+    to parse every map on every call ("a handful of small JSONs"), and one poll calls it
+    twice. MEASURED on the Ally with two films: 11 MB of JSON parsed twice a request, 0.2 s
+    of the engine's processor forty times a minute for as long as a front was open, on the
+    machine that is rendering, and more with every film. Every writer REPLACES the file
+    (segmap.save writes x.part, then os.replace), so its inode, size and time tell a new map
+    from the one already held. The lock makes a second poll wait for a parse, not repeat it."""
     try:
         names = os.listdir(MAPS_DIR)
     except OSError:
-        return out
-    for n in sorted(names):
-        if not n.endswith(".json"):
-            continue
-        doc, why = segmap.load(os.path.join(MAPS_DIR, n))
-        if doc:
-            out.append(doc)
+        return []
+    out, kept = [], {}
+    with _MAP_LOCK:
+        for n in sorted(names):
+            if not n.endswith(".json"):
+                continue
+            path = os.path.join(MAPS_DIR, n)
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            was = (st.st_ino, st.st_size, st.st_mtime_ns)
+            held = _MAP_CACHE.get(path)
+            if held is not None and held[0] == was:
+                doc = held[1]
+            else:
+                doc, _why = segmap.load(path)
+            kept[path] = (was, doc)
+            if doc:
+                out.append(doc)
+        # Only what is on disk now is kept: a removed film's map does not stay in memory.
+        _MAP_CACHE.clear()
+        _MAP_CACHE.update(kept)
     return out
 
 
@@ -907,8 +936,32 @@ def status_line(automation, rows):
     return "Idle. Nothing queued."
 
 
-def build_state(selected=None):
-    """PURE-ish. The whole /api/state payload.
+# What only the review screens read (a film's every moment with its boxes, VidAngel's whole
+# list, coverage, calibration). The app has had no review since 2026-12-27 and decodes none of
+# it, yet it was built and sent on every poll: MEASURED 2026-12-28, 600 KB of a 606 KB answer.
+REVIEW_KEYS = ("moments", "coverage", "labels_present", "calibration", "adjudication",
+               "undo_depth", "vidangel", "proxy")
+
+
+def state_answer(path):
+    """What GET /api/state answers. The routine answer is the queue, the runner and the
+    settings: what the app draws, a few KB. `?full=1` adds REVIEW_KEYS for the selected film,
+    for a tool that still wants them."""
+    query = path.split("?", 1)[1] if "?" in path else ""
+    state = build_state(full="full=1" in query.split("&"))
+    # `worklist`, NOT `queue`. build_state already publishes `queue` as the array of films
+    # that have a segment map, and the app decodes it as an array — overwriting it with the
+    # work list's object broke the decode outright rather than degrading, which is the one
+    # mercy here (caught before it shipped, 2026-09-23). The two are genuinely different
+    # things: `queue` is what has been scanned, `worklist` is what Adam picked.
+    state["worklist"] = _worklist_view()
+    state["events"] = _SUP["events"][-25:]
+    return state
+
+
+def build_state(selected=None, full=True):
+    """PURE-ish. The whole /api/state payload (`full=False`: without REVIEW_KEYS, which is
+    what the poll gets; see state_answer).
 
     THE QUEUE IS THE WORKLIST, not the set of segment maps, and getting that backwards made the
     "add a film" control appear to do nothing. A film has no map until Pass 1 has scanned it, so a
@@ -965,7 +1018,7 @@ def build_state(selected=None):
         sel = rows[0].get("fingerprint")
     moments = []
     for f in films:
-        if f.get("fingerprint") == sel:
+        if full and f.get("fingerprint") == sel:
             moments = [_with_mask_boxes(m, f) for m in (f.get("moments") or [])]
             break
     sm = None
@@ -1017,7 +1070,7 @@ def build_state(selected=None):
                          and (by_fp.get(i.get("fingerprint")) or {}).get("state")
                          in (None, "unscanned", "pass1_queued")),
     }
-    return {
+    state = {
         "status": "idle" if not rows else "ready",
         "status_line": status_line(automation, rows),
         # Settings, validated (a hand-edited wrong type must never reach the app's decoder), and what
@@ -1032,6 +1085,13 @@ def build_state(selected=None):
         "queue": rows,
         "max_queue": versions.MAX_QUEUE,
         "selected": sel,
+        # Remote reachability (2026-12-26): LAN/Tailscale URLs, port and token, so an app configured
+        # to talk to this engine over a non-loopback link can learn all three from a first poll.
+        "remote": remote_view(),
+    }
+    if not full:
+        return state
+    state.update({
         "moments": moments,
         "coverage": _coverage_view(sm),
         "labels_present": sorted({m.get("label") for m in moments if m.get("label")}),
@@ -1043,10 +1103,8 @@ def build_state(selected=None):
         # films and films scanned with --no-vidangel — the UI must treat missing as "not joined".
         "vidangel": (sm or {}).get("vidangel"),
         "proxy": _proxy_view(sm),
-        # Remote reachability (2026-12-26): LAN/Tailscale URLs, port and token, so an app configured
-        # to talk to this engine over a non-loopback link can learn all three from a first poll.
-        "remote": remote_view(),
-    }
+    })
+    return state
 
 
 def _adjudication_view(moments):
@@ -1597,15 +1655,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "unauthorized"}, 403)
             return
         if self.path.startswith("/api/state"):
-            state = build_state()
-            # `worklist`, NOT `queue`. build_state already publishes `queue` as the array of films
-            # that have a segment map, and the app decodes it as an array — overwriting it with the
-            # work list's object broke the decode outright rather than degrading, which is the one
-            # mercy here (caught before it shipped, 2026-09-23). The two are genuinely different
-            # things: `queue` is what has been scanned, `worklist` is what Adam picked.
-            state["worklist"] = _worklist_view()
-            state["events"] = _SUP["events"][-25:]
-            self._json(state)
+            self._json(state_answer(self.path))
         elif self.path.startswith("/api/settings"):
             self._json({"settings": settings_mod.get_settings(settings_path()),
                         "defaults": settings_mod.DEFAULT_SETTINGS})

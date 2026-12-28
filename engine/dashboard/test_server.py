@@ -61,6 +61,71 @@ class _Maps(unittest.TestCase):
         shutil.rmtree(self.d, ignore_errors=True)
 
 
+class TestPollCost(_Maps):
+    """The state is asked for forty times a minute by every front that is open. MEASURED
+    2026-12-28 on the Ally, the backend, with two films: 0.2 s of the engine's processor a
+    request (11 MB of maps parsed from disk, twice) and 600 KB sent, 99% of it for review
+    screens the app has not had since 2026-12-27."""
+
+    def _counting(self):
+        calls, real = [], segmap.load
+
+        def load(path, *a, **k):
+            calls.append(os.path.basename(path))
+            return real(path, *a, **k)
+        return calls, mock.patch.object(server.segmap, "load", load)
+
+    def test_a_map_is_read_from_disk_once_until_its_file_changes(self):
+        calls, patched = self._counting()
+        with patched:
+            server.build_state()
+            server._worklist_view()
+            server.state_answer("/api/state")
+            self.assertEqual(calls, ["fp1.json"])
+            self.sm["state_detail"] = "changed on disk"
+            segmap.save(self.sm, segmap.map_path(self.d, "fp1"))
+            self.assertEqual(server.build_state()["queue"][0]["state_detail"], "changed on disk")
+            self.assertEqual(calls, ["fp1.json", "fp1.json"])
+            server.build_state()
+            self.assertEqual(len(calls), 2)
+            os.remove(segmap.map_path(self.d, "fp1"))
+            self.assertEqual(server.build_state()["queue"], [])
+
+    def test_a_second_film_costs_one_read_and_the_first_none(self):
+        calls, patched = self._counting()
+        with patched:
+            server.build_state()
+            other = segmap.new_map("fp2", "B Film.mkv", 100.0, "24000/1001", 3840, 2160)
+            segmap.save(other, segmap.map_path(self.d, "fp2"))
+            names = [r["fingerprint"] for r in server.build_state()["queue"]]
+            self.assertEqual(sorted(names), ["fp1", "fp2"])
+            self.assertEqual(calls, ["fp1.json", "fp2.json"])
+
+    REVIEW_ERA = ("moments", "coverage", "labels_present", "calibration", "adjudication",
+                  "undo_depth", "vidangel", "proxy")
+
+    def test_the_routine_answer_carries_nothing_for_the_review_screens(self):
+        st = server.state_answer("/api/state")
+        for key in self.REVIEW_ERA:
+            self.assertNotIn(key, st)
+        # everything the app's StateDTO reads, and what the deploy script and Visionary ask
+        for key in ("status", "status_line", "settings", "plex", "visionary", "renames",
+                    "automation", "queue", "max_queue", "selected", "remote", "worklist",
+                    "events"):
+            self.assertIn(key, st)
+        self.assertEqual(st["queue"][0]["fingerprint"], "fp1")
+        self.assertLess(len(json.dumps(st)), 6000)
+
+    def test_the_whole_of_it_is_still_there_for_whoever_asks(self):
+        st = server.state_answer("/api/state?full=1")
+        for key in self.REVIEW_ERA:
+            self.assertIn(key, st)
+        self.assertEqual(len(st["moments"]), 4)
+        self.assertIn("worklist", st)
+        # and for the code that builds it directly
+        self.assertEqual(len(server.build_state()["moments"]), 4)
+
+
 class TestState(_Maps):
     def test_lists_the_queue_with_bucket_counts(self):
         st = server.build_state()

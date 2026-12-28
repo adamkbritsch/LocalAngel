@@ -669,6 +669,14 @@ frames and 421 mutes in 32 minutes, nothing wrong.
   engine in the bundle, none started. Bare `swiftc`, no Xcode project. Window is a fixed 1280x800: a sidebar of films beside the selected film's
   page (title, Start, filters, then its progress).
 - Server on **:8766** (Visionary owns 8765). UI polls `GET /api/state` every 1.5 s.
+  **That answer is the queue, the runner and the settings, a few KB, and it reads no map
+  that has not changed** (2026-12-28). MEASURED on the Ally with two films before that: every
+  poll parsed 11 MB of maps from disk twice (0.2 s of the engine's processor, forty times a
+  minute, on the machine that renders) and sent 600 KB, 99% of it a film's every moment for
+  review screens the app no longer has. `dashboard/server._maps` now keeps a map until its
+  file's inode, size or time changes (every writer replaces the file), so whatever it hands
+  out is READ-ONLY; `?full=1` adds the review-era keys (`server.REVIEW_KEYS`) for a tool that
+  wants them. Anything new on the poll path: time it with real maps first.
 
 ## Working on the code
 
