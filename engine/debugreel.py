@@ -14,6 +14,19 @@ line over its first seconds) with what it is and where it sits in the film.
 IT READS THE FINISHED EDITION, never the source: what is checked is what shipped. Nothing is
 cut from an edition (frame count never changes), so the map's frame numbers are the edition's.
 
+EVERY JUMP IS ANNOUNCED ON THE PICTURE. The first reel (Drive, 2026-12-27) went from one clip
+straight to the next, and its only labels were a subtitle track Plex did not show. Watching it,
+the user reported the EDITION as broken: "it looks like it is skipping things, not blacking
+things out, it should black out things, never skip things". The edition skipped nothing (its
+frame count was the original's, 144,683); the reel did, silently. So each clip now opens with a
+card burned into the picture: that this is a debug reel and not the edition, how much unchanged
+film the reel has just left out, and what the clip is about to show. The card is drawn by the
+caption worker (never ffmpeg) and composed by framepipe, like a black screen's caption.
+
+CHAPTER AND LABEL TIMES ARE MEASURED, NOT SUMMED. The first reel added up each clip's length
+and drifted a frame a join (its sound is cut in 32 ms blocks): the last label was 1.08 s early.
+The clips are joined first and the place of every card is read back from the joined file.
+
 EVERY black screen is in it, whole. Of the muted words only SOME (the request's own word), and
 the choice is made by KIND rather than by chance: a word that was heard, one found on a second
 listen, one only read in the subtitles, one muted as a six-second stretch because nobody could
@@ -42,6 +55,12 @@ SCENE_PAD_S = 5.0      # long enough to see the picture before it goes and after
 WORD_PAD_S = 4.0       # a line of dialogue either side of the word
 PER_KIND = 3           # first, middle and last of each kind of mute
 LABEL_S = 4.0          # how long a clip's label stays up; never past the clip's lead-in
+REEL_WIDTH = 1920
+CARD_S = 3.5           # a card's shortest stay: three lines read aloud
+CARD_MORE_S = 1.0      # and this much longer for each moment it names past the first
+CARD_MAX_S = 8.0
+CARD_MEMBERS = 5       # moments named on one card; the rest are counted
+CARD_FONT = 0.036      # of the reel's height: read from a sofa, and a card has the room
 KINDS = ("stretch", "read", "second listen", "listed", "heard")
 
 WHY = {
@@ -189,28 +208,108 @@ def chapter_name(clip, rate):
     return first if not more else "%s  (+%d more)" % (first, more)
 
 
-def chapters_text(reel_clips, durations, rate):
-    """PURE. mkvmerge's simple chapter file. `durations` are the clips' real lengths in the
-    reel, in seconds, as measured after encoding (audio is cut in 32 ms blocks, so a sum of
-    planned lengths would drift)."""
-    lines, t = [], 0.0
-    for i, (c, d) in enumerate(zip(reel_clips, durations), 1):
-        lines.append("CHAPTER%02d=%s" % (i, _stamp(t, ".")))
+def chapters_text(reel_clips, reel_marks, rate):
+    """PURE. mkvmerge's simple chapter file. A chapter starts on its clip's CARD, at the time
+    measured in the joined reel (`marks`)."""
+    lines = []
+    for i, (c, m) in enumerate(zip(reel_clips, reel_marks), 1):
+        lines.append("CHAPTER%02d=%s" % (i, _stamp(m[0], ".")))
         lines.append("CHAPTER%02dNAME=%s" % (i, chapter_name(c, rate)))
-        t += d
     return "\n".join(lines) + ("\n" if lines else "")
 
 
-def srt_text(reel_clips, durations, rate, label_s=LABEL_S):
-    """PURE. A label over each clip's first seconds: every moment in the clip, one per line.
-    It ends before the padding does, so it is never over a black screen's own caption."""
-    out, t = [], 0.0
-    for i, (c, d) in enumerate(zip(reel_clips, durations), 1):
-        end = t + max(0.5, min(label_s, d - 0.5))
-        body = ["%d of %d" % (i, len(reel_clips))] + [describe(m, rate) for m in c["members"]]
-        out.append("%d\n%s --> %s\n%s\n" % (i, _stamp(t, ","), _stamp(end, ","), "\n".join(body)))
-        t += d
+def srt_text(reel_clips, reel_marks, rate, label_s=LABEL_S):
+    """PURE. A label over each clip's first seconds of FILM (after its card): every moment in
+    the clip, one per line. It ends before the padding does, so it is never over a black
+    screen's own caption."""
+    out = []
+    for i, (c, m) in enumerate(zip(reel_clips, reel_marks), 1):
+        start, length = m[1], m[2] - m[1]
+        end = start + max(0.5, min(label_s, length - 0.5))
+        body = ["%d of %d" % (i, len(reel_clips))] + [describe(x, rate) for x in c["members"]]
+        out.append("%d\n%s --> %s\n%s\n" % (i, _stamp(start, ","), _stamp(end, ","), "\n".join(body)))
     return "\n".join(out)
+
+
+# ---- pure: the card before each clip ---------------------------------------------------------
+
+def reel_size(width, height):
+    """PURE. The reel's picture: REEL_WIDTH wide, the edition's shape, an even height."""
+    w, h = int(width or 0), int(height or 0)
+    if w <= 0 or h <= 0:
+        return (REEL_WIDTH, 1080)
+    return (REEL_WIDTH, max(2, int(round(h * REEL_WIDTH / float(w) / 2.0)) * 2))
+
+
+def gap_words(seconds):
+    """PURE. A length of film in words: "42 s", "11 min 42 s", "1 h 3 min"."""
+    s = int(round(max(0.0, seconds)))
+    if s < 60:
+        return "%d s" % s
+    if s < 3600:
+        return "%d min %d s" % (s // 60, s % 60) if s % 60 else "%d min" % (s // 60)
+    return "%d h %d min" % (s // 3600, s % 3600 // 60)
+
+
+def card_lines(i, reel_clips, rate):
+    """PURE. What the card before clip `i` says, top to bottom."""
+    num, den = _rate(rate)
+    c = reel_clips[i]
+    at = clock(c["start_frame"] * den / float(num))
+    lines = ["Debug reel, not the edition  \u2014  clip %d of %d" % (i + 1, len(reel_clips)),
+             "Only the changed moments are in this reel. The edition plays every frame of the film."]
+    if i == 0:
+        lines.append("This clip starts at %s in the film" % at)
+    else:
+        skipped = (c["start_frame"] - reel_clips[i - 1]["end_frame"]) * den / float(num)
+        lines.append("The reel now leaves out %s of unchanged film and resumes at %s"
+                     % (gap_words(skipped), at))
+    members = c.get("members") or []
+    lines += [describe(m, rate) for m in members[:CARD_MEMBERS]]
+    if len(members) > CARD_MEMBERS:
+        lines.append("and %d more in this clip" % (len(members) - CARD_MEMBERS))
+    return lines
+
+
+def card_frames(clip, rate):
+    """PURE. How many frames a clip's card stays up."""
+    num, den = _rate(rate)
+    named = min(CARD_MEMBERS, len(clip.get("members") or []))
+    seconds = min(CARD_MAX_S, CARD_S + CARD_MORE_S * max(0, named - 1))
+    return max(1, int(round(seconds * num / float(den))))
+
+
+def card_layout(lines, drawn, size):
+    """PURE. [(text, x, y)]: the lines centred as a block on a (w, h) picture, a wider gap
+    under the two lines that say what the reel is. `drawn` is {text: (w, h, font size)}; a
+    line that was not drawn is left out."""
+    w, h = size
+    rows = [(t, drawn[t]) for t in lines if t in (drawn or {})]
+    if not rows:
+        return []
+    gaps = [int(round(d[2] * (1.2 if k == 1 else 0.45))) for k, (_t, d) in enumerate(rows)]
+    total = sum(d[1] for _t, d in rows) + sum(gaps[:-1])
+    y, out = max(0, (h - total) // 2), []
+    for (t, d), gap in zip(rows, gaps):
+        out.append((t, max(0, (w - int(d[0])) // 2), y))
+        y += int(d[1]) + gap
+    return out
+
+
+def marks(counts, times):
+    """PURE. [(card_start, clip_start, clip_end)] in the reel's own seconds, from what was
+    MEASURED: `counts` is each part's (card frames, clip frames), `times` the joined reel's
+    frame times in order. None when the reel does not hold exactly the frames planned."""
+    if sum(a + b for a, b in counts) != len(times) or not times:
+        return None
+    step = (times[-1] - times[0]) / float(len(times) - 1) if len(times) > 1 else 0.0
+    out, n = [], 0
+    for card, clip in counts:
+        last = n + card + clip
+        out.append((times[n], times[n + card],
+                    times[last] if last < len(times) else times[-1] + step))
+        n = last
+    return out
 
 
 def summary(reel_clips, rate):
@@ -219,7 +318,8 @@ def summary(reel_clips, rate):
     members = [m for c in reel_clips for m in c["members"]]
     black = sum(1 for m in members if m.get("decision") in SCENE_DECISIONS)
     frames = sum(c["end_frame"] - c["start_frame"] for c in reel_clips)
-    return "%d clip(s): %d black screen(s) and %d muted word(s), %s long" % (
+    frames += sum(card_frames(c, rate) for c in reel_clips)
+    return "%d clip(s): %d black screen(s) and %d muted word(s), %s long with its cards" % (
         len(reel_clips), black, len(members) - black, clock(frames * den / float(num)))
 
 
@@ -239,33 +339,125 @@ def video_args(encoder, pq):
             "-x265-params", x265] + colour
 
 
-def build_clip_command(edition, clip, rate, out, encoder, pq, ffmpeg=None, language=None):
+def sound_layout(channels, layout=None):
+    """PURE. The layout the reel's sound is made in: the edition's own up to 5.1, which is as
+    wide as the E-AC3 encoder goes."""
+    n = int(channels or 0)
+    if n >= 6:
+        return "5.1"
+    if layout and n and layout != "unknown":
+        return layout
+    return {1: "mono", 2: "stereo", 3: "2.1", 4: "quad", 5: "5.0"}.get(n, "stereo")
+
+
+# What a PQ picture is, said ON the frames. The card is raw video and says nothing about its
+# colour; joined to the clip, the stream took the card's silence, and the first carded reel came
+# out of VideoToolbox with no transfer and no primaries: an HDR picture a player would show as
+# SDR (live-caught 2026-12-27; the encoder's own -color_trc did not overrule the frames).
+PQ_PARAMS = "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv"
+
+
+def clip_filter(size, clip_frames, card_frames=0, sound=None, rate=None, pq=False):
+    """PURE. The filter graph for one part: the card held for `card_frames`, then the clip, as
+    ONE stream with exact frame counts. Inputs: 0 the card (one raw frame), 1 the edition,
+    2 silence. `sound` is {"layout", "rate"} or None for an edition with no sound. `pq` marks
+    the joined picture as the HDR it is (PQ_PARAMS); it changes no pixel."""
+    w, h = size
+    num, den = _rate(rate)
+    v = ("[0:v]loop=loop=-1:size=1:start=0,trim=end_frame=%d,setpts=PTS-STARTPTS[kv];"
+         "[1:v:0]scale=%d:%d:flags=bicubic,format=yuv420p10le,trim=end_frame=%d,"
+         "setpts=PTS-STARTPTS[cv];[kv][cv]concat=n=2:v=1:a=0%s[v]"
+         % (card_frames, w, h, clip_frames, ("," + PQ_PARAMS) if pq else ""))
+    if not sound:
+        return v
+    hz = int(sound["rate"])
+    fmt = "aformat=sample_fmts=fltp:sample_rates=%d:channel_layouts=%s" % (hz, sound["layout"])
+    # Sound is cut to whole samples that end AT OR BEFORE the picture does: a part whose sound
+    # outlasts its picture pushes the next part's picture late.
+    return v + (";[2:a]%s,atrim=end_sample=%d,asetpts=PTS-STARTPTS[ka];"
+                "[1:a:0]%s,atrim=end_sample=%d,asetpts=PTS-STARTPTS[ca];"
+                "[ka][ca]concat=n=2:v=0:a=1[a]"
+                % (fmt, card_frames * den * hz // num, fmt, clip_frames * den * hz // num))
+
+
+def build_clip_command(edition, clip, rate, out, encoder, pq, ffmpeg=None, language=None,
+                       size=None, card=None, sound=None):
     """PURE. One clip of the edition, re-encoded so it starts and ends on the exact frame.
     `language` is the edition's own tag for its sound: a re-encoded track carries none, and the
-    first reel's only sound was "Unknown" in Plex (2026-12-27)."""
+    first reel's only sound was "Unknown" in Plex (2026-12-27).
+
+    With `card` ({"path": one raw 10-bit frame of `size`, "frames": n}) the part opens with
+    that card. `sound` is {"layout", "rate"}, or None for an edition with no sound."""
     num, den = _rate(rate)
     a, b = clip["start_frame"], clip["end_frame"]
+    w, h = size or (REEL_WIDTH, -2)
     cmd = [ffmpeg or FFMPEG, "-v", "error", "-nostdin", "-y"]
+    if card:
+        cmd += ["-f", "rawvideo", "-pix_fmt", "yuv420p10le", "-s", "%dx%d" % (w, h),
+                "-framerate", "%d/%d" % (num, den), "-i", card["path"]]
     ss = timing.seek_seconds(a, rate)
     if ss is not None:
         cmd += ["-ss", "%.6f" % ss]
-    cmd += ["-i", edition, "-t", "%.6f" % ((b - a) * den / float(num)),
-            "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-map_chapters", "-1", "-map_metadata", "-1",
-            "-vf", "scale=1920:-2:flags=bicubic"]
+    # One frame of slack on the read: the graph counts frames, and a read that stops a hair
+    # early on a rounded -t would leave the clip a frame short.
+    cmd += ["-t", "%.6f" % ((b - a + (1 if card else 0)) * den / float(num)), "-i", edition]
+    if card:
+        if sound:
+            cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=%s:sample_rate=%d"
+                    % (sound["layout"], int(sound["rate"]))]
+        cmd += ["-filter_complex", clip_filter((w, h), b - a, card["frames"], sound, rate, pq),
+                "-map", "[v]"] + (["-map", "[a]"] if sound else [])
+        cmd += ["-sn", "-map_chapters", "-1", "-map_metadata", "-1"]
+    else:
+        cmd += ["-map", "0:v:0", "-map", "0:a:0?", "-sn", "-map_chapters", "-1",
+                "-map_metadata", "-1", "-vf", "scale=%d:%d:flags=bicubic" % (w, h)]
     cmd += video_args(encoder, pq)
-    cmd += ["-c:a", "eac3", "-b:a", "640k"]
-    if language and language not in ("und", "unknown"):
-        cmd += ["-metadata:s:a:0", "language=%s" % language]
+    if sound or not card:
+        cmd += ["-c:a", "eac3", "-b:a", "640k"]
+        if language and language not in ("und", "unknown"):
+            cmd += ["-metadata:s:a:0", "language=%s" % language]
     return cmd + [out]
 
 
-def build_join_command(parts, chapters, labels, out, mkvmerge=None):
-    """PURE. The clips end to end, with their chapters and the label track."""
-    cmd = [mkvmerge or MKVMERGE, "-q", "-o", out, "--title", "Debug reel", "--chapters", chapters]
+def build_join_command(parts, out, mkvmerge=None):
+    """PURE. The parts end to end. Chapters and labels go on afterwards (build_finish_command):
+    where each part lands is read from this file, not predicted."""
+    cmd = [mkvmerge or MKVMERGE, "-q", "-o", out]
     for i, p in enumerate(parts):
         cmd += ([] if i == 0 else ["+"]) + [p]
-    return cmd + ["--language", "0:eng", "--track-name", "0:Debug labels",
-                  "--default-track-flag", "0:yes", labels]
+    return cmd
+
+
+def build_finish_command(joined, chapters, labels, out, mkvmerge=None):
+    """PURE. The joined reel with its chapters and the label track."""
+    return [mkvmerge or MKVMERGE, "-q", "-o", out, "--title", "Debug reel", "--chapters", chapters,
+            joined, "--language", "0:eng", "--track-name", "0:Debug labels",
+            "--default-track-flag", "0:yes", labels]
+
+
+def colour_verdict(pq, stream):
+    """PURE. None when the reel's picture says what the edition's is, else why not. An HDR
+    reel with no transfer tag plays as SDR: every count right and the file still wrong."""
+    if not pq:
+        return None
+    got = (stream or {}).get("color_transfer"), (stream or {}).get("color_primaries")
+    if got != ("smpte2084", "bt2020"):
+        return "the reel's picture is not marked HDR (transfer %s, primaries %s)" % got
+    return None
+
+
+def build_times_command(path, ffprobe=None):
+    """PURE. Every picture packet's time stamp, as whole ticks plus the tick length."""
+    return [ffprobe or FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries",
+            "stream=time_base:packet=pts", "-of", "json", path]
+
+
+def frame_times(doc):
+    """PURE. The reel's frame times in seconds, in display order, from ffprobe's answer."""
+    from fractions import Fraction
+    tb = Fraction(((doc.get("streams") or [{}])[0].get("time_base") or "1/1000").replace(":", "/"))
+    ticks = sorted(int(p["pts"]) for p in doc.get("packets") or [] if p.get("pts") is not None)
+    return [float(t * tb) for t in ticks]
 
 
 def _probe(path, entries, stream=None):
@@ -276,46 +468,97 @@ def _probe(path, entries, stream=None):
     return json.loads(subprocess.run(cmd, capture_output=True, text=True, timeout=120).stdout or "{}")
 
 
+def _run_json(cmd, timeout=600):
+    return json.loads(subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout
+                      or "{}")
+
+
+def make_cards(plan, rate, size, transfer, work, say=print):
+    """[{"path", "frames"}] for each clip: its card as one raw 10-bit frame on disk. The text is
+    drawn by the caption worker and laid in at caption brightness; a card that cannot be drawn
+    is plain black (it still marks the jump) and the reason is said once."""
+    import deps  # noqa: F401 — numpy, from the engine's own site-packages
+    import framepipe
+    import pass2
+    lines = [card_lines(i, plan, rate) for i in range(len(plan))]
+    texts = dict(("t%05d" % k, t) for k, t in enumerate(sorted(set(t for ls in lines for t in ls))))
+    drawn, why = pass2.draw_captions(texts, (size[0], size[1], 0, 0), os.path.join(work, "cards"),
+                                     size=max(18, int(round(size[1] * CARD_FONT))))
+    if why:
+        say("  cards: %s" % why)
+    level = framepipe.text_level(transfer)
+    sizes = dict((t, (v[0], v[1], v[3])) for t, v in drawn.items())
+    out = []
+    for i, (c, ls) in enumerate(zip(plan, lines), 1):
+        path = os.path.join(work, "card%03d.yuv" % i)
+        placed = [(drawn[t][0], drawn[t][1], drawn[t][2], x, y)
+                  for t, x, y in card_layout(ls, sizes, size)]
+        with open(path + ".part", "wb") as f:
+            f.write(framepipe.compose(size[0], size[1], placed, level))
+        os.replace(path + ".part", path)
+        out.append({"path": path, "frames": card_frames(c, rate)})
+    return out
+
+
 def build(map_path, edition, out, work=None, encoder=None, say=print):
-    """Encode the reel. Returns (ok, why). Writes `out` only when every clip encoded."""
+    """Encode the reel. Returns (ok, why). Writes `out` only when every clip encoded and every
+    part holds exactly the frames planned for it."""
     with open(map_path) as f:
         sm = json.load(f)
     rate = sm["media"]["rate"]
     plan = clips(sm.get("moments"), rate, sm["media"].get("total_frames"))
     if not plan:
         return False, "this map has no black screen and no muted word: there is nothing to show"
-    v = (_probe(edition, "stream=color_transfer", "v:0").get("streams") or [{}])[0]
+    v = (_probe(edition, "stream=color_transfer,width,height", "v:0").get("streams") or [{}])[0]
     pq = v.get("color_transfer") == "smpte2084"
-    a = (_probe(edition, "stream_tags=language", "a:0").get("streams") or [{}])[0]
-    language = (a.get("tags") or {}).get("language")
+    size = reel_size(v.get("width"), v.get("height"))
+    a = (_probe(edition, "stream=channels,channel_layout,sample_rate:stream_tags=language",
+                "a:0").get("streams") or [None])[0]
+    language = ((a or {}).get("tags") or {}).get("language")
+    sound = ({"layout": sound_layout(a.get("channels"), a.get("channel_layout")),
+              "rate": int(a.get("sample_rate") or 48000)} if a else None)
     encoder = encoder or ("hevc_videotoolbox" if sys.platform == "darwin" else "libx265")
     work = work or tempfile.mkdtemp(prefix="debugreel-")
     os.makedirs(work, exist_ok=True)
     say("debug reel: %s" % summary(plan, rate))
-    parts, durations = [], []
-    for i, c in enumerate(plan, 1):
+    cards = make_cards(plan, rate, size, v.get("color_transfer"), work, say)
+    parts, counts = [], []
+    for i, (c, card) in enumerate(zip(plan, cards), 1):
         part = os.path.join(work, "clip%03d.mkv" % i)
+        want = card["frames"] + c["end_frame"] - c["start_frame"]
         r = subprocess.run(build_clip_command(edition, c, rate, part, encoder, pq,
-                                              language=language),
+                                              language=language, size=size, card=card,
+                                              sound=sound),
                            capture_output=True, text=True)
         if r.returncode != 0 or not os.path.isfile(part):
             return False, "clip %d did not encode: %s" % (i, (r.stderr or "").strip()[-300:])
-        d = float((_probe(part, "format=duration").get("format") or {}).get("duration") or 0)
-        if d <= 0:
-            return False, "clip %d has no length" % i
+        got = len(frame_times(_run_json(build_times_command(part))))
+        if got != want:
+            return False, "clip %d holds %d frames, not the %d planned" % (i, got, want)
         parts.append(part)
-        durations.append(d)
-        say("  %d/%d  %5.1fs  %s" % (i, len(plan), d, chapter_name(c, rate)))
+        counts.append((card["frames"], c["end_frame"] - c["start_frame"]))
+        say("  %d/%d  %s" % (i, len(plan), chapter_name(c, rate)))
+    joined = os.path.join(work, "joined.mkv")
+    r = subprocess.run(build_join_command(parts, joined), capture_output=True, text=True)
+    # mkvmerge exits 1 on a warning and still writes the file; 2 is a failure.
+    if r.returncode not in (0, 1) or not os.path.isfile(joined):
+        return False, "the clips did not join: %s" % ((r.stdout or r.stderr or "").strip()[-300:])
+    where = marks(counts, frame_times(_run_json(build_times_command(joined))))
+    if where is None:
+        return False, "the joined reel does not hold the frames its clips do"
+    bad = colour_verdict(pq, (_probe(joined, "stream=color_transfer,color_primaries", "v:0")
+                              .get("streams") or [{}])[0])
+    if bad:
+        return False, bad
     ch, srt = os.path.join(work, "chapters.txt"), os.path.join(work, "labels.srt")
     with open(ch, "w") as f:
-        f.write(chapters_text(plan, durations, rate))
+        f.write(chapters_text(plan, where, rate))
     with open(srt, "w") as f:
-        f.write(srt_text(plan, durations, rate))
-    r = subprocess.run(build_join_command(parts, ch, srt, out + ".part"),
+        f.write(srt_text(plan, where, rate))
+    r = subprocess.run(build_finish_command(joined, ch, srt, out + ".part"),
                        capture_output=True, text=True)
-    # mkvmerge exits 1 on a warning and still writes the file; 2 is a failure.
     if r.returncode not in (0, 1) or not os.path.isfile(out + ".part"):
-        return False, "the clips did not join: %s" % ((r.stdout or r.stderr or "").strip()[-300:])
+        return False, "the reel was not finished: %s" % ((r.stdout or r.stderr or "").strip()[-300:])
     os.replace(out + ".part", out)
     return True, summary(plan, rate)
 
