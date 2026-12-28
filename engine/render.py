@@ -147,6 +147,68 @@ def build_seg_copy_command(ffmpeg, src, copy_seek, frames, out_hevc):
     return cmd
 
 
+# ---- what a copied stretch is made of -----------------------------------------------------------
+#
+# A stream copy can only be joined at a CLOSED keyframe. At an open one the pictures stored
+# right after the keyframe are SHOWN before it ("leading" pictures): a copy that begins there
+# carries frames from before its first frame, which at a splice is the tail of the scene that
+# was just blacked out, and one that ends there is missing its last frames. MEASURED
+# 2026-12-27: Drive's UHD Blu-ray stream and Pulp Fiction's x265 encode are both closed at
+# every keyframe looked at, so nothing here has fired on a real film; it is the check that
+# makes the first open-keyframe film a refusal with a reason instead of a wrong edition.
+KEYFRAME_NALS = frozenset(range(16, 22))      # BLA, IDR, CRA
+LEADING_NALS = frozenset((6, 7, 8, 9))        # RADL, RASL
+# Far enough into a stretch to meet its next keyframes too (about half a minute of a UHD disc).
+STRUCTURE_SCAN_BYTES = 256 * 1024 * 1024
+_START_CODE = b"\x00\x00\x01"
+
+
+def picture_nal_types(data):
+    """PURE. The NAL unit type of each PICTURE in a piece of an Annex B HEVC stream, in stored
+    order. A picture is counted at its first slice (first_slice_segment_in_pic_flag); a slice
+    whose header is cut off by the end of `data` is left for the next piece."""
+    out, n = [], len(data)
+    i = data.find(_START_CODE)
+    while 0 <= i and i + 5 < n:
+        kind = (data[i + 3] >> 1) & 0x3F
+        if kind < 32 and data[i + 5] & 0x80:
+            out.append(kind)
+        i = data.find(_START_CODE, i + 3)
+    return out
+
+
+def structure_verdict(kinds):
+    """PURE. None when a copied stretch whose pictures are `kinds` (picture_nal_types) can be
+    joined: it begins with a keyframe and holds no leading picture. Else why not."""
+    if not kinds:
+        return "no picture could be read in it"
+    if kinds[0] not in KEYFRAME_NALS:
+        return "it does not begin with a keyframe"
+    lead = sum(1 for k in kinds if k in LEADING_NALS)
+    if lead:
+        return ("the source has open keyframes (%d picture(s) stored after a keyframe are "
+                "shown before it), and a copy cannot be joined at one" % lead)
+    return None
+
+
+def copied_structure(path, limit=STRUCTURE_SCAN_BYTES, chunk=16 * 1024 * 1024):
+    """structure_verdict of the first `limit` bytes of a raw HEVC file, read a piece at a time."""
+    kinds, carry, done = [], b"", 0
+    try:
+        with open(path, "rb") as f:
+            while done < limit:
+                piece = f.read(min(chunk, limit - done))
+                if not piece:
+                    break
+                done += len(piece)
+                data = carry + piece
+                kinds.extend(picture_nal_types(data))
+                carry = data[-5:]
+    except OSError as e:
+        return "it could not be read (%s)" % e
+    return structure_verdict(kinds)
+
+
 # Small enough to hash in no time, large enough that two different pictures never agree.
 PICTURE_PROBE = "scale=320:180"
 

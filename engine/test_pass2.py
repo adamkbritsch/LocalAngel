@@ -836,9 +836,12 @@ class CopyProofTests(unittest.TestCase):
         self.out = os.path.join(self.tmp, "seg.hevc")
         self.copies = []
 
-    def run_with(self, lands, source_md5="a" * 32, count=None, a=480, b=1460):
+    def run_with(self, lands, source_md5="a" * 32, count=None, a=480, b=1460, structure=None):
         """copy_segment with ffmpeg stood in for: `lands` maps a copy's -ss (None: no seek) to
         the checksum of the picture that copy begins with."""
+        patch = mock.patch.object(pass2.render, "copied_structure", return_value=structure)
+        patch.start()
+        self.addCleanup(patch.stop)
         def fake(cmd, abort=None):
             res = mock.Mock(returncode=0, stdout="", stderr="", aborted=False)
             if "framemd5" in cmd:
@@ -917,6 +920,59 @@ class CopyProofTests(unittest.TestCase):
         ok, why = self.run_with({}, a=0, b=480)
         self.assertTrue(ok, why)
         self.assertEqual(self.copies, [None])
+
+    def test_a_copy_cut_at_an_open_keyframe_is_refused(self):
+        first, _ = self.seeks()
+        ok, why = self.run_with({first: "a" * 32}, structure="the source has open keyframes")
+        self.assertFalse(ok)
+        self.assertIn("cannot be joined: the source has open keyframes", why)
+        self.assertFalse(os.path.exists(self.out))
+        self.assertFalse(os.path.exists(self.out + ".part"))
+
+    @staticmethod
+    def nal(kind, first=True, body=b"\x11" * 20):
+        """One Annex B NAL of type `kind`; a picture's first slice when `first`."""
+        return b"\x00\x00\x00\x01" + bytes([kind << 1, 1, 0x80 if first else 0x00]) + body
+
+    def test_pictures_are_counted_by_their_first_slice_and_other_nals_are_not_pictures(self):
+        n = self.nal
+        stream = (n(32) + n(33) + n(34) + n(39) + n(62)          # VPS SPS PPS SEI, Dolby Vision RPU
+                  + n(19) + n(19, first=False) + n(62)            # a keyframe in two slices
+                  + n(1) + n(0) + n(1, first=False))
+        self.assertEqual(render.picture_nal_types(stream), [19, 1, 0])
+        self.assertEqual(render.picture_nal_types(b""), [])
+        cut = (n(19) + n(1) + n(0))[:-22]                         # the last header is cut off
+        self.assertEqual(render.picture_nal_types(cut), [19, 1])
+
+    def test_a_closed_stretch_can_be_joined_and_an_open_one_cannot(self):
+        self.assertIsNone(render.structure_verdict([19, 1, 0, 0, 1, 21, 1, 0]))
+        self.assertIsNone(render.structure_verdict([21, 1, 1]))
+        self.assertIn("open keyframes (3 picture(s)", render.structure_verdict([21, 9, 8, 8, 1, 0]))
+        self.assertIn("open keyframes (2 picture(s)", render.structure_verdict([19, 1, 0, 21, 7, 6, 1]))
+        self.assertIn("does not begin with a keyframe", render.structure_verdict([1, 0, 19]))
+        self.assertIn("no picture could be read", render.structure_verdict([]))
+
+    def test_a_file_is_read_in_pieces_without_losing_a_picture_at_a_seam(self):
+        n = self.nal
+        stream = n(32) + n(19) + b"".join(n(1) for _ in range(40)) + n(21) + n(9) + n(1)
+        path = os.path.join(self.tmp, "s.hevc")
+        with open(path, "wb") as f:
+            f.write(stream)
+        whole = render.picture_nal_types(stream)
+        self.assertEqual(len(whole), 44)
+        for chunk in (7, 13, 27, 64, 4096):
+            with mock.patch.object(render, "picture_nal_types", wraps=render.picture_nal_types) as spy:
+                self.assertIn("open keyframes (1 picture(s)",
+                              render.copied_structure(path, chunk=chunk), chunk)
+                self.assertEqual(sum(len(c.args[0]) > 0 for c in spy.call_args_list) > 0, True)
+        closed = os.path.join(self.tmp, "c.hevc")
+        with open(closed, "wb") as f:
+            f.write(n(32) + n(19) + b"".join(n(1) for _ in range(40)))
+        for chunk in (7, 13, 27, 4096):
+            self.assertIsNone(render.copied_structure(closed, chunk=chunk), chunk)
+        # only the first `limit` bytes are read
+        self.assertIsNone(render.copied_structure(path, limit=200))
+        self.assertIn("could not be read", render.copied_structure(os.path.join(self.tmp, "absent")))
 
     def test_the_picture_command_decodes_one_frame_and_hashes_it(self):
         cmd = render.build_picture_md5_command("ffmpeg", "seg.hevc")
@@ -1494,6 +1550,12 @@ class SpokenWiringTests(unittest.TestCase):
         self.assertIn("notes=said, spoken=heard)", src)
         self.assertIn('"spoken": spoken.digest(heard)', src)
         self.assertGreaterEqual(pass2.PICTURE_REV, 4)
+
+    def test_segments_copied_a_keyframe_early_are_never_resumed(self):
+        """Live-caught 2026-12-27: every copied stretch of Drive began a keyframe early with
+        the right count. The revision moved with the fix, so a render resumed in a folder
+        made before it starts its segments again instead of joining the old ones."""
+        self.assertGreaterEqual(pass2.PICTURE_REV, 5)
 
 
 class BlackFrameTests(unittest.TestCase):

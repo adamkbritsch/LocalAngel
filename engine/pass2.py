@@ -495,7 +495,10 @@ def slice_rpu(rpu, a, b, total, out_path, dovi_tool=versions.DOVI_TOOL, cfg_path
 # 3: the writing moved to the middle of the picture, larger and wrapped (captions.FORMAT 2), and
 #    a line is only as long as its time on screen can be read in, the same day.
 # 4: a black screen shows the film's own captions at the bottom (spoken.py), the same day.
-PICTURE_REV = 4
+# 5: a COPIED stretch begins on the frame it was cut at (copy_segment, the same day). Every
+#    copied segment made before this began a keyframe early; the count was right, so nothing
+#    else here would tell an old one from a good one, and a resumed render would join them.
+PICTURE_REV = 5
 
 
 def x265_error(text):
@@ -722,7 +725,8 @@ def copy_segment(source, a, b, out_hevc, rate, abort=None):
     source's frame `a`, reached the way the re-encoded stretches reach their frames. The count
     cannot say this: the copy is told how many packets to take. Both seek times are tried (with
     and without ffmpeg's step back); a stretch that begins with the wrong picture either way,
-    or whose picture cannot be read, is refused."""
+    or whose picture cannot be read, is refused. So is one cut at an open keyframe
+    (render.copied_structure)."""
     part = out_hevc + ".part"
 
     def discard():
@@ -763,6 +767,12 @@ def copy_segment(source, a, b, out_hevc, rate, abort=None):
                "the copy at another keyframe); nothing was joined" % a)
     else:
         return False, why
+    if a > 0:
+        # The right first picture is not the whole proof: see render.KEYFRAME_NALS.
+        bad = render.copied_structure(part)
+        if bad:
+            discard()
+            return False, "the copied stretch for frame %d cannot be joined: %s" % (a, bad)
     os.replace(part, out_hevc)
     return True, "%d frames copied" % (b - a)
 
