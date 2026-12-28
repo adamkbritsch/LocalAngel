@@ -947,6 +947,35 @@ class ViolenceTests(unittest.TestCase):
             for only in ("No violence is shown.", "There is no violence in these frames."):
                 self.assertEqual(describe.clean(only, self.V, tier=tier), (None, "says nothing"))
 
+    def test_a_line_that_only_says_nothing_happens_is_not_shown(self):
+        """MEASURED 2026-12-27 on Drive's motel scene at PG-13: "No action occurs in these
+        frames." was a line on the black screen. It answers the question that was asked, and
+        tells the viewer nothing."""
+        for tier in ("PG-13", "PG", "G"):
+            for only in ("No action occurs in these frames.", "No activity is shown.",
+                         "Nothing happens in these frames.", "There is no action in these frames.",
+                         "Nothing violent occurs."):
+                self.assertEqual(describe.clean(only, self.V, tier=tier), (None, "says nothing"),
+                                 only)
+            self.assertEqual(describe.clean("No action occurs in these frames; a headlight sits "
+                                            "on a workbench.", self.V, tier=tier),
+                             ("A headlight sits on a workbench.", ""))
+            self.assertEqual(describe.clean("Nothing violent happens; two men talk in a garage.",
+                                            self.V, tier=tier), ("Two men talk in a garage.", ""))
+
+    def test_the_viewer_of_a_black_screen_has_no_frames(self):
+        """The question says "these frames", and the model says it back. Same as its camera."""
+        for tier in ("PG-13", "PG", "G"):
+            self.assertEqual(describe.clean("A man stands in a doorway in these frames.", self.V,
+                                            tier=tier), ("A man stands in a doorway.", ""))
+            self.assertEqual(describe.clean("Two men talk in a garage in this image.", self.V,
+                                            tier=tier), ("Two men talk in a garage.", ""))
+        self.assertEqual(describe.clean("A man hangs a picture frame on a wall.", self.V,
+                                        tier="PG-13"), ("A man hangs a picture frame on a wall.", ""))
+
+    def test_answers_screened_the_old_way_are_not_reused(self):
+        self.assertGreaterEqual(describe.WORDING, 6)
+
     def test_a_reworded_line_keeps_its_grammar(self):
         """MEASURED on Drive: "A man with a injured face"."""
         raw = "A man with a bloody face looks into a room."

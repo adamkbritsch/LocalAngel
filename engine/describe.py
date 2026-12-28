@@ -74,7 +74,8 @@ MANIFEST_SCHEMA = 1
 # Bumped when `question`, `clean` or the timing changes what a frame would say.
 # 4: a sentence is asked for, and kept, only at the length its time on screen can be read in.
 # 5: a violent scene's line says what the violence is, as plainly as the edition's tier allows.
-WORDING = 5
+# 6: a line that only says nothing happens is not shown, and none speaks of "these frames".
+WORDING = 6
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the
@@ -409,6 +410,9 @@ _ASSISTANT = re.compile(r"^\s*(?:assistant|answer)\s*:\s*", re.IGNORECASE)
 # Told not to describe camera work, the model still says where the camera is (MEASURED
 # 2026-12-27 on Drive: "A man stands with arms crossed, looking off-camera."). A viewer of a
 # black screen has no camera; the line says where the man looks.
+# Nor has that viewer any frames. The question says "these frames" and the model says it back.
+_IN_FRAMES = re.compile(r",?\s+in\s+(?:these\s+(?:frames|images|pictures)|this\s+(?:frame|image))\b",
+                        re.IGNORECASE)
 _OFF_CAMERA = re.compile(r"\boff[- ]?(?:camera|screen)\b", re.IGNORECASE)
 _AT_CAMERA = re.compile(r"\b(?:toward|towards|at|into|to)\s+the\s+camera\b", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
@@ -674,8 +678,14 @@ def _unfinished(line):
 # MEASURED 2026-12-27 on Drive: asked what the violence is, of frames where nobody is hurt,
 # the model answers the question before the scene ("No violence occurs in these frames; the
 # man stands calmly with arms crossed."). The viewer wants the second half.
-_NO_VIOLENCE = re.compile(r"^\s*(?:there is |there's )?no (?:\w+ )?(?:violence|violent \w+)\b"
-                          r"[^.;:,]*[.;:,]?\s*", re.I)
+# AND IT ANSWERS IT OTHER WAYS (the same day, Drive's motel scene at PG-13: "No action occurs
+# in these frames." went on the black screen whole). Any opening clause that says nothing
+# happens goes; what is left, if anything, is the line.
+_NO_VIOLENCE = re.compile(
+    r"^\s*(?:there (?:is|are) |there's )?"
+    r"(?:no (?:\w+ )?(?:violence|violent \w+|action|activity)\b"
+    r"|nothing(?: \w+)? (?:occurs|happens|is happening|is shown|takes place)\b)"
+    r"[^.;:,]*[.;:,]?\s*", re.I)
 
 
 def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
@@ -690,7 +700,7 @@ def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
     cut_off = _unfinished(line)
     for lead in (_MEDIUM, _STAGE, _FILLER):
         line = lead.sub("", line, 1).strip(" ,:;-")
-    line = _AT_CAMERA.sub("ahead", _OFF_CAMERA.sub("away", line))
+    line = _AT_CAMERA.sub("ahead", _OFF_CAMERA.sub("away", _IN_FRAMES.sub("", line)))
     g = grade(tier) if tier else LITERAL
     if g == SOFT:
         line = soften(line)
