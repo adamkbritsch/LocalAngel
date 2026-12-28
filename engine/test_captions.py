@@ -202,6 +202,13 @@ class VidAngelWordingTests(unittest.TestCase):
                                               "label": vidangel.CONTENT_LABEL}),
                          "sexual content")
 
+    def test_immodesty_is_not_called_nudity(self):
+        import vidangel
+        self.assertEqual(self._say("nudity", vidangel.IMMODESTY_LABEL, "blackout"),
+                         "Immodesty \u2014 picture blacked out")
+        self.assertEqual(captions.subject_of({"category": "nudity",
+                                              "label": vidangel.IMMODESTY_LABEL}), "immodesty")
+
     def test_a_scene_with_no_heading_says_only_that_it_is_marked(self):
         """VidAngel's free list has no name for the category (vidangel.UNNAMED_LEAVES), and a
         caption never says more than the filing proves. The sentence under it says what

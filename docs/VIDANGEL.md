@@ -86,6 +86,12 @@ Known facts that shape the design:
   - 16 is a heading of its own ("Gore", child of itself) on one of the four.
   13, 17 and 26 are `vidangel.UNNAMED_LEAVES`: scenes with a switch and a caption that says
   only that VidAngel marks them.
+- **Nudity & Immodesty's leaves, looked at 2026-12-28** (children 41 to 47 and 151): 42 is
+  nudity (Drive's dressing room, Pulp Fiction 1:22:43); 43 a naked man from the side behind
+  a towel; 41 nudity without detail (a shower behind glass, men hosed down seen from the
+  waist up); 45 a leather hood and harness; 47 underwear (one tag); **46 is immodesty** (a
+  T-shirt, a shirtless man, diner costumes: 10 tags, nobody undressed) and is
+  `vidangel.IMMODESTY_LEAVES`. 44 and 151 are unseen. All but 42 from Pulp Fiction alone.
 - The `bff/` endpoints are undocumented internal API. They can change or start requiring auth
   without notice.
 - Accuracy against VidAngel's own stream is unmeasurable from outside (no subscription, no

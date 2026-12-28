@@ -288,6 +288,24 @@ class PureTests(unittest.TestCase):
             self.assertFalse(vidangel.unnamed(tags[tid]))
             self.assertIsNone(vidangel.apart(tags[tid]))
 
+    def test_the_immodesty_leaf_is_not_nudity(self):
+        """LOOKED AT 2026-12-28, all 10 of leaf 46's tags in Pulp Fiction: waitresses in
+        costume, a shirtless man in bed, a woman in a long T-shirt. Nobody undressed in any
+        of 42 frames, and every one was a black screen that said "Nudity"."""
+        t = {"leaf_id": 46, "root": "Nudity & Immodesty", "mapped_to": "nudity",
+             "type": "audiovisual"}
+        self.assertEqual(vidangel.apart(t), vidangel.IMMODESTY_LABEL)
+        # only under the heading it was seen under, and only where the picture goes
+        self.assertIsNone(vidangel.apart(dict(t, root="Sex")))
+        self.assertIsNone(vidangel.apart(dict(t, type="audio")))
+        # the heading's other leaves are what the heading says (42: Drive's dressing room)
+        for leaf in (41, 42, 43, 45, 47):
+            self.assertIsNone(vidangel.apart(dict(t, leaf_id=leaf)), leaf)
+        # and the Sex leaves keep their own labels, under Sex alone
+        self.assertEqual(vidangel.apart(dict(t, leaf_id=25, root="Sex")), vidangel.GESTURE_LABEL)
+        self.assertEqual(vidangel.apart(dict(t, leaf_id=36, root="Sex")), vidangel.CONTENT_LABEL)
+        self.assertIsNone(vidangel.apart(dict(t, leaf_id=25)))
+
     def test_a_leaf_that_has_a_heading_is_never_unnamed(self):
         t = {"leaf_id": 13, "root": "Kissing", "mapped_to": "nudity", "type": "audiovisual"}
         self.assertFalse(vidangel.unnamed(t))

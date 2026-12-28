@@ -88,8 +88,18 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
   but "crap"; PG keeps damn, hell, ass and piss; PG-13 also keeps God, shit and bitch.
 - **Scenes:** every heading is filtered unless `plan.SCENES_OFF_BY_DEFAULT` lists it for the
   level: Kissing is left in at PG and PG-13, Non-graphic Violence at PG-13 (the violence a
-  PG-13 film has; the same line as `dialogue.MILD_VIOLENCE_LABELS`). Nudity, sex, graphic
-  violence, drugs, medical and unnamed scenes are black at every level.
+  PG-13 film has; the same line as `dialogue.MILD_VIOLENCE_LABELS`). One ROW of a heading can
+  start off too (`plan.ROWS_OFF_BY_DEFAULT`): immodesty at PG-13 (below). Nudity, sex,
+  graphic violence, drugs, medical and unnamed scenes are black at every level.
+- **Immodesty is not nudity** (LOOKED AT 2026-12-28, every tag of "Nudity & Immodesty" in
+  both films; the list is in `vidangel.py` above `IMMODESTY_LEAVES`). Leaf 46 is a T-shirt, a
+  shirtless man, diner costumes: 10 tags and 138 s of Pulp Fiction, the scene where the
+  watch is found missing among them, black at every level under a caption that said
+  "Nudity". It is `vidangel.IMMODESTY_LABEL` now ("Immodesty": OURS), its own black screen
+  (never merged into nudity it touches), captioned "Immodesty", its own row ("Nudity &
+  Immodesty, immodesty", key `immodesty:Nudity & Immodesty`), filtered at G and PG and left
+  in at PG-13. Leaves 41, 42, 43, 45 and 47 stay what the heading says. ONE film (Drive has
+  only leaf 42): look again when a second film carries leaf 46.
 - **Until 2026-12-28 the levels differed in words alone** (MEASURED on both films: every scene
   row but Kissing was "filter" at all three), and `macapp/TierGuide.swift`, the hover text on
   the level menu, still described a nudity detector's thresholds that no film had been made

@@ -44,6 +44,10 @@ _SECTION_OF = {"language": "Language", "nudity": "Sex & Nudity", "violence": "Vi
 # engine's violence bucket (vidangel.NOT_VIOLENCE) and sat on the Violence shelf for it. They
 # have a shelf of their own, which the page shows only for a film that has such a row.
 OTHER_SECTION = "Other"
+# One row of a heading that starts off where the rest of the heading starts on. Immodesty
+# (vidangel.IMMODESTY_LEAVES) is what a PG-13 film shows; nudity is not.
+IMMODESTY_KEY_PREFIX = "immodesty:"
+ROWS_OFF_BY_DEFAULT = {IMMODESTY_KEY_PREFIX + "Nudity & Immodesty": ("PG-13",)}
 # The row for scenes VidAngel marks under a category it does not name (vidangel.UNNAMED_LEAVES).
 UNNAMED_KEY = "scene:unnamed"
 UNNAMED_TITLE = "Other marked scenes"
@@ -79,13 +83,16 @@ def section_of(group):
 
 def default_for(group, lx, tier):
     """PURE. Where a filter's switch starts for this film's tier: a word the tier mutes is on,
-    a marked scene is on unless it is one of SCENES_OFF_BY_DEFAULT at this tier."""
+    a marked scene is on unless its heading is in SCENES_OFF_BY_DEFAULT, or its own row in
+    ROWS_OFF_BY_DEFAULT, at this tier."""
     if group["kind"] == "word":
         if group.get("kinds") is None \
                 and tier in WORDS_OFF_BY_DEFAULT.get(group.get("root") or "", ()):
             return "keep"
         return "mute" if vidalign._would_mute(group.get("kinds"), lx, tier) else "keep"
     if tier in SCENES_OFF_BY_DEFAULT.get(group.get("root") or "", ()):
+        return "keep"
+    if tier in ROWS_OFF_BY_DEFAULT.get(group.get("key") or "", ()):
         return "keep"
     return "mute" if group["kind"] == "sound" else "filter"
 
@@ -242,6 +249,12 @@ def group_of(tag):
             # reasons: the screen says what it is and its sound follows what is said.
             return {"key": "content:" + root, "kind": "scene", "category": cat,
                     "title": "%s, sexual content" % root, "kinds": None, "root": root}
+        if vidangel.apart(tag) == vidangel.IMMODESTY_LABEL:
+            # The immodesty in "Nudity & Immodesty" (LOOKED AT 2026-12-28: a T-shirt, a
+            # shirtless man, diner costumes). Its own row because it is the one part of
+            # the heading a PG-13 edition leaves in (ROWS_OFF_BY_DEFAULT).
+            return {"key": IMMODESTY_KEY_PREFIX + root, "kind": "scene", "category": cat,
+                    "title": "%s, immodesty" % root, "kinds": None, "root": root}
         return {"key": "scene:" + root, "kind": "scene", "category": cat, "title": root,
                 "kinds": None, "root": root}
     return None

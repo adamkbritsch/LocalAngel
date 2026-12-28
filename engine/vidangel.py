@@ -329,8 +329,30 @@ def gesture(tag):
 # kind nobody here can name without VidAngel's own word for the leaf.
 CONTENT_LEAVES = (36,)
 CONTENT_LABEL = "Sexual content"
-# Only under the heading each leaf was SEEN under.
-_APART_ROOTS = ("Sex",)
+
+# AND ONE LEAF OF "NUDITY & IMMODESTY" IS THE IMMODESTY. LOOKED AT 2026-12-28, every tag of
+# the heading in both films:
+#   46  Pulp Fiction, 10 tags, 42 frames: waitresses in costume in a diner (0:35:37, 0:35:54,
+#       0:42:43, the skirt over the air vent), a shirtless man waking in bed (1:23:12), a
+#       woman in a long T-shirt, bare legs (1:24:01 to 1:28:03). Nobody undressed in any.
+#   42  nudity: Drive's dressing room (4 tags, 1:04:24 to 1:06:42); Pulp Fiction 1:22:43
+#   43  a naked man from the side, a towel held in front (Pulp Fiction 1:21:01)
+#   41  nudity without detail: a shower behind frosted glass, two men stripped and hosed
+#       down, seen from the waist up (Pulp Fiction 1:20:25, 2:09:55)
+#   45  a man in a leather hood and harness (Pulp Fiction's basement, 1:41:43)
+#   47  underwear (Pulp Fiction 1:23:48, one tag); 44 and 151 are unseen
+# Read off the heading, leaf 46's black screens said "Nudity" for a T-shirt, and 138 s of
+# the film were black at every level, the scene where the watch is found missing among
+# them. It has its own label now (OURS, and the second half of the heading's own name), its
+# own row, and is left in at PG-13 (plan.ROWS_OFF_BY_DEFAULT): a PG-13 film shows this much.
+# ONE film: Drive has no tag of the leaf. Look again when a second film carries it.
+IMMODESTY_LEAVES = (46,)
+IMMODESTY_LABEL = "Immodesty"
+
+# Each leaf only under the heading it was SEEN under.
+_APART = {"Sex": dict([(n, GESTURE_LABEL) for n in GESTURE_LEAVES]
+                      + [(n, CONTENT_LABEL) for n in CONTENT_LEAVES]),
+          "Nudity & Immodesty": dict((n, IMMODESTY_LABEL) for n in IMMODESTY_LEAVES)}
 
 
 def unnamed(tag):
@@ -348,25 +370,21 @@ def unnamed(tag):
 
 def apart(tag):
     """PURE. What this tag is called when it is NOT the scene its heading names
-    (GESTURE_LABEL, CONTENT_LABEL), or has no heading to be named by (UNNAMED_LABEL), else
-    None. A black screen made of such tags carries this as its label: the caption, the
-    summary's question and the sound rule all read it. Only a tag that takes the picture,
-    like gesture()."""
+    (GESTURE_LABEL, CONTENT_LABEL, IMMODESTY_LABEL), or has no heading to be named by
+    (UNNAMED_LABEL), else None. A black screen made of such tags carries this as its label:
+    the caption, the summary's question and the sound rule all read it. Only a tag that
+    takes the picture, like gesture()."""
     if not isinstance(tag, dict) or not picture(tag):
         return None
     if unnamed(tag):
         return UNNAMED_LABEL
-    if str(tag.get("root") or "").strip() not in _APART_ROOTS:
+    leaves = _APART.get(str(tag.get("root") or "").strip())
+    if not leaves:
         return None
     try:
-        leaf = int(tag.get("leaf_id"))
+        return leaves.get(int(tag.get("leaf_id")))
     except (TypeError, ValueError):
         return None
-    if leaf in GESTURE_LEAVES:
-        return GESTURE_LABEL
-    if leaf in CONTENT_LEAVES:
-        return CONTENT_LABEL
-    return None
 
 
 def extract_tags(preview):

@@ -129,6 +129,13 @@ class ReasonTests(unittest.TestCase):
         self.assertIn("because it contains sexual content",
                       describe.question(["sexual content"], frames=4))
 
+    def test_immodesty_is_named_to_the_model_as_that_and_screened_like_a_body_reason(self):
+        import vidangel
+        t = [track("m1", 0, 100)]
+        m = [moment("m1", vidangel.IMMODESTY_LABEL, "nudity")]
+        self.assertEqual(describe.reasons_at(50, t, m), ["immodesty"])
+        self.assertIn("immodesty", describe.BODY_REASONS)
+
     def test_a_scene_with_no_heading_is_put_to_the_model_without_a_reason(self):
         """"Because it contains a scene VidAngel marks" tells the model nothing and invites a
         guess. It is asked what happens, as for a scene with no reason at all, and its
@@ -1171,6 +1178,25 @@ class ViolenceTests(unittest.TestCase):
                              ("A headlight sits on a workbench.", ""))
             self.assertEqual(describe.clean("Nothing violent happens; two men talk in a garage.",
                                             self.V, tier=tier), ("Two men talk in a garage.", ""))
+
+    def test_nor_one_that_only_says_nobody_does_anything(self):
+        """MEASURED 2026-12-28 wording Drive's night sea (1:28:01) at PG-13 and PG: "No one
+        acts; the scene is silent and still." The first half is the same non-answer in other
+        words, and what is left describes a picture the viewer does not have."""
+        for tier in ("PG-13", "PG", "G"):
+            for only in ("No one acts; the scene is silent and still.", "No one acts.",
+                         "Nobody is doing anything.", "No one is visible in these frames.",
+                         "The scene is silent and still.", "The frame is dark and empty.",
+                         "The image remains still."):
+                self.assertEqual(describe.clean(only, self.V, tier=tier), (None, "says nothing"),
+                                 only)
+            self.assertEqual(describe.clean("No one acts; a car waits by the road.", self.V,
+                                            tier=tier), ("A car waits by the road.", ""))
+            # a scene somebody is in is a scene something is said about
+            self.assertEqual(describe.clean("The scene is quiet as two men wait in a car.",
+                                            self.V, tier=tier)[1], "")
+            self.assertEqual(describe.clean("No one answers the phone in the kitchen.", self.V,
+                                            tier=tier)[1], "")
 
     def test_the_viewer_of_a_black_screen_has_no_frames(self):
         """The question says "these frames", and the model says it back. Same as its camera."""

@@ -82,7 +82,9 @@ MANIFEST_SCHEMA = 1
 #    blood on a thing is not an injury.
 # 9: somebody out of the picture is not "away" ("points a gun at someone away").
 # 10: a G line names no drug and no drink (VidAngel's "Drugs & Alcohol" became a filter).
-WORDING = 10
+# 11: "No one acts; the scene is silent and still." is not shown, and immodesty is named to
+#     the model as that, not as nudity.
+WORDING = 11
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the
@@ -329,7 +331,7 @@ def plan(tracks, moments, shots, rate, limit=MAX_SPANS, busy=None):
 # scene it is not told is a sex scene); what they change is the screen: a sentence that names a
 # child in one of these scenes is never shown at all.
 BODY_REASONS = ("nudity", "a sex scene", "kissing", "a sexual reference", "a crude gesture",
-                "sexual content")
+                "sexual content", "immodesty")
 
 
 # The tier whose lines are softened (lexicon.TIERS: G, PG, PG-13).
@@ -820,8 +822,18 @@ def _unfinished(line):
 _NO_VIOLENCE = re.compile(
     r"^\s*(?:there (?:is|are) |there's )?"
     r"(?:no (?:\w+ )?(?:violence|violent \w+|action|activity)\b"
-    r"|nothing(?: \w+)? (?:occurs|happens|is happening|is shown|takes place)\b)"
+    r"|nothing(?: \w+)? (?:occurs|happens|is happening|is shown|takes place)\b"
+    # "No one acts", "Nobody is doing anything", "No one is visible" (2026-12-28, Drive's
+    # night sea). Not "No one answers the phone": that is something happening.
+    r"|(?:no one|nobody|no person) (?:acts|moves|is (?:acting|moving|doing anything|visible|"
+    r"present|shown|seen|there)|does anything)\b)"
     r"[^.;:,]*[.;:,]?\s*", re.I)
+# What is left when the picture itself is all a line describes ("the scene is silent and
+# still"): the viewer of a black screen has no picture.
+_ONLY_THE_PICTURE = re.compile(
+    r"^(?:the )?(?:scene|frame|frames|image|images|picture|shot|screen|setting) "
+    r"(?:is|are|remains?|stays?|appears?|seems?) (?:\w+ (?:and|but) )?"
+    r"(?:silent|still|quiet|dark|empty|calm|static|black|blank|motionless|unchanged)\W*$", re.I)
 
 
 def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
@@ -831,7 +843,7 @@ def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
     must never print what the sound track is muted for. `tier` is the edition's: at G the
     sentence is softened first and held to G_WORDS."""
     line = _first_sentence(_NO_VIOLENCE.sub("", raw or "", 1))
-    if not line:
+    if not line or _ONLY_THE_PICTURE.match(line):
         return None, "empty" if not (raw or "").strip() else "says nothing"
     cut_off = _unfinished(line)
     for lead in (_MEDIUM, _STAGE, _FILLER):

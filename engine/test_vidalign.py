@@ -268,7 +268,7 @@ class VisualTests(unittest.TestCase):
         And the offset is itself only known to a span (live-caught 2026-12-27 on Drive: two
         machines placed every black screen 27 frames apart): the scene starts at the earliest
         offset the fit allows and ends at the latest."""
-        j, _sm_ = _join(self.words + [_tag(600, 612, "nudity", 46, root="Nudity & Immodesty")],
+        j, _sm_ = _join(self.words + [_tag(600, 612, "nudity", 42, root="Nudity & Immodesty")],
                         self.ev)
         (sp,) = vidalign.visual_spans(j, 6000.0)
         f = j["fit"]
@@ -470,6 +470,36 @@ class GestureTests(unittest.TestCase):
         self.assertEqual(sorted((s["label"], s["vidangel"]["tags"]) for s in seeds),
                          [(vidangel.GESTURE_LABEL, [9]), ("Sex", [8]),
                           (vidangel.CONTENT_LABEL, [5, 6])])
+
+
+class ImmodestyTests(unittest.TestCase):
+    """VidAngel's immodesty leaf (vidangel.IMMODESTY_LEAVES) is a black screen of its own,
+    called what it is, never part of a nudity scene it touches."""
+
+    def setUp(self):
+        self.ev = _events()
+        self.words = _word_tags(self.ev, lambda t: 10.0)
+
+    def _n(self, start, end, leaf, tag_id):
+        return dict(_tag(start, end, "nudity", leaf, tag_id=tag_id, root="Nudity & Immodesty"),
+                    type="audiovisual")
+
+    def test_it_is_named_immodesty_not_nudity(self):
+        j, _s = _join(self.words + [self._n(4992, 5004, 46, 4)], self.ev)
+        (seed,) = vidalign.visual_seeds(j, RATE, 6000.0)
+        self.assertEqual((seed["category"], seed["label"]), ("nudity", vidangel.IMMODESTY_LABEL))
+        self.assertEqual(seed["vidangel"]["heading"], "Nudity & Immodesty")
+        self.assertIn("Nudity & Immodesty, immodesty", seed["note"])
+
+    def test_it_is_never_merged_into_the_nudity_it_touches(self):
+        """Pulp Fiction, 1:22:43 to 1:24:21: leaves 42, 46, 47, 46 one after another. Merged,
+        leaving immodesty in at PG-13 would leave nothing in."""
+        j, _s = _join(self.words + [self._n(4962, 4968, 42, 1), self._n(4968, 4980, 46, 2),
+                                    self._n(4980, 4986, 47, 3)], self.ev)
+        seeds = vidalign.visual_seeds(j, RATE, 6000.0)
+        self.assertEqual(sorted((s["label"], s["vidangel"]["tags"]) for s in seeds),
+                         [(vidangel.IMMODESTY_LABEL, [2]), ("Nudity & Immodesty", [1]),
+                          ("Nudity & Immodesty", [3])])
 
 
 class UnnamedTests(unittest.TestCase):

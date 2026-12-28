@@ -106,6 +106,9 @@ VIDANGEL_WORDS = {
     # talking in a bar, a skirt blown up in a diner, two men tied to chairs.
     "Sexual content": "sexual content",
     "Nudity & Immodesty": "nudity",
+    # Not a heading: the leaf of the heading above that is the immodesty
+    # (vidangel.IMMODESTY_LABEL). It read "Nudity" over a woman in a T-shirt.
+    "Immodesty": "immodesty",
     "Kissing": "kissing",
     "Graphic Violence": "graphic violence",
     "Non-graphic Violence": "violence",

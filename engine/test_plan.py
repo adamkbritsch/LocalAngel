@@ -168,6 +168,30 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(plan.custom(tags, {"groups": {"scene:unnamed": "keep"}}, LX, "PG"),
                          {"also": [], "keeps": ["Other marked scenes"]})
 
+    def test_immodesty_has_its_own_switch_and_is_left_in_at_pg13(self):
+        """A T-shirt and a shirtless man are what a PG-13 film shows. MEASURED 2026-12-28 on
+        Pulp Fiction: 138 s of the film, the scene where the watch is found missing among
+        them, were black at every tier under "Nudity"."""
+        tags = TAGS + [dict(_tag(50, "nudity", 46, "Nudity & Immodesty", 4992, 5004),
+                            type="audiovisual"),
+                       dict(_tag(51, "nudity", 42, "Nudity & Immodesty", 4962, 4968),
+                            type="audiovisual")]
+        want = {"G": "filter", "PG": "filter", "PG-13": "keep"}
+        for tier in ("G", "PG", "PG-13"):
+            by = {r["key"]: r for r in plan.summary(tags, tier, LX)}
+            row = by["immodesty:Nudity & Immodesty"]
+            self.assertEqual((row["title"], row["root"], row["section"], row["count"],
+                              row["default"]),
+                             ("Nudity & Immodesty, immodesty", "Nudity & Immodesty",
+                              "Sex & Nudity", 1, want[tier]), tier)
+            # nudity itself is filtered at every tier
+            self.assertEqual(by["scene:Nudity & Immodesty"]["default"], "filter", tier)
+            self.assertNotIn("50", [t["id"] for t in by["scene:Nudity & Immodesty"]["tags"]])
+        self.assertEqual(plan.action_for({}, tags[-2], LX, "PG-13"), "keep")
+        self.assertEqual(plan.action_for({}, tags[-1], LX, "PG-13"), "filter")
+        self.assertEqual([t["tag_id"] for t in plan.filtered_tags(tags, {}, LX, "PG-13")
+                          if t["tag_id"] in (50, 51)], [51])
+
     def test_non_graphic_violence_is_left_in_at_pg13(self):
         """A PG-13 edition is held to PG-13: violence VidAngel itself files below graphic is
         the violence a PG-13 film has (dialogue.MILD_VIOLENCE_LABELS, user-dictated

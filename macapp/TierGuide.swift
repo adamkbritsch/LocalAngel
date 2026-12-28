@@ -11,8 +11,8 @@ import Foundation
 // 2026-12-28:
 //   - words: lexicon.py TIERS (a word is muted when its severity is at or above the tier's
 //     floor for its category) over DEFAULT_ENTRIES;
-//   - scenes: plan.py SCENES_OFF_BY_DEFAULT and WORDS_OFF_BY_DEFAULT (every heading VidAngel
-//     marks is filtered unless it is listed there for the tier).
+//   - scenes: plan.py SCENES_OFF_BY_DEFAULT, ROWS_OFF_BY_DEFAULT and WORDS_OFF_BY_DEFAULT
+//     (every heading VidAngel marks is filtered unless it is listed there for the tier).
 // If those tables move, these lines move with them.
 //
 // Until that day this file described a nudity detector's thresholds ("Blacks out
@@ -27,7 +27,7 @@ enum TierGuide {
         case "G":
             return "G: everything VidAngel marks. Every listed word but \u{201C}crap\u{201D} is muted, and every marked scene is a black screen, kisses included."
         case "PG-13":
-            return "PG-13: mutes slurs, Jesus, Christ, goddamn, fuck and the strong sexual words; God, shit, bitch, ass, damn and hell stay. Graphic violence, nudity, sex, drug use and medical scenes are black screens; non-graphic violence and kissing stay."
+            return "PG-13: mutes slurs, Jesus, Christ, goddamn, fuck and the strong sexual words; God, shit, bitch, ass, damn and hell stay. Graphic violence, nudity, sex, drug use and medical scenes are black screens; non-graphic violence, immodesty and kissing stay."
         default:
             return "PG: mutes slurs, God, Jesus, goddamn, sexual words, bitch, shit and stronger; damn, hell, ass and piss stay. Every marked scene is a black screen except kissing."
         }
