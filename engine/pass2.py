@@ -46,6 +46,7 @@ import captions
 import channels
 import cutlist
 import describe
+import edgeqc
 import framepipe
 import lexicon
 import maskqc
@@ -1382,6 +1383,27 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                                % (mreport.get("error") or mreport.get("verdict")
                                   or "mask QC failed")}
     why = why + "; " + (mreport.get("verdict") or "mask QC passed")
+
+    # THE EDGE GATE. The mask gate asks whether the frame beside a black screen is NOT black,
+    # and a frame of the hidden scene is not black: twice (2026-12-27, a copy that began a
+    # keyframe early; 2026-12-28, a frame ffmpeg repeated) a hidden frame was shown beside a
+    # black screen with every gate above passing. This one reads the frame before and the
+    # frame after EVERY black range from the edition and the same frame from the source, and
+    # ships nothing where they are different pictures (edgeqc). A source that cannot be read
+    # refuses nothing and is said in the report. Not in cut mode: there the edition's frame
+    # numbers are not the source's.
+    if not is_cut:
+        eok, ereport = edgeqc.check(out_path, source, mask_spans(track_list), rate, total_frames,
+                                    abort=abort)
+        report["edge_qc"] = ereport
+        if not eok:
+            os.unlink(out_path)
+            if ereport.get("cancelled"):
+                return None, {"error": cancel.REASON, "cancelled": True}
+            return None, {"error": "output rejected: %s (shipped nothing)"
+                                   % (ereport.get("error") or "edge QC failed")}
+        _say(ereport["verdict"])
+        why = why + "; " + ereport["verdict"]
 
     # THE MUTE GATE. The same question for the sound, and it had never been asked: the audio
     # gates above count one track of the right length, and both numbers are unchanged on an

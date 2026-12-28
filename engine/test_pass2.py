@@ -1295,6 +1295,24 @@ class AudioGateTests(unittest.TestCase):
         self.assertIn("maskqc.check", src)
         self.assertLess(src.index("maskqc.check"), src.index("reclaim the intermediates"))
 
+    def test_the_frames_beside_every_black_screen_are_held_against_the_source(self):
+        """Live-caught 2026-12-28: the frame after a black screen was the hidden shot's last
+        frame, and the mask gate passed it, because that frame is not black. The edge gate
+        reads the frame either side of EVERY black range from the edition and from the source
+        (edgeqc). After the mask gate (which proves where the black is), before anything is
+        called verified or reclaimed, and it ships nothing on a refusal like the others."""
+        import inspect
+        src = inspect.getsource(pass2.run)
+        self.assertIn("edgeqc.check(out_path, source, mask_spans(track_list), rate, total_frames",
+                      src)
+        self.assertLess(src.index("maskqc.check"), src.index("edgeqc.check"))
+        self.assertLess(src.index("edgeqc.check"), src.index("mark_verified(out_path"))
+        self.assertLess(src.index("edgeqc.check"), src.index("reclaim the intermediates"))
+        gate = src[src.index("edgeqc.check"):src.index("THE MUTE GATE")]
+        self.assertIn("os.unlink(out_path)", gate)
+        self.assertIn("shipped nothing", gate)
+        self.assertIn('report["edge_qc"]', gate)
+
 
 class MuteSelectorTests(unittest.TestCase):
     def test_a_mute_on_a_nudity_moment_is_not_rendered_as_an_audio_mute(self):

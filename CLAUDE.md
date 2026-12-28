@@ -467,10 +467,11 @@ Drive's is 17 minutes. It goes up beside the edition by hand (Magnet), named `{e
 - **Never ship a file that fails a gate.** Inherited verbatim from Visionary's `dvcap.py`
   contract: there is NO uncapped, no-DV, no-frame-matched fallback. RPU missing, encode error,
   frame-count mismatch, DV lost, peak over cap, audio length changed -> the stage FAILS and ships
-  nothing. A broken file IS the failure, never a degraded success. Two gates read the EDITION
+  nothing. A broken file IS the failure, never a degraded success. Three gates read the EDITION
   itself, because every count can be right and the file still wrong: `maskqc` reads the pixels of
-  each black screen (both ends of every one), and `muteqc` listens to every mute on the speakers
-  it was meant for.
+  each black screen (both ends of every one), `edgeqc` holds the frame before and the frame
+  after EVERY black screen against the source's own frame, and `muteqc` listens to every mute
+  on the speakers it was meant for.
 - **Refuse Dolby Vision Profile 5 sources.** A P5 base layer is in IPTPQc2, so a YUV triple that
   means black in BT.2020 is NOT black in P5. The mask would be the wrong colour. Detect and decline.
 - **Never use `-dolbyvision 1` on ffmpeg's libx265 wrapper.** MEASURED: it misaligns the RPU by
@@ -522,8 +523,17 @@ Drive's is 17 minutes. It goes up beside the edition by hand (Magnet), named `{e
   clock at the clip's first frame (`setpts=PTS-STARTPTS`).
 - **The counts being right proves nothing about WHICH frames.** Twice now (the copy that began
   a keyframe early, the repeated frame) every count and gate was right and the picture was
-  wrong. After a change to how the picture is made, compare the edition with its source at
-  the frames either side of every black screen before calling it good.
+  wrong: a frame of the hidden scene shown beside its black screen. The mask gate could not
+  see it, because that frame is not black. Since 2026-12-28 every render is held to it
+  (`engine/edgeqc.py`): the frame either side of every black range, read small and grey from
+  the edition and from the source, refused when it is another picture (a cut) or when it is
+  three times nearer the frame next door than its own (a slip inside a moving shot; a
+  re-encode leaves a frame nearest the one it was made from). MEASURED on Drive: 38 edges,
+  79 s, the film's own frames at 0.11 to 0.30 against 40.8 for the leaked one, and a
+  one-frame slip caught at 13 of the 38 (2 by the first rule alone: black screens seldom end
+  on a cut). A source that cannot be read refuses nothing and is said in the report. A slip
+  in a shot nothing moves in cannot be seen by it, or by a viewer. After a change to how the
+  picture is made, still compare a whole edition with its source before calling it good.
 - **Never count a parser's packets as frames.** Live-caught 2026-12-27 on the Ally: Drive's
   disc stream ends its last frame "slice, end of sequence, Dolby Vision RPU". ffprobe closes
   the access unit at the end-of-sequence NAL and counts the RPU behind it as one more packet
