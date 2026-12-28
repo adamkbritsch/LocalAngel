@@ -95,13 +95,11 @@ WORKER_FIX = ("cd ~/discretion/worker && uv venv --python %s .venv && "
 
 # APPLE VISION IS macOS ONLY, so on Linux its absence is a fact about the machine, not a broken
 # install, and no command fixes it. As a hard failure it kept the Ally's gear red for good
-# (found 2026-12-27). What it costs there, with the filters chosen first and VidAngel's map
-# confirmed, is one thing: subtitles stored as PICTURES cannot be read (worker/lib/run_ocr.py).
-# The detector, the checks and the faces that also use Vision do not run in that pipeline.
-VISION_ON_LINUX = ("Apple Vision is macOS only: subtitles stored as pictures cannot be read on "
-                   "this machine (text subtitles and the transcript still are)")
-VISION_ON_LINUX_FIX = ("scan a film whose only English subtitles are pictures on the Mac, or "
-                       "give this machine another reader")
+# (found 2026-12-27). Nothing in the filters-first pipeline needs it there: the detector, the
+# checks and the faces that use Vision do not run in it, and subtitles stored as pictures are
+# read by Tesseract (check_subtitle_reader). So on Linux it is not listed at all.
+READER_FIX = ("this machine needs Tesseract's library with its English data: "
+              "brew install tesseract")
 
 
 def check_worker(platform=None):
@@ -123,14 +121,40 @@ def check_worker(platform=None):
     out = [_check("worker:venv", True, WORKER_PY, WORKER_FIX)]
     for name, val in sorted(mods.items()):
         if name == "Vision" and linux and val is not True:
-            out.append(_check("worker:Vision", False, VISION_ON_LINUX, VISION_ON_LINUX_FIX,
-                              severity="warn"))
             continue
         out.append(_check("worker:" + name, val is True,
                           "importable" if val is True else str(val)[:120],
                           "uv pip install --python %s -r ~/discretion/worker/requirements.txt"
                           % WORKER_PY))
     return out
+
+
+def check_subtitle_reader(run=None, platform=None):
+    """Can subtitles stored as pictures be read on this machine? Asked for real: the worker
+    starts its reader and names it.
+
+    Only where the reader is not Vision (a Mac's Vision is already a hard check above). A
+    WARNING: without it a film is still filtered from its transcript and VidAngel's map, but
+    the subtitle cross-check finds no word the transcript missed, and the lines on a black
+    screen come from the transcript. Live-caught 2026-12-27: the Ally had no reader, said
+    "0 subtitle line(s)" for every film, and nothing here mentioned it."""
+    import subtitles
+    import worker as worker_mod
+    if subtitles.reader_name(platform) == subtitles.VISION_READER:
+        return []
+    cid = "worker:subtitle reader"
+    if not os.path.exists(WORKER_PY):
+        return []                                   # check_worker has already said so
+    run = run or (lambda cmd: subprocess.run(cmd, capture_output=True, text=True, timeout=120))
+    try:
+        r = run(worker_mod.build_ocr_probe_command())
+        name, why = worker_mod.parse_reader((r.stdout or "") + "\n" + (r.stderr or ""))
+    except (subprocess.SubprocessError, OSError) as e:
+        name, why = None, "the reader could not be started: %s" % e
+    if name:
+        return [_check(cid, True, "%s reads subtitles stored as pictures" % name, READER_FIX)]
+    return [_check(cid, False, "subtitles stored as pictures cannot be read on this machine: %s"
+                   % (why or "the reader said nothing"), READER_FIX, severity="warn")]
 
 
 def check_captions(run=None, font=None):
@@ -435,6 +459,7 @@ def run_all(deep=False, network=False):
     checks += check_calibration_evidence()
     checks += check_ffmpeg_features()
     checks += check_worker()
+    checks += check_subtitle_reader()
     checks += check_captions()
     checks += check_summaries()
     checks += check_engine_deps()

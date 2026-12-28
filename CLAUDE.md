@@ -7,9 +7,11 @@ page (poster, rating, length, description) with VidAngel's filters for that titl
 three shelves (Language, Sex & Nudity, Violence), every one with a switch, down to single
 entries. Start saves the switches and runs the film straight through to its edition.
 
-What a filter does is fixed, not a preference: a word is silenced where it is said; a scene is a
-whole black screen for its length. Whether its sound goes too is decided by what the scene IS
-first (user-dictated 2026-12-27: "sex scenes should have sound muted, and graphic violence
+What a filter does is fixed, not a preference: a word is silenced where it is said, on every
+speaker (user-dictated 2026-12-27: "I can still hear the swear word ... All audio tracks should
+mute when something bad is said"; muting the centre channel alone left it audible in the
+others); a scene is a whole black screen for its length. Whether its sound goes too is
+decided by what the scene IS first (user-dictated 2026-12-27: "sex scenes should have sound muted, and graphic violence
 that's pg-13 level violence and below should not be muted"; `engine/dialogue.py`): a sex scene
 is always muted; violence at PG-13 level or below (the film is rated PG-13 or lower, or
 VidAngel files it as Non-graphic Violence) always keeps its sound; anything else keeps its
@@ -263,6 +265,42 @@ whatever the player's subtitle setting is).
 - They are part of the picture's identity (`spoken.digest` in the segment manifest,
   `captions.FORMAT` 3, `pass2.PICTURE_REV` 4).
 
+## Reading subtitles stored as pictures (worker/lib/run_ocr.py)
+
+Blu-ray subtitles are pictures (PGS). `engine/pgs.py` writes each one as a PNG and the worker
+reads them: the words feed the cross-check that finds a listed word the transcript missed, and
+they are the film's own captions on a black screen.
+
+- **Two readers, one a platform** (`run_ocr.pick`, `subtitles.reader_name`): Apple's Vision on
+  the Mac, Tesseract's own library on Linux, loaded with `ctypes` from where the system keeps
+  it. Nothing is installed for it on the Ally (Bazzite ships libtesseract 5.5 and its English
+  data) and nothing is vendored. Live-caught 2026-12-27: the worker imported Vision on its
+  first line, so on the Ally, the backend, it died at once and every film was scanned with
+  "0 subtitle line(s)". The setup check called that an accepted loss.
+- **MEASURED that day on Drive (2011), 1,348 bitmaps read both ways:** Tesseract took 15 s
+  (Vision 63 s); 1,329 cues came back with the same words; of the 19 that differ, Vision is
+  the wrong one in 12 (a dropped "I", "Hi." read as "H"), Tesseract in 6 (an "l" for a
+  capital I: "ls he a bad guy?") and both in one; both found the same 92 listed words in the
+  same cues. Tesseract's one habit, an italic "I" read as "|", is undone
+  in `run_ocr.tidy`. It has no corrector, so the lexicon's custom words are Vision's only.
+- **A bitmap is prepared first** (`TesseractReader.prepare`): `pgs` writes mid-grey text with a
+  paler outline, cropped to the ink; Tesseract is given full contrast and a white border.
+- **A reader that failed has not finished the step** (`subtitles.was_read`): its empty result
+  is never recorded as done or reused, and the step's line says "the subtitles could not be
+  read (...)" where it used to say "0 subtitle line(s)", exactly like a film with none. The
+  reader is named in the step's parameters when it is not Vision, which is also what throws
+  away the Ally's scans from before it had one.
+- The setup check starts the reader for real on Linux (`preflight.check_subtitle_reader`, a
+  warning: the film is still filtered from its transcript and VidAngel's map).
+
+## Every long step says how far it is
+
+Live-caught 2026-12-27 on the Ally: Transcribe ran a quarter of an hour (the speech model runs
+on the handheld's own graphics chip there; two minutes on the Mac) with the page reading
+"Transcribe" and nothing else. whisper.cpp is run with `-pp` and `procs.run_capture(on_line=)`
+hands a child's stderr over a line at a time while it runs, still returning the whole of it.
+A new long step gets a readout the same way.
+
 ## Checking an edition: the debug reel (engine/debugreel.py)
 
 Not a feature and not called by the app (user, 2026-12-27: "it's just for me and you to bug
@@ -328,6 +366,17 @@ Drive's is 17 minutes. It goes up beside the edition by hand (Magnet), named `{e
   blended into the black frame at HDR reference white (203 nits, BT.2408), not full-scale white,
   which on a PQ frame is the code for 10,000 nits. A caption that cannot be drawn is a cosmetic
   loss with a reason in the report, never a failed render.
+- **Never trust where a stream copy begins: prove it.** Live-caught 2026-12-27 (user: "at 2:35
+  in the video it shows blood for a split second before cutting away"; "at 4 minutes the audio
+  isn't aligned anymore"). ffmpeg takes 3/23 s off an input `-ss` when a stream has B-frame
+  delay (`timing.FFMPEG_SEEK_BACKOFF`). A decode never notices; a COPY starts at whatever
+  keyframe it lands on, so every untouched stretch of Drive began a keyframe (24 frames)
+  early: the last frames of each hidden scene played after its black screen, and the stretch
+  ran a second behind its sound. Every count was right, because a copy is told how many
+  packets to take. `pass2.copy_segment` decodes the copy's first picture and compares it with
+  the source's frame, tries both seek times, and refuses a stretch that begins with the wrong
+  picture or was cut at an open keyframe (`render.copied_structure`). `PICTURE_REV` 5: no
+  segment made before this is resumed.
 - **Never leave the mux to guess the frame rate.** `mkvmerge` is given `--default-duration`; a
   spliced stream otherwise takes each stretch's own timing, and `render.picture_length_verdict`
   refuses a picture whose stamped length is not frames / rate.

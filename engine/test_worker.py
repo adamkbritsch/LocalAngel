@@ -51,6 +51,22 @@ class OcrSeamTests(unittest.TestCase):
     def test_the_ocr_marker_is_recognised(self):
         self.assertEqual(worker.parse_marker("OCR /x/ocr.json"), ("ocr", "/x/ocr.json"))
 
+    def test_the_readers_own_line_is_not_a_marker_the_reading_loop_acts_on(self):
+        self.assertEqual(worker.parse_marker("READER Tesseract 5.5.4"), (None, None))
+
+    def test_the_probe_starts_the_reader_and_reads_nothing(self):
+        self.assertEqual(worker.build_ocr_probe_command(python="py", script="s"), ["py", "s", "--probe"])
+
+    def test_the_probes_answer_is_the_readers_name_or_why_there_is_none(self):
+        self.assertEqual(worker.parse_reader("READER Tesseract 5.5.4\n"), ("Tesseract 5.5.4", None))
+        self.assertEqual(worker.parse_reader("some library chatter\nREADER Vision text recognition, revision 3\n"),
+                         ("Vision text recognition, revision 3", None))
+        self.assertEqual(worker.parse_reader("ERR no subtitle reader (tesseract): not on this machine\n"),
+                         (None, "no subtitle reader (tesseract): not on this machine"))
+        self.assertEqual(worker.parse_reader("Traceback (most recent call last):\n  boom\n"), (None, None))
+        self.assertEqual(worker.parse_reader(""), (None, None))
+        self.assertEqual(worker.parse_reader(None), (None, None))
+
     def test_the_caption_marker_and_command(self):
         self.assertEqual(worker.parse_marker("CAPTIONS /x/drawn.json"),
                          ("captions", "/x/drawn.json"))

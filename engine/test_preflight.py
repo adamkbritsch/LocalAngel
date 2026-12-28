@@ -54,9 +54,10 @@ class TestCheckShape(unittest.TestCase):
 
 
 class VisionOnLinuxTests(unittest.TestCase):
-    def test_no_apple_vision_on_linux_is_a_warning_that_says_what_it_costs(self):
+    def test_no_apple_vision_on_linux_is_not_a_finding_at_all(self):
         """It is a fact about the machine and no command fixes it: as a hard failure it kept the
-        Ally's gear red for good (found 2026-12-27)."""
+        Ally's gear red for good (found 2026-12-27). Since the Ally reads subtitles with
+        Tesseract it costs nothing there, so it is not listed."""
         import subprocess
         from unittest import mock
 
@@ -68,14 +69,60 @@ class VisionOnLinuxTests(unittest.TestCase):
                 mock.patch.object(subprocess, "run", return_value=R()):
             linux = dict((c["id"], c) for c in preflight.check_worker(platform="linux"))
             mac = dict((c["id"], c) for c in preflight.check_worker(platform="darwin"))
-        self.assertEqual(linux["worker:Vision"]["severity"], "warn")
-        self.assertIn("pictures", linux["worker:Vision"]["detail"])
-        self.assertTrue(linux["worker:Vision"]["fix"])
+        self.assertNotIn("worker:Vision", linux)
         self.assertEqual(linux["worker:numpy"]["severity"], "fail")     # the rest still gate
         self.assertTrue(linux["worker:numpy"]["ok"])
         # On the Mac a missing Vision is a broken install and stays a hard failure.
         self.assertEqual(mac["worker:Vision"]["severity"], "fail")
         self.assertFalse(mac["worker:Vision"]["ok"])
+
+
+class SubtitleReaderTests(unittest.TestCase):
+    """Live-caught 2026-12-27: the Ally could not read a single subtitle picture and the setup
+    check had nothing to say about it."""
+
+    class R(object):
+        def __init__(self, stdout, stderr="", returncode=0):
+            self.stdout, self.stderr, self.returncode = stdout, stderr, returncode
+
+    def _check(self, result, platform="linux"):
+        from unittest import mock
+        seen = []
+
+        def run(cmd):
+            seen.append(cmd)
+            if isinstance(result, Exception):
+                raise result
+            return result
+        with mock.patch.object(preflight.os.path, "exists", return_value=True):
+            return preflight.check_subtitle_reader(run=run, platform=platform), seen
+
+    def test_a_reader_that_starts_is_named(self):
+        out, seen = self._check(self.R("READER Tesseract 5.5.4\n"))
+        self.assertEqual(len(out), 1)
+        self.assertTrue(out[0]["ok"])
+        self.assertIn("Tesseract 5.5.4", out[0]["detail"])
+        self.assertEqual(seen[0][-1], "--probe")
+
+    def test_no_reader_is_a_warning_that_says_why_and_what_to_do(self):
+        out, _ = self._check(self.R("ERR no subtitle reader (tesseract): Tesseract's library is "
+                                    "not on this machine: tried libtesseract.so.5\n", returncode=1))
+        self.assertFalse(out[0]["ok"])
+        self.assertEqual(out[0]["severity"], "warn")
+        self.assertIn("not on this machine", out[0]["detail"])
+        self.assertIn("tesseract", out[0]["fix"])
+
+    def test_a_worker_that_dies_without_a_word_is_still_a_warning(self):
+        import subprocess
+        for result in (self.R("", "Traceback (most recent call last):\n  boom\n", 1),
+                       subprocess.TimeoutExpired(["x"], 120), OSError("no such file")):
+            out, _ = self._check(result)
+            self.assertEqual((out[0]["ok"], out[0]["severity"]), (False, "warn"), result)
+
+    def test_a_mac_is_not_asked_twice(self):
+        """Its reader is Vision, which check_worker already gates."""
+        out, seen = self._check(self.R("READER x\n"), platform="darwin")
+        self.assertEqual((out, seen), ([], []))
 
 
 class RenderNeedsTests(unittest.TestCase):

@@ -370,10 +370,10 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     custom = os.path.join(out_dir, "subs", "custom_words.json")
     os.makedirs(os.path.dirname(custom), exist_ok=True)
     subtitles.save_json(custom, sorted(lx.index))
-    params_s = {"tracks": [[t["index"], t["codec"], t["role"]]
-                           for t in subtitles.pick_tracks(j.get("streams") or [])]}
+    params_s = subtitles.stage_params(j.get("streams") or [], subtitles.reader_name())
     cached = subtitles.load(out_dir) if resume.reusable(out_dir, fp, "subtitles", params_s) else None
-    if cached and isinstance(cached.get("cues"), list):
+    if (cached and isinstance(cached.get("cues"), list)
+            and subtitles.was_read(cached.get("report"))):
         cues, sub_report = cached["cues"], dict(cached.get("report") or {}, reused=True)
         _say("subtitles: reusing %d subtitle line(s) read by an earlier run" % len(cues))
     else:
@@ -387,7 +387,11 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         if cancel.stopped(abort):
             return _cancelled()
         subtitles.save(out_dir, {"schema": 1, "tier": tier, "report": sub_report, "cues": cues})
-        resume.done(out_dir, fp, "subtitles", params_s)
+        # A READER THAT FAILED HAS NOT FINISHED THE STEP (live-caught 2026-12-27 on the Ally:
+        # "OCR worker exited 1" was recorded as done, and the next run reused "0 subtitle
+        # line(s)" for a film with two subtitle tracks).
+        if subtitles.was_read(sub_report):
+            resume.done(out_dir, fp, "subtitles", params_s)
     language = {"words": None, "xref": None, "repair": None}
     # WITH THE FILTERS CHOSEN UP FRONT, EVERY LISTED WORD IS CARDED (plan.card_tier): the choices
     # say which are muted, and a word the film's tier keeps can only be switched on if a card
@@ -452,9 +456,12 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     # was truly nothing to do here.
     rep_ = language["repair"] or {}
     if cues or rep_.get("regions"):
-        progress.done("subtitles", "%d subtitle line(s); %d looped stretch(es) re-heard; %d heard and "
+        # A reader that failed is said here, where it is looked at: "0 subtitle line(s)" read
+        # exactly like a film that has none (the Ally, 2026-12-27).
+        progress.done("subtitles", "%s; %d looped stretch(es) re-heard; %d heard and "
                                    "read; %d read, not heard"
-                      % (len(cues), rep_.get("reheard", 0), st.get("corroborated", 0), st.get("read_only", 0)))
+                      % (subtitles.summary(sub_report, len(cues)), rep_.get("reheard", 0),
+                         st.get("corroborated", 0), st.get("read_only", 0)))
     else:
         progress.skipped("subtitles", "no English subtitles to read" if not sub_report.get("tracks")
                          else "subtitles unreadable")

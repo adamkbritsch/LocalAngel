@@ -255,8 +255,9 @@ def run_faces(frames_dir, cast_json, model, out_json, only=None, on_progress=Non
 
 
 def build_ocr_command(manifests, out_json, custom_words=None, python=WORKER_PY, script=RUN_OCR):
-    """PURE. The subtitle OCR worker (worker/lib/run_ocr.py): Apple Vision text recognition over the
-    PNGs engine/pgs.write_cues wrote, one manifest per track."""
+    """PURE. The subtitle OCR worker (worker/lib/run_ocr.py): text recognition over the PNGs
+    engine/pgs.write_cues wrote, one manifest per track. The worker picks its own reader: Apple's
+    Vision on a Mac, Tesseract on Linux."""
     cmd = [python, script, "--out", out_json]
     for m in manifests:
         cmd += ["--manifest", m]
@@ -293,6 +294,25 @@ def run_ocr(manifests, out_json, custom_words=None, on_progress=None, timeout=No
     if p.returncode != 0 or not produced:
         return False, last_err or "OCR worker exited %s" % p.returncode
     return True, produced
+
+
+def build_ocr_probe_command(python=WORKER_PY, script=RUN_OCR):
+    """PURE. Start the subtitle reader, have it say which it is, read nothing."""
+    return [python, script, "--probe"]
+
+
+def parse_reader(output):
+    """PURE. (name, reason) from the probe's output: its "READER <name>" line, else its
+    "ERR <reason>", else (None, None)."""
+    err = None
+    for line in str(output or "").splitlines():
+        line = line.strip()
+        if line.startswith("READER "):
+            return line[len("READER "):].strip() or None, None
+        kind, payload = parse_marker(line)
+        if kind == "error":
+            err = payload
+    return None, err
 
 
 def build_caption_command(spec_json, out_json, python=WORKER_PY, script=RUN_CAPTION):

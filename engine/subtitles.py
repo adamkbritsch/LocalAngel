@@ -27,6 +27,7 @@ import difflib
 import json
 import os
 import re
+import sys
 
 TEXT_CODECS = ("subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text")
 IMAGE_CODECS = ("hdmv_pgs_subtitle",)
@@ -579,6 +580,43 @@ def save_json(path, doc):
 # ---- the cache pass1 writes and regroup / the Transcript tab read ---------------------------------
 
 FILE_NAME = "subtitles.json"
+
+
+VISION_READER, TESSERACT_READER = "vision", "tesseract"
+
+
+def reader_name(platform=None):
+    """PURE. Which reader the worker uses for subtitles stored as pictures on this machine:
+    Apple's Vision on a Mac, Tesseract anywhere else (worker/lib/run_ocr.pick decides the same
+    way; the two are held together by test_subtitles)."""
+    return VISION_READER if (platform or sys.platform) == "darwin" else TESSERACT_READER
+
+
+def stage_params(streams, reader=None):
+    """PURE. What the subtitles step's result depends on: the tracks, and who read them.
+
+    Vision is left unnamed because every scan made before 2026-12-27 was Vision's and is still
+    good. Any other reader is named, which is also what throws away the Ally's scans from before
+    it had one: they recorded "0 subtitle lines" as a finished step (live-caught that day)."""
+    params = {"tracks": [[t["index"], t["codec"], t["role"]] for t in pick_tracks(streams)]}
+    if reader and reader != VISION_READER:
+        params["reader"] = reader
+    return params
+
+
+def was_read(report):
+    """PURE. False when the reader itself failed. Such a step is not finished and its (empty)
+    result is never reused: the film has subtitles, this run could not read them. A track that
+    could not be extracted, or a film with no subtitles, is a result like any other."""
+    return not (report or {}).get("ocr_error")
+
+
+def summary(report, n_cues):
+    """PURE. How the step's line begins: the count, or why there is none."""
+    err = (report or {}).get("ocr_error")
+    if err:
+        return "the subtitles could not be read (%s)" % str(err)[:120]
+    return "%d subtitle line(s)" % int(n_cues)
 
 
 def save(work_dir, doc):

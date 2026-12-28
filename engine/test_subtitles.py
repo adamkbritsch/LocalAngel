@@ -320,5 +320,79 @@ class ReadAllTests(unittest.TestCase):
         self.assertEqual(rep["tracks"][0]["images"], 1)
 
 
+class ReaderTests(unittest.TestCase):
+    """Live-caught 2026-12-27 on the Ally: the picture-subtitle reader was Apple's only, it
+    failed there, and "0 subtitle line(s)" was saved as the film's subtitles and reused."""
+
+    STREAMS = [{"index": 6, "codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle",
+                "tags": {"language": "eng"}},
+               {"index": 7, "codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle",
+                "tags": {"language": "eng", "title": "SDH"}}]
+
+    def test_a_mac_reads_with_vision_and_everything_else_with_tesseract(self):
+        self.assertEqual(st.reader_name("darwin"), "vision")
+        self.assertEqual(st.reader_name("linux"), "tesseract")
+
+    def test_the_engine_and_the_worker_name_the_same_reader(self):
+        """The worker decides for itself (run_ocr.pick); the engine names it in the step's
+        parameters. Loaded by path: it imports nothing outside the standard library at the top."""
+        import importlib.util
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "worker", "lib", "run_ocr.py")
+        spec = importlib.util.spec_from_file_location("run_ocr_for_test", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        for platform in ("darwin", "linux"):
+            self.assertEqual(st.reader_name(platform), mod.pick(platform))
+        self.assertEqual((st.VISION_READER, st.TESSERACT_READER), (mod.VISION, mod.TESSERACT))
+
+    def test_visions_scans_keep_the_parameters_they_were_made_with(self):
+        tracks = [[t["index"], t["codec"], t["role"]] for t in st.pick_tracks(self.STREAMS)]
+        self.assertTrue(tracks)
+        self.assertEqual(st.stage_params(self.STREAMS, "vision"), {"tracks": tracks})
+        self.assertEqual(st.stage_params(self.STREAMS), {"tracks": tracks})
+
+    def test_another_reader_is_named_so_a_scan_from_before_it_is_not_reused(self):
+        before = st.stage_params(self.STREAMS, "vision")
+        now = st.stage_params(self.STREAMS, "tesseract")
+        self.assertEqual(now["reader"], "tesseract")
+        self.assertEqual(now["tracks"], before["tracks"])
+        self.assertNotEqual(now, before)
+
+    def test_a_reader_that_failed_has_not_read_the_subtitles(self):
+        self.assertFalse(st.was_read({"tracks": [{}], "cues": 0, "ocr_error": "OCR worker exited 1"}))
+        self.assertTrue(st.was_read({"tracks": [{}], "cues": 692, "ocr_seconds": None}))
+        self.assertTrue(st.was_read({"tracks": [], "cues": 0}))        # a film with none
+        self.assertTrue(st.was_read({"tracks": [{"skipped": "codec dvd_subtitle cannot be read"}]}))
+        self.assertTrue(st.was_read(None))
+
+    def test_the_steps_line_says_a_failed_read_is_not_an_empty_film(self):
+        self.assertEqual(st.summary({"cues": 692}, 692), "692 subtitle line(s)")
+        self.assertEqual(st.summary({}, 0), "0 subtitle line(s)")
+        line = st.summary({"ocr_error": "OCR worker exited 1"}, 0)
+        self.assertIn("could not be read", line)
+        self.assertIn("OCR worker exited 1", line)
+        self.assertNotIn("0 subtitle line", line)
+
+    def test_read_all_reports_a_reader_that_failed(self):
+        tmp = tempfile.mkdtemp()
+
+        class R(object):
+            returncode, stderr, aborted = 0, "", False
+
+        def run(argv, abort):
+            open(argv[-1], "wb").close()
+            return R()
+
+        def ocr(manifests, out, custom, cb, abort):
+            return False, "no subtitle reader (tesseract): Tesseract's library is not on this machine"
+        import pgs
+        from unittest import mock
+        with mock.patch.object(pgs, "write_cues", return_value={"track": "s6_full", "cues": []}):
+            cues, report = st.read_all("film.mkv", self.STREAMS, tmp, "ffmpeg", ocr, run=run)
+        self.assertEqual(cues, [])
+        self.assertFalse(st.was_read(report))
+        self.assertIn("not on this machine", st.summary(report, len(cues)))
+
+
 if __name__ == "__main__":
     unittest.main()
