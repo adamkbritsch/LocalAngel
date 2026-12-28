@@ -668,6 +668,19 @@ def rpu_frame_count(rpu_path, dovi_tool=DOVI_TOOL):
     return int(m.group(1)) if m else 0
 
 
+def count_pictures(pieces):
+    """PURE. How many pictures an Annex B HEVC stream holds, handed over a piece at a time
+    (picture_nal_types: each counted at its first slice)."""
+    n, carry = 0, b""
+    for piece in pieces:
+        data = carry + piece
+        n += len(picture_nal_types(data))
+        # A start code in the last five bytes was left for the next piece; one before
+        # them was counted here and is not carried.
+        carry = data[-5:]
+    return n
+
+
 def hevc_frame_count(path, ffprobe=None, chunk=16 * 1024 * 1024):
     """Frame count of a raw HEVC ES: its PICTURES, counted at each one's first slice
     (picture_nal_types), read a piece at a time. A parse of the bytes, not a decode.
@@ -684,20 +697,61 @@ def hevc_frame_count(path, ffprobe=None, chunk=16 * 1024 * 1024):
     `ffprobe` is unused and kept for callers that still pass it."""
     if not (path and os.path.exists(path)):
         return 0
-    n, carry = 0, b""
     try:
         with open(path, "rb") as f:
-            while True:
-                piece = f.read(chunk)
-                if not piece:
-                    break
-                data = carry + piece
-                n += len(picture_nal_types(data))
-                # A start code in the last five bytes was left for the next piece; one before
-                # them was counted here and is not carried.
-                carry = data[-5:]
+            return count_pictures(iter(lambda: f.read(chunk), b""))
     except OSError:
         return 0
+
+
+def build_es_command(ffmpeg, src):
+    """PURE. A film's first video stream on stdout as a raw Annex B HEVC stream, copied."""
+    return [ffmpeg, "-hide_banner", "-v", "error", "-i", src, "-map", "0:v:0", "-c", "copy",
+            "-bsf:v", "hevc_mp4toannexb", "-f", "hevc", "-"]
+
+
+def source_frame_count(path, ffmpeg=None, abort=None, chunk=16 * 1024 * 1024):
+    """How many PICTURES a film's first video stream holds, or None when they cannot be
+    counted (no file, not a film, not HEVC, a read that failed, a cancel).
+
+    For a source with NO Dolby Vision, where there is no RPU to give the film's true length
+    (pass2.run). The stream is copied out of its container and its pictures are counted as
+    hevc_frame_count counts them: never the container's packets, which is the number the map
+    already holds (pass1) and the one that read a frame long on Drive. Until 2026-12-28 that
+    branch called a function nobody had written."""
+    if not (path and os.path.exists(path)):
+        return None
+    try:
+        p = subprocess.Popen(build_es_command(ffmpeg or FFMPEG, path), stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+    stopped = [False]
+
+    def pieces():
+        while True:
+            if abort is not None and abort.is_set():
+                stopped[0] = True
+                return
+            piece = p.stdout.read(chunk)
+            if not piece:
+                return
+            yield piece
+
+    n = None
+    try:
+        n = count_pictures(pieces())
+    except OSError:
+        n = None
+    finally:
+        # Only a count that was given up on is stopped: at the stream's end ffmpeg is a
+        # moment from exiting by itself, and killing it there would make a good count None.
+        if stopped[0] or n is None:
+            p.kill()
+        p.stdout.close()
+        code = p.wait()
+    if stopped[0] or n is None or code != 0 or n <= 0:
+        return None
     return n
 
 

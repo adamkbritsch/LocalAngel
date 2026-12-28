@@ -962,13 +962,17 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     #
     # What the RPU was genuinely load-bearing for is the FRAME-COUNT GROUND TRUTH — container
     # nb_frames over-reports, and planning against it caused a permanent park — so without one that
-    # number comes from a packet scan of the source, which is exact because every HEVC frame here
-    # carries an access-unit delimiter.
+    # number comes from the film's own stream: its pictures, counted (render.source_frame_count).
+    # Not the container's packets, which is the number the map already holds. Until 2026-12-28
+    # this branch called a function that was never written, and no film had taken it.
     t0, _load0 = time.time(), batch.load_average()
     has_dv = bool(dv) and dv[0] is not None
     rpu = None
     if not has_dv:
-        rpu_frames = render.count_hevc_frames(source)
+        progress.note("counting the film's frames")
+        rpu_frames = render.source_frame_count(source, abort=abort)
+        if cancel.stopped(abort):
+            return None, {"error": cancel.REASON, "cancelled": True}
         if rpu_frames is None:
             return None, {"error": "could not count the source's frames and there is no RPU to "
                                    "count instead (shipped nothing)"}

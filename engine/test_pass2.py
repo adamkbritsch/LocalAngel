@@ -1053,6 +1053,56 @@ class CopyProofTests(unittest.TestCase):
         open(empty, "wb").close()
         self.assertEqual(render.hevc_frame_count(empty), 0)
 
+    def test_a_stream_is_counted_a_piece_at_a_time(self):
+        n = self.nal
+        stream = n(32) + n(33) + n(34) + (n(35) + n(1) + n(1, first=False) + n(62)) * 9
+        for size in (5, 7, 13, 64, 4096):
+            pieces = [stream[i:i + size] for i in range(0, len(stream), size)]
+            self.assertEqual(render.count_pictures(pieces), 9, size)
+        self.assertEqual(render.count_pictures([]), 0)
+
+    def test_the_command_that_hands_over_a_films_picture_stream(self):
+        self.assertEqual(render.build_es_command("ffmpeg", "/in/film.mkv"),
+                         ["ffmpeg", "-hide_banner", "-v", "error", "-i", "/in/film.mkv",
+                          "-map", "0:v:0", "-c", "copy", "-bsf:v", "hevc_mp4toannexb",
+                          "-f", "hevc", "-"])
+
+    def test_a_film_without_dolby_vision_has_its_pictures_counted(self):
+        """pass2's branch for a source with no Dolby Vision called a function that was never
+        written (render.count_hevc_frames, since 2026-09-24; live-caught 2026-12-28 by
+        test_names): the first HDR10 film would have died there, downloaded and scanned.
+        With an RPU its length is the film's true frame count; without one the pictures are
+        counted in the film's own stream, never the container's packets."""
+        import threading
+        ffmpeg = render.FFMPEG
+        if not shutil.which(ffmpeg) and not os.path.exists(ffmpeg):
+            self.skipTest("needs ffmpeg")
+        film = os.path.join(self.tmp, "film.mkv")
+        made = subprocess.run([ffmpeg, "-hide_banner", "-v", "error", "-f", "lavfi",
+                               "-i", "testsrc2=size=320x180:rate=24000/1001", "-frames:v", "53",
+                               "-c:v", "libx265", "-preset", "ultrafast", "-pix_fmt", "yuv420p10le",
+                               "-x265-params", "keyint=12:bframes=3:log-level=error", "-y", film],
+                              capture_output=True, text=True)
+        if made.returncode != 0:
+            self.skipTest("this ffmpeg cannot make the HEVC test film")
+        self.assertEqual(render.source_frame_count(film), 53)
+        # what cannot be counted is None, never a number: no file, a file that is no film,
+        # a stream that is not HEVC, and a cancel
+        self.assertIsNone(render.source_frame_count(os.path.join(self.tmp, "absent.mkv")))
+        junk = os.path.join(self.tmp, "junk.mkv")
+        with open(junk, "wb") as f:
+            f.write(b"not a film" * 100)
+        self.assertIsNone(render.source_frame_count(junk))
+        stopped = threading.Event()
+        stopped.set()
+        self.assertIsNone(render.source_frame_count(film, abort=stopped))
+
+    def test_the_render_counts_such_a_film_that_way(self):
+        import inspect
+        src = inspect.getsource(pass2.run)
+        self.assertIn("render.source_frame_count(source, abort=abort)", src)
+        self.assertNotIn("count_hevc_frames", src)
+
     def test_a_closed_stretch_can_be_joined_and_an_open_one_cannot(self):
         self.assertIsNone(render.structure_verdict([19, 1, 0, 0, 1, 21, 1, 0]))
         self.assertIsNone(render.structure_verdict([21, 1, 1]))
