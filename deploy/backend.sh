@@ -1,0 +1,105 @@
+#!/bin/bash
+# Put this checkout's engine and worker code on the machine the engine runs on.
+#
+# WHY THIS EXISTS (user-dictated 2026-12-27: "the entire backend should be on the ally, only a thin
+# front should be on the mac"). The app no longer carries an engine, so an engine edit reaches a film
+# only by getting to the backend, and for a day that was six commands typed by hand in the right
+# order. Twice that day the backend ran code five commits behind the repo without anything saying so.
+#
+#   bash deploy/backend.sh            suites here, then deploy, suites there, restart
+#   bash deploy/backend.sh --status   say what the backend is doing and which commit it runs
+#
+# The backend's ssh name comes from EXPURGATE_BACKEND (user@host), in the environment or in .env
+# (which is never committed): no machine's address belongs in the repo.
+#
+# What it will not do:
+#   - deploy while a film is running there (the worker is run by path, so a half-synced folder is
+#     what the next step of that film would run);
+#   - leave the backend on code its own suites fail: the copy made just before is put back;
+#   - touch the worker's venv, the model's weights or anything under ~/.expurgate.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+[ -f "$ROOT/.env" ] && . "$ROOT/.env"
+HOST="${EXPURGATE_BACKEND:?set EXPURGATE_BACKEND=user@host (the machine the engine runs on), here or in .env}"
+SSH=(ssh -o ConnectTimeout=15 "$HOST")
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+COMMIT="$(git -C "$ROOT" rev-parse --short HEAD)"
+DIRTY="$(git -C "$ROOT" status --porcelain -- engine worker/lib | head -1)"
+
+# What the engine there says it is doing, asked on its own loopback (trusted, no token needed).
+backend_state() {
+  "${SSH[@]}" 'python3 - 2>/dev/null' <<'PY' || echo "down"
+import json, urllib.request
+try:
+    s = json.load(urllib.request.urlopen("http://127.0.0.1:8766/api/state", timeout=10))
+except Exception:
+    print("down")
+else:
+    a = s.get("automation") or {}
+    print("running" if a.get("running") else "idle")
+PY
+}
+
+if [ "${1:-}" = "--status" ]; then
+  echo "backend: $HOST is $(backend_state)"
+  echo "it runs: $("${SSH[@]}" 'cat discretion/DEPLOYED 2>/dev/null || echo "an undated copy (deployed by hand)"')"
+  echo "this checkout: $COMMIT${DIRTY:+ plus uncommitted changes}"
+  exit 0
+fi
+
+if [ -n "$DIRTY" ]; then
+  echo "refusing: engine/ or worker/lib/ has uncommitted changes. What runs films must be a commit."
+  exit 1
+fi
+
+echo "== suites here"
+( cd "$ROOT/engine" && /usr/bin/python3 -m unittest discover -p 'test_*.py' >/dev/null 2>&1 ) \
+  || { echo "engine suite fails here: not deploying"; exit 1; }
+( cd "$ROOT/engine/dashboard" && /usr/bin/python3 -m unittest test_server >/dev/null 2>&1 ) \
+  || { echo "dashboard suite fails here: not deploying"; exit 1; }
+( cd "$ROOT/worker/lib" && ../.venv/bin/python -m unittest discover -p 'test_*.py' >/dev/null 2>&1 ) \
+  || { echo "worker suite fails here: not deploying"; exit 1; }
+
+STATE="$(backend_state)"
+if [ "$STATE" = "running" ]; then
+  echo "refusing: a film is running on $HOST. Deploy when it has finished."
+  exit 1
+fi
+echo "== backend is $STATE; saving what it runs now"
+"${SSH[@]}" "mkdir -p discretion-backups && tar czf discretion-backups/deploy-$STAMP.tgz -C discretion engine worker/lib"
+
+RS=(rsync -a --delete --exclude '__pycache__' --exclude '*.pyc' --exclude '.DS_Store')
+echo "== sending $COMMIT"
+"${RS[@]}" "$ROOT/engine/" "$HOST:discretion/engine/"
+"${RS[@]}" "$ROOT/worker/lib/" "$HOST:discretion/worker/lib/"
+
+echo "== suites there"
+if ! "${SSH[@]}" 'set -e
+    cd ~/discretion/engine && ../worker/.venv/bin/python -m unittest discover -p "test_*.py" >/tmp/expurgate-deploy-engine.log 2>&1
+    cd ~/discretion/engine/dashboard && ../../worker/.venv/bin/python -m unittest test_server >/tmp/expurgate-deploy-dash.log 2>&1
+    cd ~/discretion/worker/lib && ../.venv/bin/python -m unittest discover -p "test_*.py" >/tmp/expurgate-deploy-worker.log 2>&1'
+then
+  echo "a suite FAILS on $HOST. Putting back what it ran before (deploy-$STAMP.tgz)."
+  "${SSH[@]}" 'tail -25 /tmp/expurgate-deploy-engine.log /tmp/expurgate-deploy-dash.log /tmp/expurgate-deploy-worker.log 2>/dev/null' || true
+  # Put back EXACTLY: unpack beside, then sync with --delete, so a file this deploy added goes too.
+  "${SSH[@]}" "set -e; rm -rf discretion-backups/restore-$STAMP; mkdir -p discretion-backups/restore-$STAMP
+    tar xzf discretion-backups/deploy-$STAMP.tgz -C discretion-backups/restore-$STAMP
+    rsync -a --delete --exclude '__pycache__' discretion-backups/restore-$STAMP/engine/ discretion/engine/
+    rsync -a --delete --exclude '__pycache__' discretion-backups/restore-$STAMP/worker/lib/ discretion/worker/lib/
+    rm -rf discretion-backups/restore-$STAMP"
+  echo "the backend is on its old code and was not restarted."
+  exit 1
+fi
+
+echo "== restarting the engine"
+"${SSH[@]}" "echo '$COMMIT deployed $STAMP' > discretion/DEPLOYED && systemctl --user restart expurgate.service"
+for _ in $(seq 1 30); do
+  [ "$(backend_state)" != "down" ] && break
+  sleep 1
+done
+STATE="$(backend_state)"
+if [ "$STATE" = "down" ]; then
+  echo "the engine did not come back on $HOST. Its log: journalctl --user -u expurgate.service -n 40"
+  exit 1
+fi
+echo "deployed: $COMMIT on $HOST (engine is $STATE)"

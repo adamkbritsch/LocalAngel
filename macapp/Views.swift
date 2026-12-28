@@ -27,9 +27,11 @@ struct HeaderBar: View {
                      // NAME WHERE IT TRIES TO GO (2026-12-26): a blank "engine offline" sends people
                      // to check the engine on a Mac that was never the target — the address is the
                      // first thing to check when a remote connection fails.
+                     // NO ADDRESS SAVED (2026-12-27): the app starts no engine, so "offline on
+                     // :8766" would send people looking for one on this Mac that was never there.
                      : (store.isRemoteEngine
                         ? "Engine offline: the app cannot reach it at \(store.engineBaseInUse)."
-                        : "Engine offline: the app cannot reach it on :8766."))
+                        : "No engine address saved: set it in Settings."))
                     .font(.system(size: 11))
                     .foregroundStyle(store.reachable ? DS.steel : DS.fault)
                     .lineLimit(1).truncationMode(.tail)

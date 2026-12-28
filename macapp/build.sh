@@ -21,17 +21,10 @@ BUNDLE_ID="${BUNDLE_ID:-com.adambritsch.discretion}"
 MIN_MACOS="${MIN_MACOS:-14.0}"
 VERSION="${DISCRETION_VERSION:-0.1}"
 
-# THE ISOLATED ENGINE'S OWN DEPENDENCIES (engine/deps.py). The app runs the engine as python3 -I,
-# which hides the user site-packages its numpy used to come from; a build that ships an engine that
-# cannot import what a scan needs is a scan that dies an hour in (live-caught 2026-10-07).
-deps_ok() {
-  /usr/bin/python3 -c "import sys; sys.path.insert(0, '$ROOT/engine'); import deps; ok, d = deps.check_isolated(); print('engine deps:', d); sys.exit(0 if ok else 1)"
-}
-if ! deps_ok; then
-  /usr/bin/python3 -m pip install --quiet --disable-pip-version-check --no-user \
-    --target "$HOME/discretion/engine-site" -r "$ROOT/engine/requirements-engine.txt"
-  deps_ok || { echo "engine dependencies missing: refusing to build an engine that cannot scan"; exit 1; }
-fi
+# NO ENGINE IN THE BUNDLE (user-dictated 2026-12-27: "the entire backend should be on the ally, only
+# a thin front should be on the mac"). Until then the build copied engine/ into Resources and the
+# app ran it, so an engine edit needed a rebuild; now an engine edit needs a DEPLOY to the machine
+# the engine runs on, and this script builds the front alone.
 
 swiftc \
   "$ROOT/macapp/Models.swift" \
@@ -53,7 +46,9 @@ swiftc \
 # shows that. smoke.sh compiles the same sources with the same flags and draws the page off screen.
 MIN_MACOS="$MIN_MACOS" bash "$ROOT/macapp/smoke.sh" || { echo "refusing to build an app whose page cannot be drawn"; exit 1; }
 
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/engine"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+# The copy an older build left in the bundle goes: a file there is still an engine on this Mac.
+rm -rf "${APP:?}/Contents/Resources/engine"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -79,8 +74,6 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   </dict>
 </dict></plist>
 PLIST
-
-rsync -a --exclude __pycache__ --exclude '*.pyc' "$ROOT/engine/" "$APP/Contents/Resources/engine/"
 
 # The icon ships PRE-BUILT as .icns, the way Visionary's does. Compiling an asset catalogue needs
 # actool, which needs full Xcode with an accepted licence — this machine has Xcode installed but

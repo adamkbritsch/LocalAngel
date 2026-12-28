@@ -304,10 +304,11 @@ private struct NasNetworkRow: View {
     }
 }
 
-/// Where the engine is and what token a remote caller presents (2026-12-26, remote movies): the app
-/// is normally next to the engine, but over Tailscale it must be told an address that leads there.
-/// Both fields are blank-by-default on purpose: an empty URL means loopback and an empty token means
-/// the one the engine publishes in /api/state, so a typical setup fills in neither.
+/// Where the engine is and what token it asks this app for (2026-12-26; the only way in since
+/// 2026-12-27, when the app stopped starting an engine of its own: "the entire backend should be
+/// on the ally, only a thin front should be on the mac"). An empty address still means loopback,
+/// for an engine somebody runs on this machine by hand, and there an empty token means the one
+/// the engine publishes in /api/state.
 private struct EngineRow: View {
     @ObservedObject var store: AppStore
     @State private var base = ""
@@ -323,16 +324,16 @@ private struct EngineRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Engine connection").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.text)
-            Text("Normally left as it is: the app talks to the engine on this Mac. To reach an engine "
-                 + "on another network, paste one of the addresses below and save.")
+            Text("The engine runs on another machine; this app is only its front. Its address and "
+                 + "the token it asks for are saved here.")
                 .font(.system(size: 11)).foregroundStyle(DS.steel)
                 .fixedSize(horizontal: false, vertical: true)
-            TextField("Engine address (blank = this Mac, http://127.0.0.1:8766)", text: $base)
+            TextField("Engine address, for example http://100.64.0.10:8766", text: $base)
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(DS.text)
                 .padding(.horizontal, 8).padding(.vertical, 5)
                 .background(fieldStyle)
-            TextField("Remote token (blank = taken from the engine)", text: $token)
+            TextField("Token (the engine's remote_token)", text: $token)
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(DS.text)
                 .padding(.horizontal, 8).padding(.vertical, 5)

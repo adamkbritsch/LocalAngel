@@ -42,6 +42,29 @@ stop in the middle: download, scan, render, checks, upload. Adam hand-picks at m
 There is no per-moment review, no player and no covered stills in the app any more; an edition is
 checked by watching it.
 
+## Where it runs: the engine on the Ally, a thin front on the Mac
+
+User-dictated 2026-12-27: "the entire backend should be on the ally, only a thin front should
+be on the mac" (and earlier that day: "the backend of expurgate isn't even this mac").
+
+- **The Mac app starts no engine and carries none.** It shows the engine at the address saved
+  in its Settings ("Engine connection": the address and the token, `engineBase` and
+  `engineToken` in the app's defaults) and sends it what is pressed. Until that day it
+  launched its own copy from its bundle on every start, so a Mac whose app pointed at the
+  Ally still ran a second engine beside it, with a queue of its own that nothing showed.
+  Quit always quits: closing the front stops nothing on the backend.
+- **The engine is the Ally's systemd USER unit `expurgate.service`** (`~/discretion/engine`
+  and `~/discretion/worker` there, no git; linger is on, so it runs without a login). It
+  listens on 8766 on every interface. A caller from another machine presents the token in
+  the engine's `~/.expurgate/remote_token` as `X-Expurgate-Token`; loopback is trusted.
+- **An engine or worker edit does nothing until it is deployed.** All three suites green
+  here; a backup tgz of the Ally's copy; `rsync -a --delete` of `engine/` and `worker/lib/`
+  (never the venv, never the model's weights); the suites again THERE; then `systemctl
+  --user restart expurgate.service`. Never while a film is running there. A long job started
+  over ssh needs `systemd-run --user`, or it dies with the connection.
+- The engine still runs on a Mac (the suites do, which is why the Python 3.9 rule stays). The
+  app just never starts one.
+
 ## Where a VidAngel timestamp lands (engine/slotfit.py)
 
 VidAngel's free timeline gives every time FLOORED to a six-second slot, so a tag says which
@@ -123,6 +146,10 @@ download, the picture's segments, the joined stream, the edition). Before a film
 the runner compares four times its size on the NAS with the free space under THIS engine's
 scratch folder, counts what the film already holds there, and sets the film aside with both
 numbers when it will not fit. A size or a disk that cannot be read is never a refusal.
+The setup check holds the disk to no number of its own: it says how big a film fits
+(`preflight.check_disk`, a warning at most). Its fixed "need 120 GB", one MacBook's number,
+failed HARD on the Ally at 101 GB free (live-caught 2026-12-27), so Setup read "broken" on the
+backend and the engine suite failed on the one machine films are made on.
 
 **A finished film leaves the disk.** The download goes when its pass ends; the edition, the
 note that it passed and its sound go once THIS render's upload is verified on the NAS
@@ -399,6 +426,13 @@ Drive's is 17 minutes. It goes up beside the edition by hand (Magnet), named `{e
   the source's frame, tries both seek times, and refuses a stretch that begins with the wrong
   picture or was cut at an open keyframe (`render.copied_structure`). `PICTURE_REV` 5: no
   segment made before this is resumed.
+- **Never count a parser's packets as frames.** Live-caught 2026-12-27 on the Ally: Drive's
+  disc stream ends its last frame "slice, end of sequence, Dolby Vision RPU". ffprobe closes
+  the access unit at the end-of-sequence NAL and counts the RPU behind it as one more packet
+  with no picture, so the film's last stretch read 8,184 frames for the 8,183 it holds and an
+  hour's render failed on its final segment. `render.hevc_frame_count` counts PICTURES, each at
+  its first slice. It had never shown because every copy used to begin a keyframe early and
+  stop short of the film's true end.
 - **Never leave the mux to guess the frame rate.** `mkvmerge` is given `--default-duration`; a
   spliced stream otherwise takes each stretch's own timing, and `render.picture_length_verdict`
   refuses a picture whose stamped length is not frames / rate.
@@ -440,8 +474,8 @@ Drive's is 17 minutes. It goes up beside the edition by hand (Magnet), named `{e
 - `worker/` — a SEPARATE uv-managed venv for inference, invoked as a subprocess over a line-marker
   stdio protocol. The engine never imports it; it never imports the engine. This quarantines the ML
   dependency mess behind one process boundary.
-- `macapp/` — SwiftUI + AppKit, forked from Visionary's sources and recoloured. Bare `swiftc`, no
-  Xcode project. Window is a fixed 1280x800: a sidebar of films beside the selected film's
+- `macapp/` — SwiftUI + AppKit, forked from Visionary's sources and recoloured. A FRONT ONLY: no
+  engine in the bundle, none started. Bare `swiftc`, no Xcode project. Window is a fixed 1280x800: a sidebar of films beside the selected film's
   page (title, Start, filters, then its progress).
 - Server on **:8766** (Visionary owns 8765). UI polls `GET /api/state` every 1.5 s.
 
@@ -458,16 +492,20 @@ Drive's is 17 minutes. It goes up beside the edition by hand (Magnet), named `{e
   - Worker: `cd worker/lib && ../.venv/bin/python -m unittest discover -p 'test_*.py'`
 - Build: `bash macapp/build.sh` (verify it prints `built:`).
 - Preflight: `/usr/bin/python3 engine/preflight.py --json` (exit 0 pass, 1 hard fail, 2 warnings).
-- **The app runs the engine ISOLATED: `/usr/bin/python3 -I` with a minimal environment** (Visionary's
-  lease contract, 2026-10-06). `-I` hides the user site-packages, so the engine's third-party imports
-  (numpy) come ONLY from `~/discretion/engine-site`, pinned by `engine/requirements-engine.txt` and
-  appended by `engine/deps.py`. A new third-party import in the engine must be added there, and
-  `test_isolation.py` (the real interpreter with the real flags) must pass — every other suite sees the
-  user site and cannot catch it. Live-caught 2026-10-07: a scan died at the gore probe an hour in.
-- **Engine edits need a rebuild; worker edits are live immediately.** The app runs the ENGINE from
-  the built bundle, so engine changes do nothing until `macapp/build.sh`. But the engine invokes
-  the WORKER by absolute repo path (`~/discretion/worker/...`, `engine/worker.py`), so any saved
-  change under `worker/` — finished or not — is what the next scan runs.
+- **An engine on a Mac runs ISOLATED: `/usr/bin/python3 -I` with a minimal environment**
+  (`deps.engine_launch`; Visionary's lease contract, 2026-10-06). `-I` hides the user
+  site-packages, so the engine's third-party imports (numpy) come ONLY from
+  `~/discretion/engine-site`, pinned by `engine/requirements-engine.txt` and appended by
+  `engine/deps.py`. A new third-party import in the engine must be added there, and
+  `test_isolation.py` (the real interpreter with the real flags) must pass — every other suite
+  sees the user site and cannot catch it. Live-caught 2026-10-07: a scan died at the gore probe
+  an hour in. The app no longer starts an engine (2026-12-27), so nothing on the Mac does this
+  by itself.
+- **Engine and worker edits reach a film only by a deploy to the Ally** ("Where it runs"
+  above). `macapp/build.sh` builds the front alone; rebuilding it changes nothing the pipeline
+  does. On the machine the engine runs on, it invokes the WORKER by absolute path
+  (`~/discretion/worker/...`, `engine/worker.py`), so a half-synced `worker/` there is what
+  the next scan runs.
 
 ## The app
 

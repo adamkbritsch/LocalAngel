@@ -2,8 +2,12 @@ import Foundation
 import SwiftUI
 
 /// Polls the engine and POSTs actions. Same shape as Visionary's AppStore — the engine owns all
-/// pipeline logic and this is a thin client over it — but on port 8766, because Visionary owns
-/// 8765 and both are expected to be running.
+/// pipeline logic and this is a thin client over it — but on port 8766 (Visionary owns 8765).
+///
+/// THE ENGINE IS ON ANOTHER MACHINE (user-dictated 2026-12-27: "the entire backend should be on
+/// the ally, only a thin front should be on the mac"). Nothing here reads a file the engine
+/// wrote or starts a process: every fact comes from /api/state and every picture from
+/// /api/asset, at the address saved in Settings.
 @MainActor
 final class AppStore: ObservableObject {
     @Published var state = StateDTO()
@@ -20,10 +24,10 @@ final class AppStore: ObservableObject {
     /// The Setup section's checks. Fetched once at launch and again on Recheck — never on the poll,
     /// because running them takes about a second.
     @Published var preflight: PreflightDTO?
-    // The engine's address and the remote token (2026-12-26, remote movies). The base is saved in
-    // Settings because the app is routinely run over Tailscale rather than loopback; the token
-    // defaults to the one /api/state publishes (a loopback caller is trusted and may read it there)
-    // and a manually saved one wins.
+    // The engine's address and the token it asks a caller from another machine for (2026-12-26).
+    // Both are saved in Settings. A blank address means an engine on THIS machine, which the app
+    // no longer starts: it is only where to look when somebody runs one here by hand, and there
+    // the token is the one /api/state publishes (a loopback caller is trusted and may read it).
     private static let baseKey = "engineBase"
     private static let tokenKey = "engineToken"
 
@@ -113,7 +117,6 @@ final class AppStore: ObservableObject {
             state = try JSONDecoder().decode(StateDTO.self, from: data)
             reachable = true
             lastError = nil
-            PipelineStatus.working = state.automation?.running == true
         } catch {
             reachable = false
             lastError = error.localizedDescription
@@ -326,13 +329,5 @@ final class AppStore: ObservableObject {
     func choose(_ film: FilmDTO) async {
         focusKey = film.key
     }
-}
-
-/// What the app delegate needs to know at Quit, written by every poll. AppDelegate holds no AppStore
-/// (it is a @StateObject inside RootView), so the one fact Quit turns on is shared here.
-enum PipelineStatus {
-    /// The runner is doing (or finishing) work. Unknown (no poll yet, engine down) reads as idle, so a
-    /// dead engine never stops the app from quitting.
-    static var working = false
 }
 

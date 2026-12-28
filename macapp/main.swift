@@ -1,12 +1,18 @@
 import AppKit
 import SwiftUI
-import ServiceManagement
 
-// Forked from Visionary's main.swift. The window geometry, the appliance lifecycle and the
-// hand-built menu are deliberately identical — those are solved problems and re-deriving them
-// would only reintroduce bugs Visionary already paid for.
+// Forked from Visionary's main.swift. The window geometry and the hand-built menu are
+// deliberately identical — those are solved problems and re-deriving them would only
+// reintroduce bugs Visionary already paid for.
+//
+// A THIN FRONT, AND NOTHING ELSE (user-dictated 2026-12-27: "the entire backend should be on
+// the ally, only a thin front should be on the mac"). This app starts no engine, carries none
+// in its bundle and stops none: it shows the engine at the address in Settings and sends it
+// what is pressed (Store.swift). Until that day it launched its own copy of the engine from
+// its Resources on every start, so a Mac whose app pointed at the Ally still ran a second
+// engine beside it, with a queue of its own that nothing showed.
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// FIXED at 1280x800 (2026-10-06, the live-pipeline redesign; Adam: "just make sure it's a
     /// fixed size"). Visionary's 1080x620 held one column of cards; this window holds a 260 pt
     /// sidebar of films beside the selected film's timeline and review, and the review frame keeps
@@ -16,11 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     static let windowHeight: CGFloat = 800
 
     var window: NSWindow!
-    var engine: Process?
-    var quitItem: NSMenuItem?
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        startEngine()
         buildMenu()
 
         let w = NSWindow(
@@ -74,56 +77,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                                  y: ((literal.y + usable.y) / 2).rounded()))
     }
 
-    // MARK: - engine
-
-    private func startEngine() {
-        let res = Bundle.main.resourcePath ?? ""
-        let server = res + "/engine/dashboard/server.py"
-        guard FileManager.default.fileExists(atPath: server) else { return }
-        // Kill a stale server first; bracket-regex so pkill cannot match this very process
-        // (a plain -f pattern self-matches and takes the app down with it).
-        //
-        // THE PATTERN MUST STAY NARROW. Visionary spawns its engine from the same relative path and
-        // clears stale ones with the same tool, so a pattern of just "dashboard/server[.]py" matches
-        // BOTH apps. Running exactly that by hand on 2026-09-23 took Visionary's server down while
-        // its app kept running, which reads as a crash and is not one. The "discretion" segment is
-        // what keeps this app's cleanup inside this app, and -i is there because the bundle path is
-        // "Expurgate.app" — without it, an app installed to /Applications (no lowercase
-        // "discretion" anywhere in the path) would silently stop cleaning up after itself.
-        let pkill = Process()
-        pkill.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        pkill.arguments = ["-f", "-i", "expurgate.*dashboard/server[.]py"]
-        try? pkill.run()
-        pkill.waitUntilExit()
-
-        // ISOLATED (2026-10-06). Visionary now grants its yield lease only to the engine this signed
-        // app launched, so nothing from outside the bundle may run inside it: `-I` drops
-        // PYTHONPATH, PYTHONSTARTUP and the user site-packages, and the environment is rebuilt from
-        // nothing rather than inherited. Every tool the engine runs is an absolute path
-        // (versions.py), so PATH only has to carry the system directories and Homebrew's; HOME is
-        // what finds ~/.expurgate and the worker's model caches.
-        let inherited = ProcessInfo.processInfo.environment
-        var env: [String: String] = [
-            "PATH": "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-            "HOME": NSHomeDirectory(),
-            "LANG": "en_US.UTF-8",
-        ]
-        for key in ["USER", "LOGNAME", "TMPDIR"] {
-            if let v = inherited[key] { env[key] = v }
-        }
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        p.arguments = ["-I", server]
-        p.environment = env
-        p.currentDirectoryURL = URL(fileURLWithPath: res + "/engine/dashboard")
-        try? p.run()
-        engine = p                        // a CHILD of the app, so it inherits any TCC grants
-    }
-
-    func applicationWillTerminate(_ note: Notification) {
-        engine?.terminate()
-    }
-
     // MARK: - lifecycle
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -133,9 +86,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     /// Clicking the Dock icon of a minimised appliance brings the window back — CENTRED again,
     /// as Visionary does it. Without this handler the app had no reopen path of its own at all and
-    /// the window came back wherever it had been left. It matters more here than in Visionary:
-    /// close and Cmd-Q both minimise, so the Dock icon is the ordinary way back in, and that is
-    /// precisely the "opening the app" moment the frame cover exists for.
+    /// the window came back wherever it had been left. Closing the window minimises, so the
+    /// Dock icon is the ordinary way back in.
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag {
             if let w = window { Self.centreOnScreen(w) }
@@ -145,47 +97,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         return true
     }
 
-    func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
-        // A real logout/restart/shutdown carries kAEQuitReason ('why?'). Without this check the
-        // app blocks every shutdown, because ⌘Q is wired to minimise.
-        let why: AEKeyword = 0x7768793F
-        if let ev = NSAppleEventManager.shared().currentAppleEvent,
-           ev.attributeDescriptor(forKeyword: why) != nil {
-            return .terminateNow
-        }
-        // QUITS FOR REAL when the pipeline is off (user-dictated 2026-10-07: "the app should be able
-        // to fully close if the pipeline is deactivated"). While it is working, Quit still hides to
-        // the Dock, so a stray Cmd-Q cannot kill a scan; Deactivate first and Quit closes everything.
-        if !PipelineStatus.working {
-            stopEngine()
-            return .terminateNow
-        }
-        window?.miniaturize(nil)
-        return .terminateCancel
-    }
-
-    /// The engine is a child of the app but does not die with it on its own — a quit app used to
-    /// leave its server running. Terminate, give it a moment, then make sure.
-    private func stopEngine() {
-        if let p = engine, p.isRunning {
-            p.terminate()
-            let deadline = Date().addingTimeInterval(3)
-            while p.isRunning && Date() < deadline { usleep(50_000) }
-            if p.isRunning { kill(p.processIdentifier, SIGKILL) }
-        }
-        let pkill = Process()
-        pkill.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        pkill.arguments = ["-f", "-i", "expurgate.*dashboard/server[.]py"]
-        try? pkill.run()
-        pkill.waitUntilExit()
-    }
-
-    /// The Quit item says what it will do: quit when the pipeline is off, hide while it works.
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        if let item = quitItem {
-            item.title = PipelineStatus.working ? "Close to Dock" : "Quit Expurgate"
-        }
-    }
+    // QUIT ALWAYS QUITS. While this app ran the engine, Quit hid to the Dock during a scan so a
+    // stray Cmd-Q could not kill it, and quit for real only with the pipeline off (user-dictated
+    // 2026-10-07). The pipeline is on another machine now and closing its front stops nothing
+    // there, so there is nothing left to protect: no applicationShouldTerminate, the default.
 
     /// The window first, as Visionary's openSettings does: the app lives minimised, and a popover
     /// anchored to a gear on a hidden window shows nothing. A window coming back from the Dock is
@@ -214,9 +129,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         appMenu.addItem(withTitle: "Settings\u{2026}", action: #selector(openSettings),
                         keyEquivalent: ",").target = self
         appMenu.addItem(.separator())
-        quitItem = appMenu.addItem(withTitle: "Quit Expurgate", action: #selector(NSApplication.terminate(_:)),
+        appMenu.addItem(withTitle: "Quit Expurgate", action: #selector(NSApplication.terminate(_:)),
                         keyEquivalent: "q")
-        appMenu.delegate = self
         appItem.submenu = appMenu
         main.addItem(appItem)
 
