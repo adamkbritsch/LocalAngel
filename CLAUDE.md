@@ -85,7 +85,17 @@ A film is made "starting from" G, PG or PG-13 (user, 2026-12-28: "keep censorshi
 pg, and pg-13 levels"). The level is only where the switches START; the page shows every one.
 
 - **Words:** `lexicon.TIERS`, a severity floor per kind of word. G mutes every listed word
-  but "crap"; PG keeps damn, hell, ass and piss; PG-13 also keeps God, shit and bitch.
+  but "crap"; PG keeps hell, ass and piss; PG-13 also keeps shit and bitch.
+- **Damn, goddamn and God are ONE switch, on at every level** (MEASURED 2026-12-28: Drive's
+  PG-13 page started "damn, goddamn, god" on for two "Oh my God"s; Pulp Fiction's PG edition
+  mutes 7 plain "damn"s). The word table alone would keep damn at PG and God and damn at
+  PG-13, and the level menu said so for a day. But VidAngel files goddamn under two leaves
+  (60 and 81) that also carry damn and God (`plan.FAMILIES`), nothing before the scan says
+  which word a tag is, and a switch that is on mutes everything under it: so the switch
+  starts on wherever the level mutes ANY of its words. Over-muting, the cautious side.
+  Telling them apart needs the word HEARD (a "damn" heard alone can be the end of a
+  "goddamn"; only a subtitle reading it as "damn" settles it) and a page that can show a
+  switch per word before the scan. Adam's call; `test_plan` pins what happens now.
 - **Scenes:** every heading is filtered unless `plan.SCENES_OFF_BY_DEFAULT` lists it for the
   level: Kissing is left in at PG and PG-13, Non-graphic Violence at PG-13 (the violence a
   PG-13 film has; the same line as `dialogue.MILD_VIOLENCE_LABELS`). One ROW of a heading can

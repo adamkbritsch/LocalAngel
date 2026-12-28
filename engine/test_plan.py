@@ -168,6 +168,27 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(plan.custom(tags, {"groups": {"scene:unnamed": "keep"}}, LX, "PG"),
                          {"also": [], "keeps": ["Other marked scenes"]})
 
+    def test_damn_goddamn_and_god_are_one_switch_on_at_every_level(self):
+        """MEASURED 2026-12-28 on Drive's PG-13 page: the row "damn, goddamn, god" started on,
+        for two "Oh my God"s, at a level whose word table keeps God. VidAngel files goddamn
+        under two leaves (60 and 81) that also carry damn and God, nothing before the scan
+        says which word a tag is, and a switch that is on mutes everything under it. So the
+        one switch starts on wherever the level mutes ANY of its words: the cautious side,
+        and what the level menu's text says (macapp/TierGuide.swift). It is the only switch
+        whose words the level table ranks differently; this test fails when another appears."""
+        would = plan.vidalign._would_mute
+        mixed = {}
+        for _leaf, (key, _title, kinds) in plan.FAMILIES.items():
+            for tier in ("G", "PG", "PG-13"):
+                if len(set(would((k,), LX, tier) for k in kinds)) > 1:
+                    mixed.setdefault(key, set()).add(tier)
+        self.assertEqual(mixed, {"word:damn": {"PG", "PG-13"}})
+        tags = [_tag(1, "language", 60, "Profanity"), _tag(2, "language", 81, "Blasphemy")]
+        for tier in ("G", "PG", "PG-13"):
+            (row,) = plan.summary(tags, tier, LX)
+            self.assertEqual((row["key"], row["count"], row["default"]), ("word:damn", 2, "mute"),
+                             tier)
+
     def test_immodesty_has_its_own_switch_and_is_left_in_at_pg13(self):
         """A T-shirt and a shirtless man are what a PG-13 film shows. MEASURED 2026-12-28 on
         Pulp Fiction: 138 s of the film, the scene where the watch is found missing among
