@@ -1390,9 +1390,10 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # keyframe early; 2026-12-28, a frame ffmpeg repeated) a hidden frame was shown beside a
     # black screen with every gate above passing. This one reads the frame before and the
     # frame after EVERY black range from the edition and the same frame from the source, and
-    # ships nothing where they are different pictures (edgeqc). A source that cannot be read
-    # refuses nothing and is said in the report. Not in cut mode: there the edition's frame
-    # numbers are not the source's.
+    # ships nothing where they are different pictures (edgeqc). The same read holds the black
+    # frame next to each to black: the mask gate above reads the ends of eight black screens
+    # at most. A source that cannot be read refuses nothing and is said in the report. Not
+    # in cut mode: there the edition's frame numbers are not the source's.
     if not is_cut:
         beside = checking("checking the frame either side of each black screen")
         eok, ereport = edgeqc.check(out_path, source, mask_spans(track_list), rate, total_frames,

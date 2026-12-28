@@ -508,9 +508,10 @@ Drive's is 17 minutes. It goes up beside the edition by hand (Magnet), named `{e
   frame-count mismatch, DV lost, peak over cap, audio length changed -> the stage FAILS and ships
   nothing. A broken file IS the failure, never a degraded success. Three gates read the EDITION
   itself, because every count can be right and the file still wrong: `maskqc` reads the pixels of
-  each black screen (both ends of every one), `edgeqc` holds the frame before and the frame
-  after EVERY black screen against the source's own frame, and `muteqc` listens to every mute
-  on the speakers it was meant for.
+  black screens (both ends and the inside of EIGHT at most, spread through the film), `edgeqc`
+  holds the frame before and the frame after EVERY black screen against the source's own
+  frame and the black frame next to each to black, and `muteqc` listens to every mute on the
+  speakers it was meant for.
 - **Refuse Dolby Vision Profile 5 sources.** A P5 base layer is in IPTPQc2, so a YUV triple that
   means black in BT.2020 is NOT black in P5. The mask would be the wrong colour. Detect and decline.
 - **Never use `-dolbyvision 1` on ffmpeg's libx265 wrapper.** MEASURED: it misaligns the RPU by
@@ -573,6 +574,13 @@ Drive's is 17 minutes. It goes up beside the edition by hand (Magnet), named `{e
   on a cut). A source that cannot be read refuses nothing and is said in the report. A slip
   in a shot nothing moves in cannot be seen by it, or by a viewer. After a change to how the
   picture is made, still compare a whole edition with its source before calling it good.
+  **And the black side of each edge is held to black** (`edgeqc.inside`, 2026-12-28): a
+  black screen that began a frame late or ended one early shows a frame of its scene with
+  every frame OUTSIDE it right, and the mask gate reads the ends of eight black screens at
+  most (Pulp Fiction has 46). How black the frame is cannot be the test: MEASURED on Pulp
+  Fiction, hidden frames run from 0 to 100% black (81 and 86% at 30:46) and a black screen
+  full of writing would be 86%. Whose picture it is can: lit, and three times nearer one of
+  the film's frames than it is to black.
 - **Never count a parser's packets as frames.** Live-caught 2026-12-27 on the Ally: Drive's
   disc stream ends its last frame "slice, end of sequence, Dolby Vision RPU". ffprobe closes
   the access unit at the end-of-sequence NAL and counts the RPU behind it as one more packet

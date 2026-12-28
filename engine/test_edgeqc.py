@@ -157,6 +157,98 @@ class JudgeTests(unittest.TestCase):
         self.assertLess(edgeqc.SLIP_FLOOR, edgeqc.REFUSE)
 
 
+class InsideTests(unittest.TestCase):
+    """The other side of each edge: the black screen's own first and last frame."""
+    AFTER = {"frame": 77809, "side": "after", "span": (77616, 77809), "inside": 77808}
+    BEFORE = {"frame": 77615, "side": "before", "span": (77616, 77809), "inside": 77616}
+    FILM = {77614: _pic(80), 77615: _pic(80), 77616: _pic(30)}
+
+    def _film(self, hidden):
+        """The film around the edge, with this picture as the scene's first frame."""
+        film = dict(self.FILM)
+        film[77616] = hidden
+        return film
+
+    def test_every_edge_names_the_black_frame_next_to_it(self):
+        got = edgeqc.edges([(30, 60)], 120)
+        self.assertEqual([(e["frame"], e["inside"]) for e in got], [(29, 30), (60, 59)])
+
+    def test_a_black_frame_with_its_writing_on_it_is_black(self):
+        """MEASURED 2026-12-28 on Pulp Fiction's edition, the 92 frames just inside its 46
+        black screens: 97.6 to 99.5% of each is black and the rest is the writing."""
+        row = edgeqc.inside(self.BEFORE, _part(0, 70, 0.024), self.FILM, RATE)
+        self.assertEqual((row["verdict"], row["inside"], row["message"]), ("black", 77616, ""))
+        self.assertAlmostEqual(row["black"], 0.976, places=3)
+
+    def test_the_hidden_frame_where_the_black_screen_should_begin_is_refused_and_named(self):
+        row = edgeqc.inside(self.BEFORE, _pic(31), self.FILM, RATE)
+        self.assertEqual(row["verdict"], "shown")
+        self.assertEqual(row["message"],
+                         "the first frame of the black screen at 0:53:57 (frame 77616) is not "
+                         "black: it is the film's frame 77616, a frame of the scene that was "
+                         "to be hidden")
+
+    def test_and_where_it_should_end(self):
+        row = edgeqc.inside(self.AFTER, _pic(30),
+                            {77808: _pic(30), 77809: _pic(80), 77810: _pic(80)}, RATE)
+        self.assertEqual(row["verdict"], "shown")
+        self.assertIn("the last frame of the black screen at 0:54:05 (frame 77808) is not black",
+                      row["message"])
+        self.assertIn("it is the film's frame 77808, a frame of the scene that was to be hidden",
+                      row["message"])
+
+    def test_the_frame_before_shown_again_is_named_without_that_claim(self):
+        row = edgeqc.inside(self.BEFORE, _pic(80), self.FILM, RATE)
+        self.assertEqual(row["verdict"], "shown")
+        self.assertIn("it is the film's frame 77615", row["message"])
+        self.assertNotIn("hidden", row["message"])
+
+    def test_a_dark_hidden_frame_is_told_from_a_black_screen_full_of_writing(self):
+        """MEASURED the same day at 30:46: the hidden frame there is 86% black, as black
+        as a black screen carrying a reason, three lines of summary and two of captions.
+        What tells them apart is whose picture it is."""
+        dark = _part(0, 90, 0.14)
+        row = edgeqc.inside(self.BEFORE, dark, self._film(dark), RATE)
+        self.assertEqual(row["verdict"], "shown")
+        written = _part(0, 50, 0.14)
+        for film in (self.FILM, self._film(_pic(60)),
+                     self._film(_pic(0)), self._film(dark)):
+            row = edgeqc.inside(self.BEFORE, written, film, RATE)
+            self.assertEqual(row["verdict"], "black", film[77616][:1])
+
+    def test_another_picture_altogether_is_not_black(self):
+        row = edgeqc.inside(self.BEFORE, _pic(200), self.FILM, RATE)
+        self.assertEqual(row["verdict"], "shown")
+        self.assertIn("is not black", row["message"])
+        self.assertNotIn("it is the film's frame", row["message"])
+
+    def test_a_film_that_is_black_there_itself_is_not_refused(self):
+        """Two of Pulp Fiction's 46 black screens end on a frame the film has black."""
+        film = self._film(_pic(0))
+        self.assertEqual(edgeqc.inside(self.BEFORE, _part(0, 70, 0.02), film, RATE)["verdict"],
+                         "black")
+        # A hidden frame that is black to anybody is not a leak.
+        film = self._film(_pic(3))
+        self.assertEqual(edgeqc.inside(self.BEFORE, _pic(3), film, RATE)["verdict"], "black")
+
+    def test_with_no_source_it_is_still_held_to_being_black(self):
+        for src in ({}, None):
+            self.assertEqual(edgeqc.inside(self.BEFORE, _pic(0), src, RATE)["verdict"], "black")
+            self.assertEqual(edgeqc.inside(self.BEFORE, _pic(200), src, RATE)["verdict"],
+                             "shown")
+
+    def test_an_edition_that_gives_no_frame_is_one(self):
+        row = edgeqc.inside(self.BEFORE, None, self.FILM, RATE)
+        self.assertEqual(row["verdict"], "missing")
+        self.assertIn("the first frame of the black screen", row["message"])
+        self.assertIn("could not be read from the edition", row["message"])
+
+    def test_what_black_takes(self):
+        self.assertLess(edgeqc.BLACK, 40)           # under the dimmest writing measured (69)
+        self.assertGreaterEqual(edgeqc.BLACK, 16)   # a file whose black is not at zero
+        self.assertLessEqual(edgeqc.MOSTLY, 0.8)    # a black screen full of writing: 0.86
+
+
 class CheckTests(unittest.TestCase):
     """The film here: frame n of the source is grey level 40 + (n // 30) * 40, so shots change
     every 30 frames; one black range, frames 30 to 59 (a whole shot)."""
@@ -192,11 +284,46 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual((rep["edges"], rep["same"], rep["wrong"], rep["unread"]), (2, 2, 0, 0))
         self.assertEqual(rep["largest"], 0.0)
+        self.assertEqual(rep["black"], 2)
         self.assertEqual(rep["verdict"],
-                         "edge QC: 2 frame(s) beside 1 black screen(s) are the film's own")
-        # One frame of the edition, and that frame with its two neighbours from the source.
-        self.assertEqual(log, [("/edition.mkv", 29, 1), ("/source.mkv", 28, 3),
-                               ("/edition.mkv", 60, 1), ("/source.mkv", 59, 3)])
+                         "edge QC: 2 frame(s) beside 1 black screen(s) are the film's own, "
+                         "and the black frame next to each is black")
+        # The frame beside the black screen and the black one next to it from the edition,
+        # and the first with its two neighbours from the source.
+        self.assertEqual(log, [("/edition.mkv", 29, 2), ("/source.mkv", 28, 3),
+                               ("/edition.mkv", 59, 2), ("/source.mkv", 59, 3)])
+        self.assertEqual([(r["inside"], r["black"]) for r in rep["rows"]],
+                         [(30, 1.0), (59, 1.0)])
+
+    def test_a_black_screen_that_begins_a_frame_late_is_refused(self):
+        """Every frame outside the black range is right, so every other check passes: the
+        mask gate reads the ends of eight of a film's black screens at most."""
+        def short(n):
+            return _pic(16) if 31 <= n < 60 else self._source(n)
+        ok, rep = edgeqc.check("/edition.mkv", "/source.mkv", self.SPANS, RATE, 120,
+                               read=self._reader(short))
+        self.assertFalse(ok)
+        self.assertEqual((rep["wrong"], rep["black"]), (1, 1))
+        self.assertIn("edge QC: the first frame of the black screen", rep["error"])
+        self.assertIn("(frame 30) is not black: it is the film's frame 30, a frame of the "
+                      "scene that was to be hidden", rep["error"])
+
+    def test_a_black_screen_that_ends_a_frame_early_is_refused(self):
+        def short(n):
+            return _pic(16) if 30 <= n < 59 else self._source(n)
+        ok, rep = edgeqc.check("/edition.mkv", "/source.mkv", self.SPANS, RATE, 120,
+                               read=self._reader(short))
+        self.assertFalse(ok)
+        self.assertIn("the last frame of the black screen", rep["error"])
+        self.assertIn("(frame 59) is not black", rep["error"])
+
+    def test_a_black_screen_is_held_to_black_when_the_source_will_not_open(self):
+        def short(n):
+            return _pic(16) if 31 <= n < 60 else self._source(n)
+        ok, rep = edgeqc.check("/edition.mkv", None, self.SPANS, RATE, 120,
+                               read=self._reader(short))
+        self.assertFalse(ok)
+        self.assertIn("(frame 30) is not black", rep["error"])
 
     def test_it_says_how_far_it_is(self):
         # Live-caught 2026-12-28 on Pulp Fiction (46 black screens, 406 muted words): the
@@ -321,6 +448,21 @@ class OnRealFfmpeg(unittest.TestCase):
         self.assertIn("frame 60", rep["error"])
         self.assertIn("it is the film's frame 59, a frame of the scene that was to be hidden",
                       rep["error"])
+
+    def test_a_black_screen_a_frame_short_at_either_end_is_refused(self):
+        shot = "40+40*floor(%s/30)+X/8"
+        src = self._make("short-source.mkv", shot % "N")
+        late = self._make("begins-late.mkv", "if(between(N,31,59),16,%s)" % (shot % "N"))
+        early = self._make("ends-early.mkv", "if(between(N,30,58),16,%s)" % (shot % "N"))
+        ok, rep = edgeqc.check(late, src, [(30, 60)], RATE, 120, ffmpeg=self.ff)
+        self.assertFalse(ok)
+        self.assertEqual(rep["wrong"], 1)
+        self.assertIn("(frame 30) is not black: it is the film's frame 30, a frame of the "
+                      "scene that was to be hidden", rep["error"])
+        ok, rep = edgeqc.check(early, src, [(30, 60)], RATE, 120, ffmpeg=self.ff)
+        self.assertFalse(ok)
+        self.assertIn("(frame 59) is not black: it is the film's frame 59, a frame of the "
+                      "scene that was to be hidden", rep["error"])
 
     def test_a_picture_one_frame_late_inside_a_slow_shot_is_refused_at_both_edges(self):
         """One shot from end to end, drifting a code and a half a frame: no cut anywhere near
