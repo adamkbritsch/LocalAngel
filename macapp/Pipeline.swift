@@ -504,7 +504,12 @@ private struct StepRow: View {
                 } else if let s = step.seconds {
                     Text(Fmt.duration(s)).monospacedDigit()
                 }
-                if let d = step.detail { Text(d).lineLimit(1) }
+                // One line, the whole of it on hover: the VidAngel step's line is the film's
+                // numbers (words found, scenes placed, words nobody heard) and runs past the
+                // window's width (2026-12-28).
+                if let d = step.detail {
+                    Text(d).lineLimit(1).truncationMode(.tail).help(d)
+                }
             }
             .font(.system(size: 11)).foregroundStyle(DS.steelDim)
         case "failed":

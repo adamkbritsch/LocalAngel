@@ -259,6 +259,44 @@ class DecideStepTests(unittest.TestCase):
             self.assertNotEqual(pg.review_step(dict(sm, plan_result=res))["status"], "skipped")
 
 
+class DetailLengthTests(unittest.TestCase):
+    """A step's line is never cut in the middle of a word (live-caught 2026-12-28: Pulp
+    Fiction's VidAngel step ended "...; 57 marked word(")."""
+
+    LINE = ("Pulp Fiction (1994): this file matches VidAngel's version (540 of 589 marked words "
+            "found, -0.7 s, within 0.3 s). 70 scene(s) placed; 3 stretch(es) muted where only "
+            "the sound is marked; 57 marked word(s) not heard, covered as 6-second stretches")
+
+    def test_the_real_line_is_kept_whole(self):
+        self.assertGreater(len(self.LINE), 200)
+        self.assertEqual(pg.brief(self.LINE), self.LINE)
+        p = pg.new()
+        pg.begin(p, "vidangel", 1.0)
+        pg.finish(p, "vidangel", 2.0, self.LINE)
+        self.assertEqual(pg._step(p, "vidangel")["detail"], self.LINE)
+
+    def test_a_longer_one_ends_on_a_word(self):
+        long_ = " ".join(["word%d" % i for i in range(200)])
+        got = pg.brief(long_)
+        self.assertLessEqual(len(got), pg.DETAIL_MAX)
+        self.assertTrue(got.endswith("\u2026"))
+        self.assertTrue(long_.startswith(got[:-1].rstrip()))
+        self.assertIn(got[:-1].rstrip().split(" ")[-1], long_.split(" "))
+        # one unbroken run has no word to end on
+        self.assertEqual(len(pg.brief("x" * 1000)), pg.DETAIL_MAX)
+
+    def test_every_way_a_line_is_set(self):
+        long_ = " ".join(["word%d" % i for i in range(200)])
+        p = pg.new()
+        pg.begin(p, "download", 1.0)
+        pg.annotate(p, long_, 1.5)
+        self.assertTrue(pg._step(p, "download")["detail"].endswith("\u2026"))
+        pg.skip(p, "detect", 2.0, long_)
+        self.assertTrue(pg._step(p, "detect")["detail"].endswith("\u2026"))
+        pg.wait(p, long_, 3.0)
+        self.assertTrue(p["waiting"]["reason"].endswith("\u2026"))
+
+
 if __name__ == "__main__":
     unittest.main()
 

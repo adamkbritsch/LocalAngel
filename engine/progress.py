@@ -50,6 +50,26 @@ KEYS = tuple(k for k, _t, _p in STEPS)
 STATUSES = ("pending", "running", "done", "failed", "skipped")
 
 
+# The longest line a step keeps. It was 200 and cut wherever that fell: live-caught 2026-12-28,
+# Pulp Fiction's VidAngel step read "...muted where only the sound is marked; 57 marked word("
+# and the number that mattered (how many words nobody heard) was the part that went. The app
+# draws one line and gives the whole of it on hover, so the cap is only against a runaway.
+DETAIL_MAX = 360
+
+
+def brief(text, limit=DETAIL_MAX):
+    """PURE. `text` in at most `limit` characters, cut between words and marked with an
+    ellipsis when it had to be cut."""
+    text = str(text)
+    if len(text) <= limit:
+        return text
+    cut = text[:limit - 1]
+    space = cut.rfind(" ")
+    if space >= limit // 2:
+        cut = cut[:space]
+    return cut.rstrip(" ,;:(") + "\u2026"
+
+
 def new():
     """PURE. A pipeline with every step pending."""
     return {"steps": [{"key": k, "title": t, "pass": p, "status": "pending"} for k, t, p in STEPS],
@@ -176,7 +196,7 @@ def _close(s, now, detail=None):
     # A running step's note (annotate: "slowed to 25 MB/s for a Plex stream") is present tense and
     # ends with the step; only a detail given at finish survives it.
     if detail:
-        s["detail"] = str(detail)[:200]
+        s["detail"] = brief(detail)
     else:
         s.pop("detail", None)
 
@@ -207,7 +227,7 @@ def skip(p, key, now, detail=None):
     s = _step(p, key)
     s.update({"status": "skipped", "finished": now})
     if detail:
-        s["detail"] = str(detail)[:200]
+        s["detail"] = brief(detail)
     p["updated"] = now
     return p
 
@@ -228,7 +248,7 @@ def wait(p, reason, now):
     """Mutates. Why nothing is moving, and since when (kept while the reason stays the same)."""
     cur = p.get("waiting") or {}
     since = cur.get("since") if cur.get("reason") == reason else now
-    p["waiting"] = {"reason": str(reason)[:200], "since": since}
+    p["waiting"] = {"reason": brief(reason), "since": since}
     p["updated"] = now
     return p
 
@@ -240,7 +260,7 @@ def annotate(p, text, now):
     if s is None:
         return p
     if text:
-        s["detail"] = str(text)[:200]
+        s["detail"] = brief(text)
     else:
         s.pop("detail", None)
     p["updated"] = now
@@ -431,7 +451,7 @@ def waiting(reason):
 def _unwait(p, reason, now):
     """Mutates. Clear the waiting line, but only if it is still `reason` — a watcher thread that
     ends ITS wait must not wipe "waiting for a Plex stream" set by the pass itself."""
-    if (p.get("waiting") or {}).get("reason") == str(reason)[:200]:
+    if (p.get("waiting") or {}).get("reason") == brief(reason):
         p["waiting"] = None
         p["updated"] = now
     return p
