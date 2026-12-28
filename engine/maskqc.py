@@ -729,7 +729,8 @@ def sample_points(raw, width, height, points_px, depth=10):
 # that was re-encoded moves a flat dark pixel by a code or two (Drive: Cr 511 against 512). A
 # painted frame is exactly 64/512/512, so over a source that reads Y=72 it is 8 away and is
 # still caught; over a source that reads Y=67 the two cannot be told apart, and neither can a
-# person's eye.
+# person's eye. The source is "black" for this up to SOURCE_MATCH past the edition's own line
+# (same_as_source): the edition is the one that was re-encoded, and it drifts either way.
 SOURCE_MATCH = 4
 
 
@@ -739,7 +740,18 @@ def same_as_source(reading, source_reading, tolerance=TOLERANCE, depth=10, match
     if reading is None or source_reading is None:
         return False
     try:
-        if not is_black(source_reading[0], source_reading[1], source_reading[2], tolerance, depth):
+        # THE SOURCE IS HELD TO THE EDITION, NOT TO THE LINE THE EDITION WAS HELD TO
+        # (live-caught 2026-12-27 on the Ally, Drive frame 90418, the frame before a scene).
+        # The film reads Y=73 there and the re-encoded edition Y=72. Both were asked "is it
+        # within TOLERANCE of black?": 72 is, 73 is not, so an edition one code from its
+        # source was refused after an hour's render as a black screen that had spilled a
+        # frame. A re-encode moves a flat dark pixel by a code or two, so a frame that sits
+        # ON the line lands on both sides of it. What settles the row is that the edition
+        # shows what the source shows; the source may be that same distance past the line.
+        if not is_black(reading[0], reading[1], reading[2], tolerance, depth):
+            return False
+        if not is_black(source_reading[0], source_reading[1], source_reading[2],
+                        tolerance + match, depth):
             return False
         near = match if int(depth) == 10 else max(1, match // 4)
         return all(abs(int(a) - int(b)) <= near for a, b in zip(reading, source_reading))

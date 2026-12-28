@@ -481,6 +481,27 @@ class SourceWitnessTests(unittest.TestCase):
         """The black screen is exactly 64/512/512. Over a source that reads Y=72 it is 8 away."""
         self.assertFalse(maskqc.same_as_source((64, 512, 512), (72, 511, 511)))
 
+    def test_a_source_one_code_past_black_is_still_the_films_own_picture(self):
+        """Live-caught 2026-12-27 on the Ally, Drive frame 90418 (the frame before a scene):
+        the film reads Y=73 there, one code past what counts as black (64 + 8), and the
+        re-encoded edition reads Y=72, one code inside it. So the edition was "black", the
+        source "not black", and an edition showing the film to within one code was refused
+        at the end of its render as a black screen that had spilled a frame."""
+        self.assertTrue(maskqc.same_as_source((72, 512, 512), (73, 512, 512)))
+        self.assertTrue(maskqc.same_as_source((70, 512, 512), (74, 511, 513)))
+
+    def test_a_painted_frame_is_excused_only_where_the_film_is_as_black_as_it_is(self):
+        """The black screen is exactly 64/512/512. Whatever the source reads, a painted frame
+        passes for the film's own only within SOURCE_MATCH of it, where no eye can tell."""
+        for y in range(40, 200):
+            self.assertEqual(maskqc.same_as_source((64, 512, 512), (y, 512, 512)),
+                             abs(y - 64) <= maskqc.SOURCE_MATCH, y)
+
+    def test_a_lit_frame_that_matches_itself_is_not_called_the_films_darkness(self):
+        """Total: asked about a reading that is not dark at all, the answer is no."""
+        self.assertFalse(maskqc.same_as_source((300, 512, 512), (300, 512, 512)))
+        self.assertFalse(maskqc.same_as_source((77, 512, 512), (77, 512, 512)))
+
     def test_a_source_that_is_not_black_excuses_nothing(self):
         self.assertFalse(maskqc.same_as_source((64, 512, 512), (500, 480, 530)))
         self.assertFalse(maskqc.same_as_source((66, 512, 512), (66, 512, 600)), "dark but coloured")
@@ -518,6 +539,21 @@ class SourceWitnessTests(unittest.TestCase):
         self.assertTrue(v["ok"], v["verdict"])
         self.assertEqual(v["dark_in_source"], 1)
         self.assertIn("the film itself is black there", v["verdict"])
+
+    def test_a_dark_frame_on_the_line_passes_the_gate(self):
+        """The same Drive frame through the whole judgement: edition 72, source 73."""
+        r = self.readings([(self.before, (72, 512, 512))])
+        marked = maskqc.with_source(self.probes, r, {maskqc.probe_key(self.before): (73, 512, 512)})
+        v = maskqc.judge(marked, r)
+        self.assertTrue(v["ok"], v["verdict"])
+        self.assertEqual(v["dark_in_source"], 1)
+
+    def test_a_painted_frame_over_that_dark_frame_still_fails(self):
+        r = self.readings([(self.before, (64, 512, 512))])
+        marked = maskqc.with_source(self.probes, r, {maskqc.probe_key(self.before): (73, 512, 512)})
+        v = maskqc.judge(marked, r)
+        self.assertFalse(v["ok"])
+        self.assertIn("outside its scene", v["failures"][0])
 
     def test_a_black_screen_one_frame_long_over_a_lit_frame_fails_and_says_what_the_source_reads(self):
         r = self.readings([(self.before, (64, 512, 512))])
