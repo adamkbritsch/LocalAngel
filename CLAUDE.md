@@ -369,6 +369,15 @@ end when it had none.
   render starts), not the name it was queued under: Magnet renames library files.
 - A name too long for the NAS (240 bytes, leaving room for the staged `.part`) counts the
   filters, then drops them. The tier always stays.
+- **The sound tag in the name is the edition's own** (`render._resounded`, `edition_sound`;
+  live-caught 2026-12-28 by Magnet's Automatic: Drive's two editions on the NAS still read
+  "TrueHD 7.1 Atmos" like the original). The name is the source's and its square bracket
+  describes the source's track; the edition holds one E-AC3 track of at most 5.1. So
+  "TrueHD 7.1 Atmos" and "AC3 5.1" both read "DDP 5.1", "AAC 2.0" reads "DDP 2.0", and
+  never "Atmos" (ffmpeg's encoder writes none). Only a recognised tag inside square
+  brackets is rewritten: a title is never touched and a name with no tag gets none. An
+  edition made before this has the old name, and a new render replaces only a file of the
+  very same name: rename the old one first (Magnet), or two copies sit side by side.
 
 ## What is going on behind a black screen: AI summaries (engine/describe.py)
 

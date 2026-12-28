@@ -522,6 +522,56 @@ def _retagged(stem, title):
     return head + (" " if head else "") + tag + EDITION_TAG.sub("", stem[first.end():])
 
 
+# THE NAME SAYS WHAT SOUND THE EDITION HOLDS, NOT THE ORIGINAL'S (live-caught 2026-12-28 by
+# Magnet's Automatic, of Drive's two editions on the NAS: both still read "TrueHD 7.1 Atmos").
+# The name is the source's own and its square bracket describes the SOURCE's track. The
+# edition holds one E-AC3 track (build_audio_command) of at most 5.1: the encoder has no 7.1
+# (channels.MAX_ENCODER_CHANNELS, channels.output_layout; the two numbers below are those,
+# kept here because this module imports nothing of the engine's but versions). "DDP" is how
+# the library's names say E-AC3. Never "Atmos": ffmpeg's encoder writes none.
+SOUND_NAME = "DDP"
+SOUND_MAX_CHANNELS = 6
+SOUND_DOWNMIX = "5.1"
+_SOUND_TAG = re.compile(
+    r"(?<![A-Za-z0-9])"
+    r"(?:TrueHD|DTS-HD(?:[ .]?(?:MA|HRA|HR))?|DTS[- ]?X|DTS(?:-ES)?|E-?AC-?3|DDP|DD\+|DD|"
+    r"AC-?3|AAC|FLAC|L?PCM|Opus|MP3|Vorbis)(?![A-Za-z0-9+])"
+    r"(?:[ .]Atmos(?![A-Za-z0-9]))?"
+    r"(?:[ .]?(\d\.\d)(?![\d.]))?"
+    r"(?:[ .](?:Atmos|DTS[- ]?X)(?![A-Za-z0-9]))?", re.IGNORECASE)
+_SQUARE = re.compile(r"\[[^\[\]]*\]")
+
+
+def edition_sound(width=None):
+    """PURE. The edition's one track as a name says it: "DDP 5.1" of a source named "7.1" or
+    "5.1", "DDP 2.0" of a "2.0" (a narrower track stays as wide as it was), and "DDP" alone
+    when the source's name gives no width: none is invented."""
+    m = re.match(r"^(\d)\.(\d)$", str(width or "").strip())
+    if not m:
+        return SOUND_NAME
+    if int(m.group(1)) + int(m.group(2)) > SOUND_MAX_CHANNELS:
+        return "%s %s" % (SOUND_NAME, SOUND_DOWNMIX)
+    return "%s %s" % (SOUND_NAME, m.group(0))
+
+
+def _resounded(stem):
+    """PURE. `stem` with the sound tag in its square brackets saying what the edition holds.
+    Only inside square brackets (a title is never touched: "Opus (2025)", "DTS Demo Disc"),
+    only a tag that is recognised (a name with none is left exactly as it is), and a second
+    track's tag goes: the edition has one track."""
+    def bracket(found):
+        seen = []
+
+        def one(tag):
+            if seen:
+                return ""
+            seen.append(tag)
+            return edition_sound(tag.group(1))
+        inner = _SOUND_TAG.sub(one, found.group(0)[1:-1])
+        return "[%s]" % " ".join(inner.split()) if seen else found.group(0)
+    return _SQUARE.sub(bracket, stem)
+
+
 def edition_name(source_name, tier, custom=None):
     """PURE. The filtered copy's file name, as a Plex EDITION beside the original.
 
@@ -530,11 +580,12 @@ def edition_name(source_name, tier, custom=None):
     copies that differ by a switch. A name too long for the NAS gives up detail before it
     gives up anything else: the filters are counted, then left out, and the tier always stays.
     It is never the source's own name: a source already named "Filtered PG" comes out as
-    "Filtered PG (Filtered PG)"."""
+    "Filtered PG (Filtered PG)". And its sound tag is the edition's own (_resounded)."""
     base = os.path.basename(str(source_name or ""))
     stem, ext = os.path.splitext(base)
     if not ext or len(ext) > 5 or " " in ext:      # "Dr. Strangelove (1964)" has no extension
         stem, ext = base, ".mkv"
+    stem = _resounded(stem)
     of = ", ".join(t for t in (_in_a_name(m.group(1)) for m in EDITION_TAG.finditer(stem)) if t)
     name = None
     for detail in ("full", "count", "tier"):

@@ -422,7 +422,61 @@ class EditionTagTests(unittest.TestCase):
     def test_drives_edition_has_one_tag_where_its_own_tag_was(self):
         self.assertEqual(render.edition_name(self.DRIVE, "PG"),
                          "Drive (2011) {edition-Filtered PG (Theatrical)} "
-                         "[2160p UHD BluRay HDR10 DV HEVC 10bit TrueHD 7.1 Atmos].mkv")
+                         "[2160p UHD BluRay HDR10 DV HEVC 10bit DDP 5.1].mkv")
+
+    def test_the_name_says_what_sound_the_edition_holds_not_the_originals(self):
+        """Live-caught 2026-12-28 (Magnet's Automatic, of Drive's two editions on the NAS):
+        both said "TrueHD 7.1 Atmos" like the original. The edition holds ONE E-AC3 track of
+        at most 5.1 (render.build_audio_command; channels.output_layout)."""
+        for src, want in (
+            ("Pulp Fiction (1994) [2160p BluRay HDR10 DV HEVC 10bit AC3 5.1]-NAHOM.mkv",
+             "Pulp Fiction (1994) [2160p BluRay HDR10 DV HEVC 10bit DDP 5.1]-NAHOM "
+             "{edition-Filtered PG}.mkv"),
+            ("A (2001) [1080p BluRay x264 DTS-HD MA 7.1].mkv",
+             "A (2001) [1080p BluRay x264 DDP 5.1] {edition-Filtered PG}.mkv"),
+            ("A (2001) [2160p WEB-DL DV HEVC TrueHD Atmos 7.1].mkv",
+             "A (2001) [2160p WEB-DL DV HEVC DDP 5.1] {edition-Filtered PG}.mkv"),
+            ("A (2001) [2160p UHD BluRay HEVC DTS-X 7.1].mkv",
+             "A (2001) [2160p UHD BluRay HEVC DDP 5.1] {edition-Filtered PG}.mkv"),
+            ("A (2001) [2160p WEB-DL HEVC DD+ 5.1 Atmos].mkv",
+             "A (2001) [2160p WEB-DL HEVC DDP 5.1] {edition-Filtered PG}.mkv"),
+            # a narrower track stays as wide as it was
+            ("A (2001) [1080p WEB-DL x264 AAC 2.0].mkv",
+             "A (2001) [1080p WEB-DL x264 DDP 2.0] {edition-Filtered PG}.mkv"),
+            ("A (1941) [1080p BluRay x264 FLAC 1.0].mkv",
+             "A (1941) [1080p BluRay x264 DDP 1.0] {edition-Filtered PG}.mkv"),
+            # no width named: none invented
+            ("A (2001) [1080p BluRay x264 DTS].mkv",
+             "A (2001) [1080p BluRay x264 DDP] {edition-Filtered PG}.mkv"),
+            # a second track's tag goes: the edition has one
+            ("A (2001) [2160p HEVC TrueHD 7.1 Atmos AC3 5.1].mkv",
+             "A (2001) [2160p HEVC DDP 5.1] {edition-Filtered PG}.mkv"),
+        ):
+            self.assertEqual(render.edition_name(src, "PG"), want)
+
+    def test_only_a_sound_tag_inside_square_brackets_is_rewritten(self):
+        # a title is never touched, and a name with nothing recognised is left as it is
+        for src, want in (
+            ("Opus (2025) [1080p WEB-DL x264].mkv",
+             "Opus (2025) [1080p WEB-DL x264] {edition-Filtered PG}.mkv"),
+            ("DTS Demo Disc (1999).mkv", "DTS Demo Disc (1999) {edition-Filtered PG}.mkv"),
+            ("A (2016) [2160p HDR10 DV HEVC 10bit].mkv",
+             "A (2016) [2160p HDR10 DV HEVC 10bit] {edition-Filtered PG}.mkv"),
+            ("A.2016.2160p.TrueHD.7.1.Atmos-GRP.mkv",
+             "A.2016.2160p.TrueHD.7.1.Atmos-GRP {edition-Filtered PG}.mkv"),
+        ):
+            self.assertEqual(render.edition_name(src, "PG"), want)
+        self.assertEqual(render.edition_sound("7.1"), "DDP 5.1")
+        self.assertEqual(render.edition_sound("5.1"), "DDP 5.1")
+        self.assertEqual(render.edition_sound("2.0"), "DDP 2.0")
+        self.assertEqual(render.edition_sound(None), "DDP")
+
+    def test_the_names_width_is_the_encoders_own(self):
+        # render keeps its own copy of two numbers (it imports nothing of the engine's)
+        import channels
+        self.assertEqual(render.SOUND_MAX_CHANNELS, channels.MAX_ENCODER_CHANNELS)
+        self.assertEqual(render.SOUND_DOWNMIX, channels.DOWNMIX_TARGET)
+        self.assertEqual(channels.output_layout("7.1"), render.SOUND_DOWNMIX)
 
     def test_a_name_never_carries_two_edition_tags(self):
         for src in (self.DRIVE, "A (2016).mkv", "Already {edition-Filtered PG}.mkv",
