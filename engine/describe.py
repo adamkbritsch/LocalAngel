@@ -73,36 +73,67 @@ MANIFEST_SCHEMA = 1
 
 # Bumped when `question`, `clean` or the timing changes what a frame would say.
 # 4: a sentence is asked for, and kept, only at the length its time on screen can be read in.
-WORDING = 4
+# 5: a violent scene's line says what the violence is, as plainly as the edition's tier allows.
+WORDING = 5
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the
 # span of it appearing"). captions.read_seconds is the clock: 15 characters a second after half
 # a second to find the line. Three things follow from it:
 #   - the model is asked for only as many words as the span has time for (words_for);
-#   - a sentence that still runs over is cut at a clause, or given the time of the span after
-#     it, or not shown (notes);
-#   - the FIRST span of a black stretch is longer (OPEN_SECONDS), because the reason above the
-#     sentence is new there and is read first: its own characters (a span's "lead") come off
-#     the time before the sentence's are counted.
-# And not so long that it describes a picture that has moved on (MAX_SECONDS).
-# A black stretch shorter than SHORTEST_SECONDS gets no sentence: the reason takes three of its
-# seconds and nothing worth saying fits in the rest.
-SHORTEST_SECONDS = 5.5
-MIN_SECONDS = 4.0
-OPEN_SECONDS = 7.0
-MAX_SECONDS = 12.0
-# One sentence never stays up longer than this by taking a neighbour's time.
-MAX_HOLD_SECONDS = 16.0
+#   - a sentence that still runs over is cut at a clause, or not shown (notes);
+#   - the FIRST sentence of a black stretch comes in once the reason above it has been read
+#     (plan): the reason is new there and is read first, and that time is not the sentence's.
+#
+# THE LINES FOLLOW ONE ANOTHER THROUGH A SCENE, AND NONE IS UP FOR MORE THAN FIVE SECONDS
+# (user-dictated 2026-12-27: "it should be sequential, a description shouldn't last more than
+# 5 seconds"; the same day: "there can be sequentially more than one description"). Until
+# then a span ran up to 12 s, a line could take its neighbour's time and stay for 16, and two
+# spans saying the same thing became one line for as long as both lasted. Now a span is
+# MIN_SECONDS to MAX_SECONDS long, nothing is held past MAX_SECONDS, and a line that would
+# only repeat the one before it is not shown again: the reason stays up alone until there is
+# something new to say.
+MIN_SECONDS = 3.0
+MAX_SECONDS = 5.0
+# What is left of a black stretch once its reason has been read must be at least this long,
+# or it carries no sentence: nothing worth saying can be read in less.
+LEAST_SECONDS = 2.5
 CHARS_A_WORD = 6
-MIN_ASK_WORDS = 6
+# "A man hits another man." A span of LEAST_SECONDS has time for exactly this many.
+MIN_ASK_WORDS = 5
 # A sentence cut to fit its time must still be one.
 MIN_FIT_CHARS = 24
 MIN_FIT_WORDS = 4
 
-# Frames shown to the model for one span, spread across it: one frame of a fight is a face.
-FRAMES_PER_SPAN = 3
-FRAME_SPREAD = (0.2, 0.5, 0.8)
+# Frames shown to the model for one span, spread across it: one frame of a fight is a face,
+# and a blow lasts less than a second.
+FRAMES_PER_SPAN = 4
+FRAME_SPREAD = (0.125, 0.375, 0.625, 0.875)
+
+# ANY TIME THERE IS VIOLENCE THE LINE SAYS WHAT IT IS (user-dictated 2026-12-27: "any time
+# there is violence the description should explain what it is, and then that can be toned down
+# the lower the rating is selected"). A violent span is asked who does what to whom and, when
+# someone is hurt, how and with what (question); how plainly that is said follows the
+# edition's tier (grade): the act, the weapon and a death at PG-13; the act without where or
+# how badly at PG; that someone is hurt at G.
+#
+# IT IS ASKED ONLY WHAT ITS OWN FRAMES SHOW. MEASURED on Drive the same day, two ways of
+# getting it wrong:
+#   - asked to "name the act itself (shoots, stabs, beats, chokes)", the model took its answer
+#     from the question: a man found beaten in a car park became "A man is stabbed and killed
+#     by another", and three more scenes gained a stabbing the film does not have. The question
+#     gives no example acts now, and says never to guess;
+#   - shown six frames from across a whole scene so that its first line could sum the violence
+#     up, it summed up violence that was not there the same way. A line is shown the few
+#     seconds it is up for and nothing else.
+# VidAngel marks a whole scene, and most of a violent scene is not the blow: where nobody is
+# being hurt the line says what the people are doing, and the lines either side say the rest.
+VIOLENCE_REASONS = ("graphic violence", "violence", "gore")
+
+
+def violent(reasons):
+    """PURE. Is a span with these reasons (captions.subject_of's words) a violent one?"""
+    return any(r in VIOLENCE_REASONS for r in reasons or ())
 
 # Three wrapped lines in the middle of the picture hold about 110 characters (captions.wrap).
 # The model is asked for at most MAX_WORDS; a sentence that still runs past MAX_CHARS is cut at
@@ -165,19 +196,23 @@ def _fps(rate):
     return float(r) if r else 0.0
 
 
-def pieces(a, b, shots, rate, min_s=MIN_SECONDS, max_s=MAX_SECONDS, open_s=OPEN_SECONDS):
-    """PURE. [(lo, hi)] cutting the black stretch [a, b) into spans a line is shown for.
+def pieces(a, b, shots, rate, min_s=MIN_SECONDS, max_s=MAX_SECONDS):
+    """PURE. [(lo, hi)] cutting [a, b) of a black stretch into the spans a line is shown for,
+    one after another.
 
     Cut at shot changes, because a new shot is a new picture to describe. A shot too short to
-    read a line in joins the one before it (the first joins the one after); a span longer than
-    `max_s` is cut evenly, because one frame cannot speak for a minute. The FIRST span takes in
-    the shots after it until it lasts `open_s`: the reason is new there and is read first."""
+    read a line in takes in the shots after it until it is long enough (the last one joins
+    the span before it). NO SPAN IS LONGER
+    THAN `max_s` (user-dictated 2026-12-27: "a description shouldn't last more than 5
+    seconds"): a longer one is cut evenly. Where an even cut would leave spans too short to
+    read (one only just over `max_s`), the line is up for `max_s` and the last moment of the
+    span carries none."""
     a, b = int(a), int(b)
     fps = _fps(rate)
     if b <= a or fps <= 0:
         return []
     short = max(1, int(round(min_s * fps)))
-    long_ = max(short, int(round(max_s * fps)))
+    long_ = max(short, int(max_s * fps))
     cuts = sorted(set(int(s[0]) for s in shots or [] if a < int(s[0]) < b))
     edges = [a] + cuts + [b]
     glued = []
@@ -188,13 +223,14 @@ def pieces(a, b, shots, rate, min_s=MIN_SECONDS, max_s=MAX_SECONDS, open_s=OPEN_
             glued.append((lo, hi))
     if len(glued) > 1 and glued[-1][1] - glued[-1][0] < short:
         glued[-2:] = [(glued[-2][0], glued[-1][1])]
-    opening = max(short, int(round(open_s * fps)))
-    while len(glued) > 1 and glued[0][1] - glued[0][0] < opening:
-        glued[0:2] = [(glued[0][0], glued[1][1])]
     out = []
     for lo, hi in glued:
         n = hi - lo
         k = max(1, -(-n // long_))
+        if k > 1 and n // k < short:
+            for i in range(k - 1):
+                out.append((lo + long_ * i, lo + long_ * (i + 1)))
+            continue
         for i in range(k):
             out.append((lo + n * i // k, lo + n * (i + 1) // k))
     return out
@@ -248,22 +284,28 @@ def lead_chars(frame, tracks, lines):
 
 def plan(tracks, moments, shots, rate, limit=MAX_SPANS, busy=None):
     """PURE. [{"id", "start_frame", "end_frame", "frames", "reasons", "lead", "words"}] for
-    every black stretch long enough to read a line in. Ids are stable for a given plan
-    ("d0001", in film order). `lead`: the characters the viewer reads in this span before the
-    sentence: where the span begins its black stretch, the reason that appears with it, and
-    whatever `busy(lo, hi)` counts there (pass2 gives the film's own captions in a MUTED
-    scene, where they are read and not heard: spoken.py). `words`: how many the model is
-    asked for (words_for)."""
+    every black stretch with time to read a line in, one span after another through it. Ids
+    are stable for a given plan ("d0001", in film order).
+
+    The first span of a stretch begins once the reason that appears with it has been read
+    (captions.read_seconds): the two are never read against each other, and a stretch with
+    less than LEAST_SECONDS left after its reason carries the reason alone. `lead`: the
+    characters the viewer reads in a span before its sentence, which is whatever `busy(lo,
+    hi)` counts there (pass2 gives the film's own captions in a MUTED scene, where they are
+    read and not heard: spoken.py). `words`: how many the model is asked for (words_for)."""
     fps = _fps(rate)
     lines = captions.lines_for(tracks, moments, rate)
     out = []
     for a, b in covered(tracks):
-        if fps <= 0 or (b - a) / fps < SHORTEST_SECONDS:
+        if fps <= 0:
             continue
-        for lo, hi in pieces(a, b, shots, rate):
+        reading = captions.read_seconds(lead_chars(a, tracks, lines))
+        first = a + int(-(-reading * fps // 1))
+        if (b - first) / fps < LEAST_SECONDS:
+            continue
+        for lo, hi in pieces(first, b, shots, rate):
             frames = sample_frames(lo, hi)
-            lead = lead_chars(lo, tracks, lines) if lo == a else 0
-            lead += int(busy(lo, hi) or 0) if busy else 0
+            lead = int(busy(lo, hi) or 0) if busy else 0
             out.append({"id": "%s%04d" % (NOTE_PREFIX, len(out) + 1),
                         "start_frame": lo, "end_frame": hi, "frames": frames,
                         "reasons": reasons_at(frames[len(frames) // 2], tracks, moments),
@@ -290,17 +332,54 @@ def soft(tier):
     return (tier or "") in SOFT_TIERS
 
 
+LITERAL, PLAIN, SOFT = "literal", "plain", "soft"
+
+
+def grade(tier):
+    """PURE. How plainly an edition's lines say what happened: SOFT at G, PLAIN at PG, LITERAL
+    at PG-13 and for any tier this does not know (lexicon.TIERS: G, PG, PG-13)."""
+    t = (tier or "").strip().upper()
+    return SOFT if t == "G" else PLAIN if t == "PG" else LITERAL
+
+
+def _violence_question(shown, because, most, tier):
+    """PURE. question() for a violent span: what happens in its frames, and when someone is
+    hurt in them, how; said as plainly as the tier allows. No example acts, and never a guess
+    (MEASURED 2026-12-27: see VIOLENCE_REASONS)."""
+    g = grade(tier)
+    if g == SOFT:
+        ask = (" This is the G-rated version of the film. In one plain sentence of at most %d "
+               "words, fit for a young child, tell the viewer what happens in these frames. "
+               "If someone is attacked or hurt in them, say only that someone is hurt or that "
+               "people fight: never mention weapons, blood, wounds or death." % most)
+    elif g == PLAIN:
+        ask = (" In one plain sentence of at most %d words, tell the viewer what happens in "
+               "these frames: who does what to whom. If someone is attacked or hurt in them, "
+               "say who attacks or hurts whom and with what, but not where on the body or "
+               "how badly, and never mention blood." % most)
+    else:
+        ask = (" In one plain sentence of at most %d words, tell the viewer what happens in "
+               "these frames: who does what to whom. If someone is attacked, hurt or killed "
+               "in them, say exactly how and with what." % most)
+    how = (" State only what these frames show, as a parents' guide would, and never guess at "
+           "what they do not show. If nobody is being hurt in them, say what the people are "
+           "doing. Do not describe bodies, clothing, wounds, lighting or camera work.")
+    return shown + because + ask + how
+
+
 def question(reasons, frames=1, tier=None, words=None):
     """PURE. What the model is asked about one span. `words` is how many its time on screen
     can be read in (words_for); MAX_WORDS when it is not said."""
-    shown = ("These are %d frames, in order, from one scene of a film." % frames if frames > 1
-             else "This is a frame from a scene of a film.")
+    shown = ("These are %d frames, in order, from a few seconds of one scene of a film." % frames
+             if frames > 1 else "This is a frame from a scene of a film.")
     why = [r for r in (reasons or []) if r][:2]
     because = (" The viewer has chosen not to see this scene because it contains %s."
                % " and ".join(why) if why else " The viewer has chosen not to see this scene.")
+    most = max(MIN_WORDS, min(MAX_WORDS, int(words or MAX_WORDS)))
+    if violent(why):
+        return _violence_question(shown, because, most, tier)
     ask = (" In one plain sentence of at most %d words, tell the viewer what happens in the "
-           "scene so that they can follow the plot: who does what."
-           % max(MIN_WORDS, min(MAX_WORDS, int(words or MAX_WORDS))))
+           "scene so that they can follow the plot: who does what." % most)
     if soft(tier):
         how = (" This is the G-rated version of the film, so say it in words fit for a young "
                "child. If people have sex or are undressed, say only that they kiss or are "
@@ -327,6 +406,11 @@ _STAGE = re.compile(
 _FILLER = re.compile(r"^(?:there\s+(?:is|are)|we\s+(?:can\s+)?see|you\s+can\s+see)\s+",
                      re.IGNORECASE)
 _ASSISTANT = re.compile(r"^\s*(?:assistant|answer)\s*:\s*", re.IGNORECASE)
+# Told not to describe camera work, the model still says where the camera is (MEASURED
+# 2026-12-27 on Drive: "A man stands with arms crossed, looking off-camera."). A viewer of a
+# black screen has no camera; the line says where the man looks.
+_OFF_CAMERA = re.compile(r"\boff[- ]?(?:camera|screen)\b", re.IGNORECASE)
+_AT_CAMERA = re.compile(r"\b(?:toward|towards|at|into|to)\s+the\s+camera\b", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _WORD = re.compile(r"[a-z']+")
 
@@ -394,6 +478,17 @@ DANGLING = frozenset((
 ))
 
 
+# Words a phrase begins with: a line cut inside "in a parking garage" loses the whole phrase.
+PHRASE_STARTS = frozenset((
+    "in", "on", "at", "with", "while", "as", "then", "and", "by", "near", "beside", "from",
+    "into", "onto", "after", "before", "behind", "under", "over", "through", "toward",
+    "towards", "against", "next", "to", "of", "for", "inside", "outside", "during", "until",
+    "when", "where", "who", "which", "that", "but", "or", "around", "across", "along",
+    "beneath", "between", "among", "without", "within", "upon", "because", "causing",
+    "leaving", "holding", "using",
+))
+
+
 def shorten(line, limit=MAX_CHARS, cut_off=False):
     """PURE. `line` in at most `limit` characters, ending where a sentence can end. `cut_off`
     says the model ran out of room before its full stop, so the end is not to be trusted even
@@ -406,7 +501,31 @@ def shorten(line, limit=MAX_CHARS, cut_off=False):
     if comma >= limit * 0.5 and len(line) > limit:
         return cut[:comma].rstrip(" ,;:-")
     words = cut.split(" ")
-    while len(words) > 1 and words[-1].lower().strip(",;:'\"") in DANGLING:
+    whole = line.split(" ")
+    if len(line) > limit and len(words) < len(whole):
+        # MEASURED 2026-12-27 on Drive: "A man leans against a wall in a parking garage" was
+        # cut to "...in a parking." The cut fell inside its last phrase, so the phrase goes
+        # with it. A cut that falls where the next phrase starts is already a good one.
+        bare = lambda w: w.lower().strip(",;:'\"")
+
+        def without_last_phrase(ws):
+            for k in range(len(ws) - 1, max(0, len(ws) - 4), -1):
+                if bare(ws[k]) in PHRASE_STARTS:
+                    return ws[:k], bare(ws[k]) == "of"
+            return ws, False
+
+        nxt, of = bare(whole[len(words)]), False
+        if nxt == "of":
+            of = True
+        elif nxt not in PHRASE_STARTS:
+            words, of = without_last_phrase(words)
+        if of and len(words) > 2:
+            # "a room full | of mirrors", "in front | of a car": the word before "of" goes
+            # with it, and then so does the phrase that word was in.
+            words, _ = without_last_phrase(words[:-1])
+    while len(words) > 1 and (words[-1].lower().strip(",;:'\"") in DANGLING
+                              or (len(line) > limit
+                                  and words[-1].lower().strip(",;:'\"") in PHRASE_STARTS)):
         words.pop()
     return " ".join(words).rstrip(" ,;:-")
 
@@ -431,14 +550,114 @@ G_WORDS = frozenset((
     "rapes", "raping", "molesting", "molested", "stripper", "strippers", "stripping",
     "prostitute", "prostitutes", "blood", "bloody", "bloodied", "bloodstained", "bleeding",
     "bleeds", "bled", "wound", "wounds", "corpse", "corpses",
+    "dead", "dies", "died", "death", "killed", "kills", "killing", "murder", "murdered",
+    "murders", "murdering",
 ))
 
 
-def soften(line):
-    """PURE. `line` as a G edition says it: the acts it must not name, renamed."""
-    for pattern, word in _SOFTER:
+# THE VIOLENCE, TONED DOWN WITH THE TIER (user-dictated 2026-12-27: "that can be toned down the
+# lower the rating is selected"). The question asks for it (grade); these hold a line to it
+# when the model says more than it was asked for.
+#   PG-13  "A man is shot in the head and killed."     as said
+#   PG     "A man is shot and killed."                 not where, not how badly, no blood
+#   G      "A man is hurt."                            not the act, the weapon or the death
+_HURT_DONE = (r"(?:shot|stabbed|strangled|choked|beaten|killed|murdered|punched|kicked|stomped|"
+              r"struck|attacked|slashed|hit|bludgeoned|executed|tortured|assaulted|slapped|"
+              r"clubbed|smashed|whipped|bitten|cut|burned|crushed|drowned|hanged|run over|"
+              r"gunned down|knocked out|knocked down|beaten up)")
+_HURT_DOES = (r"(?:shoots|stabs|strangles|chokes|beats|kills|murders|punches|kicks|stomps|"
+              r"strikes|attacks|slashes|hits|bludgeons|executes|tortures|assaults|slaps|clubs|"
+              r"smashes|whips|bites|cuts|burns|crushes|drowns|hangs|runs over|guns down|"
+              r"knocks out|knocks down|beats up)")
+_HURT_DOING = (r"(?:shooting|stabbing|strangling|choking|beating|killing|murdering|punching|"
+               r"kicking|stomping|striking|attacking|slashing|hitting|bludgeoning|executing|"
+               r"torturing|assaulting|slapping|clubbing|smashing|whipping|biting|cutting|"
+               r"burning|crushing|drowning|hanging)")
+_BODY_PART = (r"(?:head|face|chest|neck|throat|stomach|gut|back|leg|legs|arm|arms|eye|eyes|"
+              r"mouth|skull|heart|groin|hand|hands|knee|knees|foot|feet|shoulder|temple|"
+              r"forehead|ribs|abdomen|jaw|nose|ear|side)")
+_WEAPON = (r"(?:gun|pistol|rifle|shotgun|revolver|handgun|knife|blade|razor|hammer|bat|axe|"
+           r"machete|sword|crowbar|weapon)")
+# Who a blow lands on. At G an act is renamed only when it is done TO SOMEBODY: MEASURED on
+# Drive, the model said "a man carefully cuts a piece of meat with a knife" and "a man kicks a
+# door", and neither is a man hurting anything.
+_PERSON = (r"(?:him|her|them|himself|herself|themselves|each other|one another|"
+           r"(?:a|an|the|another|his|her|their|two|three|several)\s+(?:\w+\s+)?"
+           r"(?:man|men|woman|women|person|people|guy|guys|driver|officer|cop|guard|soldier|"
+           r"victim|stranger|thug|gunman|boy|girl|child|kid|friend|partner|husband|wife|"
+           r"father|mother|son|daughter|brother|sister|other|others))")
+_PLAINER = (
+    # where on the body: "shot in the head", "kicks him in the face", "stabs her through the neck"
+    (re.compile(r"\b((?:%s|%s|%s)(?:\s+(?:him|her|them|a|an|the|another|his|their)?\s*\w*){0,2}?)"
+                r"\s+(?:in|into|through|across|on)\s+(?:the|his|her|their)\s+%s\b"
+                % (_HURT_DONE, _HURT_DOES, _HURT_DOING, _BODY_PART), re.I), r"\1"),
+    # "stomps another man's head" -> "stomps another man"; "kicking his head" -> "kicking him"
+    (re.compile(r"\b((?:%s|%s)\s+(?:another|a|an|the)\s+\w+)'s\s+%s\b"
+                % (_HURT_DOES, _HURT_DOING, _BODY_PART), re.I), r"\1"),
+    (re.compile(r"\b(%s|%s)\s+his\s+%s\b" % (_HURT_DOES, _HURT_DOING, _BODY_PART), re.I),
+     r"\1 him"),
+    (re.compile(r"\b(%s|%s)\s+her\s+%s\b" % (_HURT_DOES, _HURT_DOING, _BODY_PART), re.I),
+     r"\1 her"),
+    (re.compile(r"\b(%s|%s)\s+their\s+%s\b" % (_HURT_DOES, _HURT_DOING, _BODY_PART), re.I),
+     r"\1 them"),
+    # how badly
+    (re.compile(r"\s+to death\b", re.I), ""),
+    (re.compile(r"\b(?:brutally|savagely|viciously|repeatedly|mercilessly|violently)\s+", re.I), ""),
+    # blood, as a state: the injury stays, the colour goes
+    (re.compile(r"\b(?:bloodied|bloody|blood-?stained|bleeding)\s+and\s+"
+                r"(injured|bruised|hurt|wounded|beaten)\b", re.I), r"\1"),
+    (re.compile(r"\b(injured|bruised|hurt|wounded|beaten)\s+and\s+"
+                r"(?:bloodied|bloody|blood-?stained|bleeding)\b", re.I), r"\1"),
+    (re.compile(r"\s+(?:covered in blood|with blood stains|with blood on (?:his|her|their) \w+)"
+                r"\b,?", re.I), ", hurt,"),
+    (re.compile(r"\b(?:bleeding heavily|bleeding)\b", re.I), "hurt"),
+    (re.compile(r"\b(?:bloodied|bloody|blood-?stained)\b", re.I), "injured"),
+)
+_SOFTER_HURT = (
+    (re.compile(r"\b(is|are|gets|get|being|been)\s+%s(?:\s+(?:dead|down))?" % _HURT_DONE, re.I),
+     r"\1 hurt"),
+    (re.compile(r"\b%s(?:\s+at)?(\s+%s)\b" % (_HURT_DOES, _PERSON), re.I), r"hurts\1"),
+    (re.compile(r"\b%s(?:\s+at)?(\s+%s)\b" % (_HURT_DOING, _PERSON), re.I), r"hurting\1"),
+    (re.compile(r"\s+with\s+(?:a|an|the|his|her|their)\s+(?:\w+\s+)?%s\b" % _WEAPON, re.I),
+     ""),
+    # a weapon pointed is a threat
+    (re.compile(r"\b(?:points|aims|holds|pulls|draws|waves|raises|swings|fires)\s+"
+                r"(?:a|an|the|his|her|their)\s+(?:\w+\s+)?%s\s+(?:at|on|toward|towards|to)\b"
+                % _WEAPON, re.I), "threatens"),
+    # the death
+    (re.compile(r"(?:\s*,)?\s+(?:and|then|who|until)\s+(?:(?:he|she|they|the \w+)\s+)?"
+                r"(?:is\s+|are\s+)?(?:killed|dies|die|dead|left for dead)\b", re.I), ""),
+    (re.compile(r"\b(?:injured|wounded)\b", re.I), "hurt"),
+)
+# Words the PG softening leaves a line no business carrying.
+PLAIN_WORDS = frozenset(("blood", "bloody", "bloodied", "bloodstained", "bleeding", "bleeds"))
+
+
+def _tidy(line):
+    """PURE. The punctuation a rewrite leaves behind, put right."""
+    line = " ".join(line.replace(" ,", ",").split())
+    line = re.sub(r",\s*,", ",", line)
+    # "a bloody face" became "a injured face"; "an injured man" became "an hurt man".
+    line = re.sub(r"\b([Aa])\s+(?=injured\b)", r"\1n ", line)
+    line = re.sub(r"\b([Aa])n\s+(?=hurt\b)", r"\1 ", line)
+    return re.sub(r",\s*([.!?])", r"\1", line).rstrip(" ,")
+
+
+def plainer(line):
+    """PURE. `line` as a PG edition says it: the act stays; where on the body, how badly and
+    the blood go."""
+    for pattern, word in _PLAINER:
         line = pattern.sub(word, line)
-    return " ".join(line.replace("are kiss ", "kiss ").split())
+    return _tidy(line)
+
+
+def soften(line):
+    """PURE. `line` as a G edition says it: the acts it must not name, renamed. Sex becomes a
+    kiss; a blow, a shot or a killing becomes someone hurt, and the weapon goes."""
+    line = plainer(line)
+    for pattern, word in _SOFTER + _SOFTER_HURT:
+        line = pattern.sub(word, line)
+    return _tidy(line.replace("are kiss ", "kiss "))
 
 
 def _first_sentence(text):
@@ -452,20 +671,31 @@ def _unfinished(line):
     return bool(line) and line[-1] not in ".!?"
 
 
+# MEASURED 2026-12-27 on Drive: asked what the violence is, of frames where nobody is hurt,
+# the model answers the question before the scene ("No violence occurs in these frames; the
+# man stands calmly with arms crossed."). The viewer wants the second half.
+_NO_VIOLENCE = re.compile(r"^\s*(?:there is |there's )?no (?:\w+ )?(?:violence|violent \w+)\b"
+                          r"[^.;:,]*[.;:,]?\s*", re.I)
+
+
 def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
     """PURE. (text, why). The one sentence that may go on the frame, or (None, why it may not).
 
     `banned(word)` is true for a word the film's own filter knows (the lexicon): a description
     must never print what the sound track is muted for. `tier` is the edition's: at G the
     sentence is softened first and held to G_WORDS."""
-    line = _first_sentence(raw)
+    line = _first_sentence(_NO_VIOLENCE.sub("", raw or "", 1))
     if not line:
-        return None, "empty"
+        return None, "empty" if not (raw or "").strip() else "says nothing"
     cut_off = _unfinished(line)
     for lead in (_MEDIUM, _STAGE, _FILLER):
         line = lead.sub("", line, 1).strip(" ,:;-")
-    if soft(tier):
+    line = _AT_CAMERA.sub("ahead", _OFF_CAMERA.sub("away", line))
+    g = grade(tier) if tier else LITERAL
+    if g == SOFT:
         line = soften(line)
+    elif g == PLAIN:
+        line = plainer(line)
     low = line.lower()
     words = _WORD.findall(low)
     if len(words) < MIN_WORDS:
@@ -481,6 +711,8 @@ def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
         return None, "dwells on an injury"
     if soft(tier) and any(w in G_WORDS for w in words):
         return None, "not for a G edition"
+    if g == PLAIN and any(w in PLAIN_WORDS for w in words):
+        return None, "not for a PG edition"
     if any(w in CHILD_WORDS for w in words) and (
             any(r in BODY_REASONS for r in reasons or ())
             or any(w in PLAIN_BODY_WORDS for w in words)):
@@ -572,69 +804,51 @@ def fitted(text, limit):
 
 def notes(spans, answers, banned=None, tier=None, rate=None):
     """PURE. ([note], dropped). A note is a span with its screened sentence: {"id",
-    "start_frame", "end_frame", "text"}. Neighbours saying the same thing become one note, so a
-    line does not blink at a shot change it has nothing new to say about. `dropped` counts the
-    answers that are not shown, by reason.
+    "start_frame", "end_frame", "text"}. `dropped` counts the answers that are not shown, by
+    reason.
 
-    With `rate`, EVERY NOTE CAN BE READ IN THE TIME IT IS UP (captions.read_seconds; where a
-    note opens a black stretch the reason above it, the span's "lead", is read first). A sentence too long for its
-    span is cut at a clause (fitted); failing that it takes the time of the spans after it in
-    the same stretch, whose own sentences give way; failing that it is not shown."""
+    ONE LINE A SPAN, IN ITS OWN TIME, ONE AFTER ANOTHER (user-dictated 2026-12-27: "it should
+    be sequential, a description shouldn't last more than 5 seconds"). A line never takes a
+    neighbour's time and neighbours are never joined into one long line, which is what held
+    a sentence up for 16 s before that day. A span that would only say again what the line
+    just before it said shows nothing: the reason stays up alone until there is something
+    new to say.
+
+    With `rate`, EVERY NOTE CAN BE READ IN THE TIME IT IS UP (captions.read_seconds; whatever
+    else is read in the span, its "lead", is read first). A sentence too long for its span is
+    cut at a clause (fitted); failing that it is not shown. And no note is up for more than
+    MAX_SECONDS whatever the span it was handed."""
     fps = _fps(rate) if rate else 0.0
-    cells, dropped = [], {}
+    out, dropped = [], {}
 
-    def drop(why, n=1):
-        dropped[why] = dropped.get(why, 0) + n
+    def drop(why):
+        dropped[why] = dropped.get(why, 0) + 1
 
+    said, said_until = None, None
     for s in spans or []:
+        start, end = int(s["start_frame"]), int(s["end_frame"])
         raw = (answers or {}).get(answer_key(s, tier))
-        text = None
         if raw is None:
             drop("not described")
-        else:
-            text, why = clean(raw, s.get("reasons"), banned, tier=tier)
-            if not text:
-                drop(why)
-        cells.append((int(s["start_frame"]), int(s["end_frame"]), text or None, s["id"],
-                      int(s.get("lead") or 0)))
-
-    out, k = [], 0
-    while k < len(cells):
-        start, end, text, sid, lead_n = cells[k]
-        if not text:
-            k += 1
             continue
-        j = k
-        while j + 1 < len(cells) and cells[j + 1][2] == text and cells[j + 1][0] == end:
-            j, end = j + 1, cells[j + 1][1]
+        text, why = clean(raw, s.get("reasons"), banned, tier=tier)
+        if not text:
+            drop(why)
+            continue
+        if text == said and start == said_until:
+            drop("says what the line before it said")
+            said_until = end
+            continue
+        shown = text
         if fps > 0:
-            def room(e):
-                # Everything else read while this line is up: the reason where the stretch
-                # begins, and the leads of every span whose time the line holds.
-                n = sum(c[4] for c in cells[k:] if c[0] < e)
-                return (e - start) / fps - captions.read_seconds(n)
-
-            if captions.read_seconds(text) > room(end):
-                short = fitted(text, captions.chars_for(room(end)))
-                if short:
-                    text = short
-                else:
-                    j2, end2, gave = j, end, 0
-                    while (j2 + 1 < len(cells) and cells[j2 + 1][0] == end2
-                           and captions.read_seconds(text) > room(end2)
-                           and (cells[j2 + 1][1] - start) / fps <= MAX_HOLD_SECONDS):
-                        j2, end2 = j2 + 1, cells[j2 + 1][1]
-                        gave += 1 if cells[j2][2] else 0
-                    short = fitted(text, captions.chars_for(room(end2)))
-                    if not short:
-                        drop("no time to read")
-                        k = j + 1
-                        continue
-                    text, j, end = short, j2, end2
-                    if gave:
-                        drop("gave its time to the line before", gave)
-        out.append({"id": sid, "start_frame": start, "end_frame": end, "text": text})
-        k = j + 1
+            end = min(end, start + int(MAX_SECONDS * fps))
+            room = (end - start) / fps - captions.read_seconds(int(s.get("lead") or 0))
+            shown = fitted(text, captions.chars_for(room))
+            if not shown:
+                drop("no time to read")
+                continue
+        said, said_until = text, int(s["end_frame"])
+        out.append({"id": s["id"], "start_frame": start, "end_frame": end, "text": shown})
     return out, dropped
 
 

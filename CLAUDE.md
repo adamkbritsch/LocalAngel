@@ -122,12 +122,18 @@ end when it had none.
 
 A black screen's first line is its reason (user-dictated 2026-09-23). Under it, one sentence
 says what is happening, and changes through a long scene (user, 2026-12-27: "add a recognition
-ai that puts text on the black frames explaining what's going on"). Black stretches are cut at
-shot changes into spans of 4 to 12 s (the first at least 7: the reason is read first there);
-three frames a span come from the scan's `proxy.mp4`; the
-worker (`worker/lib/run_describe.py`) asks the model, naming the reason; the engine screens the
-answer (`describe.clean`) and hands it to `framepipe.cover_runs` as a note, which can change
-what a black frame says and can never uncover one. **Never a gate:** no model, no proxy or a
+ai that puts text on the black frames explaining what's going on"). **The lines follow one
+another and none is up for more than five seconds** (user-dictated 2026-12-27: "it should be
+sequential, a description shouldn't last more than 5 seconds"; "there can be sequentially more
+than one description"). A black stretch is cut at shot changes into spans of 3 to 5 s
+(`describe.pieces`); the first begins once the reason above it has been read (2.5 to 4.5 s
+in), and a stretch with under 2.5 s left after that carries the reason alone. Four frames a
+span come from the scan's `proxy.mp4`; the worker (`worker/lib/run_describe.py`) asks the
+model, naming the reason; the engine screens the answer (`describe.clean`) and hands it to
+`framepipe.cover_runs` as a note, which can change what a black frame says and can never
+uncover one. One line a span, in its own time: a line never takes a neighbour's time, and a
+span that would only repeat the line before it shows nothing (`describe.notes`). MEASURED on
+Drive: 127 spans, 111 to 114 shown a tier, the longest up 4.96 s. **Never a gate:** no model, no proxy or a
 dropped sentence leaves the reason alone and a line in the report.
 
 - **The summary serves the censorship, never the other way** (user-dictated 2026-12-27: "make
@@ -136,6 +142,24 @@ dropped sentence leaves the reason alone and a line in the report.
   convey what happened literally or for the plot"). It states the fact the way a parents' guide
   does ("A man is shot in a car") and is dropped if it describes a body, dwells on an injury,
   prints a filtered word, or puts a child in a sentence with a body word.
+- **Any time there is violence the line says what the violence is, and it is toned down with
+  the tier** (user-dictated 2026-12-27: "any time there is violence the description should
+  explain what it is, and then that can be toned down the lower the rating is selected").
+  A violent span is asked who does what to whom in ITS OWN few seconds, and how someone is
+  hurt if someone is. The ladder (`describe.grade`, `plainer`, `soften`): PG-13 "A man is
+  shot in the head and killed."; PG "A man is shot and killed." (not where, not how badly, no
+  blood); G "A man is hurt." (not the act, the weapon or the death). A line is reworded down
+  the ladder before it is ever dropped, and at G an act is renamed only when it is done to
+  somebody ("a man cuts a piece of meat" is left alone).
+- **Never hand the model an act to find, or frames from outside the span** (MEASURED
+  2026-12-27 on Drive, 63 violent spans on the Ally). Asked to "name the act itself (shoots,
+  stabs, beats, chokes)" and shown six frames from across a whole scene for its opening line,
+  it said "A man is stabbed and killed by another" of a man found beaten in a car park and
+  gave several scenes stabbings the film does not have. The question names no act and says
+  "State only what these frames show ... never guess". VidAngel marks whole scenes, so most
+  spans of a violent scene are not the blow: those say what the people are doing ("A man
+  stands with arms crossed"), and an answer that opens "No violence occurs in these frames;"
+  loses that clause (`_NO_VIOLENCE`).
 - **At G it is softened, and may say less than the truth** (user-dictated the same day: "if the
   setting is set to 'g' then don't say they had sex, say they kissed, lying is okay or revising
   the statement if the plot is still maintained"). The question changes with the tier and
@@ -176,9 +200,10 @@ top of the picture at 2.5% of its height, and nothing tied a line's length to it
     muted", then "Graphic violence";
   - the model is asked for only as many words as the span has time for (`describe.words_for`),
     less the time the reason above takes where a stretch begins (a span's `lead`);
-  - a sentence that still runs over is cut at a clause, or takes the time of the span after
-    it, or is not shown and the report counts it as "no time to read" (`describe.notes`);
-  - a black stretch under 5.5 s gets no sentence at all.
+  - a sentence that still runs over is cut at a clause (never inside a phrase, never on the
+    word before "of"), or is not shown and the report counts it as "no time to read"
+    (`describe.notes`);
+  - a black stretch with under 2.5 s left once its reason is read gets no sentence at all.
 - **The writing must never sit on a pixel the gate reads.** `maskqc` reads ONE sample at the
   exact middle of every black screen and four at 20% and 80% of it, and expects black. That is
   why the rows between the two anchors (47% to 53%) stay empty and the reason and the sentence
@@ -233,6 +258,15 @@ is a chapter and carries a subtitle label saying what it is and where it sits in
 was left out and what the clip shows (user, 2026-12-27, of the first reel: "it looks like it is
 skipping things"; the edition had every frame, the reel jumped unannounced). Chapter and label
 times are MEASURED in the joined file, never summed: sums drifted a frame a join.
+**The reel is one picture stream and one sound track, never clips joined by a muxer**
+(live-caught 2026-12-27, user: "at 4 minutes the audio isn't aligned anymore", then "after
+pause unpause it isn't out of sync"). Each clip had its own E-AC3 encode and mkvmerge laid them
+end to end: MEASURED, a hole in the sound at each of 26 joins (14 to 82 ms, 1.08 s in all) and
+a stalled frame in the picture at each, so the sound crept ahead until a pause re-synced it.
+A part is now a bare HEVC stream plus PCM exactly as long as its picture; the pictures are
+joined byte for byte and stamped at the frame rate, the sound is joined sample for sample and
+encoded once, and `picture_verdict` / `sound_verdict` refuse a finished reel with a hole in
+either track. A fault seen in a reel can be the reel's own: check which file has it.
 Drive's is 17 minutes. It goes up beside the edition by hand (Magnet), named `{edition-Filtered
 <tier> debug reel ...}` so Plex lists it as its own item.
 

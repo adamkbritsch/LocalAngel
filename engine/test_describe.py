@@ -32,54 +32,56 @@ class CoveredTests(unittest.TestCase):
 
 
 class PieceTests(unittest.TestCase):
-    def test_a_stretch_is_cut_where_the_shot_changes(self):
-        shots = [[0, 240], [240, 480], [480, 720]]
-        self.assertEqual(describe.pieces(0, 720, shots, RATE), [(0, 240), (240, 480), (480, 720)])
+    """Spans are three to five seconds, one after another (user-dictated 2026-12-27: "it
+    should be sequential, a description shouldn't last more than 5 seconds")."""
 
-    def test_a_shot_too_short_to_read_joins_the_one_before(self):
-        # 10 s, then 1 s, then 10 s: the one-second shot is not a line of its own.
-        shots = [[0, 240], [240, 264], [264, 504]]
-        got = describe.pieces(0, 504, shots, RATE)
-        self.assertEqual(got[0][0], 0)
-        self.assertEqual(got[-1][1], 504)
-        for lo, hi in got:
-            self.assertGreaterEqual(hi - lo, int(describe.MIN_SECONDS * 24))
+    SHORT, LONG = int(describe.MIN_SECONDS * 24), int(describe.MAX_SECONDS * 24)
+
+    def test_a_stretch_is_cut_where_the_shot_changes(self):
+        shots = [[0, 96], [96, 192], [192, 288]]                # four seconds each
+        self.assertEqual(describe.pieces(0, 288, shots, RATE), [(0, 96), (96, 192), (192, 288)])
+
+    def test_a_shot_too_short_to_read_joins_its_neighbour(self):
+        # 4 s, then 1 s, then 3 s: the one-second shot is not a line of its own.
+        shots = [[0, 96], [96, 120], [120, 192]]
+        self.assertEqual(describe.pieces(0, 192, shots, RATE), [(0, 96), (96, 192)])
 
     def test_a_short_first_shot_joins_the_next(self):
-        shots = [[0, 24], [24, 264]]
-        self.assertEqual(describe.pieces(0, 264, shots, RATE), [(0, 264)])
+        self.assertEqual(describe.pieces(0, 120, [[0, 24], [24, 120]], RATE), [(0, 120)])
 
     def test_a_short_last_shot_joins_the_one_before(self):
-        shots = [[0, 240], [240, 250]]
-        self.assertEqual(describe.pieces(0, 250, shots, RATE), [(0, 250)])
+        self.assertEqual(describe.pieces(0, 110, [[0, 96], [96, 110]], RATE), [(0, 110)])
 
-    def test_a_long_shot_is_cut_evenly(self):
+    def test_no_span_is_longer_than_five_seconds(self):
         got = describe.pieces(0, 24 * 30, [], RATE)             # 30 s, one shot
-        self.assertEqual(len(got), 3)
+        self.assertEqual(len(got), 6)
         self.assertEqual(got[0][0], 0)
         self.assertEqual(got[-1][1], 24 * 30)
         for (lo, hi), (lo2, _hi2) in zip(got, got[1:]):
             self.assertEqual(hi, lo2)                           # no gap, no overlap
         for lo, hi in got:
-            self.assertLessEqual(hi - lo, int(describe.MAX_SECONDS * 24))
+            self.assertLessEqual(hi - lo, self.LONG)
+            self.assertGreaterEqual(hi - lo, self.SHORT)
 
-    def test_the_first_span_is_long_enough_for_the_reason_and_a_sentence(self):
-        """The reason is new where a black stretch begins and is read first, so the first
-        span takes in the shots after it until it lasts OPEN_SECONDS."""
-        shots = [[0, 100], [100, 200], [200, 440], [440, 680]]  # 4.2 s, 4.2 s, 10 s, 10 s
-        got = describe.pieces(0, 680, shots, RATE)
-        self.assertEqual(got, [(0, 200), (200, 440), (440, 680)])
-        self.assertGreaterEqual((got[0][1] - got[0][0]) / 24.0, describe.OPEN_SECONDS)
+    def test_a_shot_only_just_over_five_seconds_is_one_line_and_a_bare_moment(self):
+        """5.4 s cut evenly is two spans of 2.7 s, too short to read in. The line is up for
+        five seconds and the last moment carries the reason alone."""
+        self.assertEqual(describe.pieces(0, 130, [], RATE), [(0, 120)])
 
-    def test_a_stretch_shorter_than_an_opening_is_one_span(self):
-        self.assertEqual(describe.pieces(0, 150, [[0, 100], [100, 150]], RATE), [(0, 150)])
+    def test_a_stretch_shorter_than_a_span_is_one_span(self):
+        self.assertEqual(describe.pieces(0, 65, [[0, 40], [40, 65]], RATE), [(0, 65)])
 
-    def test_every_frame_of_the_stretch_is_in_exactly_one_piece(self):
+    def test_spans_are_in_order_never_overlap_and_never_leave_the_stretch(self):
         shots = [[k, k + 37] for k in range(0, 2000, 37)]
         got = describe.pieces(113, 1877, shots, RATE)
         self.assertEqual(got[0][0], 113)
-        self.assertEqual(got[-1][1], 1877)
-        self.assertEqual(sum(hi - lo for lo, hi in got), 1877 - 113)
+        self.assertLessEqual(got[-1][1], 1877)
+        for (lo, hi), (lo2, _hi2) in zip(got, got[1:]):
+            self.assertLessEqual(hi, lo2)
+            self.assertLess(lo2 - hi, 24)                       # a bare moment is under a second
+        for lo, hi in got:
+            self.assertGreaterEqual(hi - lo, self.SHORT)
+            self.assertLessEqual(hi - lo, self.LONG)
 
     def test_shot_changes_outside_the_stretch_do_not_cut_it(self):
         self.assertEqual(describe.pieces(100, 200, [[0, 100], [100, 200], [200, 300]], RATE),
@@ -92,7 +94,8 @@ class PieceTests(unittest.TestCase):
 class SampleTests(unittest.TestCase):
     def test_frames_are_spread_inside_the_span_in_order(self):
         got = describe.sample_frames(1000, 1100)
-        self.assertEqual(got, [1020, 1050, 1080])
+        self.assertEqual(got, [1012, 1037, 1062, 1087])
+        self.assertEqual(len(got), describe.FRAMES_PER_SPAN)
 
     def test_a_tiny_span_does_not_repeat_a_frame(self):
         self.assertEqual(describe.sample_frames(5, 6), [5])
@@ -125,21 +128,32 @@ class PlanTests(unittest.TestCase):
         t = [track("m1", 0, 144)]                               # six
         self.assertEqual(len(describe.plan(t, [moment("m1", "Sex", "sexual")], [], RATE)), 1)
 
-    def test_the_opening_span_knows_how_much_reason_is_read_before_it(self):
+    def test_the_first_line_comes_in_once_the_reason_has_been_read(self):
+        """The reason is new where a black stretch begins and is read first: the first
+        sentence starts when it has been, and that time is not the sentence's."""
         t = [track("m1", 0, 720)]
-        got = describe.plan(t, [moment("m1", "Graphic Violence")],
-                            [[0, 240], [240, 480], [480, 720]], RATE)
-        self.assertEqual([s["lead"] for s in got],
-                         [len("Graphic violence — picture blacked out"), 0, 0])
+        got = describe.plan(t, [moment("m1", "Graphic Violence")], [], RATE)
+        wait = describe.captions.read_seconds(len("Graphic violence \u2014 picture blacked out"))
+        self.assertEqual(got[0]["start_frame"], 73)
+        self.assertGreaterEqual(got[0]["start_frame"] / 24.0, wait)
+        self.assertLess((got[0]["start_frame"] - 1) / 24.0, wait)
+        self.assertEqual([s["lead"] for s in got], [0] * len(got))
+        self.assertEqual(got[-1]["end_frame"], 720)
+        for a, b in zip(got, got[1:]):
+            self.assertEqual(a["end_frame"], b["start_frame"])
+        for s in got:
+            up = (s["end_frame"] - s["start_frame"]) / 24.0
+            self.assertLessEqual(up, describe.MAX_SECONDS)
+            self.assertGreaterEqual(up, describe.MIN_SECONDS)
 
     def test_a_span_asks_for_as_many_words_as_its_time_can_be_read_in(self):
-        t = [track("m1", 0, 504)]
-        got = describe.plan(t, [moment("m1", "Graphic Violence")],
-                            [[0, 168], [168, 336], [336, 504]], RATE)
-        # 7 s each. The first loses three seconds to the reason; the others have all seven.
-        self.assertEqual(got[0]["words"], describe.words_for(7.0, 38))
+        t = [track("m1", 0, 289)]                               # the reason, then 4 s, then 5 s
+        got = describe.plan(t, [moment("m1", "Graphic Violence")], [[0, 169], [169, 289]], RATE)
+        self.assertEqual([(s["start_frame"], s["end_frame"]) for s in got], [(73, 169), (169, 289)])
+        self.assertEqual(got[0]["words"], describe.words_for(4.0))
         self.assertEqual(got[0]["words"], 8)
-        self.assertEqual(got[1]["words"], describe.MAX_WORDS)
+        self.assertEqual(got[1]["words"], describe.words_for(5.0))
+        self.assertEqual(got[1]["words"], 11)                   # the most a five-second line is asked
 
     def test_words_for(self):
         self.assertEqual(describe.words_for(12.0), describe.MAX_WORDS)
@@ -158,10 +172,12 @@ class PlanTests(unittest.TestCase):
     def test_each_span_carries_its_frames_and_reason(self):
         t = [track("m1", 0, 240)]
         got = describe.plan(t, [moment("m1", "Graphic Violence")], [], RATE)
-        self.assertEqual(len(got), 1)
-        self.assertEqual(got[0]["id"], "d0001")
-        self.assertEqual((got[0]["start_frame"], got[0]["end_frame"]), (0, 240))
-        self.assertEqual(got[0]["frames"], [48, 120, 192])
+        self.assertEqual([s["id"] for s in got], ["d0001", "d0002"])
+        self.assertEqual((got[0]["start_frame"], got[0]["end_frame"]), (73, 156))
+        self.assertEqual((got[1]["start_frame"], got[1]["end_frame"]), (156, 240))
+        self.assertEqual(got[0]["frames"], describe.sample_frames(73, 156))
+        self.assertEqual(len(got[0]["frames"]), describe.FRAMES_PER_SPAN)
+        self.assertNotIn("scene", got[0])
         self.assertEqual(got[0]["reasons"], ["graphic violence"])
 
     def test_spans_never_leave_the_black(self):
@@ -269,11 +285,18 @@ class SoftTests(unittest.TestCase):
 
     def test_what_cannot_be_reworded_is_not_shown_at_g(self):
         for raw in ("A naked man runs down a hotel corridor.",
-                    "A man with blood on his face looks at himself in a mirror.",
+                    "There is blood on the floor of a kitchen.",
                     "A man talks to a stripper in a dressing room.",
                     "A man and a woman lie in bed."):
             self.assertEqual(describe.clean(raw, ["nudity"], tier="G"),
                              (None, "not for a G edition"), raw)
+
+    def test_blood_that_is_someones_state_is_reworded_not_dropped(self):
+        """Toned down, not left out (user, 2026-12-27: "any time there is violence the
+        description should explain what it is")."""
+        raw = "A man with blood on his face looks at himself in a mirror."
+        self.assertEqual(describe.clean(raw, ["graphic violence"], tier="G"),
+                         ("A man, hurt, looks at himself in a mirror.", ""))
 
     def test_the_plot_still_follows_at_g(self):
         for raw in ("A man is hurt in a fight in a car park.",
@@ -410,35 +433,40 @@ class CleanTests(unittest.TestCase):
 
 
 class NoteTests(unittest.TestCase):
-    def spans(self):
-        t = [track("m1", 0, 720)]
-        return describe.plan(t, [moment("m1", "Graphic Violence")],
-                             [[0, 240], [240, 480], [480, 720]], RATE)
+    FIGHT = "Two men are fighting in a kitchen."
 
     def test_a_span_with_a_clean_answer_becomes_a_note(self):
-        sp = self.spans()
-        answers = {describe.answer_key(sp[0]): "Two men are fighting in a kitchen.",
-                   describe.answer_key(sp[1]): "Blood splatters across the wall.",
-                   describe.answer_key(sp[2]): "A man walks out of the room."}
-        got, dropped = describe.notes(sp, answers)
+        sp = self.timed([4, 4, 4])
+        got, dropped = describe.notes(sp, self.say(sp, self.FIGHT, "Blood splatters across the wall.",
+                                                   "A man walks out of the room."), rate=RATE)
         self.assertEqual([(n["start_frame"], n["end_frame"], n["text"]) for n in got],
-                         [(0, 240, "Two men are fighting in a kitchen."),
-                          (480, 720, "A man walks out of the room.")])
+                         [(0, 96, self.FIGHT), (192, 288, "A man walks out of the room.")])
         self.assertEqual(dropped, {"dwells on an injury": 1})
 
-    def test_neighbours_saying_the_same_thing_are_one_note(self):
-        sp = self.spans()
-        answers = dict((describe.answer_key(s), "Two men are fighting in a kitchen.") for s in sp)
-        got, _ = describe.notes(sp, answers)
-        self.assertEqual([(n["start_frame"], n["end_frame"]) for n in got], [(0, 720)])
+    def test_a_line_is_not_shown_again_while_it_would_only_repeat(self):
+        """User-dictated 2026-12-27: "it should be sequential, a description shouldn't last
+        more than 5 seconds". Before that day three spans saying one thing were ONE line for
+        as long as all three lasted. Now it is up for its own span and the reason is alone
+        until there is something new to say."""
+        sp = self.timed([4, 4, 4, 4])
+        got, dropped = describe.notes(sp, self.say(sp, self.FIGHT, self.FIGHT, self.FIGHT,
+                                                   "A man walks out of the room."), rate=RATE)
+        self.assertEqual([(n["start_frame"], n["end_frame"], n["text"]) for n in got],
+                         [(0, 96, self.FIGHT), (288, 384, "A man walks out of the room.")])
+        self.assertEqual(dropped, {"says what the line before it said": 2})
 
     def test_the_same_sentence_across_a_gap_is_two_notes(self):
-        sp = self.spans()
-        answers = {describe.answer_key(sp[0]): "Two men are fighting in a kitchen.",
-                   describe.answer_key(sp[2]): "Two men are fighting in a kitchen."}
-        got, dropped = describe.notes(sp, answers)
-        self.assertEqual(len(got), 2)
+        sp = self.timed([4, 4, 4])
+        got, dropped = describe.notes(sp, self.say(sp, self.FIGHT, None, self.FIGHT), rate=RATE)
+        self.assertEqual([n["start_frame"] for n in got], [0, 192])
         self.assertEqual(dropped, {"not described": 1})
+
+    def test_a_line_that_was_not_shown_is_not_what_the_next_one_repeats(self):
+        long_ = "A man with a hammer threatens another man in a room."
+        sp = self.timed([2, 5])
+        got, dropped = describe.notes(sp, self.say(sp, long_, long_), rate=RATE)
+        self.assertEqual([(n["start_frame"], n["text"]) for n in got], [(48, long_)])
+        self.assertEqual(dropped, {"no time to read": 1})
 
     # --- readable in the time it is up (user-dictated 2026-12-27) ---
 
@@ -456,18 +484,18 @@ class NoteTests(unittest.TestCase):
     def say(self, spans, *lines):
         return dict((describe.answer_key(s), t) for s, t in zip(spans, lines) if t)
 
-    def test_what_else_is_read_in_a_borrowed_span_counts_against_the_line(self):
-        """The film's own captions in a muted scene are in each span's lead (plan's `busy`):
-        a line that holds the next span's time shares it with what is read there."""
-        line = "A man is attacked in a lift while the driver looks on."
-        sp = self.timed([3, 3], lead=38)
-        got, dropped = describe.notes(sp, self.say(sp, line), rate="24/1")
-        self.assertEqual([(n["start_frame"], n["end_frame"]) for n in got], [(0, 144)])
-        sp = self.timed([3, 3], lead=38)
-        sp[1]["lead"] = 60                                  # four seconds of dialogue to read
-        got, dropped = describe.notes(sp, self.say(sp, line), rate="24/1")
-        self.assertEqual(got, [])
-        self.assertEqual(dropped.get("no time to read"), 1)
+    def test_what_else_is_read_in_a_span_counts_against_its_line(self):
+        """The film's own captions in a muted scene are in a span's lead (plan's `busy`):
+        they are read first, and the sentence has what is left of the span."""
+        line = "A man is attacked in a lift while the driver looks on."     # 4.1 s to read
+        sp = self.timed([5])
+        self.assertEqual(describe.notes(sp, self.say(sp, line), rate=RATE)[0][0]["text"], line)
+        sp = self.timed([5], lead=30)                       # two and a half seconds of dialogue
+        self.assertEqual(describe.notes(sp, self.say(sp, line), rate=RATE)[0][0]["text"],
+                         "A man is attacked in a lift.")
+        sp = self.timed([5], lead=60)                       # four and a half
+        got, dropped = describe.notes(sp, self.say(sp, line), rate=RATE)
+        self.assertEqual((got, dropped), ([], {"no time to read": 1}))
 
     def test_every_note_can_be_read_in_its_time(self):
         import captions
@@ -512,16 +540,16 @@ class NoteTests(unittest.TestCase):
         self.assertEqual(got, [])
         self.assertEqual(dropped, {"no time to read": 1})
 
-    def test_one_that_cannot_be_cut_takes_the_time_of_the_span_after_it(self):
-        # Four seconds, three of them the reason's: seven characters of room, and no sentence
-        # is seven characters. With the six seconds after it, it can be read whole.
-        sp = self.timed([4, 6], lead=38)
-        long_ = "A man with a hammer threatens another man in a room full of mirrors"
-        got, dropped = describe.notes(sp, self.say(sp, long_ + ".", "Somebody leaves the room."),
+    def test_a_line_never_takes_the_time_of_the_span_after_it(self):
+        """It did until 2026-12-27, and a sentence stayed up for 16 s. A line that cannot be
+        read in its own span is not shown, and the span after it says its own."""
+        sp = self.timed([2, 4])
+        long_ = "A man with a hammer threatens another man in a room full of mirrors."
+        got, dropped = describe.notes(sp, self.say(sp, long_, "Somebody leaves the room."),
                                       rate=RATE)
-        self.assertEqual([(n["start_frame"], n["end_frame"]) for n in got], [(0, 240)])
-        self.assertEqual(got[0]["text"], long_ + ".")
-        self.assertEqual(dropped, {"gave its time to the line before": 1})
+        self.assertEqual([(n["start_frame"], n["end_frame"], n["text"]) for n in got],
+                         [(48, 144, "Somebody leaves the room.")])
+        self.assertEqual(dropped, {"no time to read": 1})
 
     def test_it_never_takes_time_from_another_black_stretch(self):
         a = self.timed([2.0])
@@ -533,13 +561,15 @@ class NoteTests(unittest.TestCase):
         self.assertEqual([n["text"] for n in got], ["Somebody leaves the room."])
         self.assertEqual(dropped, {"no time to read": 1})
 
-    def test_no_sentence_stays_up_past_the_longest_hold(self):
+    def test_no_line_is_up_for_more_than_five_seconds(self):
+        """Whatever span it is handed: plan cuts spans to five seconds, and this holds it."""
         sp = self.timed([3, 12, 12])
-        long_ = " ".join(["word"] * 22) + "."                   # 110 characters: 7.8 s
-        got, _d = describe.notes(sp, self.say(sp, long_, None, None), rate=RATE)
+        got, _d = describe.notes(sp, self.say(sp, "Two men talk.", "A man walks out of the room.",
+                                              "A woman waits in a car."), rate=RATE)
+        self.assertEqual([(n["start_frame"], n["end_frame"]) for n in got],
+                         [(0, 72), (72, 192), (360, 480)])
         for n in got:
-            self.assertLessEqual((n["end_frame"] - n["start_frame"]) / 24.0,
-                                 describe.MAX_HOLD_SECONDS)
+            self.assertLessEqual((n["end_frame"] - n["start_frame"]) / 24.0, describe.MAX_SECONDS)
 
     def test_without_a_rate_nothing_is_timed(self):
         sp = self.timed([2.0])
@@ -643,9 +673,10 @@ class EnsureTests(unittest.TestCase):
         self.proxy = os.path.join(self.tmp, "proxy.mp4")
         open(self.proxy, "w").close()
         self.work = os.path.join(self.tmp, "work")
-        self.tracks = [track("m1", 0, 480)]
+        # The reason is read for 73 frames, then two spans of four seconds.
+        self.tracks = [track("m1", 0, 265)]
         self.moments = [moment("m1", "Graphic Violence")]
-        self.shots = [[0, 240], [240, 480]]
+        self.shots = [[0, 169], [169, 265]]
         self.asked = []
         self._run_capture, self._run_describe = describe.procs.run_capture, describe.worker.run_describe
         self.addCleanup(setattr, describe.procs, "run_capture", self._run_capture)
@@ -721,7 +752,7 @@ class EnsureTests(unittest.TestCase):
                      "d0002": "A man leaves the house."}
         got, info = self.ensure()
         self.assertEqual([(n["start_frame"], n["text"]) for n in got],
-                         [(240, "A man leaves the house.")])
+                         [(169, "A man leaves the house.")])
         self.assertEqual(info["dropped"], {"dwells on an injury": 1})
 
     def test_the_films_own_filtered_words_are_screened(self):
@@ -814,6 +845,207 @@ class ModelTests(unittest.TestCase):
         describe.save_answers(path, {"k": "A man walks."}, "A@1/w3/f3")
         self.assertEqual(describe.load_answers(path, "A@1/w3/f3"), {"k": "A man walks."})
         self.assertEqual(describe.load_answers(path, "B@1/w3/f3"), {})
+
+
+
+class ViolenceTests(unittest.TestCase):
+    """User-dictated 2026-12-27: "any time there is violence the description should explain
+    what it is, and then that can be toned down the lower the rating is selected"; and "there
+    can be sequentially more than one description"."""
+
+    V = ["graphic violence"]
+
+    def test_which_reasons_are_violent(self):
+        for r in ("graphic violence", "violence", "gore"):
+            self.assertTrue(describe.violent([r]))
+        self.assertTrue(describe.violent(["nudity", "violence"]))
+        for r in ("nudity", "a sex scene", "kissing", "a medical or bodily scene"):
+            self.assertFalse(describe.violent([r]))
+        self.assertFalse(describe.violent(None))
+
+    def test_the_tiers_are_three_grades(self):
+        self.assertEqual(describe.grade("G"), describe.SOFT)
+        self.assertEqual(describe.grade("PG"), describe.PLAIN)
+        for t in ("PG-13", "R", None, "", "anything"):
+            self.assertEqual(describe.grade(t), describe.LITERAL)
+        self.assertEqual(describe.grade(" pg "), describe.PLAIN)
+
+    def test_a_violent_span_is_asked_what_happens_and_how_someone_is_hurt(self):
+        q = describe.question(self.V, 4, "PG-13", 10)
+        self.assertIn("4 frames, in order, from a few seconds of one scene", q)
+        self.assertIn("who does what to whom", q)
+        self.assertIn("If someone is attacked, hurt or killed in them, say exactly how and with what", q)
+        self.assertIn("at most 10 words", q)
+        self.assertNotIn("what happens in the scene", q)
+        # and a span that is not violent is asked what it always was
+        self.assertIn("what happens in the scene", describe.question(["nudity"], 4, "PG-13", 10))
+
+    def test_the_model_is_never_handed_an_act_to_find(self):
+        """MEASURED 2026-12-27 on Drive (63 violent spans, on the Ally). Asked to "name the
+        act itself (shoots, stabs, beats, chokes)" and shown frames from across a whole
+        scene, the model said "A man is stabbed and killed by another" of a man found beaten
+        in a car park, and gave several scenes stabbings the film does not have. So the
+        question names no act, says to state only what the frames show, and every line is
+        asked of its own few seconds."""
+        for tier in ("PG-13", "PG", "G"):
+            q = describe.question(self.V, 4, tier, 10)
+            for act in ("shoot", "shot", "stab", "beat", "choke", "strangle", "punch"):
+                self.assertNotIn(act, q.lower(), (tier, act))
+            self.assertIn("State only what these frames show", q)
+            self.assertIn("never guess at what they do not show", q)
+            self.assertIn("If nobody is being hurt in them, say what the people are doing", q)
+
+    def test_the_question_is_toned_down_with_the_tier(self):
+        pg13 = describe.question(self.V, 4, "PG-13", 10)
+        pg = describe.question(self.V, 4, "PG", 10)
+        g = describe.question(self.V, 4, "G", 10)
+        self.assertEqual(len(set((pg13, pg, g))), 3)
+        self.assertIn("but not where on the body or how badly", pg)
+        self.assertIn("never mention blood", pg)
+        self.assertIn("G-rated version", g)
+        self.assertIn("say only that someone is hurt or that people fight", g)
+        self.assertIn("never mention weapons, blood, wounds or death", g)
+        self.assertNotIn("killed", g)
+
+    def test_every_line_is_asked_of_its_own_few_seconds(self):
+        for label, category in (("Graphic Violence", "violence"), ("Sex", "nudity")):
+            got = describe.plan([track("m1", 0, 2400)], [moment("m1", label, category)], [], RATE)
+            self.assertGreater(len(got), 10, label)             # 100 s: line after line
+            for sp in got:
+                self.assertNotIn("scene", sp)
+                self.assertEqual(len(sp["frames"]), describe.FRAMES_PER_SPAN)
+                self.assertTrue(sp["start_frame"] <= sp["frames"][0] < sp["frames"][-1]
+                                < sp["end_frame"])
+
+    def test_the_answer_moves_with_the_tier_and_the_words_asked(self):
+        span = {"frames": [1, 2, 3, 4], "reasons": self.V, "words": 10}
+        self.assertNotEqual(describe.answer_key(span, "PG"), describe.answer_key(span, "PG-13"))
+        self.assertNotEqual(describe.answer_key(span, "PG"), describe.answer_key(span, "G"))
+        self.assertNotEqual(describe.answer_key(span, "PG"),
+                            describe.answer_key(dict(span, words=8), "PG"))
+
+    def test_a_line_that_opens_by_saying_there_is_no_violence_keeps_the_rest(self):
+        """MEASURED on Drive: asked how someone is hurt, of frames where nobody is, the model
+        answers the question before the scene. The viewer wants the second half."""
+        for tier in ("PG-13", "PG", "G"):
+            self.assertEqual(describe.clean("No violence occurs in these frames; the man stands "
+                                            "calmly with arms crossed.", self.V, tier=tier),
+                             ("The man stands calmly with arms crossed.", ""))
+            self.assertEqual(describe.clean("No violent act occurs; two men talk in a garage.",
+                                            self.V, tier=tier), ("Two men talk in a garage.", ""))
+            for only in ("No violence is shown.", "There is no violence in these frames."):
+                self.assertEqual(describe.clean(only, self.V, tier=tier), (None, "says nothing"))
+
+    def test_a_reworded_line_keeps_its_grammar(self):
+        """MEASURED on Drive: "A man with a injured face"."""
+        raw = "A man with a bloody face looks into a room."
+        self.assertEqual(describe.clean(raw, self.V, tier="PG-13"), (raw, ""))
+        self.assertEqual(describe.clean(raw, self.V, tier="PG"),
+                         ("A man with an injured face looks into a room.", ""))
+        self.assertEqual(describe.clean(raw, self.V, tier="G"),
+                         ("A man with a hurt face looks into a room.", ""))
+
+    def test_the_line_says_where_a_man_looks_not_where_the_camera_is(self):
+        self.assertEqual(describe.clean("A man stands with arms crossed, looking off-camera.",
+                                        self.V, tier="PG-13"),
+                         ("A man stands with arms crossed, looking away.", ""))
+        self.assertEqual(describe.clean("A man with an injured face looks toward the camera.",
+                                        self.V, tier="PG"),
+                         ("A man with an injured face looks ahead.", ""))
+        self.assertEqual(describe.clean("A man holds a camera in a car.", self.V, tier="PG"),
+                         ("A man holds a camera in a car.", ""))
+
+    def test_a_cut_never_ends_inside_a_phrase(self):
+        """MEASURED on Drive: "...in a parking garage" cut to fit read "...in a parking."."""
+        whole = "A man leans against a wall in a parking garage."
+        self.assertEqual(describe.fitted(whole, 41), "A man leans against a wall.")
+        self.assertEqual(describe.fitted(whole, len(whole)), whole)
+        self.assertEqual(describe.fitted("Two men talk in a garage beside a red car.", 30),
+                         "Two men talk in a garage.")
+        # the word before "of" goes with it, and the phrase it was in
+        self.assertEqual(describe.fitted("A man with a hammer threatens another man in a room "
+                                         "full of mirrors.", 60),
+                         "A man with a hammer threatens another man.")
+        self.assertEqual(describe.fitted("A man waits by a car in front of a motel at night.", 38),
+                         "A man waits by a car.")
+
+    def test_the_same_line_down_the_ladder(self):
+        ladder = (
+            ("A man is shot in the head and killed.",
+             "A man is shot in the head and killed.", "A man is shot and killed.",
+             "A man is hurt."),
+            ("A man stomps another man's head in an elevator.",
+             "A man stomps another man's head in an elevator.",
+             "A man stomps another man in an elevator.",
+             "A man hurts another man in an elevator."),
+            ("A man is beaten to death with a bat.",
+             "A man is beaten to death with a bat.", "A man is beaten with a bat.",
+             "A man is hurt."),
+            ("A man stabs another man in the neck with a knife and he dies.",
+             "A man stabs another man in the neck with a knife and he dies.",
+             "A man stabs another man with a knife and he dies.",
+             "A man hurts another man."),
+            ("A man, bloodied and bruised, stands in a bathroom after a fight.",
+             "A man, bloodied and bruised, stands in a bathroom after a fight.",
+             "A man, bruised, stands in a bathroom after a fight.",
+             "A man, bruised, stands in a bathroom after a fight."),
+            ("A man holds a woman's mouth, then points a gun at her.",
+             "A man holds a woman's mouth, then points a gun at her.",
+             "A man holds a woman's mouth, then points a gun at her.",
+             "A man holds a woman's mouth, then threatens her."),
+        )
+        for raw, pg13, pg, g in ladder:
+            self.assertEqual(describe.clean(raw, self.V, tier="PG-13"), (pg13, ""), raw)
+            self.assertEqual(describe.clean(raw, self.V, tier="PG"), (pg, ""), raw)
+            self.assertEqual(describe.clean(raw, self.V, tier="G"), (g, ""), raw)
+
+    def test_toning_down_leaves_a_line_that_is_not_violent_alone(self):
+        """MEASURED on Drive: under GRAPHIC VIOLENCE the model said a man "carefully cuts a
+        piece of meat" and "a mechanic works on a car engine". Neither is a man hurt."""
+        for raw in ("A man sits in the back of a car.", "Two men are fighting in a kitchen.",
+                    "A man waits by a door.", "A man puts his hand on the back of a chair.",
+                    "A man with glasses carefully cuts a piece of meat.",
+                    "A mechanic works on a car engine in a cluttered garage.",
+                    "A man kicks a door open and walks in.", "A man hits the brakes hard.",
+                    "A man waits with his hands in his pockets.", "A woman strikes a match.",
+                    "A man is holding a bottle at a bar."):
+            self.assertEqual(describe.clean(raw, self.V, tier="PG"), (raw, ""), raw)
+            self.assertEqual(describe.clean(raw, self.V, tier="G"), (raw, ""), raw)
+
+    def test_at_g_an_act_is_renamed_only_when_it_is_done_to_somebody(self):
+        for raw, g in (("A man kicks another man on the floor.", "A man hurts another man on the floor."),
+                       ("The driver shoots at two men in a car.", "The driver hurts two men in a car."),
+                       ("A man is punching him against a wall.", "A man is hurting him against a wall."),
+                       ("A driver kills a man by kicking his head in a lift.",
+                        "A driver hurts a man by hurting him in a lift."),
+                       ("A man with a gun walks into a motel room.", "A man walks into a motel room.")):
+            self.assertEqual(describe.clean(raw, self.V, tier="G"), (g, ""), raw)
+
+    def test_blood_left_in_a_pg_line_is_not_shown(self):
+        self.assertEqual(describe.clean("There is blood on the floor of a kitchen.", self.V,
+                                        tier="PG"), (None, "not for a PG edition"))
+        self.assertEqual(describe.clean("There is blood on the floor of a kitchen.", self.V,
+                                        tier="PG-13")[1], "")
+
+    def test_dwelling_on_an_injury_is_dropped_at_every_tier(self):
+        for tier in ("PG-13", "PG", "G"):
+            self.assertEqual(describe.clean("A man's severed hand lies on a table.", self.V,
+                                            tier=tier), (None, "dwells on an injury"))
+
+    def test_a_scene_carries_one_description_after_another(self):
+        """User-dictated 2026-12-27: "there can be sequentially more than one description"."""
+        sp = [{"id": "d%04d" % (k + 1), "start_frame": 96 * k, "end_frame": 96 * (k + 1),
+               "frames": [96 * k + f for f in (12, 36, 60, 84)], "reasons": self.V, "lead": 0,
+               "words": 8} for k in range(3)]
+        answers = {describe.answer_key(sp[0], "PG"): "A man attacks another man in a lift.",
+                   describe.answer_key(sp[1], "PG"): "The driver kicks the man on the floor.",
+                   describe.answer_key(sp[2], "PG"): "A woman backs out of the lift."}
+        got, dropped = describe.notes(sp, answers, tier="PG", rate="24/1")
+        self.assertEqual([(n["start_frame"], n["end_frame"], n["text"]) for n in got],
+                         [(0, 96, "A man attacks another man in a lift."),
+                          (96, 192, "The driver kicks the man on the floor."),
+                          (192, 288, "A woman backs out of the lift.")])
+        self.assertEqual(dropped, {})
 
 
 if __name__ == "__main__":
