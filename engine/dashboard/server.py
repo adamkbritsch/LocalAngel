@@ -314,7 +314,9 @@ def _maps():
     of the engine's processor forty times a minute for as long as a front was open, on the
     machine that is rendering, and more with every film. Every writer REPLACES the file
     (segmap.save writes x.part, then os.replace), so its inode, size and time tell a new map
-    from the one already held. The lock makes a second poll wait for a parse, not repeat it."""
+    from the one already held. The lock makes a second poll wait for a parse, not repeat it.
+    What it costs instead is memory: MEASURED, 77 MB held for those two films (five is the
+    most the queue holds), where each poll used to build and drop the same."""
     try:
         names = os.listdir(MAPS_DIR)
     except OSError:
