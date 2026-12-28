@@ -488,6 +488,25 @@ Drive's is 17 minutes. It goes up beside the edition by hand (Magnet), named `{e
   the source's frame, tries both seek times, and refuses a stretch that begins with the wrong
   picture or was cut at an open keyframe (`render.copied_structure`). `PICTURE_REV` 5: no
   segment made before this is resumed.
+- **Never let ffmpeg keep a clock on a decode that is counted in frames.** Live-caught
+  2026-12-28, by comparing a whole edition with its source frame for frame (479 of 480 right;
+  the frame after one black screen was the hidden shot's last frame). y4m is a constant-rate
+  format, so ffmpeg timed each decoded frame against a steady clock and repeated one to stay
+  on it. The midpoint seek starts every stretch half a frame off that clock, exactly where it
+  rounds, and Matroska's whole-millisecond timestamps tip it over: MEASURED, 3 of Drive's 20
+  re-encoded stretches had their third frame twice, 29 of 99 starts on a synthetic file. The
+  count asked for was the count that came and every gate passed; every frame after the repeat
+  sat one frame number late, under the wrong black screen, captions and Dolby Vision
+  metadata, and the stretch's own last frame was never encoded. The decode carries
+  `-fps_mode passthrough`, and `-stats` so the stretch is refused if ffmpeg still says it
+  repeated or dropped one (`render.read_decode_log`, `decode_frames_verdict`). `PICTURE_REV`
+  7. `test_pass2.TheDecodeOnRealFfmpeg` makes the fault on a real file; it fails in a second
+  with the flag gone. The debug reel's clips were never at risk: their graph resets the
+  clock at the clip's first frame (`setpts=PTS-STARTPTS`).
+- **The counts being right proves nothing about WHICH frames.** Twice now (the copy that began
+  a keyframe early, the repeated frame) every count and gate was right and the picture was
+  wrong. After a change to how the picture is made, compare the edition with its source at
+  the frames either side of every black screen before calling it good.
 - **Never count a parser's packets as frames.** Live-caught 2026-12-27 on the Ally: Drive's
   disc stream ends its last frame "slice, end of sequence, Dolby Vision RPU". ffprobe closes
   the access unit at the end-of-sequence NAL and counts the RPU behind it as one more packet

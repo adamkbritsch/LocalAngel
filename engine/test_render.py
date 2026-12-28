@@ -51,6 +51,65 @@ class TestSeekAndSlice(unittest.TestCase):
         cmd = render.build_seg_decode_command("ffmpeg", "/s.mkv", None, 100)
         self.assertNotIn("-ss", cmd)
 
+    def test_the_decode_hands_on_each_frame_once_and_keeps_no_clock(self):
+        """Live-caught 2026-12-28 on Drive: y4m is a constant-rate format, so ffmpeg kept a
+        clock for it and REPEATED a frame to stay on it (3 of the film's 20 re-encoded
+        stretches). Every frame after the repeat sat one frame number late, so the last frame
+        of a hidden shot played after its black screen. The pipe counts frames; ffmpeg must
+        pass them through and count nothing."""
+        cmd = render.build_seg_decode_command("ffmpeg", "/s.mkv", 12.5, 100)
+        self.assertIn("-fps_mode", cmd)
+        self.assertEqual(cmd[cmd.index("-fps_mode") + 1], "passthrough")
+        self.assertGreater(cmd.index("-fps_mode"), cmd.index("-i"))
+        self.assertNotIn("-r", cmd)
+        self.assertNotIn("-vsync", cmd)
+
+    def test_the_decode_reports_what_it_did_with_the_frames(self):
+        """-stats is what read_decode_log reads the proof from; at -loglevel error ffmpeg says
+        nothing about a repeated frame without it."""
+        cmd = render.build_seg_decode_command("ffmpeg", "/s.mkv", 12.5, 100)
+        self.assertIn("-stats", cmd)
+        self.assertLess(cmd.index("-stats"), cmd.index("-i"))
+
+
+class TestDecodeLog(unittest.TestCase):
+    # ffmpeg 9.0.2 on the Ally, Drive's stretch 77605-77820, 2026-12-28.
+    REPEATED = ("frame=  213 fps= 71 q=-0.0 size= 5151601KiB time=N/A bitrate=N/A dup=1 drop=0 "
+                "speed=N/A elapsed=0:00:03.00    \rframe=  215 fps= 70 q=-0.0 Lsize= 5224501KiB "
+                "time=00:00:08.96 bitrate=4772802.6kbits/s dup=1 drop=0 speed=2.93x "
+                "elapsed=0:00:03.05    \n")
+    CLEAN = ("frame=  120 fps=0.0 q=-0.0 size=  2987520KiB time=N/A bitrate=N/A speed=N/A    \r"
+             "frame=  217 fps= 68 q=-0.0 Lsize= 5273101KiB time=00:00:09.05 "
+             "bitrate=4772802.6kbits/s speed=2.85x elapsed=0:00:03.17    \n")
+
+    def test_a_repeated_frame_is_read_from_the_last_line(self):
+        self.assertEqual(render.read_decode_log(self.REPEATED), ("", 1, 0))
+
+    def test_a_clean_decode_reads_as_nothing_added_and_nothing_lost(self):
+        self.assertEqual(render.read_decode_log(self.CLEAN), ("", 0, 0))
+        self.assertEqual(render.read_decode_log(""), ("", 0, 0))
+        self.assertEqual(render.read_decode_log(None), ("", 0, 0))
+
+    def test_a_dropped_frame_is_read_too(self):
+        line = "frame=  100 fps= 50 q=-0.0 Lsize= 10KiB time=00:00:04.17 dup=0 drop=2 speed=2x\n"
+        self.assertEqual(render.read_decode_log(line), ("", 0, 2))
+
+    def test_what_ffmpeg_complained_of_is_kept_apart_from_its_progress(self):
+        """The reason a decode failed must not read "frame= 213 fps= 71 ..."."""
+        text = "[matroska @ 0x1] Could not find codec parameters\n" + self.REPEATED + \
+               "/s.mkv: Invalid data found when processing input\n"
+        errors, dup, drop = render.read_decode_log(text)
+        self.assertEqual(errors, "[matroska @ 0x1] Could not find codec parameters\n"
+                                 "/s.mkv: Invalid data found when processing input")
+        self.assertEqual((dup, drop), (1, 0))
+
+    def test_a_decode_that_added_or_lost_a_frame_is_refused_with_the_count(self):
+        self.assertIsNone(render.decode_frames_verdict(0, 0))
+        why = render.decode_frames_verdict(1, 0)
+        self.assertIn("repeated 1", why)
+        self.assertIn("frame number", why)
+        self.assertIn("dropped 2", render.decode_frames_verdict(0, 2))
+
     def test_rpu_slice_keeps_only_the_segment(self):
         self.assertEqual(render.build_rpu_edit_config(100, 200, 1000),
                          {"remove": ["0-99", "200-999"]})

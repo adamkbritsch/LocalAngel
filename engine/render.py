@@ -117,13 +117,58 @@ def build_seg_decode_command(ffmpeg, src, seek_seconds, frames):
     Input `-ss` at the frame's MIDPOINT, never at a/fps: that can round up to frame a+1 and
     silently misalign every RPU in the segment. And no container start_time term — ffmpeg's input
     -ss is already relative to file start, and adding it shifted every non-first segment by ~48
-    frames when Visionary tried."""
-    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error"]
+    frames when Visionary tried.
+
+    `-fps_mode passthrough`: FFMPEG KEEPS NO CLOCK HERE (live-caught 2026-12-28 on Drive; a
+    check of the whole edition found the frame after one black screen was the hidden shot's
+    last frame). y4m is a constant-rate format, so ffmpeg timed every frame against a steady
+    clock and repeated or dropped frames to stay on it. The midpoint seek puts each frame
+    half a frame off that clock, exactly where it rounds; Matroska keeps whole milliseconds,
+    and a timestamp rounded UP tipped it over. MEASURED: 3 of Drive's 20 re-encoded stretches
+    had a frame twice (always the fourth), 29 of 99 starts on a synthetic file. The count
+    asked for was still the count that came, so every frame after the repeat sat one frame
+    number late under its black screen, its captions and its Dolby Vision metadata, and the
+    stretch's last frame was never encoded. This pipe counts frames; only the decoder's own
+    frames, each once, may come down it. `-stats` is how the proof is read (read_decode_log)."""
+    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-stats"]
     if seek_seconds is not None:
         cmd += ["-ss", "%.6f" % seek_seconds]
-    cmd += ["-i", src, "-map", "0:v:0", "-frames:v", str(frames)]
+    cmd += ["-i", src, "-map", "0:v:0", "-frames:v", str(frames), "-fps_mode", "passthrough"]
     cmd += ["-pix_fmt", "yuv420p10le", "-strict", "-1", "-f", "yuv4mpegpipe", "-"]
     return cmd
+
+
+_STATS_LINE = re.compile(r"^\s*frame=\s*\d+\s")
+_DUP_DROP = re.compile(r"\bdup=(\d+)\s+drop=(\d+)")
+
+
+def read_decode_log(text):
+    """PURE. (errors, repeated, dropped) from the decode's stderr.
+
+    With `-stats` ffmpeg writes its progress there too, a line every half second ending in a
+    carriage return. Those lines are where it admits to a frame it repeated or dropped ("dup=1
+    drop=0", printed only once either is not zero); everything else is what it complained of,
+    and that is kept apart so a failed decode's reason never reads "frame= 213 fps= 71"."""
+    errors, dup, drop = [], 0, 0
+    for line in re.split(r"[\r\n]+", text or ""):
+        if _STATS_LINE.match(line):
+            m = _DUP_DROP.search(line)
+            if m:
+                dup, drop = max(dup, int(m.group(1))), max(drop, int(m.group(2)))
+        elif line.strip():
+            errors.append(line)
+    return "\n".join(errors), dup, drop
+
+
+def decode_frames_verdict(repeated, dropped):
+    """PURE. None, or why a decoded stretch cannot be used: a frame the decoder added or left
+    out moves every frame after it to another frame number, and the count still comes out
+    right. Never a degraded success (the gates' rule): the stretch is refused."""
+    if not repeated and not dropped:
+        return None
+    return ("the decoder repeated %d and dropped %d frame(s) to keep a steady rate: every frame "
+            "after it would be on the wrong frame number, under the wrong black screen"
+            % (int(repeated), int(dropped)))
 
 
 def build_seg_copy_command(ffmpeg, src, copy_seek, frames, out_hevc):

@@ -500,7 +500,10 @@ def slice_rpu(rpu, a, b, total, out_path, dovi_tool=versions.DOVI_TOOL, cfg_path
 #    else here would tell an old one from a good one, and a resumed render would join them.
 # 6: the film's own captions are on a black screen only where its sound is off (user-dictated
 #    the same day: "the subtitles shouldn't appear on blacked blocks that still have sound").
-PICTURE_REV = 6
+# 7: a RE-ENCODED stretch is the source's own frames, each once (render.build_seg_decode_command,
+#    2026-12-28). Before this ffmpeg could repeat one early in a stretch; the count was right
+#    and every gate passed, so nothing else tells such a stretch from a good one.
+PICTURE_REV = 7
 
 
 def x265_error(text):
@@ -595,7 +598,9 @@ def encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
         except OSError:
             pass
         return False, cancel.REASON
-    why = pipe_blame(p1.returncode, logs[0], p2.returncode, logs[1], pump_err)
+    dec_err, repeated, dropped = render.read_decode_log(logs[0])
+    why = pipe_blame(p1.returncode, dec_err, p2.returncode, logs[1], pump_err) \
+        or render.decode_frames_verdict(repeated, dropped)
     if why:
         try:
             os.unlink(part)

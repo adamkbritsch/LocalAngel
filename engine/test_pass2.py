@@ -14,6 +14,7 @@ import cutlist
 import pass2
 import render
 import segmap
+import timing
 
 
 def _m(mid, category, label, a, b, decision="pending", **kw):
@@ -1630,6 +1631,9 @@ class SpokenWiringTests(unittest.TestCase):
         made before it starts its segments again instead of joining the old ones."""
         self.assertGreaterEqual(pass2.PICTURE_REV, 5)
 
+    def test_a_stretch_encoded_before_the_decode_stopped_repeating_frames_is_not_reused(self):
+        self.assertGreaterEqual(pass2.PICTURE_REV, 7)
+
 
 class BlackFrameTests(unittest.TestCase):
     TRACKS = [{"id": "a", "start_frame": 10, "end_frame": 20},
@@ -1761,6 +1765,57 @@ class DrawCaptionsTests(unittest.TestCase):
                                              font="/f.ttf")
         self.assertEqual(drawn, {})
         self.assertIn("not drawn", why)
+
+
+class TheDecodeOnRealFfmpeg(unittest.TestCase):
+    """Which frames the render's decode hands on, on this machine's ffmpeg."""
+
+    def setUp(self):
+        import tempfile
+        import versions
+        if not (versions.FFMPEG and os.path.exists(versions.FFMPEG)):
+            self.skipTest("needs ffmpeg")
+        self.ff = versions.FFMPEG
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.d, True)
+        self.src = os.path.join(self.d, "s.mkv")
+        # What a film is: 24000/1001, Matroska (so every timestamp is a whole millisecond),
+        # and more than one stream.
+        r = subprocess.run([self.ff, "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i",
+                            "testsrc2=size=320x180:rate=24000/1001,format=yuv420p10le",
+                            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+                            "-frames:v", "60", "-shortest", "-c:v", "ffv1", "-c:a", "pcm_s16le",
+                            self.src], capture_output=True)
+        if r.returncode != 0:
+            self.skipTest("this ffmpeg cannot write the lossless test source")
+
+    def _frames(self, cmd):
+        import hashlib
+        raw = subprocess.run(cmd, capture_output=True).stdout
+        n = pass2.framepipe.frame_size(320, 180) + 6
+        body = raw[raw.index(b"\n") + 1:]
+        return [hashlib.md5(body[i * n + 6:(i + 1) * n]).hexdigest() for i in range(len(body) // n)]
+
+    def test_every_stretch_is_the_sources_own_frames_in_order(self):
+        """Live-caught 2026-12-28 on Drive (check of the whole edition, frame 77809): the frame
+        after a black screen was the hidden shot's last frame. The decode starts half a frame
+        before its first frame (timing.seek_seconds), which is exactly where ffmpeg's
+        constant-rate clock rounds: a timestamp that Matroska rounded UP to its millisecond
+        tipped it over and the frame went out twice. MEASURED here on this very file before
+        the fix: 29 of 99 starting frames, always at the fourth frame."""
+        rate = "24000/1001"
+        ref = self._frames([self.ff, "-nostdin", "-v", "error", "-i", self.src, "-map", "0:v:0",
+                            "-fps_mode", "passthrough", "-pix_fmt", "yuv420p10le", "-strict",
+                            "-1", "-f", "yuv4mpegpipe", "-"])
+        self.assertEqual(len(ref), 60)
+        self.assertEqual(len(set(ref)), 60)
+        wrong = []
+        for a in range(1, 25):
+            cmd = render.build_seg_decode_command(self.ff, self.src,
+                                                  timing.seek_seconds(a, rate), 8)
+            if self._frames(cmd) != ref[a:a + 8]:
+                wrong.append(a)
+        self.assertEqual(wrong, [])
 
 
 class EncodeSegmentOnRealTools(unittest.TestCase):
