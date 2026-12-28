@@ -587,6 +587,26 @@ on the handheld's own graphics chip there; two minutes on the Mac) with the page
 hands a child's stderr over a line at a time while it runs, still returning the whole of it.
 A new long step gets a readout the same way.
 
+## A stretch of sound heard once is not heard again (asr.WindowMemory)
+
+User, 2026-12-27: "see if you can get the processing down". MEASURED 2026-12-28 on the Ally:
+every Start of a film that was already scanned (a second level of the same film, a retry
+after a refused render) heard the same looped stretches (15 on Drive), the same subtitle
+lines and the same unheard marked words again, 4 to 14 minutes a time on the handheld's
+graphics chip, and got the answer it had. The transcript and the subtitle read were already
+kept; these three second listens were not.
+- What whisper said of a stretch is kept in the scan folder (`subs/windows.json`) under the
+  stretch, the prompt and the context flag, in a file that belongs to one WAV, one model and
+  one whisper binary (name, size, time): any of them changes and it starts from nothing.
+- It is kept RAW, as whisper wrote it. The loop filter and the word timing run on it afresh
+  every time, so a change to either needs no new listen. A failed or cancelled listen is
+  never kept. `asr.WINDOW_REV` is bumped when the command that asks changes.
+- `pass1` makes ONE listener for the film (`asr.remembering`) and hands it to the loop
+  repair, the subtitle refinement and the second listen for marked words. A new place that
+  hears a stretch again takes that listener, never `asr.transcribe_window` bare.
+- MEASURED with the real model on the Mac: three stretches 3.4 s the first run, 0.00 s the
+  second, the same words and times.
+
 ## Checking an edition: the debug reel (engine/debugreel.py)
 
 Not a feature and not called by the app (user, 2026-12-27: "it's just for me and you to bug

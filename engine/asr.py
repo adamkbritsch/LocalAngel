@@ -467,47 +467,143 @@ def cut_wav(src, dst, start_cs, end_cs):
     return a * 100.0 / rate
 
 
+# A STRETCH HEARD ONCE IS NOT HEARD AGAIN (2026-12-28; user, 2026-12-27: "see if you can get the
+# processing down"). MEASURED on the Ally: every Start of a film that was already scanned heard
+# the same looped stretches (15 on Drive), the same subtitle lines and the same unheard marked
+# words again, 4 to 14 minutes a time, and got the answer it had. The film's WAV does not
+# change between runs, so what whisper said of a stretch is kept beside the scan
+# (`subs/windows.json`) under everything that decides it: the stretch, the prompt, the context
+# flag, and (the file's identity) the WAV, the model and the whisper binary. Kept RAW, as
+# whisper wrote it: the loop filter and the word timing are applied to it afresh each time, so
+# a change to either needs no new listen. A failed or cancelled listen is never kept.
+# Bump WINDOW_REV when the command that asks changes.
+WINDOW_REV = 1
+
+
+def window_key(start_cs, end_cs, prompt, max_context, language="en", dtw_preset=DTW_PRESET):
+    """PURE. One stretch as whisper is asked about it (build_transcribe_command's inputs)."""
+    return "%.1f|%.1f|%s|%s|%s|%s" % (
+        float(start_cs), float(end_cs), "" if max_context is None else int(max_context),
+        language, dtw_preset, str(prompt or "")[:400])
+
+
+def _file_identity(path):
+    try:
+        st = os.stat(path)
+        return [os.path.basename(path), int(st.st_size), int(st.st_mtime)]
+    except (OSError, TypeError):
+        return [os.path.basename(str(path or "")), None, None]
+
+
+class WindowMemory(object):
+    """What whisper said of each stretch of ONE WAV, on disk beside the scan. Another WAV,
+    model or whisper binary starts it from nothing; a file that cannot be read is an empty
+    one, and one that cannot be written only costs the next run its listens."""
+
+    def __init__(self, path, wav, model=DEFAULT_MODEL, whisper=WHISPER):
+        self.path = path
+        self.ident = {"rev": WINDOW_REV, "wav": _file_identity(wav),
+                      "model": _file_identity(model), "whisper": _file_identity(whisper)}
+        self.windows = {}
+        try:
+            with open(path) as f:
+                doc = json.load(f)
+            if doc.get("ident") == self.ident and isinstance(doc.get("windows"), dict):
+                self.windows = doc["windows"]
+        except (OSError, ValueError, AttributeError):
+            pass
+
+    def get(self, key):
+        """(whisper's document, the cut's offset in cs) or None."""
+        kept = self.windows.get(key)
+        if not isinstance(kept, dict) or not isinstance(kept.get("doc"), dict):
+            return None
+        try:
+            return json.loads(json.dumps(kept["doc"])), float(kept.get("offset") or 0.0)
+        except (TypeError, ValueError):
+            return None
+
+    def put(self, key, doc, offset):
+        self.windows[key] = {"doc": doc, "offset": float(offset)}
+        try:
+            folder = os.path.dirname(self.path)
+            if folder:
+                os.makedirs(folder, exist_ok=True)
+            tmp = self.path + ".part"
+            with open(tmp, "w") as f:
+                json.dump({"ident": self.ident, "windows": self.windows}, f)
+            os.replace(tmp, self.path)
+        except (OSError, TypeError, ValueError):
+            pass
+
+
+def remembering(path, wav, model=DEFAULT_MODEL, whisper=WHISPER):
+    """transcribe_window for ONE film's WAV, with the memory at `path` behind it. A call for
+    any other WAV is heard and not remembered: the memory is that file's."""
+    memory = WindowMemory(path, wav, model, whisper)
+
+    def hear(wav_, start_cs, end_cs, work_prefix, **kw):
+        kw.setdefault("model", model)
+        kw.setdefault("whisper", whisper)
+        same = os.path.abspath(str(wav_)) == os.path.abspath(str(wav))
+        return transcribe_window(wav_, start_cs, end_cs, work_prefix,
+                                 memory=memory if same else None, **kw)
+    return hear
+
+
 def transcribe_window(wav, start_cs, end_cs, work_prefix, prompt=None, model=DEFAULT_MODEL,
-                      whisper=WHISPER, timeout=600, abort=None, max_context=None):
+                      whisper=WHISPER, timeout=600, abort=None, max_context=None, memory=None):
     """(words, reason) for a short stretch of the film's WAV, with times on the FILM's clock.
 
     Used to pin down a word the subtitles carry and the full transcript missed: a few seconds heard on
     their own, primed with the cue's text, come back with word-level DTW timing — the same timing every
-    other mute is cut from — instead of a position guessed from the cue."""
-    if not os.path.exists(model):
-        return None, "whisper model not found at %s" % model
-    cut = work_prefix + ".wav"
-    try:
-        offset = cut_wav(wav, cut, start_cs, end_cs)
-    except (OSError, EOFError) as e:
-        return None, "could not cut the window: %s" % e
-    cmd = build_transcribe_command(whisper, model, cut, work_prefix, prompt=prompt,
-                                   max_context=max_context)
-    try:
-        r = procs.run_capture(cmd, timeout=timeout, abort=abort)
-    except (subprocess.SubprocessError, OSError) as e:
-        return None, "whisper failed to start: %s" % e
-    if r.aborted:
-        return None, cancel.REASON
-    if r.returncode != 0:
-        return None, "whisper failed on the window"
-    try:
-        with open(work_prefix + ".json") as f:
-            doc = json.load(f)
-    except (OSError, ValueError) as e:
-        return None, "window json unreadable: %s" % e
+    other mute is cut from — instead of a position guessed from the cue.
+
+    `memory` is a WindowMemory of this WAV: a stretch it holds is not heard again."""
+    key = window_key(start_cs, end_cs, prompt, max_context) if memory is not None else None
+    kept = memory.get(key) if memory is not None else None
+    if kept is not None:
+        raw, offset = kept
+    else:
+        if not os.path.exists(model):
+            return None, "whisper model not found at %s" % model
+        cut = work_prefix + ".wav"
+        try:
+            offset = cut_wav(wav, cut, start_cs, end_cs)
+        except (OSError, EOFError) as e:
+            return None, "could not cut the window: %s" % e
+        cmd = build_transcribe_command(whisper, model, cut, work_prefix, prompt=prompt,
+                                       max_context=max_context)
+        try:
+            r = procs.run_capture(cmd, timeout=timeout, abort=abort)
+        except (subprocess.SubprocessError, OSError) as e:
+            return None, "whisper failed to start: %s" % e
+        if r.aborted:
+            return None, cancel.REASON
+        if r.returncode != 0:
+            return None, "whisper failed on the window"
+        try:
+            with open(work_prefix + ".json") as f:
+                raw = json.load(f)
+        except (OSError, ValueError) as e:
+            return None, "window json unreadable: %s" % e
     # THE SAME LOOP FILTER as the full transcript (review 2026-10-07): a re-hearing over music can loop
     # again, and its copies went straight into the film's words as "heard".
-    doc, dropped, _phrases = drop_hallucinated_loops(doc)
+    doc, dropped, _phrases = drop_hallucinated_loops(json.loads(json.dumps(raw))
+                                                     if memory is not None else raw)
     tokens = parse_tokens(doc)
     ok, why = require_dtw(tokens)
     if not ok:
         return None, why
+    if memory is not None and kept is None:
+        memory.put(key, raw, offset)
     words = words_from_tokens(tokens)
     for w in words:
         w["start_cs"] = float(w["start_cs"]) + offset
         w["end_cs"] = float(w["end_cs"]) + offset
-    return words, "%d word(s)%s" % (len(words), ("; dropped %d looped" % dropped) if dropped else "")
+    return words, "%d word(s)%s%s" % (len(words),
+                                      ("; dropped %d looped" % dropped) if dropped else "",
+                                      "; remembered from an earlier listen" if kept is not None else "")
 
 
 def merge_spans(spans, gap_cs=0.0):

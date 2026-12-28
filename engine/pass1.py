@@ -369,6 +369,11 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     # Read every English subtitle the film has, while the source is still local.
     custom = os.path.join(out_dir, "subs", "custom_words.json")
     os.makedirs(os.path.dirname(custom), exist_ok=True)
+    # Every stretch of this film's sound that is heard again from here on (a looped stretch,
+    # a subtitle line, a marked word nobody heard) is heard ONCE per scan folder: see
+    # asr.WindowMemory. Made here, after the sound has been extracted, because the memory is
+    # of that file.
+    hear = asr.remembering(os.path.join(out_dir, "subs", "windows.json"), wav)
     subtitles.save_json(custom, sorted(lx.index))
     params_s = subtitles.stage_params(j.get("streams") or [], subtitles.reader_name())
     cached = subtitles.load(out_dir) if resume.reusable(out_dir, fp, "subtitles", params_s) else None
@@ -405,13 +410,14 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         keep = subtitles.make_keep(cues, lexicon) if cues else None
         words, repair = asr.repair_loops(
             raw_doc, wav, os.path.join(out_dir, "subs", "repair"), keep=keep, abort=abort,
+            transcribe=hear,
             on_region=lambda d, t: progress.progress("subtitles", d, t, "looped stretches re-heard"))
         if cancel.stopped(abort):
             return _cancelled()
         xref = subtitles.cross_reference(words, cues, lx, lexicon, lang_tier)
         if xref["read_only"]:
             subtitles.refine(xref["read_only"], wav, os.path.join(out_dir, "subs", "refine"), lx,
-                             asr.transcribe_window, abort=abort,
+                             hear, abort=abort,
                              on_progress=lambda d, t: progress.progress("subtitles", d, t,
                                                                          "subtitle lines heard again"))
         if cancel.stopped(abort):
@@ -436,7 +442,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         xref = subtitles.cross_reference([], cues, lx, lexicon, lang_tier)
         if xref["read_only"] and os.path.exists(wav):
             subtitles.refine(xref["read_only"], wav, os.path.join(out_dir, "subs", "refine"), lx,
-                             asr.transcribe_window, abort=abort)
+                             hear, abort=abort)
         flagged = subtitles.flagged_with_sources([], xref, lx, lang_tier)
         new_moments += moments_mod.language_moments(flagged, rate, [])
         language["xref"] = xref
@@ -523,9 +529,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                     os.makedirs(rdir, exist_ok=True)
 
                     def _hear(lo_cs, hi_cs, n):
-                        got, _why = asr.transcribe_window(wav, lo_cs, hi_cs,
-                                                          os.path.join(rdir, "s%04d" % n),
-                                                          abort=abort)
+                        got, _why = hear(wav, lo_cs, hi_cs, os.path.join(rdir, "s%04d" % n),
+                                         abort=abort)
                         return got
 
                     reheard = vidalign.rehear(

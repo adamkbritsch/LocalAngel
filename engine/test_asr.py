@@ -244,6 +244,152 @@ class LoopRepairTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("-mc") + 1], "0")
         self.assertIn("-nfa", argv)
 
+class WindowMemoryTests(unittest.TestCase):
+    """A stretch of a film's sound heard once is not heard again (2026-12-28). MEASURED on the
+    Ally: every Start of a film already scanned heard the same 15 looped stretches and the
+    same subtitle lines again, 4 to 14 minutes each time, for the answer it had."""
+
+    def setUp(self):
+        import tempfile, wave
+        self.d = tempfile.mkdtemp()
+        self.wav = self.d + "/audio.wav"
+        with wave.open(self.wav, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(b"\x00\x00" * 16000 * 30)
+        self.model = self.d + "/model.bin"
+        with open(self.model, "wb") as f:
+            f.write(b"m" * 10)
+        self.runs = []
+        self._run = asr.procs.run_capture
+        asr.procs.run_capture = self.fake_run
+        self.addCleanup(setattr, asr.procs, "run_capture", self._run)
+        self.say = "hello"
+
+    def fake_run(self, cmd, timeout=None, abort=None, **_k):
+        import json
+        self.runs.append(cmd)
+        doc = {"transcription": [{"text": self.say, "offsets": {"from": 0, "to": 800},
+                                  "tokens": [{"text": " " + self.say, "t_dtw": 20, "p": 0.9,
+                                              "offsets": {"from": 0, "to": 800}}]}]}
+        with open(cmd[cmd.index("-of") + 1] + ".json", "w") as f:
+            json.dump(doc, f)
+
+        class R(object):
+            aborted, returncode, stdout, stderr = False, 0, "", ""
+        return R()
+
+    def hear(self, memory, a=500, b=900, **k):
+        return asr.transcribe_window(self.wav, a, b, self.d + "/w", model=self.model,
+                                     whisper="whisper", memory=memory, **k)
+
+    def memory(self):
+        return asr.WindowMemory(self.d + "/subs/windows.json", self.wav, self.model, "whisper")
+
+    def test_a_stretch_heard_once_is_not_heard_again(self):
+        m = self.memory()
+        first, _why = self.hear(m)
+        self.say = "something else"            # whisper would answer differently now
+        again, why = self.hear(m)
+        self.assertEqual(len(self.runs), 1)
+        self.assertEqual(again, first)
+        self.assertEqual(first[0]["text"], "hello")
+        self.assertGreaterEqual(first[0]["start_cs"], 500, "on the film's clock")
+        self.assertIn("remembered", why)
+
+    def test_it_is_remembered_by_the_next_run_of_the_engine(self):
+        self.hear(self.memory())
+        got, _why = self.hear(self.memory())
+        self.assertEqual(len(self.runs), 1)
+        self.assertEqual(got[0]["text"], "hello")
+
+    def test_another_stretch_another_prompt_or_another_context_is_heard(self):
+        m = self.memory()
+        self.hear(m)
+        self.hear(m, a=500, b=901)
+        self.hear(m, prompt="Get out")
+        self.hear(m, max_context=0)
+        self.hear(m, prompt="Get out")         # and each of those once
+        self.assertEqual(len(self.runs), 4)
+
+    def test_without_a_memory_every_call_is_heard(self):
+        self.hear(None)
+        self.hear(None)
+        self.assertEqual(len(self.runs), 2)
+
+    def test_another_sound_file_or_another_model_starts_from_nothing(self):
+        import wave
+        self.hear(self.memory())
+        with open(self.model, "wb") as f:
+            f.write(b"m" * 11)
+        self.hear(self.memory())
+        self.assertEqual(len(self.runs), 2, "a different model")
+        with wave.open(self.wav, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(b"\x00\x00" * 16000 * 31)
+        self.hear(self.memory())
+        self.assertEqual(len(self.runs), 3, "a different sound file")
+
+    def test_a_failure_is_never_remembered(self):
+        m = self.memory()
+
+        def fails(cmd, timeout=None, abort=None, **_k):
+            self.runs.append(cmd)
+
+            class R(object):
+                aborted, returncode, stdout, stderr = False, 1, "", ""
+            return R()
+        asr.procs.run_capture = fails
+        self.assertEqual(self.hear(m)[0], None)
+        asr.procs.run_capture = self.fake_run
+        self.assertEqual(self.hear(m)[0][0]["text"], "hello")
+        self.assertEqual(len(self.runs), 2)
+
+    def test_a_broken_memory_file_is_an_empty_one(self):
+        import os
+        os.makedirs(self.d + "/subs")
+        with open(self.d + "/subs/windows.json", "w") as f:
+            f.write("{not json")
+        m = self.memory()
+        self.assertEqual(self.hear(m)[0][0]["text"], "hello")
+        self.assertEqual(len(self.runs), 1)
+        self.assertEqual(self.hear(self.memory())[0][0]["text"], "hello")
+        self.assertEqual(len(self.runs), 1)
+
+    def test_the_scan_gets_one_listener_that_remembers(self):
+        """pass1 hands this to the loop repair, the subtitle refinement and the second listen
+        for marked words: the three places a stretch is heard again."""
+        hear = asr.remembering(self.d + "/subs/windows.json", self.wav, model=self.model,
+                               whisper="whisper")
+        first, _why = hear(self.wav, 500, 900, self.d + "/w", max_context=0)
+        again, _why = hear(self.wav, 500, 900, self.d + "/other-prefix", max_context=0)
+        self.assertEqual(len(self.runs), 1)
+        self.assertEqual(again, first)
+        # the next run of the engine makes a new one over the same file
+        hear2 = asr.remembering(self.d + "/subs/windows.json", self.wav, model=self.model,
+                                whisper="whisper")
+        self.assertEqual(hear2(self.wav, 500, 900, self.d + "/w", max_context=0)[0], first)
+        self.assertEqual(len(self.runs), 1)
+        # it is a memory of ONE sound file: another is heard, and not remembered under it
+        other = self.d + "/other.wav"
+        import shutil
+        shutil.copy(self.wav, other)
+        hear2(other, 500, 900, self.d + "/w", max_context=0)
+        hear2(other, 500, 900, self.d + "/w", max_context=0)
+        self.assertEqual(len(self.runs), 3)
+
+    def test_the_key_is_what_whisper_is_asked(self):
+        k = asr.window_key
+        self.assertEqual(k(500, 900, None, None), k(500.0, 900.0, None, None))
+        self.assertNotEqual(k(500, 900, None, None), k(500, 900, None, 0))
+        self.assertNotEqual(k(500, 900, "a", 0), k(500, 900, "b", 0))
+        # the prompt is cut where the command cuts it
+        self.assertEqual(k(500, 900, "x" * 400, 0), k(500, 900, "x" * 500, 0))
+
+
 if __name__ == "__main__":
     unittest.main()
 
