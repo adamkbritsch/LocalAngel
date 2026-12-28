@@ -272,6 +272,47 @@ class LinesTests(unittest.TestCase):
         self.assertEqual(" ".join(got), long)
 
 
+class WhereSilentTests(unittest.TestCase):
+    """User-dictated 2026-12-27, of the reel with every black screen carrying the film's
+    lines: "the subtitles shouldn't appear on blacked blocks that still have sound". A line
+    that can be heard is not also printed; a black screen gets the film's captions only on
+    the frames where its sound is off."""
+
+    def spans(self, tracks, silent):
+        return [(t["start_frame"], t["end_frame"]) for t in spoken.where_silent(tracks, silent)]
+
+    def test_a_black_screen_with_its_sound_on_gets_nothing(self):
+        self.assertEqual(self.spans([track(10, 20)], []), [])
+        self.assertEqual(self.spans([track(10, 20)], [(21 * 24, 30 * 24)]), [])
+
+    def test_a_muted_black_screen_is_whole(self):
+        self.assertEqual(self.spans([track(10, 20)], [(10 * 24, 20 * 24)]), [(240, 480)])
+        self.assertEqual(self.spans([track(10, 20)], [(0, 9999)]), [(240, 480)])
+
+    def test_only_the_frames_that_are_both_black_and_silent(self):
+        """A sound-only mute that runs into a black screen whose own sound is kept."""
+        self.assertEqual(self.spans([track(10, 20)], [(15 * 24, 25 * 24)]), [(360, 480)])
+        self.assertEqual(self.spans([track(10, 20), track(30, 40, "m2")],
+                                    [(12 * 24, 14 * 24), (16 * 24, 32 * 24)]),
+                         [(288, 336), (384, 480), (720, 768)])
+
+    def test_touching_mutes_are_one_stretch(self):
+        self.assertEqual(self.spans([track(10, 20)], [(240, 300), (300, 480)]), [(240, 480)])
+
+    def test_garbage_is_total(self):
+        self.assertEqual(spoken.where_silent(None, None), [])
+        self.assertEqual(spoken.where_silent([track(10, 20)], None), [])
+        self.assertEqual(spoken.where_silent([track(10, 20)], [("x", 5), (9, 3), None]), [])
+
+    def test_a_line_said_where_the_sound_is_kept_is_not_a_row(self):
+        tracks = [track(10, 20), track(30, 40, "m2")]            # the first keeps its sound
+        cues = [cue(12, 14, "You can hear me say this."), cue(32, 34, "And this is read.")]
+        rows, info = spoken.lines(spoken.where_silent(tracks, [(30 * 24, 40 * 24)]), cues, [], RATE)
+        self.assertEqual([(r["start_frame"], r["text"]) for r in rows],
+                         [(32 * 24, "And this is read.")])
+        self.assertEqual(info["shown"], 1)
+
+
 class DigestAndLoadTests(unittest.TestCase):
     def test_the_digest_moves_with_a_line_or_its_frames_and_nothing_else(self):
         a = [{"id": "say0001", "start_frame": 10, "end_frame": 20, "text": "Run."}]

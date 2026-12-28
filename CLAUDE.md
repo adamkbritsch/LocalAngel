@@ -318,10 +318,19 @@ top of the picture at 2.5% of its height, and nothing tied a line's length to it
 
 User-dictated 2026-12-27, of a sex scene that is black with its sound off: "but their captions
 should appear, captions should always appear inside blacked out scenes, they appear when they
-would appear if the blacked out scene didn't occur". So every black screen carries the lines
-people say, at the bottom where subtitles are, each on the frames its own subtitle is up for.
-They are burned into the black frames (the edition has no subtitle track and they must show
-whatever the player's subtitle setting is).
+would appear if the blacked out scene didn't occur". **And only there** (user-dictated later
+that day, of the reel that followed: "the subtitles shouldn't appear on blacked blocks that
+still have sound"). So a black screen WHOSE SOUND IS OFF carries the lines people say, at the
+bottom where subtitles are, each on the frames its own subtitle is up for; a black screen that
+keeps its sound carries none, because the line is heard. They are burned into the black frames
+(the edition has no subtitle track and they must show whatever the player's subtitle setting
+is).
+
+- **Which frames** (`spoken.where_silent`, `pass2.silent_frames`): black AND under a full mute,
+  frame by frame. A full mute is a scene decided "blackout+mute" or a stretch VidAngel takes
+  the sound of (`full_mute_moments`); a single muted word is not one, the scene around it is
+  heard. A film whose black screens all keep their sound gets no captions and a line in the
+  report saying so.
 
 - **Where they come from.** The scan's `subtitles.json`, beside the proxy; ONE track (the
   one saying the most during the black stretches, the plain dialogue track before the SDH
@@ -338,14 +347,14 @@ whatever the player's subtitle setting is).
 - **A scene's own mute hides nothing.** That is the case the rule was dictated for.
 - **Placement** (`captions.layout`): two lines at most, 4% of the picture's height, between
   82.5% and 96% of it, under the gate's lower samples at 80%. `GateTests` covers the band.
-- **The summary gives way where they must be read.** In a scene whose sound is off the
-  captions are read, not heard, so the sentence in the middle is asked for fewer words
-  (`pass2.read_not_heard`, `describe.plan`'s `busy`). Where the sound is kept they cost it
-  nothing.
+- **The summary gives way to them.** They are read, not heard, so the sentence in the middle
+  is asked for fewer words while they are up (`pass2.read_not_heard`, `describe.plan`'s
+  `busy`).
 - **Never a gate.** No subtitles, no transcript or a line that cannot be drawn leaves the
   black screen as it was, with a line in the report (`captions.spoken`).
 - They are part of the picture's identity (`spoken.digest` in the segment manifest,
-  `captions.FORMAT` 3, `pass2.PICTURE_REV` 4).
+  `captions.FORMAT` 3, `pass2.PICTURE_REV` 4; 6 since they left the black screens that keep
+  their sound).
 
 ## Reading subtitles stored as pictures (worker/lib/run_ocr.py)
 

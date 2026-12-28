@@ -5,9 +5,16 @@ User-dictated 2026-12-27, of a sex scene that is black with its sound off: "but 
 should appear, captions should always appear inside blacked out scenes, they appear when they
 would appear if the blacked out scene didn't occur".
 
-So a black screen carries three things (captions.layout): why it is black, a sentence saying
-what is going on, and, at the bottom where subtitles always are, the lines people say, each on
-the frames its own subtitle is up for. A muted scene loses its sound, not its dialogue.
+ONLY WHERE THE SOUND IS OFF (user-dictated later the same day, of the reel that followed: "the
+subtitles shouldn't appear on blacked blocks that still have sound"). A black screen that keeps
+its sound is heard: printing the line as well put subtitles on a film that has none anywhere
+else. `where_silent` is the frames that are black AND under a full mute, and the render hands
+`lines` those and nothing else.
+
+So a black screen with its sound off carries three things (captions.layout): why it is black,
+a sentence saying what is going on, and, at the bottom where subtitles always are, the lines
+people say, each on the frames its own subtitle is up for. A muted scene loses its sound, not
+its dialogue.
 
 WHICH LINES. One subtitle track (a film's full and SDH tracks carry the same lines), taken
 from the scan's `subtitles.json`; a film with no subtitles at all is read from its transcript.
@@ -253,10 +260,40 @@ def _stretches(tracks):
     return out
 
 
+def where_silent(tracks, silent):
+    """PURE. [{"start_frame", "end_frame"}]: the frames that are black AND have their sound
+    off, track-shaped so `lines` takes them as it takes tracks. `silent` is [(lo, hi)] frames
+    under a FULL mute (a scene decided black and muted, or a stretch VidAngel takes the sound
+    of): a single muted word is a moment of quiet inside a scene that is otherwise heard, and
+    is not one. A black screen that keeps its sound gives nothing: what is said there is
+    heard (user-dictated 2026-12-27, the module's docstring)."""
+    quiet = []
+    for s in silent or []:
+        try:
+            lo, hi = int(s[0]), int(s[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if hi > lo:
+            quiet.append((lo, hi))
+    merged = []
+    for lo, hi in sorted(quiet):
+        if merged and lo <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
+        else:
+            merged.append((lo, hi))
+    out = []
+    for lo, hi in _stretches(tracks):
+        for a, b in merged:
+            x, y = max(lo, a), min(hi, b)
+            if y > x:
+                out.append({"start_frame": x, "end_frame": y})
+    return out
+
+
 def lines(tracks, cues, words, rate, over=None, limit=MAX_LINES):
     """PURE. ([{"id", "start_frame", "end_frame", "text"}], info): what is said during the
-    black stretches, each line on the frames its caption is up for and never outside the
-    black. `text` is one or two lines joined by a line break. `over` is hush()'s answer (what
+    stretches in `tracks` (the render passes where_silent's: black with the sound off), each
+    line on the frames its caption is up for and never outside them. `text` is one or two lines joined by a line break. `over` is hush()'s answer (what
     the edition mutes for a word, by time); without it nothing is hidden. `info` says where
     the lines came from ("subtitles" and the track, or "transcript"), how many are shown, how
     many carry a hidden word and how many a mute with no word took whole."""

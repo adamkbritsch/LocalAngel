@@ -1514,7 +1514,8 @@ class PipeBlameTests(unittest.TestCase):
 
 class SpokenWiringTests(unittest.TestCase):
     """The film's own captions on its black screens (engine/spoken.py; user-dictated
-    2026-12-27: "captions should always appear inside blacked out scenes")."""
+    2026-12-27: "captions should always appear inside blacked out scenes", and later that day
+    "the subtitles shouldn't appear on blacked blocks that still have sound")."""
 
     RATE = "24/1"
     SM = {"tier": "PG", "moments": [
@@ -1541,6 +1542,51 @@ class SpokenWiringTests(unittest.TestCase):
         self.assertEqual([(r["start_frame"], r["end_frame"], r["text"]) for r in rows],
                          [(288, 336, "We should not be here.")])
         self.assertEqual((info["source"], info["shown"]), ("subtitles", 1))
+
+    def test_a_black_screen_that_keeps_its_sound_carries_no_lines(self):
+        """m2 is black with its sound on: its line is heard, so it is not printed."""
+        d = self._scan([{"track": "s1", "role": "full", "start_cs": 1200, "end_cs": 1400,
+                         "text": "Read, because the scene is silent."},
+                        {"track": "s1", "role": "full", "start_cs": 4200, "end_cs": 4400,
+                         "text": "Heard, because the sound is on."}])
+        rows, info = pass2.spoken_for(self.SM, self.TRACKS, self.RATE, d)
+        self.assertEqual([r["text"] for r in rows], ["Read, because the scene is silent."])
+        self.assertEqual(info["shown"], 1)
+
+    def test_a_film_whose_black_screens_all_keep_their_sound_says_so(self):
+        sm = {"tier": "PG", "moments": [dict(self.SM["moments"][1])]}
+        d = self._scan([{"track": "s1", "role": "full", "start_cs": 4200, "end_cs": 4400,
+                         "text": "Heard, because the sound is on."}])
+        rows, info = pass2.spoken_for(sm, [self.TRACKS[1]], self.RATE, d)
+        self.assertEqual(rows, [])
+        self.assertIn("sound", info["why"])
+
+    def test_the_frames_whose_sound_is_off(self):
+        self.assertEqual(pass2.silent_frames(self.SM), [(240, 480)])
+        sound_only = {"id": "m3", "category": "language", "decision": "mute",
+                      "start_frame": 1100, "end_frame": 1300, "vidangel": {"sound_only": True}}
+        word = {"id": "m4", "category": "language", "decision": "mute",
+                "start_frame": 1000, "end_frame": 1010, "text": "damn"}
+        sm = {"tier": "PG", "moments": self.SM["moments"] + [sound_only, word]}
+        self.assertEqual(pass2.silent_frames(sm), [(240, 480), (1100, 1300)],
+                         "a muted WORD is a moment of quiet, not a scene with its sound off")
+        self.assertEqual(pass2.silent_frames({}), [])
+
+    def test_a_sound_only_mute_over_a_black_screen_is_read_there(self):
+        """VidAngel takes the sound of part of a scene whose picture is black for another
+        reason: on those frames nothing is heard, so the lines are shown."""
+        sound_only = {"id": "m3", "category": "language", "decision": "mute",
+                      "start_frame": 1080, "end_frame": 1300, "vidangel": {"sound_only": True}}
+        sm = {"tier": "PG", "moments": self.SM["moments"] + [sound_only]}
+        d = self._scan([{"track": "s1", "role": "full", "start_cs": 4100, "end_cs": 4300,
+                         "text": "Still heard here."},
+                        {"track": "s1", "role": "full", "start_cs": 4600, "end_cs": 4800,
+                         "text": "Read here."}])
+        rows, _info = pass2.spoken_for(sm, self.TRACKS, self.RATE, d)
+        self.assertEqual([r["text"] for r in rows], ["Read here."])
+
+    def test_segments_with_lines_on_sound_kept_black_screens_are_never_resumed(self):
+        self.assertGreaterEqual(pass2.PICTURE_REV, 6)
 
     def test_a_film_with_nothing_to_read_is_a_reason_and_never_an_error(self):
         d = tempfile.mkdtemp()

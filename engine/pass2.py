@@ -498,7 +498,9 @@ def slice_rpu(rpu, a, b, total, out_path, dovi_tool=versions.DOVI_TOOL, cfg_path
 # 5: a COPIED stretch begins on the frame it was cut at (copy_segment, the same day). Every
 #    copied segment made before this began a keyframe early; the count was right, so nothing
 #    else here would tell an old one from a good one, and a resumed render would join them.
-PICTURE_REV = 5
+# 6: the film's own captions are on a black screen only where its sound is off (user-dictated
+#    the same day: "the subtitles shouldn't appear on blacked blocks that still have sound").
+PICTURE_REV = 6
 
 
 def x265_error(text):
@@ -1040,8 +1042,9 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # anything is encoded, for the same reason the captions are drawn here. Never a gate: with
     # no model or no proxy the film renders as it did before, and the report says why.
     # WHAT IS SAID, at the bottom where subtitles are (user, 2026-12-27: "captions should always
-    # appear inside blacked out scenes"; spoken.py). Read from the scan's own subtitles, which
-    # sit beside the proxy. Never a gate either.
+    # appear inside blacked out scenes", then "the subtitles shouldn't appear on blacked blocks
+    # that still have sound"; spoken.py): on the black frames whose sound is off, and no
+    # others. Read from the scan's own subtitles, which sit beside the proxy. Never a gate.
     heard, heard_info = [], {}
     if texts and not is_cut:
         heard, heard_info = spoken_for(sm, track_list, rate, os.path.dirname(proxy or ""))
@@ -1450,19 +1453,33 @@ def edition_file_name(sm):
                                sm.get("plan_custom"))
 
 
+def silent_frames(sm):
+    """PURE. [(lo, hi)] frames whose sound is wholly off, in frame order: the spans of
+    full_mute_moments (a scene decided black AND muted, and a stretch VidAngel takes the sound
+    of). A muted word is not one: around it the scene is heard."""
+    return [(int(m["start_frame"]), int(m["end_frame"])) for m in full_mute_moments(sm)]
+
+
 def spoken_for(sm, track_list, rate, scan_dir):
-    """([row], info): the film's own captions for its black screens (spoken.lines), from what
-    the scan left in `scan_dir`. Never raises and never fails a render: with nothing to read
-    the answer is ([], {"why": ...}) and a black screen is as it was."""
+    """([row], info): the film's own captions for its black screens WHOSE SOUND IS OFF
+    (spoken.where_silent, spoken.lines), from what the scan left in `scan_dir`. A black screen
+    that keeps its sound gets none: the line is heard (user-dictated 2026-12-27: "the
+    subtitles shouldn't appear on blacked blocks that still have sound"). Never raises and
+    never fails a render: with nothing to read the answer is ([], {"why": ...}) and a black
+    screen is as it was."""
     try:
+        quiet = spoken.where_silent(track_list, silent_frames(sm))
+        if not quiet:
+            return [], {"why": "every black screen of this film keeps its sound, so what is "
+                               "said there is heard and not printed", "shown": 0}
         cues, words, why = spoken.load(scan_dir)
         if why:
             return [], {"why": why, "shown": 0}
         lx, _lx_why = lexicon.load(os.path.expanduser("~/.expurgate/lexicon.json"))
-        rows, info = spoken.lines(track_list, cues, words, rate,
+        rows, info = spoken.lines(quiet, cues, words, rate,
                                   spoken.hush(sm.get("moments"), rate, lx))
         if not rows and not info.get("muted"):
-            info["why"] = "nothing is said during this film's black screens"
+            info["why"] = "nothing is said during this film's silent black screens"
         return rows, info
     except Exception as e:  # noqa: BLE001 - a caption must never be what fails a render
         return [], {"why": "the film's captions could not be read: %s" % e, "shown": 0}
@@ -1471,10 +1488,9 @@ def spoken_for(sm, track_list, rate, scan_dir):
 def read_not_heard(sm, heard):
     """f(lo, hi) -> how many characters of the film's own captions begin in those frames of a
     scene whose SOUND IS OFF. There they are read and not heard, so the sentence above them
-    is given that much less to say (describe.plan's `busy`). Where the sound is kept the
-    viewer hears the line and the caption costs no reading time."""
-    silent = [(int(m["start_frame"]), int(m["end_frame"])) for m in approved_visual(sm)
-              if m.get("decision") in FULL_MUTE_DECISIONS]
+    is given that much less to say (describe.plan's `busy`). Where the sound is kept there is
+    no caption at all (spoken_for), and a row handed in from there costs nothing."""
+    silent = silent_frames(sm)
 
     def busy(lo, hi):
         n = 0
