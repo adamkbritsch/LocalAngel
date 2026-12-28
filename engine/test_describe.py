@@ -615,6 +615,36 @@ class NoteTests(unittest.TestCase):
         self.assertEqual([n["start_frame"] for n in got], [0])
         self.assertEqual(dropped, {"not described": 1, "says nothing new": 1})
 
+    def test_a_gap_between_spans_of_one_black_screen_forgets_nothing(self):
+        """MEASURED 2026-12-28 on Drive: 7 places where two spans of ONE black screen do not
+        touch (a shot too short for a line lies between them), and the memory was kept only
+        while spans touched. 0:43:33 to 0:44:47 said "A man stands in a bathroom, looking at
+        his reflection." at 0:43:40, 0:43:51 and 0:44:07, each just after such a gap. A span
+        knows its black screen now (plan's "stretch"), and the memory lasts as long as that."""
+        a = self.timed([5, 5])
+        b = self.timed([5], starts=a[-1]["end_frame"] + 22)       # 0.9 s later, same screen
+        sp = [dict(x, stretch=0) for x in a] + [dict(b[0], id="d0003", stretch=0)]
+        got, dropped = describe.notes(sp, self.say(sp, self.MIRROR, self.ARMS, self.MIRROR),
+                                      rate=RATE)
+        self.assertEqual([n["id"] for n in got], ["d0001", "d0002"])
+        self.assertEqual(dropped, {"says nothing new": 1})
+        # the same spans in another black screen are read from nothing
+        sp[2]["stretch"] = sp[2]["start_frame"]
+        got, dropped = describe.notes(sp, self.say(sp, self.MIRROR, self.ARMS, self.MIRROR),
+                                      rate=RATE)
+        self.assertEqual(len(got), 3)
+
+    def test_a_span_carries_the_black_screen_it_is_in(self):
+        t = [track("m1", 100, 580), track("m2", 2000, 2400)]
+        m = [moment("m1", "Graphic Violence"), moment("m2", "Graphic Violence")]
+        spans = describe.plan(t, m, None, 24)
+        self.assertEqual(sorted(set(s["stretch"] for s in spans)), [100, 2000])
+        self.assertTrue(all(s["stretch"] <= s["start_frame"] for s in spans))
+        # and it is no part of what the model is asked: an answer made before is still found
+        s0 = spans[0]
+        self.assertEqual(describe.answer_key(s0),
+                         describe.answer_key(dict((k, v) for k, v in s0.items() if k != "stretch")))
+
     def test_another_black_screen_starts_from_nothing(self):
         a = self.timed([4])
         b = self.timed([4], starts=1000)

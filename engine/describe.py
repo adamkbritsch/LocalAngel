@@ -322,7 +322,9 @@ def plan(tracks, moments, shots, rate, limit=MAX_SPANS, busy=None, tier=None):
             out.append({"id": "%s%04d" % (NOTE_PREFIX, len(out) + 1),
                         "start_frame": lo, "end_frame": hi, "frames": frames,
                         "reasons": reasons_at(frames[len(frames) // 2], tracks, moments),
-                        "lead": lead, "words": words_for((hi - lo) / fps, lead)})
+                        "lead": lead, "words": words_for((hi - lo) / fps, lead),
+                        # The black screen this span is in, by its first frame (notes).
+                        "stretch": a})
             if len(out) >= limit:
                 return out
     return out
@@ -1175,14 +1177,19 @@ def notes(spans, answers, banned=None, tier=None, rate=None):
         dropped[why] = dropped.get(why, 0) + 1
 
     # What the viewer has read in THIS black screen: (the frame it came up at, the line as
-    # shown). Spans of one black screen follow one another frame for frame (pieces); a gap is
-    # another black screen, which starts from nothing.
-    read, black_until = [], None
+    # shown). Another black screen starts from nothing. Which black screen a span is in is
+    # the span's own "stretch" (plan), NOT whether it touches the span before it: MEASURED
+    # 2026-12-28 on Drive, 7 pairs of spans of one black screen do not touch (a shot too
+    # short for a line lies between), and each gap wiped what had been read, so 0:43:33 to
+    # 0:44:47 said one line three times. A span with no "stretch" (a plan made before that
+    # day) is still told apart by touching.
+    read, black_until, screen = [], None, None
     for s in spans or []:
         start, end = int(s["start_frame"]), int(s["end_frame"])
-        if start != black_until:
+        here = s.get("stretch")
+        if (here != screen) if here is not None else (start != black_until):
             read = []
-        black_until = end
+        black_until, screen = end, here
         raw = (answers or {}).get(answer_key(s, tier))
         if raw is None:
             drop("not described")

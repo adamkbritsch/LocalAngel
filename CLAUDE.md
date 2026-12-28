@@ -374,6 +374,11 @@ dropped sentence leaves the reason alone and a line in the report.
   because "a woman pushes a man" after "a man pushes a woman" is news, and so is "a man
   runs" after "a man walks as others run". After 30 s it may be said again. On the two
   films' 576 real answers: 39 more lines not shown, every one read, none of them news.
+  **Which black screen a span is in is the span's own `stretch`, not whether it touches the
+  span before it** (MEASURED later that day: 7 pairs of Drive's spans in one black screen do
+  not touch, a shot too short for a line lies between, and each gap wiped what had been
+  read; the bathroom line came up three times in 27 s). On Drive's 130 answers: 5 more lines
+  not shown, all of them the same two men standing.
 - **At G a line names no drug and no drink** (`G_WORDS`, the G question; `WORDING` 10).
 
 - **The summary serves the censorship, never the other way** (user-dictated 2026-12-27: "make
