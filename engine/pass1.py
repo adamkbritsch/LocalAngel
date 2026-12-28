@@ -328,7 +328,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             with open(tpath) as f:
                 words0, _d = asr.words_from_doc(json.load(f))
             why = "reused the transcript from an earlier run"
-            progress.reused("transcribe", "reused from an earlier run: %d words" % len(words0 or []))
+            progress.reused("transcribe", "from an earlier run: %d words" % len(words0 or []))
         else:
             resume.forget(out_dir, "transcribe")
             # In minutes of film, so the page reads "37 of 100 minutes" (asr.progress_percent).
@@ -637,7 +637,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     if reuse_x:
         _say("extract: reusing the finished extraction from an earlier run")
         ok, why = True, "reused"
-        progress.reused("extract", "reused from an earlier run")
+        progress.reused("extract", "from an earlier run")
     else:
         resume.forget(out_dir, "extract")
         if ddir:
@@ -784,7 +784,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         with open(djson) as f:
             doc = json.load(f)
         if reuse_d:
-            progress.reused("detect", "reused from an earlier run: %d detections over %d frames"
+            progress.reused("detect", "from an earlier run: %d detections over %d frames"
                             % (len(doc.get("detections") or []), int(doc.get("frames") or 0)))
         dets = [(d["frame"], d["label"], d["score"],
                  tracks.to_active(tuple(d["box"]), width, height, active))

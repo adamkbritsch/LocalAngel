@@ -40,10 +40,10 @@ let planJSON = """
    "root": "Graphic Violence", "title": "Graphic Violence", "count": 1, "seconds": 36,
    "actions": ["filter", "keep"], "default": "filter", "choice": "filter", "locked": false,
    "tags": [{"id": "9", "start": 2532, "end": 2562, "choice": "filter"}]},
-  {"key": "scene:Profanity", "kind": "scene", "category": "language", "section": "Language", "root": "Profanity",
-   "title": "Profanity, shown on screen", "count": 1, "seconds": 12, "actions": ["filter", "keep"],
+  {"key": "gesture:Sex", "kind": "scene", "category": "nudity", "section": "Sex & Nudity", "root": "Sex",
+   "title": "Sex, crude gesture", "count": 1, "seconds": 6, "actions": ["filter", "keep"],
    "default": "filter", "choice": "filter", "locked": false,
-   "tags": [{"id": "10", "start": 1878, "end": 1884, "choice": "filter"}]},
+   "tags": [{"id": "10", "start": 1266, "end": 1266, "choice": "filter"}]},
   {"key": "sound:Nudity & Immodesty", "kind": "sound", "category": "nudity", "section": "Sex & Nudity",
    "root": "Nudity & Immodesty", "title": "Nudity & Immodesty, sound only", "count": 2, "seconds": 0,
    "actions": ["mute", "keep"], "default": "mute", "choice": "mute", "locked": false,
@@ -191,6 +191,59 @@ let sidebarJSON = """
         hosts.append(("sidebar", host, window))
     }
 
+    // THE ENGINE'S REAL ANSWERS, when they are given (2026-12-28): after the folder, a file
+    // holding GET /api/state and one file per film holding its GET /api/plan. Every film in
+    // that state is drawn with its own filters, and the sidebar from the same state, as
+    // live-<n>.png and live-sidebar.png. The made-up shapes above are what this file's author
+    // believed the engine says; these are what it says, and a real answer that does not
+    // decode fails here instead of leaving the app's window empty. Never part of a build.
+    let live = Array(CommandLine.arguments.dropFirst(2))
+    if let statePath = live.first {
+        guard let data = FileManager.default.contents(atPath: statePath),
+              let state = try? decoder.decode(StateDTO.self, from: data) else {
+            say("page smoke FAILED: the engine's real state does not decode (\(statePath))")
+            exit(1)
+        }
+        var plans: [String: PlanViewDTO] = [:]
+        for path in live.dropFirst() {
+            guard let data = FileManager.default.contents(atPath: path) else {
+                say("page smoke FAILED: cannot read \(path)")
+                exit(1)
+            }
+            do {
+                let plan = try decoder.decode(PlanViewDTO.self, from: data)
+                if let rp = plan.remote_path { plans[rp] = plan }
+            } catch {
+                say("page smoke FAILED: the engine's real filters do not decode (\(path)): \(error)")
+                exit(1)
+            }
+        }
+        for (i, film) in (state.queue ?? []).enumerated() {
+            let store = AppStore()
+            store.state = state
+            let seed = film.remote_path.flatMap { plans[$0] } ?? noPlan
+            let page = FilmPage(store: store, film: film, seed: seed)
+                .padding(20).frame(width: 1020).background(DS.bg)
+            let host = NSHostingView(rootView: AnyView(page))
+            let window = NSWindow(contentRect: NSRect(x: -36000, y: -30000 - CGFloat(i) * 2400, width: 1020, height: 900),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.orderBack(nil)
+            hosts.append(("live-\(i + 1)", host, window))
+        }
+        let store = AppStore()
+        store.state = state
+        let side = FilmsSidebar(store: store).frame(height: 420).background(DS.bg)
+        let host = NSHostingView(rootView: AnyView(side))
+        let window = NSWindow(contentRect: NSRect(x: -38000, y: -30000, width: FilmsSidebar.width, height: 420),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        hosts.append(("live-sidebar", host, window))
+    }
+
     // Two turns of the run loop: the page's own load (a .task) lands on the first.
     Timer.scheduledTimer(withTimeInterval: 1.0, repeats: false) { _ in
         MainActor.assumeIsolated {
@@ -206,7 +259,7 @@ let sidebarJSON = """
                 if let out, let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
                     host.cacheDisplay(in: host.bounds, to: rep)
                     try? rep.representation(using: .png, properties: [:])?
-                        .write(to: out.appendingPathComponent("page-\(name).png"))
+                        .write(to: out.appendingPathComponent(name.hasPrefix("live-") ? "\(name).png" : "page-\(name).png"))
                 }
             }
             print("page smoke: the film's page drawn in \(states.count) states, Settings in \(settingsStates.count), the sidebar in 1")

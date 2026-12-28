@@ -2,6 +2,8 @@
 # Draw the film's page for real, off screen, in each state a film goes through, and fail if it
 # aborts, draws nothing, or the engine's JSON no longer decodes.
 # Run by build.sh on every build; also runnable on its own: bash macapp/smoke.sh [folder for PNGs]
+# With the engine's real answers after the folder it draws those too (smoke/main.swift):
+#   bash macapp/smoke.sh <folder> <state.json> [<plan.json> ...]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MIN_MACOS="${MIN_MACOS:-14.0}"
@@ -20,7 +22,7 @@ swiftc "${SOURCES[@]}" "$ROOT/macapp/smoke/main.swift" \
   || { cat "$WORK/build.log"; echo "page smoke FAILED: the harness did not compile"; exit 1; }
 
 set +e
-if [ $# -gt 0 ]; then "$WORK/smoke" "$1"; else "$WORK/smoke"; fi
+if [ $# -gt 0 ]; then "$WORK/smoke" "$@"; else "$WORK/smoke"; fi
 code=$?
 set -e
 if [ $code -ne 0 ]; then

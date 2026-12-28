@@ -709,6 +709,14 @@ frames and 421 mutes in 32 minutes, nothing wrong.
   (2026-12-27: a bare `swiftc` linked SwiftUI's video overlay without AVKit). `bash
   macapp/smoke.sh <folder>` also leaves a PNG of each state there: that is how the page is looked
   at without taking the screen.
+- **The real pages, off screen, from the engine's real answers** (2026-12-28): `bash
+  macapp/smoke.sh <folder> <state.json> [<plan.json> ...]` also draws every film in a saved
+  `GET /api/state` with its own `GET /api/plan?path=` answer, and the sidebar, as
+  `live-<n>.png` and `live-sidebar.png`. It is the way to see what the app shows for a film
+  that is running without taking the screen, and a real answer that does not decode fails
+  there. Fetch the answers on the engine's own machine (loopback needs no token) and drop the
+  state's `remote` key before saving it anywhere: it holds the token. The first look found
+  "reused  reused from an earlier run" and a step still titled "Review previews".
 - `macapp/FilmPage.swift` is the film's page. Its switches are local until Start; the engine
   holds them from then on.
 - **`-target` is explicit and load-bearing.** `swiftc` otherwise defaults the deployment target to

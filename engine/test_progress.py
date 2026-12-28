@@ -1,5 +1,6 @@
 """The live pipeline record. Each test names what the app would have shown wrong without it."""
 
+import os
 import unittest
 
 import progress as pg
@@ -257,6 +258,31 @@ class DecideStepTests(unittest.TestCase):
         # ...but one where the plan left cards for a person, or could not be used, was reviewed.
         for res in ({"decided": 4, "left": 2}, {"unused": "not confirmed"}, None):
             self.assertNotEqual(pg.review_step(dict(sm, plan_result=res))["status"], "skipped")
+
+
+class WordingTests(unittest.TestCase):
+    """Read off Drive's real page, drawn from the engine's own answers (2026-12-28)."""
+
+    def test_a_reused_steps_line_does_not_say_reused_again(self):
+        """The app draws the mark "reused" and then the step's line: "Transcribe  reused
+        reused from an earlier run: 3774 words"."""
+        import re
+        here = os.path.dirname(os.path.abspath(__file__))
+        seen = 0
+        for name in ("pass1.py", "pass2.py", "runners.py"):
+            with open(os.path.join(here, name), encoding="utf-8") as f:
+                src = f.read()
+            for m in re.finditer(r'progress\.reused\(\s*"[a-z_]+",\s*"([^"]*)', src):
+                seen += 1
+                self.assertFalse(m.group(1).lower().startswith("reused"),
+                                 "%s: %r" % (name, m.group(1)))
+        self.assertGreaterEqual(seen, 4)
+
+    def test_no_step_is_named_for_a_review_the_app_no_longer_has(self):
+        """There has been no per-moment review since 2026-12-27; the step that settles each
+        moment by the filters was still titled "Review previews"."""
+        titles = dict((k, t) for k, t, _p in pg.STEPS)
+        self.assertEqual(titles["previews"], "Apply the filters")
 
 
 class DetailLengthTests(unittest.TestCase):

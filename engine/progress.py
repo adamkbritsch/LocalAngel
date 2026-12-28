@@ -39,7 +39,9 @@ STEPS = (
     ("structure", "Shots and framing", 1),
     ("detect", "Detect nudity", 1),
     ("checks", "Gore and audio checks", 1),
-    ("previews", "Review previews", 1),
+    # Not "Review previews": there has been no review since 2026-12-27, and what the step does
+    # is settle every moment by the filters ("decided before the scan: 481 muted, ...").
+    ("previews", "Apply the filters", 1),
     ("review", "Review", 0),
     ("fetch", "Fetch for render", 2),
     ("render", "Render", 2),
