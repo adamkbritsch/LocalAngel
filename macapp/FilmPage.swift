@@ -6,7 +6,8 @@ import SwiftUI
 //
 // So a film opens on what it is (poster, title, year, rating, length, description) and one lit
 // button, Start. Under it are the filters, laid out the way VidAngel lays them out: three shelves
-// (Language, Sex & Nudity, Violence), each with a switch for the whole shelf; on a shelf, one
+// (Language, Sex & Nudity, Violence; a fourth, Other, under Violence for a film with a drug or a
+// medical scene), each with a switch for the whole shelf; on a shelf, one
 // switch per kind of thing ("fuck, 31 times"; "Graphic Violence, 18 scenes"); and a kind opens to
 // every single entry with its own switch. Nothing is asked about HOW a filtered thing is treated,
 // because that is not a preference: a word is silenced where it is said, and a scene is a black
@@ -94,6 +95,10 @@ struct FilmPage: View {
     @State private var refused: String?
 
     static let shelves = ["Language", "Sex & Nudity", "Violence"]
+    /// What VidAngel offers that is none of the three (Drugs & Alcohol, Medical & Body
+    /// Process: the engine's plan.OTHER_SECTION). Drawn only for a film that has such a
+    /// filter, under the Violence shelf, which is nearly always the short one.
+    static let otherShelf = "Other"
 
     private var groups: [PlanGroupDTO] { view?.groups ?? [] }
     private var current: Bool { store.isCurrent(film) }
@@ -410,11 +415,19 @@ struct FilmPage: View {
              })) {
             if filtersOpen {
                 HStack(alignment: .top, spacing: 12) {
-                    ForEach(Self.shelves, id: \.self) { shelf($0) }
+                    ForEach(Self.shelves, id: \.self) { name in
+                        if name == Self.shelves.last, hasOther {
+                            VStack(spacing: 12) { shelf(name); shelf(Self.otherShelf) }
+                        } else {
+                            shelf(name)
+                        }
+                    }
                 }
             }
         }
     }
+
+    private var hasOther: Bool { groups.contains { ($0.section ?? "") == Self.otherShelf } }
 
     private func shelf(_ name: String) -> some View {
         let rows = groups.filter { ($0.section ?? "") == name }

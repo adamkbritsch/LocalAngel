@@ -39,6 +39,8 @@ screen (spoken.py).
 Everything here is PURE and total."""
 import re
 
+import vidangel
+
 # A caption's description of a sound: "[gunshot]", "(Distant police sirens)", and anything sung.
 _BRACKET = re.compile(r"\[([^\]]*)\]|\(([^)]*)\)")
 _MUSIC = re.compile(r"[\u266a\u266b#]+[^\u266a\u266b#]*[\u266a\u266b#]+|[\u266a\u266b]+")
@@ -175,6 +177,10 @@ def sex_scene(moment):
 def mild_violence(moment, rating=None):
     """PURE. Is this violence at PG-13 level or below? `rating` is the film's own."""
     if not isinstance(moment, dict) or moment.get("category") != "violence":
+        return False
+    # A drug scene and a medical one ride in the violence bucket and are not violence
+    # (2026-12-28): a film's rating says how violent it is, nothing about them.
+    if moment.get("label") in vidangel.NOT_VIOLENCE:
         return False
     return moment.get("label") in MILD_VIOLENCE_LABELS \
         or str(rating or "").strip().upper() in [r.upper() for r in MILD_RATINGS]

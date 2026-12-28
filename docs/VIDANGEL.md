@@ -69,6 +69,23 @@ Known facts that shape the design:
   four films cached that day: previews 40613, 40714, 74160, 80361) and are scenes; 40 is sometimes sound only; 39 is unseen.
   Profanity leaf 61 typed "audiovisual" on Drive (31:18) is a spoken line removed with its
   shot, nothing written. `vidangel.gesture` holds the one leaf that changes what is done.
+- **More leaves, looked at 2026-12-28** (frames of every tag in Drive and Pulp Fiction; the
+  parents are from the lists of previews 40613, 40714, 74160, 80361):
+  - 12, under Drugs & Alcohol (children 10, 11, 12): Pulp Fiction's 7 tags are heroin and
+    cocaine use and an overdose. 10 and 11 are unseen.
+  - 30, under Medical & Body Process (29 to 32): an overdose close-up, bound men, a man on a
+    toilet.
+  - 13, under NO heading: Drive 1:27:52 (a drowning in the sea at night, from far off) and
+    1:32:34 (a stabbing seen as shadows); also on Babe. Reads like violence without detail.
+  - 17, under NO heading: Pulp Fiction 1:00:35 (a revival with blood and a needle), 1:42:59
+    and 1:49:05 (bloodied men). Reads like bloody aftermath.
+  - 26, under NO heading: Pulp Fiction 0:30:47 (a needle into an arm, close) and one
+    sound-only tag at 1:07:47.
+  - 74, under NO heading, numbered among the word leaves: Pulp Fiction 2:25:35 (a wallet
+    with a swear word on it), Drive 0:50:34 (a man holding out his hand). Left unmapped.
+  - 16 is a heading of its own ("Gore", child of itself) on one of the four.
+  13, 17 and 26 are `vidangel.UNNAMED_LEAVES`: scenes with a switch and a caption that says
+  only that VidAngel marks them.
 - The `bff/` endpoints are undocumented internal API. They can change or start requiring auth
   without notice.
 - Accuracy against VidAngel's own stream is unmeasurable from outside (no subscription, no

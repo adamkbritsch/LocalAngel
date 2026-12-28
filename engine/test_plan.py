@@ -121,6 +121,70 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(plan.action_for({"groups": {"scene:Kissing": "filter"}}, TAGS[10], LX, "PG"),
                          "filter")
 
+    def test_drugs_and_alcohol_is_offered_and_is_on_at_every_tier(self):
+        """VidAngel offers the heading, so it is offered here; MEASURED 2026-12-28 on Pulp
+        Fiction (7 tags, 120 s) it had no switch and a G edition kept every one. The heading
+        does not tell a drink from a needle, so it starts on at all three tiers."""
+        tags = TAGS + [_tag(30, "violence", 12, "Drugs & Alcohol", 1848, 1866)]
+        for tier in ("G", "PG", "PG-13"):
+            by = {r["key"]: r for r in plan.summary(tags, tier, LX)}
+            row = by["scene:Drugs & Alcohol"]
+            self.assertEqual((row["default"], row["title"], row["count"], row["seconds"]),
+                             ("filter", "Drugs & Alcohol", 1, 24.0), tier)
+            self.assertEqual(row["actions"], ["filter", "keep"])
+
+    def test_what_is_not_language_sex_or_violence_has_a_shelf_of_its_own(self):
+        """A drug scene and a medical one are not violence. They ride in the engine's violence
+        bucket (vidangel.ROOT_MAP) and sat on the Violence shelf for it."""
+        tags = TAGS + [_tag(30, "violence", 12, "Drugs & Alcohol", 1848, 1866),
+                       _tag(31, "violence", 30, "Medical & Body Process", 3264, 3288)]
+        by = {r["key"]: r for r in plan.summary(tags, "PG", LX)}
+        self.assertEqual(by["scene:Drugs & Alcohol"]["section"], "Other")
+        self.assertEqual(by["scene:Medical & Body Process"]["section"], "Other")
+        self.assertEqual(by["scene:Graphic Violence"]["section"], "Violence")
+        self.assertEqual(by["scene:Non-graphic Violence"]["section"], "Violence")
+        self.assertEqual(plan.SECTIONS, ("Language", "Sex & Nudity", "Violence", "Other"))
+        # A shelf's rows stay together in what the engine sends.
+        order = [r["section"] for r in plan.summary(tags, "PG", LX)]
+        self.assertEqual(order, sorted(order, key=plan.SECTIONS.index))
+
+    def test_a_scene_with_no_heading_has_a_switch_and_is_on_at_every_tier(self):
+        """What VidAngel marks and its free list never names (vidangel.UNNAMED_LEAVES). Nobody
+        can say how strong it is, so it is filtered at all three tiers; one switch lets it
+        back in."""
+        tags = TAGS + [dict(_tag(40, "violence", 13, "", 5262, 5268), type="audiovisual"),
+                       dict(_tag(41, "violence", 17, "", 3636, 3654), type="audiovisual")]
+        for tier in ("G", "PG", "PG-13"):
+            by = {r["key"]: r for r in plan.summary(tags, tier, LX)}
+            row = by["scene:unnamed"]
+            self.assertEqual((row["title"], row["root"], row["section"], row["default"],
+                              row["count"], row["seconds"]),
+                             ("Other marked scenes", "Other marked scenes", "Other", "filter",
+                              2, 36.0), tier)
+            self.assertEqual([t["id"] for t in row["tags"]], ["41", "40"])
+        self.assertEqual(plan.action_for({}, tags[-1], LX, "PG-13"), "filter")
+        self.assertEqual(plan.action_for({"groups": {"scene:unnamed": "keep"}}, tags[-1], LX, "G"),
+                         "keep")
+        self.assertEqual(plan.custom(tags, {"groups": {"scene:unnamed": "keep"}}, LX, "PG"),
+                         {"also": [], "keeps": ["Other marked scenes"]})
+
+    def test_non_graphic_violence_is_left_in_at_pg13(self):
+        """A PG-13 edition is held to PG-13: violence VidAngel itself files below graphic is
+        the violence a PG-13 film has (dialogue.MILD_VIOLENCE_LABELS, user-dictated
+        2026-12-27: "graphic violence that's pg-13 level violence and below"). Until
+        2026-12-28 the three tiers differed by words alone: every marked scene but a kiss
+        was black at PG-13 exactly as at G."""
+        want = {"G": "filter", "PG": "filter", "PG-13": "keep"}
+        for tier, default in want.items():
+            by = {r["key"]: r for r in plan.summary(TAGS, tier, LX)}
+            self.assertEqual(by["scene:Non-graphic Violence"]["default"], default, tier)
+            self.assertEqual(by["scene:Graphic Violence"]["default"], "filter", tier)
+        self.assertEqual(plan.action_for({}, TAGS[9], LX, "PG-13"), "keep")
+        self.assertEqual(plan.action_for({"groups": {"scene:Non-graphic Violence": "filter"}},
+                                         TAGS[9], LX, "PG-13"), "filter")
+        self.assertEqual(plan.custom(TAGS, {"groups": {"scene:Non-graphic Violence": "filter"}},
+                                     LX, "PG-13"), {"also": ["Non-graphic Violence"], "keeps": []})
+
     def test_a_row_is_laid_out_the_way_vidangel_files_it(self):
         """The shelf it sits on, VidAngel's own heading, and every single entry under it."""
         f = self.by["word:fuck"]

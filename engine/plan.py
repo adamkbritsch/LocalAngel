@@ -38,18 +38,43 @@ MAX_KEYS = 400            # a plan is a few dozen choices; anything past this is
 # VidAngel's own filter screen has three shelves, and its category names sit under them. The
 # screen here is laid out the same way (user-dictated 2026-12-27: "the experience of expurgate
 # should mirror the experience in vidangel").
-SECTIONS = ("Language", "Sex & Nudity", "Violence")
+SECTIONS = ("Language", "Sex & Nudity", "Violence", "Other")
 _SECTION_OF = {"language": "Language", "nudity": "Sex & Nudity", "violence": "Violence"}
+# What VidAngel offers that is none of the three: a drug scene and a medical one ride in the
+# engine's violence bucket (vidangel.NOT_VIOLENCE) and sat on the Violence shelf for it. They
+# have a shelf of their own, which the page shows only for a film that has such a row.
+OTHER_SECTION = "Other"
+# The row for scenes VidAngel marks under a category it does not name (vidangel.UNNAMED_LEAVES).
+UNNAMED_KEY = "scene:unnamed"
+UNNAMED_TITLE = "Other marked scenes"
 
 
 # Scenes VidAngel lists that are NOT filtered unless switched on, and the tiers that holds at.
 # A kiss is offered because VidAngel offers it; it is on at G and off above, where filtering
 # every kiss would black out half a romance nobody asked to lose.
-SCENES_OFF_BY_DEFAULT = {"Kissing": ("PG", "PG-13")}
+#
+# A PG-13 EDITION IS HELD TO PG-13 (2026-12-28). Until then the three tiers differed by words
+# alone: every marked scene but a kiss was black at PG-13 exactly as at G. Violence VidAngel
+# itself files below graphic is the violence a PG-13 film has: the same line the sound rule
+# draws (dialogue.MILD_VIOLENCE_LABELS, user-dictated 2026-12-27: "graphic violence that's
+# pg-13 level violence and below"). MEASURED on the two films here, by reading every line
+# their 18 such scenes show: a gun pointed, a car chase and crash, men held or tied, a blow
+# without its wound. It is one switch on the page for whoever wants them gone. Graphic
+# violence, nudity, sex, drugs and medical scenes are filtered at every tier: nothing in the
+# free list tells a PG-13 one from an R one.
+SCENES_OFF_BY_DEFAULT = {"Kissing": ("PG", "PG-13"), "Non-graphic Violence": ("PG-13",)}
 # The same for a WORD heading whose tags name no listed word. "A word VidAngel marked and nobody
 # can name is muted" is right for a slur; for Childish Language ("butt", "poop") it would mute
 # six seconds at a time in an edition whose tier keeps "hell". On at G, where everything goes.
 WORDS_OFF_BY_DEFAULT = {"Childish Language": ("PG", "PG-13")}
+
+
+def section_of(group):
+    """PURE. The shelf a filter sits on: its heading's own when the heading is none of the
+    three (vidangel.NOT_VIOLENCE), else its category's."""
+    if str(group.get("root") or "") in vidangel.NOT_VIOLENCE or group.get("key") == UNNAMED_KEY:
+        return OTHER_SECTION
+    return _SECTION_OF.get(group.get("category"), OTHER_SECTION)
 
 
 def default_for(group, lx, tier):
@@ -197,6 +222,12 @@ def group_of(tag):
         return {"key": "words:" + root, "kind": "word", "category": cat,
                 "title": "%s, other words" % root, "kinds": None, "root": root}
     if cat in vidalign.VISUAL_CATS:
+        if vidangel.unnamed(tag):
+            # A scene VidAngel marks under a category its free list never names. One row,
+            # called no more than that; its "root" is its own title so the page draws it as
+            # a row, not under an empty heading.
+            return {"key": UNNAMED_KEY, "kind": "scene", "category": cat,
+                    "title": UNNAMED_TITLE, "kinds": None, "root": UNNAMED_TITLE}
         root = root or cat.capitalize()
         if vidangel.gesture(tag):
             # A gesture filed under a scene heading (live-caught 2026-12-27: Drive's only
@@ -252,12 +283,13 @@ def summary(tags, tier, lx):
         g["actions"] = list(SCENE_ACTIONS if g["kind"] == "scene" else WORD_ACTIONS)
         g["default"] = default_for(g, lx, tier)
         g["locked"] = False
-        g["section"] = _SECTION_OF.get(g["category"], "Other")
+        g["section"] = section_of(g)
         g["seconds"] = round(g["seconds"], 1)
         g["tags"].sort(key=lambda r: (r["start"], r["id"]))
         g.pop("kinds", None)
         out.append(g)
-    out.sort(key=lambda g: (_CAT_ORDER.get(g["category"], 9), -g["count"], g["title"]))
+    out.sort(key=lambda g: (SECTIONS.index(g["section"]), _CAT_ORDER.get(g["category"], 9),
+                            -g["count"], g["title"]))
     return out
 
 

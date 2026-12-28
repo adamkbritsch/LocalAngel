@@ -129,6 +129,23 @@ class ReasonTests(unittest.TestCase):
         self.assertIn("because it contains sexual content",
                       describe.question(["sexual content"], frames=4))
 
+    def test_a_scene_with_no_heading_is_put_to_the_model_without_a_reason(self):
+        """"Because it contains a scene VidAngel marks" tells the model nothing and invites a
+        guess. It is asked what happens, as for a scene with no reason at all, and its
+        answer is screened like any other."""
+        import captions
+        import vidangel
+        t = [track("m1", 0, 100)]
+        m = [moment("m1", vidangel.UNNAMED_LABEL, "violence")]
+        self.assertEqual(describe.reasons_at(50, t, m), [captions.UNNAMED_WORDS])
+        q = describe.question([captions.UNNAMED_WORDS], frames=4)
+        self.assertNotIn("because it contains", q)
+        self.assertNotIn("VidAngel", q)
+        self.assertIn("The viewer has chosen not to see this scene.", q)
+        self.assertFalse(describe.violent([captions.UNNAMED_WORDS]))
+        both = describe.question([captions.UNNAMED_WORDS, "graphic violence"], frames=4)
+        self.assertIn("because it contains graphic violence.", both)
+
     def test_two_filters_on_one_frame_give_both_earliest_first(self):
         t = [track("m2", 20, 100), track("m1", 0, 100)]
         m = [moment("m1", "Graphic Violence"), moment("m2", "Nudity & Immodesty", "nudity")]
@@ -285,7 +302,7 @@ class SoftTests(unittest.TestCase):
         q = describe.question(["a sex scene"], 3, "G")
         self.assertIn("G-rated version", q)
         self.assertIn("say only that they kiss or are together", q)
-        self.assertIn("Never mention sex, nudity or blood", q)
+        self.assertIn("Never mention sex, nudity, blood, drugs or alcohol", q)
         self.assertNotIn("parents' guide", q)
         self.assertNotEqual(q, describe.question(["a sex scene"], 3, "PG"))
         self.assertEqual(describe.question(["a sex scene"], 3, "PG"),
@@ -340,6 +357,47 @@ class SoftTests(unittest.TestCase):
         got, dropped = describe.notes(sp, answers, tier="G")
         self.assertEqual([n["text"] for n in got], ["Two characters kiss in a motel room."])
         self.assertEqual(describe.notes(sp, answers, tier="PG"), ([], {"not described": 1}))
+
+
+class DrugTests(unittest.TestCase):
+    """A drug scene's line. VidAngel's "Drugs & Alcohol" had no filter until 2026-12-28
+    (MEASURED on Pulp Fiction: 7 tags left in at every tier). Its line says what happened as
+    plainly as any other, and a G edition names no drug and no drink."""
+
+    D = ["drug or alcohol use"]
+
+    def test_it_is_asked_what_happens_not_who_is_hurt(self):
+        q = describe.question(self.D, 4, "PG")
+        self.assertIn("because it contains drug or alcohol use", q)
+        self.assertIn("who does what", q)
+        self.assertNotIn("attacked", q)
+        self.assertFalse(describe.violent(self.D))
+
+    def test_at_g_a_line_that_names_a_drug_or_a_drink_is_not_shown(self):
+        for raw in ("A woman snorts cocaine in a restroom.",
+                    "A man injects heroin into his arm.",
+                    "A man prepares a syringe at a table.",
+                    "Two men share a joint in a parked car.",
+                    "A woman overdoses on a sofa.",
+                    "A man pours whiskey at a bar.",
+                    "A drunk man shouts at a waiter.",
+                    "A woman takes drugs in a restroom."):
+            self.assertEqual(describe.clean(raw, self.D, tier="G"),
+                             (None, "not for a G edition"), raw)
+
+    def test_above_g_it_is_said_as_it_happened(self):
+        for raw in ("A woman snorts a powder in a restroom.",
+                    "A man injects a drug into his arm."):
+            for tier in ("PG", "PG-13"):
+                self.assertEqual(describe.clean(raw, self.D, tier=tier), (raw, ""), (raw, tier))
+
+    def test_the_plot_still_follows_at_g(self):
+        raw = "A woman collapses on a sofa and a man carries her out."
+        self.assertEqual(describe.clean(raw, self.D, tier="G"), (raw, ""))
+
+    def test_the_wording_is_a_new_one(self):
+        """Nothing worded before the G list knew a drug is reused."""
+        self.assertGreaterEqual(describe.WORDING, 10)
 
 
 class CleanTests(unittest.TestCase):
@@ -475,13 +533,89 @@ class NoteTests(unittest.TestCase):
                                                    "A man walks out of the room."), rate=RATE)
         self.assertEqual([(n["start_frame"], n["end_frame"], n["text"]) for n in got],
                          [(0, 96, self.FIGHT), (288, 384, "A man walks out of the room.")])
-        self.assertEqual(dropped, {"says what the line before it said": 2})
+        self.assertEqual(dropped, {"says nothing new": 2})
 
-    def test_the_same_sentence_across_a_gap_is_two_notes(self):
+    ARMS = "A man stands with arms crossed, watching another man."
+    MIRROR = "A man stands in a bathroom, looking at his reflection."
+
+    def test_a_scene_cut_between_two_shots_says_each_once(self):
+        """MEASURED 2026-12-28 on Drive (0:43:36 to 0:44:47): a scene cut back and forth
+        between two shots, and its black screen read A, B, A, B for twelve lines, each a
+        word or two off the one two lines back. Only the line DIRECTLY before was compared,
+        and only letter for letter."""
+        sp = self.timed([4.5, 4.5, 5, 5, 5, 4, 4])
+        got, dropped = describe.notes(sp, self.say(
+            sp, self.ARMS, self.MIRROR,
+            "A man stands with arms crossed, watching another person.", self.MIRROR,
+            "A man stands with arms crossed, watching another person.",
+            "A man stands in a bathroom.", "A man opens a door and leaves."), rate=RATE)
+        self.assertEqual([n["text"] for n in got],
+                         [self.ARMS, self.MIRROR, "A man opens a door and leaves."])
+        self.assertEqual(dropped, {"says nothing new": 4})
+
+    def test_a_line_with_one_new_thing_in_it_is_shown(self):
+        sp = self.timed([4, 4, 4, 4])
+        lines = ["A man points a gun at a woman.", "A man shoots a woman with a gun.",
+                 "A man lies on the floor of a hallway.",
+                 "A man lies on the floor as another walks toward him."]
+        got, dropped = describe.notes(sp, self.say(sp, *lines), rate=RATE)
+        self.assertEqual([n["text"] for n in got], lines)
+        self.assertEqual(dropped, {})
+
+    def test_who_does_it_to_whom_is_news(self):
+        sp = self.timed([4, 4])
+        lines = ["A man pushes a woman into a car.", "A woman pushes a man into a car."]
+        got, _d = describe.notes(sp, self.say(sp, *lines), rate=RATE)
+        self.assertEqual([n["text"] for n in got], lines)
+
+    def test_it_is_said_again_once_it_has_been_a_while(self):
+        """A black screen can run for minutes, and going back to where things were is news
+        by then."""
+        n = int(describe.REPEAT_SECONDS // 5) + 1
+        sp = self.timed([5] * (n + 1))
+        got, dropped = describe.notes(sp, self.say(sp, self.FIGHT, *([None] * (n - 1) + [self.FIGHT])),
+                                      rate=RATE)
+        self.assertEqual([n_["start_frame"] for n_ in got], [0, n * 120])
+        self.assertEqual(dropped, {"not described": n - 1})
+
+    def test_a_span_nothing_was_shown_in_does_not_make_the_line_new(self):
+        """Until 2026-12-28 it did: the same sentence came back after four seconds of the
+        reason alone."""
         sp = self.timed([4, 4, 4])
         got, dropped = describe.notes(sp, self.say(sp, self.FIGHT, None, self.FIGHT), rate=RATE)
-        self.assertEqual([n["start_frame"] for n in got], [0, 192])
-        self.assertEqual(dropped, {"not described": 1})
+        self.assertEqual([n["start_frame"] for n in got], [0])
+        self.assertEqual(dropped, {"not described": 1, "says nothing new": 1})
+
+    def test_another_black_screen_starts_from_nothing(self):
+        a = self.timed([4])
+        b = self.timed([4], starts=1000)
+        sp = a + [dict(b[0], id="d0002")]
+        got, dropped = describe.notes(sp, self.say(sp, self.FIGHT, self.FIGHT), rate=RATE)
+        self.assertEqual([n["start_frame"] for n in got], [0, 1000])
+        self.assertEqual(dropped, {})
+
+    def test_nothing_new_reads_what_is_said_not_how(self):
+        new = describe.nothing_new
+        self.assertTrue(new("A man stands in a bathroom.", self.MIRROR))
+        self.assertTrue(new("A man is standing with his arms crossed, watching someone.", self.ARMS))
+        self.assertTrue(new("Men stand in a bathroom.", "Men stand in a bathroom, talking."))
+        # something it did not say
+        self.assertFalse(new(self.MIRROR, "A man stands in a bathroom."))
+        self.assertFalse(new("A woman stands in a bathroom.", self.MIRROR))
+        self.assertFalse(new("A man looks down.", "A man looks up."))
+        # the same words the other way round
+        self.assertFalse(new("A woman pushes a man.", "A man pushes a woman."))
+        # one word of the earlier line may stand between two of its words
+        self.assertTrue(new("Three men stand outside a car, one inside.",
+                            "Three men stand outside a car, looking inside."))
+        # more, and the subject has somebody else's verb (Pulp Fiction 1:35:39)
+        self.assertFalse(new("A man runs toward a person.",
+                             "A man walks across a street as others run."))
+        # a whole clause of the earlier line, wherever it stands in it
+        self.assertTrue(new("A man holds a gun.", "A woman screams as a man holds a gun."))
+        # nothing to compare is never a repeat
+        self.assertFalse(new("", self.MIRROR))
+        self.assertFalse(new("The other one.", self.MIRROR))
 
     def test_a_line_that_was_not_shown_is_not_what_the_next_one_repeats(self):
         long_ = "A man with a hammer threatens another man in a room."

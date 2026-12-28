@@ -47,7 +47,15 @@ let planJSON = """
   {"key": "sound:Nudity & Immodesty", "kind": "sound", "category": "nudity", "section": "Sex & Nudity",
    "root": "Nudity & Immodesty", "title": "Nudity & Immodesty, sound only", "count": 2, "seconds": 0,
    "actions": ["mute", "keep"], "default": "mute", "choice": "mute", "locked": false,
-   "tags": [{"id": "11", "start": 4100, "end": 4100, "choice": "mute"}, {"id": "12", "start": 4200, "end": 4200, "choice": "mute"}]}
+   "tags": [{"id": "11", "start": 4100, "end": 4100, "choice": "mute"}, {"id": "12", "start": 4200, "end": 4200, "choice": "mute"}]},
+  {"key": "scene:Drugs & Alcohol", "kind": "scene", "category": "violence", "section": "Other",
+   "root": "Drugs & Alcohol", "title": "Drugs & Alcohol", "count": 2, "seconds": 30,
+   "actions": ["filter", "keep"], "default": "filter", "choice": "filter", "locked": false,
+   "tags": [{"id": "13", "start": 1848, "end": 1866, "choice": "filter"}, {"id": "14", "start": 2022, "end": 2022, "choice": "filter"}]},
+  {"key": "scene:unnamed", "kind": "scene", "category": "violence", "section": "Other",
+   "root": "Other marked scenes", "title": "Other marked scenes", "count": 1, "seconds": 12,
+   "actions": ["filter", "keep"], "default": "filter", "choice": "filter", "locked": false,
+   "tags": [{"id": "15", "start": 5262, "end": 5268, "choice": "filter"}]}
  ]}
 """
 

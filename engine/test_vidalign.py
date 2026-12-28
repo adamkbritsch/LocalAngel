@@ -472,6 +472,37 @@ class GestureTests(unittest.TestCase):
                           (vidangel.CONTENT_LABEL, [5, 6])])
 
 
+class UnnamedTests(unittest.TestCase):
+    """A scene VidAngel marks under a category its free list never names (vidangel.
+    UNNAMED_LEAVES) is a black screen of its own, called no more than that."""
+
+    def setUp(self):
+        self.ev = _events()
+        self.words = _word_tags(self.ev, lambda t: 10.0)
+
+    def _unnamed(self, start, end, leaf, tag_id):
+        return dict(_tag(start, end, "violence", leaf, tag_id=tag_id, root=""), type="audiovisual")
+
+    def test_it_is_a_black_screen_named_for_what_is_known(self):
+        j, _s = _join(self.words + [self._unnamed(5262, 5268, 13, 4)], self.ev)
+        (seed,) = vidalign.visual_seeds(j, RATE, 6000.0)
+        self.assertEqual((seed["category"], seed["label"]), ("violence", vidangel.UNNAMED_LABEL))
+        self.assertEqual(seed["vidangel"]["tags"], [4])
+        self.assertNotIn("violence", seed["note"].lower())
+
+    def test_it_is_never_merged_into_the_violence_it_touches(self):
+        """Its switch on the film's page must switch something, and a scene's own caption
+        must not take its seconds (Drive: 30 s of it sit between two Graphic Violence
+        scenes at 1:32:34)."""
+        scene = dict(_tag(5532, 5544, "violence", 15, tag_id=8, root="Graphic Violence"),
+                     type="audiovisual")
+        j, _s = _join(self.words + [scene, self._unnamed(5544, 5568, 13, 4),
+                                    self._unnamed(5568, 5574, 17, 5)], self.ev)
+        seeds = vidalign.visual_seeds(j, RATE, 6000.0)
+        self.assertEqual(sorted((s["label"], s["vidangel"]["tags"]) for s in seeds),
+                         [("Graphic Violence", [8]), (vidangel.UNNAMED_LABEL, [4, 5])])
+
+
 class AbsorbTests(unittest.TestCase):
     def _seed(self, a, b, cat="nudity"):
         return {"category": cat, "start_frame": a, "end_frame": b, "sources": ["vidangel"],

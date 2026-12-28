@@ -3,6 +3,7 @@
 import unittest
 
 import dialogue
+import vidangel
 
 RATE = "24000/1001"
 
@@ -164,6 +165,18 @@ class SceneKindTests(unittest.TestCase):
         self.assertFalse(dialogue.mild_violence(self.NUDITY, "PG"))
         self.assertFalse(dialogue.mild_violence(None, "PG"))
         self.assertEqual(dialogue.method(self.SILENT, self.NUDITY, "PG"), "blackout+mute")
+
+    def test_a_drug_or_medical_scene_is_not_violence_whatever_the_film_is_rated(self):
+        """They ride in the engine's violence bucket and are not violence (vidangel.
+        NOT_VIOLENCE). "Violence at PG-13 level keeps its sound" says nothing about them:
+        what is said during them decides, as for any scene that is not a sex scene."""
+        for label in ("Drugs & Alcohol", "Medical & Body Process", vidangel.UNNAMED_LABEL):
+            m = {"category": "violence", "label": label}
+            for rating in ("PG-13", "PG", "R", None):
+                self.assertFalse(dialogue.mild_violence(m, rating), (label, rating))
+                self.assertEqual(dialogue.method(self.SILENT, m, rating), "blackout+mute")
+                self.assertEqual(dialogue.method(self.SPEECH, m, rating), "blackout")
+            self.assertNotIn("violence", dialogue.why(self.SILENT, m, "PG-13"))
 
     def test_with_no_moment_the_reading_decides_as_it_always_did(self):
         self.assertEqual(dialogue.method(self.SPEECH), "blackout")

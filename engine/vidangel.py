@@ -74,7 +74,41 @@ ROOT_MAP = {
     "Non-graphic Violence": "violence",
     "Gore": "violence",
     "Medical & Body Process": "violence",
+    # 2026-12-28: a heading VidAngel offers that mapped to nothing, so it had no switch and
+    # every tag under it stayed in at every tier, G included. MEASURED on Pulp Fiction by
+    # looking at the frames of all 7 of its tags (120 s): a needle going into an arm, powder
+    # snorted off a mirror and in a restroom, an overdose, a pipe. The bucket is the engine's
+    # name for "a scene that is not sex or nudity", as for Medical & Body Process above; the
+    # moment carries the heading as its label and NOT_VIOLENCE keeps it from being read as
+    # violence.
+    "Drugs & Alcohol": "violence",
 }
+# Headings that ride in the "violence" bucket and are not violence. The caption, the summary's
+# question and the page's shelf read the heading; the one rule that reads the bucket alone
+# ("violence at PG-13 level keeps its sound", dialogue.mild_violence) asks this first.
+#
+# AND SCENES MARKED UNDER A CATEGORY THE FREE LIST NEVER NAMES (2026-12-28). Every heading in
+# a list names its leaves (child_ids); leaves 13, 17 and 26 are tagged in films and are the
+# child of no heading in any of the four lists cached that day (Drive, Pulp Fiction, Saw and
+# one more), nor in Babe's (docs/VIDANGEL.md). Their tags mapped to nothing: 9 tags, 96 s,
+# left in at every tier, and nothing on the film's page said so. LOOKED AT on the two films
+# here, every tag that takes the picture:
+#   13  Drive 1:27:52  a man is drowned in the sea at night, from far off
+#       Drive 1:32:34  two men stab each other, seen as shadows on a car park
+#   17  Pulp Fiction 1:00:35  a woman revived from an overdose: blood on her face, a needle
+#                             standing in her chest
+#       Pulp Fiction 1:42:59, 1:49:05  two bloodied men in a basement
+#   26  Pulp Fiction 0:30:47  a needle going into an arm, close
+# Scenes, all of them, and none that belongs in a G or a PG edition. VidAngel's own word for
+# the categories is behind its login, so the label is OURS and says only that the scene is
+# marked: a caption never says more than the filing proves. A tag of these leaves that
+# VidAngel only MUTES stays unmapped (one, Pulp Fiction 1:07:47): nothing says what it mutes.
+# Leaf 74 is under no heading either and is NOT here: it sits among the word leaves (52 to
+# 153) and is the word on a wallet in Pulp Fiction (2:25:35), and a swear word never blacks
+# the picture (user-dictated 2026-12-28). A leaf nobody has looked at is never guessed at.
+UNNAMED_LEAVES = (13, 17, 26)
+UNNAMED_LABEL = "Marked scene"
+NOT_VIOLENCE = ("Medical & Body Process", "Drugs & Alcohol", UNNAMED_LABEL)
 UNMAPPED = "unmapped"  # leaves under no root at all: the anonymous-tree gap (Babe leaves 13, 26;
 #                      Drive leaves 74, 13). Generic label; the scan is the source of truth there.
 
@@ -299,13 +333,29 @@ CONTENT_LABEL = "Sexual content"
 _APART_ROOTS = ("Sex",)
 
 
+def unnamed(tag):
+    """PURE. Is this a scene VidAngel marks under a category its free list never names
+    (UNNAMED_LEAVES)? Only a tag that takes the picture and has no heading."""
+    if not isinstance(tag, dict) or str(tag.get("root") or "").strip():
+        return False
+    if tag.get("type") != "audiovisual":
+        return False
+    try:
+        return int(tag.get("leaf_id")) in UNNAMED_LEAVES
+    except (TypeError, ValueError):
+        return False
+
+
 def apart(tag):
     """PURE. What this tag is called when it is NOT the scene its heading names
-    (GESTURE_LABEL, CONTENT_LABEL), else None. A black screen made of such tags carries this
-    as its label: the caption, the summary's question and the sound rule all read it. Only a
-    tag that takes the picture, like gesture()."""
+    (GESTURE_LABEL, CONTENT_LABEL), or has no heading to be named by (UNNAMED_LABEL), else
+    None. A black screen made of such tags carries this as its label: the caption, the
+    summary's question and the sound rule all read it. Only a tag that takes the picture,
+    like gesture()."""
     if not isinstance(tag, dict) or not picture(tag):
         return None
+    if unnamed(tag):
+        return UNNAMED_LABEL
     if str(tag.get("root") or "").strip() not in _APART_ROOTS:
         return None
     try:
@@ -341,7 +391,7 @@ def extract_tags(preview):
             kind = defaults.get(t.get("category_id"))
         if kind not in TAG_TYPES:
             kind = defaults.get(root_id)
-        out.append({
+        row = {
             "type": kind if kind in TAG_TYPES else None,
             "start": float(t.get("start_approx", 0) or 0),
             "end": float(t.get("end_approx", 0) or 0),
@@ -350,7 +400,11 @@ def extract_tags(preview):
             "leaf": titles.get(t.get("category_id")) or "",
             "root": root_title,
             "mapped_to": ROOT_MAP.get(root_title, UNMAPPED),
-        })
+        }
+        if unnamed(row):
+            # The engine's bucket for a scene that is not sex or nudity (NOT_VIOLENCE).
+            row["mapped_to"] = "violence"
+        out.append(row)
     out.sort(key=lambda x: x["start"])
     return out
 

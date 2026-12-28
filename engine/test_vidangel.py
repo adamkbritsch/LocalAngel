@@ -189,6 +189,19 @@ class PureTests(unittest.TestCase):
         self.assertNotIn("Credits & Extras", vidangel.ROOT_MAP)
         self.assertEqual(vidangel.ROOT_MAP.get("Childish Language"), "language")
 
+    def test_drugs_and_alcohol_is_a_heading_with_a_filter(self):
+        """MEASURED 2026-12-28 on Pulp Fiction: VidAngel lists "Drugs & Alcohol" (7 tags: a
+        needle going in, powder snorted off a mirror and in a restroom, an overdose) and the
+        heading mapped to nothing, so every one stayed in at every tier, G included."""
+        self.assertEqual(vidangel.ROOT_MAP.get("Drugs & Alcohol"), "violence")
+        tag = {"root": "Drugs & Alcohol", "mapped_to": "violence", "type": "audiovisual"}
+        self.assertTrue(vidangel.picture(tag))
+        # The bucket is the engine's, not a claim about the scene: these headings are not
+        # violence and nothing may treat them as violence (dialogue.mild_violence).
+        self.assertIn("Drugs & Alcohol", vidangel.NOT_VIOLENCE)
+        self.assertIn("Medical & Body Process", vidangel.NOT_VIOLENCE)
+        self.assertNotIn("Non-graphic Violence", vidangel.NOT_VIOLENCE)
+
     def test_extract_tags_maps_and_sorts(self):
         tags = vidangel.extract_tags(PREVIEW)
         self.assertEqual([t["start"] for t in tags], [50.0, 70.0, 100.0])
@@ -232,6 +245,52 @@ class PureTests(unittest.TestCase):
         self.assertFalse(vidangel.picture({"mapped_to": "language"}))
         self.assertFalse(vidangel.picture({"mapped_to": "unmapped"}))
         self.assertFalse(vidangel.picture(None))
+
+    def _unnamed_preview(self):
+        return {"runtime": 6028,
+                "categories": [{"id": 15, "display_title": "Graphic Violence", "child_ids": [15]},
+                               {"id": 18, "display_title": "Profanity", "child_ids": [61]}],
+                "tags": [{"id": 1, "category_id": 13, "type": "audiovisual",
+                          "start_approx": 5262.0, "end_approx": 5268.0},
+                         {"id": 2, "category_id": 17, "type": "audiovisual",
+                          "start_approx": 3636.0, "end_approx": 3654.0},
+                         {"id": 3, "category_id": 26, "type": "audio",
+                          "start_approx": 4068.0, "end_approx": 4068.0},
+                         {"id": 4, "category_id": 74, "type": "audiovisual",
+                          "start_approx": 8736.0, "end_approx": 8742.0},
+                         {"id": 5, "category_id": 99913, "type": "audiovisual",
+                          "start_approx": 100.0, "end_approx": 106.0}]}
+
+    def test_a_scene_marked_under_a_category_the_list_never_names_is_still_a_scene(self):
+        """MEASURED 2026-12-28 on four cached lists: leaves 13, 17 and 26 are tagged in films
+        and are the child of no heading in any of them, so their tags mapped to nothing and
+        stayed in at every tier. Looked at on the two films here: Drive's drowning and its
+        stabbing in shadow (13), Pulp Fiction's bloody revival and basement (17), a needle
+        going in (26). They are scenes, and VidAngel's free list has no name for them."""
+        tags = {t["tag_id"]: t for t in vidangel.extract_tags(self._unnamed_preview())}
+        for tid in (1, 2):
+            self.assertEqual(tags[tid]["mapped_to"], "violence", tid)
+            self.assertEqual(tags[tid]["root"], "")
+            self.assertTrue(vidangel.unnamed(tags[tid]))
+            self.assertEqual(vidangel.apart(tags[tid]), vidangel.UNNAMED_LABEL)
+        self.assertIn(vidangel.UNNAMED_LABEL, vidangel.NOT_VIOLENCE)
+
+    def test_only_what_takes_the_picture_and_only_the_leaves_that_were_looked_at(self):
+        tags = {t["tag_id"]: t for t in vidangel.extract_tags(self._unnamed_preview())}
+        # one VidAngel only mutes: nothing says what it mutes, so it stays unmapped
+        self.assertEqual(tags[3]["mapped_to"], vidangel.UNMAPPED)
+        # leaf 74 sits among the WORD leaves (52 to 153) and is a word on a wallet in Pulp
+        # Fiction: a swear word never blacks the picture (user-dictated 2026-12-28)
+        self.assertEqual(tags[4]["mapped_to"], vidangel.UNMAPPED)
+        # a leaf nobody has looked at is not guessed at
+        self.assertEqual(tags[5]["mapped_to"], vidangel.UNMAPPED)
+        for tid in (3, 4, 5):
+            self.assertFalse(vidangel.unnamed(tags[tid]))
+            self.assertIsNone(vidangel.apart(tags[tid]))
+
+    def test_a_leaf_that_has_a_heading_is_never_unnamed(self):
+        t = {"leaf_id": 13, "root": "Kissing", "mapped_to": "nudity", "type": "audiovisual"}
+        self.assertFalse(vidangel.unnamed(t))
 
     def test_extract_tags_garbage(self):
         self.assertEqual(vidangel.extract_tags(None), [])

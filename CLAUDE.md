@@ -4,8 +4,9 @@ Expurgate (renamed from Discretion 2026-09-24; the repo directory is still `~/di
 a filtered edition of a movie from a 4K HDR/Dolby Vision Plex library. Since 2026-12-27 it is
 **VidAngel's experience with Start in place of Play** (user-dictated): a film opens on its title
 page (poster, rating, length, description) with VidAngel's filters for that title laid out on
-three shelves (Language, Sex & Nudity, Violence), every one with a switch, down to single
-entries. Start saves the switches and runs the film straight through to its edition.
+three shelves (Language, Sex & Nudity, Violence; a fourth, Other, when the film has a drug, a
+medical or an unnamed scene), every one with a switch, down to single entries. Start saves the
+switches and runs the film straight through to its edition.
 
 What a filter does is fixed, not a preference: a word is silenced where it is said, on every
 speaker (user-dictated 2026-12-27: "I can still hear the swear word ... All audio tracks should
@@ -77,6 +78,48 @@ goes.
 - Before wording an unfamiliar leaf, LOOK at it in two films: the scan's `proxy.mp4` at the
   tag's slot plus the fit's offset. A black screen is the tag's whole six-second slot, so what
   it covers is mostly the film either side of the thing itself.
+
+## The three levels, and everything VidAngel marks has a switch (engine/plan.py)
+
+A film is made "starting from" G, PG or PG-13 (user, 2026-12-28: "keep censorship levels on g,
+pg, and pg-13 levels"). The level is only where the switches START; the page shows every one.
+
+- **Words:** `lexicon.TIERS`, a severity floor per kind of word. G mutes every listed word
+  but "crap"; PG keeps damn, hell, ass and piss; PG-13 also keeps God, shit and bitch.
+- **Scenes:** every heading is filtered unless `plan.SCENES_OFF_BY_DEFAULT` lists it for the
+  level: Kissing is left in at PG and PG-13, Non-graphic Violence at PG-13 (the violence a
+  PG-13 film has; the same line as `dialogue.MILD_VIOLENCE_LABELS`). Nudity, sex, graphic
+  violence, drugs, medical and unnamed scenes are black at every level.
+- **Until 2026-12-28 the levels differed in words alone** (MEASURED on both films: every scene
+  row but Kissing was "filter" at all three), and `macapp/TierGuide.swift`, the hover text on
+  the level menu, still described a nudity detector's thresholds that no film had been made
+  with since VidAngel's list became the only way. It is read off the tables above now; move
+  one and move the other.
+- **A heading with no engine category was never filtered, at any level, G included, and
+  nothing on the page said so** (MEASURED that day: Pulp Fiction 147 s of marked picture left
+  in, Drive 53 s). Looked at, frame by frame:
+  - **Drugs & Alcohol** (Pulp Fiction, 7 tags, 120 s: a needle into an arm, cocaine on a
+    mirror, an overdose). It is a heading now (`vidangel.ROOT_MAP`), filtered at every level.
+    The heading does not tell a drink from a needle and only its leaf 12 has been seen
+    (leaves 10 and 11 have not): look before leaving any of it in at PG-13.
+  - **Leaves 13, 17 and 26 are the child of no heading in any list** (five films' lists):
+    Drive's drowning and its stabbing in shadow (13), Pulp Fiction's bloody revival and
+    basement (17), a needle going in (26). `vidangel.unnamed(tag)` makes each a scene of
+    its own, labelled `UNNAMED_LABEL` ("Marked scene": OURS), captioned "A scene VidAngel
+    marks", one row "Other marked scenes" (key `scene:unnamed`), never merged into a scene
+    it touches. The summary model is not told a reason for it (nothing to look for).
+  - **Leaf 74 stays without a switch.** It sits among the word leaves and is a word on a
+    wallet in Pulp Fiction (2:25:35): a swear word never blacks the picture. On Drive
+    (50:34) it is a man holding out his hand and nothing that can be named.
+  - A sound-only tag of an unnamed leaf (one, Pulp Fiction 1:07:47) stays unmapped: nothing
+    says what it mutes.
+- **`vidangel.NOT_VIOLENCE`** (Drugs & Alcohol, Medical & Body Process, the unnamed scenes)
+  ride in the engine's "violence" bucket, which only means "a scene that is not sex or
+  nudity". They sit on the page's Other shelf (`plan.section_of`), and a film's rating says
+  nothing about their sound (`dialogue.mild_violence`): it follows what is said.
+- `edit/rows.py`-style check after a change here: every scene row of both films at each
+  level, and the tags still under no switch, from the cached lists (`extract_tags` +
+  `plan.summary`), before any render.
 
 It is a sibling to **Visionary** (`~/topaz-overnight-pipeline`) and deliberately reuses its Dolby
 Vision, HEVC and FTP code. Read `PLAN.md` for phases and open questions. The design spec and all
@@ -297,9 +340,21 @@ span come from the scan's `proxy.mp4`; the worker (`worker/lib/run_describe.py`)
 model, naming the reason; the engine screens the answer (`describe.clean`) and hands it to
 `framepipe.cover_runs` as a note, which can change what a black frame says and can never
 uncover one. One line a span, in its own time: a line never takes a neighbour's time, and a
-span that would only repeat the line before it shows nothing (`describe.notes`). MEASURED on
+span that says nothing new shows nothing (`describe.notes`, below). MEASURED on
 Drive: 127 spans, 111 to 114 shown a tier, the longest up 4.96 s. **Never a gate:** no model, no proxy or a
 dropped sentence leaves the reason alone and a line in the report.
+
+- **A line that only says again what was just read is not shown** (`describe.nothing_new`,
+  MEASURED 2026-12-28). A scene cut between two shots read A, B, A, B: Drive 0:43:36 to
+  0:44:47 was twelve lines saying two things, Pulp Fiction said "A woman brushes her teeth in
+  the bathroom" three times in forty seconds. A line had been held only against the line
+  directly before it, letter for letter. Now it is held against every line shown in the same
+  black screen in the last 30 s (`REPEAT_SECONDS`), and is a repeat when its words that carry
+  news stand in that line in the same order, all but side by side. In order, and close,
+  because "a woman pushes a man" after "a man pushes a woman" is news, and so is "a man
+  runs" after "a man walks as others run". After 30 s it may be said again. On the two
+  films' 576 real answers: 39 more lines not shown, every one read, none of them news.
+- **At G a line names no drug and no drink** (`G_WORDS`, the G question; `WORDING` 10).
 
 - **The summary serves the censorship, never the other way** (user-dictated 2026-12-27: "make
   sure the summary doesn't detract from the main goal of 'censorship'"; "while censored things

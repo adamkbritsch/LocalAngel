@@ -173,6 +173,8 @@ class VidAngelWordingTests(unittest.TestCase):
                          "A sex scene \u2014 picture blacked out, sound muted")
         self.assertEqual(self._say("violence", "Gore", "blackout"),
                          "Gore \u2014 picture blacked out")
+        self.assertEqual(self._say("violence", "Drugs & Alcohol", "blackout"),
+                         "Drug or alcohol use \u2014 picture blacked out")
         self.assertEqual(self._say("violence", "Non-graphic Violence", "blackout"),
                          "Violence \u2014 picture blacked out")
         self.assertEqual(self._say("violence", "Medical & Body Process", "blackout+mute"),
@@ -199,6 +201,17 @@ class VidAngelWordingTests(unittest.TestCase):
         self.assertEqual(captions.subject_of({"category": "nudity",
                                               "label": vidangel.CONTENT_LABEL}),
                          "sexual content")
+
+    def test_a_scene_with_no_heading_says_only_that_it_is_marked(self):
+        """VidAngel's free list has no name for the category (vidangel.UNNAMED_LEAVES), and a
+        caption never says more than the filing proves. The sentence under it says what
+        happens."""
+        import vidangel
+        self.assertEqual(self._say("violence", vidangel.UNNAMED_LABEL, "blackout"),
+                         "A scene VidAngel marks \u2014 picture blacked out")
+        self.assertEqual(captions.subject_of({"category": "violence",
+                                              "label": vidangel.UNNAMED_LABEL}),
+                         captions.UNNAMED_WORDS)
 
     def test_no_black_screen_is_worded_for_a_word_heading(self):
         """User-dictated 2026-12-28: "the picture should never black out when the only trigger

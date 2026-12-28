@@ -111,6 +111,11 @@ VIDANGEL_WORDS = {
     "Non-graphic Violence": "violence",
     "Gore": "gore",
     "Medical & Body Process": "a medical or bodily scene",
+    # The heading does not tell a drink from a needle, and the caption says no more than it.
+    "Drugs & Alcohol": "drug or alcohol use",
+    # Not a heading: a scene VidAngel marks under a category its free list never names
+    # (vidangel.UNNAMED_LABEL). All that is known is that it is marked.
+    "Marked scene": "a scene VidAngel marks",
     # The word headings. No black screen carries one (user-dictated 2026-12-28: "the picture
     # should never black out when the only trigger is a swear word"; for one day a tag under
     # them that takes the picture was a black screen). The heading alone, never "... on
@@ -121,6 +126,10 @@ VIDANGEL_WORDS = {
     "Sexual Reference": "a sexual reference",
     "Childish Language": "crude language",
 }
+
+# What an unnamed scene is called (above). The summary's question leaves it out: it names
+# nothing the model could look for (describe.question).
+UNNAMED_WORDS = VIDANGEL_WORDS["Marked scene"]
 
 # Detector labels in the words a viewer would use, ranked by how much they reveal. The rank is what
 # collapses several labels on one subject into one phrase: a moment carrying both a bare chest and

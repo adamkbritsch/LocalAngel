@@ -509,6 +509,10 @@ def visual_seeds(join, rate, local_runtime):
         # "A sex scene", muted, over two men talking in a bar).
         own = set(vidangel.apart(t) for t in sp["tags"])
         own = own.pop() if len(own) == 1 else None
+        if own == vidangel.UNNAMED_LABEL:
+            # Marked under a category the free list never names: there is no heading, and
+            # the bucket's name ("violence") is not one.
+            heading = None
         label = own or heading
         ids = [t.get("tag_id") for t in sp["tags"]]
         out.append({
@@ -525,7 +529,8 @@ def visual_seeds(join, rate, local_runtime):
             "suggested_decision": SUGGESTED.get(sp["category"], "review"),
             "vidangel": {"tags": ids, "confirmed": confirmed, "heading": heading},
             "note": ("VidAngel: %s (%d tag%s)%s"
-                     % (heading if not own else "%s, %s" % (heading, own.lower()),
+                     % (heading if not own else own.lower() if heading is None
+                        else "%s, %s" % (heading, own.lower()),
                         len(ids), "" if len(ids) == 1 else "s",
                         "" if confirmed else " — placement NOT confirmed against this file; "
                                              "check the edges")),

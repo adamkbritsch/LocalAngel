@@ -81,7 +81,8 @@ MANIFEST_SCHEMA = 1
 # 8: a cut never ends on a clause that lost its verb or a verb that lost its thing, and at PG
 #    blood on a thing is not an injury.
 # 9: somebody out of the picture is not "away" ("points a gun at someone away").
-WORDING = 9
+# 10: a G line names no drug and no drink (VidAngel's "Drugs & Alcohol" became a filter).
+WORDING = 10
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the
@@ -380,7 +381,9 @@ def question(reasons, frames=1, tier=None, words=None):
     can be read in (words_for); MAX_WORDS when it is not said."""
     shown = ("These are %d frames, in order, from a few seconds of one scene of a film." % frames
              if frames > 1 else "This is a frame from a scene of a film.")
-    why = [r for r in (reasons or []) if r][:2]
+    # A scene VidAngel marks without a name gives the model nothing to look for, and "it
+    # contains a scene VidAngel marks" invites a guess: it is asked what happens.
+    why = [r for r in (reasons or []) if r and r != captions.UNNAMED_WORDS][:2]
     because = (" The viewer has chosen not to see this scene because it contains %s."
                % " and ".join(why) if why else " The viewer has chosen not to see this scene.")
     most = max(MIN_WORDS, min(MAX_WORDS, int(words or MAX_WORDS)))
@@ -391,9 +394,10 @@ def question(reasons, frames=1, tier=None, words=None):
     if soft(tier):
         how = (" This is the G-rated version of the film, so say it in words fit for a young "
                "child. If people have sex or are undressed, say only that they kiss or are "
-               "together. If someone is hurt, say so without mentioning blood or wounds. Never "
-               "mention sex, nudity or blood. Do not describe bodies, clothing, lighting or "
-               "camera work.")
+               "together. If someone is hurt, say so without mentioning blood or wounds. If "
+               "someone takes a drug or drinks, say only what else they do or how they feel. "
+               "Never mention sex, nudity, blood, drugs or alcohol. Do not describe bodies, "
+               "clothing, lighting or camera work.")
     else:
         how = (" Say it literally and briefly, as a parents' guide would. Do not describe "
                "bodies, clothing, wounds, lighting or camera work.")
@@ -661,6 +665,13 @@ G_WORDS = frozenset((
     "bleeds", "bled", "wound", "wounds", "corpse", "corpses",
     "dead", "dies", "died", "death", "killed", "kills", "killing", "murder", "murdered",
     "murders", "murdering",
+    # A drug or a drink by name (2026-12-28, when VidAngel's "Drugs & Alcohol" became a
+    # filter). At G the line may say a woman collapses; it may not say on what.
+    "drug", "drugs", "drugged", "cocaine", "heroin", "marijuana", "cannabis", "weed", "joint",
+    "narcotic", "narcotics", "syringe", "syringes", "needle", "needles", "injects", "injecting",
+    "injection", "snorts", "snorting", "snorted", "overdose", "overdoses", "overdosing",
+    "overdosed", "stoned", "alcohol", "alcoholic", "drunk", "drunken", "liquor",
+    "whiskey", "whisky", "beer", "beers", "wine", "vodka", "cocktail", "cocktails",
 ))
 
 
@@ -997,6 +1008,87 @@ def fitted(text, limit):
     return body + "."
 
 
+# --- a line that only says again what was just read --------------------------------------------
+
+# A SCENE CUT BETWEEN TWO SHOTS SAYS EACH ONCE (MEASURED 2026-12-28 on Drive, 0:43:36 to
+# 0:44:47: twelve lines that went A, B, A, B, each a word or two off the one two lines back;
+# and "A man lies injured in a hallway." followed by "A man lies injured on the ground in a
+# hallway."). Until then a line was held only against the line DIRECTLY before it, letter for
+# letter. Now it is held against every line shown in the same black screen in the last
+# REPEAT_SECONDS, and it is a repeat when it says nothing one of them did not: its words that
+# carry news are in that line, in its order and all but side by side (nothing_new). In ORDER,
+# because "a woman pushes a man" after "a man pushes a woman" is news with no new word in it.
+# After REPEAT_SECONDS it may be said again: a black screen can run for minutes, and going
+# back to where things stood is news by then.
+REPEAT_SECONDS = 30.0
+
+# Words that carry no news of their own. Not "up", "down" or "out": they change what a verb
+# says. "Away", "ahead" and "forward" are what clean() leaves of a camera direction.
+_NO_NEWS = frozenset((
+    "a", "an", "the", "and", "then", "while", "as", "with", "in", "on", "at", "of", "to", "into",
+    "onto", "from", "by", "near", "nearby", "toward", "towards", "before", "behind", "beside",
+    "is", "are", "be", "being", "his", "her", "their", "its", "him", "them", "he", "she", "they",
+    "it", "who", "that", "which", "another", "other", "one", "someone", "somebody", "person",
+    "people", "forward", "ahead", "away", "there", "appearing", "appears", "seemingly"))
+_UNDOUBLE = frozenset("bdgmnpt")
+
+
+def _stem(word):
+    """A word without its ending, so "watching", "watches" and "watched" are one word and
+    "drives" is "driving". Only ever compared with another stem."""
+    w = word
+    if w.endswith("ss"):
+        pass
+    elif w.endswith("es") and len(w) > 4:
+        w = w[:-2]
+    elif w.endswith("s") and len(w) > 3:
+        w = w[:-1]
+    for end in ("ing", "ed"):
+        if w.endswith(end) and len(w) > len(end) + 2:
+            w = w[:-len(end)]
+            if len(w) > 2 and w[-1] == w[-2] and w[-1] in _UNDOUBLE:
+                w = w[:-1]
+            break
+    if w.endswith("e") and len(w) > 3:
+        w = w[:-1]
+    return w
+
+
+def _news(line):
+    """The words of a line that carry news, in order, as stems."""
+    return [_stem(w) for w in _WORD.findall((line or "").lower()) if w not in _NO_NEWS]
+
+
+# How many words of the earlier line may stand between the words of the later one. One: "Three
+# men stand outside a car, one inside" after "...outside a car, looking inside". More than
+# that pairs a subject with somebody else's verb (MEASURED on Pulp Fiction, 1:35:39: "A man
+# runs toward a person" read as a repeat of "A man walks across a street as others run").
+_REPEAT_GAP = 1
+
+
+def nothing_new(line, earlier):
+    """PURE. Does `line` say nothing that `earlier` did not? True when the words of it that
+    carry news stand in `earlier` in the same order and all but together (_REPEAT_GAP). A
+    line with no such word is never a repeat: there is nothing to hold it by."""
+    want, have = _news(line), _news(earlier)
+    if not want:
+        return False
+    for at in range(len(have)):
+        if have[at] != want[0]:
+            continue
+        i = at
+        for w in want[1:]:
+            i += 1
+            while i < len(have) and have[i] != w:
+                i += 1
+            if i >= len(have):
+                break
+        else:
+            if i - at + 1 - len(want) <= _REPEAT_GAP:
+                return True
+    return False
+
+
 def notes(spans, answers, banned=None, tier=None, rate=None):
     """PURE. ([note], dropped). A note is a span with its screened sentence: {"id",
     "start_frame", "end_frame", "text"}. `dropped` counts the answers that are not shown, by
@@ -1005,9 +1097,9 @@ def notes(spans, answers, banned=None, tier=None, rate=None):
     ONE LINE A SPAN, IN ITS OWN TIME, ONE AFTER ANOTHER (user-dictated 2026-12-27: "it should
     be sequential, a description shouldn't last more than 5 seconds"). A line never takes a
     neighbour's time and neighbours are never joined into one long line, which is what held
-    a sentence up for 16 s before that day. A span that would only say again what the line
-    just before it said shows nothing: the reason stays up alone until there is something
-    new to say.
+    a sentence up for 16 s before that day. A span that would only say again what a line of
+    the same black screen said in the last REPEAT_SECONDS shows nothing (nothing_new): the
+    reason stays up alone until there is something new to say.
 
     With `rate`, EVERY NOTE CAN BE READ IN THE TIME IT IS UP (captions.read_seconds; whatever
     else is read in the span, its "lead", is read first). A sentence too long for its span is
@@ -1019,9 +1111,15 @@ def notes(spans, answers, banned=None, tier=None, rate=None):
     def drop(why):
         dropped[why] = dropped.get(why, 0) + 1
 
-    said, said_until = None, None
+    # What the viewer has read in THIS black screen: (the frame it came up at, the line as
+    # shown). Spans of one black screen follow one another frame for frame (pieces); a gap is
+    # another black screen, which starts from nothing.
+    read, black_until = [], None
     for s in spans or []:
         start, end = int(s["start_frame"]), int(s["end_frame"])
+        if start != black_until:
+            read = []
+        black_until = end
         raw = (answers or {}).get(answer_key(s, tier))
         if raw is None:
             drop("not described")
@@ -1029,10 +1127,6 @@ def notes(spans, answers, banned=None, tier=None, rate=None):
         text, why = clean(raw, s.get("reasons"), banned, tier=tier)
         if not text:
             drop(why)
-            continue
-        if text == said and start == said_until:
-            drop("says what the line before it said")
-            said_until = end
             continue
         shown = text
         if fps > 0:
@@ -1042,7 +1136,11 @@ def notes(spans, answers, banned=None, tier=None, rate=None):
             if not shown:
                 drop("no time to read")
                 continue
-        said, said_until = text, int(s["end_frame"])
+            read = [r for r in read if start - r[0] < REPEAT_SECONDS * fps]
+        if any(nothing_new(shown, r[1]) for r in read):
+            drop("says nothing new")
+            continue
+        read.append((start, shown))
         out.append({"id": s["id"], "start_frame": start, "end_frame": end, "text": shown})
     return out, dropped
 
