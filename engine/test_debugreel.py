@@ -235,35 +235,31 @@ class CommandTests(unittest.TestCase):
     CLIP = {"start_frame": 2400, "end_frame": 2640, "members": []}
 
     def test_a_clip_is_cut_from_the_edition_on_exact_frames_at_1080p(self):
-        cmd = debugreel.build_clip_command("/e.mkv", self.CLIP, RATE, "/o.mkv",
-                                           "hevc_videotoolbox", True, ffmpeg="ffmpeg")
-        self.assertLess(cmd.index("-ss"), cmd.index("-i"), "seek on the input: frame-exact")
-        self.assertEqual(cmd[cmd.index("-t") + 1], "10.000000")
-        self.assertEqual(cmd[cmd.index("-vf") + 1], "scale=1920:-2:flags=bicubic")
-        self.assertNotIn("-filter_complex", cmd)
-        self.assertEqual(cmd[cmd.index("-i") + 1], "/e.mkv")
-        self.assertEqual(cmd[-1], "/o.mkv")
+        cmd = self.carded(encoder="hevc_videotoolbox")
+        self.assertLess(cmd.index("-ss"), cmd.index("/e.mkv"), "seek on the input: frame-exact")
+        self.assertEqual(cmd[cmd.index("/e.mkv") - 1], "-i")
+        graph = cmd[cmd.index("-filter_complex") + 1]
+        self.assertIn("scale=1920:800:flags=bicubic", graph)
+        self.assertNotIn("-vf", cmd)
 
-    def test_the_sound_keeps_the_editions_language(self):
-        cmd = debugreel.build_clip_command("/e.mkv", self.CLIP, RATE, "/o.mkv", "libx265", True,
-                                           language="eng")
-        self.assertEqual(cmd[cmd.index("-metadata:s:a:0") + 1], "language=eng")
-        self.assertEqual(cmd[-1], "/o.mkv")
-        for none in (None, "", "und"):
-            self.assertNotIn("-metadata:s:a:0", debugreel.build_clip_command(
-                "/e.mkv", self.CLIP, RATE, "/o.mkv", "libx265", True, language=none))
+    def test_a_part_is_never_made_without_its_card(self):
+        with self.assertRaises(ValueError):
+            debugreel.build_clip_command("/e.mkv", self.CLIP, RATE, "/o.hevc", "libx265", True,
+                                         size=(1920, 800))
 
     def test_no_text_is_ever_drawn_by_ffmpeg(self):
         """CLAUDE.md: Homebrew's ffmpeg has no drawtext. The labels are a subtitle track."""
         for enc in ("hevc_videotoolbox", "libx265"):
-            cmd = debugreel.build_clip_command("/e.mkv", self.CLIP, RATE, "/o.mkv", enc, True)
+            cmd = self.carded(encoder=enc)
             self.assertNotIn("drawtext", " ".join(cmd))
             self.assertNotIn("subtitles=", " ".join(cmd))
 
-    def test_the_first_clip_of_a_film_has_no_seek_at_all(self):
+    def test_the_first_clip_of_a_film_has_no_seek_and_drops_no_sound(self):
         cmd = debugreel.build_clip_command("/e.mkv", {"start_frame": 0, "end_frame": 48}, RATE,
-                                           "/o.mkv", "libx265", False)
+                                           "/o.hevc", "libx265", False, size=(1920, 800),
+                                           card=self.CARD, sound=self.SOUND, sound_out="/o.wav")
         self.assertNotIn("-ss", cmd)
+        self.assertNotIn("atrim=start=", cmd[cmd.index("-filter_complex") + 1])
 
     def test_an_hdr_edition_stays_hdr_and_ten_bit_and_never_asks_for_dolby_vision(self):
         for enc in ("hevc_videotoolbox", "libx265"):
@@ -276,10 +272,11 @@ class CommandTests(unittest.TestCase):
     CARD = {"path": "/c.yuv", "frames": 84}
     SOUND = {"layout": "5.1", "rate": 48000}
 
-    def carded(self, **kw):
-        args = dict(ffmpeg="ffmpeg", size=(1920, 800), card=self.CARD, sound=self.SOUND)
+    def carded(self, encoder="libx265", **kw):
+        args = dict(ffmpeg="ffmpeg", size=(1920, 800), card=self.CARD, sound=self.SOUND,
+                    sound_out="/o.wav")
         args.update(kw)
-        return debugreel.build_clip_command("/e.mkv", self.CLIP, RATE, "/o.mkv", "libx265", True,
+        return debugreel.build_clip_command("/e.mkv", self.CLIP, RATE, "/o.hevc", encoder, True,
                                             **args)
 
     def test_a_part_is_its_card_then_its_clip_as_one_stream(self):
@@ -293,7 +290,40 @@ class CommandTests(unittest.TestCase):
         self.assertIn("[ka][ca]concat=n=2:v=0:a=1[a]", graph)
         self.assertEqual([cmd[i + 1] for i, x in enumerate(cmd) if x == "-map"], ["[v]", "[a]"])
         self.assertNotIn("-vf", cmd)
-        self.assertEqual(cmd[-1], "/o.mkv")
+
+    def test_a_part_is_two_files_a_bare_picture_and_its_sound_as_pcm(self):
+        """Live-caught 2026-12-27 (user: "at 4 minutes the audio isn't aligned anymore", then
+        "after pause unpause it isn't out of sync"): every part had its own E-AC3 encode and
+        the muxer that joined them left a hole in the sound and a stalled frame at each join."""
+        cmd = self.carded()
+        self.assertEqual(cmd[cmd.index("/o.hevc") - 2:cmd.index("/o.hevc")], ["-f", "hevc"])
+        self.assertLess(cmd.index("[v]"), cmd.index("/o.hevc"))
+        self.assertLess(cmd.index("/o.hevc"), cmd.index("[a]"))
+        self.assertEqual(cmd[-1], "/o.wav")
+        self.assertEqual(cmd[cmd.index("-c:a") + 1], "pcm_s24le")
+        self.assertNotIn("eac3", cmd)
+        self.assertNotIn("-tag:v", self.carded(encoder="hevc_videotoolbox"))
+
+    def test_a_parts_sound_is_exactly_as_long_as_its_picture(self):
+        """Padded where the edition runs out, cut where it runs over: parts are joined sample
+        for sample, and one a sample short would move every part after it."""
+        graph = debugreel.clip_filter((1920, 800), 240, 84, self.SOUND, "24000/1001")
+        self.assertIn("apad=whole_len=480480,atrim=end_sample=480480,", graph)
+        self.assertEqual(debugreel.part_samples(240, 84, self.SOUND, "24000/1001"),
+                         168168 + 480480)
+        self.assertEqual(debugreel.part_samples(240, 84, self.SOUND, "24000/1001"),
+                         (240 + 84) * 2002)
+
+    def test_the_sound_read_before_the_clips_first_frame_is_dropped(self):
+        """A seek aims half a frame early; the picture starts on the frame, the sound at the
+        seek. MEASURED on a clip with a flash and a click on one frame: with the half frame
+        dropped they land 5 ms apart in the reel (the encoder's lead-in) at every join."""
+        cmd = self.carded()
+        graph = cmd[cmd.index("-filter_complex") + 1]
+        half = 0.5 / 24.0                                       # RATE here is 24/1
+        self.assertIn("atrim=start=%.6f,asetpts=PTS-STARTPTS,apad" % half, graph)
+        self.assertNotIn("atrim=start=", debugreel.clip_filter((1920, 800), 240, 84, self.SOUND,
+                                                               "24000/1001"))
 
     def test_an_hdr_part_says_so_on_its_frames(self):
         """Live-caught 2026-12-27: the card is raw video with no colour of its own, the joined
@@ -301,9 +331,9 @@ class CommandTests(unittest.TestCase):
         graph = self.carded()[self.carded().index("-filter_complex") + 1]
         self.assertIn("concat=n=2:v=1:a=0,setparams=color_primaries=bt2020:color_trc=smpte2084:"
                       "colorspace=bt2020nc:range=tv[v]", graph)
-        sdr = debugreel.build_clip_command("/e.mkv", self.CLIP, RATE, "/o.mkv", "libx265", False,
+        sdr = debugreel.build_clip_command("/e.mkv", self.CLIP, RATE, "/o.hevc", "libx265", False,
                                            ffmpeg="ffmpeg", size=(1920, 800), card=self.CARD,
-                                           sound=self.SOUND)
+                                           sound=self.SOUND, sound_out="/o.wav")
         self.assertNotIn("setparams", " ".join(sdr))
 
     def test_a_reel_that_lost_its_hdr_marks_is_refused(self):
@@ -351,12 +381,39 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(debugreel.sound_layout(1), "mono")
         self.assertEqual(debugreel.sound_layout(None), "stereo")
 
-    def test_the_parts_are_joined_end_to_end_first(self):
-        cmd = debugreel.build_join_command(["/a.mkv", "/b.mkv", "/c.mkv"], "/j.mkv",
-                                           mkvmerge="mkvmerge")
+    def test_the_joined_picture_is_stamped_at_the_frame_rate_never_appended(self):
+        """MEASURED 2026-12-27: `a.mkv + b.mkv` left a stalled frame at every join."""
+        cmd = debugreel.build_join_command("/p.hevc", "/j.mkv", RATE, mkvmerge="mkvmerge")
         self.assertEqual(cmd[cmd.index("-o") + 1], "/j.mkv")
-        self.assertEqual(cmd[cmd.index("/a.mkv"):], ["/a.mkv", "+", "/b.mkv", "+", "/c.mkv"])
+        self.assertEqual(cmd[cmd.index("--default-duration") + 1], "0:24/1fps")
+        self.assertEqual(cmd[-1], "/p.hevc")
+        self.assertNotIn("+", cmd)
         self.assertNotIn("--chapters", cmd)
+        film = debugreel.build_join_command("/p.hevc", "/j.mkv", "24000/1001")
+        self.assertEqual(film[film.index("--default-duration") + 1], "0:24000/1001fps")
+
+    def test_the_sound_is_joined_sample_for_sample_and_encoded_once(self):
+        self.assertEqual(debugreel.sound_list_text(["/w/a.wav", "/it's/b.wav"]),
+                         "file '/w/a.wav'\nfile '/it'\\''s/b.wav'\n")
+        cmd = debugreel.build_sound_command("/w/sound.txt", "/w/sound.eac3", ffmpeg="ffmpeg")
+        self.assertEqual(cmd[cmd.index("-f") + 1], "concat")
+        self.assertEqual(cmd[cmd.index("-i") + 1], "/w/sound.txt")
+        self.assertEqual(cmd[cmd.index("-c:a") + 1], "eac3")
+        self.assertEqual(cmd[-1], "/w/sound.eac3")
+
+    def test_the_finished_reel_takes_the_one_sound_track_and_its_language(self):
+        cmd = debugreel.build_finish_command("/j.mkv", "/ch.txt", "/l.srt", "/out.mkv",
+                                             mkvmerge="mkvmerge", sound="/s.eac3", language="eng")
+        at = cmd.index("/s.eac3")
+        self.assertLess(cmd.index("/j.mkv"), at)
+        self.assertEqual(cmd[at - 2:at], ["--language", "0:eng"])
+        self.assertLess(at, cmd.index("/l.srt"))
+        for none in (None, "", "und"):
+            bare = debugreel.build_finish_command("/j.mkv", "/ch.txt", "/l.srt", "/out.mkv",
+                                                  sound="/s.eac3", language=none)
+            self.assertEqual(bare[bare.index("/s.eac3") - 1], "/j.mkv")
+        silent = debugreel.build_finish_command("/j.mkv", "/ch.txt", "/l.srt", "/out.mkv")
+        self.assertNotIn("/s.eac3", silent)
 
     def test_chapters_and_labels_go_on_the_joined_reel(self):
         cmd = debugreel.build_finish_command("/j.mkv", "/ch.txt", "/l.srt", "/out.mkv",
@@ -365,6 +422,51 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--chapters") + 1], "/ch.txt")
         self.assertLess(cmd.index("/j.mkv"), cmd.index("/l.srt"))
         self.assertEqual(cmd[-1], "/l.srt")
+
+    STEP = 1001 / 24000.0
+
+    def test_an_unbroken_picture_passes_stamped_in_whole_milliseconds(self):
+        times = [round(n * self.STEP, 3) for n in range(2000)]
+        self.assertIsNone(debugreel.picture_verdict(times, "24000/1001"))
+        self.assertIsNone(debugreel.picture_verdict([0.0], "24000/1001"))
+
+    def test_a_frame_that_stalls_at_a_join_is_refused(self):
+        """The second reel: one frame's time too many at each of its 26 joins."""
+        times = [round(n * self.STEP, 3) for n in range(600)]
+        times = times[:216] + [t + 0.042 for t in times[216:]]
+        why = debugreel.picture_verdict(times, "24000/1001")
+        self.assertIn("stalls for 42 ms at frame 216", why)
+        back = [round(n * self.STEP, 3) for n in range(600)]
+        back = back[:216] + [t - 0.042 for t in back[216:]]
+        self.assertIn("jumps back", debugreel.picture_verdict(back, "24000/1001"))
+
+    def test_sound_packets_are_read_as_whole_ticks(self):
+        doc = {"streams": [{"time_base": "1/1000"}],
+               "packets": [{"pts": 32, "duration": 32}, {"pts": 0, "duration": 32},
+                           {"pts": "x"}, {"duration": 32}]}
+        self.assertEqual(debugreel.sound_spans(doc), [(0.0, 0.032), (0.032, 0.064)])
+        cmd = debugreel.build_sound_times_command("/r.mkv", ffprobe="ffprobe")
+        self.assertIn("stream=time_base:packet=pts,duration", cmd)
+        self.assertEqual(cmd[cmd.index("-select_streams") + 1], "a:0")
+
+    def test_one_unbroken_sound_track_as_long_as_the_picture_passes(self):
+        spans = [(n * 0.032, (n + 1) * 0.032) for n in range(1000)]
+        self.assertIsNone(debugreel.sound_verdict(spans, 31.99))
+        self.assertIsNone(debugreel.sound_verdict(spans, 32.0 - 0.037))
+
+    def test_a_hole_in_the_sound_is_refused(self):
+        """What the second reel had at every join: 14 to 82 ms, 1.08 s by its end."""
+        spans = [(n * 0.032, (n + 1) * 0.032) for n in range(1000)]
+        holed = spans[:300] + [(a + 0.036, b + 0.036) for a, b in spans[300:]]
+        self.assertIn("has a hole of 36 ms at 0:00:09", debugreel.sound_verdict(holed, 32.036))
+        over = spans[:300] + [(a - 0.02, b - 0.02) for a, b in spans[300:]]
+        self.assertIn("doubles back", debugreel.sound_verdict(over, 31.98))
+
+    def test_sound_that_stops_short_of_the_picture_or_cannot_be_read_is_refused(self):
+        spans = [(n * 0.032, (n + 1) * 0.032) for n in range(1000)]
+        self.assertIn("ends at 32.000 s and its picture at 33.000 s",
+                      debugreel.sound_verdict(spans, 33.0))
+        self.assertIn("cannot be read", debugreel.sound_verdict([], 33.0))
 
     def test_the_times_are_asked_for_as_whole_ticks(self):
         cmd = debugreel.build_times_command("/j.mkv", ffprobe="ffprobe")

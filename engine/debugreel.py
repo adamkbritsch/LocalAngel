@@ -27,6 +27,19 @@ CHAPTER AND LABEL TIMES ARE MEASURED, NOT SUMMED. The first reel added up each c
 and drifted a frame a join (its sound is cut in 32 ms blocks): the last label was 1.08 s early.
 The clips are joined first and the place of every card is read back from the joined file.
 
+ONE PICTURE STREAM AND ONE SOUND TRACK, NEVER FILES JOINED BY A MUXER (live-caught 2026-12-27,
+user, of the second reel: "at 4 minutes the audio isn't aligned anymore", then "after pause
+unpause it isn't out of sync"). Each clip was its own little film with its own E-AC3 encode,
+and mkvmerge laid them end to end. MEASURED on that reel: a hole in the sound at every one of
+its 26 joins (14 to 82 ms, 487 ms by the fourth minute, 1.08 s by the end), and a stalled
+frame in the picture at every join as well. A player plays sound straight through a hole, so
+the sound crept ahead of the picture until a pause made it line up again. E-AC3 comes in
+32 ms blocks and can never end where a picture does. So a part is now a raw picture stream
+and its sound as PCM, exactly as many samples as its picture lasts; the pictures are joined
+byte for byte and stamped at the frame rate (the way the edition itself is), the sound is
+joined sample for sample and encoded ONCE, and the finished reel is refused if either track
+has a hole in it.
+
 EVERY black screen is in it, whole. Of the muted words only SOME (the request's own word), and
 the choice is made by KIND rather than by chance: a word that was heard, one found on a second
 listen, one only read in the subtitles, one muted as a six-second stretch because nobody could
@@ -327,12 +340,13 @@ def summary(reel_clips, rate):
 
 def video_args(encoder, pq):
     """PURE. 1080p HEVC, ten-bit. HDR10 when the edition is PQ: the Dolby Vision layer does not
-    survive a resize, and its HDR10 base is the same picture without the per-scene metadata."""
+    survive a resize, and its HDR10 base is the same picture without the per-scene metadata.
+    The picture is written as a bare stream (no container tag to set)."""
     colour = ["-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc",
               "-color_range", "tv"] if pq else []
     if encoder == "hevc_videotoolbox":
-        return ["-c:v", encoder, "-profile:v", "main10", "-pix_fmt", "p010le", "-b:v", "12M",
-                "-tag:v", "hvc1"] + colour
+        return ["-c:v", encoder, "-profile:v", "main10", "-pix_fmt", "p010le", "-b:v",
+                "12M"] + colour
     x265 = "repeat-headers=1" + (":colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:hdr10=1"
                                  if pq else "")
     return ["-c:v", "libx265", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p10le",
@@ -357,11 +371,21 @@ def sound_layout(channels, layout=None):
 PQ_PARAMS = "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv"
 
 
-def clip_filter(size, clip_frames, card_frames=0, sound=None, rate=None, pq=False):
+# A part's sound, exactly as long as its picture: PCM has no block to round up to.
+PART_SOUND = ["-c:a", "pcm_s24le", "-rf64", "auto"]
+
+
+def clip_filter(size, clip_frames, card_frames=0, sound=None, rate=None, pq=False, lead=0.0):
     """PURE. The filter graph for one part: the card held for `card_frames`, then the clip, as
     ONE stream with exact frame counts. Inputs: 0 the card (one raw frame), 1 the edition,
     2 silence. `sound` is {"layout", "rate"} or None for an edition with no sound. `pq` marks
-    the joined picture as the HDR it is (PQ_PARAMS); it changes no pixel."""
+    the joined picture as the HDR it is (PQ_PARAMS); it changes no pixel.
+
+    The sound is EXACTLY as many samples as the picture lasts, padded with silence where the
+    edition runs out: the parts' sound is joined sample for sample, and one that is a sample
+    short would move every part after it. `lead` is how long before the clip's first frame
+    the read begins (a seek aims half a frame early so the right frame is the first one
+    decoded; the sound starts AT the seek), and that much sound is dropped."""
     w, h = size
     num, den = _rate(rate)
     v = ("[0:v]loop=loop=-1:size=1:start=0,trim=end_frame=%d,setpts=PTS-STARTPTS[kv];"
@@ -372,67 +396,150 @@ def clip_filter(size, clip_frames, card_frames=0, sound=None, rate=None, pq=Fals
         return v
     hz = int(sound["rate"])
     fmt = "aformat=sample_fmts=fltp:sample_rates=%d:channel_layouts=%s" % (hz, sound["layout"])
-    # Sound is cut to whole samples that end AT OR BEFORE the picture does: a part whose sound
-    # outlasts its picture pushes the next part's picture late.
+    card_n, clip_n = card_frames * den * hz // num, clip_frames * den * hz // num
+    skip = ("atrim=start=%.6f,asetpts=PTS-STARTPTS," % lead) if lead and lead > 0 else ""
     return v + (";[2:a]%s,atrim=end_sample=%d,asetpts=PTS-STARTPTS[ka];"
-                "[1:a:0]%s,atrim=end_sample=%d,asetpts=PTS-STARTPTS[ca];"
+                "[1:a:0]%s,%sapad=whole_len=%d,atrim=end_sample=%d,asetpts=PTS-STARTPTS[ca];"
                 "[ka][ca]concat=n=2:v=0:a=1[a]"
-                % (fmt, card_frames * den * hz // num, fmt, clip_frames * den * hz // num))
+                % (fmt, card_n, fmt, skip, clip_n, clip_n))
 
 
-def build_clip_command(edition, clip, rate, out, encoder, pq, ffmpeg=None, language=None,
-                       size=None, card=None, sound=None):
-    """PURE. One clip of the edition, re-encoded so it starts and ends on the exact frame.
-    `language` is the edition's own tag for its sound: a re-encoded track carries none, and the
-    first reel's only sound was "Unknown" in Plex (2026-12-27).
+def part_samples(clip_frames, card_frames, sound, rate):
+    """PURE. How many samples a part's sound must hold: what clip_filter cuts it to."""
+    num, den = _rate(rate)
+    hz = int(sound["rate"])
+    return card_frames * den * hz // num + clip_frames * den * hz // num
 
-    With `card` ({"path": one raw 10-bit frame of `size`, "frames": n}) the part opens with
-    that card. `sound` is {"layout", "rate"}, or None for an edition with no sound."""
+
+def build_clip_command(edition, clip, rate, out, encoder, pq, ffmpeg=None, size=None, card=None,
+                       sound=None, sound_out=None):
+    """PURE. One part of the reel: its card, then its clip of the edition, re-encoded so it
+    starts and ends on the exact frame. TWO FILES: `out` is the picture as a bare HEVC stream,
+    `sound_out` the sound as PCM. Neither is a film on its own; see the module's note on why
+    parts are never joined by a muxer.
+
+    `card` is {"path": one raw 10-bit frame of `size`, "frames": n}. `sound` is {"layout",
+    "rate"}, or None for an edition with no sound (then there is no `sound_out`)."""
+    if not card:
+        raise ValueError("a part of the reel always opens with its card")
     num, den = _rate(rate)
     a, b = clip["start_frame"], clip["end_frame"]
-    w, h = size or (REEL_WIDTH, -2)
-    cmd = [ffmpeg or FFMPEG, "-v", "error", "-nostdin", "-y"]
-    if card:
-        cmd += ["-f", "rawvideo", "-pix_fmt", "yuv420p10le", "-s", "%dx%d" % (w, h),
-                "-framerate", "%d/%d" % (num, den), "-i", card["path"]]
+    w, h = size
+    cmd = [ffmpeg or FFMPEG, "-v", "error", "-nostdin", "-y",
+           "-f", "rawvideo", "-pix_fmt", "yuv420p10le", "-s", "%dx%d" % (w, h),
+           "-framerate", "%d/%d" % (num, den), "-i", card["path"]]
     ss = timing.seek_seconds(a, rate)
+    lead = 0.0
     if ss is not None:
         cmd += ["-ss", "%.6f" % ss]
+        lead = a * den / float(num) - ss
     # One frame of slack on the read: the graph counts frames, and a read that stops a hair
     # early on a rounded -t would leave the clip a frame short.
-    cmd += ["-t", "%.6f" % ((b - a + (1 if card else 0)) * den / float(num)), "-i", edition]
-    if card:
-        if sound:
-            cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=%s:sample_rate=%d"
-                    % (sound["layout"], int(sound["rate"]))]
-        cmd += ["-filter_complex", clip_filter((w, h), b - a, card["frames"], sound, rate, pq),
-                "-map", "[v]"] + (["-map", "[a]"] if sound else [])
-        cmd += ["-sn", "-map_chapters", "-1", "-map_metadata", "-1"]
-    else:
-        cmd += ["-map", "0:v:0", "-map", "0:a:0?", "-sn", "-map_chapters", "-1",
-                "-map_metadata", "-1", "-vf", "scale=%d:%d:flags=bicubic" % (w, h)]
-    cmd += video_args(encoder, pq)
-    if sound or not card:
-        cmd += ["-c:a", "eac3", "-b:a", "640k"]
-        if language and language not in ("und", "unknown"):
-            cmd += ["-metadata:s:a:0", "language=%s" % language]
-    return cmd + [out]
-
-
-def build_join_command(parts, out, mkvmerge=None):
-    """PURE. The parts end to end. Chapters and labels go on afterwards (build_finish_command):
-    where each part lands is read from this file, not predicted."""
-    cmd = [mkvmerge or MKVMERGE, "-q", "-o", out]
-    for i, p in enumerate(parts):
-        cmd += ([] if i == 0 else ["+"]) + [p]
+    cmd += ["-t", "%.6f" % ((b - a + 1) * den / float(num)), "-i", edition]
+    if sound:
+        cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=%s:sample_rate=%d"
+                % (sound["layout"], int(sound["rate"]))]
+    cmd += ["-filter_complex", clip_filter((w, h), b - a, card["frames"], sound, rate, pq, lead),
+            "-map", "[v]", "-sn", "-map_chapters", "-1", "-map_metadata", "-1"]
+    cmd += video_args(encoder, pq) + ["-f", "hevc", out]
+    if sound:
+        cmd += ["-map", "[a]", "-map_chapters", "-1", "-map_metadata", "-1"] + PART_SOUND
+        cmd += [sound_out]
     return cmd
 
 
-def build_finish_command(joined, chapters, labels, out, mkvmerge=None):
-    """PURE. The joined reel with its chapters and the label track."""
-    return [mkvmerge or MKVMERGE, "-q", "-o", out, "--title", "Debug reel", "--chapters", chapters,
-            joined, "--language", "0:eng", "--track-name", "0:Debug labels",
-            "--default-track-flag", "0:yes", labels]
+def build_join_command(picture, out, rate, mkvmerge=None):
+    """PURE. The joined picture stream put in a container with every frame stamped at the
+    frame rate. Chapters, labels and sound go on afterwards (build_finish_command): where each
+    part lands is read from this file, not predicted."""
+    num, den = _rate(rate)
+    return [mkvmerge or MKVMERGE, "-q", "-o", out, "--default-duration",
+            "0:%d/%dfps" % (num, den), picture]
+
+
+def sound_list_text(paths):
+    """PURE. The parts' sound files as the list ffmpeg's concat reader takes, in order."""
+    return "".join("file '%s'\n" % p.replace("'", "'\\''") for p in paths)
+
+
+def build_sound_command(listing, out, ffmpeg=None):
+    """PURE. Every part's sound end to end, encoded ONCE: one track with no joins in it."""
+    return [ffmpeg or FFMPEG, "-v", "error", "-nostdin", "-y", "-f", "concat", "-safe", "0",
+            "-i", listing, "-vn", "-c:a", "eac3", "-b:a", "640k", out]
+
+
+def build_finish_command(joined, chapters, labels, out, mkvmerge=None, sound=None,
+                         language=None):
+    """PURE. The joined reel with its sound, its chapters and the label track. `language` is
+    the edition's own tag for its sound: a bare track carries none, and the first reel's only
+    sound was "Unknown" in Plex (2026-12-27)."""
+    cmd = [mkvmerge or MKVMERGE, "-q", "-o", out, "--title", "Debug reel", "--chapters", chapters,
+           joined]
+    if sound:
+        if language and language not in ("und", "unknown"):
+            cmd += ["--language", "0:%s" % language]
+        cmd += [sound]
+    return cmd + ["--language", "0:eng", "--track-name", "0:Debug labels",
+                  "--default-track-flag", "0:yes", labels]
+
+
+# ---- is the finished reel one unbroken film? ----------------------------------------------------
+
+STAMP_SLACK_S = 0.0015    # a container stamps whole milliseconds
+SOUND_HOLE_S = 0.002
+SOUND_END_S = 0.08        # one E-AC3 block (32 ms) and the encoder's lead-in, with room
+
+
+def picture_verdict(times, rate):
+    """PURE. None when every frame follows the one before by one frame's time, else where the
+    picture stalls or jumps. `times` are the reel's frame times in order."""
+    num, den = _rate(rate)
+    step = den / float(num)
+    for n in range(1, len(times)):
+        d = times[n] - times[n - 1]
+        if abs(d - step) > STAMP_SLACK_S:
+            return "the reel's picture %s %.0f ms at frame %d (%s in)" % (
+                "stalls for" if d > step else "jumps back", abs(d - step) * 1000.0, n,
+                clock(times[n]))
+    if len(times) > 1 and abs((times[-1] - times[0]) - (len(times) - 1) * step) > 2 * STAMP_SLACK_S:
+        return "the reel's picture runs %.3f s for %d frames, not %.3f s" % (
+            times[-1] - times[0], len(times), (len(times) - 1) * step)
+    return None
+
+
+def build_sound_times_command(path, ffprobe=None):
+    """PURE. Every sound packet's time stamp and length, as whole ticks plus the tick length."""
+    return [ffprobe or FFPROBE, "-v", "error", "-select_streams", "a:0", "-show_entries",
+            "stream=time_base:packet=pts,duration", "-of", "json", path]
+
+
+def sound_spans(doc):
+    """PURE. [(start, end)] of each sound packet in seconds, in order, from ffprobe's answer."""
+    from fractions import Fraction
+    tb = Fraction(((doc.get("streams") or [{}])[0].get("time_base") or "1/1000").replace(":", "/"))
+    rows = []
+    for p in doc.get("packets") or []:
+        try:
+            rows.append((int(p["pts"]), int(p.get("duration") or 0)))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return [(float(a * tb), float((a + d) * tb)) for a, d in sorted(rows)]
+
+
+def sound_verdict(spans, picture_end):
+    """PURE. None when the sound is one unbroken track as long as the picture, else why not.
+    A hole is what the second reel had at every join: a player plays straight through it and
+    the sound runs ahead of the picture from there on."""
+    if not spans:
+        return "the reel's sound cannot be read"
+    for (_a, b), (a2, _b2) in zip(spans, spans[1:]):
+        if abs(a2 - b) > SOUND_HOLE_S:
+            return "the reel's sound %s %.0f ms at %s" % (
+                "has a hole of" if a2 > b else "doubles back", abs(a2 - b) * 1000.0, clock(a2))
+    if abs(spans[-1][1] - picture_end) > SOUND_END_S:
+        return "the reel's sound ends at %.3f s and its picture at %.3f s" % (
+            spans[-1][1], picture_end)
+    return None
 
 
 def colour_verdict(pq, stream):
@@ -522,43 +629,80 @@ def build(map_path, edition, out, work=None, encoder=None, say=print):
     os.makedirs(work, exist_ok=True)
     say("debug reel: %s" % summary(plan, rate))
     cards = make_cards(plan, rate, size, v.get("color_transfer"), work, say)
-    parts, counts = [], []
+    import pass2
+    import render
+    num, den = _rate(rate)
+    parts, sounds, counts = [], [], []
     for i, (c, card) in enumerate(zip(plan, cards), 1):
-        part = os.path.join(work, "clip%03d.mkv" % i)
-        want = card["frames"] + c["end_frame"] - c["start_frame"]
-        r = subprocess.run(build_clip_command(edition, c, rate, part, encoder, pq,
-                                              language=language, size=size, card=card,
-                                              sound=sound),
+        part = os.path.join(work, "clip%03d.hevc" % i)
+        wav = os.path.join(work, "clip%03d.wav" % i) if sound else None
+        frames = c["end_frame"] - c["start_frame"]
+        want = card["frames"] + frames
+        r = subprocess.run(build_clip_command(edition, c, rate, part, encoder, pq, size=size,
+                                              card=card, sound=sound, sound_out=wav),
                            capture_output=True, text=True)
         if r.returncode != 0 or not os.path.isfile(part):
             return False, "clip %d did not encode: %s" % (i, (r.stderr or "").strip()[-300:])
-        got = len(frame_times(_run_json(build_times_command(part))))
+        got = render.hevc_frame_count(part)
         if got != want:
             return False, "clip %d holds %d frames, not the %d planned" % (i, got, want)
+        if sound:
+            st = (_probe(wav, "stream=duration_ts", "a:0").get("streams") or [{}])[0]
+            need = part_samples(frames, card["frames"], sound, rate)
+            if st.get("duration_ts") != need:
+                return False, ("clip %d's sound is %s samples, not the %d its picture lasts"
+                               % (i, st.get("duration_ts"), need))
+            sounds.append(wav)
         parts.append(part)
-        counts.append((card["frames"], c["end_frame"] - c["start_frame"]))
+        counts.append((card["frames"], frames))
         say("  %d/%d  %s" % (i, len(plan), chapter_name(c, rate)))
+    picture = pass2.concat_segments(parts, os.path.join(work, "picture.hevc"))
     joined = os.path.join(work, "joined.mkv")
-    r = subprocess.run(build_join_command(parts, joined), capture_output=True, text=True)
+    r = subprocess.run(build_join_command(picture, joined, rate), capture_output=True, text=True)
     # mkvmerge exits 1 on a warning and still writes the file; 2 is a failure.
     if r.returncode not in (0, 1) or not os.path.isfile(joined):
         return False, "the clips did not join: %s" % ((r.stdout or r.stderr or "").strip()[-300:])
-    where = marks(counts, frame_times(_run_json(build_times_command(joined))))
+    times = frame_times(_run_json(build_times_command(joined)))
+    where = marks(counts, times)
     if where is None:
         return False, "the joined reel does not hold the frames its clips do"
-    bad = colour_verdict(pq, (_probe(joined, "stream=color_transfer,color_primaries", "v:0")
-                              .get("streams") or [{}])[0])
+    bad = picture_verdict(times, rate) or colour_verdict(
+        pq, (_probe(joined, "stream=color_transfer,color_primaries", "v:0").get("streams")
+             or [{}])[0])
     if bad:
         return False, bad
+    track = None
+    if sound:
+        listing, track = os.path.join(work, "sound.txt"), os.path.join(work, "sound.eac3")
+        with open(listing, "w") as f:
+            f.write(sound_list_text(sounds))
+        r = subprocess.run(build_sound_command(listing, track), capture_output=True, text=True)
+        if r.returncode != 0 or not os.path.isfile(track):
+            return False, "the reel's sound did not encode: %s" % (r.stderr or "").strip()[-300:]
     ch, srt = os.path.join(work, "chapters.txt"), os.path.join(work, "labels.srt")
     with open(ch, "w") as f:
         f.write(chapters_text(plan, where, rate))
     with open(srt, "w") as f:
         f.write(srt_text(plan, where, rate))
-    r = subprocess.run(build_finish_command(joined, ch, srt, out + ".part"),
+    r = subprocess.run(build_finish_command(joined, ch, srt, out + ".part", sound=track,
+                                            language=language),
                        capture_output=True, text=True)
     if r.returncode not in (0, 1) or not os.path.isfile(out + ".part"):
         return False, "the reel was not finished: %s" % ((r.stdout or r.stderr or "").strip()[-300:])
+    # THE FINISHED FILE is what is checked, both tracks: every count above was right on the
+    # reel whose sound ran ahead of its picture.
+    done = frame_times(_run_json(build_times_command(out + ".part")))
+    bad = (None if len(done) == len(times) else "the finished reel lost frames") \
+        or picture_verdict(done, rate)
+    if not bad and sound:
+        bad = sound_verdict(sound_spans(_run_json(build_sound_times_command(out + ".part"))),
+                            done[-1] + den / float(num))
+    if bad:
+        try:
+            os.unlink(out + ".part")
+        except OSError:
+            pass
+        return False, bad
     os.replace(out + ".part", out)
     return True, summary(plan, rate)
 
