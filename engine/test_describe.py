@@ -107,6 +107,17 @@ class ReasonTests(unittest.TestCase):
         m = [moment("m1", "Graphic Violence")]
         self.assertEqual(describe.reasons_at(50, t, m), ["graphic violence"])
 
+    def test_a_gesture_is_named_to_the_model_as_one_and_is_screened_like_a_body_reason(self):
+        """Until 2026-12-27 the model was told Drive's restaurant conversation "contains a sex
+        scene". It is still filed under Sex, so a child in the sentence still drops it."""
+        import vidangel
+        t = [track("m1", 0, 100)]
+        m = [moment("m1", vidangel.GESTURE_LABEL, "nudity")]
+        self.assertEqual(describe.reasons_at(50, t, m), ["a crude gesture"])
+        self.assertIn("a crude gesture", describe.BODY_REASONS)
+        self.assertIn("because it contains a crude gesture",
+                      describe.question(["a crude gesture"], frames=4))
+
     def test_two_filters_on_one_frame_give_both_earliest_first(self):
         t = [track("m2", 20, 100), track("m1", 0, 100)]
         m = [moment("m1", "Graphic Violence"), moment("m2", "Nudity & Immodesty", "nudity")]

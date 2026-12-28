@@ -483,7 +483,8 @@ struct FilmPage: View {
             return title == "\(root), other words" ? root : title
         }
         // Under its heading a row says only what sets it apart: "other words", "sound only",
-        // "shown on screen"; and the heading's own scenes are "scenes" once they share it.
+        // "black screen", "crude gesture"; and the heading's own scenes are "scenes" once
+        // they share it.
         if title == root { return g.kind == "scene" ? "scenes" : title }
         if title.hasPrefix("\(root), ") { return String(title.dropFirst(root.count + 2)) }
         return title

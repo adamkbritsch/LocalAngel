@@ -176,7 +176,9 @@ class SummaryTests(unittest.TestCase):
                          ("scene", "Language", "Profanity", 1))
         self.assertEqual((seen["default"], seen["actions"]), ("filter", ["filter", "keep"]))
         self.assertEqual(seen["seconds"], 12.0)
-        self.assertEqual(seen["title"], "Profanity, shown on screen")
+        # What the row DOES, not a guess at why: Drive's one is a spoken line VidAngel takes
+        # with its shot, and "shown on screen" said a word was written there (2026-12-27).
+        self.assertEqual(seen["title"], "Profanity, black screen")
         heard = by["sound:Sex"]
         self.assertEqual((heard["kind"], heard["section"], heard["root"], heard["count"]),
                          ("sound", "Sex & Nudity", "Sex", 2))
@@ -188,6 +190,29 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(by["word:fuck"]["count"], 2)
         # A kiss that is only heard starts off wherever a kiss that is seen does.
         self.assertEqual(by["sound:Kissing"]["default"], "keep")
+
+    def test_a_gesture_under_sex_is_its_own_row(self):
+        """It does something different to the film from the rest of its heading (it keeps the
+        sound while somebody speaks), and it IS something different: Drive's one entry under
+        Sex is a raised middle finger (live-caught 2026-12-27), and the row said "Sex"."""
+        import vidangel
+        tags = TAGS + [dict(_tag(30, "nudity", 25, "Sex", 1266, 1266), type="audiovisual"),
+                       dict(_tag(31, "nudity", 25, "Sex", 3216, 3216), type="audiovisual")]
+        by = {r["key"]: r for r in plan.summary(tags, "PG", LX)}
+        g = by["gesture:Sex"]
+        self.assertEqual((g["kind"], g["section"], g["root"], g["count"]),
+                         ("scene", "Sex & Nudity", "Sex", 2))
+        self.assertEqual((g["default"], g["actions"]), ("filter", ["filter", "keep"]))
+        self.assertEqual(g["title"], "Sex, crude gesture")
+        self.assertEqual(g["seconds"], 12.0)             # a black screen each: one slot
+        self.assertEqual([t["id"] for t in g["tags"]], ["30", "31"])
+        # the heading's own scenes are counted without them
+        self.assertEqual(by["scene:Sex"]["count"], 1)
+        # and its switch is its own
+        off = {"groups": {"gesture:Sex": "keep"}}
+        self.assertEqual(plan.action_for(off, tags[-1], LX, "PG"), "keep")
+        self.assertEqual(plan.action_for(off, TAGS[6], LX, "PG"), "filter")
+        self.assertEqual(plan.custom(tags, off, LX, "PG")["keeps"], ["Sex crude gesture"])
 
     def test_garbage_is_total(self):
         self.assertEqual(plan.summary(None, "PG", LX), [])

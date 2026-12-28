@@ -113,6 +113,17 @@ class SceneKindTests(unittest.TestCase):
             self.assertEqual(dialogue.method(self.SPEECH, m, "R"), "blackout")
             self.assertEqual(dialogue.method(self.SILENT, m, "R"), "blackout+mute")
 
+    def test_a_gesture_filed_under_sex_is_not_a_sex_scene(self):
+        """Live-caught 2026-12-27 on Drive: a raised middle finger in a restaurant
+        conversation is filed under VidAngel's Sex heading. Read as a sex scene it lost eight
+        seconds of the film's plot to a mute nobody asked for."""
+        import vidangel
+        m = {"category": "nudity", "label": vidangel.GESTURE_LABEL}
+        self.assertFalse(dialogue.sex_scene(m))
+        self.assertEqual(dialogue.method(self.SPEECH, m, "R"), "blackout")
+        self.assertEqual(dialogue.method(self.SILENT, m, "R"), "blackout+mute")
+        self.assertIn("someone is speaking", dialogue.why(self.SPEECH, m, "R"))
+
     def test_violence_in_a_film_rated_pg13_or_below_keeps_its_sound(self):
         for rating in ("PG-13", "PG", "G", "TV-14", "pg-13", " PG-13 "):
             for m in (self.GRAPHIC, self.GORE, self.MILD):

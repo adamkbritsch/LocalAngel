@@ -482,5 +482,36 @@ class RatingTests(unittest.TestCase):
             self.assertIsNone(vidangel.rating_of(work))
 
 
+class GestureTests(unittest.TestCase):
+    """Live-caught 2026-12-27 (user, of Drive's debug reel: "it said 'sex scene' while the 2
+    men were talking in a restaurant"). VidAngel's tag there is filed under Sex, leaf 25, one
+    slot: a man answers a price with a raised middle finger. The other film that has the leaf
+    (Pulp Fiction, 53:36) has a man alone at a mirror, talking. Neither is a sex scene."""
+
+    def _tag(self, leaf, kind="audiovisual", root="Sex", mapped="nudity"):
+        return {"tag_id": 1, "leaf_id": leaf, "root": root, "mapped_to": mapped, "type": kind,
+                "start": 1266, "end": 1266}
+
+    def test_the_leaf_measured_as_a_gesture_is_one(self):
+        self.assertTrue(vidangel.gesture(self._tag(25)))
+        self.assertTrue(vidangel.gesture(self._tag("25")))
+
+    def test_every_other_leaf_under_sex_is_still_a_scene(self):
+        for leaf in (36, 37, 38, 39, 40, None, "x"):
+            self.assertFalse(vidangel.gesture(self._tag(leaf)), leaf)
+
+    def test_a_sound_only_tag_is_never_a_gesture(self):
+        """A gesture is something seen. A tag VidAngel only mutes keeps being a mute."""
+        self.assertFalse(vidangel.gesture(self._tag(25, kind="audio")))
+
+    def test_garbage_is_total(self):
+        for bad in (None, "x", 3, [], {}):
+            self.assertFalse(vidangel.gesture(bad))
+
+    def test_the_label_is_not_a_heading_vidangel_has(self):
+        """The label is ours: nothing may read it back as a VidAngel heading."""
+        self.assertNotIn(vidangel.GESTURE_LABEL, vidangel.ROOT_MAP)
+
+
 if __name__ == "__main__":
     unittest.main()

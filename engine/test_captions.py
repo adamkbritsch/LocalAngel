@@ -178,12 +178,22 @@ class VidAngelWordingTests(unittest.TestCase):
         self.assertEqual(self._say("violence", "Medical & Body Process", "blackout+mute"),
                          "A medical or bodily scene \u2014 picture blacked out, sound muted")
 
+    def test_a_gesture_is_called_a_gesture(self):
+        """Live-caught 2026-12-27 (user: "it said 'sex scene' while the 2 men were talking in
+        a restaurant"): the tag was a raised middle finger, filed under Sex."""
+        import vidangel
+        self.assertEqual(self._say("nudity", vidangel.GESTURE_LABEL, "blackout"),
+                         "A crude gesture \u2014 picture blacked out")
+        self.assertEqual(captions.subject_of({"category": "nudity",
+                                              "label": vidangel.GESTURE_LABEL}),
+                         "a crude gesture")
+
     def test_a_word_heading_that_takes_the_picture_is_not_called_onscreen(self):
         self.assertEqual(self._say("onscreen", "Profanity", "blackout+mute"),
-                         "Profanity on screen \u2014 picture blacked out, sound muted")
+                         "Profanity \u2014 picture blacked out, sound muted")
         # and a heading nobody has worded yet still reads as English
         self.assertEqual(self._say("onscreen", "Something New", "blackout+mute"),
-                         "Language on screen \u2014 picture blacked out, sound muted")
+                         "Language \u2014 picture blacked out, sound muted")
 
     def test_every_heading_the_engine_maps_has_words(self):
         import vidangel

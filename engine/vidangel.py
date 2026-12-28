@@ -246,6 +246,34 @@ def picture(tag):
     return tag.get("mapped_to") in _PICTURE_BY_HEADING
 
 
+# A LEAF CAN BE A DIFFERENT THING FROM ITS HEADING (live-caught 2026-12-27; user, of Drive's
+# debug reel: "it said 'sex scene' while the 2 men were talking in a restaurant"). The free
+# timeline names headings only, so every tag under Sex was a sex scene: captioned as one,
+# described to the summary model as one, and muted whoever spoke (dialogue.sex_scene). VidAngel's
+# Sex heading has six leaves (39, 38, 40, 37, 36, 25) and one of them is not a scene at all.
+# MEASURED on the two films that carry leaf 25, by looking at the frames:
+#   Drive 21:06         a man answers "$430,000" with a raised middle finger, one second of a
+#                       restaurant conversation between two men;
+#   Pulp Fiction 53:36  a man alone at a mirror, talking, on the words "go home, jerk off".
+# One slot each, nobody undressed, nobody touching, somebody speaking throughout. The other
+# leaves seen run long (36: up to 35 slots; 37: 24; 38: 13; 40: 12) and stay scenes; 39 has not
+# been seen. VidAngel's own name for the leaf is behind its login (docs/VIDANGEL.md), so the
+# label below is OURS, for what was seen there, and is not a heading: nothing reads it back.
+GESTURE_LEAVES = (25,)
+GESTURE_LABEL = "Crude gesture"
+
+
+def gesture(tag):
+    """PURE. Is this tag a gesture SHOWN on screen (GESTURE_LEAVES), not the scene its heading
+    names? Only a tag that takes the picture: one VidAngel merely mutes stays a mute."""
+    if not isinstance(tag, dict) or not picture(tag):
+        return False
+    try:
+        return int(tag.get("leaf_id")) in GESTURE_LEAVES
+    except (TypeError, ValueError):
+        return False
+
+
 def extract_tags(preview):
     """PURE. Preview JSON -> normalized tag list, each
     {start, end, tag_id, leaf_id, leaf, root, mapped_to, type}. `mapped_to` is the Expurgate

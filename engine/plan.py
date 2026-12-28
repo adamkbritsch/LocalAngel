@@ -181,7 +181,7 @@ def group_of(tag):
     if cat == "language" and takes_picture:
         root = root or "Language"
         return {"key": "scene:" + root, "kind": "scene", "category": cat,
-                "title": "%s, shown on screen" % root, "kinds": None, "root": root}
+                "title": "%s, black screen" % root, "kinds": None, "root": root}
     if cat in vidalign.VISUAL_CATS and not takes_picture:
         root = root or cat.capitalize()
         return {"key": "sound:" + root, "kind": "sound", "category": cat,
@@ -199,6 +199,13 @@ def group_of(tag):
                 "title": "%s, other words" % root, "kinds": None, "root": root}
     if cat in vidalign.VISUAL_CATS:
         root = root or cat.capitalize()
+        if vidangel.gesture(tag):
+            # A gesture filed under a scene heading (live-caught 2026-12-27: Drive's only
+            # entry under Sex is a raised middle finger). Its own row for the same reason as
+            # the two above: it is a different thing, the screen says so ("a crude gesture")
+            # and it keeps its sound while somebody speaks, which a sex scene never does.
+            return {"key": "gesture:" + root, "kind": "scene", "category": cat,
+                    "title": "%s, crude gesture" % root, "kinds": None, "root": root}
         return {"key": "scene:" + root, "kind": "scene", "category": cat, "title": root,
                 "kinds": None, "root": root}
     return None
@@ -251,7 +258,7 @@ def summary(tags, tier, lx):
 
 def _name_in_a_title(g):
     """PURE. A filter's name as it reads inside a LIST of filters. A row's own title can hold
-    commas ("damn, goddamn, god"; "Profanity, shown on screen"), and in a comma-separated list
+    commas ("damn, goddamn, god"; "Profanity, black screen"), and in a comma-separated list
     that reads as three filters."""
     title = str(g.get("title") or "")
     if str(g.get("key") or "").startswith("word:"):

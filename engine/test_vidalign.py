@@ -391,6 +391,51 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(vidalign.frame_windows(None, RATE), [])
 
 
+class GestureTests(unittest.TestCase):
+    """A tag under Sex whose leaf is a gesture (vidangel.gesture) is its own black screen, named
+    for what it is. Live-caught 2026-12-27 on Drive: eight seconds of two men talking in a
+    restaurant were captioned "A sex scene" and muted, for one raised middle finger."""
+
+    def setUp(self):
+        self.ev = _events()
+        self.words = _word_tags(self.ev, lambda t: 10.0)
+
+    def _gesture(self, start=1266, tag_id=2506356):
+        return dict(_tag(start, start, "nudity", 25, tag_id=tag_id, root="Sex"),
+                    type="audiovisual")
+
+    def test_it_is_a_black_screen_named_a_gesture_not_a_sex_scene(self):
+        j, _s = _join(self.words + [self._gesture()], self.ev)
+        (seed,) = vidalign.visual_seeds(j, RATE, 6000.0)
+        self.assertEqual((seed["category"], seed["label"]), ("nudity", vidangel.GESTURE_LABEL))
+        self.assertEqual(seed["vidangel"]["tags"], [2506356])
+        # where VidAngel filed it stays on the record
+        self.assertEqual(seed["vidangel"]["heading"], "Sex")
+        self.assertIn("Sex", seed["note"])
+
+    def test_a_scene_under_the_same_heading_keeps_the_heading_as_its_label(self):
+        j, _s = _join(self.words + [dict(_tag(900, 912, "nudity", 36, tag_id=7, root="Sex"),
+                                         type="audiovisual")], self.ev)
+        (seed,) = vidalign.visual_seeds(j, RATE, 6000.0)
+        self.assertEqual(seed["label"], "Sex")
+        self.assertEqual(seed["vidangel"]["heading"], "Sex")
+
+    def test_a_gesture_is_never_merged_into_the_sex_scene_it_touches(self):
+        """Merged, the scene's rule (always muted) and its caption would take the gesture's
+        seconds, and the gesture's switch on the film's page would switch nothing."""
+        scene = dict(_tag(1260, 1272, "nudity", 36, tag_id=8, root="Sex"), type="audiovisual")
+        j, _s = _join(self.words + [scene, self._gesture()], self.ev)
+        seeds = vidalign.visual_seeds(j, RATE, 6000.0)
+        self.assertEqual(sorted((s["label"], s["vidangel"]["tags"]) for s in seeds),
+                         [(vidangel.GESTURE_LABEL, [2506356]), ("Sex", [8])])
+
+    def test_two_gestures_that_touch_are_one_black_screen(self):
+        j, _s = _join(self.words + [self._gesture(1266, 1), self._gesture(1272, 2)], self.ev)
+        (seed,) = vidalign.visual_seeds(j, RATE, 6000.0)
+        self.assertEqual((seed["label"], seed["vidangel"]["tags"]),
+                         (vidangel.GESTURE_LABEL, [1, 2]))
+
+
 class AbsorbTests(unittest.TestCase):
     def _seed(self, a, b, cat="nudity"):
         return {"category": cat, "start_frame": a, "end_frame": b, "sources": ["vidangel"],

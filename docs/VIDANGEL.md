@@ -62,6 +62,13 @@ Known facts that shape the design:
   `bff/default-filters/` both re-confirmed **401 anonymous** (2026-12-25). Category ids are
   title-independent, so ONE free-account login can dump the labeled tree once and we cache it;
   everything after runs unauthenticated. Without the dump, unknown leaves get a generic label.
+- **Leaves learned by looking (2026-12-27), since their names are behind the login:** Sex has
+  leaves 39, 38, 40, 37, 36, 25. Leaf 25 is a crude gesture, not a scene (Drive 21:06, a raised
+  middle finger; Pulp Fiction 53:36, a man talking at a mirror): one slot each, somebody
+  speaking throughout. 36, 37, 38 and 40 run long (up to 35, 24, 13 and 12 slots across the
+  four films cached that day: previews 40613, 40714, 74160, 80361) and are scenes; 40 is sometimes sound only; 39 is unseen.
+  Profanity leaf 61 typed "audiovisual" on Drive (31:18) is a spoken line removed with its
+  shot, nothing written. `vidangel.gesture` holds the one leaf that changes what is done.
 - The `bff/` endpoints are undocumented internal API. They can change or start requiring auth
   without notice.
 - Accuracy against VidAngel's own stream is unmeasurable from outside (no subscription, no

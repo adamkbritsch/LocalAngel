@@ -26,8 +26,30 @@ if it cannot be confirmed, and a title VidAngel has no filters for is not proces
 typed "audio" (VidAngel mutes) or "audiovisual" (it removes the picture too), and the type does
 not always follow the heading (`vidangel.picture`). A tag under Sex that is sound only is a full
 mute with the picture left alone (`vidalign.sound_seeds`); a tag under Profanity that takes the
-picture (a word on a wall, a gesture) is a black screen with the sound off (`segmap.ONSCREEN`).
+picture (a word on a wall, a gesture, a line taken with its shot) is a black screen with the
+sound off (`segmap.ONSCREEN`).
 Each is its own switch under its heading. Reading a tag off its heading alone was the bug.
+
+**And a leaf can be a different thing from its heading** (live-caught 2026-12-27; user, of
+Drive's debug reel: "it said 'sex scene' while the 2 men were talking in a restaurant"). The
+free list names headings and gives a leaf only as a number. VidAngel's Sex heading has six
+leaves, and leaf 25 is a gesture, not a scene: MEASURED by looking at the frames of the two
+films that carry it (Drive 21:06, a man answers a price with a raised middle finger, one
+second of a restaurant conversation; Pulp Fiction 53:36, a man alone at a mirror on the words
+"go home, jerk off"). Read as a sex scene it was captioned "A sex scene", described to the
+summary model as one, and muted for eight seconds of plot, because a sex scene's sound always
+goes.
+- `vidangel.gesture(tag)` knows the leaf. Its black screen is never merged into a scene of
+  its heading, is labelled `vidangel.GESTURE_LABEL` ("Crude gesture": OURS, not a heading),
+  reads "A crude gesture", keeps its sound while somebody speaks like any scene that is not a
+  sex scene, and is its own row on the film's page ("Sex, crude gesture", key `gesture:Sex`).
+  The heading stays on the moment (`vidangel.heading`).
+- **A caption never says more than the filing proves.** A word heading's tag that takes the
+  picture read "Profanity on screen"; Drive's one (31:18) is a spoken line VidAngel removes
+  with its shot, nothing written. It reads "Profanity" and its row "Profanity, black screen".
+- Before wording an unfamiliar leaf, LOOK at it in two films: the scan's `proxy.mp4` at the
+  tag's slot plus the fit's offset. A black screen is the tag's whole six-second slot, so what
+  it covers is mostly the film either side of the thing itself.
 
 It is a sibling to **Visionary** (`~/topaz-overnight-pipeline`) and deliberately reuses its Dolby
 Vision, HEVC and FTP code. Read `PLAN.md` for phases and open questions. The design spec and all

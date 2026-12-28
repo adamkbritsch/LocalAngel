@@ -89,7 +89,7 @@ CATEGORY_WORDS = {
     "violence": "graphic violence",
     "sexual": "a sex scene",
     "language": "language",
-    "onscreen": "language on screen",
+    "onscreen": "language",
 }
 
 # VidAngel's own headings, in a viewer's words. A moment made from VidAngel's list carries the
@@ -99,18 +99,25 @@ CATEGORY_WORDS = {
 # more than the evidence supports, so each heading says exactly what VidAngel filed it under.
 VIDANGEL_WORDS = {
     "Sex": "a sex scene",
+    # Not a heading: a tag under Sex whose leaf is a gesture (vidangel.GESTURE_LABEL). It was
+    # "a sex scene" over two men talking in a restaurant (live-caught 2026-12-27 on Drive).
+    "Crude gesture": "a crude gesture",
     "Nudity & Immodesty": "nudity",
     "Kissing": "kissing",
     "Graphic Violence": "graphic violence",
     "Non-graphic Violence": "violence",
     "Gore": "gore",
     "Medical & Body Process": "a medical or bodily scene",
-    # Under a word heading, with the picture taken (segmap.ONSCREEN): written, or a gesture.
-    "Profanity": "profanity on screen",
-    "Blasphemy": "blasphemy on screen",
-    "Racial & Bigoted Slurs": "a slur on screen",
-    "Sexual Reference": "a sexual reference on screen",
-    "Childish Language": "crude language on screen",
+    # Under a word heading, with the picture taken (segmap.ONSCREEN). These read "... on
+    # screen" until 2026-12-27, which claimed a written word. MEASURED on Drive's one (31:18):
+    # nothing is written and nobody gestures; a man says one line that is profanity from end
+    # to end and VidAngel removes the line with its shot. So the heading alone: true of a
+    # word on a wall, a gesture and a line taken whole.
+    "Profanity": "profanity",
+    "Blasphemy": "blasphemy",
+    "Racial & Bigoted Slurs": "a slur",
+    "Sexual Reference": "a sexual reference",
+    "Childish Language": "crude language",
 }
 
 # Detector labels in the words a viewer would use, ranked by how much they reveal. The rank is what
