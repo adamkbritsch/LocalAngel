@@ -345,6 +345,9 @@ dropped sentence leaves the reason alone and a line in the report.
 - **At PG, blood on a thing is not an injury** (the same reading: "Two men show injured soaps
   to a third", "holds an injured object", "an injured stick"). "Bloody" becomes "injured"
   only before a person or a part of one; a thing just loses the word.
+- **"Away" is where somebody looks, nothing else.** "Off-camera" became "away" wherever it
+  stood, so Drive read "A man points a gun at someone away." Only after a looking word now;
+  anywhere else the camera word just goes. `WORDING` 9.
 - **Read an edition's lines, all of them, after a wording change** (`pulp_lines.py`-style: the
   map, the scan folder and the render's `describe.json` rebuild every line in film order).
   Both faults above passed every suite and the three-tier reading of one scene.

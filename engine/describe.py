@@ -80,7 +80,8 @@ MANIFEST_SCHEMA = 1
 # 7: a line cut to fit its time keeps the clause that names the violence.
 # 8: a cut never ends on a clause that lost its verb or a verb that lost its thing, and at PG
 #    blood on a thing is not an injury.
-WORDING = 8
+# 9: somebody out of the picture is not "away" ("points a gun at someone away").
+WORDING = 9
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the
@@ -420,6 +421,11 @@ _ASSISTANT = re.compile(r"^\s*(?:assistant|answer)\s*:\s*", re.IGNORECASE)
 _IN_FRAMES = re.compile(r",?\s+in\s+(?:these\s+(?:frames|images|pictures)|this\s+(?:frame|image))\b",
                         re.IGNORECASE)
 _OFF_CAMERA = re.compile(r"\boff[- ]?(?:camera|screen)\b", re.IGNORECASE)
+# "Away" is where somebody LOOKS. Anybody else who is out of the picture is simply there:
+# MEASURED 2026-12-28 reading Drive's lines, "A man points a gun at someone away."
+_LOOKS_OFF = re.compile(r"\b(look(?:s|ing)?|glanc(?:es|ing)|gaz(?:es|ing)|star(?:es|ing)|"
+                        r"turn(?:s|ing)?|fac(?:es|ing))\s+off[- ]?(?:camera|screen)\b",
+                        re.IGNORECASE)
 _AT_CAMERA = re.compile(r"\b(?:toward|towards|at|into|to)\s+the\s+camera\b", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _WORD = re.compile(r"[a-z']+")
@@ -819,7 +825,10 @@ def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
     cut_off = _unfinished(line)
     for lead in (_MEDIUM, _STAGE, _FILLER):
         line = lead.sub("", line, 1).strip(" ,:;-")
-    line = _AT_CAMERA.sub("ahead", _OFF_CAMERA.sub("away", _IN_FRAMES.sub("", line)))
+    line = _LOOKS_OFF.sub(lambda m: m.group(1) + " away", _IN_FRAMES.sub("", line))
+    line = _AT_CAMERA.sub("ahead", re.sub(r"\s+(?=[,.;])", "", _OFF_CAMERA.sub("", line)))
+    line = re.sub(r"\s{2,}", " ", line).strip(" ,;:-")
+    line = line[:1].upper() + line[1:]
     g = grade(tier) if tier else LITERAL
     if g == SOFT:
         line = soften(line)

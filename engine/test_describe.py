@@ -1049,7 +1049,7 @@ class ViolenceTests(unittest.TestCase):
                                         tier="PG-13"), ("A man hangs a picture frame on a wall.", ""))
 
     def test_answers_screened_the_old_way_are_not_reused(self):
-        self.assertGreaterEqual(describe.WORDING, 8)
+        self.assertGreaterEqual(describe.WORDING, 9)
 
     def test_a_line_cut_to_fit_keeps_the_clause_that_names_the_violence(self):
         """MEASURED 2026-12-28 on Drive's motel scene at PG: "A man enters a room, then attacks
@@ -1121,6 +1121,17 @@ class ViolenceTests(unittest.TestCase):
                          ("A man with an injured face looks ahead.", ""))
         self.assertEqual(describe.clean("A man holds a camera in a car.", self.V, tier="PG"),
                          ("A man holds a camera in a car.", ""))
+        # Somebody who is out of the picture is not "away": MEASURED 2026-12-28 reading
+        # Drive's lines, "A man points a gun at someone away."
+        self.assertEqual(describe.clean("A man points a gun at someone off-screen.", self.V,
+                                        tier="PG-13"), ("A man points a gun at someone.", ""))
+        self.assertEqual(describe.clean("A woman sits on a bed, speaking to someone "
+                                        "off-screen.", self.V, tier="PG"),
+                         ("A woman sits on a bed, speaking to someone.", ""))
+        self.assertEqual(describe.clean("A man glances off camera, then sits.", self.V,
+                                        tier="PG"), ("A man glances away, then sits.", ""))
+        self.assertEqual(describe.clean("Off-screen, a man shouts at a woman.", self.V,
+                                        tier="PG"), ("A man shouts at a woman.", ""))
 
     def test_a_cut_never_ends_inside_a_phrase(self):
         """MEASURED on Drive: "...in a parking garage" cut to fit read "...in a parking."."""
