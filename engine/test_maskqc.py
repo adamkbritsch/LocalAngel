@@ -555,6 +555,91 @@ class SourceWitnessTests(unittest.TestCase):
         self.assertFalse(v["ok"])
         self.assertIn("outside its scene", v["failures"][0])
 
+    # -- the whole frame settles what one pixel cannot -----------------------------------------
+
+    LIT = bytes(bytearray([36, 40, 20, 90, 12, 60, 33, 8] * 32))          # a dark shot, lit
+    BLACK = bytes(bytearray([0] * 256))
+
+    def grain(self, frame, by=1):
+        """The same picture after a re-encode: every sample a code off."""
+        return bytes(bytearray(min(255, v + by) for v in bytearray(frame)))
+
+    def drive_94590(self):
+        """Live-caught 2026-12-28 on the Ally, Drive at G: the frame before a scene reads
+        Y=70 at the centre in the edition and Y=79 in the source. One pixel of a dark,
+        grainy frame, nine codes apart after the re-encode; the frame is the film's own
+        (0.19 from the source's, 2.0 from either neighbour, measured)."""
+        r = self.readings([(self.before, (70, 511, 512))])
+        marked = maskqc.with_source(self.probes, r,
+                                    {maskqc.probe_key(self.before): (79, 513, 510)})
+        return r, marked
+
+    def test_one_pixel_nine_codes_from_its_source_is_not_settled_by_the_pixel(self):
+        r, marked = self.drive_94590()
+        self.assertFalse(maskqc.judge(marked, r)["ok"])
+        self.assertEqual(maskqc.wants_picture(marked),
+                         [p for p in marked if maskqc.probe_key(p) == maskqc.probe_key(self.before)])
+
+    def test_the_films_own_frame_is_counted_and_not_failed(self):
+        r, marked = self.drive_94590()
+        frame = int(self.before["frame"])
+        shown = maskqc.with_picture(marked, {frame: (self.grain(self.LIT), self.LIT)})
+        v = maskqc.judge(shown, r)
+        self.assertTrue(v["ok"], v["verdict"])
+        self.assertEqual(v["film_frames"], 1)
+        self.assertEqual(v["dark_in_source"], 0)
+        self.assertIn("the film's own frame", v["verdict"])
+
+    def test_a_black_frame_over_a_lit_one_still_fails(self):
+        r, marked = self.drive_94590()
+        frame = int(self.before["frame"])
+        v = maskqc.judge(maskqc.with_picture(marked, {frame: (self.BLACK, self.LIT)}), r)
+        self.assertFalse(v["ok"])
+        self.assertIn("outside its scene", v["failures"][0])
+
+    def test_another_picture_or_no_picture_settles_nothing(self):
+        r, marked = self.drive_94590()
+        frame = int(self.before["frame"])
+        other = bytes(bytearray(reversed(bytearray(self.LIT))))
+        for pictures in ({frame: (other, self.LIT)}, {frame: (None, self.LIT)},
+                         {frame: (self.LIT, None)}, {frame: (self.LIT[:100], self.LIT)}, {}, None):
+            self.assertFalse(maskqc.judge(maskqc.with_picture(marked, pictures), r)["ok"])
+
+    def test_same_picture_is_the_edge_gates_own_measure(self):
+        self.assertTrue(maskqc.same_picture(self.LIT, self.LIT))
+        self.assertTrue(maskqc.same_picture(self.grain(self.LIT), self.LIT))
+        self.assertFalse(maskqc.same_picture(self.grain(self.LIT, 3), self.LIT))
+        self.assertFalse(maskqc.same_picture(self.BLACK, self.LIT))
+        # a frame that is black in the film cannot be told from a painted one, by this or by eye
+        self.assertTrue(maskqc.same_picture(self.BLACK, self.BLACK))
+
+    def test_only_a_row_the_source_was_read_for_and_did_not_settle_is_asked_about(self):
+        r = self.readings([(self.before, (72, 511, 512))])
+        settled = maskqc.with_source(self.probes, r, {maskqc.probe_key(self.before): (72, 511, 511)})
+        self.assertEqual(maskqc.wants_picture(settled), [])
+        unread = maskqc.with_source(self.probes, r, {})
+        self.assertEqual(maskqc.wants_picture(unread), [],
+                         "a source that could not be read settles nothing, as before")
+        self.assertEqual(maskqc.wants_picture(self.probes), [])
+
+    def test_the_pictures_are_read_once_a_frame_from_both_files(self):
+        r, marked = self.drive_94590()
+        frame = int(self.before["frame"])
+        asked = []
+
+        def read(path, n, count, rate, ffmpeg, timeout):
+            asked.append((path, n, count))
+            return [self.LIT] if path == "source.mkv" else [self.grain(self.LIT)]
+
+        rows = maskqc.wants_picture(marked)
+        got = maskqc.read_pictures("edition.mkv", "source.mkv", rows + rows, RATE, read=read)
+        self.assertEqual(sorted(asked), [("edition.mkv", frame, 1), ("source.mkv", frame, 1)])
+        self.assertEqual(got, {frame: (self.grain(self.LIT), self.LIT)})
+        # a decode that gave nothing gives no picture, and nothing is settled by it
+        got = maskqc.read_pictures("edition.mkv", "source.mkv", rows, RATE,
+                                   read=lambda *a: [])
+        self.assertEqual(got, {frame: (None, None)})
+
     def test_a_black_screen_one_frame_long_over_a_lit_frame_fails_and_says_what_the_source_reads(self):
         r = self.readings([(self.before, (64, 512, 512))])
         marked = maskqc.with_source(self.probes, r, {maskqc.probe_key(self.before): (500, 480, 530)})

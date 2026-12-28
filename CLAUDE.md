@@ -648,6 +648,17 @@ frames and 421 mutes in 32 minutes, nothing wrong.
   holds the frame before and the frame after EVERY black screen against the source's own
   frame and the black frame next to each to black, and `muteqc` listens to every mute on the
   speakers it was meant for.
+- **A gate's doubt about one pixel is settled by the whole frame, never by moving the
+  pixel's line** (live-caught 2026-12-28 on the Ally: Drive at G was refused after 35 minutes
+  because the centre pixel of the frame before a scene read Y=70 in the edition and Y=79 in
+  the source). The edition was right: read whole, that frame was 0.19 from the source's own
+  and the black began on the next frame. It was the third refusal of the kind and the first
+  two had each been answered by widening a tolerance; grain moves a dark pixel further than
+  a painted frame is from a dim one. `maskqc` now puts a row the source's pixel does not
+  settle to the picture (`wants_picture`, `read_pictures`, `PICTURE_MATCH`, the edge gate's
+  own reader and measure). A black screen that really spilled still fails: it is as far from
+  the source as the source is bright. Before changing a gate's number, READ THE FRAMES
+  (`edgeqc._read` on both files, a few frames either side).
 - **Refuse Dolby Vision Profile 5 sources.** A P5 base layer is in IPTPQc2, so a YUV triple that
   means black in BT.2020 is NOT black in P5. The mask would be the wrong colour. Detect and decline.
 - **Never use `-dolbyvision 1` on ffmpeg's libx265 wrapper.** MEASURED: it misaligns the RPU by

@@ -77,6 +77,7 @@ import subprocess
 
 import bodymask
 import cutlist
+import edgeqc
 import masks
 import shots as shots_mod
 import timing
@@ -759,6 +760,69 @@ def same_as_source(reading, source_reading, tolerance=TOLERANCE, depth=10, match
         return False
 
 
+# THE WHOLE FRAME SETTLES WHAT ONE PIXEL CANNOT (live-caught 2026-12-28 on the Ally, Drive at
+# G, frame 94590, the frame before a scene). The edition read Y=70 at the centre and the
+# source Y=79: one pixel of a dark, grainy frame, nine codes apart after the re-encode, so the
+# source was "not black", the two were "not the same", and a correct edition was refused after
+# 35 minutes as a black screen that had spilled a frame. It had not: read whole, small and
+# grey, the edition's frame was 0.19 from the source's own and 2.0 from either neighbour, and
+# the black began on the next frame exactly. This is the third refusal of the kind (72
+# against 73 on 2026-12-27, the two frames before that), and each was answered by moving a
+# one-pixel line a few codes. A line cannot be right: film grain moves a dark pixel by more
+# than a painted frame differs from a dim one.
+#
+# So a row the pixel does not settle is put to the picture: the same frame of both files, read
+# the way the edge gate reads (edgeqc: 160x90, grey), and the row is the film's own frame when
+# the two are one picture (PICTURE_MATCH). MEASURED on Drive: the film's own frames are 0.11
+# to 0.30 apart after a re-encode, the frame next door 1.6 to 2.0, a black frame over that
+# shot 36. A black screen that spilled is as far from the source as the source is bright, so
+# it still fails unless the film's frame is itself black, which is the one case nobody could
+# tell either. A frame that cannot be read settles nothing.
+PICTURE_MATCH = 1.0
+PICTURE_TIMEOUT = 120
+
+
+def same_picture(edition_frame, source_frame, match=PICTURE_MATCH):
+    """PURE. Are these two small grey frames one picture (edgeqc.difference)?"""
+    d = edgeqc.difference(edition_frame, source_frame)
+    return d is not None and d <= match
+
+
+def wants_picture(probes):
+    """PURE. The rows the source's PIXEL was read for and did not settle. A row whose source
+    could not be read is not one: that still fails as it always did."""
+    return [p for p in probes or []
+            if "dark_in_source" in p and not p.get("dark_in_source")
+            and p.get("source_reading") is not None]
+
+
+def with_picture(probes, pictures, match=PICTURE_MATCH):
+    """PURE. Copies of `probes`; a row `wants_picture` picks carries `film_frame` when the
+    edition's frame and the source's are one picture. `pictures` is {frame: (edition's,
+    source's)} as read_pictures gives it."""
+    asked = set(id(p) for p in wants_picture(probes))
+    out = []
+    for p in probes or []:
+        if id(p) in asked:
+            pair = (pictures or {}).get(int(p["frame"])) or (None, None)
+            p = dict(p)
+            p["film_frame"] = len(pair) == 2 and same_picture(pair[0], pair[1], match)
+        out.append(p)
+    return out
+
+
+def read_pictures(path, source, rows, rate, ffmpeg=FFMPEG, read=None, timeout=PICTURE_TIMEOUT):
+    """{frame: (the edition's frame, the source's)} for the frames `rows` sit on, each read
+    once from both files, small and grey. None where a decode gave nothing."""
+    read = read or edgeqc._read
+    out = {}
+    for n in sorted(set(int(p["frame"]) for p in rows or [])):
+        mine = read(path, n, 1, rate, ffmpeg, timeout)
+        theirs = read(source, n, 1, rate, ffmpeg, timeout)
+        out[n] = (mine[0] if mine else None, theirs[0] if theirs else None)
+    return out
+
+
 def wants_source(probes, readings, tolerance=TOLERANCE, depth=10):
     """PURE. The rows only the source can settle: a point where nothing was approved that the
     edition reads black. Everything else is judged from the edition alone."""
@@ -812,6 +876,10 @@ def judge(probes, readings, tolerance=TOLERANCE, depth=10):
         really are the only ones left.
       - an empty plan fails. Nothing verified is not a pass.
 
+    AND A ROW THE SOURCE'S PIXEL DID NOT SETTLE IS PUT TO THE WHOLE FRAME (PICTURE_MATCH above):
+    `check` reads that frame from both files and a row whose frame is the source's own arrives
+    with `film_frame` set and is counted, not failed.
+
     A FIFTH OUTCOME IS NOT A FAILURE: a row `sample_plan` marked `undecided` — its pixel within
     `EDGE_SLACK_PX` of an approved painted edge — is read, counted in `report["undecided"]` and left
     unjudged. INCIDENT (regression, found 2026-09-24): those rows used to be asserted as
@@ -825,7 +893,7 @@ def judge(probes, readings, tolerance=TOLERANCE, depth=10):
     sentence is the one naming the real defect."""
     report = {"ok": True, "probes": len(probes or []), "read": 0, "controls": 0,
               "moments": {}, "failures": [], "whole_frame_blackout": False, "verdict": "",
-              "undecided": 0, "controls_witness": 0, "dark_in_source": 0}
+              "undecided": 0, "controls_witness": 0, "dark_in_source": 0, "film_frames": 0}
     if not probes:
         report["ok"] = False
         report["verdict"] = ("mask QC: no probes were planned, so nothing was verified — an "
@@ -872,6 +940,11 @@ def judge(probes, readings, tolerance=TOLERANCE, depth=10):
             # values (with_source). Counted, not failed, and not pressed into service as a
             # witness that the picture was left open either.
             report["dark_in_source"] += 1
+            continue
+        if black and not p.get("expect_masked") and p.get("film_frame"):
+            # A dark point of a frame that is, read whole, the source's own frame
+            # (with_picture). Counted, not failed, and no witness either.
+            report["film_frames"] += 1
             continue
         if is_control and not p.get("expect_masked"):
             controls_read += 1
@@ -932,6 +1005,10 @@ def judge(probes, readings, tolerance=TOLERANCE, depth=10):
             report["verdict"] += (" (%d point(s) outside a scene read black because the film "
                                   "itself is black there: the source reads the same)"
                                   % report["dark_in_source"])
+        if report["film_frames"]:
+            report["verdict"] += (" (%d point(s) outside a scene read black on a dark frame "
+                                  "that is the film's own frame: read whole, it is the source's)"
+                                  % report["film_frames"])
     else:
         report["verdict"] = ("mask QC failed: %d of %d probe(s) disagree with the approved mask "
                             "across %d of %d moment(s) — %s"
@@ -1149,6 +1226,10 @@ def check(path, sm, tracks=None, per_moment=DEFAULT_PER_MOMENT, limit=DEFAULT_MA
                                  read_probes(source, ask, active, width, height, ffmpeg, depth),
                                  tolerance, depth)
             report["source_asked"] = len(ask)
+            unsettled = wants_picture(probes)
+            if unsettled:
+                probes = with_picture(probes, read_pictures(path, source, unsettled, rate, ffmpeg))
+                report["picture_asked"] = len(unsettled)
     verdict = judge(probes, readings, tolerance, depth)
     report["judge"] = verdict
     report["ok"] = bool(bok and verdict["ok"])
