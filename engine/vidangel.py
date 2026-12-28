@@ -81,6 +81,19 @@ UNMAPPED = "unmapped"  # leaves under no root at all: the anonymous-tree gap (Ba
 
 # ---- PURE --------------------------------------------------------------------------------------------
 
+def rating_of(work):
+    """PURE. The film's own rating as VidAngel's record gives it ("R", "PG-13"), or None. The
+    record names it two ways: a search result has `mpaa_rating`, a title fetched by its
+    address has `rating` (Drive: rating "R", mpaa_rating null)."""
+    if not isinstance(work, dict):
+        return None
+    for k in ("mpaa_rating", "rating"):
+        v = work.get(k)
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    return None
+
+
 def normalize_title(title):
     """PURE. Lowercase, drop leading articles, strip 4-digit years and all punctuation.
     'The Drive (2011)' and 'drive' are the same film as far as matching is concerned."""

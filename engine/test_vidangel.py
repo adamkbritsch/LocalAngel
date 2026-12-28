@@ -468,5 +468,19 @@ class FetchTests(unittest.TestCase):
         return fake, None
 
 
+
+class RatingTests(unittest.TestCase):
+    def test_the_record_names_the_rating_two_ways(self):
+        """A search result has mpaa_rating; a title fetched by its address has rating (Drive:
+        rating "R", mpaa_rating null)."""
+        self.assertEqual(vidangel.rating_of({"rating": "R", "mpaa_rating": None}), "R")
+        self.assertEqual(vidangel.rating_of({"rating": None, "mpaa_rating": "PG-13"}), "PG-13")
+        self.assertEqual(vidangel.rating_of({"rating": "PG", "mpaa_rating": " R "}), "R")
+
+    def test_nothing_named_is_none(self):
+        for work in (None, {}, {"rating": ""}, {"rating": 7}, "R", []):
+            self.assertIsNone(vidangel.rating_of(work))
+
+
 if __name__ == "__main__":
     unittest.main()

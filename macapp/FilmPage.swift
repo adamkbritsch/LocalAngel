@@ -10,7 +10,8 @@ import SwiftUI
 // switch per kind of thing ("fuck, 31 times"; "Graphic Violence, 18 scenes"); and a kind opens to
 // every single entry with its own switch. Nothing is asked about HOW a filtered thing is treated,
 // because that is not a preference: a word is silenced where it is said, and a scene is a black
-// screen for its length (its sound kept while someone speaks, muted otherwise).
+// screen for its length (a sex scene always muted, PG-13-level violence never; anything else
+// keeps its sound while someone speaks: engine/dialogue.py).
 //
 // Start saves the switches as they stand and switches the pipeline on, in one press
 // (engine: start_film). From then on the page shows the work instead of the button, until the

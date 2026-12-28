@@ -18,6 +18,23 @@ which one is not a setting. It is read, per moment, from the film's own subtitle
                                                        stay — muting would lose dialogue
     nobody speaks                                   -> BLACK + MUTED  nothing said is lost
 
+WHAT THE SCENE IS COMES FIRST (user-dictated later the same day: "sex scenes should have sound
+muted, and graphic violence that's pg-13 level violence and below should not be muted"):
+
+    a sex scene                                     -> BLACK + MUTED  always, whoever speaks
+    violence at PG-13 level or below                -> BLACK          always: its sound is not
+                                                       what the filter is for
+    everything else (nudity, a kiss, violence above
+    PG-13, a medical scene)                         -> read off what is said, as above
+
+"PG-13 level or below" is read from what there is to read it from: the film's own rating (a
+film rated PG-13 or lower has no violence above it) and VidAngel's heading (Non-graphic Violence
+is below the line in any film). VidAngel's list names headings and nothing finer, so Graphic
+Violence and Gore in an R-rated film are taken as above the line.
+
+What is said is not lost with the sound: the film's own captions are shown on every black
+screen (spoken.py).
+
 Everything here is PURE and total."""
 import re
 
@@ -130,10 +147,39 @@ def reading(lo_s, hi_s, category, cues, words):
 
 SOUND_ON, SOUND_OFF = "blackout", "blackout+mute"
 
+# VidAngel's heading for a sex scene (its own shelf has Sex, Nudity & Immodesty and Kissing; a
+# bare body or a kiss is not a sex scene), and the detector's own category for one.
+SEX_LABELS = ("Sex",)
+SEX_CATEGORY = "sexual"
+# Violence VidAngel itself files below graphic.
+MILD_VIOLENCE_LABELS = ("Non-graphic Violence",)
+# A film rated one of these has no violence above PG-13 level in it: that is what the rating
+# says. Anything else (R, NC-17, TV-MA, NR, unrated, unknown) may.
+MILD_RATINGS = ("G", "PG", "PG-13", "TV-Y", "TV-Y7", "TV-G", "TV-PG", "TV-14", "Approved")
 
-def method(read):
+
+def sex_scene(moment):
+    """PURE. Is this picture moment a sex scene?"""
+    return isinstance(moment, dict) and (moment.get("category") == SEX_CATEGORY
+                                         or moment.get("label") in SEX_LABELS)
+
+
+def mild_violence(moment, rating=None):
+    """PURE. Is this violence at PG-13 level or below? `rating` is the film's own."""
+    if not isinstance(moment, dict) or moment.get("category") != "violence":
+        return False
+    return moment.get("label") in MILD_VIOLENCE_LABELS \
+        or str(rating or "").strip().upper() in [r.upper() for r in MILD_RATINGS]
+
+
+def method(read, moment=None, rating=None):
     """PURE. "blackout" (black screen, sound kept) or "blackout+mute" (black screen, every
-    speaker silenced) for a reading."""
+    speaker silenced). What the scene IS decides first (`moment`, and the film's `rating`);
+    where that says nothing, what is said during it does (`read`)."""
+    if sex_scene(moment):
+        return SOUND_OFF
+    if mild_violence(moment, rating):
+        return SOUND_ON
     if not isinstance(read, dict):
         return SOUND_OFF
     if read.get("sexual_sounds"):
@@ -141,8 +187,15 @@ def method(read):
     return SOUND_ON if int(read.get("speech_words") or 0) >= MIN_SPEECH_WORDS else SOUND_OFF
 
 
-def why(read):
+def why(read, moment=None, rating=None):
     """PURE. One plain sentence for the card: what was decided and what it was read from."""
+    if sex_scene(moment):
+        return "Black screen, muted: a sex scene's sound always goes."
+    if mild_violence(moment, rating):
+        if moment.get("label") in MILD_VIOLENCE_LABELS:
+            return "Black screen, sound kept: VidAngel files this as non-graphic violence."
+        return ("Black screen, sound kept: the film is rated %s, so its violence is at PG-13 "
+                "level or below." % str(rating).strip())
     if not isinstance(read, dict):
         return "Black screen, muted: nothing is said during it."
     if read.get("sexual_sounds"):
@@ -154,9 +207,10 @@ def why(read):
     return "Black screen, muted: nobody speaks during it."
 
 
-def annotate(moments, rate, cues, words):
+def annotate(moments, rate, cues, words, rating=None):
     """Mutates. Every PICTURE moment learns what is said during it (`dialogue`) and opens
-    suggesting the treatment that follows from it. Language moments are untouched, and so is a
+    suggesting the treatment that follows from what it is and from that (`rating` is the
+    film's own, vidangel.rating_of). Language moments are untouched, and so is a
     moment that already opens as "does not count" (a dismissal is not a treatment). Returns
     {"blackout": n, "blackout+mute": n}."""
     import timing
@@ -172,8 +226,8 @@ def annotate(moments, rate, cues, words):
         if lo is None or hi is None:
             continue
         read = reading(lo, hi, m.get("category"), cues, words)
-        how = method(read)
-        m["dialogue"] = dict(read, method=how, why=why(read))
+        how = method(read, m, rating)
+        m["dialogue"] = dict(read, method=how, why=why(read, m, rating))
         if m.get("category") == "onscreen":
             # A word SHOWN on screen (segmap.ONSCREEN): what is said over it is the tag itself,
             # so it opens black with the sound off whoever speaks. The reading is still kept.

@@ -299,6 +299,9 @@ def open_join(sm, source, events, fetch=None, cache_dir=None, refresh=False, fet
     info.update({
         "matched": True,
         "work_id": timeline.get("work_id"),
+        # The film's own rating: what decides whether its violence keeps its sound behind a
+        # black screen (dialogue.mild_violence).
+        "rating": vidangel.rating_of(timeline.get("work")),
         "match_score": timeline.get("match_score"),
         "match_reason": timeline.get("match_reason"),
         # THE VERSION CHECK (2026-12-27). 'fits' | 'different_cut' | 'no_match' | 'unverified'.

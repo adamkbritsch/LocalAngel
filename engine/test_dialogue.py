@@ -88,7 +88,83 @@ class ReadingTests(unittest.TestCase):
         self.assertIn("muted", dialogue.why(None))
 
 
+class SceneKindTests(unittest.TestCase):
+    """User-dictated 2026-12-27: "sex scenes should have sound muted, and graphic violence
+    that's pg-13 level violence and below should not be muted"."""
+
+    SPEECH = {"speech_words": 40, "sexual_sounds": [], "source": "subtitles"}
+    SILENT = {"speech_words": 0, "sexual_sounds": [], "source": None}
+    SEX = {"category": "nudity", "label": "Sex"}
+    NUDITY = {"category": "nudity", "label": "Nudity & Immodesty"}
+    KISS = {"category": "nudity", "label": "Kissing"}
+    GRAPHIC = {"category": "violence", "label": "Graphic Violence"}
+    MILD = {"category": "violence", "label": "Non-graphic Violence"}
+    GORE = {"category": "violence", "label": "Gore"}
+
+    def test_a_sex_scene_is_muted_whoever_speaks(self):
+        self.assertEqual(dialogue.method(self.SPEECH, self.SEX, "R"), "blackout+mute")
+        self.assertEqual(dialogue.method(self.SILENT, self.SEX, "PG-13"), "blackout+mute")
+        self.assertEqual(dialogue.method(self.SPEECH, {"category": "sexual"}), "blackout+mute")
+        self.assertIn("sex scene", dialogue.why(self.SPEECH, self.SEX, "R"))
+
+    def test_a_bare_body_or_a_kiss_is_not_a_sex_scene(self):
+        for m in (self.NUDITY, self.KISS):
+            self.assertFalse(dialogue.sex_scene(m))
+            self.assertEqual(dialogue.method(self.SPEECH, m, "R"), "blackout")
+            self.assertEqual(dialogue.method(self.SILENT, m, "R"), "blackout+mute")
+
+    def test_violence_in_a_film_rated_pg13_or_below_keeps_its_sound(self):
+        for rating in ("PG-13", "PG", "G", "TV-14", "pg-13", " PG-13 "):
+            for m in (self.GRAPHIC, self.GORE, self.MILD):
+                self.assertEqual(dialogue.method(self.SILENT, m, rating), "blackout", (rating, m))
+        self.assertIn("rated PG-13", dialogue.why(self.SILENT, self.GRAPHIC, "PG-13"))
+
+    def test_non_graphic_violence_keeps_its_sound_in_any_film(self):
+        for rating in ("R", "NC-17", "TV-MA", "NR", None, ""):
+            self.assertEqual(dialogue.method(self.SILENT, self.MILD, rating), "blackout")
+        self.assertIn("non-graphic", dialogue.why(self.SILENT, self.MILD, "R"))
+
+    def test_graphic_violence_above_pg13_is_read_off_what_is_said_as_before(self):
+        for rating in ("R", "NC-17", "TV-MA", "NR", None, "", "Unrated"):
+            for m in (self.GRAPHIC, self.GORE):
+                self.assertEqual(dialogue.method(self.SILENT, m, rating), "blackout+mute")
+                self.assertEqual(dialogue.method(self.SPEECH, m, rating), "blackout")
+
+    def test_a_pained_moan_does_not_mute_violence_below_the_line(self):
+        read = dict(self.SILENT, sexual_sounds=["man moaning"])
+        self.assertEqual(dialogue.method(read, self.MILD, "R"), "blackout")
+        self.assertEqual(dialogue.method(read, self.GRAPHIC, "PG-13"), "blackout")
+        self.assertEqual(dialogue.method(read, self.GRAPHIC, "R"), "blackout+mute")
+
+    def test_the_rating_says_nothing_about_a_scene_that_is_not_violence(self):
+        self.assertFalse(dialogue.mild_violence(self.NUDITY, "PG"))
+        self.assertFalse(dialogue.mild_violence(None, "PG"))
+        self.assertEqual(dialogue.method(self.SILENT, self.NUDITY, "PG"), "blackout+mute")
+
+    def test_with_no_moment_the_reading_decides_as_it_always_did(self):
+        self.assertEqual(dialogue.method(self.SPEECH), "blackout")
+        self.assertEqual(dialogue.method(self.SILENT), "blackout+mute")
+        self.assertEqual(dialogue.method(None), "blackout+mute")
+
+
 class AnnotateTests(unittest.TestCase):
+    def test_what_the_scene_is_decides_before_what_is_said(self):
+        talk = [_cue(105, 109, "Nobody move. This is a robbery.")]
+        ms = [{"category": "nudity", "label": "Sex", "start_frame": 2400, "end_frame": 3100},
+              {"category": "violence", "label": "Graphic Violence", "start_frame": 24000,
+               "end_frame": 24500},
+              {"category": "violence", "label": "Non-graphic Violence", "start_frame": 48000,
+               "end_frame": 48500}]
+        st = dialogue.annotate(ms, RATE, talk, [], rating="R")
+        self.assertEqual([m["suggested_decision"] for m in ms],
+                         ["blackout+mute", "blackout+mute", "blackout"])
+        self.assertEqual(st, {"blackout": 1, "blackout+mute": 2})
+        self.assertEqual(ms[0]["dialogue"]["speech_words"], 6)      # the reading is still kept
+        ms = [dict(m) for m in ms]
+        dialogue.annotate(ms, RATE, talk, [], rating="PG-13")
+        self.assertEqual([m["suggested_decision"] for m in ms],
+                         ["blackout+mute", "blackout", "blackout"])
+
     def test_picture_moments_open_with_the_treatment_their_lines_call_for(self):
         ms = [{"category": "violence", "start_frame": 2400, "end_frame": 3100,
                "suggested_decision": "blackout+mute"},

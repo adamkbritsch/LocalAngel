@@ -25,9 +25,10 @@ import vidangel
 
 WORD_ACTIONS = ("mute", "keep")
 # A scene is filtered or kept. HOW it is filtered is not a choice: the screen goes black, and
-# the sound stays where somebody speaks and goes where nobody does or where the sound is itself
-# the content (dialogue.py, user-dictated 2026-12-27). No partial cover, and nothing is skipped:
-# the edition keeps the source's frame count.
+# whether the sound goes too follows from what the scene is (a sex scene: always; violence at
+# PG-13 level or below: never) and otherwise from whether somebody speaks (dialogue.py,
+# user-dictated 2026-12-27). No partial cover, and nothing is skipped: the edition keeps the
+# source's frame count.
 SCENE_ACTIONS = ("filter", "keep")
 ACTIONS = ("mute", "filter", "keep")
 _STRENGTH = {"keep": 0, "mute": 1, "filter": 1}
@@ -373,10 +374,11 @@ def decide(moments, tags, plan, lx, tier):
       a word VidAngel's tags sit on       -> muted or kept, the strongest choice among its tags
       a heard word with no tag            -> the choice for that word, else muted
       a "God bless you" (reverent)        -> kept, unless a VidAngel tag is on it
-      a scene VidAngel marks, filtered    -> a black screen; the sound stays if somebody speaks
-                                             during it and goes if nobody does or the sound is
-                                             the content — what the card already opens with
-                                             (dialogue.annotate)
+      a scene VidAngel marks, filtered    -> a black screen, with or without its sound: what
+                                             the card already opens with (dialogue.annotate:
+                                             a sex scene is muted, violence at PG-13 level or
+                                             below is not, anything else keeps its sound
+                                             while somebody speaks)
       a picture moment with no tag        -> LEFT pending: nobody chose anything for it, so the
                                              film stops at review rather than guess"""
     stats = {"decided": 0, "mute": 0, "blackout": 0, "blackout+mute": 0, "keep": 0, "left": 0}

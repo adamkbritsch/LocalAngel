@@ -147,6 +147,18 @@ class ResidualFramesTests(unittest.TestCase):
         self.assertEqual(vidalign.residual_frames([(100, None)], [(50, 150)]), [])
 
 class OpenJoinTests(unittest.TestCase):
+    def test_the_films_own_rating_rides_on_the_record(self):
+        """What decides whether its violence keeps its sound behind a black screen
+        (dialogue.mild_violence, user-dictated 2026-12-27)."""
+        for work, want in (({"runtime": 6000, "rating": "R"}, "R"),
+                           ({"runtime": 6000, "mpaa_rating": "PG-13"}, "PG-13"),
+                           ({"runtime": 6000}, None)):
+            sm = _sm()
+            timeline = {"tags": [], "work": work, "work_id": 7, "match_score": 0.9,
+                        "match_reason": "slug"}
+            vidalign.open_join(sm, DRIVE_PATH, [], fetch=lambda *a, **k: (timeline, None))
+            self.assertEqual(sm["vidangel"].get("rating"), want)
+
     def test_no_title_is_scan_only(self):
         sm = _sm()
         called = []

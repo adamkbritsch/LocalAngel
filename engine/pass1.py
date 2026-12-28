@@ -1055,11 +1055,12 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     # subtitles first, the transcript where there are none (dialogue.py). Done here, before the
     # cards are shaped, so every card opens with the treatment its lines call for and the plan
     # below only has to say filter or keep.
-    dstats = dialogue.annotate(raws, rate, cues, language["words"])
-    report["dialogue"] = dstats
+    film_rating = (sm.get("vidangel") or {}).get("rating")
+    dstats = dialogue.annotate(raws, rate, cues, language["words"], rating=film_rating)
+    report["dialogue"] = dict(dstats, rating=film_rating)
     if dstats["blackout"] or dstats["blackout+mute"]:
-        _say("picture moments: %d keep their sound (someone speaks), %d are muted too"
-             % (dstats["blackout"], dstats["blackout+mute"]))
+        _say("picture moments: %d keep their sound, %d are muted too (the film is rated %s)"
+             % (dstats["blackout"], dstats["blackout+mute"], film_rating or "nothing VidAngel names"))
     built = []
     for i, m in enumerate(raws):
         # Decisions are left PENDING deliberately: suggested_decision is what the card opens showing,
