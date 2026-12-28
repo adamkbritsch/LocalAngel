@@ -89,7 +89,14 @@ MANIFEST_SCHEMA = 1
 #     read in one black screen is kept across a gap between its spans; a guess at a mood is
 #     not news; "the viewer" is the camera; at G a weapon put to somebody is a threat to
 #     the person ("threatens another man's head").
-WORDING = 14
+# 14: a G edition asks of a violent span what a PG edition asks, and soften() says it softly.
+# 15: at G EVERY span is asked the plain question first, and the gentle one only when the
+#     plain answer cannot be shown (wants_gentle).
+# 16: a cut ends where a phrase ends or the line is not shown (shorten); a gag is called a
+#     gag at every level; at G an attack is not named as where somebody was hurt, held at
+#     gunpoint is a threat, a mouth forced or a posture in a scene filtered for sex is not
+#     shown; a child is never in a sentence with a toilet or a bath.
+WORDING = 16
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the
@@ -405,14 +412,32 @@ def _violence_question(shown, because, most, tier):
 FULL_SENTENCE = " Write a complete sentence with its articles (a, the), never a headline."
 
 
-def question(reasons, frames=1, tier=None, words=None):
+def _asked_about(reasons):
+    """PURE. The reasons a question names: at most two, and never the words for a scene
+    VidAngel marks without a name (they give the model nothing to look for, and "it contains
+    a scene VidAngel marks" invites a guess)."""
+    return [r for r in (reasons or []) if r and r != captions.UNNAMED_WORDS][:2]
+
+
+def question(reasons, frames=1, tier=None, words=None, gentle=False):
     """PURE. What the model is asked about one span. `words` is how many its time on screen
-    can be read in (words_for); MAX_WORDS when it is not said."""
+    can be read in (words_for); MAX_WORDS when it is not said.
+
+    EVERY EDITION'S FIRST QUESTION IS THE PLAIN ONE, G's too (2026-12-28). `gentle` is G's
+    second question ("say it in words fit for a young child ... say only that they kiss or
+    are together"; user-dictated 2026-12-27: "don't say they had sex, say they kissed, lying
+    is okay or revising the statement if the plot is still maintained"), asked ONLY of a
+    span whose plain answer a G edition cannot show (wants_gentle). Until that day it was
+    G's only question for every scene that is not filed as violence. MEASURED on Drive at
+    G, 1:05:11: a hammer attack in a dressing room is filed under Nudity, was asked gently,
+    and read "A man helps another person who is lying on the floor." (plain: "A man attacks
+    another with a hammer in a room.", which soften() makes "A man hurts another in a
+    room."). The model asked to be gentle makes a scene kind; the code asked to be gentle
+    says less of the same scene. A violent span has no gentle question at all
+    (_violence_question), and no other tier has one."""
     shown = ("These are %d frames, in order, from a few seconds of one scene of a film." % frames
              if frames > 1 else "This is a frame from a scene of a film.")
-    # A scene VidAngel marks without a name gives the model nothing to look for, and "it
-    # contains a scene VidAngel marks" invites a guess: it is asked what happens.
-    why = [r for r in (reasons or []) if r and r != captions.UNNAMED_WORDS][:2]
+    why = _asked_about(reasons)
     because = (" The viewer has chosen not to see this scene because it contains %s."
                % " and ".join(why) if why else " The viewer has chosen not to see this scene.")
     most = max(MIN_WORDS, min(MAX_WORDS, int(words or MAX_WORDS)))
@@ -420,7 +445,7 @@ def question(reasons, frames=1, tier=None, words=None):
         return _violence_question(shown, because, most, tier) + FULL_SENTENCE
     ask = (" In one plain sentence of at most %d words, tell the viewer what happens in the "
            "scene so that they can follow the plot: who does what." % most)
-    if soft(tier):
+    if gentle and soft(tier):
         how = (" This is the G-rated version of the film, so say it in words fit for a young "
                "child. If people have sex or are undressed, say only that they kiss or are "
                "together. If someone is hurt, say so without mentioning blood or wounds. If "
@@ -559,7 +584,7 @@ PHRASE_STARTS = frozenset((
     "towards", "against", "next", "to", "of", "for", "inside", "outside", "during", "until",
     "when", "where", "who", "which", "that", "but", "or", "around", "across", "along",
     "beneath", "between", "among", "without", "within", "upon", "because", "causing",
-    "leaving", "holding", "using", "past",
+    "leaving", "holding", "using", "past", "above", "below",
 ))
 
 
@@ -588,7 +613,8 @@ def _says_something(clause, opener=""):
     ws = [w.lower().strip(",;:'\"") for w in clause]
     if not ws:
         return False
-    if len(ws[0]) > 4 and ws[0].endswith(("ing", "ed")):
+    if len(ws[0]) > 4 and ws[0].endswith(("ing", "ed")) and not (
+            len(ws) > 1 and ws[1] in _PEOPLE):          # "as masked figure" is who
         return True
     if opener in _DOING_FIRST and ws[0] not in _OWN_SUBJECT and ws[0] not in _NAMES_FOLLOW:
         return True
@@ -597,9 +623,11 @@ def _says_something(clause, opener=""):
             return True
     if ws[0] in _MANY:
         last = ws[-1]
+        # ("as two people in a car": the last word is a thing's name, 2026-12-28)
         return (len(ws) >= (2 if ws[0] in ("others", "they", "both") else 3)
                 and not last.endswith("s") and last not in _MANY
-                and last not in PHRASE_STARTS)
+                and last not in PHRASE_STARTS
+                and ws[-2] not in _NAMES_FOLLOW and ws[-2] not in _WHERE)
     for i in range(1, len(ws)):
         w = ws[i]
         if (len(w) > 2 and w.endswith("s") and not w.endswith(("ss", "us")) and "'" not in w
@@ -613,25 +641,47 @@ _WHERE = frozenset((
     "with", "in", "on", "at", "near", "by", "beside", "behind", "under", "over", "from", "of",
     "inside", "outside", "next", "to", "around", "across", "along", "against", "between",
     "among", "without", "within", "upon", "beneath", "toward", "towards", "through", "into",
-    "onto", "past"))
+    "onto", "past", "above", "below"))
 
 
-def _only_where(clause):
+def _only_where(clause, reach=0):
     """PURE. These words, a clause without the word that opened it, name somebody and only
     where they are or what they have: "woman with blood on her", "another man in a suit".
     Never True for a clause about more than one (its doing word has no "s" to know it by:
-    "men with guns wait") or one with a word that can be the doing word."""
+    "men with guns wait") or one with a word that can be the doing word.
+    With `reach` (a line that was cut, shorten) the name may be two words long, and a
+    clause about more than one is "only where" when every word after the name follows a
+    word like "in" or "a": "Men in a vehicle", never "men with guns wait"."""
     ws = [w.lower().strip(",;:'\"") for w in clause]
-    if not ws or ws[0] in _MANY:
+    if not ws:
         return False
+    if ws[0] in _MANY:
+        if not reach:
+            return False
+        # "Men in a vehicle", "Two men in a yard"; never "People are in an elevator" or
+        # "Women react with shock", which say something.
+        i = 1 if len(ws) > 1 and ws[1] in _WHERE else (
+            2 if len(ws) > 2 and ws[1] in _SEEN and ws[2] in _WHERE else 0)
+        return bool(i) and all(ws[j] in _WHERE or ws[j] in _NAMES_FOLLOW
+                               or ws[j - 1] in _WHERE or ws[j - 1] in _NAMES_FOLLOW
+                               for j in range(i, len(ws)))
     i = 2 if (ws[0] in _NAMES_FOLLOW or ws[0] in _OWN_SUBJECT) else 1
+    if reach and ws[0] in ("someone", "somebody", "he", "she"):
+        i = 1                   # a name by itself: "Someone is hurt on the floor" has a verb
+    for _ in range(reach):
+        # a name of two words: "A police officer in a car", "A masked man with a gun"
+        if i < len(ws) and ws[i] not in _WHERE and not (
+                len(ws[i]) > 2 and ws[i].endswith("s") and not ws[i].endswith(("ss", "us"))):
+            i += 1
     if i >= len(ws) or ws[i] not in _WHERE:
         return False
     for j in range(i, len(ws)):
         w = ws[j]
         if w in _WHERE or w in _NAMES_FOLLOW:
             continue
-        if w in ("is", "are", "and", "then") or (len(w) > 4 and w.endswith(("ing", "ed"))):
+        if w in ("is", "are", "and", "then") or (
+                len(w) > 4 and w.endswith(("ing", "ed"))
+                and not (reach and ws[j - 1] in _NAMES_FOLLOW)):     # "with a bruised face"
             return False
         if (len(w) > 2 and w.endswith("s") and not w.endswith(("ss", "us")) and "'" not in w
                 and ws[j - 1] not in _NAMES_FOLLOW and ws[j - 1] not in _WHERE):
@@ -656,56 +706,318 @@ def whole_clauses(line):
     return " ".join(words[:k]).rstrip(" ,;:-")
 
 
+# WHERE A CUT MAY STOP (2026-12-28, from reading all 334 lines of Pulp Fiction's G edition and
+# then the last word of every cut line of two films, 896 of them). Until then a cut that fell
+# inside a phrase looked back three words for a word a phrase begins with, and kept whatever
+# it had when it found none: "sits quietly in a dimly lit.", "holds a bloody.", "A police
+# officer comforts.", "A man looks up, seemingly.", "A man in the driver's seat.".
+# Words a thing's name can open on. A doing word right before one held the thing.
+_STARTS_A_THING = DETERMINERS | frozenset(("each",))
+# After a comma these open a new phrase, so the comma before them is a place to stop. Any
+# other word there is the rest of a list ("dark, snowy terrain") or what somebody does after
+# an aside about them ("Two men, one in a robe, stand outside").
+_OPENS_AFTER_COMMA = PHRASE_STARTS | DETERMINERS | frozenset((
+    "one", "he", "she", "they", "someone", "somebody", "two", "three", "both", "others",
+    "each", "it", "there"))
+# Said after a doing word and its thing, of how or where to: the phrase before one is whole.
+_HOW = frozenset(("together", "nearby", "ahead", "aside", "forward", "there", "here", "again",
+                  "apart", "alone", "still", "too", "overhead", "upstairs", "downstairs",
+                  "indoors", "outdoors", "open", "closed", "shut"))
+# These go with the doing word before them ("picks up a gun", "looks up").
+_PARTICLES = frozenset(("up", "down", "out", "off", "away", "back"))
+# After one of these a word in -ed or -ing is how somebody is, not what they are seen doing:
+# "looks surprised", "sits slumped", "lies injured".
+_LINKING = frozenset((
+    "look", "looks", "looking", "appear", "appears", "appearing", "seem", "seems", "seeming",
+    "lie", "lies", "lying", "sit", "sits", "sitting", "stand", "stands", "standing", "remain",
+    "remains", "remaining", "feel", "feels", "feeling", "stay", "stays", "staying", "become",
+    "becomes", "get", "gets", "getting", "kneel", "kneels", "kneeling", "walk", "walks",
+    "walking", "run", "runs", "running", "wait", "waits", "waiting"))
+# Somebody: "a person lying", "another man seated".
+_SEEN = frozenset(("man", "woman", "person", "men", "women", "people", "figure", "officer",
+                   "driver", "guard", "character", "individual", "someone", "somebody",
+                   "boy", "girl", "child", "body", "victim", "waitress", "waiter", "nurse",
+                   "doctor", "sheriff", "soldier", "clerk", "bartender", "passenger",
+                   "patient", "prisoner", "stranger", "gunman", "attacker", "intruder",
+                   "cashier", "customer", "couple", "crowd", "group", "lady", "others"))
+# A name that is whole in one word: nothing cut after it was part of it.
+_WHOLE_NAMES = _SEEN | frozenset(("something", "nothing", "anything", "anyone", "everyone",
+                                  "everything", "him", "her", "them"))
+# Where somebody looks is what such a line says: cut before it, the word says nothing
+# ("A character is injured and looks.", "A man with injuries looks.").
+# ("lie", "lies", "lying" the same: cut before "down" or "together" they read as telling
+# lies: "A man helps another man who is lying.", "A man and woman lie.")
+_LOOKS = frozenset(("look", "looks", "looking", "stare", "stares", "staring", "gaze", "gazes",
+                    "gazing", "glance", "glances", "glancing", "lie", "lies", "lying"))
+# Doing words that are nothing without the "up" or "off" cut from them and its thing:
+# "A woman in a red coat picks." ("drives | down a street" and "walks | up the stairs" are
+# whole without theirs.)
+_PHRASAL = frozenset(w + e for w in (
+    "pick", "put", "take", "pull", "lift", "set", "lay", "throw", "knock", "tie", "beat",
+    "hang", "hand", "give", "bring", "wipe", "clean", "lock", "roll", "zip", "wrap", "pack",
+    "tear", "rip", "kick", "hold", "turn", "switch", "push", "cut", "blow")
+    for e in ("", "s"))
+# Doing words that say nothing without who or what: "A man in a suit confronts.", "A police
+# officer restrains." (cut before "two others", which no "a" or "the" announces). Never a
+# word that names the violence: "A man with a hammer threatens" is why the screen is black.
+# ("Two people embrace", "Two men meet" are whole: of those only what ONE does to another.)
+_NEEDS_SOMEBODY = frozenset(w + e for w in (
+    "confront", "restrain", "comfort", "treat", "grip", "examine", "hold", "use", "take",
+    "put", "make", "show", "give", "wear", "raise", "force", "help")
+    for e in ("", "s")) | frozenset((
+        "faces", "touches", "carries", "carry", "kisses", "hugs", "embraces", "meets",
+        "greets", "joins", "follows", "leads"))
+_GOES_OVER = frozenset(("bends", "bend", "bending", "falls", "fall", "falling", "rolls",
+                        "roll", "rolling", "doubles", "double", "doubling", "tips", "topples"))
+# "a hurt hand", "the injured man": how a thing is, not something done in this clause.
+_HURT_AS_HOW = re.compile(r"\b(?:a|an|the|his|her|their|another)\s+"
+                          r"(?:hurt|injured|wounded|harmed)\s+(?=[a-z])", re.I)
+
+
+def _bare(w):
+    return w.lower().strip(",;:'\"")
+
+
+def _stopped(w):
+    """PURE. The word carries the comma (or semicolon) its phrase ended on."""
+    return w.endswith((",", ";"))
+
+
+def _does(w):
+    """PURE. `w` (bare) has the shape of what one person does: "sits", "holds"."""
+    return len(w) > 2 and w.endswith("s") and not w.endswith(("ss", "us")) and "'" not in w
+
+
+def _names_act(text):
+    """PURE. `text` says something is done to somebody, and not only how a thing is."""
+    return bool(_ACT.search(_HURT_AS_HOW.sub(" ", text)))
+
+
+def _seen_doing(words, nxt, after):
+    """PURE. `nxt`, the first word cut away, opens what the last thing kept is seen doing:
+    "a syringe | filled with", "a waitress | carrying a tray", "a crow | perched above".
+    Known by the word AFTER it: one a phrase or a thing starts with. So never "a dark |
+    parking garage" or "two | masked men", and never "with his arms | crossed over" (the
+    arms are how he stands; without the word they are nothing)."""
+    if len(nxt) <= 4 or not nxt.endswith(("ing", "ed")):
+        return False
+    then = _bare(after[0]) if after else ""
+    if not then:
+        return nxt.endswith("ed")       # a last word in -ing is as often a thing: "setting"
+    if not (then in PHRASE_STARTS or then in _STARTS_A_THING
+            or then in _PARTICLES or then in _HOW):
+        return False
+    last = _bare(words[-1])
+    if last in DANGLING or last in PHRASE_STARTS or last in _LINKING or _does(last):
+        return False
+    return "with" not in [_bare(w) for w in words[-3:]]
+
+
+def _who_only(words):
+    """PURE. Two people and nothing else: "A man and a woman", "A man and woman"."""
+    ws = [_bare(w) for w in words]
+    if "and" not in ws:
+        return False
+    i = ws.index("and")
+    rest = ws[i + 1:]
+    if rest and rest[0] in _NAMES_FOLLOW:
+        rest = rest[1:]
+    return (i <= 3 and len(rest) <= 1
+            and not any(_does(w) or w in ("is", "are") for w in ws[1:i]))
+
+
+def _open_aside(words, whole):
+    """PURE. The kept `words` open on somebody and an aside about them ("Two men, one in a
+    robe and one in a tuxedo", "another, with a hurt hand") and stop before what they do,
+    which `whole` (the same words uncut, commas and all) says after the aside's closing
+    comma. "A man sits, thinking" is no aside: the comma follows what he does."""
+    first = None
+    for i in range(min(3, len(words), len(whole))):
+        if _stopped(whole[i]):
+            first = i
+            break
+    if first is None or _does(_bare(whole[first])):
+        return False
+    if first == 2 and _bare(whole[0]) not in ("a", "an", "the"):
+        return False            # "Two men stand, one gesturing": the comma follows a doing word
+    for j in range(first + 1, len(whole)):
+        if _stopped(whole[j]):
+            return len(words) <= j + 1
+    return False
+
+
 def shorten(line, limit=MAX_CHARS, cut_off=False):
-    """PURE. `line` in at most `limit` characters, ending where a sentence can end. `cut_off`
-    says the model ran out of room before its full stop, so the end is not to be trusted even
-    when the line is short enough."""
+    """PURE. `line` in at most `limit` characters, ending where a sentence can end, or ""
+    when nothing that fits is one. `cut_off` says the model ran out of room before its full
+    stop, so the end is not to be trusted even when the line is short enough."""
     line = line.rstrip(" .,;:-")
     if len(line) <= limit and not cut_off:
         return line
     cut = line if len(line) <= limit else line[:limit + 1].rsplit(" ", 1)[0].rstrip(" ,;:-")
-    words = cut.split(" ")
     whole = line.split(" ")
-    bare = lambda w: w.lower().strip(",;:'\"")
+    words = whole[:len(cut.split(" "))]         # the line's own words, their commas kept
     clipped = len(words) < len(whole)
     comma = cut.rfind(",")
-    at_comma = comma >= limit * 0.5 and len(line) > limit
-    if at_comma:
-        words = cut[:comma].rstrip(" ,;:-").split(" ")      # a comma is a place to stop
-    elif len(line) > limit and len(words) < len(whole):
-        # MEASURED 2026-12-27 on Drive: "A man leans against a wall in a parking garage" was
-        # cut to "...in a parking." The cut fell inside its last phrase, so the phrase goes
-        # with it. A cut that falls where the next phrase starts is already a good one.
-        def without_last_phrase(ws):
-            for k in range(len(ws) - 1, max(0, len(ws) - 4), -1):
-                if bare(ws[k]) in PHRASE_STARTS:
-                    return ws[:k], bare(ws[k]) == "of"
-            return ws, False
+    if comma >= limit * 0.5 and len(line) > limit:
+        upto = len(cut[:comma].split(" "))
+        tail = [_bare(w) for w in whole[upto:upto + 2]]
+        if (len(words) > upto and len(tail) == 2 and len(tail[0]) > 4
+                and tail[0].endswith("ing") and tail[1] in ("and", "or", "then", "while", "as")):
+            # "They sit together, talking | and sharing snacks": the word after the comma
+            # is whole, and the line goes on from it.
+            words = whole[:upto + 1]
+        else:
+            words = whole[:upto]                            # a comma is a place to stop
 
-        nxt, of = bare(whole[len(words)]), False
-        if nxt == "of":
+    def without_last_phrase(ws):
+        # The phrase the cut fell in began at the nearest of: a word phrases begin with;
+        # the word after a comma; the word a thing's name opens on, which is left for trim()
+        # to take with the word that held it.
+        # A thing named before a doing word is whole ("a hammer threatens"): only a name
+        # the cut can still be inside counts.
+        # ("a woman stand | facing", "TV; man wakes up | startled": the same.)
+        done = False
+        for k in range(len(ws) - 1, max(0, len(ws) - 4), -1):
+            w = _bare(ws[k])
+            if w in PHRASE_STARTS:
+                return ws[:k], w == "of"
+            if not done and _stopped(ws[k - 1]):
+                return ws[:k], False
+            if not done and w in _STARTS_A_THING:
+                return ws[:k + 1], False
+            done = done or _does(w) or w in _WHOLE_NAMES
+        return ws, False
+
+    def held(ws, whole_word=False):
+        """The last word held a thing that was cut away ("comforts | a person"). With
+        `whole_word` the cut fell right after it and nothing of the thing is left: then a
+        word that names the violence is cut as it always was, by its phrase ("A man with a
+        hammer threatens" says what the screen is black for; "opens a door and hits" goes
+        back to the door, and fitted() puts the blow first)."""
+        last = _bare(ws[-1])
+        if len(ws) < 2 or _stopped(ws[-1]) or last in DANGLING or last in PHRASE_STARTS:
+            return ws
+        if whole_word and (_ACT_DOES.fullmatch(last) or last in ("threatens", "threatening")):
+            return without_last_phrase(ws)[0]
+        return ws[:-1]
+
+    def got_up(ws):
+        # "A man gets up | while", "lies down | on a bed": "up" is a word no line ends on
+        # ("picks up | a gun", "drives down | a wet street"), except after what somebody
+        # does, when the line goes on to something else.
+        if len(ws) < 3 or _bare(ws[-1]) not in ("up", "down", "away", "back"):
+            return False
+        b = _bare(ws[-2])
+        nxt = _bare(whole[len(ws)]) if len(ws) < len(whole) else ""
+        return (_does(b) or b in _LINKING) and (
+            not nxt or nxt in PHRASE_STARTS or nxt.endswith(("ed", "ly", "ing")))
+
+    def trim(ws):
+        ws = list(ws)
+        while len(ws) > 1 and not _stopped(ws[-1]) and not _ends_on_who(ws) \
+                and not got_up(ws) and (
+                _bare(ws[-1]) in DANGLING
+                or (len(line) > limit and _bare(ws[-1]) in PHRASE_STARTS)):
+            gone = _bare(ws.pop())
+            if gone in _STARTS_A_THING:
+                ws = held(ws)       # the word that held the thing: "holds an", "open the"
+            elif gone in _PARTICLES and len(ws) > 1 and _bare(ws[-1]) in _PHRASAL:
+                ws = held(ws)       # "picks up | a hammer": nothing is picked
+            elif gone == "of" and len(ws) > 2:
+                ws, _ = without_last_phrase(ws[:-1])        # "in front | of a"
+        return ws
+
+    if len(line) > limit and len(words) < len(whole):
+        nxt, of = _bare(whole[len(words)]), False
+        if _stopped(words[-1]):
+            before = _bare(words[-2]) if len(words) > 1 else ""
+            then = _bare(whole[len(words) + 1]) if len(words) + 1 < len(whole) else ""
+            if (before in PHRASE_STARTS or before in _STARTS_A_THING) and not (
+                    nxt in _OPENS_AFTER_COMMA or _does(nxt)
+                    or nxt.endswith(("ing", "ed", "ly"))) and then not in PHRASE_STARTS:
+                # MEASURED: "A car drives through dark, snowy terrain." was cut to "...through
+                # dark.", "share a private, intimate moment" to "share a private". A comma
+                # between two words for one thing is no place to stop. ("looks up, calm and
+                # thoughtful" is: the comma follows what he does. So is "stands in room,
+                # blood on shirt": the word after the comma is a thing and "on" follows it.)
+                words = words[:-1] + [words[-1].rstrip(",;")]
+                words, of = without_last_phrase(words)
+        elif nxt == "of":
             of = True
-        elif nxt not in PHRASE_STARTS:
+        elif (nxt in PHRASE_STARTS or nxt in _HOW or nxt.endswith(("ly", "ward", "wards"))
+              or (_bare(words[-1]) in _WHOLE_NAMES and not _does(nxt)
+                  and nxt not in ("is", "are", "was", "were"))
+              or _seen_doing(words, nxt, whole[len(words) + 1:len(words) + 2])):
+            # The cut fell where the next phrase starts: a word phrases begin with, how or
+            # where to, anything after somebody's name ("watches another man | bend over";
+            # not a name the next clause is about: "and someone | is hurt"), or what a
+            # thing is seen doing ("a syringe | filled with").
+            pass
+        elif nxt in _PARTICLES:
+            after = whole[len(words) + 1:len(words) + 2]
+            if after and _bare(after[0]) in _STARTS_A_THING:
+                words = held(words, True)           # "picks | up a gun"
+        elif nxt in _STARTS_A_THING:
+            words = held(words, True)
+        else:
+            # MEASURED 2026-12-27 on Drive: "A man leans against a wall in a parking garage"
+            # was cut to "...in a parking." The cut fell inside its last phrase, so the
+            # phrase goes with it.
             words, of = without_last_phrase(words)
         if of and len(words) > 2:
             # "a room full | of mirrors", "in front | of a car": the word before "of" goes
             # with it, and then so does the phrase that word was in.
             words, _ = without_last_phrase(words[:-1])
-    while not at_comma and len(words) > 1 and not _ends_on_who(words) and (
-            bare(words[-1]) in DANGLING
-            or (len(line) > limit and bare(words[-1]) in PHRASE_STARTS)):
-        gone = bare(words.pop())
-        if (gone in DETERMINERS and len(words) > 1 and bare(words[-1]) not in DANGLING
-                and bare(words[-1]) not in PHRASE_STARTS):
-            words.pop()         # the word that held the thing: "holds an", "open the"
-    if clipped:
+    words = trim(words)
+    if clipped and len(words) > 2 and not _stopped(words[-1]):
+        last, before = _bare(words[-1]), _bare(words[-2])
+        coming = _bare(whole[len(words)]) if len(words) < len(whole) else ""
+        if (last in _LOOKS or last in _NEEDS_SOMEBODY) and len(words) > 3:
+            words = trim(words[:-1])
+            last, before = _bare(words[-1]), _bare(words[-2])
+        if len(words) < 3 or _stopped(words[-1]):
+            pass
+        elif _stopped(words[-2]) and not _does(last) and not (
+                len(last) > 4 and last.endswith("ing")
+                and coming in ("and", "or", "then", "while", "as")):
+            # One word of a phrase that began after a comma: "looks up, seemingly | calm",
+            # "holds a gun, aiming | at". (A whole aside keeps its own comma: "sits,
+            # thinking, | in a car"; what somebody does after an aside about them is the
+            # sentence: "A man, bleeding, reacts"; and a doing word the line goes on from
+            # with "and" is whole: "They sit together, talking | and sharing snacks".)
+            words = words[:-1]
+        elif len(last) > 4 and last.endswith("ed") and coming in _SEEN:
+            # How somebody looks, without them: "A man faces two masked | men".
+            words = words[:-1]
+            if len(words) > 1 and _bare(words[-1]) in _MANY:
+                words = held(words[:-1])        # and the count, and the word that held it
+            words = trim(words)
+        elif (len(words) > 3 and _stopped(words[-3]) and before in _STARTS_A_THING
+              and not _does(last)):
+            # and a thing named after a comma with nothing said of it: "speaks on a phone,
+            # his expression | shifting", "holds a gun, another man | steps on a third"
+            words = words[:-2]
+        elif (len(last) > 4 and last.endswith("ing") and before in _SEEN) or (
+                len(last) > 4 and last.endswith("ed") and coming in _WHERE
+                and before not in DANGLING and before not in _LINKING
+                and before not in PHRASE_STARTS and not _does(before)):
+            # What somebody is seen doing, without the words it needed: "a person lying |
+            # down", "another man seated | in a chair", "a syringe filled | with".
+            words = trim(words[:-1])
+    if clipped or cut_off:
         k, first = _open_clause(words)
-        if k and not _says_something(words[first:], bare(words[k]) if first > k else "") \
-                and not (
-                _ACT.search(" ".join(words[k:])) and not _ACT.search(" ".join(words[:k]))):
-            # The clause the cut fell in never reached its verb, so it goes whole, unless
-            # it is the one that names the violence: then it is the line, as it stands.
-            return shorten(" ".join(words[:k]), limit, cut_off=True)
+        if k:
+            tail, rest = words[first:], " ".join(words[k:])
+            said = _says_something(tail, _bare(words[k]) if first > k else "") \
+                and not _open_aside(tail, whole[first:])
+            if not said and not (_names_act(rest) and not _names_act(" ".join(words[:k]))):
+                # The clause the cut fell in never reached its verb, so it goes whole,
+                # unless it is the one that names the violence: then it is the line, as it
+                # stands.
+                return shorten(" ".join(words[:k]), limit, cut_off=True)
+        if clipped and (_open_aside(words, whole) or _only_where(words, reach=1)
+                        or _who_only(words)):
+            return ""           # who, and where they are: what they do was cut away
     return " ".join(words).rstrip(" ,;:-")
 
 
@@ -720,6 +1032,12 @@ def _ends_on_who(words):
         return bool(_ACT_DOES.fullmatch(w[-2]))
     if len(w) >= 3 and w[-1] == "other" and w[-2] == "the":
         return bool(_ACT_DOES.fullmatch(w[-3]))
+    if len(w) >= 2 and w[-1] == "other" and w[-2] == "each":
+        return True             # "stand facing each other": who, and a whole phrase
+    if len(w) >= 2 and w[-1] == "still" and w[-2] in _LINKING:
+        return True             # "lies still", "sits still": how, not "still holding"
+    if len(w) >= 2 and w[-1] == "over" and w[-2] in _GOES_OVER:
+        return True             # "One man bends over": not "leans over | a table"
     return False
 
 
@@ -761,6 +1079,8 @@ G_WORDS = frozenset((
     "choking", "tortures", "tortured", "torturing", "bludgeons", "bludgeoned", "bludgeoning",
     "executes", "executed", "executing", "assaults", "assaulted", "assaulting", "drowns",
     "drowned", "drowning",
+    # (the same reading of Pulp Fiction's G lines, 1:41:51: "A masked figure holds a whip.")
+    "whip", "whips", "whipped", "whipping",
 ))
 
 
@@ -863,6 +1183,28 @@ _PLAINER = (
     (re.compile(r"\b(?:bloodied|bloody|blood-?stained)\b", re.I), "injured"),
 )
 _SOFTER_HURT = (
+    # FROM READING ALL 334 LINES OF PULP FICTION'S G EDITION (2026-12-28). An attack named as
+    # where or when somebody was hurt ("lies injured after a violent attack") is still the
+    # attack named: G says who is hurt. A fight is G's own word and stays.
+    (re.compile(r"\s+(?:after|in|during|from|following)\s+(?:a|an|the)\s+(?:\w+\s+)?"
+                r"(?:attack|assault|beating|shooting|stabbing)\b", re.I), ""),
+    # held at gunpoint is a threat, and it is the person who is threatened
+    (re.compile(r"\b(is|are|being|been)\s+held\s+at\s+(?:gun|knife)point\b", re.I),
+     r"\1 threatened"),
+    (re.compile(r"\bholds(\s+%s)\s+at\s+(?:gun|knife)point\b" % _SOMEBODY, re.I),
+     r"threatens\1"),
+    (re.compile(r"\bholding(\s+%s)\s+at\s+(?:gun|knife)point\b" % _SOMEBODY, re.I),
+     r"threatening\1"),
+    (re.compile(r"\bhold(\s+%s)\s+at\s+(?:gun|knife)point\b" % _SOMEBODY, re.I),
+     r"threaten\1"),
+    (re.compile(r"\s+at\s+(?:gun|knife)point\b", re.I), ""),
+    # what somebody is restrained with ("restrains another with a leash", 1:41:48)
+    (re.compile(r"\b(restrains?|restraining|binds?|binding|ties|tying)(\s+%s)\s+with\s+"
+                r"(?:a|an|the|his|her|their)\s+(?:\w+\s+)?\w+" % _SOMEBODY, re.I), r"\1\2"),
+    # a weapon is loaded, with nothing named ("loads bullets into a machine gun")
+    (re.compile(r"\b(loads?|loading)\s+(?:(?:a|an|the|his|her|their)\s+)?(?:\w+\s+)?"
+                r"(?:bullets?|rounds?|ammunition|ammo|shells?|cartridges?|magazine|clip)"
+                r"\s+into\b", re.I), r"\1"),
     (re.compile(r"\b(is|are|gets|get|being|been)\s+%s(?:\s+(?:dead|down))?" % _HURT_DONE, re.I),
      r"\1 hurt"),
     # THE REST OF THIS TABLE DOWN TO THE THREATS IS FROM THE MODEL'S OWN ANSWERS TO THE PLAIN
@@ -930,6 +1272,30 @@ _SOFTER_HURT = (
     (re.compile(r"\b(?:(?:sub)?machine\s+)?(?:gun|pistol|rifle|shotgun|revolver|handgun|"
                 r"firearm)(s?)\b", re.I), r"weapon\1"),
 )
+# AT EVERY LEVEL: a gag is called a gag (2026-12-28, Pulp Fiction's basement: "Two men are
+# restrained with red balls in their mouths." was on a black screen at all three levels).
+# What it is made of and where it sits is the detail a parents' guide leaves out. Only a
+# ball: "a woman sits with a tube in her mouth" is another thing.
+_IN_MOUTH = r"(?:\w+\s+){0,2}balls?\s+in\s+(?:their|his|her|the)\s+mouths?\b"
+_GAG = (
+    (re.compile(r"\b(gagged)\s+with\s+(?:\w+\s+){0,2}balls?\b", re.I), r"\1"),
+    (re.compile(r"\b(\w+ed|bound)\s+with\s+" + _IN_MOUTH, re.I), r"\1 and gagged"),
+    (re.compile(r"\b(?:have|has)\s+" + _IN_MOUTH, re.I), "are gagged"),
+    (re.compile(r",?\s+with\s+" + _IN_MOUTH, re.I), ", gagged"),
+)
+# AT G, WHAT NO REWRITE MAKES FIT (the same reading): a line with one of these is not shown.
+# Somebody's mouth forced (a weapon forced into one is a threat by now, above) at any G
+# black screen; a posture where the scene is filtered for sex ("watches another man bend
+# over"), which in a scene filtered for violence is a man cleaning a car.
+_G_NEVER = (re.compile(r"\bforc\w+\b.*\bmouths?\b", re.I),)
+_G_NEVER_BODY = (re.compile(r"\b(?:bends?|bent|bending)\s+over\b", re.I),)
+# A CHILD IS NEVER IN A SENTENCE ABOUT A TOILET OR A BATH, at any level, whatever the scene
+# is filtered for (the same reading, 2:19:17: the model called a grown man reading on a
+# toilet "a boy"). Whoever it is, that sentence is not one to show.
+WASHROOM_WORDS = frozenset((
+    "toilet", "toilets", "bathroom", "bathrooms", "restroom", "restrooms", "shower", "showers",
+    "showering", "bath", "baths", "bathing", "bathes", "bathtub", "tub", "urinal", "urinals",
+    "stall", "stalls", "lavatory", "washroom"))
 # Words the PG softening leaves a line no business carrying.
 PLAIN_WORDS = frozenset(("blood", "bloody", "bloodied", "bloodstained", "bleeding", "bleeds"))
 
@@ -1010,6 +1376,8 @@ def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
     line = _LOOKS_OFF.sub(lambda m: m.group(1) + " away", _IN_FRAMES.sub("", line))
     line = _AT_CAMERA.sub("ahead", re.sub(r"\s+(?=[,.;])", "", _OFF_CAMERA.sub("", line)))
     line = re.sub(r"\s{2,}", " ", line).strip(" ,;:-")
+    for pattern, word in _GAG:
+        line = pattern.sub(word, line)
     line = line[:1].upper() + line[1:]
     g = grade(tier) if tier else LITERAL
     if g == SOFT:
@@ -1031,11 +1399,16 @@ def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
         return None, "dwells on an injury"
     if soft(tier) and any(w in G_WORDS for w in words):
         return None, "not for a G edition"
+    if soft(tier) and (any(p.search(low) for p in _G_NEVER) or (
+            any(r in BODY_REASONS for r in reasons or ())
+            and any(p.search(low) for p in _G_NEVER_BODY))):
+        return None, "not for a G edition"
     if g == PLAIN and any(w in PLAIN_WORDS for w in words):
         return None, "not for a PG edition"
     if any(w in CHILD_WORDS for w in words) and (
             any(r in BODY_REASONS for r in reasons or ())
-            or any(w in PLAIN_BODY_WORDS for w in words)):
+            or any(w in PLAIN_BODY_WORDS for w in words)
+            or any(w in WASHROOM_WORDS for w in words)):
         return None, "names a child"
     if banned and any(banned(w) for w in words):
         return None, "prints a filtered word"
@@ -1071,22 +1444,24 @@ def frame_seconds(frame, rate):
 MAX_NEW_TOKENS = 64
 
 
-def worker_spec(spans, images, model_dir=MODEL_DIR, tier=None):
+def worker_spec(spans, images, model_dir=MODEL_DIR, tier=None, gentle=False):
     """PURE. What the describing worker is asked: one item a span, its frames in order."""
     return {"model": model_dir, "max_new_tokens": MAX_NEW_TOKENS,
             "items": [{"id": s["id"], "images": list(images.get(s["id"]) or []),
                        "question": question(s.get("reasons"), len(images.get(s["id"]) or []),
-                                            tier, s.get("words"))}
+                                            tier, s.get("words"), gentle=gentle)}
                       for s in spans or [] if images.get(s["id"])]}
 
 
 # --- what was said before --------------------------------------------------------------------
 
-def answer_key(span, tier=None):
+def answer_key(span, tier=None, gentle=False):
     """PURE. One span's place in the cache: its frames and what was asked about them. Two
-    tiers that ask the same question of a span share its answer (G and PG of a violent one,
-    since 2026-12-28); a different question never reuses another's."""
-    q = question(span.get("reasons"), len(span.get("frames") or []), tier, span.get("words"))
+    tiers that ask the same question of a span share its answer (G and PG, of every span,
+    since 2026-12-28); a different question (PG-13's of a violent span, G's gentle one)
+    never reuses another's."""
+    q = question(span.get("reasons"), len(span.get("frames") or []), tier, span.get("words"),
+                 gentle=gentle)
     blob = "%s|%s" % (",".join(str(int(f)) for f in span.get("frames") or []), q)
     return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
 
@@ -1273,6 +1648,21 @@ def nothing_new(line, earlier):
     return False
 
 
+# What a G edition cannot show of a plain answer and the gentle question was written to avoid:
+# a body, sex, a drug, a drink. Not an injury dwelt on ("says so without mentioning blood" is
+# where the model turned an attack into help), and not an answer that says nothing.
+GENTLE_AFTER = ("describes a body", "not for a G edition")
+
+
+def wants_gentle(span, raw, banned=None, tier=None):
+    """PURE. Is this span to be asked G's gentle question? Only at G, only when its plain
+    answer `raw` is one a G edition cannot show (GENTLE_AFTER), and never a violent span."""
+    if not soft(tier) or raw is None or violent(_asked_about(span.get("reasons"))):
+        return False
+    text, why = clean(raw, span.get("reasons"), banned, tier=tier)
+    return not text and why in GENTLE_AFTER
+
+
 def notes(spans, answers, banned=None, tier=None, rate=None):
     """PURE. ([note], dropped). A note is a span with its screened sentence: {"id",
     "start_frame", "end_frame", "text"}. `dropped` counts the answers that are not shown, by
@@ -1314,6 +1704,11 @@ def notes(spans, answers, banned=None, tier=None, rate=None):
             drop("not described")
             continue
         text, why = clean(raw, s.get("reasons"), banned, tier=tier)
+        if not text and wants_gentle(s, raw, banned, tier):
+            # G's second question, asked because the plain answer cannot be shown (ensure).
+            again = (answers or {}).get(answer_key(s, tier, gentle=True))
+            if again is not None:
+                text, why = clean(again, s.get("reasons"), banned, tier=tier)
         if not text:
             drop(why)
             continue
@@ -1458,53 +1853,71 @@ def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=Non
     not answered before (work_dir/describe.json). Never raises and never fails a render: `info`
     says what was asked, what was kept and, in "why", what stood in the way. `tier` is the
     edition's (G softens the lines). `on_frames(n, total)` while the spans' frames are read,
-    `on_progress(n, total)` while the model answers."""
+    `on_progress(n, total)` while the model answers.
+
+    A G EDITION MAY ASK TWICE: every span the plain question, then the gentle one of the
+    spans whose plain answer it cannot show (question, wants_gentle). `info["asked_gently"]`
+    counts the second."""
     spans = plan(tracks, moments, shots, rate, busy=busy, tier=tier)
     ident = identity(model_dir)
-    info = {"spans": len(spans), "asked": 0, "kept": 0, "dropped": {}, "why": "",
-            "identity": ident}
+    info = {"spans": len(spans), "asked": 0, "asked_gently": 0, "kept": 0, "dropped": {},
+            "why": "", "identity": ident}
     if not spans:
         return [], info
     os.makedirs(work_dir, exist_ok=True)
     cache = os.path.join(work_dir, FILE_NAME)
     answers = load_answers(cache, ident)
-    todo = [s for s in spans if answer_key(s, tier) not in answers]
-    if todo:
+
+    def ask(todo, gentle):
+        """(why, stopped). Puts the model's answers for `todo` into `answers`; `why` is what
+        stood in the way, `stopped` that the render was cancelled while the frames were read."""
         ok, why = model_ready(model_dir)
         if ok and not (proxy and os.path.exists(proxy)):
             ok, why = False, "the scan's small copy of the film is not there (%s)" % proxy
         if not ok:
-            info["why"] = why
-        else:
-            images, stopped = read_frames(todo, rate, proxy, work_dir,
-                                          ffmpeg or versions.FFMPEG, abort=abort,
-                                          on_frames=on_frames)
+            return why, False
+        images, stopped = read_frames(todo, rate, proxy, work_dir, ffmpeg or versions.FFMPEG,
+                                      abort=abort, on_frames=on_frames)
+        if stopped:
+            return stopped, True
+        spec = worker_spec(todo, images, model_dir, tier, gentle=gentle)
+        info["asked_gently" if gentle else "asked"] = len(spec["items"])
+        if not spec["items"]:
+            return "", False
+        spec_path = os.path.join(work_dir, "spec.json")
+        with open(spec_path + ".part", "w") as f:
+            json.dump(spec, f)
+        os.replace(spec_path + ".part", spec_path)
+        ok, got = worker.run_describe(spec_path, os.path.join(work_dir, "said.json"),
+                                      on_progress=on_progress, abort=abort)
+        if not ok:
+            return str(got), False
+        try:
+            with open(got) as f:
+                said = json.load(f)
+            by_id = dict((r["id"], r.get("text") or "") for r in said.get("results") or [])
+            info["device"] = said.get("device")
+            for s in todo:
+                if s["id"] in by_id:
+                    answers[answer_key(s, tier, gentle=gentle)] = by_id[s["id"]]
+            save_answers(cache, answers, ident)
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            return "the descriptions could not be read: %s" % e, False
+        return "", False
+
+    todo = [s for s in spans if answer_key(s, tier) not in answers]
+    if todo:
+        info["why"], stopped = ask(todo, False)
+        if stopped:
+            return [], info
+    if soft(tier) and not info["why"]:
+        again = [s for s in spans
+                 if answer_key(s, tier, gentle=True) not in answers
+                 and wants_gentle(s, answers.get(answer_key(s, tier)), banned, tier)]
+        if again:
+            info["why"], stopped = ask(again, True)
             if stopped:
-                info["why"] = stopped
                 return [], info
-            spec = worker_spec(todo, images, model_dir, tier)
-            info["asked"] = len(spec["items"])
-            if spec["items"]:
-                spec_path = os.path.join(work_dir, "spec.json")
-                with open(spec_path + ".part", "w") as f:
-                    json.dump(spec, f)
-                os.replace(spec_path + ".part", spec_path)
-                ok, got = worker.run_describe(spec_path, os.path.join(work_dir, "said.json"),
-                                              on_progress=on_progress, abort=abort)
-                if not ok:
-                    info["why"] = str(got)
-                else:
-                    try:
-                        with open(got) as f:
-                            said = json.load(f)
-                        by_id = dict((r["id"], r.get("text") or "") for r in said.get("results") or [])
-                        info["device"] = said.get("device")
-                        for s in todo:
-                            if s["id"] in by_id:
-                                answers[answer_key(s, tier)] = by_id[s["id"]]
-                        save_answers(cache, answers, ident)
-                    except (OSError, ValueError, KeyError, TypeError) as e:
-                        info["why"] = "the descriptions could not be read: %s" % e
     out, dropped = notes(spans, answers, banned, tier, rate)
     info["kept"], info["dropped"] = len(out), dropped
     return out, info

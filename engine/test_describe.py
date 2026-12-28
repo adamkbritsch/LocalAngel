@@ -343,12 +343,18 @@ class SoftTests(unittest.TestCase):
             self.assertFalse(describe.soft(tier))
 
     def test_the_g_question_asks_for_a_childs_words(self):
-        q = describe.question(["a sex scene"], 3, "G")
+        q = describe.question(["a sex scene"], 3, "G", gentle=True)
         self.assertIn("G-rated version", q)
         self.assertIn("say only that they kiss or are together", q)
         self.assertIn("Never mention sex, nudity, blood, drugs or alcohol", q)
         self.assertNotIn("parents' guide", q)
         self.assertNotEqual(q, describe.question(["a sex scene"], 3, "PG"))
+        # and it is G's alone, and only when asked for: every edition's FIRST question is the
+        # plain one (PlainFirstTests)
+        self.assertEqual(describe.question(["a sex scene"], 3, "PG", gentle=True),
+                         describe.question(["a sex scene"], 3, "PG"))
+        self.assertEqual(describe.question(["a sex scene"], 3, "G"),
+                         describe.question(["a sex scene"], 3, "PG"))
         self.assertEqual(describe.question(["a sex scene"], 3, "PG"),
                          describe.question(["a sex scene"], 3))
 
@@ -387,20 +393,26 @@ class SoftTests(unittest.TestCase):
                     "A man and a woman kiss in a lift."):
             self.assertEqual(describe.clean(raw, ["graphic violence"], tier="G"), (raw, ""))
 
-    def test_a_g_edition_never_reuses_another_tiers_answer(self):
+    def test_the_gentle_answer_is_never_another_questions(self):
         span = {"frames": [1, 2, 3], "reasons": ["a sex scene"]}
-        self.assertNotEqual(describe.answer_key(span, "G"), describe.answer_key(span, "PG"))
+        self.assertNotEqual(describe.answer_key(span, "G", gentle=True),
+                            describe.answer_key(span, "PG"))
+        self.assertEqual(describe.answer_key(span, "G"), describe.answer_key(span, "PG"))
         self.assertEqual(describe.answer_key(span, "PG"), describe.answer_key(span))
 
     def test_the_tier_reaches_the_worker_and_the_screen(self):
         sp = [{"id": "d0001", "start_frame": 0, "end_frame": 240, "frames": [1, 2, 3],
                "reasons": ["a sex scene"]}]
-        spec = describe.worker_spec(sp, {"d0001": ["/a.jpg"]}, "/m", tier="G")
+        spec = describe.worker_spec(sp, {"d0001": ["/a.jpg"]}, "/m", tier="G", gentle=True)
         self.assertIn("G-rated version", spec["items"][0]["question"])
+        self.assertNotIn("G-rated", describe.worker_spec(sp, {"d0001": ["/a.jpg"]}, "/m",
+                                                         tier="G")["items"][0]["question"])
         answers = {describe.answer_key(sp[0], "G"): "Two characters have sex in a motel room."}
         got, dropped = describe.notes(sp, answers, tier="G")
         self.assertEqual([n["text"] for n in got], ["Two characters kiss in a motel room."])
-        self.assertEqual(describe.notes(sp, answers, tier="PG"), ([], {"not described": 1}))
+        # the same answer, as a PG edition shows it
+        self.assertEqual([n["text"] for n in describe.notes(sp, answers, tier="PG")[0]],
+                         ["Two characters have sex in a motel room."])
 
 
 class DrugTests(unittest.TestCase):
@@ -953,13 +965,15 @@ class EnsureTests(unittest.TestCase):
             with open(spec_json) as f:
                 spec = json.load(f)
             self.asked.append([i["id"] for i in spec["items"]])
+            self.gently.append(["G-rated version" in i["question"] for i in spec["items"]])
             with open(out_json, "w") as f:
                 json.dump({"schema": 1, "device": "cpu", "results": [
-                    {"id": i["id"], "text": self.says.get(i["id"], "Two men argue in a kitchen.")}
+                    {"id": i["id"], "text": (self.says_gently if "G-rated version" in i["question"]
+                                             else self.says).get(i["id"], "Two men argue in a kitchen.")}
                     for i in spec["items"]]}, f)
             return True, out_json
 
-        self.says = {}
+        self.says, self.says_gently, self.gently = {}, {}, []
         describe.procs.run_capture = fake_capture
         describe.worker.run_describe = fake_describe
 
@@ -1020,18 +1034,74 @@ class EnsureTests(unittest.TestCase):
         self.assertEqual(len(got), 1)
         self.assertEqual(info["dropped"], {"prints a filtered word": 1})
 
-    def test_a_g_edition_asks_its_own_question_and_softens_the_answer(self):
+    def test_a_g_edition_asks_the_plain_question_and_softens_the_answer(self):
         self.moments = [moment("m1", "Sex", "nudity")]
         self.says = {"d0001": "Two characters have sex in a kitchen.",
                      "d0002": "A man leaves the house."}
         got, info = self.ensure(tier="G")
         self.assertEqual([n["text"] for n in got],
                          ["Two characters kiss in a kitchen.", "A man leaves the house."])
-        with open(os.path.join(self.work, "spec.json")) as f:
-            self.assertIn("G-rated version", json.load(f)["items"][0]["question"])
+        self.assertEqual((info["asked"], info["asked_gently"]), (2, 0))
+        self.assertEqual(self.gently, [[False, False]])        # one ask, the plain question
         got_pg, info_pg = self.ensure(tier="PG")
-        self.assertEqual(info_pg["asked"], 2)                  # a PG edition asks again
+        # PG is worded from the same answers. Only the stretch's first span is asked again:
+        # the reason above it reads "A kissing scene" at G and "A sex scene" at PG, so the
+        # line under it has a different number of words to be read in (words_for's lead).
+        self.assertEqual(self.asked[-1], ["d0001"])
         self.assertEqual(got_pg[0]["text"], "Two characters have sex in a kitchen.")
+
+    def test_the_gentle_question_is_asked_only_of_what_g_cannot_show(self):
+        """MEASURED 2026-12-28 on Drive at G, 1:05:11: a hammer attack in a dressing room is
+        filed under Nudity, so it was asked the gentle question ("say it in words fit for a
+        young child") and the model answered "A man helps another person who is lying on
+        the floor." The plain question's answer, "A man attacks another with a hammer in a
+        room.", is one the code tones down itself. So the plain question is asked of every
+        span first, and the gentle one only of a span whose plain answer G cannot show."""
+        self.moments = [moment("m1", "Nudity & Immodesty", "nudity")]
+        self.says = {"d0001": "A man attacks another with a hammer in a room.",
+                     "d0002": "A man injects a drug into his arm with a syringe."}
+        self.says_gently = {"d0001": "A man helps another person who is lying on the floor.",
+                            "d0002": "A man sits down and feels sleepy."}
+        got, info = self.ensure(tier="G")
+        self.assertEqual([n["text"] for n in got],
+                         ["A man hurts another in a room.", "A man sits down and feels sleepy."])
+        self.assertEqual(self.asked, [["d0001", "d0002"], ["d0002"]])
+        self.assertEqual(self.gently, [[False, False], [True]])
+        self.assertEqual((info["asked"], info["asked_gently"]), (2, 1))
+        got2, info2 = self.ensure(tier="G")                     # both answers are remembered
+        self.assertEqual(got2, got)
+        self.assertEqual((info2["asked"], info2["asked_gently"]), (0, 0))
+        self.assertEqual(len(self.asked), 2)
+
+    def test_a_violent_scene_is_never_asked_gently(self):
+        """The gentle question is what made a rescue of an attack (describe._violence_question).
+        A violent span whose plain answer G cannot show shows nothing."""
+        self.says = {"d0001": "A man is shot in a car.", "d0002": "A man leaves the house."}
+        self.says_gently = {"d0001": "A man rests in a car."}
+        got, info = self.ensure(tier="G")
+        self.assertEqual([n["text"] for n in got], ["A man is hurt in a car.", "A man leaves the house."])
+        self.says = {"d0001": "A man stabbing motion repeats again.", "d0002": "A man leaves the house."}
+        shutil.rmtree(self.work)
+        got, info = self.ensure(tier="G")
+        self.assertEqual([n["text"] for n in got], ["A man leaves the house."])
+        self.assertEqual(info["asked_gently"], 0)
+        self.assertTrue(all(not any(g) for g in self.gently))
+
+    def test_a_gentle_answer_that_fails_leaves_the_plain_ones(self):
+        self.moments = [moment("m1", "Sex", "nudity")]
+        self.says = {"d0001": "Two people lie naked in a bed.", "d0002": "A man leaves the house."}
+        calls = []
+        real = describe.worker.run_describe
+
+        def flaky(spec_json, out_json, **kw):
+            calls.append(1)
+            if len(calls) == 2:
+                return False, "the describing worker did not finish in 5s"
+            return real(spec_json, out_json, **kw)
+        describe.worker.run_describe = flaky
+        got, info = self.ensure(tier="G")
+        self.assertEqual([n["text"] for n in got], ["A man leaves the house."])
+        self.assertIn("did not finish", info["why"])
 
     def test_a_violent_scene_is_asked_once_for_g_and_pg(self):
         """2026-12-28: a G edition asks of a violent span what a PG edition asks
@@ -1268,7 +1338,9 @@ class ViolenceTests(unittest.TestCase):
         self.assertNotEqual(describe.answer_key(span, "PG"),
                             describe.answer_key(dict(span, words=8), "PG"))
         body = dict(span, reasons=["a sex scene"])
-        self.assertNotEqual(describe.answer_key(body, "PG"), describe.answer_key(body, "G"))
+        self.assertEqual(describe.answer_key(body, "PG"), describe.answer_key(body, "G"))
+        self.assertNotEqual(describe.answer_key(body, "PG"),
+                            describe.answer_key(body, "G", gentle=True))
 
     def test_a_line_that_opens_by_saying_there_is_no_violence_keeps_the_rest(self):
         """MEASURED on Drive: asked how someone is hurt, of frames where nobody is, the model
@@ -1513,8 +1585,9 @@ class ViolenceTests(unittest.TestCase):
     def test_a_cut_that_takes_a_things_name_takes_the_word_that_held_it(self):
         """The same day: "A man in the driver's seat holds." A line that ends on "a" or "the"
         has lost the thing named, and the word before it was about that thing."""
-        self.assertEqual(describe.fitted("A man in the driver's seat holds an injured hand.", 43),
-                         "A man in the driver's seat.")
+        # (it read "A man in the driver's seat." until the cut learned that who somebody is
+        # and where is no sentence: CutEndTests)
+        self.assertIsNone(describe.fitted("A man in the driver's seat holds an injured hand.", 43))
         self.assertEqual(describe.fitted("A woman watches a man open the door of a car.", 34),
                          "A woman watches a man.")
         self.assertEqual(describe.shorten("A man walks past another man in a hallway", 26),
@@ -1640,11 +1713,12 @@ class ViolenceTests(unittest.TestCase):
         # so a G edition made after a PG one of the same film asks the model nothing again
         span = {"frames": [1, 2, 3, 4], "reasons": self.V, "words": 10}
         self.assertEqual(describe.answer_key(span, "G"), describe.answer_key(span, "PG"))
-        # a scene that is not violent keeps the question his rule was dictated for
+        # a scene that is not violent still has the question his rule was dictated for, as
+        # its SECOND question (EnsureTests: asked only of what G cannot show)
         self.assertIn("say only that they kiss or are together",
-                      describe.question(["a sex scene"], 4, "G", 10))
-        soft = {"frames": [1, 2, 3, 4], "reasons": ["a sex scene"], "words": 10}
-        self.assertNotEqual(describe.answer_key(soft, "G"), describe.answer_key(soft, "PG"))
+                      describe.question(["a sex scene"], 4, "G", 10, gentle=True))
+        # and a violent one has no gentle question at all
+        self.assertEqual(describe.question(self.V, 4, "G", 10, gentle=True), g)
 
     def test_what_pg_is_told_as_g_says_it(self):
         """Every line here is the model's own, of Drive or Pulp Fiction, to the plain
@@ -1750,6 +1824,273 @@ class ViolenceTests(unittest.TestCase):
                           (96, 192, "The driver kicks the man on the floor."),
                           (192, 288, "A woman backs out of the lift.")])
         self.assertEqual(dropped, {})
+
+
+
+class CutEndTests(unittest.TestCase):
+    """Where a line cut to fit its time may stop. Every row is one of the model's own answers
+    at a length a span asked for, read off a G black screen of Pulp Fiction on 2026-12-28
+    (all 334 lines of that edition) or found the same day by listing the word every cut line
+    of the two films ends on (896 distinct cuts)."""
+
+    def rows(self, rows):
+        for text, limit, want in rows:
+            self.assertEqual(describe.fitted(text, limit), want, (text, limit))
+
+    def test_a_cut_never_ends_on_the_word_before_a_things_name(self):
+        """ "in a dimly lit.", "holds a bloody.", "a dark parking.": the thing's name was
+        the word cut away, and the phrase began further back than three words."""
+        self.rows((
+            ("A character sleeps peacefully in a dimly lit room.", 49,
+             "A character sleeps peacefully."),
+            ("A security officer sits quietly in a dimly lit room.", 51,
+             "A security officer sits quietly."),
+            ("A man is hurt in a dark parking garage.", 38, "A man is hurt."),
+            ("Two men embrace in a dimly lit room.", 35, None),      # three words are no line
+            ("A man holds a bloody object while another man looks down.", 27, None),
+            ("A police officer comforts a masked person.", 41, None),
+            ("A sheriff observes a masked figure and a man with a gag.", 34, None),
+        ))
+
+    def test_a_cut_never_leaves_a_verb_without_the_thing_it_held(self):
+        """ "A police officer comforts.": the cut fell before "a person"."""
+        self.rows((
+            ("A security officer comforts a person.", 29, None),
+            ("A police officer comforts a masked person.", 27, None),
+            ("A man points at a waitress carrying a tray.", 37, "A man points at a waitress."),
+            ("A woman is frightened by a man entering her room.", 43,
+             "A woman is frightened by a man."),
+        ))
+
+    def test_somebody_and_where_they_are_is_not_a_sentence(self):
+        """ "A man in the driver's seat." was up for three seconds of a man holding out a
+        hurt hand: the cut took what he does and left who he is."""
+        self.rows((
+            ("A man in the driver's seat holds a weapon.", 41, None),
+            ("A man in the driver's seat holds a bloody hand.", 46, None),
+            ("A man in a mask watches another man open a window.", 35, None),
+            ("A man in a tuxedo holds a mug while standing in a kitchen.", 29, None),
+            ("A woman in a robe checks a pregnancy test.", 36, None),
+            ("A man in the back seat is hurt.", 30, None),
+        ))
+        # somebody doing something is one, however short
+        self.assertEqual(describe.fitted("A man in a car is hurt badly.", 26), "A man in a car is hurt.")
+
+    def test_an_aside_between_commas_is_not_what_they_do(self):
+        """ "Two men, one in a robe and one in a tuxedo." and "One man gestures while
+        another, with a hurt hand.": the doing word came after the aside and was cut."""
+        self.rows((
+            ("Two men, one in a robe and one in a tuxedo, stand outside.", 57, None),
+            ("Two men, one in a robe and one in a tuxedo, stand outside.", 49, None),
+            ("Two men, both in white shirts, stand together.", 45, None),
+            ("One man gestures while another, with a hurt hand, looks distressed.", 66, None),
+        ))
+
+    def test_a_comma_inside_a_things_name_is_no_place_to_stop(self):
+        self.rows((
+            ("A car drives through dark, snowy terrain.", 40, None),
+        ))
+
+    def test_a_phrase_after_a_comma_is_not_left_as_its_first_word(self):
+        """ "A man looks up, seemingly.", "A man holds a gun, aiming."."""
+        self.rows((
+            ("A man looks up, seemingly calm and contemplative.", 30, "A man looks up."),
+            ("A man looks upward, seemingly in thought or contemplation.", 40,
+             "A man looks upward."),
+            ("A man looks up, gazing toward the sky.", 37, "A man looks up."),
+            ("A man sits in a bathroom, surrounded by broken glass.", 52,
+             "A man sits in a bathroom."),
+            ("A man speaks on a phone, his expression shifting from intense to shocked.", 48,
+             "A man speaks on a phone."),
+            ("A man speaks on a phone, showing increasing alarm.", 49,
+             "A man speaks on a phone."),
+        ))
+        # a whole aside is kept: its own comma closed it
+        self.assertEqual(describe.fitted("A man sits, thinking, in a car.", 30),
+                         "A man sits, thinking.")
+
+    def test_what_somebody_is_seen_doing_goes_with_the_words_it_needed(self):
+        """ "another man seated.", "a syringe filled.", "a crow perched."."""
+        self.rows((
+            ("A man in a suit stands over another man seated in a chair.", 57,
+             "A man in a suit stands over another man."),
+            ("A man turns to see a crow perched above him.", 39, "A man turns to see a crow."),
+            ("A man stands over a person lying down.", 37, "A man stands over a person."),
+        ))
+        # after "is", "while" or a word like "looks" it is what they do, and stays
+        self.rows((
+            ("A man holds a bat while standing in a store.", 43,
+             "A man holds a bat while standing."),
+            ("A man looks surprised at something in a store.", 30, "A man looks surprised."),
+            ("A man and a woman are sitting on a bed together.", 36,
+             "A man and a woman are sitting."),
+        ))
+
+    def test_each_other_is_who_and_the_line_may_end_on_it(self):
+        self.rows((
+            ("A man and a woman stand facing each other in a room.", 51,
+             "A man and a woman stand facing each other."),
+        ))
+
+
+class CutsReadTests(unittest.TestCase):
+    """MEASURED 2026-12-28: the cut rules above were run on all 1022 real answers of two
+    films at every length a span can have. 322 cuts changed and every one was read; these
+    are the ones that came out worse than the line they replaced."""
+
+    def test_a_name_that_opens_the_next_clause_is_not_where_this_one_ends(self):
+        line = "People are in an elevator and someone is hurt."
+        self.assertEqual(describe.fitted(line, 38), "People are in an elevator.")
+        self.assertEqual(describe.fitted(line, 43), "People are in an elevator.")
+
+    def test_a_sentence_with_its_verb_is_never_only_who_and_where(self):
+        self.assertEqual(describe.fitted("Someone is hurt on the floor near a bed.", 30),
+                         "Someone is hurt on the floor.")
+        self.assertEqual(describe.fitted("Someone is lying on the floor in a bedroom.", 32),
+                         "Someone is lying on the floor.")
+        self.assertEqual(
+            describe.fitted("Women react with shock and distress to an unseen event.", 30),
+            "Women react with shock.")
+        # and the ones it is for still are
+        self.assertIsNone(describe.fitted("Men in a vehicle look out, tense and alert.", 24))
+        self.assertIsNone(describe.fitted(
+            "Two men in a yard, one in a robe, are attacked by two shirtless men.", 26))
+
+    def test_lying_is_not_left_without_where(self):
+        # "who is lying." and "A man and woman lie." read as telling lies
+        self.assertEqual(describe.fitted("A man helps another man who is lying down.", 37),
+                         "A man helps another man.")
+        self.assertIsNone(describe.fitted("A man and woman lie together.", 24))
+        self.assertIsNone(describe.fitted("A man sits, then lies down on a bed.", 26))
+
+    def test_what_a_thing_is_seen_doing_goes_and_the_thing_stays(self):
+        self.assertEqual(
+            describe.fitted("A person holds a syringe filled with a red liquid.", 26),
+            "A person holds a syringe.")
+        self.assertEqual(describe.fitted("A man turns to see a crow perched above him.", 30),
+                         "A man turns to see a crow.")
+        # never "with his arms.", never "in a dark."
+        self.assertIsNone(
+            describe.fitted("A man stands with his arms crossed over his chest.", 28))
+        self.assertEqual(describe.fitted("A man is hurt in a dark parking garage.", 38),
+                         "A man is hurt.")
+
+    def test_getting_up_is_a_whole_thing_to_do(self):
+        # "up" is a word no line ends on ("picks up | a gun"), except after what he does
+        self.assertEqual(
+            describe.fitted("A man gets up while a woman lies on the bed.", 34),
+            "A man gets up.")
+        self.assertEqual(describe.fitted("A man lies down on a bed.", 24), "A man lies down.")
+        self.assertIsNone(
+            describe.fitted("A woman in a red coat picks up a large hammer.", 34))
+        self.assertEqual(
+            describe.fitted("A red car drives down a wet, empty street at night.", 30),
+            "A red car drives.")
+        # and a last word in -ing is as often a thing ("setting") as something done
+        self.assertIsNone(describe.fitted("Man sips drink in dim setting.", 26))
+
+    def test_a_doing_word_that_needs_somebody_is_not_left_without_them(self):
+        # "confronts | two others", "restrains | two men": no "a" or "the" to know it by
+        self.assertIsNone(describe.fitted(
+            "A man in a suit confronts two others in a garage.", 30))
+        self.assertIsNone(describe.fitted("A police officer restrains two men in a room.", 30))
+        self.assertEqual(
+            describe.fitted("A man attacks another man, then a woman confronts someone.", 50),
+            "A man attacks another man.")
+        # what names the violence is still the line
+        self.assertEqual(
+            describe.fitted("A man with a hammer threatens another man in a room.", 34),
+            "A man with a hammer threatens.")
+
+    def test_a_whole_word_after_a_comma_stays(self):
+        self.assertEqual(
+            describe.fitted("They sit together, talking and sharing snacks.", 30),
+            "They sit together, talking.")
+        self.assertEqual(describe.fitted("A man looks up, seemingly calm and contemplative.", 28),
+                         "A man looks up.")
+
+    def test_a_word_for_how_somebody_looks_is_not_left_without_them(self):
+        self.assertIsNone(describe.fitted("A man faces two masked men in a room.", 24))
+        self.assertEqual(describe.fitted("A man faces two masked men in a room.", 30),
+                         "A man faces two masked men.")
+
+
+class GToneTests(unittest.TestCase):
+    """What a G black screen said on Pulp Fiction (read whole, 2026-12-28) and says now."""
+
+    def g(self, raw, reasons=("graphic violence",)):
+        return describe.clean(raw, list(reasons), None, tier="G")
+
+    def test_an_attack_is_not_named_as_where_somebody_was_hurt(self):
+        self.assertEqual(self.g("A character lies injured after a violent attack."),
+                         ("A character lies hurt.", ""))
+        self.assertEqual(self.g("A character is injured in a violent attack."),
+                         ("A character is hurt.", ""))
+
+    def test_held_at_gunpoint_is_a_threat(self):
+        self.assertEqual(self.g("A man is held at gunpoint."), ("A man is threatened.", ""))
+        self.assertEqual(self.g("A man holds another man at gunpoint."),
+                         ("A man threatens another man.", ""))
+
+    def test_a_weapon_is_loaded_with_nothing_named(self):
+        self.assertEqual(self.g("A man loads bullets into a machine gun."),
+                         ("A man loads a weapon.", ""))
+
+    def test_a_gag_is_called_a_gag(self):
+        for tier in ("G", "PG", "PG-13"):
+            self.assertEqual(
+                describe.clean("Two men are restrained with red balls in their mouths.",
+                               ["sexual content"], None, tier=tier),
+                ("Two men are restrained and gagged.", ""), tier)
+            self.assertEqual(
+                describe.clean("Two men are restrained and gagged with red balls.",
+                               ["sexual content"], None, tier=tier),
+                ("Two men are restrained and gagged.", ""), tier)
+        # a thing in a mouth that is not a gag is left alone
+        tube = "A man looks surprised as a woman sits with a tube in her mouth."
+        self.assertEqual(describe.clean(tube, ["graphic violence"], None, tier="PG-13"),
+                         (tube, ""))
+
+    def test_what_somebody_is_restrained_with_is_not_said(self):
+        # Pulp Fiction 1:41:48 and 1:41:51, on a G black screen until 2026-12-28
+        self.assertEqual(self.g("A man restrains another with a leash."),
+                         ("A man restrains another.", ""))
+        self.assertEqual(self.g("A masked figure holds a whip."),
+                         (None, "not for a G edition"))
+        # PG says both
+        for raw in ("A man restrains another with a leash.", "A masked figure holds a whip."):
+            self.assertEqual(describe.clean(raw, ["graphic violence"], None, tier="PG"),
+                             (raw, ""))
+
+    def test_somebody_forced_is_not_shown(self):
+        text, why = self.g("A man forces a woman\u2019s mouth open.")
+        self.assertIsNone(text)
+        self.assertEqual(why, "not for a G edition")
+        # PG says it
+        self.assertEqual(describe.clean("A man forces a woman's mouth open.",
+                                        ["graphic violence"], None, tier="PG")[1], "")
+
+    def test_a_posture_is_not_described_in_a_scene_filtered_for_sex(self):
+        for raw in ("A man in a mask watches another man bend over.",
+                    "A masked figure stands while another man bends over a chair."):
+            text, why = self.g(raw, ("sexual content",))
+            self.assertIsNone(text, raw)
+            self.assertEqual(why, "not for a G edition")
+        # the same words where nothing of the kind is filtered are a man cleaning a car
+        self.assertEqual(self.g("One man bends over as the other looks up."),
+                         ("One man bends over as the other looks up.", ""))
+
+    def test_a_child_is_never_in_a_sentence_about_a_toilet_or_a_bath(self):
+        """The model called a grown man reading on a toilet "a boy" (Pulp Fiction 2:19:17).
+        Whoever it is, that sentence is not one to show."""
+        for tier in ("G", "PG", "PG-13"):
+            for raw in ("A boy reads a book while sitting on a toilet.",
+                        "A boy reads a book in a bathroom stall.",
+                        "A girl stands in a shower."):
+                self.assertEqual(describe.clean(raw, ["graphic violence"], None, tier=tier),
+                                 (None, "names a child"), (tier, raw))
+        self.assertEqual(describe.clean("A boy reads a book in a kitchen.", ["graphic violence"],
+                                        None, tier="G")[1], "")
 
 
 if __name__ == "__main__":

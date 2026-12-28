@@ -459,10 +459,14 @@ dropped sentence leaves the reason alone and a line in the report.
     then READ what still names an act).
   - The two editions share their answers for violent spans (`answer_key`): the second of
     them for one film asks the model about the other scenes only.
-  - A scene that is NOT violent keeps G's own question (his "say they kissed"). Looked at on
-    the 43 spans of Pulp Fiction tried at all three levels: it goes vague there ("draws
-    lines on a mirror with a small tool"), and where it is wrong the plot stands ("eats" for
-    "smokes"). `WORDING` 14.
+  - **At G every span is asked the plain question first, and G's own gentle one (his "say
+    they kissed") only of a span whose plain answer cannot be shown** (`wants_gentle`,
+    `GENTLE_AFTER`: it describes a body or carries a G word; never a violent span, never an
+    injury dwelt on). The gentle question was every non-violent span's until 2026-12-28 and
+    went vague where nothing needed hiding ("draws lines on a mirror with a small tool").
+    MEASURED with the real model on the Ally: 23 of Pulp Fiction's 446 spans are asked
+    twice, 1 of Drive's 140. So G and PG share every plain answer (`answer_key`): a second
+    edition of a film asks the model almost nothing. `WORDING` 15.
 - **Never hand the model an act to find, or frames from outside the span** (MEASURED
   2026-12-27 on Drive, 63 violent spans on the Ally). Asked to "name the act itself (shoots,
   stabs, beats, chokes)" and shown six frames from across a whole scene for its opening line,
@@ -489,6 +493,54 @@ dropped sentence leaves the reason alone and a line in the report.
   whole, unless it is the clause that names the violence. A dropped "a"/"the" takes the word
   that held it. MEASURED on the 497 real answers of two films at five span lengths: 44 fits
   change, 8 lines are no longer shown, none reads worse. `WORDING` 8.
+- **A cut ends where a phrase ends, or the line is not shown** (`describe.shorten`,
+  rewritten 2026-12-28 after reading all 334 lines of Pulp Fiction's G edition; `WORDING`
+  16). A line cut to fit its seconds was cut at a word count and tidied from the end, and
+  on a black screen it read "A security officer sits quietly in a dimly lit.", "A man
+  speaks on a phone, his expression.", "A police officer comforts.", "A man stands over a
+  person lying.", "Two men, one in a robe." The cut is now decided by the word that was
+  cut AWAY: it stands where the next phrase starts, and anywhere else the phrase it fell in
+  goes whole, with the word that held it.
+  - A thing's name is never cut in two ("a dimly lit | room", "a dark | parking garage",
+    "a car's | running board"), and a comma between two words for one thing is no place to
+    stop ("dark, | snowy terrain").
+  - A doing word is not left without what it needs: its thing ("comforts | a person",
+    "confronts | two others"), its "up" with a thing after it ("picks up | a hammer"), where
+    somebody looks or lies ("and looks.", "who is lying." read as telling lies). "A man
+    gets up." and "A man lies down." are whole.
+  - What a thing is seen doing goes and the thing stays ("a syringe | filled with", "a crow
+    | perched above"); "with his arms | crossed" goes whole.
+  - An aside between commas is all or nothing, and one word of a phrase begun after a
+    comma is dropped ("looks up, seemingly | calm") unless it is whole ("sit together,
+    talking | and ...").
+  - **Who somebody is and where they are is not a sentence** ("A man in the driver's
+    seat.", "Two men in a yard."): what they do was cut away, so nothing is shown and the
+    reason stays up alone. A word that names the violence is never dropped this way ("A
+    man with a hammer threatens." is why the screen is black).
+  - MEASURED on all 1022 distinct real answers of the two films, cleaned at each level and
+    fitted at every length a span can have (`gsoft/fit/snap.py`-style, then READ every
+    changed cut): 336 distinct cuts change at PG-13, no whole line. On the films
+    themselves at G, from the model's own cached answers: Drive shows 105 lines before and
+    after; Pulp Fiction 322 where it showed 334 (4 more with no time to read, 4 more that
+    say nothing new once the fragment is gone, the rest the G rules below).
+  - Tune it the same way: a snapshot before, a snapshot after, and every changed cut read.
+    Eleven rounds of that found what `test_describe.CutsReadTests` pins (a rule that fixed
+    "looks." dropped "Someone is hurt on the floor."); no suite would have.
+- **What the same reading found in G's wording** (`_SOFTER_HURT`, `_GAG`, `_G_NEVER`):
+  - An attack named as where or when somebody was hurt is still the attack named: "lies
+    injured after a violent attack" is "lies hurt". Held at gunpoint is "threatened". A
+    weapon is loaded with nothing named. What somebody is restrained with is not said, and
+    a whip drops the line.
+  - **At EVERY level a gag is called a gag**: "Two men are restrained with red balls in
+    their mouths." was on a black screen at all three. Only a ball; a tube in a mouth is
+    another thing.
+  - At G a mouth forced open is not shown at all, nor a posture ("watches another man bend
+    over") where the scene is filtered for sex; in a scene filtered for violence the same
+    words are a man cleaning a car, and stay.
+  - **A child is never in a sentence with a toilet or a bath, at any level, whatever the
+    scene is filtered for** (`WASHROOM_WORDS`; 2:19:17, the model called a grown man
+    reading on a toilet "a boy"). The cautious side: "A girl brushes her teeth in the
+    bathroom." goes with it.
 - **At PG, blood on a thing is not an injury** (the same reading: "Two men show injured soaps
   to a third", "holds an injured object", "an injured stick"). "Bloody" becomes "injured"
   only before a person or a part of one; a thing just loses the word.
@@ -504,9 +556,9 @@ dropped sentence leaves the reason alone and a line in the report.
   found by reading one scene's lines side by side, not by a suite.
 - **At G it is softened, and may say less than the truth** (user-dictated the same day: "if the
   setting is set to 'g' then don't say they had sex, say they kissed, lying is okay or revising
-  the statement if the plot is still maintained"). The question changes with the tier and
-  `describe.soften` rewrites what slips through (a violent span is the exception: its
-  question is PG's and the rewriting is all of it, above).
+  the statement if the plot is still maintained"). `describe.soften` rewrites the plain
+  answer, and only a span whose answer still cannot be shown is asked the gentle question
+  (above; a violent span never is: the rewriting is all of its toning down).
 - **And so does the reason above it** (2026-12-28: a G black screen read "A sex scene" over
   "They kiss"). At G a sex scene's reason is "A kissing scene" (`captions.SOFT_SUBJECTS`,
   through `lines_for(..., tier=)`): his words, applied to the line they were not said of, and
