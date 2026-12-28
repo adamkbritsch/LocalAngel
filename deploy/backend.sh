@@ -17,6 +17,9 @@
 #     what the next step of that film would run);
 #   - leave the backend on code its own suites fail: the copy made just before is put back;
 #   - touch the worker's venv, the model's weights or anything under ~/.expurgate.
+#
+# It sends engine/, worker/lib/, docs/ and config.example.json: the code, and the two things its
+# suites read from beside it.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ -f "$ROOT/.env" ] && . "$ROOT/.env"
@@ -24,7 +27,7 @@ HOST="${EXPURGATE_BACKEND:?set EXPURGATE_BACKEND=user@host (the machine the engi
 SSH=(ssh -o ConnectTimeout=15 "$HOST")
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 COMMIT="$(git -C "$ROOT" rev-parse --short HEAD)"
-DIRTY="$(git -C "$ROOT" status --porcelain -- engine worker/lib | head -1)"
+DIRTY="$(git -C "$ROOT" status --porcelain -- engine worker/lib docs config.example.json | head -1)"
 
 # What the engine there says it is doing, asked on its own loopback (trusted, no token needed).
 backend_state() {
@@ -48,7 +51,8 @@ if [ "${1:-}" = "--status" ]; then
 fi
 
 if [ -n "$DIRTY" ]; then
-  echo "refusing: engine/ or worker/lib/ has uncommitted changes. What runs films must be a commit."
+  echo "refusing: what goes to the backend (engine/, worker/lib/, docs/, config.example.json) has"
+  echo "uncommitted changes. What runs films must be a commit."
   exit 1
 fi
 
@@ -66,26 +70,38 @@ if [ "$STATE" = "running" ]; then
   exit 1
 fi
 echo "== backend is $STATE; saving what it runs now"
-"${SSH[@]}" "mkdir -p discretion-backups && tar czf discretion-backups/deploy-$STAMP.tgz -C discretion engine worker/lib"
+"${SSH[@]}" "mkdir -p discretion-backups && tar czf discretion-backups/deploy-$STAMP.tgz -C discretion engine worker/lib docs config.example.json"
 
 RS=(rsync -a --delete --exclude '__pycache__' --exclude '*.pyc' --exclude '.DS_Store')
 echo "== sending $COMMIT"
 "${RS[@]}" "$ROOT/engine/" "$HOST:discretion/engine/"
 "${RS[@]}" "$ROOT/worker/lib/" "$HOST:discretion/worker/lib/"
+# The suites read these beside engine/ (the briefing, every config key the engine reads): left
+# behind, a new key here fails a test THERE and the deploy puts the old code back for nothing.
+"${RS[@]}" "$ROOT/docs/" "$HOST:discretion/docs/"
+rsync -a "$ROOT/config.example.json" "$HOST:discretion/config.example.json"
 
 echo "== suites there"
 if ! "${SSH[@]}" 'set -e
+    rm -f /tmp/expurgate-deploy-engine.log /tmp/expurgate-deploy-dash.log /tmp/expurgate-deploy-worker.log
     cd ~/discretion/engine && ../worker/.venv/bin/python -m unittest discover -p "test_*.py" >/tmp/expurgate-deploy-engine.log 2>&1
     cd ~/discretion/engine/dashboard && ../../worker/.venv/bin/python -m unittest test_server >/tmp/expurgate-deploy-dash.log 2>&1
     cd ~/discretion/worker/lib && ../.venv/bin/python -m unittest discover -p "test_*.py" >/tmp/expurgate-deploy-worker.log 2>&1'
 then
   echo "a suite FAILS on $HOST. Putting back what it ran before (deploy-$STAMP.tgz)."
-  "${SSH[@]}" 'tail -25 /tmp/expurgate-deploy-engine.log /tmp/expurgate-deploy-dash.log /tmp/expurgate-deploy-worker.log 2>/dev/null' || true
+  # The failures themselves, not the log's tail: the suites print pages after their last line.
+  "${SSH[@]}" 'for f in engine dash worker; do
+      l=/tmp/expurgate-deploy-$f.log; [ -f "$l" ] || continue
+      echo "-- $f: $(grep -E "^Ran |^OK|^FAILED" "$l" | tr "\n" " ")"
+      grep -E -A14 "^(FAIL|ERROR):" "$l" | head -80
+    done' || true
   # Put back EXACTLY: unpack beside, then sync with --delete, so a file this deploy added goes too.
   "${SSH[@]}" "set -e; rm -rf discretion-backups/restore-$STAMP; mkdir -p discretion-backups/restore-$STAMP
     tar xzf discretion-backups/deploy-$STAMP.tgz -C discretion-backups/restore-$STAMP
     rsync -a --delete --exclude '__pycache__' discretion-backups/restore-$STAMP/engine/ discretion/engine/
     rsync -a --delete --exclude '__pycache__' discretion-backups/restore-$STAMP/worker/lib/ discretion/worker/lib/
+    rsync -a --delete discretion-backups/restore-$STAMP/docs/ discretion/docs/
+    cp -p discretion-backups/restore-$STAMP/config.example.json discretion/config.example.json
     rm -rf discretion-backups/restore-$STAMP"
   echo "the backend is on its old code and was not restarted."
   exit 1
@@ -103,3 +119,13 @@ if [ "$STATE" = "down" ]; then
   exit 1
 fi
 echo "deployed: $COMMIT on $HOST (engine is $STATE)"
+
+# The describing model is fetched once per machine and never sent (8.9 GB). When the pin in this
+# checkout is not the one the backend holds, its summaries come from another model than the repo
+# names, and only this line would say so.
+HERE_PIN="$(shasum -a 256 "$ROOT/worker/describer/MODEL.json" 2>/dev/null | cut -d' ' -f1)"
+THERE_PIN="$("${SSH[@]}" 'sha256sum discretion/worker/describer/MODEL.json 2>/dev/null | cut -d" " -f1' || true)"
+if [ -n "$HERE_PIN" ] && [ "$HERE_PIN" != "$THERE_PIN" ]; then
+  echo "note: the describing model pinned here is not the one on $HOST. Copy worker/describer's"
+  echo "      small files there and run worker/lib/fetch_describer.py on it."
+fi

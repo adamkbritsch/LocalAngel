@@ -375,13 +375,23 @@ class SettingsLeaseTests(Harness):
             flips.append(t)
             self.leases.append(("take", why))
             return True, "held for 900s"
-        s = self._sup(take_lease=take,
+
+        def scan(local, tier, abort=None):
+            # THE PASS IS STILL RUNNING WHEN THE SWITCH-OFF LANDS, as a real one is (a scan takes
+            # an hour). The stand-in used to end at once, so which came first, the switch-off or
+            # the pass's own last release, was up to the scheduler: live-caught 2026-12-27 on the
+            # Ally, where the pass won, the lease read ("release", "Pass 1 finished") alone and
+            # the deploy put the old code back over a test that had raced itself.
+            flips[0].join(5)
+            return self._map("newfp", "awaiting_review"), {"ok": True}
+        s = self._sup(scan=scan, take_lease=take,
                       release_lease=lambda why: (self.leases.append(("release", why)) or (True, "freed")),
                       lease_renew_seconds=0)
         s.tick()
         flips[0].join(5)
         kinds = [(k, w) for k, w in self.leases]
         self.assertEqual(kinds[0][0], "take")
+        self.assertEqual(flips[1], True)             # it found the pass's lease and gave it back
         self.assertIn(("release", "switched off"), kinds)
         self.assertLess(kinds.index(("take", kinds[0][1])), kinds.index(("release", "switched off")))
 
