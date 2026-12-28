@@ -1097,6 +1097,17 @@ _NO_NEWS = frozenset((
     "people", "forward", "ahead", "away", "there", "appearing", "appears", "seemingly"))
 _UNDOUBLE = frozenset("bdgmnpt")
 
+# A GUESS IS NOT NEWS. MEASURED 2026-12-28 on Drive's last scene (1:33:51 to 1:34:30): seven
+# lines in forty seconds said a man looks up, each with another reading of his face
+# ("seemingly calm and contemplative", "seemingly lost in thought", "seemingly in thought or
+# contemplation"). The question says "never guess"; a guess the model makes anyway is SHOWN
+# (the first "appearing shocked or distressed" tells the plot something), it is only never
+# the reason a line is said again. The clause runs from the guessing word to the next comma.
+_GUESS = re.compile(r"[,;]?\s+(?:seemingly|apparently|appearing|appears|perhaps|possibly|"
+                    r"presumably)\b[^,;.]*", re.I)
+# One direction, two spellings.
+_SAME_WORD = {"upward": "up", "upwards": "up", "downward": "down", "downwards": "down"}
+
 
 def _stem(word):
     """A word without its ending, so "watching", "watches" and "watched" are one word and
@@ -1121,7 +1132,8 @@ def _stem(word):
 
 def _news(line):
     """The words of a line that carry news, in order, as stems."""
-    return [_stem(w) for w in _WORD.findall((line or "").lower()) if w not in _NO_NEWS]
+    said = _GUESS.sub("", (line or "").lower())
+    return [_stem(_SAME_WORD.get(w, w)) for w in _WORD.findall(said) if w not in _NO_NEWS]
 
 
 # How many words of the earlier line may stand between the words of the later one. One: "Three

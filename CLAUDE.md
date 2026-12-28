@@ -379,6 +379,10 @@ dropped sentence leaves the reason alone and a line in the report.
   not touch, a shot too short for a line lies between, and each gap wiped what had been
   read; the bathroom line came up three times in 27 s). On Drive's 130 answers: 5 more lines
   not shown, all of them the same two men standing.
+  **A guess at a mood is not news** (`describe._GUESS`): Drive's last scene said a man looks
+  up seven times in forty seconds, each with another reading of his face ("seemingly lost in
+  thought"). A guess is still SHOWN the first time; it is only never why a line is said
+  again. 3 more lines not shown there.
 - **At G a line names no drug and no drink** (`G_WORDS`, the G question; `WORDING` 10).
 
 - **The summary serves the censorship, never the other way** (user-dictated 2026-12-27: "make

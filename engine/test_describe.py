@@ -645,6 +645,35 @@ class NoteTests(unittest.TestCase):
         self.assertEqual(describe.answer_key(s0),
                          describe.answer_key(dict((k, v) for k, v in s0.items() if k != "stretch")))
 
+    def test_a_guess_at_a_mood_is_not_news(self):
+        """MEASURED 2026-12-28 on Drive's last scene (1:33:51 to 1:34:30): seven lines in
+        forty seconds said a man looks up, each with another reading of his face ("seemingly
+        calm and contemplative", "seemingly lost in thought", "seemingly in thought or
+        contemplation"). The question says never guess; a guess the model makes anyway is
+        shown the first time and is no reason to say the same thing again."""
+        new = describe.nothing_new
+        first = "A man looks up, gazing at the sky."
+        self.assertTrue(new("A man looks up, seemingly calm and contemplative.", first))
+        self.assertTrue(new("A man looks upward, seemingly lost in thought.", first))
+        self.assertTrue(new("A man looks upward, apparently in thought or contemplation.", first))
+        self.assertTrue(new("A man looks around a room, appearing tense.",
+                            "A man looks around a room."))
+        # what stands after the guess is still read
+        self.assertFalse(new("A man looks up, seemingly calm, inside a vehicle.", first))
+        # and a line is never a repeat of less than it shows
+        self.assertFalse(new("A man looks upward while seated in a vehicle.", first))
+        self.assertFalse(new("A man closes his eyes while looking upward.", first))
+        self.assertFalse(new("A man looks down, seemingly calm.", first))
+        # the first time, the line is shown whole
+        sp = self.timed([5, 5, 5])
+        got, dropped = describe.notes(
+            sp, self.say(sp, "A woman looks upward, appearing shocked or distressed.",
+                         "A woman looks up, seemingly afraid.",
+                         "A woman looks upwards."), rate=RATE)
+        self.assertEqual([n["text"] for n in got],
+                         ["A woman looks upward, appearing shocked or distressed."])
+        self.assertEqual(dropped, {"says nothing new": 2})
+
     def test_another_black_screen_starts_from_nothing(self):
         a = self.timed([4])
         b = self.timed([4], starts=1000)
