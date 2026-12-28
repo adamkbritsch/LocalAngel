@@ -145,7 +145,10 @@ already silent).
   nor read within 6 s (some are mumbled behind a scene, some look like a neighbouring
   slot's). Each is still a whole-slot mute: the transcript, the second listen and the
   subtitles agreeing on one word is evidence, not proof, and a duplicate cannot be told from
-  a second word nobody caught. Changing that is Adam's call.
+  a second word nobody caught. Changing that is Adam's call. What is known: the list's tag
+  ids fall in two runs, and 64 of the 73 unfound tags are in the second (240 word tags, 27%
+  unfound, against 9 of the first run's 349). The second run reads like a later marking
+  that often re-marks a word the first already has, a slot away.
 - 21 tags name no word at all (leaves 150, 101, 89, 115: a sexual reference, a bigoted
   remark). Their slot is the thing VidAngel removes; that silence is by design.
 - Ask the scan's own data before guessing: re-run `slotfit.fit` and `assign` on the scan's
