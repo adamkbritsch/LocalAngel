@@ -1641,6 +1641,28 @@ def verified_output(out_path, fingerprint, digest):
     return rec
 
 
+def _size(path):
+    """A file's size, or None when it cannot be read."""
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return None
+
+
+def shipped_line(remote, nbytes):
+    """PURE. What the Upload step keeps once the edition is on the NAS: its name, which is what
+    to look for in Plex, and its size. The finished page read "Upload 5m 57s" and nothing else
+    (2026-12-28). "checked" is the upload's own gate: transfer.upload answers ok only after the
+    size and the sampled ranges are read back."""
+    parts = []
+    if remote:
+        parts.append(os.path.basename(str(remote)))
+    if nbytes:
+        parts.append("%.1f GB" % (int(nbytes) / 1e9))
+    parts.append("checked on the NAS")
+    return ", ".join(parts)
+
+
 def _ship(out_path, upload_to, abort, report, sm=None):
     """Upload the gated edition. Returns None on success, else the failure report."""
     import transfer
@@ -1670,7 +1692,7 @@ def _ship(out_path, upload_to, abort, report, sm=None):
         return {"error": cancel.REASON, "cancelled": True, "output": out_path}
     if not ok:
         return {"error": "upload failed: %s" % uwhy, "output": out_path}
-    progress.done("upload")
+    progress.done("upload", shipped_line(remote, _size(out_path)))
     report["stages"]["upload"] = {"load_start": _load0, "load_end": batch.load_average(),
                                   "seconds": round(time.time() - t0, 1), "remote": remote,
                                   "detail": uwhy}

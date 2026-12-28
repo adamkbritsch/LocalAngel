@@ -809,6 +809,19 @@ class SummarySwitchTests(unittest.TestCase):
         after = src[src.index("mark_verified(out_path"):]
         self.assertIn('progress.done("qc", why)', after[:600])
 
+    def test_the_upload_step_says_what_went_up(self):
+        """The finished page's Upload row read "5m 57s" and nothing else (2026-12-28): the
+        edition's name is what to look for in Plex, and it was nowhere on the page."""
+        import inspect
+        name = "A Film (2001) {edition-Filtered PG} [2160p DV].mkv"
+        self.assertEqual(pass2.shipped_line("/Media/Movies/A Film (2001)/" + name, 34368865782),
+                         name + ", 34.4 GB, checked on the NAS")
+        self.assertEqual(pass2.shipped_line("/Media/Movies/A Film (2001)/" + name, None),
+                         name + ", checked on the NAS")
+        self.assertEqual(pass2.shipped_line(None, None), "checked on the NAS")
+        src = inspect.getsource(pass2._ship)
+        self.assertIn('progress.done("upload", shipped_line(remote, _size(out_path)))', src)
+
     def test_the_render_hands_its_switch_to_that_step_and_to_the_editions_identity(self):
         import inspect
         src = inspect.getsource(pass2.run)
