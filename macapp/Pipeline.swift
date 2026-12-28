@@ -335,7 +335,9 @@ struct PipelineTimeline: View {
         _unfolded = State(initialValue: unfolded)
     }
 
-    private var steps: [StepDTO] { film.pipeline?.steps ?? [] }
+    // A step this film has no use for is not a row (hide what is inert, user-dictated): on a
+    // VidAngel film "Detect nudity" and "Gore and audio checks" only ever said "not needed".
+    private var steps: [StepDTO] { (film.pipeline?.steps ?? []).filter { $0.moot != true } }
     private var groups: [StepGroup] {
         // The work only, in the order the film goes through it. The engine's table also has a
         // person's steps (pass 0: the filters, and an older review stop); the filters are the

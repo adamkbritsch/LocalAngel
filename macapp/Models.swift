@@ -142,6 +142,8 @@ struct StepDTO: Decodable, Identifiable {
     var detail: String?
     /// Not run: a finished output from an earlier run was reused (engine/resume.py).
     var reused: Bool?
+    /// Skipped because this film has no use for it (engine: progress.moot). Not drawn.
+    var moot: Bool?
 
     var id: String { key ?? title ?? "" }
     var fraction: Double? {

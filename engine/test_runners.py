@@ -308,6 +308,10 @@ class PipelineRecordTests(Harness):
         step = dict((x["key"], x) for x in s.pipeline_for("/Media/a.mkv")["steps"])["fetch"]
         self.assertTrue(step.get("reused"), step)
         self.assertNotIn("seconds", step)
+        # In a film that runs straight through, the file the render finds here was downloaded
+        # minutes ago by THIS run's Download step: the line must not call that an earlier run.
+        self.assertIn("already on this disk", step["detail"])
+        self.assertNotIn("earlier run", step["detail"])
 
     def test_a_failed_scan_is_recorded_on_the_film(self):
         self._map("f1", "unscanned")

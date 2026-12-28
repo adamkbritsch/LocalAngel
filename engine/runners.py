@@ -744,11 +744,11 @@ class Supervisor(object):
         that and carries no time: Pulp Fiction's finished page read "Download 0.4 s" and "Fetch
         for render 0.7 s" for a 46 GB film (live-caught 2026-12-28, the pipeline switched off
         and on again mid-scan), the reading Adam called a bug on 2026-10-07 ("why was the
-        nudity check zero seconds")."""
+        nudity check zero seconds"). The line does not say WHEN it got here: for the render's
+        fetch in a film that runs straight through, that was this run's own Download step."""
         import transfer
         if transfer.already_here(why):
-            progress.reused(step, "already on this disk from an earlier run; checked against "
-                                  "the NAS")
+            progress.reused(step, "already on this disk; checked against the NAS")
         else:
             progress.done(step)
 

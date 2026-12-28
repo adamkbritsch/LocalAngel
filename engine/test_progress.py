@@ -1,5 +1,6 @@
 """The live pipeline record. Each test names what the app would have shown wrong without it."""
 
+import io
 import os
 import unittest
 
@@ -139,6 +140,43 @@ class FinishedCountTests(unittest.TestCase):
         s = self._step(p)
         self.assertEqual(s["detail"], "making the sound")
         self.assertEqual(s["status"], "running")
+
+
+class MootStepTests(unittest.TestCase):
+    """Looked at 2026-12-28 on both finished films' step lists: two rows of "not needed: ..."
+    in the middle of the real work, on every film there will ever be (a film VidAngel does not
+    carry is not processed at all, so the nudity detector and the gore checks never run).
+    The app hides what is inert (universal, user-dictated): the engine says which rows are."""
+
+    def _view(self):
+        p = pg.new()
+        pg.finish(p, "download", 1.0)
+        pg.skip(p, "detect", 2.0, detail="not needed: the decisions were made before the scan, "
+                                         "and a black screen covers the whole picture")
+        pg.skip(p, "checks", 3.0, detail="not needed: VidAngel's list already marks these scenes")
+        pg.skip(p, "subtitles", 4.0, detail="no English subtitles to read")
+        pg.skip(p, "transcribe", 5.0, detail="transcription failed: out of memory")
+        return dict((s["key"], s) for s in pg.view(p)["steps"])
+
+    def test_a_step_with_nothing_to_do_is_marked(self):
+        v = self._view()
+        self.assertIs(v["detect"].get("moot"), True)
+        self.assertIs(v["checks"].get("moot"), True)
+
+    def test_a_step_that_could_not_run_is_still_told(self):
+        v = self._view()
+        self.assertNotIn("moot", v["subtitles"])
+        self.assertNotIn("moot", v["transcribe"])
+        self.assertNotIn("moot", v["download"])
+
+    def test_the_scans_reasons_open_with_the_words_it_is_known_by(self):
+        src = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "pass1.py"),
+                      encoding="utf-8").read()
+        self.assertGreaterEqual(src.count('"' + pg.NOT_NEEDED + ": "), 3)
+        self.assertTrue(pg.moot({"status": "skipped", "detail": pg.NOT_NEEDED + ": anything"}))
+        self.assertFalse(pg.moot({"status": "done", "detail": pg.NOT_NEEDED + ": anything"}))
+        self.assertFalse(pg.moot({"status": "skipped"}))
+        self.assertFalse(pg.moot(None))
 
 
 class ReviewStepTests(unittest.TestCase):

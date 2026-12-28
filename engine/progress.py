@@ -343,6 +343,22 @@ def review_step(sm, transcript_pending=False):
             "detail": ", ".join(bits) or "ready to send to render"}
 
 
+# A step with nothing to do for this film says so in these words (pass1's reasons), and is
+# marked for the app, which does not draw it: hide what is inert (universal, user-dictated).
+# Looked at 2026-12-28 on both finished films: "Detect nudity" and "Gore and audio checks"
+# stood as two rows of "not needed: ..." in the middle of the real work, on every film there
+# will ever be (a film VidAngel does not carry is not processed at all). A step that COULD
+# NOT run ("no English subtitles to read", "transcription failed: ...") is news and stays.
+NOT_NEEDED = "not needed"
+
+
+def moot(step):
+    """PURE. True for a step that was skipped because this film has no use for it."""
+    step = step or {}
+    return (step.get("status") == "skipped"
+            and str(step.get("detail") or "").startswith(NOT_NEEDED))
+
+
 def view(p, sm=None, transcript_pending=False, plan=None, decide=None):
     """PURE. The record as the app draws it: the stored steps with the Decide step filled in from
     the queue record and the Review step from the map."""
@@ -366,6 +382,9 @@ def view(p, sm=None, transcript_pending=False, plan=None, decide=None):
             scanned = ((sm or {}).get("state") or "unscanned") not in ("unscanned", "pass1_queued")
             got = decide_step(plan, decide, started, scanned)
             s.update({k: v for k, v in got.items() if v is not None})
+    for s in out["steps"]:
+        if moot(s):
+            s["moot"] = True
     return out
 
 
