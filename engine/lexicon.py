@@ -100,7 +100,11 @@ DEFAULT_ENTRIES = [
     # VidAngel tags it, the transcript had it, and the list only knew the singular).
     ("prick",       "sexual",    3, ["pricks"]),
     ("sex",         "sexual",    2, ["sexy", "sexual"]),
-    ("whore",       "sexual",    3, ["whores", "whoring"]),
+    ("whore",       "sexual",    3, ["whores", "whoring", "whorehouse", "whorehouses"]),
+    # MEASURED on Drive 2026-12-27: VidAngel takes this word twice and the list did not know
+    # it, so the scan could not place either one (a 7 s stretch was muted for one of them) and
+    # a black screen's caption printed it (spoken.py).
+    ("pussy",       "sexual",    3, ["pussies"]),
     ("slut",        "sexual",    3, ["sluts", "slutty"]),
     ("fuck",        "profanity", 4, ["fucks", "fucked", "fucking", "fuckin", "fucker", "fuckers",
                                      "motherfucker", "motherfuckers", "motherfucking",

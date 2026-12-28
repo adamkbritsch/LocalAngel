@@ -176,6 +176,23 @@ class PlanTests(unittest.TestCase):
         t = [track("m1", 0, 24 * 10000)]
         self.assertEqual(len(describe.plan(t, [], [], RATE, limit=7)), 7)
 
+    def test_other_writing_read_in_a_span_leaves_the_sentence_fewer_words(self):
+        """pass2 hands in the film's own captions of a MUTED scene (spoken.py): there they are
+        read and not heard, so the sentence above them is asked for less."""
+        t = [track("m1", 0, 240)]
+        plain = describe.plan(t, [moment("m1", "Graphic Violence")], [], RATE)
+        asked = []
+
+        def busy(lo, hi):
+            asked.append((lo, hi))
+            return 75
+        got = describe.plan(t, [moment("m1", "Graphic Violence")], [], RATE, busy=busy)
+        self.assertEqual([(s["start_frame"], s["end_frame"]) for s in got], asked)
+        self.assertEqual(got[0]["lead"], plain[0]["lead"] + 75)
+        self.assertLess(got[0]["words"], plain[0]["words"])
+        quiet = describe.plan(t, [moment("m1", "Graphic Violence")], [], RATE, busy=lambda a, b: 0)
+        self.assertEqual(quiet, plain)
+
 
 class QuestionTests(unittest.TestCase):
     def test_the_model_is_told_why_the_scene_was_filtered(self):
@@ -438,6 +455,19 @@ class NoteTests(unittest.TestCase):
 
     def say(self, spans, *lines):
         return dict((describe.answer_key(s), t) for s, t in zip(spans, lines) if t)
+
+    def test_what_else_is_read_in_a_borrowed_span_counts_against_the_line(self):
+        """The film's own captions in a muted scene are in each span's lead (plan's `busy`):
+        a line that holds the next span's time shares it with what is read there."""
+        line = "A man is attacked in a lift while the driver looks on."
+        sp = self.timed([3, 3], lead=38)
+        got, dropped = describe.notes(sp, self.say(sp, line), rate="24/1")
+        self.assertEqual([(n["start_frame"], n["end_frame"]) for n in got], [(0, 144)])
+        sp = self.timed([3, 3], lead=38)
+        sp[1]["lead"] = 60                                  # four seconds of dialogue to read
+        got, dropped = describe.notes(sp, self.say(sp, line), rate="24/1")
+        self.assertEqual(got, [])
+        self.assertEqual(dropped.get("no time to read"), 1)
 
     def test_every_note_can_be_read_in_its_time(self):
         import captions

@@ -280,14 +280,23 @@ def peers_in_shot(moment, moments):
 # CLEAR_TOP..CLEAR_BOTTOM: the pixel gate reads one sample at the exact middle of every black
 # screen and four at 20% and 80% of it (maskqc.interior_points), and a glyph there would fail a
 # correct film. test_captions holds this layout to that gate's own points.
-FORMAT = 2
+#
+# FORMAT 3 (the same day): THE FILM'S OWN CAPTIONS, where subtitles always are, at the bottom
+# (user-dictated: "captions should always appear inside blacked out scenes, they appear when
+# they would appear if the blacked out scene didn't occur"; spoken.py says which lines). Two
+# lines at most, under the gate's lower samples: nothing of them is placed above SPOKEN_TOP.
+FORMAT = 3
 REASON_FRACTION = 0.04       # of the picture's height: 64 px on a 1600-line scope picture
 SUMMARY_FRACTION = 0.05      # 80 px there
+SPOKEN_FRACTION = 0.04       # 64 px there: about a subtitle's size, and two lines clear the gate
 REASON_BOTTOM = 0.47         # of the picture's height
 SUMMARY_TOP = 0.53
 CLEAR_TOP, CLEAR_BOTTOM = 0.225, 0.775
+SPOKEN_TOP, SPOKEN_BOTTOM = 0.825, 0.96
 WRAP_CHARS = 38
 MAX_SUMMARY_LINES = 3
+SPOKEN_WRAP = 42             # a subtitle line, by long convention
+MAX_SPOKEN_LINES = 2
 # No line is wider than this much of the picture: it is drawn smaller first (the worker).
 MAX_WIDTH_FRACTION = 0.86
 # Between two stacked lines, in multiples of the font size.
@@ -306,6 +315,17 @@ def reason_size(frame_height):
 def summary_size(frame_height):
     """PURE. The sentence's type size: 80 px on a 1600-line picture, 108 on 2160."""
     return max(MIN_FONT, int(round(int(frame_height) * SUMMARY_FRACTION)))
+
+
+def spoken_size(frame_height):
+    """PURE. The film's own captions: 64 px on a 1600-line picture, 86 on 2160."""
+    return max(MIN_FONT, int(round(int(frame_height) * SPOKEN_FRACTION)))
+
+
+def spoken_rows(text):
+    """PURE. A caption's lines as it is shown: its own line breaks, which spoken.py has
+    already held to MAX_SPOKEN_LINES of about SPOKEN_WRAP characters."""
+    return [r for r in (" ".join(x.split()) for x in str(text or "").split("\n")) if r]
 
 
 # The name the size had while there was one size.
@@ -369,32 +389,43 @@ def lines_for(tracks, moments, rate=None):
     return out
 
 
-def draw_list(texts, notes, active):
+def _rows(i, text, notes, spoken):
+    """PURE. The strings one id is drawn as: a reason is one, a sentence its wrapped lines, a
+    caption of the film's its own lines."""
+    if i in spoken:
+        return spoken_rows(text)
+    return wrap(text) if i in notes else [text]
+
+
+def draw_list(texts, notes, active, spoken=()):
     """PURE. {string: size in px}: every distinct string a film's black screens show, at the
     size it is shown. A reason is one string; a sentence (`notes` are the ids that are
-    sentences) is its wrapped lines."""
+    sentences) is its wrapped lines; one of the film's own captions (`spoken`) is its lines."""
     ah = int(active[1])
-    notes = set(notes or ())
+    notes, spoken = set(notes or ()), set(spoken or ())
     out = {}
-    for i in sorted(texts or {}, key=str):
-        if i not in notes and texts[i]:
-            out[texts[i]] = reason_size(ah)
-    for i in sorted(texts or {}, key=str):
-        if i in notes:
-            for row in wrap(texts[i]):
-                out[row] = summary_size(ah)
+    # Spoken first and reasons last: where one string is wanted at two sizes (a caption that
+    # happens to read the same as a reason), the reason's size is the one drawn.
+    order = ((spoken, spoken_size(ah)), (notes - spoken, summary_size(ah)), (None, reason_size(ah)))
+    for ids, size in order:
+        for i in sorted(texts or {}, key=str):
+            if not texts[i]:
+                continue
+            if (ids is None and i not in notes and i not in spoken) or (ids is not None and i in ids):
+                for row in _rows(i, texts[i], notes, spoken):
+                    out[row] = size
     return out
 
 
-def shown(texts, drawn, notes=()):
+def shown(texts, drawn, notes=(), spoken=()):
     """PURE. {id: text} for the lines that can be shown whole: a reason that was drawn, a
-    sentence EVERY line of which was. Half a sentence is not shown."""
-    notes = set(notes or ())
+    sentence or a caption EVERY line of which was. Half of one is not shown."""
+    notes, spoken = set(notes or ()), set(spoken or ())
     out = {}
     for i, t in (texts or {}).items():
         if not t:
             continue
-        rows = wrap(t) if i in notes else [t]
+        rows = _rows(i, t, notes, spoken)
         if rows and all(r in (drawn or {}) for r in rows):
             out[i] = t
     return out
@@ -420,24 +451,31 @@ def worker_spec(texts, font, active, out_dir, size=None, sizes=None):
             "items": items}
 
 
-def layout(ids, texts, drawn, active, notes=()):
+def layout(ids, texts, drawn, active, notes=(), spoken=()):
     """PURE. [(string, x, y)] for the writing on one frame, inside the PICTURE (the active
     area, so it sits in the image on a letterboxed film), every line centred across it.
 
     Reasons, in the order the filters began, stack upward from REASON_BOTTOM with the earliest
     on top. The sentence (an id in `notes`) flows down from SUMMARY_TOP in its wrapped lines,
-    all of them or none. `drawn` is {string: (w, h, size)} from the worker; what it did not draw
-    is left out, and so is anything that would leave CLEAR_TOP..CLEAR_BOTTOM."""
+    all of them or none. The film's own captions (ids in `spoken`) sit at the bottom, their
+    last line ending at SPOKEN_BOTTOM, MAX_SPOKEN_LINES at most. `drawn` is {string: (w, h,
+    size)} from the worker; what it did not draw is left out, and so is anything that would
+    leave its own rows (CLEAR_TOP..CLEAR_BOTTOM, SPOKEN_TOP..SPOKEN_BOTTOM)."""
     aw, ah, ax, ay = [int(v) for v in active]
-    notes = set(notes or ())
+    notes, spoken = set(notes or ()), set(spoken or ())
     drawn = drawn or {}
-    reasons, said, seen = [], [], set()
+    reasons, said, heard, seen = [], [], [], set()
     for i in ids or ():
         text = (texts or {}).get(i)
         if not text or text in seen:
             continue
         seen.add(text)
-        if i in notes:
+        if i in spoken:
+            rows = spoken_rows(text)
+            if rows and all(r in drawn for r in rows) \
+                    and len(heard) + len(rows) <= MAX_SPOKEN_LINES:
+                heard.extend(rows)
+        elif i in notes:
             rows = wrap(text)
             if rows and all(r in drawn for r in rows):
                 said.extend(rows)
@@ -468,7 +506,18 @@ def layout(ids, texts, drawn, active, notes=()):
             below = []                               # all of the sentence, or none of it
             break
         y += int(round(int(used or summary_size(ah)) * SUMMARY_GAP_EM))
-    return out + below
+
+    foot = []
+    y = ay + int(round(ah * SPOKEN_BOTTOM))
+    for text in reversed(heard):
+        w, h, used = drawn[text]
+        y -= int(h)
+        if y < ay + ah * SPOKEN_TOP:
+            foot = []                                # all of what is said, or none of it
+            break
+        foot.append((text, centred(w), y))
+        y -= int(round(int(used or spoken_size(ah)) * SUMMARY_GAP_EM))
+    return out + below + list(reversed(foot))
 
 
 def digest(texts, level):

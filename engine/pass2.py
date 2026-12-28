@@ -56,6 +56,7 @@ import progress
 import render
 import segmap
 import shots as shots_mod
+import spoken
 import sidecars
 import timing
 import versions
@@ -493,7 +494,8 @@ def slice_rpu(rpu, a, b, total, out_path, dovi_tool=versions.DOVI_TOOL, cfg_path
 # 2: the frame swap (framepipe) replaced the drawbox/drawtext filters, 2026-12-27.
 # 3: the writing moved to the middle of the picture, larger and wrapped (captions.FORMAT 2), and
 #    a line is only as long as its time on screen can be read in, the same day.
-PICTURE_REV = 3
+# 4: a black screen shows the film's own captions at the bottom (spoken.py), the same day.
+PICTURE_REV = 4
 
 
 def x265_error(text):
@@ -608,11 +610,13 @@ def encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
     return True, "%d frames, %d covered" % (n, swapped)
 
 
-def draw_captions(texts, active, out_dir, abort=None, font=None, size=None, notes=None):
+def draw_captions(texts, active, out_dir, abort=None, font=None, size=None, notes=None,
+                  spoken=None):
     """({text: (w, h, bytes, size)}, why). Every distinct caption line, drawn once by the worker.
 
     `notes` are the ids in `texts` that are sentences (describe.py): a sentence is drawn as its
-    wrapped lines, larger than a reason (captions.draw_list). With `size` every text is one
+    wrapped lines, larger than a reason (captions.draw_list). `spoken` are the ids that are the
+    film's own captions (spoken.py), drawn as their own lines. With `size` every text is one
     line at that size (the debug reel's cards).
 
     A CAPTION THAT CANNOT BE DRAWN IS A COSMETIC LOSS, NOT A WRONG FILE (captions.font_path):
@@ -625,7 +629,7 @@ def draw_captions(texts, active, out_dir, abort=None, font=None, size=None, note
     if not font:
         return {}, "no font on this machine"
     os.makedirs(out_dir, exist_ok=True)
-    sizes = None if size else captions.draw_list(texts, notes, active)
+    sizes = None if size else captions.draw_list(texts, notes, active, spoken)
     spec = captions.worker_spec(texts, font, active, out_dir, size=size, sizes=sizes)
     spec_path, out_json = os.path.join(out_dir, "spec.json"), os.path.join(out_dir, "drawn.json")
     with open(spec_path + ".part", "w") as f:
@@ -656,19 +660,22 @@ class BlackFrames(object):
 
     KEEP = 3
 
-    def __init__(self, size, active, texts, drawn, level, notes=None):
+    def __init__(self, size, active, texts, drawn, level, notes=None, spoken=None):
         self.size, self.active, self.texts, self.level = size, active, texts or {}, int(level)
         self.drawn = drawn or {}
         # What is going on behind the black (describe.py): spans that add a line under the
         # reason and can never cover a frame themselves (framepipe.cover_runs).
         self.notes = list(notes or [])
+        # What is said behind it (spoken.py): the film's own captions, the same kind of span.
+        self.spoken = list(spoken or [])
         self._made = []                              # [(key, bytes)], most recent last
 
     def placed(self, ids):
         """PURE. [(string, x, y)]: what these moments' frame says, and where (captions.layout)."""
         sizes = dict((t, (v[0], v[1], v[3])) for t, v in self.drawn.items())
         return captions.layout(ids, self.texts, sizes, self.active,
-                               notes=[n.get("id") for n in self.notes])
+                               notes=[n.get("id") for n in self.notes],
+                               spoken=[n.get("id") for n in self.spoken])
 
     def lines(self, ids):
         """PURE. [(w, h, bytes, x, y)] for these moments' captions."""
@@ -687,7 +694,7 @@ class BlackFrames(object):
     def cover(self, a, b, tracks):
         """framepipe's [(lo, hi, frame)] for the segment [a, b)."""
         return [(lo, hi, self.frame(ids))
-                for lo, hi, ids in framepipe.cover_runs(a, b, tracks, self.notes)]
+                for lo, hi, ids in framepipe.cover_runs(a, b, tracks, self.notes + self.spoken)]
 
 
 def copy_segment(source, a, b, out_hevc, rate, abort=None):
@@ -982,29 +989,48 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # WHAT IS GOING ON, under the reason (user, 2026-12-27; describe.py). Made here, before
     # anything is encoded, for the same reason the captions are drawn here. Never a gate: with
     # no model or no proxy the film renders as it did before, and the report says why.
+    # WHAT IS SAID, at the bottom where subtitles are (user, 2026-12-27: "captions should always
+    # appear inside blacked out scenes"; spoken.py). Read from the scan's own subtitles, which
+    # sit beside the proxy. Never a gate either.
+    heard, heard_info = [], {}
+    if texts and not is_cut:
+        heard, heard_info = spoken_for(sm, track_list, rate, os.path.dirname(proxy or ""))
     said, said_info = [], {}
     if texts and not is_cut:
-        said, said_info = summaries_for(sm, track_list, rate, proxy, out_dir, summaries, abort)
+        said, said_info = summaries_for(sm, track_list, rate, proxy, out_dir, summaries, abort,
+                                        busy=read_not_heard(sm, heard))
         if cancel.stopped(abort):
             return None, {"error": cancel.REASON, "cancelled": True}
         texts.update(dict((n["id"], n["text"]) for n in said))
-    note_ids = [n["id"] for n in said]
+    texts.update(dict((n["id"], n["text"]) for n in heard))
+    note_ids, heard_ids = [n["id"] for n in said], [n["id"] for n in heard]
     drawn, cap_why = draw_captions(texts, active, os.path.join(out_dir, "captions"), abort=abort,
-                                   notes=note_ids)
+                                   notes=note_ids, spoken=heard_ids)
     if cancel.stopped(abort):
         return None, {"error": cancel.REASON, "cancelled": True}
-    # A sentence the worker could not draw EVERY line of is not shown; its span keeps the reason
-    # alone.
-    showing = captions.shown(texts, drawn, note_ids)
+    # A sentence or a caption the worker could not draw EVERY line of is not shown; its frames
+    # keep the reason alone.
+    showing = captions.shown(texts, drawn, note_ids, heard_ids)
     said = [n for n in said if n["id"] in showing]
-    black = BlackFrames(size, active, texts, drawn, level, notes=said)
+    heard = [n for n in heard if n["id"] in showing]
+    black = BlackFrames(size, active, texts, drawn, level, notes=said, spoken=heard)
     report["captions"] = {"moments": reasons, "lines": len(drawn), "level": level,
                           "missing": cap_why, "seconds": round(time.time() - t0, 1),
-                          "described": dict(said_info, shown=len(said))}
+                          "described": dict(said_info, shown=len(said)),
+                          "spoken": dict(heard_info, shown=len(heard))}
     if texts:
         _say("captions: %d line(s) for %d black screen(s), drawn at luma %d%s"
              % (len(drawn), reasons, level,
                 (" — NOT ALL DRAWN: %s" % cap_why) if cap_why else ""))
+        if heard_info.get("why"):
+            _say("spoken: none of the film's own captions are shown — %s" % heard_info["why"])
+        else:
+            _say("spoken: %d of the film's own captions shown on black screens (from %s%s%s)"
+                 % (len(heard), heard_info.get("source") or "nothing",
+                    ", %d with a muted word hidden" % heard_info["masked"]
+                    if heard_info.get("masked") else "",
+                    ", %d left out under a mute that names no word" % heard_info["muted"]
+                    if heard_info.get("muted") else ""))
         if said_info.get("off"):
             _say("described: nothing, AI summaries are switched off in Settings")
         else:
@@ -1051,7 +1077,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
 
     picture = {"captions": captions.digest(showing, level),
                # WHICH frames say what: the digest above knows the sentences, not their spans.
-               "describe": describe.digest(said)}
+               "describe": describe.digest(said),
+               "spoken": spoken.digest(heard)}
     segdir, reused = ensure_segdir(os.path.join(out_dir, "segments"),
                                    manifest_identity(sm, total_frames, rpu_frames, plan, picture))
     # A PROBE FAILURE IS A STAGE FAILURE, not a fallback. It used to substitute a fabricated 1000-nit
@@ -1379,10 +1406,47 @@ def edition_file_name(sm):
                                sm.get("plan_custom"))
 
 
-def summaries_for(sm, track_list, rate, proxy, out_dir, summaries=True, abort=None):
+def spoken_for(sm, track_list, rate, scan_dir):
+    """([row], info): the film's own captions for its black screens (spoken.lines), from what
+    the scan left in `scan_dir`. Never raises and never fails a render: with nothing to read
+    the answer is ([], {"why": ...}) and a black screen is as it was."""
+    try:
+        cues, words, why = spoken.load(scan_dir)
+        if why:
+            return [], {"why": why, "shown": 0}
+        lx, _lx_why = lexicon.load(os.path.expanduser("~/.expurgate/lexicon.json"))
+        rows, info = spoken.lines(track_list, cues, words, rate,
+                                  spoken.hush(sm.get("moments"), rate, lx))
+        if not rows and not info.get("muted"):
+            info["why"] = "nothing is said during this film's black screens"
+        return rows, info
+    except Exception as e:  # noqa: BLE001 - a caption must never be what fails a render
+        return [], {"why": "the film's captions could not be read: %s" % e, "shown": 0}
+
+
+def read_not_heard(sm, heard):
+    """f(lo, hi) -> how many characters of the film's own captions begin in those frames of a
+    scene whose SOUND IS OFF. There they are read and not heard, so the sentence above them
+    is given that much less to say (describe.plan's `busy`). Where the sound is kept the
+    viewer hears the line and the caption costs no reading time."""
+    silent = [(int(m["start_frame"]), int(m["end_frame"])) for m in approved_visual(sm)
+              if m.get("decision") in FULL_MUTE_DECISIONS]
+
+    def busy(lo, hi):
+        n = 0
+        for r in heard or []:
+            f = int(r["start_frame"])
+            if int(lo) <= f < int(hi) and any(a <= f < b for a, b in silent):
+                n += len(str(r.get("text") or "").replace("\n", " "))
+        return n
+    return busy
+
+
+def summaries_for(sm, track_list, rate, proxy, out_dir, summaries=True, abort=None, busy=None):
     """([note], info): the sentences that say what is going on behind this film's black screens
     (describe.ensure). With the "AI summaries" switch off the model is not asked at all and the
-    answer is ([], {"off": True}): a black screen then carries its reason alone."""
+    answer is ([], {"off": True}): a black screen then carries its reason alone. `busy` is
+    read_not_heard's answer."""
     if not summaries:
         return [], {"off": True}
     progress.note("describing what is behind the black screens")
@@ -1392,7 +1456,7 @@ def summaries_for(sm, track_list, rate, proxy, out_dir, summaries=True, abort=No
         os.path.join(out_dir, "describe"), banned=lambda w: bool(lx.match(w)), abort=abort,
         on_progress=lambda n, total: progress.note(
             "describing what is behind the black screens (%d of %d)" % (n, total)),
-        tier=sm.get("tier"))
+        tier=sm.get("tier"), busy=busy)
 
 
 def describing(summaries=True, model_dir=None):

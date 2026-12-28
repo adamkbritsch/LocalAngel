@@ -428,13 +428,74 @@ class PlacementTests(unittest.TestCase):
             captions.FORMAT = was
 
 
+class SpokenPlacementTests(unittest.TestCase):
+    """The film's own captions, at the bottom where subtitles are (user-dictated 2026-12-27:
+    "captions should always appear inside blacked out scenes")."""
+
+    SCOPE = (3840, 1600, 0, 280)
+    DRAWN = {"One": (1000, 80, 64), "Who were they?": (800, 80, 64),
+             "- You want water?": (900, 80, 64), "- OK.": (300, 80, 64),
+             "A man waits.": (700, 100, 80), "Third.": (300, 80, 64)}
+
+    def _lay(self, ids, texts, **kw):
+        return captions.layout(ids, texts, self.DRAWN, self.SCOPE, **kw)
+
+    def test_a_caption_sits_at_the_bottom_centred(self):
+        got = self._lay(("a", "s1"), {"a": "One", "s1": "Who were they?"}, spoken=["s1"])
+        self.assertEqual([t for t, _x, _y in got], ["One", "Who were they?"])
+        self.assertEqual(got[1][2], 280 + int(round(1600 * captions.SPOKEN_BOTTOM)) - 80)
+        self.assertEqual(got[1][1], (3840 - 800) // 2)
+
+    def test_two_lines_keep_their_order_and_the_last_ends_at_the_bottom(self):
+        got = self._lay(("a", "s1"), {"a": "One", "s1": "- You want water?\n- OK."},
+                        spoken=["s1"])
+        self.assertEqual([t for t, _x, _y in got], ["One", "- You want water?", "- OK."])
+        self.assertEqual(got[2][2], 280 + int(round(1600 * captions.SPOKEN_BOTTOM)) - 80)
+        self.assertLessEqual(got[1][2] + 80, got[2][2])
+        self.assertGreaterEqual(got[1][2], 280 + 1600 * captions.SPOKEN_TOP)
+
+    def test_nothing_above_it_moves_when_a_caption_arrives(self):
+        texts = {"a": "One", "d1": "A man waits.", "s1": "Who were they?"}
+        without = self._lay(("a", "d1"), texts, notes=["d1"], spoken=["s1"])
+        with_it = self._lay(("a", "d1", "s1"), texts, notes=["d1"], spoken=["s1"])
+        self.assertEqual(with_it[:2], without)
+        self.assertEqual(with_it[2][0], "Who were they?")
+
+    def test_two_captions_up_at_once_share_the_two_lines_and_a_third_waits(self):
+        texts = {"a": "One", "s1": "Who were they?", "s2": "- OK.", "s3": "Third."}
+        got = self._lay(("a", "s1", "s2", "s3"), texts, spoken=["s1", "s2", "s3"])
+        self.assertEqual([t for t, _x, _y in got], ["One", "Who were they?", "- OK."])
+
+    def test_a_caption_with_a_line_that_was_not_drawn_is_not_shown_in_part(self):
+        got = self._lay(("a", "s1"), {"a": "One", "s1": "Who were they?\nNever drawn."},
+                        spoken=["s1"])
+        self.assertEqual([t for t, _x, _y in got], ["One"])
+
+    def test_it_is_drawn_at_its_own_size_as_its_own_lines(self):
+        texts = {"a": "One", "d1": "A man waits.", "s1": "- You want water?\n- OK."}
+        sizes = captions.draw_list(texts, ["d1"], self.SCOPE, ["s1"])
+        self.assertEqual(sizes["- OK."], captions.spoken_size(1600))
+        self.assertEqual(sizes["- You want water?"], captions.spoken_size(1600))
+        self.assertEqual(sizes["One"], captions.reason_size(1600))
+        self.assertEqual(sizes["A man waits."], captions.summary_size(1600))
+        self.assertNotIn("- You want water?\n- OK.", sizes)
+
+    def test_shown_wants_every_line_of_a_caption_drawn(self):
+        texts = {"a": "One", "s1": "- You want water?\n- OK.", "s2": "Who were they?\nNo."}
+        got = captions.shown(texts, self.DRAWN, (), ["s1", "s2"])
+        self.assertEqual(sorted(got), ["a", "s1"])
+
+    def test_the_digest_knows_the_format_changed(self):
+        self.assertGreaterEqual(captions.FORMAT, 3)
+
+
 class GateTests(unittest.TestCase):
     """THE WRITING MUST NEVER SIT ON A PIXEL THE GATE READS. maskqc reads one sample at the
     middle of every black screen and four at its inner corners and expects black; a glyph there
     fails a correct film. This holds the layout to the gate's OWN points, so moving either one
     without the other fails here and not an hour into a render."""
 
-    def _rows(self, active, reasons, sentence_lines):
+    def _rows(self, active, reasons, sentence_lines, spoken_lines=0):
         aw, ah = active[0], active[1]
         rs, ss = captions.reason_size(ah), captions.summary_size(ah)
         # A drawn line is as tall as its font's ascent + descent: about 1.25 em, taken as 1.4.
@@ -450,7 +511,14 @@ class GateTests(unittest.TestCase):
             ids.append("d1")
             for row in captions.wrap(sentence):
                 drawn[row] = (int(aw * 0.6), int(ss * 1.4), ss)
-        placed = captions.layout(tuple(ids), texts, drawn, active, notes=["d1"])
+        if spoken_lines:
+            ps = captions.spoken_size(ah)
+            said = "\n".join("said %d" % i + "y" * 30 for i in range(spoken_lines))
+            texts["say1"] = said
+            ids.append("say1")
+            for row in captions.spoken_rows(said):
+                drawn[row] = (int(aw * 0.7), int(ps * 1.4), ps)
+        placed = captions.layout(tuple(ids), texts, drawn, active, notes=["d1"], spoken=["say1"])
         return [(y, y + drawn[t][1]) for t, _x, y in placed], placed
 
     def test_no_line_can_cover_a_point_the_pixel_gate_reads(self):
@@ -463,15 +531,18 @@ class GateTests(unittest.TestCase):
             self.assertEqual(len(probes), 5)
             for reasons in (1, 2, 3, 6):
                 for lines in (0, 1, 2, 3):
-                    rows, placed = self._rows(active, reasons, lines)
-                    self.assertTrue(placed)
-                    margin = int(ah * 0.01)
-                    for top, bottom in rows:
-                        for _px, py in probes:
-                            self.assertFalse(
-                                top - margin <= py <= bottom + margin,
-                                "a line at rows %d-%d covers the gate's sample at row %d on %r"
-                                % (top, bottom, py, (active,)))
+                    for said in (0, 1, 2):
+                        rows, placed = self._rows(active, reasons, lines, said)
+                        self.assertTrue(placed)
+                        self.assertGreaterEqual(len(placed), said)   # the captions ARE there
+                        margin = int(ah * 0.01)
+                        for top, bottom in rows:
+                            self.assertLessEqual(bottom, ay + ah)
+                            for _px, py in probes:
+                                self.assertFalse(
+                                    top - margin <= py <= bottom + margin,
+                                    "a line at rows %d-%d covers the gate's sample at row %d "
+                                    "on %r" % (top, bottom, py, (active,)))
 
     def test_the_middle_band_and_the_corner_rows_are_what_the_layout_keeps_clear(self):
         import maskqc
@@ -481,6 +552,16 @@ class GateTests(unittest.TestCase):
         self.assertGreater(captions.SUMMARY_TOP, 0.5)
         self.assertGreater(captions.CLEAR_TOP, 0.2)
         self.assertLess(captions.CLEAR_BOTTOM, 0.8)
+        self.assertGreater(captions.SPOKEN_TOP, 0.8)       # the film's captions: under them
+        self.assertLessEqual(captions.SPOKEN_BOTTOM, 1.0)
+
+    def test_two_lines_of_the_films_captions_fit_under_the_lower_samples(self):
+        for active in ((3840, 1600, 0, 280), (3840, 2160, 0, 0), (1920, 800, 0, 140),
+                       (720, 480, 0, 0)):
+            rows, placed = self._rows(active, 1, 0, 2)
+            self.assertEqual(len(placed), 3, active)
+            top = min(t for t, _b in rows[1:])
+            self.assertGreaterEqual(top, active[3] + active[1] * captions.SPOKEN_TOP)
 
     def test_three_reasons_and_a_three_line_sentence_all_fit(self):
         rows, placed = self._rows((3840, 1600, 0, 280), 3, 3)

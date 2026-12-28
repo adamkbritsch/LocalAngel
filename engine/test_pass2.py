@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import cutlist
 import pass2
@@ -762,7 +763,7 @@ class SummarySwitchTests(unittest.TestCase):
     def test_the_render_hands_its_switch_to_that_step_and_to_the_editions_identity(self):
         import inspect
         src = inspect.getsource(pass2.run)
-        self.assertIn("summaries_for(sm, track_list, rate, proxy, out_dir, summaries, abort)", src)
+        self.assertIn("summaries_for(sm, track_list, rate, proxy, out_dir, summaries, abort,", src)
         self.assertIn("described = describing(summaries)", src)
         self.assertEqual(src.count("render_digest(sm, described)"), 3)
         self.assertIs(inspect.signature(pass2.run).parameters["summaries"].default, True)
@@ -1302,9 +1303,92 @@ class PipeBlameTests(unittest.TestCase):
         self.assertEqual(pass2.x265_error(""), "")
 
 
+class SpokenWiringTests(unittest.TestCase):
+    """The film's own captions on its black screens (engine/spoken.py; user-dictated
+    2026-12-27: "captions should always appear inside blacked out scenes")."""
+
+    RATE = "24/1"
+    SM = {"tier": "PG", "moments": [
+        {"id": "m1", "category": "nudity", "label": "Sex", "decision": "blackout+mute",
+         "start_frame": 240, "end_frame": 480},
+        {"id": "m2", "category": "violence", "label": "Graphic Violence", "decision": "blackout",
+         "start_frame": 960, "end_frame": 1200}]}
+    TRACKS = [{"id": "m1", "start_frame": 240, "end_frame": 480},
+              {"id": "m2", "start_frame": 960, "end_frame": 1200}]
+
+    def _scan(self, cues):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        with open(os.path.join(d, "subtitles.json"), "w") as f:
+            json.dump({"cues": cues}, f)
+        return d
+
+    def test_the_lines_come_from_the_scans_folder_at_their_own_times(self):
+        d = self._scan([{"track": "s1", "role": "full", "start_cs": 1200, "end_cs": 1400,
+                         "text": "We should not be here."},
+                        {"track": "s1", "role": "full", "start_cs": 3000, "end_cs": 3200,
+                         "text": "Nobody sees this one."}])
+        rows, info = pass2.spoken_for(self.SM, self.TRACKS, self.RATE, d)
+        self.assertEqual([(r["start_frame"], r["end_frame"], r["text"]) for r in rows],
+                         [(288, 336, "We should not be here.")])
+        self.assertEqual((info["source"], info["shown"]), ("subtitles", 1))
+
+    def test_a_film_with_nothing_to_read_is_a_reason_and_never_an_error(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        for scan in (d, "", os.path.join(d, "missing")):
+            rows, info = pass2.spoken_for(self.SM, self.TRACKS, self.RATE, scan)
+            self.assertEqual(rows, [])
+            self.assertTrue(info["why"])
+        rows, info = pass2.spoken_for(self.SM, self.TRACKS, self.RATE,
+                                      self._scan([{"track": "s1", "start_cs": 9000,
+                                                   "end_cs": 9100, "text": "Far away."}]))
+        self.assertEqual(rows, [])
+        self.assertIn("nothing is said", info["why"])
+        with mock.patch.object(pass2.spoken, "load", side_effect=RuntimeError("boom")):
+            rows, info = pass2.spoken_for(self.SM, self.TRACKS, self.RATE, d)
+        self.assertEqual(rows, [])
+        self.assertIn("boom", info["why"])
+
+    def test_only_lines_read_in_silence_cost_the_sentence_its_time(self):
+        heard = [{"id": "say0001", "start_frame": 250, "end_frame": 300, "text": "Ten chars."},
+                 {"id": "say0002", "start_frame": 1000, "end_frame": 1050, "text": "Heard, not read."}]
+        busy = pass2.read_not_heard(self.SM, heard)
+        self.assertEqual(busy(240, 480), 10)       # the muted scene
+        self.assertEqual(busy(300, 480), 0)        # the line began before this span
+        self.assertEqual(busy(960, 1200), 0)       # the sound is on: it is heard
+        self.assertEqual(pass2.read_not_heard(self.SM, [])(240, 480), 0)
+
+    def test_the_render_reads_them_draws_them_and_counts_them_in_the_picture(self):
+        import inspect
+        src = inspect.getsource(pass2.run)
+        self.assertIn("spoken_for(sm, track_list, rate, os.path.dirname(proxy or \"\"))", src)
+        self.assertIn("notes=note_ids, spoken=heard_ids)", src)
+        self.assertIn("captions.shown(texts, drawn, note_ids, heard_ids)", src)
+        self.assertIn("notes=said, spoken=heard)", src)
+        self.assertIn('"spoken": spoken.digest(heard)', src)
+        self.assertGreaterEqual(pass2.PICTURE_REV, 4)
+
+
 class BlackFrameTests(unittest.TestCase):
     TRACKS = [{"id": "a", "start_frame": 10, "end_frame": 20},
               {"id": "b", "start_frame": 15, "end_frame": 30}]
+
+    def test_a_spoken_line_is_on_its_own_frames_and_cannot_black_one_out(self):
+        drawn = {"One": (4, 2, b"\xff" * 8, 54), "Run.": (4, 2, b"\x80" * 8, 54)}
+        said = [{"id": "say0001", "start_frame": 12, "end_frame": 18, "text": "Run."},
+                {"id": "say0002", "start_frame": 32, "end_frame": 38, "text": "Run."}]
+        b = pass2.BlackFrames((64, 48), (64, 48, 0, 0),
+                              {"a": "One", "say0001": "Run.", "say0002": "Run."},
+                              drawn, 573, spoken=said)
+        cover = b.cover(0, 40, self.TRACKS)
+        self.assertEqual([(lo, hi) for lo, hi, _f in cover],
+                         [(10, 12), (12, 15), (15, 18), (18, 20), (20, 30)])
+        self.assertNotEqual(cover[0][2], cover[1][2])
+        self.assertEqual(cover[0][2], cover[3][2])
+        self.assertEqual([t for t, _x, _y in b.placed(("a", "say0001"))], ["One", "Run."])
+        ys = dict((t, y) for t, _x, y in b.placed(("a", "say0001")))
+        self.assertGreater(ys["Run."], ys["One"])            # at the bottom, under the reason
 
     def _black(self, drawn=None, texts=None):
         return pass2.BlackFrames((64, 48), (64, 48, 0, 0), texts or {}, drawn or {}, 573)

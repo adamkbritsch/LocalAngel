@@ -148,6 +148,18 @@ class CensoredFormTests(unittest.TestCase):
         self.assertIsNone(self.lx.match_any("hello"))
         self.assertEqual(self.lx.match_any("damn")[:3], self.lx.match("damn"))
 
+
+class DriveWordsTests(unittest.TestCase):
+    def test_the_word_vidangel_takes_twice_in_drive_is_on_the_list(self):
+        """MEASURED 2026-12-27: the list did not know it, so neither could be placed (a 7 s
+        stretch was muted for one) and a black screen's caption printed it."""
+        lx = lexicon.Lexicon()
+        self.assertEqual(lx.match("pussy"), ("sexual", 3, "pussy"))
+        self.assertEqual(lx.match("pussies")[2], "pussy")
+        self.assertEqual(lx.match("whorehouse")[2], "whore")
+        self.assertIsNone(lx.match("pussycat"))
+
+
 if __name__ == "__main__":
     unittest.main()
 

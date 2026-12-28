@@ -246,12 +246,14 @@ def lead_chars(frame, tracks, lines):
     return sum(len(t) for t in seen)
 
 
-def plan(tracks, moments, shots, rate, limit=MAX_SPANS):
+def plan(tracks, moments, shots, rate, limit=MAX_SPANS, busy=None):
     """PURE. [{"id", "start_frame", "end_frame", "frames", "reasons", "lead", "words"}] for
     every black stretch long enough to read a line in. Ids are stable for a given plan
-    ("d0001", in film order). `lead`: where the span begins its black stretch, the characters
-    of the reason that appears with it (0 elsewhere: the reason has been up since the stretch
-    began). `words`: how many the model is asked for (words_for)."""
+    ("d0001", in film order). `lead`: the characters the viewer reads in this span before the
+    sentence: where the span begins its black stretch, the reason that appears with it, and
+    whatever `busy(lo, hi)` counts there (pass2 gives the film's own captions in a MUTED
+    scene, where they are read and not heard: spoken.py). `words`: how many the model is
+    asked for (words_for)."""
     fps = _fps(rate)
     lines = captions.lines_for(tracks, moments, rate)
     out = []
@@ -261,6 +263,7 @@ def plan(tracks, moments, shots, rate, limit=MAX_SPANS):
         for lo, hi in pieces(a, b, shots, rate):
             frames = sample_frames(lo, hi)
             lead = lead_chars(lo, tracks, lines) if lo == a else 0
+            lead += int(busy(lo, hi) or 0) if busy else 0
             out.append({"id": "%s%04d" % (NOTE_PREFIX, len(out) + 1),
                         "start_frame": lo, "end_frame": hi, "frames": frames,
                         "reasons": reasons_at(frames[len(frames) // 2], tracks, moments),
@@ -605,10 +608,11 @@ def notes(spans, answers, banned=None, tier=None, rate=None):
         while j + 1 < len(cells) and cells[j + 1][2] == text and cells[j + 1][0] == end:
             j, end = j + 1, cells[j + 1][1]
         if fps > 0:
-            lead = captions.read_seconds(lead_n)
-
             def room(e):
-                return (e - start) / fps - lead
+                # Everything else read while this line is up: the reason where the stretch
+                # begins, and the leads of every span whose time the line holds.
+                n = sum(c[4] for c in cells[k:] if c[0] < e)
+                return (e - start) / fps - captions.read_seconds(n)
 
             if captions.read_seconds(text) > room(end):
                 short = fitted(text, captions.chars_for(room(end)))
@@ -667,12 +671,12 @@ def model_ready(model_dir=MODEL_DIR):
 
 
 def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=None,
-           on_progress=None, model_dir=MODEL_DIR, ffmpeg=None, tier=None):
+           on_progress=None, model_dir=MODEL_DIR, ffmpeg=None, tier=None, busy=None):
     """([note], info). Every black stretch's sentence, asking the model only for spans it has
     not answered before (work_dir/describe.json). Never raises and never fails a render: `info`
     says what was asked, what was kept and, in "why", what stood in the way. `tier` is the
     edition's (G softens the lines)."""
-    spans = plan(tracks, moments, shots, rate)
+    spans = plan(tracks, moments, shots, rate, busy=busy)
     ident = identity(model_dir)
     info = {"spans": len(spans), "asked": 0, "kept": 0, "dropped": {}, "why": "",
             "identity": ident}

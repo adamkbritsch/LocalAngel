@@ -8,7 +8,13 @@ three shelves (Language, Sex & Nudity, Violence), every one with a switch, down 
 entries. Start saves the switches and runs the film straight through to its edition.
 
 What a filter does is fixed, not a preference: a word is silenced where it is said; a scene is a
-whole black screen for its length, with its sound kept while someone speaks and muted otherwise.
+whole black screen for its length. Whether its sound goes too is decided by what the scene IS
+first (user-dictated 2026-12-27: "sex scenes should have sound muted, and graphic violence
+that's pg-13 level violence and below should not be muted"; `engine/dialogue.py`): a sex scene
+is always muted; violence at PG-13 level or below (the film is rated PG-13 or lower, or
+VidAngel files it as Non-graphic Violence) always keeps its sound; anything else keeps its
+sound while someone speaks and is muted otherwise. The film's own rating rides on the map from
+VidAngel's record (`sm["vidangel"]["rating"]`).
 Nothing is cut, so the frame count never changes and the Dolby Vision metadata stays lined up.
 VidAngel is the authority: each of its timestamps is pinned to the local word or scene, the file
 is checked against the version the timestamps were made for (`engine/slotfit.py`) and REJECTED
@@ -175,11 +181,45 @@ top of the picture at 2.5% of its height, and nothing tied a line's length to it
   - a black stretch under 5.5 s gets no sentence at all.
 - **The writing must never sit on a pixel the gate reads.** `maskqc` reads ONE sample at the
   exact middle of every black screen and four at 20% and 80% of it, and expects black. That is
-  why the rows between the two anchors (47% to 53%) stay empty and nothing is placed outside
-  22.5% to 77.5%. `test_captions.GateTests` holds the layout to the gate's own points: move
-  either one and it fails there, not an hour into a render.
+  why the rows between the two anchors (47% to 53%) stay empty and the reason and the sentence
+  are never placed outside 22.5% to 77.5% (the film's own captions have their own rows below
+  the lower samples: the next section). `test_captions.GateTests` holds the layout to the
+  gate's own points: move either one and it fails there, not an hour into a render.
 - A change to any of this is a different picture: `captions.FORMAT` (in the caption digest),
   `pass2.PICTURE_REV` and `describe.WORDING` are bumped so nothing made the old way is reused.
+
+## What is said behind a black screen: the film's own captions (engine/spoken.py)
+
+User-dictated 2026-12-27, of a sex scene that is black with its sound off: "but their captions
+should appear, captions should always appear inside blacked out scenes, they appear when they
+would appear if the blacked out scene didn't occur". So every black screen carries the lines
+people say, at the bottom where subtitles are, each on the frames its own subtitle is up for.
+They are burned into the black frames (the edition has no subtitle track and they must show
+whatever the player's subtitle setting is).
+
+- **Where they come from.** The scan's `subtitles.json`, beside the proxy; ONE track (the
+  one saying the most during the black stretches, the plain dialogue track before the SDH
+  one). A film with no subtitles is read from its transcript (`words.json`).
+- **Only what is said.** A described sound ("[moans]", "(gunshot)"), anything sung and a line
+  that is only noises are left out: on a black screen they describe exactly what was filtered.
+- **A word the edition mutes is never printed** (`spoken.hush`): the words of the mutes over
+  that caption become a dash, and so does any listed word unless a `doesnt_count` moment
+  shows this edition keeps that very utterance. A line under a mute that names no word (a
+  stretch VidAngel takes for something nobody could place) is not shown at all. MEASURED on
+  Drive: the list did not know a word VidAngel takes there and the caption printed it; the
+  word is on the list now. Do not read "what was muted" off the transcript's word times:
+  they run up to 1.6 s a word and overlap.
+- **A scene's own mute hides nothing.** That is the case the rule was dictated for.
+- **Placement** (`captions.layout`): two lines at most, 4% of the picture's height, between
+  82.5% and 96% of it, under the gate's lower samples at 80%. `GateTests` covers the band.
+- **The summary gives way where they must be read.** In a scene whose sound is off the
+  captions are read, not heard, so the sentence in the middle is asked for fewer words
+  (`pass2.read_not_heard`, `describe.plan`'s `busy`). Where the sound is kept they cost it
+  nothing.
+- **Never a gate.** No subtitles, no transcript or a line that cannot be drawn leaves the
+  black screen as it was, with a line in the report (`captions.spoken`).
+- They are part of the picture's identity (`spoken.digest` in the segment manifest,
+  `captions.FORMAT` 3, `pass2.PICTURE_REV` 4).
 
 ## Checking an edition: the debug reel (engine/debugreel.py)
 
