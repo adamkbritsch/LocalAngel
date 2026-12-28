@@ -124,6 +124,19 @@ class SceneKindTests(unittest.TestCase):
         self.assertEqual(dialogue.method(self.SILENT, m, "R"), "blackout+mute")
         self.assertIn("someone is speaking", dialogue.why(self.SPEECH, m, "R"))
 
+    def test_sexual_content_that_is_not_a_scene_keeps_its_talk(self):
+        """MEASURED 2026-12-28 on Pulp Fiction: VidAngel's leaf 36 marks a bar that is a
+        strip club by day while two men talk in it ("What's up with them clothes?"). Read as
+        a sex scene, eighteen seconds of plot were silent. What is heard there still decides:
+        a caption that says the sound is sexual mutes it, as in any scene that shows a body."""
+        import vidangel
+        m = {"category": "nudity", "label": vidangel.CONTENT_LABEL}
+        self.assertFalse(dialogue.sex_scene(m))
+        self.assertEqual(dialogue.method(self.SPEECH, m, "R"), "blackout")
+        self.assertEqual(dialogue.method(self.SILENT, m, "R"), "blackout+mute")
+        self.assertEqual(dialogue.method(dict(self.SPEECH, sexual_sounds=True), m, "R"),
+                         "blackout+mute")
+
     def test_violence_in_a_film_rated_pg13_or_below_keeps_its_sound(self):
         for rating in ("PG-13", "PG", "G", "TV-14", "pg-13", " PG-13 "):
             for m in (self.GRAPHIC, self.GORE, self.MILD):

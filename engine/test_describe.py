@@ -118,6 +118,17 @@ class ReasonTests(unittest.TestCase):
         self.assertIn("because it contains a crude gesture",
                       describe.question(["a crude gesture"], frames=4))
 
+    def test_sexual_content_is_named_to_the_model_as_that_and_screened_like_a_body_reason(self):
+        """Told "it contains a sex scene" of a bar conversation (Pulp Fiction 24:29, leaf
+        36), the model is asked to find one."""
+        import vidangel
+        t = [track("m1", 0, 100)]
+        m = [moment("m1", vidangel.CONTENT_LABEL, "nudity")]
+        self.assertEqual(describe.reasons_at(50, t, m), ["sexual content"])
+        self.assertIn("sexual content", describe.BODY_REASONS)
+        self.assertIn("because it contains sexual content",
+                      describe.question(["sexual content"], frames=4))
+
     def test_two_filters_on_one_frame_give_both_earliest_first(self):
         t = [track("m2", 20, 100), track("m1", 0, 100)]
         m = [moment("m1", "Graphic Violence"), moment("m2", "Nudity & Immodesty", "nudity")]

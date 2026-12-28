@@ -188,6 +188,18 @@ class VidAngelWordingTests(unittest.TestCase):
                                               "label": vidangel.GESTURE_LABEL}),
                          "a crude gesture")
 
+    def test_sexual_content_that_is_not_a_scene_says_so(self):
+        """MEASURED 2026-12-28 on Pulp Fiction: "A sex scene" over two men talking in a
+        bar (VidAngel's leaf 36). A caption never says more than the filing proves."""
+        import vidangel
+        self.assertEqual(self._say("nudity", vidangel.CONTENT_LABEL, "blackout"),
+                         "Sexual content \u2014 picture blacked out")
+        self.assertEqual(self._say("nudity", vidangel.CONTENT_LABEL, "blackout+mute"),
+                         "Sexual content \u2014 picture blacked out, sound muted")
+        self.assertEqual(captions.subject_of({"category": "nudity",
+                                              "label": vidangel.CONTENT_LABEL}),
+                         "sexual content")
+
     def test_no_black_screen_is_worded_for_a_word_heading(self):
         """User-dictated 2026-12-28: "the picture should never black out when the only trigger
         is a swear word". No black screen can carry a word heading, so none has words."""

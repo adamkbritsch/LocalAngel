@@ -25,6 +25,7 @@ muted, and graphic violence that's pg-13 level violence and below should not be 
     violence at PG-13 level or below                -> BLACK          always: its sound is not
                                                        what the filter is for
     everything else (nudity, a kiss, a crude gesture,
+    sexual content that is no scene,
     violence above PG-13, a medical scene)          -> read off what is said, as above
 
 "PG-13 level or below" is read from what there is to read it from: the film's own rating (a
@@ -151,7 +152,11 @@ SOUND_ON, SOUND_OFF = "blackout", "blackout+mute"
 # bare body or a kiss is not a sex scene), and the detector's own category for one. A moment
 # is labelled with the heading only when it IS the heading's scene: a gesture filed under Sex
 # carries vidangel.GESTURE_LABEL instead (live-caught 2026-12-27 on Drive: a raised middle
-# finger in a restaurant conversation cost eight seconds of dialogue as "a sex scene").
+# finger in a restaurant conversation cost eight seconds of dialogue as "a sex scene"), and
+# the leaf that marks a bar, a blown skirt and two men tied to chairs carries
+# vidangel.CONTENT_LABEL (MEASURED 2026-12-28 on Pulp Fiction: eighteen seconds of two men
+# talking to a barman were silent). What is heard still decides those: a caption that says
+# the sound is sexual mutes them like any scene that shows a body.
 SEX_LABELS = ("Sex",)
 SEX_CATEGORY = "sexual"
 # Violence VidAngel itself files below graphic.

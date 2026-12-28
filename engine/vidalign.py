@@ -422,10 +422,12 @@ def _marked_spans(join, local_runtime, pick, cats):
         # A gesture filed under a scene heading is its own black screen (vidangel.gesture):
         # merged into a scene it touches it would take the scene's caption and the scene's
         # mute, and its own switch on the film's page would switch nothing.
-        per.setdefault((cat, str(t.get("root") or "").strip(), vidangel.gesture(t)),
+        # So is sexual content that is no scene (leaf 36). Three things under one heading
+        # are three black screens (vidangel.apart).
+        per.setdefault((cat, str(t.get("root") or "").strip(), vidangel.apart(t)),
                        []).append((lo, hi, t))
     out = []
-    for (cat, _root, _gesture), rows in per.items():
+    for (cat, _root, _apart), rows in per.items():
         rows.sort(key=lambda r: (r[0], r[1]))
         cur = None
         for lo, hi, t in rows:
@@ -503,8 +505,11 @@ def visual_seeds(join, rate, local_runtime):
         # (live-caught 2026-12-27 on Drive: a raised middle finger in a restaurant was "a sex
         # scene"). The label is what the caption, the summary's question and the sound rule
         # read; the heading stays on the record beside the tags.
-        is_gesture = all(vidangel.gesture(t) for t in sp["tags"])
-        label = vidangel.GESTURE_LABEL if is_gesture else heading
+        # The same for sexual content that is no scene (MEASURED 2026-12-28 on Pulp Fiction:
+        # "A sex scene", muted, over two men talking in a bar).
+        own = set(vidangel.apart(t) for t in sp["tags"])
+        own = own.pop() if len(own) == 1 else None
+        label = own or heading
         ids = [t.get("tag_id") for t in sp["tags"]]
         out.append({
             "category": sp["category"],
@@ -520,7 +525,7 @@ def visual_seeds(join, rate, local_runtime):
             "suggested_decision": SUGGESTED.get(sp["category"], "review"),
             "vidangel": {"tags": ids, "confirmed": confirmed, "heading": heading},
             "note": ("VidAngel: %s (%d tag%s)%s"
-                     % (heading if not is_gesture else "%s, a crude gesture" % heading,
+                     % (heading if not own else "%s, %s" % (heading, own.lower()),
                         len(ids), "" if len(ids) == 1 else "s",
                         "" if confirmed else " — placement NOT confirmed against this file; "
                                              "check the edges")),

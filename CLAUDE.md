@@ -61,6 +61,16 @@ goes.
   reads "A crude gesture", keeps its sound while somebody speaks like any scene that is not a
   sex scene, and is its own row on the film's page ("Sex, crude gesture", key `gesture:Sex`).
   The heading stays on the moment (`vidangel.heading`).
+- **Leaf 36 is not a sex scene either** (MEASURED 2026-12-28 on Pulp Fiction, by looking at
+  all 8 of its tags: two men talking to a barman in a strip club by day, a hug under its neon
+  sign, a woman licking a cigarette paper, a skirt blown up in a diner, two men tied to
+  chairs in a basement, and one that runs up to and over the assault leaf 40 marks). Each
+  was "A sex scene" with its sound off: 395 s, 367 s of it talk. `vidangel.apart(tag)` gives
+  such a tag its own label (`CONTENT_LABEL`, "Sexual content": OURS) and everything the
+  gesture has: never merged into a scene, its own row ("Sex, sexual content", key
+  `content:Sex`), sound read off what is said. Leaves 37, 38 and 40 were looked at the same
+  day and ARE scenes. ONE film only (Drive has no tag of the leaf): look again when a second
+  film carries it.
 - **A caption never says more than the filing proves.** A word heading's tag that takes the
   picture read "Profanity on screen"; Drive's one (31:18) is a spoken line VidAngel removes
   with its shot, nothing written. (No black screen carries a word heading any more: above.)

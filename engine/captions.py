@@ -101,6 +101,10 @@ VIDANGEL_WORDS = {
     # Not a heading: a tag under Sex whose leaf is a gesture (vidangel.GESTURE_LABEL). It was
     # "a sex scene" over two men talking in a restaurant (live-caught 2026-12-27 on Drive).
     "Crude gesture": "a crude gesture",
+    # Nor is this one: a tag under Sex whose leaf marks things that are no scene
+    # (vidangel.CONTENT_LABEL). MEASURED 2026-12-28 on Pulp Fiction: "A sex scene" over two men
+    # talking in a bar, a skirt blown up in a diner, two men tied to chairs.
+    "Sexual content": "sexual content",
     "Nudity & Immodesty": "nudity",
     "Kissing": "kissing",
     "Graphic Violence": "graphic violence",

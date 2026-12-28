@@ -255,8 +255,8 @@ def picture(tag):
 #   Drive 21:06         a man answers "$430,000" with a raised middle finger, one second of a
 #                       restaurant conversation between two men;
 #   Pulp Fiction 53:36  a man alone at a mirror, talking, on the words "go home, jerk off".
-# One slot each, nobody undressed, nobody touching, somebody speaking throughout. The other
-# leaves seen run long (36: up to 35 slots; 37: 24; 38: 13; 40: 12) and stay scenes; 39 has not
+# One slot each, nobody undressed, nobody touching, somebody speaking throughout. Of the other
+# leaves, 37, 38 and 40 are scenes, 36 is not one either (below, apart()), and 39 has not
 # been seen. VidAngel's own name for the leaf is behind its login (docs/VIDANGEL.md), so the
 # label below is OURS, for what was seen there, and is not a heading: nothing reads it back.
 GESTURE_LEAVES = (25,)
@@ -272,6 +272,51 @@ def gesture(tag):
         return int(tag.get("leaf_id")) in GESTURE_LEAVES
     except (TypeError, ValueError):
         return False
+
+
+# AND LEAF 36 IS NOT A SEX SCENE EITHER. MEASURED 2026-12-28 on Pulp Fiction, the second film
+# and the only one here that carries the leaf, by looking at the frames of all 8 of its tags:
+#   24:29    two men walk into a bar and talk to the barman ("What's up with them clothes?");
+#            the bar is a strip club by day, nobody dancing
+#   25:59    two men hug under its "Exotic Dancers" neon
+#   41:35    a woman licks a cigarette paper ("Don't you hate that?" "Uncomfortable silences.")
+#   42:41    a waitress's skirt is blown up over an air vent in a diner
+#   1:37:35  two men tied to chairs with ball gags in a basement (96 s, then 18 s)
+#   1:39:41  the same basement up to and over the assault itself (210 s; leaf 40 marks the
+#            assault inside it, from 1:42:17)
+#   1:49:05  a man in a leather hood hangs unconscious
+# Nobody is undressed and nobody touches anybody in six of the eight. Every one was a black
+# screen reading "A sex scene" with its sound off (a sex scene's sound always goes), so the
+# bar conversation and Mia's line were silent, as Drive's restaurant had been. Leaves 37 (a
+# couple in bed), 38 (the same couple, close on their faces) and 40 (the assault, heard from
+# upstairs) were looked at the same day and ARE scenes. ONE film, not the two this file asks
+# for: Drive has no tag of the leaf.
+# The label is OURS and says no more than the heading does ("Sex"): sexual content, of a
+# kind nobody here can name without VidAngel's own word for the leaf.
+CONTENT_LEAVES = (36,)
+CONTENT_LABEL = "Sexual content"
+# Only under the heading each leaf was SEEN under.
+_APART_ROOTS = ("Sex",)
+
+
+def apart(tag):
+    """PURE. What this tag is called when it is NOT the scene its heading names
+    (GESTURE_LABEL, CONTENT_LABEL), else None. A black screen made of such tags carries this
+    as its label: the caption, the summary's question and the sound rule all read it. Only a
+    tag that takes the picture, like gesture()."""
+    if not isinstance(tag, dict) or not picture(tag):
+        return None
+    if str(tag.get("root") or "").strip() not in _APART_ROOTS:
+        return None
+    try:
+        leaf = int(tag.get("leaf_id"))
+    except (TypeError, ValueError):
+        return None
+    if leaf in GESTURE_LEAVES:
+        return GESTURE_LABEL
+    if leaf in CONTENT_LEAVES:
+        return CONTENT_LABEL
+    return None
 
 
 def extract_tags(preview):

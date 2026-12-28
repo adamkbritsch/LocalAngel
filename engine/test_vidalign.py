@@ -426,7 +426,7 @@ class GestureTests(unittest.TestCase):
         self.assertIn("Sex", seed["note"])
 
     def test_a_scene_under_the_same_heading_keeps_the_heading_as_its_label(self):
-        j, _s = _join(self.words + [dict(_tag(900, 912, "nudity", 36, tag_id=7, root="Sex"),
+        j, _s = _join(self.words + [dict(_tag(900, 912, "nudity", 37, tag_id=7, root="Sex"),
                                          type="audiovisual")], self.ev)
         (seed,) = vidalign.visual_seeds(j, RATE, 6000.0)
         self.assertEqual(seed["label"], "Sex")
@@ -435,7 +435,7 @@ class GestureTests(unittest.TestCase):
     def test_a_gesture_is_never_merged_into_the_sex_scene_it_touches(self):
         """Merged, the scene's rule (always muted) and its caption would take the gesture's
         seconds, and the gesture's switch on the film's page would switch nothing."""
-        scene = dict(_tag(1260, 1272, "nudity", 36, tag_id=8, root="Sex"), type="audiovisual")
+        scene = dict(_tag(1260, 1272, "nudity", 37, tag_id=8, root="Sex"), type="audiovisual")
         j, _s = _join(self.words + [scene, self._gesture()], self.ev)
         seeds = vidalign.visual_seeds(j, RATE, 6000.0)
         self.assertEqual(sorted((s["label"], s["vidangel"]["tags"]) for s in seeds),
@@ -446,6 +446,30 @@ class GestureTests(unittest.TestCase):
         (seed,) = vidalign.visual_seeds(j, RATE, 6000.0)
         self.assertEqual((seed["label"], seed["vidangel"]["tags"]),
                          (vidangel.GESTURE_LABEL, [1, 2]))
+
+    def _content(self, start, end, tag_id):
+        return dict(_tag(start, end, "nudity", 36, tag_id=tag_id, root="Sex"), type="audiovisual")
+
+    def test_sexual_content_that_is_not_a_scene_is_named_for_what_it_is(self):
+        """MEASURED 2026-12-28 on Pulp Fiction: leaf 36 marks two men talking in a bar, and
+        the black screen read "A sex scene" with the talk muted, as Drive's restaurant had."""
+        j, _s = _join(self.words + [self._content(1470, 1482, 5)], self.ev)
+        (seed,) = vidalign.visual_seeds(j, RATE, 6000.0)
+        self.assertEqual((seed["category"], seed["label"]), ("nudity", vidangel.CONTENT_LABEL))
+        self.assertEqual(seed["vidangel"]["heading"], "Sex")
+        self.assertIn("Sex, sexual content", seed["note"])
+
+    def test_it_is_never_merged_into_a_sex_scene_or_a_gesture_it_touches(self):
+        """Three things under one heading, three black screens: a scene's mute must not take
+        the seconds either side of it (in Pulp Fiction leaf 36 runs 96 s up to and over the
+        scene that leaf 40 marks)."""
+        scene = dict(_tag(1476, 1488, "nudity", 40, tag_id=8, root="Sex"), type="audiovisual")
+        j, _s = _join(self.words + [scene, self._content(1470, 1482, 5), self._content(1488, 1494, 6),
+                                    self._gesture(1482, 9)], self.ev)
+        seeds = vidalign.visual_seeds(j, RATE, 6000.0)
+        self.assertEqual(sorted((s["label"], s["vidangel"]["tags"]) for s in seeds),
+                         [(vidangel.GESTURE_LABEL, [9]), ("Sex", [8]),
+                          (vidangel.CONTENT_LABEL, [5, 6])])
 
 
 class AbsorbTests(unittest.TestCase):

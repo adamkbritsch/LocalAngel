@@ -324,7 +324,8 @@ def plan(tracks, moments, shots, rate, limit=MAX_SPANS, busy=None):
 # Reasons that are about a body. They ARE named to the model (it cannot say what happened in a
 # scene it is not told is a sex scene); what they change is the screen: a sentence that names a
 # child in one of these scenes is never shown at all.
-BODY_REASONS = ("nudity", "a sex scene", "kissing", "a sexual reference", "a crude gesture")
+BODY_REASONS = ("nudity", "a sex scene", "kissing", "a sexual reference", "a crude gesture",
+                "sexual content")
 
 
 # The tier whose lines are softened (lexicon.TIERS: G, PG, PG-13).

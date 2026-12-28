@@ -205,6 +205,12 @@ def group_of(tag):
             # and it keeps its sound while somebody speaks, which a sex scene never does.
             return {"key": "gesture:" + root, "kind": "scene", "category": cat,
                     "title": "%s, crude gesture" % root, "kinds": None, "root": root}
+        if vidangel.apart(tag) == vidangel.CONTENT_LABEL:
+            # Sexual content that is no scene (MEASURED 2026-12-28: Pulp Fiction's leaf 36 is
+            # a bar, a blown skirt, two men tied to chairs). Its own row for the gesture's
+            # reasons: the screen says what it is and its sound follows what is said.
+            return {"key": "content:" + root, "kind": "scene", "category": cat,
+                    "title": "%s, sexual content" % root, "kinds": None, "root": root}
         return {"key": "scene:" + root, "kind": "scene", "category": cat, "title": root,
                 "kinds": None, "root": root}
     return None

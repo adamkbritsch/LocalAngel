@@ -499,6 +499,24 @@ class GestureTests(unittest.TestCase):
     def test_every_other_leaf_under_sex_is_still_a_scene(self):
         for leaf in (36, 37, 38, 39, 40, None, "x"):
             self.assertFalse(vidangel.gesture(self._tag(leaf)), leaf)
+        for leaf in (37, 38, 39, 40, None, "x"):
+            self.assertIsNone(vidangel.apart(self._tag(leaf)), leaf)
+
+    def test_the_leaf_that_marks_a_bar_and_a_blown_skirt_is_not_a_sex_scene(self):
+        """MEASURED 2026-12-28 on Pulp Fiction, by looking at the frames of all 8 of its
+        leaf-36 tags: two men talking in a bar that is a strip club by day (24:29), a hug under
+        its neon sign, a woman licking a cigarette paper, a skirt blown up in a diner, two men
+        tied to chairs. The edition called each "A sex scene" and muted the talk."""
+        self.assertEqual(vidangel.apart(self._tag(36)), vidangel.CONTENT_LABEL)
+        self.assertEqual(vidangel.apart(self._tag("36")), vidangel.CONTENT_LABEL)
+        self.assertEqual(vidangel.apart(self._tag(25)), vidangel.GESTURE_LABEL)
+        self.assertEqual(vidangel.CONTENT_LABEL, "Sexual content")
+        # something seen: a tag VidAngel only mutes keeps being a mute
+        self.assertIsNone(vidangel.apart(self._tag(36, kind="audio")))
+        # only under the heading it was seen under
+        self.assertIsNone(vidangel.apart(self._tag(36, root="Graphic Violence", mapped="violence")))
+        for bad in (None, "x", 3, [], {}):
+            self.assertIsNone(vidangel.apart(bad))
 
     def test_a_sound_only_tag_is_never_a_gesture(self):
         """A gesture is something seen. A tag VidAngel only mutes keeps being a mute."""
@@ -511,6 +529,7 @@ class GestureTests(unittest.TestCase):
     def test_the_label_is_not_a_heading_vidangel_has(self):
         """The label is ours: nothing may read it back as a VidAngel heading."""
         self.assertNotIn(vidangel.GESTURE_LABEL, vidangel.ROOT_MAP)
+        self.assertNotIn(vidangel.CONTENT_LABEL, vidangel.ROOT_MAP)
 
 
 if __name__ == "__main__":

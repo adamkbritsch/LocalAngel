@@ -214,6 +214,28 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(plan.action_for(off, TAGS[6], LX, "PG"), "filter")
         self.assertEqual(plan.custom(tags, off, LX, "PG")["keeps"], ["Sex crude gesture"])
 
+    def test_sexual_content_that_is_not_a_scene_is_its_own_row(self):
+        """The same reason as the gesture's: it is a different thing (Pulp Fiction's leaf 36:
+        a bar, a blown skirt, two men tied to chairs) and it keeps its sound while somebody
+        speaks, which a sex scene never does."""
+        tags = TAGS + [dict(_tag(30, "nudity", 36, "Sex", 1470, 1482), type="audiovisual"),
+                       dict(_tag(31, "nudity", 36, "Sex", 2562, 2568), type="audiovisual"),
+                       dict(_tag(32, "nudity", 25, "Sex", 3216, 3216), type="audiovisual")]
+        by = {r["key"]: r for r in plan.summary(tags, "PG", LX)}
+        g = by["content:Sex"]
+        self.assertEqual((g["kind"], g["section"], g["root"], g["count"]),
+                         ("scene", "Sex & Nudity", "Sex", 2))
+        self.assertEqual((g["default"], g["actions"]), ("filter", ["filter", "keep"]))
+        self.assertEqual(g["title"], "Sex, sexual content")
+        self.assertEqual([t["id"] for t in g["tags"]], ["30", "31"])
+        self.assertEqual(by["scene:Sex"]["count"], 1)
+        self.assertEqual(by["gesture:Sex"]["count"], 1)
+        off = {"groups": {"content:Sex": "keep"}}
+        self.assertEqual(plan.action_for(off, tags[-3], LX, "PG"), "keep")
+        self.assertEqual(plan.action_for(off, tags[-1], LX, "PG"), "filter")
+        self.assertEqual(plan.action_for(off, TAGS[6], LX, "PG"), "filter")
+        self.assertEqual(plan.custom(tags, off, LX, "PG")["keeps"], ["Sex sexual content"])
+
     def test_garbage_is_total(self):
         self.assertEqual(plan.summary(None, "PG", LX), [])
         self.assertEqual(plan.summary(["x", {}, {"mapped_to": "nudity", "start": "q"}], "PG", LX)[0]
