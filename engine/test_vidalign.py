@@ -263,13 +263,25 @@ class VisualTests(unittest.TestCase):
     def test_a_scene_covers_every_slot_its_timestamps_can_mean(self):
         """A tag 600-612 starts somewhere in [600, 606) and ends somewhere in [612, 618): on a
         file 10 s late that is 610..628, plus slack. The first join cut 609.5..622.5 and missed
-        up to five and a half seconds of the scene."""
+        up to five and a half seconds of the scene.
+
+        And the offset is itself only known to a span (live-caught 2026-12-27 on Drive: two
+        machines placed every black screen 27 frames apart): the scene starts at the earliest
+        offset the fit allows and ends at the latest."""
         j, _sm_ = _join(self.words + [_tag(600, 612, "nudity", 46, root="Nudity & Immodesty")],
                         self.ev)
         (sp,) = vidalign.visual_spans(j, 6000.0)
-        off = j["fit"]["offset"]
-        self.assertAlmostEqual(sp["lo"], 600 + off - vidalign.PAD_S, places=3)
-        self.assertAlmostEqual(sp["hi"], 618 + off + vidalign.PAD_S, places=3)
+        f = j["fit"]
+        self.assertLess(f["offset_lo"], f["offset"])
+        self.assertLess(f["offset"], f["offset_hi"])
+        self.assertAlmostEqual(sp["lo"], 600 + f["offset_lo"] - vidalign.PAD_S, places=3)
+        self.assertAlmostEqual(sp["hi"], 618 + f["offset_hi"] + vidalign.PAD_S, places=3)
+        # the true offset's own window is inside it
+        self.assertLessEqual(sp["lo"], 610.0)
+        self.assertGreaterEqual(sp["hi"], 628.0)
+        # and the record carries the span for whoever reads the map
+        self.assertEqual((_sm_["vidangel"]["offset_lo"], _sm_["vidangel"]["offset_hi"]),
+                         (f["offset_lo"], f["offset_hi"]))
         (seed,) = vidalign.visual_seeds(j, RATE, 6000.0)
         self.assertEqual((seed["category"], seed["suggested_decision"]), ("nudity", "cut"))
         self.assertEqual(seed["label"], "Nudity & Immodesty")
@@ -327,15 +339,15 @@ class VisualTests(unittest.TestCase):
         self.assertEqual([s["vidangel"]["tags"] for s in vidalign.visual_seeds(j, RATE, 6000.0)],
                          [[9003]])
         (m,) = vidalign.sound_seeds(j, RATE, 6000.0)
-        off = j["fit"]["offset"]
+        f = j["fit"]
         self.assertEqual((m["category"], m["label"], m["suggested_decision"]),
                          ("language", "Sex", "mute"))
         self.assertEqual(m["vidangel"]["tags"], [9002])
         self.assertTrue(m["vidangel"]["sound_only"])
-        self.assertEqual(m["start_frame"],
-                         int(timing.seconds_to_frames(600 + off - vidalign.PAD_S, RATE)))
-        self.assertEqual(m["end_frame"],
-                         int(timing.seconds_to_frames(606 + off + vidalign.PAD_S, RATE)))
+        self.assertEqual(m["start_frame"], int(timing.seconds_to_frames(
+            600 + f["offset_lo"] - vidalign.PAD_S, RATE)))
+        self.assertEqual(m["end_frame"], int(timing.seconds_to_frames(
+            606 + f["offset_hi"] + vidalign.PAD_S, RATE)))
         self.assertNotIn("id", m)
 
     def test_sound_only_stretches_merge_under_one_heading_and_never_across(self):
@@ -553,8 +565,9 @@ class LanguageJoinTests(unittest.TestCase):
         self.assertIn(word["word"], LEAF_OF)
         self.assertLess(word["local_end"] - word["local_start"], 1.0)
         nud = [r for r in out if r["category"] == "nudity"][0]
-        self.assertAlmostEqual(nud["local_end"] - nud["local_start"], 18 + 2 * vidalign.PAD_S,
-                               places=2)
+        f = j["fit"]
+        self.assertAlmostEqual(nud["local_end"] - nud["local_start"],
+                               18 + 2 * vidalign.PAD_S + f["offset_hi"] - f["offset_lo"], places=2)
         unm = [r for r in out if r["category"] == "unmapped"][0]
         self.assertIsNone(unm["local_start"])
 

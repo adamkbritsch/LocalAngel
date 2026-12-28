@@ -201,5 +201,117 @@ class AssignTests(unittest.TestCase):
         self.assertEqual(slotfit.slot_window(f, 600, 612, pad=0.0), (610.0, 628.0))
 
 
+class OffsetTests(unittest.TestCase):
+    """HOW WELL THE OFFSET IS KNOWN (live-caught 2026-12-27 on Drive: this Mac fitted +9.25 s and
+    the Ally +10.375 s for the same file, so every black screen sat 27 frames apart on the two)."""
+
+    def test_the_peak_is_the_widest_plateau_not_the_first_bin_to_reach_the_top(self):
+        """Drive's own counts that day, one bin every quarter second from +9.0 s: a lone bin
+        reached 47 a step before the real plateau did, and it was taken."""
+        counts = [45, 47, 46, 47, 47, 47, 47, 45, 45, 43]
+        first = int(round((9.0 + slotfit.OFFSET_RANGE) / slotfit.OFFSET_STEP))
+        hist = [0] * slotfit._nbins()
+        hist[first:first + len(counts)] = counts
+        best, offset = slotfit._peak(hist)
+        self.assertEqual(best, 47)
+        self.assertAlmostEqual(offset, 10.125)
+
+    def test_two_plateaus_of_one_width_keep_the_first(self):
+        hist = [0] * slotfit._nbins()
+        a = int(round((5.0 + slotfit.OFFSET_RANGE) / slotfit.OFFSET_STEP))
+        hist[a:a + 2] = [9, 9]
+        hist[a + 10:a + 12] = [9, 9]
+        self.assertAlmostEqual(slotfit._peak(hist)[1], 5.125)
+
+    def test_a_fit_says_how_far_the_offset_could_be_out(self):
+        ev = film()
+        f = slotfit.fit(tags_for(ev, lambda t: 9.5), ev)
+        self.assertLessEqual(f["offset_lo"], f["offset"])
+        self.assertLessEqual(f["offset"], f["offset_hi"])
+        # 120 words pin it far closer than the second the count alone allows ...
+        self.assertAlmostEqual(f["offset"], 9.5, delta=0.3)
+        # ... and the truth is inside what the fit says it could be.
+        self.assertLessEqual(f["offset_lo"], 9.5)
+        self.assertGreaterEqual(f["offset_hi"], 9.5)
+        self.assertLessEqual(f["offset_hi"] - f["offset_lo"], 1.5)
+        self.assertGreaterEqual(f["offset_hi"] - f["offset_lo"], 2 * slotfit.MIN_SLACK_S - 1e-9)
+
+    def test_two_hearings_of_one_film_agree(self):
+        """The Mac and the Ally heard Drive with the same words a few hundredths apart and a
+        handful each that the other missed."""
+        ev = film(n=50, seed=11)
+        tags = tags_for(ev, lambda t: 10.2)
+        rnd = random.Random(5)
+        def hearing(missed):
+            out = []
+            for i, e in enumerate(ev):
+                if i % 9 == missed:
+                    continue
+                d = rnd.uniform(-0.05, 0.05)
+                out.append(dict(e, start=e["start"] + d, end=e["end"] + d))
+            return out
+        a, b = slotfit.fit(tags, hearing(0)), slotfit.fit(tags, hearing(4))
+        self.assertAlmostEqual(a["offset"], b["offset"], delta=0.4)
+        for f in (a, b):
+            self.assertLessEqual(f["offset_lo"], 10.2)
+            self.assertGreaterEqual(f["offset_hi"], 10.2)
+
+    def test_a_word_with_no_exact_time_does_not_steer_the_offset(self):
+        """A word read in the subtitles has its line's time, and whisper gives some words two
+        seconds: both still say the file is the right cut, neither says where to the tenth."""
+        ev = film(n=50, seed=11)
+        tags = tags_for(ev, lambda t: 10.2)
+        clean = slotfit.fit(tags, ev)
+        rough = []
+        for i, e in enumerate(ev):
+            if i % 6 == 0:
+                rough.append(dict(e, start=e["start"] - 1.4, end=e["end"], heard=False))
+            elif i % 6 == 3:
+                rough.append(dict(e, start=e["start"] - 1.6, end=e["end"] + 0.4))
+            else:
+                rough.append(e)
+        f = slotfit.fit(tags, rough)
+        self.assertEqual(f["verdict"], "fits")
+        self.assertAlmostEqual(f["offset"], clean["offset"], delta=0.3)
+        self.assertLessEqual(f["offset_lo"], 10.2)
+        self.assertGreaterEqual(f["offset_hi"], 10.2)
+
+    def test_too_few_exact_words_leaves_the_offset_wide(self):
+        ev = [dict(e, heard=False) for e in film(n=40, seed=2)]
+        f = slotfit.fit(tags_for(ev, lambda t: 3.0), ev)
+        self.assertEqual(f["verdict"], "fits")
+        self.assertAlmostEqual(f["offset_hi"] - f["offset"], slotfit.UNREFINED_SLACK_S)
+        self.assertAlmostEqual(f["offset"] - f["offset_lo"], slotfit.UNREFINED_SLACK_S)
+
+    def test_a_scene_is_covered_at_every_offset_the_fit_allows(self):
+        f = {"scale": 1.0, "offset": 10.0, "offset_lo": 9.7, "offset_hi": 10.4}
+        lo, hi = slotfit.slot_window(f, 600, 612, pad=0.0)
+        self.assertAlmostEqual(lo, 609.7)
+        self.assertAlmostEqual(hi, 628.4)
+        # a fit recorded before the span existed is read as it always was
+        self.assertEqual(slotfit.slot_window({"scale": 1.0, "offset": 10.0}, 600, 612, pad=0.0),
+                         (610.0, 628.0))
+        # garbage is never a narrower window than the offset itself
+        bad = {"scale": 1.0, "offset": 10.0, "offset_lo": 11.0, "offset_hi": "x"}
+        self.assertEqual(slotfit.slot_window(bad, 600, 612, pad=0.0), (610.0, 628.0))
+
+    def test_a_word_at_the_edge_of_its_slot_is_still_pinned(self):
+        """The slot's end moves with the offset's span, so a word the estimate would put a tenth
+        outside its slot is found, not muted as a six-second stretch."""
+        f = {"scale": 1.0, "offset": 10.0, "offset_lo": 9.6, "offset_hi": 10.4, "verdict": "fits"}
+        tags = [{"tag_id": 1, "leaf_id": 61, "mapped_to": "language", "start": 600, "end": 600}]
+        late = [{"start": 616.8, "end": 617.1, "base": "fuck"}]
+        self.assertEqual(len(slotfit.assign(tags, late, f)[0]["events"]), 1)
+        early = [{"start": 609.2, "end": 609.5, "base": "fuck"}]
+        self.assertEqual(len(slotfit.assign(tags, early, f)[0]["events"]), 1)
+
+    def test_a_word_read_not_heard_is_marked(self):
+        lx = lexicon.Lexicon()
+        words = [{"text": "hell", "start_cs": 1000, "end_cs": 1040},
+                 {"text": "fuck", "start_cs": 1200, "end_cs": 1230, "sources": ["subtitle"]},
+                 {"text": "fuck", "start_cs": 1400, "end_cs": 1430, "sources": ["asr", "subtitle"]}]
+        self.assertEqual([e["heard"] for e in slotfit.word_events(words, lx)], [True, False, True])
+
+
 if __name__ == "__main__":
     unittest.main()

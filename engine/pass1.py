@@ -557,14 +557,19 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             fit = join["fit"]
             report["stages"]["vidangel"] = {"seconds": round(time.time() - t0, 1),
                                             "verdict": fit.get("verdict"), "offset": fit.get("offset"),
+                                            "offset_lo": fit.get("offset_lo"),
+                                            "offset_hi": fit.get("offset_hi"),
                                             "matched": fit.get("matched"), "typed": fit.get("typed"),
                                             "scenes": len(seeds), "sound_only": len(sounds),
                                             "language": va_stats}
             if vidalign.lean(join):
+                span_lo, span_hi = slotfit.offset_span(fit)
                 line = ("%s (%s): this file matches VidAngel's version (%d of %d marked words found, "
-                        "%+.1f s). %d scene(s) placed"
+                        "%+.1f s, within %.1f s). %d scene(s) placed"
                         % (va.get("title") or "?", va.get("year") or "?", int(fit.get("matched") or 0),
-                           int(fit.get("typed") or 0), float(fit.get("offset") or 0.0), len(seeds)))
+                           int(fit.get("typed") or 0), float(fit.get("offset") or 0.0),
+                           max(float(fit.get("offset") or 0.0) - span_lo,
+                               span_hi - float(fit.get("offset") or 0.0)), len(seeds)))
                 if sounds:
                     line += "; %d stretch(es) muted where only the sound is marked" % len(sounds)
                 if va_stats and va_stats.get("cards_added"):

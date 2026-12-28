@@ -42,6 +42,28 @@ stop in the middle: download, scan, render, checks, upload. Adam hand-picks at m
 There is no per-moment review, no player and no covered stills in the app any more; an edition is
 checked by watching it.
 
+## Where a VidAngel timestamp lands (engine/slotfit.py)
+
+VidAngel's free timeline gives every time FLOORED to a six-second slot, so a tag says which
+slot, not which second, and the file sits one constant offset from it. A scene is black for
+its whole slot range; a word is pinned to the heard word of its kind inside its slot.
+
+**The offset is known to a span, and a scene is covered across all of it** (live-caught
+2026-12-27 on Drive: this Mac fitted +9.25 s and the Ally +10.375 s for the same file, so
+every black screen sat 27 frames apart on the two and one could show the end of a scene).
+- The count of tags that find their word is the same across about a second of offsets. It
+  finds the neighbourhood and gives the verdict, nothing finer. Its top is the WIDEST plateau:
+  Drive's counts ran 47, 46, 47, 47, 47, 47 and the lone first bin was taken, 0.9 s early.
+  Adding one word to the list that afternoon moved the answer by that much.
+- The offset itself comes from the EXACT words (`slotfit._refine`): heard, not read in a
+  subtitle (that word has its line's time), and no longer than a second (whisper stretches a
+  word across the silence beside it; 18 of Drive's 50 listed words ran over a second).
+  MEASURED: Mac +10.15 s, Ally +10.25 s, each known to about 0.4 to 0.5 s.
+- `offset_lo` / `offset_hi` ride on the fit and the map. `slotfit.slot_window` starts a scene
+  at the earliest offset and ends it at the latest, then adds `vidalign.PAD_S`. A one-slot
+  scene is black for about 8 s where it was 7. Do not narrow it to make a black screen
+  shorter: the pad alone (0.5 s) is less than half of what two machines disagreed by.
+
 ## Working with NAS media
 
 **Copy a file locally before testing it, and delete it when the test is done.** Never point a

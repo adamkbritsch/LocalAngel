@@ -69,7 +69,10 @@ def sound_category(tag):
     cat = tag.get("mapped_to")
     return cat if cat in VISUAL_CATS else None
 
-# Slack beyond the slot on each side of a marked scene, seconds.
+# Slack beyond the slot on each side of a marked scene, seconds. It is NOT what covers a wrong
+# offset: the fit says how far out its offset could be and slotfit.slot_window covers a scene at
+# both ends of that (live-caught 2026-12-27 on Drive: two machines fitted offsets 1.1 s apart,
+# more than twice this pad).
 PAD_S = slotfit.TOL_S
 # A film too clean to check (fewer than slotfit.MIN_TAGS spoken-word tags) is used unconfirmed:
 # its scenes are placed with this much slack instead, because an unchecked offset has measured
@@ -308,6 +311,10 @@ def open_join(sm, source, events, fetch=None, cache_dir=None, refresh=False, fet
         "verdict": f["verdict"],
         "scale": f["scale"],
         "offset": f["offset"],
+        # How far out the offset could be (slotfit._refine): every scene is covered across it.
+        "offset_lo": f.get("offset_lo", f["offset"]),
+        "offset_hi": f.get("offset_hi", f["offset"]),
+        "exact": f.get("exact", 0),
         "typed": f["typed"],
         "n_anchors": f["matched"],
         "chance": f["chance"],

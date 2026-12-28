@@ -58,6 +58,32 @@ MIN_TAGS = 5
 # many tags more than chance does.
 FIT_ODDS = 1e-3
 MIN_LIFT = 4
+# HOW WELL THE OFFSET IS KNOWN (live-caught 2026-12-27 on Drive). The count above is the same
+# across about a second of offsets, and one tag more or less moved its top by 0.9 s: this Mac
+# fitted +9.25 s and the Ally +10.375 s for the same file, so every black screen sat 27 frames
+# apart on the two machines and one of them could show the last half second of a scene. After
+# the count has found the neighbourhood, the offset is worked out from the words with an exact
+# time, and the fit says how far out it could still be (offset_lo, offset_hi); a scene is
+# covered at every offset in that span (slot_window).
+#
+# A heard word starts in its slot, give or take the ASR's timing: the slot is six seconds with
+# soft edges WORD_SIGMA_S wide (the same word heard twice, Mac and Ally: within 0.2 s for 23
+# of 29). A tag whose word was not heard, or was heard as another utterance, must not drag the
+# offset to itself: STRAY is the share of tags allowed to sit anywhere.
+REFINE_RANGE_S = 2.0
+REFINE_STEP_S = 0.05
+WORD_SIGMA_S = 0.25
+STRAY = 0.1
+# The span is every offset whose score is within this much (natural log) of the best one.
+REFINE_DROP = 2.0
+# whisper stretches a word across the silence beside it (Drive: 18 of 50 listed words ran over a
+# second, one "fuck" 3.3 s). Such a word says the file is the right cut; it cannot say where to
+# the tenth of a second.
+EXACT_WORD_S = 1.0
+# Never claimed tighter than this either side (VidAngel's own marking is a person's), and this
+# wide when there are too few exact words to work it out.
+MIN_SLACK_S = 0.25
+UNREFINED_SLACK_S = 0.75
 # Sections for the same-offset-everywhere check: at least this many tags each.
 SECTION_TAGS = 10
 # A section "has its own offset" when it lines up at an offset at least this far from the fit.
@@ -96,9 +122,13 @@ def kinds_for(leaf_id):
 
 def word_events(words, lx):
     """PURE. Every word of the transcript the lexicon knows, AT ANY TIER, as dicts
-    {start, end, base, category, severity, index, text}, sorted by start. Any tier on purpose: a
-    VidAngel tag for "hell" must find the "hell" the PG tier keeps, or it would look unheard and
-    become a six-second mute of a word Adam's own tier allows."""
+    {start, end, base, category, severity, index, text, heard}, sorted by start. Any tier on
+    purpose: a VidAngel tag for "hell" must find the "hell" the PG tier keeps, or it would look
+    unheard and become a six-second mute of a word Adam's own tier allows.
+
+    `heard` is False for a word that was only READ (its `sources` name no "asr"): it has its
+    subtitle line's time, not its own, so it counts for the version check and never steers the
+    offset (_refine)."""
     out = []
     for i, w in enumerate(words or []):
         if not isinstance(w, dict):
@@ -111,8 +141,11 @@ def word_events(words, lx):
             continue
         if not hit:
             continue
+        sources = w.get("sources")
         out.append({"start": a, "end": max(a, b), "base": hit[2], "category": hit[0],
-                    "severity": int(hit[1]), "index": i, "text": w.get("text") or ""})
+                    "severity": int(hit[1]), "index": i, "text": w.get("text") or "",
+                    "heard": not isinstance(sources, (list, tuple)) or not sources
+                             or "asr" in sources})
     out.sort(key=lambda e: e["start"])
     return out
 
@@ -205,9 +238,12 @@ def _histogram(wtags, by, scale):
 
 
 def _peak(hist, near=None, within=None):
-    """(count, offset) of the best bin: the MIDDLE of the plateau around the first maximum, because
-    a floored slot makes every offset across about a second equally good and its edge is not the
-    estimate. `near`/`within` restrict the search to offsets within `within` seconds of `near`."""
+    """(count, offset) of the best bin: the MIDDLE of the WIDEST plateau of the maximum, because a
+    floored slot makes every offset across about a second equally good and its edge is not the
+    estimate. Widest, not first (live-caught 2026-12-27 on Drive: the counts ran 47, 46, 47, 47,
+    47, 47 from +9.25 s, and the lone first bin was taken over the real plateau 0.9 s later);
+    the first of two equally wide ones. `near`/`within` restrict the search to offsets within
+    `within` seconds of `near`, and there the plateau is the one nearest `near`."""
     if not hist:
         return 0, 0.0
     lo, hi = 0, len(hist) - 1
@@ -218,17 +254,91 @@ def _peak(hist, near=None, within=None):
             return 0, float(near)
     best = max(hist[lo:hi + 1])
     if near is None:
-        i = hist.index(best, lo, hi + 1)
-    else:
-        # the maximum bin closest to `near`
-        c = int(round((near + OFFSET_RANGE) / OFFSET_STEP))
-        i = min((j for j in range(lo, hi + 1) if hist[j] == best), key=lambda j: abs(j - c))
+        a, b = lo, lo - 1                 # no plateau yet: narrower than any real one
+        j = lo
+        while j <= hi:
+            if hist[j] != best:
+                j += 1
+                continue
+            k = j
+            while k + 1 <= hi and hist[k + 1] == best:
+                k += 1
+            if k - j > b - a:
+                a, b = j, k
+            j = k + 1
+        return best, _bin_offset((a + b) / 2.0)
+    # the maximum bin closest to `near`
+    c = int(round((near + OFFSET_RANGE) / OFFSET_STEP))
+    i = min((j for j in range(lo, hi + 1) if hist[j] == best), key=lambda j: abs(j - c))
     a = b = i
     while a - 1 >= lo and hist[a - 1] == best:
         a -= 1
     while b + 1 <= hi and hist[b + 1] == best:
         b += 1
     return best, _bin_offset((a + b) / 2.0)
+
+
+def _phi(x):
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+def _refine(wtags, events, scale, coarse):
+    """PURE. (offset, lo, hi, exact): the offset near `coarse` that the EXACT words agree on, the
+    span of offsets they allow, and how many tags had such a word to vote with.
+
+    Who votes: a tag for ONE slot that names its word, with a heard word of that kind no longer
+    than EXACT_WORD_S near its slot. Each scores an offset by how far inside the slot it puts
+    the best of its candidates (soft edges, never below STRAY); the scores multiply. The answer
+    is the MIDDLE of the offsets scoring within REFINE_DROP of the best, for the reason _peak
+    takes a plateau's middle: a floored slot leaves a stretch of offsets equally good. With too
+    few voters the count's own answer stands, UNREFINED_SLACK_S either side."""
+    by = {}
+    for e in events or []:
+        try:
+            a, b = float(e["start"]), float(e.get("end", e["start"]))
+        except (TypeError, ValueError, KeyError):
+            continue
+        if e.get("heard") is False or b - a > EXACT_WORD_S:
+            continue
+        by.setdefault(e.get("base"), []).append(a)
+    for k in by:
+        by[k].sort()
+    reach = REFINE_RANGE_S + 4.0 * WORD_SIGMA_S
+    voters = []
+    for t in wtags:
+        if t["kinds"] is None or (t["b"] - t["a"]) > SLOT_S:
+            continue
+        a = t["a"] * scale
+        ds = []
+        for kind in t["kinds"]:
+            times = by.get(kind) or []
+            i = bisect.bisect_left(times, a + coarse - reach)
+            while i < len(times) and times[i] <= a + coarse + SLOT_S + reach:
+                ds.append(times[i] - a)
+                i += 1
+        if ds:
+            voters.append(ds)
+    if len(voters) < MIN_TAGS:
+        return coarse, coarse - UNREFINED_SLACK_S, coarse + UNREFINED_SLACK_S, len(voters)
+    steps = int(round(2.0 * REFINE_RANGE_S / REFINE_STEP_S))
+    grid = [coarse - REFINE_RANGE_S + i * REFINE_STEP_S for i in range(steps + 1)]
+    scores = []
+    for d0 in grid:
+        total = 0.0
+        for ds in voters:
+            inside = max(_phi((d - d0) / WORD_SIGMA_S) - _phi((d - d0 - SLOT_S) / WORD_SIGMA_S)
+                         for d in ds)
+            total += math.log(STRAY + (1.0 - STRAY) * inside)
+        scores.append(total)
+    top = max(scores)
+    a = b = scores.index(top)
+    while a - 1 >= 0 and scores[a - 1] >= top - REFINE_DROP:
+        a -= 1
+    while b + 1 < len(scores) and scores[b + 1] >= top - REFINE_DROP:
+        b += 1
+    offset = (grid[a] + grid[b]) / 2.0
+    return (offset, min(grid[a], offset - MIN_SLACK_S), max(grid[b], offset + MIN_SLACK_S),
+            len(voters))
 
 
 def _chance(hist, n):
@@ -277,6 +387,8 @@ def fit(tags, events):
       verdict     'fits' | 'different_cut' | 'no_match' | 'unverified' (see the module docstring)
       scale       the speed factor that won (1.0 unless a pulldown/PAL master)
       offset      seconds: local = vidangel * scale + offset. 0.0 when nothing could be fitted.
+      offset_lo, offset_hi   how far out it could be (_refine); a scene is covered across both
+      exact       how many tags had an exactly timed word to work the offset out from
       typed       how many language tags took part
       matched     how many of them have a word of their own kind inside their slot at the fit
       chance      how many would at an arbitrary offset
@@ -286,8 +398,9 @@ def fit(tags, events):
     wtags = word_tags(tags)
     by = _index(events)
     n = len(wtags)
-    out = {"verdict": "unverified", "scale": 1.0, "offset": 0.0, "typed": n, "matched": 0,
-           "chance": 0.0, "confidence": 0.0, "sections": [], "reasons": []}
+    out = {"verdict": "unverified", "scale": 1.0, "offset": 0.0, "offset_lo": 0.0, "offset_hi": 0.0,
+           "exact": 0, "typed": n, "matched": 0, "chance": 0.0, "confidence": 0.0, "sections": [],
+           "reasons": []}
     if n < MIN_TAGS:
         out["reasons"].append(
             "VidAngel marks only %d spoken word%s in this title, too few to check that this file "
@@ -310,7 +423,8 @@ def fit(tags, events):
     count, offset, scale, hist = best
     mean, p = _chance(hist, n)
     tries = _nbins() * len(SCALES)
-    out.update(scale=scale, offset=round(offset, 3), matched=int(count), chance=round(mean, 1),
+    out.update(scale=scale, offset=round(offset, 3), offset_lo=round(offset, 3),
+               offset_hi=round(offset, 3), matched=int(count), chance=round(mean, 1),
                confidence=round(max(0.0, (count - mean)) / float(n), 3) if n else 0.0)
 
     secs, own = [], []
@@ -339,8 +453,13 @@ def fit(tags, events):
         # Too few to check. The best offset is kept as a GUESS only when every tag agrees on it;
         # otherwise the guess is zero, and either way the caller places things with wide slack.
         if not (n >= 2 and count == n):
-            out["offset"] = 0.0
+            out["offset"] = out["offset_lo"] = out["offset_hi"] = 0.0
         return out
+    # The sections above were judged against the count's own offset; only now is it sharpened.
+    fine, fine_lo, fine_hi, exact = _refine(wtags, events, scale, offset)
+    out.update(offset=round(fine, 3), offset_lo=round(fine_lo, 3), offset_hi=round(fine_hi, 3),
+               exact=int(exact))
+    offset = fine
     significant = _tail(n, p, count) * tries < FIT_ODDS and count - mean >= MIN_LIFT
     if own:
         out["verdict"] = "different_cut"
@@ -381,10 +500,26 @@ def to_local(f, va_seconds):
     return float(va_seconds) * float((f or {}).get("scale") or 1.0) + float((f or {}).get("offset") or 0.0)
 
 
+def offset_span(f):
+    """PURE and TOTAL. (lo, hi): the offsets a fit allows. The offset itself, twice, for a fit
+    recorded before the span existed or one whose span is not around its offset."""
+    off = float((f or {}).get("offset") or 0.0)
+    try:
+        lo, hi = float(f.get("offset_lo")), float(f.get("offset_hi"))
+    except (TypeError, ValueError, AttributeError):
+        return off, off
+    if not lo <= off <= hi:
+        return off, off
+    return lo, hi
+
+
 def slot_window(f, a, b, pad=TOL_S):
     """PURE. The local span a tag [a, b] can occupy: its start is anywhere in a's slot and its end
-    anywhere in b's, so the safe span runs from the start of the first slot to the END of the last."""
-    return to_local(f, a) - pad, to_local(f, b) + SLOT_S + pad
+    anywhere in b's, so the safe span runs from the start of the first slot to the END of the
+    last — at the earliest offset the fit allows for the one and the latest for the other."""
+    scale = float((f or {}).get("scale") or 1.0)
+    lo, hi = offset_span(f)
+    return float(a) * scale + lo - pad, float(b) * scale + hi + SLOT_S + pad
 
 
 def assign(tags, events, f):
@@ -414,7 +549,7 @@ def assign(tags, events, f):
         stretch = (r["b"] - r["a"]) > SLOT_S
         if not stretch:
             # A word tag: the word STARTS in the first slot (a straddling word ends in the next).
-            hi = to_local(f, r["a"]) + SLOT_S + TOL_S
+            hi = slot_window(f, r["a"], r["a"])[1]
         j = bisect.bisect_left(starts, lo)
         while j < len(evs) and starts[j] <= hi:
             e = evs[j]
