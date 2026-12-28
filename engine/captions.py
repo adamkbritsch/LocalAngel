@@ -122,6 +122,16 @@ def font_path(candidates=None):
     return None
 
 
+def subject_of(moment):
+    """PURE. What a moment was filtered FOR, in a viewer's words ("graphic violence", "a sex
+    scene"). The caption leads with it, and describe.py hands the same words to the model that
+    says what is going on (user, 2026-12-27: "feed that model the reason the scene was cut")."""
+    category = moment.get("category")
+    labels = [moment.get("label")] + list(moment.get("also") or [])
+    return VIDANGEL_WORDS.get(moment.get("label")) or CONCEPT_WORDS.get(moment.get("label")) \
+        or label_phrase(labels) or CATEGORY_WORDS.get(category, category or "content")
+
+
 def describe(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1, character=None):
     """PURE. What is under the box and what was muted, composed from the evidence on the map.
 
@@ -141,9 +151,7 @@ def describe(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1, char
         # saying nothing at all.
         return "A word muted"
 
-    labels = [moment.get("label")] + list(moment.get("also") or [])
-    subject = VIDANGEL_WORDS.get(moment.get("label")) or CONCEPT_WORDS.get(moment.get("label")) \
-        or label_phrase(labels) or CATEGORY_WORDS.get(category, category or "content")
+    subject = subject_of(moment)
 
     # Only for nudity. "Two people, a sex scene" reads badly, and for a graphic injury or a fight
     # the count is not the fact anybody wants — how many people are in a fight is not why the picture
@@ -234,11 +242,12 @@ def lines_for(tracks, moments):
     return out
 
 
-def worker_spec(texts, font, active, out_dir):
+def worker_spec(texts, font, active, out_dir, size=None):
     """PURE. What the caption worker is asked to draw: each DISTINCT line once (a film says
     "Graphic violence — picture blacked out" forty times and needs it drawn once), at the size
-    for this picture, no wider than the picture less its padding. `active` is (w, h, x, y)."""
-    size = base_size(active[1])
+    for this picture, no wider than the picture less its padding. `active` is (w, h, x, y).
+    `size` overrides the caption size for text that is not a caption (the debug reel's cards)."""
+    size = int(size) if size else base_size(active[1])
     pad = int(round(size * PAD_EM))
     distinct = sorted(set(t for t in (texts or {}).values() if t))
     return {"font": font, "size": size, "min_size": MIN_FIT_FONT,

@@ -112,6 +112,46 @@ end when it had none.
 - A name too long for the NAS (240 bytes, leaving room for the staged `.part`) counts the
   filters, then drops them. The tier always stays.
 
+## What is going on behind a black screen: AI summaries (engine/describe.py)
+
+A black screen's first line is its reason (user-dictated 2026-09-23). Under it, one sentence
+says what is happening, and changes through a long scene (user, 2026-12-27: "add a recognition
+ai that puts text on the black frames explaining what's going on"). Black stretches are cut at
+shot changes into spans of 4 to 12 s; three frames a span come from the scan's `proxy.mp4`; the
+worker (`worker/lib/run_describe.py`) asks the model, naming the reason; the engine screens the
+answer (`describe.clean`) and hands it to `framepipe.cover_runs` as a note, which can change
+what a black frame says and can never uncover one. **Never a gate:** no model, no proxy or a
+dropped sentence leaves the reason alone and a line in the report.
+
+- **The summary serves the censorship, never the other way** (user-dictated 2026-12-27: "make
+  sure the summary doesn't detract from the main goal of 'censorship'"; "while censored things
+  shouldn't be gratified or 'smut described' in the explanations, the explanations should still
+  convey what happened literally or for the plot"). It states the fact the way a parents' guide
+  does ("A man is shot in a car") and is dropped if it describes a body, dwells on an injury,
+  prints a filtered word, or puts a child in a sentence with a body word.
+- **At G it is softened, and may say less than the truth** (user-dictated the same day: "if the
+  setting is set to 'g' then don't say they had sex, say they kissed, lying is okay or revising
+  the statement if the plot is still maintained"). The question changes with the tier and
+  `describe.soften` rewrites what slips through.
+- **It is a switch: Settings, "AI summaries"** (user-dictated 2026-12-27: "make the ai summaries
+  optional behind a swatch in settings"; `settings.ai_summaries`, on by default). The runner
+  reads it as each render starts. Off, the model is never loaded. The switch is part of the
+  edition's identity (`pass2.describing`, `render_digest`), so an edition made one way is never
+  reused as the other.
+- **The model is a folder in the repo: `worker/describer/`** (user-dictated 2026-12-27: "have
+  the model itself in the repo, so it's a part of expurgate"). `MODEL.json` there pins the
+  source, the revision and every file's size and checksum, and is what the engine reads to
+  know which model it has (`describe.identity`). The weights are 8.9 GB and out of git (GitHub
+  refuses files over 100 MB): `worker/lib/fetch_describer.py` fetches them once per machine
+  and proves them; `--pin` is the only way the model changes. Setup warns when a machine does
+  not have it (`preflight.check_summaries`).
+- Chosen 2026-12-27: Qwen3-VL-4B-Instruct, Apache-2.0 (user: "the model can be big enough for
+  that machine"). MEASURED on the Ally's 16 GB card: 8.7 GB, 1.1 to 1.4 s a span. SmolVLM-500M
+  said "A man is cuddling a cat" of a beating; Florence-2 could not be told the reason. Do NOT
+  feed the model the dialogue: it quotes the lines back, swearwords included.
+- Its processor needs `torchvision` in the worker venv, installed pinned to the torch already
+  there.
+
 ## Checking an edition: the debug reel (engine/debugreel.py)
 
 Not a feature and not called by the app (user, 2026-12-27: "it's just for me and you to bug
@@ -120,7 +160,11 @@ test expurgate"). `/usr/bin/python3 engine/debugreel.py --map <map> --edition <e
 words of each kind (heard, on VidAngel's list, found on a second listen, read in the
 subtitles, muted as a stretch), each with a few seconds either side, at 1080p HDR10. Each clip
 is a chapter and carries a subtitle label saying what it is and where it sits in the film.
-Drive's was 15 minutes. It goes up beside the edition by hand (Magnet), named `{edition-Filtered
+**Every clip opens with a card on the picture** saying it is a reel, how much unchanged film
+was left out and what the clip shows (user, 2026-12-27, of the first reel: "it looks like it is
+skipping things"; the edition had every frame, the reel jumped unannounced). Chapter and label
+times are MEASURED in the joined file, never summed: sums drifted a frame a join.
+Drive's is 17 minutes. It goes up beside the edition by hand (Magnet), named `{edition-Filtered
 <tier> debug reel ...}` so Plex lists it as its own item.
 
 ## Hard rules (do NOT)
@@ -171,7 +215,9 @@ Drive's was 15 minutes. It goes up beside the edition by hand (Magnet), named `{
   expression nested more than 100 deep ("Cannot allocate memory"), and `a+b+c+...` is as deep as
   it is long. Use `ffexpr.any_of` (balanced). And regroup audio (`channels.REGROUP`) before any
   `volume=enable=` gate: the gate switches per audio frame, so a mute began up to 90 ms late.
-- **Never bundle model weights or ffmpeg.** The repo is private today, but it must stay
+- **Never bundle model weights or ffmpeg.** ONE exception, user-dictated 2026-12-27: the
+  describing model's folder (`worker/describer/`, Apache-2.0, a licence that allows it; its
+  weights still stay out of git for their size). The repo is private today, but it must stay
   publishable without a licence problem. nudenet is AGPL in substance (the
   notice is inside the .onnx metadata) and the Homebrew ffmpeg is GPL. Both are installed/invoked on
   the user's machine, never vendored, never shipped.

@@ -249,7 +249,12 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
         # Beside the original unless the "deliver_to" setting names another folder (read here, at
         # use time, so a change applies to the next film without a relaunch).
         dest = settings_mod.deliver_to(settings_mod.path_for(state_dir)) or remote_dir
-        return pass2.run(mpath, source, upload_to=dest, abort=abort)
+        # The scan's small copy of the film: the lines that say what is going on behind a
+        # black screen are made from it (describe.py).
+        # The "AI summaries" switch, read here for the same reason: off, the model is not asked.
+        return pass2.run(mpath, source, upload_to=dest, abort=abort,
+                         proxy=os.path.join(_film_dir(source), "proxy.mp4"),
+                         summaries=settings_mod.ai_summaries(settings_mod.path_for(state_dir)))
 
     # No pass1 upload function. The review assets stay in scratch, which _cleanup_source does not
     # touch — it deletes the 33 GB source and nothing else — so review works from the local copy.

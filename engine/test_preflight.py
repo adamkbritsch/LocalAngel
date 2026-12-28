@@ -136,6 +136,36 @@ class RenderNeedsTests(unittest.TestCase):
         self.assertTrue(rows[0]["ok"], rows[0]["detail"])
 
 
+class SummaryModelTests(unittest.TestCase):
+    """The AI summaries' model is out of git, so Setup says when a machine does not have it:
+    as a warning, and only while the summaries are switched on."""
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def test_a_machine_without_the_model_is_warned_and_told_how_to_fetch_it(self):
+        row = preflight.check_summaries(on=True, model_dir=os.path.join(self.tmp, "absent"))[0]
+        self.assertEqual((row["id"], row["ok"], row["severity"]), ("render:summaries", False, "warn"))
+        self.assertIn("reason alone", row["detail"])
+        self.assertIn("fetch_describer.py", row["fix"])
+        self.assertEqual(preflight.summarize([row]), (True, 0, 1), "a warning, never a failed setup")
+
+    def test_a_machine_with_the_model_names_it(self):
+        import test_describe
+        d = test_describe.model_folder(os.path.join(self.tmp, "m"))
+        row = preflight.check_summaries(on=True, model_dir=d)[0]
+        self.assertTrue(row["ok"])
+        self.assertIn("Test-VL-1B@abcdef012345", row["detail"])
+
+    def test_switched_off_a_missing_model_is_nothing_to_report(self):
+        row = preflight.check_summaries(on=False, model_dir=os.path.join(self.tmp, "absent"))[0]
+        self.assertTrue(row["ok"])
+        self.assertIn("switched off", row["detail"])
+
+
 class TestExitCodes(unittest.TestCase):
     def test_contract(self):
         """0 all pass, 1 hard failure, 2 warnings only — same as Visionary's, so the same scripts

@@ -403,6 +403,31 @@ def check_calibration_evidence(state_dir=None, store_path=None):
     return out
 
 
+def check_summaries(on=None, model_dir=None):
+    """Is the model that writes the AI summaries on THIS machine? Its weights are out of git
+    (GitHub takes no file over 100 MB), so a fresh checkout has the folder and not the model.
+
+    A WARNING, never a failure: a black screen with its reason alone is still a correctly
+    filtered film. And only a question while the "AI summaries" switch is on (user-dictated
+    2026-12-27: "make the ai summaries optional behind a swatch in settings"): switched off,
+    the model is not needed and its absence is nothing to report."""
+    import describe
+    import settings
+    fix = "cd ~/discretion/worker/lib && ../.venv/bin/python fetch_describer.py"
+    if on is None:
+        on = settings.ai_summaries()
+    if not on:
+        return [_check("render:summaries", True, "AI summaries are switched off in Settings",
+                       "", severity="warn")]
+    ok, why = describe.model_ready(model_dir) if model_dir else describe.model_ready()
+    if ok:
+        name = describe.model_name(describe.manifest(model_dir) if model_dir
+                                   else describe.manifest())
+        return [_check("render:summaries", True, "written by %s" % name, "", severity="warn")]
+    return [_check("render:summaries", False, "black screens will carry their reason alone: %s"
+                   % why, fix, severity="warn")]
+
+
 def run_all(deep=False, network=False):
     checks = []
     checks += check_tools()
@@ -411,6 +436,7 @@ def run_all(deep=False, network=False):
     checks += check_ffmpeg_features()
     checks += check_worker()
     checks += check_captions()
+    checks += check_summaries()
     checks += check_engine_deps()
     checks += check_nas_config()
     checks += check_plex()

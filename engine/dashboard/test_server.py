@@ -175,6 +175,16 @@ class SettingsEndpointTests(_Maps):
         self.assertEqual((code, payload["settings"]["download_attempts"]), (200, 3))
         self.assertEqual(server.build_state()["settings"]["download_attempts"], 3)
 
+    def test_the_ai_summaries_switch_is_served_as_a_bool_and_saved_through_the_same_door(self):
+        """User-dictated 2026-12-27: "make the ai summaries optional behind a swatch in
+        settings". The app decodes it as Bool; on until switched off."""
+        self.assertIs(server.build_state()["settings"]["ai_summaries"], True)
+        code, payload = server.apply_settings({"ai_summaries": False}, None)
+        self.assertEqual((code, payload["settings"]["ai_summaries"]), (200, False))
+        self.assertIs(server.build_state()["settings"]["ai_summaries"], False)
+        code, payload = server.apply_settings({"ai_summaries": "sometimes"}, None)
+        self.assertEqual((code, payload["settings"]["ai_summaries"]), (200, True))
+
     def test_the_runner_is_handed_the_disk_and_the_films_size_to_ask(self):
         """Room for a film is checked on the disk THIS engine works on (diskroom.py)."""
         import inspect

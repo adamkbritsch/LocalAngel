@@ -58,5 +58,12 @@ class OcrSeamTests(unittest.TestCase):
         self.assertEqual(cmd, ["py", "run.py", "--spec", "/s.json", "--out", "/o.json"])
         self.assertTrue(worker.RUN_CAPTION.endswith("worker/lib/run_caption.py"))
 
+    def test_the_describing_marker_and_command(self):
+        self.assertEqual(worker.parse_marker("DESCRIPTIONS /x/said.json"),
+                         ("descriptions", "/x/said.json"))
+        cmd = worker.build_describe_command("/s.json", "/o.json", python="py", script="run.py")
+        self.assertEqual(cmd, ["py", "run.py", "--spec", "/s.json", "--out", "/o.json"])
+        self.assertTrue(worker.RUN_DESCRIBE.endswith("worker/lib/run_describe.py"))
+
 if __name__ == "__main__":
     unittest.main()

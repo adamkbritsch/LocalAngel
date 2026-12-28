@@ -45,12 +45,14 @@ import cancel
 import captions
 import channels
 import cutlist
+import describe
 import framepipe
+import lexicon
 import maskqc
 import muteqc
 import probe
-import progress
 import procs
+import progress
 import render
 import segmap
 import shots as shots_mod
@@ -604,7 +606,7 @@ def encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
     return True, "%d frames, %d covered" % (n, swapped)
 
 
-def draw_captions(texts, active, out_dir, abort=None, font=None):
+def draw_captions(texts, active, out_dir, abort=None, font=None, size=None):
     """({text: (w, h, bytes, size)}, why). Every distinct caption line, drawn once by the worker.
 
     A CAPTION THAT CANNOT BE DRAWN IS A COSMETIC LOSS, NOT A WRONG FILE (captions.font_path):
@@ -617,7 +619,7 @@ def draw_captions(texts, active, out_dir, abort=None, font=None):
     if not font:
         return {}, "no font on this machine"
     os.makedirs(out_dir, exist_ok=True)
-    spec = captions.worker_spec(texts, font, active, out_dir)
+    spec = captions.worker_spec(texts, font, active, out_dir, size=size)
     spec_path, out_json = os.path.join(out_dir, "spec.json"), os.path.join(out_dir, "drawn.json")
     with open(spec_path + ".part", "w") as f:
         json.dump(spec, f)
@@ -647,9 +649,12 @@ class BlackFrames(object):
 
     KEEP = 3
 
-    def __init__(self, size, active, texts, drawn, level):
+    def __init__(self, size, active, texts, drawn, level, notes=None):
         self.size, self.active, self.texts, self.level = size, active, texts or {}, int(level)
         self.drawn = drawn or {}
+        # What is going on behind the black (describe.py): spans that add a line under the
+        # reason and can never cover a frame themselves (framepipe.cover_runs).
+        self.notes = list(notes or [])
         self._made = []                              # [(key, bytes)], most recent last
 
     def lines(self, ids):
@@ -671,7 +676,8 @@ class BlackFrames(object):
 
     def cover(self, a, b, tracks):
         """framepipe's [(lo, hi, frame)] for the segment [a, b)."""
-        return [(lo, hi, self.frame(ids)) for lo, hi, ids in framepipe.cover_runs(a, b, tracks)]
+        return [(lo, hi, self.frame(ids))
+                for lo, hi, ids in framepipe.cover_runs(a, b, tracks, self.notes)]
 
 
 def copy_segment(source, a, b, out_hevc, rate, abort=None):
@@ -721,8 +727,16 @@ def concat_segments(paths, out_path):
 # ---- the driver ---------------------------------------------------------------------------
 
 def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
-        upload_to=None, allow_copy=True, abort=None):
+        upload_to=None, allow_copy=True, abort=None, proxy=None, summaries=True):
     """Render one approved film. Returns (out_path, report). out_path is None on any failure.
+
+    `proxy` is the scan's small copy of the film (pass 1's proxy.mp4). The lines that say what
+    is going on behind a black screen are made from it (describe.py); without it a black screen
+    carries its reason alone, and the report says so.
+
+    `summaries` is the "AI summaries" switch (settings.ai_summaries, read by the runner as the
+    render starts; user-dictated 2026-12-27: "make the ai summaries optional behind a swatch in
+    settings"). Off: the model is not asked and a black screen carries its reason alone.
 
     `abort` is a threading.Event meaning "this film left the queue". Checked before each stage and
     handed to every child, so a cancellation lands in under a second rather than at the end of a
@@ -816,7 +830,10 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # new one: the gates already passed on exactly these bytes, and the same bytes are what lets the
     # staged upload continue (review 2026-10-07).
     _done_path = os.path.join(out_dir, edition_file_name(sm))
-    _rec = verified_output(_done_path, fp, render_digest(sm))
+    # Asked ONCE: the edition reused here, the mux's seed and the mark left on the finished
+    # file must all be for the same answer, switch and model both.
+    described = describing(summaries)
+    _rec = verified_output(_done_path, fp, render_digest(sm, described))
     if _rec:
         report.update({"output": _done_path, "verify": _rec.get("verify"), "reused": True})
         _say("reusing the gated edition from an earlier run: %s" % _rec.get("verify"))
@@ -949,16 +966,37 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     size = (int(vs.get("width") or 0), int(vs.get("height") or 0))
     level = framepipe.text_level(vs.get("color_transfer"))
     texts = captions.lines_for(track_list, approved_cut_masks(sm) if is_cut else approved_visual(sm))
+    reasons = len(texts)
+    # WHAT IS GOING ON, under the reason (user, 2026-12-27; describe.py). Made here, before
+    # anything is encoded, for the same reason the captions are drawn here. Never a gate: with
+    # no model or no proxy the film renders as it did before, and the report says why.
+    said, said_info = [], {}
+    if texts and not is_cut:
+        said, said_info = summaries_for(sm, track_list, rate, proxy, out_dir, summaries, abort)
+        if cancel.stopped(abort):
+            return None, {"error": cancel.REASON, "cancelled": True}
+        texts.update(dict((n["id"], n["text"]) for n in said))
     drawn, cap_why = draw_captions(texts, active, os.path.join(out_dir, "captions"), abort=abort)
     if cancel.stopped(abort):
         return None, {"error": cancel.REASON, "cancelled": True}
-    black = BlackFrames(size, active, texts, drawn, level)
-    report["captions"] = {"moments": len(texts), "lines": len(drawn), "level": level,
-                          "missing": cap_why, "seconds": round(time.time() - t0, 1)}
+    # A sentence the worker could not draw is not shown; its span keeps the reason alone.
+    said = [n for n in said if n["text"] in drawn]
+    black = BlackFrames(size, active, texts, drawn, level, notes=said)
+    report["captions"] = {"moments": reasons, "lines": len(drawn), "level": level,
+                          "missing": cap_why, "seconds": round(time.time() - t0, 1),
+                          "described": dict(said_info, shown=len(said))}
     if texts:
         _say("captions: %d line(s) for %d black screen(s), drawn at luma %d%s"
-             % (len(drawn), len(texts), level,
+             % (len(drawn), reasons, level,
                 (" — NOT ALL DRAWN: %s" % cap_why) if cap_why else ""))
+        if said_info.get("off"):
+            _say("described: nothing, AI summaries are switched off in Settings")
+        else:
+            _say("described: %d of %d stretch(es) say what is going on%s%s"
+                 % (len(said), said_info.get("spans", 0),
+                    ("; left out: %s" % ", ".join("%d %s" % (v, k) for k, v in sorted(
+                        (said_info.get("dropped") or {}).items()))) if said_info.get("dropped") else "",
+                    (" — NOT DESCRIBED: %s" % said_info["why"]) if said_info.get("why") else ""))
 
     # --- segments ----------------------------------------------------------------------------
     progress.note("finding where the picture can be joined without re-encoding")
@@ -996,7 +1034,9 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                                 "encode_frames": (out_frames if is_cut else total_frames) - copied}
 
     picture = {"captions": captions.digest(dict((i, t) for i, t in texts.items() if t in drawn),
-                                           level)}
+                                           level),
+               # WHICH frames say what: the digest above knows the sentences, not their spans.
+               "describe": describe.digest(said)}
     segdir, reused = ensure_segdir(os.path.join(out_dir, "segments"),
                                    manifest_identity(sm, total_frames, rpu_frames, plan, picture))
     # A PROBE FAILURE IS A STAGE FAILURE, not a fallback. It used to substitute a fabricated 1000-nit
@@ -1191,7 +1231,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # packets and x265's need not agree (render.picture_length_verdict; it was None until
     # 2026-12-27, and nothing downstream timed the picture).
     cmd = render.build_mux_command(versions.MKVMERGE, bl, audio_path, out_path, fps=rate,
-                                   seed=render_digest(sm)[:16],
+                                   seed=render_digest(sm, described)[:16],
                                    audio_language=(probe.audio_language(probe.audio_streams(j), aidx)
                                                    if aidx is not None else None))
     r = procs.run_capture(cmd, abort=abort)
@@ -1262,7 +1302,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
 
     report["output"] = out_path
     report["verify"] = why
-    mark_verified(out_path, fp, render_digest(sm), why)
+    mark_verified(out_path, fp, render_digest(sm, described), why)
     _say("verified: %s" % why)
 
     # --- reclaim the intermediates -------------------------------------------------------------
@@ -1324,14 +1364,46 @@ def edition_file_name(sm):
                                sm.get("plan_custom"))
 
 
-def render_digest(sm):
-    """PURE. What a rendered edition depends on in the map: every moment as decided, and the tier. A
-    state change, a re-save or a note does not move it; a decision, a box or a span does."""
+def summaries_for(sm, track_list, rate, proxy, out_dir, summaries=True, abort=None):
+    """([note], info): the sentences that say what is going on behind this film's black screens
+    (describe.ensure). With the "AI summaries" switch off the model is not asked at all and the
+    answer is ([], {"off": True}): a black screen then carries its reason alone."""
+    if not summaries:
+        return [], {"off": True}
+    progress.note("describing what is behind the black screens")
+    lx, _lx_why = lexicon.load(os.path.expanduser("~/.expurgate/lexicon.json"))
+    return describe.ensure(
+        track_list, approved_visual(sm), sm.get("shots"), rate, proxy,
+        os.path.join(out_dir, "describe"), banned=lambda w: bool(lx.match(w)), abort=abort,
+        on_progress=lambda n, total: progress.note(
+            "describing what is behind the black screens (%d of %d)" % (n, total)),
+        tier=sm.get("tier"))
+
+
+def describing(summaries=True, model_dir=None):
+    """What an edition's black screens are described by: describe.identity() (the model and the
+    wording) while the "AI summaries" switch is on AND the model is on this machine, else None.
+    One of the things an edition depends on (render_digest)."""
+    if not summaries:
+        return None
+    ready = describe.model_ready(model_dir) if model_dir else describe.model_ready()
+    return describe.identity() if ready[0] else None
+
+
+def render_digest(sm, described=None):
+    """PURE. What a rendered edition depends on: every moment as decided, the tier, and what its
+    black screens are described by (`described`, from describing()). A state change, a re-save
+    or a note does not move it; a decision, a box or a span does."""
     keep = ("id", "category", "label", "start_frame", "end_frame", "decision", "observations",
             "coarse_boxes", "manual_box", "tracks", "body_box", "faces")
     moments = [dict((k, m.get(k)) for k in keep if k in m) for m in sm.get("moments") or []]
     # PICTURE_REV: an edition made by an older renderer is not the edition this map makes now.
-    blob = json.dumps({"tier": sm.get("tier"), "moments": moments, "picture": PICTURE_REV},
+    # describe: nor is one made before its black screens said what is going on, by another
+    # model or wording, or with the summaries switched the other way (2026-12-27). None with
+    # the switch off or the model not on this machine, so an edition made without the lines is
+    # made again once they can be written, and one made with them is not shipped as one without.
+    blob = json.dumps({"tier": sm.get("tier"), "moments": moments, "picture": PICTURE_REV,
+                       "describe": described},
                       sort_keys=True, default=str)
     return hashlib.sha1(blob.encode("utf-8")).hexdigest()
 

@@ -87,6 +87,35 @@ class CoverRunTests(unittest.TestCase):
     def test_nothing_covered(self):
         self.assertEqual(framepipe.cover_runs(0, 50, []), [])
 
+    # --- notes: what is going on behind the black (describe.py, 2026-12-27) -------------------
+
+    def test_a_note_splits_a_covered_run_and_reads_after_the_moment(self):
+        t = [{"id": "m1", "start_frame": 10, "end_frame": 40}]
+        n = [{"id": "d1", "start_frame": 10, "end_frame": 25},
+             {"id": "d2", "start_frame": 25, "end_frame": 40}]
+        self.assertEqual(framepipe.cover_runs(0, 50, t, n),
+                         [(10, 25, ("m1", "d1")), (25, 40, ("m1", "d2"))])
+
+    def test_a_note_never_covers_a_frame_by_itself(self):
+        """The whole point of the separate argument: a description whose span is wrong must not
+        be able to black out a second of the film."""
+        t = [{"id": "m1", "start_frame": 10, "end_frame": 20}]
+        n = [{"id": "d1", "start_frame": 0, "end_frame": 50}]
+        self.assertEqual(framepipe.cover_runs(0, 50, t, n), [(10, 20, ("m1", "d1"))])
+        self.assertEqual(framepipe.cover_runs(0, 50, [], n), [])
+
+    def test_a_note_follows_every_moment_even_one_that_began_later(self):
+        t = [{"id": "v", "start_frame": 10, "end_frame": 40},
+             {"id": "n", "start_frame": 20, "end_frame": 30}]
+        n = [{"id": "d1", "start_frame": 10, "end_frame": 40}]
+        self.assertEqual(framepipe.cover_runs(0, 50, t, n),
+                         [(10, 20, ("v", "d1")), (20, 30, ("v", "n", "d1")), (30, 40, ("v", "d1"))])
+
+    def test_no_notes_is_exactly_the_old_answer(self):
+        t = [{"id": "v", "start_frame": 10, "end_frame": 40}]
+        self.assertEqual(framepipe.cover_runs(0, 50, t, None), framepipe.cover_runs(0, 50, t))
+        self.assertEqual(framepipe.cover_runs(0, 50, t, []), [(10, 40, ("v",))])
+
 
 class ComposeTests(unittest.TestCase):
     def test_a_plain_frame_is_limited_black_with_neutral_chroma(self):

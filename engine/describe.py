@@ -1,0 +1,619 @@
+"""What is going on behind a black screen, in a sentence.
+
+WHY THIS EXISTS (user, 2026-12-27: "add a recognition ai that puts text on the black frames
+explaining what's going on, just a small model that's barely an ai", then "feed that model the
+reason the scene was cut" and "have the model itself in the repo, so it's a part of expurgate").
+A black screen has always said WHY it is black ("Graphic violence — picture blacked out",
+captions.py). It said nothing about WHAT is happening, so a viewer who sits through a minute and
+a half of black has lost the film. VidAngel writes a sentence for each of its tags, but the list
+that can be read without signing in carries a heading and two times and nothing more
+(vidangel.extract_tags), so the sentence is made here.
+
+HOW. The black stretches are cut into spans a line can be read in (at shot changes, never
+shorter than MIN_SECONDS, never longer than MAX_SECONDS). For each span the worker is shown a few
+frames from the scan's small copy of the film (proxy.mp4: already tone-mapped, 480 lines) and
+asked, with the reason the scene was filtered, what happens in it. The model is
+worker/describer/ in this repo. Its answer is cut to one sentence and SCREENED before it can
+reach a frame (`clean`).
+
+WHAT THE LINE SAYS (user-dictated 2026-12-27, two sentences that pull against each other and
+are both the rule: "make sure the summary doesn't detract from the main goal of 'censorship'",
+and an hour later, when the first screen had dropped every sentence with blood or a body in it,
+"while censored things shouldn't be gratified or 'smut described' in the explanations, the
+explanations should still convey what happened literally or for the plot"). So the line states
+the event the way a parents' guide does: "A man is shot in a car", "Two characters have sex",
+"A wounded man looks at himself in a mirror". It says WHAT HAPPENED, plainly, and never
+lingers: no anatomy, nothing a body is wearing or not wearing put as an attraction, no gore
+past the fact of the injury. A sentence that crosses that line is dropped and its span keeps
+the reason line alone; a sentence that only states the fact stays, because a viewer who sat
+through a black minute with no idea what happened has lost the film.
+
+AT G THE LINE IS SOFTENED, AND MAY SAY LESS THAN THE TRUTH (user-dictated 2026-12-27: "if the
+setting is set to 'g' then don't say they had sex, say they kissed, lying is okay or revising
+the statement if the plot is still maintained"). A G edition is made for a child in the room:
+a sex scene reads "They kiss", an undressed character is not mentioned as undressed, and blood
+is not mentioned at all (that last is this module's reading of the same rule, not his words).
+The plot must still follow: who was with whom, who was hurt, who left.
+
+A DESCRIPTION IS A COSMETIC EXTRA, NEVER A GATE. No model, no proxy, a worker that dies: the
+film renders exactly as it did before today, and its report says why the lines are missing.
+A description never covers a frame either: framepipe.cover_runs takes these spans as NOTES.
+
+Everything a description depends on is in `identity()`: the edition's digest carries it
+(pass2.render_digest), so an edition made before a model or a wording change is not reused.
+"""
+
+import hashlib
+import json
+import os
+import re
+
+import cancel
+import captions
+import procs
+import timing
+import versions
+import worker
+
+SCHEMA = 1
+FILE_NAME = "describe.json"
+
+# Where the model lives: IN THE REPO (user-dictated 2026-12-27), beside the worker that runs it.
+# Never fetched at run time.
+MODEL_DIR = os.path.expanduser("~/discretion/worker/describer")
+# WHICH model is in the folder is the folder's own business: MODEL.json, written by
+# worker/lib/fetch_describer.py (its --pin is the only thing that changes the model). It names
+# the source, the exact revision and every file with its size and checksum. Chosen 2026-12-27:
+# Qwen3-VL-4B-Instruct (Apache-2.0), after SmolVLM-500M said "A man is cuddling a cat" of a
+# beating and Florence-2 could not be told the reason. On the Ally's 16 GB card: 8.7 GB,
+# 1.1 to 1.4 s a span, a film's few hundred spans in minutes (user, the same day: "the model
+# can be big enough for that machine").
+MANIFEST = "MODEL.json"
+MANIFEST_SCHEMA = 1
+
+# Bumped when `question` or `clean` changes what a frame would say.
+WORDING = 3
+
+# A line must stay up long enough to be read, and not so long that it describes a picture that
+# has moved on. A black stretch shorter than SHORTEST_SECONDS gets no line: nobody reads a
+# sentence in two seconds.
+SHORTEST_SECONDS = 2.5
+MIN_SECONDS = 4.0
+MAX_SECONDS = 12.0
+
+# Frames shown to the model for one span, spread across it: one frame of a fight is a face.
+FRAMES_PER_SPAN = 3
+FRAME_SPREAD = (0.2, 0.5, 0.8)
+
+# One line across the top of a 4K picture at caption size holds about 140 characters. The model
+# is asked for MAX_WORDS; a sentence that still runs past MAX_CHARS is cut at a clause.
+MAX_CHARS = 110
+MAX_WORDS = 16
+MIN_WORDS = 3
+
+# A film is a few hundred spans. This is a fence against a broken map, not a budget.
+MAX_SPANS = 1500
+
+NOTE_PREFIX = "d"
+
+
+def manifest(model_dir=MODEL_DIR):
+    """The model the folder says it holds (MODEL.json), or None when it says nothing readable."""
+    try:
+        with open(os.path.join(model_dir, MANIFEST)) as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict) or doc.get("schema") != MANIFEST_SCHEMA:
+        return None
+    files = doc.get("files")
+    if not isinstance(files, list) or not files or not doc.get("name"):
+        return None
+    return doc
+
+
+def model_name(doc):
+    """PURE. "<name>@<revision>" for a manifest, "none" without one."""
+    if not doc:
+        return "none"
+    return "%s@%s" % (doc.get("name"), str(doc.get("revision") or "unpinned")[:12])
+
+
+def identity(model_dir=MODEL_DIR):
+    """What every description depends on besides the film: which model (and which revision of
+    it), and how it is asked and screened."""
+    return "%s/w%d/f%d" % (model_name(manifest(model_dir)), WORDING, FRAMES_PER_SPAN)
+
+
+# --- which frames, for how long --------------------------------------------------------------
+
+def covered(tracks):
+    """PURE. [(a, b)]: the frames some filter blacks out, merged and ascending."""
+    rows = sorted((int(t["start_frame"]), int(t["end_frame"])) for t in tracks or []
+                  if int(t["end_frame"]) > int(t["start_frame"]))
+    out = []
+    for a, b in rows:
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
+def _fps(rate):
+    r = timing.parse_rate(rate)
+    return float(r) if r else 0.0
+
+
+def pieces(a, b, shots, rate, min_s=MIN_SECONDS, max_s=MAX_SECONDS):
+    """PURE. [(lo, hi)] cutting the black stretch [a, b) into spans a line is shown for.
+
+    Cut at shot changes, because a new shot is a new picture to describe. A shot too short to
+    read a line in joins the one before it (the first joins the one after); a span longer than
+    `max_s` is cut evenly, because one frame cannot speak for a minute."""
+    a, b = int(a), int(b)
+    fps = _fps(rate)
+    if b <= a or fps <= 0:
+        return []
+    short = max(1, int(round(min_s * fps)))
+    long_ = max(short, int(round(max_s * fps)))
+    cuts = sorted(set(int(s[0]) for s in shots or [] if a < int(s[0]) < b))
+    edges = [a] + cuts + [b]
+    glued = []
+    for lo, hi in zip(edges, edges[1:]):
+        if glued and glued[-1][1] - glued[-1][0] < short:
+            glued[-1] = (glued[-1][0], hi)
+        else:
+            glued.append((lo, hi))
+    if len(glued) > 1 and glued[-1][1] - glued[-1][0] < short:
+        glued[-2:] = [(glued[-2][0], glued[-1][1])]
+    out = []
+    for lo, hi in glued:
+        n = hi - lo
+        k = max(1, -(-n // long_))
+        for i in range(k):
+            out.append((lo + n * i // k, lo + n * (i + 1) // k))
+    return out
+
+
+def sample_frames(lo, hi, spread=FRAME_SPREAD):
+    """PURE. The frames of [lo, hi) the model is shown, in order, without repeats."""
+    lo, hi = int(lo), int(hi)
+    out = []
+    for f in spread:
+        k = min(hi - 1, max(lo, lo + int((hi - lo) * f)))
+        if k not in out:
+            out.append(k)
+    return out
+
+
+def reasons_at(frame, tracks, moments):
+    """PURE. Why this frame is black, in a viewer's words, earliest filter first, no repeats."""
+    by_id = dict((m.get("id"), m) for m in moments or [] if m.get("id"))
+    here = sorted((int(t["start_frame"]), str(t.get("id")), t) for t in tracks or []
+                  if int(t["start_frame"]) <= int(frame) < int(t["end_frame"]))
+    out = []
+    for _s, _k, t in here:
+        m = by_id.get(t.get("id") or t.get("moment"))
+        words = captions.subject_of(m) if m else None
+        if words and words not in out:
+            out.append(words)
+    return out
+
+
+def plan(tracks, moments, shots, rate, limit=MAX_SPANS):
+    """PURE. [{"id", "start_frame", "end_frame", "frames", "reasons"}] for every black stretch
+    long enough to read a line in. Ids are stable for a given plan ("d0001", in film order)."""
+    fps = _fps(rate)
+    out = []
+    for a, b in covered(tracks):
+        if fps <= 0 or (b - a) / fps < SHORTEST_SECONDS:
+            continue
+        for lo, hi in pieces(a, b, shots, rate):
+            frames = sample_frames(lo, hi)
+            out.append({"id": "%s%04d" % (NOTE_PREFIX, len(out) + 1),
+                        "start_frame": lo, "end_frame": hi, "frames": frames,
+                        "reasons": reasons_at(frames[len(frames) // 2], tracks, moments)})
+            if len(out) >= limit:
+                return out
+    return out
+
+
+# --- what the model is asked -----------------------------------------------------------------
+
+# Reasons that are about a body. They ARE named to the model (it cannot say what happened in a
+# scene it is not told is a sex scene); what they change is the screen: a sentence that names a
+# child in one of these scenes is never shown at all.
+BODY_REASONS = ("nudity", "a sex scene", "kissing", "a sexual reference on screen")
+
+
+# The tier whose lines are softened (lexicon.TIERS: G, PG, PG-13).
+SOFT_TIERS = ("G",)
+
+
+def soft(tier):
+    """PURE. Is this an edition whose lines say less than what happened?"""
+    return (tier or "") in SOFT_TIERS
+
+
+def question(reasons, frames=1, tier=None):
+    """PURE. What the model is asked about one span."""
+    shown = ("These are %d frames, in order, from one scene of a film." % frames if frames > 1
+             else "This is a frame from a scene of a film.")
+    why = [r for r in (reasons or []) if r][:2]
+    because = (" The viewer has chosen not to see this scene because it contains %s."
+               % " and ".join(why) if why else " The viewer has chosen not to see this scene.")
+    ask = (" In one plain sentence of at most %d words, tell the viewer what happens in the "
+           "scene so that they can follow the plot: who does what." % MAX_WORDS)
+    if soft(tier):
+        how = (" This is the G-rated version of the film, so say it in words fit for a young "
+               "child. If people have sex or are undressed, say only that they kiss or are "
+               "together. If someone is hurt, say so without mentioning blood or wounds. Never "
+               "mention sex, nudity or blood. Do not describe bodies, clothing, lighting or "
+               "camera work.")
+    else:
+        how = (" Say it literally and briefly, as a parents' guide would. Do not describe "
+               "bodies, clothing, wounds, lighting or camera work.")
+    return shown + because + ask + how
+
+
+# --- what may reach a frame ------------------------------------------------------------------
+
+# How a model opens when it describes the medium instead of the scene.
+_MEDIUM = re.compile(
+    r"^(?:in|from)?\s*(?:this|the|these)\s+(?:image|picture|photo|frame|scene|movie scene|"
+    r"film scene|video|images|frames|sequence(?:\s+of\s+frames)?)\s*"
+    r"(?:shows?|depicts?|features?|is of|is|captures?|displays?|portrays?)?\s*(?:that\s+)?,?\s*",
+    re.IGNORECASE)
+_STAGE = re.compile(
+    r"^(?:a|the)\s+(?:movie|film)\s+scene\s+(?:featuring|showing|where|in which|of|with)\s+",
+    re.IGNORECASE)
+_FILLER = re.compile(r"^(?:there\s+(?:is|are)|we\s+(?:can\s+)?see|you\s+can\s+see)\s+",
+                     re.IGNORECASE)
+_ASSISTANT = re.compile(r"^\s*(?:assistant|answer)\s*:\s*", re.IGNORECASE)
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+_WORD = re.compile(r"[a-z']+")
+
+# SMUT: a body or an act put as something to look at. "Two characters have sex" and "a naked man
+# runs down a corridor" state what happened and are NOT here; these words describe it.
+SMUT_WORDS = frozenset((
+    "breast", "breasts", "nipple", "nipples", "cleavage", "buttocks", "butt", "genitals",
+    "genitalia", "penis", "vagina", "crotch", "groin", "lingerie", "underwear", "bra", "panties",
+    "thong", "bikini", "topless", "bottomless", "erotic", "erotically", "seductive",
+    "seductively", "sensual", "sensually", "sultry", "aroused", "arousing", "orgasm",
+    "masturbating", "masturbates", "striptease", "porn", "pornographic", "caressing", "caresses",
+    "fondling", "fondles", "groping", "gropes", "straddling", "straddles", "thrusting", "thrusts",
+    "moaning", "moans", "writhing", "revealing", "skimpy", "scantily", "provocative",
+    "provocatively", "suggestive", "suggestively", "sexy", "curvy", "voluptuous", "busty",
+))
+
+# LURID: an injury dwelt on. "A man is shot", "a wounded man", "blood on his face" state what
+# happened and are NOT here; these words are the picture the viewer chose not to see.
+LURID_WORDS = frozenset((
+    "gore", "gory", "gruesome", "grisly", "guts", "entrails", "intestines", "brains", "flesh",
+    "severed", "decapitated", "beheaded", "dismembered", "mutilated", "mangled", "disfigured",
+    "carcass", "gash", "gashes", "gaping", "impaled", "disemboweled", "gutted", "splatter",
+    "splatters", "splattered", "splattering", "spurting", "spurts", "gushing", "gushes", "oozing",
+    "oozes", "vomit", "vomiting", "vomits", "urinating", "urine", "feces", "excrement",
+))
+# Lurid only beside blood: a street is rain-soaked and a tap drips.
+LURID_PHRASES = ("blood-soaked", "soaked in blood", "soaked with blood", "drenched in blood",
+                 "pool of blood", "pools of blood", "dripping with blood", "dripping blood",
+                 "blood drips", "blood dripping", "blood pours", "blood pouring",
+                 "blood sprays", "blood spraying", "blood everywhere")
+
+# A child is never described in a scene filtered for a body, nor in any sentence that carries
+# one of the plain words below.
+CHILD_WORDS = frozenset(("child", "children", "kid", "kids", "boy", "boys", "girl", "girls",
+                         "baby", "babies", "toddler", "teen", "teens", "teenager", "teenagers",
+                         "infant", "minor", "schoolgirl", "schoolboy"))
+PLAIN_BODY_WORDS = frozenset((
+    "naked", "nude", "nudity", "undressed", "unclothed", "undressing", "undresses", "shirtless",
+    "sex", "sexual", "sexually", "intercourse", "intimate", "intimately", "kiss", "kisses",
+    "kissing", "bed", "rape", "raped", "rapes", "raping", "molesting", "molested", "stripper",
+    "strippers", "stripping", "prostitute", "prostitutes",
+))
+
+# Answers that describe nothing.
+EMPTY_ANSWERS = ("a movie scene", "a film scene", "a scene from a movie", "a scene from a film",
+                 "a black screen", "a dark screen", "a blank screen", "nothing", "unclear",
+                 "not clear", "cannot", "can't", "unable to", "i'm sorry", "i am sorry",
+                 "as an ai")
+
+# Words a sentence cannot end on. A line cut for length ends at a clause when it can, and
+# otherwise sheds these: "...looking at another man who is." is not a sentence.
+DANGLING = frozenset((
+    "a", "an", "the", "and", "or", "but", "who", "whom", "whose", "which", "that", "is", "are",
+    "was", "were", "be", "being", "been", "has", "have", "with", "without", "of", "in", "on",
+    "at", "to", "from", "by", "for", "as", "while", "when", "where", "his", "her", "their",
+    "its", "another", "other", "into", "onto", "near", "toward", "towards", "over", "under",
+    "then", "this", "these", "some", "very", "large", "small", "two", "three",
+))
+
+
+def shorten(line, limit=MAX_CHARS, cut_off=False):
+    """PURE. `line` in at most `limit` characters, ending where a sentence can end. `cut_off`
+    says the model ran out of room before its full stop, so the end is not to be trusted even
+    when the line is short enough."""
+    line = line.rstrip(" .,;:-")
+    if len(line) <= limit and not cut_off:
+        return line
+    cut = line if len(line) <= limit else line[:limit + 1].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    comma = cut.rfind(",")
+    if comma >= limit * 0.5 and len(line) > limit:
+        return cut[:comma].rstrip(" ,;:-")
+    words = cut.split(" ")
+    while len(words) > 1 and words[-1].lower().strip(",;:'\"") in DANGLING:
+        words.pop()
+    return " ".join(words).rstrip(" ,;:-")
+
+
+# AT G (`soft`): what a softened line says instead, and what it may not say at all. The rewrites
+# are the user's own example ("don't say they had sex, say they kissed"); a sentence that still
+# carries a word from G_WORDS after them is dropped.
+_SOFTER = (
+    (re.compile(r"\b(?:are|is)\s+(?:having sex|making love|sleeping together)\b", re.I), "kiss"),
+    (re.compile(r"\b(?:having sex|making love|sleeping (?:together|with))\b", re.I), "kissing"),
+    (re.compile(r"\b(?:has sex|makes love|sleeps) with\b", re.I), "kisses"),
+    (re.compile(r"\b(?:have sex|make love|sleep) with\b", re.I), "kiss"),
+    (re.compile(r"\b(?:has sex|makes love)\b", re.I), "kisses"),
+    (re.compile(r"\b(?:have sex|make love|sleep together)\b", re.I), "kiss"),
+    (re.compile(r"\b(?:had sex|made love|slept together)\b", re.I), "kissed"),
+    (re.compile(r"\b(?:had sex|made love|slept) with\b", re.I), "kissed"),
+    (re.compile(r"\ba (?:sexual encounter|sex scene|love scene)\b", re.I), "a kiss"),
+)
+G_WORDS = frozenset((
+    "naked", "nude", "nudity", "undressed", "unclothed", "undressing", "undresses", "shirtless",
+    "sex", "sexual", "sexually", "intercourse", "intimate", "intimately", "bed", "rape", "raped",
+    "rapes", "raping", "molesting", "molested", "stripper", "strippers", "stripping",
+    "prostitute", "prostitutes", "blood", "bloody", "bloodied", "bloodstained", "bleeding",
+    "bleeds", "bled", "wound", "wounds", "corpse", "corpses",
+))
+
+
+def soften(line):
+    """PURE. `line` as a G edition says it: the acts it must not name, renamed."""
+    for pattern, word in _SOFTER:
+        line = pattern.sub(word, line)
+    return " ".join(line.replace("are kiss ", "kiss ").split())
+
+
+def _first_sentence(text):
+    text = " ".join((text or "").replace("\u2019", "'").split())
+    text = _ASSISTANT.sub("", text).strip(" \"'")
+    return _SENTENCE_END.split(text, 1)[0].strip() if text else ""
+
+
+def _unfinished(line):
+    """PURE. The model stopped before its full stop (it ran out of tokens)."""
+    return bool(line) and line[-1] not in ".!?"
+
+
+def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
+    """PURE. (text, why). The one sentence that may go on the frame, or (None, why it may not).
+
+    `banned(word)` is true for a word the film's own filter knows (the lexicon): a description
+    must never print what the sound track is muted for. `tier` is the edition's: at G the
+    sentence is softened first and held to G_WORDS."""
+    line = _first_sentence(raw)
+    if not line:
+        return None, "empty"
+    cut_off = _unfinished(line)
+    for lead in (_MEDIUM, _STAGE, _FILLER):
+        line = lead.sub("", line, 1).strip(" ,:;-")
+    if soft(tier):
+        line = soften(line)
+    low = line.lower()
+    words = _WORD.findall(low)
+    if len(words) < MIN_WORDS:
+        return None, "says nothing"
+    if any(e in low for e in EMPTY_ANSWERS):
+        return None, "says nothing"
+    # A sentence that hands the question back ("the viewer has chosen not to see this scene").
+    if "the viewer" in low or "parents' guide" in low or "parental" in low or "filter" in low:
+        return None, "repeats the question"
+    if any(w in SMUT_WORDS for w in words):
+        return None, "describes a body"
+    if any(w in LURID_WORDS for w in words) or any(ph in low for ph in LURID_PHRASES):
+        return None, "dwells on an injury"
+    if soft(tier) and any(w in G_WORDS for w in words):
+        return None, "not for a G edition"
+    if any(w in CHILD_WORDS for w in words) and (
+            any(r in BODY_REASONS for r in reasons or ())
+            or any(w in PLAIN_BODY_WORDS for w in words)):
+        return None, "names a child"
+    if banned and any(banned(w) for w in words):
+        return None, "prints a filtered word"
+    # The same word four times running is a model stuck in a loop ("a box, a box, a box").
+    for i in range(len(words) - 3):
+        if len(words[i]) > 2 and words[i] == words[i + 2] and words[i + 1] == words[i + 3]:
+            return None, "repeats itself"
+    line = shorten(line, limit, cut_off)
+    if len(_WORD.findall(line.lower())) < MIN_WORDS:
+        return None, "says nothing"
+    return line[0].upper() + line[1:] + ".", ""
+
+
+# --- the frames the model is shown -----------------------------------------------------------
+
+def build_frame_command(ffmpeg, proxy, seconds, out_jpg):
+    """PURE. One picture out of the scan's small copy. The proxy is SDR and 480 lines already, so
+    there is nothing to tone-map and a seek costs milliseconds."""
+    return [ffmpeg, "-v", "error", "-nostdin", "-y", "-ss", "%.3f" % max(0.0, float(seconds)),
+            "-i", proxy, "-frames:v", "1", "-q:v", "3", out_jpg]
+
+
+def frame_seconds(frame, rate):
+    """PURE. Where `frame` of the FILM is in the proxy, in seconds. The proxy keeps the film's
+    clock at a lower frame rate, so this is a time and not a frame number, and half a frame
+    either way is the same picture to a description."""
+    fps = _fps(rate)
+    return int(frame) / fps if fps > 0 else 0.0
+
+
+# Room for the sentence asked for (MAX_WORDS) and its full stop. MEASURED 2026-12-27 on Drive:
+# at 48 a third of the answers stopped mid-clause.
+MAX_NEW_TOKENS = 64
+
+
+def worker_spec(spans, images, model_dir=MODEL_DIR, tier=None):
+    """PURE. What the describing worker is asked: one item a span, its frames in order."""
+    return {"model": model_dir, "max_new_tokens": MAX_NEW_TOKENS,
+            "items": [{"id": s["id"], "images": list(images.get(s["id"]) or []),
+                       "question": question(s.get("reasons"), len(images.get(s["id"]) or []),
+                                            tier)}
+                      for s in spans or [] if images.get(s["id"])]}
+
+
+# --- what was said before --------------------------------------------------------------------
+
+def answer_key(span, tier=None):
+    """PURE. One span's place in the cache: its frames and what was asked about them (a G
+    edition asks a different question, so it never reuses another tier's answer)."""
+    q = question(span.get("reasons"), len(span.get("frames") or []), tier)
+    blob = "%s|%s" % (",".join(str(int(f)) for f in span.get("frames") or []), q)
+    return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
+
+
+def load_answers(path, ident=None):
+    """{key: raw answer} kept from an earlier run of THIS model and wording, else {}."""
+    try:
+        with open(path) as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if doc.get("schema") != SCHEMA or doc.get("identity") != (ident or identity()):
+        return {}
+    got = doc.get("answers")
+    return dict(got) if isinstance(got, dict) else {}
+
+
+def save_answers(path, answers, ident=None):
+    part = path + ".part"
+    with open(part, "w") as f:
+        json.dump({"schema": SCHEMA, "identity": ident or identity(), "answers": answers}, f)
+    os.replace(part, path)
+
+
+def notes(spans, answers, banned=None, tier=None):
+    """PURE. ([note], dropped). A note is a span with its screened sentence: {"id",
+    "start_frame", "end_frame", "text"}. Neighbours saying the same thing become one note, so a
+    line does not blink at a shot change it has nothing new to say about. `dropped` counts the
+    answers that were screened out, by reason."""
+    out, dropped = [], {}
+    for s in spans or []:
+        raw = (answers or {}).get(answer_key(s, tier))
+        if raw is None:
+            dropped["not described"] = dropped.get("not described", 0) + 1
+            continue
+        text, why = clean(raw, s.get("reasons"), banned, tier=tier)
+        if not text:
+            dropped[why] = dropped.get(why, 0) + 1
+            continue
+        if out and out[-1]["text"] == text and out[-1]["end_frame"] == int(s["start_frame"]):
+            out[-1]["end_frame"] = int(s["end_frame"])
+            continue
+        out.append({"id": s["id"], "start_frame": int(s["start_frame"]),
+                    "end_frame": int(s["end_frame"]), "text": text})
+    return out, dropped
+
+
+def digest(note_rows):
+    """PURE. What the described pixels depend on, for the segment cache: which frames say what."""
+    blob = "\n".join("%d|%d|%s" % (int(n["start_frame"]), int(n["end_frame"]), n["text"])
+                     for n in note_rows or [])
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+
+
+FETCH_HINT = "run worker/lib/fetch_describer.py with the worker's Python"
+
+
+def model_ready(model_dir=MODEL_DIR):
+    """(ok, why). The model is files in the repo; this says whether they are all there, each
+    at the size its manifest gives. Sizes only: the checksums are fetch_describer's to prove,
+    once, and hashing 9 GB before every render would cost a minute to learn nothing new."""
+    doc = manifest(model_dir)
+    if doc is None:
+        return False, "the describing model is not in %s (no %s): %s" % (
+            model_dir, MANIFEST, FETCH_HINT)
+    missing = []
+    for f in doc["files"]:
+        try:
+            if os.path.getsize(os.path.join(model_dir, f["name"])) != int(f["bytes"]):
+                missing.append(f["name"])
+        except (OSError, KeyError, TypeError, ValueError):
+            missing.append(str((f or {}).get("name") if isinstance(f, dict) else f))
+    if missing:
+        return False, "the describing model in %s is not whole (%s): %s" % (
+            model_dir, ", ".join(missing[:4]) + (" and %d more" % (len(missing) - 4)
+                                                 if len(missing) > 4 else ""), FETCH_HINT)
+    return True, ""
+
+
+def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=None,
+           on_progress=None, model_dir=MODEL_DIR, ffmpeg=None, tier=None):
+    """([note], info). Every black stretch's sentence, asking the model only for spans it has
+    not answered before (work_dir/describe.json). Never raises and never fails a render: `info`
+    says what was asked, what was kept and, in "why", what stood in the way. `tier` is the
+    edition's (G softens the lines)."""
+    spans = plan(tracks, moments, shots, rate)
+    ident = identity(model_dir)
+    info = {"spans": len(spans), "asked": 0, "kept": 0, "dropped": {}, "why": "",
+            "identity": ident}
+    if not spans:
+        return [], info
+    os.makedirs(work_dir, exist_ok=True)
+    cache = os.path.join(work_dir, FILE_NAME)
+    answers = load_answers(cache, ident)
+    todo = [s for s in spans if answer_key(s, tier) not in answers]
+    if todo:
+        ok, why = model_ready(model_dir)
+        if ok and not (proxy and os.path.exists(proxy)):
+            ok, why = False, "the scan's small copy of the film is not there (%s)" % proxy
+        if not ok:
+            info["why"] = why
+        else:
+            images = {}
+            for s in todo:
+                if cancel.stopped(abort):
+                    info["why"] = cancel.REASON
+                    return [], info
+                got = []
+                for f in s["frames"]:
+                    jpg = os.path.join(work_dir, "f%08d.jpg" % int(f))
+                    if not os.path.exists(jpg):
+                        r = procs.run_capture(build_frame_command(
+                            ffmpeg or versions.FFMPEG, proxy, frame_seconds(f, rate), jpg),
+                            abort=abort)
+                        if r.aborted:
+                            info["why"] = cancel.REASON
+                            return [], info
+                    if os.path.exists(jpg) and os.path.getsize(jpg) > 0:
+                        got.append(jpg)
+                images[s["id"]] = got
+            spec = worker_spec(todo, images, model_dir, tier)
+            info["asked"] = len(spec["items"])
+            if spec["items"]:
+                spec_path = os.path.join(work_dir, "spec.json")
+                with open(spec_path + ".part", "w") as f:
+                    json.dump(spec, f)
+                os.replace(spec_path + ".part", spec_path)
+                ok, got = worker.run_describe(spec_path, os.path.join(work_dir, "said.json"),
+                                              on_progress=on_progress, abort=abort)
+                if not ok:
+                    info["why"] = str(got)
+                else:
+                    try:
+                        with open(got) as f:
+                            said = json.load(f)
+                        by_id = dict((r["id"], r.get("text") or "") for r in said.get("results") or [])
+                        info["device"] = said.get("device")
+                        for s in todo:
+                            if s["id"] in by_id:
+                                answers[answer_key(s, tier)] = by_id[s["id"]]
+                        save_answers(cache, answers, ident)
+                    except (OSError, ValueError, KeyError, TypeError) as e:
+                        info["why"] = "the descriptions could not be read: %s" % e
+    out, dropped = notes(spans, answers, banned, tier)
+    info["kept"], info["dropped"] = len(out), dropped
+    return out, info

@@ -219,6 +219,9 @@ struct SettingsDTO: Decodable {
     // The one number of Visionary's Advanced settings that means the same on any machine the
     // engine runs on (2026-12-27; engine/settings.py RANGES).
     var download_attempts: Int?     // failed downloads in a row before a film is set aside
+    // The line under the reason on a black screen that says what is going on (engine/describe.py;
+    // user-dictated 2026-12-27: "make the ai summaries optional behind a swatch in settings").
+    var ai_summaries: Bool?
 }
 
 /// What the stream gate last saw (streamgate.last). The poll never asks the NAS itself.

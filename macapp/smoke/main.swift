@@ -84,18 +84,20 @@ let states: [(name: String, film: String, running: Bool)] = [
 ]
 
 /// The gear's popover, from the engine's own state shape: a stream on with one recent failure,
-/// and a quiet engine with the throttle off, one download try and no failures.
+/// and a quiet engine with the throttle off, one download try, AI summaries off and no failures.
 let settingsStates: [(name: String, state: String)] = [
     ("settings", #"""
      {"settings": {"plex_throttle": true, "yield_to_visionary": true, "nas_network": "ethernet",
-                   "download_attempts": 3, "pause_for_ai_session": true, "deliver_to": ""},
+                   "download_attempts": 3, "pause_for_ai_session": true, "deliver_to": "",
+                   "ai_summaries": true},
       "plex": {"busy": true, "why": "someone is streaming from Plex", "at": 1798403765.0},
       "visionary": {"present": true},
       "events": [{"kind": "download_failed", "at": 1798403000.0,
                   "text": "download failed: path a.mkv, why not found on the NAS (SIZE refused)"}]}
      """#),
     ("settings-quiet", #"""
-     {"settings": {"plex_throttle": false, "nas_network": "ethernet_only", "download_attempts": 1},
+     {"settings": {"plex_throttle": false, "nas_network": "ethernet_only", "download_attempts": 1,
+                   "ai_summaries": false},
       "visionary": {"present": false}, "events": []}
      """#),
 ]

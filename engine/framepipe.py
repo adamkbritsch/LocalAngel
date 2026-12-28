@@ -99,25 +99,37 @@ def frame_size(w, h, chroma=CHROMA):
     return 2 * (int(w) * int(h) + 2 * cw * ch)
 
 
-def cover_runs(a, b, tracks):
+def cover_runs(a, b, tracks, notes=None):
     """PURE. [(lo, hi, ids)] for the segment [a, b): which of its frames are covered, and by which
     moments, as frame indexes RELATIVE to `a`. Half-open, ascending, never overlapping.
 
     `ids` is every moment covering that run, earliest first. Two filters can cover one frame (a
-    sex scene inside a violent one): the frame is black once, and it carries a line for each."""
+    sex scene inside a violent one): the frame is black once, and it carries a line for each.
+
+    `notes` are spans that SAY something about covered frames and cover nothing themselves (the
+    "what is going on" lines, describe.py). A run is split where a note begins or ends and carries
+    the note's id AFTER the moments', so the reason a screen is black always reads first. A note
+    over frames no filter covers is ignored: a description must never be able to black out a
+    frame, whatever its span says."""
     a, b = int(a), int(b)
-    spans = []
-    for t in tracks or []:
-        lo, hi = max(a, int(t["start_frame"])), min(b, int(t["end_frame"]))
-        if hi > lo:
-            spans.append((lo, hi, int(t["start_frame"]), t.get("id")))
-    edges = sorted(set([p for lo, hi, _s, _i in spans for p in (lo, hi)]))
+
+    def clipped(rows):
+        out = []
+        for t in rows or []:
+            lo, hi = max(a, int(t["start_frame"])), min(b, int(t["end_frame"]))
+            if hi > lo:
+                out.append((lo, hi, int(t["start_frame"]), t.get("id")))
+        return out
+
+    spans, said = clipped(tracks), clipped(notes)
+    edges = sorted(set([p for lo, hi, _s, _i in spans + said for p in (lo, hi)]))
     out = []
     for lo, hi in zip(edges, edges[1:]):
         here = sorted((s, str(i), i) for slo, shi, s, i in spans if slo <= lo and shi >= hi)
         if not here:
             continue
-        ids = tuple(i for _s, _k, i in here)
+        also = sorted((s, str(i), i) for slo, shi, s, i in said if slo <= lo and shi >= hi)
+        ids = tuple(i for _s, _k, i in here) + tuple(i for _s, _k, i in also)
         if out and out[-1][1] == lo - a and out[-1][2] == ids:
             out[-1] = (out[-1][0], hi - a, ids)
         else:

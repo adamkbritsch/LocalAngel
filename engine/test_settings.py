@@ -35,7 +35,8 @@ class DefaultTests(Harness):
         self.assertEqual(st.get_settings(self.path), {"plex_throttle": True, "yield_to_visionary": True,
                                                        "pause_for_ai_session": True,
                                                        "nas_network": "ethernet",
-                                                       "deliver_to": "", "download_attempts": 3})
+                                                       "deliver_to": "", "download_attempts": 3,
+                                                       "ai_summaries": True})
 
     def test_the_default_path_follows_the_redirected_state_dir(self):
         self.assertEqual(st.path_for(), self.path)
@@ -53,7 +54,7 @@ class ValidatorTests(Harness):
         self._write({"plex_throttle": "off", "yield_to_visionary": "maybe"})
         self.assertEqual(st.get_settings(self.path), dict(NUMBERS, **{
             "plex_throttle": False, "yield_to_visionary": True, "pause_for_ai_session": True,
-            "nas_network": "ethernet", "deliver_to": ""}))
+            "nas_network": "ethernet", "deliver_to": "", "ai_summaries": True}))
 
     def test_the_nas_network_is_one_of_three_or_ethernet_first(self):
         """2026-10-07: a hand-edited value the app cannot show must never reach its picker."""
@@ -81,6 +82,34 @@ class ValidatorTests(Harness):
     def test_a_corrupt_file_reads_as_the_defaults(self):
         self._write("{truncated")
         self.assertEqual(st.get_settings(self.path), st.DEFAULT_SETTINGS)
+
+
+class SummaryTests(Harness):
+    """AI SUMMARIES ARE A SWITCH (user-dictated 2026-12-27: "make the ai summaries optional
+    behind a swatch in settings")."""
+
+    def test_the_summaries_are_on_until_switched_off(self):
+        self.assertIs(st.ai_summaries(self.path), True)
+        st.set_settings({"ai_summaries": False}, self.path)
+        self.assertIs(st.ai_summaries(self.path), False)
+        st.set_settings({"ai_summaries": True}, self.path)
+        self.assertIs(st.ai_summaries(self.path), True)
+
+    def test_switching_them_off_leaves_every_other_setting_alone(self):
+        before = st.get_settings(self.path)
+        after = st.set_settings({"ai_summaries": False}, self.path)
+        self.assertEqual(dict(after, ai_summaries=True), before)
+
+    def test_a_hand_edit_is_read_and_a_typo_is_the_default(self):
+        for v, want in (("off", False), ("no", False), (0, False), ("false", False),
+                        ("on", True), ("yes", True), (1, True),
+                        ("garbage", True), (None, True), ([], True)):
+            self._write({"ai_summaries": v})
+            self.assertIs(st.ai_summaries(self.path), want, v)
+
+    def test_an_unreadable_file_reads_as_on(self):
+        self._write("{not json")
+        self.assertIs(st.ai_summaries(self.path), True)
 
 
 class NumberTests(Harness):
@@ -137,7 +166,7 @@ class WriteTests(Harness):
         out = st.set_settings({"plex_throttle": False}, self.path)
         self.assertEqual(out, dict(NUMBERS, **{
             "plex_throttle": False, "yield_to_visionary": False, "pause_for_ai_session": True,
-            "nas_network": "ethernet", "deliver_to": ""}))
+            "nas_network": "ethernet", "deliver_to": "", "ai_summaries": True}))
 
     def test_the_write_is_atomic(self):
         st.set_settings({"plex_throttle": False}, self.path)

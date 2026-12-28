@@ -18,6 +18,7 @@ RUN_AUDIO = os.path.expanduser("~/discretion/worker/lib/run_audio.py")
 RUN_FACES = os.path.expanduser("~/discretion/worker/lib/run_faces.py")
 RUN_OCR = os.path.expanduser("~/discretion/worker/lib/run_ocr.py")
 RUN_CAPTION = os.path.expanduser("~/discretion/worker/lib/run_caption.py")
+RUN_DESCRIBE = os.path.expanduser("~/discretion/worker/lib/run_describe.py")
 
 _PROGRESS = re.compile(r"^PROGRESS (\d+)/(\d+)")
 _DETECTIONS = re.compile(r"^DETECTIONS (.+)$")
@@ -26,6 +27,7 @@ _AUDIO = re.compile(r"^AUDIO_EVENTS (.+)$")
 _FACES = re.compile(r"^FACES (.+)$")
 _OCR = re.compile(r"^OCR (.+)$")
 _CAPTIONS = re.compile(r"^CAPTIONS (.+)$")
+_DESCRIPTIONS = re.compile(r"^DESCRIPTIONS (.+)$")
 _ERR = re.compile(r"^ERR (.+)$")
 
 
@@ -79,6 +81,9 @@ def parse_marker(line):
     m = _CAPTIONS.match(line)
     if m:
         return ("captions", m.group(1))
+    m = _DESCRIPTIONS.match(line)
+    if m:
+        return ("descriptions", m.group(1))
     m = _ERR.match(line)
     if m:
         return ("error", m.group(1))
@@ -327,4 +332,50 @@ def run_caption(spec_json, out_json, timeout=120, abort=None):
         return False, cancel.REASON
     if p.returncode != 0 or not produced:
         return False, last_err or tail[:200] or "caption worker exited %s" % p.returncode
+    return True, produced
+
+
+def build_describe_command(spec_json, out_json, python=WORKER_PY, script=RUN_DESCRIBE):
+    """PURE. The describing worker (worker/lib/run_describe.py): one sentence on what is
+    happening in a few frames, for the line under a black screen's reason (engine/describe.py)."""
+    return [python, script, "--spec", spec_json, "--out", out_json]
+
+
+# Loading the model is half a minute on a cold disk and each span about a second on a graphics
+# chip; a film is a few hundred spans. Past this the worker is stuck, not slow.
+DESCRIBE_TIMEOUT = 3600
+
+
+def run_describe(spec_json, out_json, on_progress=None, timeout=DESCRIBE_TIMEOUT, abort=None):
+    """(ok, path or reason). Same seam as run_ocr."""
+    cmd = build_describe_command(spec_json, out_json)
+    try:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             bufsize=1)
+    except OSError as e:
+        return False, "could not start the describing worker: %s" % e
+    stop = procs.watchdog(p, abort)
+    last_err, produced, tail = None, None, ""
+    try:
+        for line in p.stdout:
+            kind, payload = parse_marker(line)
+            if kind == "progress" and on_progress:
+                on_progress(*payload)
+            elif kind == "descriptions":
+                produced = payload
+            elif kind == "error":
+                last_err = payload
+            elif line.strip():
+                tail = line.strip()
+        try:
+            p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            return False, "the describing worker did not finish in %ds" % timeout
+    finally:
+        stop()
+    if cancel.stopped(abort):
+        return False, cancel.REASON
+    if p.returncode != 0 or not produced:
+        return False, last_err or tail[:200] or "describing worker exited %s" % p.returncode
     return True, produced

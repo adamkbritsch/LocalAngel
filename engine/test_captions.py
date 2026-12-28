@@ -227,6 +227,18 @@ class LinesTests(unittest.TestCase):
         self.assertEqual(spec["max_width"], 3840 - 2 * 24)
         self.assertEqual(spec["font"], "/f.ttf")
 
+
+    def test_text_that_is_not_a_caption_can_be_drawn_at_its_own_size(self):
+        """The debug reel's cards (debugreel.make_cards): smaller than a caption so six lines
+        fit, and still no wider than the picture less its padding."""
+        usual = captions.worker_spec({"a": "x"}, "/f.ttf", (1920, 800, 0, 0), "/d")
+        card = captions.worker_spec({"a": "x"}, "/f.ttf", (1920, 800, 0, 0), "/d", size=29)
+        self.assertEqual(usual["size"], captions.base_size(800))
+        self.assertEqual(card["size"], 29)
+        self.assertEqual(card["max_width"], 1920 - 2 * int(round(29 * captions.PAD_EM)))
+        self.assertEqual(captions.worker_spec({"a": "x"}, "/f.ttf", (1920, 800, 0, 0), "/d",
+                                              size=None)["size"], usual["size"])
+
     def test_the_size_follows_the_picture_with_a_floor(self):
         self.assertEqual(captions.base_size(2160), 54)
         self.assertEqual(captions.base_size(1080), 27)

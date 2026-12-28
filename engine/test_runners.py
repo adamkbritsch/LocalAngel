@@ -1002,6 +1002,28 @@ class WiringTests(Harness):
             pass2.run = real
         self.assertEqual(sent, ["/Media/Movies/A (2001)", "/MediaVolume3/expurgate-out"])
 
+    def test_a_render_is_told_whether_ai_summaries_are_switched_on(self):
+        """The "ai_summaries" setting (user-dictated 2026-12-27: "make the ai summaries optional
+        behind a swatch in settings"): read as each render starts, so a flip applies to the
+        next film without a relaunch."""
+        import pass2
+        import settings as settings_mod
+        seen = []
+        real = pass2.run
+        try:
+            pass2.run = lambda mpath, source, upload_to=None, abort=None, **k: (
+                seen.append(k.get("summaries")), {})[1]
+            _dl, _scan, render_fn, _u = runners.default_work_functions(state_dir=self.tmp)
+            sm = {"fingerprint": "f1"}
+            render_fn("/local/a.mkv", sm, "/Media/Movies/A (2001)")
+            settings_mod.set_settings({"ai_summaries": False}, settings_mod.path_for(self.tmp))
+            render_fn("/local/a.mkv", sm, "/Media/Movies/A (2001)")
+            settings_mod.set_settings({"ai_summaries": True}, settings_mod.path_for(self.tmp))
+            render_fn("/local/a.mkv", sm, "/Media/Movies/A (2001)")
+        finally:
+            pass2.run = real
+        self.assertEqual(seen, [True, False, True])
+
     def test_a_forgotten_step_record_is_gone_from_memory_and_disk(self):
         s = runners.Supervisor(state_dir=self.tmp, take_lease=runners._noop_lease,
                                release_lease=runners._noop_lease)

@@ -723,6 +723,68 @@ class CopyPlanTests(unittest.TestCase):
             self.assertNotEqual(pass2.render_digest(sm), now)
 
 
+class SummarySwitchTests(unittest.TestCase):
+    """AI SUMMARIES ARE OPTIONAL (user-dictated 2026-12-27: "make the ai summaries optional
+    behind a swatch in settings"). Off: the model is not asked, and the edition is not the one
+    the same map makes with them on."""
+
+    SM = {"tier": "PG", "shots": [0, 240], "moments": [
+        {"id": "m1", "category": "nudity", "label": "Sex", "start_frame": 1, "end_frame": 240,
+         "decision": "blackout"}]}
+
+    def test_switched_off_the_model_is_never_asked(self):
+        from unittest import mock
+        with mock.patch.object(pass2.describe, "ensure") as ensure, \
+                mock.patch.object(pass2.lexicon, "load") as load:
+            got = pass2.summaries_for(self.SM, [], "24000/1001", "/p.mp4", "/out", summaries=False)
+        self.assertEqual(got, ([], {"off": True}))
+        ensure.assert_not_called()
+        load.assert_not_called()
+
+    def test_switched_on_the_films_black_screens_are_described_at_its_tier(self):
+        from unittest import mock
+        lx = mock.Mock()
+        lx.match.side_effect = lambda w: w == "hell"
+        with mock.patch.object(pass2.describe, "ensure",
+                               return_value=(["note"], {"spans": 1})) as ensure, \
+                mock.patch.object(pass2.lexicon, "load", return_value=(lx, "")), \
+                mock.patch.object(pass2.progress, "note"):
+            got = pass2.summaries_for(self.SM, ["t"], "24000/1001", "/p.mp4", "/out")
+        self.assertEqual(got, (["note"], {"spans": 1}))
+        args, kw = ensure.call_args
+        self.assertEqual(args[0], ["t"])
+        self.assertEqual(args[4], "/p.mp4")
+        self.assertEqual(args[5], os.path.join("/out", "describe"))
+        self.assertEqual(kw["tier"], "PG")
+        self.assertIs(kw["banned"]("hell"), True)
+        self.assertIs(kw["banned"]("door"), False)
+
+    def test_the_render_hands_its_switch_to_that_step_and_to_the_editions_identity(self):
+        import inspect
+        src = inspect.getsource(pass2.run)
+        self.assertIn("summaries_for(sm, track_list, rate, proxy, out_dir, summaries, abort)", src)
+        self.assertIn("described = describing(summaries)", src)
+        self.assertEqual(src.count("render_digest(sm, described)"), 3)
+        self.assertIs(inspect.signature(pass2.run).parameters["summaries"].default, True)
+
+    def test_switched_off_nothing_describes_the_edition_whatever_is_installed(self):
+        from unittest import mock
+        with mock.patch.object(pass2.describe, "model_ready", return_value=(True, "")):
+            self.assertIsNone(pass2.describing(False))
+            self.assertEqual(pass2.describing(True), pass2.describe.identity())
+        with mock.patch.object(pass2.describe, "model_ready", return_value=(False, "absent")):
+            self.assertIsNone(pass2.describing(True))
+
+    def test_an_edition_made_with_summaries_is_not_the_one_made_without(self):
+        """Flip the switch after a render and the file on disk must not be reused as if it
+        were what the switch now asks for."""
+        without = pass2.render_digest(self.SM, None)
+        self.assertEqual(pass2.render_digest(self.SM), without)
+        self.assertNotEqual(pass2.render_digest(self.SM, "model/w3/f3"), without)
+        self.assertNotEqual(pass2.render_digest(self.SM, "model/w3/f3"),
+                            pass2.render_digest(self.SM, "model/w4/f3"))
+
+
 class CopySeekTests(unittest.TestCase):
     def test_a_copy_seeks_AFTER_the_keyframe_not_before_it(self):
         """The one place the shared midpoint rule inverts. A decode seek wants a time inside
@@ -1083,7 +1145,7 @@ class ShipAndResumeTests(unittest.TestCase):
         import render
         cmd = render.build_mux_command("mkvmerge", "v.hevc", "a.eac3", "out.mkv", seed="abc123")
         self.assertEqual(cmd[3:5], ["--deterministic", "abc123"])
-        self.assertIn("seed=render_digest(sm)", __import__("inspect").getsource(pass2.run))
+        self.assertIn("seed=render_digest(sm, described)", __import__("inspect").getsource(pass2.run))
 
 
 if __name__ == "__main__":
@@ -1264,6 +1326,25 @@ class BlackFrameTests(unittest.TestCase):
         self.assertNotEqual(cover[0][2], plain)        # a
         self.assertNotEqual(cover[1][2], plain)        # a and b
         self.assertEqual(cover[2][2], plain)           # b alone has nothing to say
+
+    def test_a_description_changes_the_frame_only_inside_its_own_span(self):
+        """The line under the reason (engine/describe.py): it splits a black stretch where the
+        sentence changes and is never on a frame that is not black already."""
+        drawn = {"One": (4, 2, b"\xff" * 8, 54), "Two men argue.": (4, 2, b"\x80" * 8, 54)}
+        notes = [{"id": "d0001", "start_frame": 12, "end_frame": 18, "text": "Two men argue."},
+                 {"id": "d0002", "start_frame": 32, "end_frame": 38, "text": "Two men argue."}]
+        b = pass2.BlackFrames((64, 48), (64, 48, 0, 0),
+                              {"a": "One", "d0001": "Two men argue.", "d0002": "Two men argue."},
+                              drawn, 573, notes=notes)
+        cover = b.cover(0, 40, self.TRACKS)
+        self.assertEqual([(lo, hi) for lo, hi, _f in cover],
+                         [(10, 12), (12, 15), (15, 18), (18, 20), (20, 30)])
+        self.assertNotEqual(cover[0][2], cover[1][2])      # the sentence arrives at frame 12
+        self.assertEqual(cover[0][2], cover[3][2])         # and is gone at 18: the reason alone
+        plain = pass2.framepipe.compose(64, 48)
+        for _lo, _hi, frame in cover:
+            self.assertEqual(len(frame), len(plain))
+        self.assertEqual(max(hi for _lo, hi, _f in cover), 30)   # the note at 32-38 covers nothing
 
     def test_only_a_few_frames_are_kept(self):
         b = self._black({"t%d" % i: (2, 1, b"\xff\xff", 54) for i in range(6)},

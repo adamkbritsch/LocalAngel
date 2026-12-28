@@ -6,9 +6,10 @@ import SwiftUI
 // rows (title, a blurb that says what the CURRENT choice does, the switch on the right), then the
 // Advanced block, then one footer line — at Visionary's 430 x 560.
 //
-// Everything here is UNIVERSAL. What one film is filtered to (its tier) lives on the film; nothing
-// here changes what a filtered edition looks like. These decide how the app shares the NAS and the
-// machine.
+// Everything here is UNIVERSAL. What one film is filtered to (its tier) lives on the film. These
+// decide how the app shares the NAS and the machine, with ONE row that changes what an edition
+// looks like: "AI summaries" (user-dictated 2026-12-27), the sentence under a black screen's
+// reason. It is here and not on the film because it is not a filter: it hides and mutes nothing.
 
 struct SettingsPopover: View {
     @ObservedObject var store: AppStore
@@ -49,6 +50,7 @@ struct SettingsPopover: View {
                 if store.visionaryHere {
                     VisionaryRow(store: store)
                 }
+                AISummariesRow(store: store)
                 Divider()
                 // ADVANCED, as Visionary lays it out (user-dictated 2026-12-27: "any other settings
                 // you find for visionary that are useful to expurgate"). ONE of its rows means
@@ -231,6 +233,25 @@ private struct PlexThrottleRow: View {
                 : "Off: downloads and uploads run at full speed even while someone is watching Plex.",
             now: now,
             isOn: on) { v in Task { await store.saveSettings(["plex_throttle": v]) } }
+    }
+}
+
+/// The sentence under a black screen's reason that says what is going on behind it, from the model
+/// in worker/describer (user-dictated 2026-12-27: "make the ai summaries optional behind a swatch
+/// in settings"). The engine reads the switch as each render starts, so it is the NEXT film that
+/// follows it; an edition already made is not remade by flipping this.
+private struct AISummariesRow: View {
+    @ObservedObject var store: AppStore
+    private var on: Bool { store.settings.ai_summaries ?? true }
+
+    var body: some View {
+        SwitchRow(
+            title: "AI summaries",
+            blurb: on
+                ? "Under the reason, each black screen says in one sentence what is happening behind it, so the plot can still be followed. Applies to films rendered from now on."
+                : "Off: a black screen shows only the reason it is black. Applies to films rendered from now on.",
+            now: nil,
+            isOn: on) { v in Task { await store.saveSettings(["ai_summaries": v]) } }
     }
 }
 

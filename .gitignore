@@ -18,6 +18,12 @@ __pycache__/
 worker/.venv/
 worker/models/
 
+# The describing model's weights (worker/describer, 8.9 GB in two files). The folder, its
+# manifest (MODEL.json) and its small files ARE in git; GitHub refuses any file over 100 MB, so
+# the weights are fetched once per machine and checked against the manifest
+# (worker/lib/fetch_describer.py).
+worker/describer/*.safetensors
+
 # Scratch
 *.part
 .DS_Store

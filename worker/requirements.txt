@@ -17,3 +17,10 @@ pyobjc-framework-Quartz>=10.3
 torch>=2.6
 transformers>=4.50
 pillow
+# The describing model (run_describe.py; worker/describer, Qwen3-VL, added 2026-12-27). Its
+# processor will not load without torchvision ("Qwen3VLVideoProcessor requires the Torchvision
+# library", live-caught that day on both machines). Install it PINNED TO THE TORCH ALREADY THERE
+# (uv pip install "torch==<installed>" torchvision), or uv moves torch to suit it.
+torchvision
+# fetch_describer.py: the weights, once, from the revision MODEL.json pins.
+huggingface_hub

@@ -13,7 +13,8 @@ without a relaunch. Two deliberate differences:
     writes on every toggle has no business beside it.
 
 Every default is the behaviour the app had before the setting existed, so an untouched install
-behaves exactly as it did.
+behaves exactly as it did. The one switch that arrived WITH its feature is "ai_summaries": the
+summaries and the switch are the same day's work, and he asked for the summaries first.
 """
 
 import json
@@ -58,6 +59,14 @@ DEFAULT_SETTINGS = {
     # thing on whatever machine the engine runs on: its charger and disk-floor settings are
     # about one MacBook, and the engine is as often the Ally.
     "download_attempts": 3,
+    # AI SUMMARIES (user-dictated 2026-12-27: "make the ai summaries optional behind a swatch in
+    # settings"). On: under the reason, a black screen says in one sentence what is happening
+    # behind it (describe.py, the model in worker/describer). Off: the reason alone. On is the
+    # default because the summaries were asked for first, the same day ("add a recognition ai
+    # that puts text on the black frames explaining what's going on"). Read as a render starts
+    # (runners), so a change applies to the next film without a relaunch, and an edition made
+    # the other way is never passed off as this one (pass2.render_digest).
+    "ai_summaries": True,
 }
 
 # (lowest, highest) a number may be set to. The app's steppers use the same bounds.
@@ -83,6 +92,23 @@ def _protective_bool(v):
     if v in (0, "0", "false", "False", "off", "no"):
         return False
     return True
+
+
+def _switch(key):
+    """PURE factory. A validator for the on/off setting `key` that is NOT a protection: a
+    true/false is itself, the words a hand edit would use are read, and anything else is the
+    key's own default (where _protective_bool always falls to ON)."""
+    default = DEFAULT_SETTINGS[key]
+
+    def read(v):
+        if isinstance(v, bool):
+            return v
+        if v in (0, "0", "false", "False", "off", "no"):
+            return False
+        if v in (1, "1", "true", "True", "on", "yes"):
+            return True
+        return default
+    return read
 
 
 def _nas_network(v):
@@ -127,6 +153,7 @@ VALIDATORS = {
     "yield_to_visionary": _protective_bool,
     "pause_for_ai_session": _protective_bool,
     "nas_network": _nas_network,
+    "ai_summaries": _switch("ai_summaries"),
 }
 
 
@@ -206,6 +233,14 @@ def pause_for_ai_session(path=None):
         return get_settings(path)["pause_for_ai_session"]
     except Exception:  # noqa: BLE001
         return True
+
+
+def ai_summaries(path=None):
+    """The AI-summaries switch, read as a render starts. Unreadable settings mean the default."""
+    try:
+        return get_settings(path)["ai_summaries"]
+    except Exception:  # noqa: BLE001
+        return DEFAULT_SETTINGS["ai_summaries"]
 
 
 def whole(key, path=None):
