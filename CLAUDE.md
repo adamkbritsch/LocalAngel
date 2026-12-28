@@ -436,6 +436,33 @@ dropped sentence leaves the reason alone and a line in the report.
   blood); G "A man is hurt." (not the act, the weapon or the death). A line is reworded down
   the ladder before it is ever dropped, and at G an act is renamed only when it is done to
   somebody ("a man cuts a piece of meat" is left alone).
+- **A G edition asks of a violent span what a PG edition asks, and the code says it softly**
+  (MEASURED 2026-12-28: all 106 lines of Drive's G edition, read against what PG had been
+  told of the same frames). G had a question of its own, "fit for a young child ... say only
+  that someone is hurt or that people fight", and the model made the scene kind instead of
+  quiet: "A man helps another person who is lying on the floor." of a hammer attack, "A man
+  points his finger at someone." of a handgun, "Two people are in a room." of a beating,
+  "Someone is holding a small animal in a car." of a hand gripping clothing. His rule lets a
+  G line say less "if the plot is still maintained"; a rescue where there was an attack is
+  another plot.
+  - `describe.soften` carries all of G's toning down now, where each rewrite can be read and
+    tested: who is hurt and by whom stays; the act, what it was done with and the death go
+    ("One man attacks another with a rod." is "One man hurts another."); a firearm that is
+    only held is "a weapon" (a blade, a bat or a tool keeps its name: "cuts a piece of meat
+    with a weapon" is worse than the knife); a weapon swung at a thing threatens nobody.
+  - A word that can only be an attack and is still in a G line after the rewrites drops the
+    line (`G_WORDS`: "shoots", "stabbing", "tortured"; not "hits", "cuts" or "kicks").
+  - The rules are the model's own 649 distinct answers for two films run through the G
+    screen, every miss a row of `test_what_pg_is_told_as_g_says_it`. PG and PG-13 lines did
+    not move (0 of 917 answers). Before adding a rule, run the corpus again
+    (`gsoft/measure.py`-style: every kept answer file's values through `clean(tier="G")`,
+    then READ what still names an act).
+  - The two editions share their answers for violent spans (`answer_key`): the second of
+    them for one film asks the model about the other scenes only.
+  - A scene that is NOT violent keeps G's own question (his "say they kissed"). Looked at on
+    the 43 spans of Pulp Fiction tried at all three levels: it goes vague there ("draws
+    lines on a mirror with a small tool"), and where it is wrong the plot stands ("eats" for
+    "smokes"). `WORDING` 14.
 - **Never hand the model an act to find, or frames from outside the span** (MEASURED
   2026-12-27 on Drive, 63 violent spans on the Ally). Asked to "name the act itself (shoots,
   stabs, beats, chokes)" and shown six frames from across a whole scene for its opening line,
@@ -478,7 +505,8 @@ dropped sentence leaves the reason alone and a line in the report.
 - **At G it is softened, and may say less than the truth** (user-dictated the same day: "if the
   setting is set to 'g' then don't say they had sex, say they kissed, lying is okay or revising
   the statement if the plot is still maintained"). The question changes with the tier and
-  `describe.soften` rewrites what slips through.
+  `describe.soften` rewrites what slips through (a violent span is the exception: its
+  question is PG's and the rewriting is all of it, above).
 - **And so does the reason above it** (2026-12-28: a G black screen read "A sex scene" over
   "They kiss"). At G a sex scene's reason is "A kissing scene" (`captions.SOFT_SUBJECTS`,
   through `lines_for(..., tier=)`): his words, applied to the line they were not said of, and

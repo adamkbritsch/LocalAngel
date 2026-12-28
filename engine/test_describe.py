@@ -1021,6 +1021,7 @@ class EnsureTests(unittest.TestCase):
         self.assertEqual(info["dropped"], {"prints a filtered word": 1})
 
     def test_a_g_edition_asks_its_own_question_and_softens_the_answer(self):
+        self.moments = [moment("m1", "Sex", "nudity")]
         self.says = {"d0001": "Two characters have sex in a kitchen.",
                      "d0002": "A man leaves the house."}
         got, info = self.ensure(tier="G")
@@ -1031,6 +1032,25 @@ class EnsureTests(unittest.TestCase):
         got_pg, info_pg = self.ensure(tier="PG")
         self.assertEqual(info_pg["asked"], 2)                  # a PG edition asks again
         self.assertEqual(got_pg[0]["text"], "Two characters have sex in a kitchen.")
+
+    def test_a_violent_scene_is_asked_once_for_g_and_pg(self):
+        """2026-12-28: a G edition asks of a violent span what a PG edition asks
+        (describe._violence_question), so the second of the two for one film is worded
+        from the answers the first was given, and only the wording differs."""
+        self.says = {"d0001": "A man attacks another with a hammer in a room.",
+                     "d0002": "A man leaves the house."}
+        got_pg, info_pg = self.ensure(tier="PG")
+        self.assertEqual(info_pg["asked"], 2)
+        self.assertEqual(got_pg[0]["text"], "A man attacks another with a hammer in a room.")
+        with open(os.path.join(self.work, "spec.json")) as f:
+            self.assertNotIn("G-rated", json.load(f)["items"][0]["question"])
+        got, info = self.ensure(tier="G")
+        self.assertEqual(info["asked"], 0)                     # nothing is asked again
+        self.assertEqual([n["text"] for n in got],
+                         ["A man hurts another in a room.", "A man leaves the house."])
+        self.assertEqual(len(self.asked), 1)
+        got13, info13 = self.ensure(tier="PG-13")
+        self.assertEqual(info13["asked"], 2)                   # PG-13 asks exactly how
 
     def test_a_stopped_film_describes_nothing(self):
         stop = threading.Event()
@@ -1222,12 +1242,13 @@ class ViolenceTests(unittest.TestCase):
         pg13 = describe.question(self.V, 4, "PG-13", 10)
         pg = describe.question(self.V, 4, "PG", 10)
         g = describe.question(self.V, 4, "G", 10)
-        self.assertEqual(len(set((pg13, pg, g))), 3)
+        self.assertNotEqual(pg13, pg)
+        self.assertIn("say exactly how and with what", pg13)
         self.assertIn("but not where on the body or how badly", pg)
         self.assertIn("never mention blood", pg)
-        self.assertIn("G-rated version", g)
-        self.assertIn("say only that someone is hurt or that people fight", g)
-        self.assertIn("never mention weapons, blood, wounds or death", g)
+        # G is toned down by soften(), not by the question
+        # (test_at_g_a_violent_span_is_asked_what_pg_is_asked)
+        self.assertEqual(g, pg)
         self.assertNotIn("killed", g)
 
     def test_every_line_is_asked_of_its_own_few_seconds(self):
@@ -1243,9 +1264,11 @@ class ViolenceTests(unittest.TestCase):
     def test_the_answer_moves_with_the_tier_and_the_words_asked(self):
         span = {"frames": [1, 2, 3, 4], "reasons": self.V, "words": 10}
         self.assertNotEqual(describe.answer_key(span, "PG"), describe.answer_key(span, "PG-13"))
-        self.assertNotEqual(describe.answer_key(span, "PG"), describe.answer_key(span, "G"))
+        self.assertNotEqual(describe.answer_key(span, "G"), describe.answer_key(span, "PG-13"))
         self.assertNotEqual(describe.answer_key(span, "PG"),
                             describe.answer_key(dict(span, words=8), "PG"))
+        body = dict(span, reasons=["a sex scene"])
+        self.assertNotEqual(describe.answer_key(body, "PG"), describe.answer_key(body, "G"))
 
     def test_a_line_that_opens_by_saying_there_is_no_violence_keeps_the_rest(self):
         """MEASURED on Drive: asked how someone is hurt, of frames where nobody is, the model
@@ -1594,6 +1617,113 @@ class ViolenceTests(unittest.TestCase):
                         "A driver hurts a man by hurting him in a lift."),
                        ("A man with a gun walks into a motel room.", "A man walks into a motel room.")):
             self.assertEqual(describe.clean(raw, self.V, tier="G"), (g, ""), raw)
+
+    def test_at_g_a_violent_span_is_asked_what_pg_is_asked(self):
+        """MEASURED 2026-12-28 on Drive's G edition: all 106 lines it shows, read against
+        what PG had been told of the same frames. Asked for a sentence "fit for a young
+        child" that says "only that someone is hurt or that people fight", the model made
+        the scene kind instead of quiet: 1:05:11 "A man helps another person who is lying on
+        the floor." (PG: "A man attacks another with a hammer in a room."), 0:59:07 "A man
+        points his finger at someone." (a handgun), 1:01:49 "Two people are in a room." (one
+        attacks the other with a rod), 1:33:41 "Someone is holding a small animal in a car."
+        (a hand gripping clothing). The user's rule lets a G line say less, "if the plot is
+        still maintained"; a rescue where there was an attack is another plot. So the model
+        is asked the plain question and the CODE says it softly, where every rewrite can be
+        read and tested."""
+        for words in (6, 10, 16):
+            self.assertEqual(describe.question(self.V, 4, "G", words),
+                             describe.question(self.V, 4, "PG", words))
+        g = describe.question(self.V, 4, "G", 10)
+        self.assertNotIn("young child", g)
+        self.assertNotIn("G-rated", g)
+        self.assertIn("who does what to whom", g)
+        # so a G edition made after a PG one of the same film asks the model nothing again
+        span = {"frames": [1, 2, 3, 4], "reasons": self.V, "words": 10}
+        self.assertEqual(describe.answer_key(span, "G"), describe.answer_key(span, "PG"))
+        # a scene that is not violent keeps the question his rule was dictated for
+        self.assertIn("say only that they kiss or are together",
+                      describe.question(["a sex scene"], 4, "G", 10))
+        soft = {"frames": [1, 2, 3, 4], "reasons": ["a sex scene"], "words": 10}
+        self.assertNotEqual(describe.answer_key(soft, "G"), describe.answer_key(soft, "PG"))
+
+    def test_what_pg_is_told_as_g_says_it(self):
+        """Every line here is the model's own, of Drive or Pulp Fiction, to the plain
+        question (649 distinct answers, all run through the G screen 2026-12-28). Not the
+        act, the weapon or the death; who is hurt and by whom stays."""
+        for raw, g in (
+                ("One man attacks another with a rod.", "One man hurts another."),
+                ("One man attacks another with a metal rod.", "One man hurts another."),
+                ("A man attacks another with a hammer in a room.", "A man hurts another in a room."),
+                ("A man attacks another.", "A man hurts another."),
+                ("A man attacks someone in a kitchen.", "A man hurts someone in a kitchen."),
+                ("A person uses a hammer to strike another person's head.",
+                 "A person hurts another person."),
+                ("A man tries to stab another man.", "A man tries to hurt another man."),
+                ("A man strikes a woman with a pole.", "A man hurts a woman."),
+                ("A man enters a room, then attacks another man with a tool.",
+                 "A man enters a room, then hurts another man."),
+                ("A man beats another man with his fists while a woman watches.",
+                 "A man hurts another man while a woman watches."),
+                ("A man holds his side after being struck by a weapon.",
+                 "A man holds his side after being hurt."),
+                ("A man is restrained and tortured.", "A man is restrained and hurt."),
+                ("A man is tied up and beaten.", "A man is tied up and hurt."),
+                ("A man checks a room, then sees a person attacked.",
+                 "A man checks a room, then sees a person hurt."),
+                ("A man kicks a masked figure.", "A man hurts a masked figure."),
+                ("A man presses a gun to another man's head.", "A man threatens another man."),
+                ("A man shoots another man, killing him.", "A man hurts another man."),
+                ("A woman is attacked by a man.", "A woman is hurt by a man."),
+                ("A character is attacked and injured.", "A character is hurt."),
+                ("A man holds a blade toward a sheriff.", "A man threatens a sheriff."),
+                ("A man shoots a clerk in a store.", "A man hurts a clerk in a store.")):
+            self.assertEqual(describe.clean(raw, self.V, tier="G"), (g, ""), raw)
+
+    def test_a_weapon_swung_at_a_thing_threatens_nobody(self):
+        """From Pulp Fiction's answers, 2026-12-28: "A man swings a hammer at a glass
+        display case." read "A man threatens a glass display case." at G."""
+        for raw, g in (("A man swings a hammer at a glass display case.",
+                        "A man swings a hammer at a glass display case."),
+                       ("A man fires a gun at a door.", "A man fires a weapon at a door."),
+                       ("A man points a gun at someone.", "A man threatens someone."),
+                       ("One man points a gun at another.", "One man threatens another.")):
+            self.assertEqual(describe.clean(raw, self.V, tier="G"), (g, ""), raw)
+
+    def test_at_g_a_firearm_that_is_only_held_is_a_weapon(self):
+        """The plain question has the model name what is in a hand, and Pulp Fiction's
+        answers say "holds a gun" thirteen ways. Nobody is hurt in such a line and it is
+        the plot (he is armed), so it stays, toned down: a firearm is "a weapon". A tool, a
+        blade or a bat that is only held keeps its name: "cuts a piece of meat with a
+        weapon" would be a worse line than the knife."""
+        for raw, g in (
+                ("A man holds a gun, then embraces a woman.",
+                 "A man holds a weapon, then embraces a woman."),
+                ("Two men in suits point guns forward.", "Two men in suits point weapons forward."),
+                ("A man talks on a phone while holding a rifle.",
+                 "A man talks on a phone while holding a weapon."),
+                ("One man hands a handgun to another.", "One man hands a weapon to another."),
+                ("A man loads a machine gun in a car.", "A man loads a weapon in a car.")):
+            self.assertEqual(describe.clean(raw, self.V, tier="G"), (g, ""), raw)
+            self.assertEqual(describe.clean(raw, self.V, tier="PG"), (raw, ""), raw)
+        for raw in ("A man talks on a phone while holding a hammer.",
+                    "A man holds a bat in a store.", "A man raises a stick above his head.",
+                    "A sheriff holds a knife while another man sits.",
+                    "A gunman waits by a door."):
+            self.assertEqual(describe.clean(raw, self.V, tier="G"), (raw, ""), raw)
+
+    def test_an_act_the_g_rewrites_did_not_reach_is_not_shown(self):
+        """The fence behind the rewrites, as G_WORDS has always been for a body: a word
+        that can only be an attack, still in a G line after them, and the line is not
+        shown (the reason above it stands alone). "Hits", "cuts", "kicks" and "strikes"
+        are not such words: brakes, bread, doors and matches."""
+        for raw in ("A man shoots through a door.", "Someone is stabbing at a curtain.",
+                    "A man strangles in the dark.", "Two figures, one tortured, wait."):
+            self.assertEqual(describe.clean(raw, self.V, tier="G"),
+                             (None, "not for a G edition"), raw)
+            self.assertEqual(describe.clean(raw, self.V, tier="PG")[1], "", raw)
+        for raw in ("A man hits the brakes hard.", "A woman strikes a match.",
+                    "A man kicks a door open and walks in."):
+            self.assertEqual(describe.clean(raw, self.V, tier="G"), (raw, ""), raw)
 
     def test_blood_left_in_a_pg_line_is_not_shown(self):
         self.assertEqual(describe.clean("There is blood on the floor of a kitchen.", self.V,

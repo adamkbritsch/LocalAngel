@@ -89,7 +89,7 @@ MANIFEST_SCHEMA = 1
 #     read in one black screen is kept across a gap between its spans; a guess at a mood is
 #     not news; "the viewer" is the camera; at G a weapon put to somebody is a threat to
 #     the person ("threatens another man's head").
-WORDING = 13
+WORDING = 14
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the
@@ -364,23 +364,30 @@ def grade(tier):
 
 def _violence_question(shown, because, most, tier):
     """PURE. question() for a violent span: what happens in its frames, and when someone is
-    hurt in them, how; said as plainly as the tier allows. No example acts, and never a guess
-    (MEASURED 2026-12-27: see VIOLENCE_REASONS)."""
-    g = grade(tier)
-    if g == SOFT:
-        ask = (" This is the G-rated version of the film. In one plain sentence of at most %d "
-               "words, fit for a young child, tell the viewer what happens in these frames. "
-               "If someone is attacked or hurt in them, say only that someone is hurt or that "
-               "people fight: never mention weapons, blood, wounds or death." % most)
-    elif g == PLAIN:
+    hurt in them, how. No example acts, and never a guess (MEASURED 2026-12-27: see
+    VIOLENCE_REASONS).
+
+    TWO QUESTIONS, NOT THREE: A G EDITION ASKS WHAT A PG EDITION ASKS, and soften() says the
+    answer softly. Until 2026-12-28 G had a question of its own ("fit for a young child ...
+    say only that someone is hurt or that people fight"). MEASURED that day on Drive's G
+    edition, all 106 lines read against PG's answers for the same frames: the model made
+    the scene kind instead of quiet. 1:05:11 "A man helps another person who is lying on
+    the floor." (PG: "A man attacks another with a hammer in a room."); 0:59:07 "A man
+    points his finger at someone." (a handgun); 1:01:49 "Two people are in a room." (one
+    attacks the other with a rod); 1:33:41 "Someone is holding a small animal in a car." (a
+    hand gripping clothing). The user's rule lets a G line say less "if the plot is still
+    maintained"; a rescue where there was an attack is another plot. A rewrite in code can
+    be read and tested, and a G edition made after a PG one of the same film asks the model
+    nothing again (answer_key)."""
+    if grade(tier) == LITERAL:
+        ask = (" In one plain sentence of at most %d words, tell the viewer what happens in "
+               "these frames: who does what to whom. If someone is attacked, hurt or killed "
+               "in them, say exactly how and with what." % most)
+    else:
         ask = (" In one plain sentence of at most %d words, tell the viewer what happens in "
                "these frames: who does what to whom. If someone is attacked or hurt in them, "
                "say who attacks or hurts whom and with what, but not where on the body or "
                "how badly, and never mention blood." % most)
-    else:
-        ask = (" In one plain sentence of at most %d words, tell the viewer what happens in "
-               "these frames: who does what to whom. If someone is attacked, hurt or killed "
-               "in them, say exactly how and with what." % most)
     how = (" State only what these frames show, as a parents' guide would, and never guess at "
            "what they do not show. If nobody is being hurt in them, say what the people are "
            "doing. Do not describe bodies, clothing, wounds, lighting or camera work.")
@@ -745,12 +752,22 @@ G_WORDS = frozenset((
     "injection", "snorts", "snorting", "snorted", "overdose", "overdoses", "overdosing",
     "overdosed", "stoned", "alcohol", "alcoholic", "drunk", "drunken", "liquor",
     "whiskey", "whisky", "beer", "beers", "wine", "vodka", "cocktail", "cocktails",
+    # An attack by a name that can be nothing else, left in a line after soften()'s rewrites
+    # (2026-12-28, when a G edition began to ask the plain question): "A man shoots through
+    # a door." names the act with nobody to rename it by. Not "hits", "cuts", "kicks",
+    # "strikes" or "beats": brakes, bread, doors, matches and eggs.
+    "shoots", "shooting", "shot", "gunshot", "gunshots", "gunfire", "gunned", "stabs",
+    "stabbed", "stabbing", "strangles", "strangled", "strangling", "chokes", "choked",
+    "choking", "tortures", "tortured", "torturing", "bludgeons", "bludgeoned", "bludgeoning",
+    "executes", "executed", "executing", "assaults", "assaulted", "assaulting", "drowns",
+    "drowned", "drowning",
 ))
 
 
 # THE VIOLENCE, TONED DOWN WITH THE TIER (user-dictated 2026-12-27: "that can be toned down the
-# lower the rating is selected"). The question asks for it (grade); these hold a line to it
-# when the model says more than it was asked for.
+# lower the rating is selected"). PG-13 and PG ask for it (_violence_question) and these
+# hold a line to it when the model says more than it was asked for; G asks what PG asks and
+# is toned down here alone (2026-12-28: _violence_question says why).
 #   PG-13  "A man is shot in the head and killed."     as said
 #   PG     "A man is shot and killed."                 not where, not how badly, no blood
 #   G      "A man is hurt."                            not the act, the weapon or the death
@@ -778,7 +795,26 @@ _PERSON = (r"(?:him|her|them|himself|herself|themselves|each other|one another|"
            r"(?:a|an|the|another|his|her|their|two|three|several)\s+(?:\w+\s+)?"
            r"(?:man|men|woman|women|person|people|guy|guys|driver|officer|cop|guard|soldier|"
            r"victim|stranger|thug|gunman|boy|girl|child|kid|friend|partner|husband|wife|"
-           r"father|mother|son|daughter|brother|sister|other|others))")
+           r"father|mother|son|daughter|brother|sister|figure|figures|character|sheriff|"
+           r"deputy|detective|policeman|policewoman|clerk|cashier|bartender|waiter|waitress|"
+           r"robber|hostage|prisoner|captive|passenger|attacker|assailant|intruder|customer|"
+           r"boss|doctor|nurse|gangster|mobster|killer|hitman|agent|bodyguard|mechanic|"
+           r"employee|worker|kidnapper|couple|crowd|group|other|others))")
+# Somebody a line leaves without a noun ("attacks another with a rod", "attacks someone in a
+# kitchen"). "Another" alone is a person only where the sentence goes on without a noun for
+# it: "strikes another match" is a match.
+_SOMEBODY = (r"(?:%s|(?:another|the other|someone|somebody|anyone)"
+             r"(?=\s+(?:with|in|on|at|near|by|from|while|as|and|then|who|inside|outside|"
+             r"during|before|after|behind|beside|against|to)\b|\s*[,.;!?]|\s*$))" % _PERSON)
+_HURT_BASE = (r"(?:shoot|stab|strangle|choke|beat|kill|murder|punch|kick|stomp|strike|attack|"
+              r"slash|hit|bludgeon|execute|torture|assault|slap|club|smash|whip|bite|cut|burn|"
+              r"crush|drown|hang|run over|gun down|knock out|knock down|beat up)")
+# What a blow is dealt with, when the line says "hurt by" one.
+_THING = (r"(?:%s|tool|object|rod|pipe|pole|stick|bar|bullet|blow|gunshot|rock|bottle|chain|"
+          r"club|fist|fists)" % _WEAPON)
+# Where the thing a blow was dealt with ends: the next clause, or the end of the line.
+_AFTER_IT = (r"(?=\s+(?:in|on|at|near|while|as|and|then|inside|outside|during|before|after|"
+             r"behind|beside|by|until|who)\b|\s*[,.;!?]|\s*$)")
 # Who, or what part of somebody, can be injured.
 _HURTABLE = (r"(?:man|men|woman|women|person|people|guy|guys|boy|girl|child|driver|officer|cop|"
              r"guard|soldier|victim|stranger|figure|body|bodies|%s)" % _BODY_PART)
@@ -829,20 +865,53 @@ _PLAINER = (
 _SOFTER_HURT = (
     (re.compile(r"\b(is|are|gets|get|being|been)\s+%s(?:\s+(?:dead|down))?" % _HURT_DONE, re.I),
      r"\1 hurt"),
-    (re.compile(r"\b%s(?:\s+at)?(\s+%s)\b" % (_HURT_DOES, _PERSON), re.I), r"hurts\1"),
-    (re.compile(r"\b%s(?:\s+at)?(\s+%s)\b" % (_HURT_DOING, _PERSON), re.I), r"hurting\1"),
+    # THE REST OF THIS TABLE DOWN TO THE THREATS IS FROM THE MODEL'S OWN ANSWERS TO THE PLAIN
+    # QUESTION (2026-12-28, when a G edition began to ask it: _violence_question). All 649
+    # distinct answers of Drive and Pulp Fiction went through soften(); every line that
+    # still named an act, or what it was done with, is a rule here and a row of
+    # test_describe's test_what_pg_is_told_as_g_says_it.
+    # "is restrained and tortured", "is tied up and beaten"
+    (re.compile(r"\b(is|are|gets|get|being|been)(\s+\w+(?:\s+(?:up|down))?\s+and)\s+%s\b"
+                % _HURT_DONE, re.I), r"\1\2 hurt"),
+    # "sees a person attacked"
+    (re.compile(r"\b(sees|watches|finds|discovers|notices)(\s+%s)\s+(?:being\s+)?%s\b"
+                % (_PERSON, _HURT_DONE), re.I), r"\1\2 hurt"),
+    # the death, told as what the blow did ("shoots another man, killing him"): before
+    # the acts are renamed, or it reads "hurts another man, hurting him"
+    (re.compile(r",\s+(?:killing|murdering)\s+(?:him|her|them|%s)" % _PERSON, re.I), ""),
+    (re.compile(r"\b%s(?:\s+at)?(\s+%s)" % (_HURT_DOES, _SOMEBODY), re.I), r"hurts\1"),
+    (re.compile(r"\b%s(?:\s+at)?(\s+%s)" % (_HURT_DOING, _SOMEBODY), re.I), r"hurting\1"),
+    # two acts that are now one word ("is shot and killed", "shoots and kills a man")
+    (re.compile(r"\b%s\s+and\s+(hurts)\b" % _HURT_DOES, re.I), r"\1"),
+    (re.compile(r"\b%s\s+and\s+(hurting)\b" % _HURT_DOING, re.I), r"\1"),
+    (re.compile(r"\b(hurts?|hurting)\s+and\s+(?:hurts?|hurting)\b", re.I), r"\1"),
+    # "tries to stab another man"; "uses a hammer to strike another person's head"
+    (re.compile(r"\bto\s+%s(?:\s+at)?(\s+%s)" % (_HURT_BASE, _SOMEBODY), re.I), r"to hurt\1"),
+    (re.compile(r"\buses\s+(?:a|an|the|his|her|their)\s+(?:\w+\s+)?\w+\s+to\s+hurt\b", re.I),
+     "hurts"),
+    (re.compile(r"\busing\s+(?:a|an|the|his|her|their)\s+(?:\w+\s+)?\w+\s+to\s+hurt\b", re.I),
+     "hurting"),
+    # the person, not a part of them
+    (re.compile(r"\b(hurts?|hurting)(\s+%s)'s\s+%s\b" % (_PERSON, _BODY_PART), re.I), r"\1\2"),
     (re.compile(r"\s+with\s+(?:a|an|the|his|her|their)\s+(?:\w+\s+)?%s\b" % _WEAPON, re.I),
      ""),
+    # what it was done with, whatever that is ("with a pole", "with a metal rod", "with his
+    # fists"): the plain question asks "with what", and at G that is not said
+    (re.compile(r"\b(hurts?|hurting)(\s+%s)\s+with\s+(?:a|an|the|his|her|their)\s+"
+                r"(?:\w+\s+)??\w+%s" % (_SOMEBODY, _AFTER_IT), re.I), r"\1\2"),
+    (re.compile(r"\b(hurt)\s+by\s+(?:a|an|the)\s+(?:\w+\s+)?%s\b" % _THING, re.I), r"\1"),
     # a weapon pointed is a threat
+    # AT SOMEBODY (2026-12-28, from Pulp Fiction's answers: "A man swings a hammer at a glass
+    # display case." read "A man threatens a glass display case.").
     (re.compile(r"\b(?:points|aims|holds|pulls|draws|waves|raises|swings|fires)\s+"
-                r"(?:a|an|the|his|her|their)\s+(?:\w+\s+)?%s\s+(?:at|on|toward|towards|to)\b"
-                % _WEAPON, re.I), "threatens"),
+                r"(?:a|an|the|his|her|their)\s+(?:\w+\s+)?%s\s+(?:at|on|toward|towards|to)"
+                r"(?=\s+%s)" % (_WEAPON, _SOMEBODY), re.I), "threatens"),
     # so is a weapon put to somebody (MEASURED 2026-12-28 on Drive, 1:05:47: "One person
     # forces a hammer into another person's mouth." went onto a G black screen whole). To
     # SOMEBODY: "a man puts a hammer in a toolbox" threatens nothing.
     (re.compile(r"\b(?:forces|shoves|presses|jams|pushes|sticks|thrusts|puts|holds|rests)\s+"
                 r"(?:a|an|the|his|her|their)\s+(?:\w+\s+)?%s\s+"
-                r"(?:into|in|inside|against|under|over|above|up to)(?=\s+%s)"
+                r"(?:into|in|inside|against|under|over|above|up to|to|at|on)(?=\s+%s)"
                 % (_WEAPON, _PERSON), re.I), "threatens"),
     # and it is the person who is threatened, not a part of them ("threatens another man's
     # head", the same scene)
@@ -853,6 +922,13 @@ _SOFTER_HURT = (
     (re.compile(r"(?:\s*,)?\s+(?:and|then|who|until)\s+(?:(?:he|she|they|the \w+)\s+)?"
                 r"(?:is\s+|are\s+)?(?:killed|dies|die|dead|left for dead)\b", re.I), ""),
     (re.compile(r"\b(?:injured|wounded)\b", re.I), "hurt"),
+    (re.compile(r"\bhurt\s+and\s+hurt\b", re.I), "hurt"),
+    # A FIREARM THAT IS ONLY HELD IS "A WEAPON" (last: a threat or a blow has taken its gun
+    # away by now). Nobody is hurt in such a line and it is the plot, so it stays, toned
+    # down. A blade, a bat or a tool keeps its name: "cuts a piece of meat with a weapon"
+    # would be a worse line than the knife.
+    (re.compile(r"\b(?:(?:sub)?machine\s+)?(?:gun|pistol|rifle|shotgun|revolver|handgun|"
+                r"firearm)(s?)\b", re.I), r"weapon\1"),
 )
 # Words the PG softening leaves a line no business carrying.
 PLAIN_WORDS = frozenset(("blood", "bloody", "bloodied", "bloodstained", "bleeding", "bleeds"))
@@ -1007,8 +1083,9 @@ def worker_spec(spans, images, model_dir=MODEL_DIR, tier=None):
 # --- what was said before --------------------------------------------------------------------
 
 def answer_key(span, tier=None):
-    """PURE. One span's place in the cache: its frames and what was asked about them (a G
-    edition asks a different question, so it never reuses another tier's answer)."""
+    """PURE. One span's place in the cache: its frames and what was asked about them. Two
+    tiers that ask the same question of a span share its answer (G and PG of a violent one,
+    since 2026-12-28); a different question never reuses another's."""
     q = question(span.get("reasons"), len(span.get("frames") or []), tier, span.get("words"))
     blob = "%s|%s" % (",".join(str(int(f)) for f in span.get("frames") or []), q)
     return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
