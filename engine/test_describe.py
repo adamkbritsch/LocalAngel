@@ -279,6 +279,21 @@ class ReasonAtGTests(unittest.TestCase):
 
 
 class QuestionTests(unittest.TestCase):
+
+    def test_every_question_asks_for_a_whole_sentence(self):
+        """MEASURED 2026-12-28: 56 of the 459 lines two editions show open like a headline
+        ("Man approaches woman in hallway."), most of them in short spans, where the model
+        is asked for few words and saves them on articles. Asked for a complete sentence
+        with its articles, Drive's 130 spans at PG gave none (12 before) and no bare noun
+        inside a line (7 before), at 8.3 words a line for 7.9."""
+        for reasons in (["a sex scene"], ["graphic violence"], ["nudity"], ["kissing"], [], None):
+            for tier in ("G", "PG", "PG-13", None):
+                for frames in (1, 4):
+                    q = describe.question(reasons, frames, tier, 9)
+                    self.assertTrue(q.endswith(describe.FULL_SENTENCE), (reasons, tier))
+                    self.assertEqual(q.count(describe.FULL_SENTENCE), 1)
+        self.assertIn("complete sentence", describe.FULL_SENTENCE)
+        self.assertIn("never a headline", describe.FULL_SENTENCE)
     def test_the_model_is_told_why_the_scene_was_filtered(self):
         q = describe.question(["graphic violence"], 3)
         self.assertIn("because it contains graphic violence", q)
@@ -1362,6 +1377,15 @@ class ViolenceTests(unittest.TestCase):
                          ("A man with an injured face looks ahead.", ""))
         self.assertEqual(describe.clean("A man holds a camera in a car.", self.V, tier="PG"),
                          ("A man holds a camera in a car.", ""))
+        # "The viewer" is the camera by another name. MEASURED 2026-12-28 on Drive (1:01:59,
+        # 1:02:03, 1:02:16): "A man stands in a doorway, looking toward the viewer." was
+        # thrown out three times as the question handed back.
+        self.assertEqual(describe.clean("A man stands in a doorway, looking toward the viewer.",
+                                        self.V, tier="PG"),
+                         ("A man stands in a doorway, looking ahead.", ""))
+        # the question handed back is still not shown
+        self.assertEqual(describe.clean("The viewer has chosen not to see this scene.", self.V,
+                                        tier="PG"), (None, "repeats the question"))
         # Somebody who is out of the picture is not "away": MEASURED 2026-12-28 reading
         # Drive's lines, "A man points a gun at someone away."
         self.assertEqual(describe.clean("A man points a gun at someone off-screen.", self.V,
@@ -1520,11 +1544,34 @@ class ViolenceTests(unittest.TestCase):
              "A man holds a woman's mouth, then points a gun at her.",
              "A man holds a woman's mouth, then points a gun at her.",
              "A man holds a woman's mouth, then threatens her."),
+            # MEASURED 2026-12-28 on Drive's answers: 1:05:37 read "A man threatens another
+            # man's head." at G, and 1:05:47 went onto a G black screen as the model wrote it.
+            ("A man holds a hammer to another man's head.",
+             "A man holds a hammer to another man's head.",
+             "A man holds a hammer to another man's head.",
+             "A man threatens another man."),
+            ("One person forces a hammer into another person's mouth.",
+             "One person forces a hammer into another person's mouth.",
+             "One person forces a hammer into another person's mouth.",
+             "One person threatens another person."),
+            ("A man presses a gun against a woman's back.",
+             "A man presses a gun against a woman's back.",
+             "A man presses a gun against a woman's back.",
+             "A man threatens a woman."),
         )
         for raw, pg13, pg, g in ladder:
             self.assertEqual(describe.clean(raw, self.V, tier="PG-13"), (pg13, ""), raw)
             self.assertEqual(describe.clean(raw, self.V, tier="PG"), (pg, ""), raw)
             self.assertEqual(describe.clean(raw, self.V, tier="G"), (g, ""), raw)
+
+    def test_a_weapon_put_somewhere_that_is_nobody_is_no_threat(self):
+        for line in ("A man puts a hammer in a toolbox.",
+                     "A man presses a blade against a strap.",
+                     "A woman holds a bat over a table."):
+            self.assertEqual(describe.soften(line), line)
+        # and somebody threatened keeps what is theirs unless it is a part of them
+        self.assertEqual(describe.soften("A man points a gun at a woman's young son."),
+                         "A man threatens a woman's young son.")
 
     def test_toning_down_leaves_a_line_that_is_not_violent_alone(self):
         """MEASURED on Drive: under GRAPHIC VIOLENCE the model said a man "carefully cuts a

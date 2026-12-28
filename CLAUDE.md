@@ -384,6 +384,18 @@ dropped sentence leaves the reason alone and a line in the report.
   thought"). A guess is still SHOWN the first time; it is only never why a line is said
   again. 3 more lines not shown there.
 - **At G a line names no drug and no drink** (`G_WORDS`, the G question; `WORDING` 10).
+- **The question asks for a complete sentence with its articles** (`describe.FULL_SENTENCE`,
+  `WORDING` 13). MEASURED 2026-12-28: 56 of the 459 lines two editions showed opened like a
+  headline ("Man approaches woman in hallway."), mostly in short spans, where the model is
+  asked for few words and saves them on "a" and "the". Tried on the Mac with the real model,
+  Drive's 130 spans at PG both ways: 12 such lines became none, 7 bare nouns inside a line
+  became none, 7.9 words a line became 8.3. What it says of a scene was no better or worse.
+- **"The viewer" is the camera** ("looking toward the viewer" became "looking ahead"; it was
+  thrown out as the question handed back, three times on Drive).
+- **At G a weapon put to somebody is a threat to the person**: "forces a hammer into another
+  person's mouth" went onto a G black screen whole, and "holds a hammer to another man's
+  head" read "threatens another man's head". Both are "threatens another man" now; a hammer
+  put in a toolbox is left alone.
 
 - **The summary serves the censorship, never the other way** (user-dictated 2026-12-27: "make
   sure the summary doesn't detract from the main goal of 'censorship'"; "while censored things

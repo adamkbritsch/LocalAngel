@@ -85,7 +85,11 @@ MANIFEST_SCHEMA = 1
 # 11: "No one acts; the scene is silent and still." is not shown, and immodesty is named to
 #     the model as that, not as nudity.
 # 12: a whole line never ends on a clause with no doing word ("...as woman with blood on her").
-WORDING = 12
+# 13: the question asks for a complete sentence with its articles (FULL_SENTENCE); what was
+#     read in one black screen is kept across a gap between its spans; a guess at a mood is
+#     not news; "the viewer" is the camera; at G a weapon put to somebody is a threat to
+#     the person ("threatens another man's head").
+WORDING = 13
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the
@@ -383,6 +387,17 @@ def _violence_question(shown, because, most, tier):
     return shown + because + ask + how
 
 
+# THE MODEL WRITES HEADLINES WHEN IT IS SHORT OF WORDS. MEASURED 2026-12-28: 56 of the 459
+# lines two editions show open without an article ("Man approaches woman in hallway.", "Man
+# talks on phone while holding axe."), most in short spans, where it is asked for few words
+# and saves them on "a" and "the". With this sentence at the end of the question Drive's 130
+# spans at PG gave no such line (12 before) and no bare noun inside one (7 before), at 8.3
+# words a line for 7.9 and one line more that could not be read in its time. Tried on this
+# Mac with the real model, the same frames both ways; what it SAYS of a scene was no better
+# or worse.
+FULL_SENTENCE = " Write a complete sentence with its articles (a, the), never a headline."
+
+
 def question(reasons, frames=1, tier=None, words=None):
     """PURE. What the model is asked about one span. `words` is how many its time on screen
     can be read in (words_for); MAX_WORDS when it is not said."""
@@ -395,7 +410,7 @@ def question(reasons, frames=1, tier=None, words=None):
                % " and ".join(why) if why else " The viewer has chosen not to see this scene.")
     most = max(MIN_WORDS, min(MAX_WORDS, int(words or MAX_WORDS)))
     if violent(why):
-        return _violence_question(shown, because, most, tier)
+        return _violence_question(shown, because, most, tier) + FULL_SENTENCE
     ask = (" In one plain sentence of at most %d words, tell the viewer what happens in the "
            "scene so that they can follow the plot: who does what." % most)
     if soft(tier):
@@ -408,7 +423,7 @@ def question(reasons, frames=1, tier=None, words=None):
     else:
         how = (" Say it literally and briefly, as a parents' guide would. Do not describe "
                "bodies, clothing, wounds, lighting or camera work.")
-    return shown + because + ask + how
+    return shown + because + ask + how + FULL_SENTENCE
 
 
 # --- what may reach a frame ------------------------------------------------------------------
@@ -437,7 +452,10 @@ _OFF_CAMERA = re.compile(r"\boff[- ]?(?:camera|screen)\b", re.IGNORECASE)
 _LOOKS_OFF = re.compile(r"\b(look(?:s|ing)?|glanc(?:es|ing)|gaz(?:es|ing)|star(?:es|ing)|"
                         r"turn(?:s|ing)?|fac(?:es|ing))\s+off[- ]?(?:camera|screen)\b",
                         re.IGNORECASE)
-_AT_CAMERA = re.compile(r"\b(?:toward|towards|at|into|to)\s+the\s+camera\b", re.IGNORECASE)
+# "The viewer" is the camera by another name (MEASURED 2026-12-28 on Drive: "looking toward
+# the viewer" three times, each thrown out as the question handed back).
+_AT_CAMERA = re.compile(r"\b(?:toward|towards|at|into|to)\s+the\s+(?:camera|viewer)\b",
+                        re.IGNORECASE)
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _WORD = re.compile(r"[a-z']+")
 
@@ -819,6 +837,18 @@ _SOFTER_HURT = (
     (re.compile(r"\b(?:points|aims|holds|pulls|draws|waves|raises|swings|fires)\s+"
                 r"(?:a|an|the|his|her|their)\s+(?:\w+\s+)?%s\s+(?:at|on|toward|towards|to)\b"
                 % _WEAPON, re.I), "threatens"),
+    # so is a weapon put to somebody (MEASURED 2026-12-28 on Drive, 1:05:47: "One person
+    # forces a hammer into another person's mouth." went onto a G black screen whole). To
+    # SOMEBODY: "a man puts a hammer in a toolbox" threatens nothing.
+    (re.compile(r"\b(?:forces|shoves|presses|jams|pushes|sticks|thrusts|puts|holds|rests)\s+"
+                r"(?:a|an|the|his|her|their)\s+(?:\w+\s+)?%s\s+"
+                r"(?:into|in|inside|against|under|over|above|up to)(?=\s+%s)"
+                % (_WEAPON, _PERSON), re.I), "threatens"),
+    # and it is the person who is threatened, not a part of them ("threatens another man's
+    # head", the same scene)
+    (re.compile(r"\b(threatens\s+%s)'s\s+(?:head|face|neck|chest|back|throat|mouth|temple|"
+                r"forehead|stomach|body|ribs|side|ear|eye|jaw|skull|heart|leg|arm|hand|knee|"
+                r"shoulder|chin|cheek|nose)\b" % _PERSON, re.I), r"\1"),
     # the death
     (re.compile(r"(?:\s*,)?\s+(?:and|then|who|until)\s+(?:(?:he|she|they|the \w+)\s+)?"
                 r"(?:is\s+|are\s+)?(?:killed|dies|die|dead|left for dead)\b", re.I), ""),
