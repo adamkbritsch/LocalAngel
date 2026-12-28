@@ -154,19 +154,9 @@ struct FilmPage: View {
                     Text(view?.work?.title ?? film.shortTitle)
                         .font(.system(size: 28, weight: .bold)).foregroundStyle(DS.text)
                         .lineLimit(2).help(film.display)
+                    // Remove is on the film's row in the sidebar (Pipeline.swift, user-dictated
+                    // 2026-12-27), not here.
                     Spacer(minLength: 8)
-                    // Hidden while it is being worked on, not greyed: removing a film mid-pass
-                    // orphans the work in flight, and an inert control is hidden by house rule.
-                    if !film.isRunning, !current {
-                        Button { store.confirmingRemoval = film } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
-                                Text("Remove").font(.system(size: 11, weight: .medium))
-                            }
-                        }
-                        .buttonStyle(SteelButtonStyle(lit: false))
-                        .help("Remove \(film.shortTitle) from the queue")
-                    }
                 }
                 HStack(spacing: 8) {
                     Text(facts).font(.system(size: 12, weight: .medium)).foregroundStyle(DS.steel)

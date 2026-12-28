@@ -102,6 +102,25 @@ let settingsStates: [(name: String, state: String)] = [
      """#),
 ]
 
+/// The sidebar's rows, from the engine's own state shape: a film being worked on (no Remove on
+/// its row: removing it would orphan the work), one waiting whose long name wraps, one done.
+func rowJSON(_ name: String, _ extra: String) -> String {
+    """
+    {"fingerprint": null, "source_name": "\(name).mkv", "title": "\(name).mkv", "tier": "PG",
+     "remote_path": "/Media/Movies/\(name)/\(name).mkv", "dv_profile": "8.1", \(extra)}
+    """
+}
+
+let sidebarJSON = """
+{"max_queue": 5,
+ "automation": {"running": true, "enabled": true, "current": ["pass1", "/Media/Movies/A Film (2001)/A Film (2001).mkv"]},
+ "queue": [
+  \(rowJSON("A Film (2001)", #""state": "unscanned", "decide": "needed", "plan": {"groups": {}, "tags": {}}, "# + steps)),
+  \(rowJSON("A Much Longer Film Title That Has To Wrap Onto A Second Line (1994)", #""state": "unscanned", "decide": "needed", "plan": {"groups": {}, "tags": {}}"#)),
+  \(rowJSON("Another Film (2011)", #""state": "done", "decide": "needed", "plan": {"groups": {}, "tags": {}}"#))
+ ]}
+"""
+
 @MainActor func run() {
     let out = CommandLine.arguments.count > 1 ? URL(fileURLWithPath: CommandLine.arguments[1]) : nil
     let app = NSApplication.shared
@@ -154,6 +173,24 @@ let settingsStates: [(name: String, state: String)] = [
         hosts.append((st.name, host, window))
     }
 
+    guard let listed = try? decoder.decode(StateDTO.self, from: Data(sidebarJSON.utf8)),
+          (listed.queue ?? []).count == 3 else {
+        say("page smoke FAILED: the engine's state shape no longer decodes (sidebar)")
+        exit(1)
+    }
+    do {
+        let store = AppStore()
+        store.state = listed
+        let side = FilmsSidebar(store: store).frame(height: 420).background(DS.bg)
+        let host = NSHostingView(rootView: AnyView(side))
+        let window = NSWindow(contentRect: NSRect(x: -34000, y: -30000, width: FilmsSidebar.width, height: 420),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        hosts.append(("sidebar", host, window))
+    }
+
     // Two turns of the run loop: the page's own load (a .task) lands on the first.
     Timer.scheduledTimer(withTimeInterval: 1.0, repeats: false) { _ in
         MainActor.assumeIsolated {
@@ -172,7 +209,7 @@ let settingsStates: [(name: String, state: String)] = [
                         .write(to: out.appendingPathComponent("page-\(name).png"))
                 }
             }
-            print("page smoke: the film's page drawn in \(states.count) states, Settings in \(settingsStates.count)")
+            print("page smoke: the film's page drawn in \(states.count) states, Settings in \(settingsStates.count), the sidebar in 1")
             exit(0)
         }
     }

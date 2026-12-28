@@ -168,13 +168,42 @@ struct FilmsSidebar: View {
             ScrollView {
                 VStack(spacing: 2) {
                     ForEach(films, id: \.key) { film in
+                        let current = store.isCurrent(film)
+                        // REMOVE LIVES ON THE FILM'S ROW (user-dictated 2026-12-27, drawn on a
+                        // screenshot: out of the page's header, onto the row in this list).
+                        // Hidden while the film is being worked on, not greyed: removing a film
+                        // mid-pass orphans the work in flight, and an inert control is hidden by
+                        // house rule.
+                        let removable = !film.isRunning && !current
                         Button { Task { await store.choose(film) } } label: {
                             FilmRow(film: film, selected: film.key == store.selectedFilm?.key,
-                                    current: store.isCurrent(film),
-                                    phase: FilmPhase.of(film, current: store.isCurrent(film), armed: store.isArmed),
-                                    line: store.line(for: film))
+                                    current: current,
+                                    phase: FilmPhase.of(film, current: current, armed: store.isArmed),
+                                    line: store.line(for: film), removable: removable)
                         }
                         .buttonStyle(.plain)
+                        // Over the row, not inside its label: a button inside a button's label
+                        // never gets the click.
+                        .overlay(alignment: .trailing) {
+                            if removable {
+                                Button { store.confirmingRemoval = film } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(DS.steel)
+                                        .frame(width: FilmRow.removeWidth, height: FilmRow.removeWidth)
+                                        .background(RoundedRectangle(cornerRadius: DS.radiusControl,
+                                                                     style: .continuous).fill(DS.bg3))
+                                        .overlay(RoundedRectangle(cornerRadius: DS.radiusControl,
+                                                                  style: .continuous)
+                                            .strokeBorder(DS.lineStrong, lineWidth: 1))
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .padding(.trailing, FilmRow.removeInset)
+                                .help("Remove \(film.shortTitle) from the queue")
+                                .accessibilityLabel("Remove \(film.shortTitle) from the queue")
+                            }
+                        }
                     }
                 }
                 .padding(.horizontal, 8).padding(.bottom, 10)
@@ -198,6 +227,11 @@ private struct FilmRow: View {
     let current: Bool
     let phase: FilmPhase
     let line: String
+    /// The row carries a Remove button over its right edge (FilmsSidebar), so its words stop
+    /// short of it.
+    var removable: Bool = false
+    static let removeWidth: CGFloat = 22
+    static let removeInset: CGFloat = 9
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -228,7 +262,8 @@ private struct FilmRow: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10).padding(.vertical, 9)
+        .padding(.leading, 10).padding(.vertical, 9)
+        .padding(.trailing, removable ? Self.removeWidth + Self.removeInset + 8 : 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: DS.radiusControl, style: .continuous)
             .fill(selected ? DS.bg4 : Color.clear))
