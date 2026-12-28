@@ -75,7 +75,8 @@ MANIFEST_SCHEMA = 1
 # 4: a sentence is asked for, and kept, only at the length its time on screen can be read in.
 # 5: a violent scene's line says what the violence is, as plainly as the edition's tier allows.
 # 6: a line that only says nothing happens is not shown, and none speaks of "these frames".
-WORDING = 6
+# 7: a line cut to fit its time keeps the clause that names the violence.
+WORDING = 7
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the
@@ -527,11 +528,25 @@ def shorten(line, limit=MAX_CHARS, cut_off=False):
             # "a room full | of mirrors", "in front | of a car": the word before "of" goes
             # with it, and then so does the phrase that word was in.
             words, _ = without_last_phrase(words[:-1])
-    while len(words) > 1 and (words[-1].lower().strip(",;:'\"") in DANGLING
-                              or (len(line) > limit
-                                  and words[-1].lower().strip(",;:'\"") in PHRASE_STARTS)):
+    while len(words) > 1 and not _ends_on_who(words) and (
+            words[-1].lower().strip(",;:'\"") in DANGLING
+            or (len(line) > limit and words[-1].lower().strip(",;:'\"") in PHRASE_STARTS)):
         words.pop()
     return " ".join(words).rstrip(" ,;:-")
+
+
+def _ends_on_who(words):
+    """PURE. The line ends on the one something was done to: "One man attacks another", "One
+    shoots the other". Anywhere else "another" and "other" are words a line cannot end on
+    (DANGLING); after a verb that takes them they are its object and the sentence is whole.
+    MEASURED 2026-12-28 on Drive at PG-13: "One man attacks another with a metal rod." was cut
+    to "One man attacks", too short to show, and the scene's opening blow went unsaid."""
+    w = [x.lower().strip(",;:'\"") for x in words[-3:]]
+    if len(w) >= 2 and w[-1] == "another":
+        return bool(_ACT_DOES.fullmatch(w[-2]))
+    if len(w) >= 3 and w[-1] == "other" and w[-2] == "the":
+        return bool(_ACT_DOES.fullmatch(w[-3]))
+    return False
 
 
 # AT G (`soft`): what a softened line says instead, and what it may not say at all. The rewrites
@@ -800,13 +815,70 @@ def save_answers(path, answers, ident=None):
     os.replace(part, path)
 
 
+# --- the clause that names the violence ------------------------------------------------------
+# What is done to somebody, in any of its forms, the softened ones included (at G "kills" has
+# already become "hurts" by the time a line is fitted).
+_SOFT_DOES = r"hurts|harms|injures|wounds"
+_ACT = re.compile(r"\b(?:%s|%s|%s|%s|hurt|harmed|injured|wounded)\b"
+                  % (_HURT_DONE, _HURT_DOES, _HURT_DOING, _SOFT_DOES), re.I)
+_ACT_DOES = re.compile(r"(?:%s|%s)\b" % (_HURT_DOES, _SOFT_DOES), re.I)
+# Where a second thing starts: a comma (", then", ", and"), "and then", "then", and an "and"
+# with a doing word straight after it.
+_CLAUSE_BREAK = re.compile(r",\s*(?:and\s+)?(?:then\s+)?|\s+and\s+then\s+|\s+then\s+"
+                           r"|\s+and\s+(?=(?:%s|%s)\b)" % (_HURT_DOES, _SOFT_DOES), re.I)
+# A clause opening on one of these has a subject of its own ("then one shoots the other").
+_OWN_SUBJECT = frozenset(("a", "an", "the", "one", "another", "he", "she", "they", "someone",
+                          "somebody", "two", "three", "both"))
+# Who a sentence can be about. A subject is only ever borrowed when it ends on one of these.
+_PEOPLE = frozenset(("man", "woman", "person", "men", "women", "people", "driver", "someone",
+                     "somebody", "figure", "gunman", "attacker", "officer", "guard"))
+
+
+def act_clause(text):
+    """PURE. The clause of `text` that names what is done to somebody, as a sentence of its
+    own without its full stop, when the sentence opens on something else; None when it opens
+    on the violence, names none, or the clause's subject cannot be told.
+
+    ANY TIME THERE IS VIOLENCE THE LINE SAYS WHAT IT IS (user-dictated 2026-12-27). A line cut
+    to fit its time was cut from the end, so "A man enters a room, then attacks another man
+    with a tool." read "A man enters a room." for the three seconds the attack is black
+    (MEASURED 2026-12-28 on Drive's motel scene; 1 of the 15 lines of that edition that name
+    an act). The model puts what happens in order; the viewer needs the thing the screen is
+    black for. A subject is borrowed from the opening clause only when it is plainly a person
+    ("A masked man"), so the line can say less than the model did and never something else."""
+    parts = [x.strip() for x in _CLAUSE_BREAK.split(text.rstrip(" .")) if x and x.strip()]
+    if len(parts) < 2 or _ACT.search(parts[0]):
+        return None
+    for part in parts[1:]:
+        if not _ACT.search(part):
+            continue
+        if part.split(" ", 1)[0].lower() in _OWN_SUBJECT:
+            return part[0].upper() + part[1:]
+        if _ACT_DOES.match(part):
+            head = parts[0].split(" ")
+            for k in range(min(4, len(head))):
+                if head[k].lower().strip(",;:") in _PEOPLE:
+                    return " ".join(head[:k + 1]) + " " + part
+        return None
+    return None
+
+
 def fitted(text, limit):
-    """PURE. A finished sentence in at most `limit` characters and still a sentence, or None."""
+    """PURE. A finished sentence in at most `limit` characters and still a sentence, or None.
+    When the cut would take the violence out of a line that names it, the clause that names
+    it is the one that is kept (act_clause)."""
     if len(text) <= limit:
         return text
     if limit < MIN_FIT_CHARS:
         return None
     body = shorten(text.rstrip("."), limit - 1)
+    if _ACT.search(text) and not _ACT.search(body):
+        act = act_clause(text)
+        if act:
+            kept = act if len(act) + 1 <= limit else shorten(act, limit - 1)
+            if (len(kept) + 1 <= limit and _ACT.search(kept)
+                    and len(_WORD.findall(kept.lower())) >= MIN_FIT_WORDS):
+                return kept + "."
     if len(body) + 1 > limit or len(_WORD.findall(body.lower())) < MIN_FIT_WORDS:
         return None
     return body + "."

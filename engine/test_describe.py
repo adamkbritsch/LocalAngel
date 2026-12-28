@@ -974,7 +974,58 @@ class ViolenceTests(unittest.TestCase):
                                         tier="PG-13"), ("A man hangs a picture frame on a wall.", ""))
 
     def test_answers_screened_the_old_way_are_not_reused(self):
-        self.assertGreaterEqual(describe.WORDING, 6)
+        self.assertGreaterEqual(describe.WORDING, 7)
+
+    def test_a_line_cut_to_fit_keeps_the_clause_that_names_the_violence(self):
+        """MEASURED 2026-12-28 on Drive's motel scene at PG: "A man enters a room, then attacks
+        another man with a tool." had 3.0 s, was cut at its comma, and the black screen read
+        "A man enters a room." (user-dictated 2026-12-27: "any time there is violence the
+        description should explain what it is"). The half that is kept is the half that
+        says it."""
+        self.assertEqual(describe.fitted("A man enters a room, then attacks another man with a "
+                                         "tool.", 37), "A man attacks another man.")
+        self.assertEqual(describe.fitted("A man enters a room, then kills another man.", 37),
+                         "A man kills another man.")
+        self.assertEqual(describe.fitted("A masked man walks into a shop and then shoots the "
+                                         "clerk behind the counter.", 40),
+                         "A masked man shoots the clerk.")
+        self.assertEqual(describe.fitted("A woman opens a door and hits a man with a bottle.", 30),
+                         "A woman hits a man.")
+
+    def test_the_clause_that_names_it_may_have_its_own_subject(self):
+        self.assertEqual(describe.fitted("Two men argue in a kitchen, then one shoots the other "
+                                         "in the chest.", 30), "One shoots the other.")
+
+    def test_at_g_the_softened_act_is_still_the_half_that_is_kept(self):
+        self.assertEqual(describe.fitted("A man enters a room, then hurts another man.", 37),
+                         "A man hurts another man.")
+
+    def test_a_subject_that_cannot_be_told_is_not_guessed(self):
+        """No person noun in the first clause's opening words: the line is cut as it always
+        was, and says less, never something untrue."""
+        self.assertEqual(describe.fitted("The door of the room opens slowly, then shoots are "
+                                         "heard outside.", 36), "The door of the room opens slowly.")
+        self.assertEqual(describe.act_clause("Lights flicker in a hallway, then stabs of pain."),
+                         None)
+
+    def test_a_line_that_names_the_violence_first_is_cut_as_before(self):
+        self.assertEqual(describe.fitted("A man is attacked in a lift, and the driver runs.", 30),
+                         "A man is attacked in a lift.")
+        self.assertEqual(describe.act_clause("A man is attacked in a lift, and the driver runs."),
+                         None)
+        self.assertEqual(describe.act_clause("Two men talk in a garage, then one leaves."), None)
+
+    def test_one_man_attacks_another_is_a_whole_sentence(self):
+        """MEASURED the same day, PG-13: "One man attacks another with a metal rod." was 0.1 s
+        too long for its 3.1 s, was cut to "One man attacks" (a line may not end on
+        "another"), and the scene's opening blow was not shown at all. After a verb that
+        takes it, "another" is who it was done to."""
+        self.assertEqual(describe.fitted("One man attacks another with a metal rod.", 39),
+                         "One man attacks another.")
+        self.assertEqual(describe.fitted("Two men argue, and then one shoots the other in "
+                                         "the chest.", 30), "One shoots the other.")
+        # Anywhere else it is still a word a line cannot end on.
+        self.assertEqual(describe.shorten("A man hands another man a gun", 21), "A man hands")
 
     def test_a_reworded_line_keeps_its_grammar(self):
         """MEASURED on Drive: "A man with a injured face"."""
