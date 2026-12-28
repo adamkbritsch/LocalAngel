@@ -1216,6 +1216,12 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
               time.time() - st))
     report["stages"]["encode"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1), "segments": len(plan)}
 
+    # THE COUNT IS COMPLETED AND WHAT FOLLOWS IS NAMED (live-caught 2026-12-28 on Drive). The
+    # loop reports a segment as it BEGINS, so the row read "38 of 39 segments, about 20s left"
+    # through the join, the sound and the mux: three and a half minutes there, and they grow
+    # with the film.
+    progress.progress("render", len(plan), len(plan), "segments")
+    progress.note(JOINING)
     bl = concat_segments(seg_paths, os.path.join(out_dir, "masked.hevc"))
     n = render.hevc_frame_count(bl)
     if n != out_frames:
@@ -1226,6 +1232,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
 
     # --- audio -------------------------------------------------------------------------------
     t0, _load0 = time.time(), batch.load_average()
+    progress.note(SOUNDING)
     aidx = probe.pick_english_audio(probe.audio_streams(j))
     audio_path = None
     # What the mute gate will listen for after the mux: exactly the spans and speakers the audio
@@ -1324,6 +1331,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         _say("audio: source has no audio track")
 
     # --- mux and gate --------------------------------------------------------------------------
+    progress.note(MUXING)
     out_name = edition_file_name(sm)
     out_path = os.path.join(out_dir, out_name)
     if os.path.exists(out_path + VERIFIED_SUFFIX):
@@ -1647,6 +1655,12 @@ def _size(path):
         return os.path.getsize(path)
     except OSError:
         return None
+
+
+# What the Render row says once every segment is made (run): the three stages that follow.
+JOINING = "joining the picture"
+SOUNDING = "making the sound"
+MUXING = "putting the picture and the sound together"
 
 
 def shipped_line(remote, nbytes):

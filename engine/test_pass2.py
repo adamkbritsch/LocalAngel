@@ -809,6 +809,26 @@ class SummarySwitchTests(unittest.TestCase):
         after = src[src.index("mark_verified(out_path"):]
         self.assertIn('progress.done("qc", why)', after[:600])
 
+    def test_the_row_moves_on_when_the_last_segment_is_done(self):
+        """Live-caught 2026-12-28 on Drive: the count was reported as each segment BEGAN, so
+        the row read "38 of 39 segments, about 20s left" through the join, the sound and the
+        mux, three and a half minutes on Drive and longer on a longer film. "Every long step
+        says how far it is" (CLAUDE.md): the count is completed and each stage after it is
+        named."""
+        import inspect
+        src = inspect.getsource(pass2.run)
+        tail = src[src.index('report["stages"]["encode"]'):src.index('progress.step("qc")')]
+        self.assertIn('progress.progress("render", len(plan), len(plan), "segments")', tail)
+        join = tail.index("concat_segments(")
+        sound = tail.index("# --- audio")
+        mux = tail.index("# --- mux and gate")
+        notes = [i for i in range(len(tail)) if tail.startswith("progress.note(", i)]
+        self.assertTrue(any(i < join for i in notes), "nothing said before the join")
+        self.assertTrue(any(sound < i < mux for i in notes), "nothing said while the sound is made")
+        self.assertTrue(any(mux < i for i in notes), "nothing said while the file is put together")
+        for word in (pass2.JOINING, pass2.SOUNDING, pass2.MUXING):
+            self.assertTrue(word and word[0].islower() and not word.endswith("."))
+
     def test_the_upload_step_says_what_went_up(self):
         """The finished page's Upload row read "5m 57s" and nothing else (2026-12-28): the
         edition's name is what to look for in Plex, and it was nowhere on the page."""

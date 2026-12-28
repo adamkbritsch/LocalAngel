@@ -114,6 +114,33 @@ class NoteTests(unittest.TestCase):
         self.assertTrue(all("detail" not in s for s in p["steps"]))
 
 
+class FinishedCountTests(unittest.TestCase):
+    """Live-caught 2026-12-28 on Drive's row: "97%  38 of 39 segments  about 20s left" for
+    the three and a half minutes after its last segment, while the sound was made and the
+    file put together."""
+
+    def _step(self, p):
+        return [x for x in p["steps"] if x["key"] == "render"][0]
+
+    def test_a_count_that_is_complete_promises_no_time_left(self):
+        p = pg.new()
+        pg.tick(p, "render", 0, 39, 0.0, unit="segments")
+        pg.tick(p, "render", 38, 39, 600.0)
+        self.assertIn("eta_seconds", self._step(p))
+        pg.tick(p, "render", 39, 39, 620.0)
+        s = self._step(p)
+        self.assertEqual((s["done"], s["total"]), (39, 39))
+        self.assertNotIn("eta_seconds", s)
+
+    def test_a_note_after_the_count_is_what_the_row_says(self):
+        p = pg.new()
+        pg.tick(p, "render", 39, 39, 620.0, unit="segments")
+        pg.annotate(p, "making the sound", 621.0)
+        s = self._step(p)
+        self.assertEqual(s["detail"], "making the sound")
+        self.assertEqual(s["status"], "running")
+
+
 class ReviewStepTests(unittest.TestCase):
     def _sm(self, state, decided):
         import segmap

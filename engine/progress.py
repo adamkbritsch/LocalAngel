@@ -182,7 +182,12 @@ def tick(p, key, done, total, now, unit=None):
     started = s["started"] if s.get("started") is not None else now
     elapsed = max(0.0, float(now) - float(started))
     model_eta = eta.eta_seconds(bank, done, total)
-    if model_eta is not None:
+    if total and done >= total:
+        # THE COUNT IS COMPLETE: nothing of it is left to time (live-caught 2026-12-28, Drive's
+        # row said "about 20s left" for three and a half minutes after its last segment). The
+        # step may still be running; what it is doing then is its note's to say.
+        s.pop("eta_seconds", None)
+    elif model_eta is not None:
         s["eta_seconds"] = round(model_eta, 1)
     elif done and total and elapsed > 1.0:
         s["eta_seconds"] = round(elapsed * (float(total) - float(done)) / float(done), 1)
