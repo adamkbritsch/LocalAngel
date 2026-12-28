@@ -944,6 +944,33 @@ class CopyProofTests(unittest.TestCase):
         cut = (n(19) + n(1) + n(0))[:-22]                         # the last header is cut off
         self.assertEqual(render.picture_nal_types(cut), [19, 1])
 
+    def test_a_frame_is_a_picture_not_a_piece_a_parser_split_off(self):
+        """The last frame of Drive's disc stream is AUD, SEI, slice, END OF SEQUENCE, then its
+        Dolby Vision RPU. ffprobe ends the access unit at the end-of-sequence NAL and counts the
+        RPU after it as one more packet with no picture in it, so the film's last stretch read
+        8,184 frames for the 8,183 it holds and the whole render failed on its final segment
+        (live-caught 2026-12-27 on the Ally; decoding the stretch gives 8,183)."""
+        n = self.nal
+        frame = n(35) + n(39) + n(1) + n(62)
+        last = n(35) + n(39) + n(0) + n(36, first=False, body=b"") + n(62)
+        path = os.path.join(self.tmp, "tail.hevc")
+        with open(path, "wb") as f:
+            f.write(n(32) + n(33) + n(34) + n(35) + n(19) + n(62) + frame * 30 + last)
+        self.assertEqual(render.hevc_frame_count(path), 32)
+        # the same whatever size it is read in, a picture's header on a seam included
+        for chunk in (7, 13, 27, 64, 4096):
+            self.assertEqual(render.hevc_frame_count(path, chunk=chunk), 32, chunk)
+        # a disc stream joined from two files carries an end-of-sequence in the MIDDLE too
+        mid = os.path.join(self.tmp, "mid.hevc")
+        with open(mid, "wb") as f:
+            f.write(n(35) + n(19) + n(62) + frame * 3 + last + n(35) + n(19) + n(62) + frame * 2)
+        self.assertEqual(render.hevc_frame_count(mid), 1 + 3 + 1 + 1 + 2)
+        self.assertEqual(render.hevc_frame_count(os.path.join(self.tmp, "absent")), 0)
+        self.assertEqual(render.hevc_frame_count(None), 0)
+        empty = os.path.join(self.tmp, "empty.hevc")
+        open(empty, "wb").close()
+        self.assertEqual(render.hevc_frame_count(empty), 0)
+
     def test_a_closed_stretch_can_be_joined_and_an_open_one_cannot(self):
         self.assertIsNone(render.structure_verdict([19, 1, 0, 0, 1, 21, 1, 0]))
         self.assertIsNone(render.structure_verdict([21, 1, 1]))

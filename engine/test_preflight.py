@@ -213,6 +213,44 @@ class SummaryModelTests(unittest.TestCase):
         self.assertIn("switched off", row["detail"])
 
 
+class DiskRoomTests(unittest.TestCase):
+    """The setup check says how much room there is; it does not hold the disk to a number.
+
+    Live-caught 2026-12-27 on the Ally, the backend: 101 GB free, and the check failed HARD on
+    "need 120", a floor taken from one MacBook. Room is asked per film, four times its own size
+    (diskroom.py), so a 25 GB film runs there. The app's Setup group read "broken" for a machine
+    that works, and the suite failed on the one machine films are made on."""
+
+    def check(self, free):
+        from unittest import mock
+        with mock.patch.object(preflight.diskroom, "free_gb", return_value=free):
+            got = preflight.check_disk()
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["id"], "disk:scratch")
+        return got[0]
+
+    def test_a_readable_disk_is_never_a_failure_and_says_what_fits(self):
+        for free, fits in ((101.4, 25), (742.0, 185), (15.9, 3)):
+            got = self.check(free)
+            self.assertTrue(got["ok"], free)
+            self.assertIn("%d GB free" % int(free), got["detail"])
+            self.assertIn("up to %d GB" % fits, got["detail"])
+        self.assertNotIn("120", self.check(101.4)["detail"])
+
+    def test_no_room_for_any_film_is_a_warning_never_a_hard_failure(self):
+        got = self.check(2.0)
+        self.assertFalse(got["ok"])
+        self.assertEqual(got["severity"], "warn")
+        self.assertIn("2 GB free", got["detail"])
+        self.assertEqual(preflight.summarize([got]), (True, 0, 1))
+
+    def test_a_disk_that_cannot_be_read_is_a_warning(self):
+        got = self.check(None)
+        self.assertFalse(got["ok"])
+        self.assertEqual(got["severity"], "warn")
+        self.assertIn("could not be read", got["detail"])
+
+
 class TestExitCodes(unittest.TestCase):
     def test_contract(self):
         """0 all pass, 1 hard failure, 2 warnings only — same as Visionary's, so the same scripts

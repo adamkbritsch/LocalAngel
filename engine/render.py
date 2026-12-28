@@ -623,16 +623,37 @@ def rpu_frame_count(rpu_path, dovi_tool=DOVI_TOOL):
     return int(m.group(1)) if m else 0
 
 
-def hevc_frame_count(path, ffprobe=FFPROBE):
-    """Frame count of a raw HEVC ES by packet scan — exact because --aud gives one packet per
-    frame, and a parse rather than a 30-50 s decode per segment."""
+def hevc_frame_count(path, ffprobe=None, chunk=16 * 1024 * 1024):
+    """Frame count of a raw HEVC ES: its PICTURES, counted at each one's first slice
+    (picture_nal_types), read a piece at a time. A parse of the bytes, not a decode.
+
+    NOT ffprobe's packet count, which this was until 2026-12-27 (live-caught on the Ally, Drive).
+    A packet is what a parser splits off, and a disc stream ends its last frame "slice, end of
+    sequence, Dolby Vision RPU": ffprobe closes the access unit at the end-of-sequence NAL and
+    counts the RPU behind it as one more packet with no picture ("missing picture in access
+    unit with size 160"). The film's last stretch read 8,184 frames for the 8,183 it holds and
+    the render failed on its final segment. It had never shown because every copy began a
+    keyframe early (timing.FFMPEG_SEEK_BACKOFF) and so stopped short of the film's true end.
+    MEASURED on that stretch: 8,183 pictures in 0.47 s, against 8,184 packets in 0.82 s.
+
+    `ffprobe` is unused and kept for callers that still pass it."""
     if not (path and os.path.exists(path)):
         return 0
-    r = subprocess.run([ffprobe, "-v", "error", "-select_streams", "v:0", "-count_packets",
-                        "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", path],
-                       capture_output=True, text=True)
-    import probe
-    return probe.first_int_field(r.stdout)
+    n, carry = 0, b""
+    try:
+        with open(path, "rb") as f:
+            while True:
+                piece = f.read(chunk)
+                if not piece:
+                    break
+                data = carry + piece
+                n += len(picture_nal_types(data))
+                # A start code in the last five bytes was left for the next piece; one before
+                # them was counted here and is not carried.
+                carry = data[-5:]
+    except OSError:
+        return 0
+    return n
 
 
 def build_audio_span_command(ffprobe, path, index=0):

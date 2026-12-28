@@ -16,12 +16,12 @@ import shutil
 import subprocess
 import sys
 
+import diskroom
 import models
 import versions
 
 WORKER_PY = os.path.expanduser("~/discretion/worker/.venv/bin/python")
 SCRATCH = os.path.expanduser("~/expurgate-scratch")
-MIN_FREE_GB = 120          # one 4K source (~33 GB) + proxy + frames + a masked render, with slack
 
 
 def _check(cid, ok, detail, fix="", severity="fail"):
@@ -222,14 +222,23 @@ def check_models(deep=False):
 
 
 def check_disk():
-    try:
-        st = os.statvfs(os.path.dirname(SCRATCH) or "/")
-        free_gb = st.f_bavail * st.f_frsize / (1024.0 ** 3)
-    except OSError as e:
-        return [_check("disk:scratch", False, str(e), "")]
-    return [_check("disk:scratch", free_gb >= MIN_FREE_GB,
-                   "%.0f GB free (need %d)" % (free_gb, MIN_FREE_GB),
-                   "free space: one film needs the source, its proxy, its frames and a render")]
+    """How much room the engine's disk has, said as the largest film that fits. NEVER a hard
+    failure and never a fixed number of GB (live-caught 2026-12-27 on the Ally, the backend:
+    101 GB free failed this check on "need 120", a floor taken from one MacBook, so the app's
+    Setup read "broken" on a machine that had just rendered a 47 GB film's scan and the suite
+    failed on the one machine films are made on). Room is asked per film, against that film's
+    own size, as it starts (diskroom.py); this line only says where the disk stands."""
+    free = diskroom.free_gb(SCRATCH)
+    if free is None:
+        return [_check("disk:scratch", False,
+                       "the free space on the disk Expurgate works on could not be read",
+                       "each film is still checked against its own size as it starts",
+                       severity="warn")]
+    fits = int(free / diskroom.COPIES)
+    detail = ("%d GB free: room for a film of up to %d GB (a render holds a film about %d "
+              "times over)" % (int(free), fits, diskroom.COPIES))
+    return [_check("disk:scratch", fits >= 1, detail,
+                   "free space on the disk Expurgate works on: no film fits", severity="warn")]
 
 
 def check_visionary():
