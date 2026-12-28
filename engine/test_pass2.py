@@ -762,6 +762,21 @@ class SummarySwitchTests(unittest.TestCase):
         self.assertIs(kw["banned"]("hell"), True)
         self.assertIs(kw["banned"]("door"), False)
 
+    def test_both_halves_of_that_step_say_how_far_they_are(self):
+        # Live-caught 2026-12-28 on Pulp Fiction: only the model's half had a readout, and the
+        # frames are read first, for a quarter of an hour.
+        from unittest import mock
+        with mock.patch.object(pass2.describe, "ensure", return_value=([], {})) as ensure, \
+                mock.patch.object(pass2.lexicon, "load", return_value=(mock.Mock(), "")), \
+                mock.patch.object(pass2.progress, "note") as note:
+            pass2.summaries_for(self.SM, ["t"], "24000/1001", "/p.mp4", "/out")
+            kw = ensure.call_args[1]
+            kw["on_frames"](12, 1900)
+            kw["on_progress"](3, 480)
+        said = [c[0][0] for c in note.call_args_list]
+        self.assertIn("reading the frames behind the black screens (12 of 1900)", said)
+        self.assertIn("describing what is behind the black screens (3 of 480)", said)
+
     def test_the_render_hands_its_switch_to_that_step_and_to_the_editions_identity(self):
         import inspect
         src = inspect.getsource(pass2.run)

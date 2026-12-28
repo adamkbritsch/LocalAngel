@@ -47,6 +47,8 @@ import hashlib
 import json
 import os
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import cancel
 import captions
@@ -758,7 +760,7 @@ def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
 
 def build_frame_command(ffmpeg, proxy, seconds, out_jpg):
     """PURE. One picture out of the scan's small copy. The proxy is SDR and 480 lines already, so
-    there is nothing to tone-map and a seek costs milliseconds."""
+    there is nothing to tone-map. (A seek is not free: FRAME_READERS.)"""
     return [ffmpeg, "-v", "error", "-nostdin", "-y", "-ss", "%.3f" % max(0.0, float(seconds)),
             "-i", proxy, "-frames:v", "1", "-q:v", "3", out_jpg]
 
@@ -966,12 +968,99 @@ def model_ready(model_dir=MODEL_DIR):
     return True, ""
 
 
+# Frames pulled from the proxy at once. MEASURED 2026-12-28 on the Ally, Pulp Fiction: one
+# ffmpeg a frame takes 0.22 s (the proxy has a keyframe every 3 to 20 s, so a seek decodes up
+# to 250 frames; "a seek costs milliseconds" was never true there) and, one after another, the
+# film's frames came at 2 a second on a machine with fourteen threads idle.
+FRAME_READERS = 4
+
+
+def frame_path(work_dir, frame):
+    """PURE. Where a frame's picture is kept."""
+    return os.path.join(work_dir, "f%08d.jpg" % int(frame))
+
+
+def read_frames(spans, rate, proxy, work_dir, ffmpeg, abort=None, on_frames=None,
+                readers=FRAME_READERS):
+    """({span id: [jpg, in order]}, why). Every frame the spans ask for, out of the proxy and
+    into work_dir, each once, FRAME_READERS at a time. `why` is cancel.REASON when the film
+    was stopped, else "". A frame that will not come out is left out of its span.
+
+    `on_frames(n, total)` after each frame, read now or already there: this is a long step
+    (live-caught 2026-12-28, Pulp Fiction: 2,007 s of black screens is some 1,900 frames, and
+    the page read "describing what is behind the black screens | 0/None" for a quarter of an
+    hour before the model was asked anything).
+
+    ffmpeg writes into a `.part.jpg` that is renamed when it has finished well, so a frame cut
+    off by a stop is never taken as read by the next run."""
+    wanted, seen = [], set()
+    for s in spans or []:
+        for f in s.get("frames") or []:
+            if int(f) not in seen:
+                seen.add(int(f))
+                wanted.append(int(f))
+    total, done, lock, halted = len(wanted), [0], threading.Lock(), [False]
+
+    def one(frame):
+        if halted[0] or cancel.stopped(abort):
+            halted[0] = True
+            return
+        jpg = frame_path(work_dir, frame)
+        if not os.path.exists(jpg):
+            part = jpg[:-len(".jpg")] + ".part.jpg"
+            try:
+                r = procs.run_capture(build_frame_command(
+                    ffmpeg, proxy, frame_seconds(frame, rate), part), abort=abort)
+            except Exception:               # a description is never a gate
+                r = None
+            if r is not None and r.aborted:
+                halted[0] = True
+            try:
+                if (r is not None and not r.aborted and r.returncode == 0
+                        and os.path.getsize(part) > 0):
+                    os.replace(part, jpg)
+                elif os.path.exists(part):
+                    os.unlink(part)
+            except OSError:
+                pass
+            if halted[0]:
+                return
+        with lock:
+            done[0] += 1
+            n = done[0]
+        if on_frames is not None:
+            try:
+                on_frames(n, total)
+            except Exception:
+                pass
+
+    if wanted:
+        with ThreadPoolExecutor(max_workers=max(1, int(readers))) as pool:
+            list(pool.map(one, wanted))
+    if halted[0] or cancel.stopped(abort):
+        return {}, cancel.REASON
+    images = {}
+    for s in spans or []:
+        got = []
+        for f in s.get("frames") or []:
+            jpg = frame_path(work_dir, f)
+            try:
+                if os.path.getsize(jpg) > 0:
+                    got.append(jpg)
+            except OSError:
+                pass
+        images[s["id"]] = got
+    return images, ""
+
+
 def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=None,
-           on_progress=None, model_dir=MODEL_DIR, ffmpeg=None, tier=None, busy=None):
+           on_progress=None, model_dir=MODEL_DIR, ffmpeg=None, tier=None, busy=None,
+           on_frames=None):
     """([note], info). Every black stretch's sentence, asking the model only for spans it has
     not answered before (work_dir/describe.json). Never raises and never fails a render: `info`
     says what was asked, what was kept and, in "why", what stood in the way. `tier` is the
-    edition's (G softens the lines)."""
+    edition's (G softens the lines). `on_frames(n, total)` while the spans' frames are read,
+    `on_progress(n, total)` while the model answers."""
     spans = plan(tracks, moments, shots, rate, busy=busy)
     ident = identity(model_dir)
     info = {"spans": len(spans), "asked": 0, "kept": 0, "dropped": {}, "why": "",
@@ -989,24 +1078,12 @@ def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=Non
         if not ok:
             info["why"] = why
         else:
-            images = {}
-            for s in todo:
-                if cancel.stopped(abort):
-                    info["why"] = cancel.REASON
-                    return [], info
-                got = []
-                for f in s["frames"]:
-                    jpg = os.path.join(work_dir, "f%08d.jpg" % int(f))
-                    if not os.path.exists(jpg):
-                        r = procs.run_capture(build_frame_command(
-                            ffmpeg or versions.FFMPEG, proxy, frame_seconds(f, rate), jpg),
-                            abort=abort)
-                        if r.aborted:
-                            info["why"] = cancel.REASON
-                            return [], info
-                    if os.path.exists(jpg) and os.path.getsize(jpg) > 0:
-                        got.append(jpg)
-                images[s["id"]] = got
+            images, stopped = read_frames(todo, rate, proxy, work_dir,
+                                          ffmpeg or versions.FFMPEG, abort=abort,
+                                          on_frames=on_frames)
+            if stopped:
+                info["why"] = stopped
+                return [], info
             spec = worker_spec(todo, images, model_dir, tier)
             info["asked"] = len(spec["items"])
             if spec["items"]:

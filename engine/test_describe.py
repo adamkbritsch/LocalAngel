@@ -791,6 +791,70 @@ class EnsureTests(unittest.TestCase):
         self.assertEqual(got, [])
         self.assertEqual(self.asked, [])
 
+    def test_reading_the_frames_says_how_far_it_is(self):
+        # Live-caught 2026-12-28 on the Ally, Pulp Fiction: 2,007 s of black is some 1,900
+        # frames to pull before the model is asked anything, and the page read "describing
+        # what is behind the black screens | 0/None" for a quarter of an hour.
+        said = []
+        got, info = self.ensure(on_frames=lambda n, total: said.append((n, total)))
+        self.assertEqual(info["asked"], 2)
+        frames = len([n for n in os.listdir(self.work) if n.startswith("f") and n.endswith(".jpg")])
+        self.assertGreaterEqual(frames, 4)
+        self.assertEqual(sorted(said), [(n, frames) for n in range(1, frames + 1)])
+
+    def test_the_frames_are_read_side_by_side(self):
+        # MEASURED the same day: one ffmpeg a frame, one after another, read 2 frames a second
+        # on a machine with fourteen idle threads.
+        met = threading.Barrier(2)
+        pairs, alone = [], []
+
+        class _R(object):
+            aborted, returncode, stderr = False, 0, ""
+
+        def capture(cmd, abort=None, **_kw):
+            try:
+                met.wait(timeout=2)
+                pairs.append(1)
+            except threading.BrokenBarrierError:
+                alone.append(1)
+            with open(cmd[-1], "wb") as f:
+                f.write(b"jpg")
+            return _R()
+        describe.procs.run_capture = capture
+        got, info = self.ensure()
+        self.assertGreaterEqual(len(pairs), 2)
+        self.assertEqual(info["asked"], 2)
+        self.assertGreaterEqual(describe.FRAME_READERS, 2)
+
+    def test_a_frame_cut_off_mid_write_is_not_kept(self):
+        # ffmpeg writes straight into the file it is given. One killed or failed part-way left
+        # a broken picture under the frame's name, which the next run took as read.
+        class _R(object):
+            aborted, returncode, stderr = False, 1, "killed"
+
+        def capture(cmd, abort=None, **_kw):
+            with open(cmd[-1], "wb") as f:
+                f.write(b"half a jp")
+            return _R()
+        describe.procs.run_capture = capture
+        got, info = self.ensure()
+        self.assertEqual((got, info["asked"], self.asked), ([], 0, []))
+        self.assertEqual([n for n in os.listdir(self.work) if n.endswith(".jpg")], [])
+
+    def test_a_stop_while_the_frames_are_read_describes_nothing(self):
+        stop = threading.Event()
+
+        class _R(object):
+            aborted, returncode, stderr = True, -15, ""
+
+        def capture(cmd, abort=None, **_kw):
+            stop.set()
+            return _R()
+        describe.procs.run_capture = capture
+        got, info = self.ensure(abort=stop)
+        self.assertEqual((got, self.asked), ([], []))
+        self.assertEqual(info["why"], describe.cancel.REASON)
+
     def test_a_frame_that_would_not_come_out_is_left_out_of_the_question(self):
         class _R(object):
             aborted, returncode, stderr = False, 1, "no"

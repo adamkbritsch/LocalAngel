@@ -1550,6 +1550,8 @@ def summaries_for(sm, track_list, rate, proxy, out_dir, summaries=True, abort=No
         os.path.join(out_dir, "describe"), banned=lambda w: bool(lx.match(w)), abort=abort,
         on_progress=lambda n, total: progress.note(
             "describing what is behind the black screens (%d of %d)" % (n, total)),
+        on_frames=lambda n, total: progress.note(
+            "reading the frames behind the black screens (%d of %d)" % (n, total)),
         tier=sm.get("tier"), busy=busy)
 
 
