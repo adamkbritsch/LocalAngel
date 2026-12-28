@@ -146,6 +146,17 @@ left out of the order (the Tailscale address and the name are tried as before); 
 address the transfer fails with that reason and sends nothing. A good login refreshes the
 record, bound or not, so a NAS whose network card changed is not refused for good.
 
+**The link is read in the machine's own dialect** (live-caught 2026-12-27). Every reader in
+`naslink.py` was written against macOS's `ifconfig`, `arp`, `networksetup` and `route`. On the
+Ally, the backend, they read NOTHING: no interface, no hardware address. So nothing was ever
+bound to the cable, "Ethernet only" would have failed every transfer for want of a wired link,
+and the refusal above could never fire on the machine that does the logging in. Linux is asked
+with `ip -j` and `/sys/class/net` (`parse_ip_addr`, `parse_neigh`, `read_sys_net`), which give
+`parse_ifconfig`'s shape, so everything after the readers is one path. A Linux tunnel or
+bridge is known by having no hardware behind it (`virtual`), never by its name. MEASURED on
+the Ally with the new readers: Ethernet, 1 GbE, bound, the NAS proven by its hardware address.
+A new reader of the machine itself gets both dialects and a test from each one's real output.
+
 **A queued film follows Magnet's renames (`engine/renames.py`, ported from Visionary
 2026-12-27, user-dictated).** Magnet's Automatic renames and moves library files on its own and
 writes each change to `/MediaVolume3/magnet/renames.jsonl`. The engine reads that record every

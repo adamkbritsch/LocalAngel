@@ -1,4 +1,13 @@
-"""Which of the Mac's network links reaches the NAS, so a 47 GB film moves over the WIRED one.
+"""Which of this machine's network links reaches the NAS, so a 47 GB film moves over the WIRED one.
+
+TWO MACHINES, TWO DIALECTS (live-caught 2026-12-27). The engine runs on the Ally, which is
+Linux, far more often than on a Mac, and every reader here was written against macOS's
+`ifconfig`, `arp`, `networksetup` and `route`. On the Ally they read NOTHING: no interface, no
+hardware address. Nothing was ever bound to the cable, "Ethernet only" would have failed every
+transfer for want of a wired link, and literal_refuted, which keeps the NAS's password away
+from somebody else's device, could never fire on the machine that does the logging in. Linux is
+asked with `ip -j` (JSON, always installed) and /sys/class/net; everything after the readers is
+one code path, because both give parse_ifconfig's shape. "The Mac" below means "this machine".
 
 User-dictated 2026-10-07: "make sure the download/upload thing exactly replicates how visionary
 handles downloading and uploading, the ethernet prioritization, everything visionary does". This is
@@ -24,12 +33,14 @@ over mDNS, or a configured TAILSCALE address whose peer answers `tailscale ping`
 address. Without proof the configured host order stands exactly as before.
 
 PURE (unit-tested): parse_ifconfig, parse_hardware_ports, parse_service_order, pick_wired, pick_wifi,
-choose, link_speed, valid_priority, parse_pong, attachment, net_signature, link_key. The rest runs
-`ifconfig` / `networksetup` / `route` / `tailscale` locally, by absolute path (the app hands the
-engine a bare PATH) — never anything on the NAS.
+choose, link_speed, valid_priority, parse_pong, attachment, net_signature, link_key; and Linux's
+parse_ip_addr, linux_ports, linux_ifaces, parse_neigh, parse_route_dev, speed_label. The rest runs
+`ifconfig` / `networksetup` / `route` / `ip` / `tailscale` locally, by absolute path (the engine
+is started with a bare PATH) — never anything on the NAS.
 """
 
 import ipaddress
+import json
 import os
 import re
 import socket
@@ -57,7 +68,16 @@ STATE_FILE = os.path.expanduser("~/.expurgate/naslink.json")
 NETWORKSETUP = "/usr/sbin/networksetup"
 ROUTE = "/sbin/route"
 TAILSCALE_CLIS = ("/Applications/Tailscale.app/Contents/MacOS/Tailscale",
-                  "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale")
+                  "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale",
+                  "/usr/bin/tailscale", "/usr/sbin/tailscale")
+# Linux (MEASURED on the Ally, Bazzite, iproute2 7.0): `ip` answers in JSON and sysfs says what
+# kind of port a device is. net-tools' ifconfig happens to be there too and is not used: it is
+# deprecated, and a third dialect of text to scrape.
+IP_CLIS = ("/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip")
+SYS_NET = "/sys/class/net"
+# The kernel drivers of a phone sharing its connection over USB: a cable to plug in, and the air
+# beyond it. Named as "tether" so _NOT_ETHERNET turns it down like macOS's "iPhone USB".
+_TETHER_DRIVERS = ("ipheth", "rndis_host")
 _TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
 _PONG = re.compile(r"pong from .*?\((?P<ts>[0-9.]+)\) via (?P<ip>\d{1,3}(?:\.\d{1,3}){3}):\d+")
 _PONG_ANY = re.compile(r"pong from .*?\((?P<ts>[0-9.]+)\) via ")
@@ -99,6 +119,92 @@ def parse_ifconfig(text):
     return dict((k, v) for k, v in out.items() if v["inet"])
 
 
+def parse_ip_addr(text):
+    """PURE. parse_ifconfig's shape from Linux's `ip -j addr show`, plus the kernel's
+    `link_type`. `active` is UP with a carrier (LOWER_UP): an address outlives a pulled cable."""
+    try:
+        rows = json.loads(text or "")
+    except (TypeError, ValueError):
+        return {}
+    out = {}
+    for r in rows if isinstance(rows, list) else ():
+        if not isinstance(r, dict) or not r.get("ifname"):
+            continue
+        v4 = next((a for a in r.get("addr_info") or () if isinstance(a, dict)
+                   and a.get("family") == "inet" and a.get("local")), None)
+        if not v4:
+            continue
+        try:
+            mask = int(v4.get("prefixlen"))
+        except (TypeError, ValueError):
+            continue
+        flags = r.get("flags") or ()
+        out[str(r["ifname"])] = {"inet": str(v4["local"]), "mask": mask,
+                                 "active": "UP" in flags and "LOWER_UP" in flags, "media": "",
+                                 "link_type": r.get("link_type")}
+    return out
+
+
+def read_sys_net(root=SYS_NET):
+    """{device: {"physical", "wireless", "driver", "mbps"}} from sysfs; {} when it cannot be
+    read. `physical` = the device has hardware behind it (a `device` link): a tunnel, a bridge
+    and loopback have none. Reads only; `root` is injectable for the tests."""
+    try:
+        devs = sorted(os.listdir(root))
+    except OSError:
+        return {}
+    out = {}
+    for dev in devs:
+        d = os.path.join(root, dev)
+        if not os.path.isdir(d):
+            continue
+        driver = os.path.join(d, "device", "driver")
+        mbps = None
+        try:
+            with open(os.path.join(d, "speed")) as f:
+                v = int(f.read().strip())
+            mbps = v if v > 0 else None        # -1 is "not known"; a Wi-Fi card refuses the read
+        except (OSError, ValueError):
+            pass
+        out[dev] = {"physical": os.path.exists(os.path.join(d, "device")),
+                    "wireless": os.path.isdir(os.path.join(d, "wireless")),
+                    "driver": os.path.basename(os.path.realpath(driver))
+                    if os.path.exists(driver) else "",
+                    "mbps": mbps}
+    return out
+
+
+def linux_ports(sysnet):
+    """PURE. parse_hardware_ports' shape from read_sys_net: REAL ports only, named so is_wifi
+    and is_ethernet_like read them as they read macOS's names."""
+    out = {}
+    for dev, s in (sysnet or {}).items():
+        if not isinstance(s, dict) or not s.get("physical"):
+            continue
+        out[dev] = ("Wi-Fi" if s.get("wireless")
+                    else "USB tether" if s.get("driver") in _TETHER_DRIVERS else "Ethernet")
+    return out
+
+
+def linux_ifaces(ifaces, sysnet):
+    """PURE. parse_ip_addr's interfaces with `virtual` and `mbps` from read_sys_net.
+
+    Linux names say nothing (a bridge is `br-0a1b2c`, a container's end `veth...`), so
+    _NOT_A_LINK's prefixes cannot be the test there. Virtual is: not Ethernet-framed at all
+    (loopback, a tunnel), or no hardware behind it. With sysfs unreadable only the first can be
+    known and nothing else is marked: unknown is not a no. A bridged cable is virtual too, so
+    it is never bound and "Ethernet only" will not use it: it cannot be shown to be a cable."""
+    out = {}
+    for dev, info in (ifaces or {}).items():
+        info = dict(info)
+        s = (sysnet or {}).get(dev) or {}
+        info["virtual"] = (info.get("link_type") not in (None, "ether")
+                           or bool(sysnet and not s.get("physical")))
+        info["mbps"] = s.get("mbps")
+        out[dev] = info
+    return out
+
+
 def parse_hardware_ports(text):
     """PURE. {device: hardware port name} from `networksetup -listallhardwareports`."""
     out, port = {}, None
@@ -133,11 +239,12 @@ def is_wifi(device, ports):
     return "wi-fi" in port or "airport" in port
 
 
-def is_ethernet_like(device, ports):
-    """A wired LAN port: not a tunnel or bridge, not Wi-Fi, not a phone or Bluetooth link."""
+def is_ethernet_like(device, ports, info=None):
+    """A wired LAN port: not a tunnel or bridge, not Wi-Fi, not a phone or Bluetooth link.
+    `info` is the interface's own entry, where Linux marks a tunnel or bridge (linux_ifaces)."""
     port = (ports.get(device) or "").lower()
-    return (not device.startswith(_NOT_A_LINK) and not is_wifi(device, ports)
-            and not any(w in port for w in _NOT_ETHERNET))
+    return (not device.startswith(_NOT_A_LINK) and not (info or {}).get("virtual")
+            and not is_wifi(device, ports) and not any(w in port for w in _NOT_ETHERNET))
 
 
 def _on_subnet(ip, info):
@@ -163,7 +270,7 @@ def pick_wired(nas_ip, ifaces, ports, order):
     except (ValueError, TypeError):
         return None
     cands = [(order_rank(order, dev), dev) for dev, info in ifaces.items()
-             if is_ethernet_like(dev, ports) and info.get("active") is not False
+             if is_ethernet_like(dev, ports, info) and info.get("active") is not False
              and _on_subnet(nas_ip, info)]
     return min(cands)[1] if cands else None
 
@@ -193,7 +300,7 @@ def choose(nas_ip, ifaces, ports, order, priority):
     if not nas_ip:
         if priority == "ethernet_only":
             wired = sorted((order_rank(order, d), d) for d, i in ifaces.items()
-                           if is_ethernet_like(d, ports) and i.get("active") is not False)
+                           if is_ethernet_like(d, ports, i) and i.get("active") is not False)
             return (wired[0][1], False) if wired else (None, True)
         return None, False
     wired = pick_wired(nas_ip, ifaces, ports, order)
@@ -205,15 +312,63 @@ def choose(nas_ip, ifaces, ports, order, priority):
     return None, priority == "ethernet_only"
 
 
+def speed_label(mbps):
+    """PURE. 2500 -> "2.5 GbE", 100 -> "100 Mb/s"; "" when unknown (None, the kernel's -1)."""
+    try:
+        mbps = int(mbps)
+    except (TypeError, ValueError):
+        return ""
+    if mbps <= 0:
+        return ""
+    if mbps >= 1000:
+        return "%g GbE" % (mbps / 1000.0)
+    return "%d Mb/s" % mbps
+
+
 def link_speed(media):
     """PURE. "autoselect (2500Base-T <full-duplex>)" -> "2.5 GbE"; "" when unknown."""
     m = re.search(r"(\d+)(G)?[Bb]ase", media or "")
     if not m:
         return ""
-    mbps = int(m.group(1)) * (1000 if m.group(2) else 1)
-    if mbps >= 1000:
-        return "%g GbE" % (mbps / 1000.0)
-    return "%d Mb/s" % mbps
+    return speed_label(int(m.group(1)) * (1000 if m.group(2) else 1))
+
+
+def parse_route_dev(text):
+    """PURE. The interface a route leaves by: macOS `route -n get` ("interface: en12") or
+    Linux `ip -j route get` ([{"dev": ...}]). None when neither says."""
+    text = text or ""
+    m = re.search(r"interface:\s*(\S+)", text)
+    if m:
+        return m.group(1)
+    try:
+        rows = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    for r in rows if isinstance(rows, list) else ():
+        if isinstance(r, dict) and r.get("dev"):
+            return str(r["dev"])
+    return None
+
+
+# ---- the questions, in each machine's dialect (PURE) -------------------------------------------
+# On Linux with no `ip` to be found there is nothing to ask: None, and the reader gets "".
+
+def build_ifaces_command(linux, ip_cli=None):
+    if not linux:
+        return [IFCONFIG]
+    return [ip_cli, "-j", "addr", "show"] if ip_cli else None
+
+
+def build_neigh_command(linux, ip, ip_cli=None):
+    if not linux:
+        return [ARP, "-n", ip]
+    return [ip_cli, "-j", "neigh", "show", ip] if ip_cli else None
+
+
+def build_route_command(linux, ip, ip_cli=None):
+    if not linux:
+        return [ROUTE, "-n", "get", ip]
+    return [ip_cli, "-j", "route", "get", ip] if ip_cli else None
 
 
 def net_signature(ifaces):
@@ -286,6 +441,39 @@ def _run(cmd):
         return ""
 
 
+def _linux():
+    return sys.platform.startswith("linux")
+
+
+def _ip_cli():
+    return next((c for c in IP_CLIS if os.path.exists(c)), None)
+
+
+def _ask(cmd):
+    return _run(cmd) if cmd else ""
+
+
+def _read_ifaces():
+    """This machine's IPv4 interfaces, in parse_ifconfig's shape, from the tools it has."""
+    if _under_test():
+        return {}
+    if _linux():
+        return linux_ifaces(parse_ip_addr(_ask(build_ifaces_command(True, _ip_cli()))),
+                            read_sys_net())
+    return parse_ifconfig(_ask(build_ifaces_command(False)))
+
+
+def _read_ports_order():
+    """({device: port name}, [(service name, device)]). Linux has no service order: ties between
+    two cables on the NAS's subnet go to the device name."""
+    if _under_test():
+        return {}, []
+    if _linux():
+        return linux_ports(read_sys_net()), []
+    return (parse_hardware_ports(_run([NETWORKSETUP, "-listallhardwareports"])),
+            parse_service_order(_run([NETWORKSETUP, "-listnetworkserviceorder"])))
+
+
 def priority_setting():
     """The NAS network setting, read at use time so a change applies within CACHE_SECS."""
     try:
@@ -301,7 +489,7 @@ def _ifaces_now():
     with _lock:
         if _ifc_cache["ifaces"] is not None and 0 <= now - _ifc_cache["at"] < 5:
             return _ifc_cache["ifaces"]
-    ifaces = parse_ifconfig(_run([IFCONFIG]))
+    ifaces = _read_ifaces()
     with _lock:
         _ifc_cache.update(at=now, ifaces=ifaces)
     return ifaces
@@ -323,7 +511,7 @@ def parse_own(ifaces):
     is exactly why the lan scan skips that family."""
     lan = None
     for dev, info in sorted((ifaces or {}).items()):
-        if (not isinstance(info, dict) or dev.startswith(_NOT_A_LINK)
+        if (not isinstance(info, dict) or dev.startswith(_NOT_A_LINK) or info.get("virtual")
                 or info.get("active") is not True or not info.get("inet")):
             continue
         try:
@@ -427,11 +615,10 @@ def detect(host, priority=None):
         hit = _cache.get(key)
         if hit and time.monotonic() - hit[0] < CACHE_SECS:
             return hit[1]
-    ifaces = parse_ifconfig(_run([IFCONFIG]))
+    ifaces = _read_ifaces()
     ip = nas_ipv4(host, net_signature(ifaces))
     fresh = last_was_fresh(host)
-    ports = parse_hardware_ports(_run([NETWORKSETUP, "-listallhardwareports"]))
-    order = parse_service_order(_run([NETWORKSETUP, "-listnetworkserviceorder"]))
+    ports, order = _read_ports_order()
     names = dict((dev, n) for n, dev in order)
     dev, unavailable = choose(ip, ifaces, ports, order, priority)
     if ip is None and priority == "ethernet_only":
@@ -441,8 +628,7 @@ def detect(host, priority=None):
             dev, unavailable = last, False
     bound = dev is not None
     if not dev and ip and not unavailable:
-        m = re.search(r"interface:\s*(\S+)", _run([ROUTE, "-n", "get", ip]))
-        dev = m.group(1) if m else None
+        dev = parse_route_dev(_ask(build_route_command(_linux(), ip, _ip_cli())))
     wifi = bool(dev) and is_wifi(dev, ports)
     wired = bound and not wifi
     kind = ("Wi-Fi" if wifi else "Ethernet" if wired
@@ -452,7 +638,8 @@ def detect(host, priority=None):
             "src": (ifaces.get(dev) or {}).get("inet") if bound else None,
             "priority": priority, "unavailable": unavailable,
             "name": names.get(dev) or ports.get(dev) or dev,
-            "speed": link_speed((ifaces.get(dev) or {}).get("media", "")) if dev else ""}
+            "speed": (link_speed((ifaces.get(dev) or {}).get("media", ""))
+                      or speed_label((ifaces.get(dev) or {}).get("mbps"))) if dev else ""}
     with _lock:
         _cache[key] = (time.monotonic(), link)
         if ip and wired:
@@ -554,6 +741,37 @@ def parse_arp(text, ip, iface=None):
     return out
 
 
+def parse_neigh(text, ip, iface=None):
+    """PURE. parse_arp's answer from Linux's `ip -j neigh show <ip>`. An entry the kernel marks
+    FAILED or INCOMPLETE is nobody answering, whatever address it still carries. A STALE one is
+    the last device that did answer, checked again by the kernel the moment it is used, and
+    counts: entries are dropped when a link goes down, so none follows the machine to another
+    network."""
+    try:
+        rows = json.loads(text or "")
+    except (TypeError, ValueError):
+        return set()
+    out = set()
+    for r in rows if isinstance(rows, list) else ():
+        if not isinstance(r, dict) or r.get("dst") != ip:
+            continue
+        if iface is not None and r.get("dev") != iface:
+            continue
+        states = r.get("state") or ()
+        if "FAILED" in states or "INCOMPLETE" in states:
+            continue
+        mac = str(r.get("lladdr") or "")
+        if re.match(r"^(?:[0-9a-fA-F]{1,2}:){5}[0-9a-fA-F]{1,2}$", mac):
+            out.add(":".join("%02x" % int(b, 16) for b in mac.split(":")))
+    return out
+
+
+def _neigh_macs(ip, iface=None):
+    if _linux():
+        return parse_neigh(_ask(build_neigh_command(True, ip, _ip_cli())), ip, iface)
+    return parse_arp(_ask(build_neigh_command(False, ip)), ip, iface)
+
+
 def _private_literal(host):
     try:
         ip = ipaddress.ip_address(host)
@@ -573,13 +791,13 @@ def _known_macs():
 
 
 def _arp_macs(ip, populate=True, iface=None):
-    macs = parse_arp(_run([ARP, "-n", ip]), ip, iface)
+    macs = _neigh_macs(ip, iface)
     if not macs and populate and not _under_test():
         try:                           # no entry yet: one SYN fills it, no login, no credentials
             socket.create_connection((ip, 21), timeout=1.0).close()
         except OSError:
             pass
-        macs = parse_arp(_run([ARP, "-n", ip]), ip, iface)
+        macs = _neigh_macs(ip, iface)
     return macs
 
 
