@@ -10,7 +10,8 @@ numpy and nothing else. This venv already carries Pillow on both machines, so th
 here, once per film, and the engine only has to blend bytes (engine/framepipe.py).
 
 Input (--spec): {"font": path, "size": px, "max_width": px, "min_size": px, "dir": folder,
-"items": [{"id", "text"}]}. Output (--out): {"schema", "results": [{"id", "pgm", "w", "h",
+"items": [{"id", "text", "size"?}]}. An item's own "size" wins over the spec's: a black screen
+carries its reason in one size and the sentence under it in a larger one (engine/captions.py). Output (--out): {"schema", "results": [{"id", "pgm", "w", "h",
 "size"}]}. Each .pgm is a binary greymap, one byte a pixel: how much of that pixel the glyphs
 cover (0 none, 255 all). COVERAGE, not a colour — what brightness a caption is drawn at depends
 on the film's transfer function, and that is the engine's to know.
@@ -94,7 +95,8 @@ def main(argv=None):
         if not text.strip():
             continue
         try:
-            w, h, data, used = draw(text, font_path, int(spec.get("size") or 54),
+            w, h, data, used = draw(text, font_path,
+                                    int(item.get("size") or spec.get("size") or 54),
                                     int(spec.get("max_width") or 0),
                                     int(spec.get("min_size") or 12))
         except Exception as e:  # noqa: BLE001 — a caption that cannot be drawn fails the job

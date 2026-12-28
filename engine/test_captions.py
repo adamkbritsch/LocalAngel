@@ -223,45 +223,177 @@ class LinesTests(unittest.TestCase):
         texts = {"a": "One", "b": "One", "c": "Two"}
         spec = captions.worker_spec(texts, "/f.ttf", (3840, 2160, 0, 0), "/d")
         self.assertEqual([i["text"] for i in spec["items"]], ["One", "Two"])
-        self.assertEqual(spec["size"], 54)
-        self.assertEqual(spec["max_width"], 3840 - 2 * 24)
+        self.assertEqual(spec["size"], captions.reason_size(2160))
+        self.assertEqual(spec["max_width"], int(3840 * captions.MAX_WIDTH_FRACTION))
         self.assertEqual(spec["font"], "/f.ttf")
-
 
     def test_text_that_is_not_a_caption_can_be_drawn_at_its_own_size(self):
         """The debug reel's cards (debugreel.make_cards): smaller than a caption so six lines
-        fit, and still no wider than the picture less its padding."""
+        fit, and still no wider than the picture allows."""
         usual = captions.worker_spec({"a": "x"}, "/f.ttf", (1920, 800, 0, 0), "/d")
         card = captions.worker_spec({"a": "x"}, "/f.ttf", (1920, 800, 0, 0), "/d", size=29)
-        self.assertEqual(usual["size"], captions.base_size(800))
+        self.assertEqual(usual["size"], captions.reason_size(800))
         self.assertEqual(card["size"], 29)
-        self.assertEqual(card["max_width"], 1920 - 2 * int(round(29 * captions.PAD_EM)))
+        self.assertEqual(card["max_width"], int(1920 * captions.MAX_WIDTH_FRACTION))
         self.assertEqual(captions.worker_spec({"a": "x"}, "/f.ttf", (1920, 800, 0, 0), "/d",
                                               size=None)["size"], usual["size"])
 
     def test_the_size_follows_the_picture_with_a_floor(self):
-        self.assertEqual(captions.base_size(2160), 54)
-        self.assertEqual(captions.base_size(1080), 27)
-        self.assertEqual(captions.base_size(240), captions.MIN_FONT)
+        self.assertEqual(captions.reason_size(1600), 64)
+        self.assertEqual(captions.summary_size(1600), 80)
+        self.assertEqual(captions.reason_size(2160), 86)
+        self.assertEqual(captions.reason_size(240), captions.MIN_FONT)
+        self.assertGreater(captions.summary_size(1080), captions.reason_size(1080))
+
+    def test_a_sentence_is_drawn_as_its_wrapped_lines_and_larger_than_a_reason(self):
+        texts = {"a": "Graphic violence — picture blacked out",
+                 "d0001": "A man is attacked in a lift and the driver fights back hard."}
+        sizes = captions.draw_list(texts, ["d0001"], (3840, 1600, 0, 280))
+        self.assertEqual(sizes["Graphic violence — picture blacked out"], 64)
+        rows = captions.wrap(texts["d0001"])
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertEqual(sizes[row], 80)
+        self.assertNotIn(texts["d0001"], sizes)          # never as one long line
+        spec = captions.worker_spec(texts, "/f.ttf", (3840, 1600, 0, 280), "/d", sizes=sizes)
+        self.assertEqual(sorted(i["text"] for i in spec["items"]), sorted(sizes))
+        self.assertEqual(dict((i["text"], i["size"]) for i in spec["items"]), sizes)
+
+    def test_half_a_sentence_is_not_shown(self):
+        texts = {"a": "Reason", "d1": "A man is attacked in a lift and the driver fights back."}
+        rows = captions.wrap(texts["d1"])
+        drawn = dict((r, 1) for r in rows[:1] + ["Reason"])
+        self.assertEqual(captions.shown(texts, drawn, ["d1"]), {"a": "Reason"})
+        drawn = dict((r, 1) for r in rows + ["Reason"])
+        self.assertEqual(captions.shown(texts, drawn, ["d1"]), texts)
+
+
+class ReadingTests(unittest.TestCase):
+    """User-dictated 2026-12-27: "the writing on black screens needs to be reformatted, they
+    need to be able to read it within the span of it appearing"."""
+
+    VIOLENCE = {"id": "a", "category": "violence", "label": "Graphic Violence",
+                "decision": "blackout", "shot_id": None}
+
+    def test_the_clock_is_fifteen_characters_a_second_after_half_a_second(self):
+        self.assertAlmostEqual(captions.read_seconds("x" * 30), 2.5)
+        self.assertEqual(captions.read_seconds(""), 0.0)
+        self.assertEqual(captions.read_seconds(0), 0.0)
+        self.assertEqual(captions.chars_for(2.5), 30)
+        self.assertEqual(captions.chars_for(0.2), 0)
+
+    def test_chars_for_and_read_seconds_agree(self):
+        for n in (10, 38, 52, 110):
+            self.assertGreaterEqual(captions.chars_for(captions.read_seconds(n) + 0.001), n)
+
+    def test_a_long_black_screen_carries_the_whole_line(self):
+        text, _s = captions.caption_for(self.VIOLENCE, seconds=8.0)
+        self.assertEqual(text, "Graphic violence — picture blacked out")
+
+    def test_a_short_one_carries_what_it_is_and_nothing_else(self):
+        text, _s = captions.caption_for(self.VIOLENCE, seconds=2.0)
+        self.assertEqual(text, "Graphic violence")
+        self.assertLessEqual(captions.read_seconds(text), 2.0)
+
+    def test_a_short_muted_one_still_says_the_sound_is_off_when_that_can_be_read(self):
+        m = dict(self.VIOLENCE, decision="blackout+mute")
+        self.assertEqual(captions.caption_for(m, seconds=9.0)[0],
+                         "Graphic violence — picture blacked out, sound muted")
+        self.assertEqual(captions.caption_for(m, seconds=3.0)[0], "Graphic violence, sound muted")
+        self.assertEqual(captions.caption_for(m, seconds=1.7)[0], "Graphic violence")
+
+    def test_a_written_caption_is_never_shortened(self):
+        m = dict(self.VIOLENCE, caption="Hank finds the letter and burns it in the sink")
+        self.assertEqual(captions.caption_for(m, seconds=1.0)[0], m["caption"])
+
+    def test_with_no_length_given_the_line_is_whole(self):
+        self.assertEqual(captions.caption_for(self.VIOLENCE)[0],
+                         "Graphic violence — picture blacked out")
+
+    def test_the_film_picks_the_form_from_each_black_screens_length(self):
+        tracks = [{"id": "a", "start_frame": 0, "end_frame": 48},
+                  {"id": "b", "start_frame": 100, "end_frame": 340}]
+        moments = [self.VIOLENCE, dict(self.VIOLENCE, id="b")]
+        got = captions.lines_for(tracks, moments, "24000/1001")
+        self.assertEqual(got, {"a": "Graphic violence",
+                               "b": "Graphic violence — picture blacked out"})
+        # Without a rate nothing is known about time, so nothing is shortened.
+        self.assertEqual(captions.lines_for(tracks, moments)["a"],
+                         "Graphic violence — picture blacked out")
+
+    def test_a_moment_in_two_stretches_has_one_line_for_both(self):
+        tracks = [{"id": "a", "start_frame": 0, "end_frame": 48},
+                  {"id": "a", "start_frame": 100, "end_frame": 340}]
+        got = captions.lines_for(tracks, [self.VIOLENCE], 24)
+        self.assertEqual(got, {"a": "Graphic violence — picture blacked out"})
+
+
+class WrapTests(unittest.TestCase):
+    def test_a_short_sentence_is_one_line(self):
+        self.assertEqual(captions.wrap("Two men talk in a car."), ["Two men talk in a car."])
+
+    def test_a_longer_one_is_two_even_lines(self):
+        rows = captions.wrap("A man lies injured in a hallway after a fight.")
+        self.assertEqual(len(rows), 2)
+        self.assertLessEqual(abs(len(rows[0]) - len(rows[1])), 6)
+        self.assertEqual(" ".join(rows), "A man lies injured in a hallway after a fight.")
+
+    def test_never_more_than_three_lines_and_no_word_is_lost(self):
+        text = ("A man with a hammer threatens another man in a dressing room while several "
+                "women watch from the mirrors and nobody moves at all.")
+        rows = captions.wrap(text)
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(" ".join(rows), text)
+
+    def test_a_sentence_at_the_summary_limit_fits_three_lines_of_about_forty(self):
+        text = " ".join(["word"] * 22)                   # 109 characters
+        rows = captions.wrap(text)
+        self.assertEqual(len(rows), 3)
+        self.assertLessEqual(max(len(r) for r in rows), 44)
+
+    def test_nothing_is_no_lines_and_spacing_is_tidied(self):
+        self.assertEqual(captions.wrap(""), [])
+        self.assertEqual(captions.wrap("  a   b  "), ["a b"])
+
+    def test_one_long_word_is_one_line(self):
+        self.assertEqual(captions.wrap("x" * 90), ["x" * 90])
 
 
 class PlacementTests(unittest.TestCase):
-    DRAWN = {"One": (1000, 70, 54), "Two": (500, 70, 54)}
+    SENTENCE = "A man is attacked in a lift and the driver fights back hard."
+    ROWS = captions.wrap(SENTENCE)                       # two lines
+    DRAWN = {"One": (1000, 80, 64), "Two": (500, 80, 64),
+             ROWS[0]: (900, 100, 80), ROWS[1]: (700, 100, 80)}
+    SCOPE = (3840, 1600, 0, 280)
 
-    def test_a_line_is_centred_across_the_top_of_the_picture(self):
+    def test_a_reason_is_centred_and_sits_just_above_the_middle(self):
         got = captions.layout(("a",), {"a": "One"}, self.DRAWN, (3840, 2160, 0, 0))
-        self.assertEqual(got, [("One", (3840 - 1000) // 2, 24)])
+        self.assertEqual(got, [("One", (3840 - 1000) // 2, int(round(2160 * 0.47)) - 80)])
 
     def test_on_a_letterboxed_film_it_sits_inside_the_image_not_the_bar(self):
-        got = captions.layout(("a",), {"a": "One"}, self.DRAWN, (3840, 1600, 0, 280))
-        self.assertEqual(got[0][2], 280 + int(round(40 * captions.PAD_EM)))
+        got = captions.layout(("a",), {"a": "One"}, self.DRAWN, self.SCOPE)
+        self.assertEqual(got[0][2], 280 + int(round(1600 * 0.47)) - 80)
 
     def test_two_filters_on_one_frame_stack_and_do_not_overprint(self):
         """Both used to be drawn at the same place, one on top of the other."""
         got = captions.layout(("a", "b"), {"a": "One", "b": "Two"}, self.DRAWN,
                               (3840, 2160, 0, 0))
         self.assertEqual([t for t, _x, _y in got], ["One", "Two"])
-        self.assertGreaterEqual(got[1][2], got[0][2] + 70)
+        self.assertGreaterEqual(got[1][2], got[0][2] + 80)
+
+    def test_the_sentence_flows_down_from_just_below_the_middle(self):
+        texts = {"a": "One", "d1": self.SENTENCE}
+        got = captions.layout(("a", "d1"), texts, self.DRAWN, self.SCOPE, notes=["d1"])
+        self.assertEqual([t for t, _x, _y in got], ["One"] + self.ROWS)
+        self.assertEqual(got[1][2], 280 + int(round(1600 * 0.53)))
+        self.assertGreaterEqual(got[2][2], got[1][2] + 100)
+        self.assertEqual(got[1][1], (3840 - 900) // 2)
+
+    def test_the_reason_does_not_move_when_a_sentence_arrives_under_it(self):
+        alone = captions.layout(("a",), {"a": "One"}, self.DRAWN, self.SCOPE)
+        both = captions.layout(("a", "d1"), {"a": "One", "d1": self.SENTENCE}, self.DRAWN,
+                               self.SCOPE, notes=["d1"])
+        self.assertEqual(alone[0], both[0])
 
     def test_the_same_sentence_twice_is_one_line(self):
         got = captions.layout(("a", "b"), {"a": "One", "b": "One"}, self.DRAWN,
@@ -272,15 +404,94 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(captions.layout(("a",), {"a": "Three"}, self.DRAWN,
                                          (3840, 2160, 0, 0)), [])
 
+    def test_a_sentence_missing_one_of_its_lines_is_left_out_whole(self):
+        drawn = dict(self.DRAWN)
+        del drawn[self.ROWS[1]]
+        got = captions.layout(("a", "d1"), {"a": "One", "d1": self.SENTENCE}, drawn,
+                              self.SCOPE, notes=["d1"])
+        self.assertEqual([t for t, _x, _y in got], ["One"])
+
     def test_a_line_wider_than_the_picture_starts_at_its_edge(self):
         got = captions.layout(("a",), {"a": "One"}, {"One": (5000, 70, 14)}, (3840, 2160, 0, 0))
         self.assertEqual(got[0][1], 0)
 
-    def test_the_digest_moves_with_the_words_and_the_brightness(self):
+    def test_the_digest_moves_with_the_words_the_brightness_and_the_format(self):
         a = captions.digest({"a": "One"}, 573)
         self.assertEqual(a, captions.digest({"a": "One"}, 573))
         self.assertNotEqual(a, captions.digest({"a": "Two"}, 573))
         self.assertNotEqual(a, captions.digest({"a": "One"}, 940))
+        was = captions.FORMAT
+        try:
+            captions.FORMAT = was + 1
+            self.assertNotEqual(a, captions.digest({"a": "One"}, 573))
+        finally:
+            captions.FORMAT = was
+
+
+class GateTests(unittest.TestCase):
+    """THE WRITING MUST NEVER SIT ON A PIXEL THE GATE READS. maskqc reads one sample at the
+    middle of every black screen and four at its inner corners and expects black; a glyph there
+    fails a correct film. This holds the layout to the gate's OWN points, so moving either one
+    without the other fails here and not an hour into a render."""
+
+    def _rows(self, active, reasons, sentence_lines):
+        aw, ah = active[0], active[1]
+        rs, ss = captions.reason_size(ah), captions.summary_size(ah)
+        # A drawn line is as tall as its font's ascent + descent: about 1.25 em, taken as 1.4.
+        drawn, texts, ids = {}, {}, []
+        for i in range(reasons):
+            t = "reason %d" % i
+            texts["m%d" % i] = t
+            ids.append("m%d" % i)
+            drawn[t] = (int(aw * 0.5), int(rs * 1.4), rs)
+        sentence = " ".join("line%d" % i + "x" * 30 for i in range(sentence_lines))
+        if sentence_lines:
+            texts["d1"] = sentence
+            ids.append("d1")
+            for row in captions.wrap(sentence):
+                drawn[row] = (int(aw * 0.6), int(ss * 1.4), ss)
+        placed = captions.layout(tuple(ids), texts, drawn, active, notes=["d1"])
+        return [(y, y + drawn[t][1]) for t, _x, y in placed], placed
+
+    def test_no_line_can_cover_a_point_the_pixel_gate_reads(self):
+        import maskqc
+        for active in ((3840, 1600, 0, 280), (3840, 2160, 0, 0), (2880, 2160, 480, 0),
+                       (1920, 800, 0, 140), (1920, 1080, 0, 0)):
+            aw, ah, ax, ay = active
+            probes = [maskqc.point_to_pixels(p, active, ax * 2 + aw, ay * 2 + ah)
+                      for _role, p in maskqc.interior_points((0.0, 0.0, 1.0, 1.0))]
+            self.assertEqual(len(probes), 5)
+            for reasons in (1, 2, 3, 6):
+                for lines in (0, 1, 2, 3):
+                    rows, placed = self._rows(active, reasons, lines)
+                    self.assertTrue(placed)
+                    margin = int(ah * 0.01)
+                    for top, bottom in rows:
+                        for _px, py in probes:
+                            self.assertFalse(
+                                top - margin <= py <= bottom + margin,
+                                "a line at rows %d-%d covers the gate's sample at row %d on %r"
+                                % (top, bottom, py, (active,)))
+
+    def test_the_middle_band_and_the_corner_rows_are_what_the_layout_keeps_clear(self):
+        import maskqc
+        ys = sorted(set(p[1] for _r, p in maskqc.interior_points((0.0, 0.0, 1.0, 1.0))))
+        self.assertEqual(ys, [0.2, 0.5, 0.8])
+        self.assertLess(captions.REASON_BOTTOM, 0.5)
+        self.assertGreater(captions.SUMMARY_TOP, 0.5)
+        self.assertGreater(captions.CLEAR_TOP, 0.2)
+        self.assertLess(captions.CLEAR_BOTTOM, 0.8)
+
+    def test_three_reasons_and_a_three_line_sentence_all_fit(self):
+        rows, placed = self._rows((3840, 1600, 0, 280), 3, 3)
+        self.assertEqual(len(placed), 6)
+
+    def test_what_will_not_fit_is_left_out_not_pushed_onto_a_sample(self):
+        rows, placed = self._rows((3840, 1600, 0, 280), 6, 0)
+        self.assertLess(len(placed), 6)
+        self.assertGreaterEqual(len(placed), 3)
+        # The LATEST filters are the ones kept: they are nearest the middle.
+        self.assertEqual(placed[-1][0], "reason 5")
 
 
 if __name__ == "__main__":

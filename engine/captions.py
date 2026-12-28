@@ -45,11 +45,42 @@ FALLBACK_FONTS = ("/System/Library/Fonts/Helvetica.ttc",
                   "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Regular.ttf",
                   "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf")
 
-# Of the frame height. At 2160 this is 54 px — readable from a sofa without dominating a small box.
-FONT_FRACTION = 0.025
 MIN_FONT = 20
-# Inset from the box's top-left, in multiples of the font size.
-PAD_EM = 0.45
+
+# WRITING MUST BE READABLE IN THE TIME IT IS ON SCREEN (user-dictated 2026-12-27: "the writing on
+# black screens needs to be reformatted, they need to be able to read it within the span of it
+# appearing"). A reader gets 15 characters a second, the slow end of what subtitle guides allow
+# (BBC about 15, Netflix 17 for children and 20 for adults), after half a second to find the
+# line. Everything that decides how much a black screen says is worked out from these two: which
+# form of the reason a short black screen carries (caption_for), how many words the model is
+# asked for and how long its sentence stays up (describe.py).
+READ_CPS = 15.0
+READ_FIND_S = 0.5
+
+
+MUTED_TAIL = ", sound muted"
+
+
+def read_seconds(line):
+    """PURE. How long a line (or a line of that many characters) must stay up to be read."""
+    n = len(line) if isinstance(line, str) else int(line or 0)
+    return READ_FIND_S + n / READ_CPS if n > 0 else 0.0
+
+
+def chars_for(seconds):
+    """PURE. The longest line that can be read in `seconds`."""
+    return max(0, int((float(seconds or 0) - READ_FIND_S) * READ_CPS))
+
+
+def _fps(rate):
+    """PURE. Frames a second from "24000/1001" or a number; 0 when it cannot be read."""
+    try:
+        if isinstance(rate, str) and "/" in rate:
+            num, den = rate.split("/", 1)
+            return float(num) / float(den)
+        return float(rate)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return 0.0
 
 # What each category is called in a caption. Plain words, not label names: a viewer is not reading
 # FEMALE_BREAST_EXPOSED.
@@ -132,10 +163,15 @@ def subject_of(moment):
         or label_phrase(labels) or CATEGORY_WORDS.get(category, category or "content")
 
 
-def describe(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1, character=None):
+def describe(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1, character=None,
+             brief=False):
     """PURE. What is under the box and what was muted, composed from the evidence on the map.
 
     Never claims more than the evidence supports, and never prints a muted word.
+
+    `brief` is the form for a black screen too short to read the whole line in (caption_for):
+    what it is, and that the sound is off when it is. That the picture is black needs no words
+    on a black screen.
 
     `character` is the person under THIS box, identified by matching the face attached to it against
     the film's Plex cast. It leads the caption when known, because "Lucy Whitmore — bare chest
@@ -160,7 +196,9 @@ def describe(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1, char
     if people:
         subject = "%s, %s" % (people, subject)
 
-    if decision == "blackout":
+    if brief:
+        line = subject + MUTED_TAIL if decision == "blackout+mute" else subject
+    elif decision == "blackout":
         line = "%s — picture blacked out" % subject
     elif decision == "blackout+mute":
         line = "%s — picture blacked out, sound muted" % subject
@@ -194,13 +232,25 @@ mechanical = describe
 
 
 def caption_for(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1,
-                character=None):
-    """PURE. (text, source). `source` is "written" or "composed", so the UI can show which."""
+                character=None, seconds=None):
+    """PURE. (text, source). `source` is "written" or "composed", so the UI can show which.
+
+    `seconds` is how long the black screen lasts. A composed line that cannot be read in that
+    time gives way to its brief form (read_seconds): "Graphic violence — picture blacked out"
+    needs three seconds, "Graphic violence" a second and a half."""
     written = (moment.get("caption") or "").strip()
     if written:
         return written, "written"
     character = character or moment.get("character")
-    return describe(moment, muted_seconds, muted_events, peers_in_shot, character), "composed"
+    full = describe(moment, muted_seconds, muted_events, peers_in_shot, character)
+    if seconds is None or read_seconds(full) <= float(seconds):
+        return full, "composed"
+    brief = describe(moment, muted_seconds, muted_events, peers_in_shot, character, brief=True)
+    if read_seconds(brief) > float(seconds) and brief.endswith(MUTED_TAIL):
+        # A second and a half of black: what it is, and nothing else. The sound being off is
+        # heard; a line that cannot be read tells nobody anything.
+        return brief[:-len(MUTED_TAIL)], "composed"
+    return brief, "composed"
 
 
 def peers_in_shot(moment, moments):
@@ -215,70 +265,215 @@ def peers_in_shot(moment, moments):
                       if m.get("shot_id") == shot and m.get("category") != "language"))
 
 
+# FORMAT 2 (2026-12-27, the same user rule). On a black screen there is nothing else to look at,
+# so the writing sits where the eyes already are, the middle, in type that reads from a sofa at
+# a glance:
+#   - the REASON, just above the middle;
+#   - under it, larger, the sentence that says what is going on, in lines short enough to take
+#     in at once (subtitle practice: about 40 characters a line, three lines at most).
+# Until then each was one 2.5% line across the very top of the picture, a sentence running the
+# whole width.
+#
+# The two are anchored and never move: reasons stack UP from REASON_BOTTOM, the sentence flows
+# DOWN from SUMMARY_TOP. A reason does not jump when a sentence arrives under it or changes
+# length. The rows between the anchors stay empty ON PURPOSE, and nothing is placed outside
+# CLEAR_TOP..CLEAR_BOTTOM: the pixel gate reads one sample at the exact middle of every black
+# screen and four at 20% and 80% of it (maskqc.interior_points), and a glyph there would fail a
+# correct film. test_captions holds this layout to that gate's own points.
+FORMAT = 2
+REASON_FRACTION = 0.04       # of the picture's height: 64 px on a 1600-line scope picture
+SUMMARY_FRACTION = 0.05      # 80 px there
+REASON_BOTTOM = 0.47         # of the picture's height
+SUMMARY_TOP = 0.53
+CLEAR_TOP, CLEAR_BOTTOM = 0.225, 0.775
+WRAP_CHARS = 38
+MAX_SUMMARY_LINES = 3
+# No line is wider than this much of the picture: it is drawn smaller first (the worker).
+MAX_WIDTH_FRACTION = 0.86
 # Between two stacked lines, in multiples of the font size.
 LINE_GAP_EM = 0.25
+SUMMARY_GAP_EM = 0.15
 # A line wider than the picture is drawn smaller, but never smaller than this: below it nobody
 # can read it from a sofa and the frame may as well clip it.
 MIN_FIT_FONT = 14
 
 
-def base_size(frame_height):
-    """PURE. Readable from a sofa: 54 px on a 2160-line picture."""
-    return max(MIN_FONT, int(round(int(frame_height) * FONT_FRACTION)))
+def reason_size(frame_height):
+    """PURE. The reason line's type size: 64 px on a 1600-line picture, 86 on 2160."""
+    return max(MIN_FONT, int(round(int(frame_height) * REASON_FRACTION)))
 
 
-def lines_for(tracks, moments):
-    """PURE. {moment id: caption text} for every black screen that has something to say."""
+def summary_size(frame_height):
+    """PURE. The sentence's type size: 80 px on a 1600-line picture, 108 on 2160."""
+    return max(MIN_FONT, int(round(int(frame_height) * SUMMARY_FRACTION)))
+
+
+# The name the size had while there was one size.
+base_size = reason_size
+
+
+def wrap(text, width=WRAP_CHARS, most=MAX_SUMMARY_LINES):
+    """PURE. `text` as the lines it is shown in: as few as hold it at about `width` characters
+    each, never more than `most`, and broken so the lines are as even as they can be (one long
+    line and an orphaned word reads slower than two even ones)."""
+    words = (text or "").split()
+    if not words:
+        return []
+    flat = " ".join(words)
+    k = min(int(most), max(1, -(-len(flat) // int(width))), len(words))
+    if k <= 1:
+        return [flat]
+
+    def rows(cuts):
+        edges = [0] + list(cuts) + [len(words)]
+        return [" ".join(words[a:b]) for a, b in zip(edges, edges[1:])]
+
+    def cost(lines):
+        longest = max(len(ln) for ln in lines)
+        return (longest, sum((longest - len(ln)) ** 2 for ln in lines))
+
+    best = None
+    n = len(words)
+    if k == 2:
+        candidates = ((i,) for i in range(1, n))
+    else:
+        candidates = ((i, j) for i in range(1, n - 1) for j in range(i + 1, n))
+    for cuts in candidates:
+        lines = rows(cuts)
+        c = cost(lines)
+        if best is None or c < best[0]:
+            best = (c, lines)
+    return best[1] if best else [flat]
+
+
+def lines_for(tracks, moments, rate=None):
+    """PURE. {moment id: caption text} for every black screen that has something to say.
+    With `rate`, a black screen too short to read its whole line in carries the brief one
+    (caption_for)."""
     by_id = dict((m.get("id"), m) for m in moments or [] if m.get("id"))
-    out = {}
+    fps = _fps(rate) if rate else 0.0
+    out, held = {}, {}
     for t in tracks or []:
         mom = by_id.get(t.get("id") or t.get("moment"))
         if not mom:
             continue
+        seconds = None
+        if fps > 0 and t.get("start_frame") is not None and t.get("end_frame") is not None:
+            seconds = (int(t["end_frame"]) - int(t["start_frame"])) / fps
+            # A moment in two stretches is one line: the form its longest stretch can show.
+            seconds = held[mom["id"]] = max(seconds, held.get(mom["id"], 0.0))
         text, _src = caption_for(mom, 0.0, None, peers_in_shot(mom, moments or []),
-                                 mom.get("character"))
+                                 mom.get("character"), seconds=seconds)
         if text and text.strip():
             out[mom["id"]] = text.strip()
     return out
 
 
-def worker_spec(texts, font, active, out_dir, size=None):
+def draw_list(texts, notes, active):
+    """PURE. {string: size in px}: every distinct string a film's black screens show, at the
+    size it is shown. A reason is one string; a sentence (`notes` are the ids that are
+    sentences) is its wrapped lines."""
+    ah = int(active[1])
+    notes = set(notes or ())
+    out = {}
+    for i in sorted(texts or {}, key=str):
+        if i not in notes and texts[i]:
+            out[texts[i]] = reason_size(ah)
+    for i in sorted(texts or {}, key=str):
+        if i in notes:
+            for row in wrap(texts[i]):
+                out[row] = summary_size(ah)
+    return out
+
+
+def shown(texts, drawn, notes=()):
+    """PURE. {id: text} for the lines that can be shown whole: a reason that was drawn, a
+    sentence EVERY line of which was. Half a sentence is not shown."""
+    notes = set(notes or ())
+    out = {}
+    for i, t in (texts or {}).items():
+        if not t:
+            continue
+        rows = wrap(t) if i in notes else [t]
+        if rows and all(r in (drawn or {}) for r in rows):
+            out[i] = t
+    return out
+
+
+def worker_spec(texts, font, active, out_dir, size=None, sizes=None):
     """PURE. What the caption worker is asked to draw: each DISTINCT line once (a film says
-    "Graphic violence — picture blacked out" forty times and needs it drawn once), at the size
-    for this picture, no wider than the picture less its padding. `active` is (w, h, x, y).
-    `size` overrides the caption size for text that is not a caption (the debug reel's cards)."""
-    size = int(size) if size else base_size(active[1])
-    pad = int(round(size * PAD_EM))
-    distinct = sorted(set(t for t in (texts or {}).values() if t))
-    return {"font": font, "size": size, "min_size": MIN_FIT_FONT,
-            "max_width": max(1, int(active[0]) - 2 * pad), "dir": out_dir,
-            "items": [{"id": "line%04d" % i, "text": t} for i, t in enumerate(distinct)]}
+    "Graphic violence — picture blacked out" forty times and needs it drawn once), no wider
+    than MAX_WIDTH_FRACTION of the picture. `active` is (w, h, x, y).
+
+    `sizes` is {string: px} (draw_list): each string at its own size. Without it every text is
+    drawn at `size`, or at the reason's size for this picture (the debug reel's cards, the
+    setup check)."""
+    base = int(size) if size else reason_size(active[1])
+    if sizes is not None:
+        items = [{"id": "line%04d" % i, "text": t, "size": int(sizes[t])}
+                 for i, t in enumerate(sorted(t for t in sizes if t))]
+    else:
+        distinct = sorted(set(t for t in (texts or {}).values() if t))
+        items = [{"id": "line%04d" % i, "text": t} for i, t in enumerate(distinct)]
+    return {"font": font, "size": base, "min_size": MIN_FIT_FONT,
+            "max_width": max(1, int(int(active[0]) * MAX_WIDTH_FRACTION)), "dir": out_dir,
+            "items": items}
 
 
-def layout(ids, texts, drawn, active):
-    """PURE. [(text, x, y)] for the lines on one frame: centred across the top of the PICTURE
-    (the active area, so the text sits inside the image on a letterboxed film), stacked in the
-    order the filters began, one line per distinct sentence.
+def layout(ids, texts, drawn, active, notes=()):
+    """PURE. [(string, x, y)] for the writing on one frame, inside the PICTURE (the active
+    area, so it sits in the image on a letterboxed film), every line centred across it.
 
-    `drawn` is {text: (w, h, size)} from the worker. A line it did not draw is left out."""
+    Reasons, in the order the filters began, stack upward from REASON_BOTTOM with the earliest
+    on top. The sentence (an id in `notes`) flows down from SUMMARY_TOP in its wrapped lines,
+    all of them or none. `drawn` is {string: (w, h, size)} from the worker; what it did not draw
+    is left out, and so is anything that would leave CLEAR_TOP..CLEAR_BOTTOM."""
     aw, ah, ax, ay = [int(v) for v in active]
-    size = base_size(ah)
-    y = ay + int(round(size * PAD_EM))
-    out, seen = [], set()
+    notes = set(notes or ())
+    drawn = drawn or {}
+    reasons, said, seen = [], [], set()
     for i in ids or ():
         text = (texts or {}).get(i)
-        if not text or text in seen or text not in (drawn or {}):
+        if not text or text in seen:
             continue
         seen.add(text)
+        if i in notes:
+            rows = wrap(text)
+            if rows and all(r in drawn for r in rows):
+                said.extend(rows)
+        elif text in drawn:
+            reasons.append(text)
+
+    def centred(w):
+        return ax + max(0, (aw - int(w)) // 2)
+
+    out, above = [], []
+    y = ay + int(round(ah * REASON_BOTTOM))
+    for text in reversed(reasons):
         w, h, used = drawn[text]
-        out.append((text, ax + max(0, (aw - int(w)) // 2), y))
-        y += int(h) + int(round(int(used or size) * LINE_GAP_EM))
-    return out
+        y -= int(h)
+        if y < ay + ah * CLEAR_TOP:
+            break
+        above.append((text, centred(w), y))
+        y -= int(round(int(used or reason_size(ah)) * LINE_GAP_EM))
+    out.extend(reversed(above))
+
+    below = []
+    y = ay + int(round(ah * SUMMARY_TOP))
+    for text in said:
+        w, h, used = drawn[text]
+        below.append((text, centred(w), y))
+        y += int(h)
+        if y > ay + ah * CLEAR_BOTTOM:
+            below = []                               # all of the sentence, or none of it
+            break
+        y += int(round(int(used or summary_size(ah)) * SUMMARY_GAP_EM))
+    return out + below
 
 
 def digest(texts, level):
     """PURE. What the caption pixels depend on, for the segment cache's identity: a reworded
-    caption or a different brightness is a different picture."""
+    caption, a different brightness or a different FORMAT is a different picture."""
     import hashlib
     blob = "\n".join("%s|%s" % (k, v) for k, v in sorted((texts or {}).items()))
-    return hashlib.sha256(("%d\n%s" % (int(level), blob)).encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(("f%d\n%d\n%s" % (FORMAT, int(level), blob)).encode("utf-8")).hexdigest()[:16]

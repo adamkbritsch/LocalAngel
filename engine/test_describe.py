@@ -63,6 +63,17 @@ class PieceTests(unittest.TestCase):
         for lo, hi in got:
             self.assertLessEqual(hi - lo, int(describe.MAX_SECONDS * 24))
 
+    def test_the_first_span_is_long_enough_for_the_reason_and_a_sentence(self):
+        """The reason is new where a black stretch begins and is read first, so the first
+        span takes in the shots after it until it lasts OPEN_SECONDS."""
+        shots = [[0, 100], [100, 200], [200, 440], [440, 680]]  # 4.2 s, 4.2 s, 10 s, 10 s
+        got = describe.pieces(0, 680, shots, RATE)
+        self.assertEqual(got, [(0, 200), (200, 440), (440, 680)])
+        self.assertGreaterEqual((got[0][1] - got[0][0]) / 24.0, describe.OPEN_SECONDS)
+
+    def test_a_stretch_shorter_than_an_opening_is_one_span(self):
+        self.assertEqual(describe.pieces(0, 150, [[0, 100], [100, 150]], RATE), [(0, 150)])
+
     def test_every_frame_of_the_stretch_is_in_exactly_one_piece(self):
         shots = [[k, k + 37] for k in range(0, 2000, 37)]
         got = describe.pieces(113, 1877, shots, RATE)
@@ -108,6 +119,41 @@ class PlanTests(unittest.TestCase):
     def test_a_stretch_too_short_to_read_gets_no_line(self):
         t = [track("m1", 0, 48)]                                # two seconds
         self.assertEqual(describe.plan(t, [moment("m1", "Sex", "sexual")], [], RATE), [])
+        # Five seconds: the reason takes three of them, and nothing worth saying fits in two.
+        t = [track("m1", 0, 120)]
+        self.assertEqual(describe.plan(t, [moment("m1", "Sex", "sexual")], [], RATE), [])
+        t = [track("m1", 0, 144)]                               # six
+        self.assertEqual(len(describe.plan(t, [moment("m1", "Sex", "sexual")], [], RATE)), 1)
+
+    def test_the_opening_span_knows_how_much_reason_is_read_before_it(self):
+        t = [track("m1", 0, 720)]
+        got = describe.plan(t, [moment("m1", "Graphic Violence")],
+                            [[0, 240], [240, 480], [480, 720]], RATE)
+        self.assertEqual([s["lead"] for s in got],
+                         [len("Graphic violence — picture blacked out"), 0, 0])
+
+    def test_a_span_asks_for_as_many_words_as_its_time_can_be_read_in(self):
+        t = [track("m1", 0, 504)]
+        got = describe.plan(t, [moment("m1", "Graphic Violence")],
+                            [[0, 168], [168, 336], [336, 504]], RATE)
+        # 7 s each. The first loses three seconds to the reason; the others have all seven.
+        self.assertEqual(got[0]["words"], describe.words_for(7.0, 38))
+        self.assertEqual(got[0]["words"], 8)
+        self.assertEqual(got[1]["words"], describe.MAX_WORDS)
+
+    def test_words_for(self):
+        self.assertEqual(describe.words_for(12.0), describe.MAX_WORDS)
+        self.assertEqual(describe.words_for(4.0), 8)            # 52 characters
+        self.assertEqual(describe.words_for(7.0, 38), 8)        # 4 s left after the reason
+        self.assertEqual(describe.words_for(1.0), describe.MIN_ASK_WORDS)
+        self.assertEqual(describe.words_for(5.5, 51), describe.MIN_ASK_WORDS)
+
+    def test_two_filters_at_once_are_both_read_first(self):
+        t = [track("m1", 0, 480), track("m2", 0, 480)]
+        ms = [moment("m1", "Graphic Violence"), moment("m2", "Sex", "sexual")]
+        lines = describe.captions.lines_for(t, ms, RATE)
+        self.assertEqual(describe.lead_chars(0, t, lines), sum(len(v) for v in lines.values()))
+        self.assertEqual(describe.lead_chars(480, t, lines), 0)
 
     def test_each_span_carries_its_frames_and_reason(self):
         t = [track("m1", 0, 240)]
@@ -149,6 +195,18 @@ class QuestionTests(unittest.TestCase):
     def test_two_reasons_are_both_named(self):
         q = describe.question(["nudity", "graphic violence"], 1)
         self.assertIn("nudity and graphic violence", q)
+
+    def test_a_short_span_asks_for_fewer_words(self):
+        q = describe.question(["graphic violence"], 3, words=8)
+        self.assertIn("at most 8 words", q)
+        self.assertNotIn("at most %d words" % describe.MAX_WORDS, q)
+        self.assertIn("at most %d words" % describe.MAX_WORDS,
+                      describe.question([], 1, words=99))
+
+    def test_a_different_length_is_a_different_question_and_a_different_answer(self):
+        a = {"frames": [1, 2, 3], "reasons": ["graphic violence"], "words": 8}
+        self.assertNotEqual(describe.answer_key(a), describe.answer_key(dict(a, words=16)))
+        self.assertEqual(describe.answer_key(a), describe.answer_key(dict(a)))
 
     def test_it_asks_for_the_plot_in_a_sentence_a_line_can_hold(self):
         q = describe.question([], 1)
@@ -364,6 +422,109 @@ class NoteTests(unittest.TestCase):
         got, dropped = describe.notes(sp, answers)
         self.assertEqual(len(got), 2)
         self.assertEqual(dropped, {"not described": 1})
+
+    # --- readable in the time it is up (user-dictated 2026-12-27) ---
+
+    def timed(self, seconds, lead=0, starts=0):
+        """Spans back to back, each `seconds[i]` long; the first carries `lead`."""
+        out, at = [], starts
+        for i, sec in enumerate(seconds):
+            n = int(round(sec * 24))
+            out.append({"id": "d%04d" % (i + 1), "start_frame": at, "end_frame": at + n,
+                        "frames": [at + 1, at + 2, at + 3], "reasons": ["graphic violence"],
+                        "lead": lead if i == 0 else 0, "words": 16})
+            at += n
+        return out
+
+    def say(self, spans, *lines):
+        return dict((describe.answer_key(s), t) for s, t in zip(spans, lines) if t)
+
+    def test_every_note_can_be_read_in_its_time(self):
+        import captions
+        sp = self.timed([7, 4, 5, 12, 4, 9], lead=38)
+        lines = ["A man is attacked in a lift and the driver fights back, kicking him down.",
+                 "The driver walks out and a woman watches the doors close on him slowly.",
+                 "Two men talk.",
+                 "A man with a hammer threatens another man in a room full of mirrors, twice.",
+                 "A woman waits in a car outside while the engine runs and nobody comes out.",
+                 "He drives away."]
+        got, _dropped = describe.notes(sp, self.say(sp, *lines), rate=RATE)
+        self.assertTrue(got)
+        for n in got:
+            up = (n["end_frame"] - n["start_frame"]) / 24.0
+            lead = 38 if n["start_frame"] == 0 else 0
+            self.assertLessEqual(captions.read_seconds(n["text"]) + captions.read_seconds(lead),
+                                 up + 1e-6, n)
+
+    def test_a_sentence_that_fits_is_left_alone(self):
+        sp = self.timed([10])
+        got, dropped = describe.notes(sp, self.say(sp, "Two men are fighting in a kitchen."),
+                                      rate=RATE)
+        self.assertEqual(got[0]["text"], "Two men are fighting in a kitchen.")
+        self.assertEqual(dropped, {})
+
+    def test_one_too_long_for_its_span_is_cut_at_a_clause(self):
+        long_ = "A man is attacked in a lift, and the driver fights back with his boots."
+        sp = self.timed([4.5])                                  # 60 characters
+        got, _d = describe.notes(sp, self.say(sp, long_), rate=RATE)
+        self.assertEqual(got[0]["text"], "A man is attacked in a lift, and the driver fights back.")
+        sp = self.timed([3.0])                                  # 37
+        got, _d = describe.notes(sp, self.say(sp, long_), rate=RATE)
+        self.assertEqual(got[0]["text"], "A man is attacked in a lift.")
+
+    def test_the_reason_above_an_opening_sentence_is_read_first(self):
+        text = "Two men are fighting in a kitchen and one falls."       # 48 characters: 3.7 s
+        alone = self.timed([4.0])
+        self.assertEqual(describe.notes(alone, self.say(alone, text), rate=RATE)[0][0]["text"],
+                         text)
+        opening = self.timed([4.0], lead=38)                    # 3 s of it go to the reason
+        got, dropped = describe.notes(opening, self.say(opening, text), rate=RATE)
+        self.assertEqual(got, [])
+        self.assertEqual(dropped, {"no time to read": 1})
+
+    def test_one_that_cannot_be_cut_takes_the_time_of_the_span_after_it(self):
+        # Four seconds, three of them the reason's: seven characters of room, and no sentence
+        # is seven characters. With the six seconds after it, it can be read whole.
+        sp = self.timed([4, 6], lead=38)
+        long_ = "A man with a hammer threatens another man in a room full of mirrors"
+        got, dropped = describe.notes(sp, self.say(sp, long_ + ".", "Somebody leaves the room."),
+                                      rate=RATE)
+        self.assertEqual([(n["start_frame"], n["end_frame"]) for n in got], [(0, 240)])
+        self.assertEqual(got[0]["text"], long_ + ".")
+        self.assertEqual(dropped, {"gave its time to the line before": 1})
+
+    def test_it_never_takes_time_from_another_black_stretch(self):
+        a = self.timed([2.0])
+        b = self.timed([10.0], starts=1000)
+        long_ = "A man with a hammer threatens another man in a room full of mirrors."
+        got, dropped = describe.notes(a + [dict(b[0], id="d0002")],
+                                      self.say(a + b, long_, "Somebody leaves the room."),
+                                      rate=RATE)
+        self.assertEqual([n["text"] for n in got], ["Somebody leaves the room."])
+        self.assertEqual(dropped, {"no time to read": 1})
+
+    def test_no_sentence_stays_up_past_the_longest_hold(self):
+        sp = self.timed([3, 12, 12])
+        long_ = " ".join(["word"] * 22) + "."                   # 110 characters: 7.8 s
+        got, _d = describe.notes(sp, self.say(sp, long_, None, None), rate=RATE)
+        for n in got:
+            self.assertLessEqual((n["end_frame"] - n["start_frame"]) / 24.0,
+                                 describe.MAX_HOLD_SECONDS)
+
+    def test_without_a_rate_nothing_is_timed(self):
+        sp = self.timed([2.0])
+        long_ = "A man with a hammer threatens another man in a room full of mirrors."
+        self.assertEqual(describe.notes(sp, self.say(sp, long_))[0][0]["text"], long_)
+
+    def test_fitted(self):
+        self.assertEqual(describe.fitted("Two men talk.", 40), "Two men talk.")
+        self.assertEqual(describe.fitted("A man is attacked in a lift, and the driver runs.", 30),
+                         "A man is attacked in a lift.")
+        self.assertIsNone(describe.fitted("A man is attacked in a lift.", 10))
+        got = describe.fitted("A man with a hammer threatens another man in a room.", 34)
+        self.assertTrue(got.endswith("."))
+        self.assertLessEqual(len(got), 34)
+        self.assertNotIn(got.rstrip(".").split()[-1], describe.DANGLING)
 
     def test_the_digest_moves_with_the_words_and_with_the_frames(self):
         a = [{"start_frame": 0, "end_frame": 10, "text": "A."}]

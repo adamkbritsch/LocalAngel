@@ -117,7 +117,8 @@ end when it had none.
 A black screen's first line is its reason (user-dictated 2026-09-23). Under it, one sentence
 says what is happening, and changes through a long scene (user, 2026-12-27: "add a recognition
 ai that puts text on the black frames explaining what's going on"). Black stretches are cut at
-shot changes into spans of 4 to 12 s; three frames a span come from the scan's `proxy.mp4`; the
+shot changes into spans of 4 to 12 s (the first at least 7: the reason is read first there);
+three frames a span come from the scan's `proxy.mp4`; the
 worker (`worker/lib/run_describe.py`) asks the model, naming the reason; the engine screens the
 answer (`describe.clean`) and hands it to `framepipe.cover_runs` as a note, which can change
 what a black frame says and can never uncover one. **Never a gate:** no model, no proxy or a
@@ -151,6 +152,34 @@ dropped sentence leaves the reason alone and a line in the report.
   feed the model the dialogue: it quotes the lines back, swearwords included.
 - Its processor needs `torchvision` in the worker venv, installed pinned to the torch already
   there.
+
+## The writing on a black screen can be read in the time it is up (engine/captions.py)
+
+User-dictated 2026-12-27: "the writing on black screens needs to be reformatted, they need to
+be able to read it within the span of it appearing". Until then both lines ran across the very
+top of the picture at 2.5% of its height, and nothing tied a line's length to its time.
+
+- **Where and how big.** The writing sits in the middle of the picture, centred: the reason at
+  4% of the picture's height just above the middle, the sentence at 5% just below it, wrapped
+  into at most three lines of about 38 characters (`captions.wrap`). Both are anchored, so the
+  reason does not move when a sentence arrives or changes.
+- **The clock is `captions.read_seconds`: 15 characters a second after half a second to find
+  the line** (the slow end of subtitle practice). Everything else is worked out from it:
+  - a black screen too short for its whole reason carries a shorter one (`caption_for`):
+    "Graphic violence — picture blacked out, sound muted", then "Graphic violence, sound
+    muted", then "Graphic violence";
+  - the model is asked for only as many words as the span has time for (`describe.words_for`),
+    less the time the reason above takes where a stretch begins (a span's `lead`);
+  - a sentence that still runs over is cut at a clause, or takes the time of the span after
+    it, or is not shown and the report counts it as "no time to read" (`describe.notes`);
+  - a black stretch under 5.5 s gets no sentence at all.
+- **The writing must never sit on a pixel the gate reads.** `maskqc` reads ONE sample at the
+  exact middle of every black screen and four at 20% and 80% of it, and expects black. That is
+  why the rows between the two anchors (47% to 53%) stay empty and nothing is placed outside
+  22.5% to 77.5%. `test_captions.GateTests` holds the layout to the gate's own points: move
+  either one and it fails there, not an hour into a render.
+- A change to any of this is a different picture: `captions.FORMAT` (in the caption digest),
+  `pass2.PICTURE_REV` and `describe.WORDING` are bumped so nothing made the old way is reused.
 
 ## Checking an edition: the debug reel (engine/debugreel.py)
 

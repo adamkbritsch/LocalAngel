@@ -491,7 +491,9 @@ def slice_rpu(rpu, a, b, total, out_path, dovi_tool=versions.DOVI_TOOL, cfg_path
 # What a rendered picture depends on beyond the decisions: bump it when the way a covered frame
 # is made changes, so segments and editions made the old way are never taken for current ones.
 # 2: the frame swap (framepipe) replaced the drawbox/drawtext filters, 2026-12-27.
-PICTURE_REV = 2
+# 3: the writing moved to the middle of the picture, larger and wrapped (captions.FORMAT 2), and
+#    a line is only as long as its time on screen can be read in, the same day.
+PICTURE_REV = 3
 
 
 def x265_error(text):
@@ -606,8 +608,12 @@ def encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
     return True, "%d frames, %d covered" % (n, swapped)
 
 
-def draw_captions(texts, active, out_dir, abort=None, font=None, size=None):
+def draw_captions(texts, active, out_dir, abort=None, font=None, size=None, notes=None):
     """({text: (w, h, bytes, size)}, why). Every distinct caption line, drawn once by the worker.
+
+    `notes` are the ids in `texts` that are sentences (describe.py): a sentence is drawn as its
+    wrapped lines, larger than a reason (captions.draw_list). With `size` every text is one
+    line at that size (the debug reel's cards).
 
     A CAPTION THAT CANNOT BE DRAWN IS A COSMETIC LOSS, NOT A WRONG FILE (captions.font_path):
     the screen is still black where it must be. So this never fails a render — it returns no
@@ -619,7 +625,8 @@ def draw_captions(texts, active, out_dir, abort=None, font=None, size=None):
     if not font:
         return {}, "no font on this machine"
     os.makedirs(out_dir, exist_ok=True)
-    spec = captions.worker_spec(texts, font, active, out_dir, size=size)
+    sizes = None if size else captions.draw_list(texts, notes, active)
+    spec = captions.worker_spec(texts, font, active, out_dir, size=size, sizes=sizes)
     spec_path, out_json = os.path.join(out_dir, "spec.json"), os.path.join(out_dir, "drawn.json")
     with open(spec_path + ".part", "w") as f:
         json.dump(spec, f)
@@ -657,16 +664,19 @@ class BlackFrames(object):
         self.notes = list(notes or [])
         self._made = []                              # [(key, bytes)], most recent last
 
+    def placed(self, ids):
+        """PURE. [(string, x, y)]: what these moments' frame says, and where (captions.layout)."""
+        sizes = dict((t, (v[0], v[1], v[3])) for t, v in self.drawn.items())
+        return captions.layout(ids, self.texts, sizes, self.active,
+                               notes=[n.get("id") for n in self.notes])
+
     def lines(self, ids):
         """PURE. [(w, h, bytes, x, y)] for these moments' captions."""
-        sizes = dict((t, (v[0], v[1], v[3])) for t, v in self.drawn.items())
         return [(self.drawn[t][0], self.drawn[t][1], self.drawn[t][2], x, y)
-                for t, x, y in captions.layout(ids, self.texts, sizes, self.active)]
+                for t, x, y in self.placed(ids)]
 
     def frame(self, ids):
-        key = tuple(t for t, _x, _y in captions.layout(
-            ids, self.texts, dict((t, (v[0], v[1], v[3])) for t, v in self.drawn.items()),
-            self.active))
+        key = tuple(self.placed(ids))
         for k, data in self._made:
             if k == key:
                 return data
@@ -965,7 +975,9 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     t0 = time.time()
     size = (int(vs.get("width") or 0), int(vs.get("height") or 0))
     level = framepipe.text_level(vs.get("color_transfer"))
-    texts = captions.lines_for(track_list, approved_cut_masks(sm) if is_cut else approved_visual(sm))
+    # `rate`: a black screen too short to read its whole line in carries the brief one.
+    texts = captions.lines_for(track_list,
+                               approved_cut_masks(sm) if is_cut else approved_visual(sm), rate)
     reasons = len(texts)
     # WHAT IS GOING ON, under the reason (user, 2026-12-27; describe.py). Made here, before
     # anything is encoded, for the same reason the captions are drawn here. Never a gate: with
@@ -976,11 +988,15 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         if cancel.stopped(abort):
             return None, {"error": cancel.REASON, "cancelled": True}
         texts.update(dict((n["id"], n["text"]) for n in said))
-    drawn, cap_why = draw_captions(texts, active, os.path.join(out_dir, "captions"), abort=abort)
+    note_ids = [n["id"] for n in said]
+    drawn, cap_why = draw_captions(texts, active, os.path.join(out_dir, "captions"), abort=abort,
+                                   notes=note_ids)
     if cancel.stopped(abort):
         return None, {"error": cancel.REASON, "cancelled": True}
-    # A sentence the worker could not draw is not shown; its span keeps the reason alone.
-    said = [n for n in said if n["text"] in drawn]
+    # A sentence the worker could not draw EVERY line of is not shown; its span keeps the reason
+    # alone.
+    showing = captions.shown(texts, drawn, note_ids)
+    said = [n for n in said if n["id"] in showing]
     black = BlackFrames(size, active, texts, drawn, level, notes=said)
     report["captions"] = {"moments": reasons, "lines": len(drawn), "level": level,
                           "missing": cap_why, "seconds": round(time.time() - t0, 1),
@@ -1033,8 +1049,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                                 "segments": len(plan), "copy_frames": copied,
                                 "encode_frames": (out_frames if is_cut else total_frames) - copied}
 
-    picture = {"captions": captions.digest(dict((i, t) for i, t in texts.items() if t in drawn),
-                                           level),
+    picture = {"captions": captions.digest(showing, level),
                # WHICH frames say what: the digest above knows the sentences, not their spans.
                "describe": describe.digest(said)}
     segdir, reused = ensure_segdir(os.path.join(out_dir, "segments"),

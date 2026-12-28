@@ -71,22 +71,42 @@ MODEL_DIR = os.path.expanduser("~/discretion/worker/describer")
 MANIFEST = "MODEL.json"
 MANIFEST_SCHEMA = 1
 
-# Bumped when `question` or `clean` changes what a frame would say.
-WORDING = 3
+# Bumped when `question`, `clean` or the timing changes what a frame would say.
+# 4: a sentence is asked for, and kept, only at the length its time on screen can be read in.
+WORDING = 4
 
-# A line must stay up long enough to be read, and not so long that it describes a picture that
-# has moved on. A black stretch shorter than SHORTEST_SECONDS gets no line: nobody reads a
-# sentence in two seconds.
-SHORTEST_SECONDS = 2.5
+# A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
+# writing on black screens needs to be reformatted, they need to be able to read it within the
+# span of it appearing"). captions.read_seconds is the clock: 15 characters a second after half
+# a second to find the line. Three things follow from it:
+#   - the model is asked for only as many words as the span has time for (words_for);
+#   - a sentence that still runs over is cut at a clause, or given the time of the span after
+#     it, or not shown (notes);
+#   - the FIRST span of a black stretch is longer (OPEN_SECONDS), because the reason above the
+#     sentence is new there and is read first: its own characters (a span's "lead") come off
+#     the time before the sentence's are counted.
+# And not so long that it describes a picture that has moved on (MAX_SECONDS).
+# A black stretch shorter than SHORTEST_SECONDS gets no sentence: the reason takes three of its
+# seconds and nothing worth saying fits in the rest.
+SHORTEST_SECONDS = 5.5
 MIN_SECONDS = 4.0
+OPEN_SECONDS = 7.0
 MAX_SECONDS = 12.0
+# One sentence never stays up longer than this by taking a neighbour's time.
+MAX_HOLD_SECONDS = 16.0
+CHARS_A_WORD = 6
+MIN_ASK_WORDS = 6
+# A sentence cut to fit its time must still be one.
+MIN_FIT_CHARS = 24
+MIN_FIT_WORDS = 4
 
 # Frames shown to the model for one span, spread across it: one frame of a fight is a face.
 FRAMES_PER_SPAN = 3
 FRAME_SPREAD = (0.2, 0.5, 0.8)
 
-# One line across the top of a 4K picture at caption size holds about 140 characters. The model
-# is asked for MAX_WORDS; a sentence that still runs past MAX_CHARS is cut at a clause.
+# Three wrapped lines in the middle of the picture hold about 110 characters (captions.wrap).
+# The model is asked for at most MAX_WORDS; a sentence that still runs past MAX_CHARS is cut at
+# a clause.
 MAX_CHARS = 110
 MAX_WORDS = 16
 MIN_WORDS = 3
@@ -145,12 +165,13 @@ def _fps(rate):
     return float(r) if r else 0.0
 
 
-def pieces(a, b, shots, rate, min_s=MIN_SECONDS, max_s=MAX_SECONDS):
+def pieces(a, b, shots, rate, min_s=MIN_SECONDS, max_s=MAX_SECONDS, open_s=OPEN_SECONDS):
     """PURE. [(lo, hi)] cutting the black stretch [a, b) into spans a line is shown for.
 
     Cut at shot changes, because a new shot is a new picture to describe. A shot too short to
     read a line in joins the one before it (the first joins the one after); a span longer than
-    `max_s` is cut evenly, because one frame cannot speak for a minute."""
+    `max_s` is cut evenly, because one frame cannot speak for a minute. The FIRST span takes in
+    the shots after it until it lasts `open_s`: the reason is new there and is read first."""
     a, b = int(a), int(b)
     fps = _fps(rate)
     if b <= a or fps <= 0:
@@ -167,6 +188,9 @@ def pieces(a, b, shots, rate, min_s=MIN_SECONDS, max_s=MAX_SECONDS):
             glued.append((lo, hi))
     if len(glued) > 1 and glued[-1][1] - glued[-1][0] < short:
         glued[-2:] = [(glued[-2][0], glued[-1][1])]
+    opening = max(short, int(round(open_s * fps)))
+    while len(glued) > 1 and glued[0][1] - glued[0][0] < opening:
+        glued[0:2] = [(glued[0][0], glued[1][1])]
     out = []
     for lo, hi in glued:
         n = hi - lo
@@ -201,19 +225,46 @@ def reasons_at(frame, tracks, moments):
     return out
 
 
+def words_for(seconds, lead=0):
+    """PURE. How many words the model is asked for, for a span that long: what can be read in
+    it (captions.chars_for) once the `lead` characters of a new reason above it have been.
+    Never fewer than MIN_ASK_WORDS (a sentence needs a subject and a verb; `notes` deals with
+    one that then does not fit) and never more than MAX_WORDS."""
+    room = float(seconds) - captions.read_seconds(int(lead or 0))
+    return max(MIN_ASK_WORDS, min(MAX_WORDS, captions.chars_for(room) // CHARS_A_WORD))
+
+
+def lead_chars(frame, tracks, lines):
+    """PURE. How many characters of reason are on screen at `frame`: every filter covering it,
+    each distinct line once (`lines` is captions.lines_for's {moment id: text})."""
+    seen = []
+    for t in tracks or []:
+        if int(t["start_frame"]) <= int(frame) < int(t["end_frame"]):
+            text = (lines or {}).get(t.get("id") or t.get("moment"))
+            if text and text not in seen:
+                seen.append(text)
+    return sum(len(t) for t in seen)
+
+
 def plan(tracks, moments, shots, rate, limit=MAX_SPANS):
-    """PURE. [{"id", "start_frame", "end_frame", "frames", "reasons"}] for every black stretch
-    long enough to read a line in. Ids are stable for a given plan ("d0001", in film order)."""
+    """PURE. [{"id", "start_frame", "end_frame", "frames", "reasons", "lead", "words"}] for
+    every black stretch long enough to read a line in. Ids are stable for a given plan
+    ("d0001", in film order). `lead`: where the span begins its black stretch, the characters
+    of the reason that appears with it (0 elsewhere: the reason has been up since the stretch
+    began). `words`: how many the model is asked for (words_for)."""
     fps = _fps(rate)
+    lines = captions.lines_for(tracks, moments, rate)
     out = []
     for a, b in covered(tracks):
         if fps <= 0 or (b - a) / fps < SHORTEST_SECONDS:
             continue
         for lo, hi in pieces(a, b, shots, rate):
             frames = sample_frames(lo, hi)
+            lead = lead_chars(lo, tracks, lines) if lo == a else 0
             out.append({"id": "%s%04d" % (NOTE_PREFIX, len(out) + 1),
                         "start_frame": lo, "end_frame": hi, "frames": frames,
-                        "reasons": reasons_at(frames[len(frames) // 2], tracks, moments)})
+                        "reasons": reasons_at(frames[len(frames) // 2], tracks, moments),
+                        "lead": lead, "words": words_for((hi - lo) / fps, lead)})
             if len(out) >= limit:
                 return out
     return out
@@ -236,15 +287,17 @@ def soft(tier):
     return (tier or "") in SOFT_TIERS
 
 
-def question(reasons, frames=1, tier=None):
-    """PURE. What the model is asked about one span."""
+def question(reasons, frames=1, tier=None, words=None):
+    """PURE. What the model is asked about one span. `words` is how many its time on screen
+    can be read in (words_for); MAX_WORDS when it is not said."""
     shown = ("These are %d frames, in order, from one scene of a film." % frames if frames > 1
              else "This is a frame from a scene of a film.")
     why = [r for r in (reasons or []) if r][:2]
     because = (" The viewer has chosen not to see this scene because it contains %s."
                % " and ".join(why) if why else " The viewer has chosen not to see this scene.")
     ask = (" In one plain sentence of at most %d words, tell the viewer what happens in the "
-           "scene so that they can follow the plot: who does what." % MAX_WORDS)
+           "scene so that they can follow the plot: who does what."
+           % max(MIN_WORDS, min(MAX_WORDS, int(words or MAX_WORDS))))
     if soft(tier):
         how = (" This is the G-rated version of the film, so say it in words fit for a young "
                "child. If people have sex or are undressed, say only that they kiss or are "
@@ -328,6 +381,13 @@ DANGLING = frozenset((
     "at", "to", "from", "by", "for", "as", "while", "when", "where", "his", "her", "their",
     "its", "another", "other", "into", "onto", "near", "toward", "towards", "over", "under",
     "then", "this", "these", "some", "very", "large", "small", "two", "three",
+    "after", "before", "during", "about", "against", "around", "behind", "between", "through",
+    "until", "because", "if", "so", "than", "not", "he", "she", "they", "it", "him", "them",
+    "also", "just", "still", "up", "down", "out", "off", "one", "each", "both", "like",
+    "across", "along", "beside", "inside", "outside", "upon", "within", "what", "how", "why",
+    "there", "here", "can", "will", "would", "could", "should", "does", "do", "did", "had",
+    "may", "might", "must", "seems", "appears", "appearing", "looking", "holding", "causing",
+    "leading", "saying", "asking", "telling", "making",
 ))
 
 
@@ -461,7 +521,7 @@ def worker_spec(spans, images, model_dir=MODEL_DIR, tier=None):
     return {"model": model_dir, "max_new_tokens": MAX_NEW_TOKENS,
             "items": [{"id": s["id"], "images": list(images.get(s["id"]) or []),
                        "question": question(s.get("reasons"), len(images.get(s["id"]) or []),
-                                            tier)}
+                                            tier, s.get("words"))}
                       for s in spans or [] if images.get(s["id"])]}
 
 
@@ -470,7 +530,7 @@ def worker_spec(spans, images, model_dir=MODEL_DIR, tier=None):
 def answer_key(span, tier=None):
     """PURE. One span's place in the cache: its frames and what was asked about them (a G
     edition asks a different question, so it never reuses another tier's answer)."""
-    q = question(span.get("reasons"), len(span.get("frames") or []), tier)
+    q = question(span.get("reasons"), len(span.get("frames") or []), tier, span.get("words"))
     blob = "%s|%s" % (",".join(str(int(f)) for f in span.get("frames") or []), q)
     return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
 
@@ -495,26 +555,82 @@ def save_answers(path, answers, ident=None):
     os.replace(part, path)
 
 
-def notes(spans, answers, banned=None, tier=None):
+def fitted(text, limit):
+    """PURE. A finished sentence in at most `limit` characters and still a sentence, or None."""
+    if len(text) <= limit:
+        return text
+    if limit < MIN_FIT_CHARS:
+        return None
+    body = shorten(text.rstrip("."), limit - 1)
+    if len(body) + 1 > limit or len(_WORD.findall(body.lower())) < MIN_FIT_WORDS:
+        return None
+    return body + "."
+
+
+def notes(spans, answers, banned=None, tier=None, rate=None):
     """PURE. ([note], dropped). A note is a span with its screened sentence: {"id",
     "start_frame", "end_frame", "text"}. Neighbours saying the same thing become one note, so a
     line does not blink at a shot change it has nothing new to say about. `dropped` counts the
-    answers that were screened out, by reason."""
-    out, dropped = [], {}
+    answers that are not shown, by reason.
+
+    With `rate`, EVERY NOTE CAN BE READ IN THE TIME IT IS UP (captions.read_seconds; where a
+    note opens a black stretch the reason above it, the span's "lead", is read first). A sentence too long for its
+    span is cut at a clause (fitted); failing that it takes the time of the spans after it in
+    the same stretch, whose own sentences give way; failing that it is not shown."""
+    fps = _fps(rate) if rate else 0.0
+    cells, dropped = [], {}
+
+    def drop(why, n=1):
+        dropped[why] = dropped.get(why, 0) + n
+
     for s in spans or []:
         raw = (answers or {}).get(answer_key(s, tier))
+        text = None
         if raw is None:
-            dropped["not described"] = dropped.get("not described", 0) + 1
-            continue
-        text, why = clean(raw, s.get("reasons"), banned, tier=tier)
+            drop("not described")
+        else:
+            text, why = clean(raw, s.get("reasons"), banned, tier=tier)
+            if not text:
+                drop(why)
+        cells.append((int(s["start_frame"]), int(s["end_frame"]), text or None, s["id"],
+                      int(s.get("lead") or 0)))
+
+    out, k = [], 0
+    while k < len(cells):
+        start, end, text, sid, lead_n = cells[k]
         if not text:
-            dropped[why] = dropped.get(why, 0) + 1
+            k += 1
             continue
-        if out and out[-1]["text"] == text and out[-1]["end_frame"] == int(s["start_frame"]):
-            out[-1]["end_frame"] = int(s["end_frame"])
-            continue
-        out.append({"id": s["id"], "start_frame": int(s["start_frame"]),
-                    "end_frame": int(s["end_frame"]), "text": text})
+        j = k
+        while j + 1 < len(cells) and cells[j + 1][2] == text and cells[j + 1][0] == end:
+            j, end = j + 1, cells[j + 1][1]
+        if fps > 0:
+            lead = captions.read_seconds(lead_n)
+
+            def room(e):
+                return (e - start) / fps - lead
+
+            if captions.read_seconds(text) > room(end):
+                short = fitted(text, captions.chars_for(room(end)))
+                if short:
+                    text = short
+                else:
+                    j2, end2, gave = j, end, 0
+                    while (j2 + 1 < len(cells) and cells[j2 + 1][0] == end2
+                           and captions.read_seconds(text) > room(end2)
+                           and (cells[j2 + 1][1] - start) / fps <= MAX_HOLD_SECONDS):
+                        j2, end2 = j2 + 1, cells[j2 + 1][1]
+                        gave += 1 if cells[j2][2] else 0
+                    short = fitted(text, captions.chars_for(room(end2)))
+                    if not short:
+                        drop("no time to read")
+                        k = j + 1
+                        continue
+                    text, j, end = short, j2, end2
+                    if gave:
+                        drop("gave its time to the line before", gave)
+        out.append({"id": sid, "start_frame": start, "end_frame": end, "text": text})
+        k = j + 1
     return out, dropped
 
 
@@ -614,6 +730,6 @@ def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=Non
                         save_answers(cache, answers, ident)
                     except (OSError, ValueError, KeyError, TypeError) as e:
                         info["why"] = "the descriptions could not be read: %s" % e
-    out, dropped = notes(spans, answers, banned, tier)
+    out, dropped = notes(spans, answers, banned, tier, rate)
     info["kept"], info["dropped"] = len(out), dropped
     return out, info
