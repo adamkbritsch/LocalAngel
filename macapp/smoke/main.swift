@@ -194,7 +194,7 @@ let sidebarJSON = """
     // THE ENGINE'S REAL ANSWERS, when they are given (2026-12-28): after the folder, a file
     // holding GET /api/state and one file per film holding its GET /api/plan. Every film in
     // that state is drawn with its own filters, and the sidebar from the same state, as
-    // live-<n>.png and live-sidebar.png. The made-up shapes above are what this file's author
+    // live-<n>.png (its steps, opened, as live-<n>-steps.png) and live-sidebar.png. The made-up shapes above are what this file's author
     // believed the engine says; these are what it says, and a real answer that does not
     // decode fails here instead of leaving the app's window empty. Never part of a build.
     let live = Array(CommandLine.arguments.dropFirst(2))
@@ -231,6 +231,17 @@ let sidebarJSON = """
             window.contentView = host
             window.orderBack(nil)
             hosts.append(("live-\(i + 1)", host, window))
+            // Its steps, opened: a finished film's page folds them away, and what each row
+            // says (how long, what it found, what went up) is where a wording goes wrong.
+            let steps = PipelineTimeline(film: film, current: false, unfolded: true)
+                .padding(20).frame(width: 1020).background(DS.bg)
+            let stepsHost = NSHostingView(rootView: AnyView(steps))
+            let stepsWindow = NSWindow(contentRect: NSRect(x: -40000, y: -30000 - CGFloat(i) * 2400, width: 1020, height: 900),
+                                       styleMask: [.borderless], backing: .buffered, defer: false)
+            stepsWindow.isReleasedWhenClosed = false
+            stepsWindow.contentView = stepsHost
+            stepsWindow.orderBack(nil)
+            hosts.append(("live-\(i + 1)-steps", stepsHost, stepsWindow))
         }
         let store = AppStore()
         store.state = state

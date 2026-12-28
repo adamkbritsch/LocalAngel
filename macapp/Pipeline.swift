@@ -327,6 +327,14 @@ struct PipelineTimeline: View {
     /// nil = decide from the film: folded once Pass 1 is behind it and nothing is running.
     @State private var unfolded: Bool?
 
+    /// `unfolded` is for the off-screen drawing alone (macapp/smoke: live-<n>-steps.png), which
+    /// has nobody to press "show steps". The page never passes it.
+    init(film: FilmDTO, current: Bool, unfolded: Bool? = nil) {
+        self.film = film
+        self.current = current
+        _unfolded = State(initialValue: unfolded)
+    }
+
     private var steps: [StepDTO] { film.pipeline?.steps ?? [] }
     private var groups: [StepGroup] {
         // The work only, in the order the film goes through it. The engine's table also has a
