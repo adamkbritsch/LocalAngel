@@ -1023,8 +1023,12 @@ def build_frame_read_command(ffmpeg, path, seconds, depth=10):
     return cmd
 
 
-def read_probes(path, probes, active, width, height, ffmpeg=FFMPEG, depth=10, timeout=120):
+def read_probes(path, probes, active, width, height, ffmpeg=FFMPEG, depth=10, timeout=120,
+                on_frame=None):
     """{probe_key: (y, cb, cr)} for every probe that could be read. Absent means unread.
+
+    `on_frame(n, total)` is called after each frame's decode, read or not: one decode of a 4K
+    file a frame, 230 of them on a film with 46 black screens.
 
     Never raises and never guesses: a frame that fails to decode simply contributes no readings, and
     `judge` fails those probes. That split is deliberate — this function decides nothing, so a
@@ -1042,27 +1046,32 @@ def read_probes(path, probes, active, width, height, ffmpeg=FFMPEG, depth=10, ti
             continue
         by_frame.setdefault(int(p["frame"]), []).append(p)
 
-    for frame in sorted(by_frame):
+    for n, frame in enumerate(sorted(by_frame), 1):
         group = by_frame[frame]
-        cmd = build_frame_read_command(ffmpeg, path, group[0].get("seconds"), depth)
-        try:
-            r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               timeout=timeout)
-        except (OSError, subprocess.SubprocessError):
-            continue
-        if r.returncode != 0:
-            continue
-        px = [point_to_pixels(p["point"], active, width, height) for p in group]
-        vals = sample_points(r.stdout, width, height, px, depth)
-        if vals is None:
-            continue
-        for p, v in zip(group, vals):
+        vals = _read_frame(ffmpeg, path, group, active, width, height, depth, timeout)
+        for p, v in zip(group, vals or []):
             out[probe_key(p)] = v
+        if on_frame:
+            on_frame(n, len(by_frame))
     return out
 
 
+def _read_frame(ffmpeg, path, group, active, width, height, depth, timeout):
+    """One frame's readings, in the group's order, or None when it could not be read."""
+    cmd = build_frame_read_command(ffmpeg, path, group[0].get("seconds"), depth)
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    px = [point_to_pixels(p["point"], active, width, height) for p in group]
+    return sample_points(r.stdout, width, height, px, depth)
+
+
 def check(path, sm, tracks=None, per_moment=DEFAULT_PER_MOMENT, limit=DEFAULT_MAX_MOMENTS,
-          ffmpeg=FFMPEG, depth=10, tolerance=TOLERANCE, source=None):
+          ffmpeg=FFMPEG, depth=10, tolerance=TOLERANCE, source=None, on_progress=None):
     """(ok, report) for a rendered file against the map it was rendered from.
 
     Reads the geometry out of the map rather than taking it as arguments, because the active area is
@@ -1129,7 +1138,8 @@ def check(path, sm, tracks=None, per_moment=DEFAULT_PER_MOMENT, limit=DEFAULT_MA
             if p.get("seconds") is not None:
                 p["seconds"] = timing.seek_seconds(
                     cutlist.cut_offset(int(p["frame"]), kept), rate)
-    readings = read_probes(path, probes, active, width, height, ffmpeg, depth)
+    readings = read_probes(path, probes, active, width, height, ffmpeg, depth,
+                           on_frame=on_progress)
     # `source` is the film this edition was made from, same frames, same size. Not in cut mode:
     # there the seconds above are on the cut timeline and the source is not.
     if source and not removed:

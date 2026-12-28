@@ -148,8 +148,11 @@ def _listen(path, wins, channel_indexes, ffmpeg, abort, audio_index=0):
 
 
 def check(path, word_spans, full_spans, muted_channels, ffmpeg=FFMPEG, abort=None,
-          audio_index=0):
+          audio_index=0, on_stage=None):
     """(ok, report) for a rendered edition against the mutes it was rendered with.
+
+    `on_stage(key, n)` is called before each of the two listens ("words", then "full") with
+    how many spans it is about to hear: each is one pass over the whole track.
 
     `word_spans` are the spans muted on `muted_channels` (names, as the renderer asked for
     them; empty means the whole mix was muted because no speaker could be isolated).
@@ -188,6 +191,8 @@ def check(path, word_spans, full_spans, muted_channels, ffmpeg=FFMPEG, abort=Non
                         % (", ".join(muted_channels), ", ".join(names) or "unknown layout"))
 
     for key, wins, idx in (("words", word_w, indexes), ("full", full_w, None)):
+        if on_stage and wins:
+            on_stage(key, len(wins))
         verdict, err = _listen(path, wins, idx, ffmpeg, abort, audio_index)
         if verdict is None:
             if err == "cancelled":

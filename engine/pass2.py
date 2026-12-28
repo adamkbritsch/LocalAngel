@@ -1375,7 +1375,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # whole frame cannot pass by covering everything, and it fails on an unreadable probe rather
     # than skipping it. Like every other gate here it ships nothing on failure.
     progress.step("qc")
-    mok, mreport = maskqc.check(out_path, sm, tracks=track_list, source=source)
+    mok, mreport = maskqc.check(out_path, sm, tracks=track_list, source=source,
+                                on_progress=checking("checking the black screens"))
     report["mask_qc"] = mreport
     if not mok:
         os.unlink(out_path)
@@ -1393,8 +1394,9 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # refuses nothing and is said in the report. Not in cut mode: there the edition's frame
     # numbers are not the source's.
     if not is_cut:
+        beside = checking("checking the frame either side of each black screen")
         eok, ereport = edgeqc.check(out_path, source, mask_spans(track_list), rate, total_frames,
-                                    abort=abort)
+                                    abort=abort, on_progress=beside)
         report["edge_qc"] = ereport
         if not eok:
             os.unlink(out_path)
@@ -1412,7 +1414,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # added 2026-12-27 after a synthetic track showed ffmpeg refusing a film-sized mute list).
     if listen_for is not None:
         qok, qreport = muteqc.check(out_path, listen_for[0], listen_for[1], listen_for[2],
-                                    abort=abort)
+                                    abort=abort, on_stage=listening)
         report["mute_qc"] = qreport
         if not qok:
             os.unlink(out_path)
@@ -1534,6 +1536,21 @@ def read_not_heard(sm, heard):
                 n += len(str(r.get("text") or "").replace("\n", " "))
         return n
     return busy
+
+
+def checking(what):
+    """What a gate on the finished file says while it runs: `what` and how far it is.
+
+    Live-caught 2026-12-28 on Pulp Fiction, the second film (46 black screens, 421 mutes): the
+    checking step read "0/None" for minutes. Every reading is a decode of a 4K file."""
+    return lambda n, total: progress.note("%s (%d of %d)" % (what, n, total))
+
+
+def listening(key, count):
+    """The mute gate's line: it hears all its words in one pass of the track, then all its
+    scenes in another, so it can say what it is listening to and not how far it is."""
+    noun = ("muted word" if key == "words" else "muted scene") + ("" if count == 1 else "s")
+    progress.note("listening to %d %s" % (count, noun))
 
 
 def summaries_for(sm, track_list, rate, proxy, out_dir, summaries=True, abort=None, busy=None):

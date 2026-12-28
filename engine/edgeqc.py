@@ -189,8 +189,11 @@ def _read(path, frame, count, rate, ffmpeg, timeout):
 
 
 def check(edition, source, spans, rate, total, ffmpeg=FFMPEG, abort=None, read=None,
-          timeout=TIMEOUT, refuse=REFUSE):
+          timeout=TIMEOUT, refuse=REFUSE, on_progress=None):
     """(ok, report). Reads the frame beside every black range from both files and compares.
+
+    `on_progress(n, total)` is called after each edge (two decodes of a 4K file each: 92
+    edges on Pulp Fiction, minutes behind a page that said nothing, 2026-12-28).
 
     `read(path, frame, count)` -> [frame bytes] is injectable for the tests. The report:
     {ok, edges, same, unread, wrong, largest, failures: [message], rows, verdict | error}.
@@ -209,6 +212,8 @@ def check(edition, source, spans, rate, total, ffmpeg=FFMPEG, abort=None, read=N
             for i, f in enumerate(reader(source, first, n + 1 - first + 1)):
                 src[first + i] = f
         rows.append(judge(e, got[0] if got else None, src, rate, refuse))
+        if on_progress:
+            on_progress(len(rows), len(todo))
     wrong = [r for r in rows if r["verdict"] in ("wrong", "missing")]
     same = [r for r in rows if r["verdict"] == "same"]
     unread = [r for r in rows if r["verdict"] == "unread"]

@@ -777,6 +777,29 @@ class SummarySwitchTests(unittest.TestCase):
         self.assertIn("reading the frames behind the black screens (12 of 1900)", said)
         self.assertIn("describing what is behind the black screens (3 of 480)", said)
 
+    def test_the_checks_on_the_finished_file_say_how_far_they_are(self):
+        # Live-caught 2026-12-28 on Pulp Fiction: the checking step read "0/None" while it
+        # read 46 black screens, the frame either side of each, and listened to 421 mutes.
+        import inspect
+        from unittest import mock
+        with mock.patch.object(pass2.progress, "note") as note:
+            pass2.checking("checking the black screens")(3, 230)
+            pass2.listening("words", 406)
+            pass2.listening("full", 15)
+            pass2.listening("words", 1)
+        self.assertEqual([c[0][0] for c in note.call_args_list],
+                         ["checking the black screens (3 of 230)",
+                          "listening to 406 muted words",
+                          "listening to 15 muted scenes",
+                          "listening to 1 muted word"])
+        src = inspect.getsource(pass2.run)
+        gates = src[src.index('progress.step("qc")'):src.index("mark_verified(out_path")]
+        self.assertIn('on_progress=checking("checking the black screens")', gates)
+        self.assertIn('beside = checking("checking the frame either side of each black '
+                      'screen")', gates)
+        self.assertIn("abort=abort, on_progress=beside)", gates)
+        self.assertIn("on_stage=listening", gates)
+
     def test_the_render_hands_its_switch_to_that_step_and_to_the_editions_identity(self):
         import inspect
         src = inspect.getsource(pass2.run)

@@ -198,6 +198,17 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(log, [("/edition.mkv", 29, 1), ("/source.mkv", 28, 3),
                                ("/edition.mkv", 60, 1), ("/source.mkv", 59, 3)])
 
+    def test_it_says_how_far_it_is(self):
+        # Live-caught 2026-12-28 on Pulp Fiction (46 black screens, 406 muted words): the
+        # checking step read "0/None" for minutes. Every edge is two decodes of a 4K file.
+        seen = []
+        ok, _rep = edgeqc.check("/edition.mkv", "/source.mkv", [(30, 60), (90, 100)], RATE, 120,
+                                read=self._reader(lambda n: _pic(16) if 30 <= n < 60
+                                                  or 90 <= n < 100 else self._source(n)),
+                                on_progress=lambda n, total: seen.append((n, total)))
+        self.assertTrue(ok)
+        self.assertEqual(seen, [(1, 4), (2, 4), (3, 4), (4, 4)])
+
     def test_a_picture_one_frame_late_is_refused(self):
         """The fault itself: every frame of the stretch shows the frame before it, and the
         black screen is where the plan put it. Frame 60 is then the hidden shot's last."""

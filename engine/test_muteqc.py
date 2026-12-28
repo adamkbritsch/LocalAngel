@@ -131,6 +131,16 @@ class RealTrackTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, (r.stderr or "")[-300:])
         return out
 
+    def test_it_says_what_it_is_listening_to(self):
+        # Live-caught 2026-12-28 on Pulp Fiction: 406 muted words and 15 muted scenes were
+        # listened to behind a page that read "0/None".
+        out = self._edition("said.eac3", self.words, self.full)
+        seen = []
+        ok, _rep = muteqc.check(out, self.words, self.full, ["FC"], ffmpeg=self.ff,
+                                on_stage=lambda what, n: seen.append((what, n)))
+        self.assertTrue(ok)
+        self.assertEqual(seen, [("words", 2), ("full", 1)])
+
     def test_an_edition_muted_as_decided_passes(self):
         out = self._edition("good.eac3", self.words, self.full)
         ok, rep = muteqc.check(out, self.words, self.full, ["FC"], ffmpeg=self.ff)

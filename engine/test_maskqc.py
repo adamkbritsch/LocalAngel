@@ -1142,6 +1142,23 @@ class UnreadableProbeTests(unittest.TestCase):
         self.assertGreater(r["read"], 0, "the point is that reading succeeded elsewhere")
         self.assertTrue(any("no reading" in f for f in r["failures"]), r["failures"])
 
+    def test_the_reads_say_how_far_they_are_whether_or_not_a_frame_could_be_read(self):
+        # Live-caught 2026-12-28: the checking step read "0/None" for minutes on a film with
+        # 46 black screens. One decode a frame; each is counted, read or not.
+        fd, path = tempfile.mkstemp(suffix=".mkv")
+        os.write(fd, b"not a video")
+        os.close(fd)
+        seen = []
+        try:
+            maskqc.read_probes(path, self.probes, (320, 240, 0, 0), 320, 240,
+                               ffmpeg="/usr/bin/false",
+                               on_frame=lambda n, total: seen.append((n, total)))
+        finally:
+            os.unlink(path)
+        frames = len(set(int(p["frame"]) for p in self.probes if p.get("point") is not None))
+        self.assertGreater(frames, 1)
+        self.assertEqual(seen, [(i + 1, frames) for i in range(frames)])
+
     def test_a_decode_that_exits_nonzero_contributes_no_readings(self):
         """A gate whose whole premise is "we could not check does not ship as checked" had no test
         on the path where the decode actually fails."""
