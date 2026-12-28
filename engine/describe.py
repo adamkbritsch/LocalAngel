@@ -78,7 +78,9 @@ MANIFEST_SCHEMA = 1
 # 5: a violent scene's line says what the violence is, as plainly as the edition's tier allows.
 # 6: a line that only says nothing happens is not shown, and none speaks of "these frames".
 # 7: a line cut to fit its time keeps the clause that names the violence.
-WORDING = 7
+# 8: a cut never ends on a clause that lost its verb or a verb that lost its thing, and at PG
+#    blood on a thing is not an injury.
+WORDING = 8
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the
@@ -482,8 +484,30 @@ DANGLING = frozenset((
     "across", "along", "beside", "inside", "outside", "upon", "within", "what", "how", "why",
     "there", "here", "can", "will", "would", "could", "should", "does", "do", "did", "had",
     "may", "might", "must", "seems", "appears", "appearing", "looking", "holding", "causing",
-    "leading", "saying", "asking", "telling", "making",
+    "leading", "saying", "asking", "telling", "making", "past",
 ))
+
+# Words that only ever come before the thing they point at. A line that ends on one has lost
+# the thing, and the word before it was about that thing: "A man in the driver's seat holds
+# an" is no better as "...holds." (MEASURED 2026-12-28 on Pulp Fiction's first edition).
+DETERMINERS = frozenset(("a", "an", "the", "his", "her", "their", "its", "another", "some",
+                         "this", "these"))
+
+# Words that open a clause with a subject of its own. A line cut inside one keeps the clause
+# only when the cut left its verb: its subject alone is no sentence (the same edition: "Two
+# men are restrained and gagged while a police officer.", "...speaks while another man.",
+# six of its 366 lines).
+CLAUSE_STARTS = frozenset(("while", "as", "when", "where", "because", "until", "who", "whom",
+                           "whose", "which", "that", "although", "though", "since", "if",
+                           "unless", "whereas", "then", "but"))
+# What a word ending in "s" is NOT a verb after: "a glass", "his glasses", "in suits".
+_NAMES_FOLLOW = frozenset(("a", "an", "the", "his", "her", "their", "its", "some", "this",
+                           "these", "two", "three", "four", "several", "many"))
+# After these the clause's doing word comes first: "then turns", "who is lying".
+_DOING_FIRST = frozenset(("then", "but", "who", "which", "that"))
+# A clause that opens on one of these is about more than one, and its verb has no "s".
+_MANY = frozenset(("two", "three", "four", "several", "both", "others", "they", "people",
+                   "men", "women"))
 
 
 # Words a phrase begins with: a line cut inside "in a parking garage" loses the whole phrase.
@@ -493,8 +517,53 @@ PHRASE_STARTS = frozenset((
     "towards", "against", "next", "to", "of", "for", "inside", "outside", "during", "until",
     "when", "where", "who", "which", "that", "but", "or", "around", "across", "along",
     "beneath", "between", "among", "without", "within", "upon", "because", "causing",
-    "leaving", "holding", "using",
+    "leaving", "holding", "using", "past",
 ))
+
+
+def _open_clause(words):
+    """PURE. (k, first): where the last clause of `words` begins and where its own words do
+    (after the CLAUSE_STARTS word that opens it; a clause after a semicolon has none). (0, 0)
+    when the line is one clause, and for a clause that opens the line: there would be
+    nothing left to keep."""
+    for k in range(len(words) - 1, 0, -1):
+        if words[k - 1].endswith(";"):
+            return k, k
+        if words[k].lower().strip(",;:'\"") in CLAUSE_STARTS:
+            return k, k + 1
+    return 0, 0
+
+
+def _says_something(clause, opener=""):
+    """PURE. Whether these words, a clause without the word that opened it (`opener`), got
+    as far as what its subject does. Nothing here knows a verb from a name, so it goes by
+    what the model writes (MEASURED 2026-12-28 on its 497 answers for two films): "while
+    standing"; "another man sits", "one sips", a word ending in "s" that follows the one it
+    is about; "another is slumped"; and, about more than one, "others react", "two people
+    embrace". "a police officer", "another man", "two men in suits" say nothing yet.
+    After "then", "who" and their like the doing word comes first ("then turns", "who is
+    lying") unless the clause brings a subject of its own ("then a man")."""
+    ws = [w.lower().strip(",;:'\"") for w in clause]
+    if not ws:
+        return False
+    if len(ws[0]) > 4 and ws[0].endswith(("ing", "ed")):
+        return True
+    if opener in _DOING_FIRST and ws[0] not in _OWN_SUBJECT and ws[0] not in _NAMES_FOLLOW:
+        return True
+    for i in range(1, len(ws)):
+        if ws[i] in ("is", "are") and i + 1 < len(ws):
+            return True
+    if ws[0] in _MANY:
+        last = ws[-1]
+        return (len(ws) >= (2 if ws[0] in ("others", "they", "both") else 3)
+                and not last.endswith("s") and last not in _MANY
+                and last not in PHRASE_STARTS)
+    for i in range(1, len(ws)):
+        w = ws[i]
+        if (len(w) > 2 and w.endswith("s") and not w.endswith(("ss", "us")) and "'" not in w
+                and ws[i - 1] not in _NAMES_FOLLOW and ws[i - 1] not in PHRASE_STARTS):
+            return True
+    return False
 
 
 def shorten(line, limit=MAX_CHARS, cut_off=False):
@@ -505,17 +574,18 @@ def shorten(line, limit=MAX_CHARS, cut_off=False):
     if len(line) <= limit and not cut_off:
         return line
     cut = line if len(line) <= limit else line[:limit + 1].rsplit(" ", 1)[0].rstrip(" ,;:-")
-    comma = cut.rfind(",")
-    if comma >= limit * 0.5 and len(line) > limit:
-        return cut[:comma].rstrip(" ,;:-")
     words = cut.split(" ")
     whole = line.split(" ")
-    if len(line) > limit and len(words) < len(whole):
+    bare = lambda w: w.lower().strip(",;:'\"")
+    clipped = len(words) < len(whole)
+    comma = cut.rfind(",")
+    at_comma = comma >= limit * 0.5 and len(line) > limit
+    if at_comma:
+        words = cut[:comma].rstrip(" ,;:-").split(" ")      # a comma is a place to stop
+    elif len(line) > limit and len(words) < len(whole):
         # MEASURED 2026-12-27 on Drive: "A man leans against a wall in a parking garage" was
         # cut to "...in a parking." The cut fell inside its last phrase, so the phrase goes
         # with it. A cut that falls where the next phrase starts is already a good one.
-        bare = lambda w: w.lower().strip(",;:'\"")
-
         def without_last_phrase(ws):
             for k in range(len(ws) - 1, max(0, len(ws) - 4), -1):
                 if bare(ws[k]) in PHRASE_STARTS:
@@ -531,10 +601,21 @@ def shorten(line, limit=MAX_CHARS, cut_off=False):
             # "a room full | of mirrors", "in front | of a car": the word before "of" goes
             # with it, and then so does the phrase that word was in.
             words, _ = without_last_phrase(words[:-1])
-    while len(words) > 1 and not _ends_on_who(words) and (
-            words[-1].lower().strip(",;:'\"") in DANGLING
-            or (len(line) > limit and words[-1].lower().strip(",;:'\"") in PHRASE_STARTS)):
-        words.pop()
+    while not at_comma and len(words) > 1 and not _ends_on_who(words) and (
+            bare(words[-1]) in DANGLING
+            or (len(line) > limit and bare(words[-1]) in PHRASE_STARTS)):
+        gone = bare(words.pop())
+        if (gone in DETERMINERS and len(words) > 1 and bare(words[-1]) not in DANGLING
+                and bare(words[-1]) not in PHRASE_STARTS):
+            words.pop()         # the word that held the thing: "holds an", "open the"
+    if clipped:
+        k, first = _open_clause(words)
+        if k and not _says_something(words[first:], bare(words[k]) if first > k else "") \
+                and not (
+                _ACT.search(" ".join(words[k:])) and not _ACT.search(" ".join(words[:k]))):
+            # The clause the cut fell in never reached its verb, so it goes whole, unless
+            # it is the one that names the violence: then it is the line, as it stands.
+            return shorten(" ".join(words[:k]), limit, cut_off=True)
     return " ".join(words).rstrip(" ,;:-")
 
 
@@ -608,6 +689,19 @@ _PERSON = (r"(?:him|her|them|himself|herself|themselves|each other|one another|"
            r"(?:man|men|woman|women|person|people|guy|guys|driver|officer|cop|guard|soldier|"
            r"victim|stranger|thug|gunman|boy|girl|child|kid|friend|partner|husband|wife|"
            r"father|mother|son|daughter|brother|sister|other|others))")
+# Who, or what part of somebody, can be injured.
+_HURTABLE = (r"(?:man|men|woman|women|person|people|guy|guys|boy|girl|child|driver|officer|cop|"
+             r"guard|soldier|victim|stranger|figure|body|bodies|%s)" % _BODY_PART)
+
+
+def _article(m):
+    """PURE. "a" or "an" for the word that now follows it, in the case it was written in."""
+    word = m.group(2).lower()
+    an = word[:1] in "aeio" or (word[:1] == "u" and not word.startswith(("uni", "use", "usu")))
+    return ("An " if m.group(1)[:1] == "A" else "an ") if an else \
+        ("A " if m.group(1)[:1] == "A" else "a ")
+
+
 _PLAINER = (
     # where on the body: "shot in the head", "kicks him in the face", "stabs her through the neck"
     (re.compile(r"\b((?:%s|%s|%s)(?:\s+(?:him|her|them|a|an|the|another|his|their)?\s*\w*){0,2}?)"
@@ -633,6 +727,13 @@ _PLAINER = (
     (re.compile(r"\s+(?:covered in blood|with blood stains|with blood on (?:his|her|their) \w+)"
                 r"\b,?", re.I), ", hurt,"),
     (re.compile(r"\b(?:bleeding heavily|bleeding)\b", re.I), "hurt"),
+    # Blood on somebody is an injury. On a thing it is not, and the thing just loses the
+    # word: MEASURED 2026-12-28 on Pulp Fiction at PG, "Two men show injured soaps to a
+    # third", "holds an injured object", "another man holds an injured stick".
+    (re.compile(r"\b(?:bloodied|bloody|blood-?stained)(?=\s+%s\b)" % _HURTABLE, re.I),
+     "injured"),
+    (re.compile(r"\b(an?)\s+(?:bloodied|bloody|blood-?stained)\s+(?=(\w+))", re.I), _article),
+    (re.compile(r"\b(?:bloodied|bloody|blood-?stained)\s+(?=\w)", re.I), ""),
     (re.compile(r"\b(?:bloodied|bloody|blood-?stained)\b", re.I), "injured"),
 )
 _SOFTER_HURT = (

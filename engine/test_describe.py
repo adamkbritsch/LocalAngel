@@ -1049,7 +1049,7 @@ class ViolenceTests(unittest.TestCase):
                                         tier="PG-13"), ("A man hangs a picture frame on a wall.", ""))
 
     def test_answers_screened_the_old_way_are_not_reused(self):
-        self.assertGreaterEqual(describe.WORDING, 7)
+        self.assertGreaterEqual(describe.WORDING, 8)
 
     def test_a_line_cut_to_fit_keeps_the_clause_that_names_the_violence(self):
         """MEASURED 2026-12-28 on Drive's motel scene at PG: "A man enters a room, then attacks
@@ -1099,8 +1099,9 @@ class ViolenceTests(unittest.TestCase):
                          "One man attacks another.")
         self.assertEqual(describe.fitted("Two men argue, and then one shoots the other in "
                                          "the chest.", 30), "One shoots the other.")
-        # Anywhere else it is still a word a line cannot end on.
-        self.assertEqual(describe.shorten("A man hands another man a gun", 21), "A man hands")
+        # Anywhere else it is still a word a line cannot end on, and the word that held it
+        # goes too ("A man hands" is no sentence either).
+        self.assertEqual(describe.shorten("A man hands another man a gun", 21), "A man")
 
     def test_a_reworded_line_keeps_its_grammar(self):
         """MEASURED on Drive: "A man with a injured face"."""
@@ -1134,6 +1135,91 @@ class ViolenceTests(unittest.TestCase):
                          "A man with a hammer threatens another man.")
         self.assertEqual(describe.fitted("A man waits by a car in front of a motel at night.", 38),
                          "A man waits by a car.")
+
+    def test_a_cut_inside_a_clause_takes_the_whole_clause(self):
+        """MEASURED 2026-12-28 on Pulp Fiction's first edition, read line by line: six of its
+        366 lines stopped on the subject of a clause whose verb was cut away."""
+        for whole, limit, shown in (
+                ("Two men are restrained and gagged while a police officer approaches.", 60,
+                 "Two men are restrained and gagged."),
+                ("Two men stand near a window while a third man speaks to them.", 50,
+                 "Two men stand near a window."),
+                ("A man in the driver's seat speaks while another man in the backseat reacts.",
+                 55, "A man in the driver's seat speaks."),
+                ("Two men are restrained; a guard points.", 34, "Two men are restrained."),
+                ("A man is gagged; a security guard points.", 36, "A man is gagged."),
+                # a clause that got as far as what its subject does is kept
+                ("A man holds a gun while another watches from the doorway.", 45,
+                 "A man holds a gun while another watches."),
+                ("A man holds a gun while others react in a room.", 40,
+                 "A man holds a gun while others react."),
+                ("A man holds a mug while standing in a kitchen.", 40,
+                 "A man holds a mug while standing."),
+                ("A man looks out a window, then turns to face the wall.", 52,
+                 "A man looks out a window, then turns."),
+                # a comma in the second half is still the first place to stop
+                ("A man looks out a window, then turns to face the wall.", 45,
+                 "A man looks out a window."),
+                ("A woman sits, then a man removes his shirt.", 37, None),
+                ("Officer watches as two men are restrained in a room.", 44,
+                 "Officer watches as two men are restrained."),
+                # and one cut at a comma inside it
+                ("Two men stand in a kitchen while one, holding a mug, speaks to the other.",
+                 60, "Two men stand in a kitchen.")):
+            self.assertEqual(describe.fitted(whole, limit), shown, whole)
+            self.assertEqual(describe.fitted(whole, len(whole)), whole)
+
+    def test_a_clause_has_said_something_once_its_subject_does_something(self):
+        for words, opener, said in (
+                (["a", "police", "officer"], "while", False),
+                (["another", "man"], "while", False),
+                (["a", "third", "man"], "while", False),
+                (["two", "men", "in", "suits"], "while", False),
+                (["a", "man"], "then", False),
+                (["his", "glasses"], "while", False),
+                (["another", "man", "sits"], "while", True),
+                (["one", "sips"], "", True),
+                (["standing"], "while", True),
+                (["others", "react"], "while", True),
+                (["two", "people", "embrace"], "as", True),
+                (["two", "men", "are", "restrained"], "as", True),
+                (["turns"], "then", True),
+                (["is", "lying"], "who", True),
+                ([], "while", False)):
+            self.assertIs(describe._says_something(words, opener), said, (words, opener))
+
+    def test_a_cut_that_takes_a_things_name_takes_the_word_that_held_it(self):
+        """The same day: "A man in the driver's seat holds." A line that ends on "a" or "the"
+        has lost the thing named, and the word before it was about that thing."""
+        self.assertEqual(describe.fitted("A man in the driver's seat holds an injured hand.", 43),
+                         "A man in the driver's seat.")
+        self.assertEqual(describe.fitted("A woman watches a man open the door of a car.", 34),
+                         "A woman watches a man.")
+        self.assertEqual(describe.shorten("A man walks past another man in a hallway", 26),
+                         "A man walks")
+        # a thing named in full is kept
+        self.assertEqual(describe.fitted("A man holds a gun in a parking garage.", 30),
+                         "A man holds a gun.")
+
+    def test_blood_on_a_thing_is_not_an_injury(self):
+        """MEASURED the same day at PG: "Two men show injured soaps to a third", "holds an
+        injured object", "an injured stick". A person or a part of one is injured; a thing
+        just loses the word."""
+        for raw, pg in (
+                ("Two men show bloody soaps to a third.", "Two men show soaps to a third."),
+                ("One man holds a bloody object while another leans forward.",
+                 "One man holds an object while another leans forward."),
+                ("A man wields a weapon while another man holds a bloody stick.",
+                 "A man wields a weapon while another man holds a stick."),
+                ("A man holds a blood-stained cloth.", "A man holds a cloth."),
+                ("A man picks up an bloodied umbrella.", "A man picks up an umbrella."),
+                ("One man shows a bloody hand to another man in a car.",
+                 "One man shows an injured hand to another man in a car."),
+                ("A bloody man sits in a car.", "An injured man sits in a car."),
+                ("A man with a bloody nose wipes his face.",
+                 "A man with an injured nose wipes his face.")):
+            self.assertEqual(describe.clean(raw, self.V, tier="PG"), (pg, ""), raw)
+            self.assertEqual(describe.clean(raw, self.V, tier="PG-13"), (raw, ""), raw)
 
     def test_the_same_line_down_the_ladder(self):
         ladder = (

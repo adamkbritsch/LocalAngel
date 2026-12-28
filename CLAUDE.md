@@ -333,6 +333,21 @@ dropped sentence leaves the reason alone and a line in the report.
   man attacks another" is a whole sentence: it was cut to "One man attacks" and not shown.
   MEASURED on 350 real answers at six span lengths: 33 lines change, 27 of them from nothing
   shown, none for the worse (the commit message says 21; 27 is the count).
+- **A cut never ends on half a clause** (`describe._open_clause`, `_says_something`; found
+  2026-12-28 by reading all 366 lines Pulp Fiction's first edition shows). Six stopped on the
+  subject of a clause whose verb was cut away ("Two men are restrained and gagged while a
+  police officer.", "...speaks while another man.") and one on a verb that lost its thing
+  ("A man in the driver's seat holds."). A clause the cut fell in is kept only if it got as
+  far as what its subject does ("while another watches", "then turns"); otherwise it goes
+  whole, unless it is the clause that names the violence. A dropped "a"/"the" takes the word
+  that held it. MEASURED on the 497 real answers of two films at five span lengths: 44 fits
+  change, 8 lines are no longer shown, none reads worse. `WORDING` 8.
+- **At PG, blood on a thing is not an injury** (the same reading: "Two men show injured soaps
+  to a third", "holds an injured object", "an injured stick"). "Bloody" becomes "injured"
+  only before a person or a part of one; a thing just loses the word.
+- **Read an edition's lines, all of them, after a wording change** (`pulp_lines.py`-style: the
+  map, the scan folder and the render's `describe.json` rebuild every line in film order).
+  Both faults above passed every suite and the three-tier reading of one scene.
 - **A line that only says nothing happens is not shown** ("No action occurs in these frames."
   was on a PG-13 black screen that day), and no kept line speaks of "these frames".
 - **Word a scene at all three tiers before trusting a wording change**: every fault above was
