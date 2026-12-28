@@ -93,6 +93,8 @@ let states: [(name: String, film: String, running: Bool)] = [
     ("unavailable", filmJSON(#""state": "unscanned", "decide": "none", "plan": null, "unavailable": true"#), false),
     ("failed", filmJSON(#""state": "failed", "decide": "needed", "plan": {"groups": {}, "tags": {}}, "note": "VidAngel's filters could not be confirmed for this file: too few of the listed words were found. Nothing was filtered.""#), false),
     ("done", filmJSON(#""state": "done", "decide": "needed", "plan": {"groups": {}, "tags": {}}"#), false),
+    // An edition a gate refused, in the engine's own words (the Ally, 2026-12-28).
+    ("refused", filmJSON(#""state": "failed", "decide": "needed", "plan": {"groups": {}, "tags": {}}, "pipeline": {"waiting": null, "summary": "", "error": {"step": "qc", "message": "output rejected: mask QC failed: 1 of 216 probe(s) disagree with the approved mask across 1 of 8 moment(s) — mask QC: moment m0047 frame 94590 (before_start) probe centre at (0.5000, 0.5000) reads Y=70 Cb=511 Cr=512, which is black where nothing was approved — and the source reads Y=79 Cb=513 Cr=510 there, so this black is not the film's own: the black screen covers a frame outside its scene (shipped nothing)"}, "steps": [{"key": "decide", "title": "Filters", "pass": 0, "status": "done"}, {"key": "render", "title": "Render", "pass": 2, "status": "done"}, {"key": "qc", "title": "Checks", "pass": 2, "status": "failed", "detail": "output rejected: mask QC failed"}]}"#), false),
     // A finished film whose level menu has been moved: another edition is one press away.
     ("another", filmJSON(#""state": "done", "decide": "needed", "plan": {"groups": {}, "tags": {}}"#), false),
 ]

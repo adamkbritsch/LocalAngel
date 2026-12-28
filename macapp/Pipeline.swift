@@ -95,6 +95,26 @@ enum FilmPhase {
     }
 }
 
+/// What a failed film's page and row say. Seen 2026-12-28 on the Ally: a finished edition
+/// refused by a gate put the gate's whole reading on the page in red ("output rejected: mask
+/// QC failed: 1 of 216 probe(s) disagree ... reads Y=70 Cb=511 Cr=512 ..."), four lines of
+/// numbers before anybody was told the one thing that matters: the edition was made, it was
+/// not uploaded, and Start again makes it again. The reading is kept, under that, for whoever
+/// is looking for the fault.
+enum FilmFailure {
+    static let refusedLead = "output rejected:"
+
+    /// (what happened in plain words, the engine's own account when that is something else).
+    static func words(_ message: String?) -> (said: String, detail: String?) {
+        let m = (message ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !m.isEmpty else { return ("It failed.", nil) }
+        guard m.hasPrefix(refusedLead) else { return (m, nil) }
+        let rest = m.dropFirst(refusedLead.count).trimmingCharacters(in: .whitespaces)
+        return ("The edition was made, but it did not pass its checks and was not uploaded.",
+                rest.isEmpty ? nil : rest)
+    }
+}
+
 extension AppStore {
     /// Whether the runner is on this film right now.
     func isCurrent(_ film: FilmDTO) -> Bool {
@@ -114,7 +134,7 @@ extension AppStore {
             let w = pipe?.waiting
             return "Waiting \(Fmt.duration(Fmt.since(w?.since))): \(w?.reason ?? "")"
         case .failed:
-            return pipe?.error?.message ?? film.note ?? film.state_detail ?? "failed"
+            return FilmFailure.words(pipe?.error?.message ?? film.note ?? film.state_detail ?? "failed").said
         case .checking:
             return "looking this title up on VidAngel"
         case .unavailable:

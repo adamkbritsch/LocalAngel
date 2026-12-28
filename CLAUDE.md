@@ -867,7 +867,7 @@ frames and 421 mutes in 32 minutes, nothing wrong.
 - `bash macapp/build.sh` must print `built:`. It compiles the `macapp/*.swift` files with a
   bare `swiftc` (no Xcode project), assembles the bundle by hand, and signs. A new Swift file must
   be added to that `swiftc` list by hand.
-- **Every build draws the film's page off screen** (`macapp/smoke.sh`, six states, the settings menu in two and the sidebar, from the
+- **Every build draws the film's page off screen** (`macapp/smoke.sh`, seven states, the settings menu in two and the sidebar, from the
   engine's own JSON shapes) and refuses to build if it aborts or draws nothing. A typecheck and
   a clean compile once passed on a view that aborted the app the first time it appeared
   (2026-12-27: a bare `swiftc` linked SwiftUI's video overlay without AVKit). `bash

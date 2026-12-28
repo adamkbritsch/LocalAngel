@@ -282,10 +282,14 @@ struct FilmPage: View {
             case .working, .waiting:
                 progress
             case .failed:
-                Text(film.pipeline?.error?.message ?? film.note ?? film.state_detail ?? "It failed.")
+                let failure = FilmFailure.words(film.pipeline?.error?.message ?? film.note ?? film.state_detail)
+                // The gate's own reading is in the Progress card under this (its banner and the
+                // failed step), which a refused edition always has: said once, there.
+                Text(failure.said)
                     .font(.system(size: 12, weight: .medium)).foregroundStyle(DS.fault)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+                    .help(failure.detail ?? "")
                 if view?.matched == true { startButton("Start again") }
             case .done:
                 HStack(spacing: 8) {
