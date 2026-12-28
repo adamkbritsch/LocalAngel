@@ -249,8 +249,9 @@ class Lexicon(object):
         Live-caught 2026-12-28 on Pulp Fiction: "I've seen some crazy-ass shit" came through
         as ONE token, heard and read, and matched nothing, so the tag VidAngel has for the
         word found no word and silenced its whole slot (7.5 s) where the word alone would
-        have gone. Drive's "fine-ass" and "pussy-mo" only matched because whisper happened to
-        split them.
+        have gone. Drive has two (MEASURED the same day on the Ally's transcript: "fine-ass"
+        and "pussy-mo", one token each). Neither was a heard word; both were muted only
+        because the subtitles carry them, on their line's time and not their own.
 
         Never for a deity word: "god-given" and "God-fearing" are not exclamations, and the
         reverent check reads words either side of a word, not the other half of one. A part
