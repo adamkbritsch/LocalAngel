@@ -804,9 +804,135 @@ class CopySeekTests(unittest.TestCase):
         self.assertGreaterEqual(t, kf * 1001 / 24000.0)
         self.assertLess(t, nxt * 1001 / 24000.0)
 
-    def test_frame_zero_needs_no_seek_at_all(self):
-        import inspect
-        self.assertIn("if a > 0 else None", inspect.getsource(pass2.copy_segment))
+    def test_the_copy_seek_allows_for_the_step_back_ffmpeg_takes(self):
+        """Live-caught 2026-12-27 (user: "it shows blood for a split second before cutting
+        away"; "the audio isn't aligned anymore"). ffmpeg takes 3/23 s off an input seek on a
+        film with B-frames, so the midpoint after keyframe k landed BEFORE it and every copied
+        stretch of Drive began 24 frames early. Asked for 3/23 s more, it lands on k."""
+        import timing
+        from fractions import Fraction
+        rate = "24000/1001"
+        for kf in (480, 61807, 14508):
+            exact = Fraction(kf * 1001, 24000)
+            landed = Fraction(timing.copy_seek_seconds(kf, rate)).limit_denominator(10 ** 9) \
+                - Fraction(3, 23)
+            self.assertGreaterEqual(landed, exact)
+            self.assertLess(landed, exact + Fraction(1001, 24000))
+            plain = timing.copy_seek_seconds(kf, rate, backoff=False)
+            self.assertAlmostEqual(plain, float(exact) + 0.5 * 1001 / 24000.0, places=6)
+            self.assertAlmostEqual(timing.copy_seek_seconds(kf, rate) - plain, 3 / 23.0, places=6)
+
+
+class CopyProofTests(unittest.TestCase):
+    """A copied stretch PROVES it begins with the frame it was cut at (live-caught 2026-12-27:
+    the count was right, the first picture was 24 frames early, and the last frames of every
+    blacked-out scene played after its black screen)."""
+
+    RATE = "24000/1001"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.out = os.path.join(self.tmp, "seg.hevc")
+        self.copies = []
+
+    def run_with(self, lands, source_md5="a" * 32, count=None, a=480, b=1460):
+        """copy_segment with ffmpeg stood in for: `lands` maps a copy's -ss (None: no seek) to
+        the checksum of the picture that copy begins with."""
+        def fake(cmd, abort=None):
+            res = mock.Mock(returncode=0, stdout="", stderr="", aborted=False)
+            if "framemd5" in cmd:
+                src = cmd[cmd.index("-i") + 1]
+                if src == "film.mkv":
+                    md5 = source_md5
+                else:
+                    with open(src) as f:
+                        md5 = lands.get(f.read())
+                res.stdout = "#format: frame checksums\n0, 0, 0, 1, 86400, %s\n" % md5 if md5 else ""
+                return res
+            seek = cmd[cmd.index("-ss") + 1] if "-ss" in cmd else None
+            self.copies.append(seek)
+            with open(cmd[-1], "w") as f:
+                f.write(str(seek))
+            return res
+        n = (b - a) if count is None else count
+        with mock.patch.object(pass2.procs, "run_capture", side_effect=fake), \
+                mock.patch.object(pass2.render, "hevc_frame_count", return_value=n):
+            return pass2.copy_segment("film.mkv", a, b, self.out, self.RATE)
+
+    def seeks(self, a=480):
+        import timing
+        return ("%.6f" % timing.copy_seek_seconds(a, self.RATE),
+                "%.6f" % timing.copy_seek_seconds(a, self.RATE, backoff=False))
+
+    def test_a_copy_that_begins_with_the_right_picture_is_kept(self):
+        first, _ = self.seeks()
+        ok, why = self.run_with({first: "a" * 32})
+        self.assertTrue(ok, why)
+        self.assertEqual(self.copies, [first])
+        self.assertTrue(os.path.exists(self.out))
+        self.assertFalse(os.path.exists(self.out + ".part"))
+
+    def test_a_copy_that_began_at_another_keyframe_is_made_again_the_other_way(self):
+        first, plain = self.seeks()
+        ok, why = self.run_with({first: "b" * 32, plain: "a" * 32})
+        self.assertTrue(ok, why)
+        self.assertEqual(self.copies, [first, plain])
+        with open(self.out) as f:
+            self.assertEqual(f.read(), plain)
+
+    def test_a_copy_that_begins_with_the_wrong_picture_either_way_is_refused(self):
+        first, plain = self.seeks()
+        ok, why = self.run_with({first: "b" * 32, plain: "c" * 32})
+        self.assertFalse(ok)
+        self.assertIn("does not begin with that frame", why)
+        self.assertIn("480", why)
+        self.assertFalse(os.path.exists(self.out))
+        self.assertFalse(os.path.exists(self.out + ".part"))
+
+    def test_a_right_count_is_not_proof(self):
+        """The copy is told how many packets to take, so the count was always right."""
+        first, plain = self.seeks()
+        ok, _ = self.run_with({first: "b" * 32, plain: "b" * 32}, count=980)
+        self.assertFalse(ok)
+
+    def test_a_copy_whose_picture_cannot_be_read_is_refused(self):
+        ok, why = self.run_with({})
+        self.assertFalse(ok)
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_a_source_frame_that_cannot_be_read_is_refused(self):
+        first, _ = self.seeks()
+        ok, why = self.run_with({first: "a" * 32}, source_md5=None)
+        self.assertFalse(ok)
+        self.assertIn("could not read frame 480", why)
+
+    def test_a_wrong_count_is_still_refused(self):
+        first, _ = self.seeks()
+        ok, why = self.run_with({first: "a" * 32}, count=979)
+        self.assertFalse(ok)
+        self.assertIn("copied 979 frames, expected 980", why)
+
+    def test_frame_zero_needs_no_seek_and_no_proof(self):
+        ok, why = self.run_with({}, a=0, b=480)
+        self.assertTrue(ok, why)
+        self.assertEqual(self.copies, [None])
+
+    def test_the_picture_command_decodes_one_frame_and_hashes_it(self):
+        cmd = render.build_picture_md5_command("ffmpeg", "seg.hevc")
+        self.assertNotIn("-ss", cmd)
+        self.assertEqual(cmd[cmd.index("-frames:v") + 1], "1")
+        self.assertEqual(cmd[cmd.index("-f") + 1], "framemd5")
+        self.assertEqual(cmd[cmd.index("-vf") + 1], render.PICTURE_PROBE)
+        at = render.build_picture_md5_command("ffmpeg", "film.mkv", 20.0)
+        self.assertLess(at.index("-ss"), at.index("-i"))
+        self.assertEqual(at[at.index("-ss") + 1], "20.000000")
+
+    def test_the_checksum_is_read_out_of_framemd5(self):
+        text = "#software: Lavf\n#tb 0: 1001/24000\n0,          0,          0,        1,    86400, 0123456789abcdef0123456789abcdef\n"
+        self.assertEqual(render.picture_md5(text), "0123456789abcdef0123456789abcdef")
+        for nothing in ("", None, "#only a header\n", "0, 0, 0, 1, 86400, not-a-checksum\n"):
+            self.assertIsNone(render.picture_md5(nothing))
 
     def test_the_copy_command_decodes_nothing(self):
         cmd = render.build_seg_copy_command("ffmpeg", "in.mkv", 20.04, 980, "out.hevc")

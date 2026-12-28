@@ -697,34 +697,74 @@ class BlackFrames(object):
                 for lo, hi, ids in framepipe.cover_runs(a, b, tracks, self.notes + self.spoken)]
 
 
+def picture_at(src, seek=None, abort=None):
+    """The checksum of one decoded picture (render.build_picture_md5_command), or None."""
+    try:
+        r = procs.run_capture(render.build_picture_md5_command(versions.FFMPEG, src, seek),
+                              abort=abort)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.aborted or r.returncode != 0:
+        return None
+    return render.picture_md5(r.stdout)
+
+
 def copy_segment(source, a, b, out_hevc, rate, abort=None):
     """Hand [a, b) through as the source's own packets. (ok, reason).
 
-    `a` must be a source keyframe; the planner guarantees it and the frame count verifies it. The
-    copy carries the source's in-band Dolby Vision RPU NALs with it, so these frames need no RPU
-    slice at all — which is also why the output's total RPU count still matches the source's."""
+    `a` must be a source keyframe; the planner guarantees it. The copy carries the source's
+    in-band Dolby Vision RPU NALs with it, so these frames need no RPU slice at all — which is
+    also why the output's total RPU count still matches the source's.
+
+    THE COPY IS PROVED TO BEGIN WITH FRAME `a` (live-caught 2026-12-27: every copied stretch of
+    Drive began a keyframe early and each black screen was followed by the last frames of what
+    it hid; timing.FFMPEG_SEEK_BACKOFF). Its first picture is decoded and compared with the
+    source's frame `a`, reached the way the re-encoded stretches reach their frames. The count
+    cannot say this: the copy is told how many packets to take. Both seek times are tried (with
+    and without ffmpeg's step back); a stretch that begins with the wrong picture either way,
+    or whose picture cannot be read, is refused."""
     part = out_hevc + ".part"
-    cmd = render.build_seg_copy_command(versions.FFMPEG, source,
-                                        timing.copy_seek_seconds(a, rate) if a > 0 else None,
-                                        b - a, part)
-    r = procs.run_capture(cmd, abort=abort)
-    if r.aborted:
+
+    def discard():
         try:
             os.unlink(part)
         except OSError:
             pass
-        return False, cancel.REASON
-    if r.returncode != 0 or not os.path.exists(part):
-        return False, "copy failed: %s" % (r.stderr or "").strip()[:300]
-    n = render.hevc_frame_count(part)
-    if n != b - a:
-        os.unlink(part)
-        # The overwhelmingly likely cause is a seek that landed on the previous keyframe, which
-        # produces a perfectly valid file of the wrong length and would otherwise ship.
-        return False, ("copied %d frames, expected %d — frame %d is not a source keyframe"
-                       % (n, b - a, a))
+
+    seeks = [None] if a <= 0 else [timing.copy_seek_seconds(a, rate),
+                                   timing.copy_seek_seconds(a, rate, backoff=False)]
+    want = None
+    why = "copy failed"
+    for seek in seeks:
+        cmd = render.build_seg_copy_command(versions.FFMPEG, source, seek, b - a, part)
+        r = procs.run_capture(cmd, abort=abort)
+        if r.aborted:
+            discard()
+            return False, cancel.REASON
+        if r.returncode != 0 or not os.path.exists(part):
+            return False, "copy failed: %s" % (r.stderr or "").strip()[:300]
+        n = render.hevc_frame_count(part)
+        if n != b - a:
+            discard()
+            return False, "copied %d frames, expected %d from frame %d" % (n, b - a, a)
+        if a <= 0:
+            break                                # no seek: it begins where the file does
+        if want is None:
+            want = picture_at(source, timing.seek_seconds(a, rate), abort=abort)
+            if want is None:
+                discard()
+                return False, ("could not read frame %d of the source to check the copied "
+                               "stretch against" % a)
+        got = picture_at(part, abort=abort)
+        if got == want:
+            break
+        discard()
+        why = ("the copied stretch for frame %d does not begin with that frame (ffmpeg began "
+               "the copy at another keyframe); nothing was joined" % a)
+    else:
+        return False, why
     os.replace(part, out_hevc)
-    return True, "%d frames copied" % n
+    return True, "%d frames copied" % (b - a)
 
 
 def concat_segments(paths, out_path):

@@ -121,28 +121,46 @@ def seek_seconds(frame, rate):
     return frame_midpoint_seconds(frame, rate)
 
 
-def copy_seek_seconds(frame, rate):
+# FFMPEG SEEKS EARLIER THAN IT IS ASKED (live-caught 2026-12-27, user: "it shows blood for a split
+# second before cutting away", then "the audio isn't aligned anymore"). fftools/ffmpeg_demux.c
+# takes 3/23 of a second off an input seek whenever the container does not seek by pts and a
+# stream has B-frame delay (its "dts_heuristic"). A decode seek never notices: ffmpeg lands a
+# little earlier and throws frames away until the time asked for. A COPY starts at whatever
+# keyframe it lands on, so a seek aimed half a frame past keyframe k landed 0.11 s BEFORE it,
+# on the keyframe before. MEASURED that day:
+#   - Drive (2011), keyframes 24 frames apart: every copied stretch began 24 frames early. The
+#     last frames of each blacked-out scene played after its black screen, and the stretch ran
+#     a second behind its sound. A cut the scan found at frame 62263 was at 62287 in the edition;
+#   - Pulp Fiction, keyframes 250 apart, on the Ally (ffmpeg 9.0.2): the copy began at the
+#     keyframe 250 frames back; with the 3/23 s added it began on the frame asked for and the
+#     next 40 frames matched the source in order.
+# The frame count could not catch it: the copy is told how many packets to take.
+FFMPEG_SEEK_BACKOFF = Fraction(3, 23)
+
+
+def copy_seek_seconds(frame, rate, backoff=True):
     """PURE. Input-seek timestamp for a STREAM COPY that must begin at keyframe `frame`.
 
-    (frame + 0.5) / rate — the midpoint AFTER the frame, not before it. This is the one place the
-    shared midpoint rule inverts, and the asymmetry is real rather than stylistic:
+    (frame + 0.5) / rate, plus the 3/23 s ffmpeg takes off (FFMPEG_SEEK_BACKOFF) — the midpoint
+    AFTER the frame, not before it. This is the one place the shared midpoint rule inverts, and
+    the asymmetry is real rather than stylistic:
 
       - a DECODE seek wants a time inside (pts(k-1), pts(k)], because ffmpeg decodes from the
         preceding keyframe and discards frames until the timestamp is reached;
       - a COPY seek wants a time inside [pts(k), pts(next keyframe)), because ffmpeg copies from the
         keyframe at or BEFORE the timestamp.
 
-    Measured 2026-09-23 on a 4K DV clip with keyframes every 24 frames: seeking a copy of frame 480
-    at the decode midpoint 19.999146 s produced 1,004 frames instead of 980 — it silently started at
-    keyframe 456, 24 frames early, and the output was a perfectly valid file of the wrong length.
-    19.999146 (before), 20.020000 (exact), 20.030427 (+1/4) and 20.040854 (+1/2) were all tested;
-    every value at or after the keyframe's own pts gave exactly 980.
+    `backoff=False` is the time for a file ffmpeg does NOT step back on (no B-frame delay, or a
+    container that seeks by pts). Which of the two a file is cannot be read from outside, so
+    pass2.copy_segment tries this one first and PROVES where the copy began; a keyframe fewer
+    than four frames after `frame` is the one case the first try can overshoot.
 
     Returns None for a negative frame; frame 0 needs no seek at all and the caller omits -ss."""
     r = parse_rate(rate)
     if r is None or frame < 0:
         return None
-    return float((Fraction(int(frame)) + Fraction(1, 2)) / r)
+    at = (Fraction(int(frame)) + Fraction(1, 2)) / r
+    return float(at + FFMPEG_SEEK_BACKOFF if backoff else at)
 
 
 def sendcmd_seconds(frame, rate, segment_start_frame=0):

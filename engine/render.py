@@ -135,14 +135,45 @@ def build_seg_copy_command(ffmpeg, src, copy_seek, frames, out_hevc):
     result reported 1,460 of 1,460 RPU frames with DV 8.1 intact.
 
     `copy_seek` MUST come from timing.copy_seek_seconds, not seek_seconds — ffmpeg copies from the
-    keyframe at or BEFORE the timestamp, so a decode-style midpoint starts a keyframe early and
-    yields a valid file of the wrong length (measured: 1,004 frames where 980 were asked for)."""
+    keyframe at or BEFORE the timestamp, so a decode-style midpoint starts a keyframe early.
+    `-frames:v` fixes HOW MANY packets come out and says nothing about WHICH: a copy that began
+    a keyframe early is the right length and the wrong film (live-caught 2026-12-27, see
+    timing.FFMPEG_SEEK_BACKOFF). pass2.copy_segment reads the first picture to know."""
     cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
     if copy_seek is not None:
         cmd += ["-ss", "%.6f" % copy_seek]
     cmd += ["-i", src, "-map", "0:v:0", "-c", "copy", "-frames:v", str(frames),
             "-f", "hevc", out_hevc]
     return cmd
+
+
+# Small enough to hash in no time, large enough that two different pictures never agree.
+PICTURE_PROBE = "scale=320:180"
+
+
+def build_picture_md5_command(ffmpeg, src, seek=None):
+    """PURE. The checksum of ONE decoded picture: the first of `src`, or the one at the decode
+    seek `seek` (timing.seek_seconds). pass2.copy_segment asks it of a copied stretch and of the
+    source at the frame the stretch must begin with; the same packets through the same decoder
+    and the same scaler give the same bytes, so two answers that agree are the same picture."""
+    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error"]
+    if seek is not None:
+        cmd += ["-ss", "%.6f" % seek]
+    cmd += ["-i", src, "-map", "0:v:0", "-frames:v", "1", "-an", "-vf", PICTURE_PROBE,
+            "-f", "framemd5", "-"]
+    return cmd
+
+
+def picture_md5(stdout):
+    """PURE. The checksum in framemd5's output, or None when it holds no frame."""
+    for line in (stdout or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        last = line.split(",")[-1].strip()
+        if re.match(r"^[0-9a-f]{32}$", last):
+            return last
+    return None
 
 
 def build_x265_command(x265, rpu, out_hevc, cap_mbps, master_display=None, max_cll=None,
