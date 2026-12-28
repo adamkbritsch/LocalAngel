@@ -900,9 +900,31 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(describe.load_answers(self.path), {"k": "A man walks."})
         self.assertFalse(os.path.exists(self.path + ".part"))
 
-    def test_another_model_or_wording_starts_again(self):
+    def test_another_model_starts_again(self):
         describe.save_answers(self.path, {"k": "A man walks."}, ident="other/w0/f1")
         self.assertEqual(describe.load_answers(self.path), {})
+        mine = describe.identity()
+        self.assertTrue(mine.endswith("/f%d" % describe.FRAMES_PER_SPAN), mine)
+        describe.save_answers(self.path, {"k": "A man walks."},
+                              ident=mine[:mine.rindex("/f")] + "/f99")
+        self.assertEqual(describe.load_answers(self.path), {})
+
+    def test_a_change_to_the_wording_keeps_what_the_model_said(self):
+        """What the model said of some frames depends on the model, the frames and the
+        question, and the frames and the question ARE an answer's key (answer_key). A
+        wording change that only screens or cuts an answer differently (16: every answer of
+        two films thrown away for a change to where a line is cut) asks the same question
+        and has the same key; one that changes the question has another key by itself."""
+        mine = describe.identity()
+        older = mine.replace("/w%d/" % describe.WORDING, "/w%d/" % (describe.WORDING - 1))
+        self.assertNotEqual(older, mine)
+        describe.save_answers(self.path, {"k": "A man walks."}, ident=older)
+        self.assertEqual(describe.load_answers(self.path), {"k": "A man walks."})
+        self.assertEqual(describe.asked("A@1/w3/f4"), describe.asked("A@1/w16/f4"))
+        self.assertNotEqual(describe.asked("A@1/w3/f4"), describe.asked("A@2/w3/f4"))
+        self.assertNotEqual(describe.asked("A@1/w3/f4"), describe.asked("A@1/w3/f6"))
+        # the edition's own identity still carries the wording: its lines are different
+        self.assertIn("/w%d/" % describe.WORDING, mine)
 
     def test_a_broken_file_is_no_answers(self):
         with open(self.path, "w") as f:

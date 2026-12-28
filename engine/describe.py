@@ -1466,14 +1466,29 @@ def answer_key(span, tier=None, gentle=False):
     return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
 
 
+def asked(ident):
+    """PURE. The part of an identity() a RAW answer depends on: the model, its revision and
+    how many frames a span shows it. NOT the wording (the "/w16" in it).
+
+    What the model said of some frames depends on the model, the frames and the question,
+    and the frames and the question are the answer's own key (answer_key). A wording change
+    that only screens or cuts an answer differently asks the same question, so its answers
+    are still the model's; one that changes the question has another key by itself.
+    MEASURED 2026-12-28: WORDING 16 (where a line is cut, what G may show) asked not one
+    new question, and would have had the model describe both films' 586 spans again, on a
+    graphics card the handheld's other work was holding. The edition's identity still
+    carries the wording (identity, pass2.describing): its LINES are different."""
+    return "/".join(p for p in str(ident or "").split("/") if not re.match(r"^w\d+$", p))
+
+
 def load_answers(path, ident=None):
-    """{key: raw answer} kept from an earlier run of THIS model and wording, else {}."""
+    """{key: raw answer} kept from an earlier run of THIS model (asked), else {}."""
     try:
         with open(path) as f:
             doc = json.load(f)
     except (OSError, ValueError):
         return {}
-    if doc.get("schema") != SCHEMA or doc.get("identity") != (ident or identity()):
+    if doc.get("schema") != SCHEMA or asked(doc.get("identity")) != asked(ident or identity()):
         return {}
     got = doc.get("answers")
     return dict(got) if isinstance(got, dict) else {}

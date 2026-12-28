@@ -585,6 +585,13 @@ dropped sentence leaves the reason alone and a line in the report.
   refuses files over 100 MB): `worker/lib/fetch_describer.py` fetches them once per machine
   and proves them; `--pin` is the only way the model changes. Setup warns when a machine does
   not have it (`preflight.check_summaries`).
+- **A wording change asks the model nothing it has already answered** (`describe.asked`,
+  2026-12-28). The raw answers (the render's `describe.json`) belong to a model, its revision
+  and the frames a span, not to `WORDING`: an answer's key is its frames and its question, so
+  a change to how a line is screened or cut finds the same answers and one that changes the
+  question misses by itself. Before that, `WORDING` 16 (which asked not one new question)
+  would have had both films' 586 spans described again. The EDITION is still made again:
+  its identity carries the wording.
 - Chosen 2026-12-27: Qwen3-VL-4B-Instruct, Apache-2.0 (user: "the model can be big enough for
   that machine"). MEASURED on the Ally's 16 GB card: 8.7 GB, 1.1 to 1.4 s a span. SmolVLM-500M
   said "A man is cuddling a cat" of a beating; Florence-2 could not be told the reason. Do NOT
