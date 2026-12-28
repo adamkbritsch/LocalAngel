@@ -67,6 +67,16 @@ The NAS's LAN address must be PROVEN before anything binds to it: a fresh mDNS a
 `tailscale ping`, or the hardware address recorded at the last good login
 (`~/.expurgate/naslink.json`). A bare literal never proves itself.
 
+**An address somebody else's device answers at is never logged in to** (`naslink.literal_refuted`,
+live-caught 2026-12-27). The laptop was on another network that also numbered itself
+192.168.1.x, with another device at the NAS's home address. The configured order was kept
+"exactly", so the engine went there first: a download sat on a connect that could not finish,
+and a device listening on port 21 would have been handed the NAS's password in clear text.
+A configured private address whose recorded hardware address is not the one answering now is
+left out of the order (the Tailscale address and the name are tried as before); with no other
+address the transfer fails with that reason and sends nothing. A good login refreshes the
+record, bound or not, so a NAS whose network card changed is not refused for good.
+
 **A queued film follows Magnet's renames (`engine/renames.py`, ported from Visionary
 2026-12-27, user-dictated).** Magnet's Automatic renames and moves library files on its own and
 writes each change to `/MediaVolume3/magnet/renames.jsonl`. The engine reads that record every
@@ -89,6 +99,13 @@ download, the picture's segments, the joined stream, the edition). Before a film
 the runner compares four times its size on the NAS with the free space under THIS engine's
 scratch folder, counts what the film already holds there, and sets the film aside with both
 numbers when it will not fit. A size or a disk that cannot be read is never a refusal.
+
+**A finished film leaves the disk.** The download goes when its pass ends; the edition, the
+note that it passed and its sound go once THIS render's upload is verified on the NAS
+(`runners.render_leftovers`, live-caught 2026-12-27 on the Ally: Drive's 37.6 GB edition
+stayed in scratch and the next film was refused for room on a disk with 142 GB free). A
+render that was not uploaded is the only copy and is never touched. So a debug reel is cut
+from a copy fetched back from the NAS, not from scratch.
 
 **Nothing about one machine is a setting (user, 2026-12-27: "the backend of expurgate isn't
 even this mac").** The engine is as often the Ally as this Mac. Visionary's "Required adapter"

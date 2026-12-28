@@ -148,6 +148,82 @@ class HardwareProofTests(unittest.TestCase):
         self.assertFalse(naslink.literal_proven("192.168.1.195"))
 
 
+class NotTheNasTests(unittest.TestCase):
+    """Live-caught 2026-12-27: away from home, on a network numbered like home, another device
+    held the NAS's address and the engine went there first with the NAS's password ready."""
+
+    NAS = "192.168.1.195"
+    HOME = {"en0": {"inet": "192.168.1.66", "mask": 24, "active": True, "media": ""}}
+
+    def setUp(self):
+        self.saved = (naslink._known_macs, naslink._ifaces_now, naslink._arp_macs)
+        naslink._mac_cache.clear()
+        self.asked = []
+
+    def tearDown(self):
+        naslink._known_macs, naslink._ifaces_now, naslink._arp_macs = self.saved
+        naslink._mac_cache.clear()
+
+    def world(self, known="6c:1f:f7:2a:16:d5", answering=("c8:d9:d2:82:1b:82",), ifaces=None):
+        naslink._known_macs = lambda: ({self.NAS: known} if known else {})
+        naslink._ifaces_now = lambda: (self.HOME if ifaces is None else ifaces)
+
+        def arp(ip, populate=True, iface=None):
+            self.asked.append((ip, populate))
+            return set(answering)
+        naslink._arp_macs = arp
+
+    def test_the_decision(self):
+        self.assertTrue(naslink.refuted("aa", {"bb"}))
+        self.assertFalse(naslink.refuted("aa", {"aa"}))
+        self.assertFalse(naslink.refuted("aa", {"aa", "bb"}))
+        self.assertFalse(naslink.refuted("aa", set()))       # nobody answers: nothing to refuse
+        self.assertFalse(naslink.refuted(None, {"bb"}))      # never logged in there: no record
+        self.assertFalse(naslink.refuted("", set()))
+
+    def test_another_device_at_the_nas_address_is_refused(self):
+        self.world()
+        self.assertTrue(naslink.literal_refuted(self.NAS))
+
+    def test_the_nas_itself_is_not(self):
+        self.world(answering=("6c:1f:f7:2a:16:d5",))
+        self.assertFalse(naslink.literal_refuted(self.NAS))
+
+    def test_an_address_never_logged_in_to_is_not(self):
+        self.world(known=None)
+        self.assertFalse(naslink.literal_refuted(self.NAS))
+        self.assertEqual(self.asked, [])
+
+    def test_off_its_own_network_nothing_is_read_and_nothing_refused(self):
+        self.world(ifaces={"en0": {"inet": "10.0.0.8", "mask": 24, "active": True, "media": ""}})
+        self.assertFalse(naslink.literal_refuted(self.NAS))
+        self.assertEqual(self.asked, [])
+
+    def test_only_a_private_literal_is_ever_looked_at(self):
+        self.world()
+        for host in ("100.101.1.2", "nas.local", "8.8.8.8", None):
+            self.assertFalse(naslink.literal_refuted(host), host)
+        self.assertEqual(self.asked, [])
+
+    def test_a_running_legs_check_never_sends_the_packet_that_fills_the_table(self):
+        self.world(answering=())
+        self.assertFalse(naslink.literal_refuted(self.NAS, wait=False))
+        self.assertEqual(self.asked, [(self.NAS, False)])
+        # ...and an empty answer got without it is not remembered as "fine"
+        self.world()
+        self.assertTrue(naslink.literal_refuted(self.NAS, wait=False))
+
+    def test_the_answer_is_cached_per_network(self):
+        self.world()
+        self.assertTrue(naslink.literal_refuted(self.NAS))
+        self.assertTrue(naslink.literal_refuted(self.NAS))
+        self.assertEqual(len(self.asked), 1)
+        # back home (another attachment) it is asked again
+        self.world(answering=("6c:1f:f7:2a:16:d5",),
+                   ifaces={"en12": {"inet": "192.168.1.20", "mask": 24, "active": True, "media": ""}})
+        self.assertFalse(naslink.literal_refuted(self.NAS))
+
+
 class OwnAddressesTests(unittest.TestCase):
     """(lan, tailscale) of this Mac for the engine's remote URLs (2026-12-26): a phone on another
     network must be told an address that actually leads here."""

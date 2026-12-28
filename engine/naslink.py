@@ -637,6 +637,47 @@ def literal_proven(host, iface=None, wait=True):
     return proven
 
 
+def refuted(known, answering):
+    """PURE. Something that is NOT the NAS answers at its address: a hardware address was recorded
+    there at a good login (`known`) and the ones answering now (`answering`) do not include it.
+    No record, or nobody answering, refutes nothing."""
+    return bool(known) and bool(answering) and known not in answering
+
+
+def literal_refuted(host, wait=True):
+    """A configured private literal sits on a network this machine is attached to, and the device
+    answering there is not the NAS (refuted). NOTHING MAY LOG IN THERE.
+
+    Live-caught 2026-12-27: the laptop was on somebody else's network, which also numbered itself
+    192.168.1.x and had another device at the NAS's home address (file sharing open, no FTP).
+    `_route_order` kept "the configured order exactly", so the engine went there first: a
+    download sat on a connect that could not finish, and had that device listened on port 21 it
+    would have been handed the NAS's user name and password in clear text. Home networks are
+    numbered alike everywhere, so the address alone says nothing about whose device it is.
+
+    Off the address's own network (a routed path, a subnet router) there is no hardware address
+    to read and nothing is refuted here. Cached like literal_proven."""
+    if not _private_literal(host):
+        return False
+    known = _known_macs().get(host)
+    if not known:
+        return False
+    att = attachment(host, _ifaces_now())
+    if not att:
+        return False
+    key = (host, att, "refuted")
+    with _lock:
+        hit = _mac_cache.get(key)
+    if hit and time.monotonic() - hit[0] < CACHE_SECS:
+        return hit[1]
+    macs = _arp_macs(host, populate=wait)
+    out = refuted(known, macs)
+    if out or wait or macs:
+        with _lock:
+            _mac_cache[key] = (time.monotonic(), out)
+    return out
+
+
 def lan_link(hosts, wait=True):
     """The detect() link for the NAS's LAN address, when the chosen link reaches it DIRECTLY and the
     address is PROVEN to be the NAS's (a fresh mDNS answer for a configured name, a Tailscale ping,

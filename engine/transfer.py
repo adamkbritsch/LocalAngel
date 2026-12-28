@@ -166,6 +166,13 @@ def _route_order(hosts, wait=True):
         route = naslink.lan_route(hosts, wait)
     except Exception:  # noqa: BLE001 — never let link detection keep a film off the NAS
         return plain
+    try:
+        # AN ADDRESS SOMEBODY ELSE'S DEVICE ANSWERS AT IS NOT TRIED AT ALL (naslink.literal_refuted,
+        # live-caught 2026-12-27 on another network numbered like home): a login there would hand
+        # that device the NAS's password. The other configured hosts are tried as before.
+        plain = [(h, src) for h, src in plain if not naslink.literal_refuted(h, wait)]
+    except Exception:  # noqa: BLE001
+        pass
     return ([route] + plain) if route else plain
 
 
@@ -372,6 +379,10 @@ def _open(timeout, lan_only, login_wait=None, observe=True):
             "(chmod 600) and set ftp_hosts, ftp_user, ftp_pass (ftp_port if not 21), or export "
             "EXPURGATE_NAS_FTP_HOST / _USER / _PASS / _PORT")
     order = _route_order(hosts)
+    if not order:
+        raise ftplib.error_temp(
+            "another device answers at the NAS's address on this network (%s), so nothing was "
+            "sent there; the NAS has no other configured address to try" % ", ".join(hosts))
     if lan_only:
         order = [r for r in order if r[1]]
         if not order:
@@ -408,14 +419,16 @@ def _open(timeout, lan_only, login_wait=None, observe=True):
                 raise
             if observe:
                 _observe(time.monotonic() - t0)
-            if not src:
-                # The login SUCCEEDED, so whoever answers at this address is the NAS: remember its
-                # hardware address, the proof that binds the next connection to the cable.
-                try:
-                    import naslink
-                    naslink.learn(host)
-                except Exception:  # noqa: BLE001
-                    pass
+            # The login SUCCEEDED, so whoever answers at this address is the NAS: remember its
+            # hardware address, the proof that binds the next connection to the cable. After a
+            # BOUND login too (2026-12-27): a NAS whose network card was changed is reached by
+            # its name or its Tailscale ping, and the record must follow it there, or the stale
+            # one would have its plain address refused for good (naslink.literal_refuted).
+            try:
+                import naslink
+                naslink.learn(host)
+            except Exception:  # noqa: BLE001
+                pass
             # ASK FOR UTF-8 EXPLICITLY. ftplib only sends this when its own encoding is utf-8, and
             # ours is deliberately latin-1 — so Visionary never asked, smbftpd fell back to its
             # legacy codepage and transcoded every non-ASCII filename to GB18030 on the wire. A

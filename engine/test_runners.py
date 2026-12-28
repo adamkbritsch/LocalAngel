@@ -645,6 +645,79 @@ class Pass2Tests(Harness):
         self._sup().tick()
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "scratch", "in", "a.mkv")))
 
+    def _rendered(self, report, extra=()):
+        """A supervisor whose render leaves an edition, its note, its sound and the small files
+        a second render starts from, and returns `report`."""
+        folder = os.path.join(self.tmp, "scratch", "pass2", "f1")
+        out = os.path.join(folder, "a {edition-Filtered PG}.mkv")
+        names = ["audio.eac3", "keyframes.json", "rpu.bin", "rpu.json"] + list(extra)
+
+        def render(source, sm, remote, abort=None):
+            os.makedirs(os.path.join(folder, "captions"), exist_ok=True)
+            for p in [out, out + ".verified.json"] + [os.path.join(folder, n) for n in names]:
+                with open(p, "w") as f:
+                    f.write("x" * 100)
+            return (out if report is not None and not report.get("error") else None), report
+        self._ready_map()
+        self._queue(("/Media/Movies/a.mkv", "f1", "PG"))
+        s = self._sup()
+        s._render = render
+        s.tick()
+        return folder, out
+
+    def test_an_uploaded_edition_does_not_stay_in_scratch(self):
+        """Live-caught 2026-12-27 on the Ally: 37.6 GB of Drive stayed after its upload and the
+        next film was refused for room."""
+        folder, out = self._rendered({"stages": {"upload": {"remote": "/Media/Movies/a {edition-Filtered PG}.mkv"}}})
+        self.assertEqual(sorted(os.listdir(folder)), ["captions", "keyframes.json", "rpu.bin", "rpu.json"])
+        freed = [d for k, d in self.events if k == "cleanup" and d.get("path") == out]
+        self.assertEqual([d["freed_bytes"] for d in freed], [300])
+
+    def test_an_edition_that_was_not_uploaded_is_the_only_copy_and_stays(self):
+        for report in ({"stages": {}}, {"stages": {"upload": {}}}, {"stages": {"upload": {"remote": ""}}}, {}):
+            self.setUp()
+            folder, out = self._rendered(report)
+            self.assertTrue(os.path.exists(out), report)
+            self.assertTrue(os.path.exists(out + ".verified.json"), report)
+            self.assertTrue(os.path.exists(os.path.join(folder, "audio.eac3")), report)
+
+    def test_a_failed_render_keeps_everything_it_made(self):
+        folder, out = self._rendered({"error": "upload failed: NAS busy", "output": "x",
+                                      "stages": {"upload": {"remote": "/Media/Movies/a.mkv"}}})
+        self.assertTrue(os.path.exists(out))
+        self.assertTrue(os.path.exists(os.path.join(folder, "audio.eac3")))
+
+    def test_what_goes_is_named_by_one_pure_rule(self):
+        ok = {"stages": {"upload": {"remote": "/r/a.mkv"}}}
+        self.assertEqual(runners.render_leftovers("/s/p/f1/a.mkv", ok),
+                         ["/s/p/f1/a.mkv", "/s/p/f1/a.mkv.verified.json", "/s/p/f1/audio.eac3"])
+        for out, report in ((None, ok), ("", ok), ("/s/a.mkv", None), ("/s/a.mkv", {"stages": None})):
+            self.assertEqual(runners.render_leftovers(out, report), [], (out, report))
+
+    def test_the_names_are_the_renders_own(self):
+        import inspect
+        import pass2
+        self.assertEqual(runners.RENDER_VERIFIED, pass2.VERIFIED_SUFFIX)
+        self.assertIn('os.path.join(out_dir, "%s")' % runners.RENDER_SOUND, inspect.getsource(pass2.run))
+
+    def test_a_file_that_will_not_go_never_fails_the_film(self):
+        real = os.unlink
+
+        def stuck(p, *a, **k):
+            if p.endswith(".mkv"):
+                raise OSError("busy")
+            return real(p, *a, **k)
+        os.unlink = stuck
+        try:
+            folder, out = self._rendered({"stages": {"upload": {"remote": "/Media/Movies/a.mkv"}}})
+        finally:
+            os.unlink = real
+        self.assertTrue(os.path.exists(out))
+        self.assertIn("pass2_done", [k for k, _d in self.events])
+        self.assertTrue([d for k, d in self.events if k == "cleanup_failed" and "busy" in d["error"]])
+        sm, _ = segmap.load(segmap.map_path(self.maps_dir, "f1"))
+        self.assertEqual(sm["state"], "done")
+
     def test_a_failed_render_keeps_its_source_for_the_retry(self):
         """Same reasoning as Pass 1's failed scan (2026-12-26): a failed render's source used to be
         deleted too, so the retry re-downloaded the whole film for want of a 46 GB file."""

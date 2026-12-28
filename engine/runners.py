@@ -139,6 +139,28 @@ def default_lease_pair(enabled=True):
     return visionary.lease_pair(enabled=enabled)
 
 
+# The sound a render encodes beside its edition, and the note saying the edition passed its gates.
+RENDER_SOUND = "audio.eac3"
+RENDER_VERIFIED = ".verified.json"
+
+
+def render_leftovers(out, report):
+    """PURE. The local files of a finished edition that nothing will read again: the edition, the
+    note that it passed its gates, and its sound. [] unless THIS render's upload was verified
+    (pass2 writes the upload stage only after size and sampled ranges matched on the NAS): a
+    render that was not uploaded is the only copy there is.
+
+    Live-caught 2026-12-27 on the Ally: Drive's 37.6 GB edition stayed in scratch after it was
+    on the NAS, and with it there the next film was refused for room (diskroom) on a disk with
+    142 GB free. "The laptop holds one film at a time" was true of the download and never of the
+    render. The keyframe index, the Dolby Vision payload and the captions stay: they are small,
+    and a second render of the same file starts from them."""
+    up = ((report or {}).get("stages") or {}).get("upload") or {}
+    if not out or not up.get("remote"):
+        return []
+    return [out, out + RENDER_VERIFIED, os.path.join(os.path.dirname(out), RENDER_SOUND)]
+
+
 def film_dir(scratch, source):
     """PURE. One film's own scan folder: scratch/pass1/<file name without its extension>. Module
     level because the server needs the same answer to find the film's review proxy, and a second
@@ -1214,6 +1236,7 @@ class Supervisor(object):
             sm["output"] = out
             segmap.save(sm, mpath, self._now())
             self._on_event("pass2_done", {"path": path, "output": out})
+            self._cleanup_render(out, report)
             return "pass2", "rendered %s" % os.path.basename(out)
         finally:
             progress.deactivate()
@@ -1250,6 +1273,23 @@ class Supervisor(object):
                            {"path": path, "why": why})
         except Exception as e:  # noqa: BLE001
             self._on_event("stage_discard_failed", {"path": path, "why": str(e)[:200]})
+
+    def _cleanup_render(self, out, report):
+        """Free what a finished, uploaded edition left in scratch (render_leftovers). Never fails
+        the film: it is on the NAS, and a file that will not go is only reported."""
+        freed, failed = 0, []
+        for p in render_leftovers(out, report):
+            try:
+                if os.path.isfile(p):
+                    size = os.path.getsize(p)
+                    os.unlink(p)
+                    freed += size
+            except OSError as e:
+                failed.append("%s: %s" % (os.path.basename(p), e))
+        if freed:
+            self._on_event("cleanup", {"path": out, "freed_bytes": freed})
+        if failed:
+            self._on_event("cleanup_failed", {"path": out, "error": "; ".join(failed)[:300]})
 
     def _cleanup_source(self, item):
         local = os.path.join(self.scratch, "in", os.path.basename(item.get("remote_path") or ""))
