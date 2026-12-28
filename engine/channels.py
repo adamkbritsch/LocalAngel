@@ -1,6 +1,15 @@
 """Per-channel muting: silence the speaker the sound came from, not the whole room.
 
-WHY, user-dictated 2026-09-23: "all mutes should be speaker based, no mute should mute every single
+NOT USED FOR A MUTED WORD ANY MORE (user-dictated 2026-12-27, after hearing Drive's edition: "I
+can still hear the swear word, even though it was 'cut', it is quieter but I can still hear it.
+All audio tracks should mute when something bad is said"; "don't use any audio that happens at
+the same time as the swear word"). A word in the centre speaker is also in the front left and
+right of a film mix, about 10 dB down (the measurement below says so itself), and that is what
+he heard. pass2 now silences every speaker for a word, the same way it does for a scene muted
+whole. What follows is kept for what it measured and for the helpers the renderer still uses
+(the regrouping, the downmix order, `gate`).
+
+WHY IT WAS BUILT, user-dictated 2026-09-23: "all mutes should be speaker based, no mute should mute every single
 speaker, just the source that the sound comes from". A whole-track mute removes the score, the room
 tone and every other voice along with the word — on a 5.1 mix that is five channels of collateral for
 one channel of content.

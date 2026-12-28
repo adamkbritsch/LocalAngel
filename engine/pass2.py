@@ -1240,28 +1240,21 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                 audio_path), abort=abort)
         else:
             spans = mute_spans(approved_mutes(sm), rate)
-            # PER SPEAKER, which is what Adam asked for and what the renderer was not doing: "all mutes
-            # should be speaker based, no mute should mute every single speaker, just the source that
-            # the sound comes from". build_audio_command has supported channel_mutes since the day it
-            # was written; pass2 called it without them, so every mute took the whole mix and the
-            # measured 10.6 dB dialogue lead in the centre channel bought nothing.
+            # A MUTED WORD TAKES EVERY SPEAKER (user-dictated 2026-12-27, of Drive's edition:
+            # "I can still hear the swear word, even though it was 'cut', it is quieter but I
+            # can still hear it. All audio tracks should mute when something bad is said", and
+            # "don't use any audio that happens at the same time as the swear word"). Until
+            # then a word was muted on the dialogue speaker alone (his rule of 2026-09-23:
+            # "all mutes should be speaker based"; channels.dialogue_channels), and the word
+            # was still in the front left and right of the mix, 10 dB down. Nothing that plays
+            # while the word is said is kept now. The edition carries this one track.
             astream = (probe.audio_streams(j) or [])[aidx] if aidx < len(probe.audio_streams(j)) else {}
             layout = astream.get("channel_layout")
             nch = astream.get("channels")
-            targets, isolated, note = channels.dialogue_channels(layout, nch)
-            channel_mutes = None
-            if targets:
-                channel_mutes = dict((c, list(spans)) for c in targets)
-                report["audio_channels"] = {"layout": layout, "muted": list(targets),
-                                            "isolated": isolated, "note": note}
-                _say("audio: muting %s — %s" % (", ".join(targets), note))
-            else:
-                # No speaker can be isolated. The whole-track fallback still runs, because a mute that
-                # does not happen is worse than one that takes the music with it — but it is REPORTED,
-                # since Adam asked for the opposite and is entitled to know when he did not get it.
-                report["audio_channels"] = {"layout": layout, "muted": [], "isolated": False,
-                                            "note": note}
-                _say("audio: %s — falling back to muting the whole mix" % note)
+            targets, channel_mutes = (), None
+            report["audio_channels"] = {"layout": layout, "muted": [], "isolated": False,
+                                        "note": "every speaker is silent for a muted word"}
+            _say("audio: %d muted word span(s), every speaker silent for each" % len(spans))
             listen_for = (list(spans), list(full), list(targets or ()))
             audio_path = os.path.join(out_dir, "audio.eac3")
             r = procs.run_capture(render.build_audio_command(versions.FFMPEG, source, aidx, spans,

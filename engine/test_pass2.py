@@ -1351,47 +1351,47 @@ class FullMuteTests(unittest.TestCase):
                          render.build_audio_command(*args, full_mutes=[], **kw))
 
 
-class PerSpeakerMuteTests(unittest.TestCase):
-    """"All mutes should be speaker based, no mute should mute every single speaker, just the source
-    that the sound comes from." build_audio_command had supported channel_mutes since the day it was
-    written; pass2 called it without them, so every mute took the whole mix."""
+class EverySpeakerMuteTests(unittest.TestCase):
+    """A muted word takes every speaker (user-dictated 2026-12-27, of Drive's edition: "I can
+    still hear the swear word, even though it was 'cut', it is quieter but I can still hear it.
+    All audio tracks should mute when something bad is said"; "don't use any audio that happens
+    at the same time as the swear word"). It replaces his rule of 2026-09-23 ("all mutes should
+    be speaker based"): the word muted in the centre was still in the front left and right."""
 
-    def test_the_renderer_asks_for_channel_mutes_at_all(self):
+    SPANS = [(10.0, 10.6), (95.25, 96.0)]
+
+    def test_the_renderer_no_longer_picks_a_speaker_for_a_word(self):
         import inspect
         src = inspect.getsource(pass2.run)
-        self.assertIn("dialogue_channels", src)
+        self.assertNotIn("dialogue_channels(", src)
+        self.assertIn("targets, channel_mutes = (), None", src)
         self.assertIn("channel_mutes=channel_mutes", src)
 
-    def test_a_surround_mix_mutes_only_the_centre(self):
-        import channels
-        for layout, n in (("5.1(side)", 6), ("7.1", 8), ("5.1", 6)):
-            targets, isolated, _note = channels.dialogue_channels(layout, n)
-            self.assertEqual(targets, ("FC",), layout)
-            self.assertTrue(isolated, layout)
+    def test_a_word_span_silences_the_whole_mix(self):
+        """With no speaker named, the audio command gates the track itself: one volume gate
+        on every channel, no channelsplit."""
+        cmd = render.build_audio_command("ffmpeg", "film.mkv", 1, self.SPANS, "a.eac3",
+                                         "24000/1001", layout="7.1", channel_mutes=None,
+                                         source_channels=8)
+        self.assertNotIn("-filter_complex", cmd)
+        af = cmd[cmd.index("-af") + 1]
+        self.assertNotIn("channelsplit", af)
+        self.assertIn("volume=", af)
+        for lo, hi in self.SPANS:
+            self.assertIn("%g" % lo, af)
+        self.assertEqual(cmd[cmd.index("-map") + 1], "0:a:1")
 
-    def test_stereo_cannot_isolate_and_says_so(self):
-        """A stereo film loses its music under a dialogue mute, and the caller records that rather
-        than discovering it later."""
-        import channels
-        targets, isolated, note = channels.dialogue_channels("stereo", 2)
-        self.assertEqual(targets, ("FL", "FR"))
-        self.assertFalse(isolated)
-        self.assertIn("no centre channel", note)
-
-    def test_an_unknown_layout_falls_back_rather_than_muting_nothing(self):
-        """A mute that does not happen is worse than one that takes the music with it — but the
-        fallback is reported, because Adam asked for the opposite and is entitled to know."""
-        import channels
-        targets, isolated, note = channels.dialogue_channels(None, None)
-        self.assertEqual(targets, ())
-        self.assertIn("cannot mute by speaker", note)
+    def test_the_gate_listens_on_every_speaker_for_a_word(self):
+        """muteqc is handed no speaker names, which is its word for the whole mix."""
         import inspect
         src = inspect.getsource(pass2.run)
-        self.assertIn("falling back to muting the whole mix", src)
+        self.assertIn("listen_for = (list(spans), list(full), list(targets or ()))", src)
 
-    def test_the_report_records_which_speakers_were_silenced(self):
+    def test_the_report_says_every_speaker(self):
         import inspect
-        self.assertIn("audio_channels", inspect.getsource(pass2.run))
+        src = inspect.getsource(pass2.run)
+        self.assertIn("audio_channels", src)
+        self.assertIn("every speaker is silent for a muted word", src)
 
 
 class PipeBlameTests(unittest.TestCase):
