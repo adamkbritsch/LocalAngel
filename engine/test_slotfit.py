@@ -181,6 +181,82 @@ class AssignTests(unittest.TestCase):
         self.assertEqual(len(rows[1]["events"]), 1)
         self.assertEqual(len(rows[2]["events"]) + len(rows[3]["events"]), 1)
 
+    def _fuck(self, start, index, end=None):
+        return {"start": start, "end": end if end is not None else start + 0.4, "base": "fuck",
+                "category": "profanity", "severity": 4, "index": index, "text": "fucking"}
+
+    def test_a_tag_with_no_word_takes_a_free_one_that_starts_just_outside_its_slot(self):
+        """Live-caught 2026-12-28 on Pulp Fiction (22:04, 58:58): the word began 0.13 s and
+        0.28 s before the window, no tag held it, and the tag silenced its whole slot, 7.5 s,
+        beside a word that was muted on its own anyway. VidAngel tags every such word, so a
+        free word of the kind beside a tag with none are each other's."""
+        tags = [{"tag_id": 1, "leaf_id": 61, "mapped_to": "language", "start": 96, "end": 96}]
+        f = {"scale": 1.0, "offset": 0.0}
+        self.assertEqual(slotfit.assign(tags, [], f)[0]["window"], (95.5, 102.5))
+        for start in (95.37, 95.22, 94.1, 102.9, 103.9):
+            rows = slotfit.assign(tags, [self._fuck(start, 0)], f)
+            self.assertEqual(len(rows[0]["events"]), 1, start)
+            self.assertIs(rows[0].get("edge"), True)
+        for start in (93.9, 104.1, 80.0):                   # further than EDGE_S: not its word
+            self.assertEqual(slotfit.assign(tags, [self._fuck(start, 0)], f)[0]["events"], [], start)
+        self.assertEqual(slotfit.EDGE_S, 1.5)
+
+    def test_a_word_inside_the_slot_is_always_taken_first(self):
+        tags = [{"tag_id": 1, "leaf_id": 61, "mapped_to": "language", "start": 96, "end": 96}]
+        rows = slotfit.assign(tags, [self._fuck(95.3, 0), self._fuck(99.0, 1)],
+                              {"scale": 1.0, "offset": 0.0})
+        self.assertEqual([e["index"] for e in rows[0]["events"]], [1])
+        self.assertNotIn("edge", rows[0])
+
+    def test_the_nearest_free_word_is_the_one_taken(self):
+        tags = [{"tag_id": 1, "leaf_id": 61, "mapped_to": "language", "start": 96, "end": 96}]
+        rows = slotfit.assign(tags, [self._fuck(94.2, 0), self._fuck(102.8, 1)],
+                              {"scale": 1.0, "offset": 0.0})
+        self.assertEqual([e["index"] for e in rows[0]["events"]], [1])
+
+    def test_a_word_another_tag_holds_is_never_taken_from_outside(self):
+        # The neighbour's word is the neighbour's. Two tags and one word is the case that
+        # stays a whole-slot mute: nothing here says the second tag is a duplicate.
+        tags = [{"tag_id": 1, "leaf_id": 61, "mapped_to": "language", "start": 90, "end": 90},
+                {"tag_id": 2, "leaf_id": 61, "mapped_to": "language", "start": 96, "end": 96}]
+        rows = {r["tag_id"]: r for r in slotfit.assign(
+            tags, [self._fuck(95.2, 0)], {"scale": 1.0, "offset": 0.0})}
+        self.assertEqual(len(rows[1]["events"]), 1)
+        self.assertEqual(rows[2]["events"], [])
+        # Nor one a tag of ANOTHER leaf holds: it is that tag's word.
+        tags = [{"tag_id": 1, "leaf_id": 60, "mapped_to": "language", "start": 90, "end": 90},
+                {"tag_id": 2, "leaf_id": 81, "mapped_to": "language", "start": 96, "end": 96}]
+        ev = [{"start": 95.2, "end": 95.6, "base": "goddamn", "category": "deity", "severity": 3,
+               "index": 0, "text": "goddamn"}]
+        rows = {r["tag_id"]: r for r in slotfit.assign(tags, ev, {"scale": 1.0, "offset": 0.0})}
+        self.assertEqual((len(rows[1]["events"]), rows[2]["events"]), (1, []))
+
+    def test_the_same_word_heard_and_read_is_one_word(self):
+        """MEASURED the same day (2:10:19): one "goddamn" was in the list twice, heard as
+        "damn" and read as "goddamn" 0.03 s apart. A tag held the read one; the heard one
+        looked free and would have told the tag of the slot before that its word was found."""
+        tags = [{"tag_id": 1, "leaf_id": 60, "mapped_to": "language", "start": 90, "end": 90},
+                {"tag_id": 2, "leaf_id": 60, "mapped_to": "language", "start": 96, "end": 96}]
+        ev = [{"start": 103.20, "end": 103.6, "base": "goddamn", "category": "deity", "severity": 3,
+               "index": 0, "text": "goddamn", "heard": False},
+              {"start": 103.23, "end": 103.5, "base": "damn", "category": "profanity", "severity": 1,
+               "index": 1, "text": "damn", "heard": True}]
+        tags[0]["start"] = tags[0]["end"] = 102
+        tags[1]["start"] = tags[1]["end"] = 96
+        rows = {r["tag_id"]: r for r in slotfit.assign(tags, ev, {"scale": 1.0, "offset": 0.0})}
+        self.assertEqual(len(rows[1]["events"]), 1)
+        self.assertEqual(rows[2]["events"], [])
+
+    def test_a_tag_that_names_no_word_takes_nothing_from_outside(self):
+        tags = [{"tag_id": 1, "leaf_id": 999, "mapped_to": "language", "start": 96, "end": 96}]
+        rows = slotfit.assign(tags, [self._fuck(95.3, 0)], {"scale": 1.0, "offset": 0.0})
+        self.assertEqual(rows[0]["events"], [])
+
+    def test_a_long_tag_takes_nothing_from_outside(self):
+        tags = [{"tag_id": 1, "leaf_id": 61, "mapped_to": "language", "start": 96, "end": 120}]
+        rows = slotfit.assign(tags, [self._fuck(95.3, 0)], {"scale": 1.0, "offset": 0.0})
+        self.assertEqual(rows[0]["events"], [])
+
     def test_a_long_tag_takes_every_word_of_its_kind_inside_it(self):
         ev = [{"start": 100.0 + 5 * i, "end": 100.3 + 5 * i, "base": "fuck", "category": "profanity",
                "severity": 4, "index": i, "text": "fuck"} for i in range(5)]

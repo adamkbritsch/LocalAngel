@@ -126,6 +126,32 @@ every black screen sat 27 frames apart on the two and one could show the end of 
   scene is black for about 8 s where it was 7. Do not narrow it to make a black screen
   shorter: the pad alone (0.5 s) is less than half of what two machines disagreed by.
 
+**A marked word that is not found costs its whole slot, so finding it is worth real work**
+(MEASURED 2026-12-28 on Pulp Fiction, the second film: 589 word tags, 537 found, and the 54
+slot-wide mutes that followed were 501 s of silence, 309 s of it over dialogue that was not
+already silent).
+- **A tag with no word takes a free word that starts just outside its window**
+  (`slotfit.assign`'s edge pass, `EDGE_S`). At 22:04 and 58:58 the word began 0.13 s and
+  0.28 s early (whisper starts a word across the silence before it), nobody held it, and
+  the tag silenced 7.5 s beside a word that was muted on its own anyway. Never a word
+  another tag holds, and never one that is only the heard copy of a word already held as
+  read (`SHADOW_S`).
+- **A hyphenated compound is the listed word inside it** (`Lexicon._compound`): "crazy-ass"
+  came through as one token and matched nothing. Never for a deity word ("god-given").
+  "fuckhead" was simply missing from the list.
+- **VidAngel's list holds more tags than the film has words, and that is NOT resolved.** One
+  "goddamn" at 57:36 carries four tags (two leaves, each twice); 14 unfound tags sit in a
+  slot whose word a twin of the same leaf holds; about 30 name a word that is neither heard
+  nor read within 6 s (some are mumbled behind a scene, some look like a neighbouring
+  slot's). Each is still a whole-slot mute: the transcript, the second listen and the
+  subtitles agreeing on one word is evidence, not proof, and a duplicate cannot be told from
+  a second word nobody caught. Changing that is Adam's call.
+- 21 tags name no word at all (leaves 150, 101, 89, 115: a sexual reference, a bigoted
+  remark). Their slot is the thing VidAngel removes; that silence is by design.
+- Ask the scan's own data before guessing: re-run `slotfit.fit` and `assign` on the scan's
+  `words.json` plus the read-only words of `subtitles.json`'s `xref`, and print what is
+  heard and read in every window that found nothing.
+
 ## Working with NAS media
 
 **Copy a file locally before testing it, and delete it when the test is done.** Never point a

@@ -84,6 +84,13 @@ EXACT_WORD_S = 1.0
 # wide when there are too few exact words to work it out.
 MIN_SLACK_S = 0.25
 UNREFINED_SLACK_S = 0.75
+# The edge pass of assign(): how far outside its window a tag with no word may take a FREE
+# word of its kind. MEASURED 2026-12-28 on Pulp Fiction: the two it was written for began
+# 0.13 s and 0.28 s outside; a quarter of a slot is as far as "the same word" is believed.
+EDGE_S = 1.5
+# Two entries this close, one heard and one read, are one spoken word (MEASURED the same day
+# at 2:10:19: "damn" heard and "goddamn" read 0.03 s apart).
+SHADOW_S = 0.75
 # Sections for the same-offset-everywhere check: at least this many tags each.
 SECTION_TAGS = 10
 # A section "has its own offset" when it lines up at an offset at least this far from the fit.
@@ -533,7 +540,17 @@ def assign(tags, events, f):
     word go before tags that could be any word, so a vague tag never takes the word a precise one
     needs. A tag longer than one slot is a STRETCH
     (a rant, a song) and takes every word of its kind inside it. `events` rows are returned as
-    given, so a caller can carry its own keys (a moment's index) through."""
+    given, so a caller can carry its own keys (a moment's index) through.
+
+    THEN THE EDGE PASS (live-caught 2026-12-28 on Pulp Fiction, the second film). A word tag
+    that still has no word takes the nearest FREE word of its kind starting within EDGE_S
+    outside its window, and its row is marked `edge`. At 22:04 "Motherfuckers" began 0.13 s
+    before its tag's window and at 58:58 "fucking" 0.28 s before: whisper starts a word early
+    across the silence in front of it. Nobody held either word, so each was muted on its own
+    as an ordinary card AND its tag, "unheard", silenced the whole slot, 7.5 s of dialogue.
+    VidAngel tags every such word, so a free word of the kind beside a tag with none are each
+    other's. Never a word any tag holds: two tags and one word stays a whole-slot mute,
+    because nothing here can say the second tag is a duplicate."""
     wtags = word_tags(tags)
     rows = [{"tag_id": t["tag_id"], "leaf_id": t["leaf_id"], "kinds": t["kinds"],
              "window": slot_window(f, t["a"], t["b"]), "events": [], "a": t["a"], "b": t["b"]}
@@ -563,6 +580,37 @@ def assign(tags, events, f):
                 if not stretch:
                     break
             j += 1
+    # THE EDGE PASS. A tag that names its word and found none takes the nearest word of its
+    # kind that NO tag holds and that starts within EDGE_S outside its window.
+    held = {}                           # leaf id -> [(start, heard)] its tags hold
+    for leaf, j in taken:
+        held.setdefault(leaf, []).append((starts[j], evs[j].get("heard", True)))
+    for i in order:
+        r = rows[i]
+        if r["events"] or r["kinds"] is None or (r["b"] - r["a"]) > SLOT_S:
+            continue
+        lo, hi = r["window"][0], slot_window(f, r["a"], r["a"])[1]
+        best = None
+        j = bisect.bisect_left(starts, lo - EDGE_S)
+        while j < len(evs) and starts[j] <= hi + EDGE_S:
+            e, at = evs[j], starts[j]
+            if j not in claimed and e["base"] in r["kinds"] and not lo <= at <= hi:
+                # ONE WORD CAN BE IN THE LIST TWICE, heard and read, when the two spellings
+                # differ ("damn" heard, "goddamn" read). The copy a tag of this leaf holds
+                # makes the other one no word of its own.
+                shadow = any(abs(s - at) <= SHADOW_S and h != e.get("heard", True)
+                             for s, h in held.get(r["leaf_id"], ()))
+                gap = (lo - at) if at < lo else (at - hi)
+                if not shadow and (best is None or gap < best[0]):
+                    best = (gap, j)
+            j += 1
+        if best is not None:
+            j = best[1]
+            taken.add((r["leaf_id"], j))
+            claimed.add(j)
+            held.setdefault(r["leaf_id"], []).append((starts[j], evs[j].get("heard", True)))
+            r["events"].append(evs[j])
+            r["edge"] = True
     for r in rows:
         r.pop("a", None)
         r.pop("b", None)

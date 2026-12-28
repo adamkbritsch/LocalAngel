@@ -106,14 +106,18 @@ DEFAULT_ENTRIES = [
     # a black screen's caption printed it (spoken.py).
     ("pussy",       "sexual",    3, ["pussies"]),
     ("slut",        "sexual",    3, ["sluts", "slutty"]),
+    # "fuckhead" was missing (live-caught 2026-12-28, Pulp Fiction: "Shut up, fuckhead!" was
+    # heard AND read and matched nothing; the tag for it silenced 7.5 s of the scene).
     ("fuck",        "profanity", 4, ["fucks", "fucked", "fucking", "fuckin", "fucker", "fuckers",
                                      "motherfucker", "motherfuckers", "motherfucking",
-                                     "clusterfuck", "fuckup"]),
+                                     "clusterfuck", "fuckup", "fuckhead", "fuckheads"]),
     ("cunt",        "profanity", 5, ["cunts"]),
 ]
 
 _PUNCT = re.compile(r"[^\w\s']", re.UNICODE)
 _APOS = dict.fromkeys(map(ord, "’ʼ´`"), "'")
+# The hyphens a compound is written with (hyphen, non-breaking hyphen, en dash).
+_HYPHENS = dict.fromkeys(map(ord, "‐‑–"), "-")
 
 
 # Words that, near a deity term, mark it as REVERENT rather than exclamatory.
@@ -235,7 +239,36 @@ class Lexicon(object):
         n = normalize(word)
         if not n or n in self.allow:
             return None
-        return self.index.get(n)
+        hit = self.index.get(n)
+        return hit if hit is not None else self._compound(word)
+
+    def _compound(self, word):
+        """PURE-ish. A hyphenated compound that is on the list under none of its spellings is
+        the listed word inside it: the strongest part that matches.
+
+        Live-caught 2026-12-28 on Pulp Fiction: "I've seen some crazy-ass shit" came through
+        as ONE token, heard and read, and matched nothing, so the tag VidAngel has for the
+        word found no word and silenced its whole slot (7.5 s) where the word alone would
+        have gone. Drive's "fine-ass" and "pussy-mo" only matched because whisper happened to
+        split them.
+
+        Never for a deity word: "god-given" and "God-fearing" are not exclamations, and the
+        reverent check reads words either side of a word, not the other half of one. A part
+        on the allow list is nobody's match."""
+        s = unicodedata.normalize("NFKC", str(word or "")).translate(_HYPHENS)
+        if "-" not in s:
+            return None
+        best = None
+        for part in s.split("-"):
+            n = normalize(part)
+            if not n or n in self.allow:
+                continue
+            hit = self.index.get(n)
+            if hit is None or hit[0] == "deity":
+                continue
+            if best is None or hit[1] > best[1]:
+                best = hit
+        return best
 
     def match_censored(self, word):
         """PURE-ish. (category, severity, base, True) for a CENSORED spelling — "f***", "sh*t", "f###",

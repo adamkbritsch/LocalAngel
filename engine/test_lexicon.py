@@ -41,6 +41,33 @@ class TestVariantMatching(unittest.TestCase):
         for w in ("motherfucker", "bullshit", "asshole", "sonofabitch", "dipshit"):
             self.assertIsNotNone(self.lx.match(w), "%s should match" % w)
 
+    def test_a_hyphenated_compound_reaches_the_listed_word_inside_it(self):
+        # Live-caught 2026-12-28 on Pulp Fiction: "I've seen some crazy-ass shit" came through
+        # as one token, the list knew no such form, and the tag VidAngel has for it silenced
+        # 7.5 s of the scene instead of the word.
+        lx = lexicon.Lexicon()
+        self.assertEqual(lx.match("crazy-ass")[2], "ass")
+        self.assertEqual(lx.match("Fine-ass,")[2], "ass")
+        self.assertEqual(lx.match("mother-fucker")[2], "fuck")
+        self.assertEqual(lx.match("pussy-mo")[2], "pussy")
+        # A whole form on the list is still itself, and the stronger part wins.
+        self.assertEqual(lx.match("half-breed")[2], lexicon.normalize("half-breed"))
+        self.assertEqual(lx.match("god-damn")[2], "goddamn")
+        self.assertEqual(lx.match("shit-ass")[2], "shit")
+        # Not a way to hear the name of God in an ordinary word, and not for a plain word.
+        self.assertIsNone(lx.match("god-given"))
+        self.assertIsNone(lx.match("jesus-loving"))
+        self.assertIsNone(lx.match("well-known"))
+        self.assertIsNone(lx.match("-"))
+        # The allow list still wins.
+        self.assertIsNone(lexicon.Lexicon(allow=["crazy-ass"]).match("crazy-ass"))
+
+    def test_the_form_pulp_fiction_shouts_is_on_the_list(self):
+        # "Shut up, fuckhead!" was heard AND read and matched nothing.
+        lx = lexicon.Lexicon()
+        self.assertEqual(lx.match("fuckhead.")[2], "fuck")
+        self.assertEqual(lx.match("Fuckheads")[2], "fuck")
+
     def test_a_form_claimed_twice_keeps_the_more_severe_entry(self):
         """"goddammit" must not be downgraded to plain "damn" severity 1."""
         cat, sev, base = self.lx.match("goddammit")
