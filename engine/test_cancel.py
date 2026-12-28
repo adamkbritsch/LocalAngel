@@ -118,6 +118,16 @@ class ProcsTests(unittest.TestCase):
         self.assertLess(when[0], 0.5, "the first line must arrive while the child is still running")
         self.assertEqual((r.returncode, r.stdout, r.stderr, r.aborted), (0, "out\n", "one\ntwo\n", False))
 
+    def test_stdout_can_be_heard_the_same_way(self):
+        heard, errs = [], []
+        r = procs.run_capture(["/bin/sh", "-c", "echo frame=1; echo oops 1>&2; echo frame=2"],
+                              on_stdout=heard.append)
+        self.assertEqual(heard, ["frame=1", "frame=2"])
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "frame=1\nframe=2\n", "oops\n"))
+        r = procs.run_capture(["/bin/sh", "-c", "echo a; echo b 1>&2"],
+                              on_stdout=heard.append, on_line=errs.append)
+        self.assertEqual((heard[-1], errs), ("a", ["b"]))
+
     def test_a_listener_that_raises_never_stops_the_child_being_read(self):
         def boom(line):
             raise RuntimeError("readout")

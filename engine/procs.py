@@ -150,16 +150,16 @@ def terminate(p, grace=GRACE_SECONDS):
 
 
 class _Lines(object):
-    """Both pipes of a child read as they are written, so its stderr can be heard a line at a
-    time while it runs (`on_line`) and is still returned whole at the end. `communicate` gives
-    the same answer the other way round: nothing until the child has exited."""
+    """Both pipes of a child read as they are written, so either can be heard a line at a time
+    while it runs (`on_line` for stderr, `on_stdout`) and is still returned whole at the end.
+    `communicate` gives the same answer the other way round: nothing until the child has exited."""
 
     DRAIN_SECONDS = 2.0
 
-    def __init__(self, p, on_line):
+    def __init__(self, p, on_line, on_stdout=None):
         self.out, self.err = [], []
         self._threads = [
-            threading.Thread(target=self._drain, args=(p.stdout, self.out, None), daemon=True),
+            threading.Thread(target=self._drain, args=(p.stdout, self.out, on_stdout), daemon=True),
             threading.Thread(target=self._drain, args=(p.stderr, self.err, on_line), daemon=True)]
         for t in self._threads:
             t.start()
@@ -190,7 +190,7 @@ class _Lines(object):
 
 
 def run_capture(cmd, timeout=None, abort=None, poll=POLL_SECONDS, grace=GRACE_SECONDS,
-                on_line=None):
+                on_line=None, on_stdout=None):
     """subprocess.run(capture_output=True, text=True), but it watches `abort` while it waits.
 
     Raises subprocess.TimeoutExpired on timeout, exactly as subprocess.run does, so callers that
@@ -200,15 +200,17 @@ def run_capture(cmd, timeout=None, abort=None, poll=POLL_SECONDS, grace=GRACE_SE
     Retrying `communicate` after TimeoutExpired is documented not to lose output, which is what makes
     the poll loop safe on a child that writes megabytes to stderr.
 
-    `on_line` is handed each line of the child's stderr as it is written (a step's progress,
-    2026-12-27); the whole of it still comes back in the Result."""
+    `on_line` is handed each line of the child's stderr as it is written, `on_stdout` each line
+    of its stdout (a step's progress, 2026-12-27); the whole of both still comes back in the
+    Result."""
+    listening = on_line is not None or on_stdout is not None
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                             bufsize=1 if on_line is not None else -1)
+                             bufsize=1 if listening else -1)
     except (OSError, ValueError) as e:
         raise subprocess.SubprocessError("could not start %r: %s" % (cmd[:1], e))
     _register(p)
-    lines = _Lines(p, on_line) if on_line is not None else None
+    lines = _Lines(p, on_line, on_stdout) if listening else None
     communicate = (lambda timeout=None: lines.communicate(p, timeout)) if lines else p.communicate
     deadline = None if timeout is None else time.monotonic() + timeout
     last = time.monotonic()

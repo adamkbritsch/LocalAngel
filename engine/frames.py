@@ -223,13 +223,30 @@ def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,
     return ";".join(chains)
 
 
+# ffmpeg's own progress report: a block of key=value lines every two seconds, to stdout.
+# "frame=" counts the pictures written to the FIRST video output, which in the extract command
+# is the sampled JPEGs (MEASURED 2026-12-27 on ffmpeg 8.1: the last "frame=" of a run is the
+# number of JPEGs in the folder).
+PROGRESS_ARGS = ["-nostats", "-stats_period", "2", "-progress", "pipe:1"]
+_PROGRESS_FRAME = re.compile(r"^frame=\s*(\d+)\s*$")
+
+
+def progress_frames(line):
+    """PURE. The picture count from one line of ffmpeg's progress report, or None."""
+    m = _PROGRESS_FRAME.match(str(line or ""))
+    return int(m.group(1)) if m else None
+
+
 def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
                           stride, hdr, audio_index=0, hwaccel=DEFAULT_HWACCEL, with_audio=True,
                           infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT, proxy_h=PROXY_HEIGHT,
                           cuts_file=None, crop_file=None, pix_fmt="yuv420p10le",
                           detail_dir=None, detail_h=DETAIL_HEIGHT, windows=None,
-                          detail_windows=None, asr_audio=True):
+                          detail_windows=None, asr_audio=True, progress=False):
     """PURE. The single-decode command: inference JPEGs + review proxy + ASR audio in one pass.
+
+    `progress=True` has ffmpeg say how far it is on STDOUT (PROGRESS_ARGS), which this command
+    writes nothing else to; its errors stay alone on stderr, where the failure's reason is read.
 
     `asr_audio=False` leaves the WAV out: since 2026-12-27 the audio is pulled FIRST, by itself
     (build_audio_command), so the transcript and the VidAngel version check exist before this
@@ -246,6 +263,8 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
     (live-caught 2026-09-22 on a video-only DV excerpt). Silent films, video-only remuxes and
     Visionary's own DV masters all hit this."""
     cmd = [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y"]
+    if progress:
+        cmd += PROGRESS_ARGS
     if hwaccel:
         cmd += ["-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"]
     cmd += ["-i", src,
@@ -539,8 +558,11 @@ def sample_consistency(frames_dir, stride, rate=None, time_base=None, start_time
 def extract(src, frames_dir, proxy_path, audio_path, rate, hdr, stride=None,
             audio_index=0, hwaccel=DEFAULT_HWACCEL, with_audio=True, ffmpeg=FFMPEG, timeout=None,
             cuts_file=None, crop_file=None, pix_fmt="yuv420p10le", detail_dir=None,
-            abort=None, windows=None, detail_windows=None, asr_audio=True):
+            abort=None, windows=None, detail_windows=None, asr_audio=True, on_frames=None):
     """Run the single decode. Returns (ok, reason).
+
+    `on_frames(n)` is called with the number of sampled frames written so far (live-caught
+    2026-12-27 on the Ally: twenty-two minutes of "Extract frames" and nothing else).
 
     `abort` is a threading.Event. The decode is the longest uninterruptible thing in a scan — forty
     minutes for a feature — so it is the one that most needs a handle on it when the film it belongs
@@ -557,9 +579,16 @@ def extract(src, frames_dir, proxy_path, audio_path, rate, hdr, stride=None,
                                 stride, hdr, audio_index, hwaccel, with_audio,
                                 cuts_file=cuts_file, crop_file=crop_file, pix_fmt=pix_fmt,
                                 detail_dir=detail_dir, windows=windows,
-                                detail_windows=detail_windows, asr_audio=asr_audio)
+                                detail_windows=detail_windows, asr_audio=asr_audio,
+                                progress=on_frames is not None)
+    heard = None
+    if on_frames is not None:
+        def heard(line):
+            n = progress_frames(line)
+            if n is not None:
+                on_frames(n)
     try:
-        r = procs.run_capture(cmd, timeout=timeout, abort=abort)
+        r = procs.run_capture(cmd, timeout=timeout, abort=abort, on_stdout=heard)
     except (subprocess.SubprocessError, OSError) as e:
         return False, "extract failed to start: %s" % e
     if r.aborted:

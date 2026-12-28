@@ -169,6 +169,74 @@ class TestExtractCommand(unittest.TestCase):
         self.assertEqual(head[head.index("-ac") + 1], "2")
 
 
+class ExtractProgressTests(unittest.TestCase):
+    """Live-caught 2026-12-27 on the Ally: twenty-two minutes of "Extract frames" with nothing
+    on the page to say it was moving."""
+
+    def _cmd(self, **kw):
+        return frames.build_extract_command("ffmpeg", "/s.mkv", "/d", "/p.mp4", "/a.wav", 12, True, **kw)
+
+    def test_progress_is_asked_for_on_stdout_before_the_input(self):
+        cmd = self._cmd(progress=True)
+        i = cmd.index("-progress")
+        self.assertEqual(cmd[i + 1], "pipe:1")
+        self.assertLess(i, cmd.index("-i"))
+        self.assertIn("-nostats", cmd)
+        # Errors stay alone on stderr: that is where a failure's reason is read from.
+        self.assertEqual(cmd[cmd.index("-v") + 1], "error")
+
+    def test_it_is_the_same_command_without_it(self):
+        plain, asked = self._cmd(), self._cmd(progress=True)
+        self.assertNotIn("-progress", plain)
+        self.assertEqual([a for a in asked if a not in frames.PROGRESS_ARGS],
+                         [a for a in plain if a not in frames.PROGRESS_ARGS])
+
+    def test_the_first_output_is_the_sampled_frames(self):
+        """ffmpeg's "frame=" counts the first video output; the readout is in sampled frames."""
+        cmd = self._cmd(progress=True)
+        self.assertEqual(cmd[cmd.index("-map") + 1], "[infer]")
+
+    def test_only_the_picture_count_is_read_from_the_report(self):
+        self.assertEqual(frames.progress_frames("frame=5818"), 5818)
+        self.assertEqual(frames.progress_frames("frame=   12 "), 12)
+        for line in ("fps=108.2", "out_time_us=69816000", "progress=continue", "dup_frames=0",
+                     "drop_frames=3", "frame=N/A", "", None):
+            self.assertIsNone(frames.progress_frames(line), line)
+
+    def test_the_decode_reports_frames_as_they_are_written_and_keeps_its_reason(self):
+        from unittest import mock
+        import procs
+        seen, calls = [], []
+
+        def run(cmd, timeout=None, abort=None, on_stdout=None, **kw):
+            calls.append(cmd)
+            for line in ("frame=120", "fps=100", "progress=continue", "frame=240", "progress=end"):
+                on_stdout(line)
+            return procs.Result(1, "", "boom: no such file\n")
+        tmp = tempfile.mkdtemp()
+        with mock.patch.object(frames.procs, "run_capture", side_effect=run):
+            ok, why = frames.extract("/s.mkv", os.path.join(tmp, "f"), "/p.mp4", "/a.wav", "24000/1001",
+                                     True, on_frames=seen.append)
+        self.assertEqual(seen, [120, 240])
+        self.assertIn("-progress", calls[0])
+        self.assertEqual((ok, why), (False, "extract failed: boom: no such file"))
+
+    def test_a_decode_nobody_listens_to_is_run_as_before(self):
+        from unittest import mock
+        import procs
+        calls = []
+
+        def run(cmd, timeout=None, abort=None, on_stdout=None, **kw):
+            calls.append((cmd, on_stdout))
+            return procs.Result(0, "", "")
+        tmp = tempfile.mkdtemp()
+        with mock.patch.object(frames.procs, "run_capture", side_effect=run):
+            ok, _ = frames.extract("/s.mkv", os.path.join(tmp, "f"), "/p.mp4", "/a.wav", "24000/1001", True)
+        self.assertTrue(ok)
+        self.assertNotIn("-progress", calls[0][0])
+        self.assertIsNone(calls[0][1])
+
+
 class TestFrameIndexing(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()

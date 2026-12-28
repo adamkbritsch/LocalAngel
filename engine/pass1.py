@@ -639,11 +639,14 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             # A detail folder from a run with OTHER windows would leave frames this run never
             # asked for, and the count below could not tell them from its own.
             shutil.rmtree(ddir, ignore_errors=True)
+        expected_x = frames_mod.expected_samples(total_frames, stride)
         ok, why = frames_mod.extract(source, fdir, proxy, wav, rate, hdr, stride=stride,
                                      audio_index=aidx or 0, with_audio=aidx is not None,
                                      cuts_file=cuts_file, crop_file=crop_file,
                                      pix_fmt=vs.get("pix_fmt"), detail_dir=ddir, abort=abort,
-                                     detail_windows=detail_windows, asr_audio=False)
+                                     detail_windows=detail_windows, asr_audio=False,
+                                     on_frames=lambda n: progress.progress(
+                                         "extract", n, expected_x, "frames"))
         if cancel.stopped(abort):
             return _cancelled()
         if not ok:
