@@ -280,23 +280,23 @@ def build_x265_command(x265, rpu, out_hevc, cap_mbps, master_display=None, max_c
 def build_audio_command(ffmpeg, src, audio_index, mute_spans, out_path, rate,
                         bitrate=AUDIO_BITRATE, layout=None, channel_mutes=None,
                         source_channels=None, full_mutes=None):
-    """PURE. The one filtered audio track: E-AC3, with the approved mutes applied PER SPEAKER.
+    """PURE. The one filtered audio track: E-AC3, with the approved mutes applied.
 
     A mute changes PCM samples, so the track must be decoded and re-encoded — Atmos survives no
     re-encode, which is why the filtered edition ships one E-AC3 track and the untouched original
     keeps its Atmos (user-dictated). E-AC3 direct-plays on every client in the house.
 
-    PER SPEAKER, user-dictated 2026-09-23: "no mute should mute every single speaker, just the source
-    that the sound comes from". Measured on a real 7.1 film mix, dialogue sits 10.6 dB above the front
-    L/R average in the centre channel, so a spoken-word mute takes FC and leaves the score, the
-    effects and the surrounds playing. `channel_mutes` is {channel: [(start_s, end_s)]} and takes
-    precedence; `mute_spans` remains as the whole-track fallback for a layout where no speaker can be
-    isolated, and for callers that have not been taught about channels yet.
+    A MUTED WORD SILENCES EVERY SPEAKER (user-dictated 2026-12-27: "I can still hear the swear
+    word ... All audio tracks should mute when something bad is said"). The renderer passes the
+    word spans as `mute_spans` and no `channel_mutes`, so the whole track is gated. His rule of
+    2026-09-23 ("no mute should mute every single speaker, just the source that the sound comes
+    from") took the centre channel alone: MEASURED on a 7.1 mix, dialogue sits 10.6 dB above
+    the front left and right, which is quieter there, not absent. `channel_mutes`
+    ({channel: [(start_s, end_s)]}) is that older path; nothing in the renderer uses it now.
 
-    `full_mutes` are spans where EVERY speaker goes silent (user-dictated 2026-12-27: a picture
-    moment is "muted fully and blacked out, or just blacked out"). They are applied to the whole
-    mix AFTER the per-speaker gates, on the shipping layout, so the two never have to agree
-    about channels: a word mute takes the dialogue speaker, a full mute takes all of them.
+    `full_mutes` are spans where a SCENE's sound goes (user-dictated 2026-12-27: a picture
+    moment is "muted fully and blacked out, or just blacked out"). They are gated on the whole
+    mix, after any per-speaker gate, on the shipping layout.
 
     Mutes are in SECONDS rather than frames, because audio has no frames; the caller converts from the
     frame-exact spans."""

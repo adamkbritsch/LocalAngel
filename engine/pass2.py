@@ -1216,8 +1216,9 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # command below is given, so the two can never disagree about what was decided.
     listen_for = None
     if aidx is not None:
-        # LANGUAGE MUTES take the dialogue speaker; a picture moment decided "black screen and
-        # muted" takes EVERY speaker for its span (full_mute_moments). Nothing else mutes.
+        # TWO KINDS OF MUTE, BOTH ON EVERY SPEAKER: a word where it is said (approved_mutes),
+        # and a picture moment decided "black screen and muted" for its whole span
+        # (full_mute_moments). Nothing else mutes.
         full = mute_spans(full_mute_moments(sm), rate)
         if full:
             report["full_mutes"] = {"spans": len(full),
