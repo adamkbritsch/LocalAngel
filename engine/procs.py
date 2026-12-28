@@ -149,7 +149,48 @@ def terminate(p, grace=GRACE_SECONDS):
     return True
 
 
-def run_capture(cmd, timeout=None, abort=None, poll=POLL_SECONDS, grace=GRACE_SECONDS):
+class _Lines(object):
+    """Both pipes of a child read as they are written, so its stderr can be heard a line at a
+    time while it runs (`on_line`) and is still returned whole at the end. `communicate` gives
+    the same answer the other way round: nothing until the child has exited."""
+
+    DRAIN_SECONDS = 2.0
+
+    def __init__(self, p, on_line):
+        self.out, self.err = [], []
+        self._threads = [
+            threading.Thread(target=self._drain, args=(p.stdout, self.out, None), daemon=True),
+            threading.Thread(target=self._drain, args=(p.stderr, self.err, on_line), daemon=True)]
+        for t in self._threads:
+            t.start()
+
+    @staticmethod
+    def _drain(stream, sink, heard):
+        try:
+            for line in stream:
+                sink.append(line)
+                if heard is not None:
+                    try:
+                        heard(line.rstrip("\r\n"))
+                    except Exception:  # noqa: BLE001: a readout must never stop the child being read
+                        pass
+        except (OSError, ValueError):
+            pass
+
+    def communicate(self, p, timeout=None):
+        """p.communicate's contract: (stdout, stderr) once the child has exited and both pipes
+        are read out, or subprocess.TimeoutExpired with nothing lost."""
+        p.wait(timeout=timeout)
+        # The pipes end when the child does, so this returns at once. Unless the child left a
+        # child of its own holding them (a killed shell's `sleep`): that one is not waited out.
+        until = time.monotonic() + self.DRAIN_SECONDS
+        for t in self._threads:
+            t.join(timeout=max(0.0, until - time.monotonic()))
+        return "".join(self.out), "".join(self.err)
+
+
+def run_capture(cmd, timeout=None, abort=None, poll=POLL_SECONDS, grace=GRACE_SECONDS,
+                on_line=None):
     """subprocess.run(capture_output=True, text=True), but it watches `abort` while it waits.
 
     Raises subprocess.TimeoutExpired on timeout, exactly as subprocess.run does, so callers that
@@ -157,18 +198,24 @@ def run_capture(cmd, timeout=None, abort=None, poll=POLL_SECONDS, grace=GRACE_SE
     rather than raising: cancellation is an expected outcome, not a failure to report.
 
     Retrying `communicate` after TimeoutExpired is documented not to lose output, which is what makes
-    the poll loop safe on a child that writes megabytes to stderr."""
+    the poll loop safe on a child that writes megabytes to stderr.
+
+    `on_line` is handed each line of the child's stderr as it is written (a step's progress,
+    2026-12-27); the whole of it still comes back in the Result."""
     try:
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             bufsize=1 if on_line is not None else -1)
     except (OSError, ValueError) as e:
         raise subprocess.SubprocessError("could not start %r: %s" % (cmd[:1], e))
     _register(p)
+    lines = _Lines(p, on_line) if on_line is not None else None
+    communicate = (lambda timeout=None: lines.communicate(p, timeout)) if lines else p.communicate
     deadline = None if timeout is None else time.monotonic() + timeout
     last = time.monotonic()
     try:
         while True:
             try:
-                out, err = p.communicate(timeout=poll)
+                out, err = communicate(timeout=poll)
                 return Result(p.returncode, out or "", err or "", aborted=False)
             except subprocess.TimeoutExpired:
                 now = time.monotonic()
@@ -180,11 +227,11 @@ def run_capture(cmd, timeout=None, abort=None, poll=POLL_SECONDS, grace=GRACE_SE
                 last = now
                 if abort is not None and abort.is_set():
                     terminate(p, grace)
-                    out, err = p.communicate()
+                    out, err = communicate()
                     return Result(p.returncode, out or "", err or "", aborted=True)
                 if deadline is not None and time.monotonic() >= deadline:
                     terminate(p, grace)
-                    p.communicate()
+                    communicate()
                     raise subprocess.TimeoutExpired(cmd, timeout)
     finally:
         _unregister(p)

@@ -331,7 +331,12 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             progress.reused("transcribe", "reused from an earlier run: %d words" % len(words0 or []))
         else:
             resume.forget(out_dir, "transcribe")
-            words0, why = asr.transcribe(wav, os.path.join(out_dir, "transcript"), abort=abort)
+            # In minutes of film, so the page reads "37 of 100 minutes" (asr.progress_percent).
+            film_min = max(1, int(round(film_s / 60.0)))
+            words0, why = asr.transcribe(
+                wav, os.path.join(out_dir, "transcript"), abort=abort,
+                on_progress=lambda pct: progress.progress(
+                    "transcribe", int(round(film_min * pct / 100.0)), film_min, "minutes"))
             if words0 is not None:
                 resume.done(out_dir, fp, "transcribe", params_t)
         if cancel.stopped(abort):

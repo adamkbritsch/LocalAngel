@@ -26,6 +26,42 @@ class TestTranscribeCommand(unittest.TestCase):
         cmd = asr.build_transcribe_command("w", "m.bin", "a.wav", "out")
         self.assertEqual(cmd[cmd.index("-dtw") + 1], asr.DTW_PRESET)
 
+    def test_it_is_asked_to_say_how_far_it_has_got(self):
+        """Live-caught 2026-12-27 on the Ally: a quarter of an hour with nothing moving."""
+        cmd = asr.build_transcribe_command("w", "m.bin", "a.wav", "out")
+        self.assertIn("-pp", cmd)
+        self.assertIn("-np", cmd)
+
+    def test_a_progress_line_is_read_and_nothing_else_is(self):
+        self.assertEqual(asr.progress_percent("whisper_print_progress_callback: progress =  39%"), 39)
+        self.assertEqual(asr.progress_percent("whisper_print_progress_callback: progress = 100%"), 100)
+        self.assertEqual(asr.progress_percent("progress = 0%"), 0)
+        for line in ("ggml_metal_library_compile_all: compiled 'fa' library in 0.012 sec",
+                     "output_json: saving output to 'out.json'", "progress = 250%", "", None):
+            self.assertIsNone(asr.progress_percent(line), line)
+
+    def test_progress_reaches_the_caller_while_whisper_runs(self):
+        import os
+        import tempfile
+        tmp = tempfile.mkdtemp()
+        model = os.path.join(tmp, "m.bin")
+        open(model, "w").close()
+        fake = os.path.join(tmp, "whisper")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\n"
+                    "echo 'load_backend: loaded' 1>&2\n"
+                    "echo 'whisper_print_progress_callback: progress =  25%' 1>&2\n"
+                    "echo 'whisper_print_progress_callback: progress =  80%' 1>&2\n"
+                    "exit 3\n")
+        os.chmod(fake, 0o755)
+        seen = []
+        words, why = asr.transcribe(os.path.join(tmp, "a.wav"), os.path.join(tmp, "out"),
+                                    model=model, whisper=fake, on_progress=seen.append)
+        self.assertEqual(seen, [25, 80])
+        self.assertIsNone(words)
+        self.assertIn("whisper failed", why)
+        self.assertIn("progress =  80%", why)        # stderr still comes back whole
+
 
 class TestDtwGuard(unittest.TestCase):
     def test_rejects_an_all_minus_one_transcript(self):

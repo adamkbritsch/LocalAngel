@@ -14,6 +14,7 @@ exists so that can never pass silently.
 
 import json
 import os
+import re
 import subprocess
 
 import cancel
@@ -44,7 +45,9 @@ def build_transcribe_command(whisper, model, wav, out_prefix, language="en",
     cmd = [whisper, "-m", model, "-f", wav,
            "-dtw", dtw_preset,
            "-nfa",                      # MANDATORY with -dtw: flash attention silently kills t_dtw
-           "-ojf", "-np", "-l", language, "-of", out_prefix]
+           # -pp: how far it has got, a line on stderr every few percent (progress_percent).
+           # MEASURED 2026-12-27 on whisper.cpp 1.9.x: -np silences the log and leaves these.
+           "-ojf", "-np", "-pp", "-l", language, "-of", out_prefix]
     if threads:
         cmd += ["-t", str(threads)]
     if prompt:
@@ -52,6 +55,19 @@ def build_transcribe_command(whisper, model, wav, out_prefix, language="en",
     if max_context is not None:
         cmd += ["-mc", str(int(max_context))]
     return cmd
+
+
+_PROGRESS = re.compile(r"progress\s*=\s*(\d{1,3})\s*%")
+
+
+def progress_percent(line):
+    """PURE. 0-100 from one of whisper.cpp's `-pp` lines ("whisper_print_progress_callback:
+    progress =  39%"), or None for any other line."""
+    m = _PROGRESS.search(str(line or ""))
+    if not m:
+        return None
+    pct = int(m.group(1))
+    return pct if 0 <= pct <= 100 else None
 
 
 def _is_special(text):
@@ -280,8 +296,12 @@ def over_long_words(words, cap=MAX_WORD_CS):
 
 
 def transcribe(wav, out_prefix, model=DEFAULT_MODEL, whisper=WHISPER,
-               language="en", threads=None, timeout=None, abort=None):
+               language="en", threads=None, timeout=None, abort=None, on_progress=None):
     """Run whisper.cpp. Returns (words, reason); words is None on failure.
+
+    `on_progress(percent)` is called as whisper reports how far it has got. Live-caught
+    2026-12-27: on the Ally the model runs on the handheld's own graphics chip and a film took
+    over a quarter of an hour with nothing on the page to say it was moving.
 
     `abort` is a threading.Event; a cancelled transcription reports cancel.REASON so the caller can
     tell "this film left the queue" from "whisper refused this audio".
@@ -291,8 +311,14 @@ def transcribe(wav, out_prefix, model=DEFAULT_MODEL, whisper=WHISPER,
     if not os.path.exists(model):
         return None, "whisper model not found at %s" % model
     cmd = build_transcribe_command(whisper, model, wav, out_prefix, language, threads=threads)
+    heard = None
+    if on_progress is not None:
+        def heard(line):
+            pct = progress_percent(line)
+            if pct is not None:
+                on_progress(pct)
     try:
-        r = procs.run_capture(cmd, timeout=timeout, abort=abort)
+        r = procs.run_capture(cmd, timeout=timeout, abort=abort, on_line=heard)
     except (subprocess.SubprocessError, OSError) as e:
         return None, "whisper failed to start: %s" % e
     if r.aborted:

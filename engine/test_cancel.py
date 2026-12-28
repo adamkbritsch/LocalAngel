@@ -105,6 +105,45 @@ class ProcsTests(unittest.TestCase):
         self.assertEqual(r.stderr.strip(), "err")
         self.assertFalse(r.aborted)
 
+    def test_stderr_is_heard_a_line_at_a_time_and_still_returned_whole(self):
+        heard, when = [], []
+        t0 = time.monotonic()
+
+        def on_line(line):
+            heard.append(line)
+            when.append(time.monotonic() - t0)
+        r = procs.run_capture(["/bin/sh", "-c", "echo one 1>&2; sleep 0.6; echo two 1>&2; echo out"],
+                              on_line=on_line)
+        self.assertEqual(heard, ["one", "two"])
+        self.assertLess(when[0], 0.5, "the first line must arrive while the child is still running")
+        self.assertEqual((r.returncode, r.stdout, r.stderr, r.aborted), (0, "out\n", "one\ntwo\n", False))
+
+    def test_a_listener_that_raises_never_stops_the_child_being_read(self):
+        def boom(line):
+            raise RuntimeError("readout")
+        r = procs.run_capture(["/bin/sh", "-c", "echo a 1>&2; echo b 1>&2; exit 4"], on_line=boom)
+        self.assertEqual((r.returncode, r.stderr), (4, "a\nb\n"))
+
+    def test_a_listened_child_is_still_killed_by_the_abort_and_by_the_clock(self):
+        ev = threading.Event()
+        threading.Timer(0.3, ev.set).start()
+        t0 = time.monotonic()
+        r = procs.run_capture(["/bin/sh", "-c", "echo up 1>&2; sleep 30"], abort=ev,
+                              on_line=lambda line: None)
+        self.assertTrue(r.aborted)
+        self.assertEqual(r.stderr, "up\n")
+        self.assertLess(time.monotonic() - t0, 5.0)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            procs.run_capture(["/bin/sh", "-c", "sleep 30"], timeout=0.4, on_line=lambda line: None)
+
+    def test_megabytes_on_both_pipes_do_not_wedge_a_listened_child(self):
+        r = procs.run_capture(["/bin/sh", "-c",
+                               "i=0; while [ $i -lt 3000 ]; do "
+                               "echo 0123456789012345678901234567890123456789012345678901234567890123456789; "
+                               "echo 0123456789012345678901234567890123456789012345678901234567890123456789 1>&2; "
+                               "i=$((i+1)); done"], on_line=lambda line: None, timeout=60)
+        self.assertEqual((r.returncode, len(r.stdout), len(r.stderr)), (0, 3000 * 71, 3000 * 71))
+
     def test_the_watchdog_kills_every_process_it_was_given(self):
         """Pass 2's encode is ffmpeg piped into x265. Killing one end leaves the other blocked on a
         pipe that will never move again."""
