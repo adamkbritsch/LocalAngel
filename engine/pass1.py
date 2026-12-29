@@ -1,7 +1,7 @@
 """Pass 1: scan one film and fill its segment map. Unattended, high recall, resumable.
 
-Runs the whole front half of the pipeline on a single title and leaves behind everything Adam needs
-to review it later with nothing local: the segment map, the review assets, and the proxy.
+Runs the whole front half of the pipeline on a single title and leaves behind what the render needs:
+the segment map and the proxy.
 
 Pass 1 is EXTRACTION-BOUND, measured — 27.4 min/film against ~18 min of detection at 960 — so the
 detector runs at a higher inference resolution than the model was exported at. It costs nothing in
@@ -19,7 +19,6 @@ import time
 from fractions import Fraction
 
 import asr
-import assets
 import audioset
 import batch
 import bodymask
@@ -1151,11 +1150,10 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                          % (len(cached), len(fdoc.get("faces") or []), len(want), named,
                             time.time() - t0))
 
-    # --- assemble, assets, save ---------------------------------------------------------------
+    # --- assemble, decide, save ---------------------------------------------------------------
     if cancel.stopped(abort):
         return _cancelled()
     t0, _load0 = time.time(), batch.load_average()
-    adir = os.path.join(out_dir, "assets")
     raws = sorted(new_moments + seeds, key=lambda x: x["start_frame"])
     # BLACK SCREEN, SOUND ON OR OFF (user-dictated 2026-12-27): a picture moment is blacked out
     # whole, and whether its sound goes too is read off what is said during it — the film's own
@@ -1175,25 +1173,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         # Decisions are left PENDING deliberately: suggested_decision is what the card opens showing,
         # and a pre-filled decision would make segmap.ready_for_pass2 think Adam had reviewed it.
         mm = segmap.shape_moment("m%04d" % i, m)
-        if planned:
-            # NO PREVIEWS when the decisions were made before the scan: nobody is going to look at
-            # a card, and photographing them was ten ffmpeg starts a moment — 12 minutes on Pulp
-            # Fiction's 680.
-            a = {"representative": None, "filmstrip": [], "preview": None}
-        else:
-            # A word has no picture worth a filmstrip: its card gets the clip (to hear it) and one
-            # frame, two ffmpeg starts instead of ten.
-            a, _cmds = assets.build_moment_assets(
-                mm, sampled, adir, rate, proxy=proxy, active=active, frame_size=(width, height),
-                count=0 if mm.get("category") == "language" else assets.FILMSTRIP_FRAMES)
-        mm["review_assets"] = a
         built.append(mm)
-        # LIVE PROGRESS (Adam, 2026-12-26): a film's previews took 12 quiet minutes on the Ally —
-        # the step said "running" and nothing else, and nobody could tell whether it was stuck.
-        # The total is known up front (the moments all exist by now), so tick inside the
-        # loop and the step shows a bar, a count and an ETA like every other long step.
-        if (i + 1) % 10 == 0 or (i + 1) == len(raws):
-            progress.progress("previews", i + 1, len(raws), "moment(s) previewed")
     sm["moments"] = built
     ok, why = segmap.set_state(sm, "awaiting_review")
     if not ok:

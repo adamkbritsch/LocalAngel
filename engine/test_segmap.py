@@ -429,12 +429,10 @@ class IdentityAcrossAShotRederivationTests(unittest.TestCase):
     fixing the scene-cut threshold moved one moment from shot 0 to shot 144 and another from shot 0
     to shot 1102, which made every old moment unrecognisable."""
 
-    def _m(self, mid, label, a, b, shot, decision=None, rep=None):
+    def _m(self, mid, label, a, b, shot, decision=None):
         m = segmap.new_moment(mid, "nudity", label, a, b, shot, severity=4)
         if decision:
             m["decision"], m["decision_source"] = decision, "me"
-        if rep:
-            m["review_assets"] = {"representative": rep}
         return m
 
     def test_a_decision_survives_a_shot_renumbering(self):
@@ -465,49 +463,3 @@ class IdentityAcrossAShotRederivationTests(unittest.TestCase):
         new = [self._m("x", "FEMALE_BREAST_EXPOSED", 0, 200, 3)]
         out, _c, _d = segmap.carry_decisions(old, new)
         self.assertEqual(out[0]["decision"], "blackout")
-
-
-class CarryAssetsTests(unittest.TestCase):
-    """Eight moments, eight representative frames written by Pass 1, and NOUGHT after a
-    re-derivation — the pictures still on disk, only the mapping gone. A moment with no frame is a
-    grey placeholder with a label on it, and cannot be reviewed at all."""
-
-    def _m(self, mid, a, b, shot, rep=None):
-        m = segmap.new_moment(mid, "nudity", "FEMALE_BREAST_COVERED", a, b, shot, severity=2)
-        if rep:
-            m["review_assets"] = {"representative": rep, "filmstrip": [rep]}
-        return m
-
-    def test_a_representative_frame_is_carried_onto_the_re_derived_moment(self):
-        old = [self._m("m0", 0, 43794, 0, "/w/assets/m0000_rep.jpg")]
-        new = [self._m("x0", 12163, 12363, 144)]
-        out, carried, without = segmap.carry_assets(old, new)
-        self.assertEqual((carried, without), (1, 0))
-        self.assertEqual(out[0]["review_assets"]["representative"], "/w/assets/m0000_rep.jpg")
-
-    def test_assets_are_carried_from_UNDECIDED_moments_too(self):
-        """carry_decisions only looks at decided moments, because an undecided one has no decision
-        worth keeping. Every moment has a frame."""
-        old = [self._m("m0", 0, 400, 0, "/w/rep.jpg")]
-        self.assertEqual(old[0].get("decision", "pending"), "pending")
-        _out, carried, _w = segmap.carry_assets(old, [self._m("x0", 10, 390, 5)])
-        self.assertEqual(carried, 1)
-
-    def test_a_moment_that_already_has_a_frame_is_left_alone(self):
-        old = [self._m("m0", 0, 400, 0, "/w/old.jpg")]
-        new = [self._m("x0", 0, 400, 0, "/w/new.jpg")]
-        out, carried, _w = segmap.carry_assets(old, new)
-        self.assertEqual(carried, 0)
-        self.assertEqual(out[0]["review_assets"]["representative"], "/w/new.jpg")
-
-    def test_moments_that_came_through_blind_are_COUNTED(self):
-        """So a caller can say how many cannot be reviewed, rather than the user discovering it."""
-        out, carried, without = segmap.carry_assets([], [self._m("x0", 0, 100, 0)])
-        self.assertEqual((carried, without), (0, 1))
-        self.assertEqual(len(out), 1)
-
-    def test_one_old_frame_is_not_handed_to_two_new_moments(self):
-        old = [self._m("m0", 0, 400, 0, "/w/rep.jpg")]
-        new = [self._m("a", 0, 200, 1), self._m("b", 200, 400, 2)]
-        _out, carried, without = segmap.carry_assets(old, new)
-        self.assertEqual((carried, without), (1, 1))

@@ -99,7 +99,6 @@ def new_moment(mid, category, label, start_frame, end_frame, shot_id,
         "bucket": bucket,
         "sources": list(sources or []),
         "coarse_boxes": list(coarse_boxes or []),   # normalised to the ACTIVE AREA, not the frame
-        "review_assets": {},
         "suggested_decision": suggested,
         "decision": "pending",
         "decision_source": None,          # profile | me | bulk_rule
@@ -146,15 +145,8 @@ def shape_moment(mid, m):
     if m.get("decision_source") == "profile" and m.get("decision"):
         mm["decision"] = m["decision"]
         mm["decision_source"] = "profile"
-    # peak_frame is the frame the review card opens on — assets.build_moment_assets snaps the
-    # representative JPEG to it — and the first contributing sampled frame is the best available
-    # answer, with start_frame as the honest fallback for a language moment that has no `frames`.
-    #
-    # It is NOT "the frame the filmstrip centres on", which this comment claimed until 2026-09-24.
-    # The strip never centred on anything: it was spread evenly over start_frame..end_frame, which for
-    # a shot-extended moment is the whole shot, and could miss every frame the detector fired on. What
-    # is true now is stronger and is tested in test_assets: assets.filmstrip_frames takes the fired
-    # frames first and _spread always keeps the first entry, so peak_frame is always IN the strip.
+    # The first sampled frame that spoke for it, with start_frame as the honest fallback for a language
+    # moment that has no `frames`.
     mm["peak_frame"] = (m.get("frames") or [m["start_frame"]])[0]
     return mm
 
@@ -262,53 +254,6 @@ def carry_decisions(old_moments, new_moments, min_overlap=0.5):
 
     decided = sum(len(v) for v in by_identity.values())
     return out, carried, decided - carried
-
-
-def carry_assets(old_moments, new_moments, min_overlap=0.5):
-    """PURE. Copy review assets onto re-derived moments. Returns (moments, carried, without).
-
-    WHY THIS IS SEPARATE FROM carry_decisions, which it deliberately mirrors: that function only
-    looks at moments somebody DECIDED, because an undecided moment has no decision worth keeping.
-    Assets are the opposite — every moment has them, decided or not, and a moment with none cannot
-    be reviewed at all. Its card is a grey placeholder with a label on it.
-
-    Found by re-deriving the first real film: eight moments, eight representative frames written by
-    Pass 1, and nought after regroup. The pictures were still on disk; only the mapping from moment
-    to picture was gone, because re-derivation renumbers the moments it rebuilds.
-
-    A carried asset can be STALE — the re-derived moment may start a few frames earlier or later
-    than the one the frame was chosen for. That is accepted on purpose: a representative frame from
-    the same shot showing the same subject is far more useful than no frame, and `without` is
-    returned so a caller can say how many moments came through blind rather than discovering it on
-    the review screen."""
-    by_identity = {}
-    for m in old_moments or []:
-        if (m.get("review_assets") or {}).get("representative"):
-            by_identity.setdefault(moment_identity(m), []).append(m)
-
-    carried, used = 0, set()
-    out = []
-    for m in new_moments or []:
-        m = dict(m)
-        if not (m.get("review_assets") or {}).get("representative"):
-            best, best_key = None, None
-            for c in by_identity.get(moment_identity(m)) or []:
-                if id(c) in used:
-                    continue
-                ov = overlap_fraction(m, c)
-                key = (c.get("shot_id") == m.get("shot_id"), ov)
-                if ov > 0 and (best_key is None or key > best_key):
-                    best, best_key = c, key
-            best_ov = best_key[1] if best_key else 0.0
-            if best is not None and best_ov >= min_overlap:
-                m["review_assets"] = best.get("review_assets")
-                if best.get("character") and not m.get("character"):
-                    m["character"] = best["character"]
-                used.add(id(best))
-                carried += 1
-        out.append(m)
-    without = sum(1 for m in out if not (m.get("review_assets") or {}).get("representative"))
-    return out, carried, without
 
 
 # Which decisions actually DO something for each category. A decision outside its category's set is

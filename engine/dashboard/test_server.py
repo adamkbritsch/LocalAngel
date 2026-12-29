@@ -53,11 +53,6 @@ class _Maps(unittest.TestCase):
         server.MAPS_DIR = self._real
         server.STATE_DIR = self._real_state
         server.TOKEN_PATH = self._real_token
-        server._SELECTED["fingerprint"] = None
-        # The undo stacks are module state keyed by fingerprint, and every test here uses "fp1".
-        # Leaving them behind let one test's apply be undone by the next test's "nothing to undo"
-        # case, which passed for the wrong reason until it did not.
-        server._UNDO.clear()
         shutil.rmtree(self.d, ignore_errors=True)
 
 
@@ -80,7 +75,7 @@ class TestPollCost(_Maps):
         with patched:
             server.build_state()
             server._worklist_view()
-            server.state_answer("/api/state")
+            server.state_answer()
             self.assertEqual(calls, ["fp1.json"])
             self.sm["state_detail"] = "changed on disk"
             segmap.save(self.sm, segmap.map_path(self.d, "fp1"))
@@ -105,45 +100,22 @@ class TestPollCost(_Maps):
                   "undo_depth", "vidangel", "proxy")
 
     def test_the_routine_answer_carries_nothing_for_the_review_screens(self):
-        st = server.state_answer("/api/state")
+        st = server.state_answer()
         for key in self.REVIEW_ERA:
             self.assertNotIn(key, st)
         # everything the app's StateDTO reads, and what the deploy script and Visionary ask
         for key in ("status", "status_line", "settings", "plex", "visionary", "renames",
-                    "automation", "queue", "max_queue", "selected", "worklist",
+                    "automation", "queue", "max_queue", "worklist",
                     "events"):
             self.assertIn(key, st)
         self.assertEqual(st["queue"][0]["fingerprint"], "fp1")
         self.assertLess(len(json.dumps(st)), 6000)
-
-    def test_the_whole_of_it_is_still_there_for_whoever_asks(self):
-        st = server.state_answer("/api/state?full=1")
-        for key in self.REVIEW_ERA:
-            self.assertIn(key, st)
-        self.assertEqual(len(st["moments"]), 4)
-        self.assertIn("worklist", st)
-        # and for the code that builds it directly
-        self.assertEqual(len(server.build_state()["moments"]), 4)
-
 
 class TestState(_Maps):
     def test_lists_the_queue_with_bucket_counts(self):
         st = server.build_state()
         self.assertEqual(len(st["queue"]), 1)
         self.assertEqual(st["queue"][0]["counts"]["review"]["total"], 3)
-
-    def test_selects_the_first_film_when_none_chosen(self):
-        st = server.build_state()
-        self.assertEqual(st["selected"], "fp1")
-        self.assertEqual(len(st["moments"]), 4)
-
-    def test_the_state_carries_the_selected_films_vidangel_record(self):
-        # V4 (docs/VIDANGEL.md): absent when the film was never joined to VidAngel — the review
-        # UI must be able to tell "not joined" from "joined, confidence 0".
-        self.assertIsNone(server.build_state()["vidangel"])
-        self.sm["vidangel"] = {"matched": True, "confidence": 0.4, "zones": [[10.0, 20.0]]}
-        segmap.save(self.sm, segmap.map_path(self.d, "fp1"))
-        self.assertEqual(server.build_state()["vidangel"]["confidence"], 0.4)
 
     def test_max_queue_comes_from_the_pins(self):
         self.assertEqual(server.build_state()["max_queue"], 5)
@@ -572,70 +544,6 @@ class RemoveFilmTests(_Maps):
         self.assertIn("not queued", why)
 
 
-class TestDecision(_Maps):
-    def test_single_moment(self):
-        ok, why, n = server.apply_decision("fp1", "blackout", moment_id="m0")
-        self.assertTrue(ok)
-        self.assertEqual(n, 1)
-        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
-        self.assertEqual(sm["moments"][0]["decision"], "blackout")
-        self.assertEqual(sm["moments"][0]["decision_source"], "me")
-
-    def test_bulk_by_label_hits_every_match(self):
-        """The action that makes a long queue tractable — one keypress for every instance of a
-        word in the film."""
-        ok, _why, n = server.apply_decision("fp1", "mute", label="deity", scope="label")
-        self.assertTrue(ok)
-        self.assertEqual(n, 2)
-        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
-        self.assertEqual(sm["moments"][1]["decision_source"], "bulk_rule")
-
-    def test_bulk_does_not_touch_other_labels(self):
-        server.apply_decision("fp1", "mute", label="deity", scope="label")
-        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
-        self.assertEqual(sm["moments"][0]["decision"], "pending")
-
-    def test_pending_clears_a_decision(self):
-        """The review screen's U key. It had never worked: `pending` fits no category, so the
-        inert-decision gate refused it every time and a misplaced keystroke on one moment could
-        only be undone by the bulk undo, which does not cover single decisions."""
-        server.apply_decision("fp1", "blackout", moment_id="m0")
-        ok, why, n = server.apply_decision("fp1", "pending", moment_id="m0")
-        self.assertTrue(ok, why)
-        self.assertEqual(n, 1)
-        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
-        self.assertEqual(sm["moments"][0]["decision"], "pending")
-        self.assertIsNone(sm["moments"][0]["decision_source"])
-
-    def test_clearing_an_undecided_moment_says_so_instead_of_writing(self):
-        ok, why, n = server.apply_decision("fp1", "pending", moment_id="m0")
-        self.assertFalse(ok)
-        self.assertEqual(n, 0)
-        self.assertIn("already undecided", why)
-
-    def test_pending_by_label_clears_every_match(self):
-        server.apply_decision("fp1", "mute", label="deity", scope="label")
-        ok, _why, n = server.apply_decision("fp1", "pending", label="deity", scope="label")
-        self.assertTrue(ok)
-        self.assertEqual(n, 2)
-        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
-        self.assertTrue(all(m["decision"] == "pending" for m in sm["moments"] if m.get("label") == "deity"))
-
-    def test_an_unknown_decision_is_refused(self):
-        """A typo'd action must not be written into the map as if it were real."""
-        ok, why, _n = server.apply_decision("fp1", "obliterate", moment_id="m0")
-        self.assertFalse(ok)
-        self.assertIn("unknown decision", why)
-
-    def test_an_unknown_film_is_refused(self):
-        self.assertFalse(server.apply_decision("nope", "mute", moment_id="m0")[0])
-
-    def test_a_miss_reports_zero_rather_than_success(self):
-        ok, _why, n = server.apply_decision("fp1", "mute", moment_id="nosuch")
-        self.assertFalse(ok)
-        self.assertEqual(n, 0)
-
-
 class TestSubmitGate(_Maps):
     def test_refused_while_gating_moments_are_undecided(self):
         ready, reason = segmap.ready_for_pass2(self.sm)
@@ -645,10 +553,8 @@ class TestSubmitGate(_Maps):
     def test_low_confidence_does_not_block(self):
         """m3 is low_confidence and stays pending; the other three decide the gate."""
         for mid, dec in (("m0", "blackout"), ("m1", "mute"), ("m2", "mute")):
-            server.apply_decision("fp1", dec, moment_id=mid)
-        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
-        self.assertTrue(segmap.ready_for_pass2(sm)[0])
-
+            next(m for m in self.sm["moments"] if m["id"] == mid)["decision"] = dec
+        self.assertTrue(segmap.ready_for_pass2(self.sm)[0])
 
 
 class QueueEndpointTests(unittest.TestCase):
@@ -701,7 +607,6 @@ class QueueEndpointTests(unittest.TestCase):
         self.assertIs(a, b)
 
 
-
 class StatePayloadShapeTests(unittest.TestCase):
     """The app decodes `queue` as an ARRAY of films. Publishing the work list under the same key
     replaced an array with an object and broke the decode outright — which is the one mercy, because
@@ -729,570 +634,6 @@ class StatePayloadShapeTests(unittest.TestCase):
         not the other in both directions."""
         self.assertIn("items", server._worklist_view())
         self.assertIn("max", server._worklist_view())
-
-
-
-class ManualMomentTests(unittest.TestCase):
-    """Adding a moment by hand matters more than editing a box: a loose box is visible on its own
-    card, while a region the detector never saw produces no card at all."""
-
-    def setUp(self):
-        self.tmp = tempfile.mkdtemp()
-        self.olds = server.STATE_DIR, server.MAPS_DIR
-        server.STATE_DIR = self.tmp
-        server.MAPS_DIR = os.path.join(self.tmp, "maps")
-        os.makedirs(server.MAPS_DIR, exist_ok=True)
-        sm = segmap.new_map("fp1", "a.mkv", 100.0, "24000/1001", 3840, 2160)
-        sm["media"]["total_frames"] = 2400
-        sm["shots"] = [[0, 1200], [1200, 2400]]
-        sm["moments"] = []
-        segmap.save(sm, segmap.map_path(server.MAPS_DIR, "fp1"), "t")
-
-    def tearDown(self):
-        server.STATE_DIR, server.MAPS_DIR = self.olds
-        shutil.rmtree(self.tmp, ignore_errors=True)
-
-    def _load(self):
-        return segmap.load(segmap.map_path(server.MAPS_DIR, "fp1"))[0]
-
-    def test_a_manual_moment_is_born_decided_and_attributed(self):
-        """Adam told us what it is by creating it. `me` as the source is what lets the accuracy
-        harness tell hand-found regions from detected ones."""
-        ok, why, mid = server.add_manual_moment("fp1", "nudity", 100, 200,
-                                               label="FEMALE_BREAST_EXPOSED")
-        self.assertTrue(ok, why)
-        m = self._load()["moments"][0]
-        self.assertEqual(m["id"], mid)
-        self.assertEqual(m["decision"], "blackout")
-        self.assertEqual(m["decision_source"], "me")
-        self.assertEqual(m["sources"], ["me"])
-        self.assertTrue(m["manual"])
-
-    def test_an_ai_source_is_recorded_apart_from_me(self):
-        """Task B (2026-12-26): a span an AI reasoned onto the timeline must stay tellable apart
-        from one Adam scrubbed to himself — the same reason the accuracy harness exists."""
-        ok, why, _mid = server.add_manual_moment("fp1", "language", 100, 110, source="ai")
-        self.assertTrue(ok, why)
-        m = self._load()["moments"][0]
-        self.assertEqual(m["sources"], ["ai"])
-        self.assertEqual(m["decision_source"], "ai")
-        self.assertIn("VidAngel", m["note"])
-
-    def test_a_junk_source_is_refused(self):
-        ok, why, _m = server.add_manual_moment("fp1", "nudity", 100, 200, source="robot")
-        self.assertFalse(ok)
-        self.assertIn("me", why)
-
-    def test_it_still_gates_because_created_is_not_confirmed(self):
-        server.add_manual_moment("fp1", "nudity", 100, 200)
-        self.assertEqual(self._load()["moments"][0]["bucket"], "review")
-
-    def test_a_hand_drawn_box_becomes_an_observation(self):
-        """So the renderer's track builder uses it with no special case."""
-        server.add_manual_moment("fp1", "nudity", 100, 200, box=[0.3, 0.4, 0.2, 0.25])
-        self.assertEqual(self._load()["moments"][0]["observations"],
-                         [[100, 0.3, 0.4, 0.2, 0.25]])
-
-    def test_it_lands_in_the_right_shot(self):
-        server.add_manual_moment("fp1", "nudity", 1500, 1600)
-        self.assertEqual(self._load()["moments"][0]["shot_id"], 1)
-
-    def test_language_defaults_to_a_mute_not_a_box(self):
-        server.add_manual_moment("fp1", "language", 100, 110)
-        self.assertEqual(self._load()["moments"][0]["decision"], "mute")
-
-    def test_an_inert_decision_is_refused(self):
-        ok, why, _mid = server.add_manual_moment("fp1", "nudity", 100, 200, decision="mute")
-        self.assertFalse(ok)
-        self.assertIn("does nothing", why)
-
-    def test_frames_outside_the_film_are_refused(self):
-        ok, why, _m = server.add_manual_moment("fp1", "nudity", 2300, 9000)
-        self.assertFalse(ok)
-        self.assertIn("outside the film", why)
-
-    def test_an_inverted_span_is_refused(self):
-        ok, why, _m = server.add_manual_moment("fp1", "nudity", 500, 400)
-        self.assertFalse(ok)
-        self.assertIn("after start", why)
-
-    def test_an_unknown_category_is_refused(self):
-        self.assertFalse(server.add_manual_moment("fp1", "vibes", 10, 20)[0])
-
-    def test_moments_stay_in_frame_order(self):
-        server.add_manual_moment("fp1", "nudity", 900, 950)
-        server.add_manual_moment("fp1", "nudity", 100, 150)
-        self.assertEqual([m["start_frame"] for m in self._load()["moments"]], [100, 900])
-
-    def test_ids_do_not_collide(self):
-        a = server.add_manual_moment("fp1", "nudity", 100, 150)[2]
-        b = server.add_manual_moment("fp1", "nudity", 900, 950)[2]
-        self.assertNotEqual(a, b)
-
-    def test_a_manual_moment_can_be_deleted(self):
-        _ok, _w, mid = server.add_manual_moment("fp1", "nudity", 100, 150)
-        ok, why = server.delete_manual_moment("fp1", mid)
-        self.assertTrue(ok, why)
-        self.assertEqual(self._load()["moments"], [])
-
-    def test_a_DETECTED_moment_cannot_be_deleted(self):
-        """It is evidence. Dismissing it is what doesnt_count is for, and deleting it would lose the
-        fact that the detector saw something there — exactly what measuring a false positive needs."""
-        sm = self._load()
-        sm["moments"] = [segmap.new_moment("m0000", "nudity", "X", 10, 20, 0)]
-        segmap.save(sm, segmap.map_path(server.MAPS_DIR, "fp1"), "t")
-        ok, why = server.delete_manual_moment("fp1", "m0000")
-        self.assertFalse(ok)
-        self.assertIn("dismissed, not deleted", why)
-        self.assertEqual(len(self._load()["moments"]), 1)
-
-
-
-class TrimActionTests(unittest.TestCase):
-    """The decider's trim handles, 2026-12-26: the first way to change a moment's bounds at all.
-    A moment that started or ended the wrong frame had nowhere to be fixed — boxes and decisions
-    had cards, bounds had nothing."""
-
-    def setUp(self):
-        self.tmp = tempfile.mkdtemp()
-        self.olds = server.STATE_DIR, server.MAPS_DIR
-        server.STATE_DIR = self.tmp
-        server.MAPS_DIR = os.path.join(self.tmp, "maps")
-        os.makedirs(server.MAPS_DIR, exist_ok=True)
-        sm = segmap.new_map("fp1", "a.mkv", 100.0, "24000/1001", 3840, 2160)
-        sm["media"]["total_frames"] = 2400
-        sm["shots"] = [[0, 1200], [1200, 2400]]
-        m = segmap.new_moment("m0001", "nudity", "X", 500, 600, 0)
-        m["peak_frame"] = 550
-        sm["moments"] = [m]
-        segmap.save(sm, segmap.map_path(server.MAPS_DIR, "fp1"), "t")
-
-    def tearDown(self):
-        server.STATE_DIR, server.MAPS_DIR = self.olds
-        shutil.rmtree(self.tmp, ignore_errors=True)
-
-    def _load(self):
-        return segmap.load(segmap.map_path(server.MAPS_DIR, "fp1"))[0]
-
-    def _trim(self, a, b, mid="m0001"):
-        return server._trim_action({"fingerprint": "fp1", "moment": mid,
-                                    "start_frame": a, "end_frame": b})
-
-    def test_it_moves_the_bounds(self):
-        payload, code = self._trim(520, 640)
-        self.assertEqual(code, 200, payload)
-        m = self._load()["moments"][0]
-        self.assertEqual((m["start_frame"], m["end_frame"]), (520, 640))
-
-    def test_the_peak_frame_follows_the_trim(self):
-        """The card opens on peak_frame and the filmstrip spreads over start..end; a peak left
-        outside the new bounds would point the reviewer at a frame the moment no longer covers."""
-        self._trim(560, 700)
-        self.assertEqual(self._load()["moments"][0]["peak_frame"], 560)
-        self._trim(300, 520)
-        self.assertEqual(self._load()["moments"][0]["peak_frame"], 519)
-
-    def test_a_peak_inside_the_new_bounds_is_left_alone(self):
-        self._trim(400, 700)
-        self.assertEqual(self._load()["moments"][0]["peak_frame"], 550)
-
-    def test_frames_outside_the_film_are_refused(self):
-        payload, code = self._trim(2300, 9000)
-        self.assertEqual(code, 400)
-        self.assertIn("outside the film", payload["error"])
-        self.assertEqual((self._load()["moments"][0]["start_frame"],
-                          self._load()["moments"][0]["end_frame"]), (500, 600))
-
-    def test_an_inverted_span_is_refused(self):
-        payload, code = self._trim(600, 500)
-        self.assertEqual(code, 400)
-        self.assertIn("after start", payload["error"])
-
-    def test_a_missing_moment_is_a_404(self):
-        payload, code = self._trim(100, 200, mid="m9999")
-        self.assertEqual(code, 404)
-        self.assertIn("no moment", payload["error"])
-
-    def test_a_missing_film_or_moment_is_refused(self):
-        self.assertEqual(server._trim_action({"moment": "m1"})[1], 400)
-        self.assertEqual(server._trim_action({"fingerprint": "fp1"})[1], 400)
-
-    def test_frames_must_be_numbers(self):
-        self.assertEqual(server._trim_action({"fingerprint": "fp1", "moment": "m0001",
-                                              "start_frame": "x", "end_frame": 200})[1], 400)
-
-
-
-class TranscriptEndpointTests(_Maps):
-    """The whole dialogue at review time, and a phrase muted by a person or the AI."""
-
-    DOC = {"transcription": [
-        {"tokens": [{"text": " Nice", "offsets": {"from": 0, "to": 300}, "t_dtw": 30, "p": 0.9},
-                    {"text": " pair", "offsets": {"from": 350, "to": 600}, "t_dtw": 60, "p": 0.9},
-                    {"text": " of", "offsets": {"from": 620, "to": 700}, "t_dtw": 70, "p": 0.9},
-                    {"text": " headlights.", "offsets": {"from": 720, "to": 1400}, "t_dtw": 140,
-                     "p": 0.9}]},
-        {"tokens": [{"text": " Thanks.", "offsets": {"from": 4000, "to": 4500}, "t_dtw": 450,
-                     "p": 0.9}]}]}
-
-    def setUp(self):
-        super().setUp()
-        import transcript as tr
-        self.tr = tr
-        self._scratch = tr.SCRATCH
-        tr.SCRATCH = os.path.join(self.d, "scratch")
-        wd = os.path.join(tr.SCRATCH, "pass1", "A Film")
-        os.makedirs(wd)
-        with open(os.path.join(wd, "transcript.json"), "w") as f:
-            json.dump(self.DOC, f)
-
-    def tearDown(self):
-        self.tr.SCRATCH = self._scratch
-        super().tearDown()
-
-    def test_get_returns_lines_of_words(self):
-        payload, code = server.transcript_get("fp1")
-        self.assertEqual(code, 200, payload)
-        self.assertEqual([l["text"] for l in payload["lines"]], ["Nice pair of headlights.", "Thanks."])
-        self.assertEqual(payload["words"][3]["t"], "headlights.")
-
-    def test_a_person_mutes_a_phrase_and_it_is_decided_and_marked(self):
-        ok, why, mid = server.transcript_mute("fp1", 0, 3, "double meaning")
-        self.assertTrue(ok, why)
-        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
-        m = [x for x in sm["moments"] if x["id"] == mid][0]
-        self.assertEqual((m["label"], m["decision"], m["decision_source"], m["words"]),
-                         ("innuendo", "mute", "me", [0, 3]))
-        marks = server.transcript_get("fp1")[0]["marks"]
-        self.assertEqual(marks["2"]["moment"], mid)
-
-    def test_the_ai_is_recorded_as_the_ai(self):
-        ok, why, mid = server.transcript_mute("fp1", 4, 4, "sarcastic sexual reply", source="ai")
-        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
-        self.assertEqual([x for x in sm["moments"] if x["id"] == mid][0]["decision_source"], "ai")
-
-    def test_no_reason_no_mute(self):
-        self.assertFalse(server.transcript_mute("fp1", 0, 3, "")[0])
-
-    def test_unmute_removes_it_and_a_detected_moment_cannot_be_unmuted_away(self):
-        ok, _why, mid = server.transcript_mute("fp1", 0, 3, "x")
-        self.assertTrue(server.delete_manual_moment("fp1", mid)[0])
-        self.assertFalse(server.delete_manual_moment("fp1", "m1")[0])
-
-    def test_reading_the_transcript_is_what_releases_the_submit_gate(self):
-        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
-        for m in sm["moments"]:
-            m["decision"] = "blackout" if m["category"] == "nudity" else "mute"
-        sm["needs_transcript_review"] = True
-        segmap.save(sm, segmap.map_path(self.d, "fp1"))
-        row = [r for r in server.build_state()["queue"] if r["fingerprint"] == "fp1"][0]
-        self.assertTrue(row["transcript_pending"])
-        payload, _ = server.transcript_get("fp1")
-        self.assertEqual((payload["required"], payload["reviewed"]), (True, None))
-        ok, why = server.transcript_mark_read("fp1", "me")
-        self.assertTrue(ok, why)
-        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
-        self.assertTrue(segmap.ready_for_pass2(sm)[0])
-        self.assertEqual(sm["transcript_review"]["by"], "me")
-
-    def test_only_a_person_or_the_ai_can_mark_it_read(self):
-        self.assertFalse(server.transcript_mark_read("fp1", "asr")[0])
-
-    def test_a_film_with_no_transcript_says_so(self):
-        self.tr.SCRATCH = os.path.join(self.d, "nowhere")
-        payload, code = server.transcript_get("fp1")
-        self.assertEqual(code, 404)
-        self.assertIn("no transcript", payload["error"])
-
-
-
-class WholeScreenPreviewTests(unittest.TestCase):
-    """The review card shows what the render will paint. Since 2026-12-27 that is the whole
-    picture for a moment decided "black screen" (with or without the mute) and nothing for any
-    other: there is no box, body cover or face cut-out to preview."""
-
-    SM = {"media": {"width": 1000, "height": 1000, "active_area": [1000, 800, 0, 100]},
-          "extraction": {"stride": 12}}
-
-    def _m(self, decision):
-        return {"id": "m1", "category": "nudity", "decision": decision, "start_frame": 0,
-                "end_frame": 48, "peak_frame": 12, "observations": [[12, 0.42, 0.4, 0.06, 0.06]],
-                "bodies": [[12, 0.3, 0.1, 0.3, 0.85]], "faces": [[12, 0.4, 0.12, 0.08, 0.12]],
-                "coarse_boxes": [[0.4, 0.4, 0.1, 0.1]]}
-
-    def test_a_blacked_out_moment_previews_the_whole_picture(self):
-        for decision in ("blackout", "blackout+mute"):
-            self.assertEqual(server._mask_boxes(self._m(decision), self.SM),
-                             [[0.0, 0.1, 1.0, 0.8]], decision)
-
-    def test_an_undecided_or_dismissed_moment_previews_nothing(self):
-        for decision in ("pending", "doesnt_count"):
-            self.assertEqual(server._mask_boxes(self._m(decision), self.SM), [], decision)
-
-    def test_a_map_with_no_dimensions_previews_nothing_rather_than_dividing_by_zero(self):
-        self.assertEqual(server._mask_boxes(self._m("blackout"), {"media": {}}), [])
-
-
-class ReviewProxyTests(unittest.TestCase):
-    """The app's player plays the scan's review proxy, because AVFoundation cannot open the MKV
-    the film is. The state names it only when it is really there, in the folder the scan itself
-    would use — and it must be a path /api/asset agrees to serve."""
-
-    def setUp(self):
-        import runners
-        self.tmp = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-        self._scratch = runners.SCRATCH
-        runners.SCRATCH = self.tmp
-        self.addCleanup(setattr, runners, "SCRATCH", self._scratch)
-        self.name = "Some Film (2011) [2160p HDR10+ DV & more].mkv"
-
-    def _make(self):
-        import runners
-        d = runners.film_dir(self.tmp, self.name)
-        os.makedirs(d)
-        p = os.path.join(d, "proxy.mp4")
-        with open(p, "wb") as f:
-            f.write(b"\x00" * 16)
-        return p
-
-    def test_no_proxy_until_the_scan_has_written_one(self):
-        self.assertIsNone(server._proxy_view({"source_name": self.name}))
-        self.assertIsNone(server._proxy_view(None))
-        self.assertIsNone(server._proxy_view({}))
-
-    def test_the_proxy_is_found_in_the_scans_own_folder(self):
-        p = self._make()
-        self.assertEqual(server._proxy_view({"source_name": self.name}), p)
-
-    def test_the_named_proxy_is_one_the_asset_route_serves(self):
-        p = self._make()
-        real, ctype, code = server.asset_get(server._proxy_view({"source_name": self.name}))
-        self.assertEqual((code, ctype), (200, "video/mp4"))
-        self.assertEqual(real, os.path.realpath(p))
-
-    def test_the_folder_rule_is_the_runners_own(self):
-        import runners
-        self.assertEqual(runners.film_dir("/s", "/x/y/A Film (2001).mkv"), "/s/pass1/A Film (2001)")
-        self.assertEqual(runners.film_dir("/s", ""), "/s/pass1/film")
-
-
-class TestCoverageInTheState(_Maps):
-    """The strip ships inside the poll. It is the only instrument that can surface a MISSED region,
-    so a poll that silently omits it would remove the app's only defence against a false negative."""
-
-    def test_the_poll_carries_a_strip_for_the_selected_film(self):
-        st = server.build_state("fp1")
-        cov = st["coverage"]
-        self.assertIsNotNone(cov)
-        self.assertEqual(len(cov["bins"]), server.STRIP_BINS)
-
-    def test_the_rate_goes_out_as_a_rational_pair_not_a_float(self):
-        """The map stores '24000/1001' precisely so it is not rounded. 23.976 disagrees with the
-        true rate by a whole second about forty minutes in, which is exactly where somebody
-        scrubbing for a missed region is looking."""
-        cov = server.build_state("fp1")["coverage"]
-        self.assertEqual((cov["rate_num"], cov["rate_den"]), (24000, 1001))
-
-    def test_a_film_with_no_moments_reports_a_strip_of_empty_bins(self):
-        """The whole film being one gap is a FINDING, not an empty result."""
-        sm = segmap.new_map("fp2", "Blank.mkv", 100.0, "24000/1001", 1920, 1080)
-        segmap.save(sm, segmap.map_path(self.d, "fp2"))
-        cov = server.build_state("fp2")["coverage"]
-        self.assertTrue(all(b.get("empty") for b in cov["bins"]))
-
-    def test_the_labels_present_list_drives_the_bulk_menu(self):
-        st = server.build_state("fp1")
-        self.assertIn("FEMALE_BREAST_EXPOSED", st["labels_present"])
-
-    def test_no_film_selected_carries_no_strip_rather_than_a_fabricated_one(self):
-        st = server.build_state("nope")
-        self.assertIsNone(st["coverage"])
-
-
-class TestBulkEndpoint(_Maps):
-    def test_an_empty_predicate_selects_nothing_rather_than_everything(self):
-        """A bulk apply that defaults to the whole film is a footgun pointed at the film."""
-        body, code = server._bulk_action({"fingerprint": "fp1", "action": "count", "predicate": {}})
-        self.assertEqual(code, 200)
-        self.assertEqual(body["would_change"], 0)
-
-    def test_counting_by_label_matches_the_map(self):
-        body, _ = server._bulk_action({"fingerprint": "fp1", "action": "count",
-                                       "predicate": {"category": "language"}})
-        self.assertEqual(body["would_change"], 2)
-
-    def test_preview_does_not_write(self):
-        """The whole value of a preview is that the film is unchanged when the user cancels."""
-        server._bulk_action({"fingerprint": "fp1", "action": "preview", "decision": "mute",
-                             "predicate": {"category": "language"}})
-        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
-        self.assertTrue(all((m.get("decision") or "pending") == "pending"
-                            for m in sm["moments"]))
-
-    def test_preview_names_what_it_refuses_instead_of_dropping_it(self):
-        """A mute renders nothing on a nudity moment. A user who believes 30 moments were muted and
-        finds they were not has lost trust in every other number on the screen."""
-        body, _ = server._bulk_action({"fingerprint": "fp1", "action": "preview",
-                                       "decision": "mute", "predicate": {"category": "nudity"}})
-        self.assertEqual(body["would_change"], 0)
-        self.assertGreater(body["refused"], 0)
-        self.assertIn("renders nothing", body["refused_reason"])
-
-    def test_apply_writes_and_undo_restores_exactly(self):
-        server._bulk_action({"fingerprint": "fp1", "action": "apply", "decision": "mute",
-                             "predicate": {"category": "language"}})
-        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
-        self.assertEqual([m["decision"] for m in sm["moments"] if m["category"] == "language"],
-                         ["mute", "mute"])
-        body, _ = server._bulk_action({"fingerprint": "fp1", "action": "undo"})
-        self.assertEqual(body["undone"], 2)
-        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
-        self.assertTrue(all((m.get("decision") or "pending") == "pending"
-                            for m in sm["moments"] if m["category"] == "language"))
-
-    def test_undo_with_nothing_to_undo_says_so_rather_than_corrupting(self):
-        body, code = server._bulk_action({"fingerprint": "fp1", "action": "undo"})
-        self.assertEqual(code, 200)
-        self.assertEqual(body["undone"], 0)
-        self.assertIn("nothing", body["message"])
-
-    def test_the_undo_depth_reaches_the_app(self):
-        server._bulk_action({"fingerprint": "fp1", "action": "apply", "decision": "mute",
-                             "predicate": {"category": "language"}})
-        self.assertGreaterEqual(server.build_state("fp1")["undo_depth"], 1)
-
-    def test_an_unknown_decision_is_refused_not_written(self):
-        body, code = server._bulk_action({"fingerprint": "fp1", "action": "apply",
-                                          "decision": "obliterate",
-                                          "predicate": {"category": "language"}})
-        self.assertEqual(code, 400)
-        self.assertIn("unknown decision", body["error"])
-
-    def test_an_unknown_film_is_a_404_not_a_silent_no_op(self):
-        _, code = server._bulk_action({"fingerprint": "missing", "action": "count",
-                                       "predicate": {"category": "language"}})
-        self.assertEqual(code, 404)
-
-    def test_a_predicate_key_the_engine_does_not_know_is_ignored_not_crashed(self):
-        """A newer app sending an older engine a field it has never heard of must not take the
-        endpoint down — the whole DTO convention exists so the two can drift apart safely."""
-        body, code = server._bulk_action({"fingerprint": "fp1", "action": "count",
-                                          "predicate": {"category": "language", "colour": "blue"}})
-        self.assertEqual(code, 200)
-        self.assertEqual(body["would_change"], 2)
-
-
-class TestBoxEndpoint(_Maps):
-    def setUp(self):
-        super().setUp()
-        self.sm["shots"] = [[0, 150], [150, 350], [350, 600]]
-        segmap.save(self.sm, segmap.map_path(self.d, "fp1"))
-
-    def test_a_box_lands_on_the_moment_and_is_marked_manual(self):
-        """The detector re-derives boxes whenever a threshold changes. A hand-placed box that was
-        not marked would be silently overwritten by the process whose job is to overwrite boxes."""
-        body, code = server._box_action({"fingerprint": "fp1", "moment": "m0", "frame": 10,
-                                         "box": [0.1, 0.2, 0.3, 0.4], "scope": "none"})
-        self.assertEqual(code, 200, body)
-        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
-        m0 = [m for m in sm["moments"] if m["id"] == "m0"][0]
-        self.assertTrue(m0.get("manual_box"))
-        self.assertTrue(m0.get("tracks"))
-
-    def test_a_malformed_box_is_refused_before_it_reaches_the_map(self):
-        for bad in (None, [0.1, 0.2], "0.1,0.2,0.3,0.4", [0.1, 0.2, 0.3, 0.4, 0.5]):
-            _, code = server._box_action({"fingerprint": "fp1", "moment": "m0", "box": bad})
-            self.assertEqual(code, 400, bad)
-
-    def test_an_unknown_mode_or_scope_is_refused(self):
-        _, c1 = server._box_action({"fingerprint": "fp1", "moment": "m0",
-                                    "box": [0.1, 0.2, 0.3, 0.4], "mode": "wobble"})
-        _, c2 = server._box_action({"fingerprint": "fp1", "moment": "m0",
-                                    "box": [0.1, 0.2, 0.3, 0.4], "scope": "sideways"})
-        self.assertEqual((c1, c2), (400, 400))
-
-    def test_a_moment_that_is_not_in_this_film_is_a_404(self):
-        _, code = server._box_action({"fingerprint": "fp1", "moment": "nope",
-                                      "box": [0.1, 0.2, 0.3, 0.4]})
-        self.assertEqual(code, 404)
-
-    def test_propagation_is_confined_to_the_moments_own_shot(self):
-        """The mask design rests on a moment being confined to one shot so a mask can never bleed
-        across a genuine cut by even one frame."""
-        body, code = server._box_action({"fingerprint": "fp1", "moment": "m0", "frame": 10,
-                                         "box": [0.1, 0.2, 0.3, 0.4], "scope": "both"})
-        self.assertEqual(code, 200, body)
-        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
-        m0 = [m for m in sm["moments"] if m["id"] == "m0"][0]
-        frames = [int(k) for k in (m0.get("tracks") or {}).keys() if str(k).lstrip("-").isdigit()]
-        if frames:
-            self.assertGreaterEqual(min(frames), 0)
-            self.assertLess(max(frames), 150)       # shot 0 is [0, 150)
-
-
-class UndoEscapeTests(_Maps):
-    """One moment re-decided by hand after a bulk made every EARLIER bulk permanently unreachable:
-    bulk refused, named force=True as the way past, and the HTTP API had no way to say it. Three
-    rounds of engine fixes could not resolve that, because the missing piece was in the caller."""
-
-    def _apply(self, decision, **pred):
-        return server._bulk_action({"fingerprint": "fp1", "action": "apply",
-                                    "decision": decision, "predicate": pred})[0]
-
-    def _undo(self, force=False):
-        body = {"fingerprint": "fp1", "action": "undo"}
-        if force:
-            body["force"] = True
-        return server._bulk_action(body)[0]
-
-    def _drift(self, mid, decision):
-        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
-        for m in sm["moments"]:
-            if m["id"] == mid:
-                m["decision"], m["decision_source"] = decision, "me"
-        segmap.save(sm, segmap.map_path(self.d, "fp1"))
-
-    def test_a_drifted_moment_no_longer_pins_the_stack_forever(self):
-        self._apply("mute", category="language")
-        self._drift("m1", "skip")
-        first = self._undo()
-        self.assertTrue(first["needs_force"])
-        self.assertGreaterEqual(server.build_state("fp1")["undo_depth"], 1)
-        forced = self._undo(force=True)
-        self.assertGreaterEqual(forced["undone"], 1)
-        self.assertEqual(server.build_state("fp1")["undo_depth"], 0)
-
-    def test_the_app_is_told_when_force_would_help(self):
-        """The refusal carries the count, so a confirm can say how many of his own decisions it is
-        about to overwrite."""
-        self._apply("mute", category="language")
-        self._drift("m1", "skip")
-        self.assertTrue(self._undo()["needs_force"])
-
-    def test_an_ordinary_undo_does_not_ask_for_force(self):
-        self._apply("mute", category="language")
-        got = self._undo()
-        self.assertFalse(got["needs_force"])
-        self.assertEqual(got["undone"], 2)
-
-    def test_the_restored_count_comes_from_the_record_not_from_decided_moments(self):
-        """Diffing decided counts reported 0 restored when three moments went back to `blackout`:
-        restoring to a non-pending value does not change how many moments are decided, so the only
-        case the count could see was a restore to `pending`."""
-        self._apply("blackout", category="nudity")
-        self._apply("blackout+mute", category="nudity")
-        got = self._undo()
-        self.assertGreater(got["undone"], 0)
-        sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
-        self.assertIn("blackout", [m.get("decision") for m in sm["moments"]])
-
-    def test_the_stack_is_passed_so_the_shadow_check_is_not_inert(self):
-        """Without it bulk's shadow check has nothing to consult on any path in this repo, and an
-        out-of-order undo writes a record's `before` over moments a newer bulk decided."""
-        import inspect
-        src = inspect.getsource(server._bulk_action)
-        self.assertIn("stack=_UNDO.get(fp)", src)
 
 
 class SubmitGateTests(_Maps):
@@ -1356,7 +697,6 @@ class QueueComesFromTheWorklistTests(unittest.TestCase):
 
     def tearDown(self):
         server.STATE_DIR, server.MAPS_DIR = self._sd, self._md
-        server._SELECTED["fingerprint"] = None
         self._rm(self.d, ignore_errors=True)
 
     def _queue(self, *specs):
@@ -1398,262 +738,6 @@ class QueueComesFromTheWorklistTests(unittest.TestCase):
 
     def test_an_empty_queue_and_no_maps_reports_idle(self):
         self.assertEqual(server.build_state()["status"], "idle")
-
-
-class CalibrationPanelTests(unittest.TestCase):
-    """The panel exists because a calibration that silently disables a label is indistinguishable
-    from a film with nothing in it. The posture belongs in it for the same reason."""
-
-    def setUp(self):
-        import calibration
-        self.d = tempfile.mkdtemp()
-        self._real = server.STATE_DIR
-        server.STATE_DIR = self.d
-        self.calibration = calibration
-
-    def tearDown(self):
-        server.STATE_DIR = self._real
-        shutil.rmtree(self.d, ignore_errors=True)
-
-    def _write(self, cal):
-        self.calibration.save(cal, self.calibration.calibration_path(self.d))
-
-    def test_the_panel_names_the_posture_it_is_reporting(self):
-        """"review" means "opens dismissed" under budget-first and "opens covered, you decide" under
-        recall-first. A list of verdicts with no posture attached cannot be acted on."""
-        self._write({"schema": 1, "mode": "recall", "labels": {
-            "BUTTOCKS_EXPOSED": {"verdict": "review", "floor": 0.25, "why": "keeps all 43"}}})
-        self.assertEqual(server._calibration_view()["mode"], "recall")
-
-    def test_a_calibration_written_before_the_mode_key_reports_budget(self):
-        """Adam's live calibration has no mode key, and it is a budget-first calibration."""
-        self._write({"schema": 1, "labels": {
-            "MALE_GENITALIA_EXPOSED": {"verdict": "off", "floor": None, "why": "0 true of 32"}}})
-        self.assertEqual(server._calibration_view()["mode"], "budget")
-
-    def test_no_calibration_is_still_reported_as_the_built_in_floors(self):
-        view = server._calibration_view()
-        self.assertFalse(view["applied"])
-        self.assertIn("built-in floors", view["detail"])
-
-
-class AdjudicationWriteTests(_Maps):
-    """An AI may answer a card through this route. Everything here guards what it must not do:
-    pretend to be Adam, clear the render gate by being uncertain, or write an unattributable verdict."""
-
-    def test_an_ai_verdict_is_attributed_to_ai_and_not_to_me(self):
-        """The whole value of decision_source is that a later reader can tell who decided. A verdict
-        from a vision model that saw one 640 px crop is not a person watching the film."""
-        ok, why, changed = server.apply_decision(
-            "fp1", "blackout", moment_id="m0", source="ai", reason="a bare breast, centre frame")
-        self.assertTrue(ok, why)
-        m = segmap.load(segmap.map_path(self.d, "fp1"))[0]["moments"][0]
-        self.assertEqual((m["decision"], m["decision_source"]), ("blackout", "ai"))
-        self.assertEqual(m["adjudication"]["by"], "ai")
-        self.assertIn("bare breast", m["adjudication"]["reason"])
-
-    def test_the_app_still_gets_exactly_what_it_always_got(self):
-        """The app sends no source, no reason and no confidence. A change in this route's defaults
-        would silently re-attribute every decision Adam makes by hand."""
-        server.apply_decision("fp1", "blackout", moment_id="m0")
-        m = segmap.load(segmap.map_path(self.d, "fp1"))[0]["moments"][0]
-        self.assertEqual(m["decision_source"], "me")
-        self.assertNotIn("adjudication", m)
-
-    def test_an_unknown_source_is_refused_rather_than_stored(self):
-        """A typo'd source reads as "not a human decision" for the rest of the film's life, so the
-        next bulk rule would overwrite work that was meant to be attributed to a person."""
-        ok, why, _c = server.apply_decision("fp1", "blackout", moment_id="m0", source="adam")
-        self.assertFalse(ok)
-        self.assertIn("unknown decision source", why)
-        m = segmap.load(segmap.map_path(self.d, "fp1"))[0]["moments"][0]
-        self.assertEqual(m["decision"], "pending")
-
-    def test_unsure_writes_no_decision_at_all(self):
-        """"I cannot tell" is a first-class outcome and this is what it does to the film: nothing. A
-        forced binary produces confident wrong answers, and the confident wrong answer here ships."""
-        ok, why, changed = server.apply_decision(
-            "fp1", "unsure", moment_id="m0", source="ai", reason="the box is mostly shadow")
-        self.assertTrue(ok, why)
-        m = segmap.load(segmap.map_path(self.d, "fp1"))[0]["moments"][0]
-        self.assertEqual(m["decision"], "pending")
-        self.assertIsNone(m["decision_source"])
-        self.assertEqual(m["adjudication"]["verdict"], "unsure")
-
-    def test_an_unsure_moment_still_blocks_the_render(self):
-        """The strongest guarantee in the pipeline is that a pending gating moment stops Pass 2. An
-        unsure verdict inherits it instead of becoming a note nobody reads."""
-        server.apply_decision("fp1", "unsure", moment_id="m0", source="ai", reason="cannot tell")
-        sm = segmap.load(segmap.map_path(self.d, "fp1"))[0]
-        self.assertFalse(segmap.ready_for_pass2(sm)[0])
-
-    def test_a_decision_that_renders_nothing_is_still_refused_from_this_route(self):
-        """`mute` on a nudity moment silenced 16.7 seconds of dialogue and left the nudity visible
-        while every gate reported ready. An AI client is no more trusted here than a UI bug was."""
-        ok, why, _c = server.apply_decision("fp1", "mute", moment_id="m0", source="ai",
-                                            reason="sounds bad")
-        self.assertFalse(ok)
-        self.assertIn("refused", why)
-
-    def test_the_state_payload_says_how_much_an_ai_answered_and_what_it_could_not(self):
-        """The number that matters to a person is "how many did a machine answer, and how many did it
-        hand back to me"."""
-        server.apply_decision("fp1", "blackout", moment_id="m0", source="ai", reason="clear")
-        server.apply_decision("fp1", "unsure", moment_id="m1", source="ai", reason="cannot tell")
-        view = server.build_state("fp1")["adjudication"]
-        self.assertEqual(view, {"decided_by_ai": 1, "unsure": 1})
-
-    def test_an_unsure_record_stops_being_counted_once_somebody_decides(self):
-        """The record stays for the audit trail, but the moment is no longer waiting for anybody."""
-        server.apply_decision("fp1", "unsure", moment_id="m1", source="ai", reason="cannot tell")
-        server.apply_decision("fp1", "mute", moment_id="m1")
-        view = server.build_state("fp1")["adjudication"]
-        self.assertEqual(view["unsure"], 0)
-        m = [x for x in segmap.load(segmap.map_path(self.d, "fp1"))[0]["moments"]
-             if x["id"] == "m1"][0]
-        self.assertEqual(m["adjudication"]["verdict"], "unsure")
-        self.assertEqual(m["decision"], "mute")
-
-    def test_unsure_is_refused_on_a_moment_that_is_already_answered(self):
-        """Live-caught 2026-09-24 in an end-to-end run: an unsure recorded after a blackout left the
-        map reading decision=blackout with verdict=unsure beside it and the REASON FOR THE BOX GONE,
-        because `adjudication` is one field and the last writer wins. It also buys nothing — an
-        answered moment blocks no render — so it is refused with the two moves that do work."""
-        server.apply_decision("fp1", "blackout", moment_id="m0", source="ai", reason="bare breast")
-        ok, why, _c = server.apply_decision("fp1", "unsure", moment_id="m0", source="ai",
-                                            reason="second thoughts")
-        self.assertFalse(ok)
-        self.assertIn("already carries", why)
-        m = segmap.load(segmap.map_path(self.d, "fp1"))[0]["moments"][0]
-        self.assertEqual(m["adjudication"]["reason"], "bare breast")
-        self.assertEqual(m["decision"], "blackout")
-
-    def test_clearing_to_pending_reopens_it_for_an_unsure_verdict(self):
-        """The escape the refusal names has to work, or the refusal is a dead end."""
-        server.apply_decision("fp1", "blackout", moment_id="m0", source="ai", reason="bare breast")
-        server.apply_decision("fp1", "pending", moment_id="m0")
-        ok, why, _c = server.apply_decision("fp1", "unsure", moment_id="m0", source="ai",
-                                           reason="mostly shadow")
-        self.assertTrue(ok, why)
-        m = segmap.load(segmap.map_path(self.d, "fp1"))[0]["moments"][0]
-        self.assertEqual(m["adjudication"]["verdict"], "unsure")
-        self.assertEqual(m["decision"], "pending")
-
-
-class CalibrationEvidenceOnTheStateTests(unittest.TestCase):
-    """The panel's verdicts, checked against the judged store on every poll.
-
-    WHY ON THE POLL AT ALL, when preflight already asks the same question: preflight fires once, at the
-    arm gate, into a terminal. This is read while Adam is working the review queue, which is the moment
-    a verdict he cannot trust is actually costing him something. The panel exists to say out loud what
-    the calibration decided; a verdict its own evidence no longer supports belongs in that sentence.
-
-    Measured 2026-09-24: 0.5 ms for the store read and 0.07 ms for the audit, per poll. The poll rule
-    in this module is about NAS and FTP I/O — a cold cache during an outage hanging every poll for the
-    duration — and a local file of a few hundred rows is not that."""
-
-    LIVE = {
-        "FEMALE_BREAST_EXPOSED": {"verdict": "mask", "floor": 0.60, "why": "masks at 0.60"},
-        "BUTTOCKS_EXPOSED": {"verdict": "review", "floor": 0.35, "why": "43 true / 57 false"},
-        "MALE_GENITALIA_EXPOSED": {"verdict": "off", "floor": None, "why": "0 true of 32"},
-    }
-
-    def setUp(self):
-        import calibration
-        import verify
-        self.calibration = calibration
-        self.verify = verify
-        self.d = tempfile.mkdtemp()
-        self._real = server.STATE_DIR
-        server.STATE_DIR = self.d
-        # THE FROZEN 2026-09-24 EVIDENCE these findings were measured on. The live store grows with
-        # every judging session; on 2026-10-05 the first one added judged-true MALE_GENITALIA_EXPOSED
-        # rows, so the live audit correctly started reporting a SECOND contradiction (an "off" label
-        # with true positives) — a real finding, and not the one these tests pin.
-        self._real_store = verify.DEFAULT_STORE
-        verify.DEFAULT_STORE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
-            __file__))), "judged_labels.2026-09-24.json")
-        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
-
-    def tearDown(self):
-        server.STATE_DIR = self._real
-        self.verify.DEFAULT_STORE = self._real_store
-
-    def write(self, labels, mode="budget"):
-        cal = {"schema": self.calibration.SCHEMA_VERSION, "source": "test", "judged_total": 363,
-               "mode": mode, "labels": labels}
-        self.calibration.save(cal, self.calibration.calibration_path(self.d))
-        return cal
-
-    def test_the_drift_rides_out_with_the_verdicts(self):
-        """MEASURED against engine/judged_labels.json, through the real view function: the mask verdict
-        at 0.60 gives precision 0.73 on the store as it stands, and the field says so beside the row
-        that announces the verdict."""
-        self.write(self.LIVE)
-        view = server._calibration_view()
-        bad = [f for f in view["evidence"] if f["contradicts"]]
-        self.assertEqual([f["label"] for f in bad], ["FEMALE_BREAST_EXPOSED"])
-        self.assertEqual(bad[0]["kind"], "precision")
-        self.assertIn("precision 0.73", bad[0]["detail"])
-
-    def test_it_is_audited_against_the_posture_the_file_records(self):
-        """The same verdicts under recall-first are three contradictions rather than one, because that
-        posture promises every judged true detection. A panel that audited against a preferred posture
-        instead of the recorded one would report drift on every budget-first calibration ever written."""
-        self.write(self.LIVE)
-        budget = len([f for f in server._calibration_view()["evidence"] if f["contradicts"]])
-        self.write(self.LIVE, mode="recall")
-        recall = [f for f in server._calibration_view()["evidence"] if f["contradicts"]]
-        self.assertEqual(budget, 1)
-        self.assertEqual(sorted(f["kind"] for f in recall), ["precision", "recall", "recall"])
-
-    def test_a_store_that_cannot_be_read_says_so_instead_of_reporting_nothing(self):
-        """The defect this whole field exists to prevent, reimplemented inside its own fix, is what an
-        empty list here would be: a calibration checked against nothing is indistinguishable from one
-        that checks out. It has to say which."""
-        cal = self.write(self.LIVE)
-        got = server._calibration_evidence(cal, store_path=os.path.join(self.d, "absent.json"))
-        self.assertEqual([f["kind"] for f in got], ["no_store"])
-        self.assertFalse(got[0]["contradicts"])
-
-    def test_a_malformed_store_cannot_break_the_poll_and_cannot_read_as_clean(self):
-        """/api/state answering 500 forty times a minute is worse than an audit that did not run, so
-        this is caught — and then reported, for the same reason as above. The fixture is a store whose
-        rows are integers, which is what a half-written or hand-edited file looks like."""
-        cal = self.write(self.LIVE)
-        p = os.path.join(self.d, "junk.json")
-        with open(p, "w") as fh:
-            json.dump({"d1": 5}, fh)
-        got = server._calibration_evidence(cal, store_path=p)
-        self.assertEqual([f["kind"] for f in got], ["unavailable"])
-        self.assertIn("could not be audited", got[0]["detail"])
-
-    def test_no_calibration_carries_no_evidence_field_to_argue_with(self):
-        """With no calibration there are no verdicts, so there is nothing to contradict. The panel
-        already says "none — built-in floors" and adding a findings list to that would be noise."""
-        self.assertNotIn("evidence", server._calibration_view())
-
-    def test_the_whole_payload_still_serialises(self):
-        """Every row goes out over JSON on the poll. A tuple or a numpy float in here would 500 the
-        endpoint, and the findings are built from floors.judged_curve's arithmetic."""
-        self.write(self.LIVE)
-        blob = json.loads(json.dumps(server._calibration_view()))
-        for f in blob["evidence"]:
-            self.assertEqual(sorted(f), ["contradicts", "detail", "kind", "label"])
-
-    def test_a_calibration_that_still_follows_reports_an_empty_list_not_a_missing_key(self):
-        """The one case where empty is the honest answer, and the key must still be present: a client
-        that has to distinguish "no findings" from "field absent" by key existence would break the
-        first time a calibration was correct."""
-        import floors
-        with open(floors.DEFAULT_JUDGED) as fh:
-            by, titles, _n = floors.judged_store_rows(json.load(fh))
-        sol = floors.solve_judged(by, titles, mode="recall")
-        self.write({lb: {"verdict": v["verdict"], "floor": v["floor"], "why": v["why"]}
-                    for lb, v in sol.items()}, mode="recall")
-        view = server._calibration_view()
-        self.assertIn("evidence", view)
-        self.assertEqual(view["evidence"], [])
 
 
 class TestTVLibraryBrowse(unittest.TestCase):
@@ -1881,6 +965,12 @@ class WebPageTests(unittest.TestCase):
         finally:
             c.close()
 
+    def test_what_the_old_review_screens_asked_for_is_gone(self):
+        for path in ("/api/asset?path=/etc/hosts", "/api/movie?path=/Media/a.mkv"):
+            self.assertEqual(self._ask(path)[0], 404, path)
+        for path in ("/api/bulk", "/api/box", "/api/trim", "/api/select", "/api/submit"):
+            self.assertEqual(self._ask(path, method="POST", body="{}")[0], 404, path)
+
     def test_the_page_opens_for_its_owner_and_says_nothing_to_anybody_else(self):
         code, body, r = self._ask("/", self.RELAYED)
         self.assertEqual((code, r.getheader("Content-Type")), (200, "text/html; charset=utf-8"))
@@ -1984,99 +1074,6 @@ class WebPageTests(unittest.TestCase):
             self.assertEqual(self._ask(path)[0], 404, path)
 
 
-class TestAsset(unittest.TestCase):
-    """The /api/asset route (2026-12-26, the Ally move). Only pure-function tests: the route itself is
-    a few lines of do_GET wrapping asset_get, and every refusal the route can make happens there."""
-
-    def setUp(self):
-        self.d = tempfile.mkdtemp()
-        self._scratch = server.runners.SCRATCH
-        self._state = server.runners.STATE_DIR
-        server.runners.SCRATCH = os.path.join(self.d, "scratch")
-        server.runners.STATE_DIR = os.path.join(self.d, "state")
-        os.makedirs(server.runners.SCRATCH)
-        os.makedirs(server.runners.STATE_DIR)
-
-    def tearDown(self):
-        server.runners.SCRATCH = self._scratch
-        server.runners.STATE_DIR = self._state
-        shutil.rmtree(self.d, ignore_errors=True)
-
-    def _put(self, rel, ctype_path=None):
-        p = os.path.join(self.d, "scratch", rel)
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        with open(p, "wb") as fh:
-            fh.write(b"x")
-        return p
-
-    def test_a_file_under_scratch_is_served_with_its_content_type(self):
-        p = self._put("assets/a.jpg")
-        real, ctype, code = server.asset_get(p)
-        self.assertEqual(code, 200)
-        self.assertEqual(ctype, "image/jpeg")
-        self.assertEqual(real, os.path.realpath(p))
-
-    def test_an_unknown_extension_is_refused(self):
-        """Review 2026-12-27: the route served ANY file under its roots as octet-stream, and one of
-        the roots is the state directory. A whitelist of what the app actually fetches (pictures and
-        the review proxy) is the only shape that cannot leak a file nobody thought of."""
-        p = self._put("assets/a.xyz")
-        _, _, code = server.asset_get(p)
-        self.assertEqual(code, 403)
-
-    def test_the_state_dir_never_serves_credentials_or_json(self):
-        """config.json holds the NAS and Plex credentials and remote_token IS the remote password;
-        both sit inside a served root. Neither may ever leave over HTTP, whatever the caller holds."""
-        for name in ("config.json", "remote_token", "settings.json", "calibration.json",
-                     "naslink.json", "pipelines.json"):
-            p = os.path.join(self.d, "state", name)
-            with open(p, "w") as fh:
-                fh.write("{}")
-            payload, _, code = server.asset_get(p)
-            self.assertEqual(code, 403, name)
-            self.assertNotIn("roots", payload)   # a refusal does not describe the filesystem
-
-    def test_a_picture_in_the_state_dir_is_still_served(self):
-        p = os.path.join(self.d, "state", "cast", "a.jpg")
-        os.makedirs(os.path.dirname(p))
-        with open(p, "wb") as fh:
-            fh.write(b"x")
-        _, ctype, code = server.asset_get(p)
-        self.assertEqual((code, ctype), (200, "image/jpeg"))
-
-    def test_a_symlink_to_a_secret_is_judged_by_where_it_points(self):
-        secret = os.path.join(self.d, "state", "config.json")
-        with open(secret, "w") as fh:
-            fh.write("{}")
-        link = os.path.join(self.d, "scratch", "innocent.jpg")
-        os.symlink(secret, link)
-        _, _, code = server.asset_get(link)
-        self.assertEqual(code, 403)
-
-    def test_a_path_that_walks_out_of_the_roots_is_refused(self):
-        # realpath kills the ../ walk, and the roots are checked after it, so this cannot escape.
-        payload, _, code = server.asset_get(os.path.join(self.d, "scratch", "..", "..", "etc", "passwd"))
-        self.assertEqual(code, 403)
-        self.assertIn("outside the served roots", payload["error"])
-        self.assertNotIn("roots", payload)     # the refusal no longer lists the real directories
-
-    def test_an_absolute_path_outside_the_roots_is_refused(self):
-        _, _, code = server.asset_get("/etc/passwd")
-        self.assertEqual(code, 403)
-
-    def test_a_missing_file_is_a_404_and_an_empty_path_a_400(self):
-        _, _, code = server.asset_get(os.path.join(server.runners.SCRATCH, "nope.jpg"))
-        self.assertEqual(code, 404)
-        _, _, code = server.asset_get("")
-        self.assertEqual(code, 400)
-        _, _, code = server.asset_get(None)
-        self.assertEqual(code, 400)
-
-    def test_a_directory_is_not_a_file(self):
-        _, _, code = server.asset_get(server.runners.SCRATCH)
-        self.assertIn(code, (403, 404))      # never served; it has no picture extension either
-
-
 class RemoteAuthTests(unittest.TestCase):
     """Who may call the engine from another machine (review 2026-12-27). The handler's check was
     untestable where it lived and did more than its comment said: `?token=` opened EVERY route, so
@@ -2086,27 +1083,23 @@ class RemoteAuthTests(unittest.TestCase):
 
     def test_loopback_is_trusted_without_a_token(self):
         for ip in ("127.0.0.1", "::1"):
-            self.assertTrue(server.authorized(ip, None, "GET", "/api/state", ""))
+            self.assertTrue(server.authorized(ip, None, ""))
 
     def test_a_remote_caller_needs_the_header_token(self):
-        self.assertTrue(server.authorized("100.1.2.3", self.TOKEN, "GET", "/api/state", self.TOKEN))
-        self.assertTrue(server.authorized("100.1.2.3", self.TOKEN, "POST", "/api/queue", self.TOKEN))
-        self.assertFalse(server.authorized("100.1.2.3", "b" * 32, "GET", "/api/state", self.TOKEN))
-        self.assertFalse(server.authorized("100.1.2.3", None, "GET", "/api/state", self.TOKEN))
+        self.assertTrue(server.authorized("100.1.2.3", self.TOKEN, self.TOKEN))
+        self.assertFalse(server.authorized("100.1.2.3", "b" * 32, self.TOKEN))
+        self.assertFalse(server.authorized("100.1.2.3", None, self.TOKEN))
 
     def test_no_token_on_disk_means_no_remote_access_at_all(self):
-        self.assertFalse(server.authorized("100.1.2.3", "", "GET", "/api/state", ""))
-        self.assertFalse(server.authorized("100.1.2.3", None, "GET", "/api/asset?token=", ""))
+        self.assertFalse(server.authorized("100.1.2.3", "", ""))
+        self.assertFalse(server.authorized("100.1.2.3", None, ""))
 
-    def test_the_query_token_opens_only_the_two_media_routes(self):
-        q = "?path=/x.mp4&token=" + self.TOKEN
-        self.assertTrue(server.authorized("100.1.2.3", None, "GET", "/api/movie" + q, self.TOKEN))
-        self.assertTrue(server.authorized("100.1.2.3", None, "GET", "/api/asset" + q, self.TOKEN))
-        self.assertFalse(server.authorized("100.1.2.3", None, "GET", "/api/state" + q, self.TOKEN))
-        self.assertFalse(server.authorized("100.1.2.3", None, "GET", "/api/settings" + q, self.TOKEN))
-        self.assertFalse(server.authorized("100.1.2.3", None, "POST", "/api/movie" + q, self.TOKEN))
-        self.assertFalse(server.authorized("100.1.2.3", None, "GET",
-                                           "/api/movie?token=" + "b" * 32, self.TOKEN))
+    def test_a_token_in_an_address_opens_nothing(self):
+        """Two routes took one, for a player that could set no header. They went with the review
+        screens on 2026-12-28, and so did the only reason to put a password in an address."""
+        for path in ("/api/movie", "/api/asset", "/api/state"):
+            self.assertTrue(server.why_not("100.1.2.3", {}, "GET", path + "?token=" + self.TOKEN, self.TOKEN,
+                                           owner=lambda: None), path)
 
     def test_the_token_file_is_private_and_an_old_loose_one_is_tightened(self):
         d = tempfile.mkdtemp()
@@ -2121,36 +1114,6 @@ class RemoteAuthTests(unittest.TestCase):
             self.assertEqual(server.read_remote_token(p), before)   # tightened, never rotated
         finally:
             shutil.rmtree(d, ignore_errors=True)
-
-
-class RangeTests(unittest.TestCase):
-    """One Range parser for both media routes (review 2026-12-27). AVPlayer will not play a file
-    over HTTP from a server that ignores Range, and /api/asset ignored it."""
-
-    def test_no_header_is_the_whole_file(self):
-        self.assertEqual(server.parse_range(None, 100), (0, 99, 200))
-        self.assertEqual(server.parse_range("", 100), (0, 99, 200))
-
-    def test_the_three_forms(self):
-        self.assertEqual(server.parse_range("bytes=10-19", 100), (10, 19, 206))
-        self.assertEqual(server.parse_range("bytes=90-", 100), (90, 99, 206))
-        self.assertEqual(server.parse_range("bytes=-10", 100), (90, 99, 206))
-
-    def test_an_end_past_the_file_is_clamped(self):
-        self.assertEqual(server.parse_range("bytes=50-5000", 100), (50, 99, 206))
-
-    def test_a_start_past_the_file_is_unsatisfiable(self):
-        self.assertEqual(server.parse_range("bytes=100-", 100), (0, 0, 416))
-        self.assertEqual(server.parse_range("bytes=30-20", 100), (0, 0, 416))
-
-    def test_garbage_falls_back_to_the_whole_file(self):
-        for h in ("bytes=a-b", "items=0-5", "bytes=", "bytes=-", "bytes=-0"):
-            self.assertEqual(server.parse_range(h, 100)[2] in (200, 416), True, h)
-        self.assertEqual(server.parse_range("bytes=a-b", 100), (0, 99, 200))
-
-    def test_an_empty_file_never_divides_or_goes_negative(self):
-        self.assertEqual(server.parse_range(None, 0), (0, -1, 200))
-        self.assertEqual(server.parse_range("bytes=0-", 0), (0, 0, 416))
 
 
 class AiPauseStatusTests(unittest.TestCase):

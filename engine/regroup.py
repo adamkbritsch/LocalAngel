@@ -204,14 +204,10 @@ def rederive(sm, doc, cal=None, tier=None, language_rederived=False):
     if people or faces:
         bodymask.attach(vis, people, faces)
     # SHAPE FIRST, then carry. The grouper returns bare dicts; a map written straight from them has
-    # no `id`, no `review_assets` slot and no `decision` key, and six downstream consumers key on
-    # those. carry_decisions and carry_assets then fill the slots shape_moment created.
+    # no `id` and no `decision` key, and six downstream consumers key on those. carry_decisions then
+    # fills the slots shape_moment created.
     vis = [segmap.shape_moment(None, m) for m in sorted(vis, key=lambda x: x["start_frame"])]
     vis, carried, dropped = segmap.carry_decisions(old_visual, vis)
-    # The PICTURES, not just the decisions. Re-derivation renumbers the moments it rebuilds, and
-    # the mapping from moment to representative frame lives only on the moment — so without this a
-    # re-derived film opens as a grid of grey placeholders and cannot be reviewed at all.
-    vis, assets_carried, blind = segmap.carry_assets(old_visual, vis)
 
     stats = {
         "tier": tier,
@@ -221,8 +217,6 @@ def rederive(sm, doc, cal=None, tier=None, language_rederived=False):
         "language_rederived": bool(language_rederived),
         "decisions_carried": carried,
         "decisions_dropped": dropped,
-        "assets_carried": assets_carried,
-        "moments_without_assets": blind,
         "gating_before": _gating(old_visual),
         "gating_after": _gating(vis),
     }
@@ -250,10 +244,6 @@ def format_stats(stats, label_delta=None):
             else "carried through, not re-derived"),
         "  decisions carried   %4d" % stats["decisions_carried"],
         "  decisions LOST      %4d" % stats["decisions_dropped"],
-        "  review frames kept  %4d" % stats.get("assets_carried", 0),
-        "  moments with NO frame %2d%s" % (stats.get("moments_without_assets", 0),
-                                           "  <- these cannot be reviewed"
-                                           if stats.get("moments_without_assets") else ""),
     ]
     if label_delta:
         lines.append("  per label:")

@@ -22,22 +22,17 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import deps  # noqa: E402
 deps.activate()   # the isolated engine's own numpy (deps.py): live-caught 2026-10-07
 
-import bulk  # noqa: E402
 import calibration  # noqa: E402
 import cancel  # noqa: E402
 import catalog  # noqa: E402
 import concepts  # noqa: E402
-import coverage  # noqa: E402
 import diskroom  # noqa: E402
 import lexicon  # noqa: E402
 import nudity_labels  # noqa: E402
 import plan as plan_mod  # noqa: E402
-import transcript as transcript_mod  # noqa: E402
 import progress  # noqa: E402
-import propagate  # noqa: E402
 import renames  # noqa: E402
 import runners  # noqa: E402
-import timing  # noqa: E402
 import segmap
 import settings as settings_mod  # noqa: E402
 import streamgate  # noqa: E402
@@ -91,34 +86,13 @@ def ensure_remote_token(path=None):
     return token
 
 
-# The only routes a token in the URL may open: the two a media player fetches by itself. AVPlayer
-# makes its own requests and the app cannot put a header on them, so those two take `?token=`;
-# everywhere else the token is a header and never appears in a URL, a log line or a history list.
-_QUERY_TOKEN_ROUTES = ("/api/movie", "/api/asset")
-
-
-def authorized(client_ip, header_token, method, path, want):
+def authorized(client_ip, header_token, want):
     """PURE. May this request proceed? Loopback is trusted outright; anything else must present the
-    remote token — in the X-Expurgate-Token header, or for a GET of the two media routes in the
-    query string (review 2026-12-27: `?token=` used to open EVERY route, contrary to its own
-    comment). No token on disk means no remote access at all. Compared in constant time."""
+    remote token in the X-Expurgate-Token header, never in an address, where a log or a history
+    would keep it. No token on disk means no remote access at all. Compared in constant time."""
     if client_ip in _LOOPBACK:
         return True
-    if not want:
-        return False
-    if header_token and hmac.compare_digest(str(header_token), str(want)):
-        return True
-    if method != "GET":
-        return False
-    from urllib.parse import parse_qs, urlparse
-    try:
-        u = urlparse(path or "")
-        if u.path.rstrip("/") not in _QUERY_TOKEN_ROUTES:
-            return False
-        got = (parse_qs(u.query).get("token") or [""])[0]
-    except Exception:  # noqa: BLE001
-        return False
-    return bool(got) and hmac.compare_digest(got, str(want))
+    return bool(want and header_token) and hmac.compare_digest(str(header_token), str(want))
 
 
 def why_not(client_ip, headers, method, path, want, owner=webfront.owner, system=webfront.system):
@@ -130,7 +104,7 @@ def why_not(client_ip, headers, method, path, want, owner=webfront.owner, system
     if not webfront.same_site(headers):
         return webfront.NOT_HERE
     if webfront.here(client_ip, headers) \
-            or authorized("elsewhere", headers.get("X-Expurgate-Token"), method, path, want):
+            or authorized("elsewhere", headers.get("X-Expurgate-Token"), want):
         return None
     if webfront.relayed(headers) and (method in ("GET", "HEAD") or headers.get("Origin")) \
             and webfront.as_owner(client_ip, headers, owner()):
@@ -138,53 +112,10 @@ def why_not(client_ip, headers, method, path, want, owner=webfront.owner, system
     return webfront.NOT_HERE
 
 
-def parse_range(header, size):
-    """PURE. (start, end, status) for a Range header against a file of `size` bytes: 200 with the
-    whole file when there is no usable header, 206 with an inclusive clamped range, 416 when the
-    range starts past the end. One parser for /api/movie and /api/asset — a media player seeks by
-    byte offset and will not play from a server that ignores it."""
-    size = int(size or 0)
-    whole = (0, size - 1, 200)
-    h = (header or "").strip()
-    if not h.startswith("bytes="):
-        return whole
-    spec = h[6:].split(",")[0].strip()
-    try:
-        if spec.startswith("-"):
-            n = int(spec[1:])
-            if n <= 0:
-                return (0, 0, 416)
-            start, end = max(size - n, 0), size - 1
-        elif "-" in spec:
-            a, b = spec.split("-", 1)
-            start = int(a)
-            end = int(b) if b.strip() else size - 1
-        else:
-            return whole
-    except ValueError:
-        return whole
-    end = min(end, size - 1)
-    if size <= 0 or start < 0 or start > end:
-        return (0, 0, 416)
-    return (start, end, 206)
-
-
 # Segment maps and the queue file are read-modify-written by several handlers. It IS the queue's
 # own lock (worklist.LOCK, re-entrant), so the runner's writes of queue.json and the rename
 # reader's (renames.py) wait their turn behind a handler's instead of racing it (2026-12-27).
 _LOCK = worklist.LOCK
-_SELECTED = {"fingerprint": None}
-
-# STRIP_BINS is far below coverage.DEFAULT_BINS on purpose. The strip ships inside every 1.5-second
-# poll, so a bin count chosen for analysis would put a thousand dictionaries on the wire forty times
-# a minute to draw a bar a few pixels wide. 200 is finer than the strip is ever rendered.
-STRIP_BINS = 200
-
-# One undo stack per film, in memory. Deliberately NOT persisted: an undo offered after a restart
-# would be offering to reverse a decision against a segment map that may have been re-derived since,
-# and an undo that restores the wrong thing is worse than no undo at all. The stack is emptied by
-# a restart and the UI simply shows nothing to undo, which is honest.
-_UNDO = {}
 
 # The supervisor is created here and started by /api/automation, never at import: importing this
 # module must not begin downloading a 33 GB film. Visionary learned the same lesson — a module that
@@ -400,7 +331,7 @@ def _suggested_under_tier(m, tier, cal):
 
     Added 2026-12-27 for the review editor's tier PRESETS (Adam: the tiers belong inside the
     editor, live). Before this, a tier change moved only the work-list item — the segment map's
-    own tier, which adjudicate.py and everything downstream reads, stayed at scan time and no
+    own tier, which everything downstream reads, stayed at scan time and no
     card re-opened under the new policy. The three tables ARE the policy: lexicon.TIERS for
     language (a word is muted at or above its category's floor, reverent use never mutes),
     nudity_labels for body-part labels, concepts for probe concepts. Violence detector labels
@@ -457,35 +388,6 @@ def _retier_map(fingerprint, tier):
             changed += 1
     segmap.save(sm, path)
     return True, "map retiered to %s; %d suggestion(s) re-derived" % (tier, changed)
-
-
-def _mask_boxes(moment, sm):
-    """WHERE THE RENDER WOULD PUT BLACK, as fractions of the whole frame.
-
-    The whole picture, for a moment decided "black screen" (with or without the mute), and nothing
-    for any other. There is no partial cover (user-dictated 2026-12-27), so there is no box to
-    preview: an undecided card shows its still as it is, and a decided one shows what the render
-    paints — everything.
-
-    ACTIVE AREA, NOT FRAME: the review asset is the WHOLE frame, and on a letterboxed film the
-    picture is only part of it, so the rectangle is the picture's own."""
-    media = sm.get("media") or {}
-    width = float(media.get("width") or 0)
-    height = float(media.get("height") or 0)
-    if width <= 0 or height <= 0:
-        return []
-    if (moment.get("decision") or "pending") not in ("blackout", "blackout+mute"):
-        return []
-    aw, ah, ax, ay = (media.get("active_area") or [width, height, 0, 0])[:4]
-    aw, ah, ax, ay = float(aw), float(ah), float(ax), float(ay)
-    return [[ax / width, ay / height, aw / width, ah / height]]
-
-
-def _with_mask_boxes(moment, sm):
-    """The moment as the app receives it, plus where the render would put black."""
-    m = dict(moment)
-    m["mask_boxes"] = _mask_boxes(moment, sm)
-    return m
 
 
 ARCHIVE_DIRNAME = "archived"
@@ -1178,19 +1080,11 @@ def _at_rest(need):
     return _need_words(need) or ("Every film is finished" if need["done"] else "No films yet")
 
 
-# What only the review screens read (a film's every moment with its boxes, VidAngel's whole
-# list, coverage, calibration). The app has had no review since 2026-12-27 and decodes none of
-# it, yet it was built and sent on every poll: MEASURED 2026-12-28, 600 KB of a 606 KB answer.
-REVIEW_KEYS = ("moments", "coverage", "labels_present", "calibration", "adjudication",
-               "undo_depth", "vidangel", "proxy")
-
-
-def state_answer(path):
-    """What GET /api/state answers. The routine answer is the queue, the runner and the
-    settings: what the app draws, a few KB. `?full=1` adds REVIEW_KEYS for the selected film,
-    for a tool that still wants them."""
-    query = path.split("?", 1)[1] if "?" in path else ""
-    state = build_state(full="full=1" in query.split("&"))
+def state_answer():
+    """What GET /api/state answers: the queue, the runner and the settings, a few KB. Until
+    2026-12-28 it carried the selected film's every moment for review screens that were gone:
+    MEASURED, 600 KB of a 606 KB answer, on every poll."""
+    state = build_state()
     # `worklist`, NOT `queue`. build_state already publishes `queue` as the array of films
     # that have a segment map, and the app decodes it as an array — overwriting it with the
     # work list's object broke the decode outright rather than degrading, which is the one
@@ -1201,9 +1095,8 @@ def state_answer(path):
     return state
 
 
-def build_state(selected=None, full=True):
-    """PURE-ish. The whole /api/state payload (`full=False`: without REVIEW_KEYS, which is
-    what the poll gets; see state_answer).
+def build_state():
+    """PURE-ish. What the page draws (state_answer adds the work list and the log).
 
     THE QUEUE IS THE WORKLIST, not the set of segment maps, and getting that backwards made the
     "add a film" control appear to do nothing. A film has no map until Pass 1 has scanned it, so a
@@ -1258,19 +1151,6 @@ def build_state(selected=None, full=True):
         if f.get("fingerprint") not in claimed:
             rows.append(_film_row(f))
 
-    sel = selected or _SELECTED.get("fingerprint")
-    if sel is None and rows:
-        sel = rows[0].get("fingerprint")
-    moments = []
-    for f in films:
-        if full and f.get("fingerprint") == sel:
-            moments = [_with_mask_boxes(m, f) for m in (f.get("moments") or [])]
-            break
-    sm = None
-    for f in films:
-        if f.get("fingerprint") == sel:
-            sm = f
-            break
     # THE RUNNER, so the app can both start it and see what it is doing. The supervisor is read
     # from _SUP directly rather than through supervisor(), because that accessor CREATES one and a
     # poll must never do that — creating is cheap but it is still a side effect on a read path.
@@ -1318,7 +1198,7 @@ def build_state(selected=None, full=True):
                          and (by_fp.get(i.get("fingerprint")) or {}).get("state")
                          in (None, "unscanned", "pass1_queued")),
     }
-    state = {
+    return {
         "status": "idle" if not rows else "ready",
         "status_line": status_line(automation, rows),
         # Settings, validated (a hand-edited wrong type must never reach the app's decoder), and what
@@ -1334,248 +1214,7 @@ def build_state(selected=None, full=True):
         "automation": automation,
         "queue": rows,
         "max_queue": versions.MAX_QUEUE,
-        "selected": sel,
     }
-    if not full:
-        return state
-    state.update({
-        "moments": moments,
-        "coverage": _coverage_view(sm),
-        "labels_present": sorted({m.get("label") for m in moments if m.get("label")}),
-        "calibration": _calibration_view(),
-        "adjudication": _adjudication_view(moments),
-        "undo_depth": len(bulk.undoable(_UNDO[sel])) if sel in _UNDO else 0,
-        # V4 (docs/VIDANGEL.md): the VidAngel match + fit record for the SELECTED film, so the
-        # review UI can show alignment confidence and unreliable zones. Absent for unscanned
-        # films and films scanned with --no-vidangel — the UI must treat missing as "not joined".
-        "vidangel": (sm or {}).get("vidangel"),
-        "proxy": _proxy_view(sm),
-    })
-    return state
-
-
-def _adjudication_view(moments):
-    """POLL-SAFE. How much of this film something other than Adam decided, and what it could not tell.
-
-    ON THE STATE PAYLOAD RATHER THAN IN A LOG, because the number that matters to a person is "how many
-    of these did a machine answer, and how many did it hand back to me". `unsure` counts only the
-    moments still pending: once somebody decides one, the record stays for the audit trail but the
-    moment is no longer waiting for anybody."""
-    ai, unsure = 0, 0
-    for m in moments or []:
-        rec = m.get("adjudication") or {}
-        decided = (m.get("decision") or "pending") != "pending"
-        if decided and m.get("decision_source") == "ai":
-            ai += 1
-        if rec.get("verdict") == UNSURE and not decided:
-            unsure += 1
-    return {"decided_by_ai": ai, "unsure": unsure}
-
-
-def _calibration_view():
-    """POLL-SAFE. What the measurements decided, so the UI can say it out loud.
-
-    A calibration that silently disables two labels is indistinguishable from a detector that found
-    nothing, and the difference matters enormously: one means the film is clean, the other means the
-    tool declined to look. MALE_GENITALIA_EXPOSED and FEMALE_GENITALIA_EXPOSED are both off on this
-    machine, on 0 true positives out of 28 judged by eye, and nothing on screen said so.
-
-    Read on every poll rather than cached: the file is small, it changes when a calibration is
-    re-derived, and a stale panel claiming a label is live when it is not is the exact failure this
-    panel exists to prevent.
-
-    THE POSTURE GOES OUT WITH THE VERDICTS, because "review" means two different things depending on
-    it. Under budget-first a review label opens dismissed; under recall-first nothing is off at all
-    and a review label opens covered, with the human or an adjudicating AI deciding. A panel that
-    lists verdicts without saying which posture produced them cannot be acted on."""
-    cal, why = calibration.load(calibration.calibration_path(STATE_DIR))
-    if not cal:
-        return {"applied": False, "detail": why, "labels": []}
-    rows = []
-    for label, e in sorted((cal.get("labels") or {}).items()):
-        rows.append({"label": label, "verdict": e.get("verdict"), "floor": e.get("floor"),
-                     "why": e.get("why") or "", "judged": e.get("judged") or ""})
-    order = {"off": 0, "unmeasured": 1, "review": 2, "mask": 3}
-    rows.sort(key=lambda r: (order.get(r["verdict"], 9), r["label"]))
-    return {"applied": True, "detail": cal.get("source") or "",
-            "mode": calibration.mode_of(cal),
-            "judged_total": cal.get("judged_total"), "labels": rows,
-            "evidence": _calibration_evidence(cal)}
-
-
-def _calibration_evidence(cal, store_path=None):
-    """POLL-SAFE. Where this calibration and the judged store now disagree, for the panel to say.
-
-    ON THE STATE PAYLOAD AS WELL AS IN PREFLIGHT, and the two are not redundant. Preflight fires once,
-    at the arm gate, with a person reading a terminal; this is read while he is actually working the
-    review queue, which is when a verdict he cannot trust is doing its damage. The panel above already
-    exists to say out loud what the calibration decided — a verdict its own evidence no longer supports
-    belongs in exactly that sentence.
-
-    Local file, arithmetic over a few hundred rows, no NAS: the poll rule is about network I/O and a
-    cold cache during an outage (see the module docstring), and this touches neither. Measured
-    2026-09-24: 0.5 ms for the store read and 0.07 ms for the audit, per poll.
-
-    THE ROWS ARE NEVER SILENTLY EMPTY. floors.audit_verdicts returns one of floors.AUDIT_KINDS per
-    finding; the two kinds added here — `no_store` and `unavailable` — exist because this panel's
-    entire purpose is that an absence and a clean result must not look the same. Answering "no
-    findings" when there was nothing to audit against, or when the audit raised, would be that defect
-    reimplemented inside its own fix."""
-    try:
-        import floors
-        import verify
-        store = verify.load_labels(store_path or verify.DEFAULT_STORE)
-        if not store:
-            # verify.load_labels reads an absent AND an unparseable store as empty, by design, so this
-            # cannot tell them apart and does not pretend to.
-            return [{"label": "", "kind": "no_store", "contradicts": False,
-                     "detail": "no judged detections are readable on this machine, so these verdicts "
-                               "are checked against nothing"}]
-        by, titles, _n = floors.judged_store_rows(store)
-        return [{"label": f["label"], "kind": f["kind"], "contradicts": bool(f["contradicts"]),
-                 "detail": f["detail"]}
-                for f in floors.audit_verdicts(cal.get("labels") or {}, by, titles,
-                                               mode=calibration.mode_of(cal))]
-    except Exception as exc:
-        # A malformed store must not take down the poll: /api/state returning 500 forty times a minute
-        # is a bigger failure than an audit that could not run.
-        return [{"label": "", "kind": "unavailable", "contradicts": False,
-                 "detail": "the judged store could not be audited against this calibration (%s: %s)"
-                           % (type(exc).__name__, exc)}]
-
-
-def _proxy_view(sm):
-    """POLL-SAFE (one stat). The selected film's review proxy as a path /api/asset will serve, or
-    None while there is none. The app's player plays THIS — 480p H.264 with stereo sound, written
-    by the scan's own decode — because AVFoundation cannot open the MKV the film is (review
-    2026-12-27: the player was pointed at the source on the NAS and showed a black box for every
-    film). Found by the same rule the scan names its folder with, so the two cannot disagree."""
-    name = (sm or {}).get("source_name")
-    if not name:
-        return None
-    path = os.path.join(runners.film_dir(runners.SCRATCH, name), "proxy.mp4")
-    return path if os.path.isfile(path) else None
-
-
-def _coverage_view(sm):
-    """POLL-SAFE. The coverage strip, the gaps and the density summary for one film.
-
-    Pure and in-memory: it reads the segment map already loaded for the poll and touches no disk.
-    The rate goes out as a RATIONAL pair rather than a float because the app renders a timecode from
-    it, and 24000/1001 is not 23.976 — the two disagree by a whole second about forty minutes in,
-    which is exactly where somebody scrubbing for a missed region is looking."""
-    if not sm:
-        return None
-    # The map stores the rate as the exact rational STRING ("24000/1001"), which is the whole point
-    # of storing it that way, so it is parsed rather than assumed into a shape.
-    fr = timing.parse_rate((sm.get("media") or {}).get("rate"))
-    num, den = (fr.numerator, fr.denominator) if fr else (24000, 1001)
-    fps = float(num) / float(den)
-    try:
-        rows = coverage.strip(sm, STRIP_BINS)
-        holes = coverage.gaps(sm, fps)
-        dens = coverage.density(sm, fps)
-    except Exception as e:                  # a malformed map must not take the whole poll down
-        return {"error": str(e)}
-    return {
-        "bins": rows,
-        "gaps": holes[:8],
-        "total_frames": coverage.total_frames_of(sm),
-        "rate_num": num,
-        "rate_den": den,
-        "covered_fraction": dens.get("covered_fraction"),
-        "moments_per_hour": dens.get("moments_per_hour"),
-        "undecided": dens.get("undecided"),
-    }
-
-
-def add_manual_moment(fingerprint, category, start_frame, end_frame, label=None, box=None,
-                      decision=None, note="", source="me"):
-    """Write a moment Adam found himself. Returns (ok, reason, moment_id).
-
-    THIS MATTERS MORE THAN EDITING A BOX, and the reason is asymmetric: a box that is too loose is
-    visible on its own review card and can be fixed there, while a region the detector never saw does
-    not produce a card at all. Scrubbing the coverage strip and adding a moment is the only thing
-    that catches a miss, which is why it exists before box editing does.
-
-    A manual moment is born DECIDED — Adam just told us what it is by creating it — and its source is
-    recorded as `me` so the accuracy harness can tell hand-found regions from detected ones. It goes
-    in the `review` bucket rather than high_confidence so it still gates: created is not the same as
-    confirmed, and a typo in a frame number should be catchable. `source` is "me" from the app or
-    "ai" from the adjudication tools (Task B, 2026-12-26): a span an AI reasoned onto the timeline
-    from VidAngel's timestamps must stay tellable apart from a span Adam scrubbed to himself, same
-    reason the accuracy harness exists."""
-    if source not in ("me", "ai"):
-        return False, "source must be 'me' or 'ai'", None
-    path = segmap.map_path(MAPS_DIR, fingerprint)
-    with _LOCK:
-        sm, why = segmap.load(path)
-        if not sm:
-            return False, why, None
-        try:
-            a, b = int(start_frame), int(end_frame)
-        except (TypeError, ValueError):
-            return False, "start and end must be frame numbers", None
-        if b <= a:
-            return False, "end frame must be after start frame", None
-        total = int((sm.get("media") or {}).get("total_frames") or 0)
-        if total and (a < 0 or b > total):
-            return False, ("frames %d-%d are outside the film's %d" % (a, b, total)), None
-        if category not in segmap.CATEGORIES:
-            return False, "unknown category %r" % category, None
-        decision = decision or ("mute" if category == "language" else "blackout")
-        if not segmap.decision_fits(category, decision):
-            return False, "%r does nothing for a %s moment" % (decision, category), None
-        shots = sm.get("shots") or []
-        shot = None
-        for i, (lo, hi) in enumerate(shots):
-            if lo <= a < hi:
-                shot = i
-                break
-        existing = [m.get("id") or "" for m in sm.get("moments") or []]
-        n = 1 + len([i for i in existing if i.startswith("man")])
-        mid = "man%04d" % n
-        m = segmap.new_moment(mid, category, label or "manual", a, b, shot,
-                              severity=5, confidence=1.0, bucket="review",
-                              sources=[source], coarse_boxes=[list(box)] if box else [],
-                              suggested=decision)
-        m["decision"] = decision
-        m["decision_source"] = source
-        m["note"] = note or ("added by hand from the coverage strip" if source == "me"
-                             else "added by the AI from VidAngel's timeline")
-        m["manual"] = True
-        if box:
-            # A hand-drawn box is an observation like any other, so the renderer's track builder can
-            # use it without a special case.
-            m["observations"] = [[a] + [round(float(v), 5) for v in list(box)[:4]]]
-        sm.setdefault("moments", []).append(m)
-        sm["moments"].sort(key=lambda x: (int(x.get("start_frame") or 0), str(x.get("id"))))
-        segmap.save(sm, path)
-    return True, "added %s" % mid, mid
-
-
-def delete_manual_moment(fingerprint, moment_id):
-    """Remove a moment Adam added. Returns (ok, reason).
-
-    Only a MANUAL one. A detected moment is evidence — dismissing it is what `doesnt_count` is for,
-    and deleting it would lose the fact that the detector saw something there, which is exactly what
-    the accuracy harness needs in order to measure a false positive."""
-    path = segmap.map_path(MAPS_DIR, fingerprint)
-    with _LOCK:
-        sm, why = segmap.load(path)
-        if not sm:
-            return False, why
-        keep, removed = [], 0
-        for m in sm.get("moments") or []:
-            if m.get("id") == moment_id and m.get("manual"):
-                removed += 1
-                continue
-            keep.append(m)
-        if not removed:
-            return False, "no manual moment %r (a detected one is dismissed, not deleted)" % moment_id
-        sm["moments"] = keep
-        segmap.save(sm, path)
-    return True, "removed %s" % moment_id
 
 
 # ---- the whole transcript, for muting what no word list can catch --------------------------------
@@ -1584,259 +1223,8 @@ def delete_manual_moment(fingerprint, moment_id):
 # can take out an innuendo no list has. The words are the scan's own (transcript.SCRATCH),
 # and a muted phrase becomes one decided language moment through the same map lock as every edit.
 
-def transcript_get(fingerprint):
-    """(payload, code). The film's dialogue as lines of timed words, with what is already flagged
-    or muted marked on them."""
-    sm, why = segmap.load(segmap.map_path(MAPS_DIR, fingerprint or ""))
-    if not sm:
-        return {"error": why}, 404
-    words, wwhy = transcript_mod.load_words(transcript_mod.work_dir_for(sm))
-    if words is None:
-        return {"error": wwhy}, 404
-    payload = transcript_mod.view(sm, words)
-    payload["required"] = bool(sm.get("needs_transcript_review"))
-    payload["reviewed"] = sm.get("transcript_review")
-    return payload, 200
-
-
-_ASSET_CTYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
-                 ".webp": "image/webp", ".mp4": "video/mp4"}
-
-
-def asset_get(path):
-    """(path, content_type, code) for /api/asset (2026-12-26, the Ally move). ONLY the two roots the
-    engine itself writes — scratch assets and the state directory — are served, so the token gate is
-    not turned into a hole in the filesystem: a remote caller cannot read /etc/passwd by walking up
-    with ../ (realpath kills the walk) or by naming an absolute path outside the roots.
-
-    AND ONLY WHAT THE APP FETCHES (review 2026-12-27): pictures and the review proxy. The state
-    directory is a served root because cast headshots live in it, and it also holds config.json
-    (the NAS and Plex credentials) and remote_token (the password for this very route) — which the
-    first version handed to any caller as octet-stream. The extension is read off the REAL path, so
-    a link named .jpg that points at a secret is refused as the secret it is."""
-    if not path:
-        return {"error": "no path"}, "application/json", 400
-    real = os.path.realpath(os.path.expanduser(path))
-    roots = (os.path.realpath(runners.SCRATCH), os.path.realpath(runners.STATE_DIR))
-    if not any(real == root or real.startswith(root + os.sep) for root in roots):
-        return {"error": "path outside the served roots"}, "application/json", 403
-    ctype = _ASSET_CTYPES.get(os.path.splitext(real)[1].lower())
-    if ctype is None:
-        return {"error": "not a picture or a review video"}, "application/json", 403
-    if not os.path.isfile(real):
-        return {"error": "no such file"}, "application/json", 404
-    return real, ctype, 200
-
-
-_MOVIE_CTYPES = {".mkv": "video/x-matroska", ".mp4": "video/mp4", ".m4v": "video/x-m4v",
-                 ".ts": "video/mp2t", ".mov": "video/quicktime"}
-
-# The NAS as FTP sees it (2026-12-26, in-editor playback). The engine reaches the NAS only by FTP,
-# so /api/movie streams a film by relaying RETR bytes; the whitelist keeps that relay from becoming
-# a read-anywhere hole the way an open proxy would — only the media roots, only video files.
+# The NAS's media shares, as FTP sees them.
 _MOVIE_ROOTS = ("/Media", "/MediaVolume2", "/MediaVolume3")
-
-
-def movie_path_ok(path):
-    """PURE. A whitelisted FTP-side movie path: under one of the media roots, no parent-directory
-    walks, and a video extension the app's player can be asked to play."""
-    if not path or ".." in path.split("/"):
-        return False
-    if not any(path == root or path.startswith(root + "/") for root in _MOVIE_ROOTS):
-        return False
-    return path.lower().endswith(VIDEO_EXT)
-
-
-def transcript_mark_read(fingerprint, source="me", note=""):
-    """(ok, reason). Record that the whole transcript has been read for innuendo — the step the submit
-    gate waits for. `source` is "me" from the app (shown only once the last line has been on screen)
-    or "ai" from the adjudication tools (refused there until every line has been served)."""
-    import time as _time
-    if source not in transcript_mod.SOURCES:
-        return False, "source must be one of %s" % (transcript_mod.SOURCES,)
-    path = segmap.map_path(MAPS_DIR, fingerprint or "")
-    with _LOCK:
-        sm, why = segmap.load(path)
-        if not sm:
-            return False, why
-        sm["transcript_review"] = {"by": source, "at": _time.time(), "note": str(note or "")[:500]}
-        segmap.save(sm, path)
-    return True, "transcript marked read by %s" % source
-
-
-def transcript_mute(fingerprint, first, last, reason, source="me", confidence=None):
-    """(ok, reason, moment_id). Words first..last become one `innuendo` language moment, decided
-    `mute` by `source`."""
-    path = segmap.map_path(MAPS_DIR, fingerprint or "")
-    with _LOCK:
-        sm, why = segmap.load(path)
-        if not sm:
-            return False, why, None
-        words, wwhy = transcript_mod.load_words(transcript_mod.work_dir_for(sm))
-        if words is None:
-            return False, wwhy, None
-        try:
-            first, last = int(first), int(last)
-        except (TypeError, ValueError):
-            return False, "first and last must be word indices", None
-        m, mwhy = transcript_mod.innuendo_moment(sm, words, first, last, reason, source, confidence)
-        if m is None:
-            return False, mwhy, None
-        existing = set(x.get("id") or "" for x in sm.get("moments") or [])
-        n = 1 + len([i for i in existing if i.startswith("inn")])
-        while "inn%04d" % n in existing:
-            n += 1
-        mid = "inn%04d" % n
-        # THROUGH shape_moment, so it has the shape every other moment has — then the reviewer's
-        # decision put back on, because shape_moment deliberately carries none but a profile's.
-        mm = segmap.shape_moment(mid, m)
-        for k in ("decision", "decision_source", "text", "words", "note", "manual"):
-            mm[k] = m[k]
-        sm.setdefault("moments", []).append(mm)
-        sm["moments"].sort(key=lambda x: (int(x.get("start_frame") or 0), str(x.get("id"))))
-        segmap.save(sm, path)
-    return True, mwhy, mid
-
-
-UNSURE = "unsure"
-
-
-def record_unsure(fingerprint, moment_id, reason="", source="ai", confidence=None):
-    """Record that the adjudicator could not tell, and change NO decision. Returns (ok, why, changed).
-
-    "I CANNOT TELL" IS A FIRST-CLASS OUTCOME, and this is what it does to the film: nothing. A forced
-    binary produces confident wrong answers, so the adjudication protocol has to offer a third answer —
-    and of the two ways to record one, only this way is safe. Writing a decision that means "probably
-    fine" clears the gate and the moment is gone. Writing NO decision leaves it `pending`, and
-    segmap.ready_for_pass2 refuses to let the film render while any gating moment is pending. So the
-    AI's uncertainty inherits the strongest guarantee in the pipeline instead of becoming a note nobody
-    reads: an unsure moment BLOCKS the render until somebody who can tell looks at it.
-
-    It is recorded rather than merely left alone, because "nobody has looked at this yet" and "something
-    looked and could not tell" are different facts and the second one is a request for a human. A
-    moment somebody already decided keeps that decision; the record sits beside it."""
-    path = segmap.map_path(MAPS_DIR, fingerprint)
-    if source not in bulk.SOURCES:
-        return False, "unknown decision source %r" % source, 0
-    with _LOCK:
-        sm, why = segmap.load(path)
-        if not sm:
-            return False, why, 0
-        for m in sm.get("moments") or []:
-            if m.get("id") != moment_id:
-                continue
-            standing = m.get("decision") or "pending"
-            if standing != "pending":
-                # REFUSED, because the only thing this could do is destroy the record of why the
-                # standing decision was made — `adjudication` is one field, last writer wins — and buy
-                # nothing: a moment that is already answered is not waiting for anybody, so "unsure"
-                # about it changes no state and blocks no render. Disagreement has a better move, and
-                # the sentence names both of them. Live-caught 2026-09-24 in an end-to-end run: an
-                # unsure written after a black_box left the map reading decision=black_box with
-                # verdict=unsure beside it and the reason for the box gone.
-                return False, ("%s already carries %r (%s) — record a different decision if you "
-                               "disagree, or clear it with decision=\"pending\" first to reopen it"
-                               % (moment_id, standing, m.get("decision_source") or "unknown")), 0
-            m["adjudication"] = _adjudication_record(UNSURE, source, reason, confidence)
-            segmap.save(sm, path)
-            return True, ("recorded as unsure — the moment stays undecided and still blocks the "
-                          "render"), 1
-    return False, "no moment %r in this film" % moment_id, 0
-
-
-def _adjudication_record(verdict, source, reason, confidence=None):
-    """PURE-ish. The audit trail for a verdict that did not come from Adam's own keyboard.
-
-    Kept as its own field rather than folded into `note`: `note` already carries the provenance of a
-    hand-added moment ("added by hand from the coverage strip"), and overwriting that with a machine's
-    reasoning would destroy the one line saying where the moment came from."""
-    import time as _time
-    rec = {"verdict": verdict, "by": source, "reason": (reason or "")[:2000], "at": _time.time()}
-    if confidence is not None:
-        try:
-            rec["confidence"] = round(float(confidence), 4)
-        except (TypeError, ValueError):
-            pass
-    return rec
-
-
-def apply_decision(fingerprint, decision, moment_id=None, label=None, scope=None,
-                   source=None, reason="", confidence=None):
-    """Write a decision into a segment map. Returns (ok, reason, changed).
-
-    `scope='label'` applies to every moment sharing the label in that film — the bulk action that
-    makes a long queue tractable. Guarded by a lock because the UI can fire these faster than a
-    read-modify-write cycle completes, and a lost update would silently drop a decision Adam made.
-
-    `source` says WHO decided and defaults to the behaviour that existed before there was anything but
-    Adam: `me` for one moment, `bulk_rule` for a label sweep. An unknown source is refused rather than
-    stored, for the reason bulk.apply refuses one — a typo'd source reads as "not a human decision"
-    for the rest of the film's life, and the next bulk would overwrite work that was meant to be
-    attributed to a person.
-
-    THIS IS THE ONLY FUNCTION THAT WRITES A DECISION, and that is why the MCP goes through it over HTTP
-    instead of importing it: `_LOCK` only serialises writers inside THIS process, so a second process
-    doing its own read-modify-write of the same map would lose whichever update landed first — while
-    Adam reviews in the app, which is exactly when an adjudicator would be running."""
-    if decision == UNSURE:
-        return record_unsure(fingerprint, moment_id, reason=reason, source=source or "ai",
-                             confidence=confidence)
-    if decision not in segmap.DECISIONS:
-        return False, "unknown decision %r" % decision, 0
-    if source is not None and source not in bulk.SOURCES:
-        return False, "unknown decision source %r" % source, 0
-    path = segmap.map_path(MAPS_DIR, fingerprint)
-    with _LOCK:
-        sm, why = segmap.load(path)
-        if not sm:
-            return False, why, 0
-        changed, rejected = 0, []
-        for m in sm.get("moments") or []:
-            hit = (m.get("id") == moment_id) if scope != "label" else (m.get("label") == label)
-            if not hit:
-                continue
-            # REFUSED AT THE SEAM, so no client can create the state at all. The schema alone
-            # accepted `mute` on a nudity moment, and a UI bug made exactly that reachable: the
-            # Language tab's keys indexed the visual list, so silencing a word wrote a mute onto a
-            # nudity moment instead (found 2026-09-23). Validating the decision against the
-            # MOMENT's category, here, means the fix does not depend on every client being correct.
-            # `pending` CLEARS. It is not an action the category has to support — it is the
-            # absence of one — and running it through decision_fits refused it for every category,
-            # so the review screen's U key (DecisionKind.pending) had never once worked and a
-            # misplaced keystroke on one moment could only be undone by the bulk undo, which does
-            # not cover single decisions (found 2026-09-24 while reverting exactly such a
-            # keystroke). Clearing a profile pre-decision is allowed too: "I want to look at this
-            # one myself" is the whole point of having a review.
-            if decision == "pending":
-                if (m.get("decision") or "pending") != "pending":
-                    m["decision"] = "pending"
-                    m["decision_source"] = None
-                    changed += 1
-                continue
-            if not segmap.decision_fits(m.get("category"), decision):
-                rejected.append(m.get("id"))
-                continue
-            m["decision"] = decision
-            m["decision_source"] = source or ("bulk_rule" if scope == "label" else "me")
-            # A REASON IS RECORDED WHENEVER ONE IS GIVEN, and always for a machine verdict. A decision
-            # with no stated reason is only auditable while the person who made it remembers it, and
-            # the point of letting something other than Adam decide is that he can check the work
-            # later without re-watching the film.
-            if reason or (source and source != "me"):
-                m["adjudication"] = _adjudication_record(decision, m["decision_source"], reason,
-                                                         confidence)
-            changed += 1
-        if changed:
-            segmap.save(sm, path)
-    if decision == "pending" and not changed:
-        return False, "nothing to clear — those moment(s) are already undecided", 0
-    if rejected and not changed:
-        return False, ("%r does nothing for those moment(s) — refused rather than written, because "
-                       "a decision that renders nothing reads in review as one that was made"
-                       % decision), 0
-    return (changed > 0), ("%d moment(s) updated%s"
-                           % (changed, (", %d refused as inert" % len(rejected)) if rejected
-                              else "")), changed
 
 
 class Listener(ThreadingHTTPServer):
@@ -1903,46 +1291,6 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_file(self, real, ctype):
-        """A local file with Range honoured (review 2026-12-27): the review proxy plays through
-        this, and a player seeks by byte offset. A reader that goes away mid-body is normal for a
-        player and is not an error worth a traceback."""
-        try:
-            size = os.path.getsize(real)
-        except OSError:
-            self._json({"error": "no such file"}, 404)
-            return
-        start, end, status = parse_range(self.headers.get("Range"), size)
-        if status == 416:
-            self.send_response(416)
-            self.send_header("Content-Range", "bytes */%d" % size)
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-            return
-        self.send_response(status)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Accept-Ranges", "bytes")
-        if status == 206:
-            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
-        self.send_header("Content-Length", str(max(0, end - start + 1)))
-        self.send_header("Cache-Control", "max-age=3600")
-        self.end_headers()
-        remaining = end - start + 1
-        try:
-            with open(real, "rb") as fh:
-                fh.seek(start)
-                while remaining > 0:
-                    chunk = fh.read(min(256 * 1024, remaining))
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
-                    remaining -= len(chunk)
-        except (BrokenPipeError, ConnectionResetError):
-            pass
-        if remaining > 0:
-            # The promised length was not sent, so this connection cannot carry another request.
-            self.close_connection = True
-
     def _json(self, payload, code=200):
         self.send_response(code)
         self.send_header("Cache-Control", "no-store")
@@ -1958,7 +1306,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._body(webfront.refused_page(why), webfront.TYPES[".html"])
             return
         if self.path.startswith("/api/state"):
-            self._json(state_answer(self.path))
+            self._json(state_answer())
         elif self.path.startswith("/api/settings"):
             self._json({"settings": settings_mod.get_settings(settings_path()),
                         "defaults": settings_mod.DEFAULT_SETTINGS})
@@ -1982,96 +1330,6 @@ class Handler(BaseHTTPRequestHandler):
             self._json(*catalog_get(q))
         elif self.path.startswith("/api/preflight"):
             self._json(preflight_view())
-        elif self.path.startswith("/api/transcript"):
-            from urllib.parse import parse_qs, urlparse
-            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
-            payload, code = transcript_get(q.get("fingerprint"))
-            self._json(payload, code)
-        elif self.path.startswith("/api/asset"):
-            # Review images over HTTP (2026-12-26, the Ally move): the app reads frame assets off
-            # local disk while the engine and the scratch live on the same machine, but a remote
-            # app has no disk in common. Same token gate as every other route (loopback trusted).
-            from urllib.parse import parse_qs, urlparse
-            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
-            payload, ctype, code = asset_get(q.get("path"))
-            if code != 200:
-                self._json(payload, code)
-                return
-            self._send_file(payload, ctype)
-        elif self.path.startswith("/api/movie"):
-            # In-editor playback (2026-12-26): the engine's only reach to the film files is FTP, so
-            # the route relays RETR bytes. Range is honoured because AVPlayer seeks by byte offset —
-            # without 206 it would either download the whole 60 GB or refuse to seek.
-            from urllib.parse import parse_qs, urlparse
-            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
-            mpath = q.get("path") or ""
-            if not movie_path_ok(mpath):
-                self._json({"error": "not a playable movie path", "path": mpath}, 400)
-                return
-            import transfer
-            try:
-                ftp = transfer.connect(timeout=15)
-            except Exception as e:  # noqa: BLE001
-                self._json({"error": "NAS unreachable: %s" % transfer.describe(e)}, 502)
-                return
-            try:
-                try:
-                    size = transfer._size_strict(ftp, mpath)
-                except Exception as e:  # noqa: BLE001
-                    self._json({"error": transfer.describe(e)}, 502)
-                    return
-                if size is None:
-                    self._json({"error": "no such file", "path": mpath}, 404)
-                    return
-                start, end, status = parse_range(self.headers.get("Range"), size)
-                if status == 416:
-                    self.send_response(416)
-                    self.send_header("Content-Range", "bytes */%d" % size)
-                    self.send_header("Content-Length", "0")
-                    self.end_headers()
-                    return
-                ctype = _MOVIE_CTYPES.get(os.path.splitext(mpath)[1].lower(),
-                                          "application/octet-stream")
-                self.send_response(status)
-                self.send_header("Content-Type", ctype)
-                self.send_header("Accept-Ranges", "bytes")
-                if status == 206:
-                    self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
-                self.send_header("Content-Length", str(end - start + 1))
-                self.end_headers()
-                # rest=<start> is the range itself; a truncated transfer means the client went
-                # away mid-stream, and the control connection must be closed HARD or the server
-                # may still have RETR bytes in flight (transfer._read_range's lesson).
-                conn = ftp.transfercmd("RETR " + mpath, rest=start)
-                remaining = end - start + 1
-                complete = True
-                try:
-                    while remaining > 0:
-                        chunk = conn.recv(min(256 * 1024, remaining))
-                        if not chunk:
-                            break
-                        self.wfile.write(chunk)
-                        remaining -= len(chunk)
-                except (BrokenPipeError, ConnectionResetError):
-                    complete = False
-                finally:
-                    conn.close()
-                    if remaining > 0:
-                        # Short body (the NAS or the player went away): the promised length was
-                        # not sent, so this HTTP connection cannot carry another request.
-                        complete = False
-                        self.close_connection = True
-                    if end < size - 1:
-                        # A range that stops before the file does leaves RETR bytes in flight on
-                        # the data socket just closed; a polite QUIT would wait on a 226 that is
-                        # an error reply (review 2026-12-27 — every seek is this case).
-                        complete = False
-                    if not complete:
-                        transfer._close(ftp, hard=True)
-                        ftp = None
-            finally:
-                if ftp is not None:
-                    transfer._close(ftp)
         elif self.path.startswith("/healthz"):
             self._json({"ok": True, "service": "discretion", "web": webfront.version()})
         elif self.path.startswith("/api/"):
@@ -2094,63 +1352,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "bad json"}, 400)
             return
 
-        if self.path.startswith("/api/decision"):
-            # `source`, `reason` and `confidence` are what the adjudication MCP adds. The app sends
-            # none of them and gets exactly what it always got: source `me`, or `bulk_rule` for a
-            # label scope.
-            ok, why, changed = apply_decision(
-                body.get("fingerprint"), body.get("decision"),
-                moment_id=body.get("moment"), label=body.get("label"),
-                scope=body.get("scope"), source=body.get("source"),
-                reason=body.get("reason") or "", confidence=body.get("confidence"))
-            self._json({"ok": ok, "reason": why, "changed": changed},
-                       200 if ok else 400)
-        elif self.path.startswith("/api/transcript/mute"):
-            # `source` is "ai" only from the adjudication tools; the app sends nothing and is "me".
-            src = body.get("source") if body.get("source") in transcript_mod.SOURCES else "me"
-            ok, why, mid = transcript_mute(body.get("fingerprint"), body.get("first"),
-                                           body.get("last"), body.get("reason") or "", src,
-                                           body.get("confidence"))
-            self._json({"ok": ok, "reason": why, "moment": mid}, 200 if ok else 400)
-        elif self.path.startswith("/api/transcript/read"):
-            src = body.get("source") if body.get("source") in transcript_mod.SOURCES else "me"
-            ok, why = transcript_mark_read(body.get("fingerprint"), src, body.get("note") or "")
-            self._json({"ok": ok, "reason": why}, 200 if ok else 400)
-        elif self.path.startswith("/api/transcript/unmute"):
-            ok, why = delete_manual_moment(body.get("fingerprint"), body.get("moment"))
-            self._json({"ok": ok, "reason": why}, 200 if ok else 400)
-        elif self.path.startswith("/api/select"):
-            _SELECTED["fingerprint"] = body.get("fingerprint")
-            self._json(build_state())
-        elif self.path.startswith("/api/submit"):
-            path = segmap.map_path(MAPS_DIR, body.get("fingerprint"))
-            with _LOCK:
-                sm, why = segmap.load(path)
-                if not sm:
-                    self._json({"error": why}, 400)
-                    return
-                ready, reason = segmap.ready_for_pass2(sm)
-                if not ready:
-                    self._json({"ok": False, "reason": reason}, 409)
-                    return
-                ok, moved = segmap.set_state(sm, "ready_for_pass_2")
-                if ok:
-                    segmap.save(sm, path)
-            armed = arm_pipeline("film sent to render") if ok else False
-            self._json({"ok": ok, "reason": moved, "armed": armed})
-        elif self.path.startswith("/api/moment"):
-            if body.get("delete"):
-                ok, why = delete_manual_moment(body.get("fingerprint"), body.get("moment"))
-                self._json({"ok": ok, "reason": why}, 200 if ok else 400)
-            else:
-                ok, why, mid = add_manual_moment(
-                    body.get("fingerprint"), body.get("category") or "nudity",
-                    body.get("start_frame"), body.get("end_frame"),
-                    label=body.get("label"), box=body.get("box"),
-                    decision=body.get("decision"), note=body.get("note") or "",
-                    source=body.get("source") if body.get("source") in ("me", "ai") else "me")
-                self._json({"ok": ok, "reason": why, "moment": mid}, 200 if ok else 400)
-        elif self.path.startswith("/api/plan"):
+        if self.path.startswith("/api/plan"):
             rpath = (body.get("remote_path") or "").strip()
             ok, why = save_plan(rpath, body.get("plan"))
             self._json({"ok": ok, "reason": why, "plan": plan_view(rpath) if ok else None},
@@ -2232,12 +1434,6 @@ class Handler(BaseHTTPRequestHandler):
                             "reason": "stopping the work in progress; Activate continues it"})
         elif self.path.startswith("/api/library"):
             self._json(*_library_action(body))
-        elif self.path.startswith("/api/bulk"):
-            self._json(*_bulk_action(body))
-        elif self.path.startswith("/api/box"):
-            self._json(*_box_action(body))
-        elif self.path.startswith("/api/trim"):
-            self._json(*_trim_action(body))
         else:
             self._json({"error": "not found"}, 404)
 
@@ -2426,217 +1622,6 @@ def _library_tv(body):
         return {"path": path, "rows": [], "error": str(e)[:300]}, 200
     _LIBRARY.update({"path": out_path, "rows": rows, "error": None})
     return {"path": out_path, "rows": rows, "error": None}, 200
-
-
-def _bulk_action(body):
-    """count | preview | apply | undo, over one film. Returns (payload, http status).
-
-    COUNT AND PREVIEW ARE SEPARATE STEPS FROM APPLY, and only apply writes. Collapsing them would
-    put a whole film one click away, and the preview is where the engine gets to say what it
-    REFUSES — a mute on a nudity moment renders nothing, and saying so before the keystroke is the
-    difference between a tool that is trusted and one that quietly does less than it claimed."""
-    fp = body.get("fingerprint")
-    action = (body.get("action") or "").strip()
-    if not fp:
-        return {"error": "no film selected"}, 400
-    path = segmap.map_path(MAPS_DIR, fp)
-    with _LOCK:
-        sm, why = segmap.load(path)
-        if not sm:
-            return {"error": why}, 404
-        moments = sm.get("moments") or []
-
-        if action == "undo":
-            stack = _UNDO.get(fp)
-            rows = bulk.undoable(stack) if stack else []
-            if not rows:
-                return {"undone": 0, "message": "nothing to undo"}, 200
-            # bulk.undo MUTATES sm and returns (ok, reason). It also marks the record undone in
-            # place rather than popping it, because the stack doubles as the log of what the pass
-            # did to the film -- so nothing is removed here either.
-            record = rows[0]
-            # The record's OWN running total, not a count of decided moments. Diffing decided
-            # counts reported 0 restored when three moments went back to `blackout`: restoring a
-            # decision to a non-pending value does not change how many moments are decided, so the
-            # only case the count could see was a restore to `pending`. The UI showed "undone 0"
-            # for an undo that had just put three decisions back.
-            before = int(record.get("restored") or 0)
-            # THE STACK GOES IN. Without it bulk's shadow check has nothing to consult and is inert
-            # on every path in this repo — an undo out of order then writes a record's `before` over
-            # moments a NEWER, un-undone bulk decided, which is a lie about moments nobody was asked
-            # about. undoable() already guarantees rows[0] is the newest outstanding record, so this
-            # is belt as well as braces; it is passed because the day somebody adds an "undo this
-            # specific action" affordance, the stack-free path corrupts silently.
-            #
-            # AND FORCE IS REACHABLE. bulk refuses a moment that was decided again after the bulk
-            # and names force=True as the way past — and the API had no way to say it, so one
-            # re-decided moment pinned every earlier bulk out of reach for good. The app asks first:
-            # the refusal carries the count, so the confirm can say how many of his own decisions it
-            # is about to overwrite.
-            ok, reason = bulk.undo(sm, record, force=bool(body.get("force")),
-                                   stack=_UNDO.get(fp))
-            restored = max(0, int(record.get("restored") or 0) - before)
-            # `needs_force` is computed from the reason whether or not the call reported ok, because
-            # a PARTIAL undo — some entries restored, one held back by drift — comes back ok with a
-            # sentence naming force=True. That is exactly the case the app must be able to offer to
-            # push through, and the one that pinned every earlier bulk out of reach when it could
-            # not. A BLOCK is different and deliberately has no escape: force does not override it,
-            # so the reason names the newer action to step back first instead.
-            payload = {"undone": restored, "message": reason or "",
-                       "needs_force": "force=True" in (reason or "")}
-            if not ok:
-                return payload, 200
-            segmap.save(sm, path)
-            return payload, 200
-
-        pred = body.get("predicate") or {}
-        # An EMPTY predicate selects nothing rather than everything. bulk.select enforces this too;
-        # repeating the guard here means a malformed body cannot reach the film either.
-        allowed = ("label", "category", "bucket", "decision", "shot_id")
-        kw = {k: v for k, v in pred.items() if k in allowed}
-        ids = bulk.select(moments, **kw) if kw else []
-        if action == "count":
-            return {"would_change": len(ids)}, 200
-
-        decision = (body.get("decision") or "").strip()
-        if decision not in segmap.DECISIONS:
-            return {"error": "unknown decision %r" % decision}, 400
-        force = bool(body.get("force"))
-        rep = bulk.preview(moments, ids, decision, force=force)
-        inert = len(rep.get("inert") or [])
-        protected = len(rep.get("protected") or [])
-        payload = {
-            "would_change": len(rep.get("change") or []),
-            "already": len(rep.get("already") or []),
-            "refused": inert + (0 if force else protected),
-            "refused_reason": _refusal_text(inert, protected, force, decision),
-        }
-        if action == "preview":
-            return payload, 200
-        if action != "apply":
-            return {"error": "unknown action %r" % action}, 400
-
-        sm, record = bulk.apply(sm, rep.get("change") or [], decision, force=force)
-        segmap.save(sm, path)
-        _UNDO[fp] = bulk.push(_UNDO.get(fp) or bulk.new_stack(), record)
-        payload["changed"] = len(rep.get("change") or [])
-        return payload, 200
-
-
-def _decided_count(sm):
-    """PURE. How many moments currently carry a real decision.
-
-    Used only to report how many an undo put back. bulk.undo returns (ok, reason) and deliberately
-    does not count for us -- it reports drift in words -- so the count is taken here rather than
-    invented inside the engine."""
-    return sum(1 for m in (sm.get("moments") or [])
-               if (m.get("decision") or "pending") != "pending")
-
-
-def _refusal_text(inert, protected, force, decision):
-    """PURE. Why part of the selection was left alone, in words rather than as a bare count."""
-    bits = []
-    if inert:
-        bits.append("%d where %r renders nothing for that category" % (inert, decision))
-    if protected and not force:
-        bits.append("%d already decided by hand" % protected)
-    return "; ".join(bits)
-
-
-def _box_action(body):
-    """A hand-placed box, optionally carried across the shot. Returns (payload, http status).
-
-    The two invariants live in the ENGINE, not in the app: propagation stops at an existing manual
-    keyframe and never crosses the shot bounds. The app draws a rectangle and states what it expects
-    to happen; if the two ever disagreed, this is the side that is right."""
-    fp, mid = body.get("fingerprint"), body.get("moment")
-    box = body.get("box")
-    if not fp or not mid:
-        return {"error": "need a film and a moment"}, 400
-    if not isinstance(box, list) or len(box) != 4:
-        return {"error": "box must be [x, y, w, h] normalised against the active area"}, 400
-    mode = body.get("mode") or propagate.TRANSLATE
-    scope = body.get("scope") or "none"
-    if mode not in propagate.MODES:
-        return {"error": "unknown mode %r" % mode}, 400
-    if scope != "none" and scope not in propagate.SCOPES:
-        return {"error": "unknown scope %r" % scope}, 400
-    path = segmap.map_path(MAPS_DIR, fp)
-    with _LOCK:
-        sm, why = segmap.load(path)
-        if not sm:
-            return {"error": why}, 404
-        target = None
-        for m in sm.get("moments") or []:
-            if m.get("id") == mid:
-                target = m
-                break
-        if target is None:
-            return {"error": "no moment %r in this film" % mid}, 404
-        frame = body.get("frame")
-        frame = int(target.get("start_frame") or 0) if frame is None else int(frame)
-        shots = sm.get("shots") or []
-        sid = target.get("shot_id")
-        shot = tuple(shots[sid]) if isinstance(sid, int) and 0 <= sid < len(shots) else None
-        track = target.get("tracks") or {}
-        try:
-            if scope == "none":
-                track, report = propagate.edit(track, frame, box, mode=mode, shot=shot)
-            else:
-                track, report = propagate.propagate(track, frame, box, mode=mode, scope=scope,
-                                                    shot=shot)
-        except Exception as e:
-            return {"error": str(e)}, 400
-        target["tracks"] = track
-        target["manual_box"] = True
-        segmap.save(sm, path)
-    return {"ok": True, "report": report}, 200
-
-
-def _trim_action(body):
-    """Move a moment's start or end frame. Returns (payload, http status).
-
-    THE DECIDER'S TRIM HANDLES ARE THE FIRST WAY TO CHANGE A MOMENT'S BOUNDS AT ALL (2026-12-26).
-    Boxes and decisions could be edited on the card, but a moment that started or ended the wrong
-    frame had nowhere to be fixed. Same validation posture as add_manual_moment — frames inside the
-    film, end after start — because a trim that pushed a moment past the end of the media would
-    produce a card whose review assets could never be built.
-
-    peak_frame follows the trim: the card opens on it and the filmstrip is spread over
-    start..end, so a peak left outside the new bounds would point the reviewer at a frame the
-    moment no longer covers. observations and track keys are NOT rewritten — they are evidence of
-    what the detector saw at those frames, and the renderer samples within the bounds anyway."""
-    fp, mid = body.get("fingerprint"), body.get("moment")
-    if not fp or not mid:
-        return {"error": "need a film and a moment"}, 400
-    try:
-        a, b = int(body.get("start_frame")), int(body.get("end_frame"))
-    except (TypeError, ValueError):
-        return {"error": "start and end must be frame numbers"}, 400
-    if b <= a:
-        return {"error": "end frame must be after start frame"}, 400
-    path = segmap.map_path(MAPS_DIR, fp)
-    with _LOCK:
-        sm, why = segmap.load(path)
-        if not sm:
-            return {"error": why}, 404
-        target = None
-        for m in sm.get("moments") or []:
-            if m.get("id") == mid:
-                target = m
-                break
-        if target is None:
-            return {"error": "no moment %r in this film" % mid}, 404
-        total = int((sm.get("media") or {}).get("total_frames") or 0)
-        if total and (a < 0 or b > total):
-            return {"error": "frames %d-%d are outside the film's %d" % (a, b, total)}, 400
-        target["start_frame"] = a
-        target["end_frame"] = b
-        peak = target.get("peak_frame")
-        if isinstance(peak, int):
-            target["peak_frame"] = min(max(a, peak), b - 1)
-        segmap.save(sm, path)
-    return {"ok": True, "moment": mid, "start_frame": a, "end_frame": b}, 200
 
 
 _BACKUP = {"it": None}
