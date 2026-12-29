@@ -180,6 +180,20 @@ def start_following_renames():
     return t
 
 
+def _ratings_path():
+    return os.path.join(STATE_DIR, "plex-ratings.json")
+
+
+def _ratings_loop():
+    while True:
+        time.sleep(catalog.read_plex(_ratings_path()))
+
+
+def start_reading_ratings():
+    """Plex's ratings, read once a day on a thread of their own: no page asks for them. Only the real server does it."""
+    threading.Thread(target=_ratings_loop, daemon=True, name="plex-ratings").start()
+
+
 # The app's log, in the app's words: "Prepare" and "Make the edition" are what the film's page calls
 # the two halves. %(film)s is the film's short name, %(with)s " with" it or nothing where no film is meant,
 # %(why)s whatever reason the event carries, %(freed)s how much room was made.
@@ -1546,9 +1560,10 @@ def _library_action(body):
 
 def _told_mild(rows, kind):
     """`rows` with "mild" on each title that is G or PG itself (catalog.shown): the panel leaves it out until somebody
-    looks for it by name. The kept copy tells, so nobody is asked; where it cannot, nothing is left out."""
+    looks for it by name. The kept copy tells, and Plex's last answer for what VidAngel does not know, so nobody is
+    asked; where neither can, nothing is left out."""
     try:
-        gone = catalog.unshown(rows, vabackup.rated(vabackup.beside(vidangel.DEFAULT_CACHE), kind))
+        gone = catalog.unshown(rows, vabackup.rated(vabackup.beside(vidangel.DEFAULT_CACHE), kind), catalog.plex_rated(_ratings_path())[kind])
     except Exception:  # noqa: BLE001
         return rows
     return [dict(r, mild=True) if r["path"] in gone else r for r in rows]
@@ -1575,7 +1590,7 @@ def _folder_rows(path):
             continue                       # uploads in flight, never a library
         if not is_dir and (not name.lower().endswith(VIDEO_EXT) or worklist.made_here(name)):
             continue
-        out.append({"name": name, "size": int(size or 0), "dir": bool(is_dir),
+        out.append({"name": transfer.display_name(name), "size": int(size or 0), "dir": bool(is_dir),
                     "path": path.rstrip("/") + "/" + name})
     out.sort(key=lambda r: (not r["dir"], r["name"].lower()))
     return out
@@ -1680,7 +1695,7 @@ def _library_tv(body):
                 pass
             names = series.list_series()
             roots = series.tv_roots()
-            rows = _told_mild([{"name": n, "size": 0, "dir": True,
+            rows = _told_mild([{"name": transfer.display_name(n), "size": 0, "dir": True,
                                 "path": series.show_path(n)} for n in names], "show")
             out_path = roots[0] if roots else None
             if series.UNREAD:
@@ -1692,7 +1707,7 @@ def _library_tv(body):
                 err = "That show's folder could not be read. Try it again."
                 _LIBRARY.update({"path": path, "rows": [], "error": err})
                 return {"path": path, "rows": [], "error": err}, 200
-            rows = [{"name": e["name"], "size": 0, "dir": False,
+            rows = [{"name": transfer.display_name(e["name"]), "size": 0, "dir": False,
                      "path": e["path"], "ep": e["ep"]} for e in eps]
             out_path = path
     except Exception as e:
@@ -1722,6 +1737,7 @@ def main():
     recheck_decides()
     start_asking_the_noes()
     start_following_renames()
+    start_reading_ratings()
     start_backup()
     supervisor().reset_running()   # no pass can be going on yet: what says so was cut off
     # This machine alone (2026-12-29). The relay asks on 127.0.0.1 and nothing else calls from outside since the

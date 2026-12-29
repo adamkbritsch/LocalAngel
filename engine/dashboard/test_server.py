@@ -905,6 +905,18 @@ class TestTVLibraryBrowse(unittest.TestCase):
             body, _code = server._library_action({"mode": "tv"})
         self.assertEqual([r.get("mild") for r in body["rows"]], [None, True])
 
+    def test_what_vidangel_does_not_know_goes_by_plexs_last_answer_and_nobody_is_asked(self):
+        names = ["Aladdin (1992)", "WALL\xc2\xb7E (2008)", "Heat (1995)"]
+        plex = {"at": 1, "show": [], "movie": [{"title": "Aladdin", "year": 1992, "rating": "G"}, {"title": "WALL\u00b7E", "year": 2008, "rating": "G"}]}
+        with mock.patch("transfer.connect"), mock.patch.object(server.vabackup, "rated", return_value=[]), \
+                mock.patch("transfer.ftp_listdir_typed", return_value=[(n, 5, True) for n in names]), \
+                mock.patch.object(server.catalog, "plex_rated", return_value=plex), mock.patch("urllib.request.urlopen") as web:
+            body, _code = server._library_action({"path": "/Media/Movies"})
+            web.assert_not_called()
+        self.assertEqual({r["name"]: r.get("mild") for r in body["rows"]}, {"Aladdin (1992)": True, "WALL\u00b7E (2008)": True, "Heat (1995)": None},
+                         "a name reads as it is written")
+        self.assertIn("/Media/Movies/WALL\xc2\xb7E (2008)", [r["path"] for r in body["rows"]], "the path stays as the NAS knows it")
+
     def test_movies_mode_still_requires_a_path(self):
         """The tv arm must not have made the movie arm's required path optional: a movie browse
         without a path used to be a 400, and silently listing something else would be a new

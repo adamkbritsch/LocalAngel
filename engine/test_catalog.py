@@ -6,6 +6,8 @@ import shutil
 import tempfile
 import unittest
 import urllib.error
+import xml.etree.ElementTree as ET
+from unittest import mock
 
 import catalog
 
@@ -607,6 +609,78 @@ class FolderTests(unittest.TestCase):
                          {"Paddington (2014)", "Paddington (2014) {edition-Extended}", "Dune (1984)", "Star Wars (1977)", "Lost in Space"})
         self.assertEqual(catalog.unshown([], self.WORKS), set())
         self.assertEqual(catalog.unshown([{"path": "/Media/Movies/Paddington (2014)"}], []), set(), "nothing is known: nothing is left out")
+
+
+    def test_plexs_rating_counts_where_vidangel_has_none(self):
+        plex = [{"title": t, "year": y, "rating": r} for t, y, r in (
+            ("Aladdin", 1992, "G"), ("Aladdin", 2019, "PG"), ("Heat", 1995, "R"), ("The Mummy", 1999, "PG"), ("Paddington", 2014, "R"),
+            ("Up", 2009, None), ("Home Video", 2001, None), ("Oslo", 2021, "Not Rated"), ("WALL\u00b7E", 2008, "G"))]
+        names = ["Aladdin (1992)", "Heat (1995)", "The Mummy (1999)", "Paddington (2014)", "Up (2009)", "Home Video (2001)", "Oslo (2021)",
+                 "WALL\xc2\xb7E (2008)"]
+        gone = catalog.unshown([{"path": "/Media/Movies/" + n} for n in names], self.WORKS, plex)
+        self.assertEqual({p.rsplit("/", 1)[-1] for p in gone}, {"Aladdin (1992)", "Paddington (2014)", "WALL\xc2\xb7E (2008)"},
+                         "VidAngel's goes first both ways, and what neither rates stays")
+
+    def test_a_name_is_read_out_of_the_form_the_nas_gives_it_in(self):
+        e = catalog.entry("/Media/Movies/Les Mis\xc3\xa9rables (2012)")
+        self.assertEqual((e["name"], e["path"]), ("Les Mis\u00e9rables (2012)", "/Media/Movies/Les Mis\xc3\xa9rables (2012)"), "the path stays as the NAS knows it")
+        self.assertIs(catalog._find({"title": "Les Mis\u00e9rables", "year": 2012}, [e])[0], e)
+
+
+class PlexTests(unittest.TestCase):
+    """Plex's ratings, read once a day (catalog.read_plex)."""
+    LIBS = '<M><Directory key="2" type="movie"/><Directory key="4" type="show"/><Directory key="7" type="artist"/></M>'
+    FILMS = '<M><Video title="Aladdin" year="1992" contentRating="G"/><Video title="Holiday" year="2020"/><Video title="Heat" contentRating="R"/></M>'
+    SHOWS = '<M><Directory title="Psych" year="2006" contentRating="TV-PG"/></M>'
+
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        self.path, self.asked = os.path.join(d, "plex-ratings.json"), []
+        self.films = self.FILMS
+
+    def ask(self, path):
+        self.asked.append(path)
+        got = self.LIBS if path == "/library/sections" else self.films if "/2/" in path else self.SHOWS
+        if got is None:
+            raise urllib.error.URLError("no route to host")
+        return ET.fromstring(got)
+
+    def test_every_film_and_show_with_a_rating_is_kept_for_a_day(self):
+        self.assertEqual(catalog.plex_rated(self.path), {"at": 0, "movie": [], "show": []})
+        self.assertEqual(catalog.read_plex(self.path, now=1e9, ask=self.ask), 86400)
+        self.assertEqual(len(self.asked), 3, "music is no title")
+        d = catalog.plex_rated(self.path)
+        self.assertEqual(d["movie"], [{"title": "Aladdin", "year": 1992, "rating": "G"}, {"title": "Heat", "year": None, "rating": "R"}])
+        self.assertEqual(d["show"], [{"title": "Psych", "year": 2006, "rating": "TV-PG"}])
+        self.assertEqual(catalog.read_plex(self.path, now=1e9 + 86000, ask=self.ask), 400)
+        self.assertEqual(len(self.asked), 3, "nobody is asked twice a day, however often the engine starts")
+        catalog.read_plex(self.path, now=1e9 + 86401, ask=self.ask)
+        self.assertEqual(len(self.asked), 6)
+
+    def test_no_answer_leaves_the_last_one_standing(self):
+        catalog.read_plex(self.path, now=1e9, ask=self.ask)
+        had = catalog.plex_rated(self.path)
+        for self.films in (None, "<M"):
+            self.assertEqual(catalog.read_plex(self.path, now=1e9 + 90000, ask=self.ask), catalog.PLEX_RETRY_S)
+            self.assertEqual(catalog.plex_rated(self.path), had, "the shows alone are half an answer")
+        self.assertEqual(catalog.read_plex(self.path, now=1e9 + 90000, ask=lambda path: ET.fromstring("<M/>")), catalog.PLEX_RETRY_S)
+        self.assertEqual(catalog.plex_rated(self.path), had)
+        with open(self.path, "w") as f:
+            f.write('{"at": 5')
+        self.assertEqual(catalog.plex_rated(self.path)["movie"], [])
+
+    def test_without_a_plex_nobody_is_asked_and_the_token_is_in_no_address(self):
+        with mock.patch.object(catalog.cast, "_config", return_value=(None, None)), mock.patch("urllib.request.urlopen") as web:
+            self.assertEqual(catalog.read_plex(self.path), catalog.PLEX_RETRY_S)
+            web.assert_not_called()
+        with mock.patch("urllib.request.urlopen") as web:
+            web.return_value.__enter__.return_value.read.return_value = b"<M/>"
+            catalog._ask_plex("http://plex.example:32400/", "a-token", "/library/sections")
+        request = web.call_args[0][0]
+        self.assertEqual(request.full_url, "http://plex.example:32400/library/sections")
+        self.assertEqual(request.get_header("X-plex-token"), "a-token")
+        self.assertEqual(request.get_method(), "GET")
 
 
 class LibraryTests(unittest.TestCase):

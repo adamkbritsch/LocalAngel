@@ -213,7 +213,10 @@ they are links to VidAngel's own site.
   VidAngel has it, TV-G, TV-PG, TV-Y and TV-Y7 too, never a filter level). Not in Browse, a list, "more like this" or
   the "Add from the NAS" panel, and its rating is no chip. SEARCH finds it as before, the panel's "Find in this
   list" too (the server marks such a row `mild`, by the kept copy: `catalog.unshown`), and its page, its filtering
-  and the Films list are like any other's. NR or no rating at all stays: unknown is not a no. `catalog.titles`
+  and the Films list are like any other's. NR or no rating at all stays: unknown is not a no. **The panel lists
+  films VidAngel has never heard of**, so there Plex's `contentRating` counts where VidAngel has none
+  (`catalog.read_plex`: all titles in 0.6 s, once a day on a thread of its own, kept in `plex-ratings.json` beside
+  the state; no answer leaves the last one standing). `catalog.titles`
   asks VidAngel on until a page is full, so a page holds 100 to 199 and `next` is a place in VidAngel's list.
 - **Nothing there downloads or offers to.** The mark is the whole of it; "Choose filters" appears
   only for a file that is on the NAS, and adds it at PG like the add sheet does.

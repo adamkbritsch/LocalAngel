@@ -30,7 +30,7 @@ is always 0 there: its episodes are what is marked, and its page says so for eac
 A TITLE THAT IS G OR PG ITSELF IS ON NO PAGE (decided 2026-12-29; `shown`): not in Browse, a list, "more
 like this" or the "Add from the NAS" panel. It is found by searching, there too, and its page and its filtering
 are like any other's. Its own rating as VidAngel has it, on television too, and never a filter level; one
-that has none stays.
+that has none stays. The panel lists films VidAngel has never heard of as well: for those Plex's rating counts.
 """
 import concurrent.futures
 import json
@@ -40,10 +40,14 @@ import threading
 import time
 import unicodedata
 import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
 
+import cast
 import plan
 import render
 import slotfit
+import transfer
 import vidangel
 import worklist
 
@@ -53,6 +57,7 @@ TITLE_S = 86400.0             # a title page: new episodes, filters added since
 LIBRARY_S = 120.0             # one listing of six folders, 0.2 s MEASURED on 786 films
 RETRY_S = 15.0                # and after a listing that failed: a sleeping NAS wakes in seconds
 RECORD_S = 30 * 86400.0       # a gathered film's record: its filters hardly ever change
+PLEX_RETRY_S = 900.0          # and after Plex did not answer
 TIMEOUT = 15
 
 SHELF = 28                    # titles in a row of Browse; the rest is behind "See all"
@@ -106,13 +111,21 @@ def shown(works):
     return [w for w in works if not mild(w.get("rating"))]
 
 
-def unshown(rows, works):
-    """PURE. The paths among a NAS folder's `rows` that are such a title by VidAngel's record. `works` are every title
-    with its rating: where a name and a year fit two of them equally well, all must be mild."""
+def unshown(rows, works, plex=()):
+    """PURE. The paths among a NAS folder's `rows` that are such a title. `works` and `plex` are every title VidAngel
+    and Plex know, with its rating: VidAngel's goes first, Plex's counts where VidAngel has none. Where a name and a
+    year fit two titles equally well, all must be mild."""
     entries = {}
     for r in rows:
         e = entry(r["path"])
         entries.setdefault((e["key"], e["year"]), []).append(e)
+    first, then = _rated(entries, works), _rated(entries, [w for w in plex if w["rating"]])
+    said = {at: first[at] if any(first.get(at) or ()) else then.get(at) or [None] for at in entries}
+    return {e["path"] for at, same in entries.items() if all(mild(r) for r in said[at]) for e in same}
+
+
+def _rated(entries, works):
+    """PURE. {(key, year): the ratings of the titles nearest to it}, for those of `entries` that any of `works` is."""
     by_key, by_year = {}, {}
     for (key, year), same in entries.items():
         by_key.setdefault(key, []).append(same[0])
@@ -124,9 +137,8 @@ def unshown(rows, works):
         for e in by_key.get(key) or ([] if w["year"] is None else by_year.get(w["year"]) or []):
             if _find(w, [e])[0]:
                 off = 1 if None in (w["year"], e["year"]) else abs(w["year"] - e["year"])
-                fits.setdefault((e["key"], e["year"]), []).append((e["key"] != key, off, not mild(w["rating"])))
-    # The nearest decides, and of two as near the one that is not mild.
-    return {e["path"] for at, of in fits.items() if not max(f[2] for f in of if f[:2] == min(of)[:2]) for e in entries[at]}
+                fits.setdefault((e["key"], e["year"]), []).append(((e["key"] != key, off), w["rating"]))
+    return {at: [rating for far, rating in of if far == min(f[0] for f in of)] for at, of in fits.items()}
 
 
 def usable(works):
@@ -141,8 +153,9 @@ def usable(works):
 
 
 def entry(path):
-    """PURE. A folder (or a film lying loose) on the NAS: its title and year as its name has them."""
-    name = path.rstrip("/").rsplit("/", 1)[-1]
+    """PURE. A folder (or a film lying loose) on the NAS: its title and year as its name has them, read out of the
+    form the NAS's names come in: "Les Mis\u00e9rables" stood here with two letters for one and was no film VidAngel knows."""
+    name = transfer.display_name(path.rstrip("/").rsplit("/", 1)[-1])
     m = _NAMED.match(name)
     title = m.group(1) if m else os.path.splitext(name)[0] if name.lower().endswith(VIDEO) else name
     return {"path": path, "name": name, "key": vidangel.match_key(title), "heads": vidangel.heads(title),
@@ -431,6 +444,68 @@ def gather_soon():
     threading.Thread(target=run, name="catalog-gather", daemon=True).start()
 
 
+# ---- Plex's ratings, for what VidAngel does not know ----
+#
+# MEASURED 2026-12-29: of 786 film folders VidAngel rates 323 and Plex 783. Its lists of films and shows are 2.5 MB
+# and take Plex 0.6 s, so once a day is no load; no page asks for them or waits (server.start_reading_ratings).
+
+def _ask_plex(base, token, path):
+    # In a header: an address turns up in error messages.
+    with urllib.request.urlopen(urllib.request.Request(base.rstrip("/") + path, headers={"X-Plex-Token": token}), timeout=TIMEOUT) as r:
+        return ET.fromstring(r.read())
+
+
+def plex_titles(ask):
+    """{"movie": [{"title", "year", "rating"}], "show": [...]}: every title Plex has a rating for. `ask(path)` gives
+    the answer's XML; raises when one library does not answer, for half an answer would stand for a day."""
+    out = {k: [] for k in KINDS}
+    for lib in ask("/library/sections").iter("Directory"):
+        if lib.get("type") in KINDS:
+            of = "/library/sections/%s/all?type=%d&excludeElements=Media,Genre,Director,Writer,Country,Role,Collection,Image,Guid,Rating&excludeFields=summary" % (
+                lib.get("key"), KINDS.index(lib.get("type")) + 1)
+            out[lib.get("type")] += [{"title": t.get("title"), "year": int(t.get("year")) if (t.get("year") or "").isdigit() else None, "rating": t.get("contentRating")}
+                                     for t in ask(of) if t.get("title") and t.get("contentRating")]
+    return out
+
+
+def plex_rated(path):
+    """What the last answer was, from the file `path`: {"at", "movie", "show"}, empty before the first."""
+    try:
+        with open(path) as f:
+            d = json.load(f)
+        if all(isinstance(d[k], list) for k in KINDS) and isinstance(d["at"], (int, float)):
+            return d
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return {"at": 0, "movie": [], "show": []}
+
+
+def read_plex(path, now=None, ask=None):
+    """Seconds until Plex is to be asked again. It is asked when the answer in `path` is a day old; no answer, or an
+    empty one, leaves the last standing."""
+    now = time.time() if now is None else now
+    old = now - plex_rated(path)["at"]
+    if 0 <= old < TITLE_S:
+        return TITLE_S - old
+    try:
+        if ask is None:
+            base, token = cast._config()
+            if not (base and token):
+                return PLEX_RETRY_S
+
+            def ask(p):
+                return _ask_plex(base, token, p)
+        got = plex_titles(ask)
+        if not any(got.values()):
+            return PLEX_RETRY_S
+        with open(path + ".part", "w") as f:
+            json.dump(dict(got, at=now), f)
+        os.replace(path + ".part", path)
+    except Exception:  # noqa: BLE001 - Plex away, or an answer that is none: nothing more is left out than before
+        return PLEX_RETRY_S
+    return TITLE_S
+
+
 def titles(lib, queue, kind=None, genre=None, order=None, ratings=None, offset=0, want=PAGE):
     """One page of VidAngel's title list, `ratings` as `offered` gives their values. Anything its API
     does not offer is left out of the question.
@@ -633,7 +708,7 @@ def title(kind, slug, lib, queue, episodes=None, files=None):
 def _with_files(t, files):
     """The film's own files, which are what the queue takes: the listing knows the folder alone."""
     if t["path"].lower().endswith(VIDEO):
-        t["files"] = [{"name": t["path"].rsplit("/", 1)[-1], "path": t["path"], "size": 0}]
+        t["files"] = [{"name": transfer.display_name(t["path"].rsplit("/", 1)[-1]), "path": t["path"], "size": 0}]
         return
     rows = files(t["path"]) if files else None
     if rows is None:
