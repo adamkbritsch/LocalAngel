@@ -5,8 +5,8 @@ end, and still what was marked could be seen right beside it: a scrap of its sho
 film between two slots of one fight. So:
 
   scraps   less than SCRAP_S of a shot is not shown beside a black screen. It begins at the cut where the
-           shot had just begun and ends at the cut where the shot is nearly over. At the scan, before
-           anybody asks what is said in a scene.
+           shot had just begun and ends at the cut where the shot is nearly over; of several cuts that
+           near, at the furthest. At the scan, before anybody asks what is said in a scene.
   joined   two black screens of scenes less than a slot apart are one. After plan.decide, because which
            scenes are black hangs on the level.
 
@@ -16,7 +16,6 @@ heard, except where it is off on both sides.
 
 import dialogue
 import segmap
-import shots as shots_mod
 import slotfit
 import timing
 import vidangel
@@ -40,28 +39,19 @@ def _span(m):
 
 
 def _begins(a, shots, scrap):
-    i = shots_mod.shot_index_for_frame(shots, a)
-    if i is None:
-        return a
-    if shots[i][0] == a:                    # on a cut: is the shot before it only a scrap?
-        i = max(0, i - 1)
-        return shots[i][0] if a - shots[i][0] < scrap else a
-    return shots[i][0] if a - shots[i][0] < scrap else a
+    """PURE. The furthest cut before it that is less than `scrap` away, or where it is."""
+    return min([a] + [cut for cut, _end in shots if a - scrap < cut <= a])
 
 
 def _ends(b, shots, scrap):
-    i = shots_mod.shot_index_for_frame(shots, b - 1)
-    if i is None:
-        return b
-    if shots[i][1] == b:
-        i = min(len(shots) - 1, i + 1)
-    return shots[i][1] if shots[i][1] - b < scrap else b
+    return max([b] + [cut for _start, cut in shots if b <= cut < b + scrap])
 
 
 def scraps(moments, shots, rate):
     """Mutates the scenes among `moments`; returns [{"edge", "was", "now", "label"}], a row an edge that moved.
-    What VidAngel's slots allow stays beside it (`vidangel.marked`). An edge moves once, to the nearest
-    cut: taken again and again, a black screen would eat its way through a fight that is cut fast."""
+    What VidAngel's slots allow stays beside it (`vidangel.marked`). An edge moves once, to the furthest cut
+    that near: a shot of a few pictures left beside a black screen is a flash. Taken again and again, a
+    black screen would eat its way through a fight that is cut fast."""
     fps, moved = _fps(rate), []
     if not shots or fps <= 0:
         return moved

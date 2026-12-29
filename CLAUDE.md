@@ -398,14 +398,15 @@ every black screen sat 27 frames apart on the two and one could show the end of 
 start and of its end, and what was marked could still be seen right beside it: a scrap of the shot, or the four
 seconds of film between two slots of one fight. A written word is exact and is in neither rule.
 - **Less than 1.5 s of a shot is not shown beside a black screen** (`edges.scraps`): it begins at the cut where the
-  shot had just begun and ends at the cut where it is nearly over, once and to the nearest cut. In the scan, before
-  `dialogue.annotate` asks what is said in the scene. The range of VidAngel's slots stays beside it (`vidangel.marked`).
+  shot had just begun and ends at the cut where it is nearly over; of several cuts that near, at the furthest, since a
+  shot of a few pictures left there is a flash. Once and never further. In the scan, before `dialogue.annotate`
+  asks what is said in the scene. The range of VidAngel's slots stays beside it (`vidangel.marked`).
 - **Two black screens of scenes less than a slot apart are one** (`edges.joined`), at the level at which both are
   black, so it comes after `plan.decide`. The hole is a moment of its own with no tag (`vidangel.between`) and not a
   longer scene: the sound a scene is given would go into it too. In the hole the film is heard as it is
   (`dialogue.remade` answers None); only where the sound is off on both sides is it off there.
-- MEASURED on both kept maps at G: Drive 20 black screens of scenes -> 15, 640 -> 667 s black; Pulp Fiction 55 -> 43,
-  2,170 -> 2,236 s. No scene's sound was decided otherwise for it. 3 and 10 whole shots under 1.5 s still stand
+- MEASURED on both kept maps at G: Drive 20 black screens of scenes -> 15, 640 -> 669 s black; Pulp Fiction 55 -> 43,
+  2,170 -> 2,243 s. No scene's sound was decided otherwise for it. 1 and 6 whole shots under 1.5 s still stand
   beside one: an edge that went on from cut to cut would eat its way through a fight that is cut fast.
 
 **A marked word that is not found costs its whole slot, so finding it is worth real work**

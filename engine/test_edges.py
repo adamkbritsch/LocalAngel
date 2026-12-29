@@ -46,18 +46,37 @@ class ScrapTests(unittest.TestCase):
         self.assertEqual(self.moved(276, 400), (276, 400), "a second and a half can be seen")
 
     def test_it_ends_at_the_cut_where_the_shot_is_nearly_over(self):
-        self.assertEqual(self.moved(300, 479), (300, 480))
+        self.assertEqual(self.moved(600, 959), (600, 960))
         self.assertEqual(self.moved(300, 445), (300, 480))
         self.assertEqual(self.moved(300, 444), (300, 444))
 
     def test_a_whole_shot_that_short_beside_it_is_not_shown(self):
         self.assertEqual(self.moved(300, 480), (300, 490))
         self.assertEqual(self.moved(490, 700), (480, 700))
+        for long, stays in ((35, False), (36, True)):
+            m = scene("a", 300, 480)
+            edges.scraps([m], [[0, 480], [480, 480 + long], [480 + long, 2400]], RATE)
+            self.assertEqual(m["end_frame"], 480 if stays else 480 + long)
+            m = scene("a", 480, 700)
+            edges.scraps([m], [[0, 480 - long], [480 - long, 480], [480, 2400]], RATE)
+            self.assertEqual(m["start_frame"], 480 if stays else 480 - long)
 
-    def test_an_edge_moves_once_to_the_nearest_cut(self):
+    def test_of_several_cuts_that_near_it_goes_to_the_furthest(self):
+        """A shot of a few pictures left beside a black screen is a flash (decision of 2026-12-29)."""
+        self.assertEqual(self.moved(300, 478), (300, 490))
+        self.assertEqual(self.moved(492, 700), (480, 700))
+        fast = [[0, 200], [200, 210], [210, 225], [225, 235], [235, 250], [250, 600]]
+        for lo, hi, now in ((100, 205, (100, 235)), (100, 200, (100, 235)), (228, 400, (200, 400)), (250, 400, (225, 400))):
+            m = scene("a", lo, hi)
+            edges.scraps([m], fast, RATE)
+            self.assertEqual((m["start_frame"], m["end_frame"]), now)
+
+    def test_an_edge_moves_once_and_never_further_than_that(self):
         """Or a black screen would eat its way through a fight that is cut fast."""
-        self.assertEqual(self.moved(300, 478), (300, 480))
-        self.assertEqual(self.moved(492, 700), (490, 700))
+        fast = [[k * 20, k * 20 + 20] for k in range(120)]
+        m = scene("a", 1000, 1200)
+        self.assertEqual(len(edges.scraps([m], fast, RATE)), 2)
+        self.assertEqual((m["start_frame"], m["end_frame"]), (980, 1220))
 
     def test_an_edge_on_a_cut_between_two_long_shots_stays(self):
         self.assertEqual(self.moved(960, 1500), (960, 1500))
@@ -70,10 +89,10 @@ class ScrapTests(unittest.TestCase):
         self.assertEqual(self.moved(1500, 2400), (1500, 2400))
 
     def test_what_vidangel_marks_is_kept_beside_it(self):
-        self.moved(241, 479)
-        self.assertEqual(self.card["vidangel"]["marked"], [241, 479])
-        self.assertEqual(segmap.shape_moment("m1", self.card)["vidangel"]["marked"], [241, 479])
-        self.assertEqual([(r["edge"], r["was"], r["now"]) for r in self.said], [("start", 241, 240), ("end", 479, 480)])
+        self.moved(241, 450)
+        self.assertEqual(self.card["vidangel"]["marked"], [241, 450])
+        self.assertEqual(segmap.shape_moment("m1", self.card)["vidangel"]["marked"], [241, 450])
+        self.assertEqual([(r["edge"], r["was"], r["now"]) for r in self.said], [("start", 241, 240), ("end", 450, 480)])
         self.moved(300, 400)
         self.assertNotIn("marked", self.card["vidangel"])
 
