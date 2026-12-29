@@ -30,12 +30,15 @@ THE RULE.
     A calm line stays: it is the plot. At G somebody being held down is not said.
   - A LINE VIDANGEL MUTES FOR WHAT IS SAID (a sound-only tag under Sex) is shown only where
     something in it was reworded: which of its words VidAngel means, nobody can tell.
-  - A MUTED WORD. spoken.lines says which word each dash stands for (a row's "muted"). At G it
-    becomes a silly word (sillyword.py, user-dictated 2026-12-28), after the rules above, so one
-    never stands in for a sexual word. At PG and PG-13 no clean word is chosen: which stands for
-    which is the user's to say. There a word that only strengthens another goes ("his
-    short-ass life"), a gap grammar can close is closed ("Shut the \u2014 up!"), and any other
-    dash stays.
+  - A MUTED WORD. spoken.lines says which word each dash stands for (a row's "muted"). After the
+    rules above, so that none stands in for a sexual word, it becomes a clean one: a silly word at
+    G (sillyword.py), a plain one at PG and PG-13 (plainword.py; both user-dictated 2026-12-28).
+    The same line gets the same words every time. Of a word neither list knows, one that only
+    strengthens another goes, a gap grammar can close is closed ("Shut the \u2014 up!"), and any
+    other dash stays.
+
+`fit` words whole lines; `slots` is the same line with nothing changed but its muted words, for a
+mute with the picture showing (muteword.py), where the rest of it is the film's own sound.
 
 Words that are sexual only because of the scene they are said in ("kiss it", "come on") are
 looked at only in such a scene.
@@ -46,6 +49,7 @@ import re
 
 import captions
 import describe
+import plainword
 import sillyword
 import timing
 import vidangel
@@ -83,6 +87,8 @@ _BELOW = lambda to: _to(KEEP, to, to)   # noqa: E731  a PG-13 film says it; lowe
 _TOUCH = r"(?:kiss|lick|suck|taste|touch|stroke|rub)"
 # A muted word's place: a bare dash, or (inside this module) the word itself between marks.
 OPEN, CLOSE = sillyword.OPEN, sillyword.CLOSE
+# {grade: the list a muted word's clean one comes from}.
+_LISTS = {LITERAL: plainword.TABLE, PLAIN: plainword.TABLE, SOFT: sillyword.SILLY}
 _M = "(?:%s|%s[^%s]*%s)" % (MASK, OPEN, CLOSE, CLOSE)
 
 _PART = r"(?:penis(?:es)?|vaginas?|clit(?:oris)?|genitals?|testicles?|scrotum)"
@@ -116,6 +122,10 @@ _OPENS = r"(?:(?<=^)|(?<=, )|(?<=\bthat )|(?<=\bbecause )|(?<=\band ))"
 # out (OUT) is the sound of a scene and tells the story nothing.
 # Sexual wherever it is said.
 _EXPLICIT = [(re.compile(p, re.I), to) for p, to in (
+    (r"\b(?:into |like )?(?:the|a) tip of (?:an? |the |your |my |his )?%s" % _PART,
+     _ALL(lambda m: (m.group(0).split()[0] + " " if m.group(0).split()[0].lower() in ("into", "like")
+                     else "") + "a ticklish spot")),
+    (r"\bone in (?:my|her|his|your) (?:%s|%s)\b" % (_PART, _BREAST), _ALL("one where you can't see it")),
     (r"\bgive %s (?:some |a little )?(?:oral(?: pleasure| sex)?|head|an? (?:blow|hand)[ -]?job)\b"
      % _WHO, _to(r"make love to \1", r"kiss \1", r"kiss \1")),
     (r"\bgiving %s (?:some |a little )?(?:oral(?: pleasure| sex)?|head|an? (?:blow|hand)[ -]?job)\b"
@@ -246,6 +256,30 @@ _IN_AN_ASSAULT = [(re.compile(p, re.I), to) for p, to in (
 )]
 # An insult, where nobody is making love.
 _ELSEWHERE = [(re.compile(r"\bsuck (?:on )?my %s" % _M, re.I), _ALL("get lost"))]
+# What VidAngel mutes as a sexual reference or a slur and our own list does not know. Only where it
+# mutes something nobody has named (nameless): anywhere else these are ordinary words.
+_NAMED = [(re.compile(p, re.I), _ALL(to)) for p, to in (
+    # PG-13 keeps the noun, so it is not between marks and _EATING does not see it.
+    (r"\beat(ing|s|en)? (?:an?|the|some|that|my|your|his|her) [\w'\u2019]+(?: [\w'\u2019]+)? out\b"
+     r"(?! (?:of|to|on|for|at|there|here|back)\b)",
+     lambda m: "kiss%s somebody" % {"ing": "ing", "s": "es", "en": "ed"}.get(
+         (m.group(1) or "").lower(), "")),
+    (r"\b(stick|sticking|put|putting) (?:my|your|his|her|their|a) tongue (?:in|into|inside|up|down) "
+     r"(?:(her|his|my|your|their)\b)?[^.,!?;]*",
+     lambda m: "kiss%s %s" % ("ing" if m.group(1).lower().endswith("ing") else "",
+                              _ME[m.group(2).lower()] if m.group(2) else "somebody")),
+    (r"\bholiest of holies\b", "heart"),
+    (r"\bdickless\b", "gutless"),
+    (r"\bjerk(ing)? off\b", lambda m: "relax" + (m.group(1) or "")),
+    (r"\b(?:the|an?) f[ -]word\b", "a bad word"),
+    (r"\bany slopes?\b", "anybody"), (r"\b(?:the|those|them|these) slopes\b", "those people"),
+    (r"\bslopes\b", "people"),
+    (r"\b(greasy|dirty|filthy|slimy) yellow (?=hands?\b|fingers\b|paws\b)", r"\1 "),
+    (r"\bget(ting)? laid\b(?! off\b)", lambda m: "find%s a date" % (m.group(1) and "ing" or "")),
+    (r"\bgot laid\b(?! off\b)", "found a date"),
+    (r"\bscrew(ing|ed)? (?=(?:me|you|him|her|us|them)\b)",
+     lambda m: "mess%s with " % (m.group(1) or "")),
+)]
 # The act, named with a muted word for the body or the woman.
 _SUCKING = re.compile(r"\bsuck(ing|s|ed)? (?:on )?(?:(his|her|your|my)|each other's|(?:some|any|a)) %s"
                       % _M, re.I)
@@ -368,10 +402,18 @@ def _marked_word(word):
     return word if any(p.search(word) for p, _to_ in _EXPLICIT) else OPEN + word + CLOSE
 
 
-def _act(sentence, kinds, grade):
+def _act(sentence, kinds, grade, slot=False):
     """PURE. The muted word that IS the act, worded for the level: by the scene it is said in.
-    An insult ("... you!") is not one, and is left to the word list."""
+    An insult ("... you!") is not one, and is left to the word list. `slot`: what stands for the
+    muted word is marked as sillyword.slots marks it."""
     def put(m):
+        new = worded(m)
+        if not slot or new == m.group(0):
+            return new
+        who = m.group(2) or ""
+        return sillyword.BEGIN + new[:len(new) - len(who)] + sillyword.END + who
+
+    def worded(m):
         ending = m.group(1).lower()[4:]
         love, kiss, attack, hurt, mess = _ACTS[ending]
         who = (m.group(2) or "").strip()
@@ -379,7 +421,9 @@ def _act(sentence, kinds, grade):
         begged = "sexual" in kinds and who.lower() == "me"      # not an insult, said to nobody else
         if _NOT_THE_ACT.match(after) or not (_words(before) or begged):
             return m.group(0)
-        if re.search(r"[,;:.!?]\s*$", before) and not begged:
+        # "Come on, ... her." is an insult; "What'd he do, ... her?" asks what was done.
+        asked = who and re.search(r",\s*$", before) and re.match(r"[^.!]*\?", after)
+        if re.search(r"[,;:.!?]\s*$", before) and not begged and not asked:
             return m.group(0)
         if not who and not (_SENTENCE_ENDS.match(after)
                             and (_DOING if ending in ("ing", "in") else _DOER).search(before)):
@@ -397,14 +441,14 @@ def _act(sentence, kinds, grade):
 
 
 def _close(sentence, grade, turns):
-    """PURE but for `turns`. (text, whys): a sentence with its muted words dealt with: a silly
-    word at G; below that a word that only strengthens goes and a gap is closed where grammar
-    does it."""
+    """PURE but for `turns` (sillyword.slots' `uses`). (text, whys): a sentence with its muted
+    words dealt with: each its level's clean word; of one no list knows, a word that only
+    strengthens goes and a gap is closed where grammar does it."""
     whys = set()
-    if grade == SOFT and OPEN in sentence:
-        new = sillyword.put(sentence, turns)
+    if OPEN in sentence:
+        new = sillyword.put(sentence, turns, _LISTS[grade])
         if new != sentence:
-            whys.add("silly")
+            whys.add("clean")
             sentence = new
 
     def drop(m):
@@ -443,6 +487,15 @@ def _said_tag(m):
         and bool(m["vidangel"].get("sound_only"))
 
 
+def nameless(m):
+    """PURE. Is this moment a stretch VidAngel mutes for a word or a phrase nobody has named: not
+    its own list, not the transcript, not the subtitles?"""
+    return m.get("category") == "language" and m.get("decision") == "mute" \
+        and not _said_tag(m) and not (isinstance(m.get("vidangel"), dict)
+                                      and m["vidangel"].get("sound_only")) \
+        and not re.search(r"\w", str(m.get("text") or ""))
+
+
 def _said_over(moments, lo, hi):
     """PURE. [(lo, hi)] of the tags on what is said that the frames [lo, hi) touch."""
     out = []
@@ -477,8 +530,9 @@ def _found(rows, moments):
 def kinds_at(moments, lo, hi):
     """PURE. What the frames [lo, hi) are filtered for, as far as a line's wording goes: a set
     of "assault", "sexual" (any scene in which an ordinary word can be a sexual one, an
-    assault among them) and "said" (VidAngel mutes the line itself: a sound-only tag under
-    Sex; under violence such a tag is a noise, and the lines over it are shown)."""
+    assault among them), "said" (VidAngel mutes the line itself: a sound-only tag under
+    Sex; under violence such a tag is a noise, and the lines over it are shown) and "named"
+    (VidAngel mutes a word or a phrase here that nobody has named: `nameless`)."""
     out = set()
     for m in moments or []:
         if not isinstance(m, dict) or m.get("decision") not in ("blackout", "blackout+mute", "mute"):
@@ -493,6 +547,8 @@ def kinds_at(moments, lo, hi):
         if m.get("category") == "language":
             if _said_tag(m):
                 out.update(("said", "sexual"))
+            elif nameless(m):
+                out.add("named")
             continue
         if label in ASSAULT_LABELS:
             out.add("assault")
@@ -537,11 +593,18 @@ def _shout(sentence):
     return sentence.rstrip().endswith("!") and len(_words(sentence)) <= SHOUT_WORDS
 
 
+# A swear word broken off is still one: "You fu-- Look!"
+_BROKEN_OFF = re.compile(
+    r"\s*\b(?<!kung )(?:(?:mother ?)?fu(?:c|ck|cki|ckin)?|bullsh(?:i)?|shi|god ?da(?:m)?|bitc|assho)"
+    r"(?:--+|\u2026|\.{3}|\u2014)", re.I)
+
+
 def word_sentence(sentence, kinds, grade, answers=False):
     """PURE. (text or None, why). One sentence as this level words it. `why` is None when it is
     the film's own words, "reworded", "sexual" (left out, and what hangs on it goes too),
     "urging" or "shout". `answers`: a question was asked just before it."""
     was = sentence
+    sentence = _BROKEN_OFF.sub("...", sentence)
     if "sexual" in kinds and _ACT.search(sentence) \
             and all(w in _URGING for w in _words(sentence)) \
             and not (set(_words(sentence)) & {"to", "you"}):
@@ -559,6 +622,8 @@ def word_sentence(sentence, kinds, grade, answers=False):
     if "assault" in kinds or "said" in kinds:
         rules += _IN_AN_ASSAULT
     rules += _IN_THE_SCENE if "sexual" in kinds else _ELSEWHERE
+    if "named" in kinds:
+        rules += _NAMED
     for pattern, to in rules:
         if not pattern.search(sentence):
             continue
@@ -586,9 +651,9 @@ def _capital(text):
 
 
 def word_turn(turn, kinds, grade, answers=False, muted=None, turns=None):
-    """PURE but for `turns` (sillyword.put's count). (text, whys). What one person says in one
-    caption. `muted` is the words its dashes stand for. `whys` is the set of what was done to
-    it (word_sentence, "mended" and "silly")."""
+    """PURE but for `turns` (sillyword.slots' `uses`, of the whole caption). (text, whys). What
+    one person says in one caption. `muted` is the words its dashes stand for. `whys` is the set of
+    what was done to it (word_sentence, "mended" and "clean")."""
     was = " ".join(turn.split())
     flat = _mark(was, muted)
     if muted and grade == LITERAL and any(
@@ -602,7 +667,7 @@ def word_turn(turn, kinds, grade, answers=False, muted=None, turns=None):
         if why:
             whys.add(why)
         if text:
-            text, more = _close(text, grade, {} if turns is None else turns)
+            text, more = _close(text, grade, {"": sillyword.seed(flat)} if turns is None else turns)
             whys |= more
         if text and _words(text):
             out.append(_capital(text) if out or opened else text)
@@ -615,14 +680,54 @@ def word_turn(turn, kinds, grade, answers=False, muted=None, turns=None):
     return said, whys
 
 
-def fit(rows, moments, rate, tier):
+def seed(text, muted=None):
+    """PURE. sillyword.seed of a row, its muted words in their places: the same for a caption, a
+    voice and a word said in its own mute."""
+    return sillyword.seed(_mark(str(text or ""), muted))
+
+
+def rewords(row, moments):
+    """PURE. Would PG's own rules, before any word list, reword this row or leave it out? Then what
+    VidAngel takes a line for was found in it."""
+    kinds = kinds_at(moments, int(row["start_frame"]), int(row["end_frame"]))
+    text = " ".join(str(row.get("text") or "").split())
+    return bool(word_turn(text, kinds, PLAIN, muted=row.get("muted"))[1] & {"reworded", "sexual"})
+
+
+def slots(row, moments, tier):
+    """PURE. One row of spoken.said's (its "text" and "muted", on frames) with a clean word for
+    each muted one and NOTHING else changed: the text, each new word marked as sillyword.slots
+    marks it. A muted word no list knows keeps its marks. For muteword.py."""
+    kinds = kinds_at([m for m in moments or [] if isinstance(m, dict)
+                      and m.get("category") == "language"],
+                     int(row["start_frame"]), int(row["end_frame"]))
+    grade = describe.grade(tier)
+    text, muted = str(row.get("text") or ""), row.get("muted")
+    if not isinstance(muted, (list, tuple)) or len(muted) != text.count(MASK):
+        return text
+    uses, words, out = {"": seed(text, muted)}, iter(muted), []
+
+    def mark(m):
+        word = " ".join(str(next(words) or "").split())
+        return OPEN + word + CLOSE if word else MASK
+    text = re.sub(MASK, mark, text)
+    lines = text.split("\n")
+    for turn in lines if len(lines) > 1 and all(_TURN.match(x) for x in lines) else [text]:
+        for s in _SENTENCE.split(" ".join(_TURN.sub("", turn).split())):
+            s = _BROKEN_OFF.sub("...", s)
+            out.append(sillyword.slots(_act(s, kinds, grade, slot=True), uses, _LISTS[grade]))
+    return " ".join(out)
+
+
+def fit(rows, moments, rate, tier, heard=False):
     """PURE. ([row], info): spoken.lines' rows as an edition at `tier` words them, in film
     order. A row keeps its id and its frames; one whose words are not the film's own carries
     "reworded": True, one that still has a muted word's dash in it "masked": True. A row's
     "muted" (the words its dashes stand for) is read here and goes no further. The rows
-    handed in are not changed. `info` counts what was "reworded", "masked" and "left_out"."""
+    handed in are not changed. `heard`: the film's own sound plays round these lines (muteword.py),
+    so none is left out for being the sound of a scene. `info` counts what was "reworded", "masked"
+    and "left_out"."""
     info = {"reworded": 0, "masked": 0, "left_out": 0}
-    silly = {}                  # which of a word's silly ones is next
     grade = describe.grade(tier)
     fps = captions._fps(rate)
     out = []
@@ -630,9 +735,11 @@ def fit(rows, moments, rate, tier):
     hangs = None                # the frame a sexual line left out ended at
     again = None                # (text, frame) of the last reworded line
     guilty, known = _found(rows, moments)
+    beside = [m for m in moments or [] if isinstance(m, dict) and m.get("category") == "language"] \
+        if heard else moments
     for r in sorted(rows or [], key=lambda r: (int(r["start_frame"]), int(r["end_frame"]))):
         lo, hi = int(r["start_frame"]), int(r["end_frame"])
-        kinds = kinds_at(moments, lo, hi)
+        kinds = kinds_at(beside, lo, hi)
         text = str(r.get("text") or "")
         lines = text.split("\n")
         turns = lines if len(lines) > 1 and all(_TURN.match(x) for x in lines) else [text]
@@ -643,12 +750,13 @@ def fit(rows, moments, rate, tier):
             muted = None
         # VidAngel mutes it at PG-13 too, whose own words would let it stand: it is worded as PG
         # has it.
-        level = PLAIN if grade == LITERAL and r.get("id") in guilty else grade
+        level = PLAIN if grade == LITERAL and (r.get("id") in guilty or "named" in kinds) else grade
+        uses = {"": seed(text, muted)}
         at = 0
         for turn in turns:
             n = turn.count(MASK)
             said, why = word_turn(_TURN.sub("", turn), kinds, level, answers,
-                                  None if muted is None else muted[at:at + n], silly)
+                                  None if muted is None else muted[at:at + n], uses)
             at += n
             whys |= why
             if said:

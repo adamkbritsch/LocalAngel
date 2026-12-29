@@ -1,0 +1,185 @@
+#!/usr/bin/python3
+"""What the voices are given for each mute (muteword.py)."""
+import copy
+import unittest
+
+import lexicon
+import muteword
+
+LX = lexicon.Lexicon()
+RATE = "24/1"
+TIERS = ("PG-13", "PG", "G")
+
+
+def mute(at, secs, text, n=[0], **more):
+    n[0] += 1
+    va = dict((k, more.pop(k)) for k in ("slot", "sound_only") if k in more)
+    m = dict({"id": "m%03d" % n[0], "start_frame": int(round(at * 24)),
+              "end_frame": int(round((at + secs) * 24)), "category": "language",
+              "decision": "mute", "text": text, "label": text or "Language"}, **more)
+    if va:
+        m["vidangel"] = va
+    return m
+
+
+def cue(at, secs, text, track=2):
+    return {"start_cs": int(at * 100), "end_cs": int((at + secs) * 100), "text": text,
+            "track": track}
+
+
+def word(at, text, secs=0.3):
+    return {"start_cs": int(at * 100), "end_cs": int((at + secs) * 100), "text": text}
+
+
+def cover(moments, cues, tier="PG", words=(), quiet=()):
+    return muteword.cover(moments, cues, list(words), RATE, LX, tier, quiet)
+
+
+class OneWord(unittest.TestCase):
+    def test_the_word_and_the_line(self):
+        rows, info = cover([mute(11, .6, "fucking")], [cue(10, 2, "This is not my fucking problem!")])
+        self.assertEqual(len(rows), 1)
+        r = rows[0]
+        self.assertEqual((r["word"], r["wide"], r["from"], r["why"]),
+                         ("freaking", False, "subtitles", ""))
+        self.assertEqual([x["text"] for x in r["lines"]], ["This is not my freaking problem!"])
+        self.assertEqual((r["lines"][0]["start_frame"], r["lines"][0]["end_frame"]), (240, 288))
+        self.assertEqual((r["start_frame"], r["end_frame"]), (264, 278))
+        self.assertEqual(info, {"stretches": 1, "word": 1, "line": 0, "none": 0})
+
+    def test_the_word_is_the_one_the_line_has(self):
+        """The two are said in each other's place, so they must never disagree."""
+        cues = [cue(10, 3, "What the fuck is this shit doing in my goddamn car?")]
+        for tier in TIERS:
+            for at, text in ((10.4, "fuck"), (11, "shit"), (12.2, "goddamn")):
+                if tier == "PG-13" and text != "fuck":
+                    continue
+                r = cover([mute(10.4, .4, "fuck"), mute(11, .4, "shit"), mute(12.2, .4, "goddamn")]
+                          if tier != "PG-13" else [mute(10.4, .4, "fuck")], cues, tier)[0]
+                hit = next(x for x in r if x["start_frame"] == int(round(at * 24)))
+                self.assertIn(hit["word"], hit["lines"][0]["text"].replace("\n", " "))
+
+    def test_the_same_line_has_the_same_word_whatever_else_is_muted(self):
+        line, other = cue(20, 2, "Where is the fucking money?"), cue(10, 2, "Shut the fuck up!")
+        alone = cover([mute(21, .5, "fucking")], [line], "G")[0][0]
+        both = cover([mute(10.8, .5, "fuck"), mute(21, .5, "fucking")], [other, line], "G")[0][1]
+        self.assertEqual(alone["word"], both["word"])
+        self.assertEqual(alone["lines"][0]["text"], both["lines"][0]["text"])
+
+    def test_two_of_one_word_in_a_line_are_told_apart(self):
+        cues = [cue(10, 4, "This shit is not the shit I paid for.")]
+        rows, _i = cover([mute(10.3, .4, "shit"), mute(12, .4, "shit")], cues, "G")
+        self.assertEqual(len(rows), 2)
+        self.assertNotEqual(rows[0]["word"], rows[1]["word"])
+        text = rows[0]["lines"][0]["text"].replace("\n", " ")
+        self.assertLess(text.index(rows[0]["word"]), text.index(rows[1]["word"]))
+
+    def test_mutes_that_overlap_are_one_and_what_is_between_them_is_said(self):
+        rows, _i = cover([mute(10.5, .6, "fuck"), mute(11, .7, "shit")],
+                         [cue(10, 2, "You're gonna fuck my shit up.")])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(rows[0]["ids"]), 2)
+        self.assertEqual(rows[0]["word"], "mess my stuff")
+
+    def test_a_film_without_subtitles_is_read_from_what_was_heard(self):
+        heard = [word(10, "Shut"), word(10.3, "the"), word(10.6, "fuck"), word(10.9, "up.")]
+        r = cover([mute(10.6, .4, "fuck")], [], words=heard)[0][0]
+        self.assertEqual((r["word"], r["from"]), ("heck", "transcript"))
+        self.assertEqual([x["text"] for x in r["lines"]], ["Shut the heck up."])
+
+    def test_a_word_nobody_has_the_line_of(self):
+        r = cover([mute(10.6, .4, "fuck")], [cue(100, 2, "Hello.")])[0][0]
+        self.assertEqual((r["word"], r["lines"], r["wide"]), ("shoot", [], False))
+
+    def test_what_a_list_does_not_know_is_not_made_up(self):
+        r, info = cover([mute(10.6, .4, "blimey")], [cue(10, 2, "Oh blimey, no.")])
+        self.assertIsNone(r[0]["word"])
+        self.assertTrue(r[0]["why"])
+        self.assertEqual(info["none"], 1)
+
+    def test_gods_name_in_earnest(self):
+        for tier in ("PG", "G"):
+            r = cover([mute(11, .4, "God")], [cue(10, 3, "God came down from heaven.")], tier)[0][0]
+            self.assertEqual(r["word"], "The Lord")
+
+
+class WideStretches(unittest.TestCase):
+    CUES = [cue(10, 2, "Get in here!"), cue(12, 2, "Get the fuck out of my way."),
+            cue(14, 2, "Okay, okay.")]
+
+    def test_a_stretch_far_longer_than_its_word_is_said_again_whole(self):
+        r, info = cover([mute(10, 6, "fuck", slot=True)], self.CUES)
+        self.assertTrue(r[0]["wide"])
+        self.assertEqual([x["text"] for x in r[0]["lines"]],
+                         ["Get in here!", "Get the heck out of my way.", "Okay, okay."])
+        self.assertEqual((info["line"], info["word"]), (1, 0))
+
+    def test_by_its_length_alone_too(self):
+        self.assertTrue(cover([mute(11, 3, "fuck")], self.CUES)[0][0]["wide"])
+        self.assertFalse(cover([mute(12.4, .6, "fuck")], self.CUES)[0][0]["wide"])
+
+    def test_a_word_vidangel_does_not_name_is_not_guessed(self):
+        plain = [cue(10, 2, "I had it in storage."), cue(12, 2, "It was out five days.")]
+        r, info = cover([mute(10, 5, None, slot=True)], plain)
+        self.assertEqual((r[0]["lines"], info["none"]), ([], 1))
+        self.assertIn("nobody can tell", r[0]["why"])
+        # Found: one of the lines there says it in words our list has.
+        said = plain + [cue(14, 2, "Some dickless piece of junk did it.")]
+        r = cover([mute(10, 6, None, slot=True)], said, "G")[0]
+        self.assertEqual(len(r[0]["lines"]), 3)
+        self.assertNotIn("dick", " ".join(x["text"] for x in r[0]["lines"]))
+
+    def test_nobody_speaking_says_so(self):
+        r, _i = cover([mute(50, 7.5, None, slot=True)], self.CUES)
+        self.assertEqual(r[0]["why"], "the subtitles have nobody speaking here")
+
+    def test_a_line_in_an_attack_is_still_said_where_the_film_is_heard(self):
+        """Only a black, silent picture leaves such a line out (lineword.fit); here the scene is
+        seen and heard, and the mute is one word of it."""
+        attack = {"id": "a", "start_frame": 0, "end_frame": 2400, "category": "nudity",
+                  "label": "Sexual assault", "decision": "blackout"}
+        r = cover([attack, mute(12.4, .5, "fuck")], [cue(12, 2, "Get the fuck off him!")])[0]
+        self.assertEqual(r[0]["word"], "heck")
+
+
+class WhatIsNotAnswered(unittest.TestCase):
+    CUES = [cue(10, 2, "Shut the fuck up!")]
+
+    def test_a_silent_black_screen_belongs_to_pass2(self):
+        m = mute(10.6, .4, "fuck")
+        self.assertEqual(cover([m], self.CUES, quiet=[(240, 300)])[0], [])
+        self.assertEqual(len(cover([m], self.CUES, quiet=[(260, 300)])[0]), 1, "partly outside")
+
+    def test_only_what_the_edition_mutes(self):
+        for more in ({"decision": "keep"}, {"category": "violence"}, {"end_frame": 0}):
+            self.assertEqual(cover([dict(mute(10.6, .4, "fuck"), **more)], self.CUES)[0], [])
+
+    def test_junk_and_nothing(self):
+        self.assertEqual(muteword.cover(None, None, None, RATE, LX, "G"),
+                         ([], {"stretches": 0, "word": 0, "line": 0, "none": 0}))
+        self.assertEqual(len(cover([None, {}, mute(10.6, .4, "fuck")], [None, {}] + self.CUES)[0]), 1)
+        self.assertEqual(muteword.cover([mute(1, 1, "fuck")], self.CUES, [], "", LX, "G")[0], [])
+
+    def test_nothing_given_is_changed(self):
+        ms, cues = [mute(10.6, .4, "fuck")], copy.deepcopy(self.CUES)
+        before = copy.deepcopy((ms, cues))
+        cover(ms, cues, "G")
+        self.assertEqual((ms, cues), before)
+
+
+class NoMutedWordIsEverSaid(unittest.TestCase):
+    def test_for_every_word_of_the_list_at_every_level(self):
+        """The one that matters: the words go to a voice as they are."""
+        for tier in TIERS:
+            for form in sorted(LX.index):
+                for line in ("What the %s is that?", "He's a %s, Paul.", "%s!", "You %s me off."):
+                    for ms in ([mute(10.5, .6, form)], [mute(10, 4, form, slot=True)]):
+                        r = cover(ms, [cue(10, 3, line % form)], tier)[0][0]
+                        for text in [r["word"] or ""] + [x["text"] for x in r["lines"]]:
+                            for w in text.split():
+                                hit = LX.match_any(w)
+                                self.assertFalse(hit, (tier, form, line, text))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -754,21 +754,39 @@ is).
     1:48:10 took the whole deal. Found in none of them, none is shown. Under violence that kind
     of tag is a noise, and the lines over it are shown.
   - **Which word a dash stands for** comes with the row (`spoken.said`'s `words`, a row's
-    "muted"); `fit` reads it and takes it away, so the word itself goes no further. With it a
-    word that only strengthens the next one goes ("his short-ass life" is "his life"), and
-    grammar closes more gaps ("Who gives a —?" is "Who cares?", "What the —'s going on" is
-    "What's going on").
-  - **AT G A SWEAR WORD IS A SILLY WORD** (user, 2026-12-28: "on g tier have fun with the swear
-    word replacements, they should be silly words"): `engine/sillyword.py`, every form our list
-    mutes at G. The same kind of word, never a double meaning; a slur is not a joke and becomes
-    a plain word. It is put in LAST, after the rules above, so it never stands in for a
-    sexual word and never dresses up an assault's shout. At PG and PG-13 the dash stays where
-    grammar can't close it: which clean word stands for which there is Adam's.
-  - MEASURED on Pulp Fiction's 77 silent lines: 64 stay at PG-13, 63 at PG, 62 at G, 6 to 8 of
-    them reworded, every change read; what is gone is the assault's shouts and one line said
-    twice. Drive's silent black screens have nobody speaking. The rules were also run over
-    EVERY muted line of both films as if its screen were silent, and those read at G and PG:
-    no dash is left at G, 169 of 2,356 lines keep one at PG.
+    "muted"); `fit` reads it and takes it away, so the word itself goes no further.
+  - **EVERY SWEAR WORD HAS A CLEAN ONE, AT EVERY LEVEL** (user, 2026-12-28: "on g tier have fun
+    with the swear word replacements, they should be silly words", and "I want every mute covered
+    with an audio thing"). G: `engine/sillyword.py`. PG and PG-13: `engine/plainword.py`, plain
+    words people really say there. The engine that puts them in is sillyword's (`Table`, `slots`,
+    `put`), one for both lists. The best word comes first, the funniest at G and the most natural
+    below it; how it sits on the lips only decides between two that are equally good. Never a
+    double meaning, never a word our list mutes at any level, and never one that SOUNDS like what
+    it stands for: they are spoken ("shiitake" and "shipload" are out for that). A slur is not a
+    joke and becomes a plain word. A word nobody listed with a listed root inside
+    (`lexicon._ROOTS`) gets its clean word from the root.
+  - **The same line has the same word every time** (`lineword.seed`: the line's own letters choose
+    between two words), so a caption and a voice agree, and a take that was good stays good when
+    another filter is switched. Never a counter that runs through the film.
+  - "God" spoken of in earnest ("God came down from heaven", which Pulp Fiction's plot turns on)
+    is "the Lord" at G and PG: neither a joke nor "gosh".
+  - They are put in LAST, after the rules above, so none stands in for a sexual word or dresses up
+    an assault's shout.
+  - MEASURED on Pulp Fiction's 77 silent lines: 64 stay at PG-13, 63 at PG, 62 at G, 7 of them
+    reworded; what is gone is the assault's shouts and one line said twice. Drive's silent black
+    screens have nobody speaking. Run over all 2,977 lines of both films as if every screen were
+    silent, no dash is left at any level.
+- **What is said in each mute, with the picture showing too** (`engine/muteword.py`, the user's
+  "every mute"). `cover(moments, cues, words, rate, lx, tier, quiet)` answers every muted stretch
+  with the clean word alone and the whole line with it, in lineword's words, so voices.py never
+  words anything itself. The word alone changes nothing but what is muted: the rest of the line is
+  the film's own sound ("an ass" can't become "a caboose"). A stretch far longer than its word
+  (VidAngel's six-second slots, a widened mute) is "wide": the talk round the word is silent too,
+  so only its lines cover it. Where VidAngel does not say which word it means and none of the
+  lines there has one our list knows, nothing is said: any of them may be the line. MEASURED,
+  every answer read at G, PG and PG-13: Drive 49, 45 and 36 stretches, all answered; Pulp Fiction
+  426, 389 and 309, all but the same two (0:25:58, where nobody can tell which word is meant, and
+  1:35:46, where the subtitles have nobody speaking).
 - **Placement** (`captions.layout`): two lines at most, 4% of the picture's height, between
   82.5% and 96% of it, under the gate's lower samples at 80%. `GateTests` covers the band.
 - **The summary gives way to them.** They are read, not heard, so the sentence in the middle
@@ -779,7 +797,8 @@ is).
   black screen as it was, with a line in the report (`captions.spoken`).
 - They are part of the picture's identity (`spoken.digest` in the segment manifest,
   `captions.FORMAT` 3, `pass2.PICTURE_REV` 4; 6 since they left the black screens that keep
-  their sound; 8 since they are worded for the level: `render_digest` does not hold them).
+  their sound; 8 since they are worded for the level, 9 since every swear word in them has a
+  clean one: `render_digest` does not hold them).
 
 ## What a muted word leaves behind: the fill (engine/soundfill.py)
 
@@ -1009,7 +1028,8 @@ for it silences its whole slot** (`lexicon.DEFAULT_ENTRIES`, extended 2026-12-28
 by asking the list about words instead of waiting for a film to say them). Pulp Fiction had three
 the old list let through: "Motherfuck!", "Negro" (VidAngel marks it with leaf 97) and "wanker". Left
 out on purpose: "tit" (a bird, "tit for tat") and "wop" ("doo-wop" reads as it). A word added there
-needs its silly word in `sillyword.py`: `test_lineword.py` asks for every one.
+needs its clean word in `sillyword.py` and in `plainword.py`: `test_plainword.py` asks for
+every one in both.
 
 **What is read as a prayer is HEARD in the film** (`lexicon.reverent_use`): "God bless you" keeps its
 God, unless VidAngel has a tag on it. The rule was a word like "hand", "love" or "will" within two

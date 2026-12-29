@@ -225,30 +225,38 @@ class TheWordBehindTheDash(unittest.TestCase):
     sentence stronger closes up, and what a line is about is known."""
 
     def test_a_word_that_only_strengthens_closes_up(self):
+        """Of a word neither list knows: every word ours mutes has a clean one."""
         for said, word, want in (
-                ("the rest of his %s life in pain" % D, "short-ass", "the rest of his life in pain"),
-                ("That's a %s idiot." % D, "fucking", "That's an idiot."),
-                ("Where is my %s watch?" % D, "goddamn", "Where is my watch?")):
-            for tier in ("PG-13", "PG"):
+                ("That's a %s idiot." % D, "bloody", "That's an idiot."),
+                ("Where is my %s watch?" % D, "bloody", "Where is my watch?")):
+            for tier in TIERS:
                 self.assertEqual(texts([told(0, said, word)], FIGHT, tier), [want], (tier, said))
+
+    def test_below_g_the_words_are_plain_ones(self):
         for said, muted, want in (
-                ("What the %s going on out here?" % D, ["fuck's"], "What's going on out here?"),
+                ("the rest of his %s life in pain" % D, ["short-ass"],
+                 "the rest of his short life in pain"),
+                ("That's a %s idiot." % D, ["fucking"], "That's a freaking idiot."),
+                ("What the %s going on out here?" % D, ["fuck's"],
+                 "What the heck's going on out here?"),
                 ("This %s trying to kill me." % D, ["motherfucker's"],
-                 "This %s is trying to kill me." % D),
-                ("That is the %s car." % D, ["bastard's"], "That is the %s's car." % D),
-                ("Hold it right there, %s it." % D, ["goddamn"], "Hold it right there."),
-                ("Who gives a %s?" % D, ["fuck"], "Who cares?"),
-                ("If all I gave a %s about was the watch," % D, ["fuck"],
-                 "If all I cared about was the watch,"),
-                ("Don't %s \"Jimmie\" me." % D, ["fucking"], "Don't \"Jimmie\" me."),
-                ("Giving a %s a massage." % D, ["bitch"], "Giving a %s a massage." % D)):
+                 "This sucker's trying to kill me."),
+                ("Hold it right there, %s it." % D, ["goddamn"], "Hold it right there, darn it."),
+                ("Who gives a %s?" % D, ["fuck"], "Who gives a hoot?"),
+                ("Don't %s \"Jimmie\" me." % D, ["fucking"], "Don't freaking \"Jimmie\" me."),
+                ("%s you, too!" % D, ["Fuck"], "Forget you, too!"),
+                ("Stop %s with me." % D, ["fucking"], "Stop messing with me."),
+                ("I'm a %s idiot." % D, ["un-listed"], "I'm a %s idiot." % D)):
             self.assertEqual([t.replace(" / ", " ") for t in texts([told(0, said, *muted)],
                                                                    FIGHT, "PG")], [want], said)
-        self.assertEqual(texts([told(0, "%s you, too!" % D, "Fuck")], FIGHT, "PG"), [])
-        self.assertEqual(texts([told(0, "Stop %s with me." % D, "fucking")], FIGHT, "PG"),
-                         ["Stop %s with me." % D])
-        self.assertEqual(texts([told(0, "The %s hit the fan." % D, "shit")], FIGHT, "PG"),
-                         ["The %s hit the fan." % D])
+
+    def test_a_swear_word_broken_off_is_still_one(self):
+        """Pulp Fiction 0:54:39, which the word list does not see."""
+        for tier in TIERS:
+            self.assertEqual(texts([row(0, "You fu-- Look at that!")], FIGHT, tier),
+                             ["You... Look at that!"])
+        self.assertEqual(texts([row(0, "He does kung fu... and more.")], FIGHT, "PG"),
+                         ["He does kung fu... and more."])
 
     def test_the_word_for_it_is_worded_for_the_level(self):
         said = told(0, "You had %s with my wife." % D, "sex")
@@ -278,9 +286,9 @@ class SillyAtG(unittest.TestCase):
                 ("This %s is between me, you," % D, ["shit"], "This shrimp is between me, you,"),
                 ("%s!" % D, ["Fuck"], "Fudge!"),
                 ("What the %s is that?" % D, ["hell"], "What the hiccup is that?"),
-                ("%s it, hold this." % D, ["Goddamn"], "Good gravy, hold this."),
+                ("%s it, hold this." % D, ["Goddamn"], "Dagnab it, hold this."),
                 ("I don't give a %s." % D, ["damn"], "I don't give a doughnut."),
-                ("You're an %s." % D, ["ass"], "You're a caboose."),
+                ("You're an %s." % D, ["ass"], "You're an armadillo."),
                 ("the rest of his %s life" % D, ["short-ass"], "the rest of his short-pants life"),
                 ("%s, that hurt." % D, ["Jesus Christ"], "Cheese and rice, that hurt."),
                 ("Oh, my %s!" % D, ["God"], "Oh, my goose!"),
@@ -311,22 +319,23 @@ class SillyAtG(unittest.TestCase):
             self.assertEqual(texts([told(0, said, *muted)], FIGHT, "G"), [want], said)
         for tier in ("PG", "PG-13"):
             self.assertEqual(texts([told(0, "He overcharged the %s out of me." % D, "shit")],
-                                   FIGHT, tier), ["He overcharged me."])
+                                   FIGHT, tier), ["He overcharged the stuffing out of me."])
             self.assertEqual(texts([told(0, "Get the %s out of here." % D, "fuck")],
-                                   FIGHT, tier), ["Get out of here."])
+                                   FIGHT, tier), ["Get the heck out of here."])
             self.assertEqual(texts([told(0, "%s who thought so" % D, "Motherfuckers")],
-                                   FIGHT, tier), ["%s who thought so" % D])
+                                   FIGHT, tier), ["Suckers who thought so"])
         rows = [told(0, "I said %s!" % D, "goddamn"), told(2, "%s." % D, "Goddamn"),
                 told(4, "%s." % D, "Goddamn")]
         self.assertEqual(texts(rows, FIGHT, "G"), ["I said googly!", "Googly.", "Googly."])
         self.assertEqual(texts([told(0, "I don't give a %s what men find attractive." % D, "damn")],
-                               FIGHT, "PG"), ["I don't care what men find attractive."])
+                               FIGHT, "PG"), ["I don't give a darn what / men find attractive."])
 
     def test_only_at_g(self):
+        """Below G the words are plain ones (plainword.py, and test_plainword.py)."""
         for tier in ("PG", "PG-13"):
             self.assertEqual(texts([told(0, "This %s is mine." % D, "shit")], FIGHT, tier),
-                             ["This %s is mine." % D])
-            self.assertEqual(texts([told(0, "%s!" % D, "Fuck")], FIGHT, tier), [])
+                             ["This stuff is mine."])
+            self.assertEqual(texts([told(0, "%s!" % D, "Fuck")], FIGHT, tier), ["Shoot!"])
 
     def test_a_slur_is_not_a_joke(self):
         self.assertEqual(texts([told(0, "Who is that %s?" % D, "nigger")], FIGHT, "G"),
@@ -350,10 +359,30 @@ class SillyAtG(unittest.TestCase):
         for said, muted in (("Come on, %s!" % D, "motherfucker"), ("%s!" % D, "Fuck")):
             self.assertEqual(texts([told(0, said, muted)], ASSAULT, "G"), [], said)
 
-    def test_the_choices_are_taken_in_turn(self):
-        rows = [told(20 * i, "Where is the %s money %d?" % (D, i), "fucking") for i in range(3)]
-        said = texts(rows, [moment(0, 300, "Graphic Violence", category="violence")], "G")
-        self.assertEqual(len(set(t.split()[3] for t in said)), 3, said)
+    def test_the_same_line_has_the_same_word_every_time(self):
+        """A caption and a voice must agree, and a voice that was good stays good when another
+        filter is switched: the word comes from the line, never from what came before it."""
+        fight = [moment(0, 3000, "Graphic Violence", category="violence")]
+        lines = ["Where is the %s money?" % D, "Not one %s finger." % D, "A %s phone." % D,
+                 "I'm %s going." % D, "We should have %s shotguns." % D, "The foot %s master." % D]
+        together = texts([told(20 * i, l, "fucking") for i, l in enumerate(lines)], fight, "G")
+        alone = [texts([told(500, l, "fucking")], fight, "G")[0] for l in lines]
+        self.assertEqual(together, alone)
+        self.assertGreater(len(set(w for t in together for w in t.split() if w.startswith("f")
+                                   and w != "finger." and w != "foot")), 1, together)
+
+    def test_a_word_said_twice_in_a_line_takes_the_next_choice(self):
+        got = texts([told(0, "%s %s!" % (D, D), "Shit", "shit")], FIGHT, "G")
+        self.assertIn(got, (["Shrimp sherbet!"], ["Sherbet shrimp!"]))
+
+    def test_god_spoken_of_in_earnest_is_no_joke_and_no_gosh(self):
+        """Pulp Fiction's miracle, which its plot turns on: "Golly came down from heaven"."""
+        for tier in TIERS:
+            for said, want in (("That means that %s came down from heaven." % D,
+                                "That means that the Lord came down from heaven."),
+                               ("An act of %s." % D, "An act of the Lord.")):
+                self.assertEqual([t.replace(" / ", " ") for t in
+                                  texts([told(0, said, "God")], FIGHT, tier)], [want])
 
     def test_every_word_our_list_mutes_at_g_has_one(self):
         import lexicon
@@ -452,8 +481,8 @@ class WhatVidAngelMutesForWhatIsSaid(unittest.TestCase):
 
 
 class Dashes(unittest.TestCase):
-    """A muted word is a dash. Where grammar alone closes the gap it is closed: no clean word
-    is chosen here (which word stands for which is Adam's)."""
+    """A dash whose word nobody told us (no "muted") stays a dash, or closes up where grammar alone
+    does it."""
 
     def test_the_gap_is_closed_where_grammar_does_it(self):
         for said, want in (

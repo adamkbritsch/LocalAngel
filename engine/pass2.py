@@ -574,7 +574,9 @@ def slice_rpu(rpu, a, b, total, out_path, dovi_tool=versions.DOVI_TOOL, cfg_path
 # 8: what is said behind a silent black screen is worded for the level, or left out at it
 #    (lineword.py, the same day). An edition's identity does not hold its lines, so without
 #    this one already made would be taken for the one this makes.
-PICTURE_REV = 8
+# 9: a swear word in those lines has a clean one at every level (sillyword.py, plainword.py,
+#    2026-12-29), the same one every time. The Ally ran 8 from that evening.
+PICTURE_REV = 9
 
 
 def x265_error(text):
