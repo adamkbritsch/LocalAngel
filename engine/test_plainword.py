@@ -122,6 +122,9 @@ class ThePlainList(unittest.TestCase):
                                ("I prayed to [Jesus].", "I prayed to the Lord.")):
                 self.assertEqual(slot(said, table), want)
         self.assertEqual(slot("[Jesus], what happened?"), "Jeez, what happened?")
+        # The silly word for it alone was chosen on 2026-12-29, for wherever silly words are on; no plain list has it.
+        self.assertEqual(slot("[Jesus], what happened?", sillyword.SILLY), "Jinkies, what happened?")
+        self.assertEqual(slot("[Jesus], what happened?", plainword.MILD), "Goodness, what happened?")
         self.assertEqual(slot("[Jesus] [Christ], what happened?"), "Jeez Louise, what happened?")
 
     def test_the_old_word_for_black_people_keeps_what_the_line_says(self):

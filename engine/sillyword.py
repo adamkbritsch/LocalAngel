@@ -236,7 +236,7 @@ WORDS = {
     "goddamnit": ("dagnab it",), "goddammit": ("dagnab it",), "goddamit": ("dagnab it",),
     "goddam": ("googly",),
     "god": _god(("golly",)), "god's": ("golly's",), "gods": ("great goslings",),
-    "jesus": _christ(("jellybeans",)), "christ": ("crikey",),
+    "jesus": _christ(("jinkies",)), "christ": ("crikey",),               # "jinkies" was chosen for it, 2026-12-29
     "damn": ("ding-dang",), "damned": ("ding-danged",), "damning": ("ding-danging",),
     "damnedest": ("ding-dangedest",), "damndest": ("ding-dangedest",),
     "damnin": ("ding-dangin'",), "dammit": ("dagnab it",), "damnit": ("dagnab it",),
