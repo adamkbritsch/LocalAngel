@@ -583,6 +583,11 @@ class EnsureTests(unittest.TestCase):
         self.assertEqual([self.ensure(level="PG", wording=w)[0]["key"] == plain for w in (None, "PG", "G", "PG-13")],
                          [True, True, False, False])
 
+    def test_other_kinds_of_words_muted_are_another_question(self):
+        plain = self.ensure(level="PG")[0]["key"]
+        self.assertEqual([self.ensure(level="PG", mutes=m)[0]["key"] == plain for m in (
+            None, ["strong", "god"], ["god", "strong"], ["god", "mild", "strong"], [])], [True, True, True, False, False])
+
     def test_which_words_are_muted_is_asked_of_the_plan(self):
         """A word switched by hand was judged by the level: at PG a voice could be learned from one muted by hand."""
         by_hand = lambda action: {"rule": 1, "groups": {"word:hell": action, "word:shit": action}, "tags": {}}

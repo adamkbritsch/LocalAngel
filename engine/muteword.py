@@ -101,9 +101,9 @@ def _lines_of(cues, moments, rate, lx, spans):
     return out
 
 
-def _moved(silly, wording):
-    """What lineword is told of the two settings: nothing where the level's own holds."""
-    return dict((k, v) for k, v in (("silly", silly), ("wording", wording)) if v is not None)
+def _moved(**settings):
+    """What lineword is told of the settings: nothing where the level's own holds."""
+    return dict((k, v) for k, v in settings.items() if v is not None)
 
 
 def _places(row, moments, tier, lx, moved):
@@ -234,7 +234,7 @@ def _unsaid(m):
     return lineword.nameless(m) or lineword.said_tag(m)
 
 
-def cover(moments, cues, words, rate, lx, tier, quiet=(), silly=None, wording=None):
+def cover(moments, cues, words, rate, lx, tier, quiet=(), silly=None, wording=None, mutes=None):
     """PURE. ([row], info), as this module's docstring says. `moments` carry the edition's own
     decisions, `cues` and `words` are what spoken.load gives, `lx` the word list. A mute wholly
     inside one of `quiet` (what spoken.where_silent answers, or [(lo, hi)]: frames that are black
@@ -242,8 +242,10 @@ def cover(moments, cues, words, rate, lx, tier, quiet=(), silly=None, wording=No
     "stretches", those with a "word" that fits, those only a "line" can cover, those with "none",
     and the mutes left to a "black" screen. A `quiet` of another shape is a ValueError.
     `silly`: does a silly word stand in a muted one's place, or a plain one (plan.silly)? `wording`: the level that
-    says how plainly a line tells what happened (plan.wording). None is the level's own."""
-    info, moved = {"stretches": 0, "word": 0, "line": 0, "none": 0}, _moved(silly, wording)
+    says how plainly a line tells what happened (plan.wording). `mutes`: the kinds of words this edition mutes any of
+    (describe.words_muted), so that none stands for another. None is the level's own."""
+    info, moved = {"stretches": 0, "word": 0, "line": 0, "none": 0}, _moved(
+        silly=silly, wording=wording, mutes=mutes)
     fps = captions._fps(rate)
     todo, info["black"] = _stretches(moments, _pairs(quiet))
     spans = [(_cs(lo, rate), _cs(hi, rate)) for lo, hi, _ms in todo]

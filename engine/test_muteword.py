@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """What the voices are given for each mute (muteword.py)."""
 import copy
+import json
 import unittest
 from unittest import mock
 
@@ -39,14 +40,15 @@ def cover(moments, cues, tier="PG", words=(), quiet=()):
 
 
 class SillySwitch(unittest.TestCase):
-    """Which word it is and how plainly a line says it may be switched apart from the level (plan.silly, plan.wording)."""
+    """Which word it is, how plainly a line says it and which kinds of words are muted may be switched apart from the
+    level (plan.silly, plan.wording, describe.words_muted)."""
 
     def asked(self, **k):
         slots, fit, seen = muteword.lineword.slots, muteword.lineword.fit, []
 
         def ask(name, real):
             def fn(*a, **more):
-                seen.append((name, more.pop("silly", "not said"), more.pop("wording", "not said")))
+                seen.append((name, json.dumps(dict((k, more[k]) for k in ("silly", "wording", "mutes") if k in more))))
                 return real(*a, **more)
             return fn
         with mock.patch.object(muteword.lineword, "slots", side_effect=ask("slots", slots)), \
@@ -56,13 +58,21 @@ class SillySwitch(unittest.TestCase):
         return set(seen)
 
     def test_everything_that_picks_a_word_is_told(self):
-        for on in (True, False):
-            self.assertEqual(self.asked(silly=on), {("slots", on, "not said"), ("fit", on, "not said")})
-        self.assertEqual(self.asked(wording="G"), {("slots", "not said", "G"), ("fit", "not said", "G")})
+        for said in ({"silly": True}, {"silly": False}, {"wording": "G"}, {"mutes": ["mild"]}, {"mutes": []}):
+            self.assertEqual(self.asked(**said), {("slots", json.dumps(said)), ("fit", json.dumps(said))})
 
     def test_without_it_the_level_has_its_own(self):
-        for k in ({}, {"silly": None, "wording": None}):
-            self.assertEqual(self.asked(**k), {("slots", "not said", "not said"), ("fit", "not said", "not said")})
+        for k in ({}, {"silly": None, "wording": None, "mutes": None}):
+            self.assertEqual(self.asked(**k), {("slots", "{}"), ("fit", "{}")})
+
+    def test_a_word_the_edition_mutes_by_hand_stands_for_no_other(self):
+        """At PG "jerk" stays in the film and may stand for another word; not where it is muted by hand."""
+        def says(**k):
+            rows, _info = muteword.cover([mute(10.6, .6, "asshole")], [cue(10, 2, "That asshole took my coat.")], [],
+                                         RATE, LX, "PG", **k)
+            return rows[0]["word"]
+        self.assertEqual((says(), says(mutes=["strong", "god"])), ("jerk", "jerk"))
+        self.assertNotIn(says(mutes=["strong", "god", "childish"]), ("jerk", "asshole", ""))
 
 
 class OneWord(unittest.TestCase):
