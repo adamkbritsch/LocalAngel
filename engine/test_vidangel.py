@@ -324,6 +324,15 @@ class PureTests(unittest.TestCase):
         self.assertEqual([(t.get("seen"), t.get("said")) for t in got], [(True, None), (None, None), (True, True)])
         self.assertEqual({t["mapped_to"] for t in got}, {"language"})
 
+    def test_a_symbol_is_seen_and_says_that_it_is_no_word(self):
+        """A flag or a costume under the slurs' heading: the row says it, so its switch can start as left in (plan.starts)."""
+        preview = {"categories": [{"id": 1, "display_title": "Racial & Bigoted Slurs", "child_ids": [101]}], "tags": [
+            {"id": i, "category_id": 101, "type": "audiovisual", "start_approx": 60 * i, "end_approx": 60 * i} for i in (1, 2, 3)]}
+        got = vidangel.extract_tags(preview, {1: "A flag with a swastika hangs on a wall.", 2: "A poster has a rude word on it.",
+                                              3: "A swastika is on a wall while a man tells a rude joke."})
+        self.assertEqual([(t.get("seen"), t.get("said"), t.get("symbol")) for t in got],
+                         [(True, None, True), (True, None, None), (None, None, None)])
+
     def test_the_immodesty_leaf_is_not_nudity(self):
         """LOOKED AT 2026-12-28, all 10 of leaf 46's tags in Pulp Fiction: waitresses in
         costume, a shirtless man in bed, a woman in a long T-shirt. Nobody undressed in any

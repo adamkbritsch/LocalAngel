@@ -524,6 +524,7 @@ def extract_tags(preview, described=None):
     category via ROOT_MAP on the ROOT title, or 'unmapped' when the leaf resolves to no
     known root — V0 measured exactly that gap (Drive leaf 13). `type` is what VidAngel
     takes away there (TAG_TYPES): the tag's own, else its heading's default, else None.
+    "symbol": True is on one that is a flag or a costume and no word (written.symbol).
     "seen": True is on a word that is in the picture (written.of), "said": True beside it where it is
     in the sound as well; a word with neither is said, as nearly all are.
     "assault": True is on the tags of a sexual assault and on no other (_mark_assaults)."""
@@ -570,6 +571,8 @@ def extract_tags(preview, described=None):
             row["seen"] = True
             if said:
                 row["said"] = True
+            elif written.symbol(row):
+                row["symbol"] = True
         out.append(row)
     out.sort(key=lambda x: x["start"])
     _mark_assaults(out)

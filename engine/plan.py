@@ -128,6 +128,8 @@ def starts(tag, group, lx, tier):
     seen starts where the same word starts when it is said; its "mute" is a cover in the picture."""
     on = "filter" if group["kind"] == "scene" else "mute"
     if group["kind"] == "word":
+        if tag.get("symbol"):                 # a flag of its time is no swear word (written.symbol)
+            return "keep"
         if tag.get("goddamn"):
             return "mute" if vidalign._would_mute(("goddamn",), lx, tier) else "keep"
         words, whole = _spelled(str(tag.get("description") or ""))

@@ -507,6 +507,16 @@ class SeenTests(unittest.TestCase):
             self.assertEqual(" ".join(plan.starts(t, plan.group_of(t), LX, l) for l in ("G", "PG", "PG-13")), at,
                              (leaf, wrote))
 
+    def test_a_symbol_is_left_in_at_every_level_until_somebody_switches_it(self):
+        """A flag of its time is no swear word: a film rated G shows it (2026-12-29). The other writing of its row starts on."""
+        flag = dict(_tag(1, "language", 101, "Racial & Bigoted Slurs"), seen=True, symbol=True, description="A flag with a swastika.")
+        sign = dict(_tag(2, "language", 101, "Racial & Bigoted Slurs"), seen=True, description="A sign has a slur on it.")
+        for level in ("G", "PG", "PG-13"):
+            self.assertEqual([plan.starts(t, plan.group_of(t), LX, level) for t in (flag, sign)], ["keep", "mute"], level)
+            self.assertEqual([t["tag_id"] for t in plan.filtered_tags([flag, sign], None, LX, level)], [sign["tag_id"]])
+        his = {"groups": {}, "tags": {str(flag["tag_id"]): "mute"}, "rule": plan.RULE}
+        self.assertEqual(len(plan.filtered_tags([flag, sign], his, LX, "PG")), 2)
+
     def test_only_the_ones_that_are_on_go_to_the_picture(self):
         """filtered_tags: what is covered is made from it, so one that is off must not be in it."""
         tags = [_seen(1, 74, "f-word"), _seen(2, 73, "d*mn"), _tag(3, "language", 62, "Profanity")]

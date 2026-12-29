@@ -133,12 +133,54 @@ class OfTests(unittest.TestCase):
     def test_a_statement_somebody_makes_in_a_message_may_be_spoken_too(self):
         self.all(BOTH, "A woman says she is lonely in a text message.")
 
+    def test_captions_may_stand_for_what_is_said(self):
+        """A film captions talk that is hard to hear, or in another language. One caption is writing over a picture."""
+        self.all(BOTH, "Captions refer to a lover.", "Subtitles show a sailor describing a kiss.",
+                 "The captions are shown with a florist calling a baker a thief.")
+        self.all(SEEN, "A caption is shown that calls a baker a thief.")
+
     def test_who_is_labelled_something_may_have_been_called_it(self):
         self.all(BOTH, "A goat is labelled a fool.")
 
     def test_an_advertisement_may_be_on_paper_or_on_television(self):
         self.all(BOTH, "An advertisement refers to pleasure.", "The name of a bank is a rude joke.")
         self.all(SEEN, "A written advertisement refers to pleasure.", "An advertisement about surgery is seen.")
+
+    # ---- a symbol is no word ----
+    def test_a_symbol_is_seen_and_there_is_nothing_to_read(self):
+        for s in ("A swastika hangs over a bakery.", "Swastikas on a fence are zoomed in on.", "A baker wears a swastika.",
+                  "A sailor has a swastika tattoo.", "Two swastika signs are shown.", "Boys hold swastika posters.",
+                  "A confederate flag is seen on a barn.", "Pictures of the KKK and of swastikas are shown.",
+                  "Swastikas, KKK members, racial flags and rude images are visible.",
+                  "A florist wears an offensive costume as a caricature of a baker.",
+                  "Sailors wear swastikas. A swastika sign is seen."):
+            self.assertTrue(written.symbol(tag(s, leaf=101)), s)
+            self.assertEqual(written.of(tag(s, leaf=101)), SEEN, s)
+
+    def test_a_symbol_with_words_beside_it_is_writing(self):
+        """It is looked for. Where something nobody listed stands beside it the mute stays as well."""
+        for s in ("White power and swastikas are seen.", "Swastikas, flags and rude descriptions are shown on a wall.",
+                  "A rude remark and a swastika are painted on a barn.", "KKK is painted on a door.",
+                  "KKK is seen on a sheet of paper.", "Rude remarks about the KKK are shown."):
+            self.assertFalse(written.symbol(tag(s, leaf=101)), s)
+            self.assertTrue(written.of(tag(s, leaf=101))[0], s)
+
+    def test_a_symbol_beside_somebody_who_speaks_is_what_is_said(self):
+        """The mute stays, and nothing is looked for."""
+        for s in ("Swastikas are seen. A sailor mentions the KKK.", "A swastika is seen on a gate. White power is shouted by a crowd.",
+                  "A baker wears an offensive costume. He speaks to a florist and laughs."):
+            self.assertEqual(written.of(tag(s, leaf=101)), SAID, s)
+            self.assertFalse(written.symbol(tag(s, leaf=101)), s)
+
+    def test_who_talks_of_one_shows_none(self):
+        for s in ("A sailor mentions a swastika.", "Two bakers talk about a rude costume.", "A florist jokes about her flag."):
+            self.assertEqual(written.of(tag(s)), SAID, s)
+            self.assertFalse(written.symbol(tag(s)), s)
+        self.assertFalse(written.symbol(tag("A swastika is seen on a gate.", kind="audio")))
+        self.assertFalse(written.symbol(tag("A swastika is seen on a gate.", cat="violence", root="Gore")))
+        self.assertFalse(written.symbol(tag("d*rn", leaf=74, cat="unmapped", root="")))
+        for junk in (None, 7, {}, {"mapped_to": "language"}):
+            self.assertFalse(written.symbol(junk))
 
     # ---- the sound is only given back where nobody could be speaking ----
     def test_a_written_word_of_which_vidangel_takes_the_sound_keeps_its_mute(self):

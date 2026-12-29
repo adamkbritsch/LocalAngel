@@ -36,7 +36,7 @@ _WORDS = _set("""
     word words phrase phrases term terms name names slogan slogans comment comments remark remarks statement
     statements joke jokes pun puns innuendo innuendos euphemism euphemisms reference references insult insults slur
     slurs quote quotes line lines number numbers password conversation conversations allegation allegations wording
-    lettering""")
+    lettering description descriptions""")
 _VOICE = _set("voice voices song songs lyric lyrics singer singers commercial commercials radio television tv recording")
 _CLOTHES = _set("""shirt shirts t-shirt t-shirts tshirt tee sweater sweatshirt hoodie jacket jackets cap caps hat hats
     apron uniform vest costume underwear sweatpants pants dress""")
@@ -125,6 +125,13 @@ _TEXTS = re.compile(r"(?<!\ba)(?<!\bthe)\s(?:texts?|posts?|e-?mails?)\s+(?:a|an|
                     r"them|about|that|to|back)\b")
 _BY_LETTER = re.compile(r"\b(?:in\s+(?:a|an|the|his|her|their)|over|via|by|through)\s+(?:[\w-]+\s+)?(?:messages?|texts?|"
                         r"messaging|letters?|e-?mails?|notes?|posts?)\b")
+# A SYMBOL IS NO WORD (2026-12-29): a flag, a costume or men in white hoods stand under the headings of the words too. Nobody
+# says them and there is nothing to read. What is written beside one is: a slogan, or the three letters on a sheet of paper.
+_SYMBOL = re.compile(r"\b(?:swastikas?|kkk|(?:confederate|racial|racist|nazi)\s+flags?|"
+                     r"(?:offensive|racist|bigoted|derogatory)\s+costumes?)\b")
+_SLOGAN = re.compile(r"\bwhite\s+(?:power|pride)\b")
+_LETTERS = re.compile(r"\bkkk\b")
+_CAPTIONS = re.compile(r"\b(?:captions|subtitles)\b", re.I)
 _VERB = _SAYS | _SILENT | _set("""is are was were has have can could writes write writing types type typing sends
     send exchange exchanges exchanging fill fills contain contains include includes advertise advertises""")
 _PARTICIPLE = _set("written seen shown drawn")
@@ -231,9 +238,30 @@ def _does(clause):
                for i, w in enumerate(words))
 
 
+def _all_clauses(tag):
+    """Every clause of what was written of a mark. PURE."""
+    return [clause for sentence in re.split(r"(?<=[.!?;])\s+", str(tag.get("description") or ""))
+            for clause in _clauses(sentence.strip(" .!?;"))]
+
+
+def _is_written_there(text):
+    """Are a slogan or the three letters written there, with nobody saying them? PURE."""
+    return bool(_SLOGAN.search(text) and _IS_SHOWN.search(text)
+                or _LETTERS.search(text) and (_ON_A_THING.search(text) or _IS_WRITTEN.search(text)))
+
+
+def _shows_a_symbol(clause):
+    """Is a symbol all that a clause shows, with nobody speaking of it and no words beside it? PURE."""
+    words, text = _tokens(clause), " ".join(_tokens(clause))
+    return (bool(_SYMBOL.search(text)) and not _is_written_there(text)
+            and not set(words) & (_SAYS | _SAYS_OR_THING | _WORDS))
+
+
 def _clause(clause):
     """What one clause says of its word: "seen", "said", both, or neither. PURE."""
     words, text = _tokens(clause), " ".join(_tokens(clause))
+    if _is_written_there(text):
+        return {"seen"}
     kinds = _heads(words)
     names = {k for k, _h in kinds}
     if not _does(clause):                               # "A rude meme.": there it is, and nothing tells how
@@ -308,10 +336,24 @@ def of(tag):
         return (False, True) if kind == "audio" else (True, kind != "audiovisual")
     if tag.get("mapped_to") != "language":
         return (False, False)
-    found = set()
-    for sentence in re.split(r"(?<=[.!?;])\s+", str(tag.get("description") or "")):
-        for clause in _clauses(sentence.strip(" .!?;")):
-            found |= _clause(clause)
+    clauses = _all_clauses(tag)
+    symbols = [c for c in clauses if _shows_a_symbol(c)]
+    found = set().union(*[_clause(c) for c in clauses if c not in symbols] or [()])
+    if symbols and not found and kind == "audiovisual":
+        return (True, False)                            # symbol(): nothing is muted for it, and nothing looked for
     if "seen" not in found:
         return (False, True)
+    if _CAPTIONS.search(str(tag.get("description"))):
+        found.add("said")                               # a film captions talk that is hard to hear or in another language
     return (True, "said" in found or kind != "audiovisual")
+
+
+def symbol(tag):
+    """Is it a symbol that a mark under a word heading is about (a flag, a costume), and nothing that anybody says or that could
+    be read? PURE. It is seen (of), so nothing is muted for it. Nothing is looked for either: who wants it gone has the
+    whole screen black. At every level it starts as left in, for a film rated G shows the flag of its time."""
+    if not isinstance(tag, dict) or tag.get("mapped_to") != "language" or tag.get("type") != "audiovisual" \
+            or tag.get("leaf_id") in TWIN:
+        return False
+    clauses = _all_clauses(tag)
+    return any(map(_shows_a_symbol, clauses)) and not any(_clause(c) for c in clauses if not _shows_a_symbol(c))

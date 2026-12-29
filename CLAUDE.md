@@ -1883,6 +1883,9 @@ nobody says it, and the word itself stayed on the screen, at G too.
 - **Which marks are of that kind** (`written.of`): the leaves 65 to 77, and any mark under a word heading whose
   sentence says that something is written. 2,533 marks on 1,567 lists are only seen, 94 are seen and said; read by
   hand against 668 sentences, no spoken word lost its mute. One that is only seen mutes nothing.
+  Captions and subtitles are the talk of the scene written down: seen and said. **A symbol is no word** (`written.symbol`:
+  a flag, a sign, a costume; 24 marks): it starts as left in at every level (`plan.starts`), and where somebody switches
+  it on the whole screen is black, for there is nothing to read.
 - **It is looked for in the film** (`seen.ensure`, before the scan's cards are put together): four pictures a second
   of the time it is marked for, 1,920 wide and from the film itself, and the describing model is asked whether THAT
   WORD is written there. What it says it read is held against the word here; its yes alone counts for nothing.
