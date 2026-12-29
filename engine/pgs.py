@@ -185,12 +185,6 @@ def cues(data):
     return shown
 
 
-def write_cues(sup_path, out_dir, track):
-    """write_pngs of a .sup file."""
-    with open(sup_path, "rb") as f:
-        return write_pngs(cues(f.read()), out_dir, track)
-
-
 def write_pngs(shown, out_dir, track):
     """Write each cue's bitmaps (what `cues` answers, vobsub.cues too) as PNGs. Returns the manifest
     the OCR worker reads: {"track", "cues": [{"cue", "start_cs", "end_cs", "images": [{"png", "x",

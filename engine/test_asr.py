@@ -504,6 +504,7 @@ while [ $# -gt 0 ]; do
 J
     echo 'whisper_print_progress_callback: progress = 100%%' 1>&2
     if [ -e %(d)s/hang ]; then rm %(d)s/hang; touch %(d)s/begun; exec sleep 30; fi
+    if [ -e %(d)s/wait ]; then while [ ! -e %(d)s/told ]; do sleep 0.02; done; rm %(d)s/told; fi
   fi
   shift
 done
@@ -583,8 +584,15 @@ done
         self.assertEqual(len(words), 2)
 
     def test_it_says_how_far_it_has_got(self):
+        """The stand-in waits after each cut until it was told of: three cuts done before anyone
+        looked (a busy machine) are one step, and rightly so."""
         seen = []
-        self._hear(self._wav(70, quiet=(22, 47)), on_progress=seen.append)
+
+        def told(pct):
+            seen.append(pct)
+            open(self.d + "/told", "w").close()
+        open(self.d + "/wait", "w").close()
+        self._hear(self._wav(70, quiet=(22, 47)), on_progress=told)
         self.assertEqual(seen[-1], 100)
         self.assertEqual(seen, sorted(seen))
         self.assertGreater(len(set(seen)), 2)
@@ -760,6 +768,23 @@ class WindowMemoryTests(unittest.TestCase):
 
     def memory(self):
         return asr.WindowMemory(self.d + "/subs/windows.json", self.wav, self.model, "whisper")
+
+    def test_whispers_own_mark_is_moved_to_the_films_clock_with_the_word(self):
+        """A looped stretch heard again kept marks counted from its own start: "what" at 51.12 s
+        was marked at 1.12 (Pulp Fiction, 2026-12-28)."""
+        for m in (None, self.memory()):
+            for _again in range(2):
+                w = self.hear(m)[0][0]
+                self.assertEqual(w["mark_cs"], 520.0)
+                self.assertGreaterEqual(w["mark_cs"], w["start_cs"])
+
+    def test_a_command_can_be_listened_to_on_either_pipe(self):
+        got = []
+        asr.procs.run_capture = lambda cmd, **k: (got.append(sorted(k)), asr.procs.Result(0, "", ""))[1]
+        asr._listen(["x"])
+        asr._listen(["x"], on_stdout=print)
+        self.assertNotIn("on_stdout", got[0])
+        self.assertIn("on_stdout", got[1])
 
     def test_a_stretch_heard_once_is_not_heard_again(self):
         m = self.memory()

@@ -100,15 +100,30 @@ def build_extract_command(ffmpeg, src, track, out_path):
     begins at the first picture (render.on_picture_clock). Without -copyts a cue is counted from
     whichever stream of the file starts first, which is the sound in some and the picture in
     others (MEASURED 2026-12-28, six kinds of start: this way a cue is right in every one)."""
-    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y", "-copyts", "-i", src,
-           "-map", "0:%d" % int(track["index"])]
-    if track["kind"] == "pgs":
-        cmd += ["-c", "copy", "-f", "sup"]
-    elif track["kind"] == "vobsub":
-        cmd += ["-c", "copy", "-f", "matroska"]
-    else:
-        cmd += ["-c:s", "srt", "-f", "srt"]      # ass/ssa/mov_text/webvtt all convert to SRT
-    return cmd + [out_path]
+    return [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y", "-copyts", "-i", src] \
+        + _to_file(track, out_path)
+
+
+def _to_file(track, out_path):
+    """PURE. The end of an ffmpeg command: this track, into this file."""
+    how = {"pgs": ["-c", "copy", "-f", "sup"], "vobsub": ["-c", "copy", "-f", "matroska"]}.get(
+        track["kind"], ["-c:s", "srt", "-f", "srt"])      # ass/ssa/mov_text/webvtt all convert to SRT
+    return ["-map", "0:%d" % int(track["index"])] + how + [out_path]
+
+
+# Of several tracks whose language nobody wrote down, this much is looked at to tell which are
+# English: a quarter of an hour from the fifteenth minute, in ONE pass over it, at most so many
+# lines of each. A Star Is Born has 25 such tracks of pictures: whole, they were hours of reading.
+SAMPLE_FROM_S, SAMPLE_S, SAMPLE_LINES = 900, 900, 30
+
+
+def build_sample_command(ffmpeg, src, tracks, outs):
+    """PURE. ffmpeg argv writing a stretch of every one of `tracks` to its file in `outs`."""
+    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y",
+           "-ss", str(SAMPLE_FROM_S), "-t", str(SAMPLE_S), "-i", src]
+    for t, out in zip(tracks, outs):
+        cmd += _to_file(t, out)
+    return cmd
 
 
 # ---- sidecar files ------------------------------------------------------------------------------
@@ -584,6 +599,47 @@ def carry_refined(read_only, previous):
 
 # ---- reading a film's subtitles (pass1, while the source is local) --------------------------------
 
+def _pictures(track, path, run, abort):
+    """What a track of pictures shows (pgs.cues's shape), from the file it was copied into."""
+    import pgs
+    import probe
+    import vobsub
+    if track["kind"] == "vobsub":
+        r = run(vobsub.build_packets_command(probe.FFPROBE, path), abort)
+        return vobsub.cues(json.loads(r.stdout))
+    with open(path, "rb") as f:
+        return pgs.cues(f.read())
+
+
+def _worth_reading(named, source, sdir, ffmpeg, ocr, run, abort):
+    """The names of the English ones among [(name, track)] nobody wrote a language down for. If none
+    shows itself English, those that said nothing in the stretch looked at: that is no answer."""
+    import pgs
+    folder = os.path.join(sdir, "sample")
+    os.makedirs(folder, exist_ok=True)
+    outs = [os.path.join(folder, n + FILE_OF[t["kind"]]) for n, t in named]
+    run(build_sample_command(ffmpeg, source, [t for _n, t in named], outs), abort)
+    said, manifests = {}, []
+    for (name, t), out in zip(named, outs):
+        try:
+            if t["kind"] == "text":
+                with open(out, encoding="utf-8", errors="replace") as f:
+                    said[name] = parse_srt(f.read())
+            else:
+                m = pgs.write_pngs(_pictures(t, out, run, abort)[:SAMPLE_LINES], os.path.join(folder, name), name)
+                manifests.append(save_json(os.path.join(folder, name + ".manifest.json"), m))
+        except Exception:  # noqa: BLE001 — not known is not foreign: such a track is read whole
+            continue
+    if manifests and not (abort is not None and abort.is_set()):
+        ok, got = ocr(manifests, os.path.join(folder, "ocr.json"), None, None, abort)
+        if ok:
+            with open(got) as f:
+                for c in json.load(f).get("results") or []:
+                    said.setdefault(c["track"], []).append(c)
+    return [n for n, _t in named if in_english(said.get(n) or [])] \
+        or [n for n, _t in named if not said.get(n)]
+
+
 def read_all(source, streams, work_dir, ffmpeg, ocr, custom_words=None, run=None, abort=None,
              say=None, on_progress=None, picture_start=0):
     """(cues, report). Every usable English subtitle the film has: its embedded tracks (text parsed,
@@ -596,19 +652,26 @@ def read_all(source, streams, work_dir, ffmpeg, ocr, custom_words=None, run=None
     off every one of them."""
     import pgs
     import probe
-    import vobsub
     say = say or (lambda m: None)
     sdir = os.path.join(work_dir, "subs")
     os.makedirs(sdir, exist_ok=True)
     tracks = pick_tracks(streams)
     report = {"tracks": [], "cues": 0, "sidecars": 0}
     cues, manifests = [], []
+    unnamed = [("s%d_%s" % (t["index"], t["role"]), t) for t in tracks if t.get("unnamed") and t["kind"] != "unsupported"]
+    foreign = set()
+    if len(unnamed) > 1:
+        keep = _worth_reading(unnamed, source, sdir, ffmpeg, ocr, run, abort)
+        foreign = {n for n, _t in unnamed} - set(keep)
     for t in tracks:
         name = "s%d_%s" % (t["index"], t["role"])
         entry = dict(t, name=name)
         report["tracks"].append(entry)
         if t["kind"] == "unsupported":
             entry["skipped"] = "codec %s cannot be read" % t["codec"]
+            continue
+        if name in foreign:
+            entry["skipped"] = "not in English"
             continue
         if abort is not None and abort.is_set():
             break
@@ -635,13 +698,7 @@ def read_all(source, streams, work_dir, ffmpeg, ocr, custom_words=None, run=None
             entry["cues"] = len(got)
         else:
             try:
-                if t["kind"] == "vobsub":
-                    r = run(vobsub.build_packets_command(probe.FFPROBE, out), abort)
-                    if getattr(r, "aborted", False):
-                        break
-                    m = pgs.write_pngs(vobsub.cues(json.loads(r.stdout)), os.path.join(sdir, name), name)
-                else:
-                    m = pgs.write_cues(out, os.path.join(sdir, name), name)
+                m = pgs.write_pngs(_pictures(t, out, run, abort), os.path.join(sdir, name), name)
             except Exception as e:  # noqa: BLE001 — one bad track is skipped, never the scan
                 entry["skipped"] = "%s unreadable: %s: %s" % (t["codec"], type(e).__name__, e)
                 continue
@@ -656,7 +713,6 @@ def read_all(source, streams, work_dir, ffmpeg, ocr, custom_words=None, run=None
             with open(got) as f:
                 results = json.load(f).get("results") or []
             roles = {n: r for _m, n, r in manifests}
-            foreign = set()
             for t in report["tracks"]:
                 if t.get("unnamed") and t["name"] in roles \
                         and not in_english([c for c in results if c["track"] == t["name"]]):

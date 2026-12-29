@@ -414,20 +414,81 @@ class ReadAllTests(unittest.TestCase):
         self.assertIn("extraction failed", rep["tracks"][1]["skipped"])
         self.assertEqual(rep["sidecars"], 1)
 
-    def test_a_track_nobody_named_a_language_for_counts_only_in_english(self):
-        said = {"0:3": ["You know what that is?", "I don't have the money with me.", "Go to hell."],
-                "0:4": ["Sai che cosa sono?", "Non ho i soldi con me.", "Va' all'inferno, in the end."]}
+    @staticmethod
+    def _outputs(argv):
+        """[(the track, its file)] an ffmpeg command writes."""
+        at = [i for i, x in enumerate(argv) if x == "-map"] + [len(argv)]
+        return [(argv[i + 1], argv[j - 1]) for i, j in zip(at, at[1:])]
+
+    ENGLISH = ["You know what that is?", "I don't have the money with me.", "Go to hell."]
+    ITALIAN = ["Sai che cosa sono?", "Non ho i soldi con me.", "Va' all'inferno, in the end."]
+
+    def _unnamed(self, said, sample=None):
+        """What read_all makes of tracks with no language, and the ffmpeg commands it took."""
+        asked = []
 
         def run(argv, abort):
-            with open(argv[-1], "w") as f:
-                for k, line in enumerate(said[argv[argv.index("-map") + 1]]):
-                    f.write("%d\n00:00:%02d,000 --> 00:00:%02d,000\n%s\n\n" % (k + 1, 10 * k, 10 * k + 2, line))
+            asked.append(argv)
+            for track, out in self._outputs(argv):
+                lines = (said if sample is None or "-ss" not in argv else sample)[track]
+                with open(out, "w") as f:
+                    for k, line in enumerate(lines):
+                        f.write("%d\n00:00:%02d,000 --> 00:00:%02d,000\n%s\n\n" % (k + 1, 10 * k, 10 * k + 2, line))
             return self._R()
-        streams = [{"index": i, "codec_type": "subtitle", "codec_name": "subrip", "tags": {}} for i in (3, 4)]
+        streams = [{"index": int(k[2:]), "codec_type": "subtitle", "codec_name": "subrip", "tags": {}}
+                   for k in sorted(said)]
         cues, rep = st.read_all("/film.mkv", streams, self.d, "ffmpeg", ocr=None, run=run)
-        self.assertEqual([c["text"] for c in cues], said["0:3"])
-        self.assertEqual([t.get("skipped") for t in rep["tracks"]], [None, "not in English"])
-        self.assertEqual(rep["cues"], 3)
+        self.assertEqual(rep["cues"], len(cues))
+        return cues, rep, [[t for t, _o in self._outputs(argv)] for argv in asked]
+
+    def test_a_track_nobody_named_a_language_for_counts_only_in_english(self):
+        cues, rep, _asked = self._unnamed({"0:4": self.ITALIAN})
+        self.assertEqual((cues, rep["tracks"][0]["skipped"]), ([], "not in English"))
+        cues, rep, asked = self._unnamed({"0:3": self.ENGLISH})
+        self.assertEqual(([c["text"] for c in cues], rep["tracks"][0].get("skipped")), (self.ENGLISH, None))
+        self.assertEqual(asked, [["0:3"]])
+
+    def test_of_many_unnamed_tracks_only_the_english_are_read_whole(self):
+        """A Star Is Born has 25 of them, in a file of 30 GB: a stretch of all, in one pass, tells."""
+        cues, rep, asked = self._unnamed({"0:3": self.ENGLISH, "0:4": self.ITALIAN, "0:5": self.ITALIAN})
+        self.assertEqual([c["text"] for c in cues], self.ENGLISH)
+        self.assertEqual([t.get("skipped") for t in rep["tracks"]], [None] + ["not in English"] * 2)
+        self.assertEqual(asked, [["0:3", "0:4", "0:5"], ["0:3"]])
+
+    def test_a_stretch_that_says_nothing_is_no_answer(self):
+        cues, _rep, asked = self._unnamed({"0:3": self.ENGLISH, "0:4": self.ITALIAN}, {"0:3": [], "0:4": []})
+        self.assertEqual([c["text"] for c in cues], self.ENGLISH)
+        self.assertEqual(asked, [["0:3", "0:4"], ["0:3"], ["0:4"]])
+
+    def test_of_many_unnamed_picture_tracks_a_few_lines_each_are_looked_at(self):
+        import test_vobsub as tv
+        streams = [{"index": i, "codec_type": "subtitle", "codec_name": "dvd_subtitle", "tags": {}}
+                   for i in (2, 3, 4)]
+        looked = []
+
+        def run(argv, abort):
+            r = self._R()
+            if "-show_data" in argv:
+                r.stdout = json.dumps(tv.doc(*[(10.0 * k, tv.spu(tv.TOP, tv.BOTTOM)) for k in range(1, 100)]))
+            for _t, out in self._outputs(argv):
+                open(out, "wb").close()
+            return r
+
+        def ocr(manifests, out, custom, cb, abort):
+            res = []
+            for p in manifests:
+                with open(p) as f:
+                    m = json.load(f)
+                looked.append((m["track"], len(m["cues"])))
+                text = self.ENGLISH[0] if m["track"].startswith("s3") else self.ITALIAN[0]
+                res += [dict(c, track=m["track"], text=text, confidence=1.0) for c in m["cues"]]
+            with open(out, "w") as f:
+                json.dump({"results": res}, f)
+            return True, out
+        cues, rep = st.read_all("/film.mkv", streams, self.d, "ffmpeg", ocr=ocr, run=run)
+        self.assertEqual(looked, [("s2_full", 30), ("s3_full", 30), ("s4_full", 30), ("s3_full", 99)])
+        self.assertEqual((len(cues), {c["track"] for c in cues}), (99, {"s3_full"}))
+        self.assertEqual([t.get("skipped") for t in rep["tracks"]], ["not in English", None, "not in English"])
 
     def test_dvd_subtitles_go_through_the_reader(self):
         import test_vobsub as tv
@@ -575,10 +636,7 @@ class ReaderTests(unittest.TestCase):
 
         def ocr(manifests, out, custom, cb, abort):
             return False, "no subtitle reader (tesseract): Tesseract's library is not on this machine"
-        import pgs
-        from unittest import mock
-        with mock.patch.object(pgs, "write_cues", return_value={"track": "s6_full", "cues": []}):
-            cues, report = st.read_all("film.mkv", self.STREAMS, tmp, "ffmpeg", ocr, run=run)
+        cues, report = st.read_all("film.mkv", self.STREAMS, tmp, "ffmpeg", ocr, run=run)
         self.assertEqual(cues, [])
         self.assertFalse(st.was_read(report))
         self.assertIn("not on this machine", st.summary(report, len(cues)))

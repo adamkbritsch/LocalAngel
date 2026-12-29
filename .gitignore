@@ -29,6 +29,9 @@ worker/describer/*.safetensors
 # small files beside it ARE in git.
 worker/separator/*.safetensors
 
+# The word aligner's weights (worker/aligner, 378 MB), the same way (worker/lib/fetch_aligner.py).
+worker/aligner/*.safetensors
+
 # The film-sound splitter's weights (worker/splitter, 447 MB), the same way
 # (worker/lib/fetch_splitter.py).
 worker/splitter/*.ckpt

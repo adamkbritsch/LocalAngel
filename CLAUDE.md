@@ -1113,6 +1113,25 @@ tail (0.6 s, never into the next word), and starts at the word before it but at 
   alone 13, with 4 s and the loudness evened 17, the voice alone 16 (3 of them new), 10 s 13.
   A film heard in cuts has most of them already: the second listen then adds 2.
 
+**Where exactly a listed word lies is measured in the sound** (`engine/wordplace.py`, 2026-12-29):
+`worker/lib/run_align.py` is told what whisper heard round each listed word and finds the edges of
+every word in it (wav2vec2-base-960h, Apache 2.0, 378 MB, fetched by `worker/lib/fetch_aligner.py`,
+held in `worker/aligner/MODEL.json`; 10 to 30 s a film). Such a word carries `placed` and its mute is its
+edges plus 0.20 s before and 0.25 s after (`asr.PLACED_BEFORE_CS`, `PLACED_AFTER_CS`), at most 0.06 s of a
+word left out where the sound alone can say. It is believed only where it is sure and whisper's own mark
+agrees; every other word keeps whisper's time, and with no weights on a machine all of them do.
+- MEASURED on whole films, shipped edition -> now, word mutes: Pulp Fiction (PG) 561 -> 422 s, Drive
+  (G) 64 -> 53 s; whole stretches 438 -> 376 s and 8 -> 8 s. 349 of Pulp Fiction's 504 listed words are
+  placed, 38 of Drive's 55.
+- The words beside a listed one get `exact_cs`, their measured edges, for whoever puts a clean word
+  in between; their own `start_cs` and `end_cs` stay whisper's. `wordplace.times` measures every
+  word and letter of a finished take.
+- It never FINDS words: told to look for one nobody heard, it found 41% at 1% false.
+- **To check a film, listen to its MUTED sound from start to end** and look at every listed word
+  heard. Whisper guesses a muted word from its sentence ("shut the ... up"), so one heard inside a
+  mute is a leak only if the word's own place in the ORIGINAL lies outside it. Done so on
+  2026-12-29: words left audible, shipped edition -> now: Pulp Fiction 22 -> 0, Drive 2 -> 0.
+
 **A word the list does not know is never muted, never listened for again, and the tag VidAngel has
 for it silences its whole slot** (`lexicon.DEFAULT_ENTRIES`, extended 2026-12-28: 74 spellings, found
 by asking the list about words instead of waiting for a film to say them). Pulp Fiction had three
@@ -1143,7 +1162,8 @@ for, in `asr.words_from_tokens`, so everything downstream gets "fuck".
 **Which subtitles a film has, over all 806 films** (headers read 2026-12-29): 30 have their English ones
 only as DVD pictures (VobSub), which nothing could read until then (`engine/vobsub.py` makes them the
 same pictures `pgs.py` does, for the same reader); 11 more had a track that was passed over, because
-nobody wrote its language down (kept when its words are English, `subtitles.in_english`) or because it
+nobody wrote its language down (kept when its words are English, `subtitles.in_english`; of several,
+a quarter of an hour of all of them in one pass tells which: A Star Is Born has 25) or because it
 carries the "forced" mark though every line is in it. 49 have none in the file. A sound track
 called "Audio Description" is never the film's sound (`probe.pick_english_audio`; The Red Turtle).
 

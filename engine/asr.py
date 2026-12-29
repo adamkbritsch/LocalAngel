@@ -38,6 +38,10 @@ PAD_AFTER_CS = 12                  # 120 ms
 # rather than as speech. 2.5 s is generous — it covers a shouted, drawn-out "Nooooo" — and is two
 # orders of magnitude below what DTW actually produced on a real film.
 MAX_WORD_CS = 250
+# Round a word whose edges were measured in the sound (`placed`, wordplace.py), which are its edges
+# to about 0.05 s and not whisper's guess: the margin that was measured with them.
+PLACED_BEFORE_CS = 20
+PLACED_AFTER_CS = 25
 
 # Where a word is, around whisper's mark for the end of its last letter (words_from_tokens).
 # MEASURED 2026-12-28 on the 50 words of two films that stand alone in quiet: the mark sits 0.1 s
@@ -353,6 +357,9 @@ def mute_span_cs(word, pad_before=PAD_BEFORE_CS, pad_after=PAD_AFTER_CS, cap=MAX
     if word.get("within"):
         lo, hi = word["within"]
         return (max(0.0, float(lo)), float(hi))
+    if word.get("placed"):
+        return (max(0.0, float(word["start_cs"]) - PLACED_BEFORE_CS),
+                float(word["end_cs"]) + PLACED_AFTER_CS)
     start = float(word["start_cs"])
     end = float(word["end_cs"])
     if cap and end - start > cap:
@@ -369,7 +376,7 @@ def over_long_words(words, cap=MAX_WORD_CS):
             if float(w.get("end_cs") or 0) - float(w.get("start_cs") or 0) > cap]
 
 
-def _listen(cmd, timeout=None, abort=None, on_line=None):
+def _listen(cmd, timeout=None, abort=None, on_line=None, on_stdout=None):
     """Run one whisper command to its end: a procs.Result, or raises as run_capture does.
 
     ENDED FOR A LOCAL AI SESSION, AND RUN AGAIN AFTER IT (2026-12-28, promised to the Ally's
@@ -378,6 +385,7 @@ def _listen(cmd, timeout=None, abort=None, on_line=None):
     ended run is kept (whisper.cpp writes its answer once, at the end), so it starts over.
     card.take is asked for the wait alone: on the Ally whisper runs on the handheld's own chip,
     not on the card the lock is for. `cmd` may be a function that says what is left to run."""
+    more = {"on_stdout": on_stdout} if on_stdout is not None else {}
     while True:
         hold, why = card.take(0, abort=abort, patience=0, free=lambda: None)
         if hold is not None:
@@ -385,7 +393,7 @@ def _listen(cmd, timeout=None, abort=None, on_line=None):
         elif why == cancel.REASON:
             return procs.Result(None, "", "", aborted=True)
         r = procs.run_capture(cmd() if callable(cmd) else cmd, timeout=timeout, abort=abort,
-                              on_line=on_line, card=True)
+                              on_line=on_line, card=True, **more)
         if not r.gave_way:
             return r
 
@@ -856,6 +864,8 @@ def transcribe_window(wav, start_cs, end_cs, work_prefix, prompt=None, model=DEF
     for w in words:
         w["start_cs"] = float(w["start_cs"]) + offset
         w["end_cs"] = float(w["end_cs"]) + offset
+        if w.get("mark_cs") is not None:
+            w["mark_cs"] = float(w["mark_cs"]) + offset
     return words, "%d word(s)%s%s" % (len(words),
                                       ("; dropped %d looped" % dropped) if dropped else "",
                                       "; remembered from an earlier listen" if kept is not None else "")

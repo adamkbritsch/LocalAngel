@@ -25,7 +25,7 @@ def _tesseract():
 
 
 def _bitmap(text, path):
-    """A subtitle bitmap the way engine/pgs.write_cues leaves one: mid-grey text with a paler
+    """A subtitle bitmap the way engine/pgs.write_pngs leaves one: mid-grey text with a paler
     outline on white, cropped to the ink."""
     from PIL import Image, ImageDraw, ImageFont
     font = next((ImageFont.truetype(f, 44) for f in FONTS if os.path.exists(f)), None)

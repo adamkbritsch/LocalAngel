@@ -819,6 +819,17 @@ class LanguageJoinTests(unittest.TestCase):
         for said in ([("jerk", 2.0)], [("jerk", 1.0), ("off", 4.5)]):
             self.assertTrue(self._marked(said, self.SEXUAL, leaf=150)[0][0]["vidangel"].get("slot"))
 
+    def test_exact_edges_stay_exact(self):
+        """The aligner's own edges and their narrower margins (asr.PLACED_BEFORE_CS)."""
+        _j, rows, unheard, words = self._slot([("jerk", 2.0), ("off", 2.4)], self.SEXUAL, leaf=150)
+        for w in words:
+            w["placed"] = True
+        (w,) = vidalign.named(rows, unheard, words)[unheard[0]]
+        self.assertEqual((w["placed"], w["start_cs"], w["end_cs"]),
+                         (True, words[0]["start_cs"], words[1]["end_cs"]))
+        words[1].pop("placed")
+        self.assertNotIn("placed", vidalign.named(rows, unheard, words)[unheard[0]][0])
+
     def test_only_a_marked_word_that_starts_in_the_slot_counts(self):
         for at in (-3.0, 9.0):
             self.assertTrue(self._marked([("slopes", at)], self.SLUR)[0][0]["vidangel"].get("slot"))

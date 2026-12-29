@@ -47,6 +47,7 @@ import timing
 import tracks
 import versions
 import vidalign
+import wordplace
 import worker
 
 SCRATCH = os.path.expanduser("~/expurgate-scratch")
@@ -413,6 +414,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         if subtitles.was_read(sub_report):
             resume.done(out_dir, fp, "subtitles", params_s)
     language = {"words": None, "xref": None, "repair": None}
+    placed = None
     # WITH THE FILTERS CHOSEN UP FRONT, EVERY LISTED WORD IS CARDED (plan.card_tier): the choices
     # say which are muted, and a word the film's tier keeps can only be switched on if a card
     # exists for it. `tier` itself is still the film's tier: it is what an unswitched filter
@@ -429,6 +431,16 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             on_region=lambda d, t: progress.progress("subtitles", d, t, "looped stretches re-heard"))
         if cancel.stopped(abort):
             return _cancelled()
+        # Before anything is measured against them: the listed words get their own edges, found in
+        # the sound, where that is sure (wordplace.py). Seconds of work for a whole film.
+        placed = wordplace.place(
+            words, lx, wav, os.path.join(out_dir, "subs", "place"), abort=abort,
+            on_progress=lambda d, t: progress.progress("subtitles", d, t,
+                                                       "lines searched for where a word is said"))
+        if cancel.stopped(abort):
+            return _cancelled()
+        _say("words placed: %d of %d listed words%s"
+             % (placed["placed"], placed["asked"], " (%s)" % placed["why"] if placed["why"] else ""))
         xref = subtitles.cross_reference(words, cues, lx, lexicon, lang_tier)
         if xref["read_only"]:
             subtitles.refine(xref["read_only"], wav, os.path.join(out_dir, "subs", "refine"), lx,
@@ -469,7 +481,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     report["stages"]["subtitles"] = {"load_start": _load0, "load_end": batch.load_average(),
                                      "seconds": round(time.time() - t0, 1), "cues": len(cues),
                                      "tracks": sub_report.get("tracks"), "lexicon": lwhy,
-                                     "repair": language["repair"], "xref": st}
+                                     "repair": language["repair"], "placed": placed, "xref": st}
     _say("subtitles: %d cue(s) from %d track(s); loops re-heard %s; heard-and-read %s, read-not-heard %s"
          % (len(cues), len(sub_report.get("tracks") or []),
             (language["repair"] or {}).get("reheard", 0), st.get("corroborated", 0), st.get("read_only", 0)))

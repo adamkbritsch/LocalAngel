@@ -107,10 +107,8 @@ class WriteTests(unittest.TestCase):
         shutil.rmtree(self.d, ignore_errors=True)
 
     def test_the_manifest_lists_each_cue_with_its_png(self):
-        sup = os.path.join(self.d, "t.sup")
-        with open(sup, "wb") as f:
-            f.write(CueTests()._one_cue([ods(1, 4, 2, RLE)]))
-        m = pgs.write_cues(sup, os.path.join(self.d, "png"), "s6_full")
+        shown = pgs.cues(CueTests()._one_cue([ods(1, 4, 2, RLE)]))
+        m = pgs.write_pngs(shown, os.path.join(self.d, "png"), "s6_full")
         self.assertEqual(m["track"], "s6_full")
         img = m["cues"][0]["images"][0]
         with open(img["png"], "rb") as f:

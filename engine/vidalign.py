@@ -727,9 +727,11 @@ def _spoken(first, last):
     """PURE. One word dict for the words from `first` to `last`, or None when its timing is no
     word's (the start of one that long would be cut off, asr.mute_span_cs)."""
     if first is not last:
+        exact = first.get("placed") and last.get("placed")
         first = dict(first, text="%s %s" % (first.get("text"), last.get("text")),
                      end_cs=last["end_cs"], mark_cs=last.get("mark_cs"))
-        first.pop("placed", None)
+        if not exact:
+            first.pop("placed", None)
     long = float(first["end_cs"]) - float(first["start_cs"]) > REHEAR_WORD_MAX_CS
     return None if long else first
 

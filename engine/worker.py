@@ -21,6 +21,7 @@ RUN_CAPTION = os.path.expanduser("~/discretion/worker/lib/run_caption.py")
 RUN_DESCRIBE = os.path.expanduser("~/discretion/worker/lib/run_describe.py")
 RUN_FILL = os.path.expanduser("~/discretion/worker/lib/run_fill.py")
 RUN_VOICE = os.path.expanduser("~/discretion/worker/lib/run_voice.py")
+RUN_ALIGN = os.path.expanduser("~/discretion/worker/lib/run_align.py")
 
 _PROGRESS = re.compile(r"^PROGRESS (\d+)/(\d+)")
 _DETECTIONS = re.compile(r"^DETECTIONS (.+)$")
@@ -266,7 +267,7 @@ def run_faces(frames_dir, cast_json, model, out_json, only=None, on_progress=Non
 
 def build_ocr_command(manifests, out_json, custom_words=None, python=WORKER_PY, script=RUN_OCR):
     """PURE. The subtitle OCR worker (worker/lib/run_ocr.py): text recognition over the PNGs
-    engine/pgs.write_cues wrote, one manifest per track. The worker picks its own reader: Apple's
+    engine/pgs.write_pngs wrote, one manifest per track. The worker picks its own reader: Apple's
     Vision on a Mac, Tesseract on Linux."""
     cmd = [python, script, "--out", out_json]
     for m in manifests:
@@ -464,6 +465,12 @@ def run_fill(spec_json, out_json, on_progress=None, timeout=FILL_TIMEOUT, abort=
             return False, procs.GAVE_WAY
         return False, last_err or tail[:200] or "fill worker exited %s" % p.returncode
     return True, produced
+
+
+def build_align_command(spec_json, out_json, python=WORKER_PY, script=RUN_ALIGN):
+    """PURE. The word aligner (worker/lib/run_align.py): where in a line's sound each of its known
+    words is said (engine/wordplace.py, which also runs it)."""
+    return [python, script, "--spec", spec_json, "--out", out_json]
 
 
 def build_voice_command(spec_json, out_json, python=WORKER_PY, script=RUN_VOICE):

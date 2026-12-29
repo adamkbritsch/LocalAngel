@@ -3,7 +3,7 @@
 Same seam as run_embed.py — files on disk plus line markers on stdout.
 Markers: PROGRESS <done>/<total>, OCR <path>, READER <name>, ERR <reason>.
 
-Input: one or more manifests written by engine/pgs.write_cues ({"track", "cues": [{"cue", "start_cs",
+Input: one or more manifests written by engine/pgs.write_pngs ({"track", "cues": [{"cue", "start_cs",
 "end_cs", "images": [{"png", ...}]}]}). Output (--out): {"schema", "reader", "revision", "results":
 [{"track", "cue", "start_cs", "end_cs", "text", "confidence"}], "failures": [...], "seconds"}. Lines
 of one cue are joined top to bottom with a newline; a cue with several bitmaps is read bitmap by
@@ -157,7 +157,7 @@ def load_tesseract(path=None):
 class TesseractReader(object):
     """Tesseract's LSTM reader through its own library.
 
-    WHAT A SUBTITLE BITMAP NEEDS FIRST (`prepare`). pgs.write_cues writes mid-grey text with a
+    WHAT A SUBTITLE BITMAP NEEDS FIRST (`prepare`). pgs.write_pngs writes mid-grey text with a
     paler outline, cropped to the ink. Tesseract wants ink that is black, an edge it can find
     and white around it, so the picture is stretched to full contrast and given a white border.
     """
