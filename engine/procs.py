@@ -45,7 +45,8 @@ _FROZEN = [False]
 
 # WHAT A PAUSED CHILD KEEPS (2026-12-28). A stopped process holds every byte it held, and the
 # graphics card's memory is what the AI session is paused FOR: the describing model's 9 GB of the
-# Ally's 16 kept a session from loading at all. A child that uses the card (watchdog(card=True))
+# Ally's 16 kept a session from loading at all, and whisper's 1.9 GB of its 15 stopped the chat's
+# model mid-answer. A child that holds a model (watchdog(card=True), run_capture(card=True))
 # is ENDED by the pause. Its caller sees GAVE_WAY and asks again, for what is left, once the
 # session is over (card.take waits for that).
 GAVE_WAY = "gave the graphics card to a local AI session"
@@ -139,13 +140,15 @@ def unfreeze():
 
 
 class Result(object):
-    """What `run_capture` returns. Shaped like subprocess.CompletedProcess plus `aborted`."""
+    """What `run_capture` returns. Shaped like subprocess.CompletedProcess plus `aborted`, and
+    `gave_way` when a pause ended the child before it had finished (GAVE_WAY)."""
 
-    def __init__(self, returncode, stdout, stderr, aborted=False):
+    def __init__(self, returncode, stdout, stderr, aborted=False, gave_way=False):
         self.returncode = returncode
         self.stdout = stdout
         self.stderr = stderr
         self.aborted = aborted
+        self.gave_way = gave_way
 
 
 def terminate(p, grace=GRACE_SECONDS):
@@ -215,8 +218,11 @@ class _Lines(object):
 
 
 def run_capture(cmd, timeout=None, abort=None, poll=POLL_SECONDS, grace=GRACE_SECONDS,
-                on_line=None, on_stdout=None):
+                on_line=None, on_stdout=None, card=False):
     """subprocess.run(capture_output=True, text=True), but it watches `abort` while it waits.
+
+    `card`: it holds a model in memory a local AI session needs, so a pause ends it instead of
+    stopping it, and the Result says `gave_way`: ask again once the session is over.
 
     Raises subprocess.TimeoutExpired on timeout, exactly as subprocess.run does, so callers that
     catch SubprocessError keep working unchanged. On abort it returns a Result with aborted=True
@@ -234,6 +240,7 @@ def run_capture(cmd, timeout=None, abort=None, poll=POLL_SECONDS, grace=GRACE_SE
                              bufsize=1 if listening else -1)
     except (OSError, ValueError) as e:
         raise subprocess.SubprocessError("could not start %r: %s" % (cmd[:1], e))
+    p.on_card = bool(card)
     _register(p)
     lines = _Lines(p, on_line, on_stdout) if listening else None
     communicate = (lambda timeout=None: lines.communicate(p, timeout)) if lines else p.communicate
@@ -243,7 +250,8 @@ def run_capture(cmd, timeout=None, abort=None, poll=POLL_SECONDS, grace=GRACE_SE
         while True:
             try:
                 out, err = communicate(timeout=poll)
-                return Result(p.returncode, out or "", err or "", aborted=False)
+                return Result(p.returncode, out or "", err or "", aborted=False,
+                              gave_way=gave_way(p) and p.returncode != 0)
             except subprocess.TimeoutExpired:
                 now = time.monotonic()
                 if deadline is not None and _FROZEN[0]:

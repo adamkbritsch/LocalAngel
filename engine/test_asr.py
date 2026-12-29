@@ -2,6 +2,20 @@
 import unittest
 
 import asr
+import card
+
+
+_TAKE = card.take
+
+
+def setUpModule():
+    """No test here asks the machine it runs on whether a session is up: the deploy runs this
+    file on the Ally, where it would wait for a real one."""
+    card.take = lambda *_a, **_k: (card.Hold(), "")
+
+
+def tearDownModule():
+    card.take = _TAKE
 
 
 def tok(text, dtw, f=None, t=None, p=0.9):
@@ -244,6 +258,103 @@ class LoopRepairTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("-mc") + 1], "0")
         self.assertIn("-nfa", argv)
 
+
+class SessionTests(unittest.TestCase):
+    """whisper is ENDED when a local AI session starts and run again after it (promised to the
+    Ally's chat 2026-12-28: a frozen whisper kept 1.9 GB and the chat's model stopped
+    mid-answer). The fake below is a real process, so the pause really ends something."""
+
+    def setUp(self):
+        import os, shutil, tempfile, wave
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.wav, self.model = self.d + "/a.wav", self.d + "/m.bin"
+        open(self.model, "w").close()
+        with wave.open(self.wav, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(b"\x00\x00" * 16000 * 10)
+        # The first run says it has begun and hangs; every later one answers.
+        self.whisper = self.d + "/whisper"
+        with open(self.whisper, "w") as f:
+            f.write("""#!/bin/sh
+while [ $# -gt 0 ]; do [ "$1" = -of ] && out="$2"; shift; done
+echo run >> %s/runs
+[ $(wc -l < %s/runs) -gt 1 ] || { touch %s/begun; exec sleep 30; }
+cat > "$out.json" <<'J'
+{"transcription": [{"text": "hello", "offsets": {"from": 0, "to": 800}, "tokens": [
+ {"text": " hello", "t_dtw": 20, "p": 0.9, "offsets": {"from": 0, "to": 800}}]}]}
+J
+""" % (self.d, self.d, self.d))
+        os.chmod(self.whisper, 0o755)
+        # card.take without the real card: it waits while the engine is paused, like the real one.
+        self.asked = []
+        real = _TAKE
+        self.addCleanup(setattr, card, "take", card.take)
+
+        def take(need, **k):
+            self.asked.append(need)
+            return real(need, **dict(k, say=lambda _t: None, sleep=lambda _s: self.unpause(),
+                                     in_session=lambda: False, lock=card.Hold,
+                                     setting=lambda: True))
+        card.take = take
+        self.addCleanup(asr.procs.unfreeze)
+
+    def unpause(self):
+        self.paused_for = getattr(self, "paused_for", 0) + 1
+        if self.paused_for >= 3:
+            asr.procs.unfreeze()
+
+    def runs(self):
+        with open(self.d + "/runs") as f:
+            return len(f.readlines())
+
+    def pause_once_it_has_begun(self):
+        import os, threading, time
+
+        def go():
+            until = time.monotonic() + 10
+            while not os.path.exists(self.d + "/begun") and time.monotonic() < until:
+                time.sleep(0.02)
+            asr.procs.freeze()
+        t = threading.Thread(target=go)
+        t.start()
+        self.addCleanup(t.join)
+
+    def test_a_transcription_ended_by_a_session_is_run_again_after_it(self):
+        self.pause_once_it_has_begun()
+        words, why = asr.transcribe(self.wav, self.d + "/out", model=self.model,
+                                    whisper=self.whisper, timeout=20)
+        self.assertEqual([w["text"] for w in words or []], ["hello"], why)
+        self.assertEqual(self.runs(), 2)
+        self.assertGreaterEqual(self.paused_for, 3, "it did not wait for the session to end")
+
+    def test_so_is_a_stretch_heard_on_its_own(self):
+        self.pause_once_it_has_begun()
+        words, why = asr.transcribe_window(self.wav, 100, 300, self.d + "/w", model=self.model,
+                                           whisper=self.whisper, timeout=20)
+        self.assertEqual([w["text"] for w in words or []], ["hello"], why)
+        self.assertEqual(self.runs(), 2)
+
+    def test_whisper_is_not_started_into_a_session(self):
+        asr.procs.freeze()
+        open(self.d + "/runs", "w").write("run\n")
+        words, _why = asr.transcribe_window(self.wav, 100, 300, self.d + "/w", model=self.model,
+                                            whisper=self.whisper, timeout=20)
+        self.assertEqual([w["text"] for w in words or []], ["hello"])
+        self.assertEqual(self.runs(), 2, "it was started while the session was on")
+
+    def test_a_film_taken_off_the_queue_while_it_waits_is_cancelled(self):
+        import threading
+        gone = threading.Event()
+        gone.set()
+        asr.procs.freeze()
+        self.assertEqual(asr.transcribe(self.wav, self.d + "/out", model=self.model,
+                                        whisper=self.whisper, abort=gone),
+                         (None, asr.cancel.REASON))
+
+
 class WindowMemoryTests(unittest.TestCase):
     """A stretch of a film's sound heard once is not heard again (2026-12-28). MEASURED on the
     Ally: every Start of a film already scanned heard the same 15 looped stretches and the
@@ -275,10 +386,7 @@ class WindowMemoryTests(unittest.TestCase):
                                               "offsets": {"from": 0, "to": 800}}]}]}
         with open(cmd[cmd.index("-of") + 1] + ".json", "w") as f:
             json.dump(doc, f)
-
-        class R(object):
-            aborted, returncode, stdout, stderr = False, 0, "", ""
-        return R()
+        return asr.procs.Result(0, "", "")
 
     def hear(self, memory, a=500, b=900, **k):
         return asr.transcribe_window(self.wav, a, b, self.d + "/w", model=self.model,
@@ -338,10 +446,7 @@ class WindowMemoryTests(unittest.TestCase):
 
         def fails(cmd, timeout=None, abort=None, **_k):
             self.runs.append(cmd)
-
-            class R(object):
-                aborted, returncode, stdout, stderr = False, 1, "", ""
-            return R()
+            return asr.procs.Result(1, "", "")
         asr.procs.run_capture = fails
         self.assertEqual(self.hear(m)[0], None)
         asr.procs.run_capture = self.fake_run

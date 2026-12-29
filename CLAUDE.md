@@ -828,6 +828,12 @@ waiting for.
 - **A child on the card is ENDED by the pause, not stopped** (`procs.watchdog(card=True)`,
   `procs.GAVE_WAY`): the describing worker and the fill's. Everything else still freezes and
   carries on where it stood. A new worker that uses the card is started the same way.
+- **whisper is ended too, and run again after the session** (`asr._listen`,
+  `procs.run_capture(card=True)`; promised to the Ally's chat 2026-12-28). It runs on the
+  handheld's own chip, not on the card, but in the same 15 GB the chat's model answers from:
+  frozen it still held 1.9 GB and the chat stopped mid-answer. whisper.cpp writes its answer
+  once, at the end, so an ended listen starts over. It asks `card.take` for the wait alone and
+  gives the lock straight back.
 - **The card is taken before it is used** (`card.take`): the Ally's shared background lock
   (`~/.local/state/ally-bg.lock`; the AI's start waits on it for 30 s, Visionary's worker and
   the karaoke worker hold it for each piece of work) and enough free memory for the model

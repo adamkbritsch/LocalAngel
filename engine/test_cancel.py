@@ -193,6 +193,45 @@ class ProcsTests(unittest.TestCase):
             for stop in stops:
                 stop()
 
+    def _captured(self, script, **kw):
+        """run_capture on a thread, so the pause can land while it waits: (thread, results)."""
+        got = []
+        t = threading.Thread(target=lambda: got.append(
+            procs.run_capture([sys.executable, "-c", script], **kw)))
+        t.start()
+        until = time.monotonic() + 5
+        while not procs._LIVE and time.monotonic() < until:
+            time.sleep(0.01)
+        return t, got
+
+    def test_a_pause_ends_a_captured_child_that_holds_the_cards_memory(self):
+        """whisper is started through run_capture, and frozen it kept 1.9 GB of the 15 the
+        Ally's chat model needs (its answers stopped halfway, 2026-12-28). Listened to or not,
+        it is ended, and the caller is told why it has no answer."""
+        for kw in ({}, {"on_line": lambda line: None}):
+            t, got = self._captured("import time; time.sleep(30)", card=True, **kw)
+            try:
+                self.assertEqual(procs.freeze(), 1)
+                t.join(10)
+                self.assertFalse(t.is_alive(), "still waiting for a child that was only stopped")
+                self.assertTrue(got[0].gave_way)
+                self.assertFalse(got[0].aborted)
+            finally:
+                procs.unfreeze()
+                t.join(10)
+
+    def test_a_captured_child_that_does_not_use_the_card_is_only_stopped(self):
+        t, got = self._captured("import time; time.sleep(0.6); print('whole')")
+        try:
+            self.assertEqual(procs.freeze(), 1)
+            t.join(1.5)
+            self.assertTrue(t.is_alive(), "it should be standing still")
+        finally:
+            procs.unfreeze()
+            t.join(10)
+        self.assertEqual((got[0].returncode, got[0].stdout.strip(), got[0].gave_way),
+                         (0, "whole", False))
+
     def test_the_watchdog_is_free_when_there_is_nothing_to_watch(self):
         p = subprocess.Popen(["/bin/sh", "-c", "exit 0"])
         before = threading.active_count()

@@ -18,6 +18,7 @@ import re
 import subprocess
 
 import cancel
+import card
 import procs
 import timing
 import versions
@@ -295,6 +296,26 @@ def over_long_words(words, cap=MAX_WORD_CS):
             if float(w.get("end_cs") or 0) - float(w.get("start_cs") or 0) > cap]
 
 
+def _listen(cmd, timeout=None, abort=None, on_line=None):
+    """Run one whisper command to its end: a procs.Result, or raises as run_capture does.
+
+    ENDED FOR A LOCAL AI SESSION, AND RUN AGAIN AFTER IT (2026-12-28, promised to the Ally's
+    chat). whisper keeps the speech model in the same 15 GB the chat's model answers from:
+    frozen by the pause it still held 1.9 GB, and the chat stopped mid-answer. Nothing of an
+    ended run is kept (whisper.cpp writes its answer once, at the end), so it starts over.
+    card.take is asked for the wait alone: on the Ally whisper runs on the handheld's own chip,
+    not on the card the lock is for."""
+    while True:
+        hold, why = card.take(0, abort=abort, patience=0, free=lambda: None)
+        if hold is not None:
+            hold.release()
+        elif why == cancel.REASON:
+            return procs.Result(None, "", "", aborted=True)
+        r = procs.run_capture(cmd, timeout=timeout, abort=abort, on_line=on_line, card=True)
+        if not r.gave_way:
+            return r
+
+
 def transcribe(wav, out_prefix, model=DEFAULT_MODEL, whisper=WHISPER,
                language="en", threads=None, timeout=None, abort=None, on_progress=None):
     """Run whisper.cpp. Returns (words, reason); words is None on failure.
@@ -318,7 +339,7 @@ def transcribe(wav, out_prefix, model=DEFAULT_MODEL, whisper=WHISPER,
             if pct is not None:
                 on_progress(pct)
     try:
-        r = procs.run_capture(cmd, timeout=timeout, abort=abort, on_line=heard)
+        r = _listen(cmd, timeout=timeout, abort=abort, on_line=heard)
     except (subprocess.SubprocessError, OSError) as e:
         return None, "whisper failed to start: %s" % e
     if r.aborted:
@@ -575,7 +596,7 @@ def transcribe_window(wav, start_cs, end_cs, work_prefix, prompt=None, model=DEF
         cmd = build_transcribe_command(whisper, model, cut, work_prefix, prompt=prompt,
                                        max_context=max_context)
         try:
-            r = procs.run_capture(cmd, timeout=timeout, abort=abort)
+            r = _listen(cmd, timeout=timeout, abort=abort)
         except (subprocess.SubprocessError, OSError) as e:
             return None, "whisper failed to start: %s" % e
         if r.aborted:
