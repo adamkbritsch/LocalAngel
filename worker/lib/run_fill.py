@@ -48,6 +48,7 @@ that file holds, in order), "spans": [{"lo", "hi", "kind", "on", "replaced"}], "
 "offset", "filled", "why"}], a row for each piece of new sound (PIECE_S of it at most). A kind
 is "sex", "violent", "sex+violent" or "other" (the last two: its people and what is violent go). Of a scene that plays today "back" is where it has the
 film's own sound, to the sample: all of it but what was changed. "holes" stay silent in either.
+A span of kind "line" is no scene: it is where a line is said again, and its voices go (scenebed.lift).
 """
 
 import argparse
@@ -58,6 +59,7 @@ import sys
 import numpy as np
 
 import fillcore
+import plotsounds
 import roomtone
 import scenebed
 import softscene
@@ -193,24 +195,45 @@ def make_scenes(frames, spec, names, rate, split, listen, keep, on_done=None, pa
                 x = np.array(film[w_lo + shift:w_hi + shift], dtype=np.float64).T
                 here = (run_at[0] - w_lo, run_at[1] - w_lo)
                 seed = int(spec.get("seed") or 0)
+                never = scenebed.BODY + (() if row["kind"] == "sex" else softscene.NEVER)
+                in_bed = row["kind"] in ("sex", "sex+violent")
                 if violent:
-                    bed, holes, info = softscene.make(x, rate, names, here, parts, listen, sounds,
+                    three = {}
+
+                    def stems(*asked):
+                        three.update(parts(*asked))
+                        return three
+                    bed, holes, info = softscene.make(x, rate, names, here, stems, listen, sounds,
                                                       seed=seed, key=w_lo, replaced=[
                                                           (max(0, a - w_lo), min(w_hi, b) - w_lo)
                                                           for a, b in s.get("replaced") or []
                                                           if a < w_hi and w_lo < b])
-                    info["shouted"] = [[w_lo + a, w_lo + b] for a, b in info["shouted"]]
+                    for key in ("shouted", "unheard"):
+                        info[key] = [[w_lo + a, w_lo + b] for a, b in info[key]]
+                    # Its blows are told by now. What else the story needs is asked after only
+                    # where more than a blow was taken out.
+                    if info["bare"] or info["unsafe"]:
+                        info["events"] += [e for e in plotsounds.bring_back(
+                            bed, three["effects"], rate, names, here, holes, listen, sounds,
+                            softscene.NEVER, key=w_lo) if e["name"] != "glass"]
+                elif row["kind"] == "line":
+                    bed, holes, info = scenebed.lift(x, rate, names, here, split, listen)
                 else:
-                    bed, _voice, holes, info = scenebed.make(
-                        x, rate, names, here, split, listen, seed=seed, key=w_lo,
-                        body=scenebed.BODY + (() if row["kind"] == "sex" else softscene.NEVER))
+                    bed, voice, holes, info = scenebed.make(
+                        x, rate, names, here, split, listen, seed=seed, key=w_lo, body=never, bed=in_bed)
+                    rest = (x - voice) * x.any(axis=0)
+                    info["events"] = plotsounds.bring_back(
+                        bed, rest, rate, names, here, holes, listen, sounds, never, bed=in_bed,
+                        violent=row["kind"] != "sex", key=w_lo)
+                info["events"] = sorted((dict(e, at=w_lo + e["at"]) for e in info.get("events") or []),
+                                        key=lambda e: e["at"])
                 if not np.isfinite(bed).all():
                     raise ValueError("the scene's sound came out as no number")
                 row["info"].append(info)
                 row["holes"] += [[w_lo + a, w_lo + b] for a, b in holes]
                 rows = scenebed.pieces(here, holes, int(scenebed.PIECE_S * rate),
-                                       int(scenebed.SHORTEST_S * rate))
-                if row["on"]:
+                                       1 if row["kind"] == "line" else int(scenebed.SHORTEST_S * rate))
+                if row["on"] and row["kind"] != "line":
                     own = film[w_lo + shift:w_hi + shift]
                     rows, same = unlike(bed, own, here, holes, rate)
                     for a, b in same:
@@ -481,10 +504,14 @@ def main(argv=None):
 
             def listen(mono, rate):
                 raise ValueError("the sound listener could not be loaded")
+        if spec["scenes"].get("sounds"):
+            try:
+                sounds = softscene.load_sounds(spec["scenes"]["sounds"], int(spec["rate"]))
+            except Exception as e:  # noqa: BLE001 — what is lost of the story is then only named
+                print("NOTE no sound is put in a scene: %s" % str(e)[:200], flush=True)
         if any(s.get("kind") == "violent" for s in spec["scenes"].get("spans") or []):
             try:
                 import splitter
-                sounds = softscene.load_sounds(spec["scenes"]["sounds"], int(spec["rate"]))
                 three = splitter.Splitter(spec["scenes"]["splitter"], model.device)
 
                 def parts(x, rate, speakers):

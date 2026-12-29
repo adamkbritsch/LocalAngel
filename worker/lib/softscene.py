@@ -14,14 +14,22 @@ HOW, and why the listener is asked at every step:
   2. a hit is a jump in the effects' level that the listener calls violent. From where it
      starts to where the room is back, the effects are taken out and their own quiet texture
      from either side goes on (fillcore), under the music and the talk of that moment;
-  3. at the instant of each blow a soft sound lands instead (softsounds/, made once by Stable
-     Audio 3 and listened to one by one): muffled, at least SOFTER_DB under what it stands
-     for, never over LOUDEST_DB, and from the same speakers, so the scene keeps its rhythm;
-  4. a cry with no words in it goes. A line that is shouted is turned down, and named in the
+  3. a cry with no words in it goes. A line that is shouted is turned down, and named in the
      answer: a calm voice may be made for it (voices);
-  5. the whole is listened to as it will play. Where something violent is still heard the soft
-     sounds go first, then the effects and the music, and if it is in the voices, the sound.
+  4. what is left of the FILM is listened to as it will play. Where something violent is still
+     heard the effects and the music go, and if it is in the voices, that stretch goes whole
+     and the room carries on through it;
+  5. at the instant of each blow a soft sound of the SAME KIND lands (softsounds/, made once by
+     Stable Audio 3 and listened to one by one): muffled, at least SOFTER_DB under what it
+     stands for, never over LOUDEST_DB, and from the same speakers.
 Where nothing violent is heard the film's own sound is untouched, to the sample.
+
+THE PLOT COMES RIGHT AFTER THE CENSORSHIP (user-dictated 2026-12-28: it "should still stick to the
+plot, that's the 2nd most important point, immediately behind censorship"). So a shot is still
+known for a shot, far off, and a fall for a fall: they land wherever the film's own is out, and the
+listener is not asked to find nothing in them (it was, for a day: every one it could name was
+dropped, and a man was shot in silence). Every blow and cry is in the answer's "events" with its
+moment and what became of it, and so is talk that went ("unheard"), for the text on the screen.
 
 A swear word inside the scene is silence in what this is given (scenebed.py says how), so
 nothing that plays while one is said is ever used.
@@ -44,6 +52,8 @@ GLASS = (440, 443, 469, 470)
 NEVER = BLASTS + GLASS + (438, 439, 447, 466, 467, 468, 472, 478, 499)
 # Taken out as well when a hit sounds like one of these, but a soft thud may: Thump, Thunk.
 VIOLENT = NEVER + (460, 461)
+BOOMS = (426, 430, 436)               # Explosion, Artillery fire, Boom: a gun close by is one too
+BOOM_S = 0.6                          # but not one that is over this soon
 # Shout, Bellow, Yell, Battle cry, Screaming, Crying, Whimper, Wail, Groan, Grunt. Not Gasp or
 # Pant: somebody out of breath is no violence.
 CRIES = (8, 9, 11, 12, 14, 22, 24, 25, 38, 39)
@@ -64,7 +74,7 @@ FADE_S = 0.012
 SOFTER_DB = 14.0                      # a soft sound against the blow it stands for
 LOUDEST_DB = -30.0                    # and at its loudest, over 50 ms
 SHOUT_DOWN_DB = 10.0
-KINDS = ("thud", "pop", "boom", "clink")
+KINDS = ("thud", "shot", "boom", "glass")
 SHORTEST_SOFT_S = 0.08
 
 
@@ -76,7 +86,7 @@ class Sounds(object):
 
     def pick(self, kind, key):
         """The sound for the blow at sample `key` of the film: always the same one."""
-        some = self.by_kind.get(kind) or self.by_kind["thud"]
+        some = self.by_kind[kind]
         return some[int(np.random.default_rng([int(key) & 0xFFFFFFFF, len(kind)]).integers(len(some)))]
 
 
@@ -94,8 +104,9 @@ def load_sounds(folder, rate):
         spec = np.fft.rfft(y)
         y = np.fft.irfft(spec, len(y) * up) * up
         out.setdefault(s["kind"], []).append(y / _loudest(y, rate))
-    if "thud" not in out:
-        raise ValueError("the soft sounds have no thud among them")
+    missing = [k for k in KINDS if k not in out]
+    if missing:
+        raise ValueError("the soft sounds have no %s among them" % " or ".join(missing))
     return Sounds(out, rate)
 
 
@@ -163,13 +174,16 @@ def _windows(at, rows):
 
 
 def _kind(row, seconds):
-    """PURE. Which soft sound stands for a hit the listener names like this."""
+    """PURE. Which soft sound stands for a hit the listener names like this. A gun close by is
+    called an explosion as often as a gunshot, so an explosion is one that is long and in which
+    no gun is heard half as clearly."""
     best = max(VIOLENT, key=lambda c: row[c])
     if best in GLASS:
-        return "clink"
-    if best in BLASTS:
-        return "boom" if best in (426, 430, 434, 436) and seconds > 0.6 else "pop"
-    return "thud"
+        return "glass"
+    if best not in BLASTS:
+        return "thud"
+    gun = max(row[c] for c in BLASTS if c not in BOOMS)
+    return "boom" if seconds > BOOM_S and max(row[c] for c in BOOMS) > 2 * gun else "shot"
 
 
 def _spans(rows, rate, lo, hi):
@@ -226,7 +240,9 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=()):
     `parts(x, rate, full)` the splitter's {"speech", "music", "effects"}, each like `x` with
     only the speakers `full` in it; `tag(mono, rate)` the listener's [windows, 527];
     `replaced` where a line of the film's goes because a generated one says it. `holes` must
-    stay silent: the muted words, and what no step could make safe."""
+    stay silent: the muted words, and what no step could make safe. `info` has "events", [{"at",
+    "name", "now": "softer" or "lost"}], and "unheard", the talk that went with a stretch no step
+    could clean; both in samples of the window."""
     n = x.shape[1]
     lo, hi = scene
     full = [i for i, name in enumerate(names) if name != "LFE"] or list(range(len(names)))
@@ -256,7 +272,7 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=()):
                 landed.append((i * step, s_b, float(e[i:min(b, i + 5)].max()), kind))
 
     # Cries: out of whichever part they are in. With words in them they are lines, turned down.
-    shouted, cries = [], 0
+    shouted, cries, cried = [], 0, []
     for part, m in heard.items():
         cry = m[:, list(CRIES)].max(axis=1) >= CRY_HEARD
         wordless = [int(k) for k in np.flatnonzero(cry & (m[:, SPEECH] < WORDS_HEARD))]
@@ -265,37 +281,50 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=()):
         shouted += _spans(loud, rate, lo, hi)
         keep = _spans([k for k in range(len(m)) if k not in wordless and m[k, SPEECH] >= WORDS_HEARD],
                       rate, lo, hi) if part == "speech" else []
-        out[part] += [p for s in _spans(wordless, rate, lo, hi) for p in scenebed.without(s, keep)]
+        went = [p for s in _spans(wordless, rate, lo, hi) for p in scenebed.without(s, keep)]
+        out[part], cried = out[part] + went, cried + went
     shouted = scenebed.merged(shouted)
 
-    unsafe, quiet_blows, bare = [], [], []
-    again = []
-    for _try in range(4):
+    unsafe, bare, silent = [], [], []
+    for _try in range(3):
         gone = {k: scenebed.merged(v + (bare if k != "speech" else [])) for k, v in out.items()}
         gone = {k: [p for s in v for p in scenebed.without(s, words)] for k, v in gone.items()}
         new = _mixed(x, rate, got, gone, shouted, words, full, bass, seed, key)
-        for at, end, db, kind in landed:
-            if not any(a <= at < b for a, b in quiet_blows + bare + words):
-                _land(new, got["effects"], full, at, min([end] + [a for a, _b in words if a > at]),
-                      db, sounds.pick(kind, key + at), rate)
-        for a, b in words + unsafe:
+        silent = _roomed(new, unsafe, words, rate, seed + 2, key)
+        for a, b in words + silent:
             new[:, a:b] = 0.0
         new[:, :lo], new[:, hi:] = 0.0, 0.0
         bad = _spans(still_violent(tag(new[full, lo:hi].mean(axis=0), rate)), rate, lo, hi)
         if not bad:
             break
         if _try == 0:
-            again = quiet_blows = bad
+            bare = bad
         elif _try == 1:
-            bare = scenebed.merged(bare + bad)
-        elif _try == 2:
             unsafe = bad
-    holes = [(max(lo, a), min(hi, b)) for a, b in scenebed.merged(words + unsafe) if b > lo and a < hi]
+        else:                              # in the room itself, or beside it: nothing is left to try
+            unsafe = scenebed.merged(unsafe + bad)
+            silent = scenebed.merged(silent + bad)
+            for a, b in silent:
+                new[:, a:b] = 0.0
+    off = scenebed.merged(words + silent)
+    events = []
+    for at, end, db, kind in landed:
+        there = not any(a <= at < b for a, b in off) and _land(
+            new, got["effects"], full, at, min([end] + [a for a, _b in off if a > at]), db,
+            sounds.pick(kind, key + at), rate)
+        events.append({"at": int(at), "name": kind, "now": "softer" if there else "lost"})
+    for a, _b in scenebed.merged(cried):
+        events.append({"at": int(a), "name": "cry", "now": "lost"})
+    events.sort(key=lambda v: v["at"])
+    talk = _spans(np.flatnonzero(heard["speech"][:, SPEECH] >= WORDS_HEARD), rate, lo, hi)
+    unheard = scenebed.merged([(max(a, p), min(b, q)) for a, b in talk for p, q in unsafe if p < b and a < q])
+    holes = [(max(lo, a), min(hi, b)) for a, b in off if b > lo and a < hi]
     changed = scenebed.merged([p for v in gone.values() for p in v] + shouted + unsafe)
     seconds = lambda spans: round(sum(b - a for a, b in spans) / float(rate), 2)
     return new, holes, {"seconds": round((hi - lo) / float(rate), 2), "hits": len(out["effects"]),
                         "blows": len(landed), "cries": cries, "replaced": len(replaced), "changed": seconds(changed),
-                        "again": seconds(again), "bare": seconds(bare), "unsafe": seconds(unsafe),
+                        "bare": seconds(bare), "unsafe": seconds(unsafe), "events": events,
+                        "unheard": [(int(a), int(b)) for a, b in unheard],
                         "shouted": [(int(a), int(b)) for a, b in shouted]}
 
 
@@ -318,14 +347,34 @@ def _mixed(x, rate, got, gone, shouted, words, full, bass, seed, key):
     return new
 
 
-def _land(new, effects, full, at, end, db, sound, rate):
-    """One soft sound into `new`, from the speakers the blow came from."""
+def _roomed(new, spans, words, rate, seed, key):
+    """What of `spans` no room could be made for. The rest of them is now the texture of the
+    finished sound either side, in place, and nothing of the film."""
+    left, clear = [], scenebed.merged(list(spans) + list(words))
+    silent, fills = np.zeros((1, new.shape[1])), []
+    for a, b in [p for s in spans for p in scenebed.without(s, words)]:
+        fill = None
+        if b - a <= scenebed.LONGEST_FILL_S * rate:
+            scenebed.faded(new, [(a, b)], rate)
+            fill, _parts = fillcore.fill_gap(new, new, silent, a, b, clear, rate, seed, key=key + a)
+        if fill is None or not np.isfinite(fill).all():
+            left.append((a, b))
+        else:
+            fills.append((a, b, fill))
+    for a, b, fill in fills:
+        new[:, a:b] = fill
+    return left
+
+
+def _land(new, effects, full, at, end, db, sound, rate, softer=SOFTER_DB):
+    """One soft sound into `new`, from the speakers the blow came from. False: no room for it."""
     k = min(len(sound), end - at)
     if k < int(SHORTEST_SOFT_S * rate):
-        return
+        return False
     power = (effects[full, at:at + int(0.05 * rate)] ** 2).mean(axis=1)
     share = np.sqrt(power / power.sum()) if power.sum() > 0 else np.ones(len(full)) / np.sqrt(len(full))
-    y = np.array(sound[:k]) * 10.0 ** (min(LOUDEST_DB, db - SOFTER_DB) / 20.0)
+    y = np.array(sound[:k]) * 10.0 ** (min(LOUDEST_DB, db - softer) / 20.0)
     tail = min(k // 2, int(0.05 * rate))
     y[-tail:] *= 0.5 + 0.5 * np.cos(np.pi * (np.arange(tail) + 0.5) / tail)
     new[full, at:at + k] += share[:, None] * y
+    return True

@@ -1,0 +1,157 @@
+"""The sounds a story needs, back in a scene whose sound was made again; the models stood in for."""
+import unittest
+
+import numpy as np
+
+import plotsounds
+import scenebed
+import softscene
+from test_softscene import FULL, NAMES, SR, db, strength
+
+N = 18 * SR
+SCENE = (3 * SR, 15 * SR)
+RING, KNOCK, MOAN, SHOT = 3100, 2700, 1900, 5000
+IDS = {RING: 390, KNOCK: 359, MOAN: 24, SHOT: 427}
+
+
+def hear(mono, rate, say=0.6):
+    """Names what it hears by pitch, in windows of two seconds, one a second."""
+    n = max(1, int(np.ceil(len(mono) / float(rate))) - 1)
+    m = np.zeros((n, 527))
+    for k in range(n):
+        for i in range(8):
+            a = int((k + i * 0.25) * rate)
+            if a + rate // 4 > len(mono):
+                break
+            for hz, c in IDS.items():
+                if strength(mono, hz, a, a + rate // 4) > 0.002:
+                    m[k, c] = say
+    return m
+
+
+def room(seed=3):
+    x = np.zeros((6, N))
+    x[FULL] = np.random.default_rng(seed).standard_normal((5, N)) * 0.0015
+    return x
+
+
+def ring(x, hz, at, seconds=0.8, level=0.03, speaker=2):
+    a, k = int(at * SR), int(seconds * SR)
+    x[speaker, a:a + k] += level * np.sin(2 * np.pi * hz * np.arange(k) / SR)
+    return x
+
+
+def library(kinds=("phone", "knock", "shot")):
+    k = int(0.5 * SR)
+    hz = {"phone": RING, "knock": KNOCK, "shot": SHOT}
+    out = {}
+    for kind in kinds:
+        y = np.sin(2 * np.pi * hz[kind] * np.arange(k) / SR)
+        out[kind] = [y * np.sqrt(2.0)]
+    return softscene.Sounds(out, SR)
+
+
+def told(new, source, **kw):
+    return plotsounds.bring_back(new, source, SR, NAMES, SCENE, kw.pop("holes", []), kw.pop("tag", hear),
+                                 kw.pop("sounds", library()), kw.pop("never", scenebed.BODY), **kw)
+
+
+class BringBackTests(unittest.TestCase):
+    """User, 2026-12-28: what is heard behind a black screen "should still stick to the plot,
+    that's the 2nd most important point, immediately behind censorship"."""
+
+    def test_a_phone_that_went_with_its_window_is_the_films_own_again(self):
+        source, new = ring(room(), RING, 8.0), room(4)
+        was = new.copy()
+        events = told(new, source)
+        self.assertEqual([(e["name"], e["now"]) for e in events], [("phone", "own")])
+        self.assertAlmostEqual(events[0]["at"] / SR, 8.0, delta=0.05)
+        self.assertAlmostEqual(strength(new[2], RING, int(8.1 * SR), int(8.6 * SR)), 0.03, delta=0.004)
+        self.assertTrue(np.array_equal(new[:, :7 * SR], was[:, :7 * SR]))
+        self.assertTrue(np.array_equal(new[:, 11 * SR:], was[:, 11 * SR:]))
+
+    def test_one_that_somebody_is_heard_over_is_a_made_one_at_the_same_moment(self):
+        source, new = ring(ring(room(), RING, 8.0), MOAN, 7.8, 1.4, 0.05), room(4)
+        events = told(new, source)
+        self.assertEqual([(e["name"], e["now"]) for e in events], [("phone", "made")])
+        a = int(8.0 * SR)
+        self.assertLess(strength(new[2], MOAN, a, a + SR // 2), 0.0005)          # censorship first
+        self.assertGreater(strength(new[2], RING, a, a + int(0.4 * SR)), 0.01)
+        self.assertLess(db(new[2, a:a + SR // 20]), softscene.LOUDEST_DB + 1)
+
+    def test_one_that_is_still_there_is_left_alone(self):
+        source = ring(room(), RING, 8.0)
+        new = source.copy()
+        events = told(new, source)
+        self.assertEqual([(e["name"], e["now"]) for e in events], [("phone", "own")])
+        self.assertTrue(np.array_equal(new, source))
+
+    def test_nothing_is_added_that_the_film_does_not_surely_have(self):
+        source, new = ring(ring(room(), RING, 8.0), MOAN, 7.8, 1.4, 0.05), room(4)
+        was = new.copy()
+        events = told(new, source, tag=lambda m, r: hear(m, r, say=0.2))
+        self.assertEqual([(e["name"], e["now"]) for e in events], [("phone", "lost")])
+        self.assertTrue(np.array_equal(new, was))
+
+    def test_knocking_that_goes_on_in_a_sex_scene_is_the_bed(self):
+        source, new = room(), room(4)
+        for k in range(6):
+            ring(source, KNOCK, 5.0 + k, 0.1, 0.06)
+        was = new.copy()
+        events = told(new, source, bed=True)
+        self.assertEqual(set(e["now"] for e in events), {"lost"})
+        self.assertTrue(np.array_equal(new, was))
+        once, new = ring(room(), KNOCK, 8.0, 0.1, 0.06), room(4)
+        self.assertEqual([e["now"] for e in told(new, once, bed=True)], ["own"])
+
+    def test_a_shot_never_comes_back_as_itself(self):
+        source, new = ring(room(), SHOT, 8.0, level=0.3), room(4)
+        events = told(new, source, never=scenebed.BODY + softscene.NEVER, violent=True)
+        self.assertEqual([(e["name"], e["now"]) for e in events], [("shot", "softer")])
+        a = int(8.0 * SR)
+        self.assertGreater(strength(new[2], SHOT, a, a + SR // 5), 0.005)
+        self.assertLess(db(new[2, a:a + SR // 20]), softscene.LOUDEST_DB + 1)
+        self.assertEqual(told(room(4), source), [])      # a scene not filtered for it: not asked after
+
+    def test_a_softer_shot_is_well_under_the_films_whatever_the_listener_says(self):
+        """The rule holds by itself: here nothing tells the code that a shot may not be heard."""
+        source, new = ring(room(), SHOT, 8.0, level=0.03), room(4)
+        events = told(new, source, never=scenebed.BODY, violent=True)
+        self.assertEqual([e["now"] for e in events], ["softer"])
+        a = int(8.02 * SR)
+        got = 20 * np.log10(strength(new[2], SHOT, a, a + SR // 5) / 0.03)
+        self.assertAlmostEqual(got, -softscene.SOFTER_DB, delta=1.5)
+
+    def test_nothing_is_put_where_silence_has_to_stay(self):
+        source, new = ring(room(), RING, 8.0), room(4)
+        hole = (int(7.5 * SR), int(9.5 * SR))
+        new[:, hole[0]:hole[1]] = 0.0
+        events = told(new, source, holes=[hole])
+        self.assertEqual([e["now"] for e in events], ["lost"])
+        self.assertFalse(new[:, hole[0]:hole[1]].any())
+
+    def test_without_a_sound_of_its_kind_it_is_named_as_lost(self):
+        source, new = ring(ring(room(), RING, 8.0), MOAN, 7.8, 1.4, 0.05), room(4)
+        self.assertEqual([e["now"] for e in told(new, source, sounds=library(("shot",)))], ["lost"])
+        self.assertEqual([e["now"] for e in told(new, source, sounds=None)], ["lost"])
+
+    def test_a_ring_that_lasts_is_told_once(self):
+        source, new = ring(room(), RING, 5.0, 6.0), room(4)
+        self.assertEqual(len(told(new, source)), 1)
+
+
+class MomentTests(unittest.TestCase):
+    def test_it_starts_where_the_sound_does_and_ends_after_the_last_of_it(self):
+        x = ring(ring(room(), KNOCK, 8.2, 0.1), KNOCK, 8.7, 0.1)
+        at, end, _db = plotsounds.moment(x[FULL], 8 * SR, 9 * SR, 10 * SR, SR)
+        self.assertAlmostEqual(at / SR, 8.2, delta=0.02)
+        self.assertAlmostEqual(end / SR, 8.85, delta=0.04)
+
+    def test_two_windows_that_both_hear_it_have_it_between_them(self):
+        self.assertEqual(plotsounds.where((7, 8), 7), (8, 9))
+        self.assertEqual(plotsounds.where((7, 7), 7), (7, 9))
+        self.assertEqual(plotsounds.where((7, 12), 9), (9, 11))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -59,6 +59,7 @@ has 0.0004 of the film's sound at most; the word put back 30 dB down reads 0.031
 times that.
 """
 
+import hashlib
 import json
 import os
 import subprocess
@@ -78,7 +79,8 @@ import worker
 # 2: a sex scene keeps its background (2026-12-28).
 # 3: a very violent scene has milder sounds (2026-12-28).
 # 4: no mute is left silent: room tone where nothing better can be made (2026-12-28).
-FILL_REV = 4
+# 5: a scene's plot sounds are kept or made, and a whole line can be said again (2026-12-28).
+FILL_REV = 5
 
 MODEL_DIR = os.path.expanduser("~/discretion/worker/separator")
 # What a very violent scene's new sound is made with (worker/lib/softscene.py): the film-sound
@@ -144,6 +146,8 @@ JUDGED_S = 1.0
 NOTHING_KEPT = "nothing of its background could be kept"
 # The kinds of scene (pass2.remade_scenes).
 SEX, VIOLENT = ("sex", "sex+violent", "other"), ("violent",)
+# And one that is no scene: a line of one that plays, said again (line_scenes).
+LINE = "line"
 
 
 # --- the model ---------------------------------------------------------------------------
@@ -186,6 +190,16 @@ def softener_ready(splitter_dir=SPLITTER_DIR, sounds_dir=SOUNDS_DIR):
     return True, ""
 
 
+def library(sounds_dir=None):
+    """Which made sounds are here (worker/softsounds: shots far off, a knock, a phone), as a short
+    checksum of their list, or "". A scene without them only names what its new sound lost."""
+    try:
+        with open(os.path.join(sounds_dir or SOUNDS_DIR, SOUNDS_FILE), "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()[:8]
+    except OSError:
+        return ""
+
+
 def _whole(model_dir, row):
     try:
         return os.path.getsize(os.path.join(model_dir, row["name"])) == int(row["bytes"])
@@ -198,7 +212,7 @@ def unmakeable(kind):
     listener, why = listener_ready()
     if not listener:
         return why
-    return "" if kind in SEX else softener_ready()[1]
+    return softener_ready()[1] if kind in VIOLENT else ""
 
 
 def identity(model_dir=MODEL_DIR, listener=""):
@@ -209,6 +223,8 @@ def identity(model_dir=MODEL_DIR, listener=""):
     who = "/" + os.path.splitext(os.path.basename(listener))[0] if listener else ""
     if listener and softener_ready()[0]:
         who += "/" + str((describe.manifest(SPLITTER_DIR) or {}).get("name"))
+    if listener and library():
+        who += "/" + library()
     return "%s/r%d%s" % (describe.model_name(describe.manifest(model_dir)), FILL_REV, who)
 
 
@@ -262,6 +278,23 @@ def silent_spans(full, scenes):
     again, `scenes` ([(start_s, end_s, kind)])."""
     holes = [(s[0], s[1]) for s in scenes or []]
     return [p for f in full or [] for p in _without(f, holes)]
+
+
+def line_scenes(lines, scenes, full):
+    """PURE. [(start_s, end_s, LINE)]: where a line is said again in a scene that plays and is not
+    made again itself, so that the film's own can be taken out for it. One that is only half in
+    a made or a muted scene has no stretch: nothing could be said of all of it."""
+    taken = [tuple(s[:2]) for s in list(scenes or []) + list(full or [])]
+    out = []
+    for lo, hi in sorted((a / float(RATE), b / float(RATE)) for a, b in
+                         [_over(l) for l in lines if l.get("replaces")]):
+        if any(lo < b and a < hi for a, b in taken):
+            continue
+        if out and lo <= out[-1][1]:
+            out[-1] = (out[-1][0], max(hi, out[-1][1]), LINE)
+        else:
+            out.append((lo, hi, LINE))
+    return out
 
 
 def played(scenes, full):
@@ -447,7 +480,9 @@ def worker_spec(pcm_path, names, gaps, muted, fills_path, model_dir=MODEL_DIR, s
                                     for s in scenes],
                           "listener": listener}
         if any(s[2] in VIOLENT for s in scenes):
-            spec["scenes"].update(splitter=SPLITTER_DIR, sounds=SOUNDS_DIR)
+            spec["scenes"]["splitter"] = SPLITTER_DIR
+        if library():
+            spec["scenes"]["sounds"] = SOUNDS_DIR
     return spec
 
 
@@ -513,6 +548,22 @@ def scene_summary(rec, kinds=SEX):
         left[why] = left.get(why, 0) + 1
     return {"kept": kept, "of": of, "left": left,
             "silent_s": round(silent / float((rec or {}).get("rate") or RATE), 2)}
+
+
+def story(rec):
+    """PURE. [{"at", "name", "now", "scene"}], in seconds: the sounds a scene's story needs (a shot,
+    a door, a phone; plotsounds.py, softscene.py) and what the edition has of each: the film's
+    "own", a "softer" or "made" one, or none ("lost"). A muted scene that could not be made lost
+    all it had ("everything", with "to" and "why"); one that plays has its own sound."""
+    rate, out = float((rec or {}).get("rate") or RATE), []
+    for i, s in enumerate((rec or {}).get("scenes") or []):
+        if s.get("why") and not s.get("on"):
+            out.append({"at": round(s["lo"] / rate, 2), "to": round(s["hi"] / rate, 2),
+                        "name": "everything", "now": "lost", "scene": i, "why": s["why"]})
+        for info in s.get("info") or []:
+            out += [{"at": round(e["at"] / rate, 2), "name": e["name"], "now": e["now"], "scene": i}
+                    for e in info.get("events") or []]
+    return sorted(out, key=lambda e: e["at"])
 
 
 def voice_summary(rec):
@@ -606,10 +657,10 @@ def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progr
         return None, "the track's speakers cannot be named (%r)" % (stream or {}).get("channel_layout")
     layout, names = shape
     gaps = sample_spans(spans)
-    scenes = [s for s in scenes or [] if s[1] > s[0]]
+    scenes, lines = [s for s in scenes or [] if s[1] > s[0]], spoken_lines(voices)
+    scenes += line_scenes(lines, scenes, full)
     asked = [(lo, hi, s[2], on) for s, on, (lo, hi) in
              zip(scenes, played(scenes, full), sample_spans([s[:2] for s in scenes]))]
-    lines = spoken_lines(voices)
     if not asked and not lines and not full and not any(hi > lo for lo, hi in gaps):
         return None, "no muted word to fill"
     ok, unasked = model_ready(model_dir) if ask is True else (False, ask or SWITCHED_OFF)
@@ -672,7 +723,7 @@ def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progr
                  film_ranges=film_ranges)
     lost = without_sound(dict(rec, scenes=[s for s in rec["scenes"] if not cannot.get(s.get("kind"))]))
     if lost:
-        return None, "a very violent scene was left without its sound (%.1fs in all)" % (
+        return None, "a scene that plays was left without its sound (%.1fs in all)" % (
             sum(b - a for a, b in lost) / float(RATE))
     if lines:
         try:
@@ -826,12 +877,15 @@ def say(pcm_path, rec, voices, muted):
     rec["lines"], rec["voices"] = [], voices.get("sound")
     size = os.path.getsize(voices["sound"]) // 4
     for l in spoken_lines(voices):
+        unheard = UNHEARD
         whole = l.get("offset") is not None and 0 <= l["offset"] <= size - (l["hi"] - l["lo"])
         clear = any(a <= l["lo"] and l["hi"] <= b for a, b in room) and not l.get("replaces")
         if l.get("replaces"):
             clear = all(b - a <= SLACK for a, b in _without(_over(l), made + room))
+            unheard = next((s["why"] for s in rec["scenes"] if s.get("why") and s["lo"] < _over(l)[1]
+                            and _over(l)[0] < s["hi"]), "") or UNHEARD
         row = {"id": l.get("id"), "lo": int(l["lo"]), "hi": int(l["hi"]), "offset": l.get("offset"),
-               "over": list(_over(l)), "why": NOT_WHOLE if not whole else UNHEARD if not clear else
+               "over": list(_over(l)), "why": NOT_WHOLE if not whole else unheard if not clear else
                AFTER_END if l["lo"] >= end else ""}
         rec["lines"].append(row)
         if not row["why"]:

@@ -289,6 +289,94 @@ class SceneTests(Job):
                                         hears_nobody)
         self.assertEqual((beds, scenes[0]["why"]), ([], "the scene's own sound was not kept"))
 
+    def test_a_phone_that_went_with_somebodys_window_rings_again_and_is_in_the_record(self):
+        """User, 2026-12-28: "should still stick to the plot, that's the 2nd most important point,
+        immediately behind censorship". And everything said of it is in the film's own samples."""
+        import test_plotsounds as tp
+        self.film_with_a_scene()
+        film = np.fromfile(self.pcm + ".scenes", dtype="<f4").reshape(-1, len(NAMES))
+        ring = np.zeros((len(NAMES), len(film)))
+        at = 14 * SR
+        tp.ring(ring, tp.RING, (at - self.range[0]) / SR, level=0.05)
+        tp.ring(ring, tp.MOAN, (at - self.range[0]) / SR - 0.2, 1.4, level=0.05)
+        (film + ring.T).astype("<f4").tofile(self.pcm + ".scenes")
+        _g, scenes, _beds = run_fill.run(self.spec_with(), tone_model, None, tp.hear, sounds=tp.library())
+        self.assertEqual(scenes[0]["why"], "")
+        told = scenes[0]["info"][0]["events"]
+        self.assertEqual([(e["name"], e["now"]) for e in told], [("phone", "made")])
+        self.assertAlmostEqual(told[0]["at"] / SR, 14.0, delta=0.05)
+        after = self.after().T
+        self.assertGreater(tp.strength(after[2], tp.RING, at, at + SR // 3), 0.005)
+        self.assertLess(tp.strength(after[2], tp.MOAN, at, at + SR // 3), 0.001)
+
+    def test_the_films_own_ring_comes_back_without_the_voice_over_it(self):
+        """What is brought back is the film less its voices, never the film: a line that was taken
+        out must not ride back in on a phone."""
+        import test_plotsounds as tp
+        self.film_with_a_scene()
+        film = np.fromfile(self.pcm + ".scenes", dtype="<f4").reshape(-1, len(NAMES))
+        more, at = np.zeros((len(NAMES), len(film))), 13 * SR + SR // 2
+        tp.ring(more, tp.RING, (at - self.range[0]) / SR, 0.4, level=0.05)
+        tp.ring(more, tp.MOAN, (12 * SR - self.range[0]) / SR, 0.25, level=0.05)     # its window goes
+        (film + more.T).astype("<f4").tofile(self.pcm + ".scenes")
+        _g, scenes, _beds = run_fill.run(self.spec_with(), tone_model, None, tp.hear, sounds=tp.library())
+        self.assertEqual([(e["name"], e["now"]) for e in scenes[0]["info"][0]["events"]], [("phone", "own")])
+        self.assertGreater(scenes[0]["info"][0]["replaced"], 1.0)
+        after = self.after()
+        self.assertGreater(tp.strength(after[:, 2], tp.RING, at, at + SR // 3), 0.03)
+        self.assertLess(self.tone(after, at, at + SR // 3), 0.002)
+
+    def test_a_shot_in_a_scene_filtered_for_both_is_softer_and_in_one_for_sex_alone_not_asked(self):
+        import test_plotsounds as tp
+        for kind, want in (("sex+violent", [("shot", "softer")]), ("sex", [])):
+            self.film_with_a_scene()
+            film = np.fromfile(self.pcm + ".scenes", dtype="<f4").reshape(-1, len(NAMES))
+            bang, at = np.zeros((len(NAMES), len(film))), 14 * SR
+            tp.ring(bang, tp.SHOT, (at - self.range[0]) / SR, 0.5, level=0.05)
+            (film + bang.T).astype("<f4").tofile(self.pcm + ".scenes")
+            lo, hi = self.SCENE
+            spec = self.spec_with(spans=[{"lo": lo, "hi": hi, "kind": kind}])
+            _g, scenes, _beds = run_fill.run(spec, tone_model, None, tp.hear, sounds=tp.library())
+            self.assertEqual([(e["name"], e["now"]) for e in scenes[0]["info"][0]["events"]], want, kind)
+
+    def test_where_nobody_talks_in_a_line_that_is_said_again_the_sound_is_still_the_new_one(self):
+        """The voice model hears nobody in its first two seconds, so they are the film's to the
+        sample: given back, the new line could not be said there."""
+        self.film_with_a_scene()
+        a = self.SCENE[0] - self.range[0]
+
+        def starts_late(x, rate, pairs):
+            bed, voice = tone_model(x, rate, pairs)
+            if x.shape[1] > 3 * SR:
+                voice[:, a:a + 2 * SR] = 0.0
+            return x - voice, voice
+        spec = self.spec_with(spans=[{"lo": self.SCENE[0], "hi": self.SCENE[1], "kind": "line", "on": True}])
+        _g, scenes, beds = run_fill.run(spec, starts_late, None, hears_nobody)
+        self.assertEqual((scenes[0]["why"], scenes[0]["back"]), ("", []))
+        self.assertEqual((beds[0]["at"][0], beds[-1]["at"][1]), self.SCENE)
+
+    def test_a_line_that_is_said_again_leaves_its_stretch_of_a_scene_that_plays(self):
+        word = (12 * SR, 12 * SR + SR // 2)
+        self.film_with_a_scene(words=[word])
+        spec = self.spec_with([word], spans=[{"lo": self.SCENE[0], "hi": self.SCENE[1], "kind": "line", "on": True}])
+        gaps, scenes, beds = run_fill.run(spec, tone_model, None, hears_nobody)
+        self.assertEqual((scenes[0]["why"], scenes[0]["back"], gaps[0]["filled"]), ("", [], True))
+        after, (lo, hi) = self.after(), self.SCENE
+        self.assertLess(self.tone(after, lo + SR, hi - SR), 0.001)
+        # Every sample of it is said to be new, so that the line may be spoken over all of it.
+        self.assertEqual((beds[0]["at"][0], beds[-1]["at"][1]), (lo, hi))
+        self.assertEqual(sum(b["at"][1] - b["at"][0] for b in beds), hi - lo - (word[1] - word[0]))
+
+        def talks(mono, rate):
+            m = np.zeros((max(1, int(len(mono) / rate) - 1), 527))
+            m[:, 0] = 0.9
+            return m
+        self.film_with_a_scene(words=[word])
+        gaps, scenes, beds = run_fill.run(spec, tone_model, None, talks)
+        self.assertIn("still heard", scenes[0]["why"])
+        self.assertEqual(scenes[0]["back"], [list(self.SCENE)])        # the film says its own line
+        self.assertTrue(gaps[0]["filled"])                             # and the mute has its background
+
     def test_the_parts_of_a_long_scene(self):
         self.assertEqual(run_fill.scene_parts(0, 180 * 10, 10), [(0, 1800)])
         self.assertEqual(run_fill.scene_parts(5, 5 + 1801, 10), [(5, 905), (905, 1806)])
@@ -350,6 +438,9 @@ class ViolentSceneTests(Job):
         _g, scenes, beds = self.run_it(self.job())
         after = self.after()
         self.assertEqual((scenes[0]["why"], scenes[0]["info"][0]["hits"]), ("", 1))
+        told, = scenes[0]["info"][0]["events"]
+        self.assertEqual((told["name"], told["now"]), ("shot", "softer"))
+        self.assertAlmostEqual(told["at"] / SR, 12.0, delta=0.03)
         self.assertGreater(self.strength(self.film_, 12 * SR, 12 * SR + SR // 4), 0.05)
         self.assertLess(self.strength(after, 12 * SR, 12 * SR + SR // 4), 0.001)
         self.assertTrue(np.array_equal(after[:11 * SR], self.film_[:11 * SR]))
@@ -371,6 +462,28 @@ class ViolentSceneTests(Job):
         self.assertEqual((beds[0]["at"][0], beds[-1]["at"][1]), self.SCENE)
         self.assertEqual(scenes[0]["back"], [])
         self.assertTrue(np.array_equal(self.after()[14 * SR:], self.film_[14 * SR:]))
+
+    def test_a_phone_that_went_with_a_stretch_no_blow_explains_rings_again(self):
+        """A violent sound that never jumps out of the room takes all of the effects there with it."""
+        import test_plotsounds as tp
+        self.film_with_a_shot()
+        film = np.fromfile(self.pcm + ".scenes", dtype="<f4").reshape(-1, len(NAMES))
+        film[:, 2] -= self.film_[self.range[0]:self.range[1], 2] - self.calm[self.range[0]:self.range[1], 2]
+        more, at = np.zeros((len(NAMES), len(film))), 15 * SR + SR // 2
+        n = 5 * SR
+        a = 13 * SR - self.range[0]
+        more[2, a:a + n] = 0.01 * np.sin(np.pi * np.arange(n) / n) * np.sin(2 * np.pi * 5000 * np.arange(n) / SR)
+        tp.ring(more, tp.RING, (at - self.range[0]) / SR, 0.5, level=0.03)
+        (film + more.T).astype("<f4").tofile(self.pcm + ".scenes")
+        self.sounds.by_kind = dict(tp.library().by_kind, **self.sounds.by_kind)
+        both = lambda mono, rate: np.maximum(self.hear(mono, rate), tp.hear(mono, rate))
+        _g, scenes, _beds = self.run_it(self.job(), listen=both)
+        info = scenes[0]["info"][0]
+        self.assertEqual((scenes[0]["why"], info["hits"]), ("", 0), info)
+        self.assertGreater(info["bare"] + info["unsafe"], 0)
+        rings = [e for e in info["events"] if e["name"] == "phone"]
+        self.assertEqual([e["now"] for e in rings], ["made"], info)
+        self.assertGreater(tp.strength(self.after()[:, 2], tp.RING, at, at + SR // 4), 0.003)
 
     def test_what_no_step_can_make_safe_is_named(self):
         """A listener that will not be satisfied: that window is a hole, and is said to be."""

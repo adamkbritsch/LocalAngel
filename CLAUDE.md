@@ -881,7 +881,18 @@ music, the room and the street go on, and the people are gone.
   is listened to by the sound-event model (CED-Base, the one that finds unscripted moans),
   whatever still sounds like a body or a voice is dropped, and the holes are filled with the
   scene's own room. A piece it cannot vouch for is not handed over. It works in pieces of 8 s
-  at most, so one bad piece does not cost the scene.
+  at most, so one bad piece does not cost the scene. Knocking or thumping that goes on (4 windows
+  of 8) is the bed against the wall and goes with the people (`scenebed.bed_spans`).
+- **The story's sounds come back** (`worker/lib/plotsounds.py`; user, 2026-12-28: what is heard behind
+  a black screen "should still stick to the plot, that's the 2nd most important point, immediately
+  behind censorship"). Two whole seconds go where a body is heard, and a phone or a knock in them
+  went too. So the film without its voices is asked what it has (phone, bell, knock, door,
+  steps, car; glass and shots in a scene filtered for violence as well), and what is missing is put
+  back: the film's own if nothing filtered is heard with it, else a made one of the same kind
+  at the same moment, else it is named as lost. A made one needs the listener to be SURE (0.30):
+  nothing is added that the film does not have. `soundfill.story(rec)` lists every one with its
+  second and "own", "made", "softer" or "lost" (`info["story"]`; the report names the lost ones),
+  a scene that could not be made as "everything", so the writing on the screen can carry it.
 - **The gate holds it to two questions** (`soundfill.listen`), a second at a time and speaker
   by speaker: what is there must BE the new sound (the rest 20 dB under it), and what was
   taken out, the film less the new sound (`soundfill.removed`), must be under -60 dB. Plain
@@ -911,11 +922,14 @@ sounds selected, everything else thrown out and regenerated.
   Apache-2.0, weights CC BY-SA 4.0. `splitter.py` is our own small copy of the network and gives
   the makers' answer to -61 dB and better.
 - **Hits go, soft sounds land at the same instants.** A hit is a jump in the effects that the
-  listener names violent; it is taken out and the room goes on. A muffled sound from
-  `worker/softsounds/` (made once with Stable Audio 3 Small SFX, Stability AI Community Licence) lands
-  there instead, at least 14 dB under it, from the same speakers. Wordless screams go. A shouted
-  line is turned down and named in the worker's answer. Then the whole is listened to as it
-  will play, and what still sounds violent loses more, to silence at the last.
+  listener names violent; it is taken out and the room goes on. A muffled sound of ITS OWN KIND
+  (shot, thud, boom, glass) from `worker/softsounds/` (made once with Stable Audio 3 Small SFX,
+  Stability AI Community Licence) lands there instead, at least 14 dB under it, from the same
+  speakers: a shot that matters stays a shot, far off (the plot rule above). Wordless screams go. A
+  shouted line is turned down and named in the worker's answer. Then what is left of the film is
+  listened to without the soft sounds, and a stretch that still sounds violent loses all its
+  effects, then becomes the room alone, and only then silence. What went that way is in
+  `soundfill.story` too, and the talk that went with it in the scene's `"unheard"`.
 - **A scene that plays is never left silent for this** (`"on"`): it is muted only in the worker's
   own file. Where nothing violent is heard the film's own sound comes back to the sample, and
   so does the whole scene if it cannot be made. One that did not come back sinks the filled
@@ -945,6 +959,12 @@ voices for those characters". `voices.py` makes them; `pass2.sound_track(voices=
   line in a very violent scene said again calmly; every line of such a scene that is muted, since
   its new sound keeps the calm voices). Such a line and the film's own are never both heard and
   never half of each (`unfill`), and no line is ever added to a sample of the film (`_put`).
+- **A whole line said again in a scene nothing is wrong with** (`"kind": "again"`, for the word muted
+  in it): the stretch from the first to the last of the two is given to the worker as a span of
+  kind "line" (`soundfill.line_scenes`), its voices are taken out and the room stays
+  (`scenebed.lift`). If anybody is still heard talking in what is left, the film's own line plays
+  with its mute covered by the background, and the new one is dropped with that reason. It is no
+  scene: no count of scenes has it.
 - **A SPOKEN LINE IS NOT PRINTED, so it must be heard whatever else fails**: the fill switched
   off, no model, a worker that died. The track is then made once more with the lines alone
   (`track`), and `info["voices"]` and the report say if one was lost all the same.

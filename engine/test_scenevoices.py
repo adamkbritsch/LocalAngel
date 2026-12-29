@@ -44,7 +44,7 @@ class LagTests(unittest.TestCase):
             self.assertGreater(sure, 0.999)
 
 
-class RealFfmpeg(test_soundfill.RealFfmpeg):
+class Voiced(test_soundfill.RealFfmpeg):
     """20 s of 7.1: a word muted at 2 and one at 10, a sex scene from 8 to 13 s, a scene that
     stays silent from 15 to 17 s."""
 
@@ -53,7 +53,7 @@ class RealFfmpeg(test_soundfill.RealFfmpeg):
     SCENES = [(8.0, 13.0, "sex")]
 
     def setUp(self):
-        super(RealFfmpeg, self).setUp()
+        super(Voiced, self).setUp()
         worker.run_fill = test_scenesound.fake_scene_worker()
         self.addCleanup(setattr, soundfill, "listener_ready", soundfill.listener_ready)
         soundfill.listener_ready = lambda: ("/ced.onnx", "")
@@ -75,7 +75,7 @@ class RealFfmpeg(test_soundfill.RealFfmpeg):
         more = {"kind": kw.pop("kind")} if "kind" in kw else {}
         lines = kw.pop("lines", None) or self.lines(*spans, **more)
         kw.setdefault("scenes", self.SCENES)
-        return super(RealFfmpeg, self).track(voices=lines, **kw)
+        return super(Voiced, self).track(voices=lines, **kw)
 
     def check(self, rec, words=None):
         return muteqc.check(self.out, self.WORDS if words is None else words, self.FULL, [],
@@ -91,6 +91,8 @@ class RealFfmpeg(test_soundfill.RealFfmpeg):
         x, y = self.centre(a, b), voice(int(b * SR) - int(a * SR), i)
         return float((x * y).sum() / np.sqrt((x ** 2).sum() * (y ** 2).sum() + 1e-20))
 
+
+class RealFfmpeg(Voiced):
     def test_a_line_is_heard_in_a_scene_that_is_silent(self):
         rec, why = self.track((15.5, 16.5))
         self.assertEqual(why, "")
@@ -293,6 +295,54 @@ class MutedViolentTests(ReplacedTests):
         self.assertGreater(self.heard(6.2, 7.2), 0.99)
 
 
+class SaidAgainTests(Voiced):
+    """A whole line said again in a scene nothing is wrong with, for the word muted in it (user,
+    2026-12-28: "I want every mute covered with an audio thing"): the film's own words before and
+    after the mute go with it, the room stays, and the picture is showing."""
+
+    SCENES, FULL = [], []
+    WORDS = [(2.0, 3.0), (6.5, 6.8)]
+    SAID = [[int(6.0 * SR), int(7.4 * SR)]]
+
+    def setUp(self):
+        super(SaidAgainTests, self).setUp()
+        worker.run_fill = test_scenesound.fake_violent_worker(hit=(6.0, 7.6))
+
+    def test_the_worker_is_asked_for_that_stretch_without_its_voice(self):
+        rec, why = self.track(lines=self.lines((6.1, 7.6), kind="again", replaces=self.SAID))
+        self.assertEqual(why, "")
+        with open(os.path.join(self.d, "fill", "spec.json")) as f:
+            span, = json.load(f)["scenes"]["spans"]
+        self.assertEqual((span["lo"], span["hi"], span["kind"], span["on"]),
+                         (6 * SR, int(7.6 * SR), "line", True))
+        self.assertGreater(self.heard(6.1, 7.6), 0.8)
+        ok, rep = self.check(rec)
+        self.assertTrue(ok, rep)
+        got = soundfill.mute_summary(rec)
+        self.assertEqual((got["voice"], got["silent"]), (1, 0), got)
+        # It is no scene of the film's: the report does not count it as one.
+        self.assertEqual(soundfill.scene_summary(rec)["of"] + soundfill.scene_summary(rec, soundfill.VIOLENT)["of"], 0)
+
+    def test_where_the_films_voice_cannot_be_taken_out_the_film_says_it(self):
+        worker.run_fill = test_scenesound.fake_violent_worker(broken="its voice is still heard")
+        rec, why = self.track(lines=self.lines((6.1, 7.6), kind="again", replaces=self.SAID))
+        self.assertEqual(why, "")
+        self.assertLess(abs(self.heard(6.1, 7.6)), 0.2)
+        self.assertEqual(soundfill.voice_summary(rec)["left"], {"its voice is still heard": 1})
+        ok, rep = self.check(rec)
+        self.assertTrue(ok, rep)
+
+    def test_which_lines_need_a_stretch_of_their_own(self):
+        line = lambda a, b, *r: {"lo": int(a * SR), "hi": int(b * SR), "ok": True,
+                                 "replaces": [[int(p * SR), int(q * SR)] for p, q in r]}
+        ask = lambda *lines: soundfill.line_scenes(lines, [(20.0, 30.0, "violent")], [(40.0, 50.0)])
+        self.assertEqual(ask(line(6.1, 7.6, (6.0, 7.4)), line(7.5, 9.0, (7.5, 8.0))), [(6.0, 9.0, "line")])
+        self.assertEqual(ask(line(1, 2)), [])                              # nothing of the film's goes
+        self.assertEqual(ask(line(22, 23, (22, 23))), [])                  # its scene does it
+        self.assertEqual(ask(line(29, 31, (29, 31)), line(39, 41, (39, 41))), [])   # half in one: neither
+        self.assertEqual(ask(line(42, 43, (42, 43))), [])
+
+
 class TakenBackTests(unittest.TestCase):
     """soundfill.unfill with a line said over what goes."""
     N = 1000
@@ -449,7 +499,7 @@ class TrackTests(unittest.TestCase):
             "muted words are plain silence, the fill is switched off in Settings; 3 of 3 generated line(s) heard")
 
 
-for _cls in (RealFfmpeg, ReplacedTests, MutedViolentTests):
+for _cls in (Voiced, RealFfmpeg, ReplacedTests, MutedViolentTests, SaidAgainTests):
     for _name in [n for n in dir(_cls) if n.startswith("test_")]:
         if _name not in _cls.__dict__:
             setattr(_cls, _name, None)

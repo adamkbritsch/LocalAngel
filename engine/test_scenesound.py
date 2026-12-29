@@ -5,7 +5,9 @@ question of a scene that is no longer silent. The worker's own tests are test_sc
 test_run_fill."""
 import json
 import os
+import shutil
 import subprocess
+import tempfile
 import unittest
 
 import deps  # noqa: F401 — the engine's own site-packages, as the app runs it
@@ -494,8 +496,7 @@ class ViolentRealFfmpeg(test_soundfill.RealFfmpeg):
         self.assertEqual(spec["muted"], [[720000, 816000]])
         self.assertEqual(spec["scenes"]["spans"],
                          [{"lo": 384000, "hi": 624000, "kind": "violent", "on": True}])
-        self.assertEqual((os.path.basename(spec["scenes"]["splitter"]),
-                          os.path.basename(spec["scenes"]["sounds"])), ("splitter", "softsounds"))
+        self.assertEqual(os.path.basename(spec["scenes"]["splitter"]), "splitter")
         self.assertGreater(self.alike(self.heard(self.out, 8.5, 10.4), self.film(rec, 8.5, 10.4)), 0.98)
         self.assertLess(self.alike(self.heard(self.out, 10.55, 10.95), self.film(rec, 10.55, 10.95)), 0.1)
         ok, rep = self.check(self.out, rec)
@@ -559,6 +560,54 @@ for _name in [n for n in dir(test_soundfill.RealFfmpeg) if n.startswith("test_")
 def _m(mid, category, label, a, b, decision, **kw):
     return dict({"id": mid, "category": category, "label": label, "start_frame": a, "end_frame": b,
                  "decision": decision}, **kw)
+
+
+class StoryTests(unittest.TestCase):
+    """What the made sound tells of what happened, and what it does not."""
+
+    def rec(self, **over):
+        e = lambda s, name, now: {"at": int(s * 48000), "name": name, "now": now}
+        return dict({"rate": 48000, "scenes": [
+            {"lo": 0, "hi": 480000, "kind": "sex", "on": False, "why": "", "info": [
+                {"events": [e(2, "phone", "made")]}, {"events": [e(6, "door", "lost")]}]},
+            {"lo": 960000, "hi": 1440000, "kind": "violent", "on": False, "why": "no memory", "info": []},
+            {"lo": 1500000, "hi": 1600000, "kind": "violent", "on": True, "why": "no memory", "info": []}]},
+            **over)
+
+    def test_every_sound_is_named_with_its_second(self):
+        got = soundfill.story(self.rec())
+        self.assertEqual(got[:2], [{"at": 2.0, "name": "phone", "now": "made", "scene": 0},
+                                   {"at": 6.0, "name": "door", "now": "lost", "scene": 0}])
+
+    def test_a_muted_scene_nobody_could_make_lost_all_of_its_sounds(self):
+        self.assertEqual(soundfill.story(self.rec())[2:], [
+            {"at": 20.0, "to": 30.0, "name": "everything", "now": "lost", "scene": 1, "why": "no memory"}])
+        self.assertEqual(soundfill.story(None), [])
+
+    def test_the_report_says_what_was_lost_and_where(self):
+        import pass2
+        info = {"filled": 1, "of": 1, "left": {}, "by": "M", "story": soundfill.story(self.rec())}
+        line = pass2.fill_line(info)
+        self.assertIn("2 sound(s) of the story lost (door 0:00:06, everything 0:00:20)", line)
+        self.assertNotIn("story", pass2.fill_line(dict(info, story=[])))
+
+    def test_the_library_goes_to_every_scene_and_is_in_the_identity(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        self.addCleanup(setattr, soundfill, "SOUNDS_DIR", soundfill.SOUNDS_DIR)
+        soundfill.SOUNDS_DIR = d
+        ask = lambda: soundfill.worker_spec("/p", ["FC"], [], [], "/f", scenes=[(0, 9, "sex")], film="/s",
+                                            film_ranges=[(0, 1)], listener="/c")["scenes"]
+        self.assertNotIn("sounds", ask())
+        without = soundfill.identity(listener="/c.onnx")
+        with open(os.path.join(d, soundfill.SOUNDS_FILE), "w") as f:
+            f.write('{"sounds": []}')
+        self.assertEqual(ask()["sounds"], d)
+        self.assertNotIn("splitter", ask())
+        one = soundfill.identity(listener="/c.onnx")
+        with open(os.path.join(d, soundfill.SOUNDS_FILE), "w") as f:
+            f.write('{"sounds": [1]}')
+        self.assertEqual(len({without, one, soundfill.identity(listener="/c.onnx")}), 3)
 
 
 class WhichScenesTests(unittest.TestCase):

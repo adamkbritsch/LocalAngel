@@ -31,10 +31,19 @@ import fillcore
 # as "Chant". Not a heartbeat (64, 65), which is what a bass drum reads as.
 BODY = tuple(range(0, 27)) + tuple(range(38, 51)) + (54, 55, 56, 79, 361, 446, 447, 467, 472,
                                                       476, 486)
+# Door, Slam, Knock, Thump, Thunk: heard once it is the story's, heard over and over in a sex scene
+# it is the bed against the wall.
+BED, BED_HEARD = (354, 358, 359, 460, 461), 0.15
+BED_TIMES, BED_WITHIN = 4, 8          # this many windows of so many in a row
 # Low on purpose: what it costs to be wrong is two seconds of texture in place of the real room.
 HEARD = 0.10
 WINDOW_S, HOP_S = 2.0, 1.0            # audio_events' own, the shortest whose scores hold up
 LISTEN_RATE = 16000
+
+# Speech, a man's, a woman's, a child's, Conversation, Narration: with this much of it left in a
+# line's background, the film's own line is not gone (lift).
+TALK, TALK_HEARD = (0, 1, 2, 3, 4, 5), 0.30
+STILL_TALKING = "the film's own line is still heard in its background"
 
 # A voice the model could still find in what it left, against the voice it took out.
 LEFT_DB = -25.0
@@ -130,6 +139,18 @@ def body_spans(matrix, rate, n, heard=HEARD, body=BODY):
                    for k in np.flatnonzero(hit)])
 
 
+def bed_spans(matrix, rate, n):
+    """PURE. Where knocking goes on: samples of the `n` the listener's `matrix` covers."""
+    m = np.asarray(matrix, dtype=np.float64)
+    hit = np.flatnonzero(m[:, list(BED)].max(axis=1) >= BED_HEARD) if len(m) else []
+    some = set()
+    for i in range(len(hit) - BED_TIMES + 1):
+        if hit[i + BED_TIMES - 1] - hit[i] < BED_WITHIN:
+            some.update(int(k) for k in hit[i:i + BED_TIMES])
+    return merged([(int(k * HOP_S * rate),
+                             min(n, int((k * HOP_S + WINDOW_S) * rate))) for k in some])
+
+
 def split_long(x, rate, pairs, split):
     """(bed, voice) of [C, T], a stretch at a time, each with sound either side of it to go by
     and turned into the next over BLEND_S: a whole scene at once would not fit in memory."""
@@ -169,26 +190,62 @@ def faded(x, spans, rate):
     return x
 
 
-def make(x, rate, names, scene, split, tag, seed=0, key=0, body=BODY):
+def lift(x, rate, names, span, split, tag):
+    """([C, T], holes, info): the stretch [lo, hi) of a scene that PLAYS without its voices, for a
+    line that is said again (the word muted in it is a clean one there), silent outside it. It
+    turns over from the film and back inside the stretch. ValueError when a voice is still heard
+    in what is left: the same words twice, one of them the film's, is worse than the mute."""
+    pairs, _alone, _front = fillcore.pairing(names)
+    lo, hi = span
+    words = silences(x, int(0.01 * rate))
+    bed, voice = split_long(x, rate, pairs, split)
+    _again, left = split_long(bed, rate, pairs, split)
+    full = [i for i, name in enumerate(names) if name != "LFE"] or list(range(len(names)))
+    for a, b in pieces((lo, hi), words, int(WINDOW_S * rate), 1):
+        still = _db(left[full, a:b])
+        if still > LEFT_FLOOR_DB and still > _db(voice[full, a:b]) + LEFT_DB:
+            raise ValueError(STILL_TALKING)
+    f = min(max(1, int(fillcore.FADE_S * rate)), (hi - lo) // 2)
+    w = np.ones(hi - lo)
+    w[:f] = 0.5 - 0.5 * np.cos(np.pi * (np.arange(f) + 0.5) / f)
+    w[-f:] = w[:f][::-1]
+    new = np.zeros(x.shape)
+    new[:, lo:hi] = x[:, lo:hi] * (1.0 - w) + bed[:, lo:hi] * w
+    for a, b in words:
+        bed[:, a:b] = new[:, a:b] = 0.0
+    reach = int(WINDOW_S * rate / 2)
+    heard = np.asarray(tag(bed[full, max(0, lo - reach):hi + reach].mean(axis=0), rate))
+    if heard[:, list(TALK)].max() >= TALK_HEARD:
+        raise ValueError(STILL_TALKING)
+    return new, [(max(lo, a), min(hi, b)) for a, b in words if b > lo and a < hi], {
+        "seconds": round((hi - lo) / float(rate), 2), "bed_db": round(_db(bed[full, lo:hi]), 1),
+        "voice_db": round(_db(voice[full, lo:hi]), 1)}
+
+
+def make(x, rate, names, scene, split, tag, seed=0, key=0, body=BODY, bed=True):
     """(bed [C, T], voice [C, T], holes, info) for the scene [lo, hi) of the window `x`.
 
     `bed` is silent outside the scene and comes up from nothing at its edges.
     `x` is the film's sound with its muted words silent; `split(x, rate, pairs)` is the
     separation model and `tag(mono, rate)` the listener's [windows, 527], asked for the sounds
-    `body`. `holes` are the
+    `body`, and for knocking that goes on (`bed`: this is a sex scene). `holes` are the
     stretches of the scene that carry nothing and must stay silent: its muted words, and
     anything of a body that no background was near enough to stand in for."""
     pairs, _alone, front = fillcore.pairing(names)
     n = x.shape[1]
     lo, hi = scene
     words = silences(x, int(0.01 * rate))
-    bed, voice = split_long(x, rate, pairs, split)
+    in_bed, (bed, voice) = bed, split_long(x, rate, pairs, split)
     _again, left = split_long(bed, rate, pairs, split)
     for a, b in words:
         bed[:, a:b] = 0.0
     full = [i for i, name in enumerate(names) if name != "LFE"] or list(range(len(names)))
-    noisy = [(lo + a, lo + b) for a, b in
-             body_spans(tag(bed[full, lo:hi].mean(axis=0), rate), rate, hi - lo, body=body)]
+
+    def heard():
+        m = tag(bed[full, lo:hi].mean(axis=0), rate)
+        return [(lo + a, lo + b) for a, b in merged(body_spans(m, rate, hi - lo, body=body)
+                                                    + (bed_spans(m, rate, hi - lo) if in_bed else []))]
+    noisy = heard()
     for a, b in pieces((lo, hi), words, int(WINDOW_S * rate), 1):
         still = _db(left[full, a:b])
         if still > LEFT_FLOOR_DB and still > _db(voice[full, a:b]) + LEFT_DB:
@@ -207,9 +264,7 @@ def make(x, rate, names, scene, split, tag, seed=0, key=0, body=BODY):
             bed[:, a:b] = fill
     # Heard once more as it will play. What still sounds like somebody goes silent, no third
     # try: the texture was made from the background round it, so that has it too.
-    again = [(lo + a, lo + b) for a, b in
-             body_spans(tag(bed[full, lo:hi].mean(axis=0), rate), rate, hi - lo, body=body)]
-    holes += again
+    holes += heard()
     faded(bed, merged(holes + [(0, lo), (hi, n)]), rate)
     inside = [(max(lo, a), min(hi, b)) for a, b in merged(holes) if b > lo and a < hi]
     return bed, voice, inside, {"seconds": round((hi - lo) / float(rate), 2),

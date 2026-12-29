@@ -90,6 +90,18 @@ class PureTests(unittest.TestCase):
         self.assertEqual(scenebed.body_spans(np.zeros((0, 527)), 100, 100), [])
 
 
+class BedTests(unittest.TestCase):
+    def matrix(self, *windows):
+        m = np.zeros((20, 527))
+        for k in windows:
+            m[k, 359] = 0.4
+        return m
+
+    def test_knocks_that_go_on_are_taken_out_with_the_people(self):
+        self.assertEqual(scenebed.bed_spans(self.matrix(3, 9), SR, 20 * SR), [])
+        self.assertEqual(scenebed.bed_spans(self.matrix(3, 4, 6, 7), SR, 20 * SR), [(3 * SR, 9 * SR)])
+
+
 class MakeTests(unittest.TestCase):
     def scene(self, seconds=60, at=(3, 57), misses=0.0, tag=nothing, words=()):
         bg, v = room(seconds), talk(seconds)
@@ -128,6 +140,22 @@ class MakeTests(unittest.TestCase):
         level = 10 * np.log10((bed[0, a + SR // 4:b - SR // 4] ** 2).mean() / (bg[0] ** 2).mean())
         self.assertLess(abs(level), 3.0)                                        # but as loud
         self.assertGreater(np.corrcoef(bed[0, b + SR:b + 5 * SR], bg[0, b + SR:b + 5 * SR])[0, 1], .99)
+
+    def test_a_bed_against_the_wall_goes_with_the_people(self):
+        """Knocking that goes on, in a scene with people in bed: no class of a body, and theirs."""
+        heard = []
+
+        def knocks(mono, rate):
+            m = nothing(mono, rate)
+            if not heard:
+                m[20:25, 359] = 0.4
+            heard.append(1)
+            return m
+        _bg, x, model, (_bed, _v, holes, info) = self.scene(tag=knocks)
+        self.assertEqual((info["replaced"], holes), (6.0, []))
+        del heard[:]
+        info = scenebed.make(x, SR, NAMES, (3 * SR, 57 * SR), model, knocks, bed=False)[3]
+        self.assertEqual(info["replaced"], 0)                 # nobody is in a bed in a drug scene
 
     def test_what_still_sounds_like_somebody_goes_silent(self):
         def always(mono, rate):
@@ -168,6 +196,47 @@ class MakeTests(unittest.TestCase):
         _bg, _x, _m, (bed, _v, holes, _i) = self.scene(seconds=12, at=(0, 12), tag=everywhere)
         self.assertEqual(holes, [(0, 12 * SR)])
         self.assertFalse(bed.any())
+
+
+class LiftTests(unittest.TestCase):
+    """A line taken out of a scene that plays, because it is said again: nothing else may change."""
+
+    def lift(self, misses=0.0, tag=nothing, words=()):
+        bg, v = room(12), talk(12)
+        x = bg + v
+        for a, b in words:
+            x[:, int(a * SR):int(b * SR)] = 0
+        at = (4 * SR, 7 * SR)
+        return bg, x, at, scenebed.lift(x, SR, NAMES, at, Model(x, v, misses), tag)
+
+    def test_the_voice_goes_and_the_room_is_the_films(self):
+        bg, x, (lo, hi), (new, holes, info) = self.lift()
+        self.assertEqual(holes, [])
+        self.assertLess(tone(new, lo + SR // 4, hi - SR // 4), 0.001 * tone(x, lo, hi))
+        self.assertGreater(np.corrcoef(new[0, lo + 1000:hi - 1000], bg[0, lo + 1000:hi - 1000])[0, 1], 0.98)
+        self.assertFalse(new[:, :lo].any() or new[:, hi:].any())
+        self.assertEqual(info["seconds"], 3.0)
+
+    def test_it_turns_over_from_the_film_and_back_without_a_step(self):
+        _bg, x, (lo, hi), (new, _h, _i) = self.lift()
+        self.assertLess(np.abs(new[:, lo:lo + 4] - x[:, lo:lo + 4]).max(), 1e-3)
+        self.assertLess(np.abs(new[:, hi - 4:hi] - x[:, hi - 4:hi]).max(), 1e-3)
+
+    def test_the_muted_word_in_it_stays_a_hole(self):
+        _bg, _x, _at, (new, holes, _i) = self.lift(words=[(5.0, 5.4)])
+        self.assertEqual(holes, [(5 * SR, int(5.4 * SR))])
+        self.assertFalse(new[:, 5 * SR:int(5.4 * SR)].any())
+
+    def test_a_voice_that_is_still_there_refuses_it(self):
+        with self.assertRaisesRegex(ValueError, "still heard"):
+            self.lift(misses=0.5)
+
+        def talks(mono, rate):
+            m = nothing(mono, rate)
+            m[1, 0] = 0.6
+            return m
+        with self.assertRaisesRegex(ValueError, "still heard"):
+            self.lift(tag=talks)
 
 
 if __name__ == "__main__":

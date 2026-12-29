@@ -190,24 +190,91 @@ class RuleTests(unittest.TestCase):
         self.assertFalse(new[:, a:b].any())
         self.assertIn((a, b), holes)
 
-    def test_a_shot_the_splitter_left_in_the_talk_costs_the_music_and_effects_then_the_window(self):
+    def test_a_shot_the_splitter_left_in_the_talk_costs_that_stretch_and_the_room_goes_on(self):
         f = Film(shots=[6.0], talk=[(5, 12)])
         f.leak = 0.5
         new, holes, info = made(f)
-        self.assertLess(strength(new[2], 5000, int(6 * SR), int(6.4 * SR)), 0.0008)
+        a = int(6 * SR)
+        self.assertLess(strength(new[2], 5000, a, a + int(0.4 * SR)), 0.0008)
         self.assertGreater(info["unsafe"], 0)
-        self.assertTrue(any(a <= 6 * SR < b for a, b in holes))
+        self.assertEqual(holes, [])                          # "I want every mute covered"
+        self.assertGreater(db(new[4, a:a + SR]), db(f.effects[4]) - 6)
+        self.assertGreater(strength(new[2], 120, a, a + SR // 10), 0.002)     # and the shot is still told
         self.assertGreater(strength(new[2], 700, int(10 * SR), int(11 * SR)), 0.04)
+        self.assertTrue(any(p <= a < q for p, q in info["unheard"]), info["unheard"])   # the talk is not
 
-    def test_a_soft_sound_that_reads_as_a_shot_is_left_out_and_the_rest_kept(self):
+    def test_a_shot_is_still_known_for_one_and_that_costs_the_scene_nothing(self):
+        """User, 2026-12-28: "should still stick to the plot, that's the 2nd most important point,
+        immediately behind censorship". What must be clean of violence is what is left of the
+        FILM; the soft sound was listened to when it was chosen, and is held to its level."""
         f = Film(shots=[6.0], talk=[(5, 12)])
         k = int(0.4 * SR)
         bad = np.sin(2 * np.pi * 5000 * np.arange(k) / SR)
         sounds = softscene.Sounds({kind: [bad * 1.4] for kind in softscene.KINDS}, SR)
         new, holes, _info = made(f, sounds=sounds)
-        self.assertEqual(holes, [])
-        self.assertLess(strength(new[2], 5000, int(6 * SR), int(6.4 * SR)), 0.0008)
-        self.assertAlmostEqual(strength(new[2], 700, int(6 * SR), int(6.4 * SR)), 0.05, delta=0.004)
+        self.assertEqual((holes, _info["bare"], _info["unsafe"]), ([], 0.0, 0.0))
+        a, b = int(6 * SR), int(6.3 * SR)
+        self.assertGreater(strength(new[2], 5000, a, b), 0.005)
+        self.assertLess(db(new[2, a:b] - f.speech[2, a:b]), softscene.LOUDEST_DB + 1)
+        self.assertAlmostEqual(strength(new[2], 700, a, b), 0.05, delta=0.004)
+
+
+class PlotTests(unittest.TestCase):
+    """What happened in the scene is told: each blow by the kind of sound it was, or named as lost."""
+
+    def kind(self, **heard):
+        row = np.zeros(527)
+        for c, v in heard.items():
+            row[int(c[1:])] = v
+        return lambda seconds: softscene._kind(row, seconds)
+
+    def test_what_stands_for_a_hit_is_of_its_own_kind(self):
+        self.assertEqual(self.kind(c427=0.5, c426=0.4)(0.8), "shot")
+        self.assertEqual(self.kind(c426=0.5, c427=0.45)(0.8), "shot")    # a gun, heard as an explosion too
+        self.assertEqual(self.kind(c426=0.6, c427=0.1)(2.0), "boom")
+        self.assertEqual(self.kind(c426=0.6, c427=0.1)(0.3), "shot")     # too short for an explosion
+        self.assertEqual(self.kind(c443=0.5)(0.5), "glass")
+        self.assertEqual(self.kind(c460=0.5)(0.3), "thud")
+        self.assertEqual(self.kind(c467=0.5)(0.3), "thud")
+
+    def test_every_blow_is_in_the_record_with_its_moment(self):
+        _new, _holes, info = made(Film(shots=[6.0, 11.0], talk=[(5, 12)]))
+        self.assertEqual([(e["name"], e["now"]) for e in info["events"]], [("shot", "softer")] * 2)
+        for e, s in zip(info["events"], (6.0, 11.0)):
+            self.assertAlmostEqual(e["at"] / SR, s, delta=0.03)
+
+    def test_a_blow_under_a_muted_word_is_lost_and_said_so(self):
+        f = Film(shots=[6.0, 11.0], talk=[(5, 12)])
+        f.mute(int(10.95 * SR), int(11.6 * SR))
+        _new, _holes, info = made(f)
+        self.assertEqual([e["now"] for e in info["events"] if abs(e["at"] / SR - 6.0) < 0.1], ["softer"])
+        self.assertFalse([e for e in info["events"] if e["now"] == "softer" and e["at"] > 10.9 * SR])
+
+    def test_a_scream_that_went_is_in_the_record(self):
+        _new, _holes, info = made(Film(talk=[(10, 13)], screams=[(6, 7)]))
+        cries = [e for e in info["events"] if e["name"] == "cry"]
+        self.assertEqual([e["now"] for e in cries], ["lost"])
+        self.assertTrue(5 * SR <= cries[0]["at"] <= 7 * SR, cries)
+
+    def test_a_shot_under_silence_that_has_to_stay_is_lost_and_said_to_be(self):
+        def never(mono, rate):
+            m = np.array(hear(mono, rate))
+            m[2:5, SHOT] = 0.9
+            return m
+        new, holes, info = made(Film(shots=[7.0]), tag=never)
+        self.assertTrue(any(a <= 7 * SR < b for a, b in holes), holes)
+        self.assertEqual([(e["name"], e["now"]) for e in info["events"]], [("shot", "lost")])
+        self.assertFalse(new[:, 7 * SR:int(7.4 * SR)].any())
+
+    def test_the_library_has_every_kind_or_is_refused(self):
+        import json, os, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            (np.ones(4800) * 9000).astype("<i2").tofile(os.path.join(d, "s"))
+            doc = {"file": "s", "rate": 24000, "sounds": [{"kind": "thud", "at": 0, "samples": 4800}]}
+            with open(os.path.join(d, "SOUNDS.json"), "w") as f:
+                json.dump(doc, f)
+            with self.assertRaisesRegex(ValueError, "shot"):
+                softscene.load_sounds(d, SR)
 
 
 class SaidAgainTests(unittest.TestCase):

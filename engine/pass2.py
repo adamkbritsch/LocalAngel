@@ -1916,6 +1916,7 @@ def sound_track(source, aidx, astream, spans, full, rate, out_dir, audio_path, f
             if fill and scenes:
                 info["scenes"] = soundfill.scene_summary(fills)
                 info["violent"] = soundfill.scene_summary(fills, soundfill.VIOLENT)
+                info["story"] = soundfill.story(fills)
             return None, fills, info
         if why == cancel.REASON or cancel.stopped(abort):
             return {"error": cancel.REASON, "cancelled": True}, None, info
@@ -1940,6 +1941,11 @@ def fill_line(info):
         line += "; mutes: %d with a voice, %d with background only, %d silent%s" % (
             mutes["voice"], mutes["background"], mutes["silent"],
             " (%s)" % reasons(mutes["why"]) if mutes.get("why") else "")
+    lost = [e for e in info.get("story") or [] if e["now"] == "lost"]
+    if lost:
+        line += "; %d sound(s) of the story lost (%s)" % (len(lost), ", ".join(
+            "%s %d:%02d:%02d" % (e["name"], e["at"] // 3600, e["at"] % 3600 // 60, e["at"] % 60)
+            for e in lost))
     if got.get("of"):
         line += "; %d of %d generated line(s) heard%s" % (
             got["spoken"], got["of"], " (%s): what is missing is neither heard nor printed"
