@@ -2285,6 +2285,31 @@ class ReadInFilmOrder(unittest.TestCase):
         got, dropped = describe.notes(spans, answers, None, tier=tier, rate="24/1")
         return [n["text"] for n in got], dropped
 
+    def test_a_line_names_something_its_black_screen_has_not_had(self):
+        """Three minutes over talk that is heard had 36 lines of one man, one headset and one gesture (2026-12-29)."""
+        lines = ("A man in a VR headset stands in an office.", "A man wears VR goggles and gestures crudely.", "A man makes a rude gesture during a long presentation.",
+                 "A man uses a virtual reality device in an office.", "A woman in an office watches a man.", "Two women carry a cake.",
+                 "A man in an office slowly makes an obscene gesture.", "A man falls over a chair.")
+        got, dropped = self.shown(lines)
+        self.assertEqual(got, [lines[0], lines[1], lines[2], lines[4], lines[5], lines[7]])
+        self.assertEqual(dropped, {"names nothing new on this black screen": 2})
+        # who comes to whom down the same stairs, said another way each time
+        lines = ("A man descends a staircase toward a woman.", "A man approaches a woman near the stairs.", "A woman stands by the steps as a man walks down.",
+                 "A woman holds a letter.")
+        self.assertEqual(self.shown(lines)[0], [lines[0], lines[3]])
+
+    def test_a_screen_that_has_said_nothing_for_a_while_says_where_things_stand(self):
+        n = int(describe.NOTHING_UP_SECONDS // 5)
+        got, _d = self.shown(["A man shows a woman a map in a tent."] + ["A woman in a tent looks at a map a man shows."] * (n + 2))
+        self.assertEqual(len(got), 2)
+
+    def test_another_black_screen_starts_from_nothing(self):
+        spans = [{"id": "d%d" % i, "start_frame": i * 120, "end_frame": i * 120 + 120, "frames": [i * 120 + 1], "reasons": ["nudity"], "stretch": i}
+                 for i in range(2)]
+        lines = ("A man shows a woman a map in a tent.", "A woman in a tent looks at a map a man shows.")
+        got, _d = describe.notes(spans, dict((describe.answer_key(s, "PG"), t) for s, t in zip(spans, lines)), None, tier="PG", rate="24/1")
+        self.assertEqual([n["text"] for n in got], list(lines))
+
     def test_nobody_in_a_film_is_a_character(self):
         for raw, want in (
                 ("The character stands before a closed door.",

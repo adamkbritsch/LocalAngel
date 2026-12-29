@@ -671,7 +671,7 @@ span that says nothing new shows nothing (`describe.notes`, below). MEASURED on
 Drive: 127 spans, 111 to 114 shown a tier, the longest up 4.96 s. **Never a gate:** no model, no proxy or a
 dropped sentence leaves the reason alone and a line in the report.
 
-- **What a person at VidAngel wrote of the scene comes first** (`engine/told.py`, `WORDING` 22,
+- **What a person at VidAngel wrote of the scene comes first** (`engine/told.py`, `WORDING` 23,
   2026-12-29). Their sentence says WHAT happens ("A man holds another man under in a lake", where the model
   had seen somebody swim out to sea); the model adds only what it leaves out (who, where, how it ends), and where the
   two disagree VidAngel is right (`describe.notes(told=)`). No model is needed for theirs.
@@ -738,6 +738,10 @@ dropped sentence leaves the reason alone and a line in the report.
   stand, hold, look, talk, kiss, or are held) is held against ALL the lines of the last 30 s
   together. Anything done, anybody new, another number or another thing is shown, and so is
   something held TOWARD somebody. 48 fewer lines there at PG, 3 on Drive, every one read.
+  **On one black screen a line has to name something none before it had** (`describe.all_known`, 2026-12-29):
+  somebody, a thing, a place, a number or an act, each under one name ("VR gear" is the headset, a rude gesture
+  the crude one). The first whole episode had 36 such lines in three minutes over talk that is heard. What
+  happens fast or is violent goes by the last 30 s as before, and after 25 s with nothing up anything may be said.
 - **Read as a viewer, both films, all three levels** (2026-12-28, `WORDING` 17): nobody is "a
   character" (it reads "a person"), a cut or a camera move is not something that happens,
   "in a private moment" is a mood and goes, how somebody lies in a sex scene is said only at

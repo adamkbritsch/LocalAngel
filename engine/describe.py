@@ -116,7 +116,8 @@ MANIFEST_SCHEMA = 1
 #     the stomach or the nose is; a picture, a birth and an injection are told as what they are.
 # 22: gunned down, shot dead and burned alive are deaths (whodoes._shot_down); who is operated on or has a wound seen to
 #     is said (whodoes.tended); a line of the model's says where somebody is, never which way they go (stands).
-WORDING = 22
+# 23: a line has to name somebody or something no line of its black screen had yet (all_known).
+WORDING = 23
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the
@@ -1841,6 +1842,39 @@ def same_picture(line, earlier):
     return held <= read
 
 
+# ON ONE BLACK SCREEN A LINE HAS TO NAME SOMETHING NONE BEFORE IT HAD (2026-12-29). MEASURED on the first whole
+# episode: a screen of three minutes over talk that is heard had 36 lines of a man in a headset, a gesture and a meeting,
+# each with one word of the three moved, and Drive's 1:04:22 told six times in 26 s that a man comes down some stairs to a
+# woman. Somebody, a thing, a place, a number or an act is new. How it is done, a thing under another name and which of
+# them walks up to the other are not. After NOTHING_UP_SECONDS without a line anything may be said again.
+NOTHING_UP_SECONDS = 25.0
+_ALIKE = dict((_stem(w), to) for to, ws in (
+    ("walk", "walk come go step enter leave approach descend ascend move cross pass exit arrive return head"),
+    ("crude", "crude crudely rude rudely obscene obscenely vulgar vulgarly"), ("vr", "vr virtual reality"),
+    ("woman", "woman women lady female"), ("man", "man men guy male gentleman"), ("car", "car vehicle automobile"),
+    ("gun", "gun pistol handgun revolver firearm"), ("phone", "phone cellphone smartphone telephone"),
+    ("stair", "stairs staircase stairway stairwell steps")) for w in ws.split())
+_NOT_NEW = frozenset(_stem(w) for w in (
+    "during other inside outside up down out off over around together still again also where when what both each all left right middle front back side "
+    "use wear put make show react discuss have has seem begin start continue try see focus appear engage turn set place "
+    "headset gear goggles device scene image view moment something thing frame conversation "
+    "dimly lit dark dimmed bright small large big long short tall wooden metal white black red blue green serious quiet "
+    "calm intent intently close closely various different").split())
+# What happens fast is told by the lines of the last seconds alone (nothing_new).
+_HAPPENS = re.compile(r"\b(?:run|flee|chas|fall|collaps|crash|escap|hid|scream|cry|cri|jump|climb|crawl|drag|push|pull|shov|slap|carr|grab|throw|drop|break|fight)\w*\b", re.I)
+
+
+def _told_of(line):
+    """PURE. Everybody and everything a line names, and what they do, one name for each."""
+    stems = (_stem(_SAME_WORD.get(w, _HELD.get(w, _SOMEONE.get(w, w)))) for w in _news_words(line))
+    return set(_ALIKE.get(w, w) for w in stems if w not in _STAYS and w not in _NOT_NEW and not (w.endswith("ly") and len(w) > 4 and w not in _ALIKE))
+
+
+def all_known(line, told):
+    """PURE. Does a line name nobody and nothing that is not in `told` (what the lines of its black screen had)?"""
+    return not (_HAPPENS.search(line) or names_violence(line) or _VIOLENT_WORDS.search(line) or _ENDS.search(line)) and _told_of(line) <= told
+
+
 # What a G edition cannot show of a plain answer and the gentle question was written to avoid:
 # a body, sex, a drug, a drink. Not an injury dwelt on ("says so without mentioning blood" is
 # where the model turned an attack into help), and not an answer that says nothing.
@@ -2046,9 +2080,10 @@ def notes(spans, answers, banned=None, tier=None, rate=None, told=None):
     # short for a line lies between), and each gap wiped what had been read, so 0:43:33 to
     # 0:44:47 said one line three times. A span with no "stretch" (a plan made before that
     # day) is still told apart by touching.
-    read, black_until, screen = [], None, None
+    read, black_until, black_from, screen = [], None, None, None
     waiting = list(lines)
     known = {}                         # {black screen: the places its lines have named}
+    named, last = {}, {}               # {black screen: what its lines have told of}, {black screen: when one was last up}
 
     def tell(until):
         """VidAngel's lines that come up before `until`, into what is shown."""
@@ -2061,7 +2096,7 @@ def notes(spans, answers, banned=None, tier=None, rate=None, told=None):
         start, end = int(s["start_frame"]), int(s["end_frame"])
         here = s.get("stretch")
         if (here != screen) if here is not None else (start != black_until):
-            read = []
+            read, black_from = [], start
         black_until, screen = end, here
         raw = (answers or {}).get(answer_key(s, tier))
         if raw is None:
@@ -2125,6 +2160,16 @@ def notes(spans, answers, banned=None, tier=None, rate=None, told=None):
         if any(nothing_new(shown, r[1]) for r in read) or same_picture(shown, [r[1] for r in read]):
             drop("says nothing new")
             continue
+        screen_of = here if here is not None else black_from
+        for e in lines:
+            if e["stretch"] == here and e["start_frame"] <= start:
+                named.setdefault(screen_of, set()).update(_told_of(e["text"]))
+                last[screen_of] = max(last.get(screen_of, 0), e["end_frame"])
+        if fps > 0 and screen_of in named and start - last[screen_of] < NOTHING_UP_SECONDS * fps and all_known(shown, named[screen_of]):
+            drop("names nothing new on this black screen")
+            continue
+        named.setdefault(screen_of, set()).update(_told_of(shown))
+        last[screen_of] = max(last.get(screen_of, 0), end)
         read.append((start, shown))
         known.setdefault(here, set()).update(_somewhere(shown))
         if taken and fps > 0:
