@@ -48,6 +48,11 @@ CORE_CS = 60                # a word it draws out ends where it says, and began 
 AUDIBLE_CS = 3              # less of a word than this is the rounding to whole frames
 LOOSE_CS = 10
 PLACE_CS = 100              # a changed place, heard again with this much round it
+# What only one hearing has is heard in these short cuts, so much before it and after it (imagined). MEASURED:
+# 27 real words the first pass had missed are written by 2 to 12 of the twelve; of five that whisper wrote into
+# noises three by none and two by one, a different sentence in every cut. Two real ones sit at 2 and 3, so ONE
+# keeps it.
+SHORT_CUTS = tuple((u, v) for u in (100, 200, 300, 500) for v in (150, 300, 500))
 
 
 def hear(sound, folder, lx, audio_index=0, until_s=None, first_cuts=(), only=None, cues=(),
@@ -92,6 +97,40 @@ def hear(sound, folder, lx, audio_index=0, until_s=None, first_cuts=(), only=Non
                 os.remove(os.path.join(folder, name))
 
 
+def _key(row):
+    """A word heard: (second, text), as its card's last_listen has them."""
+    return [round(float(row["start_cs"]) / 100.0, 2), row["text"]]
+
+
+def imagined(sound, folder, lx, answer, audio_index=0, abort=None, pull=None, hear_cuts=None):
+    """[[second, text]]: the finds of judge's `answer` that whisper only imagined. A round costs minutes (the
+    fill, the voices, the track), and a find that neither the first pass nor the caption has ("lone") may be a
+    word written into a noise. So such a one is heard in SHORT_CUTS of the same sound first. ONE cut
+    that has any listed word there is enough to keep it, and so is a hearing that did not work."""
+    lone = [[m["last_listen"]["at"], m["text"]] for m in answer["mute"] if m["last_listen"].get("lone")]
+    if not lone:
+        return []
+    wav, prefix = os.path.join(folder, "last.wav"), os.path.join(folder, "last.short")
+    try:
+        ok, _why = (pull or frames_mod.extract_audio)(sound, wav, audio_index, abort=abort)
+        if not ok:
+            return []
+        cuts = [[max(0.0, at * 100.0 - u), at * 100.0 + v] for at, _t in lone for u, v in SHORT_CUTS]
+        got, _why = (hear_cuts or asr.hear_cuts)(wav, cuts, prefix, abort=abort)
+        if got is None or cancel.stopped(abort):
+            return []
+        k, out = len(SHORT_CUTS), []
+        for n, (at, text) in enumerate(lone):
+            if not any(lx.match_any(w["text"]) and abs(float(w["start_cs"]) - at * 100.0) <= NEAR_CS
+                       for words in got[k * n:k * (n + 1)] for w in _timed(words)):
+                out.append([at, text])
+        return out
+    finally:
+        for name in os.listdir(folder) if os.path.isdir(folder) else ():
+            if name == "last.wav" or name.startswith("last.short"):
+                os.remove(os.path.join(folder, name))
+
+
 def _timed(words):
     """PURE. The words that have both their times."""
     return [w for w in words or [] if isinstance(w, dict) and w.get("text")
@@ -115,7 +154,7 @@ def _core(w):
     return (a, b) if w.get("placed") else (max(a, b - CORE_CS), b)
 
 
-def judge(heard, mutes, made, known, moments, rate, lx, tier, plan=None, round=1, shots=(), cues=()):
+def judge(heard, mutes, made, known, moments, rate, lx, tier, plan=None, round=1, shots=(), cues=(), imagined=()):
     """PURE. What the finished sound still says that this edition does not let through.
 
     `heard`    the words hear() gives, on the film's clock
@@ -125,18 +164,20 @@ def judge(heard, mutes, made, known, moments, rate, lx, tier, plan=None, round=1
                round before
     `moments`  the edition's map, for the words that are kept by choice
     `cues`     the film's subtitles, for what a word nobody else heard is worth
+    `imagined` the words of `heard` that are none (imagined)
 
     {"mute": [moment], new cards for the map, decided, whose source is "last listen";
      "again": [{"id", "text", "heard", "at", "drop"}], the made voices to make again, or with `drop`
               to leave out: twice is enough, and without one the mute has the film's background;
      "known": the words for the next round, "round", and the counts "words", "heard" (listed ones),
-     "inside" (only thought of) and "kept"}"""
+     "inside" (only thought of), "kept" and "imagined"}"""
     fps = float(timing.parse_rate(rate) or 0)
-    heard, known = _timed(heard), _timed(known)
+    heard, known, unreal = _timed(heard), _timed(known), [list(i) for i in imagined]
     silent = [(float(a) * 100.0, float(b) * 100.0) for a, b in mutes or []]
     voices = [dict(v, lo=float(v["start"]) * 100.0, hi=float(v["end"]) * 100.0) for v in made or []]
     out = {"mute": [], "again": [], "known": list(known), "round": int(round), "words": len(heard),
-           "heard": 0, "inside": 0, "kept": 0}
+           "heard": 0, "inside": 0, "kept": 0, "imagined": len(unreal)}
+    heard = [w for w in heard if _key(w) not in unreal]
     keeps = [(m["start_frame"] / fps * 100.0, m["end_frame"] / fps * 100.0, _bases(m.get("text"), lx))
              for m in moments or [] if m.get("category") == "language"
              and m.get("decision") not in (None, "pending", "mute")] if fps else []
@@ -211,21 +252,21 @@ def _cards(row, word, known, cues, lx, rate, turn, shots, still):
     """PURE. The card a find goes into the film's map as, in the shape every other word has.
     `last_listen` says when it was heard, what the first pass wrote there, and whether that was
     another word and the caption has no listed one either ("yet", heard as "shit"): such a mute is
-    right, but a clean word in it is not. `still`: a round before muted the word at this place."""
+    right, but a clean word in it is not. `lone`: nobody else has a listed word there, whether the first
+    pass wrote another or nothing (imagined). `still`: a round before muted the word at this place."""
     at = _core(row[1])
     first = [k["text"] for k in known if _apart(_core(k), at) < 0]
     read = " ".join(str(c.get("text")) for c in cues or [] if isinstance(c, dict)
                     and _apart((float(c["start_cs"]), float(c["end_cs"])), at) < 0)
-    doubtful = bool(first) and not any(lx.match_any(t) for t in first + subtitles.clean(read).split()
-                                       + [str(word.get("said") or "")])
+    lone = not any(lx.match_any(t) for t in first + subtitles.clean(read).split() + [str(word.get("said") or "")])
     out = []
     for m in moments_mod.language_moments([(None, dict(word, sources=[SOURCE]), row[2], row[3])], rate,
                                           list(shots or [])):
         m["text"] = row[1]["text"]
         m = segmap.shape_moment(None, m)
         m.update(decision="mute", decision_source=SOURCE,
-                 last_listen={"round": int(turn), "at": round(float(row[1]["start_cs"]) / 100.0, 2),
-                              "first": " ".join(first), "doubtful": doubtful, "still": bool(still)})
+                 last_listen={"round": int(turn), "at": _key(row[1])[0], "first": " ".join(first),
+                              "doubtful": bool(first) and lone, "still": bool(still), "lone": lone})
         out.append(m)
     return out
 
@@ -269,7 +310,9 @@ def line(answers):
     if not answers:
         return ""
     muted, again = (sum(len(a[k]) for a in answers) for k in ("mute", "again"))
-    parts = ["%d more word(s) muted" % muted if muted else "", "%d voice(s) made again" % again if again else ""]
+    unreal = sum(a.get("imagined") or 0 for a in answers)
+    parts = ["%d more word(s) muted" % muted if muted else "", "%d voice(s) made again" % again if again else "",
+             "%d heard once and never again" % unreal if unreal else ""]
     left = "no listed word left" if not (answers[-1]["mute"] or answers[-1]["again"]) else ""
     found = ", ".join(p for p in parts if p)
     return "heard once more, {:,} words: {}".format(answers[0]["words"], "; ".join(p for p in (found, left) if p))

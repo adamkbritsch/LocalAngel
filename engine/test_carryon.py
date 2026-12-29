@@ -215,9 +215,10 @@ class StoppedLateTests(unittest.TestCase):
                 return None, "cancelled"
             return {"words": [{"text": t, "start_cs": a, "end_cs": b, "p": 0.9, "placed": True}
                               for t, a, b in got], "cuts": [[0, 1400]]}, "heard"
-        patch = mock.patch.object(pass2.listened.lastlisten, "hear", hear)
-        patch.start()
-        self.addCleanup(patch.stop)
+        for patch in (mock.patch.object(pass2.listened.lastlisten, "hear", hear),
+                      mock.patch.object(pass2.listened.lastlisten, "imagined", lambda *a, **kw: [])):   # they are said
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def test_a_word_the_last_listen_finds_is_muted_and_costs_the_sound_alone(self):
         """The picture of a whole film was to be encoded again for one more muted word: a word is

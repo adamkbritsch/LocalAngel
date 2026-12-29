@@ -41,7 +41,7 @@ class RoundsTests(unittest.TestCase):
         segmap.save(sm, self.map, "2026-12-29T00:00:00Z")
         self.sound = os.path.join(self.out, "audio.eac3")
         self.write(b"a" * (60 * SECOND))
-        self.asked, self.answers = [], []
+        self.asked, self.answers, self.doubted, self.unreal = [], [], [], []
 
     def write(self, data):
         with open(self.sound, "wb") as f:
@@ -57,8 +57,12 @@ class RoundsTests(unittest.TestCase):
             return None, got
         return {"words": got, "cuts": kw.get("only") or [[0, 3000], [3000, 6000]]}, "heard"
 
+    def imagined(self, sound, folder, lx, answer, abort=None):
+        self.doubted.append([m["last_listen"]["at"] for m in answer["mute"] if m["last_listen"]["lone"]])
+        return self.unreal
+
     def step(self, base="b", lines=(), mutes=(), abort=None):
-        with mock.patch.object(lastlisten, "hear", self.hear):
+        with mock.patch.object(lastlisten, "hear", self.hear), mock.patch.object(lastlisten, "imagined", self.imagined):
             return listened.step(self.sm(), self.map, self.sound, self.out, self.scan, RATE, 60.0,
                                  list(mutes), list(lines), base, abort=abort)
 
@@ -87,6 +91,20 @@ class RoundsTests(unittest.TestCase):
         self.assertEqual(len(set(ids)), 2)
         self.assertIn("m0000", ids)
         self.assertEqual(self.sm()["state"], "approved")
+
+    def test_a_find_nobody_else_has_starts_no_round_when_it_was_imagined(self):
+        """It would cost minutes of making the sound again, for a word nobody says."""
+        self.answers, self.unreal = [[word("God.", 3000, 3040)]], [[30.0, "God."]]
+        what, _why, line = self.step()
+        self.assertEqual((what, self.cards(), self.doubted), ("clean", [], [[30.0]]))
+        self.assertIn("1 heard once and never again", line)
+        self.assertEqual(self.step()[0], "clean")
+        self.assertEqual(len(self.asked), 1)
+
+    def test_and_one_that_was_not_is_muted(self):
+        self.answers = [[word("God.", 3000, 3040)]]
+        self.assertEqual(self.step()[0], "again")
+        self.assertEqual([m["text"] for m in self.cards()], ["God."])
 
     def test_only_the_places_that_changed_are_heard_again(self):
         """The find itself, and every other second that is not byte for byte what was heard: a voice

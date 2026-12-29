@@ -1713,6 +1713,13 @@ word in the third stopped the film). Only the changed places are heard again. Wh
   outside the mutes, every one it only thought of had none. So one silent word of the film explains ONE
   word heard, if it is the same word or the mute covers it; the aligner, sure of a third of the real ones
   and of no other, speaks first.
+- **A find nobody else has is heard in short cuts before a round starts for it** (`imagined`, 2026-12-29):
+  `last_listen.lone`, neither the first pass nor the caption has a listed word there. One of the twelve
+  `SHORT_CUTS` that has any is enough, and so is a hearing that did not work; none at all, and the word was
+  imagined. MEASURED: 27 real words the first pass had missed are in 2 to 12 of the twelve, all kept; of five
+  written into noises three go. The other two stay, among them the "God." in a door's alarm that cost Drive a
+  round of eight minutes: one cut of twelve writes it too. Asking for two would drop that one and leave a real
+  word (Drive 0:54:55, 2 of 12) no room at all.
 - `last_listen.doubtful` on a card: the first pass and the caption both have another word there ("yet",
   heard as "shit"). The mute is right, a clean word in it is not: background only.
 - It found a word every other check had passed: the "Goddamn it" of Pulp Fiction's 1:55:42, written down as

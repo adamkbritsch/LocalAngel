@@ -100,8 +100,18 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual((card["category"], card["sources"], card["decision"], card["decision_source"]),
                          ("language", ["last listen"], "mute", "last listen"))
         # The first listen wrote another word there, so nobody knows that this one is said.
-        self.assertEqual(card["last_listen"], {"round": 1, "at": 10.2, "first": "flicking", "doubtful": True, "still": False})
+        self.assertEqual(card["last_listen"], {"round": 1, "at": 10.2, "first": "flicking", "doubtful": True, "still": False,
+                                               "lone": True})
         self.assertIn("peak_frame", card)
+
+    def test_a_find_is_lone_when_neither_the_first_pass_nor_the_caption_has_a_listed_word_there(self):
+        """Drive 1:26:33.84: "God." in a door's alarm, where the first pass had nothing at all."""
+        heard = [word("God.", 10.0, 10.4)]
+        cue = lambda text: [{"track": "s3", "text": text, "start_cs": 950, "end_cs": 1100}]
+        for known, cues, lone in (((), (), True), ([word("odd", 10.0, 10.4)], cue("How odd."), True),
+                                  ([word("Oh,", 9.8, 10.1), word("Christ", 10.1, 10.5)], (), False), ((), cue("My God."), False)):
+            got = self.judge(heard, known=known, cues=cues, tier="G")
+            self.assertEqual([m["last_listen"]["lone"] for m in got["mute"]], [lone], (known, cues))
 
     def test_the_loose_time_of_a_silent_word_is_no_proof_that_it_is_silent(self):
         """1:25:29.8 of Drive: the first listen could not place the word, so the mute stands on a
@@ -221,6 +231,62 @@ class RoundTests(unittest.TestCase):
             {"heard": 2, "inside": 2, "kept": 0, "mute": [], "again": [], "words": 90}]),
             "heard once more, 14,839 words: 2 more word(s) muted, 1 voice(s) made again; no listed word left")
         self.assertEqual(lastlisten.line([]), "")
+
+
+class ImaginedTests(unittest.TestCase):
+    """What only one hearing has, in the sound's own short cuts."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.asked = []
+
+    def imagined(self, says, at=((100.0, "God."), ), pulls=True, why="heard"):
+        def hear_cuts(wav, cuts, prefix, abort=None):
+            self.asked.append((wav, cuts))
+            open(prefix + ".json", "w").close()
+            return (None if says is None else [says(a, b) for a, b in cuts]), why
+        answer = {"mute": [{"text": t, "last_listen": {"at": s, "lone": True}} for s, t in at]
+                  + [{"text": "fuck", "last_listen": {"at": 700.0, "lone": False}}]}
+
+        def pull(sound, wav, audio_index, abort=None):
+            open(wav, "w").close()
+            return pulls, "" if pulls else "no sound"
+        return lastlisten.imagined("audio.eac3", self.d, LX, answer, pull=pull, hear_cuts=hear_cuts)
+
+    def test_one_that_no_cut_writes_was_imagined(self):
+        self.assertEqual(self.imagined(lambda a, b: [word("What?", 100.1, 100.4)]), [[100.0, "God."]])
+        (_wav, cuts), = self.asked
+        self.assertEqual(len(cuts), len(lastlisten.SHORT_CUTS))
+        self.assertGreaterEqual(len(cuts), 12)
+        self.assertTrue(all(a < 10000 - 50 and b > 10000 + 100 and b - a <= 1200 for a, b in cuts), cuts)
+        self.assertEqual(os.listdir(self.d), [], "the sound is as big as the film's")
+
+    def test_one_cut_that_agrees_is_enough(self):
+        for said in ("God", "shit"):                    # which word it is nobody has to agree on
+            one = lambda a, b: [word(said, 100.2, 100.5)] if a == 9900 and b == 10150 else []
+            self.assertEqual(self.imagined(one), [])
+        far = lambda a, b: [word("God", 103.0, 103.3)]
+        self.assertEqual(self.imagined(far), [[100.0, "God."]], "another place")
+
+    def test_in_doubt_it_is_muted(self):
+        self.assertEqual(self.imagined(None, why="whisper failed"), [])
+        self.assertEqual(self.imagined(lambda a, b: [], pulls=False), [])
+
+    def test_each_find_is_asked_for_by_itself_and_only_the_lone_ones(self):
+        only_first = lambda a, b: [word("God", 100.1, 100.4)] if a < 10010 < b else []
+        self.assertEqual(self.imagined(only_first, at=((100.0, "God."), (400.0, "God."))), [[400.0, "God."]])
+        self.assertEqual(len(self.asked[0][1]), 2 * len(lastlisten.SHORT_CUTS))
+        self.asked = []
+        self.assertEqual(self.imagined(lambda a, b: [], at=()), [])
+        self.assertEqual(self.asked, [], "nothing to ask")
+
+    def test_what_was_imagined_is_left_out_of_the_judging(self):
+        heard = [word("God.", 10.0, 10.4), word("God.", 20.0, 20.4)]
+        got = lastlisten.judge(heard, [], [], [], [], RATE, LX, "G", imagined=[[10.0, "God."]])
+        self.assertEqual([m["last_listen"]["at"] for m in got["mute"]], [20.0])
+        self.assertEqual((got["heard"], got["imagined"], len(got["known"])), (1, 1, 1))
+        self.assertIn("1 heard once and never again", lastlisten.line([got]))
 
 
 class HearTests(unittest.TestCase):

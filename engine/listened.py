@@ -161,18 +161,28 @@ def _heard(sm, sound, out_dir, scan_dir, rate, seconds, mutes, lines, rounds, no
     folder = os.path.join(out_dir, "listened")
     os.makedirs(folder, exist_ok=True)
     first = (_load(os.path.join(scan_dir, "transcript.json")) or {}).get("cuts") or []
-    heard, why = lastlisten.hear(
-        sound, folder, lx, until_s=seconds, first_cuts=first, only=only, cues=cues,
-        abort=abort, on_progress=lambda percent: progress.note("%s (%d%%)" % (HEARING, percent)))
     try:
-        os.rmdir(folder)
-    except OSError:                          # something is in it: the next hearing's
-        pass
-    if heard is None:
-        return None, why
-    said = [dict(r, start=r["lo"] / float(voices.RATE), end=r["hi"] / float(voices.RATE)) for r in lines or []]
-    answer = lastlisten.judge(heard["words"], mutes, said, known, sm.get("moments"), rate, lx, sm.get("tier"),
-                              plan=sm.get("plan"), round=len(rounds) + 1, shots=sm.get("shots") or (), cues=cues)
+        heard, why = lastlisten.hear(
+            sound, folder, lx, until_s=seconds, first_cuts=first, only=only, cues=cues,
+            abort=abort, on_progress=lambda percent: progress.note("%s (%d%%)" % (HEARING, percent)))
+        if heard is None:
+            return None, why
+        said = [dict(r, start=r["lo"] / float(voices.RATE), end=r["hi"] / float(voices.RATE)) for r in lines or []]
+
+        def judge(imagined=()):
+            return lastlisten.judge(heard["words"], mutes, said, known, sm.get("moments"), rate, lx, sm.get("tier"),
+                                    plan=sm.get("plan"), round=len(rounds) + 1, shots=sm.get("shots") or (), cues=cues,
+                                    imagined=imagined)
+        answer = judge()
+        unreal = lastlisten.imagined(sound, folder, lx, answer, abort=abort)
+        if cancel.stopped(abort):
+            return None, cancel.REASON
+        answer = judge(unreal) if unreal else answer
+    finally:
+        try:
+            os.rmdir(folder)
+        except OSError:                      # something is in it: the next hearing's
+            pass
     whose = dict((r.get("id"), r) for r in said)
     for v in answer["again"]:
         v.update(sha256=whose.get(v["id"], {}).get("sha256"), lo=whose.get(v["id"], {}).get("lo"))
