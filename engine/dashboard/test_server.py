@@ -1763,9 +1763,35 @@ class DecideFirstTests(_Maps):
             self.assertEqual(wl["items"][0]["plan"], plan, "what he switched in the list stays")
             self.assertIs(segmap.load(segmap.map_path(self.d, "fp1"))[0]["silly"], says, tier)
 
-    def test_a_level_sent_with_start_is_for_another_edition_only(self):
-        """Before the first Start the level is the queue's own (the page's menu sets it at
-        once); a film that failed is started again as it was."""
+    def test_a_level_sent_with_start_goes_to_a_started_film_with_its_switches(self):
+        """Paused, failed or in line: the scan made at the old level is not rendered under the new one's name."""
+        for state in ("pass1_running", "pass2_running", "pass2_queued", "ready_for_pass_2", "awaiting_review", "failed"):
+            plan = {"groups": {"word:fuck": "keep"}, "tags": {}, "rule": server.plan_mod.RULE}
+            self._paused(state, plan)
+            ok, why = server.start_film(self.PATH, {"groups": {}, "rule": server.plan_mod.RULE}, tier="G", arm=lambda: None)
+            self.assertTrue(ok, why)
+            sm = segmap.load(segmap.map_path(self.d, "fp1"))[0]
+            self.assertEqual((self._item()["tier"], self._item()["plan"]["groups"], sm["tier"], sm["state"]), ("G", {}, "G", "pass1_queued"), state)
+
+    def test_the_level_it_was_started_at_sent_again_changes_nothing(self):
+        plan = {"groups": {}, "tags": {}, "rule": server.plan_mod.RULE}
+        self._paused("pass2_queued", plan)
+        self.assertTrue(server.start_film(self.PATH, plan, tier="PG", arm=lambda: None)[0])
+        self.assertIn(self._state(), ("pass2_queued", "ready_for_pass_2"))
+
+    def test_a_level_for_a_film_in_line_that_nobody_scanned_yet(self):
+        self._queue(decide="needed", plan={"groups": {}, "tags": {}, "rule": server.plan_mod.RULE})
+        self.assertTrue(server.start_film(self.PATH, {"groups": {}}, tier="G", arm=lambda: None)[0])
+        self.assertEqual(self._item()["tier"], "G")
+
+    def test_a_level_for_a_film_that_is_being_made_is_refused(self):
+        self._paused("pass1_queued", {"groups": {}, "tags": {}})
+        with self._working_on(self.PATH, "pass1"):
+            self.assertEqual(server.start_film(self.PATH, {"groups": {}}, tier="G", arm=lambda: None), (False, "this film is already being made"))
+        self.assertEqual(self._item()["tier"], "PG")
+
+    def test_a_level_sent_with_the_first_start_means_nothing(self):
+        """Before the first Start the level is the queue's own (the page's menu sets it at once)."""
         self._queue(decide="needed")
         self.assertTrue(server.start_film(self.PATH, {"groups": {}}, tier="G", arm=lambda: None)[0])
         self.assertEqual(self._item()["tier"], "PG")

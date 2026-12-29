@@ -2196,6 +2196,10 @@ nobody says it, and the word itself stayed on the screen, at G too.
   VidAngel's pages, `panels.js` settings, add and remove, `places.js` the address after the #.
 - A film's switches are the page's until Start; the engine holds them from then on. Every other
   thing pressed goes to the engine at once and the page shows what it answered, never a guess.
+- **The level** is the engine's before the first Start. On a film that was started or is finished it is the
+  page's and goes with Start (`films.waits`), and the film is scanned again: moved alone, a scan already made
+  would be rendered under a name it was not made for. The level that is already picked, pressed again, takes
+  back everything he switched (user-dictated 2026-12-29); a double click does not.
 - **What is being made is said in three pieces** (`at_work` in the state: film with its level, step, count), so
   a phone cuts the first two with dots and never the count.
 - **It is open on a phone and a computer at once.** What one of them saved is asked for again by the

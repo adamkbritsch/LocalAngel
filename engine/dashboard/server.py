@@ -794,8 +794,10 @@ def save_plan(remote_path, raw, restart=False, tier=None):
     led to. Start on a finished film now does what those four did, and nothing they did not:
     the finished edition's map is put away whole (archive_map, as Remove does), the film is in
     line again as one never scanned, with these choices and, when `tier` is given, at that
-    level. Its scan folder is kept, so the scan costs seconds. `tier` means nothing for any
-    other film: before the first Start the level is the queue's own, set from the page's menu.
+    level. Its scan folder is kept, so the scan costs seconds. A film that was started and is not
+    finished takes a new level with these choices too, and is scanned again (2026-12-29: moved
+    before Start, a scan already made would be rendered under a name it was not made for). Before
+    the first Start `tier` means nothing: the level is the queue's own, set from the page's menu.
     The edition already on the NAS is not touched unless the new one has the very same name."""
     plan = plan_mod.normalize(raw)
     if plan is None:
@@ -816,6 +818,9 @@ def save_plan(remote_path, raw, restart=False, tier=None):
                            if item.get("decide") == "checking"
                            else item.get("refused") or "VidAngel has no filters for this title")
         fp = item.get("fingerprint")
+        moved = item.get("plan") is not None and tier in segmap.TIERS and tier != item.get("tier")
+        if moved and _working_on(remote_path):
+            return False, "this film is already being made"
         if fp:
             mpath = segmap.map_path(MAPS_DIR, fp)
             sm, _mwhy = segmap.load(mpath)
@@ -826,7 +831,7 @@ def save_plan(remote_path, raw, restart=False, tier=None):
                 state = sm["state"] = runners.RUNNING_TO_QUEUED[state]
             # The level a scan was made at is the map's own unless the menu has moved it since.
             carry_on = (restart and state in worklist.PASS2_READY and plan == item.get("plan")
-                        and (sm.get("scanned_tier") or sm.get("tier")) == item.get("tier"))
+                        and (sm.get("scanned_tier") or sm.get("tier")) == (tier if moved else item.get("tier")))
             if sm and state == "done" and restart:
                 if tier is not None and tier not in segmap.TIERS:
                     return False, "unknown tier %r" % tier
@@ -864,6 +869,10 @@ def save_plan(remote_path, raw, restart=False, tier=None):
                 ok, why = worklist.set_tier(wl, remote_path, tier)
             if ok:
                 why = "making another edition"
+        elif ok and moved:
+            ok, why = worklist.set_tier(wl, remote_path, tier)
+            if ok and fp:
+                _retier_map(fp, tier, plan)
         if ok:
             if restart:
                 again = again or _stopped_on_an_error(remote_path)

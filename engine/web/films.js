@@ -80,7 +80,7 @@ async function load(p, f) {
   clearTimeout(p.timer);
   const mine = (p.turn = (p.turn || 0) + 1);
   p.loading = !p.view;
-  if (phase(f) !== "done" || p.again === f.tier) p.again = null;
+  if (!waits(f) || isCurrent(f) || p.again === f.tier) p.again = null;
   const got = f.remote_path ? await choices(f.remote_path, p.again) : { matched: false, reason: "" };
   if (mine !== p.turn) return;
   p.loading = false;
@@ -116,11 +116,10 @@ function reading(f, p) {
     else if (ph === "ready" && !p.loading && !v.matched) ph = v.unreachable ? "checking" : "unavailable";
   }
   const editable = !cur && !!(v && v.matched) && ["unscanned", "pass1_queued", "awaiting_review", "ready_for_pass_2", "failed", "done", "", undefined, null].includes(f.state);
-  const dirty = !pick.equal(p.picks, p.saved);
+  const dirty = !pick.equal(p.picks, p.saved) || !!(p.again && p.again !== f.tier);
   const steps = ((f.pipeline || {}).steps || []).filter((s) => s.pass > 0 && !s.moot);
   return { v, groups, cur, ph, editable, dirty, steps,
-    another: ph === "done" && editable && (dirty || (p.again && p.again !== f.tier) || v.as_made === false),
-    levelOffered: editable && (!f.plan || ph === "done"),
+    another: ph === "done" && editable && (dirty || v.as_made === false),
     begun: steps.some((s) => s.status === "done" || s.status === "running"),
     level: p.again || (v && v.tier) || f.tier || "PG",
     filtersOpen: p.unfolded ?? (ph === "ready" || ph === "failed") };
@@ -188,7 +187,7 @@ function action(f, p, r) {
       else out.push(withLine(r.begun ? "Continue" : "Start"));
       break;
     case "queued":
-      if (r.dirty && r.editable) out.push(withLine("Apply filters"), h("p", null, "In line. The switches below have changed since it was started."));
+      if (r.dirty && r.editable) out.push(withLine("Apply filters"), h("p", null, "In line. The filters below have changed since it was started."));
       else out.push(h("p", null, "In line. It starts when the pipeline reaches it."));
       break;
     case "working": case "waiting":
@@ -204,7 +203,7 @@ function action(f, p, r) {
     default: {
       const m = made(f.state_detail);
       out.push(h("p", { class: "good" }, icon("done"), m.said), m.file && h("p", { class: "file" }, starredTag(m.file)));
-      if (r.another) out.push(withLine("Start another edition"), !r.dirty && !p.again && h("p", null, "What this level filters has changed since the edition was made. Start another edition to use it."));
+      if (r.another) out.push(withLine("Start another edition"), !r.dirty && h("p", null, "What this level filters has changed since the edition was made. Start another edition to use it."));
     }
   }
   if (p.refused) out.push(h("p", { class: "bad", role: "alert" }, p.refused));
@@ -237,8 +236,7 @@ async function begin(f, p, r) {
   if (p.busy || !f.remote_path) return;
   // Only what he switched: the rest is the level's, decided for each entry where the film is scanned.
   const sent = p.picks, body = { remote_path: f.remote_path, plan: { groups: sent.kinds, tags: sent.singles, rule: r.v.rule } };
-  // Another edition goes at the level its menu stands on; any other film's level is the engine's.
-  if (r.ph === "done" && p.again) body.tier = p.again;
+  if (p.again) body.tier = p.again;
   p.busy = true; p.refused = null; draw();
   const why = await act("/api/start", body);
   p.busy = false;
@@ -247,11 +245,14 @@ async function begin(f, p, r) {
   draw();
 }
 
-/// The level. Before the first Start it is the engine's at once; on a finished film it is the
-/// page's until Start, and the engine is only asked where that level starts every switch.
-async function setLevel(f, p, r, tier) {
+/// Is a level picked here the page's until Start, as the switches are? On a film that was started or is finished,
+/// yes: its scan was made at a level, and only Start has it scanned again. Before the first Start it is the engine's.
+const waits = (f) => !!f.plan || phase(f) === "done";
+
+async function setLevel(f, p, tier) {
   p.refused = null;
-  if (r.ph !== "done") {
+  p.pickedAt = Date.now();
+  if (!waits(f)) {
     p.again = null;
     await press("The level was not changed", "/api/queue", { action: "tier", remote_path: f.remote_path, tier });
     return;
@@ -265,15 +266,23 @@ async function setLevel(f, p, r, tier) {
   draw();
 }
 
+/// The level it already stands on, pressed again: everything he switched goes back to that level's own (user-dictated
+/// 2026-12-29). Not in the moment he picked it: a finger's double tap comes as two single ones.
+function reset(p) {
+  if (Date.now() - (p.pickedAt || 0) < 600) return;
+  p.picks = pick.fromPlan(null); p.refused = null;
+  draw();
+}
+
 // ---- the filters ----
 
 function filters(f, p, r) {
   const all = r.groups.reduce((n, g) => n + pick.total(g), 0), on = r.groups.reduce((n, g) => n + pick.onCount(p.picks, g), 0);
   return h("section", { class: "card filters" },
     h("div", { class: "card-head" }, h("h2", null, "Filters"),
-      h("span", null, (!r.levelOffered ? `Started from ${(r.v && r.v.tier) || f.tier} · ` : "") + `${on.toLocaleString("en-US")} of ${all.toLocaleString("en-US")} on`),
+      h("span", null, (!r.editable ? `Started from ${(r.v && r.v.tier) || f.tier} · ` : "") + `${on.toLocaleString("en-US")} of ${all.toLocaleString("en-US")} on`),
       r.ph !== "ready" && button(r.filtersOpen ? "Hide" : "Show", () => { p.unfolded = !r.filtersOpen; draw(); }, { cls: "quiet", glyph: r.filtersOpen ? "up" : "down" })),
-    r.levelOffered && h("div", { class: "level" }, h("span", null, "Starting from"), choice("Starting from", LEVELS.map((l) => [l, l]), r.level, (l) => setLevel(f, p, r, l)),
+    r.editable && h("div", { class: "level" }, h("span", null, "Starting from"), choice("Starting from", LEVELS.map((l) => [l, l]), r.level, (l) => setLevel(f, p, l), null, () => reset(p)),
       h("p", null, LEVEL_SAYS[r.level])),
     r.filtersOpen && h("div", { class: "shelves" }, SHELVES.map((name) => {
       const rows = r.groups.filter((g) => (g.section || "") === name);

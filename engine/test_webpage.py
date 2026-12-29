@@ -10,6 +10,11 @@ WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 NODE = shutil.which("node") or next((p for p in ("/opt/homebrew/bin/node", "/usr/local/bin/node") if os.path.exists(p)), None)
 
 
+# As much of a browser as dom.js asks for to make a button.
+PAGE = """globalThis.Node = class {}; globalThis.document = { createElement: (tag) => Object.assign(new Node(), { tag, kids: [], at: {}, setAttribute(k, v) { this.at[k] = v; }, append(k) { this.kids.push(k); } }) };
+  const dom = await import(%s);""" % json.dumps("file://" + WEB + "/dom.js")
+
+
 def run(script):
     code = "import * as pick from %s; import * as words from %s; const out = {}; %s; console.log(JSON.stringify(out));" % (
         json.dumps("file://" + WEB + "/picks.js"), json.dumps("file://" + WEB + "/words.js"), script)
@@ -78,6 +83,25 @@ class PicksTests(unittest.TestCase):
         self.assertEqual((got["back"], got["row"]), (got["none"], got["none"]), "back where the level has it is not switched")
         self.assertEqual(got["under"], {"kinds": {"word:x": "keep"}, "singles": {"1": "mute"}})
         self.assertEqual(got["none"], {"kinds": {}, "singles": {}}, "what was saved is not changed by moving a switch")
+
+
+@unittest.skipUnless(NODE, "no node on this machine")
+class LevelTests(unittest.TestCase):
+    """The level already picked, pressed again, takes back what he switched (user-dictated 2026-12-29)."""
+
+    def test_the_picked_one_answers_a_press_where_it_has_an_answer(self):
+        got = run(PAGE + """const said = [], box = (again) => dom.choice("x", [["G", "G"], ["PG", "PG"]], "PG", (v) => said.push("pick " + v), null, again).kids;
+          const [g, pg] = box((v) => said.push("again " + v)), [, quiet] = box();
+          pg.onclick({ detail: 1 }); pg.onclick({ detail: 0 }); pg.onclick({ detail: 2 }); g.onclick({ detail: 1 }); g.onclick({ detail: 2 }); quiet.onclick({ detail: 1 });
+          out.said = said; const held = (key, repeat) => { let no = false; pg.onkeydown({ key, repeat, preventDefault: () => { no = true; } }); return no; };
+          out.held = [held("Enter", false), held("Enter", true), held("Tab", true)];""")
+        self.assertEqual(got["said"], ["again PG", "again PG", "pick G", "pick G"], "a mouse, a key, and not the second click of a double click")
+        self.assertEqual(got["held"], [False, True, False], "a key held down is one press")
+
+    def test_nothing_switched_is_what_a_level_starts_with(self):
+        got = run(GROUPS + """const p = pick.setEntry(pick.setKind(none, G[1], false), G[0], G[0].tags[0], false);
+          out.moved = !pick.equal(p, none); out.back = pick.equal(pick.fromPlan(null), none); out.on = G.map((g) => pick.onCount(pick.fromPlan(null), g));""")
+        self.assertEqual((got["moved"], got["back"], got["on"]), (True, True, [2, 2, 0]))
 
 
 @unittest.skipUnless(NODE, "no node on this machine")
