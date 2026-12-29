@@ -192,13 +192,13 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     The transcript is what proves a file is the cut VidAngel's timestamps were made for
     (slotfit), and it costs a minute of audio plus the transcription — not the forty-minute
     picture decode that used to run before anything was known. So a wrong version is REJECTED
-    before any picture work (Adam: "reject it if it can't match to the vidangel version"), and a
-    right one tells every picture step where to look (Adam: "I don't think we need to do as much
-    processing ... now that we have the map vidangel has"): full-resolution frames and the
+    before any picture work (a file that is not VidAngel's version is rejected), and a
+    right one tells every picture step where to look (with VidAngel's list, less has to be
+    looked for): full-resolution frames and the
     detector only inside VidAngel's nudity scenes, no gore or audio checks at all.
 
-    `plan` is the set of decisions made BEFORE the scan (plan.py; Adam: "the deciding happens
-    before everything, then all the processing happens until it spits out the final file"). On a
+    `plan` is the set of decisions made BEFORE the scan (plan.py: everything is decided first,
+    then the film is worked on until its final file is there). On a
     confirmed fit it decides every card, the detector and the previews are skipped — a cut scene
     needs no boxes and nobody is going to look at a card — and the map leaves here already
     `ready_for_pass_2`. Without a confirmed fit there is nothing a plan can be placed on, and
@@ -328,10 +328,9 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         report["stages"]["audio"] = {"seconds": round(time.time() - t0, 1), "reused": bool(whole)}
 
     # --- language ---------------------------------------------------------------------------
-    # Heard first (the transcript), then READ (the subtitles), then cross-checked (user-dictated
-    # 2026-10-07: "check the language the way it does now, but then cross reference that with the
-    # subtitles, that way we know where specific words are, while making sure we don't miss certain
-    # words"). See subtitles.py for what each outcome means.
+    # Heard first (the transcript), then READ (the subtitles), then cross-checked (decided
+    # 2026-10-07, to know where a word is and to miss none). See subtitles.py for what each
+    # outcome means.
     raw_doc = None
     if not skip_asr and aidx is not None and os.path.exists(wav):
         t0, _load0 = time.time(), batch.load_average()
@@ -539,8 +538,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                                                               "typed", "n_anchors", "reasons")}}
         if plan_n is not None and not vidalign.lean(join):
             # THE FILTERS WERE CHOSEN FROM VIDANGEL'S LIST, and they can only be applied where
-            # the list is proven to be this file's (user-dictated 2026-12-27: "reject it if it
-            # can't match to the vidangel version"). There is no review stop to fall back to any
+            # the list is proven to be this file's (decided 2026-12-27: a file that is not
+            # VidAngel's version is rejected). There is no review stop to fall back to any
             # more, and timestamps placed on an unproven version black out the wrong scenes.
             why = (va.get("reason") if join is None
                    else ((join.get("fit") or {}).get("reasons") or [None])[0]) or \
@@ -1151,8 +1150,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         mm["review_assets"] = a
         built.append(mm)
         # LIVE PROGRESS (Adam, 2026-12-26): a film's previews took 12 quiet minutes on the Ally —
-        # the step said "running" and nothing else, and "is it stuck or is it working" had no
-        # answer. The total is known up front (the moments all exist by now), so tick inside the
+        # the step said "running" and nothing else, and nobody could tell whether it was stuck.
+        # The total is known up front (the moments all exist by now), so tick inside the
         # loop and the step shows a bar, a count and an ETA like every other long step.
         if (i + 1) % 10 == 0 or (i + 1) == len(raws):
             progress.progress("previews", i + 1, len(raws), "moment(s) previewed")
