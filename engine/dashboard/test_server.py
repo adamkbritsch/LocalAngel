@@ -1742,6 +1742,15 @@ class DecideFirstTests(_Maps):
         self.assertIn("already done", why)
         self.assertEqual(segmap.load(segmap.map_path(self.d, "fp1"))[0]["tier"], "PG")
 
+    def test_the_page_is_told_the_settings_and_which_entry_is_under_which(self):
+        self._queue(decide="needed")
+        view = server.plan_view(self.PATH, fetch=self._carried)
+        rows = {s["key"]: s for s in view["settings"]}
+        self.assertEqual([s["key"] for s in view["settings"]], list(server.plan_mod.SETTINGS))
+        self.assertEqual(rows["mild"], {"key": "mild", "name": "Mild swear words", "at": ["G"], "heard": True})
+        self.assertFalse(rows["kissing"]["heard"])
+        self.assertEqual({t["set"] for g in view["groups"] if g["key"] == "word:hell" for t in g["tags"]}, {"mild"})
+
     def test_the_settings_go_with_start(self):
         self._finished()
         self.assertTrue(server.start_film(self.PATH, {"groups": {}, "set": {"silly": False}}, tier="G", arm=lambda: None)[0])

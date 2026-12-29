@@ -29,6 +29,10 @@ GROUPS = """const G = [
   {key: "scene:v", kind: "scene", actions: ["keep", "filter"], default: "filter", tags: [{id: "4", start: 60, end: 72, default: "filter"}, {id: "5", start: 66, end: 66, default: "filter"}]},
   {key: "sound:s", kind: "sound", actions: ["keep", "mute"], default: "keep", count: 4, tags: []}], none = pick.fromPlan(null);"""
 
+# The same with a setting on two of the entries: "2" stays at PG, "5" goes.
+SET = """G[0].tags[1].set = "mild"; G[1].tags[1].set = "fight";
+  const mild = { key: "mild", at: ["G"] }, fight = { key: "fight", at: ["G", "PG"] }, silly = { key: "silly", at: ["G"] };"""
+
 COMMON = ["damn", "shit", "bitch", "ass", "piss", "crap", "hell"]
 
 
@@ -37,17 +41,17 @@ class PicksTests(unittest.TestCase):
     def test_with_nothing_switched_every_entry_stands_where_the_level_starts_it(self):
         got = run(GROUPS + """out.p = none; out.on = G.map((g) => pick.onCount(none, g)); out.o = pick.outcome(none, G);
           out.q = pick.fromPlan({groups: {"word:x": "keep"}, tags: {"4": "keep"}, rule: 2}); out.then = G.map((g) => pick.onCount(out.q, g));""")
-        self.assertEqual(got["p"], {"kinds": {}, "singles": {}})
+        self.assertEqual(got["p"], {"kinds": {}, "singles": {}, "set": {}})
         self.assertEqual(got["on"], [2, 2, 0])
         self.assertEqual(got["o"], {"black": 18, "words": 2, "seen": 0, "sounds": 0}, "60 to 78 and 66 to 72 are one black screen")
-        self.assertEqual((got["q"], got["then"]), ({"kinds": {"word:x": "keep"}, "singles": {"4": "keep"}}, [0, 1, 0]))
+        self.assertEqual((got["q"], got["then"]), ({"kinds": {"word:x": "keep"}, "singles": {"4": "keep"}, "set": {}}, [0, 1, 0]))
 
     def test_a_partly_on_kind_goes_on_whole_then_off_whole(self):
         got = run(GROUPS + """const g = G[0]; out.is = [[2, 3], [3, 3], [0, 3], [0, 0]].map(([on, all]) => pick.stands(on, all));
           const on = pick.setKind(none, g, true), off = pick.setKind(on, g, false);
           out.on = on; out.off = off; out.n = [pick.onCount(on, g), pick.onCount(off, g)]; out.sound = pick.onCount(pick.setKind(none, G[2], true), G[2]);""")
         self.assertEqual(got["is"], ["part", True, False, False])
-        self.assertEqual((got["on"], got["off"]), ({"kinds": {"word:x": "mute"}, "singles": {}}, {"kinds": {"word:x": "keep"}, "singles": {}}))
+        self.assertEqual((got["on"], got["off"]), ({"kinds": {"word:x": "mute"}, "singles": {}, "set": {}}, {"kinds": {"word:x": "keep"}, "singles": {}, "set": {}}))
         self.assertEqual((got["n"], got["sound"]), ([3, 0], 4))
 
     def test_a_word_in_the_picture_is_counted_apart_from_the_muted(self):
@@ -79,10 +83,45 @@ class PicksTests(unittest.TestCase):
           out.p = p; out.now = pick.onCount(p, g); out.then = pick.onCount(p, up);
           out.back = pick.setEntry(p, g, g.tags[1], false); out.row = pick.setKind(pick.setKind(none, G[1], false), G[1], true);
           out.under = pick.setEntry(pick.setKind(none, g, false), g, g.tags[0], true); out.none = none;""")
-        self.assertEqual((got["p"], got["now"], got["then"]), ({"kinds": {}, "singles": {"2": "mute"}}, 3, 1))
+        self.assertEqual((got["p"], got["now"], got["then"]), ({"kinds": {}, "singles": {"2": "mute"}, "set": {}}, 3, 1))
         self.assertEqual((got["back"], got["row"]), (got["none"], got["none"]), "back where the level has it is not switched")
-        self.assertEqual(got["under"], {"kinds": {"word:x": "keep"}, "singles": {"1": "mute"}})
-        self.assertEqual(got["none"], {"kinds": {}, "singles": {}}, "what was saved is not changed by moving a switch")
+        self.assertEqual(got["under"], {"kinds": {"word:x": "keep"}, "singles": {"1": "mute"}, "set": {}})
+        self.assertEqual(got["none"], {"kinds": {}, "singles": {}, "set": {}}, "what was saved is not changed by moving a switch")
+
+    def test_a_setting_shows_how_its_entries_stand_and_moves_them_all(self):
+        got = run(GROUPS + SET + """const is = (p, s, l) => { const x = { ...s, ...pick.settingOf(p, G, s, l) }; if (x.at !== s.at) throw "its levels are gone"; return [x.on, x.all, x.is]; };
+          out.none = [is(none, mild, "PG"), is(none, fight, "PG"), is(none, silly, "G"), is(none, silly, "PG")];
+          const on = pick.moveSetting(none, G, mild, true, "PG"); out.on = [on, is(on, mild, "PG"), pick.onCount(on, G[0])];
+          out.back = pick.moveSetting(on, G, mild, false, "PG");
+          const one = pick.setEntry(on, G[0], G[0].tags[1], false); out.one = [one.singles, is(one, mild, "PG")]; out.again = pick.moveSetting(one, G, mild, true, "PG");
+          const s = pick.moveSetting(none, G, silly, true, "PG"); out.silly = [s, is(s, silly, "PG"), pick.moveSetting(s, G, silly, false, "PG")];""")
+        self.assertEqual(got["none"], [[0, 1, False], [1, 1, True], [0, 0, True], [0, 0, False]])
+        self.assertEqual(got["on"], [{"kinds": {}, "singles": {}, "set": {"mild": True}}, [1, 1, True], 3])
+        self.assertEqual(got["back"], {"kinds": {}, "singles": {}, "set": {}}, "back where the level has it, it is one nobody moved")
+        self.assertEqual(got["one"], [{"2": "keep"}, [0, 1, False]], "one switched singly stands above its setting")
+        self.assertEqual(got["again"], got["on"][0], "and the setting's own press takes it back")
+        self.assertEqual(got["silly"], [{"kinds": {}, "singles": {}, "set": {"silly": True}}, [0, 0, True], {"kinds": {}, "singles": {}, "set": {}}])
+
+    def test_a_setting_reaches_into_a_kind_that_was_switched_whole_and_leaves_its_other_entries(self):
+        got = run(GROUPS + SET + """const off = pick.setKind(none, G[0], false), p = pick.moveSetting(off, G, mild, true, "PG");
+          out.p = p; out.is = G[0].tags.map((t) => pick.isOn(p, G[0], t)); out.row = pick.moveSetting(pick.setKind(none, G[1], false), G, fight, false, "PG");""")
+        self.assertEqual((got["p"], got["is"]), ({"kinds": {}, "singles": {"1": "keep", "3": "keep"}, "set": {"mild": True}}, [False, True, False]))
+        self.assertEqual(got["row"], {"kinds": {}, "singles": {"4": "keep"}, "set": {"fight": False}}, "5 is the setting's, 4 stays as the kind had it")
+
+    def test_the_list_is_switched_against_the_setting_not_against_the_level(self):
+        got = run(GROUPS + SET + """const on = pick.moveSetting(none, G, mild, true, "PG");
+          out.off = pick.setKind(on, G[0], false); out.back = pick.setKind(out.off, G[0], true); out.kept = pick.setKind(pick.setKind(on, G[2], true), G[2], false);""")
+        self.assertEqual(got["off"], {"kinds": {"word:x": "keep"}, "singles": {}, "set": {"mild": True}})
+        self.assertEqual((got["back"], got["kept"]), ({"kinds": {}, "singles": {}, "set": {"mild": True}},) * 2, "every one on is where the setting has them")
+
+    def test_a_picked_level_takes_the_settings_back_and_leaves_the_list(self):
+        got = run(GROUPS + SET + """const p = pick.setWording(pick.moveSetting(pick.setEntry(none, G[1], G[1].tags[0], false), G, silly, true, "PG"), "G", "PG");
+          out.p = p; out.told = [pick.wording(p, "PG"), pick.wording(none, "PG"), pick.wording(p, "PG-13")]; out.level = pick.leveled(p); out.all = pick.fromPlan(null);
+          out.own = pick.setWording(p, "PG", "PG").set; out.same = [pick.equal(p, pick.leveled(p)), pick.equal(p, pick.fromPlan({ groups: p.kinds, tags: p.singles, set: p.set }))];""")
+        self.assertEqual(got["p"], {"kinds": {}, "singles": {"4": "keep"}, "set": {"silly": True, "wording": "G"}})
+        self.assertEqual((got["told"], got["own"]), (["G", "PG", "G"], {"silly": True}))
+        self.assertEqual(got["level"], {"kinds": {}, "singles": {"4": "keep"}, "set": {}})
+        self.assertEqual(got["same"], [False, True], "a moved setting is a change, and what is sent comes back the same")
 
 
 @unittest.skipUnless(NODE, "no node on this machine")
@@ -154,6 +193,22 @@ class WordsTests(unittest.TestCase):
             stay = next((s for s in says.split(".")[0].split("; ") if s.endswith(" stay")), "")
             kept = [w for w in COMMON if severity[w][1] < lexicon.TIERS[level][severity[w][0]]]
             self.assertEqual([w for w in COMMON if got["shown"][w] in stay], kept, level)
+
+    def test_a_setting_says_the_words_that_stand_under_it(self):
+        """Read off the word table, as the levels' own lines are."""
+        import lexicon
+        import plan
+        import vidalign
+        got = run("out.says = words.SETTING_SAYS; out.every = words.EVERY_LEVEL; out.again = Object.values(out.says).concat(out.every).map(words.starred); out.told = words.WORDINGS.map((w) => w[0]);"
+                  "out.shown = Object.fromEntries(%s.map((w) => [w, words.starred(w)]));" % json.dumps(COMMON + ["goddamn", "fuck", "jesus", "christ"]))
+        lx, says = lexicon.Lexicon(), got["says"]
+        self.assertEqual(set(says), set(plan.SETTINGS) - {"silly"}, "every setting has its line, and no line is left over")
+        self.assertEqual(got["again"], list(says.values()) + [got["every"]], "none names a swear word plainly")
+        self.assertEqual(got["told"], ["G", "PG", "PG-13"])
+        for word, shown in got["shown"].items():
+            on = tuple(l for l in ("G", "PG", "PG-13") if vidalign._would_mute((lx.match(word)[2],), lx, l))
+            where = got["every"] if len(on) == 3 else says["strong" if len(on) == 2 else "mild"]
+            self.assertIn(shown, where.lower(), (word, on))
 
     def test_times_and_names(self):
         got = run("""out.d = [48, 365, 4320].map(words.duration); out.c = [65, 3725].map(words.clock); out.r = [6000, 7200, 1500].map(words.runtime);

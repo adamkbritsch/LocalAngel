@@ -117,3 +117,23 @@ export const LEVEL_SAYS = {
   "PG": "Mutes slurs, God, Jesus, godd**n, sexual words, b***h, s**t and stronger; d**n, h**l, a*s, p**s and c**p stay. Every marked scene is a black screen except a kiss that VidAngel describes as nothing more. Violence that is only heard or talked about stays, and so does other marked talk unless it is crude or tells how somebody took their own life.",
   "PG-13": "Mutes slurs, Jesus, Christ, godd**n, f**k and the strong sexual words; God, d**n, s**t, b***h, a*s, p**s, c**p and h**l stay. Graphic violence, nudity, sex, drug use and medical scenes are black screens; non-graphic violence, immodesty and kissing stay where VidAngel describes nothing worse.",
 };
+
+/// One line for each setting under the level (plan.SETTINGS): what stands under it.
+export const SETTING_SAYS = {
+  strong: "S**t, b***h, b*****d and the like.",
+  mild: "D**n, h**l, a*s, p**s, c**p and the like.",
+  god: "God, where it is not a prayer or a blessing.",
+  childish: "Name-calling and the like: stupid, butt, geez.",
+  kissing: "A kiss that is described as nothing more.",
+  clothes: "Cleavage, underwear and the like, with nobody naked.",
+  violence: "Fights and shootings with no blood or wounds described.",
+  heard_violence: "Threats to kill, and killings somebody speaks of.",
+  crude_talk: "Crude remarks without a swear word.",
+  talk: "Suicide, drugs and the like, only spoken of.",
+};
+export const sillySays = (on) => `A muted swear word becomes ${on ? "a silly one instead of a plain one" : "a plain one instead of a silly one"}.`;
+
+/// How plainly a black screen says what happened (plan.wording): the same moment three times.
+export const WORDINGS = [["G", "Gentle", "A man hurts another man."], ["PG", "Plain", "A man stabs another man."], ["PG-13", "Exact", "A man stabs another man in the chest."]];
+
+export const EVERY_LEVEL = "Filtered at every level: slurs, Jesus, Christ, godd**n, f**k and the strong sexual words; graphic violence, nudity, sex, drug use and medical scenes.";

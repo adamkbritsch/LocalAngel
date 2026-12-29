@@ -2224,6 +2224,13 @@ nobody says it, and the word itself stayed on the screen, at G too.
   page's and goes with Start (`films.waits`), and the film is scanned again: moved alone, a scan already made
   would be rendered under a name it was not made for. The level that is already picked, pressed again, takes
   back everything he switched (user-dictated 2026-12-29); a double click does not.
+- **What a level changes stands right under it, a switch each** (`films.moves`; user-dictated 2026-12-29), also
+  while the list is folded: first what is filtered, then how it is told. The engine says which settings there are,
+  at which levels each is on and which entries stand under it (`plan_view`: `settings`, a tag's `set`); the page has
+  one line for each (`words.SETTING_SAYS`; a test holds it to the word list). A setting shows how its entries
+  stand, "partly" too; its press moves them all and takes back single switches there (`picks.moveSetting`). One the
+  film has nothing under is not shown, except the swear words and God's name, which are also heard unmarked.
+  A level and its settings change on the page in ONE draw, when the engine has answered for the new level.
 - **What is being made is said in three pieces** (`at_work` in the state: film with its level, step, count), so
   a phone cuts the first two with dots and never the count.
 - **It is open on a phone and a computer at once.** What one of them saved is asked for again by the

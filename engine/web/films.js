@@ -2,8 +2,8 @@
 // Play: it starts the processing (decided 2026-12-27). The switches are the page's own until Start; the engine holds them from then on.
 
 import { h, icon, pulse, spinner, bar, toggleMany, choice, button, note, picture, still } from "./dom.js";
-import { store, draw, films, auto, isCurrent, isArmed, phase, since, act, press, choices, forget, linkLine, onBack } from "./store.js";
-import { filmKey, shortTitle, failure, made, madeAt, duration, clock, runtime, amount, plural, timeOfDay, GLYPH, LEVELS, LEVEL_SAYS, starred, starredTag } from "./words.js";
+import { store, draw, films, auto, isCurrent, isArmed, phase, since, act, press, choices, forget, linkLine, onBack, settings } from "./store.js";
+import { filmKey, shortTitle, failure, made, madeAt, duration, clock, runtime, amount, plural, timeOfDay, GLYPH, LEVELS, SETTING_SAYS, sillySays, WORDINGS, EVERY_LEVEL, starred, starredTag } from "./words.js";
 import * as pick from "./picks.js";
 import { go, link, REQUESTS } from "./places.js";
 import { openAdd, openRemove } from "./panels.js";
@@ -62,7 +62,7 @@ const pages = new Map();
 function pageOf(f) {
   const key = filmKey(f);
   if (!pages.has(key)) {
-    pages.set(key, { key, view: null, loading: true, picks: { kinds: {}, singles: {} }, saved: { kinds: {}, singles: {} }, again: null,
+    pages.set(key, { key, view: null, loading: true, picks: pick.fromPlan(null), saved: pick.fromPlan(null), again: null, picked: null,
       opened: new Set(), unfolded: null, steps: null, more: false, busy: false, refused: null, asked: null, timer: null });
   }
   return pages.get(key);
@@ -84,6 +84,8 @@ async function load(p, f) {
   const got = f.remote_path ? await choices(f.remote_path, p.again) : { matched: false, reason: "" };
   if (mine !== p.turn) return;
   p.loading = false;
+  // The level picked before the first Start is the engine's now and its switches are here: they move together.
+  if (got && got.matched && p.picked === got.tier) { p.picks = pick.leveled(p.picks); p.picked = null; }
   // Asked again by itself while there is nothing to show: the engine did not answer, or VidAngel
   // did not. What is on the page stays there, switches and all.
   if (!got || got.unreachable) p.timer = setTimeout(() => { if (onScreen === p.key && !document.hidden) load(p, f); else p.asked = null; }, got ? 20000 : 4000);
@@ -118,10 +120,13 @@ function reading(f, p) {
   const editable = !cur && !!(v && v.matched) && ["unscanned", "pass1_queued", "awaiting_review", "ready_for_pass_2", "failed", "done", "", undefined, null].includes(f.state);
   const dirty = !pick.equal(p.picks, p.saved) || !!(p.again && p.again !== f.tier);
   const steps = ((f.pipeline || {}).steps || []).filter((s) => s.pass > 0 && !s.moot);
-  return { v, groups, cur, ph, editable, dirty, steps,
+  // Where he can change nothing, the page shows what the engine has, not a switch he moved too late.
+  const picks = editable ? p.picks : p.saved, base = (v && v.tier) || f.tier || "PG", fill = settings().sound_fill ?? true;
+  return { v, groups, cur, ph, editable, dirty, steps, picks, base,
+    moves: ((v && v.settings) || []).map((s) => ({ ...s, ...pick.settingOf(picks, groups, s, base) })).filter((s) => (s.key === "silly" ? fill : s.all || s.heard)),
     another: ph === "done" && editable && (dirty || v.as_made === false),
     begun: steps.some((s) => s.status === "done" || s.status === "running"),
-    level: p.again || (v && v.tier) || f.tier || "PG",
+    level: p.again || base,
     filtersOpen: p.unfolded ?? (ph === "ready" || ph === "failed") };
 }
 
@@ -137,7 +142,8 @@ export function filmPage(key) {
   if (store.expects === key) store.expects = null;
   const p = pageOf(f);
   // The switches saved for it too: Start pressed on the phone changes what the computer's page shows.
-  const id = JSON.stringify([f.tier, f.decide, f.plan]);
+  // And what is being made is made with what the engine has.
+  const id = JSON.stringify([f.tier, f.decide, f.plan, isCurrent(f)]);
   onScreen = key;
   if (p.asked !== id) { p.asked = id; load(p, f); }
   const r = reading(f, p), w = (r.v && r.v.work) || {};
@@ -222,7 +228,7 @@ function nowDoing(f, r) {
 
 /// What the edition will be, before any of it is made.
 function outcomeLine(p, r) {
-  const o = pick.outcome(p.picks, r.groups), parts = [];
+  const o = pick.outcome(r.picks, r.groups), parts = [];
   if (o.black > 0) parts.push(`black screen for up to ${duration(o.black)}`);
   if (o.words > 0) parts.push(`${plural(o.words, "word")} muted`);
   if (o.seen > 0) parts.push(`${plural(o.seen, "word")} covered in the picture`);
@@ -235,7 +241,7 @@ function outcomeLine(p, r) {
 async function begin(f, p, r) {
   if (p.busy || !f.remote_path) return;
   // Only what he switched: the rest is the level's, decided for each entry where the film is scanned.
-  const sent = p.picks, body = { remote_path: f.remote_path, plan: { groups: sent.kinds, tags: sent.singles, rule: r.v.rule } };
+  const sent = p.picks, body = { remote_path: f.remote_path, plan: { groups: sent.kinds, tags: sent.singles, set: sent.set, rule: r.v.rule } };
   if (p.again) body.tier = p.again;
   p.busy = true; p.refused = null; draw();
   const why = await act("/api/start", body);
@@ -253,15 +259,16 @@ async function setLevel(f, p, tier) {
   p.refused = null;
   p.pickedAt = Date.now();
   if (!waits(f)) {
-    p.again = null;
-    await press("The level was not changed", "/api/queue", { action: "tier", remote_path: f.remote_path, tier });
+    p.again = null; p.picked = tier;
+    if (await press("The level was not changed", "/api/queue", { action: "tier", remote_path: f.remote_path, tier })) p.picked = null;
     return;
   }
   p.again = tier; draw();
   const got = await choices(f.remote_path, tier);
   if (p.again !== tier) return;
   if (!got || !got.matched) { p.again = null; p.refused = `The engine could not be asked where ${tier} starts the switches.`; draw(); return; }
-  p.view = { ...p.view, groups: got.groups };
+  p.view = { ...p.view, groups: got.groups, tier: got.tier };
+  p.picks = pick.leveled(p.picks);
   p.unfolded = true;
   draw();
 }
@@ -277,21 +284,39 @@ function reset(p) {
 // ---- the filters ----
 
 function filters(f, p, r) {
-  const all = r.groups.reduce((n, g) => n + pick.total(g), 0), on = r.groups.reduce((n, g) => n + pick.onCount(p.picks, g), 0);
+  const all = r.groups.reduce((n, g) => n + pick.total(g), 0), on = r.groups.reduce((n, g) => n + pick.onCount(r.picks, g), 0);
   return h("section", { class: "card filters" },
     h("div", { class: "card-head" }, h("h2", null, "Filters"),
       h("span", null, (!r.editable ? `Started from ${(r.v && r.v.tier) || f.tier} · ` : "") + `${on.toLocaleString("en-US")} of ${all.toLocaleString("en-US")} on`),
       r.ph !== "ready" && button(r.filtersOpen ? "Hide" : "Show", () => { p.unfolded = !r.filtersOpen; draw(); }, { cls: "quiet", glyph: r.filtersOpen ? "up" : "down" })),
-    r.editable && h("div", { class: "level" }, h("span", null, "Starting from"), choice("Starting from", LEVELS.map((l) => [l, l]), r.level, (l) => setLevel(f, p, l), null, () => reset(p)),
-      h("p", null, LEVEL_SAYS[r.level])),
+    r.editable && h("div", { class: "level" }, h("span", null, "Starting from"), choice("Starting from", LEVELS.map((l) => [l, l]), r.level, (l) => setLevel(f, p, l), null, () => reset(p))),
+    moves(p, r),
     r.filtersOpen && h("div", { class: "shelves" }, SHELVES.map((name) => {
       const rows = r.groups.filter((g) => (g.section || "") === name);
       return name === "Other" && !rows.length ? null : shelf(name, rows, p, r);
     })));
 }
 
+/// What a level changes, each with a switch of its own (user-dictated 2026-12-29): always in sight, moved by a level
+/// and movable alone.
+function moves(p, r) {
+  if (!r.moves.length) return null;
+  const now = pick.wording(r.picks, r.base), move = (make) => { p.picks = make(p.picks); p.picked = null; draw(); };
+  const row = (key, name, says, on, control, cls) => h("div", { class: "kind" + (on ? " on" : "") + (cls ? " " + cls : ""), key }, h("div", { class: "kind-row" },
+    h("div", { class: "opens" }, h("span", null, h("b", null, name), h("span", null, says))), control));
+  const one = (s) => row(s.key, s.name.replace("'", "’"), (s.is === "part" ? `${s.on} of ${s.all} on. ` : "") + (s.key === "silly" ? sillySays(s.is) : SETTING_SAYS[s.key] || ""), s.is,
+    r.editable ? toggleMany(s.is, s.name, (on) => move((x) => pick.moveSetting(x, r.groups, s, on, r.base)))
+      : h("span", { class: "fixed" }, s.is === "part" ? `${s.on} on` : s.is ? "on" : "off"));
+  const [, called, example] = WORDINGS.find(([l]) => l === now) || WORDINGS[1];
+  return [h("div", { class: "moves", key: "moves" }, r.moves.filter((s) => s.key !== "silly").map(one), h("p", null, EVERY_LEVEL)),
+    h("div", { class: "moves", key: "how" }, h("h3", null, "How it is told"), r.moves.filter((s) => s.key === "silly").map(one),
+      row("wording", "Wording", settings().ai_summaries ?? true ? `A black screen says: ${example}` : "How plainly a black screen says what it covers.", true,
+        r.editable ? choice("Wording", WORDINGS.map(([l, name]) => [l, name]), now, (l) => move((x) => pick.setWording(x, l, r.base)))
+          : h("span", { class: "fixed" }, called.toLowerCase()), "wording"))];
+}
+
 function shelf(name, rows, p, r) {
-  const all = rows.reduce((n, g) => n + pick.total(g), 0), on = rows.reduce((n, g) => n + pick.onCount(p.picks, g), 0);
+  const all = rows.reduce((n, g) => n + pick.total(g), 0), on = rows.reduce((n, g) => n + pick.onCount(r.picks, g), 0);
   const roots = [...new Set(rows.map((g) => g.root || g.title || ""))];
   return h("div", { class: "shelf", key: name },
     h("div", { class: "shelf-head" + (on ? " on" : "") }, h("div", null, h("h3", null, name), h("span", null, rows.length ? `${on} of ${all} on` : "nothing marked in this film")),
@@ -313,9 +338,9 @@ function label(g, alone) {
 }
 
 function kind(g, name, p, r) {
-  const all = pick.total(g), on = pick.onCount(p.picks, g), open = p.opened.has(g.key), some = on > 0 && on < all;
+  const all = pick.total(g), on = pick.onCount(r.picks, g), open = p.opened.has(g.key), some = on > 0 && on < all;
   // A word that is only seen is not muted: the row says how many of its times are in the picture.
-  const seen = pick.seenIn(p.picks, g), inPicture = seen.all > 0 ? `, ${seen.on ? `${seen.on} covered` : seen.all} in the picture` : "";
+  const seen = pick.seenIn(r.picks, g), inPicture = seen.all > 0 ? `, ${seen.on ? `${seen.on} covered` : seen.all} in the picture` : "";
   const says = g.kind === "scene"
     ? (some ? `${on} of ${plural(all, "scene")} on` : `${plural(all, "scene")}, ${duration(g.seconds)}`)
     : (some ? `${on} of ${plural(all, "time")} on` : plural(all, "time")) + inPicture;
@@ -324,7 +349,7 @@ function kind(g, name, p, r) {
       h("button", { type: "button", class: "opens", "aria-expanded": String(open), onclick: () => { if (open) p.opened.delete(g.key); else p.opened.add(g.key); draw(); } },
         icon(open ? "down" : "right"), h("span", null, h("b", null, name), h("span", null, says))),
       r.editable ? toggleMany(pick.stands(on, all), name, (v) => { p.picks = pick.setKind(p.picks, g, v); draw(); }) : h("span", { class: "fixed" }, on === 0 ? "off" : on === all ? "on" : `${on} on`)),
-    open && still("e", [p.picks, r.editable, g.tags], () => entries(g, p, r)));
+    open && still("e", [r.picks, r.editable, g.tags], () => entries(g, p, r)));
 }
 
 /// Every single one, each a switch of its own: when it is, and what VidAngel's people wrote of it.
@@ -334,7 +359,7 @@ function entries(g, p, r) {
   const scene = g.kind === "scene", all = g.tags || [], said = new Set(all.map((t) => t.description || ""));
   const told = [...said].some((s) => s.length > 16), worded = !told && (scene ? !said.has("") : said.size > 1);
   return h("div", { class: "entries" + (told ? " told" : scene ? " scenes" : worded ? " words" : "") }, all.map((t) => {
-    const on = pick.isOn(p.picks, g, t), time = scene ? `${clock(t.start)} to ${clock(pick.endOf(t))}` : clock(t.start);
+    const on = pick.isOn(r.picks, g, t), time = scene ? `${clock(t.start)} to ${clock(pick.endOf(t))}` : clock(t.start);
     const what = (told || worded) && t.description ? starred(t.description) : "";
     const where = t.seen && (t.said ? "also " : "") + (!on ? "in the picture" : t.symbol ? "black screen" : "covered in the picture");
     const at = told ? [h("span", null, what || time), (what || where) && h("small", null, [what && time, where].filter(Boolean).join(", "))]

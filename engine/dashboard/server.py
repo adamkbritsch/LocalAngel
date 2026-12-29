@@ -553,6 +553,9 @@ def plan_view(remote_path, fetch=None, tier=None):
     makes another edition (save_plan). What he switched himself stays switched (2026-12-29); a level
     nobody offers is answered as the film's own.
 
+    `settings` is what a level changes (plan.SETTINGS), in the page's order: {key, name, at: the levels it is on at,
+    heard: it means something in a film whose list has no entry under it}. A tag says in `set` which one it is under.
+
     `rule` goes back with the switches at Start. `as_made` False: the levels have changed since these
     choices were saved, so the edition made of them is not what the switches show."""
     wl, _why = worklist.load(worklist.list_path(STATE_DIR))
@@ -569,6 +572,8 @@ def plan_view(remote_path, fetch=None, tier=None):
            "queued": bool(item), "plan": stored, "groups": [], "reason": info.get("reason"),
            "rule": plan_mod.RULE, "as_made": saved is None or saved.get("rule") == plan_mod.RULE,
            "refused": info.get("refused"),
+           "settings": [{"key": k, "name": name, "at": list(on), "heard": k in plan_mod.OF_WORDS_HEARD}
+                        for k, (on, name) in plan_mod.SETTINGS.items()],
            "unreachable": timeline is None and vidangel.unreachable(info.get("reason")),
            "work": _work_view(timeline)}
     if timeline is None:

@@ -1,15 +1,20 @@
-// What he switched himself on one film's page: a whole kind, or a single entry. Every other entry stands
-// where the film's level starts it (`default`, plan.starts), which a level's change moves and he need not
-// have touched. Plain values and pure functions.
+// What he switched himself on one film's page: a whole kind, a single entry, or one of the settings a level
+// changes (`set`, plan.SETTINGS). Every other entry stands where its setting was moved to, else where the film's
+// level starts it (`default`, plan.starts), which a level's change moves and he need not have touched. Plain values
+// and pure functions.
 
 export const total = (g) => Math.max((g.tags || []).length, g.count || 0);
 export const onAction = (g) => (g.actions || []).find((a) => a !== "keep") || "filter";
 
 /// As the engine has them (plan_view's `plan`).
-export const fromPlan = (plan) => ({ kinds: { ...((plan || {}).groups || {}) }, singles: { ...((plan || {}).tags || {}) } });
+export const fromPlan = (plan) => ({ kinds: { ...((plan || {}).groups || {}) }, singles: { ...((plan || {}).tags || {}) }, set: { ...((plan || {}).set || {}) } });
 
-const starts = (g, t) => t.default || g.default || "keep";
-const entryOf = (p, g, t) => p.singles[t.id] || p.kinds[g.key] || starts(g, t);
+/// Where an entry stands that he did not switch itself (plan.stands).
+function starts(p, g, t) {
+  const own = t.set ? p.set[t.set] : null;
+  return typeof own === "boolean" ? (own ? onAction(g) : "keep") : t.default || g.default || "keep";
+}
+const entryOf = (p, g, t) => p.singles[t.id] || p.kinds[g.key] || starts(p, g, t);
 export const isOn = (p, g, t) => entryOf(p, g, t) !== "keep";
 
 export function onCount(p, g) {
@@ -25,8 +30,8 @@ export const stands = (on, all) => (on === 0 ? false : on < all ? "part" : true)
 /// A kind that stands where the level starts it is one he did not switch.
 function tidy(p, g) {
   const tags = g.tags || [];
-  if (!(tags.length ? tags.every((t) => entryOf(p, g, t) === starts(g, t)) : p.kinds[g.key] === (g.default || "keep"))) return p;
-  const next = { kinds: { ...p.kinds }, singles: { ...p.singles } };
+  if (!(tags.length ? tags.every((t) => entryOf(p, g, t) === starts(p, g, t)) : p.kinds[g.key] === (g.default || "keep"))) return p;
+  const next = { ...p, kinds: { ...p.kinds }, singles: { ...p.singles } };
   delete next.kinds[g.key];
   for (const t of tags) delete next.singles[t.id];
   return next;
@@ -36,18 +41,54 @@ function tidy(p, g) {
 export function setKind(p, g, on) {
   const singles = { ...p.singles };
   for (const t of g.tags || []) delete singles[t.id];
-  return tidy({ kinds: { ...p.kinds, [g.key]: on ? onAction(g) : "keep" }, singles }, g);
+  return tidy({ ...p, kinds: { ...p.kinds, [g.key]: on ? onAction(g) : "keep" }, singles }, g);
 }
 
 export function setEntry(p, g, t, on) {
   const want = on ? onAction(g) : "keep";
   const singles = { ...p.singles };
-  if (want === (p.kinds[g.key] || starts(g, t))) delete singles[t.id]; else singles[t.id] = want;
-  return tidy({ kinds: { ...p.kinds }, singles }, g);
+  if (want === (p.kinds[g.key] || starts(p, g, t))) delete singles[t.id]; else singles[t.id] = want;
+  return tidy({ ...p, kinds: { ...p.kinds }, singles }, g);
 }
 
+/// How one setting `s` ({key, at: the levels it is on at}) stands: as its entries do, and where the film has none, as it was put
+/// itself or as `level` has it. {all, on, is: true, false or "part"}.
+export function settingOf(p, groups, s, level) {
+  let all = 0, on = 0;
+  for (const g of groups) for (const t of g.tags || []) if (t.set === s.key) { all += 1; if (isOn(p, g, t)) on += 1; }
+  return { all, on, is: all ? stands(on, all) : p.set[s.key] ?? s.at.includes(level) };
+}
+
+/// Moves every entry under the setting, and takes back what he had switched there singly. A kind he had switched
+/// whole keeps its other entries as they stood.
+export function moveSetting(p, groups, s, on, level) {
+  const next = { kinds: { ...p.kinds }, singles: { ...p.singles }, set: { ...p.set } };
+  if (on === s.at.includes(level)) delete next.set[s.key]; else next.set[s.key] = on;
+  for (const g of groups) {
+    const tags = g.tags || [];
+    if (!tags.some((t) => t.set === s.key)) continue;
+    const was = g.key in p.kinds;
+    delete next.kinds[g.key];
+    for (const t of tags) {
+      if (t.set === s.key) delete next.singles[t.id];
+      else if (was) { const a = entryOf(p, g, t); if (a === starts(next, g, t)) delete next.singles[t.id]; else next.singles[t.id] = a; }
+    }
+  }
+  return next;
+}
+
+/// The level whose wording a line gets (plan.wording).
+export const wording = (p, level) => p.set.wording ?? level;
+export function setWording(p, to, level) {
+  const { wording: _, ...set } = p.set;
+  return { ...p, set: to === level ? set : { ...set, wording: to } };
+}
+
+/// Once a level is picked: every setting stands where that level has it (plan.leveled). The list's switches stay.
+export const leveled = (p) => ({ ...p, set: {} });
+
 const flat = (o) => Object.keys(o).sort().map((k) => k + "=" + o[k]).join("|");
-export const equal = (a, b) => flat(a.kinds) === flat(b.kinds) && flat(a.singles) === flat(b.singles);
+export const equal = (a, b) => flat(a.kinds) === flat(b.kinds) && flat(a.singles) === flat(b.singles) && flat(a.set) === flat(b.set);
 
 /// VidAngel marks time in six-second slots: an entry runs from the start of its first to the end of
 /// its last.
