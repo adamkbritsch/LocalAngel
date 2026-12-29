@@ -33,10 +33,15 @@ def word(job, banned=None):
     """Everything the engine asks of one line: `job` is {"text", "reasons", "tier"} and, for a line of VidAngel's,
     "theirs"."""
     text, reasons, tier = job["text"], job["reasons"], job.get("tier")
-    if job.get("theirs"):
-        lines = [said for said, _why in told.lines(text, reasons, tier, banned)]
-    else:
-        lines = [describe.clean(text, reasons, banned, tier=tier)[0]]
+    ways = [banned]
+    if banned and describe.grade(tier) == describe.LITERAL and "sex" in text.lower():
+        ways.append(lambda w: banned(w) and describe.MUTED)      # exact wording in an edition that mutes the word
+    lines = []
+    for one in ways:
+        if job.get("theirs"):
+            lines += [said for said, _why in told.lines(text, reasons, tier, one)]
+        else:
+            lines.append(describe.clean(text, reasons, one, tier=tier)[0])
     for one in lines:
         if one:
             for room in (24, 45, 70):

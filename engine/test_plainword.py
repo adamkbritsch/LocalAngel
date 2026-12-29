@@ -174,6 +174,8 @@ class ThePlainList(unittest.TestCase):
             self.assertEqual(slot("Who is that [nigger]?", table), "Who is that fella?")
             self.assertEqual(slot("Don't call me [retard].", table),
                              "Don't call me dummy." if table is plainword.TABLE else "Don't call me goof.")
+            # Two insults set against each other stay two: one line came out as "not a goof, a goof".
+            self.assertNotEqual(slot("Not a [mongoloid].", table), slot("Not a [retard].", table))
 
 
 class ThePlainWordsOfG(unittest.TestCase):
@@ -208,7 +210,7 @@ class ThePlainWordsOfG(unittest.TestCase):
                 ("Kick his [ass].", "Kick his behind."), ("You're an [ass].", "You're an oaf."), ("He's a [dick].", "He's a clown."),
                 ("You [bastard]!", "You scoundrel!"), ("Poor [bastard].", "Poor guy."), ("He's really [pissed].", "He's really angry."),
                 ("a [pissed] cop", "a cross cop"), ("I have to [piss].", "I have to tinkle."), ("this little [shit] of a car", "this little wreck of a car"),
-                ("Go [fuck] yourself.", "Go chase yourself."), ("I want to [screw] his wife.", "I want to kiss his wife.")):
+                ("some [crazy-ass] stuff", "some wild stuff"), ("Go [fuck] yourself.", "Go chase yourself."), ("I want to [screw] his wife.", "I want to kiss his wife.")):
             self.assertEqual(slot(said, plainword.MILD), want)
 
 

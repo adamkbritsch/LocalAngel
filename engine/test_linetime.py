@@ -149,6 +149,14 @@ class LeftOutTests(unittest.TestCase):
         self.assertEqual(did, ["A cook drops a pan.", "Two cooks wave."])
         self.assertEqual(signal.getitimer(signal.ITIMER_VIRTUAL)[0], 0)
 
+    def test_a_line_with_the_word_is_asked_as_an_edition_that_mutes_it_words_it_too(self):
+        """Exact wording is a setting, and then the line goes PG's way as well."""
+        ways = []
+        with mock.patch.object(describe, "clean", lambda text, reasons, banned, tier=None: (ways.append(banned("sex")), (None, ""))[1]):
+            for text, tier in (("They have sex.", "PG-13"), ("They have sex.", "PG"), ("They fight.", "PG-13")):
+                linetime.word({"text": text, "reasons": [], "tier": tier}, lambda w: w == "sex")
+        self.assertEqual(ways, [True, describe.MUTED, True, True])
+
     def test_a_pattern_at_work_is_stopped_too(self):
         """It holds the whole process: only a signal in the main thread gets through to it."""
         bad = re.compile(r"(?:\w+ ?)*blade$")

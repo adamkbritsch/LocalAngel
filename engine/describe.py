@@ -328,7 +328,7 @@ def lead_chars(frame, tracks, lines):
     return sum(len(t) for t in seen)
 
 
-def plan(tracks, moments, shots, rate, limit=MAX_SPANS, busy=None, tier=None, young=None):
+def plan(tracks, moments, shots, rate, limit=MAX_SPANS, busy=None, tier=None, young=None, banned=None):
     """PURE. [{"id", "start_frame", "end_frame", "frames", "reasons", "lead", "words"}] for
     every black stretch with time to read a line in, one span after another through it. Ids
     are stable for a given plan ("d0001", in film order).
@@ -344,7 +344,7 @@ def plan(tracks, moments, shots, rate, limit=MAX_SPANS, busy=None, tier=None, yo
     `young`: the frames (told.quiet) of the black screens with somebody young in a scene of a body. Nothing is planned
     there, so no picture of it is read and the model is never asked."""
     fps = _fps(rate)
-    lines = captions.lines_for(tracks, moments, rate, tier=tier)
+    lines = captions.lines_for(tracks, moments, rate, tier=reason_level(tier, banned))
     out = []
     for a, b in covered(tracks):
         if fps <= 0 or any(lo < b and hi > a for lo, hi in young or ()):
@@ -635,6 +635,38 @@ _BARE_CHEST = re.compile(r"\b(?:shirtless|bare-chested) (?=[a-z])", re.I)
 # On the word list, and said all the same at PG-13, whose own word for it this is. "make love" at PG,
 # "kiss" at G.
 SAID_AT_PG13 = frozenset(("sex",))
+# WHAT AN EDITION MUTES AND HOW PLAINLY IT TELLS ARE TWO SETTINGS (2026-12-29: plan.setting, plan.wording). `tier` is, in
+# here and in told.py, the level whose WORDING counts. What is muted is asked of `banned`: any truth for a word the list
+# knows, and MUTED for one THIS EDITION mutes. Exact wording says "sex" only where nobody mutes it, else PG's line.
+MUTED = "muted"
+_HAS_SEX = re.compile(r"\b(have|has|having|had) sex\b", re.I)
+_MAKES_LOVE = {"have": "make love", "has": "makes love", "having": "making love", "had": "made love"}
+# The kinds of words a level mutes where no setting was moved, by plan.setting's keys.
+WORDS_MUTED = {"G": ("strong", "mild", "god", "childish"), "PG": ("strong", "god"), "PG-13": ()}
+
+
+def words_muted(tier, mutes=None):
+    """PURE. The kinds of words an edition mutes ANY of: `mutes`, a list of plan.setting's keys (one row switched by hand
+    is enough), or the level's own where there is none. A level nobody knows mutes what PG does (lexicon.flagged)."""
+    if isinstance(mutes, (list, tuple, set, frozenset)):
+        return frozenset(k for k in mutes if isinstance(k, str))
+    return frozenset(WORDS_MUTED.get((tier or "").strip().upper(), WORDS_MUTED["PG"]))
+
+
+def banned_by(lx, tier, mutes=None):
+    """`banned` for one edition. `tier` is its LEVEL here, not its wording, and `mutes` is words_muted's."""
+    strong = "strong" in words_muted(tier, mutes)
+
+    def banned(word):
+        hit = lx.match(word)
+        return bool(hit) and (MUTED if strong and hit[2] in SAID_AT_PG13 else True)
+    return banned
+
+
+def reason_level(tier, banned=None):
+    """PURE. The level a black screen's reason is worded at (captions.lines_for's `tier`): the wording's, but PG's
+    ("a love scene") where the wording is exact and this edition mutes the word."""
+    return "PG" if grade(tier) == LITERAL and banned and banned("sexual") == MUTED else tier
 
 # Answers that describe nothing.
 EMPTY_ANSWERS = ("a movie scene", "a film scene", "a scene from a movie", "a scene from a film",
@@ -1554,8 +1586,8 @@ def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
     """PURE. (text, why). The one sentence that may go on the frame, or (None, why it may not).
 
     `banned(word)` is true for a word the film's own filter knows (the lexicon): a description
-    must never print what the sound track is muted for. `tier` is the edition's: at G the
-    sentence is softened first and held to G_WORDS."""
+    must never print what the sound track is muted for (MUTED). `tier` is the level of the edition's
+    wording: at G the sentence is softened first and held to G_WORDS."""
     # Of the whole answer, not of the sentence that is kept: the next one says "he" and "her".
     if names_young(raw) and (any(r in BODY_REASONS for r in reasons or ()) or about_a_body(raw)):
         return None, "names a child"
@@ -1582,6 +1614,9 @@ def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
     line = _BARE_CHEST.sub("", _UNDRESSED.sub(r"\1", line))
     line = line[:1].upper() + line[1:]
     g = grade(tier) if tier else LITERAL
+    if g == LITERAL and banned and any(banned(w) == MUTED for w in _WORD.findall(line.lower())):
+        g = PLAIN                       # and the model, asked for PG-13's words, may have used its own
+        line = _HAS_SEX.sub(lambda m: _MAKES_LOVE[m.group(1).lower()], line)
     if g == SOFT:
         line = soften(line)
     elif g == PLAIN:
@@ -2443,7 +2478,7 @@ def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=Non
 
     `too_slow(jobs)`: the answers nobody should word here, for it would take too long (linetime.py).
     `young`: the frames of the black screens the model is not asked about (told.quiet)."""
-    spans = plan(tracks, moments, shots, rate, busy=busy, tier=tier, young=young)
+    spans = plan(tracks, moments, shots, rate, busy=busy, tier=tier, young=young, banned=banned)
     ident = identity(model_dir)
     info = {"spans": len(spans), "asked": 0, "asked_gently": 0, "kept": 0, "dropped": {},
             "why": "", "identity": ident, "told": len([e for e in told or [] if e.get("text")])}

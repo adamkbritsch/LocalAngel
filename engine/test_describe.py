@@ -673,6 +673,53 @@ class CleanTests(unittest.TestCase):
             self.assertLessEqual(len(text), limit + 1)
 
 
+class WordingIsASettingTests(unittest.TestCase):
+    """What an edition mutes and how plainly it tells are two settings (plan.setting, plan.wording)."""
+
+    class List(object):
+        def match(self, word):
+            return {"sex": ("sexual", 2, "sex"), "sexual": ("sexual", 2, "sex"), "sexually": ("sexual", 2, "sex"), "darn": ("crude", 1, "darn")}.get(word.lower())
+
+    def test_exact_wording_prints_no_word_this_edition_mutes(self):
+        for tier, mutes, raw, want in (
+                ("PG-13", None, "A man and a woman have sex.", "A man and a woman have sex."),
+                ("PG", None, "A man and a woman have sex.", "A man and a woman make love."),
+                ("G", None, "A man and a woman have sex.", "A man and a woman make love."),
+                ("PG-13", ["strong"], "A man and a woman have sex.", "A man and a woman make love."),      # moved by hand
+                ("PG", ["god"], "A man and a woman have sex.", "A man and a woman have sex."),
+                ("G", None, "A man opens a door.", "A man opens a door.")):
+            banned = describe.banned_by(self.List(), tier, mutes)
+            self.assertEqual(describe.clean(raw, ["a sex scene"], banned, tier="PG-13")[0], want, (tier, mutes))
+        banned = describe.banned_by(self.List(), "PG-13")           # any other word of the list is never printed
+        self.assertEqual(describe.clean("A man says darn.", ["violence"], banned, tier="PG-13"), (None, "prints a filtered word"))
+
+    def test_what_is_muted_is_the_levels_own_where_nobody_moved_it(self):
+        self.assertEqual([len(describe.words_muted(t)) for t in ("G", "PG", "PG-13", "g", None, "R")], [4, 2, 0, 4, 2, 2])
+        self.assertEqual(describe.words_muted("G", []), frozenset())
+        self.assertEqual(describe.words_muted("PG-13", ["mild", 3]), frozenset(["mild"]))
+        self.assertEqual(describe.words_muted("G", "mild"), describe.words_muted("G"))      # no list is no answer
+
+    def test_the_kinds_of_words_are_those_the_word_list_mutes_at_a_level(self):
+        """WORDS_MUTED against lexicon.TIERS: "strong" and "god" go at PG, everything at G, and "sex" is said at PG-13."""
+        import lexicon
+        lx = lexicon.Lexicon()
+        import plan
+        for tier in ("G", "PG", "PG-13"):
+            self.assertEqual(set(describe.WORDS_MUTED[tier]), set(
+                k for k in ("strong", "mild", "god", "childish") if plan.setting({}, tier, k)), tier)
+            muted = bool(lx.flagged([{"text": "sex"}], tier))
+            self.assertEqual(describe.banned_by(lx, tier)("sex") == describe.MUTED, muted, tier)
+
+    def test_the_reason_line_has_no_muted_word_more_than_pg_has(self):
+        m = {"id": "m1", "category": "nudity", "label": "Sexual assault", "decision": "blackout", "start_frame": 0, "end_frame": 480}
+        t = [{"id": "m1", "start_frame": 0, "end_frame": 480}]
+        for tier, mutes, wording, want in (("PG-13", None, "PG-13", "A sexual assault"), ("G", None, "PG-13", "An assault"), ("G", None, "G", "An attack"),
+                                           ("PG-13", None, "G", "An attack"), ("PG-13", ["strong"], "PG-13", "An assault")):
+            level = describe.reason_level(wording, describe.banned_by(self.List(), tier, mutes))
+            self.assertTrue(captions.lines_for(t, [m], "24/1", tier=level)["m1"].startswith(want), (tier, mutes, wording))
+        self.assertEqual(describe.reason_level("PG-13"), "PG-13")
+
+
 class NoteTests(unittest.TestCase):
     FIGHT = "Two men are fighting in a kitchen."
 

@@ -1363,7 +1363,7 @@ def events(tracks, moments, rows, rate, tier=None, banned=None, busy=None):
     if not by_tag or fps <= 0:
         return []
     by_id = dict((m.get("id"), m) for m in moments or [] if m.get("id"))
-    said_above = captions.lines_for(tracks, moments, rate, tier=tier)
+    said_above = captions.lines_for(tracks, moments, rate, tier=describe.reason_level(tier, banned))
     silent, out = quiet(tracks, moments, rows), []
     for a, b in describe.covered(tracks):
         reading = captions.read_seconds(describe.lead_chars(a, tracks, said_above))

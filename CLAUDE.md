@@ -971,7 +971,9 @@ dropped sentence leaves the reason alone and a line in the report.
 - **And so does the reason above it** (2026-12-28: a G black screen read "A sex scene" over
   "They kiss"). At G a sex scene's reason is "A kissing scene" (`captions.SOFT_SUBJECTS`,
   through `lines_for(..., tier=)`): his words, applied to the line they were not said of, and
-  to nothing else (nudity, a gesture and violence are named as they are). The summary model
+  to nothing else (nudity, a gesture and violence are named as they are). Since 2026-12-29 no reason has a word
+  its level mutes: "A love scene" at PG, "Mature content" at G and PG (as long as "Sexual content", so no
+  sentence under it moves). `describe.reason_level` says which level's reason an edition has. The summary model
   is still told the truth (`subject_of` without a tier): it has to know what to soften.
 - **A scene that may be given another sound says nothing about its sound** (2026-12-28): "A
   sex scene — picture blacked out". The line is drawn before the sound is made, and a scene
@@ -1114,11 +1116,19 @@ keeps its sound carries none, because the line is heard. They are burned into th
     joke and becomes a plain word. A word nobody listed with a listed root inside
     (`lexicon._ROOTS`) gets its clean word from the root.
   - **WHICH WORD GOES BY THE SWITCH "SILLY WORDS", HOW MILD THE LINE IS BY THE LEVEL** (2026-12-29). The switch
-    is `plan.silly`, on at G where nobody moved it. `fit`, `slots` and `word_turn` take `silly=None` (True, False,
+    is `plan.silly`, on at G where nobody moved it. `fit` and `slots` take `silly=None` (True, False,
     anything else is the level's own) and `lineword._list` is the one place that turns it into a list. G mutes
     "jerk", "darn", "butt" and "idiot" too, so with the switch off there the plain list says something milder
     (`plainword.MILDER`, `Table.mild`): no list for G puts in a word that G takes out
     (`test_plainword.ThePlainWordsOfG`). A new plain word that G mutes needs its line in `MILDER`.
+    Silly or not, what is done to somebody is no joke: `_act` words it as G has it wherever the silly list is on.
+  - **THE WORDING IS A SETTING TOO** (2026-12-29; `plan.wording` answers with the LEVEL whose mildness counts:
+    G gentle, PG plain, PG-13 exact). Whatever took `tier` only to know how mild a line is (`describe`, `told`,
+    `captions`, `linetime`) is handed that level. `lineword.fit` and `slots` need both and take `wording=None`, and
+    `mutes=None` (`describe.words_muted`: the kinds of words this edition mutes any of, plan.setting's keys, so one row
+    switched by hand counts): an edition that mutes "jerk" and "darn" at any level puts none in. **A word this edition mutes is never printed, whatever the wording**:
+    `banned(word)` answers `describe.MUTED` for one (`describe.banned_by(lx, tier, mutes)`), any other truth for a
+    word the list merely knows; exact wording then takes PG's line. The floors do not ask the level at all.
   - **A phrase the word list does not know** ("knocked up", "a hooker", "busting my balls", "he's
     — my wife") is worded by `lineword._EXPLICIT` and `_act` wherever it is said, from the level
     that cannot have it down. A muted word only VidAngel knows has its clean one in

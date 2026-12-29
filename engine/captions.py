@@ -185,11 +185,14 @@ def font_path(candidates=None):
 # black screen read "A sex scene" above "They kiss". His words, applied to the line they
 # were not said of, and to nothing else: nudity, a gesture and violence are named as they are.
 SOFT_TIERS = ("G",)
-SOFT_SUBJECTS = {"a sex scene": "a kissing scene", "a sexual assault": "an attack"}
+SOFT_SUBJECTS = {"a sex scene": "a kissing scene", "a sexual assault": "an attack",
+                 "sexual content": "mature content", "a sexual reference": "a mature reference"}
 # An assault is never called kissing: that lie does not keep the plot. Each level names it as
 # plainly as it can, PG between the two.
 PLAIN_TIERS = ("PG",)
-PLAIN_SUBJECTS = {"a sexual assault": "an assault"}
+# A level that mutes a word does not print it either (2026-12-29): "sex" and "sexual" are PG-13's.
+PLAIN_SUBJECTS = {"a sexual assault": "an assault", "a sex scene": "a love scene",
+                  "sexual content": "mature content", "a sexual reference": "a mature reference"}
 
 
 def subject_of(moment, tier=None):

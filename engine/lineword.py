@@ -92,13 +92,18 @@ _TOUCH = r"(?:kiss|lick|suck|taste|touch|stroke|rub)"
 # A muted word's place: a bare dash, or (inside this module) the word itself between marks.
 OPEN, CLOSE = sillyword.OPEN, sillyword.CLOSE
 
-def _list(grade, silly):
-    """PURE. The list a muted word's clean one comes from. HOW MILD a line is goes by the level; WHICH WORD stands in a
+def _list(tier, silly=None, mutes=None):
+    """PURE. The list a muted word's clean one comes from. HOW MILD a line is goes by the wording; WHICH WORD stands in a
     muted word's place goes by the switch "Silly words" (plan.silly): True, False, or anything else for the level's
-    own, which is on at G alone."""
-    if silly is True or grade == SOFT and silly is not False:
+    own, which is on at G alone. An edition that mutes "jerk" and "darn" (`mutes`: describe.words_muted) puts none in."""
+    if silly is True or describe.grade(tier) == SOFT and silly is not False:
         return sillyword.SILLY
-    return plainword.MILD if grade == SOFT else plainword.TABLE
+    return plainword.MILD if describe.words_muted(tier, mutes) & {"mild", "childish"} else plainword.TABLE
+
+
+def _worded_at(tier, wording):
+    """PURE. How mildly a line is worded: at the level `wording` names (plan.wording), or the edition's own."""
+    return describe.grade(wording if wording in describe.WORDS_MUTED else tier)
 
 
 _M = "(?:%s|%s[^%s]*%s)" % (MASK, OPEN, CLOSE, CLOSE)
@@ -406,7 +411,7 @@ _EXPLICIT = [(re.compile(p, re.I), to) for p, to in (
        (r"\b(you|that|this|the|an?|dumb|stupid|fat|dirty|greasy|goddamn|damn|little|them|those|these|some|old|big"
         r"|fucking|lousy|crazy|two|three|no) %s(s?)\b" % _SLUR, _ALL(_slur)),
        (r"\bmongoloid (?=(?:voice|face|look|kid|child|brother|son|idiot)\b)", _ALL("silly ")),
-       (r"\bmongoloid(s?)\b", _ALL(r"fool\1")), (r"\bspaz\b", _ALL("klutz")),
+       (r"\bmongoloid\b", _ALL("ninny")), (r"\bmongoloids\b", _ALL("ninnies")), (r"\bspaz\b", _ALL("klutz")),
        (r"\bskinnies\b", _ALL("locals")), (r"\bshemale(s?)\b", _ALL(r"dancer\1")),
        (r"\bchinaman\b", _ALL("Chinese man")), (r"\bchinamen\b", _ALL("Chinese men")),
        (r"\ban oriental(?=\s*(?:[.,!?]|$))", _ALL("an Asian man")), (r"\borientals\b", _ALL("Asian people")),
@@ -631,10 +636,11 @@ def _marked_word(word):
     return word if any(p.search(word) for p, _to_ in _EXPLICIT) else OPEN + word + CLOSE
 
 
-def _act(sentence, kinds, grade, slot=False):
+def _act(sentence, kinds, grade, slot=False, silly=False):
     """PURE. The muted word that IS the act, worded for the level: by the scene it is said in.
     An insult ("... you!") is not one, and is left to the word list. `slot`: what stands for the
-    muted word is marked as sillyword.slots marks it."""
+    muted word is marked as sillyword.slots marks it. `silly`: the word list here is the silly one, and what is
+    done to somebody is no joke ("What'd he do, fudge her?"), so it is worded as G has it."""
     def put(m):
         new = worded(m)
         if not slot or new == m.group(0):
@@ -672,19 +678,19 @@ def _act(sentence, kinds, grade, slot=False):
             if grade == SOFT:
                 return " ".join(x for x in (kiss, who) if x)
             return "%s to %s" % (love, who) if who else love
-        if grade == SOFT and who.lower() != "you":
+        if (silly or grade == SOFT) and who.lower() != "you":
             return "%s %s" % (mess, who)
         return m.group(0)
     return _ACT.sub(put, sentence)
 
 
-def _close(sentence, grade, turns, silly=None):
+def _close(sentence, turns, table):
     """PURE but for `turns` (sillyword.slots' `uses`). (text, whys): a sentence with its muted
-    words dealt with: each its clean word (_list); of one no list knows, a gap is closed where
+    words dealt with: each its clean word in `table` (_list); of one no list knows, a gap is closed where
     grammar does it."""
     whys = set()
     if OPEN in sentence:
-        new = sillyword.put(sentence, turns, _list(grade, silly))
+        new = sillyword.put(sentence, turns, table)
         if new != sentence:
             whys.add("clean")
             sentence = new
@@ -791,7 +797,7 @@ _BROKEN_OFF = re.compile(
     r"(?:--+|\u2026|\.{3}|\u2014)", re.I)
 
 
-def word_sentence(sentence, kinds, grade, answers=False):
+def word_sentence(sentence, kinds, grade, answers=False, silly=False):
     """PURE. (text or None, why). One sentence as this level words it. `why` is None when it is
     the film's own words, "reworded", "sexual" (left out, and what hangs on it goes too),
     "urging" or "shout". `answers`: a question was asked just before it."""
@@ -801,7 +807,7 @@ def word_sentence(sentence, kinds, grade, answers=False):
             and all(w in _URGING for w in _words(sentence)) \
             and not (set(_words(sentence)) & {"to", "you"}):
         return None, "urging"
-    sentence = _act(sentence, kinds, grade)
+    sentence = _act(sentence, kinds, grade, silly=silly)
     sentence = _EATING.sub(lambda m: "%s %s" % (
         {"ing": "kissing", "s": "kisses"}.get((m.group(1) or "").lower(), "kiss"),
         _ME[m.group(2).lower()] if m.group(2) else "somebody"), sentence)
@@ -846,9 +852,9 @@ def _capital(text):
     return text if not m or m.group(0) == MASK else text[:m.start()] + text[m.start()].upper() + text[m.start() + 1:]
 
 
-def word_turn(turn, kinds, grade, answers=False, muted=None, turns=None, silly=None):
+def word_turn(turn, kinds, grade, answers=False, muted=None, turns=None, table=plainword.TABLE):
     """PURE but for `turns` (sillyword.slots' `uses`, of the whole caption). (text, whys). What
-    one person says in one caption. `muted` is the words its dashes stand for. `whys` is the set of
+    one person says in one caption. `muted` is the words its dashes stand for, `table` is _list's. `whys` is the set of
     what was done to it (word_sentence, "mended" and "clean")."""
     was = " ".join(turn.replace("\u2019", "'").split())
     flat = _mark(was, muted)
@@ -859,11 +865,11 @@ def word_turn(turn, kinds, grade, answers=False, muted=None, turns=None, silly=N
     whys = set()
     out = []
     for s in _SENTENCE.split(flat):
-        text, why = word_sentence(s, kinds, grade, answers)
+        text, why = word_sentence(s, kinds, grade, answers, table is sillyword.SILLY)
         if why:
             whys.add(why)
         if text:
-            text, more = _close(text, grade, {"": sillyword.seed(flat)} if turns is None else turns, silly)
+            text, more = _close(text, {"": sillyword.seed(flat)} if turns is None else turns, table)
             whys |= more
         if text and _words(text):
             out.append(_capital(text) if out or opened else text)
@@ -882,14 +888,14 @@ def seed(text, muted=None):
     return sillyword.seed(_mark(str(text or ""), muted))
 
 
-def slots(row, moments, tier, silly=None):
+def slots(row, moments, tier, silly=None, wording=None, mutes=None):
     """PURE. One row of spoken.said's (its "text" and "muted", on frames) with a clean word for
     each muted one and NOTHING else changed: the text, each new word marked as sillyword.slots
-    marks it. A muted word no list knows keeps its marks. `silly`: _list's. For muteword.py."""
+    marks it. A muted word no list knows keeps its marks. `silly`, `wording`, `mutes`: fit's. For muteword.py."""
     kinds = kinds_at([m for m in moments or [] if isinstance(m, dict)
                       and m.get("category") == "language"],
                      int(row["start_frame"]), int(row["end_frame"]))
-    grade = describe.grade(tier)
+    grade, table = _worded_at(tier, wording), _list(tier, silly, mutes)
     text, muted = str(row.get("text") or "").replace("\u2019", "'"), row.get("muted")
     if not isinstance(muted, (list, tuple)) or len(muted) != text.count(MASK):
         return text
@@ -903,7 +909,7 @@ def slots(row, moments, tier, silly=None):
     for turn in lines if len(lines) > 1 and all(_TURN.match(x) for x in lines) else [text]:
         for s in _SENTENCE.split(" ".join(_TURN.sub("", turn).split())):
             s = _BROKEN_OFF.sub("...", s)
-            out.append(sillyword.slots(_act(s, kinds, grade, slot=True), uses, _list(grade, silly)))
+            out.append(sillyword.slots(_act(s, kinds, grade, slot=True, silly=table is sillyword.SILLY), uses, table))
     return " ".join(out)
 
 
@@ -929,17 +935,19 @@ def _cleared(rows, moments, tier, fps, kinds):
     return dict((r["id"], turns) for r, turns in zip(todo, done) if r["under"])
 
 
-def fit(rows, moments, rate, tier, heard=False, silly=None):
+def fit(rows, moments, rate, tier, heard=False, silly=None, wording=None, mutes=None):
     """PURE. ([row], info): spoken.lines' rows as an edition at `tier` words them, in film
     order. A row keeps its id and its frames; one whose words are not the film's own carries
     "reworded": True, one that still has a muted word's dash in it "masked": True. A row's
     "muted" (the words its dashes stand for) is read here and goes no further. The rows
     handed in are not changed. `heard`: the film's own sound plays round these lines (muteword.py),
     so none is left out for being the sound of a scene. A row with "under" (or one under a tag on what
-    is said) shows only what cleartalk.py leaves of it. `silly`: _list's. `info` counts what was "reworded", "masked",
-    "left_out", and left out for being "muted" for what it says."""
+    is said) shows only what cleartalk.py leaves of it. `info` counts what was "reworded", "masked",
+    "left_out", and left out for being "muted" for what it says.
+    Three settings beside the level, each None for the level's own: `silly` (plan.silly), `wording` (plan.wording, the
+    level whose mildness counts) and `mutes` (describe.words_muted, the kinds of words this edition mutes any of)."""
     info = {"reworded": 0, "masked": 0, "left_out": 0, "muted": 0}
-    grade = describe.grade(tier)
+    grade, table = _worded_at(tier, wording), _list(tier, silly, mutes)
     fps = captions._fps(rate)
     out = []
     asked = None                # the frame a question ended at
@@ -967,7 +975,7 @@ def fit(rows, moments, rate, tier, heard=False, silly=None):
         uses = {"": seed(text, muted)}
         at = 0
         for turn, was in zip(cleared.get(r.get("id")) or (), turns):
-            said, why = _close(turn, grade, uses, silly)
+            said, why = _close(turn, uses, table)
             if said and _words(said):
                 spoken.append(_capital(said) if _TURN.sub("", was)[:1].isupper() else said)
             if turn != " ".join(_mark(_TURN.sub("", was), None).split()):
@@ -975,7 +983,7 @@ def fit(rows, moments, rate, tier, heard=False, silly=None):
         for turn in turns if r.get("id") not in cleared else ():
             n = turn.count(MASK)
             said, why = word_turn(_TURN.sub("", turn), kinds, level, answers,
-                                  None if muted is None else muted[at:at + n], uses, silly)
+                                  None if muted is None else muted[at:at + n], uses, table)
             at += n
             whys |= why
             if said:

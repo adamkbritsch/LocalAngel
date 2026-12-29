@@ -469,6 +469,7 @@ MILDER = {
     "junk": lambda b, a: "wreck" if re.match(r"\s+of an? ", a, re.I) else "garbage",
     "stuffed": "lost", "stuff yourself": "chase yourself",
     "stuff": lambda b, a: "chase" if re.match(r"\s+\w+sel(?:f|ves)\b", a, re.I) else "stuff",
+    "crazy": "wild", "stupid": "silly", "lame": "poor", "weird": "odd", "ugly": "plain", "nasty": "awful",     # "...-ass"
     "fling": "date", "sleep with": "kiss", "slept with": "kissed", "sleeping with": "kissing",
 }
 MILD = sillyword.Table(PHRASES, dict(

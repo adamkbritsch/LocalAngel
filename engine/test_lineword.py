@@ -23,8 +23,8 @@ ASSAULT = [moment(0, 300, "Sexual assault")]
 FIGHT = [moment(0, 300, "Graphic Violence", category="violence")]
 
 
-def texts(rows, moments, tier):
-    out, _info = lineword.fit(rows, moments, RATE, tier)
+def texts(rows, moments, tier, **settings):
+    out, _info = lineword.fit(rows, moments, RATE, tier, **settings)
     return [r["text"].replace("\n", " / ") for r in out]
 
 
@@ -172,7 +172,7 @@ class SexualLines(unittest.TestCase):
                 ("You guinea thief!",) + ("You thief!",) * 3,
                 ("It was an erotic dance.", None, "It was a romantic dance.", "It was a romantic dance."),
                 ("What a mongoloid voice.",) + ("What a silly voice.",) * 3,
-                ("What are you, a mongoloid?",) + ("What are you, a fool?",) * 3):
+                ("What are you, a mongoloid?",) + ("What are you, a ninny?",) * 3):
             for tier, want in zip(TIERS, (literal, plain, soft)):
                 self.assertEqual(texts([row(0, said)], [], tier), [want or said], (tier, said))
 
@@ -460,6 +460,34 @@ class SillyAtG(unittest.TestCase):
                 self.assertEqual(said("I want to %s you.", "fuck", SEX, tier, on), said("I want to %s you.", "fuck", SEX, tier, None))
         self.assertEqual([said("You %s!", "asshole", FIGHT, t, False)[0] for t in ("PG", "G")], ["You idiot!", "You oaf!"])
 
+    def test_the_wording_says_how_mild_and_the_level_which_words(self):
+        """`wording` (plan.wording) is the level whose mildness counts. The word in a muted one's place stays the edition's."""
+        def said(r, moments, tier, **kw):
+            return [x["text"].replace("\n", " ") for x in lineword.fit([r], moments, RATE, tier, **kw)[0]]
+        asked = row(0, "Will you give me oral pleasure?")
+        for tier in TIERS:
+            for wording in TIERS:
+                self.assertEqual(said(asked, SEX, tier, wording=wording), said(asked, SEX, wording), (tier, wording))
+            for nobody in (None, "", "R", 3):
+                self.assertEqual(said(asked, SEX, tier, wording=nobody), said(asked, SEX, tier))
+        self.assertNotEqual(said(asked, SEX, "G", wording="PG-13"), said(asked, SEX, "G"))
+        for wording in TIERS:
+            for tier, want in (("G", "What a biscuit!"), ("PG", "What a witch!"), ("PG-13", "What a witch!")):
+                r = told(0, "What a %s!" % D, "bitch")
+                self.assertEqual(said(r, FIGHT, tier, wording=wording), [want])
+                self.assertEqual(lineword.sillyword.bare(lineword.slots(r, [], tier, wording=wording)), want)
+        act = told(0, "I want to %s you." % D, "fuck")               # muted, so no wording says it as PG-13 would
+        self.assertEqual(said(act, SEX, "G", wording="PG-13"), said(act, SEX, "PG"))
+
+    def test_no_plain_word_is_one_this_edition_mutes(self):
+        """`mutes` (describe.words_muted): with "Childish words" or "Mild swear words" on, PG has the plain words of G."""
+        r = told(0, "You %s!" % D, "bastard")
+        for tier, mutes, silly, want in (("PG", None, None, "You jerk!"), ("PG", ["strong", "childish"], None, "You scoundrel!"),
+                                         ("PG-13", ["mild"], None, "You scoundrel!"), ("G", [], False, "You jerk!"),
+                                         ("G", None, False, "You scoundrel!"), ("PG", ["strong", "god"], None, "You jerk!")):
+            self.assertEqual(texts([r], FIGHT, tier, silly=silly, mutes=mutes), [want], (tier, mutes))
+            self.assertEqual(lineword.sillyword.bare(lineword.slots(r, [], tier, silly, mutes=mutes)), want)
+
     def test_only_at_g(self):
         """Below G the words are plain ones (plainword.py, and test_plainword.py)."""
         for tier in ("PG", "PG-13"):
@@ -484,6 +512,14 @@ class SillyAtG(unittest.TestCase):
                          ["He messed with her."])
         for said, muted in (("%s!" % D, "Fuck"), ("Oh, %s." % D, "God"), ("%s me!" % D, "Fuck")):
             self.assertEqual(texts([told(0, said, muted)], SEX, "G"), [], said)
+
+    def test_nor_where_silly_words_are_on_above_g(self):
+        for tier in TIERS:
+            for said, muted, want in (("What'd he do, %s her?" % D, "fuck", "What'd he do, mess with her?"),
+                                      ("She %s him." % D, "fucked", "She messed with him.")):
+                r = told(0, said, muted)
+                self.assertEqual(texts([r], FIGHT, tier, silly=True), [want], tier)
+                self.assertEqual(lineword.sillyword.bare(lineword.slots(r, [], tier, True)), want, tier)
 
     def test_an_assaults_shouts_are_not_made_funny(self):
         for said, muted in (("Come on, %s!" % D, "motherfucker"), ("%s!" % D, "Fuck")):

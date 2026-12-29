@@ -39,6 +39,37 @@ class WordedForTheLevelTests(unittest.TestCase):
             for tier, want in (("PG-13", at13), ("PG", atpg), ("G", atg)):
                 self.assertEqual(told.line(raw, reasons, tier)[0], want, (tier, raw))
 
+    def test_the_example_the_settings_page_gives_of_each_wording(self):
+        self.every((("A man stabs another man in the chest.", "A man stabs another man in the chest.",
+                     "A man stabs another man.", "A man hurts another man."),), ["graphic violence"])
+
+    def test_exact_wording_where_the_word_is_muted_is_pgs_line(self):
+        known = lambda w: w in ("sex", "sexual", "sexually")  # noqa: E731
+        muted = lambda w: known(w) and describe.MUTED  # noqa: E731
+        for raw in ("A man and a woman have sex.", "A man sexually assaults a woman in a barn.", "Two people talk about sex."):
+            exact, plain = told.line(raw, ["a sex scene"], "PG-13", known)[0], told.line(raw, ["a sex scene"], "PG", known)[0]
+            self.assertIn("sex", exact)
+            self.assertEqual(told.line(raw, ["a sex scene"], "PG-13", muted)[0], plain)
+            self.assertNotIn("sex", plain)
+        said = "A man stabs another man in the chest."              # nothing else is told less plainly for it
+        self.assertEqual(told.line(said, ["violence"], "PG-13", muted)[0], said)
+
+    def test_the_sentence_waits_for_the_reason_that_is_shown(self):
+        """told.events and describe.plan both ask how long the reason above takes to read: PG's, where "sex" is muted."""
+        tracks, moments, timeline = screen([("a", 1, 9, "A man and a woman talk.")], label="Sex", category="nudity")
+        for muted, level in ((False, "PG-13"), (True, "PG")):
+            banned = lambda w: w in ("sex", "sexual") and (describe.MUTED if muted else True)  # noqa: E731,B023
+            asked, real = [], captions.lines_for
+            with mock.patch.object(captions, "lines_for", lambda *a, **kw: (asked.append(kw["tier"]), real(*a, **kw))[1]):
+                told.events(tracks, moments, timeline, RATE, "PG-13", banned)
+                describe.plan(tracks, moments, [], RATE, tier="PG-13", banned=banned)
+            self.assertEqual(asked, [level, level])
+
+    def test_what_stays_out_at_every_level_stays_out_at_every_wording(self):
+        for tier in ("PG-13", "PG", "G"):
+            for raw in ("A teenage girl undresses.", "A naked boy runs away.", "A girl stands on a stage in her underwear."):
+                self.assertEqual([x for x, _why in told.lines(raw, ["nudity"], tier) if x], [], (tier, raw))
+
     def test_violence_says_what_happened_and_less_of_it_the_lower_the_level(self):
         """What the violence is, always; toned down with the level (user-dictated 2026-12-27)."""
         self.every((

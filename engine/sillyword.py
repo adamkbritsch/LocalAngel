@@ -433,7 +433,7 @@ PLAIN = {
     "cracker": "cookie", "crackers": "cookies", "squaw": "lady", "squaws": "ladies",
     "dyke": "lady", "dykes": "ladies", "tranny": "person", "trannies": "people", "faggy": "silly", "faggotry": "silliness",
     "lesbo": "lady", "lesbos": "ladies", "shemale": "person",
-    "mongoloids": "fools", "spaz": "klutz", "kraut": "German", "krauts": "Germans",
+    "mongoloids": "ninnies", "spaz": "klutz", "kraut": "German", "krauts": "Germans",
     "chinaman": "Chinese man", "chinamen": "Chinese men", "orientals": "Asian people",
     "skinnies": "locals", "coloreds": "Black folks", "negroes": "Black folks",
     "negros": "Black folks", "negroid": "Black", "whitey": "mister", "mongol": "fool",
@@ -531,7 +531,7 @@ PLAIN.update({"jew": lambda b, a: "talk" if re.match(r" (?:me|you|him|her|us|the
                   r"\b(?:greasy|dirty|filthy|slimy|lousy) $", b, re.I) else "lousy",
               "skinny": lambda b, a: "scrawny" if _names(b, a) else "local",
               "nip": _nip(_ONE, "elbow"), "nips": _nip(_MANY, "elbows")})
-PLAIN.update({"mongoloid": lambda b, a: "silly" if _names(b, a) else "fool",
+PLAIN.update({"mongoloid": lambda b, a: "silly" if _names(b, a) else "ninny",       # never what "retard" becomes
               "negro": _black, "colored": _black, "coloured": _black,
               "oriental": lambda b, a: "Asian" if _names(b, a) else "Asian man",
               "queer": lambda b, a: "gay" if _names(b, a) or not re.search(
@@ -714,7 +714,7 @@ def slots(text, uses=None, table=None, whole=False):
             new = new and new + "'s"
         if new is None and _ANY_ASS.match(word):
             first = _ANY_ASS.match(word).group(1)
-            new = table.any_ass % (known(first, before, "") or first)
+            new = table.any_ass % (known(first, before, "") or table.mild(first, before, behind))
         if new is None and "-" in word and any(table.has(p) for p in word.split("-")):
             parts = word.split("-")             # "messed-up": each part it is
             new = "-".join(known(p, before if not i else "", "".join(

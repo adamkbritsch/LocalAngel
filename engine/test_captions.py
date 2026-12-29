@@ -218,9 +218,9 @@ class VidAngelWordingTests(unittest.TestCase):
                    "decision": "blackout+mute"}):
             self.assertTrue(captions.caption_for(m, tier="G")[0].startswith("A kissing scene"), m)
         # every other level says what it is, and so does a call that names no level
-        for tier in ("PG", "PG-13", None, ""):
+        for tier, said in (("PG", "love"), ("PG-13", "sex"), (None, "sex"), ("", "sex")):
             self.assertEqual(captions.caption_for(sex, tier=tier)[0],
-                             "A sex scene \u2014 picture blacked out, sound muted", tier)
+                             "A %s scene \u2014 picture blacked out, sound muted" % said, tier)
         # and nothing else is reworded at G
         for label, category, said in (("Nudity & Immodesty", "nudity", "Nudity"),
                                       ("Crude gesture", "nudity", "A crude gesture"),
@@ -363,8 +363,20 @@ class OneReasonLine(unittest.TestCase):
         self.assertEqual(self.lines(("Nudity & Immodesty", 0, 20), ("Graphic Violence", 21, 41)),
                          ["Nudity \u2014 picture blacked out", "Graphic violence \u2014 picture blacked out"])
 
+    def test_no_reason_has_a_word_its_level_mutes(self):
+        """PG muted "sex" and printed "A sex scene" in the middle of the picture."""
+        import lexicon
+        lx = lexicon.Lexicon()
+        said = set(captions.CONCEPT_WORDS.values()) | set(row[-1] for row in captions.LABEL_WORDS) | set(captions.VIDANGEL_WORDS.values()) | set(captions.CATEGORY_WORDS.values())
+        self.assertIn("a sexual reference", said)
+        for tier in ("G", "PG", "PG-13"):
+            for words in said | {captions.UNNAMED_WORDS}:
+                line = captions._at_level(words, tier)
+                self.assertEqual(lx.flagged([{"text": w} for w in line.split()], tier), [], (tier, words, line))
+                self.assertTrue(tier != "PG-13" or line == words)
+
     def test_near_doubles_are_one(self):
-        for a, b, tier, want in (("Kissing", "Sex", "G", "A kissing scene"), ("Kissing", "Sex", "PG", "A sex scene"),
+        for a, b, tier, want in (("Kissing", "Sex", "G", "A kissing scene"), ("Kissing", "Sex", "PG", "A love scene"),
                                  ("Non-graphic Violence", "Graphic Violence", "PG", "Graphic violence"),
                                  ("Immodesty", "Nudity & Immodesty", "G", "Nudity"), ("Sexual content", "Sex", "PG-13", "A sex scene"),
                                  ("Marked scene", "Drugs & Alcohol", "PG", "Drug or alcohol use"), ("Marked scene", "Marked scene", "PG", "A disturbing scene"),
