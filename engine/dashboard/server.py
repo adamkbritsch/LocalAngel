@@ -24,6 +24,7 @@ deps.activate()   # the isolated engine's own numpy (deps.py): live-caught 2026-
 import bulk  # noqa: E402
 import calibration  # noqa: E402
 import cancel  # noqa: E402
+import catalog  # noqa: E402
 import concepts  # noqa: E402
 import coverage  # noqa: E402
 import diskroom  # noqa: E402
@@ -1830,6 +1831,11 @@ class Handler(BaseHTTPRequestHandler):
             if view.get("queued") and record_decide(rpath, view) == "checking":
                 resolve_decide_async(rpath)
             self._json(view)
+        elif self.path.startswith("/api/catalog"):
+            # VidAngel's pages, each title marked. Not part of the poll: it asks VidAngel and the NAS.
+            from urllib.parse import parse_qs, urlparse
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            self._json(*catalog_get(q))
         elif self.path.startswith("/api/preflight"):
             self._json(preflight_view())
         elif self.path.startswith("/api/transcript"):
@@ -2120,21 +2126,27 @@ def _library_action(body):
     if not path:
         return {"error": "need a remote path to browse"}, 400
     try:
-        import transfer
-        # A QUICK PROBE (under transfer.LOGIN_TRIP_MIN): while the NAS is overloaded the browse is
-        # refused at once with the reason, instead of holding this request for a three-minute login.
-        ftp = transfer.connect(timeout=10)
-        try:
-            rows = transfer.ftp_listdir_typed(ftp, path)
-        finally:
-            try:
-                ftp.quit()
-            except Exception:
-                pass
+        out = _folder_rows(path)
     except Exception as e:
         _LIBRARY.update({"path": path, "rows": [], "error": str(e)[:300]})
         return {"path": path, "rows": [], "error": str(e)[:300]}, 200
+    _LIBRARY.update({"path": path, "rows": out, "error": None})
+    return {"path": path, "rows": out, "error": None}, 200
 
+
+def _folder_rows(path):
+    """The folders and films in one NAS folder, folders first. Raises when it cannot be read."""
+    import transfer
+    # A QUICK PROBE (under transfer.LOGIN_TRIP_MIN): while the NAS is overloaded the browse is
+    # refused at once with the reason, instead of holding this request for a three-minute login.
+    ftp = transfer.connect(timeout=10)
+    try:
+        rows = transfer.ftp_listdir_typed(ftp, path)
+    finally:
+        try:
+            ftp.quit()
+        except Exception:
+            pass
     out = []
     for name, size, is_dir in rows:
         if name.startswith("."):
@@ -2146,8 +2158,64 @@ def _library_action(body):
         out.append({"name": name, "size": int(size or 0), "dir": bool(is_dir),
                     "path": path.rstrip("/") + "/" + name})
     out.sort(key=lambda r: (not r["dir"], r["name"].lower()))
-    _LIBRARY.update({"path": path, "rows": out, "error": None})
-    return {"path": path, "rows": out, "error": None}, 200
+    return out
+
+
+# VIDANGEL'S PAGES (Adam, 2026-12-28; engine/catalog.py has his words and what each mark means).
+_FILM_FOLDERS = tuple(r + "/Movies" for r in _MOVIE_ROOTS)
+_CATALOG_LOCK = threading.Lock()
+
+
+def _list_folders(roots):
+    """{folder: [(name, is_dir)], or None where that one did not answer}. Raises with no NAS."""
+    import transfer
+    ftp = transfer.connect(timeout=10)
+    try:
+        out = {}
+        for root in roots:
+            try:
+                out[root] = [(name, is_dir) for name, _size, is_dir in transfer.ftp_listdir_typed(ftp, root)]
+            except Exception:  # noqa: BLE001 — one volume away; the others still answer
+                out[root] = None
+        return out
+    finally:
+        try:
+            ftp.quit()
+        except Exception:
+            pass
+
+
+def _files_in(folder):
+    try:
+        return _folder_rows(folder)
+    except Exception:  # noqa: BLE001 — None is "could not be read", and the page says so
+        return None
+
+
+def catalog_get(q):
+    """(payload, status) for GET /api/catalog. `page` is home, titles, search or title."""
+    import series
+    page = q.get("page")
+    if page not in ("home", "titles", "search", "title"):
+        return {"ok": False, "reason": "no such page"}, 400
+    with _CATALOG_LOCK:         # two pages at once must not list the NAS twice
+        lib = catalog.library(os.path.join(STATE_DIR, "library.json"), _list_folders,
+                              _FILM_FOLDERS, series.tv_roots())
+    wl, _why = worklist.load(worklist.list_path(STATE_DIR))
+    queue = [i["remote_path"] for i in wl.get("items") or [] if i.get("remote_path")]
+    kind = q.get("kind") or None
+    if page == "home":
+        out = catalog.home(kind, lib, queue)
+    elif page == "titles":
+        out = catalog.titles(lib, queue, kind=kind, genre=q.get("genre"), order=q.get("order"),
+                             ratings=(q.get("ratings") or "").split(","), category=q.get("category"),
+                             offset=q.get("offset") or 0)
+    elif page == "search":
+        out = catalog.search(q.get("q"), lib, queue)
+    else:
+        out = catalog.title(kind, q.get("slug"), lib, queue, episodes=series.list_episodes, files=_files_in)
+    # Why the marks may be old or missing, for the page to say.
+    return dict(out, library_error=lib.get("error")), 200
 
 
 def _library_tv(body):

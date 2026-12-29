@@ -1722,6 +1722,65 @@ class TestTVLibraryBrowse(unittest.TestCase):
         self.assertEqual(code, 400)
 
 
+class CatalogTests(unittest.TestCase):
+    """GET /api/catalog: VidAngel's pages with each title marked against the queue and the NAS.
+    What the marks are is engine/test_catalog.py's; this is the route, with nobody asked."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+        for p in (mock.patch.object(server, "STATE_DIR", self.d),
+                  mock.patch.object(server.catalog, "_get", self.vidangel)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.folders = {"/Media/Movies": [("Drive (2011)", 0, True)], "/MediaVolume2/Movies": [],
+                        "/MediaVolume3/Movies": [], "/Media/TV-Shows": [], "/MediaVolume2/TV-Shows": [],
+                        "/MediaVolume3/TV-Shows": [],
+                        "/Media/Movies/Drive (2011)": [("Drive (2011).mkv", 44, False), ("poster.jpg", 1, False)]}
+        self.nas = mock.patch("transfer.connect")
+        self.connect = self.nas.start()
+        self.addCleanup(self.nas.stop)
+        lst = mock.patch("transfer.ftp_listdir_typed", side_effect=lambda ftp, p: self.folders[p])
+        lst.start()
+        self.addCleanup(lst.stop)
+
+    def vidangel(self, url, key, max_age):
+        w = {"id": 1249, "slug": "drive-6bfce", "type": "movie", "title": "Drive", "year": 2011, "tag_count": 85}
+        if "categories-v2" in url:
+            return [{"name": "Popular", "slug": "p", "works": [w]}]
+        if "filter-summary" in url:
+            return {"f_words": 31}
+        return {"results": [w]}
+
+    def test_each_page_answers_with_its_marks(self):
+        page, code = server.catalog_get({"page": "home", "kind": "movie"})
+        self.assertEqual((code, page["rows"][0]["works"][0]["status"]), (200, "here"))
+        self.assertIsNone(page["library_error"])
+        page, _ = server.catalog_get({"page": "titles", "genre": "crime", "ratings": "R,PG"})
+        self.assertEqual(page["works"][0]["path"], "/Media/Movies/Drive (2011)")
+        with mock.patch.object(server.vidangel, "sitemap_movie_slugs", return_value=[]):
+            page, _ = server.catalog_get({"page": "search", "q": "drive"})
+        self.assertEqual(len(page["works"]), 1)
+        page, _ = server.catalog_get({"page": "title", "kind": "movie", "slug": "drive-6bfce"})
+        self.assertEqual([f["path"] for f in page["title"]["files"]], ["/Media/Movies/Drive (2011)/Drive (2011).mkv"])
+        self.assertEqual(server.catalog_get({"page": "nonsense"})[1], 400)
+
+    def test_a_film_in_the_queue_is_marked_as_one(self):
+        p = "/Media/Movies/Drive (2011)/Drive (2011).mkv"
+        with mock.patch.object(server.worklist, "load", return_value=({"items": [{"remote_path": p}]}, None)):
+            page, _ = server.catalog_get({"page": "title", "kind": "movie", "slug": "drive-6bfce"})
+        self.assertEqual((page["title"]["status"], page["title"]["path"]), ("queued", p))
+
+    def test_a_nas_that_is_asleep_leaves_the_pages_and_says_so(self):
+        self.connect.side_effect = OSError("no route to host")
+        page, code = server.catalog_get({"page": "home"})
+        self.assertEqual((code, page["ok"], page["rows"][0]["works"][0]["status"]), (200, True, None))
+        self.assertIn("no route", page["library_error"])
+
+    def test_it_is_on_the_wire_and_behind_the_token(self):
+        self.assertIn('self.path.startswith("/api/catalog")', open(server.__file__).read())
+
+
 class RemoteRoutingTests(unittest.TestCase):
     """Remote access (2026-12-26): the engine mints its own token and must tell the local app which
     addresses lead to it besides loopback, so a phone on another network can pull movies."""

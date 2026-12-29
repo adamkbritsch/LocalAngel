@@ -442,3 +442,24 @@ already trusts, the whole update shrinks to "language seeds + violence proposer"
    the source, the local AI is the adjudicator, and every completion is auditable because a span
    without a reason is refused. Seeds and rows are separate views of the same tags: seeds are the
    scan's merge path, rows are what a reader sees, including the tags the seed step skipped.
+
+## The catalogue (2026-12-28)
+
+What the site's own pages are made of, read off its script and asked for with plain GETs and no
+sign-in. `engine/catalog.py` is the only caller. All under `https://api.vidangel.com/api/`.
+
+- `categories-v2/?browse_session_token=<any uuid>` (`&media_type=movies` or `shows`): the rows of
+  its Browse, Movies and Shows pages, about 20 rows of up to 28 titles. A title there has `name`,
+  `poster`, `rating`, `tag_count` and NO YEAR; everywhere else it is `title`, `poster_url`,
+  `mpaa_rating`, `year`.
+- `content/v2/works/?limit=100&offset=N`: the title list. `type` (`movie`, `show`), `genre` (a
+  slug), `category` (a row's slug), `maturities` (ids, comma separated), `order_by`
+  (`-popularity`, `-published_at`, `title`, `-title`). `count` only repeats the page's size: a
+  short page is the last one. Unsorted, an offset past the end answers the last page again.
+- `content/v2/work-parameters/`: the genres, orders and rating ids the search page offers.
+- `content/v2/works/?query=`: its search. The index leaves titles out that have a page and
+  filters (Drive, 2011), so the site map is asked as well.
+- `content/v2/movies/?slug=` and `content/v2/shows/?slug=`: one title. A show's `tag_count` is
+  always 0 or absent; its `seasons[].episodes[]` each have their own.
+- `content/v2/watchlists/` and everything about an account answers 401 without a sign-in. The
+  engine never asks for those: the app shows VidAngel's own pages for them.
