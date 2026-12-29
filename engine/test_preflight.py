@@ -531,6 +531,13 @@ class CalibrationEvidenceTests(unittest.TestCase):
         return {c["id"]: c for c in preflight.check_calibration_evidence(
             state_dir=self.d, store_path=store_path or JUDGED_2026_09_24)}
 
+    def test_it_looks_where_the_scan_does(self):
+        """It looked in the folder of the engine's old name, and said there was none for ever."""
+        from unittest import mock
+        with mock.patch.object(self.calibration, "calibration_path", return_value="/nowhere") as path:
+            preflight.check_calibration_evidence()
+        path.assert_called_once_with(os.path.expanduser("~/.expurgate"))
+
     def test_no_calibration_is_not_a_problem(self):
         """An uncalibrated machine runs the built-in floors, which is a supported state and carries no
         verdicts to contradict. A gate that failed here would fail on a fresh install."""

@@ -373,6 +373,11 @@ race would be lost for good.
 is set aside", 2026-12-29). Every part-sent edition is written down before its first byte
 (`engine/stages.py`), and taken away when its film leaves the queue or is made as another edition.
 
+**A NAS that does not answer is waited for, with no limit, and the page says so** (`transfer.NasAway`,
+2026-12-29). It counted as the film's own failure, three tries in a minute and a half, so a NAS restarted
+at night switched the pipeline off. Only what the NAS itself answers is a try: no such file, a wrong
+size, wrong bytes, a refused password. A new exchange with it goes through `transfer._short`.
+
 Measured on this Mac: ~160-190 MB/s on the 2.5 GbE cable when the NAS is idle. Most of the speed
 gap is NAS contention (Visionary's own transfers), not block size.
 

@@ -3,8 +3,11 @@
 import ftplib
 import json
 import os
+import socket
 import tempfile
+import threading
 import unittest
+from unittest import mock
 
 import transfer
 
@@ -212,6 +215,14 @@ class ConnectErrorTests(unittest.TestCase):
         self.assertIn("nas.local: gaierror", str(e))
         self.assertIsInstance(e, ftplib.Error)
 
+    def test_a_nas_that_refused_the_password_has_answered(self):
+        """Its other addresses only timed out: that is no NAS to wait for."""
+        import socket
+        e = self._connect_with({"192.168.1.10": ftplib.error_perm("530 Login incorrect"),
+                                "nas.local": socket.timeout("timed out")})
+        self.assertIsInstance(e, ftplib.error_perm)
+        self.assertIn("530", str(e))
+
     def test_one_host_keeps_its_own_exception(self):
         import socket
         e = self._connect_with({"192.168.1.10": socket.timeout("timed out")})
@@ -237,7 +248,7 @@ class SidecarFetchTests(unittest.TestCase):
             def quit(self):
                 pass
         real = transfer.connect
-        transfer.connect = lambda timeout=None: _FTP()
+        transfer.connect = lambda *a, **kw: _FTP()
         try:
             got, why = transfer.fetch_sidecars("/Movies/Drive (2011)/Drive (2011).mkv", d,
                                                subtitles.match_sidecars)
@@ -247,18 +258,22 @@ class SidecarFetchTests(unittest.TestCase):
         self.assertEqual(fetched, ["RETR /Movies/Drive (2011)/Drive (2011).en.srt"])
         self.assertTrue(os.path.exists(os.path.join(d, "Drive (2011).en.srt")))
 
-    def test_a_failure_is_reported_never_raised(self):
-        real = transfer.connect
-
-        def boom(timeout=None):
-            raise ftplib.error_temp("421 too many")
-        transfer.connect = boom
-        try:
+    def test_a_look_that_failed_is_not_there_are_none(self):
+        """Both read as "no subtitle files", and the film was scanned without them for good (2026-12-29)."""
+        with mock.patch.object(transfer, "connect", side_effect=ftplib.error_perm("530 Login incorrect")):
             got, why = transfer.fetch_sidecars("/M/a.mkv", "/tmp/x", lambda f, n: [])
-        finally:
-            transfer.connect = real
-        self.assertEqual(got, [])
-        self.assertIn("421", why)
+        self.assertIsNone(got)
+        self.assertIn("530", why)
+        with mock.patch.object(transfer, "connect"), \
+                mock.patch.object(transfer, "ftp_listdir_typed", return_value=[("a.mkv", 5, False)]):
+            self.assertEqual(transfer.fetch_sidecars("/M/a.mkv", "/tmp/x", lambda f, n: [])[0], [])
+
+    def test_the_look_waits_for_a_nas_that_is_away_and_hears_deactivate(self):
+        stop, waits = threading.Event(), []
+        with mock.patch.object(transfer, "connect", side_effect=ConnectionRefusedError(111, "refused")):
+            got, _why = transfer.fetch_sidecars("/M/a.mkv", "/tmp/x", lambda f, n: [], abort=stop,
+                                                on_wait=lambda why: (waits.append(why), stop.set()))
+        self.assertEqual((got, waits), (None, [transfer.AWAY]))
 
 class _Conn(object):
     """A fake PASV data connection over `data[rest:]`, which can drop after `drop_after` bytes."""
@@ -782,7 +797,7 @@ class NotTheNasTests(unittest.TestCase):
 
     def test_with_no_other_address_it_fails_with_the_reason_and_sends_nothing(self):
         transfer.nas_hosts = lambda: ["192.168.1.10"]
-        with self.assertRaises(ftplib.error_temp) as cm:
+        with self.assertRaises(transfer.WrongDevice) as cm:
             transfer.connect()
         self.assertIn("another device answers at the NAS's address", str(cm.exception))
         self.assertEqual((self.tried, self.logins), ([], []))
@@ -847,6 +862,70 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(transfer._short(lambda ftp: "answer", on_wait=waits.append), "answer")
         self.assertEqual(len(calls), 3)
         self.assertEqual(waits, ["NAS overloaded"])         # said once, not every poll
+
+    def _away(self, *answers):
+        """A NAS that gives connect() each of `answers` in turn, then a connection."""
+        plan, self.calls = list(answers), []
+
+        class _F(object):
+            expurgate_route = "configured"
+
+            def quit(self):
+                pass
+
+        def connect(timeout=15, lan_only=False, abort=None):
+            self.calls.append(timeout)
+            if plan:
+                raise plan.pop(0)
+            return _F()
+        transfer.connect = connect
+
+    AWAY = (ConnectionRefusedError(111, "Connection refused"), socket.timeout("timed out"), EOFError(),
+            socket.gaierror(-2, "Name or service not known"), ftplib.error_temp("a: refused; b: timed out"),
+            ftplib.error_temp("421 Service not available"))
+
+    def test_a_nas_nobody_can_reach_is_waited_for(self):
+        """A NAS restarted at night cost a film its three tries in a minute and a half, and the pipeline
+        switched itself off (2026-12-29). However long it takes, and said once."""
+        self._away(*(self.AWAY * 3))
+        waits = []
+        self.assertEqual(transfer._short(lambda ftp: "answer", on_wait=waits.append), "answer")
+        self.assertEqual(len(self.calls), 19)
+        self.assertEqual(waits, [transfer.AWAY])
+
+    def test_a_leg_that_finds_no_nas_waits_too(self):
+        import naslink
+        with mock.patch.object(naslink, "priority_setting", return_value="auto"), \
+                mock.patch.object(transfer, "_link", return_value={"bound": False}):
+            self._away(*(self.AWAY * 3))
+            have, waits = [0], []
+
+            def run_leg(_start):
+                transfer._connect_leg()
+                have[0] = 10
+            self.assertIsNone(transfer._legs(run_leg, lambda: have[0], 10, None, on_wait=waits.append))
+        self.assertEqual(set(waits), {transfer.AWAY})
+
+    def test_what_the_nas_answered_is_an_answer(self):
+        for said in (ftplib.error_perm("530 Login incorrect"), transfer.WrongDevice("another device")):
+            self._away(said)
+            with self.assertRaises(type(said)):
+                transfer._short(lambda ftp: "answer")
+            self.assertEqual(len(self.calls), 1)
+
+    def test_deactivate_is_heard_while_nobody_answers(self):
+        stop = threading.Event()
+        self._away(*(self.AWAY * 3))
+        with self.assertRaises(transfer.Stopped):
+            transfer._short(lambda ftp: "answer", abort=stop, on_wait=lambda _why: stop.set())
+        self.assertEqual(len(self.calls), 1)
+
+    def test_the_question_about_room_waits_and_says_so(self):
+        self._away(*self.AWAY)
+        waits = []
+        with mock.patch.object(transfer, "_size_strict", return_value=7):
+            self.assertEqual(transfer.size("/M/f.mkv", on_wait=waits.append), 7)
+        self.assertEqual(waits, [transfer.AWAY])
 
     def test_verify_hears_deactivate_between_samples(self):
         import threading

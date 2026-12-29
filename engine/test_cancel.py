@@ -227,6 +227,32 @@ class ProcsTests(unittest.TestCase):
             for stop in stops:
                 stop()
 
+    def test_a_child_started_as_the_pause_ends_is_not_left_stopped(self):
+        """The pause could end between "is there one" and the stop, and nothing woke that child until
+        the next session had come and gone (bug read 2026-12-29)."""
+        stop_one, ended = procs._stop_one, []
+
+        def slowly(p):
+            t = threading.Thread(target=procs.unfreeze)
+            t.start()
+            t.join(0.5)
+            ended.append(t)
+            return stop_one(p)
+        child = None
+        procs.freeze()
+        try:
+            with mock.patch.object(procs, "_stop_one", slowly):
+                child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+                stop = procs.watchdog(child, None)
+            ended[0].join(5)
+            state = subprocess.run(["ps", "-o", "stat=", "-p", str(child.pid)], capture_output=True,
+                                   text=True).stdout.strip()
+            self.assertTrue(state and not state.startswith("T"), state)
+        finally:
+            procs.unfreeze()
+            procs.terminate(child)
+            stop()
+
     def _captured(self, script, **kw):
         """run_capture on a thread, so the pause can land while it waits: (thread, results)."""
         got = []

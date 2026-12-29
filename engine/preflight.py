@@ -389,7 +389,7 @@ def check_calibration_evidence(state_dir=None, store_path=None):
     import floors
     import verify
 
-    state_dir = state_dir or os.path.expanduser("~/.discretion")
+    state_dir = state_dir or os.path.expanduser("~/.expurgate")
     cal_path = calibration.calibration_path(state_dir)
     if not os.path.exists(cal_path):
         return [_check("calibration:evidence", True,

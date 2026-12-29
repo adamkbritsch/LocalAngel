@@ -135,11 +135,13 @@ def _register(p):
     with _LIVE_LOCK:
         _LIVE.append(p)
         late = _FROZEN[0] and hasattr(signal, "SIGSTOP")
-    if late:
-        if getattr(p, "on_card", False):
-            _let_go(p)
-        else:
+        on_card = getattr(p, "on_card", False)
+        # STOPPED WITH THE LOCK HELD: unfreeze() needs it too, so it wakes this one as well. With the
+        # lock let go first it could run in between, and nothing woke the child (2026-12-29).
+        if late and not on_card:
             _stop_one(p)
+    if late and on_card:
+        _let_go(p)
 
 
 def _unregister(p):

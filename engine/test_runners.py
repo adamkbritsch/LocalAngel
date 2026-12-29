@@ -9,6 +9,8 @@ import threading
 import time
 import unittest
 
+import cancel
+import progress
 import runners
 import segmap
 import worklist
@@ -584,6 +586,39 @@ class AutoStopTests(Harness):
         self.assertTrue(_wait_stopped(s))
         self.assertEqual(len(self.scans), 1)
         self.assertIsNotNone(s.stopped_because)
+
+    def test_a_queue_that_cannot_be_read_does_not_end_the_pipeline(self):
+        """What stands before tick's own try ended the thread without a word (bug read 2026-12-29)."""
+        import sys
+        from unittest import mock
+        for where in ("tick", "_finish_if_drained"):
+            with self.subTest(where=where), mock.patch.object(runners, "IDLE_SECONDS", 0.01):
+                del self.scans[:], self.events[:]
+                self._map("f1", "unscanned")
+                self._queue(("/Media/a.mkv", "f1", "PG"))
+                s = self._sup()
+                read, seen = s.load_list, []
+
+                def load_list():
+                    if sys._getframe(1).f_code.co_name == where and not seen:
+                        seen.append(1)
+                        raise OSError(5, "Input/output error")
+                    return read()
+                s.load_list = load_list
+                self.assertTrue(s.start())
+                self.assertTrue(_wait_stopped(s))
+                self.assertTrue(seen)
+                self.assertTrue((s.stopped_because or {}).get("auto"), "it went off by itself, finished")
+                self.assertEqual(len(self.scans), 1)
+
+    def test_activate_while_stopping_gives_every_film_its_tries_back(self):
+        """A fresh start did; one pressed while the last step was ending kept the counts."""
+        s = self._sup()
+        s._thread = type("_Alive", (), {"is_alive": lambda self: True})()
+        s._stop.set()
+        s._dl_fails["/Media/a.mkv"] = s._ul_fails["/Media/b.mkv"] = 2
+        self.assertTrue(s.start())
+        self.assertEqual((s._dl_fails, s._ul_fails), ({}, {}))
 
     def test_activate_while_stopping_rearms_the_running_worker(self):
         """Deactivate, then Activate before the step finished: it used to be ignored."""
@@ -1299,6 +1334,38 @@ class LeaseTests(Harness):
 
 class WiringTests(Harness):
     """The app used to build its one Supervisor with no work functions at all."""
+
+    def _downloaded(self, looked, waited=True):
+        """The real download step, the film itself already here: what it answers, and what was asked."""
+        from unittest import mock
+        import streamgate
+        import transfer
+        here = os.path.join(self.tmp, "in", "a.mkv")
+        with mock.patch.object(transfer, "download", return_value=(True, here, "downloaded")), \
+                mock.patch.object(transfer, "fetch_sidecars", return_value=looked) as look, \
+                mock.patch.object(streamgate, "last", return_value={"busy": True}), \
+                mock.patch.object(streamgate, "throttle_enabled", return_value=True), \
+                mock.patch.object(streamgate, "wait_for_no_stream", side_effect=[True, waited]) as gate:
+            dl = runners.default_work_functions(state_dir=self.tmp, scratch=self.tmp)[0]
+            return dl("/Media/a.mkv", os.path.join(self.tmp, "in"), abort="stop"), look, gate
+
+    def test_subtitle_files_nobody_could_look_for_are_a_failed_try(self):
+        """It went on without them, and a film's subtitles are read once (bug read 2026-12-29)."""
+        (ok, _local, why), look, _gate = self._downloaded((None, "timed out"))
+        self.assertFalse(ok)
+        self.assertIn("the subtitle files beside it could not be looked for: timed out", why)
+        self.assertEqual((look.call_args[1]["abort"], look.call_args[1]["on_wait"]),
+                         ("stop", progress.waiting))
+        (ok, _local, why), _look, _gate = self._downloaded(([], "0 sidecar subtitle file(s)"))
+        self.assertTrue(ok, why)
+
+    def test_a_stream_is_waited_out_before_the_look(self):
+        """Known to be on, it was the reason never to look."""
+        (ok, _local, _why), look, gate = self._downloaded(([], "none"))
+        self.assertTrue(ok)
+        self.assertEqual((look.call_count, gate.call_count), (1, 2))
+        (ok, _local, why), look, _gate = self._downloaded(([], "none"), waited=False)
+        self.assertEqual((ok, why, look.call_count), (False, cancel.REASON, 0))
 
     def test_the_default_work_functions_are_callable(self):
         dl, scan, render_fn, up = runners.default_work_functions(state_dir=self.tmp)
@@ -2044,7 +2111,7 @@ class RoomForTheFilmTests(Harness):
 
     def _room(self, free, size_gb=50):
         return self._sup(disk_free=lambda folder: free,
-                         remote_size=lambda nas: size_gb * self.GIB)
+                         remote_size=lambda nas, **_kw: size_gb * self.GIB)
 
     def test_a_scan_does_not_start_without_room_and_the_film_is_set_aside(self):
         self._film()
@@ -2075,13 +2142,18 @@ class RoomForTheFilmTests(Harness):
         self.assertIn(self.PATH, s.parked())
 
     def test_the_disk_asked_is_the_engines_own_and_the_size_is_the_nas_files(self):
+        import cancel
         self._film()
         disks, sizes = [], []
-        s = self._sup(disk_free=lambda folder: disks.append(folder) or 2000.0,
-                      remote_size=lambda nas: sizes.append(nas) or 50 * self.GIB)
+
+        def size(nas, abort=None, on_wait=None):
+            sizes.append((nas, abort is cancel.token(self.PATH), on_wait))
+            return 50 * self.GIB
+        s = self._sup(disk_free=lambda folder: disks.append(folder) or 2000.0, remote_size=size)
         self.assertEqual(s.tick()[0], "pass1")
         self.assertEqual(disks, [os.path.join(self.tmp, "scratch")])
-        self.assertEqual(sizes, [self.PATH])
+        # A NAS that does not answer is waited for: said on the page, and Deactivate is heard.
+        self.assertEqual(sizes, [(self.PATH, True, progress.waiting)])
 
     def test_what_the_film_already_holds_is_not_held_against_it(self):
         """A restart far into a download, or a render to carry on from: the disk is short
@@ -2101,7 +2173,7 @@ class RoomForTheFilmTests(Harness):
 
         def broken(folder):
             raise OSError("stale handle")
-        s = self._sup(disk_free=broken, remote_size=lambda nas: 50 * self.GIB)
+        s = self._sup(disk_free=broken, remote_size=lambda nas, **_kw: 50 * self.GIB)
         self.assertEqual(s.tick()[0], "pass1")
 
     def test_a_disk_that_gives_no_answer_does_not_stop_a_film(self):
@@ -2110,7 +2182,7 @@ class RoomForTheFilmTests(Harness):
 
     def test_a_size_that_cannot_be_read_does_not_stop_a_film(self):
         self._film()
-        s = self._sup(disk_free=lambda folder: 1.0, remote_size=lambda nas: None)
+        s = self._sup(disk_free=lambda folder: 1.0, remote_size=lambda nas, **_kw: None)
         self.assertEqual(s.tick()[0], "pass1")
 
     def test_room_the_last_film_has_just_given_up_is_waited_for(self):
@@ -2121,7 +2193,7 @@ class RoomForTheFilmTests(Harness):
         self._film()
         readings, settled = [196.0, 233.0], []
         s = self._sup(disk_free=lambda folder: readings.pop(0),
-                      remote_size=lambda nas: 50 * self.GIB,
+                      remote_size=lambda nas, **_kw: 50 * self.GIB,
                       disk_settle=lambda: settled.append(1))
         self.assertEqual(s.tick()[0], "pass1")
         self.assertEqual(settled, [1])
@@ -2130,7 +2202,7 @@ class RoomForTheFilmTests(Harness):
     def test_a_disk_with_room_is_not_made_to_settle(self):
         self._film()
         settled = []
-        s = self._sup(disk_free=lambda folder: 2000.0, remote_size=lambda nas: 50 * self.GIB,
+        s = self._sup(disk_free=lambda folder: 2000.0, remote_size=lambda nas, **_kw: 50 * self.GIB,
                       disk_settle=lambda: settled.append(1))
         self.assertEqual(s.tick()[0], "pass1")
         self.assertEqual(settled, [])
@@ -2139,7 +2211,7 @@ class RoomForTheFilmTests(Harness):
         self._film()
         readings = [150.0, 196.0]
         s = self._sup(disk_free=lambda folder: readings.pop(0),
-                      remote_size=lambda nas: 50 * self.GIB, disk_settle=lambda: None)
+                      remote_size=lambda nas, **_kw: 50 * self.GIB, disk_settle=lambda: None)
         kind, detail = s.tick()
         self.assertIsNone(kind)
         self.assertIn("196 GB free", detail)
@@ -2150,7 +2222,7 @@ class RoomForTheFilmTests(Harness):
 
         def broken():
             raise OSError("no")
-        s = self._sup(disk_free=lambda folder: 196.0, remote_size=lambda nas: 50 * self.GIB,
+        s = self._sup(disk_free=lambda folder: 196.0, remote_size=lambda nas, **_kw: 50 * self.GIB,
                       disk_settle=broken)
         kind, detail = s.tick()
         self.assertIsNone(kind)

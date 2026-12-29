@@ -37,6 +37,20 @@ class CapacityTests(unittest.TestCase):
         worklist.add(wl, "/Media/Movies/a.mkv")
         self.assertEqual(worklist.add(wl, "/Media/Movies/a.mkv"), (False, "already in the queue"))
 
+    def test_a_second_film_with_the_first_ones_file_name_waits_for_it(self):
+        """The download, the scan's folder and all that is kept are found by that name: "S01E01.mkv" of
+        two shows would have been one film (bug read 2026-12-29)."""
+        wl = worklist.new_list()
+        worklist.add(wl, "/TV/Paradise/S01E01.mkv")
+        for other in ("/TV/Ironheart/S01E01.mkv", "/TV/Ironheart/S01E01.mp4", "/TV/Ironheart/s01e01.mkv"):
+            ok, why = worklist.add(wl, other)
+            self.assertFalse(ok)
+            self.assertEqual(why, 'a film with the same file name is in the queue already (in "Paradise"); '
+                                  'finish or remove that one first')
+        self.assertTrue(worklist.add(wl, "/TV/Ironheart/S01E02.mkv")[0])
+        worklist.remove(wl, "/TV/Paradise/S01E01.mkv")
+        self.assertTrue(worklist.add(wl, "/TV/Ironheart/S01E01.mkv")[0])
+
     def test_removing_frees_a_slot(self):
         wl = worklist.new_list()
         for i in range(worklist.MAX_QUEUE):

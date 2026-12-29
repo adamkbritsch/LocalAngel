@@ -17,9 +17,9 @@ constructor arguments with real defaults, so the ordering and failure handling h
 without a NAS, a film, or forty minutes. That is the same seam Visionary's pure `build_*_command`
 builders establish, one level up.
 
-A FILM HOLDS THE MACHINE FOR ONE STAGE, NOT FOR THE BATCH. Pass 1 downloads, scans, uploads its
-review assets and deletes its source before the next film starts, because the laptop holds one film
-at a time (user-dictated) and a 33 GB source cannot sit around waiting for a human decision.
+ONE FILM AT A TIME, STRAIGHT THROUGH: download, scan, render, checks, upload, with nobody asked anything
+in between (the switches were set before Start). What a film leaves on the disk goes when it is done
+or out of the queue.
 """
 
 import json
@@ -226,8 +226,11 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
         # NEVER WHILE PLEX IS STREAMING (Adam's rule; see streamgate). The queue simply waits here,
         # and removing the film still cancels it.
         import progress
-        if not streamgate.wait_for_no_stream(
-                abort=abort, on_wait=lambda why, waited: progress.waiting(why)):
+
+        def quiet():
+            return streamgate.wait_for_no_stream(
+                abort=abort, on_wait=lambda why, waited: progress.waiting(why))
+        if not quiet():
             return (False, os.path.join(local_dir, local_name or os.path.basename(remote_path)),
                     cancel.REASON)
         # A STREAM THAT STARTS MID-PULL slows it rather than stopping it (Plex throttle, Settings),
@@ -241,33 +244,38 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
             # ASKED AGAIN once the transfer gate is held (transfer._gated): a wait for the gate
             # behind another app's transfer can make the answer above stale (review 2026-10-07).
             if block:
-                return streamgate.wait_for_no_stream(
-                    abort=abort, on_wait=lambda why, waited: progress.waiting(why))
+                return quiet()
             return not (streamgate.throttle_enabled() and streamgate.streaming()[0])
         ok, local, why = transfer.download(remote_path, local_dir, abort=abort, limit=limiter,
                                            on_progress=xfer.bytes, on_wait=progress.waiting,
                                            ready=ready, local_name=local_name)
         if ok:
-            why = "%s; %s" % (why, _sidecars(remote_path, local))
+            ok, beside = _sidecars(remote_path, local, abort, quiet)
+            why = "%s; %s" % (why, beside) if ok else beside
         return ok, local, why
 
-    def _sidecars(remote_path, local):
-        """Subtitle files beside the film on the NAS, for pass1's cross-check (subtitles.py) — into
-        the film's own scratch folder, which the download sweep never touches. Only before a scan (a
-        film that already has its subtitles.json is being rendered, and needs none), and not while a
-        stream is known to be on with the Plex throttle up: kilobytes, but the rule is every
-        precaution."""
-        import streamgate
+    def _sidecars(remote_path, local, abort, quiet):
+        """(ok, what became of it). Subtitle files beside the film on the NAS, for pass1's cross-check
+        (subtitles.py) — into the film's own scratch folder, which the download sweep never touches.
+        Only before a scan (a film that already has its subtitles.json is being rendered, and needs
+        none), and never during a stream with the Plex throttle up: kilobytes, but the rule is every
+        precaution. A look nobody could make is a failed try of the download, not "there are none": the
+        film is on this disk by then, so the next try is this look alone (2026-12-29)."""
+        import progress
         import subtitles
         import transfer
         film_dir = _film_dir(local)
         if os.path.exists(os.path.join(film_dir, subtitles.FILE_NAME)):
-            return "sidecars: already read"
-        if streamgate.throttle_enabled() and streamgate.last().get("busy"):
-            return "sidecars: skipped while a stream is on"
+            return True, "sidecars: already read"
+        if not quiet():
+            return False, cancel.REASON
         got, why = transfer.fetch_sidecars(remote_path, os.path.join(film_dir, "subs", "sidecar"),
-                                           subtitles.match_sidecars)
-        return "sidecars: %s" % why
+                                           subtitles.match_sidecars, abort=abort,
+                                           on_wait=progress.waiting)
+        if got is None:
+            return False, ("the film is here, but the subtitle files beside it could not be looked "
+                           "for: %s" % why)
+        return True, "sidecars: %s" % why
 
     def scan(source, tier, abort=None, plan=None):
         import pass1
@@ -904,7 +912,7 @@ class Supervisor(object):
         progress.failed(step, "%s. Activate to try again." % reason)
         self._on_event("download_parked", {"path": path, "why": reason})
 
-    def _no_room(self, item):
+    def _no_room(self, item, abort=None):
         """Why this film may not start for lack of disk, or None when it may. The need is the
         film's own, from its size on the NAS, against the disk THIS engine works on, wherever
         that is; what the film already holds there (its download, a render to carry on from) is
@@ -914,7 +922,7 @@ class Supervisor(object):
         import diskroom
         path = item["remote_path"]
         try:
-            size = self._remote_size(self._nas(item))
+            size = self._remote_size(self._nas(item), abort=abort, on_wait=progress.waiting)
             free = self._disk_free(self.scratch)
         except Exception:  # noqa: BLE001 — what cannot be asked is not a refusal
             return None
@@ -1186,7 +1194,7 @@ class Supervisor(object):
             self._on_event("measure_failed", {"film": film, "error": str(e)[:200]})
 
     def _run_pass1(self, item):
-        """Download, scan, upload the review assets, delete the local source."""
+        """Download and scan. The local copy stays for the render that follows."""
         path = item["remote_path"]
         self._on_event("pass1_start", {"path": path})
         # TAKEN BEFORE THE FIRST BYTE. The token is what a removal in the UI reaches; until it exists
@@ -1206,7 +1214,7 @@ class Supervisor(object):
             local = None
             if self._download:
                 progress.step("download", unit="bytes")
-                short = self._no_room(item)
+                short = self._no_room(item, token)
                 if short:
                     self._set_aside(path, "download", short)
                     return None, short
@@ -1340,7 +1348,7 @@ class Supervisor(object):
             local = None
             if self._download:
                 progress.step("fetch", unit="bytes")
-                short = self._no_room(item)
+                short = self._no_room(item, token)
                 if short:
                     self._set_aside(path, "fetch", short)
                     return None, short
@@ -1505,7 +1513,8 @@ class Supervisor(object):
                     return False
                 self._stop.clear()
                 self.stopped_because = None
-                self._parked.clear()
+                for tries in (self._parked, self._dl_fails, self._ul_fails):
+                    tries.clear()           # as for a fresh start, below
                 # THE PASS BEING STOPPED LEAVES ITS FILM "RUNNING", which nothing takes (it means
                 # somebody else has it), and only a fresh thread used to reset that: a render
                 # stopped and started again at once was stranded, and the pipeline switched itself
@@ -1707,14 +1716,20 @@ class Supervisor(object):
                         self.reconcile()
                     except Exception as e:  # noqa: BLE001 — this thread is the pipeline
                         self._on_event("error", {"error": "reconcile: %s" % e})
-            kind, _detail = self.tick()
-            if kind is None:
+            try:
+                kind, _detail = self.tick()
                 # ANY TICK THAT DID NO WORK asks whether anything mechanical is left — not only an
                 # "idle" one: a refused film that keeps being picked would otherwise keep the
                 # pipeline armed forever. _finish_if_drained re-checks the real work list under the
                 # lock, so asking is always safe.
-                if self._auto_stop and self._finish_if_drained(me):
+                if kind is None and self._auto_stop and self._finish_if_drained(me):
                     return
+            except Exception as e:  # noqa: BLE001 — this thread is the pipeline: said, and tried again
+                kind = None                 # a queue or a map that could not be read just now
+                self.last_error = "%s: %s" % (type(e).__name__, e)
+                self._on_event("error", {"error": self.last_error,
+                                         "traceback": traceback.format_exc()[-2000:]})
+            if kind is None:
                 self._sleep(IDLE_SECONDS)
             else:
                 # A SHORT BREATH AFTER REAL WORK TOO. Sleeping only when idle meant a film that

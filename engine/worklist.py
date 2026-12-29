@@ -103,6 +103,10 @@ def made_here(name):
     return "{edition-filtered" in str(name or "").rsplit("/", 1)[-1].lower()
 
 
+def _stem(path):
+    return os.path.splitext(os.path.basename(path))[0].lower()
+
+
 def add(wl, path, tier="PG"):
     """Mutates. (ok, reason). Refuses a sixth film and a duplicate, including the same file under
     the name Magnet has since given it, and an edition made here."""
@@ -111,6 +115,13 @@ def add(wl, path, tier="PG"):
         return False, "that is an edition Expurgate made; add the original"
     if any(path in (i.get("remote_path"), nas_path(i)) for i in items):
         return False, "already in the queue"
+    # EVERYTHING ON THE DISK IS FOUND BY THE FILE'S NAME (runners.film_dir, the download), so two films
+    # may not share one while both are in line: "S01E01.mkv" of two shows would have been one film.
+    for i in items:
+        there = i.get("remote_path") or ""
+        if _stem(there) == _stem(path):
+            return False, ('a film with the same file name is in the queue already (in "%s"); finish or '
+                           "remove that one first" % os.path.basename(os.path.dirname(there)))
     if len(items) >= MAX_QUEUE:
         return False, ("the queue holds %d films and that is a constant, not a setting — finish or "
                        "remove one first" % MAX_QUEUE)
