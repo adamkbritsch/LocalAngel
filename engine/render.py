@@ -531,7 +531,7 @@ def mux_error(text):
     return (" ".join(x for x in lines if x.startswith("Error:")) or " ".join(lines)[-300:])[:300]
 
 
-def build_mux_command(mkvmerge, hevc, audio, out, subs_from=None, fps=None, seed=None,
+def build_mux_command(mkvmerge, hevc, audio, out, texts=None, fps=None, seed=None,
                       audio_language=None):
     """PURE. Mux the injected elementary stream with the filtered audio.
 
@@ -541,10 +541,15 @@ def build_mux_command(mkvmerge, hevc, audio, out, subs_from=None, fps=None, seed
 
     `seed` -> `--deterministic`: the same inputs mux to the same bytes. Without it mkvmerge writes a
     random SegmentUID and the date near the head, so a re-render of an unchanged film could never
-    continue a staged upload of the first one (review 2026-10-07)."""
+    continue a staged upload of the first one (review 2026-10-07).
+
+    `texts`: the edition's subtitles and chapters (texttracks.make), or None."""
+    import texttracks
+    whole, last = texttracks.mux_options(texts)
     cmd = [mkvmerge, "-o", out]
     if seed:
         cmd += ["--deterministic", str(seed)]
+    cmd += whole
     if fps:
         cmd += ["--default-duration", "0:%sfps" % fps]
     cmd += [hevc]
@@ -557,9 +562,7 @@ def build_mux_command(mkvmerge, hevc, audio, out, subs_from=None, fps=None, seed
         if audio_language and audio_language not in ("und", "unknown"):
             cmd += ["--language", "0:%s" % audio_language]
         cmd += [audio]
-    if subs_from:
-        cmd += ["--no-video", "--no-audio", subs_from]
-    return cmd
+    return cmd + last
 
 
 # ---- the edition's name -----------------------------------------------------------------------

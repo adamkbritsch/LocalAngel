@@ -28,6 +28,9 @@ SOUND. The middle of every mute, on every speaker of the edition's first sound t
 loudest sample: a second pair of ears beside `muteqc`, which listens to the speakers a mute
 was meant for.
 
+TEXT. Every line of the edition's own subtitles and every chapter's name (`texts`): in the words
+of its level, on no black screen, and each track marked as planned.
+
 MEASURED 2026-12-28 on the Ally, Pulp Fiction (46 black ranges, 421 mutes): 896 frames in 32
 minutes; 174 identical, 505 encoded again and matching, 217 black, none wrong; the loudest
 sample inside any mute -102.2 dB. A frame encoded again sits 0.1 to 0.3 from its source at
@@ -291,6 +294,25 @@ def from_map(map_path):
             int(sm["media"]["total_frames"])), ""
 
 
+def texts(map_path, edition, spans, say=print):
+    """Is every line of the edition's own subtitles, and every chapter's name, as its level has it, off
+    the black screens, and marked as planned (texttracks.check)? An edition without any is right."""
+    import lexicon
+    import segmap
+    import texttracks
+    import voices
+    sm, _why = segmap.load(map_path)
+    try:
+        wrong, n = texttracks.check(edition, sm, sm["media"]["rate"], spans, lexicon.load(voices.LEXICON)[0], FFMPEG, versions.FFPROBE)
+    except (OSError, ValueError) as e:
+        wrong, n = ["the edition's subtitles could not be read: %s" % e], {"tracks": 0, "lines": 0, "chapters": 0}
+    say("TEXT: %s with %s, %s; %d wrong" % (_count(n["tracks"], "subtitle track"), _count(n["lines"], "line"),
+                                            _count(n["chapters"], "chapter"), len(wrong)))
+    for line in wrong[:20]:
+        say("   " + line)
+    return not wrong
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Compare a finished edition with its source.")
     ap.add_argument("--map", required=True)
@@ -314,6 +336,7 @@ def main(argv=None):
     def say(line):
         print(line, flush=True)
     ok, _rep = check(a.source, a.edition, *plan, quick=a.quick, say=say, fills=fills)
+    ok = texts(a.map, a.edition, plan[0], say=say) and ok
     return 0 if ok else 1
 
 

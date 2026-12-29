@@ -820,8 +820,8 @@ that day, of the reel that followed: "the subtitles shouldn't appear on blacked 
 still have sound"). So a black screen WHOSE SOUND IS OFF carries the lines people say, at the
 bottom where subtitles are, each on the frames its own subtitle is up for; a black screen that
 keeps its sound carries none, because the line is heard. They are burned into the black frames
-(the edition has no subtitle track and they must show whatever the player's subtitle setting
-is).
+(they must show whatever the player's subtitle setting is; the edition's own subtitle tracks,
+"An edition has the film's subtitles and chapters", have no line there).
 
 - **Which frames** (`spoken.where_silent`, `pass2.silent_frames`): black AND under a full mute,
   frame by frame. A full mute is a scene decided "blackout+mute" or a stretch VidAngel takes
@@ -916,6 +916,34 @@ is).
   `captions.FORMAT` 3, `pass2.PICTURE_REV` 4; 6 since they left the black screens that keep
   their sound; 8 since they are worded for the level, 9 since every swear word in them has a
   clean one: `render_digest` does not hold them).
+
+## An edition has the film's subtitles and chapters (engine/texttracks.py, 2026-12-29)
+
+Until then it had neither, and nobody had decided that: a scene in another language lost its translation.
+As text, on the first picture's clock, named English:
+- **The track of only the foreign lines**, default and forced, so a player shows it by itself. It is the one
+  marked so (`marked`: the forced flag, or forced / foreign / non-English in its name). MEASURED on the
+  headers of 666 films: 66 of 70 such tracks have at most 130 lines an hour, the other four 512 and more: those
+  hold every line and are full tracks (`FOREIGN_PER_HOUR`).
+- **The full track**, there to be switched on: the plain one, the one for the hard of hearing only where there
+  is no plain one. It comes from the scan's lines; only the foreign one is read from the film, once
+  (`texts/read.json`). In a film without English sound the full track is the default and there is no other.
+- **Every line in the level's words**: the word its mute's voice says (`muteword`, `lineword.fit`), so the
+  sentence stays whole. The scan never read the foreign lines, so no card is about them: a listed word there
+  goes by the film's switches (`plan.decide`). ONLY a card ruled "stays" lets a listed word be read; one nobody
+  has ruled on says nothing. A line under a mute without a word is not shown.
+- **No line on a black screen**, sound on or off: cut at its frames, and gone where under half a second is left.
+- **Chapters**: their names in the level's words, "Chapter N" for one that says what a black screen in it hides.
+- `_wrong` looks at every line again before it is written and leaves out what it finds; `editioncheck` asks the
+  finished file the same, and whether each track is marked as planned.
+- **Never a gate**: no track, or one that cannot be read, is an edition without it and a line in the report. A
+  part of `render_digest` only where there is something, so a film with none keeps the edition it has. Not in
+  cut mode, where the times would be wrong.
+- **With no English sound the film's own language is its sound** (`probe.pick_english_audio`), never a dub: the
+  track marked original, none marked dub, no Italian one beside another language (about ninety of those films
+  have an Italian default, and it is the dub in every one).
+- `spoken.hush` hid the harmless half of a muted word in the rest of the line: with "fucked-up" muted, the "up"
+  of the next sentence was a dash. A part counts only where the list has it (`_names`).
 
 ## What a muted word leaves behind: the fill (engine/soundfill.py)
 
@@ -1369,8 +1397,8 @@ lies under a line whisper looped over is heard again by itself, as in the first 
 - `last_listen.doubtful` on a card: the first pass and the caption both have another word there ("yet",
   heard as "shit"). The mute is right, a clean word in it is not: background only.
 - It found a word every other check had passed: the "Goddamn it" of Pulp Fiction's 1:55:42, written down as
-  "I said" by the first pass and muted half a second early, by its subtitle. Harmless mutes it adds: about
-  5 a film, 6 s on Drive at G and 5 s on Pulp Fiction at PG.
+  "I said" by the first pass and muted half a second early, by its subtitle. Harmless mutes it adds: 1 on
+  Drive at G (1 s; it was 6 before loops were listened to again) and 3 on Pulp Fiction at PG (2 s).
 
 **Whisper writes some swear words with stars** ("Oh, f***.", MEASURED 2026-12-29 on short stretches
 of Drive), and nothing after it knows that word. `lexicon.unstarred` reads it as the word it stands

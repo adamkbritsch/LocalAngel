@@ -66,6 +66,8 @@ import spoken
 import stages
 import sidecars
 import soundfill
+import subtitles
+import texttracks
 import timing
 import told
 import versions
@@ -1068,7 +1070,15 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     filled_by = filling(sound_fill)
     # And what the lines behind its silent black screens are said by (voices.py).
     voiced_by = voicing(sm)
-    _rec = verified_output(_done_path, fp, render_digest(sm, described, filled_by, voiced_by))
+    # And its own subtitles and chapters, in the words of its level (texttracks.py): None where
+    # the film has none. Never a gate.
+    worded, texts_info = (None, {}) if is_cut else texts_for(
+        sm, source, j, vs, rate, total_frames, probe.pick_english_audio(probe.audio_streams(j)), proxy, out_dir, abort)
+    if cancel.stopped(abort):
+        return None, {"error": cancel.REASON, "cancelled": True}
+    worded_by = (worded or {}).get("digest")
+    report["texts"] = texts_info
+    _rec = verified_output(_done_path, fp, render_digest(sm, described, filled_by, voiced_by, worded_by))
     if _rec:
         report.update({"output": _done_path, "verify": _rec.get("verify"), "reused": True})
         _say("reusing the gated edition from an earlier run: %s" % _rec.get("verify"))
@@ -1083,7 +1093,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
 
     # PUT TOGETHER AND NOT YET PROVEN: a pass stopped while the finished file was being checked.
     # It goes on with the checks, from the one it was in (finish).
-    note = None if is_cut else put_together(_done_path, render_digest(sm, described, filled_by, voiced_by))
+    note = None if is_cut else put_together(_done_path, render_digest(sm, described, filled_by, voiced_by, worded_by))
     drop_unproven(out_dir, keep=_done_path if note else None)
     if note:
         fills, _all_there = kept_fills(note.get("fills"))
@@ -1642,8 +1652,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # stretch of a spliced stream from that stretch's own timing headers, and the source's
     # packets and x265's need not agree (render.picture_length_verdict; it was None until
     # 2026-12-27, and nothing downstream timed the picture).
-    cmd = render.build_mux_command(versions.MKVMERGE, bl, audio_path, out_path, fps=rate,
-                                   seed=render_digest(sm, described, filled_by, voiced_by)[:16],
+    cmd = render.build_mux_command(versions.MKVMERGE, bl, audio_path, out_path, texts=worded, fps=rate,
+                                   seed=render_digest(sm, described, filled_by, voiced_by, worded_by)[:16],
                                    audio_language=(probe.audio_language(probe.audio_streams(j), aidx)
                                                    if aidx is not None else None))
     r = procs.run_capture(cmd, abort=abort)
@@ -1660,7 +1670,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         # text is recorded either way rather than swallowed.
         report["mux_warnings"] = (r.stdout or "").strip()[-500:]
 
-    note = {"identity": render_digest(sm, described, filled_by, voiced_by), "has_dv": has_dv,
+    note = {"identity": render_digest(sm, described, filled_by, voiced_by, worded_by), "has_dv": has_dv,
             "mastering": master_display is not None, "fills": (fills or {}).get("path"),
             "audio": len(_astreams) if (is_cut and audio_path) else (1 if audio_path else 0),
             "sound_s": sound_seconds,
@@ -1882,6 +1892,37 @@ def spoken_for(sm, track_list, rate, scan_dir):
         return rows, info
     except Exception as e:  # noqa: BLE001 - a caption must never be what fails a render
         return [], {"why": "the film's captions could not be read: %s" % e, "shown": 0}
+
+
+def texts_for(sm, source, j, vs, rate, total_frames, aidx, proxy, out_dir, abort=None):
+    """(rec, info): the film's own subtitles and chapters as this edition has them (texttracks.make).
+    The full track comes from the scan's lines, the track of foreign lines from the film itself.
+    Never raises and never fails a render."""
+    try:
+        def reader(film, tracks, folder, abort=None):
+            custom = os.path.join(folder, "words.json")
+            subtitles.save_json(custom, sorted(lx.index))
+            return subtitles.read_all(
+                film, j.get("streams") or [], folder, versions.FFMPEG,
+                ocr=lambda m, o, c, cb, ab: worker.run_ocr(m, o, c, on_progress=cb, abort=ab), custom_words=custom,
+                run=lambda argv, ab: procs.run_capture(argv, abort=ab), abort=abort, picture_start=vs.get("start_time"),
+                tracks=tracks)
+        lx, _why = lexicon.load(voices.LEXICON)
+        scanned, _words, _none = spoken.load(os.path.dirname(proxy or ""))
+        r = procs.run_capture(texttracks.build_chapters_command(versions.FFPROBE, source), abort=abort)
+        chapters = json.loads(r.stdout or "{}").get("chapters") if not r.returncode else []
+        stride = int((sm.get("extraction") or {}).get("stride") or 1)
+        rec, info = texttracks.make(
+            source, j.get("streams") or [], chapters, sm, mask_spans(build_tracks(sm, stride)), rate, total_frames, scanned, lx,
+            probe.audio_language(probe.audio_streams(j), aidx) if aidx is not None else None, out_dir, reader,
+            late=probe.start_of(vs), abort=abort)
+    except Exception as e:  # noqa: BLE001 - subtitles must never be what fails a render
+        rec, info = None, {"why": "the film's subtitles could not be put in: %s" % e}
+    if rec or info.get("why"):
+        _say("subtitles: %d foreign line(s) and %d line(s) of the full track go in, %d chapter(s)%s" % (
+            info.get("foreign") or 0, info.get("full") or 0, info.get("chapters") or 0,
+            "; " + info["why"] if info.get("why") else ""))
+    return rec, info
 
 
 def voicing(sm):
@@ -2140,7 +2181,7 @@ def filling(sound_fill=True, model_dir=None):
     return soundfill.identity(model_dir) if model_dir else soundfill.identity()
 
 
-def render_digest(sm, described=None, filled=None, voiced=None):
+def render_digest(sm, described=None, filled=None, voiced=None, worded=None):
     """PURE. What a rendered edition depends on: every moment as decided, the tier, what its
     black screens are described by (`described`, from describing()) and what its muted words
     are filled by (`filled`, from filling()). A state change, a re-save or a note does not
@@ -2163,6 +2204,9 @@ def render_digest(sm, described=None, filled=None, voiced=None):
     # voices: the same again, for who says the lines behind its silent black screens (voicing).
     if voiced is not None:
         what["voices"] = voiced
+    # texts: and for its subtitles and chapters (texts_for).
+    if worded is not None:
+        what["texts"] = worded
     blob = json.dumps(what, sort_keys=True, default=str)
     return hashlib.sha1(blob.encode("utf-8")).hexdigest()
 

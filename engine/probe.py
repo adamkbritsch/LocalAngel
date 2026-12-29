@@ -336,10 +336,19 @@ def pick_english_audio(streams):
             return i
     if english:
         return english[0][0]
-    for i, s in usable:
+    # NO ENGLISH: the film's own language, never a dub. A track marked as the original; else none
+    # marked as a dub and no Italian one beside another language. Read off 666 headers, 2026-12-29:
+    # about ninety films have an Italian default beside the film's own sound, and it is the dub in
+    # every one; the one of them without English (Korean) was read, heard and shipped in Italian.
+    own = [(i, s) for i, s in usable if (s.get("disposition") or {}).get("original") == 1]
+    if not own:
+        own = [(i, s) for i, s in usable if (s.get("disposition") or {}).get("dub") != 1] or usable
+        own = [(i, s) for i, s in own
+               if ((s.get("tags") or {}).get("language") or "").lower() not in ("ita", "it")] or own
+    for i, s in own:
         if (s.get("disposition") or {}).get("default") == 1:
             return i
-    return usable[0][0]
+    return own[0][0]
 
 
 def audio_language(streams, index):

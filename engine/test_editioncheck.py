@@ -1,5 +1,7 @@
 """The whole-film comparison of an edition with its source (engine/editioncheck.py)."""
 import array
+import contextlib
+import io
 import os
 import shutil
 import subprocess
@@ -272,6 +274,30 @@ class OnRealFfmpeg(unittest.TestCase):
                                      ffmpeg=self.ff, read=lambda p, n: px(50), say=quiet_say)
         self.assertFalse(ok)
         self.assertEqual((len(rep["wrong"]), len(rep["loud"])), (0, 1))
+
+class TheTextsTests(unittest.TestCase):
+    """Its subtitles and chapters are asked about as well (texttracks.check), and count."""
+
+    def main(self, wrong):
+        from unittest import mock
+        import segmap
+        import texttracks
+        sm = {"media": {"rate": "24/1", "total_frames": 10}, "moments": []}
+        with mock.patch.object(segmap, "load", return_value=(sm, "loaded")), \
+                mock.patch.object(editioncheck, "from_map", return_value=(([(2, 4)], [], [], "24/1", 10), "")), \
+                mock.patch.object(editioncheck, "check", return_value=(True, {})), \
+                mock.patch.object(texttracks, "check", return_value=(wrong, {"tracks": 1, "lines": 3, "chapters": 0})) as asked, \
+                contextlib.redirect_stdout(io.StringIO()) as said:
+            code = editioncheck.main(["--map", "m", "--source", "s", "--edition", "e"])
+        self.assertEqual(asked.call_args[0][:4], ("e", sm, "24/1", [(2, 4)]))
+        return code, said.getvalue()
+
+    def test_a_wrong_line_fails_the_edition(self):
+        self.assertEqual(self.main([])[0], 0)
+        code, said = self.main(["the subtitle at 0:00:01.00 is up on a black screen"])
+        self.assertEqual(code, 1)
+        self.assertIn("up on a black screen", said)
+
 
 if __name__ == "__main__":
     unittest.main()

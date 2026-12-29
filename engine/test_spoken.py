@@ -116,6 +116,20 @@ class HushTests(unittest.TestCase):
         over = spoken.hush([mute(60, 61, "frak")], RATE, LX)
         self.assertFalse(over(1000, 1300)[0]("frak"))
 
+    def test_the_harmless_half_of_a_muted_word_is_not_hidden_in_the_rest_of_the_line(self):
+        """2026-12-29: the "up" of a line was a dash because its other sentence had this word."""
+        hidden = spoken.hush([mute(10.5, 11, "messed fucked-up")], RATE, LX)(1000, 1300)[0]
+        self.assertEqual([hidden(w) for w in ("fucked-up", "Fucked", "up", "half-up")], [True, True, False, False])
+        hidden = spoken.hush([mute(10.5, 11, "half-assed")], RATE, LX)(1000, 1300)[0]
+        self.assertEqual([hidden(w) for w in ("half-assed", "half", "half-baked")], [True, False, False])
+        hidden = spoken.hush([mute(10.5, 11, "frak-frik")], RATE, LX)(1000, 1300)[0]      # not on the list: whole
+        self.assertEqual([hidden(w) for w in ("frak-frik", "frik")], [True, False])
+
+    def test_a_bleep_is_a_mute(self):
+        """pass2 renders it as one (MUTE_DECISIONS), so its word is not printed either."""
+        hidden = spoken.hush([mute(10.5, 11, "hell", decision="bleep")], RATE, LX)(1000, 1300)[0]
+        self.assertTrue(hidden("hell"))
+
     def test_a_listed_word_is_hidden_unless_this_edition_keeps_it_right_here(self):
         over = spoken.hush([], RATE, LX)
         self.assertTrue(over(1000, 1300)[0]("hell"))

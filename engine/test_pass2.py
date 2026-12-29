@@ -884,7 +884,7 @@ class SummarySwitchTests(unittest.TestCase):
         self.assertIn("described = describing(summaries, sm=sm)", src)
         # Asked of the gated edition, of one put together and not yet proven, for the mux's seed
         # and for the note the edition carries from there on.
-        self.assertEqual(src.count("render_digest(sm, described, filled_by, voiced_by)"), 4)
+        self.assertEqual(src.count("render_digest(sm, described, filled_by, voiced_by, worded_by)"), 4)
         self.assertIs(inspect.signature(pass2.run).parameters["summaries"].default, True)
 
     def test_the_render_hands_the_fill_switch_to_the_sound_and_to_the_editions_identity(self):
@@ -915,6 +915,20 @@ class SummarySwitchTests(unittest.TestCase):
         self.assertNotEqual(pass2.render_digest(self.SM, "model/w3/f3", "HTDemucs@abc/r1"), old)
         self.assertNotEqual(pass2.render_digest(self.SM, "model/w3/f3", "HTDemucs@abc/r1"),
                             pass2.render_digest(self.SM, "model/w3/f3", "HTDemucs@abc/r2"))
+
+    def test_its_subtitles_are_part_of_what_an_edition_is_and_none_is_as_before(self):
+        import inspect
+        old = pass2.render_digest(self.SM, "model/w3/f3", None, "v1")
+        self.assertEqual(pass2.render_digest(self.SM, "model/w3/f3", None, "v1", None), old)
+        self.assertNotEqual(pass2.render_digest(self.SM, "model/w3/f3", None, "v1", "abc"), old)
+        self.assertIn("texts=worded,", inspect.getsource(pass2.run))
+
+    def test_subtitles_that_cannot_be_read_never_stop_a_render(self):
+        rec, info = pass2.texts_for({"moments": [], "tier": "PG", "fingerprint": "f", "extraction": {}}, "/no/such/film.mkv",
+                                    {"streams": [{"index": 3, "codec_type": "subtitle", "codec_name": "subrip",
+                                                  "tags": {"language": "eng"}}]}, {}, "24/1", 240, None, None, tempfile.mkdtemp())
+        self.assertIsNone(rec)
+        self.assertTrue(info["why"])
 
     def test_switched_off_nothing_describes_the_edition_whatever_is_installed(self):
         from unittest import mock
@@ -1641,7 +1655,7 @@ class ShipAndResumeTests(unittest.TestCase):
         import render
         cmd = render.build_mux_command("mkvmerge", "v.hevc", "a.eac3", "out.mkv", seed="abc123")
         self.assertEqual(cmd[3:5], ["--deterministic", "abc123"])
-        self.assertIn("seed=render_digest(sm, described, filled_by, voiced_by)", __import__("inspect").getsource(pass2.run))
+        self.assertIn("seed=render_digest(sm, described, filled_by, voiced_by, worded_by)", __import__("inspect").getsource(pass2.run))
 
 
 

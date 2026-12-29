@@ -124,7 +124,7 @@ class StepTests(unittest.TestCase):
                                      "draw_captions(texts,", "sound_track(source,")]
         self.assertEqual(at, sorted(at))
         self.assertIn("voices=said_rec", src)
-        self.assertEqual(src.count("render_digest(sm, described, filled_by, voiced_by)"), 4)
+        self.assertEqual(src.count("render_digest(sm, described, filled_by, voiced_by"), 4)
 
 
 if __name__ == "__main__":

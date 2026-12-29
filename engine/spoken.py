@@ -91,6 +91,17 @@ def _one(word):
     return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
 
 
+def _names(text, lx):
+    """PURE. The words a mute's own text says are muted. Of a hyphenated one the parts count only where
+    the list has them: the "up" of "fucked-up" is nobody's swear word, and it was a dash in the rest of
+    the line (2026-12-29)."""
+    out = set()
+    for w in _WORDISH.findall(str(text or "")):
+        whole = lexicon.normalize(w)
+        out |= set(t for t in _tokens(w) if t == whole or lx is None or lx.match_any(t))
+    return out
+
+
 def hush(moments, rate, lx=None):
     """PURE. f(a_cs, b_cs) -> (hidden, unplaced) for a caption up over that time.
 
@@ -126,8 +137,8 @@ def hush(moments, rate, lx=None):
             continue
         if a is None or b is None or b <= a:
             continue
-        own = _tokens(m.get("text"))
-        if m.get("decision") == "mute":
+        own = _names(m.get("text"), lx)
+        if m.get("decision") in ("mute", "bleep"):          # pass2.MUTE_DECISIONS: both are silence
             mutes.append((a, b, own))
         elif lx is not None:
             bases = set(hit[2] for hit in (lx.match_any(t) for t in own) if hit)

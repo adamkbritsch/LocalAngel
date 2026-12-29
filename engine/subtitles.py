@@ -641,7 +641,7 @@ def _worth_reading(named, source, sdir, ffmpeg, ocr, run, abort):
 
 
 def read_all(source, streams, work_dir, ffmpeg, ocr, custom_words=None, run=None, abort=None,
-             say=None, on_progress=None, picture_start=0):
+             say=None, on_progress=None, picture_start=0, tracks=None):
     """(cues, report). Every usable English subtitle the film has: its embedded tracks (text parsed,
     pictures decoded here and read by the OCR worker) and any sidecar .srt the runner fetched into
     <work_dir>/subs/sidecar. A track that fails is reported and skipped — subtitles add recall, so
@@ -649,13 +649,13 @@ def read_all(source, streams, work_dir, ffmpeg, ocr, custom_words=None, run=None
     and `run(argv, abort)` (-> object with returncode/stderr/aborted) are injected by pass1.
 
     A cue's times are the PICTURE's: `picture_start`, the picture stream's start_time, is taken
-    off every one of them."""
+    off every one of them. `tracks`: these (pick_tracks's kind) and no others (texttracks.py)."""
     import pgs
     import probe
     say = say or (lambda m: None)
     sdir = os.path.join(work_dir, "subs")
     os.makedirs(sdir, exist_ok=True)
-    tracks = pick_tracks(streams)
+    tracks = pick_tracks(streams) if tracks is None else tracks
     report = {"tracks": [], "cues": 0, "sidecars": 0}
     cues, manifests = [], []
     unnamed = [("s%d_%s" % (t["index"], t["role"]), t) for t in tracks if t.get("unnamed") and t["kind"] != "unsupported"]

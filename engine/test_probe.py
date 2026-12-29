@@ -88,6 +88,22 @@ class TestAudioSelection(unittest.TestCase):
             tracks[2]["tags"]["title"] = title
             self.assertEqual(probe.pick_english_audio(tracks), 0)
 
+    def test_with_no_english_the_films_own_language_and_never_the_dub(self):
+        """Of 666 films, 2026-12-29: about ninety have an Italian track as the default beside the
+        film's own, and one of those has no English (Korean, then the dub)."""
+        def t(lang, **marks):
+            return {"tags": {"language": lang}, "disposition": marks}
+        for tracks, want in (([t("kor"), t("ita", default=1)], 0),
+                             ([t("ita", default=1), t("kor")], 1),
+                             ([t("fre", default=1), t("jpn", original=1)], 1),
+                             ([t("fre", default=1, dub=1), t("jpn")], 1),
+                             ([t("jpn", default=1), t("fre"), t("ita")], 0),
+                             ([t("ita", default=1), t("ita")], 0),
+                             ([t("ita", default=1)], 0),
+                             ([t("ita", default=1, original=1), t("fre")], 0),
+                             ([t("jpn", original=1), t("eng", dub=1)], 1)):       # English still first
+            self.assertEqual(probe.pick_english_audio(tracks), want, tracks)
+
     def test_all_commentary_returns_none_rather_than_shipping_one(self):
         streams = [{"tags": {"title": "Commentary"}, "disposition": {"comment": 1}}]
         self.assertIsNone(probe.pick_english_audio(streams))

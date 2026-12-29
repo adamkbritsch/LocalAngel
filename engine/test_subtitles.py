@@ -391,6 +391,21 @@ class ReadAllTests(unittest.TestCase):
         def __init__(self, rc=0, err=""):
             self.returncode, self.stderr, self.aborted = rc, err, False
 
+    def test_only_the_tracks_it_is_given(self):
+        """texttracks.py: the track of foreign lines, which a scan passes over."""
+        streams = [{"index": i, "codec_type": "subtitle", "codec_name": "subrip",
+                    "tags": {"language": "eng"}, "disposition": d} for i, d in ((3, {"forced": 1}), (4, {}))]
+        asked = []
+
+        def run(argv, abort):
+            asked.append([a for a in argv if a.startswith("0:")])
+            with open(argv[-1], "w") as f:
+                f.write("1\n00:00:10,000 --> 00:00:12,000\nWhere is it?\n")
+            return self._R()
+        cues, rep = st.read_all("/film.mkv", streams, self.d, "ffmpeg", ocr=None, run=run,
+                                tracks=[{"index": 3, "codec": "subrip", "kind": "text", "role": "forced"}])
+        self.assertEqual((asked, [c["track"] for c in cues]), ([["0:3"]], ["s3_forced"]))
+
     def test_text_tracks_sidecars_and_a_failing_track(self):
         streams = [{"index": 3, "codec_type": "subtitle", "codec_name": "subrip",
                     "tags": {"language": "eng", "title": "English"}, "disposition": {}},
