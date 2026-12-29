@@ -251,11 +251,40 @@ def start_following_renames():
     return t
 
 
+# The app's log, in the app's words: "Prepare" and "Make the edition" are what the film's page calls
+# the two halves. %(film)s is the film's short name, %(why)s whatever reason the event carries.
+EVENT_WORDS = {
+    "pass1_start": "Started preparing %(film)s",
+    "pass1_done": "%(film)s is prepared",
+    "pass1_failed": "Preparing %(film)s failed%(why)s",
+    "pass1_cancelled": "Stopped preparing %(film)s",
+    "pass2_start": "Started making the edition of %(film)s",
+    "pass2_done": "Made %(output)s",
+    "pass2_failed": "Making the edition of %(film)s failed%(why)s",
+    "pass2_cancelled": "Stopped making the edition of %(film)s",
+    "paused": "Stopped %(film)s. Activate carries on from there",
+    "download_parked": "%(film)s is set aside%(why)s",
+    "download_unparked": "%(film)s is tried again%(why)s",
+    "activated": "Activated%(why)s",
+    "auto_deactivated": "Switched itself off: nothing left that it can do on its own",
+    "ai_paused": "Paused for a local AI chat",
+    "ai_resumed": "The local AI chat ended; carrying on",
+}
+
+
 def event_text(kind, detail):
-    """PURE. One readable line for the app's log: the event's name, then its fields, film paths cut
-    to the file name. The app cannot decode an arbitrary dict, and a log line is all it needs."""
+    """PURE. One readable line for the app's log (EVENT_WORDS). A kind nobody has worded is its name
+    and its fields, film paths cut to the file name: the app cannot decode an arbitrary dict."""
+    detail = detail or {}
+    if kind in EVENT_WORDS:
+        why = str(detail.get("why") or detail.get("error") or "").strip().rstrip(".")
+        text = EVENT_WORDS[kind] % {
+            "film": short_name(os.path.basename(detail.get("path") or "")) or "a film",
+            "output": os.path.basename(detail.get("output") or "") or "the edition",
+            "why": ": " + why if why else ""}
+        return text[:239] + "."
     bits = []
-    for k, v in sorted((detail or {}).items()):
+    for k, v in sorted(detail.items()):
         if isinstance(v, str) and "/" in v:
             v = os.path.basename(v)
         elif isinstance(v, (dict, list)):
@@ -977,19 +1006,42 @@ def arm_pipeline(why, get=None):
     return sup.armed()
 
 
-def _people_left(left):
-    """PURE. {review, mask_qc, failed} as a phrase, or "" when nothing is waiting on anyone."""
+def _films_by_need(rows):
+    """PURE. {need: how many films}: what each film on the screen is waiting for, one bucket each,
+    in the words of the page (macapp FilmPhase): a film the review era left "awaiting review" has
+    a Start button there, so it waits for Start here too."""
+    out = {"start": 0, "lookup": 0, "none": 0, "failed": 0, "line": 0, "done": 0}
+    for r in rows:
+        if not r.get("remote_path"):
+            continue            # a map whose film left the queue: nothing on its page starts it
+        state = r.get("state") or "unscanned"
+        if state == "failed" or (r.get("pipeline") or {}).get("error"):
+            key = "failed"
+        elif state == "done":
+            key = "done"
+        elif r.get("unavailable"):
+            key = "none"
+        elif r.get("needs_decision"):
+            key = "lookup" if r.get("decide") == "checking" else "start"
+        elif state.startswith("awaiting_"):
+            key = "start"
+        else:
+            key = "line"
+        out[key] += 1
+    return out
+
+
+def _need_words(need):
+    """PURE. What is left for a person, as one phrase; "" when nothing is."""
     bits = []
-    for key, one, many in (("decide", "film waiting for you to press Start", "films waiting for you to press Start"),
-                           ("unavailable", "film VidAngel has no filters for", "films VidAngel has no filters for"),
-                           ("review", "film waiting for review", "films waiting for review"),
-                           ("mask_qc", "render waiting for mask QC", "renders waiting for mask QC"),
-                           ("failed", "film failed", "films failed"),
-                           ("stuck", "film could not be downloaded (activate to retry)",
-                            "films could not be downloaded (activate to retry)")):
-        n = int((left or {}).get(key) or 0)
+    for key, one, many in (
+            ("start", "1 film is waiting for you to press Start", "%d films are waiting for you to press Start"),
+            ("lookup", "1 film is being looked up on VidAngel", "%d films are being looked up on VidAngel"),
+            ("failed", "1 film failed", "%d films failed"),
+            ("none", "VidAngel has no filters for 1 film", "VidAngel has no filters for %d films")):
+        n = need[key]
         if n:
-            bits.append("%d %s" % (n, one if n == 1 else many))
+            bits.append(one if n == 1 else many % n)
     return ", ".join(bits)
 
 
@@ -1003,25 +1055,18 @@ def status_line(automation, rows):
     if automation.get("running") and not automation.get("enabled"):
         return "Deactivated. Stopping the work in progress; Activate continues from where it stopped."
     if not automation.get("running"):
-        if automation.get("waiting"):
-            return "Off. %d film%s queued; activate the pipeline to start." % (
-                automation["waiting"], "" if automation["waiting"] == 1 else "s")
-        # BEFORE last_error: the sentence already counts failed films, and an error from earlier in
-        # the run is on its film — leading with it read as "it stopped because of an error".
-        stopped = automation.get("stopped") or {}
-        if stopped.get("auto"):
-            left = _people_left(stopped.get("left"))
-            return ("Off. Finished everything it can do on its own%s." % (": " + left if left else ""))
-        if automation.get("undecided"):
-            n = automation["undecided"]
-            return ("Off. %d film%s waiting for you to set its filters and press Start."
-                    % (n, " is" if n == 1 else "s are")) if n == 1 else \
-                ("Off. %d films are waiting for you to set their filters and press Start." % n)
-        if automation.get("last_error"):
+        need = _films_by_need(rows)
+        if need["line"]:
+            return ("Off. 1 film is in line; Activate carries on with it." if need["line"] == 1
+                    else "Off. %d films are in line; Activate carries on with them." % need["line"])
+        # An error from earlier in the run is on its film, and the failed film is counted: leading
+        # with it read as "it stopped because of an error". On no film, it is all there is to say.
+        if (automation.get("last_error") and not need["failed"]
+                and not (automation.get("stopped") or {}).get("auto")):
             return "Off: %s" % automation["last_error"]
-        return "Off."
+        return "Off. %s." % _at_rest(need)
     if automation.get("ai_paused"):
-        # Said INSTEAD of "Scanning ...": the work is frozen, and a sentence that names a film
+        # Said INSTEAD of "Preparing ...": the work is frozen, and a sentence that names a film
         # beside a bar that does not move reads as a hang (review 2026-12-27).
         return ("Paused while a local AI chat is open on this machine. "
                 "It carries on by itself when the chat ends.")
@@ -1029,25 +1074,19 @@ def status_line(automation, rows):
         kind, path = current[0], current[1]
         row = next((r for r in rows if r.get("remote_path") == path), None) or {}
         name = short_name(row.get("title") or os.path.basename(path or ""))
-        doing = "Scanning" if kind == "pass1" else "Rendering"
+        doing = "Preparing" if kind == "pass1" else "Making the edition of"
         pipe = row.get("pipeline") or {}
         tail = pipe.get("summary") or ""
         return "%s %s%s" % (doing, name, (". " + tail[0].upper() + tail[1:]) if tail else "")
-    review = [r for r in rows if r.get("state") == "awaiting_review"]
-    failed = [r for r in rows if r.get("state") == "failed"]
-    if automation.get("waiting"):
+    need = _films_by_need(rows)
+    if automation.get("waiting") or need["line"]:
         return "Starting the next film."
-    if failed:
-        return "Idle. %d film%s failed; select %s to see why." % (
-            len(failed), "" if len(failed) == 1 else "s", "it" if len(failed) == 1 else "one")
-    if automation.get("undecided"):
-        n = automation["undecided"]
-        return ("Idle. %d film%s waiting for you to set its filters and press Start."
-                % (n, " is" if n == 1 else "s are")) if n == 1 else \
-            ("Idle. %d films are waiting for you to set their filters and press Start." % n)
-    if review:
-        return "Idle. %d film%s waiting for review." % (len(review), "" if len(review) == 1 else "s")
-    return "Idle. Nothing queued."
+    return "Idle. %s." % _at_rest(need)
+
+
+def _at_rest(need):
+    """PURE. Why nothing is being worked on."""
+    return _need_words(need) or ("Every film is finished" if need["done"] else "No films yet")
 
 
 # What only the review screens read (a film's every moment with its boxes, VidAngel's whole

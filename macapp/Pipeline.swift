@@ -106,7 +106,10 @@ enum FilmFailure {
 
     /// (what happened in plain words, the engine's own account when that is something else).
     static func words(_ message: String?) -> (said: String, detail: String?) {
-        let m = (message ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // The runner ends a film it set aside with "Activate to try again." Under it the page
+        // has Start again, which does it for this film alone.
+        let m = (message ?? "").replacingOccurrences(of: "Activate to try again.", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !m.isEmpty else { return ("It failed.", nil) }
         guard m.hasPrefix(refusedLead) else { return (sentence(m), nil) }
         let rest = m.dropFirst(refusedLead.count).trimmingCharacters(in: .whitespaces)

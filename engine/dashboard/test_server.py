@@ -221,7 +221,7 @@ class FailedBeforeAMapTests(_Maps):
 
     def test_an_idle_runner_with_a_failure_says_so(self):
         line = server.status_line({"running": True, "enabled": True, "waiting": 0},
-                                  [{"state": "failed"}])
+                                  [{"remote_path": "/M/a.mkv", "state": "failed"}])
         self.assertIn("1 film failed", line)
 
 
@@ -374,31 +374,71 @@ class ArmPipelineTests(unittest.TestCase):
 
 
 class StatusLineTests(unittest.TestCase):
-    def test_switched_off_by_itself_it_says_what_is_left_for_people(self):
-        line = server.status_line({"running": False, "waiting": 0,
-                                   "stopped": {"auto": True, "left": {"review": 2, "failed": 1}}}, [])
-        self.assertEqual(line, "Off. Finished everything it can do on its own: "
-                               "2 films waiting for review, 1 film failed.")
+    """The sentence under the app's name. Every count in it comes off the films on the screen."""
 
-    def test_an_old_error_does_not_lead_the_switched_off_sentence(self):
-        line = server.status_line({"running": False, "waiting": 0, "last_error": "OSError: x265 exited 1",
-                                   "stopped": {"auto": True, "left": {"failed": 1}}}, [])
-        self.assertEqual(line, "Off. Finished everything it can do on its own: 1 film failed.")
+    OFF = {"running": False}
+    IDLE = {"running": True, "enabled": True}
+
+    @staticmethod
+    def row(**kw):
+        return dict({"remote_path": "/M/%d.mkv" % id(kw), "state": "unscanned", "plan": None}, **kw)
+
+    def test_finished_films_are_said_to_be_finished(self):
+        """Seen 2026-12-28 with two films done: "Off." and, with the pipeline on, "Idle. Nothing
+        queued." over a queue of two."""
+        done = [self.row(state="done", plan={}), self.row(state="done", plan={})]
+        self.assertEqual(server.status_line(self.OFF, done), "Off. Every film is finished.")
+        self.assertEqual(server.status_line(self.IDLE, done), "Idle. Every film is finished.")
+        self.assertEqual(server.status_line(
+            {"running": False, "stopped": {"auto": True, "left": {}}}, done), "Off. Every film is finished.")
+
+    def test_an_empty_queue(self):
+        self.assertEqual(server.status_line(self.OFF, []), "Off. No films yet.")
+        self.assertEqual(server.status_line(self.IDLE, []), "Idle. No films yet.")
+
+    def test_a_film_nobody_started_waits_for_start(self):
+        rows = [self.row(decide="needed", needs_decision=True), self.row(state="done", plan={})]
+        self.assertEqual(server.status_line(self.OFF, rows), "Off. 1 film is waiting for you to press Start.")
+
+    def test_a_film_still_being_looked_up_does_not_wait_for_a_person(self):
+        """It has no Start button yet; the header used to send you to press it."""
+        rows = [self.row(decide="checking", needs_decision=True)]
+        self.assertEqual(server.status_line(self.OFF, rows), "Off. 1 film is being looked up on VidAngel.")
+
+    def test_each_reason_is_counted_once(self):
+        rows = [self.row(state="failed", plan={}), self.row(unavailable=True, decide="none"),
+                self.row(decide="needed", needs_decision=True), self.row(decide="needed", needs_decision=True),
+                self.row(plan={}, pipeline={"error": {"step": "download", "message": "no room"}})]
+        self.assertEqual(server.status_line(self.OFF, rows),
+                         "Off. 2 films are waiting for you to press Start, 2 films failed, "
+                         "VidAngel has no filters for 1 film.")
+
+    def test_the_words_of_the_review_that_is_gone_are_never_said(self):
+        for state in ("awaiting_review", "awaiting_mask_qc"):
+            line = server.status_line(self.IDLE, [self.row(state=state)])
+            self.assertEqual(line, "Idle. 1 film is waiting for you to press Start.")
+
+    def test_an_old_error_does_not_lead_over_the_film_it_is_on(self):
+        auto = {"running": False, "last_error": "OSError: x265 exited 1", "stopped": {"auto": True, "left": {"failed": 1}}}
+        failed = [self.row(state="failed", plan={})]
+        self.assertEqual(server.status_line(auto, failed), "Off. 1 film failed.")
+        self.assertEqual(server.status_line(dict(auto, stopped=None), failed), "Off. 1 film failed.")
+        self.assertEqual(server.status_line({"running": False, "last_error": "the disk is gone"}, []),
+                         "Off: the disk is gone")
 
     def test_off_with_work_says_what_to_do(self):
-        self.assertIn("activate", server.status_line({"running": False, "waiting": 2}, []))
+        """Also a film stopped after its scan: `waiting` counted only unscanned ones, so a film
+        stopped in the middle of its render left the header at "Off."."""
+        for state in ("unscanned", "ready_for_pass_2"):
+            line = server.status_line(self.OFF, [self.row(state=state, plan={})])
+            self.assertEqual(line, "Off. 1 film is in line; Activate carries on with it.")
 
     def test_working_names_the_film_and_the_step(self):
         rows = [{"remote_path": "/M/a.mkv", "title": "a.mkv",
                  "pipeline": {"summary": "waiting: someone is streaming from Plex"}}]
-        line = server.status_line({"running": True, "enabled": True,
-                                   "current": ["pass1", "/M/a.mkv"]}, rows)
-        self.assertEqual(line, "Scanning a. Waiting: someone is streaming from Plex")
-
-    def test_idle_counts_what_is_waiting_for_review(self):
-        line = server.status_line({"running": True, "enabled": True},
-                                  [{"state": "awaiting_review"}])
-        self.assertIn("1 film waiting for review", line)
+        for kind, said in (("pass1", "Preparing a."), ("pass2", "Making the edition of a.")):
+            line = server.status_line({"running": True, "enabled": True, "current": [kind, "/M/a.mkv"]}, rows)
+            self.assertEqual(line, said + " Waiting: someone is streaming from Plex")
 
 
 class ShortNameTests(unittest.TestCase):
@@ -410,9 +450,27 @@ class ShortNameTests(unittest.TestCase):
 
 
 class EventTextTests(unittest.TestCase):
-    def test_a_log_line_names_the_film_not_its_whole_path(self):
-        line = server.event_text("pass1_start", {"path": "/MediaVolume3/Movies/Drive (2011)/Drive.mkv"})
-        self.assertEqual(line, "pass1 start: path Drive.mkv")
+    """The app's Runner log and Settings' Recent issues print these."""
+
+    FILM = "/MediaVolume3/Movies/Drive (2011)/Drive (2011) [2160p].mkv"
+
+    def test_a_log_line_is_a_sentence_about_the_film(self):
+        for kind, detail, said in (
+                ("pass1_start", {}, "Started preparing Drive (2011)."),
+                ("pass1_done", {"counts": {"review": {"total": 76}}}, "Drive (2011) is prepared."),
+                ("pass2_start", {}, "Started making the edition of Drive (2011)."),
+                ("pass2_done", {"output": "/M/Drive (2011) {edition-Filtered G}.mkv"},
+                 "Made Drive (2011) {edition-Filtered G}.mkv."),
+                ("pass2_failed", {"error": "mask QC failed"}, "Making the edition of Drive (2011) failed: mask QC failed."),
+                ("pass1_failed", {"error": None}, "Preparing Drive (2011) failed."),
+                ("paused", {}, "Stopped Drive (2011). Activate carries on from there."),
+                ("download_parked", {"why": "no room."}, "Drive (2011) is set aside: no room.")):
+            self.assertEqual(server.event_text(kind, dict(detail, path=self.FILM)), said)
+        self.assertEqual(server.event_text("activated", {"why": "Start was pressed"}), "Activated: Start was pressed.")
+
+    def test_a_kind_nobody_worded_is_still_printed(self):
+        self.assertEqual(server.event_text("odd_thing", {"path": self.FILM, "n": 2}),
+                         "odd thing: n 2, path Drive (2011) [2160p].mkv")
 
 
 class CancelInFlightTests(_Maps):
@@ -1904,7 +1962,7 @@ class AiPauseStatusTests(unittest.TestCase):
                                   [{"remote_path": "/Media/a.mkv", "title": "A"}])
         self.assertIn("Paused", line)
         self.assertIn("AI", line)
-        self.assertNotIn("Scanning", line)
+        self.assertNotIn("Preparing", line)
 
     def test_paused_with_nothing_running_still_says_so(self):
         line = server.status_line({"running": True, "enabled": True, "ai_paused": True,
@@ -2337,7 +2395,7 @@ class DecideFirstTests(_Maps):
         self.assertIn("press Start", step["detail"])
         # Not "queued" in the sense Activate means: Activate will not start it.
         self.assertEqual((st["automation"]["waiting"], st["automation"]["undecided"]), (0, 1))
-        self.assertIn("waiting for you to set its filters and press Start", st["status_line"])
+        self.assertIn("1 film is waiting for you to press Start", st["status_line"])
 
     def test_once_chosen_it_is_ordinary_queued_work(self):
         self._queue(decide="needed", plan={"groups": {}, "tags": {}})

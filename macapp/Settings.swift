@@ -206,8 +206,8 @@ private struct TriesRow: View {
     var body: some View {
         NumberRow(store: store, title: "Download tries",
                   blurb: value == 1
-                    ? "A film whose download fails is set aside at once and the run moves on to the next. Activate tries it again."
-                    : "A film whose download fails \(value) times in a row is set aside and the run moves on to the next. Activate tries it again.",
+                    ? "A film whose download fails is set aside at once and the run moves on to the next. Start again on its page tries it again."
+                    : "A film whose download fails \(value) times in a row is set aside and the run moves on to the next. Start again on its page tries it again.",
                   key: "download_attempts", value: value, stops: Array(1...20))
     }
 }

@@ -60,6 +60,7 @@ final class PaperEngine: URLProtocol {
     want(FilmMade.words("rendered A (1994) {edition-Filtered PG-13}.mkv").said == "The PG-13 edition is written.", "PG-13 is not PG")
     want(FilmMade.words(nil).said == "The filtered edition is written." && FilmMade.words(nil).file == nil, "a finished film with no note")
     want(FilmFailure.words("not enough room: 60 GB free").said == "Not enough room: 60 GB free.", "a reason is a sentence")
+    want(FilmFailure.words("no room. Activate to try again.").said == "No room.", "Start again is under it: Activate is not sent for")
     want(FilmFailure.words("output rejected: mask QC failed").detail == "mask QC failed", "a refused edition keeps its reading")
 
     // HOW THE ENGINE IS DOING. A refused token used to decode as a state with nothing in it: "No
