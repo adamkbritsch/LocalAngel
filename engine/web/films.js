@@ -12,6 +12,11 @@ const SHELVES = ["Language", "Sex & Nudity", "Violence", "Other"];
 
 // ---- the list ----
 
+const stepsOf = (f) => ((f.pipeline || {}).steps || []).filter((s) => s.pass > 0 && !s.moot);
+const begun = (f) => stepsOf(f).some((s) => s.status === "done" || s.status === "running");
+/// What the button of a film that waits for him says.
+const goes = (f) => (begun(f) ? "Continue" : "Start");
+
 export function lineOf(f) {
   const p = f.pipeline || {};
   switch (phase(f)) {
@@ -20,7 +25,7 @@ export function lineOf(f) {
     case "failed": return failure((p.error && p.error.message) || f.note || f.state_detail).said;
     case "checking": return f.unreached ? "VidAngel could not be reached; asking again" : "looking this title up on VidAngel";
     case "unavailable": return f.refused ? "more than one episode in this file" : "VidAngel has no filters for this title";
-    case "ready": return f.plan ? "stopped; press Start to carry on" : "set the filters and press Start";
+    case "ready": return f.plan ? `stopped; press ${goes(f)} to carry on` : `set the filters and press ${goes(f)}`;
     case "queued": return "in line";
     default: return madeAt(f.editions);
   }
@@ -119,13 +124,13 @@ function reading(f, p) {
   }
   const editable = !cur && !!(v && v.matched) && ["unscanned", "pass1_queued", "awaiting_review", "ready_for_pass_2", "failed", "done", "", undefined, null].includes(f.state);
   const dirty = !pick.equal(p.picks, p.saved) || !!(p.again && p.again !== f.tier);
-  const steps = ((f.pipeline || {}).steps || []).filter((s) => s.pass > 0 && !s.moot);
+  const steps = stepsOf(f);
   // Where he can change nothing, the page shows what the engine has, not a switch he moved too late.
   const picks = editable ? p.picks : p.saved, base = (v && v.tier) || f.tier || "PG", fill = settings().sound_fill ?? true;
   return { v, groups, cur, ph, editable, dirty, steps, picks, base,
     moves: ((v && v.settings) || []).map((s) => ({ ...s, ...pick.settingOf(picks, groups, s, base) })).filter((s) => (s.key === "silly" ? fill : s.all || s.heard)),
     another: ph === "done" && editable && (dirty || v.as_made === false),
-    begun: steps.some((s) => s.status === "done" || s.status === "running"),
+    begun: begun(f),
     level: p.again || base,
     filtersOpen: p.unfolded ?? (ph === "ready" || ph === "failed") };
 }
@@ -190,7 +195,7 @@ function action(f, p, r) {
     case "ready":
       if (p.loading) out.push(wait("Getting this film’s filters."));
       else if (!r.v) out.push(wait("The engine could not be asked for this film’s filters. Asking again."));
-      else out.push(withLine(r.begun ? "Continue" : "Start"));
+      else out.push(withLine(goes(f)));
       break;
     case "queued":
       if (r.dirty && r.editable) out.push(withLine("Apply filters"), h("p", null, "In line. The filters below have changed since it was started."));
