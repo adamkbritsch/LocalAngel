@@ -519,6 +519,7 @@ class Supervisor(object):
         self._ai = AiSessionPause(probe=ai_probe, sleep=ai_sleep, enabled=ai_enabled,
                                   on_pause=self._ai_paused, on_resume=self._ai_resumed)
         self._ai_thread = None
+        self._reset_due = False             # re-armed: reconcile before the next film is taken
 
     def _setting(self, key):
         """A whole-number setting, read now from THIS supervisor's state folder (a test's is its
@@ -886,6 +887,32 @@ class Supervisor(object):
         wl = self.load_list()
         return any(i.get("remote_path") == path for i in (wl.get("items") or []))
 
+    def _stopped_first(self, token):
+        """Deactivate pressed before this pass had a token to cancel (2026-12-28). `disarm` raises
+        the stop flag and THEN reaches for the token; a pass that had not taken one yet ran to its
+        end, hours, with the pipeline switched off. So the flag is read here, once the token
+        exists: whichever of the two came first, one of them sees the other."""
+        if self._stop.is_set():
+            token.set()
+        return cancel.stopped(token)
+
+    @staticmethod
+    def _work(token, stage, *args, **kw):
+        """Run a pass's scan or render: (result, report). Deactivate kills the child a stage is
+        waiting on, and not every stage calls that "cancelled": one that said "x265 exited -9", or
+        raised, was marked as a failed film for a person to retry (2026-12-28). With the token set
+        and nothing made, it was stopped, whatever it says; a fault of its own will be there again
+        when the film carries on."""
+        try:
+            made, report = stage(*args, abort=token, **kw)
+        except Exception as e:  # noqa: BLE001 — a real one goes on up to tick
+            if not cancel.stopped(token):
+                raise
+            made, report = None, {"error": "%s: %s" % (type(e).__name__, e)}
+        if not made and cancel.stopped(token):
+            report = dict(report or {}, cancelled=True)
+        return made, report
+
     def _cancelled(self, kind, path):
         """Report a pass that stopped because its film left the queue. NOT a failure.
 
@@ -1070,7 +1097,7 @@ class Supervisor(object):
         stop_lease = self._lease("Pass 1 on %s" % os.path.basename(path))
         keep_source = False
         try:
-            if not self._still_queued(path):
+            if self._stopped_first(token) or not self._still_queued(path):
                 return self._cancelled("pass1", path)
             local = None
             if self._download:
@@ -1109,7 +1136,8 @@ class Supervisor(object):
             # The choices made before the scan ride with it (plan.py). Passed only when there
             # ARE some, so a scan seam that predates them keeps its three-argument shape.
             extra = {"plan": item["plan"]} if item.get("plan") is not None else {}
-            sm, report = self._scan(local or path, item.get("tier") or "PG", abort=token, **extra)
+            sm, report = self._work(token, self._scan, local or path, item.get("tier") or "PG",
+                                    **extra)
             if (report or {}).get("cancelled"):
                 # BEFORE _measure. A cancelled scan's report holds the stages that happened to
                 # finish, and folding those into the batch record would put a fraction of a film into
@@ -1204,7 +1232,7 @@ class Supervisor(object):
         mpath = segmap.map_path(self._maps_dir(), fp)
         keep_source, report, beside = False, None, None
         try:
-            if not self._still_queued(path):
+            if self._stopped_first(token) or not self._still_queued(path):
                 return self._cancelled("pass2", path)
             local = None
             if self._download:
@@ -1248,7 +1276,7 @@ class Supervisor(object):
             sm["nas_name"] = os.path.basename(today)
             segmap.save(sm, mpath, self._now())
             beside = os.path.dirname(today)
-            out, report = self._render(local or path, sm, beside, abort=token)
+            out, report = self._work(token, self._render, local or path, sm, beside)
             if (report or {}).get("cancelled"):
                 # The map is left in pass2_running deliberately. Removal archived it, and an archived
                 # map is not listed; if it is ever restored, `reconcile` resets the running state on
@@ -1371,7 +1399,6 @@ class Supervisor(object):
         Activate in that window used to find the thread alive, return False and change nothing, and
         the pipeline went off a moment later with the button having been pressed. The loop's exit
         check and this run under the same lock, so either the thread is kept or a new one starts."""
-        self._ensure_ai_watcher()
         with self._lock:
             if self._thread and self._thread.is_alive():
                 if not self._stop.is_set():
@@ -1379,6 +1406,12 @@ class Supervisor(object):
                 self._stop.clear()
                 self.stopped_because = None
                 self._parked.clear()
+                # THE PASS BEING STOPPED LEAVES ITS FILM "RUNNING", which nothing takes (it means
+                # somebody else has it), and only a fresh thread used to reset that: a render
+                # stopped and started again at once was stranded, and the pipeline switched itself
+                # off with the film half made (2026-12-28).
+                self._reset_due = True
+                self._ensure_ai_watcher()
                 rearm = True
             else:
                 rearm = False
@@ -1399,7 +1432,9 @@ class Supervisor(object):
             self.last_error = None          # a fresh start: an old failure is on its film, not here
             self._parked.clear()            # Activate is how a parked download is retried
             self._dl_fails.clear()
+            self._reset_due = False
             self.reconcile()
+            self._ensure_ai_watcher()
             self._thread = threading.Thread(target=self._loop, name="discretion-supervisor",
                                             daemon=True)
             self._thread.start()
@@ -1464,13 +1499,29 @@ class Supervisor(object):
 
     def _ensure_ai_watcher(self):
         """The polling thread, started once and RESTARTED on re-arm: Deactivate and auto-deactivate
-        set `_stop`, which ends the watcher with the loop. Idempotent — an alive thread is kept."""
+        set `_stop`, which ends the watcher with the loop. Idempotent — a watching thread is kept.
+
+        CALLED UNDER THE LOCK, ONCE `_stop` IS DOWN (2026-12-28). It was called before the flag was
+        lowered, so the new watcher saw the stop of the run before and ended at once: from the
+        second Activate on, nothing in that run gave way to an AI session."""
         t = self._ai_thread
         if t and t.is_alive():
             return
-        self._ai_thread = threading.Thread(target=self._ai.run, args=(self._stop,),
-                                           name="ai-session-pause", daemon=True)
+        self._ai_thread = threading.Thread(target=self._watch_ai, name="ai-session-pause",
+                                           daemon=True)
         self._ai_thread.start()
+
+    def _watch_ai(self):
+        """Watch until stopped, and decide to go under the lock start() holds, as `_loop` does:
+        an Activate never finds a watcher that has already made up its mind to leave."""
+        me = threading.current_thread()
+        while True:
+            self._ai.run(self._stop)
+            with self._lock:
+                if self._stop.is_set():
+                    if self._ai_thread is me:
+                        self._ai_thread = None
+                    return
 
     def _ai_paused(self, frozen):
         self._on_event("ai_paused", {"frozen": frozen})
@@ -1548,6 +1599,12 @@ class Supervisor(object):
                     if self._thread is me:
                         self._thread = None
                     return
+                if self._reset_due:
+                    self._reset_due = False
+                    try:
+                        self.reconcile()
+                    except Exception as e:  # noqa: BLE001 — this thread is the pipeline
+                        self._on_event("error", {"error": "reconcile: %s" % e})
             kind, _detail = self.tick()
             if kind is None:
                 # ANY TICK THAT DID NO WORK asks whether anything mechanical is left — not only an

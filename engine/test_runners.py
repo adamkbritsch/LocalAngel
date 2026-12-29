@@ -5,6 +5,8 @@ import json
 import os
 import shutil
 import tempfile
+import threading
+import time
 import unittest
 
 import runners
@@ -1389,6 +1391,122 @@ class DeactivateStopsTheWorkTests(Harness):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ActivatedAgainTests(Harness):
+    """Deactivate, then Activate: what the second press finds (2026-12-28). Every test before this
+    either ticked by hand or started a supervisor once, and an app is switched on and off all day."""
+
+    def _until(self, what, seconds=5.0):
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            if what():
+                return True
+            time.sleep(0.01)
+        return False
+
+    def test_a_session_pauses_the_second_run_too(self):
+        """The watcher was started while the stop flag of the run before was still up, saw it
+        and ended: from the second Activate on, nothing paused for an AI session."""
+        talking = []
+        # No film: the run stays on (auto_stop off) with nothing to do.
+        s = self._sup(auto_stop=False, ai_probe=lambda: bool(talking), ai_enabled=lambda: True,
+                      ai_sleep=lambda _s: time.sleep(0.01))
+        s._sleep = lambda _s: time.sleep(0.01)
+        self.addCleanup(runners.procs.unfreeze)
+        for _again in range(2):
+            self.assertTrue(s.start())
+            self.addCleanup(s.disarm)
+            watcher = s._ai_thread
+            talking.append(1)
+            self.assertTrue(self._until(lambda: s.ai_paused), "run %d: not paused" % (_again + 1))
+            del talking[:]
+            self.assertTrue(self._until(lambda: not s.ai_paused))
+            s.disarm()
+            self.assertTrue(self._until(lambda: not s.running()))
+            # The watcher of a run ends with it, as it does while the app is left off for a while.
+            self.assertTrue(self._until(lambda: not watcher.is_alive()))
+
+    def test_a_render_stopped_and_started_again_at_once_goes_on(self):
+        """Activate pressed before the stopped render had let go: the same thread carried on, the
+        film's map still said "rendering", and nothing takes a film that says that. The pipeline
+        found nothing to do and switched itself off with the film in the middle of its render."""
+        self._map("f1", "ready_for_pass_2")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        started, go = threading.Event(), threading.Event()
+        calls = []
+
+        def render(local, sm, remote_dir, abort=None):
+            calls.append(local)
+            if len(calls) == 1:
+                started.set()
+                abort.wait(5)
+                go.wait(5)                          # still on its way out when Activate comes
+                return None, {"error": "cancelled", "cancelled": True}
+            return "/out/a.mkv", {"ok": True}
+        s = self._sup(render=render)
+        s._sleep = lambda _s: time.sleep(0.01)
+        s.start()
+        self.assertTrue(started.wait(5))
+        s.disarm()
+        self.assertTrue(s.start())
+        go.set()
+        self.assertTrue(self._until(lambda: not s.running()))
+        self.assertEqual(len(calls), 2, "the film was left in the middle of its render")
+        self.assertEqual(s.load_maps()["f1"]["state"], "done")
+
+    def test_a_stop_that_lands_as_a_pass_begins_is_not_lost(self):
+        """Deactivate cancels the pass through its token. Pressed in the moment before the pass
+        had one, there was nothing to cancel and the film ran on for hours, switched off."""
+        self._map("f1", "unscanned")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        for kind, state in (("pass1", "unscanned"), ("pass2", "ready_for_pass_2")):
+            self._map("f1", state)
+            s = self._sup()
+            real = s.ready
+
+            def pressed(k=None, real=real, s=s):
+                s.disarm()                          # after the loop looked, before the token
+                return real(k)
+            s.ready = pressed
+            got, why = s.tick()
+            self.assertEqual((got, self.downloads, self.scans, self.renders), (kind, [], [], []), why)
+
+    def test_a_stage_killed_by_deactivate_is_a_pause_whatever_it_calls_it(self):
+        """Deactivate kills the child a stage is waiting on, and not every stage says "cancelled"
+        of that: "x265 exited -9" marked the film failed, for a person to find and retry, when all
+        anybody had done was switch the pipeline off."""
+        def died(abort):
+            return None, {"error": "x265 exited -9"}
+
+        def raised(abort):
+            raise RuntimeError("the worker went away")
+        for how in (died, raised):
+            for state in ("unscanned", "ready_for_pass_2"):
+                with self.subTest(how=how.__name__, state=state):
+                    self._map("f1", state)
+                    self._queue(("/Media/a.mkv", "f1", "PG"))
+                    s = None
+
+                    def work(*_a, **kw):
+                        s.disarm()
+                        return how(kw["abort"])
+                    s = self._sup(scan=work, render=work)
+                    s.tick()
+                    s.reconcile()
+                    self.assertEqual(s.load_maps()["f1"]["state"],
+                                     {"unscanned": "unscanned"}.get(state, "pass2_queued"))
+                    item = s.load_list()["items"][0]
+                    self.assertIsNone(item.get("failed"))
+                    self.assertTrue(os.path.exists(os.path.join(self.tmp, "scratch", "in",
+                                                                "a.mkv")), "the source is kept")
+
+    def test_a_stage_that_fails_by_itself_is_still_a_failure(self):
+        self._map("f1", "ready_for_pass_2")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup(render=lambda *_a, **_k: (None, {"error": "x265 exited -9"}))
+        s.tick()
+        self.assertEqual(s.load_maps()["f1"]["state"], "failed")
 
 
 class MeasurementTests(Harness):
