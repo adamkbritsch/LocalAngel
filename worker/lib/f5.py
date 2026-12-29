@@ -37,6 +37,7 @@ DIM, DEPTH, HEADS, HEAD, TEXT_DIM, TEXT_LAYERS = 1024, 22, 16, 64, 512, 4
 STEPS = 16                      # upstream's own short schedule (`epss`), half the work of 32
 SCHEDULE = {16: (0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 28, 32)}
 GUIDANCE = 2.0
+EDGE = 2                        # frames beside a gap that are drawn anew with it: they saw its silence
 SWAY = -1.0
 
 WEIGHTS, VOCAB, VOCODER = "model.safetensors", "vocab.txt", "vocoder.bin"
@@ -350,13 +351,43 @@ class Speaker(object):
         ids = self.tokens(sample_text.rstrip() + " " + text)
         n0 = cond.shape[1]
         n = max(n0 + self.frames(seconds), ids.shape[1] + 1)
+        x = self._draw(F.pad(cond, (0, 0, 0, n - n0)), ids, seeds, steps, guidance)
+        with torch.inference_mode():
+            return self.voc(x[:, n0:].float().cpu()).numpy()
+
+    def fill(self, sound, gaps, text, seeds, steps=STEPS, guidance=GUIDANCE):
+        """[takes, samples] at 24 kHz: the sentence `sound` (as `say`'s sample) with its `gaps`
+        ([(lo, hi)] samples) said anew. `text` is every word of it as it is to be, those in the
+        gaps with the rest, and the rest must be what is heard there. What lies in a gap is not
+        looked at. The whole sentence comes back, through the vocoder: a gap is cut out of it, and
+        how loud the rest came out says how loud the gap did."""
+        wave = torch.as_tensor(sound, dtype=torch.float32).clone()
+        for lo, hi in gaps:
+            wave[int(lo):int(hi)] = 0
+        given = mel(wave[None])
+        n = given.shape[1]
+        keep = torch.ones(n, dtype=torch.bool)
+        for lo, hi in gaps:                     # and the frames that saw the edge of the silence
+            keep[max(0, int(lo) // HOP - EDGE):int(hi) // HOP + 1 + EDGE] = False
+        given = given * keep[None, :, None]
+        ids = self.tokens(text)
+        if ids.shape[1] >= n:
+            raise ValueError("%d letters do not go into %.2f s" % (ids.shape[1], n * HOP / RATE))
+        x = self._draw(given, ids, seeds, steps, guidance).float().cpu()
+        with torch.inference_mode():
+            return self.voc(torch.where(keep[None, :, None], given, x)).numpy()
+
+    def _draw(self, cond, ids, seeds, steps, guidance):
+        """[takes, frames, 100]: from noise to the picture of `ids` said, where `cond` ([1, frames,
+        100]) is what is given of it, zeros for what is not."""
+        n = cond.shape[1]
         noise = []
         for seed in seeds:
             # Drawn on the processor, so one seed is one take on every machine.
             noise.append(torch.randn(n, MELS, generator=torch.Generator().manual_seed(int(seed))))
         k = len(noise)
         x = torch.stack(noise).to(self.device, self.dtype)
-        cond = F.pad(cond, (0, 0, 0, n - n0)).to(self.device, self.dtype).expand(k, -1, -1)
+        cond = cond.to(self.device, self.dtype).expand(k, -1, -1)
         with torch.inference_mode():
             texts = tuple(v.expand(k, -1, -1) for v in self.net.texts(ids.to(self.device), n))
             rope = self.net.rope(n, self.dtype)
@@ -364,4 +395,4 @@ class Speaker(object):
             for a, b in zip(at[:-1].tolist(), at[1:].tolist()):
                 yes, no = self.net(x, cond, texts, torch.tensor([a], device=self.device), rope)
                 x = x + (b - a) * (yes + (yes - no) * guidance)
-            return self.voc(x[:, n0:].float().cpu()).numpy()
+        return x

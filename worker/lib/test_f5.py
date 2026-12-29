@@ -81,6 +81,54 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(tuple(voc(torch.zeros(2, 21, 100)).shape), (2, 20 * f5.HOP))
 
 
+class FillTests(unittest.TestCase):
+    """One word of a sentence said again, the rest of it given (a small network, random weights)."""
+
+    def setUp(self):
+        torch.manual_seed(0)
+        s = self.speaker = f5.Speaker.__new__(f5.Speaker)
+        s.device, s.dtype = "cpu", torch.float32
+        s.vocab = dict((c, i) for i, c in enumerate(" abcdefghijklmnopqrstuvwxyz.,'?"))
+        s.net = f5.Network(len(s.vocab), dim=64, depth=2, heads=4, head=16, text_dim=32, text_layers=2).eval()
+        torch.nn.init.normal_(s.net.proj_out.weight, std=.1)
+        s.voc = f5.Vocoder(dim=16, inner=32, layers=1).eval()
+        self.drawn = []
+        real = s.voc.forward
+        s.voc.forward = lambda m: (self.drawn.append(m.clone()), real(m))[1]
+        t = np.arange(48000) / 24000.0
+        self.x = (.1 * np.sin(2 * np.pi * 300 * t)).astype(np.float32)
+        self.gaps = [(20000, 28000)]
+
+    def fill(self, x, gaps=None, seeds=(1, 2)):
+        return self.speaker.fill(x, gaps or self.gaps, "put out the freaking light", seeds, steps=2)
+
+    def test_what_lies_in_the_gap_makes_no_difference(self):
+        """Nothing from the time of a swear word is ever used."""
+        y = self.x.copy()
+        y[20000:28000] = np.random.RandomState(1).randn(8000)
+        np.testing.assert_array_equal(self.fill(self.x), self.fill(y))
+
+    def test_the_sentence_round_it_is_the_one_given(self):
+        got = self.fill(self.x)
+        self.assertEqual(got.shape, (2, 48000 // f5.HOP * f5.HOP))
+        x = self.x.copy()
+        x[20000:28000] = 0
+        given, m = f5.mel(torch.tensor(x)[None])[0], self.drawn[0]
+        lo, hi = 20000 // f5.HOP - f5.EDGE, 28000 // f5.HOP + 1 + f5.EDGE
+        for take in m:
+            np.testing.assert_allclose(take[:lo], given[:lo], atol=1e-6)
+            np.testing.assert_allclose(take[hi:], given[hi:], atol=1e-6)
+            self.assertGreater(float((take[lo:hi] - given[lo:hi]).abs().min(dim=1).values.max()), 0)
+        self.assertGreater(float((m[0][lo:hi] - m[1][lo:hi]).abs().max()), 0)     # two seeds, two takes
+
+    def test_two_gaps_of_one_sentence_are_filled_together(self):
+        self.fill(self.x, [(9000, 14000), (30000, 36000)])
+        given, m = f5.mel(torch.tensor(self.x)[None])[0], self.drawn[0][0]
+        same = (m - given).abs().max(dim=1).values < 1e-5
+        self.assertFalse(bool(same[40:50].any()) or bool(same[122:136].any()))
+        self.assertTrue(bool(same[:30].all()) and bool(same[64:110].all()) and bool(same[150:].all()))
+
+
 @unittest.skipUnless(os.path.exists(os.path.join(MODEL_DIR, f5.WEIGHTS)), "the voice model is not on this machine")
 class WeightTests(unittest.TestCase):
     def test_the_pinned_weights_are_this_network(self):
