@@ -389,5 +389,55 @@ class OffsetTests(unittest.TestCase):
         self.assertEqual([e["heard"] for e in slotfit.word_events(words, lx)], [True, False, True])
 
 
+LX = lexicon.Lexicon()
+
+
+class SpelledTests(unittest.TestCase):
+    """What a word is worth that no list has and a description spells (slotfit.SPELLED): on the scale of
+    lexicon.DEFAULT_ENTRIES, so a level can keep "screw" and mute "penis"."""
+
+    def _muted(self, description, tier):
+        import vidalign
+        what, written = slotfit.meaning(description)
+        self.assertEqual(what, "word", description)
+        bases, whole = slotfit.spelled(written)
+        return vidalign._would_mute(bases, LX, tier) if whole else None
+
+    def test_every_level_of_the_table_is_on_the_scale(self):
+        for base, (category, severity) in slotfit.SPELLED.items():
+            self.assertIn(category, lexicon.TIERS["G"], base)
+            self.assertIn(severity, range(1, 6), base)
+            self.assertIsNone(LX.match(base), "%s is on the list, which says what it is worth" % base)
+            for tier in lexicon.TIERS:
+                if category == "slur":
+                    import vidalign
+                    self.assertTrue(vidalign._would_mute((base,), LX, tier), (base, tier))
+        for form in slotfit.ONLY_WHERE_WRITTEN.union(*slotfit.ONLY_WHERE_MARKED.values()):
+            self.assertTrue(slotfit.spelled(tuple(form.split()))[1], "%s has no level" % form)
+
+    def test_what_each_level_does_with_them(self):
+        for description, g, pg, pg13 in (
+                ("scr*w", 1, 0, 0), ("screwed", 1, 0, 0), ("bl**dy", 1, 0, 0), ("b*lls", 1, 0, 0),
+                ("shut up", 1, 0, 0), ("st*pid", 1, 0, 0), ("gosh", 1, 0, 0), ("b*tt", 1, 0, 0),
+                ("l*rd", 1, 1, 0), ("p*n*s", 1, 1, 0), ("boobs", 1, 1, 0), ("n*ppl*s", 1, 1, 0),
+                ("sk*nk", 1, 1, 1), ("masturbating", 1, 1, 1), ("Jew", 1, 1, 1), ("g*y", 1, 1, 1),
+                ("scr*w you", 1, 0, 0), ("th* h*ll", 1, 0, 0), ("*h m* g*d", 1, 1, 0),
+                ("g*d d*mn", 1, 1, 1), ("bl**dy b*st*rd", 1, 1, 0), ("f-word", 1, 1, 1)):
+            for tier, want in (("G", g), ("PG", pg), ("PG-13", pg13)):
+                self.assertEqual(self._muted(description, tier), bool(want), (description, tier))
+
+    def test_a_word_nobody_knows_is_not_weighed(self):
+        for d in ("bags of sand", "bl**dy fr*nch", "eggplant", "it", "*h m*"):
+            self.assertFalse(slotfit.spelled(slotfit.meaning(d)[1])[1], d)
+            self.assertIsNone(self._muted(d, "PG"))
+        self.assertEqual(slotfit.spelled(("bl**dy", "fr*nch"))[0], frozenset(("bloody",)))
+        self.assertEqual(slotfit.spelled(()), (frozenset(), False))
+
+    def test_a_star_is_one_letter_and_our_own_list_goes_first(self):
+        self.assertEqual(slotfit.spelled(("d*ck",)), (frozenset(("dick",)), True))
+        self.assertEqual(slotfit.spelled(("b*tt",)), (frozenset(("butt",)), True))
+        self.assertFalse(slotfit.spelled(("scr*",))[1])
+
+
 if __name__ == "__main__":
     unittest.main()

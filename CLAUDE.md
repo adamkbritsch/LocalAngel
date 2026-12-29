@@ -283,13 +283,18 @@ already silent).
 - **A hyphenated compound is the listed word inside it** (`Lexicon._compound`): "crazy-ass"
   came through as one token and matched nothing. Never for a deity word ("god-given").
   "fuckhead" was simply missing from the list.
-- **VidAngel's list holds more tags than the film has words, and that is NOT resolved.** One
-  "goddamn" at 57:36 carries four tags (two leaves, each twice); 14 unfound tags sit in a
-  slot whose word a twin of the same leaf holds; about 30 name a word that is neither heard
-  nor read within 6 s (some are mumbled behind a scene, some look like a neighbouring
-  slot's). Each is still a whole-slot mute: the transcript, the second listen and the
-  subtitles agreeing on one word is evidence, not proof, and a duplicate cannot be told from
-  a second word nobody caught. Changing that is Adam's call. What is known: the list's tag
+- **VidAngel's list holds more tags than the film has words, and a word marked twice is muted once**
+  (decided 2026-12-29; `vidalign.join_language`, `_twice`). One "goddamn" at 57:36 carries four tags (two
+  leaves, each twice). A tag without a word of its own is the second mark of the word it names when that
+  word is found AND muted in the tag's first slot, the second listen really heard the slot (`listened`)
+  and nobody heard or read another one there: every such word in the slot gets the tag. One word answers
+  one second mark a leaf, never two; a tag longer than two slots is a rant and is never one; a tag that
+  names no word never is. Until then each was a whole silent slot. MEASURED on Pulp Fiction, PG: whole
+  stretches 33 -> 26 (253 -> 190 s), G 34 -> 26; Drive has none. The 46 s that are audible again were
+  read line by line and heard in five cuts each: no listed word outside a mute. The last listen is what
+  finds one that all of them missed, so the two go live together.
+- About 30 more tags name a word that is neither heard nor read within 6 s (some are mumbled behind a
+  scene, some look like a neighbouring slot's). Each is still a whole-slot mute. What is known: the list's tag
   ids fall in two runs, and 64 of the 73 unfound tags are in the second (240 word tags, 27%
   unfound, against 9 of the first run's 349). The second run reads like a later marking
   that often re-marks a word the first already has, a slot away.
@@ -1412,6 +1417,11 @@ about sex."); read on eight films, 2,184 tags. Four rules came of it:
   its slot, and so does each end of a longer tag without such a line. The mute carries
   `vidangel.remark` and `vidangel.lines`.
 - "G*d" beside "d*mn" where only "damn" was heard is "goddamn": muted from half a second before.
+- **A word no list has is weighed too** (`slotfit.SPELLED`, `slotfit.spelled`): "scr*w", "bl**dy", "b*lls",
+  "shut up" are G's, "p*n*s" and "l*rd" are PG's as well, a slur is every level's. Only a description that
+  is all known words is weighed; with one nobody knows it is muted at every level, as before. MEASURED on
+  the lists of 5,455 films and episodes: 16,329 of the 18,631 such marks have a level now. Nothing is
+  looked for in a film because it stands in that table.
 
 MEASURED, whole stretches muted because a tag had no word, PG: Pulp Fiction 46 -> 36 (394 -> 280 s),
 Drive 1 -> 0. What is audible again, 59 s and 8 s, was read line by line: nothing marked is in it.

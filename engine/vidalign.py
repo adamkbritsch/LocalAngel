@@ -687,14 +687,15 @@ def absorb_detections(seeds, local, slack_frames=0):
 
 # ---- language: tag by tag ----------------------------------------------------------------------------
 def _would_mute(kinds, lx, tier):
-    """Does this tier mute ANY of the words a tag can mean? None (an unknown leaf) is treated as
-    yes: a word VidAngel marked and nobody can name is not one to wave through."""
+    """Does this tier mute ANY of the words a tag can mean (`kinds`: base words of the lexicon or of
+    slotfit.SPELLED)? None (an unknown leaf) is treated as yes: a word VidAngel marked and nobody can
+    name is not one to wave through."""
     if kinds is None:
         return True
     import lexicon
     floors = lexicon.TIERS.get(tier) or lexicon.TIERS["PG"]
     for base in kinds:
-        hit = lx.index.get(base)
+        hit = lx.index.get(base) or slotfit.SPELLED.get(base)
         if not hit:
             continue
         floor = floors.get(hit[0])
@@ -725,8 +726,16 @@ def unheard_rows(join, lx, tier):
     # were black screens with the sound off and were left out here ("the same silence twice").
     # They are words now (scene_category), so one nobody heard is listened for again and, if
     # it stays unheard, muted as a stretch like any other marked word.
-    return rows, [i for i, r in enumerate(rows)
-                  if not r["events"] and _would_mute(r["kinds"], lx, tier)]
+    return rows, [i for i, r in enumerate(rows) if not r["events"] and _would_mute(_means(r), lx, tier)]
+
+
+def _means(row):
+    """PURE. The base words a tag can mean, for _would_mute, or None: its own, or for a word on no list
+    the ones its description spells (slotfit.spelled)."""
+    if row["kinds"] is not None or not row.get("written"):
+        return row["kinds"]
+    bases, whole = slotfit.spelled(row["written"])
+    return bases if whole else None
 
 
 def _unlisted(row):
@@ -801,13 +810,13 @@ def named(rows, unheard, words, cues=None):
             rides = last.get(rows[i].get("written"))
             if rides is not None:
                 out[rides] += list(free(rows[i]))
-        # One tag's word only: two that want the same one are two words, and one of them was not read.
-        left = [i for i in idxs if i not in out and rows[i].get("written")]
-        for i in left:
-            if sum(rows[k]["written"] == rows[i]["written"] for k in left) == 1:
-                got = _read(rows[i], cues, words)
-                if got:
-                    out[i] = got
+        # The first tag of a word takes every one that was read. A second tag of it stays unfound here,
+        # so the slot is heard again before the same words answer it too (join_language).
+        for i in {rows[i]["written"]: i for i in reversed(idxs)
+                  if i not in out and rows[i].get("written")}.values():
+            got = _read(rows[i], cues, words)
+            if got:
+                out[i] = got
     return out
 
 
@@ -839,7 +848,7 @@ def _spoken(said):
 
 
 def rehear(rows, unheard, lx, hear, known=None, on_progress=None, abort=None, limit=REHEAR_MAX,
-           words=None, cues=None):
+           words=None, cues=None, listened=None):
     """Hear each unheard slot again, with REHEAR_CONTEXT_CS either side of it.
     `hear(lo_cs, hi_cs, n)` -> [word dicts] or None (the test seam for asr.transcribe_window). A
     word of the tag's own kind, with a word's timing, that STARTS IN THE SLOT and is not a word
@@ -847,7 +856,7 @@ def rehear(rows, unheard, lx, hear, known=None, on_progress=None, abort=None, li
     searched. One hearing per distinct slot, shared by every tag in it. Returns {row index: word
     dict, or a list of them}; rows that still found nothing are simply absent. What the film's
     `words` and `cues` already answer (named) is not listened for, nor is a remark: no one word is
-    it."""
+    it. `listened` (a set) gets the window of every slot that really was heard."""
     out = named(rows, unheard, words, cues)
     by_win = {}
     for i in unheard:
@@ -864,6 +873,8 @@ def rehear(rows, unheard, lx, hear, known=None, on_progress=None, abort=None, li
             got = hear(max(0.0, lo_cs - REHEAR_CONTEXT_CS), hi_cs + REHEAR_CONTEXT_CS, n)
         except Exception:  # noqa: BLE001 — one bad window must not cost the rest
             got = None
+        if got is not None and listened is not None:
+            listened.add((lo, hi))
         if on_progress:
             on_progress(n + 1, len(items))
         used = set()
@@ -901,7 +912,32 @@ GOD_LEAF = 81
 GOD_BEFORE_S = 0.5
 
 
-def join_language(join, moments, rate, lx, tier, rows=None, unheard=None, reheard=None, found=None):
+def _same_word(row, base, written=None):
+    """PURE. Does a word that answered another tag (its `base`, or for one on no list the `written` of
+    that tag) answer this tag as well? Only a tag that names its word can say so."""
+    if row["kinds"] is None:
+        return bool(row.get("written")) and row["written"] == written
+    return base in row["kinds"] and slotfit._spelled(row, {"base": base})
+
+
+def _twice(row, words, used):
+    """PURE. The cards of the word a waiting tag is the SECOND mark of, or []. `words`: [(start in
+    seconds, base, written, card)] of all that was found; `used`: the starts other second marks of
+    this leaf already took (one word is never three)."""
+    if row.get("stretch"):
+        return []
+    lo, hi = row["ends"][0]
+    mine = [(at, card) for at, base, written, card in words
+            if lo <= at <= hi and _same_word(row, base, written)]
+    free = [at for at, _c in mine if all(abs(at - u) > slotfit.SHADOW_S for u in used)]
+    if not free:
+        return []
+    used.append(min(free))
+    return [card for _at, card in mine]
+
+
+def join_language(join, moments, rate, lx, tier, rows=None, unheard=None, reheard=None, found=None,
+                  listened=None):
     """Mutates `moments` (the scan's own language moments gain the VidAngel tag that confirms
     them) and returns (new raw moments, stats). Tag by tag:
 
@@ -909,13 +945,21 @@ def join_language(join, moments, rate, lx, tier, rows=None, unheard=None, rehear
       pinned to a word this tier keeps          -> nothing: Adam's tier allows the word
       heard again and found (`reheard`)         -> a precise new card, marked heard-again
       a remark, its sentence found (`found`)    -> ONE card over that sentence (remarks())
+      a word marked TWICE and found once        -> that word's card carries both tags (below)
       still unheard, tier would mute its word   -> ONE slot-wide card per slot, marked unheard
       unheard, tier keeps its word              -> nothing
 
     Words the scan heard that VidAngel has no tag for are untouched: they stay ordinary cards, so
-    the join can only add coverage, never remove it."""
+    the join can only add coverage, never remove it.
+
+    MARKED TWICE (decided 2026-12-29; until then the second mark silenced its whole slot, 9 of Pulp
+    Fiction's 35): VidAngel lists one word twice. A tag nobody found a word for is the second mark of
+    the word it names when that word is found and carded in its slot, and the slot was heard AGAIN
+    (`listened`, rehear) with nothing more in it. A second one that anybody heard or read is a word
+    of its own and was pinned before this. Every such word in the slot gets the tag, so whatever the
+    filters say, all of them are muted."""
     stats = {"tags": 0, "pinned": 0, "confirmed": 0, "kept_by_tier": 0, "reheard": 0,
-             "remarks": 0, "unheard": 0, "cards_added": 0}
+             "doubled": 0, "remarks": 0, "unheard": 0, "cards_added": 0}
     if not lean(join):
         return [], stats
     if rows is None or unheard is None:
@@ -941,6 +985,13 @@ def join_language(join, moments, rate, lx, tier, rows=None, unheard=None, rehear
                 return m
         return None
 
+    def _confirm(m, tag_id):
+        va = m.setdefault("vidangel", {"tags": [], "confirmed": True})
+        if tag_id not in va["tags"]:
+            va["tags"].append(tag_id)
+        if "vidangel" not in (m.get("sources") or []):
+            m["sources"] = list(m.get("sources") or []) + ["vidangel"]
+
     for r in rows:
         if not r["events"]:
             continue
@@ -951,11 +1002,7 @@ def join_language(join, moments, rate, lx, tier, rows=None, unheard=None, rehear
             if m is None:
                 continue
             carded = True
-            va = m.setdefault("vidangel", {"tags": [], "confirmed": True})
-            if r["tag_id"] not in va["tags"]:
-                va["tags"].append(r["tag_id"])
-            if "vidangel" not in (m.get("sources") or []):
-                m["sources"] = list(m.get("sources") or []) + ["vidangel"]
+            _confirm(m, r["tag_id"])
             if r["leaf_id"] == GOD_LEAF and e["base"] == "damn":
                 # VidAngel marks its "God" as well, so it was "goddamn", whatever was written down.
                 a = timing.seconds_to_frames(max(0.0, e["start"] - GOD_BEFORE_S), rate)
@@ -963,20 +1010,25 @@ def join_language(join, moments, rate, lx, tier, rows=None, unheard=None, rehear
         stats["confirmed" if carded else "kept_by_tier"] += 1
 
     import moments as moments_mod
-    out = []
-    slots = {}
+    out, waiting = [], []
+    words = []                      # (start, base, written, its card): what may have been marked twice
+    for e in join.get("events") or []:
+        m, end = _moment_at(e["start"]), timing.seconds_to_frames(e.get("end") or e["start"], rate)
+        if m is not None and end is not None and int(m["end_frame"]) + 2 >= int(end):
+            words.append((e["start"], e["base"], None, m))      # one nothing mutes answers nothing
     for i in unheard or []:
         r = rows[i]
         ws = (reheard or {}).get(i)
         if ws is not None:
-            made = moments_mod.language_moments(
-                [(None, w, w["category"], w["severity"])
-                 for w in (ws if isinstance(ws, list) else [ws])], rate, [])
-            for m in made:
-                m["sources"] = ["asr", "vidangel"]
-                m["vidangel"] = {"tags": [r["tag_id"]], "confirmed": True, "reheard": True}
-                m["note"] = "heard inside the slot VidAngel marks"
-                out.append(m)
+            made = 0
+            for w in (ws if isinstance(ws, list) else [ws]):
+                for m in moments_mod.language_moments([(None, w, w["category"], w["severity"])], rate, []):
+                    m["sources"] = ["asr", "vidangel"]
+                    m["vidangel"] = {"tags": [r["tag_id"]], "confirmed": True, "reheard": True}
+                    m["note"] = "heard inside the slot VidAngel marks"
+                    out.append(m)
+                    words.append((float(w["start_cs"]) / 100.0, w.get("base"), r.get("written"), m))
+                    made += 1
             if made:
                 stats["reheard"] += 1
                 continue
@@ -990,7 +1042,16 @@ def join_language(join, moments, rate, lx, tier, rows=None, unheard=None, rehear
                                      "VidAngel: %s The card covers the line it means." % r["remark"],
                                      confirmed=True, remark=r["remark"], lines=got["lines"]))
             continue
-        slots.setdefault(r["window"], []).append(r)
+        waiting.append(r)
+    slots, used = {}, {}
+    for r in waiting:
+        cards = _twice(r, words, used.setdefault(r["leaf_id"], [])) if r["window"] in (listened or ()) else []
+        for m in cards:
+            _confirm(m, r["tag_id"])
+        if cards:
+            stats["doubled"] += 1
+        else:
+            slots.setdefault(r["window"], []).append(r)
     for (lo, hi), group in sorted(slots.items()):
         fa = timing.seconds_to_frames(max(0.0, lo), rate)
         fb = timing.seconds_to_frames(hi, rate)
@@ -1019,7 +1080,8 @@ def join_language(join, moments, rate, lx, tier, rows=None, unheard=None, rehear
 def covered(stats):
     """PURE. What the scan says of the marks no word was pinned to, each as it was covered."""
     out = ""
-    for key, text in (("remarks", "; %d marked remark(s) muted by the line"),
+    for key, text in (("doubled", "; %d word(s) marked twice, muted once"),
+                      ("remarks", "; %d marked remark(s) muted by the line"),
                       ("unheard", "; %d marked word(s) not heard, covered as 6-second stretches")):
         n = int((stats or {}).get(key) or 0)
         out += text % n if n else ""

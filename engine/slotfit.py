@@ -166,6 +166,39 @@ ONLY_WHERE_WRITTEN = frozenset((
     "skinny", "skinnies", "colored", "coloreds", "oriental", "orientals", "savage", "savages",
     "sucks", "sucked", "sucking", "bloody", "bugger", "frigging", "freaking", "effing", "wank", "wanker",
     "pecker", "peckers", "scumbag", "scumbags", "tosser", "tossers"))
+
+# HOW STRONG A WORD IS THAT NO LIST HAS AND A DESCRIPTION SPELLS (2026-12-29): {base word or phrase:
+# (category, severity)}, on lexicon.DEFAULT_ENTRIES' scale, so lexicon.TIERS weighs it like a listed
+# one. For `spelled` and nothing else: no word is looked for in a film because it stands here. MEASURED on
+# the lists of 5,455 films and episodes: 31,822 of 241,413 marked words are on no list of ours. A word
+# that is not here is muted wherever VidAngel marks it, at every level, as before.
+def _levels(*rows):
+    return {w.replace("_", " "): (cat, sev) for cat, sev, words in rows for w in words.split()}
+
+
+SPELLED = _levels(
+    ("profanity", 1, "bloody blimey crikey gosh geez jeez gee dang darn heck golly"),
+    ("deity", 1, "lord"),
+    ("crude", 1, "stupid idiot idiotic crazy dumb dummy fool jerk loser moron nut freak punk liar insane fat "
+                 "maniac weird weirdo brat coward pathetic monster ugly mad creep creepy nerd nerdy twit twerp "
+                 "maggot dork bozo lunatic wimp useless knucklehead chump sicko psycho wacko ridiculous "
+                 "disgusting scum dirtbag runt nasty fatty dimwit nimrod dipstick lame hate butt buttocks "
+                 "butthead booty bum fart poop pee shut_up shut_it shut_your_mouth zip_it nut_job whack_job"),
+    ("crude", 2, "screw balls bugger suck douche do-che sod knob tosser git frigging friggin freaking freakin "
+                 "frickin frick frack effing scumbag pissy"),
+    ("sexual", 2, "penis vagina anus anal testicle scrotum nipple breast bosom boob genital genitals pubes "
+                  "pecker hooker prostitute pimp porn porno orgasm erection horny hump labia nutsack nut_sack "
+                  "ballsack tramp condom"),
+    ("sexual", 3, "tit clit clitoris masturbate masturbation fellatio cunnilingus skank skanky ho hoe jerk_off "
+                  "jerks_off jerked_off jerking_off jack_off jacked_off jacking_off oral_sex oral_pleasure "
+                  "hand_job blow_job hard_on suck_it"),
+    ("slur", 4, "jew yellow gyps nip lesbian lesbo colored oriental skinny skinnies slope mongoloid mongol "
+                "spook spade guinea wop mick kraut homo queer fairy fairies pansy pansies gimp spaz hymie coolie "
+                "zipperhead redneck hillbilly hillbillies whitey negroid peckerwood gay pikey kaffir limey hajji "
+                "jungle_bunny jungle_bunnies camel_jockey porch_monkey white_trash"))
+# Words that say nothing of how strong the ones beside them are: "the h*ll", "scr*w you".
+_BESIDE = frozenset("a an the and or in on of to for up off it you him her me us them this that these my your his "
+                    "our oh what well swear thank".split())
 # What a letter stands for in "f-word".
 _LETTER_WORDS = {"f": "fuck", "n": "nigger", "c": "cunt"}
 # How a sentence about a remark begins, and never a word: "Somebody talks about sex."
@@ -214,6 +247,41 @@ def _written_kinds(written):
     if len(written) != 1:
         return None
     return frozenset(hit[2] for form, hit in _listed_forms().items() if _fits(written[0], form)) or None
+
+
+_spelled_forms = {}
+
+
+def _bases_spelled(phrase):
+    """PURE. The words of SPELLED that a written word or phrase can be, endings and all."""
+    if not _spelled_forms:
+        for base in SPELLED:
+            for end in ("", "s", "es", "'s", "ed", "d", "er", "ers", "ing", "in"):
+                _spelled_forms.setdefault(base + end, set()).add(base)
+                if base.endswith("e") and end[:1] in "ei":
+                    _spelled_forms.setdefault(base[:-1] + end, set()).add(base)
+    if "*" not in phrase:
+        return frozenset(_spelled_forms.get(phrase) or ())
+    return frozenset(b for form, bases in _spelled_forms.items() if _fits(phrase, form, "") for b in bases)
+
+
+def spelled(written):
+    """PURE. (base words, whole): the words our lists can weigh (lexicon's own, else SPELLED's) in what a
+    description spells (meaning()), and whether every word of it is one. A word nobody knows may be the
+    very one that is marked, so what is not `whole` is not weighed."""
+    written = tuple(written or ())
+    phrase = _bases_spelled(" ".join(written))
+    if phrase:
+        return (_written_kinds(written) or phrase), True
+    found, whole = set(), bool(written)
+    for w in written:
+        bases = _written_kinds((w,)) or _bases_spelled(w)
+        found |= bases
+        if not bases and not any(_fits(w, b, "") for b in _BESIDE):
+            whole = False
+    if {"god", "damn"} <= found:
+        found = found - {"god", "damn"} | {"goddamn"}
+    return frozenset(found), whole and bool(found)
 
 
 def _known_only_there():

@@ -565,7 +565,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                 # A marked word nobody heard, under a filter that is switched OFF, is neither
                 # listened for again nor muted as a slot: both exist only to mute it.
                 unheard = plan_mod.unheard_wanted(va_rows, unheard, join["tags"], plan_n, lx, tier)
-                reheard = None
+                reheard, listened = None, set()
                 if unheard and os.path.exists(wav):
                     rdir = os.path.join(out_dir, "subs", "rehear")
                     os.makedirs(rdir, exist_ok=True)
@@ -577,14 +577,14 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
 
                     reheard = vidalign.rehear(
                         va_rows, unheard, lx, _hear, known=join["events"], abort=abort,
-                        words=language["words"], cues=cues,
+                        words=language["words"], cues=cues, listened=listened,
                         on_progress=lambda d, t: progress.progress("vidangel", d, t,
                                                                     "marked words heard again"))
                     if cancel.stopped(abort):
                         return _cancelled()
                 added, va_stats = vidalign.join_language(
                     join, new_moments, rate, lx, lang_tier, va_rows, unheard, reheard,
-                    vidalign.remarks(va_rows, unheard, cues, language["words"], lx))
+                    vidalign.remarks(va_rows, unheard, cues, language["words"], lx), listened=listened)
                 new_moments += added
             # ONLY THE SCENES THAT ARE SWITCHED ON become black screens. Marked scenes that
             # touch are merged into one stretch, so a scene switched off has to be left out

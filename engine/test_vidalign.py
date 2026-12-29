@@ -1007,6 +1007,14 @@ class WrittenByVidAngelTests(unittest.TestCase):
                               cues=[dict(c, start_cs=c["start_cs"] - 1500, end_cs=c["end_cs"] - 1500) for c in cues])
         self.assertEqual(len(got), 1)
 
+    def test_a_spelled_word_the_level_keeps_silences_nothing(self):
+        """Nobody found it, and PG lets "screw" through: until 2026-12-29 its slot went silent."""
+        for d, tier, want in (("scr*w", "PG", 0), ("scr*w", "G", 1), ("p*n*s", "PG", 1), ("eggplant", "PG-13", 1),
+                              ("bl**dy fr*nch", "PG", 1)):
+            j, _r, _u, _w = self._film([], (64, "Profanity", d))
+            rows, unheard = vidalign.unheard_rows(j, LX, tier)
+            self.assertEqual(sum(rows[i]["tag_id"] == 9000 for i in unheard), want, (d, tier))
+
     def test_stars_never_stand_for_an_ordinary_word(self):
         """"d*ck" fits "duck" and "sh*t" fits "shut": the real word would stay audible."""
         for said, d in (("duck", "d*ck"), ("shut", "sh*t"), ("coins", "c**ns"), ("bells", "b*lls"),
@@ -1113,6 +1121,114 @@ class WrittenByVidAngelTests(unittest.TestCase):
         card = {"category": "language", "start_frame": a, "end_frame": b, "sources": ["asr"]}
         vidalign.join_language(j, [card], RATE, LX, "G", rows, unheard)
         self.assertEqual(card["start_frame"], a)
+
+
+class MarkedTwiceTests(unittest.TestCase):
+    """One word in the slot and two marks for it. VidAngel lists a word twice, or two people did; until
+    2026-12-29 the second mark, which has no word of its own, silenced the whole slot. The word answers
+    both, once the slot was really heard again and nothing more was in it."""
+
+    SLUR, OFF = LanguageJoinTests.SLUR, 9.4
+    setUp, _film = WrittenByVidAngelTests.setUp, WrittenByVidAngelTests._film
+    F, GOD, DAMN = (61, "Profanity", "f-word"), (81, "Blasphemy", "G*d"), (60, "Profanity", "d*mn")
+
+    def _twice(self, said, *marks, again=(), listened=True, muted=True, cues=(), **kw):
+        """({tag id: the text of every card it is on, or "SLOT"}, stats)"""
+        j, rows, unheard, words = self._film(said, *marks, **kw)
+        t0 = (self.at + self.OFF) * 100
+        lo = t0 - 200
+        cards = [_moment_for(e) for e in j["events"]
+                 if (muted is True or muted and e["base"] in muted) and lo <= e["start"] * 100 <= t0 + 2000]
+        cues = [{"track": "s3", "role": "full", "text": t, "start_cs": t0 + a * 100,
+                 "end_cs": t0 + b * 100} for t, a, b in cues]
+        ears = set()
+        got = vidalign.rehear(
+            rows, unheard, LX, lambda *_a: None if not listened else [
+                {"text": t, "start_cs": t0 + s * 100, "end_cs": t0 + s * 100 + 30, "prob": 0.9}
+                for t, s in again], known=j["events"], words=words, cues=cues, listened=ears)
+        new, st = vidalign.join_language(j, cards, RATE, LX, "G", rows, unheard, got, {}, ears)
+        out = {}
+        for c in cards + new:
+            va = c.get("vidangel") or {}
+            for t in va.get("tags") or []:
+                if t >= 9000:
+                    out.setdefault(t, []).append("SLOT" if va.get("slot") else c["text"])
+        return out, st
+
+    def test_the_word_found_once_answers_both_marks(self):
+        got, st = self._twice([("fucking", 2.0)], self.F, self.F)
+        self.assertEqual(got, {9000: ["fucking"], 9001: ["fucking"]})
+        self.assertEqual((st["doubled"], st["unheard"], st["cards_added"]), (1, 0, 0))
+        self.assertEqual(vidalign.covered(st), "; 1 word(s) marked twice, muted once")
+
+    def test_a_slot_nobody_heard_again_stays_silent(self):
+        got, st = self._twice([("fucking", 2.0)], self.F, self.F, listened=False)
+        self.assertEqual((got[9001], st["doubled"], st["unheard"]), (["SLOT"], 0, 1))
+        j, rows, unheard, _w = self._film([("fucking", 2.0)], self.F, self.F)
+        for ears in (None, set()):
+            new, _st = vidalign.join_language(j, [_moment_for(e) for e in j["events"]], RATE, LX, "G", rows,
+                                              unheard, {}, {}, ears)
+            self.assertEqual([c["vidangel"]["tags"] for c in new if c["vidangel"].get("slot")], [[9001]])
+
+    def test_a_second_word_that_is_heard_or_read_is_muted_too(self):
+        got, st = self._twice([("fucking", 2.0)], self.F, self.F, again=[("Fuck!", 4.0)])
+        self.assertEqual((got, st["doubled"]), ({9000: ["fucking"], 9001: ["Fuck!"]}, 0))
+
+    def test_every_word_the_slot_has_is_muted_for_the_mark_left_over(self):
+        """Which of them it is the second mark of, nobody can say."""
+        got, _st = self._twice([("fucking", 1.0), ("fuck", 4.0)], self.F, self.F, self.F)
+        self.assertEqual(got[9002], ["fucking", "fuck"])
+
+    def test_one_word_is_not_three(self):
+        got, st = self._twice([("fucking", 2.0)], self.F, self.F, self.F)
+        self.assertEqual((sorted(got.values()), st["unheard"]), ([["SLOT"], ["fucking"], ["fucking"]], 1))
+
+    def test_a_word_nothing_mutes_answers_nothing(self):
+        self.assertEqual(self._twice([("fucking", 2.0)], self.F, self.F, muted=False)[0][9001], ["SLOT"])
+        # "God damn": the card of the word before reaches into it and does not cover it.
+        got, _st = self._twice([("God", 2.0), ("damn", 2.35)], self.DAMN, self.DAMN, muted=("god",))
+        self.assertEqual(got[9001], ["SLOT"])
+        got, _st = self._twice([("God", 2.0), ("damn", 2.35)], self.DAMN, self.DAMN)
+        self.assertEqual(got[9001], ["damn"])
+
+    def test_only_the_word_the_mark_names(self):
+        got, _st = self._twice([("goddamn", 2.0)], self.DAMN, self.GOD, self.DAMN, self.GOD)
+        self.assertEqual(got, {t: ["goddamn"] for t in (9000, 9001, 9002, 9003)})
+        got, _st = self._twice([("damn", 2.0)], self.DAMN, self.GOD, self.GOD)
+        self.assertEqual(sorted(map(str, got.values())), ["['SLOT']", "['damn']", "['damn']"])
+        # A mark that names no word: the other one may be a word no list has.
+        slur = (101, self.SLUR, "")
+        got, _st = self._twice([("slopes", 2.0)], slur, slur)
+        self.assertEqual(sorted(got.values()), [["SLOT"], ["slopes"]])
+
+    def test_a_word_only_a_description_names(self):
+        jew = (101, self.SLUR, "Jew")
+        got, st = self._twice([("Jews", 2.0)], jew, jew)
+        self.assertEqual((got, st["doubled"]), ({9000: ["Jews"], 9001: ["Jews"]}, 1))
+        got, st = self._twice([], jew, jew, cues=[("The Jews are here", 1.0, 3.0)])
+        self.assertEqual(([v[0].lower() for v in got.values()], st["doubled"]), (["jews", "jews"], 1))
+
+    def test_a_word_over_the_edge_of_two_slots_and_a_real_stretch(self):
+        """A mark from one slot into the next is one word said across the edge. A longer one is a rant,
+        and one word of it says nothing about the others."""
+        for long, want in ((6, ["fucking"]), (12, ["SLOT"])):
+            j, rows, unheard, words = self._film([("fucking", 2.0)], self.F, self.F, long=long)
+            waiting = [rows[i] for i in unheard if rows[i]["tag_id"] >= 9000]
+            self.assertEqual(len(waiting), 1, long)
+            got, _st = self._twice([("fucking", 2.0)], self.F, self.F, long=long)
+            self.assertIn(want, list(got.values()), long)
+        got, _st = self._twice([("fucking", 9.0)], self.F, self.F, long=6)      # not in its first slot
+        self.assertEqual(got[9001], ["SLOT"])
+
+    def test_the_second_listen_says_which_slots_it_heard(self):
+        j, rows, unheard, _w = self._film([], self.F)
+        for heard, want in ((None, set()), ([], {rows[unheard[0]]["window"]})):
+            ears = set()
+            vidalign.rehear(rows, unheard, LX, lambda *_a: heard, listened=ears)
+            self.assertEqual(ears, want)
+        ears = set()
+        vidalign.rehear(rows, unheard, LX, lambda *_a: [], limit=0, listened=ears)
+        self.assertEqual(ears, set())
 
 
 if __name__ == "__main__":

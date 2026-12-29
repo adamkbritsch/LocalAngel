@@ -88,6 +88,22 @@ class ScanFaultTests(unittest.TestCase):
         self.assertEqual(len({next(x for x in c if x.endswith("%d.jpg")) for c in films}), 4)
         self.assertEqual(report["stages"]["structure"]["scored_frames"], 95)
 
+    def test_the_join_is_told_which_slots_were_heard_again(self):
+        """Without it no word marked twice is ever answered (vidalign.join_language)."""
+        class Joined(Exception):
+            pass
+        row = {"window": (1.0, 3.0), "kinds": frozenset(("fuck",)), "family": None, "written": None,
+               "remark": None, "stretch": False, "ends": [(1.0, 3.0)], "events": [], "leaf_id": 61, "tag_id": 5}
+        with mock.patch.object(pass1.vidalign, "open_join", return_value={"events": [], "tags": [], "fit": {}}), \
+                mock.patch.object(pass1.vidalign, "rejection", return_value=None), \
+                mock.patch.object(pass1.vidalign, "lean", return_value=True), \
+                mock.patch.object(pass1.vidalign, "unheard_rows", return_value=([row], [0])), \
+                mock.patch.object(pass1.asr, "transcribe_window", return_value=([], "heard")), \
+                mock.patch.object(pass1.vidalign, "join_language", side_effect=Joined) as join:
+            with self.assertRaises(Joined):
+                self.scan(([], "heard"), {})
+        self.assertEqual(join.call_args[1].get("listened"), {(1.0, 3.0)})
+
 
 if __name__ == "__main__":
     unittest.main()
