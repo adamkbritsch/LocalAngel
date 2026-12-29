@@ -410,6 +410,32 @@ class WhatVidAngelMutesForWhatIsSaid(unittest.TestCase):
                               "No. Let's do this back / there in Russell's old room."])
             self.assertEqual(texts([row(1, "I bet he squeals.")], self.MARKED, tier), [])
 
+    def test_the_lines_round_the_one_it_is_about_stay(self):
+        """Pulp Fiction 1:48:10: one word of a deal is what VidAngel marks, and its slot is
+        wide enough to take the whole deal (user-dictated 2026-12-28: the sound keeps to the
+        plot, right behind censorship)."""
+        deal = [row(0, "It ends with you, me and"), row(2.5, "the rapist here."),
+                row(5, "It ain't nobody else's business.")]
+        for tier in TIERS:
+            self.assertEqual(texts(deal, self.MARKED, tier),
+                             ["It ends with you, me and", "the attacker here.",
+                              "It ain't nobody else's business."])
+
+    def test_a_line_left_out_for_it_is_found_as_well(self):
+        for tier in TIERS:
+            self.assertEqual(texts([row(1, "Take off your dress."), row(4, "Two, you leave town.")],
+                                   self.MARKED, tier), ["Two, you leave town."])
+
+    def test_with_nothing_found_in_any_of_them_none_is_shown(self):
+        for tier in TIERS:
+            self.assertEqual(texts([row(0, "I bet he squeals."), row(3, "Read here.")],
+                                   self.MARKED, tier), [])
+
+    def test_a_line_found_under_one_tag_does_not_clear_another(self):
+        two = self.MARKED + [dict(self.MARKED[1], id="m9", start_frame=20 * 24, end_frame=30 * 24)]
+        self.assertEqual(texts([row(2, "The rapist here."), row(22, "I bet he squeals.")], two,
+                               "PG"), ["The attacker here."])
+
     def test_a_line_after_it_is_the_films_own(self):
         self.assertEqual(texts([row(20, "I bet he squeals.")], self.MARKED, "PG"),
                          ["I bet he squeals."])

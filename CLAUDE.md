@@ -749,8 +749,10 @@ is).
     stay. At G a line about holding somebody down goes too, and below PG-13 one about
     undressing somebody.
   - A line under a stretch VidAngel takes for what it SAYS (a sound-only tag under Sex) is
-    shown only if something in it was reworded. Under violence that kind of tag is a noise,
-    and the lines over it are shown.
+    shown if something in it was reworded, or if that was found in another line under the same
+    tag: the slot is six seconds and more, and a tag on one word of Pulp Fiction's deal at
+    1:48:10 took the whole deal. Found in none of them, none is shown. Under violence that kind
+    of tag is a noise, and the lines over it are shown.
   - **Which word a dash stands for** comes with the row (`spoken.said`'s `words`, a row's
     "muted"); `fit` reads it and takes it away, so the word itself goes no further. With it a
     word that only strengthens the next one goes ("his short-ass life" is "his life"), and

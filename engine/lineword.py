@@ -436,6 +436,44 @@ def _close(sentence, grade, turns):
     return plain, whys
 
 
+def _said_tag(m):
+    """PURE. Is this moment a tag of VidAngel's on what is SAID (kinds_at's "said")?"""
+    return m.get("category") == "language" and m.get("decision") == "mute" \
+        and m.get("label") in SEXUAL_LABELS and isinstance(m.get("vidangel"), dict) \
+        and bool(m["vidangel"].get("sound_only"))
+
+
+def _said_over(moments, lo, hi):
+    """PURE. [(lo, hi)] of the tags on what is said that the frames [lo, hi) touch."""
+    out = []
+    for m in moments or []:
+        try:
+            if _said_tag(m) and int(m["start_frame"]) < hi and int(m["end_frame"]) > lo:
+                out.append((int(m["start_frame"]), int(m["end_frame"])))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+def _found(rows, moments):
+    """PURE. ({row id}, {(lo, hi)}): the lines under a tag on what is said that PG's own rules
+    would reword or leave out, and the frames of the tags they are under. VidAngel's slot is six
+    seconds and more, so a tag on one word takes the talk round it too; with the word found, the
+    rest is only the story."""
+    which, spans = set(), set()
+    for lo, hi in _said_over(moments, 0, float("inf")):
+        for r in rows or []:
+            a, b = int(r["start_frame"]), int(r["end_frame"])
+            if a >= hi or b <= lo:
+                continue
+            kinds = kinds_at(moments, a, b)
+            text = " ".join(str(r.get("text") or "").split())
+            if word_turn(text, kinds, PLAIN)[1] & {"reworded", "sexual"}:
+                which.add(r.get("id"))
+                spans.add((lo, hi))
+    return which, spans
+
+
 def kinds_at(moments, lo, hi):
     """PURE. What the frames [lo, hi) are filtered for, as far as a line's wording goes: a set
     of "assault", "sexual" (any scene in which an ordinary word can be a sexual one, an
@@ -453,8 +491,7 @@ def kinds_at(moments, lo, hi):
             continue
         label = m.get("label")
         if m.get("category") == "language":
-            if m["decision"] == "mute" and label in SEXUAL_LABELS \
-                    and isinstance(m.get("vidangel"), dict) and m["vidangel"].get("sound_only"):
+            if _said_tag(m):
                 out.update(("said", "sexual"))
             continue
         if label in ASSAULT_LABELS:
@@ -592,6 +629,7 @@ def fit(rows, moments, rate, tier):
     asked = None                # the frame a question ended at
     hangs = None                # the frame a sexual line left out ended at
     again = None                # (text, frame) of the last reworded line
+    guilty, known = _found(rows, moments)
     for r in sorted(rows or [], key=lambda r: (int(r["start_frame"]), int(r["end_frame"]))):
         lo, hi = int(r["start_frame"]), int(r["end_frame"])
         kinds = kinds_at(moments, lo, hi)
@@ -603,18 +641,23 @@ def fit(rows, moments, rate, tier):
         muted = r.get("muted")
         if not isinstance(muted, (list, tuple)) or len(muted) != text.count(MASK):
             muted = None
+        # VidAngel mutes it at PG-13 too, whose own words would let it stand: it is worded as PG
+        # has it.
+        level = PLAIN if grade == LITERAL and r.get("id") in guilty else grade
         at = 0
         for turn in turns:
             n = turn.count(MASK)
-            said, why = word_turn(_TURN.sub("", turn), kinds, grade, answers,
+            said, why = word_turn(_TURN.sub("", turn), kinds, level, answers,
                                   None if muted is None else muted[at:at + n], silly)
             at += n
             whys |= why
             if said:
                 spoken.append(said)
-        # VidAngel takes this line for what it says. Which of its words, nobody can tell: it
-        # is shown only when something in it was reworded.
-        if "said" in kinds and "reworded" not in whys and spoken:
+        # VidAngel takes this line for what it says. It is shown when something in it was
+        # reworded, or when that was found in another line under the same tag (_found). With
+        # nothing found in any of them, nobody can tell which it is about: none is shown.
+        if "said" in kinds and "reworded" not in whys and spoken \
+                and set(_said_over(moments, lo, hi)) - known:
             spoken = []
             whys.add("sexual")
         if spoken and not whys and hangs is not None \
