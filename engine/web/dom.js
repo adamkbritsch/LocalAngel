@@ -137,9 +137,9 @@ export function toggleMany(on, label, change) {
 
 /// One of a few, all of them in sight. `again`: what a press on the one already picked does, where it does anything;
 /// the second click of a double click is none, nor is a key held down.
-export function choice(label, options, now, pick, cls, again) {
+export function choice(label, options, now, pick, cls, again, going) {
   return h("div", { class: "choice" + (cls ? " " + cls : ""), role: "radiogroup", "aria-label": label }, options.map(([value, name]) =>
-    h("button", { type: "button", role: "radio", "aria-checked": String(value === now),
+    h("button", { type: "button", role: "radio", "aria-checked": String(value === now), "aria-busy": going === value ? "true" : null,
       onkeydown: again && ((e) => { if (e.repeat && e.key !== "Tab") e.preventDefault(); }),
       onclick: (e) => { if (value !== now) pick(value); else if (again && !(e && e.detail > 1)) again(value); } }, name)));
 }

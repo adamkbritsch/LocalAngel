@@ -102,6 +102,7 @@ main { min-width: 0; padding: 0 var(--side); }
 .choice { display: inline-flex; border: 1px solid var(--edge); border-radius: var(--r); background: var(--well); overflow: hidden; max-width: 100%; }
 .choice button { min-height: 42px; padding: 0 14px; font-size: 14px; font-weight: 550; color: var(--soft); white-space: nowrap; flex: 1 1 auto; text-align: center; }
 .choice button + button { border-left: 1px solid var(--edge); }
+.choice button[aria-busy="true"] { background: var(--edge); color: var(--lit); }
 .choice button[aria-checked="true"] { background: var(--lit); color: #000; }
 .choice.pill { border-radius: 22px; }
 .choice.pill button { padding: 0 18px; }

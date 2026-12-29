@@ -67,7 +67,7 @@ const pages = new Map();
 function pageOf(f) {
   const key = filmKey(f);
   if (!pages.has(key)) {
-    pages.set(key, { key, view: null, loading: true, picks: pick.fromPlan(null), saved: pick.fromPlan(null), again: null, picked: null,
+    pages.set(key, { key, view: null, loading: true, picks: pick.fromPlan(null), saved: pick.fromPlan(null), again: null, going: null, late: [],
       opened: new Set(), unfolded: null, steps: null, more: false, busy: false, refused: null, asked: null, timer: null });
   }
   return pages.get(key);
@@ -90,7 +90,7 @@ async function load(p, f) {
   if (mine !== p.turn) return;
   p.loading = false;
   // The level picked before the first Start is the engine's now and its switches are here: they move together.
-  if (got && got.matched && p.picked === got.tier) { p.picks = pick.leveled(p.picks); p.picked = null; }
+  if (got && got.matched && p.going === got.tier) arrive(p, got.groups);
   // Asked again by itself while there is nothing to show: the engine did not answer, or VidAngel
   // did not. What is on the page stays there, switches and all.
   if (!got || got.unreachable) p.timer = setTimeout(() => { if (onScreen === p.key && !document.hidden) load(p, f); else p.asked = null; }, got ? 20000 : 4000);
@@ -246,9 +246,12 @@ function outcomeLine(p, r) {
 async function begin(f, p, r) {
   if (p.busy || !f.remote_path) return;
   // Only what he switched: the rest is the level's, decided for each entry where the film is scanned.
-  const sent = p.picks, body = { remote_path: f.remote_path, plan: { groups: sent.kinds, tags: sent.singles, set: sent.set, rule: r.v.rule } };
-  if (p.again) body.tier = p.again;
+  // A level pressed a moment ago goes with it, though the page does not show its switches yet.
+  const sent = p.going ? there(p, r.groups) : p.picks, tier = waits(f) && (p.going || p.again);
+  const body = { remote_path: f.remote_path, plan: { groups: sent.kinds, tags: sent.singles, set: sent.set, rule: r.v.rule } };
+  if (tier) body.tier = tier;
   p.busy = true; p.refused = null; draw();
+  if (await p.posting) { p.busy = false; draw(); return; }
   const why = await act("/api/start", body);
   p.busy = false;
   p.refused = why && `It was not started: ${why.replace(/\.$/, "")}.`;
@@ -261,26 +264,41 @@ async function begin(f, p, r) {
 const waits = (f) => !!f.plan || phase(f) === "done";
 
 async function setLevel(f, p, tier) {
+  if (p.going === tier) return;
   p.refused = null;
   p.pickedAt = Date.now();
-  if (!waits(f)) {
-    p.again = null; p.picked = tier;
-    if (await press("The level was not changed", "/api/queue", { action: "tier", remote_path: f.remote_path, tier })) p.picked = null;
-    return;
+  // Until the engine has answered, the level pressed is only marked: it, its settings and the list move in one draw.
+  p.going = tier; p.late = []; draw();
+  const mine = waits(f);
+  if (!mine) {
+    p.again = null;
+    const posting = p.posting = press("The level was not changed", "/api/queue", { action: "tier", remote_path: f.remote_path, tier });
+    const why = await posting;
+    if (p.posting === posting) p.posting = null;
+    if (why) { if (p.going === tier) { p.going = null; draw(); } return; }
+    if (p.going !== tier) return;
   }
-  p.again = tier; draw();
   const got = await choices(f.remote_path, tier);
-  if (p.again !== tier) return;
-  if (!got || !got.matched) { p.again = null; p.refused = `The engine could not be asked where ${tier} starts the switches.`; draw(); return; }
+  if (p.going !== tier) return;
+  if (!got || !got.matched) { p.going = null; p.refused = `The engine could not be asked where ${tier} starts the switches.`; draw(); return; }
+  if (mine) { p.again = tier; p.unfolded = true; }
   p.view = { ...p.view, groups: got.groups, tier: got.tier };
-  p.picks = pick.leveled(p.picks);
-  p.unfolded = true;
+  arrive(p, got.groups);
   draw();
+}
+
+/// The switches at the level on its way: its own settings, then what he moved after he pressed it.
+const there = (p, groups) => p.late.reduce((x, make) => make(x, groups, p.going), pick.leveled(p.picks));
+function arrive(p, groups) {
+  p.picks = there(p, groups);
+  p.going = null; p.late = [];
 }
 
 /// The level it already stands on, pressed again: everything he switched goes back to that level's own (user-dictated
 /// 2026-12-29). Not in the moment he picked it: a finger's double tap comes as two single ones.
-function reset(p) {
+function reset(f, p, level) {
+  if (p.going && waits(f)) { p.going = null; p.late = []; draw(); return; }        // he stays where he is
+  if (p.going) return setLevel(f, p, level);                                       // the other one is the engine's already
   if (Date.now() - (p.pickedAt || 0) < 600) return;
   p.picks = pick.fromPlan(null); p.refused = null;
   draw();
@@ -294,7 +312,7 @@ function filters(f, p, r) {
     h("div", { class: "card-head" }, h("h2", null, "Filters"),
       h("span", null, (!r.editable ? `Started from ${(r.v && r.v.tier) || f.tier} · ` : "") + `${on.toLocaleString("en-US")} of ${all.toLocaleString("en-US")} on`),
       r.ph !== "ready" && button(r.filtersOpen ? "Hide" : "Show", () => { p.unfolded = !r.filtersOpen; draw(); }, { cls: "quiet", glyph: r.filtersOpen ? "up" : "down" })),
-    r.editable && h("div", { class: "level" }, h("span", null, "Starting from"), choice("Starting from", LEVELS.map((l) => [l, l]), r.level, (l) => setLevel(f, p, l), null, () => reset(p))),
+    r.editable && h("div", { class: "level" }, h("span", null, "Starting from"), choice("Starting from", LEVELS.map((l) => [l, l]), r.level, (l) => setLevel(f, p, l), null, () => reset(f, p, r.level), p.going)),
     moves(p, r),
     r.filtersOpen && h("div", { class: "shelves" }, SHELVES.map((name) => {
       const rows = r.groups.filter((g) => (g.section || "") === name);
@@ -306,17 +324,17 @@ function filters(f, p, r) {
 /// and movable alone.
 function moves(p, r) {
   if (!r.moves.length) return null;
-  const now = pick.wording(r.picks, r.base), move = (make) => { p.picks = make(p.picks); p.picked = null; draw(); };
+  const now = pick.wording(r.picks, r.base), move = (make) => { p.picks = make(p.picks, r.groups, r.base); if (p.going) p.late.push(make); draw(); };
   const row = (key, name, says, on, control, cls) => h("div", { class: "kind" + (on ? " on" : "") + (cls ? " " + cls : ""), key }, h("div", { class: "kind-row" },
     h("div", { class: "opens" }, h("span", null, h("b", null, name), h("span", null, says))), control));
   const one = (s) => row(s.key, s.name.replace("'", "’"), (s.is === "part" ? `${s.on} of ${s.all} on. ` : "") + (s.key === "silly" ? sillySays(s.is) : SETTING_SAYS[s.key] || ""), s.is,
-    r.editable ? toggleMany(s.is, s.name, (on) => move((x) => pick.moveSetting(x, r.groups, s, on, r.base)))
+    r.editable ? toggleMany(s.is, s.name, (on) => move((x, groups, level) => pick.moveSetting(x, groups, s, on, level)))
       : h("span", { class: "fixed" }, s.is === "part" ? `${s.on} on` : s.is ? "on" : "off"));
   const [, called, example] = WORDINGS.find(([l]) => l === now) || WORDINGS[1];
   return [h("div", { class: "moves", key: "moves" }, r.moves.filter((s) => s.key !== "silly").map(one), h("p", null, EVERY_LEVEL)),
     h("div", { class: "moves", key: "how" }, h("h3", null, "How it is told"), r.moves.filter((s) => s.key === "silly").map(one),
       row("wording", "Wording", settings().ai_summaries ?? true ? `A black screen says: ${example}` : "How plainly a black screen says what it covers.", true,
-        r.editable ? choice("Wording", WORDINGS.map(([l, name]) => [l, name]), now, (l) => move((x) => pick.setWording(x, l, r.base)))
+        r.editable ? choice("Wording", WORDINGS.map(([l, name]) => [l, name]), now, (l) => move((x, _groups, level) => pick.setWording(x, l, level)))
           : h("span", { class: "fixed" }, called.toLowerCase()), "wording"))];
 }
 
