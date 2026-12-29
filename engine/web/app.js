@@ -3,7 +3,7 @@
 
 import { h, morph, icon, button } from "./dom.js";
 import { store, start, onDraw, draw, films, isArmed, isRunning, activate, linkLine, protectionOff, visionaryPaused, auto } from "./store.js";
-import { here, link, follow, settle, back, SITE } from "./places.js";
+import { here, link, follow, settle, steady, back, SITE } from "./places.js";
 import { filmKey } from "./words.js";
 import { filmList, filmPage, filmsPage, unsaved } from "./films.js";
 import { browsePage, listPage, searchPage, titlePage, vidangelPage, settleRows, settleMore, THEIRS } from "./titles.js";
@@ -69,12 +69,13 @@ function paint() {
   const at = here(), b = BACK[at.name], came = at.name !== shown;
   shown = at.name;
   if (["browse", "search", "list"].includes(at.name)) from = rootOf(at.name);
-  morph(document.getElementById("app"), h("div", { id: "app" }, header(),
+  steady(() => { morph(document.getElementById("app"), h("div", { id: "app" }, header(),
     h("div", { class: "frame" }, wide.matches && side(at),
       h("main", { key: at.name + (at.q.path || at.q.slug || "") },
         b && !(wide.matches && at.name === "film") && h("button", { type: "button", class: "back", key: "back", onclick: () => back(b[0]) }, icon("left"), b[1]), page(at))),
     !wide.matches && tabs(at), dialog()));
-  settlePanel(); settleRows(); settleMore(); settle();
+  settlePanel(); settleRows(); settleMore(); });
+  settle();
   if (came && at.name === "search" && keys.matches) document.querySelector(".ask input").focus({ preventScroll: true });
 }
 

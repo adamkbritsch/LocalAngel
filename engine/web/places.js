@@ -46,10 +46,26 @@ export function settle() {
   if (want === 0 || document.documentElement.scrollHeight - innerHeight >= want) { scrollTo(0, want); want = null; }
 }
 
+let touched = null;
+const fixed = (el) => { for (let x = el; x && x !== document.body; x = x.parentElement) if (["fixed", "sticky"].includes(getComputedStyle(x).position)) return true; return false; };
+/// A draw under which what he looks at stays where it is, though something above it comes or goes: what he pressed last
+/// while it is in sight, else the middle of the screen. Every browser but Safari does this by itself (seen 2026-12-29
+/// on an iPhone: a line in the head went away at the first switch, and the list jumped up under the finger).
+export function steady(patch) {
+  if (want != null || scrollY <= 0 || CSS.supports("overflow-anchor", "auto")) return patch();
+  const seen = (el) => { const b = el.getBoundingClientRect(); return b.height > 0 && b.bottom > 0 && b.top < innerHeight; };
+  const el = touched && touched.isConnected && seen(touched) && !fixed(touched) ? touched : document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  const was = el && el.getBoundingClientRect().top;
+  patch();
+  const by = el && el.isConnected ? el.getBoundingClientRect().top - was : 0;
+  if (Math.abs(by) >= 1) scrollBy({ top: by, behavior: "instant" });
+}
+
 export function follow(changed) {
   history.scrollRestoration = "manual";
   arrive();
   addEventListener("hashchange", () => { arrive(); changed(); });
   addEventListener("scroll", () => { if (want == null) scrolls.set(step, scrollY); }, { passive: true });
+  addEventListener("pointerdown", (e) => { touched = e.target; }, { passive: true, capture: true });
   for (const e of ["wheel", "touchmove"]) addEventListener(e, () => { want = null; }, { passive: true });
 }
