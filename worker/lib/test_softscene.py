@@ -162,6 +162,53 @@ class ShotTests(unittest.TestCase):
         self.assertTrue(np.array_equal(again, self.new))
 
 
+class RoomTests(unittest.TestCase):
+    """FOUND in Pulp Fiction at G, 1:52:45: 1.5 s after a soft shot in which every speaker but the centre was dead.
+    The splitter gives the room to whichever part it likes, or to none, and it went with the shot."""
+
+    def without_room(self, film, where):
+        """Its splitter, with the room of the back speakers in no part from `where` seconds on."""
+        def parts(x, rate, full):
+            got = film.parts(x, rate, full)
+            got["effects"][4:, int(where * SR):] = 0.0
+            return got
+        return parts
+
+    def new(self, film, parts):
+        return softscene.make(film.x, SR, NAMES, SCENE, parts, hear, soft_sounds())
+
+    def test_a_room_the_splitter_kept_for_itself_goes_on_under_a_shot(self):
+        f = Film(shots=[6.0], talk=[(5, 12)])
+        new, holes, info = self.new(f, self.without_room(f, 0))
+        self.assertEqual((holes, info["hits"]), ([], 1))
+        room = db(f.effects[4])
+        for a in np.arange(6.2, 6.4, 0.05):
+            self.assertAlmostEqual(db(new[4, int(a * SR):int((a + 0.05) * SR)]), room, delta=5)
+        self.assertLess(strength(new[2], 5000, int(6 * SR), int(6.4 * SR)), 0.0008)
+        a, b = int(7.5 * SR), int(10.5 * SR)
+        self.assertTrue(np.array_equal(new[:, a:b], f.x[:, a:b]), "nothing is added where nothing went")
+
+    def test_a_scream_does_not_take_the_room_with_it(self):
+        f = Film(screams=[(7.0, 9.0)])
+        new, _holes, info = self.new(f, self.without_room(f, 0))
+        self.assertEqual(info["cries"] > 0, True)
+        self.assertLess(strength(new[2], 1900, int(7.2 * SR), int(8.8 * SR)), 0.001)
+        self.assertAlmostEqual(db(new[4, int(7.5 * SR):int(8.5 * SR)]), db(f.effects[4]), delta=4)
+
+    def test_a_room_that_is_there_is_not_made_louder(self):
+        f = Film(shots=[6.0], talk=[(5, 12)])
+        new, _holes, _info = self.new(f, f.parts)
+        self.assertLess(db(new[4, int(6.2 * SR):int(6.4 * SR)]), db(f.effects[4]) + 1.5)
+
+    def test_the_time_of_a_muted_word_is_never_measured(self):
+        """The word is silence by then: measured with the rest, the room would come out as nothing."""
+        f = Film(shots=[6.0])
+        f.mute(int(3.0 * SR), int(5.9 * SR))
+        f.mute(int(6.6 * SR), int(9.0 * SR))
+        new, _holes, _info = self.new(f, self.without_room(f, 0))
+        self.assertAlmostEqual(db(new[4, int(6.2 * SR):int(6.4 * SR)]), db(f.effects[4]), delta=5)
+
+
 class VoiceTests(unittest.TestCase):
     def test_a_scream_goes_and_the_talk_beside_it_stays(self):
         f = Film(talk=[(10, 13)], screams=[(6, 7)])

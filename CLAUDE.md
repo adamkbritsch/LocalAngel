@@ -1406,7 +1406,9 @@ voices for those characters". `voices.py` makes them; `pass2.sound_track(voices=
   or failed one costs quality and never silence (`track` asks again for room tone alone). What
   the gate refuses is made softer once (`soften`: its own colour, steady, nothing over 6 kHz)
   before it goes back to silence, and a line said in it is said over the softer sound again. A mute
-  with a line in it and a quarter of a second of nothing beside the line counts as silent. A track at another rate is brought to 48 kHz first.
+  with a line in it and a quarter of a second of nothing beside the line counts as silent. In a very
+  violent scene the room goes on in every speaker where a hit or a cry was taken out: the splitter
+  gives it to any of its parts, or to none (`softscene._room_gone`). A track at another rate is brought to 48 kHz first.
 - A line is added to the centre speaker over whatever is there, silence, a word's fill or the
   scene's new sound, and the gate holds the edition to the sum. It is said only where the film's
   own sound is off, or where the film's own line was taken out for it (`"replaces"`, a shouted

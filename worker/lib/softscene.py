@@ -13,7 +13,8 @@ HOW, and why the listener is asked at every step:
      violent is HEARD in it (CED, AudioSet's 527 names, the model scenebed.py listens with);
   2. a hit is a jump in the effects' level that the listener calls violent. From where it
      starts to where the room is back, the effects are taken out and their own quiet texture
-     from either side goes on (fillcore), under the music and the talk of that moment;
+     from either side goes on (fillcore), under the music and the talk of that moment. What of
+     the film's room is then missing, in any speaker, is put back as steady noise (_room_gone);
   3. a cry with no words in it goes. A line that is shouted is turned down, and named in the
      answer: a calm voice may be made for it (voices);
   4. what is left of the FILM is listened to as it will play. Where something violent is still
@@ -40,6 +41,7 @@ import os
 import numpy as np
 
 import fillcore
+import roomtone
 import scenebed
 
 # AudioSet class ids, from ced-base's own config.json (id2label). NEVER: may not be heard in
@@ -364,9 +366,34 @@ def _mixed(x, rate, got, gone, shouted, words, full, bass, seed, key):
     w = _ramp(n, changed, rate)
     new = np.array(x, dtype=np.float64)
     new[full] = x[full] * (1.0 - w) + ((speech + under) * down)[full] * w
+    new[full] += (_room_gone(x, new, full, changed, words, rate, seed + 3, key) * w)[full]
     if bass:
         new[bass] = x[bass] * (1.0 - _ramp(n, scenebed.merged(gone["effects"] + list(shouted)), rate))
     return new
+
+
+def _room_gone(x, new, full, changed, words, rate, seed, key):
+    """PURE. [C, T]: steady noise for what of the film's room is missing from `new` in these spans,
+    pitch by pitch and moment by moment, up to ROOM_DB under the least the film (`x`) has beside
+    them; outside them if there is enough, never in a muted word, and no wave of the film in it.
+    The splitter gives the room to whichever part it likes, or to none, and it goes with that part."""
+    out, norm, n, h = np.zeros(x.shape), np.full(x.shape[1], 1e-9), fillcore.N, fillcore.H
+    win, noise = fillcore.WIN, [np.random.default_rng([int(seed) & 0xFFFFFFFF, int(key), c, 13]).standard_normal(x.shape[1])
+                                for c in range(len(x))]
+    for a, b in changed:
+        room = roomtone.beside(x.T, a, b, scenebed.merged(list(changed) + list(words)), rate) \
+            or roomtone.beside(x.T, a, b, words, rate)
+        if room is None:
+            continue
+        before, after = [np.log(np.maximum(r * 10.0 ** (scenebed.ROOM_DB / 10.0), fillcore.FLOOR)) for r in room]
+        for s in range(max(0, a - n + h), min(b, x.shape[1] - n + 1), h):
+            u = min(1.0, max(0.0, (s + n // 2 - a) / float(b - a)))
+            norm[s:s + n] += win ** 2
+            for c in full:
+                p = np.exp((1.0 - u) * before[c] + u * after[c]) - np.abs(np.fft.rfft(new[c, s:s + n] * win)) ** 2
+                g = np.sqrt(np.maximum(0.0, p) / fillcore.WSUM)
+                out[c, s:s + n] += np.fft.irfft(np.fft.rfft(noise[c][s:s + n] * win) * g, n) * win
+    return out / np.maximum(norm, 1e-9)
 
 
 def _roomed(new, spans, words, rate, seed, key):

@@ -88,7 +88,8 @@ import worker
 # 9: what is left over after a scene's last whole second goes by its last window, and what is
 #    heard only once a leftover is out is acted on (2026-12-29).
 # 10: a mute whose sound the gate refuses is made softer round a line said in it too, instead of
-#    dead silence before and after the line (2026-12-29).
+#    dead silence before and after the line; and where a hit or a cry is taken out of a very violent
+#    scene the film's room goes on in every speaker (2026-12-29).
 FILL_REV = 10
 
 MODEL_DIR = os.path.expanduser("~/discretion/worker/separator")
