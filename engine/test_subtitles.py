@@ -303,6 +303,11 @@ class RefineTests(unittest.TestCase):
                         [[W("hell", 1040, 1046)], [W("hell", 1040, 1046)], []]):
             self.assertFalse(self._short(line, answers)[0]["refined"], answers)
 
+    def test_one_on_no_time_at_all_still_says_where(self):
+        """Pulp Fiction 1:56:08: 0.06 s long in one cut and 0.8 s in another, at the same mark."""
+        h = self._short(cue(1000, 1200, "Oh hell no"), [[W("hell", 1064, 1070)], [dict(W("hell", 1062, 1142), mark_cs=1082)], []])[0]
+        self.assertEqual((h["refined"], h["start_cs"], h["end_cs"]), (True, 1062.0, 1142.0))
+
     def test_nor_do_they_outside_where_the_word_can_be(self):
         line, far = cue(1000, 1200, "Oh hell no"), [W("hell", 1300, 1340)]
         self.assertFalse(self._short(line, [far, far, far])[0]["refined"])
@@ -322,13 +327,35 @@ class RefineTests(unittest.TestCase):
         Drive 0:50:03. Its mark stayed the same to 0.19 s in 98 of 100."""
         def said(s, mark):
             return dict(W("hell", s, mark + 10), mark_cs=mark)
-        hit = {"base": "hell", "start_cs": 1100.0, "within": [950, 1250], "cue": cue(1000, 1300, "Hell. Oh hell.")}
+        hit = {"base": "hell", "text": "hell", "start_cs": 1100.0, "within": [950, 1250],
+               "cue": cue(1000, 1240, "Hell. Oh hell.")}
         at = st._agreed(hit, [[said(1000, 1150)], [said(1110, 1155)], []], LX, [])
         self.assertEqual(at[:2], (1000.0, 1165.0), "the same word, begun early by one of them")
-        self.assertIsNone(st._agreed(hit, [[said(1000, 1150)]] * 3, LX, [1158.0]), "heard before")
-        self.assertIsNotNone(st._agreed(hit, [[said(1000, 1150)]] * 3, LX, [1010.0]), "another one")
+        self.assertIsNone(st._agreed(hit, [[said(1000, 1150)]] * 3, LX, [said(1090, 1158)]), "heard before")
+        self.assertIsNotNone(st._agreed(hit, [[said(1000, 1150)]] * 3, LX, [said(990, 1010)]), "another one")
         self.assertIsNone(st._agreed(hit, [[said(1200, 1260)]] * 3, LX, []), "behind the range")
         self.assertIsNone(st._agreed(hit, [[said(900, 940)]] * 3, LX, []), "before it")
+
+    def test_a_misheard_neighbour_does_not_keep_a_word_out_of_its_own_line(self):
+        """Pulp Fiction 1:55:42, 1:56:08: the range ended at the next word the transcript has, which was
+        "God" heard as "I", and "man" at the wrong time. All of "damn" was audible."""
+        words = [dict(W("I", 1010, 1030), mark_cs=1020)]
+        there, line = dict(W("hell", 1025, 1050), mark_cs=1045), cue(1000, 1200, "Hell. I said no")
+        h = self._short(line, [[there], [there], []], words)[0]
+        self.assertLess(h["within"][1], 1045)
+        self.assertEqual((h["refined"], h["start_cs"], h["end_cs"]), (True, 1025.0, 1050.0))
+        inside = dict(W("hell", 980, 1002), mark_cs=998)
+        h = self._short(line, [[inside, there], [inside, there], [there]], words)[0]
+        self.assertEqual(h["start_cs"], 980.0, "a place between its neighbours goes first")
+
+    def test_one_word_heard_as_two_is_that_word(self):
+        god, damn = dict(W("God", 1010, 1024), mark_cs=1022), dict(W("damn", 1024, 1050), mark_cs=1048)
+        h = [x for x in self._short(cue(1000, 1200, "Goddamn it."), [[god, damn], [god, damn], []])
+             if x["text"].lower().startswith("goddamn")][0]
+        self.assertEqual((h["refined"], h["start_cs"], h["end_cs"]), (True, 1010.0, 1050.0))
+        # The transcript's own two are not a second one.
+        hit = {"base": "goddamn", "text": "Goddamn", "start_cs": 1010.0, "within": [950, 1250], "cue": cue(1000, 1200, "x")}
+        self.assertIsNone(st._agreed(hit, [[god, damn]] * 3, LX, [god, damn]))
 
     def test_a_word_already_placed_is_not_asked_about(self):
         hits = st.cross_reference([], [cue(1000, 1200, "Oh hell no")], LX, lexicon, "G")["read_only"]

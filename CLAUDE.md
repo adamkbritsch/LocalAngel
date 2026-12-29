@@ -1545,9 +1545,11 @@ the row's `within`). Until 2026-12-28 it got half a second at a GUESS, and Pulp 
   Pulp Fiction's were never tried). Found there, it is a word's mute like any other.
 - **Then in short cuts** (`subtitles.SHORT_CUTS`, `asr.hear_cuts`, 2026-12-29), 1 to 2 s round the line and
   no line told: in a cut of 14 to 28 s whisper passes over a word it hears in one of a few seconds. Two
-  of three must agree on whisper's MARK (a START takes in the pause before it), inside the range, where
-  the same word was not heard already. MEASURED on two films: of 18 words the told line had placed, 16 at
-  the same place; of 26 nobody could place, 6. A minute for Pulp Fiction's 24 lines.
+  of three must agree on whisper's MARK (a START takes in the pause before it), where the same word was
+  not heard already: inside the range, else while the line is shown, since the range ends at the
+  transcript's next word and that can be misheard ("Goddamn it. I said" heard as "I said", 1:55:42).
+  MEASURED on two films: of 18 words the told line had placed, 17 at the same place; of 26 nobody could
+  place, 8. A minute for Pulp Fiction's 24 lines.
 - "Goddamn" heard as "God damn" IS heard (`subtitles._joined`), and the other way round.
 - Left like that after all this: 20 words on Pulp Fiction (39 s) and 2 on Drive (5 s).
 - Told the line, whisper writes its word whether it hears it or not. One shorter than `WORD_LEAST_CS`

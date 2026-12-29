@@ -476,29 +476,45 @@ def _mark(w):
     return float(w["end_cs"] if w.get("mark_cs") is None else w["mark_cs"])
 
 
+def _said_in(h, words, lx):
+    """PURE. [(mark, start_cs, end_cs, prob)] of the hit's word in `words`, written as one or as two."""
+    def letters(w):
+        return "".join(c for c in str(w.get("text") or "").lower() if c.isalnum())
+    words, whole, out = list(words or []), letters(h), []
+    for i, w in enumerate(words):
+        if (lx.match_any(w.get("text")) or (None, None, None))[2] == h["base"]:
+            out.append((_mark(w), float(w["start_cs"]), float(w["end_cs"]), float(w.get("prob") or 0.0)))
+        elif i and letters(words[i - 1]) and letters(w) and letters(words[i - 1]) + letters(w) == whole:
+            out.append((_mark(w), float(words[i - 1]["start_cs"]), float(w["end_cs"]), float(w.get("prob") or 0.0)))
+    return out
+
+
 def _agreed(h, heard, lx, taken):
-    """PURE. (start_cs, end_cs, prob, mark_cs): where at least SHORT_AGREE of the cuts in `heard` have this
-    word, inside its range and not at a mark of `taken` (the same word heard before), or None. The most
-    cuts win, then the one nearest to its estimate; the edges are the widest of those that agree. Places
-    are whisper's marks: behind a pause a word's START takes in the pause, 1 s of it at Drive 0:50:03."""
-    lo, hi = h.get("within") or (float(h["cue"]["start_cs"]) - LINE_EDGE_CS, float(h["cue"]["end_cs"]) + LINE_EDGE_CS)
-    found = sorted((_mark(w), float(w["start_cs"]), float(w["end_cs"]), float(w.get("prob") or 0.0), n)
-                   for n, words in enumerate(heard) for w in words or []
-                   if (lx.match_any(w.get("text")) or (None, None, None))[2] == h["base"]
-                   and lo < _mark(w) <= hi
-                   and WORD_LEAST_CS <= float(w["end_cs"]) - float(w["start_cs"]) <= ANCHOR_MAX_CS)
-    spots = []
+    """PURE. (start_cs, end_cs, prob): where at least SHORT_AGREE of the cuts in `heard` have this word, and
+    `taken` (words heard before) has not, or None. A place in the hit's range goes first, then one while
+    its line is shown: the range ends at the transcript's next word, which can be misheard (Pulp Fiction
+    1:55:42). Then the most cuts win, then the one nearest to its estimate; the edges are the widest of
+    those that agree. Places are whisper's marks: behind a pause a word's START takes in the pause, 1 s
+    of it at Drive 0:50:03."""
+    line = float(h["cue"]["start_cs"]), float(h["cue"]["end_cs"])
+    lo, hi = h.get("within") or (line[0] - LINE_EDGE_CS, line[1] + LINE_EDGE_CS)
+    found = sorted(r + (n,) for n, words in enumerate(heard) for r in _said_in(h, words, lx)
+                   if (lo < r[0] <= hi or line[0] < r[0] <= line[1])
+                   and r[2] - r[1] <= ANCHOR_MAX_CS)
+    spots, before = [], [r[0] for r in _said_in(h, taken, lx)]
     for row in found:
         if spots and row[0] - spots[-1][-1][0] < SAME_SPOT_CS:
             spots[-1].append(row)
         else:
             spots.append([row])
     spots = [s for s in spots if len(set(r[4] for r in s)) >= SHORT_AGREE
-             and not any(s[0][0] - TAKEN_CS < t < s[-1][0] + TAKEN_CS for t in taken)]
+             and max(r[2] for r in s) - min(r[1] for r in s) >= WORD_LEAST_CS
+             and not any(s[0][0] - TAKEN_CS < t < s[-1][0] + TAKEN_CS for t in before)]
     if not spots:
         return None
-    best = min(spots, key=lambda s: (-len(set(r[4] for r in s)), abs(s[0][0] - float(h["start_cs"]))))
-    return min(r[1] for r in best), max(r[2] for r in best), max(r[3] for r in best), best[0][0]
+    best = min(spots, key=lambda s: (not lo < s[0][0] <= hi, -len(set(r[4] for r in s)),
+                                     abs(s[0][0] - float(h["start_cs"]))))
+    return min(r[1] for r in best), max(r[2] for r in best), max(r[3] for r in best)
 
 
 def _refine_in_short_cuts(read_only, lx, hear_cuts, words):
@@ -512,20 +528,14 @@ def _refine_in_short_cuts(read_only, lx, hear_cuts, words):
         return
     k = len(SHORT_CUTS)
     by_line = {line: got[k * n:k * (n + 1)] for n, line in enumerate(lines)}
-    taken = {}
-    for w in words or []:
-        base = (lx.match_any(w.get("text")) or (None, None, None))[2]
-        if base is not None:
-            taken.setdefault(base, []).append(_mark(w))
-    for h in read_only:
-        if h.get("refined"):
-            taken.setdefault(h["base"], []).append(_mark(h))
     for h in left:
-        at = _agreed(h, by_line[(h["cue"]["start_cs"], h["cue"]["end_cs"])], lx, taken.get(h["base"], ()))
+        a, b = h["cue"]["start_cs"], h["cue"]["end_cs"]
+        near = [w for w in list(words or []) if a - ANCHOR_MAX_CS < w["end_cs"] and w["start_cs"] < b + ANCHOR_MAX_CS]
+        placed = [x for x in read_only if x.get("refined") and x["base"] == h["base"]]
+        at = _agreed(h, by_line[(a, b)], lx, near + placed)
         if at is not None:
             h["start_cs"], h["end_cs"], h["prob"] = round(at[0], 1), round(at[1], 1), at[2]
             h["how"], h["refined"], h["reheard"] = "heard in short cuts round its line", True, True
-            taken.setdefault(h["base"], []).append(at[3])
 
 
 def refine(read_only, wav, work_prefix, lx, transcribe, abort=None, limit=REFINE_MAX, on_progress=None,
