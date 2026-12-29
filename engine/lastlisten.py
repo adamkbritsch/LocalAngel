@@ -8,7 +8,8 @@ cut at other places than the first time so that one mishearing is not repeated (
 
     judge(...)  -> the words to mute, as cards for the film's map, and the made voices that sound
                    like a listed word
-    verdict(..) -> "clean", "again" (make the sound again and hear `places` once more) or "stop"
+    verdict(..) -> "clean", "again" (make the sound again and hear `places` once more) or "stop",
+                   for a place that goes on saying its word after two tries
 
 Only what the edition's own level mutes counts, as plan.py decides it. Any such word is muted, sound or
 unsure alike: a harmless word muted is the cheap mistake. ONE THING IS NOT A WORD: whisper writes from
@@ -40,7 +41,8 @@ import timing
 import wordplace
 
 SOURCE = "last listen"
-ROUNDS = 2                  # the sound is made again this many times at most
+ROUNDS = 2                  # one place gets this many tries (verdict)
+LAST_ROUND = 6              # and new places do not go on turning up for ever
 NEAR_CS = 120               # whisper is this far out about when a word is said
 CORE_CS = 60                # a word it draws out ends where it says, and began at most this long before
 AUDIBLE_CS = 3              # less of a word than this is the rounding to whole frames
@@ -176,9 +178,11 @@ def judge(heard, mutes, made, known, moments, rate, lx, tier, plan=None, round=1
             continue
         else:
             find = w
-        out["mute"] += _cards(row, find, known, cues, lx, rate, round, shots)
+        still = any(k.get("muted") and _base(row, lx) in _bases(k["text"], lx)
+                    and _apart(_core(k), _core(find)) <= NEAR_CS for k in known)
+        out["mute"] += _cards(row, find, known, cues, lx, rate, round, shots, still)
         lo, hi = asr.mute_span_cs(find)
-        out["known"].append(dict(find, start_cs=lo, end_cs=hi, placed=True))
+        out["known"].append(dict(find, start_cs=lo, end_cs=hi, placed=True, muted=int(round)))
     return out
 
 
@@ -203,11 +207,11 @@ def _muted(row, plan, lx, tier):
     return card.get("decision") == "mute"
 
 
-def _cards(row, word, known, cues, lx, rate, turn, shots):
+def _cards(row, word, known, cues, lx, rate, turn, shots, still):
     """PURE. The card a find goes into the film's map as, in the shape every other word has.
     `last_listen` says when it was heard, what the first pass wrote there, and whether that was
     another word and the caption has no listed one either ("yet", heard as "shit"): such a mute is
-    right, but a clean word in it is not."""
+    right, but a clean word in it is not. `still`: a round before muted the word at this place."""
     at = _core(row[1])
     first = [k["text"] for k in known if _apart(_core(k), at) < 0]
     read = " ".join(str(c.get("text")) for c in cues or [] if isinstance(c, dict)
@@ -221,7 +225,7 @@ def _cards(row, word, known, cues, lx, rate, turn, shots):
         m = segmap.shape_moment(None, m)
         m.update(decision="mute", decision_source=SOURCE,
                  last_listen={"round": int(turn), "at": round(float(row[1]["start_cs"]) / 100.0, 2),
-                              "first": " ".join(first), "doubtful": doubtful})
+                              "first": " ".join(first), "doubtful": doubtful, "still": bool(still)})
         out.append(m)
     return out
 
@@ -238,17 +242,22 @@ def places(answer, cuts, rate):
 
 
 def verdict(answer):
-    """PURE. ("clean", ""), ("again", "") or ("stop", why): what is still heard after the sound was
-    made again ROUNDS times stops the film, and the sentence says what and where."""
-    said = ["%s at %s" % (_shown(m.get("text")), muteqc.clock(m["last_listen"]["at"])) for m in answer["mute"]]
+    """PURE. ("clean", ""), ("again", "") or ("stop", why). A place that says its word after ROUNDS tries
+    of muting it stops the film, and the sentence says what and where. A word found for the first time in
+    a later round is muted like any other and its place heard once more: one more hearing finds one now
+    and then that the ones before missed, and that is no reason to throw a night's work away. A voice that
+    is refused by then is left out (judge's "drop")."""
+    turn = int(answer["round"])
+    mute = sorted(answer["mute"], key=lambda m: not m["last_listen"].get("still"))
+    said = ["%s at %s" % (_shown(m.get("text")), muteqc.clock(m["last_listen"]["at"])) for m in mute]
     said += ["%s at %s in a made voice" % (_shown(v["heard"]), muteqc.clock(v["at"])) for v in answer["again"]]
     if not said:
         return "clean", ""
-    if answer["round"] <= ROUNDS:
+    if turn <= ROUNDS or (turn < LAST_ROUND and not any(m["last_listen"].get("still") for m in mute)):
         return "again", ""
     more = " and %d more" % (len(said) - 3) if len(said) > 3 else ""
     return "stop", ("the finished sound was made again %d times and still says %s%s"
-                    % (ROUNDS, ", ".join(said[:3]), more))
+                    % (turn - 1, ", ".join(said[:3]), more))
 
 
 def _shown(text):

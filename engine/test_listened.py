@@ -151,7 +151,7 @@ class RoundsTests(unittest.TestCase):
         self.assertEqual((len(self.cards()), len(self.asked)), (1, 1))
 
     def test_a_word_still_heard_after_two_more_tries_stops_the_film_and_says_where(self):
-        self.answers = [[word("damn", 1000, 1040)], [word("damn", 2000, 2040)], [word("damn", 2400, 2440)]]
+        self.answers = [[word("damn", 1000, 1040)], [word("damn", 2380, 2420)], [word("damn", 2400, 2440)]]
         got = []
         for n in range(3):
             self.write(b"%d" % n * (60 * SECOND))
@@ -164,6 +164,16 @@ class RoundsTests(unittest.TestCase):
         self.answers = [[]]
         self.assertEqual(self.step()[0], "clean")
         self.assertIsNone(self.asked[3]["only"])
+
+    def test_a_word_first_heard_in_the_third_round_is_muted_and_its_place_heard_once_more(self):
+        """Another place each time: a night's work was thrown away for a word nobody had tried to mute."""
+        self.answers = [[word("damn", 1000, 1040)], [word("damn", 2000, 2040)], [word("damn", 2400, 2440)], []]
+        got = []
+        for n in range(4):
+            self.write(b"%d" % n * (60 * SECOND))
+            got.append(self.step()[0])
+        self.assertEqual(got, ["again", "again", "again", "clean"])
+        self.assertEqual(len(self.cards()), 3)
 
     def test_a_sound_that_did_not_change_stops_instead_of_going_round_for_ever(self):
         self.answers = [[word("damn", 1000, 1040)]]

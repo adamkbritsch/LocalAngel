@@ -100,7 +100,7 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual((card["category"], card["sources"], card["decision"], card["decision_source"]),
                          ("language", ["last listen"], "mute", "last listen"))
         # The first listen wrote another word there, so nobody knows that this one is said.
-        self.assertEqual(card["last_listen"], {"round": 1, "at": 10.2, "first": "flicking", "doubtful": True})
+        self.assertEqual(card["last_listen"], {"round": 1, "at": 10.2, "first": "flicking", "doubtful": True, "still": False})
         self.assertIn("peak_frame", card)
 
     def test_the_loose_time_of_a_silent_word_is_no_proof_that_it_is_silent(self):
@@ -169,8 +169,17 @@ class RoundTests(unittest.TestCase):
         self.assertEqual(lastlisten.verdict(clean), ("clean", ""))
         self.assertEqual(lastlisten.verdict(found)[0], "again")
         self.assertEqual(lastlisten.verdict(dict(found, round=2))[0], "again")
-        what, why = lastlisten.verdict(dict(found, round=3))
+        # Found for the first time in the third hearing: muted, and that place heard once more.
+        self.assertEqual(lastlisten.verdict(dict(found, round=3))[0], "again")
+        voice = dict(clean, again=[{"heard": "fuck", "at": 9.0, "drop": True}])
+        self.assertEqual(lastlisten.verdict(dict(voice, round=3))[0], "again")      # that voice is left out
+        still = dict(found, mute=[dict(found["mute"][0], last_listen={"at": 1893.2, "still": True})])
+        self.assertEqual(lastlisten.verdict(dict(still, round=2))[0], "again")
+        for never_ends in (found, voice):
+            self.assertEqual(lastlisten.verdict(dict(never_ends, round=lastlisten.LAST_ROUND))[0], "stop")
+        what, why = lastlisten.verdict(dict(still, round=3))
         self.assertEqual(what, "stop")
+        self.assertIn("made again 2 times", why)
         self.assertIn("0:31:33", why)
         self.assertIn("p***y", why)
         self.assertNotIn("pussy", why)
@@ -183,6 +192,26 @@ class RoundTests(unittest.TestCase):
         mutes = [(m["start_frame"] / r, m["end_frame"] / r) for m in one["mute"]]
         two = lastlisten.judge([word("fuck", 9.9, 10.5)], mutes, [], one["known"], one["mute"], RATE, LX, "PG", round=2)
         self.assertEqual((two["mute"], two["inside"], two["round"]), ([], 1, 2))
+
+    def test_a_place_that_goes_on_saying_it_is_told_from_a_new_one(self):
+        """Only the first is a reason to stop a film: one more hearing finds a word now and then that the
+        ones before missed."""
+        def turn(heard, before, n):
+            return lastlisten.judge(heard, [], [], before["known"] if before else [], [], RATE, LX, "PG", round=n)
+
+        def still(answer):
+            return [m["last_listen"]["still"] for m in answer["mute"]]
+        one = turn([word("fuck", 10.0, 10.3)], None, 1)
+        self.assertEqual(still(one), [False])
+        two = turn([word("fucking", 10.4, 10.7)], one, 2)
+        self.assertEqual(still(two), [True])
+        self.assertEqual(still(turn([word("fuck", 14.0, 14.3)], one, 2)), [False])          # another place
+        self.assertEqual(still(turn([word("shit", 10.4, 10.7)], one, 2)), [False])          # another word
+        # A word the first pass knew was never one the last listen muted.
+        first = lastlisten.judge([word("fuck", 10.0, 10.3)], [], [], [placed("fuck", 10.0, 10.3)], [], RATE, LX, "PG")
+        self.assertEqual(still(first), [False])
+        self.assertEqual(lastlisten.verdict(turn([word("fuck", 14.0, 14.3)], two, 3))[0], "again")
+        self.assertEqual(lastlisten.verdict(turn([word("fuck", 10.0, 10.3)], two, 3))[0], "stop")
 
     def test_the_line_of_the_report(self):
         self.assertEqual(lastlisten.line([{"heard": 5, "inside": 5, "kept": 0, "mute": [], "again": [], "words": 14839}]),

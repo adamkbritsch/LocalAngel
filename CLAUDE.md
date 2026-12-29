@@ -1430,9 +1430,10 @@ Drive 1 -> 0. What is audible again, 59 s and 8 s, was read line by line: nothin
 asks whether the mutes are silent; this asks whether a listed word still stands BESIDE one, or in a made
 voice. `hear` runs the same recogniser over the finished track, cut at other places than the first time
 (`asr.cut_spans(apart=)`, 3 s off every first cut), and `judge` answers with cards for the map
-(`decision_source` "last listen") and with the made lines to say again. `verdict`: clean, again, or, after
-the sound was made again twice, stop with the word's time. Only the changed places are heard again. What
-lies under a line whisper looped over is heard again by itself, as in the first pass.
+(`decision_source` "last listen") and with the made lines to say again. `verdict`: clean, again, or stop with
+the word's time, for a place that still says its word after two tries. A word first heard in a later round
+is muted like any other and its place heard once more, at most `LAST_ROUND` rounds (until 2026-12-29 any
+word in the third stopped the film). Only the changed places are heard again. What lies under a line whisper looped over is heard again by itself, as in the first pass.
 - Any such word is muted, sound or unsure alike. The one thing that is not a word: whisper writes the
   swear word that would go into a silence. MEASURED on 58 listed words it wrote over both films' muted
   sound: every one that was really audible had 0.09 s or more of the film's own exact word (`placed`)
