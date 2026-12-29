@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """edges.py: where a black screen begins and ends. At 24 frames a second, so a frame is a second's 24th."""
-# PARTS 2
+# PARTS 3
+import json
 import os
 import re
 import shutil
@@ -10,10 +11,12 @@ import unittest
 from unittest import mock
 
 import captions
+import dialogue
 import edges
 import lineword
 import pass2
 import segmap
+import shotsound
 import test_seen
 import versions
 
@@ -47,7 +50,8 @@ class ScrapTests(unittest.TestCase):
 
     def test_it_ends_at_the_cut_where_the_shot_is_nearly_over(self):
         self.assertEqual(self.moved(600, 959), (600, 960))
-        self.assertEqual(self.moved(300, 445), (300, 480))
+        self.assertEqual(self.moved(600, 925), (600, 960))
+        self.assertEqual(self.moved(600, 924), (600, 924))
         self.assertEqual(self.moved(300, 444), (300, 444))
 
     def test_a_whole_shot_that_short_beside_it_is_not_shown(self):
@@ -78,6 +82,37 @@ class ScrapTests(unittest.TestCase):
         self.assertEqual(len(edges.scraps([m], fast, RATE)), 2)
         self.assertEqual((m["start_frame"], m["end_frame"]), (980, 1220))
 
+    def both(self, *lengths, **kw):
+        """How far an edge goes that has shots of these lengths behind it and then a long one: the end, and by mirror the start."""
+        cuts = [0]
+        for n in lengths:
+            cuts.append(cuts[-1] + n)
+        off, far = kw.get("off", 0), 3000
+        after = [[0, 1000 + cuts[0]]] + [[1000 + a, 1000 + b] for a, b in zip(cuts, cuts[1:])] + [[1000 + cuts[-1], far]]
+        end, start = scene("a", 500, 1000 - off), scene("a", far - 1000 + off, far - 500)
+        edges.scraps([end], after, RATE)
+        edges.scraps([start], [[far - b, far - a] for a, b in reversed(after)], RATE)
+        self.assertEqual(end["end_frame"] - 1000, far - 1000 - start["start_frame"], lengths)
+        return end["end_frame"] - 1000
+
+    def test_a_shot_under_half_a_second_behind_the_cut_goes_too(self):
+        """That is a flash and no shot (decision of 2026-12-29). A longer one stays."""
+        self.assertEqual(self.both(30, 11), 41)
+        self.assertEqual(self.both(30, 12), 30)
+        self.assertEqual(self.both(30, 7, 7, 7, 40), 51, "and so on while they are that short")
+        self.assertEqual(self.both(30, 7, 20, 7), 37, "never over a longer one")
+        self.assertEqual(self.both(40, 5), 0, "where the edge did not reach the cut nothing behind it is looked at")
+
+    def test_two_and_a_half_seconds_from_its_old_place_is_the_end_of_that(self):
+        self.assertEqual(self.both(30, 11, 11, 8, 8), 60)
+        self.assertEqual(self.both(30, 11, 11, 9, 8), 52)
+        self.assertEqual(self.both(30, 11, 11, 8, off=1), 52, "the old place counts, not the cut")
+        # At 23.976 it is 59.94 pictures, and there are only whole ones.
+        for far, now in ((60, 60), (61, 52)):
+            m = scene("a", 500, 1000)
+            edges.scraps([m], [[0, 1000], [1000, 1030], [1030, 1041], [1041, 1052], [1052, 1000 + far], [1000 + far, 3000]], "24000/1001")
+            self.assertEqual(m["end_frame"] - 1000, now)
+
     def test_an_edge_on_a_cut_between_two_long_shots_stays(self):
         self.assertEqual(self.moved(960, 1500), (960, 1500))
         self.assertEqual(self.said, [])
@@ -89,10 +124,10 @@ class ScrapTests(unittest.TestCase):
         self.assertEqual(self.moved(1500, 2400), (1500, 2400))
 
     def test_what_vidangel_marks_is_kept_beside_it(self):
-        self.moved(241, 450)
-        self.assertEqual(self.card["vidangel"]["marked"], [241, 450])
-        self.assertEqual(segmap.shape_moment("m1", self.card)["vidangel"]["marked"], [241, 450])
-        self.assertEqual([(r["edge"], r["was"], r["now"]) for r in self.said], [("start", 241, 240), ("end", 450, 480)])
+        self.moved(241, 930)
+        self.assertEqual(self.card["vidangel"]["marked"], [241, 930])
+        self.assertEqual(segmap.shape_moment("m1", self.card)["vidangel"]["marked"], [241, 930])
+        self.assertEqual([(r["edge"], r["was"], r["now"]) for r in self.said], [("start", 241, 240), ("end", 930, 960)])
         self.moved(300, 400)
         self.assertNotIn("marked", self.card["vidangel"])
 
@@ -105,6 +140,134 @@ class ScrapTests(unittest.TestCase):
         for some, shots, rate in ((None, SHOTS, RATE), ([None, {}], SHOTS, RATE), ([scene("a", 241, 300)], None, RATE),
                                   ([scene("a", 241, 300)], SHOTS, "x")):
             self.assertEqual(edges.scraps(some, shots, rate), [])
+
+
+class BeyondTests(unittest.TestCase):
+    """C: what was marked is still there in the same shot, right outside a black screen. Shots of 100 s, looks half a
+    second (12 frames) apart, twelve at most."""
+    SHOTS = [[0, 2400], [2400, 4800], [4800, 7200]]
+
+    def look(self, *moments, **kw):
+        """`there`: the frames somebody would say yes to. `none`: frames that get no answer."""
+        self.moments, self.asked, self.rounds = list(moments), [], 0
+        there, none = kw.get("there", ()), kw.get("none", ())
+
+        def ask(asks):
+            self.rounds += 1
+            self.asked += asks
+            if kw.get("why"):
+                return {}, kw["why"]
+            return dict((a, None if a[0] in none else kw.get("yes", "Yes.") if a[0] in there else "No.") for a in asks), ""
+        self.said = edges.beyond(self.moments, kw.get("shots", self.SHOTS), RATE, ask)
+        return [(m["start_frame"], m["end_frame"]) for m in self.moments]
+
+    def frames(self):
+        return sorted(f for f, _q in self.asked)
+
+    def test_nothing_is_there(self):
+        self.assertEqual(self.look(scene("a", 1000, 1200)), [(1000, 1200)])
+        self.assertEqual(self.frames(), [987, 999, 1200, 1212], "two no in a row end the look on a side")
+        self.assertNotIn("marked", self.moments[0]["vidangel"])
+
+    def test_the_black_goes_on_to_half_a_second_after_the_last_yes(self):
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(1200, 1240)), [(1000, 1248)])
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(960, 1000)), [(952, 1200)])
+        self.assertEqual([r["still"] for r in self.said["rows"]], [False])
+        self.assertEqual(self.moments[0]["vidangel"]["marked"], [1000, 1200])
+
+    def test_one_no_between_two_yes_is_a_blink(self):
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=(1200, 1224)), [(1000, 1236)])
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=(1200, 1236)), [(1000, 1212)])
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=(1212,)), [(1000, 1224)])
+
+    def test_six_seconds_and_no_further_and_the_report_counts_it(self):
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(0, 4800)), [(856, 1344)])
+        self.assertEqual(len(self.asked), 24)
+        self.assertEqual([(r["edge"], r["still"]) for r in self.said["rows"]], [("start", True), ("end", True)])
+
+    def test_never_past_a_cut(self):
+        self.assertEqual(self.look(scene("a", 2450, 4738), there=range(0, 7200)), [(2400, 4800)])
+        self.assertTrue(all(2400 <= f < 4800 for f in self.frames()), self.frames())
+        self.assertEqual([r["still"] for r in self.said["rows"]], [False, False], "the shot is over: nothing is left of it")
+
+    def test_an_edge_on_a_cut_is_not_looked_beyond(self):
+        self.assertEqual(self.look(scene("a", 2400, 4800), there=range(0, 7200)), [(2400, 4800)])
+        self.assertEqual(self.asked, [])
+        self.assertEqual(self.look(scene("a", 0, 7200), there=range(0, 7200)), [(0, 7200)])
+
+    def test_nor_is_one_with_a_scrap_of_the_shot_left(self):
+        """All of that is black without a question (scraps)."""
+        self.look(scene("a", 2435, 4765), there=range(0, 7200))
+        self.assertEqual(self.asked, [])
+        self.look(scene("a", 2436, 4764))
+        self.assertEqual(self.frames(), [2423, 2435, 4764, 4776])
+
+    def test_the_scrap_left_by_an_edge_that_went_on_goes_with_it(self):
+        """Where it is looked at comes first, the cut after it, and the slot of the list stays beside both."""
+        self.look(scene("a", 2600, 4700), there=(4700, 4712, 4724, 4736, 4748, 4760))
+        self.assertEqual(self.moments[0]["end_frame"], 4772)
+        edges.scraps(self.moments, self.SHOTS, RATE)
+        self.assertEqual(self.moments[0]["end_frame"], 4800)
+        self.assertEqual(self.moments[0]["vidangel"]["marked"], [2600, 4700])
+        self.look(scene("a", 1000, 4655), there=range(4655, 7200))
+        self.assertEqual([r["still"] for r in self.said["rows"]], [False], "a second is left of the shot, and scraps takes it")
+        self.look(scene("a", 1000, 4600), there=range(4600, 7200))
+        self.assertEqual([r["still"] for r in self.said["rows"]], [True])
+
+    def test_what_is_asked_goes_by_what_was_marked(self):
+        def asks(category, label):
+            self.look(scene("a", 1000, 1200, category=category, label=label))
+            return " ".join(sorted(set(q for _f, q in self.asked))).lower()
+        self.assertIn("blood", asks("violence", "Graphic Violence"))
+        self.assertNotIn("naked", asks("violence", "Graphic Violence"))
+        self.assertIn("naked", asks("nudity", "Sex"))
+        self.assertNotIn("blood", asks("nudity", "Nudity & Immodesty"))
+        self.assertIn("needle", asks("violence", "Drugs & Alcohol"))
+        both = asks("nudity", "Sexual assault")
+        self.assertTrue("naked" in both and "held down" in both, both)
+        for category, label in (("nudity", "Kissing"), ("nudity", "Crude gesture"), ("seen", "Written word"), ("language", "Sex")):
+            self.assertEqual(asks(category, label), "", label)
+
+    def test_only_a_plain_yes_is_one(self):
+        for said, end in (("yes", 1236), ("Yes, there is.", 1236), ("**Yes**", 1236), ("No.", 1200), ("I cannot tell.", 1200),
+                          ("Yesterday", 1200), ("", 1200)):
+            self.assertEqual(self.look(scene("a", 1000, 1200), there=(1200, 1212, 1224), yes=said), [(1000, end)], said)
+
+    def test_no_answer_moves_nothing_and_says_why(self):
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(0, 4800), why="the card is taken"), [(1000, 1200)])
+        self.assertEqual((self.said["why"], self.rounds), ("the card is taken", 1))
+        self.assertEqual(self.look(scene("a", 1000, 1200), there=range(1200, 1300), none=(1224,)), [(1000, 1224)])
+
+    def test_one_picture_without_an_answer_costs_only_its_own_side(self):
+        """The other places of the film are looked at to their end, and the reason is still told."""
+        a, b, first = scene("a", 1000, 1200), scene("b", 3000, 3100), []
+
+        def ask(asks):
+            first.append(1)
+            return dict((x, None if x[0] == 1212 else "Yes." if 3100 <= x[0] < 3180 else "No.") for x in asks), \
+                "one of its pictures could not be decoded" if len(first) == 1 else ""
+        said = edges.beyond([a, b], self.SHOTS, RATE, ask)
+        self.assertEqual([(m["start_frame"], m["end_frame"]) for m in (a, b)], [(1000, 1200), (3000, 3184)])
+        self.assertEqual(said["why"], "one of its pictures could not be decoded")
+
+    def test_a_few_rounds_and_nothing_asked_twice(self):
+        """Every round loads the model once."""
+        self.look(scene("a", 1000, 1200), scene("b", 1100, 1200), scene("c", 3000, 3100), there=range(0, 4800))
+        self.assertLessEqual(self.rounds, 3)
+        self.assertEqual(len(self.asked), len(set(self.asked)))
+
+    def test_a_look_that_breaks_costs_the_look(self):
+        def ask(_asks):
+            raise OSError("no disk")
+        m = scene("a", 1000, 1200)
+        said = edges.beyond([m], self.SHOTS, RATE, ask)
+        self.assertEqual((m["start_frame"], m["end_frame"], said["rows"]), (1000, 1200, []))
+        self.assertIn("no disk", said["why"])
+
+    def test_garbage(self):
+        for some, shots, rate in ((None, self.SHOTS, RATE), ([None, {}], self.SHOTS, RATE), ([scene("a", 1000, 1200)], None, RATE),
+                                  ([scene("a", 1000, 1200)], self.SHOTS, "x")):
+            self.assertEqual(edges.beyond(some, shots, rate, None)["rows"], [])
 
 
 class JoinedTests(unittest.TestCase):
@@ -150,13 +313,68 @@ class JoinedTests(unittest.TestCase):
         word = {"id": "w", "category": "language", "label": "profanity", "start_frame": 250, "end_frame": 260, "decision": "mute"}
         self.assertEqual(self.holes(scene("a", 100, 200), word), [])
 
+    def sound(self, *moments, **sm):
+        """The rows of what is given another sound that reach into the hole from 200 to 300."""
+        self.holes(*moments)
+        rows = pass2.remade_scenes(dict({"moments": self.moments + self.cards, "no_shots": False}, **sm), RATE)
+        return [r for r in rows if r[0] < 300 / 24.0 and r[1] > 200 / 24.0]
+
     def test_the_sound_in_the_hole_is_the_films_own(self):
-        """Where only one of the two is silent it is heard, and nothing in it is made milder."""
+        """Where only one of the two is silent it is heard, and between scenes that are not violent nothing in it changes."""
+        bare = lambda mid, lo, hi, how: scene(mid, lo, hi, how, "nudity", "Nudity & Immodesty")
+        drug = lambda mid, lo, hi, how: scene(mid, lo, hi, how, label="Drugs & Alcohol")
         for a, b in (("blackout", "blackout"), ("blackout+mute", "blackout"), ("blackout", "blackout+mute")):
-            self.assertEqual(self.holes(scene("a", 100, 200, a), scene("b", 300, 400, b)), [(200, 300, "blackout")])
-            sm = {"moments": self.moments + self.cards, "vidangel": {"rating": "R"}}
-            self.assertFalse([s for s in pass2.remade_scenes(sm, RATE) if s[0] < 300 / 24.0 and s[1] > 200 / 24.0], (a, b))
-            self.assertFalse([s for s in pass2.silent_frames(sm) if s[0] < 300 and s[1] > 200], (a, b))
+            for one, other in ((bare, bare), (bare, drug), (drug, bare), (drug, drug)):
+                self.assertEqual(self.holes(one("a", 100, 200, a), other("b", 300, 400, b)), [(200, 300, "blackout")])
+                self.assertEqual(self.sound(one("a", 100, 200, a), other("b", 300, 400, b)), [], (a, b))
+                self.assertFalse([s for s in pass2.silent_frames({"moments": self.moments + self.cards}) if s[0] < 300 and s[1] > 200])
+
+    def test_beside_a_violent_scene_its_sound_is_a_violent_scenes(self):
+        """On either side (decided 2026-12-29): a shot or a scream in it would be heard as it is, behind black."""
+        kiss = lambda mid, lo, hi: scene(mid, lo, hi, category="nudity", label="Kissing")
+        s = lambda *frames: tuple(f / 24.0 for f in frames)
+        self.assertEqual(self.sound(scene("a", 100, 200), scene("b", 300, 400)), [s(100, 400) + ("violent",)])
+        self.assertEqual(self.sound(scene("a", 100, 200), kiss("b", 300, 400)), [s(100, 300) + ("violent",)])
+        self.assertEqual(self.sound(kiss("a", 100, 200), scene("b", 300, 400)), [s(200, 400) + ("violent",)])
+        # The more delicate of two that end together gives the name, and the violent one still counts.
+        self.assertEqual(self.sound(kiss("a", 100, 200), scene("v", 150, 200), kiss("b", 300, 400)), [s(150, 300) + ("violent",)])
+        self.assertEqual(self.cards[0]["label"], "Kissing")
+        self.assertEqual(self.sound(scene("a", 100, 200), sex("b", 300, 400))[0], s(100, 300) + ("violent",))
+
+    def test_a_violent_scene_that_ends_less_than_a_slot_before_it_counts(self):
+        """Drive 1:05:17: a violent scene and a nude one lie over each other, and the violent one is over 5.6 s earlier. The
+        times of the list are no finer than that."""
+        bare = lambda lo, hi: scene("n%d" % lo, lo, hi, category="nudity", label="Nudity & Immodesty")
+        for end, counts in ((57, True), (56, False)):
+            self.assertEqual(bool(self.sound(bare(10, 200), scene("v", 10, end), bare(300, 900))), counts, end)
+        for start, counts in ((443, True), (444, False)):
+            self.assertEqual(bool(self.sound(bare(10, 200), bare(300, 900), scene("v", start, 900))), counts, start)
+        self.assertFalse(self.sound(bare(10, 200), scene("v", 100, 200, "doesnt_count"), bare(300, 900)), "left in at this level")
+
+    def test_a_shot_that_is_told_beside_it_is_not_told_of_it(self):
+        """Where one is told and none is heard the loudest jump is taken for it (softscene.make): in the hole a door."""
+        def told(mid, lo, hi, *said, **more):
+            m = scene(mid, lo, hi, **more)
+            m["vidangel"]["descriptions"] = list(said)
+            return m
+        a, b = told("a", 100, 200, "Two people argue."), told("b", 300, 400, "Somebody shoots at a car.")
+        (row,) = self.sound(a, b)
+        self.assertEqual(row[2:], ("violent", True), "one scene with those beside it, and a shot heard in it is one")
+        (hole,) = self.cards
+        self.assertEqual((dialogue.goes_off(hole), shotsound.stands_for(hole)), ([], None))
+        (row,) = self.sound(a, b, no_shots=True)
+        self.assertEqual(row[4], ((300 / 24.0, 400 / 24.0, shotsound.stands_for(b)),))
+        # A scene nobody filed is a violent one where its list tells of a shot, and a drink is none there.
+        odd = dict(label="Marked scene")
+        self.assertTrue(self.sound(told("a", 100, 200, "A guard is shot.", **odd), told("b", 300, 400, **odd)))
+        self.assertFalse(self.sound(told("a", 100, 200, "She drinks a shot of rum.", **odd), told("b", 300, 400, **odd)))
+
+    def test_a_silent_one_beside_a_violent_scene(self):
+        off = "blackout+mute"
+        s = lambda *frames: tuple(f / 24.0 for f in frames)
+        drug = scene("a", 100, 200, off, label="Drugs & Alcohol")
+        self.assertIn(s(200, 400) + ("violent",), self.sound(drug, scene("b", 300, 400, off)))
+        self.assertEqual(self.sound(sex("a", 100, 200), scene("b", 300, 400, off))[0], s(100, 300) + ("sex+violent",))
 
     def test_it_is_off_where_it_is_off_on_both_sides(self):
         """And what is in it is then made again like the scenes beside it: one scene, not three."""
@@ -215,6 +433,14 @@ class LineTests(unittest.TestCase):
         self.assertEqual(edges.line(moved, cards, RATE),
                          "2 edge(s) of a black screen put on a cut (1.0 s), 1 hole(s) between two of them closed (4.2 s)")
         self.assertEqual(edges.line([], [], RATE), "")
+        self.assertEqual(edges.line([], [], RATE, {"rows": [], "looks": 0, "why": ""}), "")
+
+    def test_what_the_look_beside_them_found(self):
+        rows = [{"edge": "end", "was": 100, "now": 148, "still": False}, {"edge": "start", "was": 500, "now": 356, "still": True}]
+        self.assertEqual(edges.line([], [], RATE, {"rows": rows, "looks": 40, "why": ""}),
+                         "40 still(s) beside them looked at: 2 went on (8.0 s), 1 of them still after 6 s")
+        self.assertEqual(edges.line([], [], RATE, {"rows": [], "looks": 40, "why": ""}), "40 still(s) beside them looked at: 0 went on")
+        self.assertEqual(edges.line([], [], RATE, {"rows": [], "looks": 0, "why": "no card"}), "not looked at beside them: no card")
 
 
 class FromTheListToTheFilmTests(unittest.TestCase):
@@ -262,6 +488,46 @@ class FromTheListToTheFilmTests(unittest.TestCase):
                                stderr=subprocess.PIPE, check=True).stderr.decode()
         self.assertNotIn("silence_start", heard)
         self.assertGreater(float(re.search(r"max_volume: (-?[\d.]+)", heard).group(1)), -30)
+
+    def test_what_is_still_seen_in_the_same_shot_is_black_too(self):
+        """The model is asked in the scan. A slot is over at 19 s and what was marked is there for a second more."""
+        do = self.drawn("scan")
+        do.setUp()
+        self.addCleanup(do.doCleanups)
+        asked = []
+
+        def model(spec_path, said_path, abort=None, on_progress=None):
+            with open(spec_path) as f:
+                items = json.load(f)["items"]
+            asked.extend(items)
+            with open(said_path, "w") as f:
+                json.dump({"results": [{"id": i["id"], "text": "Yes." if first <= int(i["id"][:8]) < first + 24 else "No."}
+                                       for i in items]}, f)
+            return True, said_path
+        mark = test_seen.tag(12, 12, "", leaf=0, tid=901, root="Graphic Violence", mapped_to="violence", seen=False)
+        with mock.patch.object(do, "model", model):
+            first = 10 ** 6
+            plain, _report = do.scan(do.tags + [mark])
+            (was,) = [m for m in plain["moments"] if m["category"] == "violence"]
+            first = was["end_frame"]
+            sm, report = do.scan(do.tags + [mark])
+        (now,) = [m for m in sm["moments"] if m["category"] == "violence"]
+        self.assertEqual((now["start_frame"], now["end_frame"]), (was["start_frame"], first + 24))
+        self.assertEqual(now["vidangel"]["marked"], [was["start_frame"], first])
+        self.assertEqual([(r["edge"], r["was"], r["now"], r["still"]) for r in report["edges"]["beside"]["rows"]],
+                         [("end", first, first + 24, False)])
+        self.assertIn("1 went on", report["edges"]["line"])
+        self.assertTrue(asked and all("blood" in i["question"] and len(i["images"]) == 1 for i in asked))
+
+    def test_without_the_model_the_rest_holds_and_the_scan_says_so(self):
+        do = self.drawn("scan")
+        do.setUp()
+        self.addCleanup(do.doCleanups)
+        mark = test_seen.tag(48, 48, "", leaf=0, tid=903, root="Graphic Violence", mapped_to="violence", seen=False)
+        sm, report = do.scan(do.tags + [mark], ready=(False, "the model is not in its folder"))
+        (m,) = [m for m in sm["moments"] if m["category"] == "violence"]
+        self.assertEqual(m["end_frame"], do.SIGN[1] + 1)
+        self.assertIn("the model is not in its folder", report["edges"]["line"])
 
 
 if __name__ == "__main__":

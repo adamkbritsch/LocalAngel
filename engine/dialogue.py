@@ -210,6 +210,13 @@ def sex_scene(moment):
                                          or moment.get("label") in SEX_LABELS)
 
 
+def violent_beside(moment):
+    """PURE. Is this the hole between two black screens (edges.joined) with a violent scene beside it? Then its sound is a
+    violent scene's too: a shot in it would be heard as it is, behind black. None for a moment that is no such hole."""
+    tag = moment.get("vidangel") if isinstance(moment, dict) else None
+    return bool(tag.get("violent")) if isinstance(tag, dict) and tag.get("between") else None
+
+
 def remade(moment):
     """PURE. What sound a scene is given in place of its own, or None for one that keeps what
     it has (its own sound, or silence).
@@ -224,8 +231,11 @@ def remade(moment):
     (method)."""
     if not isinstance(moment, dict):
         return None
-    if moment.get("decision") == SOUND_ON and (moment.get("vidangel") or {}).get("between"):
-        return None                     # the hole between two black screens (edges.joined): heard as it is
+    beside = violent_beside(moment)
+    if beside and (moment.get("decision") == SOUND_ON or moment.get("category") not in SEX_CATEGORIES):
+        return "violent"
+    if beside is not None and moment.get("decision") == SOUND_ON:
+        return None                     # a hole between two scenes of another kind: heard as it is
     if moment.get("category") == "violence":
         return "violent" if moment.get("label") not in vidangel.NOT_VIOLENCE or gun_told(moment) else None
     if moment.get("category") in SEX_CATEGORIES:

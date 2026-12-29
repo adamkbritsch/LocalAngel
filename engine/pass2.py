@@ -177,7 +177,7 @@ def remade_scenes(sm, rate):
     off = [(m, dialogue.remade(m)) for m in sound_off(sm)]
     played = mute_spans([m for m in approved_visual(sm) if m.get("decision") == dialogue.SOUND_ON
                          and dialogue.remade(m) == "violent"], rate)
-    muted = mute_spans([m for m, kind in off if kind == "violent"], rate)
+    muted = mute_spans([m for m, kind in off if kind == "violent" or dialogue.violent_beside(m)], rate)
     other = mute_spans([m for m, kind in off if kind is None], rate)
     taken, out = [], []
     for kind, spans in (("sex", mute_spans([m for m, k in off if k == "sex"], rate)),

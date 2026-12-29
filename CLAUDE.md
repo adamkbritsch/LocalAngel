@@ -434,15 +434,27 @@ start and of its end, and what was marked could still be seen right beside it: a
 seconds of film between two slots of one fight. A written word is exact and is in neither rule.
 - **Less than 1.5 s of a shot is not shown beside a black screen** (`edges.scraps`): it begins at the cut where the
   shot had just begun and ends at the cut where it is nearly over; of several cuts that near, at the furthest, since a
-  shot of a few pictures left there is a flash. Once and never further. In the scan, before `dialogue.annotate`
-  asks what is said in the scene. The range of VidAngel's slots stays beside it (`vidangel.marked`).
+  shot of a few pictures left there is a flash. Once, and then only over whole shots under half a second, 2.5 s from
+  its old place at most. In the scan, before `dialogue.annotate` asks what is said in the scene. The range of
+  VidAngel's slots stays beside it (`vidangel.marked`).
+- **What is still seen right beside one goes black too** (`edges.beyond`, before the rule above). In the same shot, a
+  still every half second, 6 s at most and never past a cut, the describing model says yes or no: is what the mark
+  is for still there (blood, somebody hurt or threatened, a body, a needle; never a kiss or a neckline)? The black goes
+  on to half a second after the last yes; two "no" end it. No model, no card or no answer: the edge stays where it is
+  and the scan says so. The answers are kept in the scan's folder (`beside/`). MEASURED on the Ally: Drive 82 stills in
+  3 minutes, 8 s more black (blood on a vest, a dead man); Pulp Fiction 457 in 11 minutes, 44 s more, of it 2.5 s for
+  nothing (an empty bed, an empty room). Of 180 questions about stills from
+  elsewhere 4 had a yes: a syringe, a raised gun, an eye that looks bruised, and one for nothing.
 - **Two black screens of scenes less than a slot apart are one** (`edges.joined`), at the level at which both are
   black, so it comes after `plan.decide`. The hole is a moment of its own with no tag (`vidangel.between`) and not a
-  longer scene: the sound a scene is given would go into it too. In the hole the film is heard as it is
-  (`dialogue.remade` answers None); only where the sound is off on both sides is it off there.
-- MEASURED on both kept maps at G: Drive 20 black screens of scenes -> 15, 640 -> 669 s black; Pulp Fiction 55 -> 43,
-  2,170 -> 2,243 s. No scene's sound was decided otherwise for it. 1 and 6 whole shots under 1.5 s still stand
-  beside one: an edge that went on from cut to cut would eat its way through a fight that is cut fast.
+  longer scene: the sound a scene is given would go into it too. In the hole the film is heard as it is; only where
+  the sound is off on both sides is it off there. **Less than a slot from a violent scene its sound is a violent
+  scene's too** (`vidangel.violent`, `dialogue.violent_beside`), but no shot is told of it: the worker
+  would look for one and take a door for it.
+- MEASURED on both kept maps at G: Drive 20 black screens of scenes -> 15, 640 -> 677 s black; Pulp Fiction 55 -> 42,
+  2,170 -> 2,289 s. One scene's sound was decided otherwise: somebody speaks in what was added.
+  1 and 5 whole shots under 1.5 s still stand beside one, none under half a second: an edge that went on from cut to
+  cut would eat its way through a fight that is cut fast.
 
 **A marked word that is not found costs its whole slot, so finding it is worth real work**
 (MEASURED 2026-12-28 on Pulp Fiction, the second film: 589 word tags, 537 found, and the 54
@@ -1424,9 +1436,9 @@ what is worth keeping of the voices and the background is picked out, everything
 - **Which scenes** (`dialogue.remade`, `pass2.remade_scenes`): every black screen for violence, whatever VidAngel
   files it under and whatever the film is rated, muted or PLAYING today (2026-12-29: until then mild violence was
   the film's own, and a shotgun filed as Non-graphic was heard at G as it is in the film). A scene under no heading
-  counts when its sentence tells of a shot. Not one for drugs or medicine, and not the hole between two black
-  screens (`edges.joined`). Each moment is in one scene only, the strictest: silent, then sex
-  ("sex+violent" where both), then violent.
+  counts when its sentence tells of a shot. Not one for drugs or medicine. The hole between two black
+  screens (`edges.joined`) is one where a violent scene stands beside it.
+  Each moment is in one scene only, the strictest: silent, then sex ("sex+violent" where both), then violent.
 - **The splitter** (`worker/splitter/`, pinned by `MODEL.json`, 447 MB out of git,
   `fetch_splitter.py`) parts film sound into speech, music and effects: Bandit v2, code
   Apache-2.0, weights CC BY-SA 4.0. `splitter.py` is our own small copy of the network and gives

@@ -818,6 +818,20 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         if m.get("shot_id") is None:
             m["shot_id"] = shots_mod.shot_index_for_frame(shot_list, int(m["start_frame"]))
 
+    # --- what is still there right beside a black screen -------------------------------------------
+    # In the same shot, outside the slots of the list (edges.py). Here, because the look needs the shots and what is said
+    # in a scene hangs on where it begins and ends.
+    beside = None
+    if planned and seeds:
+        t0, _load0 = time.time(), batch.load_average()
+        beside = edges.beyond(seeds, shot_list, rate, lambda asks: seen.answers(
+            asks, source, rate, hdr, os.path.join(out_dir, "beside"), fp, abort=abort,
+            on_progress=lambda d, t: progress.progress("structure", d, t, "picture(s) beside a black screen looked at")))
+        if cancel.stopped(abort):
+            return _cancelled()
+        report["stages"]["beside"] = {"load_start": _load0, "load_end": batch.load_average(),
+                                      "seconds": round(time.time() - t0, 1), "looks": beside["looks"]}
+
     # --- a word that is SEEN -------------------------------------------------------------------
     # A mark whose word is only written in the picture mutes nothing (slotfit.word_tags): it is looked for in the
     # film's own pictures and gets a box that goes with it, or a black screen (seen.py, wordbox.py, 2026-12-29). Here,
@@ -1193,7 +1207,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     # cards are shaped, so every card opens with the treatment its lines call for and the plan
     # below only has to say filter or keep.
     film_rating = (sm.get("vidangel") or {}).get("rating")
-    # First where each of them begins and ends, because what is said in it hangs on that (edges.py).
+    # First the cut each of them begins and ends at, because what is said in it hangs on that (edges.py).
     moved, holes = edges.scraps(raws, sm.get("shots"), rate), []
     dstats = dialogue.annotate(raws, rate, cues, language["words"], rating=film_rating)
     report["dialogue"] = dict(dstats, rating=film_rating)
@@ -1252,7 +1266,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                      "not confirmed for this file, so the film stops for review")
         sm["plan_result"] = {"unused": plan_line}
         _say("plan: %s" % plan_line)
-    report["edges"] = {"moved": moved, "holes": [[c["start_frame"], c["end_frame"]] for c in holes], "line": edges.line(moved, holes, rate)}
+    report["edges"] = {"beside": beside, "moved": moved, "holes": [[c["start_frame"], c["end_frame"]] for c in holes],
+                       "line": edges.line(moved, holes, rate, beside)}
     if report["edges"]["line"]:
         _say("black screens: %s" % report["edges"]["line"])
     report["stages"]["assets"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1), "moments": len(built)}

@@ -4,9 +4,12 @@ VidAngel's times are slots of six seconds. A black screen covers the whole slot 
 end, and still what was marked could be seen right beside it: a scrap of its shot, or the four seconds of
 film between two slots of one fight. So:
 
+  beyond   in the same shot the describing model looks at what is still there right outside each edge, yes or no.
+           While it is there the black goes on. Without the model the rest holds alone.
   scraps   less than SCRAP_S of a shot is not shown beside a black screen. It begins at the cut where the
            shot had just begun and ends at the cut where the shot is nearly over; of several cuts that
-           near, at the furthest. At the scan, before anybody asks what is said in a scene.
+           near, at the furthest, and a flash behind that goes too. At the scan, before anybody asks what
+           is said in a scene.
   joined   two black screens of scenes less than a slot apart are one. After plan.decide, because which
            scenes are black hangs on the level.
 
@@ -14,8 +17,11 @@ A written word (category "seen") is exact and is in neither. Nothing here takes 
 heard, except where it is off on both sides.
 """
 
+import re
+
 import dialogue
 import segmap
+import shots as shots_mod
 import slotfit
 import timing
 import vidangel
@@ -23,6 +29,20 @@ import vidangel
 SCENES = ("nudity", "violence", "sexual")
 BLACK = (dialogue.SOUND_ON, dialogue.SOUND_OFF)
 SCRAP_S = 1.5
+FLASH_S = 0.5                   # a whole shot shorter than this is no shot...
+FLASHES_S = 2.5                 # ...and goes too, but never further than this from where the edge was
+
+LOOK_S = 0.5                    # a still every half second...
+FURTHEST_S = 6.0                # ...for a slot at most, whatever is there
+ROUNDS = (2, 6, 12)             # as many of them have been asked for after each round: a round loads the model once
+QUIET = 2                       # so many "no" in a row end the look on a side
+
+_BODY = "a naked or half naked person, or people having sex"
+_HURT = ("blood, an open wound, a dead or badly hurt person, or somebody being hit, choked, held down or threatened "
+         "with a weapon")
+_DRUG = "a needle or a syringe, or somebody taking a drug"
+_QUESTION = "This is a still from a film. Does it plainly show any of this: %s? Answer only yes or no."
+_YES = re.compile(r"\W*yes\b", re.I)
 
 
 def _fps(rate):
@@ -38,20 +58,122 @@ def _span(m):
     return (a, b) if b > a >= 0 else None
 
 
-def _begins(a, shots, scrap):
-    """PURE. The furthest cut before it that is less than `scrap` away, or where it is."""
-    return min([a] + [cut for cut, _end in shots if a - scrap < cut <= a])
+def _begins(a, shots, fps):
+    """PURE. The furthest cut before it that is less than SCRAP_S away, or where it is; and over the flashes before that."""
+    to = min([a] + [cut for cut, _end in shots if a - SCRAP_S * fps < cut <= a])
+    for start, end in reversed(shots):
+        if end == to and end - start < FLASH_S * fps and a - start <= round(FLASHES_S * fps):
+            to = start
+    return to
 
 
-def _ends(b, shots, scrap):
-    return max([b] + [cut for _start, cut in shots if b <= cut < b + scrap])
+def _ends(b, shots, fps):
+    to = max([b] + [cut for _start, cut in shots if b <= cut < b + SCRAP_S * fps])
+    for start, end in shots:
+        if start == to and end - start < FLASH_S * fps and end - b <= round(FLASHES_S * fps):
+            to = end
+    return to
+
+
+def looked_for(m):
+    """PURE. What the model is asked about this scene, by what it is marked for, or None. A kiss, a gesture and a
+    written word are not looked for: what is right beside one of them is no worse than the rest of the film."""
+    label, category = m.get("label"), m.get("category")
+    if category not in SCENES or label in ("Kissing", vidangel.GESTURE_LABEL):
+        return None
+    if label == vidangel.ASSAULT_LABEL:
+        what = _BODY + "; " + _HURT
+    elif category in dialogue.SEX_CATEGORIES:
+        what = _BODY
+    elif label == "Drugs & Alcohol":
+        what = _DRUG
+    elif label in vidangel.NOT_VIOLENCE:                # a medical scene, or one VidAngel does not name
+        what = _HURT + "; " + _DRUG
+    else:
+        what = _HURT
+    return _QUESTION % what
+
+
+def _sides(moments, shots, fps):
+    """PURE. One row an edge that lies inside a shot: which frames of that shot are looked at, nearest first. Where only
+    a scrap of it is left nobody has to look: `scraps` takes it."""
+    step, scrap, out = LOOK_S * fps, SCRAP_S * fps, []
+    for m in moments:
+        question, span = looked_for(m), _span(m)
+        if question is None or span is None:
+            continue
+        a, b = span
+        before, after = shots_mod.shot_index_for_frame(shots, a), shots_mod.shot_index_for_frame(shots, b)
+        far = range(int(FURTHEST_S / LOOK_S))
+        if before is not None and a - shots[before][0] >= scrap:
+            cut = shots[before][0]
+            out.append({"m": m, "edge": "start", "cut": cut, "question": question,
+                        "frames": [f for f in (a - 1 - int(round(k * step)) for k in far) if f >= cut]})
+        if after is not None and shots[after][0] < b and shots[after][1] - b >= scrap:
+            cut = shots[after][1]
+            out.append({"m": m, "edge": "end", "cut": cut, "question": question,
+                        "frames": [f for f in (b + int(round(k * step)) for k in far) if f < cut]})
+    return out
+
+
+def _seen_until(row, said):
+    """PURE. (how many of its looks have it up to the last yes, is the look over) from the answers so far."""
+    last, quiet = 0, 0
+    for n, f in enumerate(row["frames"], 1):
+        if (f, row["question"]) not in said:
+            return last, False
+        text = said[(f, row["question"])]
+        if text is None:                        # no answer is no yes, and nothing further out counts without it
+            return last, True
+        last, quiet = (n, 0) if _YES.match(text) else (last, quiet + 1)
+        if quiet >= QUIET:
+            break
+    return last, True
+
+
+def beyond(moments, shots, rate, ask):
+    """Mutates the scenes whose mark is still seen right outside them, in the same shot. `ask([(frame, question)])`
+    gives ({(frame, question): what the model says, or None}, what stood in the way). Returns {"rows": [a row an
+    edge that moved: "edge", "was", "now", "label", "still": it was there to the last look], "looks", "why"}.
+    Never raises: a look that fails leaves the edge where it is."""
+    fps, record = _fps(rate), {"rows": [], "looks": 0, "why": ""}
+    if not shots or fps <= 0:
+        return record
+    said = {}
+    try:
+        rows = _sides([m for m in moments or [] if isinstance(m, dict)], shots, fps)
+        for many in ROUNDS:
+            asks = sorted(set((f, r["question"]) for r in rows if not _seen_until(r, said)[1] for f in r["frames"][:many]) - set(said))
+            if not asks:                        # nobody answered: every side is over
+                break
+            got, why = ask(asks)
+            record["why"] = record["why"] or why
+            said.update((a, got.get(a)) for a in asks)
+            record["looks"] += sum(1 for a in asks if got.get(a) is not None)
+    except Exception as e:                      # noqa: BLE001 - never what stops a film
+        record["why"] = "it could not be looked at: %s" % e
+        return record
+    half = int(round(LOOK_S * fps))
+    for r in rows:
+        last, _over = _seen_until(r, said)
+        if not last:
+            continue
+        m, at, at_end = r["m"], r["frames"][last - 1], r["edge"] == "end"
+        key, was = ("end_frame" if at_end else "start_frame"), _span(r["m"])
+        to = min(r["cut"], at + half) if at_end else max(r["cut"], at + 1 - half)
+        if isinstance(m.get("vidangel"), dict):
+            m["vidangel"].setdefault("marked", list(was))
+        record["rows"].append({"edge": r["edge"], "was": m[key], "now": to, "label": m.get("label"),
+                               "still": last * LOOK_S >= FURTHEST_S and abs(r["cut"] - to) >= SCRAP_S * fps})
+        m[key] = to
+    return record
 
 
 def scraps(moments, shots, rate):
     """Mutates the scenes among `moments`; returns [{"edge", "was", "now", "label"}], a row an edge that moved.
     What VidAngel's slots allow stays beside it (`vidangel.marked`). An edge moves once, to the furthest cut
-    that near: a shot of a few pictures left beside a black screen is a flash. Taken again and again, a
-    black screen would eat its way through a fight that is cut fast."""
+    that near, and on over whole shots under FLASH_S: a shot of a few pictures left beside a black screen is a
+    flash. Without an end to that a black screen would eat its way through a fight that is cut fast."""
     fps, moved = _fps(rate), []
     if not shots or fps <= 0:
         return moved
@@ -59,12 +181,12 @@ def scraps(moments, shots, rate):
         span = _span(m) if isinstance(m, dict) and m.get("category") in SCENES else None
         if span is None:
             continue
-        now = _begins(span[0], shots, SCRAP_S * fps), _ends(span[1], shots, SCRAP_S * fps)
+        now = _begins(span[0], shots, fps), _ends(span[1], shots, fps)
         if now == span:
             continue
         m["start_frame"], m["end_frame"] = now
         if isinstance(m.get("vidangel"), dict):
-            m["vidangel"]["marked"] = list(span)
+            m["vidangel"].setdefault("marked", list(span))
         moved += [{"edge": edge, "was": was, "now": to, "label": m.get("label")}
                   for edge, was, to in zip(("start", "end"), span, now) if was != to]
     return moved
@@ -94,9 +216,10 @@ def _silent(moments, frame):
 def joined(moments, rate):
     """PURE. The holes under a slot long between two black screens of scenes, each as a decided moment of
     its own without an id (segmap.assign_ids). A moment of its own and not a longer scene: what a scene's sound
-    is made into would go into the hole with it, and there the film is heard as it is (dialogue.remade).
-    It is called what the more delicate of the two beside it is called, and answers no tag of VidAngel's."""
-    fps = _fps(rate)
+    is made into would go into the hole with it, and there the film is heard as it is, or as a violent scene is
+    where one is less than a slot away (`violent`; dialogue.remade). It is called what the more delicate of them is
+    called, and answers no tag of VidAngel's."""
+    near = slotfit.SLOT_S * _fps(rate)
     moments = [m for m in moments or [] if isinstance(m, dict)]
     black = []
     for m in moments:
@@ -107,28 +230,37 @@ def joined(moments, rate):
     out, until = [], None
     for (hi, end), _m in black:
         lo = until
-        if lo is not None and 0 < hi - lo < slotfit.SLOT_S * fps:
+        if lo is not None and 0 < hi - lo < near:
             before = max((x for span, x in black if span[1] == lo), key=_careful)
             after = max((x for span, x in black if span[0] == hi), key=_careful)
+            violent = any(span[1] > lo - near and span[0] < hi + near and dialogue.remade(x) == "violent" for span, x in black)
             like = max((before, after), key=_careful)
             how = dialogue.SOUND_OFF if _silent(moments, lo - 1) and _silent(moments, hi) else dialogue.SOUND_ON
             card = segmap.shape_moment(None, {
                 "category": like.get("category"), "label": like.get("label"), "start_frame": lo, "end_frame": hi,
                 "confidence": like.get("confidence") or 0.0, "sources": ["edges"], "suggested_decision": how,
-                "vidangel": {"tags": [], "confirmed": True, "between": [before.get("id"), after.get("id")]}})
+                "vidangel": {"tags": [], "confirmed": True, "between": [before.get("id"), after.get("id")],
+                             "violent": violent}})
             card["decision"], card["decision_source"] = how, "plan"
             out.append(card)
         until = end if until is None else max(until, end)
     return out
 
 
-def line(moved, holes, rate):
-    """PURE. What the scan says of it, or ""."""
+def line(moved, holes, rate, beside=None):
+    """PURE. What the scan says of it, or "". `beside`: what `beyond` returned."""
     fps = _fps(rate) or 1.0
     said = []
     if moved:
         said.append("%d edge(s) of a black screen put on a cut (%.1f s)"
                     % (len(moved), sum(abs(r["now"] - r["was"]) for r in moved) / fps))
+    if beside and beside["looks"]:
+        on, still = beside["rows"], sum(1 for r in beside["rows"] if r["still"])
+        said.append("%d still(s) beside them looked at: %d went on" % (beside["looks"], len(on))
+                    + (" (%.1f s)" % (sum(abs(r["now"] - r["was"]) for r in on) / fps) if on else "")
+                    + (", %d of them still after %d s" % (still, FURTHEST_S) if still else ""))
+    if beside and beside["why"]:
+        said.append("not looked at beside them: %s" % beside["why"])
     if holes:
         said.append("%d hole(s) between two of them closed (%.1f s)"
                     % (len(holes), sum(c["end_frame"] - c["start_frame"] for c in holes) / fps))
