@@ -3,6 +3,7 @@
 NOT IN THE RENDER SINCE 2026-12-27. A filter is the whole screen now, and the frames it covers
 are swapped in by number (engine/framepipe.py, which records why the filters went: `drawbox`
 takes 8-bit video only, so every frame of a re-encoded stretch lost two bits, covered or not).
+The box of a written word (wordbox.py, 2026-12-29) is painted there as well, not by anything here.
 `build_mask_filter`, the entry point pass2 called, is gone with its caption hook; do not wire a
 drawbox back into the decode. What remains is the geometry other modules still read:
 `to_pixels` (maskqc: where a box lands) and the slot/command helpers the propagation tests use

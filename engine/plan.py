@@ -33,11 +33,12 @@ WORD_ACTIONS = ("mute", "keep")
 # whether the sound goes too follows from what the scene is (a sex scene: always; violence at
 # PG-13 level or below: never) and otherwise from whether somebody speaks (dialogue.py,
 # user-dictated 2026-12-27). No partial cover, and nothing is skipped: the edition keeps the
-# source's frame count.
+# source's frame count. The one cover that is not the whole screen is the box that goes with a
+# word WRITTEN in the picture (2026-12-29); its card asks for it only where wordbox.py proved it.
 SCENE_ACTIONS = ("filter", "keep")
 ACTIONS = ("mute", "filter", "keep")
 _STRENGTH = {"keep": 0, "mute": 1, "filter": 1}
-SCENE_DECISIONS = ("blackout", "blackout+mute")
+SCENE_DECISIONS = ("blackout", "blackout+mute", "box")
 _CAT_ORDER = {"language": 0, "nudity": 1, "violence": 2}
 
 # VidAngel's own filter screen has three shelves, and its category names sit under them. The

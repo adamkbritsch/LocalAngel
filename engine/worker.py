@@ -23,6 +23,7 @@ RUN_DESCRIBE = os.path.expanduser("~/discretion/worker/lib/run_describe.py")
 RUN_FILL = os.path.expanduser("~/discretion/worker/lib/run_fill.py")
 RUN_VOICE = os.path.expanduser("~/discretion/worker/lib/run_voice.py")
 RUN_ALIGN = os.path.expanduser("~/discretion/worker/lib/run_align.py")
+RUN_FOLLOW = os.path.expanduser("~/discretion/worker/lib/run_follow.py")
 
 _PROGRESS = re.compile(r"^PROGRESS (\d+)/(\d+)")
 _DETECTIONS = re.compile(r"^DETECTIONS (.+)$")
@@ -34,6 +35,7 @@ _CAPTIONS = re.compile(r"^CAPTIONS (.+)$")
 _DESCRIPTIONS = re.compile(r"^DESCRIPTIONS (.+)$")
 _FILLS = re.compile(r"^FILLS (.+)$")
 _VOICES = re.compile(r"^VOICES (.+)$")
+_FOLLOWED = re.compile(r"^FOLLOWED (.+)$")
 _ERR = re.compile(r"^ERR (.+)$")
 
 
@@ -103,6 +105,9 @@ def parse_marker(line):
     m = _VOICES.match(line)
     if m:
         return ("voices", m.group(1))
+    m = _FOLLOWED.match(line)
+    if m:
+        return ("followed", m.group(1))
     m = _ERR.match(line)
     if m:
         return ("error", m.group(1))
@@ -466,6 +471,48 @@ def run_describe(spec_json, out_json, on_progress=None, timeout=DESCRIBE_TIMEOUT
         if procs.gave_way(p):
             return False, procs.GAVE_WAY
         return False, last_err or tail[:200] or "describing worker exited %s" % p.returncode
+    return True, produced
+
+
+def build_follow_command(spec_json, out_json, python=WORKER_PY, script=RUN_FOLLOW):
+    """PURE. Following a written word and painting its pictures: files and markers, like the others."""
+    return [python, script, "--spec", spec_json, "--out", out_json]
+
+
+@_asked_again
+def run_follow(spec_json, out_json, on_progress=None, timeout=None, abort=None):
+    """(ok, path or reason). Same seam as run_ocr: it needs no graphics card, and one that a local AI session ended for
+    its memory is asked again."""
+    try:
+        p = subprocess.Popen(build_follow_command(spec_json, out_json), stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1)
+    except OSError as e:
+        return False, "could not start the following worker: %s" % e
+    stop = procs.watchdog(p, abort, stuck=STILL_SECONDS, again=True)
+    last_err, produced, tail = None, None, ""
+    try:
+        for line in p.stdout:
+            kind, payload = parse_marker(line)
+            if kind == "progress" and on_progress:
+                on_progress(*payload)
+            elif kind == "followed":
+                produced = payload
+            elif kind == "error":
+                last_err = payload
+            elif line.strip():
+                tail = line.strip()
+        p.wait(timeout=timeout)
+    finally:
+        stop()
+        p.stdout.close()
+    if cancel.stopped(abort):
+        return False, cancel.REASON
+    if procs.was_stuck(p):
+        return False, STILL
+    if p.returncode != 0 and procs.gave_way(p):
+        return False, procs.GAVE_WAY
+    if p.returncode != 0 or not produced:
+        return False, last_err or tail[:200] or "following worker exited %s" % p.returncode
     return True, produced
 
 

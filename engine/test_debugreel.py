@@ -134,7 +134,20 @@ class ClipTests(unittest.TestCase):
                          "its cards")
 
 
+    def test_a_box_over_a_written_word_has_a_clip_of_its_own_and_is_counted_apart(self):
+        box = dict(scene("v1", 24 * 3024, 24 * 3030, "box", "Offensive writing"), category="seen")
+        (clip,) = debugreel.clips([box], RATE)
+        self.assertEqual((clip["start_frame"], clip["end_frame"]), (24 * 2994, 24 * 3050), "with as much film round it as a black screen")
+        self.assertIn("1 clip(s): 0 black screen(s), 1 box(es) over a written word and 0 muted word(s), ", debugreel.summary([clip], RATE))
+        self.assertEqual(debugreel.clips([box], RATE, only=["v1"]), [clip])
+
+
 class LabelTests(unittest.TestCase):
+    def test_a_box_over_a_written_word_is_not_called_a_black_screen(self):
+        box = dict(scene("v1", 24 * 3024, 24 * 3030, "box", "Offensive writing"), category="seen")
+        self.assertEqual(debugreel.describe(box, RATE),
+                         "Offensive writing: a black box goes with it, for 6 s at 0:50:24 in the film (v1)")
+
     def test_a_scene_says_what_was_done_and_where_it_is_in_the_film(self):
         self.assertEqual(debugreel.describe(scene("m0029", 24 * 2540, 24 * 2577), RATE),
                          "Graphic Violence: black screen, sound kept, for 37 s at 0:42:20 in "

@@ -97,7 +97,7 @@ MOSTLY = 0.5
 TIMEOUT = 120
 
 
-def build_read_command(ffmpeg, path, seconds, frames=1):
+def build_read_command(ffmpeg, path, seconds, frames=1, size=(W, H)):
     """PURE. Decode `frames` consecutive frames, small and grey, to stdout.
 
     `-fps_mode passthrough` because the frames are counted: ffmpeg otherwise keeps a clock and
@@ -109,7 +109,7 @@ def build_read_command(ffmpeg, path, seconds, frames=1):
         cmd += ["-ss", "%.6f" % float(seconds)]
     cmd += ["-i", path, "-map", "0:v:0", "-frames:v", str(int(frames)), "-an", "-sn",
             "-fps_mode", "passthrough",
-            "-vf", "scale=%d:%d:flags=area,format=gray" % (W, H),
+            "-vf", "scale=%d:%d:flags=area,format=gray" % size,
             "-f", "rawvideo", "-"]
     return cmd
 
@@ -242,16 +242,16 @@ def inside(edge, edition, source, rate=None):
     return row
 
 
-def _read(path, frame, count, rate, ffmpeg, timeout, abort=None):
-    """Frames `frame` .. `frame+count-1` of `path`, as many as came. Tried twice."""
+def _read(path, frame, count, rate, ffmpeg, timeout, abort=None, size=(W, H)):
+    """Frames `frame` .. `frame+count-1` of `path`, as many as came. Tried twice. The box gate reads a larger `size`."""
     cmd = build_read_command(ffmpeg, path,
-                             timing.seek_seconds(int(frame), rate, late=probe.late_of(path)), count)
+                             timing.seek_seconds(int(frame), rate, late=probe.late_of(path)), count, size)
     for _try in (1, 2):
         try:
             r = procs.run_capture(cmd, timeout=timeout, abort=abort, text=False)
         except (OSError, subprocess.SubprocessError):
             continue
-        got = split_frames(r.stdout)
+        got = split_frames(r.stdout, size[0] * size[1])
         if got:
             return got
     return []

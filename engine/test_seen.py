@@ -19,6 +19,7 @@ import segmap
 import seen
 import settings
 import versions
+import views
 
 LX = lexicon.Lexicon()
 RATE = "24/1"
@@ -118,8 +119,16 @@ class WhatTheModelReadTests(unittest.TestCase):
             self.assertIsNone(seen.rows(said), said)
 
     def test_a_long_page_is_cut_off_and_its_whole_lines_still_count(self):
-        cut = answer("Dear all", "Chapter one")[:-1] + ', {"bbox_2d": [5, 5, 9, 9], "text_con'
-        self.assertEqual([t for t, _b in seen.rows(cut)], ["Dear all", "Chapter one"])
+        """But what it had not come to nobody knows, and the last row says so."""
+        two = [("Dear all", (10, 20, 300, 60)), ("Chapter one", (10, 20, 300, 60))]
+        for rest in (', {"bbox_2d": [5, 5, 9, 9], "text_con', ', {"bbox_2d": [5, 5, 9, 9], "text_content": "Once', ", ", ""):
+            self.assertEqual(seen.rows(answer("Dear all", "Chapter one")[:-1] + rest), two + [seen.BROKE_OFF], rest)
+        self.assertEqual(seen.rows(answer("Dear all", "Chapter one")), two)
+        self.assertIsNone(seen.rows('[{"bbox_2d": [375, 0, 788, 178], "text_content": "1.2.3.4.5.6.7.'), "it counted for ever")
+
+    def test_a_row_nobody_can_read_is_missing_and_those_after_it_count(self):
+        self.assertEqual(seen.rows('[{"bbox_2d": [1, 2, 3, 4], "text_content": "the "F" word"}, {"bbox_2d": [5, 6, 7, 8], "text_content": "ON"}]'),
+                         [("ON", (5, 6, 7, 8)), seen.BROKE_OFF])
 
     def test_a_line_without_a_place_is_still_read(self):
         self.assertEqual(seen.rows('[{"text_content": "GO"}, {"bbox_2d": [3, 1], "text_content": "ON"}]'), [("GO", None), ("ON", None)])
@@ -200,6 +209,13 @@ class WhichFramesTests(unittest.TestCase):
         self.assertTrue({399, 400, 403, 404} <= set(got), got)
         self.assertEqual(got, sorted(set(got)))
 
+    def test_where_our_subtitles_say_it_a_look_a_second_and_one_in_every_shot(self):
+        got = seen.few(380, 620, RATE, self.SHOTS)
+        self.assertEqual((got[0], len(got)), (380, 11))
+        self.assertEqual([f for f in got if 400 <= f < 404], [402], "a shot of four frames is looked at too")
+        self.assertTrue(all(b - a <= 24 for a, b in zip(got, got[1:])), got)
+        self.assertEqual(seen.few(395, 398, RATE, self.SHOTS), [395])
+
     def test_a_faster_film_is_looked_at_as_often_a_second(self):
         self.assertLessEqual(len(seen.samples(0, 600, "60000/1001", [(0, 600)])), 42)
 
@@ -228,6 +244,65 @@ class WhichFramesTests(unittest.TestCase):
         self.assertEqual(seen.covered([114], [], list(range(90, 400, 6)), RATE, self.SHOTS), [(90, 127)])
 
 
+class ReadAgainTests(unittest.TestCase):
+    """Asked for a word, the model now and then finds it in other writing (what is on a shirt, half of some red letters). So its places are
+    shown once more, from near by, and everything that is written there is asked for: that question does not name the word."""
+    SHOTS = [(0, 100), (100, 200)]
+    PLACE = (.4, .4, .6, .5)
+
+    def test_every_shot_it_was_read_in_is_asked_about_by_itself(self):
+        word, other = ("FUCK", (400, 400, 600, 500)), ("OPEN", (0, 0, 90, 90))
+        looked = {6: [other], 12: [word], 18: [other, word], 24: None, 30: [("fucker", None)], 120: [word], 126: [], 130: [seen.BROKE_OFF]}
+        self.assertEqual(seen.places(want(lo=0, hi=200), looked, self.SHOTS, LX), [(12, self.PLACE), (18, self.PLACE), (120, self.PLACE)])
+
+    def test_on_three_of_its_pictures_at_most(self):
+        looked = dict((f, [("FUCK", (400, 400, 600, 500))]) for f in range(0, 96, 6))
+        self.assertEqual([f for f, _at in seen.places(want(lo=0, hi=200), looked, self.SHOTS, LX)], [0, 48, 90])
+
+    def test_only_in_the_time_that_is_marked(self):
+        """What is read outside it is covered, and frees nothing."""
+        looked = dict((f, [("FUCK", (400, 400, 600, 500))]) for f in (6, 60, 150))
+        self.assertEqual([f for f, _at in seen.places(want(lo=50, hi=100), looked, self.SHOTS, LX)], [60])
+
+
+class MisreadTests(unittest.TestCase):
+    """A small dark wallet: the word was read on three looks, and half a second before the first of them three other words, right where it
+    is. A person reads it there."""
+    SHOTS = [(0, 100), (100, 400)]
+    WORD, SHIFTED = [("FUCK", (460, 814, 557, 972))], ("TICKETS", (483, 853, 580, 990))
+
+    def told(self, looked, **kw):
+        got = seen.misread(want(**kw), looked, RATE, self.SHOTS, LX)
+        self.assertEqual(sorted(got), sorted(looked))
+        return dict((f, [r for r in rows if seen.holds(r[0], want(**kw), LX)]) for f, rows in got.items() if rows)
+
+    def test_other_writing_in_its_very_place_is_the_word(self):
+        """Also past a look that read nothing at all, and on both sides."""
+        got = self.told({126: [], 132: [self.SHIFTED], 138: [], 144: self.WORD, 150: self.WORD, 156: None, 162: [("COCO", (450, 800, 550, 950))]})
+        self.assertEqual([got[f] and got[f][0][1] for f in (132, 144, 162)], [self.SHIFTED[1], self.WORD[0][1], (450, 800, 550, 950)])
+
+    def test_two_lines_that_lie_on_it_are_one_place(self):
+        """The wallet has moved, and nobody knows which of its lines is the one."""
+        got = self.told({132: [("EGG", (475, 767, 540, 853)), ("NOTHING", (475, 807, 560, 927)), self.SHIFTED], 144: self.WORD})
+        self.assertEqual([box for _text, box in got[132]], [(475, 807, 580, 990)])
+
+    def test_elsewhere_or_later_or_past_a_cut_it_is_what_it_says(self):
+        beside = [("OPEN", (600, 814, 700, 972)), ("MENU", None)]
+        got = self.told({96: [self.SHIFTED], 102: self.WORD, 108: beside, 132: [self.SHIFTED]})
+        self.assertEqual([got[f] for f in (96, 108, 132)], [[], [], []], "another shot, beside it, more than a second later")
+
+    def test_what_was_read_and_what_broke_off_stay_as_they_were(self):
+        looked = {132: [self.SHIFTED, seen.BROKE_OFF], 138: None, 144: self.WORD}
+        got = seen.misread(want(), looked, RATE, self.SHOTS, LX)
+        self.assertEqual(([r for r in got[132] if r in looked[132]], got[138], got[144]), (looked[132], None, self.WORD))
+        self.assertFalse(seen.complete(got[132]))
+        self.assertEqual(len(looked[132]), 2, "what is kept is what the model said")
+
+    def test_a_word_no_list_of_ours_has_is_found_so_too(self):
+        got = self.told({132: [self.SHIFTED], 144: [("skank", self.WORD[0][1])]}, words=(), written=("sk*nk",))
+        self.assertEqual([box for _text, box in got[132]], [self.SHIFTED[1]])
+
+
 class ExplainedBySubtitlesTests(unittest.TestCase):
     """VidAngel's copy of a film in another language has its subtitles IN the picture; ours has them as a track."""
     CUES = [{"start_cs": 420, "end_cs": 520, "text": "Give me the fucking key."}]
@@ -243,7 +318,39 @@ class ExplainedBySubtitlesTests(unittest.TestCase):
         """The listener writes such talk down in English too, so it would be "heard" (Parasite, John Wick's Russians)."""
         heard = [{"start_cs": 440, "end_cs": 470, "text": "fucking"}]
         self.assertTrue(seen.explained(want(), [], heard, RATE, LX, foreign=self.CUES))
-        self.assertFalse(seen.explained(want(("shit",)), [], heard, RATE, LX, foreign=self.CUES))
+
+    def test_nor_what_its_words_are(self):
+        """Another translation says it in other words. MEASURED on Parasite: 53 marks of words that are seen, none of them marked as
+        said by anybody, and of the first three one has its word in the subtitles of our copy."""
+        self.assertTrue(seen.explained(want(("shit",)), [], [], RATE, LX, foreign=self.CUES))
+        self.assertFalse(seen.explained(want(("shit",), lo=2000, hi=2100), [], [], RATE, LX, foreign=self.CUES), "at that time")
+        self.assertFalse(seen.explained(want(()), [], [], RATE, LX, foreign=self.CUES), "a sentence about some writing")
+
+    def test_a_line_from_a_file_beside_the_film_is_not_the_films(self):
+        """It may be another cut's, and says something else at that time."""
+        cues = [dict(self.CUES[0], track=n) for n in ("s3_full", "sidecar:Film.en.srt", None)] + self.CUES
+        self.assertEqual([c.get("track") for c in seen.of_the_film(cues)], ["s3_full", None, None])
+        self.assertEqual(seen.of_the_film(None), [])
+
+    def test_letters_where_a_subtitle_stands_are_one(self):
+        """Then the picture of our own copy has them too."""
+        self.assertTrue(seen.subtitled([("Where is my car?", (300, 500, 700, 700))]))
+        self.assertTrue(seen.subtitled([("EXIT", (20, 100, 200, 300)), ("Now.", (460, 700, 540, 800))]))
+        self.assertTrue(seen.subtitled([("Where is my car?", None)]))
+        self.assertTrue(seen.subtitled(None), "nobody could look")
+        self.assertTrue(seen.subtitled([seen.BROKE_OFF]))
+        self.assertFalse(seen.subtitled([]))
+        self.assertFalse(seen.subtitled([("EXIT", (20, 100, 200, 300))]), "a sign at the side is none")
+        self.assertFalse(seen.subtitled([("...", (400, 500, 600, 600))]))
+
+    def test_and_what_no_english_line_looks_like_is_none(self):
+        """MEASURED on Parasite: a plaque on a wall, one letter where there is nothing, a word made up for a telephone somebody holds. They
+        made half a minute of its first two black, over nothing."""
+        self.assertFalse(seen.subtitled([("\uc740\uba54\ub2ec", (448, 98, 473, 136)), ("86M", (474, 98, 500, 136)), ("21\ud68c", (500, 98, 520, 136))]))
+        self.assertFalse(seen.subtitled([("C", (507, 18, 520, 78))]))
+        self.assertFalse(seen.subtitled([("OK", (475, 0, 555, 348))]), "letters three times the size of a subtitle's")
+        self.assertTrue(seen.subtitled([("OK.", (480, 600, 520, 730))]))
+        self.assertTrue(seen.subtitled([("Are you sure that he has it?\nI am.", (330, 560, 670, 860))]), "two lines")
 
     def test_another_word_or_another_time_explains_nothing(self):
         self.assertFalse(seen.explained(want(("shit",)), self.CUES, [], RATE, LX))
@@ -256,10 +363,10 @@ class VerdictTests(unittest.TestCase):
     FRAMES = list(range(52, 200, 6))
     W = dict(lo=100, hi=148)
 
-    def verdict(self, there=(), said="FUCK YOU", w=None, cues=(), why="", failed=()):
+    def verdict(self, there=(), said="FUCK YOU", w=None, why="", failed=(), **kw):
         reads = dict((f, seen.rows(answer(said) if f in there else "[]")) for f in self.FRAMES)
         reads.update((f, None) for f in failed)
-        return seen.verdict(w or want(**self.W), self.FRAMES, reads, RATE, [(0, 1000)], cues, [], LX, why)
+        return seen.verdict(w or want(**self.W), self.FRAMES, reads, RATE, [(0, 1000)], LX, why, **kw)
 
     def test_read_it_is_black_where_it_is_and_nowhere_else(self):
         v = self.verdict([118, 124])
@@ -283,19 +390,33 @@ class VerdictTests(unittest.TestCase):
     def test_a_look_that_failed_beside_the_word_may_have_it_too(self):
         self.assertEqual(self.verdict([118], failed=[124])["black"], [(106, 137)])
 
+    def test_an_answer_that_broke_off_before_the_word_proves_nothing(self):
+        reads = dict((f, []) for f in self.FRAMES)
+        page = [("Dear all", (1, 1, 9, 9)), seen.BROKE_OFF]
+        ask = lambda: seen.verdict(want(**self.W), self.FRAMES, reads, RATE, [(0, 1000)], LX)
+        reads[124] = page
+        self.assertEqual((ask()["found"], ask()["black"]), (None, [(100, 148)]))
+        reads[118] = [("FUCK YOU", (1, 1, 9, 9)), seen.BROKE_OFF]
+        self.assertEqual((ask()["found"], ask()["black"]), (True, [(106, 137)]), "read is read, and the look beside it may have it")
+
     def test_one_failed_look_without_the_word_anywhere_proves_nothing(self):
         v = self.verdict(failed=[124], why="the card was busy")
         self.assertEqual((v["found"], v["black"]), (None, [(100, 148)]))
 
     def test_a_subtitle_of_vidangels_own_copy_is_not_in_our_picture(self):
-        cues = [{"start_cs": 420, "end_cs": 500, "text": "Fuck off."}]
-        v = self.verdict(cues=cues)
+        v = self.verdict(explained=True)
         self.assertEqual((v["found"], v["black"]), (False, []))
         self.assertIn("subtitle", v["why"])
 
+    def test_a_place_that_nobody_could_confirm_frees_nothing(self):
+        """The word itself may stand where nobody read it. Until 2026-12-29 one wrong place was enough, and the rest of the time that is
+        marked was let go."""
+        v = self.verdict([118, 124], sure=False)
+        self.assertEqual((v["found"], v["black"], v["why"]), (None, [(100, 148)], seen.NOT_SURE))
+        self.assertEqual(self.verdict([142, 148, 154, 160], sure=False)["black"], [(100, 173)], "and it stays covered itself")
+
     def test_not_looked_at_is_never_explained_away(self):
-        cues = [{"start_cs": 420, "end_cs": 500, "text": "Fuck off."}]
-        self.assertEqual(self.verdict(failed=self.FRAMES, cues=cues, why="no model")["black"], [(100, 148)])
+        self.assertEqual(self.verdict(failed=self.FRAMES, explained=True, why="no model")["black"], [(100, 148)])
 
     def test_a_remark_names_no_word_so_all_of_its_time_is_black(self):
         v = self.verdict([118], said="LIVE GIRLS", w=want((), **self.W))
@@ -333,9 +454,43 @@ class WhatTheReportSaysTests(unittest.TestCase):
         self.assertEqual(seen.summary(rec), "1 of 4 read in the picture; 1 nothing to cover (%s); 2 black for all of the marked "
                                             "time (%s; the model is not whole)" % (seen.OF_THEIR_COPY, seen.NOT_READ))
 
+    def test_a_word_with_a_box_over_it_is_no_black_screen(self):
+        """Each mark has its own cards for its boxes: a word that is left in at a level takes only its own box with it."""
+        box = [[10, 20, 30, 40]]
+        marks = [{"tags": [1], "found": True, "black": [], "why": "", "boxes": [{"first": 50, "boxes": [box, box, box]}]},
+                 {"tags": [2], "found": True, "black": [(90, 120)], "why": "lost", "boxes": [{"first": 51, "boxes": [box]}]}]
+        got = seen.cards(marks, [(0, 60), (60, 200)], [{"tag_id": 1, "root": "Profanity"}, {"tag_id": 2, "root": "Crude"}], RATE)
+        self.assertEqual([(m["start_frame"], m["end_frame"], m["vidangel"]["tags"], len(m.get("boxes") or [])) for m in got],
+                         [(50, 53, [1], 3), (51, 52, [2], 1), (90, 120, [2], 0)])
+        self.assertEqual([(m["category"], m["suggested_decision"]) for m in got], [("seen", "box"), ("seen", "box"), ("seen", "blackout")])
+        self.assertEqual(got[0]["boxes"], [box, box, box])
+        self.assertNotIn("boxes", got[2])
+        self.assertEqual([m["vidangel"]["heading"] for m in got], ["Profanity", "Crude", "Crude"])
+
+    def test_the_report_tells_a_box_from_a_black_screen(self):
+        def mark(black, boxes, why=""):
+            return {"tags": [1], "first": 0, "last": 9, "found": True, "black": black, "why": why, "boxed": boxes}
+        rec = {"looks": 61, "marks": [mark([], [(5, 9)]), mark([(5, 9)], [], "it was lost"), mark([(5, 9)], [(20, 30)], "it was lost")]}
+        self.assertEqual(seen.summary(rec), "3 of 3 read in the picture, 2 with a box that goes with the word; 2 black while it is "
+                                            "there (it was lost)")
+
     def test_a_mark_that_was_simply_found_says_no_more_than_that(self):
         rec = {"looks": 61, "marks": [{"tags": [1], "first": 0, "last": 9, "found": True, "black": [(5, 9)], "why": ""}]}
         self.assertEqual(seen.summary(rec), "1 of 1 read in the picture")
+
+
+def whole_views(kept):
+    """A stand-in for the follower as far as it only makes pictures: each view is the whole still. `kept` gets what was asked for."""
+    def run(spec_path, done_path, abort=None, on_progress=None):
+        with open(spec_path) as f:
+            asked = json.load(f)["pictures"]
+        for v in asked:
+            shutil.copy(v["image"], v["out"])
+        kept.extend(asked)
+        with open(done_path, "w") as f:
+            json.dump({"pictures": [v["id"] for v in asked]}, f)
+        return True, done_path
+    return run
 
 
 class LookTests(unittest.TestCase):
@@ -347,7 +502,7 @@ class LookTests(unittest.TestCase):
         cls.film = cls.drawn(24)
 
     def setUp(self):
-        self.dir, self.asked, self.shown = tempfile.mkdtemp(), [], []
+        self.dir, self.asked, self.shown, self.again, self.views = tempfile.mkdtemp(), [], [], [], []
         self.addCleanup(shutil.rmtree, self.dir)
 
     @classmethod
@@ -364,8 +519,10 @@ class LookTests(unittest.TestCase):
         # darker on the engine's machine than on a Mac, and a right picture was called wrong (2026-12-29).
         return [sum(g) / float(len(g)) - 16 for g in greys(pictures, 320 * 180, "extractplanes=y")]
 
-    def model(self, first, last, fails=None):
-        """Sees the word on the frames first..last, told by their brightness alone."""
+    def model(self, first, last, fails=None, letters=None, below=(), instead=None):
+        """Sees the word on the frames first..last, told by their brightness alone. Asked for everything that is written near a place it says
+        `letters(frame)`, the word itself where nobody says otherwise, and on the frames of `below` it reads a line where a subtitle stands.
+        `instead` is {frame: what it says to anything it is asked about it}."""
         def run(spec_path, said_path, abort=None, on_progress=None):
             with open(spec_path) as f:
                 spec, out = json.load(f), []
@@ -373,15 +530,30 @@ class LookTests(unittest.TestCase):
             def write():
                 with open(said_path, "w") as f:
                     json.dump({"results": out}, f)
-            shown = self.frames_of([item["images"][0] for item in spec["items"]])
+            closer = dict((v["id"], v) for v in self.views)
+            whole = [item for item in spec["items"] if item["id"] not in closer]
+            shown = dict(zip([item["id"] for item in whole], self.frames_of([item["images"][0] for item in whole]) if whole else []))
             for n, item in enumerate(spec["items"]):
                 if fails and n >= fails[0]:
                     write()
                     why, fails[:] = fails[1], [10 ** 9, ""]
                     return False, why
                 self.asked.append(item["id"])
-                self.shown.append(shown[n])
-                there = first <= round(shown[n]) <= last and '"fuck"' in item["question"]
+                if int(item["id"][:8]) in (instead or {}):
+                    out.append({"id": item["id"], "text": instead[int(item["id"][:8])]})
+                    continue
+                if item["id"] in closer:
+                    self.assertEqual(item["question"], seen.LETTERS)
+                    f = int(item["id"][:8])
+                    if tuple(closer[item["id"]]["crop"]) == seen.SUBTITLES:
+                        said = [("Give me the key.", [300, 500, 700, 700])] if f in below else []
+                    else:
+                        self.again.append(f)
+                        said = [(letters(f) if letters else "FUCK YOU", [100, 100, 900, 900])]
+                    out.append({"id": item["id"], "text": json.dumps([{"bbox_2d": b, "text_content": s} for s, b in said])})
+                    continue
+                self.shown.append(shown[item["id"]])
+                there = first <= round(shown[item["id"]]) <= last and '"fuck"' in item["question"]
                 out.append({"id": item["id"], "text": answer("FUCK YOU") if there else "[]"})
                 if on_progress:
                     on_progress(n + 1, len(spec["items"]))
@@ -389,11 +561,58 @@ class LookTests(unittest.TestCase):
             return True, said_path
         return run
 
-    def look(self, model, tags=None, ready=(True, ""), film=None, rate=RATE, **more):
+    def test_a_word_that_can_be_followed_gets_a_box_and_the_record_does_not_carry_it(self):
+        """The boxes themselves are wordbox.py's (and its tests'); here is what the scan makes of them."""
+        def place(marks, wants, reads, shots, rate, reader, lx, abort=None):
+            self.assertEqual(([w["tag"] for w in wants], reader.source), ([1], self.film))
+            self.assertEqual({f for f, rows in reads[0].items() if rows}, {f for f in reads[0] if 60 <= f <= 95})
+            marks[0].update(black=[], boxes=[{"first": 60, "boxes": [[[0, 0, 2, 2]]] * 36}])
+        cards, rec = self.look(self.model(60, 95), place=place)
+        self.assertEqual([(m["start_frame"], m["end_frame"], len(m["boxes"])) for m in cards], [(60, 96, 36)])
+        self.assertEqual((rec["marks"][0]["boxed"], "boxes" in rec["marks"][0]), ([[60, 96]], False))
+
+    def look(self, model, tags=None, ready=(True, ""), film=None, rate=RATE, shots=((0, 192),), **more):
         fit = dict(FIT, offset=0.0, offset_lo=0.0, offset_hi=0.0)
         seam = dict(ready=lambda: ready, take=lambda: (type("H", (), {"release": lambda self: None})(), ""), run=model)
-        return seen.ensure({"fit": fit}, tags or [tag(0, 0, "f-word")], film or self.film, rate, 192, [(0, 192)], None, False,
-                           os.path.join(self.dir, "seen"), LX, ask=seam, **more)
+        with mock.patch.object(seen.worker, "run_follow", whole_views(self.views)):
+            return seen.ensure({"fit": fit}, tags or [tag(0, 0, "f-word")], film or self.film, rate, 192, list(shots), None, False,
+                               os.path.join(self.dir, "seen"), LX, ask=seam, **more)
+
+    def test_somebody_elses_question_gets_the_models_own_words(self):
+        """For whoever has one of his own about single pictures of a film (edges.py). An answer is kept, its picture is not."""
+        def ask(asks, ready=(True, "")):
+            seam = dict(ready=lambda: ready, take=lambda: (type("H", (), {"release": lambda self: None})(), ""),
+                        run=self.model(-1, -1, instead={10: "Yes.", 100: "No, a goat."}))
+            return seen.answers(asks, self.film, RATE, False, os.path.join(self.dir, "beside"), "a film", ask=seam)
+        asks = [(10, "Is it dark?"), (100, "Is it dark?"), (100, "Is it a goat?")]
+        said = dict(zip(asks, ("Yes.", "No, a goat.", "No, a goat.")))
+        self.assertEqual(ask(asks), (said, ""))
+        self.assertEqual(os.listdir(os.path.join(self.dir, "beside")), [seen.FILE_NAME])
+        self.assertEqual(ask(asks, ready=(False, "no model")), (said, ""), "never asked for twice")
+        self.assertEqual(ask([(20, "Is it dark?")], ready=(False, "no model")), ({(20, "Is it dark?"): None}, "no model"))
+
+    def test_a_place_nobody_can_confirm_frees_nothing(self):
+        cards, rec = self.look(self.model(60, 95, letters=lambda f: "SANTA CRUZ"))
+        self.assertEqual([(c["start_frame"], c["end_frame"]) for c in cards], [(0, rec["marks"][0]["last"])])
+        self.assertEqual([(r["found"], r["why"]) for r in rec["marks"]], [(None, seen.NOT_SURE)])
+
+    def test_and_where_another_one_is_sure_it_stays_covered(self):
+        """On a small dark wallet that IS the word the open question made up another word in six pictures of seven (2026-12-29)."""
+        cards, rec = self.look(self.model(40, 80, letters=lambda f: "FUCK YOU" if f < 60 else "CANDY"), shots=[(0, 60), (60, 192)])
+        self.assertEqual([(r["found"], r["why"]) for r in rec["marks"]], [(True, "")])
+        self.assertEqual(len(cards), 1)
+        self.assertTrue(cards[0]["start_frame"] > 24 and 80 < cards[0]["end_frame"] < 110, cards)
+        self.assertEqual(sorted(self.again), [42, 54, 59, 60, 72, 78], "three pictures a shot, and no more")
+
+    def test_it_is_shown_from_near_by_in_the_films_own_shape(self):
+        self.look(self.model(60, 95), size=(3840, 1600))
+        place = (.01, .02, .3, .06)                                 # answer()'s, in parts of the picture
+        self.assertEqual({tuple(v["crop"]) for v in self.views}, {views.rounded(views.near(place, 1920, 800))})
+
+    def test_one_nobody_can_say_anything_of_stays_covered(self):
+        cards, _rec = self.look(self.model(40, 80, letters=lambda f: "FUCK YOU" if f < 60 else "FUOK"), shots=[(0, 60), (60, 192)])
+        self.assertEqual(len(cards), 1)
+        self.assertGreater(cards[0]["end_frame"], 80)
 
     def test_the_black_is_where_the_word_is(self):
         cards, rec = self.look(self.model(60, 95))
@@ -401,6 +620,10 @@ class LookTests(unittest.TestCase):
         a, b = cards[0]["start_frame"], cards[0]["end_frame"]
         self.assertTrue(42 <= a <= 54 and 102 <= b <= 114, (a, b))
         self.assertEqual([r["found"] for r in rec["marks"]], [True])
+
+    def test_other_words_in_its_place_just_before_it_are_covered_as_well(self):
+        cards, _rec = self.look(self.model(60, 95, instead={48: answer("TICKETS")}))
+        self.assertEqual([c["start_frame"] for c in cards], [36])
 
     def test_it_is_followed_for_as_long_as_it_is_there(self):
         """Marked for six seconds, there for fifteen: the look goes on until it is gone, and stops there."""
@@ -478,18 +701,65 @@ class LookTests(unittest.TestCase):
         self.assertEqual((self.asked, rec["marks"][0]["found"]), ([], None))
         self.assertEqual((cards[0]["start_frame"], cards[0]["end_frame"]), (0, rec["marks"][0]["last"]))
 
-    def test_the_lines_for_another_language_are_read_only_for_a_mark_nothing_else_explains(self):
+    FOREIGN = [{"start_cs": 0, "end_cs": 200, "text": "Where is the fucking car?"}]
+
+    def test_the_lines_for_another_language_are_read_once_and_only_for_a_mark_that_names_a_word(self):
         """Reading them costs a walk through the whole film."""
         asked = []
 
         def lines():
             asked.append(1)
-            return [{"start_cs": 0, "end_cs": 200, "text": "Where is the fucking car?"}]
-        self.look(self.model(60, 95), foreign=lines)
+            return self.FOREIGN
+        self.look(self.model(60, 95), tags=[tag(0, 0, "A poster offers dancing girls.", leaf=151)], foreign=lines)
+        self.look(self.model(60, 95), tags=[dict(tag(0, 0, "f-word"), seen=False)], foreign=lines)
         self.assertEqual(asked, [])
         cards, rec = self.look(self.model(0, -1), foreign=lines, tags=[tag(0, 0, "f-word", tid=n) for n in (1, 2)], ident="another")
         self.assertEqual((cards, asked), ([], [1]))
         self.assertEqual([(r["found"], r["why"]) for r in rec["marks"]], [(False, seen.OF_THEIR_COPY)] * 2)
+
+    def test_a_mark_that_such_a_line_explains_costs_a_look_a_second(self):
+        """A film of them (Parasite, 492 s) was hours of looking four times a second at nothing."""
+        cards, rec = self.look(self.model(0, -1), foreign=lambda: self.FOREIGN)
+        self.assertEqual((cards, rec["marks"][0]["why"], rec["looks"]), ([], seen.OF_THEIR_COPY, len(self.asked)))
+        self.assertEqual(sorted(set(int(a[:8]) for a in self.asked)), list(range(0, rec["marks"][0]["last"], 24)))
+        self.assertEqual({tuple(v["crop"]) for v in self.views}, {seen.SUBTITLES}, "and what stands where a subtitle would")
+
+    def test_a_look_that_got_no_answer_is_made_again_of_the_picture_beside_it(self):
+        """One answer in seventy counts from 1 to 78. Such a look ended the leniency, and the screen was black for all of the time that is
+        marked, over nothing."""
+        count = lambda *frames: dict((f, "1, 2, 3, 4") for f in frames)
+        cards, rec = self.look(self.model(0, -1, instead=count(48)), foreign=lambda: self.FOREIGN)
+        self.assertEqual((cards, rec["marks"][0]["why"]), ([], seen.OF_THEIR_COPY))
+        self.assertEqual(sorted(int(a[:8]) for a in self.asked if int(a[:8]) % 24), [49, 49], "both of its questions")
+        cards, rec = self.look(self.model(0, -1, instead=count(48, 49)), foreign=lambda: self.FOREIGN, ident="another")
+        self.assertEqual((cards[0]["start_frame"], cards[0]["end_frame"]), (0, rec["marks"][0]["last"]))
+
+    def test_and_never_of_one_in_another_shot(self):
+        self.look(self.model(0, -1, instead={48: "1, 2, 3"}), foreign=lambda: self.FOREIGN, shots=[(0, 49), (49, 192)])
+        self.assertIn(47, [int(a[:8]) for a in self.asked])
+        self.assertNotIn(49, [int(a[:8]) for a in self.asked])
+
+    def test_and_any_letters_where_a_subtitle_stands_end_that(self):
+        """Then our own copy has its subtitles in the picture as well, and what nobody can read among them is covered like anything else."""
+        cards, rec = self.look(self.model(0, -1, below=(48,)), foreign=lambda: self.FOREIGN)
+        self.assertEqual([(c["start_frame"], c["end_frame"]) for c in cards], [(0, rec["marks"][0]["last"])])
+        self.assertEqual([(r["found"], r["why"]) for r in rec["marks"]], [(False, seen.NOT_READ)])
+        self.assertGreater(len(self.shown), 2 * len(self.views), "looked at like any other")
+
+    def test_and_where_the_word_is_in_our_picture_as_well_it_is_looked_for_like_any_other(self):
+        plain = self.look(self.model(60, 95))[0]
+        self.assertEqual(self.look(self.model(60, 95), foreign=lambda: self.FOREIGN, ident="another")[0], plain)
+
+    def test_and_where_nobody_can_look_all_of_it_is_black(self):
+        cards, rec = self.look(self.model(0, -1), foreign=lambda: self.FOREIGN, ready=(False, "the model is not in its folder"))
+        self.assertEqual((cards[0]["start_frame"], cards[0]["end_frame"], rec["marks"][0]["found"]), (0, rec["marks"][0]["last"], None))
+
+    def test_an_answer_that_had_less_room_is_asked_for_again(self):
+        self.look(self.model(60, 95))
+        n = len(self.asked)
+        with mock.patch.object(seen, "MAX_NEW_TOKENS", 2 * seen.MAX_NEW_TOKENS):
+            self.look(self.model(60, 95))
+        self.assertEqual(len(self.asked), 2 * n)
 
     def test_no_picture_of_the_film_is_left_lying_about(self):
         self.look(self.model(60, 95))
@@ -502,17 +772,21 @@ class LookTests(unittest.TestCase):
         self.assertEqual(self.asked, [])
 
 
-class FromTheListToTheFilmTests(unittest.TestCase):
-    """A drawn film with a white sign on it goes through the real scan and the real render."""
-    SECONDS, SIGN = 100, (1261, 1356)               # the sign's first and last frame; it stands at x 200, y 20, 80 x 40
+class WholeFilm(object):
+    """A drawn film that goes through the real scan and the real render. test_wordbox.py draws another one."""
+    SECONDS, SIGN = 100, (1261, 1356)               # the first and the last frame of what is written
+
+    @classmethod
+    def drawing(cls):
+        """A white sign at x 200, y 20, 80 x 40."""
+        return ("testsrc2=s=320x180:r=24:d=%d,drawbox=x=200:y=20:w=80:h=40:color=white:t=fill:enable='between(n,%d,%d)'"
+                % ((cls.SECONDS,) + cls.SIGN))
 
     @classmethod
     def setUpClass(cls):
         cls.dir = tempfile.mkdtemp()
         cls.film = os.path.join(cls.dir, "Drawn (2020) [1080p BluRay HEVC 10bit AC3 2.0].mkv")
-        subprocess.run([versions.FFMPEG, "-nostdin", "-v", "error", "-f", "lavfi", "-i",
-                        "testsrc2=s=320x180:r=24:d=%d,drawbox=x=200:y=20:w=80:h=40:color=white:t=fill:"
-                        "enable='between(n,%d,%d)'" % ((cls.SECONDS,) + cls.SIGN), "-f", "lavfi", "-i",
+        subprocess.run([versions.FFMPEG, "-nostdin", "-v", "error", "-f", "lavfi", "-i", cls.drawing(), "-f", "lavfi", "-i",
                         "sine=f=440:r=48000:d=%d" % cls.SECONDS, "-c:v", "libx265", "-preset", "ultrafast",
                         "-pix_fmt", "yuv420p10le", "-x265-params", "keyint=24:min-keyint=24:open-gop=0:log-level=error",
                         "-c:a", "ac3", "-metadata:s:a:0", "language=eng", cls.film], check=True)
@@ -533,21 +807,34 @@ class FromTheListToTheFilmTests(unittest.TestCase):
     def setUp(self):
         self.addCleanup(setattr, settings, "STATE_DIR", settings.STATE_DIR)
         settings.STATE_DIR = tempfile.mkdtemp(dir=self.dir)       # never the live ~/.expurgate
-        self.looks = 0
+        self.looks, self.views = 0, []
+
+    def follow(self, spec_path, done_path, abort=None, on_progress=None):
+        with open(spec_path) as f:
+            if "pieces" in json.load(f):
+                return False, "nobody follows anything here"
+        return whole_views(self.views)(spec_path, done_path)
 
     def model(self, spec_path, said_path, abort=None, on_progress=None):
-        """Looks where the sign stands: white from edge to edge, or not."""
+        """Looks where the sign stands: white from edge to edge, or not. Nothing is written where a subtitle would be."""
         with open(spec_path) as f:
             spec, out = json.load(f), []
-        for item, there in zip(spec["items"], greys([item["images"][0] for item in spec["items"]], 2100, "crop=70:30:205:25")):
-            out.append({"id": item["id"], "text": answer("FUCK") if min(there) > 225 else "[]"})
+        low = set(v["id"] for v in self.views if tuple(v["crop"]) == seen.SUBTITLES)
+        at = [os.path.split(item["images"][0]) for item in spec["items"]]      # a closer view has its still beside it
+        for item, there in zip(spec["items"], greys([os.path.join(d, "f%s.jpg" % n[1:9]) for d, n in at], 2100, "crop=70:30:205:25")):
+            box = [0, 0, 1000, 1000] if item["question"] == seen.LETTERS else [600, 100, 900, 350]
+            sign = min(there) > 225 and item["id"] not in low
+            out.append({"id": item["id"], "text": json.dumps([{"bbox_2d": box, "text_content": "FUCK"}]) if sign else "[]"})
         self.looks += len(out)
         with open(said_path, "w") as f:
             json.dump({"results": out}, f)
         return True, said_path
 
-    def scan(self, tags, tier="G", ready=(True, ""), film=None):
+    def scan(self, tags, tier="G", ready=(True, ""), film=None, sidecar=None):
         out = tempfile.mkdtemp(dir=self.dir)
+        if sidecar:
+            os.makedirs(os.path.join(out, "subs", "sidecar"))
+            shutil.copy(sidecar, os.path.join(out, "subs", "sidecar"))
         seam = {"ready": lambda: ready, "take": lambda: (mock.Mock(), ""), "run": self.model}
 
         def heard(_wav, prefix, **_kw):
@@ -559,11 +846,22 @@ class FromTheListToTheFilmTests(unittest.TestCase):
                 mock.patch.object(pass1.wordplace, "place", return_value={"asked": 0, "placed": 0, "why": ""}), \
                 mock.patch.object(pass1.vidangel, "timeline_for", return_value=({"tags": tags, "work": {}}, "")), \
                 mock.patch.object(pass1.vidangel, "other_lists", return_value=[]), \
+                mock.patch.object(seen.worker, "run_follow", self.follow), \
                 mock.patch.object(seen, "_model", return_value=seam):
             sm, report = pass1.run(film or self.film, out_dir=out, tier=tier, plan={"groups": {}, "tags": {}})
         self.assertIsNotNone(sm, report)
         return sm, report
 
+    def render(self, report):
+        with mock.patch.object(pass2.listened.lastlisten, "hear", return_value=({"words": [], "cuts": []}, "nobody speaks")), \
+                mock.patch.object(pass2.voices, "model_ready", return_value=(False, "no voices in a test")):
+            out, done = pass2.run(report["map"], self.film, out_dir=tempfile.mkdtemp(dir=self.dir), summaries=False,
+                                  sound_fill=False)
+        self.assertIsNotNone(out, done.get("error"))
+        return out, done
+
+
+class FromTheListToTheFilmTests(WholeFilm, unittest.TestCase):
     def pictures(self, path):
         raw = subprocess.run([versions.FFMPEG, "-nostdin", "-v", "error", "-i", path, "-vf", "scale=32:18:flags=area,format=gray",
                               "-fps_mode", "passthrough", "-f", "rawvideo", "-"], stdout=subprocess.PIPE, check=True).stdout
@@ -580,11 +878,8 @@ class FromTheListToTheFilmTests(unittest.TestCase):
         # What is written mutes nothing: every mute of the film is one of the words that are said.
         self.assertEqual(sorted(t for x in sm["moments"] if x["category"] == "language" for t in x["vidangel"]["tags"]),
                          [t["tag_id"] for t in self.tags])
-        with mock.patch.object(pass2.listened.lastlisten, "hear", return_value=({"words": [], "cuts": []}, "nobody speaks")), \
-                mock.patch.object(pass2.voices, "model_ready", return_value=(False, "no voices in a test")):
-            out, done = pass2.run(report["map"], self.film, out_dir=tempfile.mkdtemp(dir=self.dir), summaries=False,
-                                  sound_fill=False)
-        self.assertIsNotNone(out, done.get("error"))
+        out, done = self.render(report)
+        self.assertNotIn("box_qc", done)
         was, now = self.pictures(self.film), self.pictures(out)
         self.assertEqual(len(now), self.SECONDS * 24)
         for f in range(len(now)):
@@ -614,6 +909,15 @@ class FromTheListToTheFilmTests(unittest.TestCase):
         sm, _report = self.scan(self.tags + [dict(self.sign, description="sh*t")], film=film)
         self.assertEqual([(r["found"], r["why"]) for r in sm["seen"]["marks"]], [(False, seen.OF_THEIR_COPY)])
         self.assertEqual({m["category"] for m in sm["moments"]}, {"language"})
+
+    def test_the_same_line_in_a_file_beside_the_film_explains_nothing(self):
+        """It can be another cut's."""
+        beside = os.path.join(self.dir, "Drawn (2020).en.srt")
+        with open(beside, "w") as f:
+            f.write("1\n00:00:50,000 --> 00:00:52,000\nWhere is my shitty car?\n")
+        sm, _report = self.scan(self.tags + [dict(self.sign, description="sh*t")], sidecar=beside)
+        self.assertEqual([(r["found"], r["why"]) for r in sm["seen"]["marks"]], [(False, seen.NOT_READ)])
+        self.assertIn("seen", {m["category"] for m in sm["moments"]})
 
     def test_a_machine_without_the_model_covers_all_of_the_time_that_is_marked(self):
         sm, _report = self.scan(self.tags + [self.sign], ready=(False, "the model is not in its folder"))

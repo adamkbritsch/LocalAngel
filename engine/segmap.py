@@ -15,6 +15,8 @@ import json
 import os
 import time
 
+import framepipe
+
 SCHEMA_VERSION = 1
 
 # The movie state machine. Pass 1 drains the whole queue, then review opens; submitting one film's
@@ -38,7 +40,7 @@ _TRANSITIONS = {
 
 CATEGORIES = ("nudity", "violence", "sexual", "language", "seen")
 BUCKETS = ("high_confidence", "review", "low_confidence")
-DECISIONS = ("pending", "blackout", "blackout+mute", "mute", "bleep", "doesnt_count")
+DECISIONS = ("pending", "blackout", "blackout+mute", "box", "mute", "bleep", "doesnt_count")
 ACTIONS = ("none", "mute", "bleep", "blackout", "blackout+mute")
 TIERS = ("G", "PG", "PG-13")
 
@@ -114,7 +116,7 @@ def new_moment(mid, category, label, start_frame, end_frame, shot_id,
 # dropped here they would silently shrink every cover back to the detected part.
 # `vidangel` (2026-12-27): which VidAngel tags a moment answers and whether the placement is confirmed.
 MOMENT_EXTRA_KEYS = ("text", "also", "observations", "character", "shot_extended", "bodies", "faces", "subtitle", "unheard",
-                     "vidangel", "dialogue", "last_listen")
+                     "vidangel", "dialogue", "last_listen", "boxes")
 
 
 def shape_moment(mid, m):
@@ -284,7 +286,10 @@ DECISIONS_FOR_CATEGORY = {
     "violence": ("blackout", "blackout+mute", "doesnt_count"),
     "sexual": ("blackout", "blackout+mute", "doesnt_count"),
     # A word that is WRITTEN in the picture (seen.py, 2026-12-29). Nobody says it, so nothing is muted.
-    "seen": ("blackout", "doesnt_count"),
+    # `box`: the one cover that is not the whole screen, decided that day for such a word alone. A black box
+    # goes with it (wordbox.py) where that can be proven, and anywhere else the screen is black. It is a
+    # decision of its own so that everything that looks for black screens leaves its card alone.
+    "seen": ("blackout", "box", "doesnt_count"),
 }
 # A SWEAR WORD NEVER BLACKS THE PICTURE (user-dictated 2026-12-28: "the picture should never
 # black out when the only trigger is a swear word"). VidAngel types every tag "audio" or
@@ -343,6 +348,26 @@ def decision_fits(category, decision):
     return decision in allowed
 
 
+def boxes_of(moment):
+    """PURE. [[(x0, y0, x1, y1), ...], ...], what is painted on each frame of a card that is decided "box", from its first
+    frame on, in the film's own pixels; None for every other card, and for one that does not say it of each of its frames."""
+    if (moment or {}).get("decision") != "box" or moment.get("category") != "seen":
+        return None
+    try:
+        out = [[tuple(int(v) for v in box) for box in some] for some in moment["boxes"]]
+        n = int(moment["end_frame"]) - int(moment["start_frame"])
+        right = len(out) == n and all(some and all(len(b) == 4 and b[0] < b[2] and b[1] < b[3] for b in some) for some in out)
+    except (KeyError, TypeError, ValueError):
+        return None
+    return out if right else None
+
+
+def _paints(moment, media):
+    """PURE. Is something painted for every box of this card? One that lies off the picture leaves its word in sight."""
+    some, w, h = boxes_of(moment), media.get("width"), media.get("height")
+    return some is not None and (not w or not h or all(framepipe.on_pixels(b, w, h) for frame in some for b in frame))
+
+
 def ready_for_pass2(segmap):
     """PURE. (ok, reason). A film is only ready when every gating moment has a decision.
 
@@ -367,7 +392,7 @@ def ready_for_pass2(segmap):
             continue
         if decision == "pending":
             pending.append(m)
-        elif not decision_fits(m.get("category"), decision):
+        elif not decision_fits(m.get("category"), decision) or (decision == "box" and not _paints(m, segmap.get("media") or {})):
             inert.append(m)
     if pending:
         return False, "%d moment(s) still undecided" % len(pending)

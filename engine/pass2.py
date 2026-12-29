@@ -41,6 +41,7 @@ import tempfile
 import time
 
 import batch
+import boxqc
 import cancel
 import captions
 import channels
@@ -89,7 +90,8 @@ VIDEO_CAP_MBPS = versions.DV_STREAM_CEILING_MBPS - versions.TRUEHD_HEADROOM_MBPS
 # THE WHOLE SCREEN, AND NOTHING SMALLER (user-dictated 2026-12-27: "get rid of any selective
 # 'black out' settings ... it should just be muted fully and blacked out, or just blacked out").
 # Both decisions black the full picture for the moment's span; the second also silences every
-# speaker. Neither removes a frame.
+# speaker. Neither removes a frame. A word that is seen may have a box in its place (2026-12-29:
+# boxes_by_frame, below), and nothing else may.
 MASK_DECISIONS = ("blackout", "blackout+mute")
 FULL_MUTE_DECISIONS = ("blackout+mute",)
 MUTE_DECISIONS = ("mute", "bleep")
@@ -361,6 +363,43 @@ def build_tracks(sm, stride=None):
     return [track_for(m, rate, stride) for m in approved_visual(sm)]
 
 
+def boxes_by_frame(sm):
+    """PURE. {frame: [(x0, y0, x1, y1), ...]}, what is painted black on which frame of the film, in its own pixels: a box that
+    goes with a word that is written there (wordbox.py, 2026-12-29). The one cover that is not the whole screen. It is no
+    black screen to anything here: no frame is swapped, no reason is written on it and its subtitles stay. In a film with
+    pieces cut out it would be on the wrong frame, but nothing makes one any more (segmap.modernise)."""
+    out = {}
+    for m in sorted(sm.get("moments") or [], key=lambda m: int(m["start_frame"])):
+        for n, some in enumerate(segmap.boxes_of(m) or []):
+            out.setdefault(int(m["start_frame"]) + n, []).extend(some)
+    return out
+
+
+def whole_screen_instead(map_path, refused):
+    """The box gate refused these frames ([[first, end]]): each card whose box is on one of them, or right beside it, is the
+    whole black screen from now on, in the film's map as it is on the disk. How many that are."""
+    sm, why = segmap.load(map_path)
+    mine = [m for m in (sm.get("moments") or [] if why == "loaded" else []) if segmap.boxes_of(m)
+            and any(a <= m["end_frame"] and b >= m["start_frame"] for a, b in refused)]
+    for m in mine:
+        m.update(decision="blackout", decision_source="box gate")
+        del m["boxes"]
+    if mine:
+        segmap.save(sm, map_path, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    return len(mine)
+
+
+def boxes_within(boxes, a, b):
+    """PURE. Those of the piece [a, b), by the piece's own count of frames (framepipe.switch)."""
+    return dict((f - a, some) for f, some in boxes.items() if a <= f < b)
+
+
+def touched_spans(sm, tracks):
+    """PURE. Merged [(start_frame, end_frame)] of everything that is painted: these black screens and the boxes. What lies
+    outside may be the film's own packets."""
+    return mask_spans(list(tracks or []) + [m for m in sm.get("moments") or [] if segmap.boxes_of(m)])
+
+
 def decisions_digest(sm):
     """PURE. A stable digest of everything that changes the rendered pixels.
 
@@ -382,6 +421,8 @@ def decisions_digest(sm):
             continue
         parts.append("%s|%s|%s|%d|%d" % (m.get("id"), m.get("category"), m.get("decision"),
                                          int(m["start_frame"]), int(m["end_frame"])))
+        if segmap.boxes_of(m):                    # the only boxes that reach a pixel
+            parts.append(json.dumps(m["boxes"]))
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
@@ -708,10 +749,11 @@ def encode_commands(source, a, b, seg_rpu, out_hevc, rate, master_display, max_c
 
 
 def _encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
-                    master_display, max_cll, cap_mbps=VIDEO_CAP_MBPS, abort=None, colours=None):
+                    master_display, max_cll, cap_mbps=VIDEO_CAP_MBPS, abort=None, colours=None, boxes=None):
     """Decode [a, b), swap its covered frames, straight into x265. (ok, reason).
 
-    `cover` is framepipe's [(lo, hi, frame)] for this segment and `size` the picture's (w, h).
+    `cover` is framepipe's [(lo, hi, frame)] for this segment and `size` the picture's (w, h); `boxes`
+    (boxes_within) are painted into frames that stay.
     The decode carries no filter at all: a frame that stays reaches x265 exactly as the decoder
     made it, and a covered one is replaced whole, by frame number (framepipe.py says why the
     filters went).
@@ -742,7 +784,7 @@ def _encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
         stop = procs.watchdog([p2, p1], abort, stuck=STUCK_SECONDS, again=True)
         try:
             try:
-                frames, swapped = framepipe.switch(p1.stdout, p2.stdin, size, cover, rate=rate)
+                frames, swapped = framepipe.switch(p1.stdout, p2.stdin, size, cover, rate=rate, boxes=boxes)
             except (framepipe.PipeError, OSError, ValueError) as e:
                 pump_err = e
             for f in (p2.stdin, p1.stdout):
@@ -1048,6 +1090,19 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         return None, {"error": cancel.REASON, "cancelled": True}
     report = {"map": map_path, "source": source, "stages": {}}
 
+    def proven(got):
+        """What finish says, unless a box was refused: the word it goes with gets the whole black screen then, as where no box
+        could be had, and this render is walked through once more. That makes the pieces with the refused box anew and no
+        others (piece_from), and its sound stays. Left at that, the film would fail with the same words at every Start
+        (2026-12-29)."""
+        out, said = got
+        if out is not None or not said.get("uncovered") or not whole_screen_instead(map_path, said["uncovered"]):
+            return got
+        why = report["box_qc"]["error"]
+        _say("%s: the whole screen is black there instead" % why)
+        out, after = run(**asked)
+        return out, dict(both(report, after, t_start), box_refused="; ".join(filter(None, (why, after.get("box_refused")))))
+
     ok, why = probe.require_local(source)
     if not ok:
         return None, {"error": why}
@@ -1183,7 +1238,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         _say("carrying on with the checks: the edition was put together by an earlier run "
              "(passed: %s)" % (", ".join(sorted(note.get("passed") or {})) or "none"))
         progress.reused("render", "put together by an earlier run")
-        return finish(
+        return proven(finish(
             _done_path, source, sm, note, report, rate, total_frames, out_frames, colours,
             build_tracks(sm, int((sm.get("extraction") or {}).get("stride") or 1)),
             tuple(sm["media"].get("active_area") or
@@ -1191,7 +1246,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             listen_for=((mute_spans(word_mutes(sm), rate),
                          mute_spans(full_mute_moments(sm), rate), []) if note["audio"] else None),
             fills=fills, upload_to=upload_to, abort=abort, t_start=t_start,
-            stages_file=stages_file)
+            stages_file=stages_file))
 
     # AUDIO PRECONDITIONS, BEFORE ANY ENCODE. These used to sit next to the audio stage, which is
     # after the RPU extract, the keyframe scan and every segment — so a film that could never be
@@ -1340,6 +1395,10 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
          (len(track_list), len(escalated), observed))
     for t in escalated:
         _say("  blackout %s: %s" % (t.get("id"), t.get("escalation_reason")))
+    boxed = boxes_by_frame(sm)
+    if boxed:
+        report["stages"]["tracks"]["boxed_frames"] = len(boxed)
+        _say("  a box goes with a written word on %d frame(s)" % len(boxed))
 
     # --- captions ------------------------------------------------------------------------------
     # Drawn BEFORE anything is encoded: it takes a second, and a film must learn here, not an
@@ -1449,7 +1508,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         kf = []
         copied = cutlist.plan_copied_frames(plan)
     else:
-        spans = mask_spans(track_list)
+        spans = touched_spans(sm, track_list)
         if allow_copy and spans:
             # Asked before the plan, so a film that has to be re-encoded whole is planned that way
             # once, and a pass stopped and started again finds its finished stretches.
@@ -1537,6 +1596,9 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         cover = black.cover(a, b, track_list) if kind != "copy" else []
         # What encode_segment is told of the picture, and by that what the piece is known by: both, by one name.
         how = dict(rate=rate, size=size, master_display=master_display, max_cll=max_cll, colours=colours)
+        painted = boxes_within(boxed, a, b)
+        if painted:                               # and a piece without a box is named as ever
+            how["boxes"] = painted
         made_from = piece_from(source, [render.build_seg_copy_command(versions.FFMPEG, source, a, b - a, "", False)]
                                if kind == "copy" else encode_commands(
                                    source, a, b, "<rpu>" if rpu else None, "", rate, master_display, max_cll,
@@ -1580,9 +1642,9 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             if cancel.stopped(abort):
                 return None, {"error": cancel.REASON, "cancelled": True}
             return None, {"error": "segment %d: %s" % (i, why)}
-        _say("  seg %d/%d encode [%d,%d) %d frames, %d black, %.0fs" %
+        _say("  seg %d/%d encode [%d,%d) %d frames, %d black%s, %.0fs" %
              (i + 1, len(plan), a, b, b - a, sum(hi - lo for lo, hi, _f in cover),
-              time.time() - st))
+              ", %d with a box over a word" % len(painted) if painted else "", time.time() - st))
         done_work += piece_work(kind, a, b)
         spent += time.time() - st - (procs.held_seconds() - held)
     report["stages"]["encode"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1), "segments": len(plan)}
@@ -1800,9 +1862,9 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     if not is_cut:
         # FROM HERE A STOP COSTS ONE CHECK, not the join, the sound and the mux (keep_made).
         keep_made(out_path, **note)
-    return finish(out_path, source, sm, note, report, rate, total_frames, out_frames, colours,
-                  track_list, active, listen_for=listen_for, fills=fills, is_cut=is_cut,
-                  upload_to=upload_to, abort=abort, t_start=t_start, stages_file=stages_file)
+    return proven(finish(out_path, source, sm, note, report, rate, total_frames, out_frames, colours,
+                         track_list, active, listen_for=listen_for, fills=fills, is_cut=is_cut,
+                         upload_to=upload_to, abort=abort, t_start=t_start, stages_file=stages_file))
 
 
 def both(first, after, t_start):
@@ -1837,12 +1899,23 @@ def finish(out_path, source, sm, note, report, rate, total_frames, out_frames, c
         if not is_cut:
             keep_made(out_path, **dict(note, passed=passed))
 
-    def refuse(why, said=None):
+    def refuse(why, said=None, of_a_box=False):
         if cancel.stopped(abort) or (said or {}).get("cancelled"):
             return None, {"error": cancel.REASON, "cancelled": True}
         os.unlink(out_path)
-        forget_made(out_path, bl, os.path.join(out_dir, SOUND_NAME))
-        return None, {"error": "output rejected: %s (shipped nothing)" % why}
+        forget_made(out_path, bl)
+        no = {"error": "output rejected: %s (shipped nothing)" % why}
+        if of_a_box:                     # the sound has no part in it, and there is a way back (run)
+            no["uncovered"] = said.get("refused") or []
+        else:
+            forget_made(os.path.join(out_dir, SOUND_NAME))
+        return None, no
+
+    # The gates that hold the frame beside a black screen to the film's own are given it with the box it may carry.
+    boxes, size, beside_a_box = boxes_by_frame(sm), None, None
+    if boxes:
+        size = int(sm["media"]["width"]), int(sm["media"]["height"])
+        beside_a_box = boxqc.reader(source, boxes, size, rate, abort)
 
     # The gates compare the SHIPPED file: in cut mode that is the KEPT frames, so the expectation
     # is out_frames on both sides, not the source length (out_frames == total_frames when not
@@ -1875,7 +1948,7 @@ def finish(out_path, source, sm, note, report, rate, total_frames, out_frames, c
     progress.step("qc")
     if "mask" not in passed:
         mok, mreport = maskqc.check(out_path, sm, tracks=track_list, source=source, abort=abort,
-                                    on_progress=checking("checking the black screens"))
+                                    on_progress=checking("checking the black screens"), read=beside_a_box)
         report["mask_qc"] = mreport
         if not mok:
             return refuse(mreport.get("error") or mreport.get("verdict") or "mask QC failed",
@@ -1894,12 +1967,23 @@ def finish(out_path, source, sm, note, report, rate, total_frames, out_frames, c
     if not is_cut and "edges" not in passed:
         beside = checking("checking the frame either side of each black screen")
         eok, ereport = edgeqc.check(out_path, source, mask_spans(track_list), rate, total_frames,
-                                    abort=abort, on_progress=beside)
+                                    read=beside_a_box, abort=abort, on_progress=beside)
         report["edge_qc"] = ereport
         if not eok:
             return refuse(ereport.get("error") or "edge QC failed", ereport)
         _say(ereport["verdict"])
         passes("edges", ereport["verdict"])
+
+    # THE BOX GATE. A box that goes with a written word is no black screen, so none of the above looks for
+    # it, and one frame without it is a word somebody can read: every frame that carries one is read back (boxqc).
+    if boxes and "boxes" not in passed:
+        bok, breport = boxqc.check(out_path, source, boxes, mask_spans(track_list), rate, size, total_frames, abort=abort,
+                                   on_progress=checking("checking the box over a written word"))
+        report["box_qc"] = breport
+        if not bok:
+            return refuse(breport.get("error") or "box QC failed", breport, of_a_box=True)
+        _say(breport["verdict"])
+        passes("boxes", breport["verdict"])
 
     # THE MUTE GATE. The same question for the sound, and it had never been asked: the audio
     # gates above count one track of the right length, and both numbers are unchanged on an
@@ -1918,7 +2002,7 @@ def finish(out_path, source, sm, note, report, rate, total_frames, out_frames, c
         _say(qreport["verdict"])
         passes("mutes", qreport["verdict"])
 
-    why = "; ".join(passed[k] for k in ("counts", "mask", "edges", "mutes") if k in passed)
+    why = "; ".join(passed[k] for k in ("counts", "mask", "edges", "boxes", "mutes") if k in passed)
     report["output"] = out_path
     report["verify"] = why
     mark_verified(out_path, sm["fingerprint"], note["identity"], why)
@@ -2415,7 +2499,7 @@ def render_digest(sm, described=None, filled=None, voiced=None, worded=None):
     are filled by (`filled`, from filling()). A state change, a re-save or a note does not
     move it; a decision, a box or a span does."""
     keep = ("id", "category", "label", "start_frame", "end_frame", "decision", "observations",
-            "coarse_boxes", "manual_box", "tracks", "body_box", "faces")
+            "coarse_boxes", "manual_box", "tracks", "body_box", "faces", "boxes")
     moments = [dict((k, m.get(k)) for k in keep if k in m) for m in sm.get("moments") or []]
     # PICTURE_REV: an edition made by an older renderer is not the edition this map makes now.
     # describe: nor is one made before its black screens said what is going on, by another

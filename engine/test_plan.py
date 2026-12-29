@@ -541,6 +541,13 @@ class SeenTests(unittest.TestCase):
         plan.decide([bare], [_seen("1", 74, "f-word")], {}, LX, "PG-13")
         self.assertEqual(bare["decision"], "blackout", "a word in the picture takes nothing from the sound")
 
+    def test_a_box_that_goes_with_it_follows_the_switch_too(self):
+        card = _card("seen", ["1"], suggested_decision="box")
+        got = plan.decide([card], [_seen("1", 74, "f-word")], {}, LX, "PG-13")
+        self.assertEqual((card["decision"], got["seen"], plan.describe(got)), ("box", 1, "1 covered in the picture"))
+        plan.decide([card], [_seen("1", 74, "f-word")], {"groups": {"word:fuck": "keep"}, "rule": 2}, LX, "PG-13")
+        self.assertEqual(card["decision"], "doesnt_count")
+
     def test_one_that_is_said_as_well_has_two_cards_under_one_switch(self):
         both = [dict(_tag("3", "language", 90, "Sexual Reference"), seen=True, said=True)]
         for his, want in (({}, ["mute", "blackout"]), ({"tags": {"3": "keep"}, "rule": plan.RULE}, ["doesnt_count"] * 2)):

@@ -22,7 +22,8 @@ reader). A frame outside every black range must be the source's own frame: ident
 the stretch was copied, very close where it was encoded again. A frame inside one must be
 dark (black with white writing on it). Looked at: sixteen frames round every black range,
 from two seconds before it to two seconds after, and 160 spread through the film (40 with
---quick).
+--quick). A box over a written word is looked at like a black range, against the film's own
+frame with the box on it, and then every frame that has one is read (boxqc).
 
 SOUND. The middle of every mute, on every speaker of the edition's first sound track, by its
 loudest sample: a second pair of ears beside `muteqc`, which listens to the speakers a mute
@@ -45,6 +46,7 @@ import subprocess
 import sys
 import time
 
+import boxqc
 import edgeqc
 import soundfill
 import timing
@@ -193,7 +195,7 @@ def filled_spans(fills, word_spans):
 
 
 def check(source, edition, spans, word_spans, full_spans, rate, total, quick=False,
-          ffmpeg=FFMPEG, read=None, listen=None, say=print, fills=None, proof=None):
+          ffmpeg=FFMPEG, read=None, listen=None, say=print, fills=None, proof=None, boxes=None, size=None):
     """(ok, report). `spans` are the black ranges in frames (pass2.mask_spans), `word_spans`
     and `full_spans` the mutes in seconds (pass2.mute_spans). `read(path, n)` and
     `listen(path, start, end)` are injectable.
@@ -202,12 +204,14 @@ def check(source, edition, spans, word_spans, full_spans, rate, total, quick=Fal
     A filled word is not silent, so it is not listened to for silence: it is held to the
     mute gate's own question of it (`proof`, muteqc.fill_proof), all of them, quick or not.
     So is a scene that was given its own background back, and a generated voice in either; what
-    of a mute has none of these is still listened to for silence (soundfill.left_silent)."""
+    of a mute has none of these is still listened to for silence (soundfill.left_silent).
+
+    `boxes` is {frame: [(x0, y0, x1, y1)]} of a film `size` large (pass2.boxes_by_frame)."""
     read = read or (lambda path, n: _read(path, n, rate, ffmpeg))
     listen = listen or (lambda path, a, b: _listen(path, a, b, ffmpeg))
     carrying, fill_error = filled_spans(fills, word_spans)
     spans = [(int(a), int(b)) for a, b in spans or []]
-    todo = points(spans, total, quick)
+    todo = points(spans + boxqc.runs(boxes, spans), total, quick)
     say("black ranges: %d (%d frames) | frames to compare: %d"
         % (len(spans), sum(b - a for a, b in spans), len(todo)))
     rep = {"same": 0, "close": 0, "black": 0, "wrong": [], "loud": [], "unheard": 0}
@@ -220,6 +224,8 @@ def check(source, edition, spans, word_spans, full_spans, rate, total, quick=Fal
     for i, n in enumerate(todo):
         e = read(edition, n)
         s = None if (not e or covered(n, spans)) else read(source, n)
+        if s and n in (boxes or {}):
+            s = boxqc.expected(s, (W, H), boxes[n], size)
         kind, why = judge(n, spans, e, s)
         if kind == "wrong":
             found("wrong", "frame %d (%s): %s" % (n, clock(n, rate), why))
@@ -303,6 +309,14 @@ def from_map(map_path):
             int(sm["media"]["total_frames"])), ""
 
 
+def boxes_from(map_path):
+    """({frame: its boxes}, the film's size) of the words that are under a box in an edition made from this map."""
+    import pass2
+    import segmap
+    sm, _why = segmap.load(map_path)
+    return pass2.boxes_by_frame(sm), (int(sm["media"].get("width") or 0), int(sm["media"].get("height") or 0))
+
+
 def texts(map_path, edition, spans, say=print):
     """Is every line of the edition's own subtitles, and every chapter's name, as its level has it, off
     the black screens, and marked as planned (texttracks.check)? An edition without any is right."""
@@ -344,7 +358,12 @@ def main(argv=None):
 
     def say(line):
         print(line, flush=True)
-    ok, _rep = check(a.source, a.edition, *plan, quick=a.quick, say=say, fills=fills)
+    boxes, size = boxes_from(a.map)
+    ok, _rep = check(a.source, a.edition, *plan, quick=a.quick, say=say, fills=fills, boxes=boxes, size=size)
+    if boxes:
+        covered_up, rep = boxqc.check(a.edition, a.source, boxes, plan[0], plan[3], size, plan[4])
+        say("BOX: %s" % (rep.get("verdict") or rep.get("error")))
+        ok = covered_up and ok
     ok = texts(a.map, a.edition, plan[0], say=say) and ok
     return 0 if ok else 1
 

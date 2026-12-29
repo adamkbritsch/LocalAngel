@@ -5,8 +5,8 @@ Decided 2026-12-27: the screen goes fully black, never partly, and nothing is sk
 and muted, or just black. Which of the two is read off the film's own subtitles there; a caption that says
 a sound is sexual takes the sound too. (Nothing skipped also keeps the Dolby Vision data in step.)
 
-So there is no partial cover (no tracked box) and nothing is ever removed from the film: the
-edition has the source's exact frame count. A picture moment gets one of two treatments, and
+So a scene has no partial cover (only a WRITTEN word has a box, wordbox.py), and nothing is ever
+removed from the film: the edition has the source's exact frame count. A picture moment gets one of two treatments, and
 which one is not a setting. It is read, per moment, from the film's own subtitles and transcript:
 
     a caption says the SOUND is sexual ("[moans]")  -> BLACK + MUTED  the sound is itself the

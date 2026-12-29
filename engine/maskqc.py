@@ -156,7 +156,8 @@ UNPAINTED = ("is inside an approved black screen that the renderer does not cove
              "frame ships as picture")
 
 # The decisions that paint pixels. A `mute` is the audio gate's business and has nothing to check
-# here; `skip` and `doesnt_count` paint nothing by design. What a map of the cut render decided
+# here; `skip` and `doesnt_count` paint nothing by design. A `box` goes with a written word and is no
+# black screen: boxqc reads every frame that carries one. What a map of the cut render decided
 # (`cut`, `cut+mask`) is a black screen by the time it gets here (segmap.RETIRED_VISUAL).
 MASK_DECISIONS = ("blackout", "blackout+mute")   # the whole screen
 
@@ -1157,7 +1158,7 @@ def _read_frame(ffmpeg, path, group, active, width, height, depth, timeout, late
 
 def check(path, sm, tracks=None, per_moment=DEFAULT_PER_MOMENT, limit=DEFAULT_MAX_MOMENTS,
           ffmpeg=FFMPEG, depth=10, tolerance=TOLERANCE, source=None, on_progress=None,
-          abort=None):
+          abort=None, read=None):
     """(ok, report) for a rendered file against the map it was rendered from. A stop (`abort`)
     is not a pass: (False, a report with "cancelled").
 
@@ -1172,7 +1173,8 @@ def check(path, sm, tracks=None, per_moment=DEFAULT_PER_MOMENT, limit=DEFAULT_MA
 
     `source` is the path of the film the edition was rendered from, when it is still at hand
     (pass 2 has it). It is read only at points outside a scene that the edition reads black, to
-    tell the film's own darkness from a black screen that ran long (SOURCE_MATCH)."""
+    tell the film's own darkness from a black screen that ran long (SOURCE_MATCH). `read` is how
+    whole frames are read (read_pictures) where some of the film's carry a box (boxqc.reader)."""
     media = sm.get("media") or {}
     width = int(media.get("width") or 0)
     height = int(media.get("height") or 0)
@@ -1239,7 +1241,7 @@ def check(path, sm, tracks=None, per_moment=DEFAULT_PER_MOMENT, limit=DEFAULT_MA
             report["source_asked"] = len(ask)
             unsettled = wants_picture(probes)
             if unsettled:
-                probes = with_picture(probes, read_pictures(path, source, unsettled, rate, ffmpeg))
+                probes = with_picture(probes, read_pictures(path, source, unsettled, rate, ffmpeg, read))
                 report["picture_asked"] = len(unsettled)
     if cancel.stopped(abort):
         report.update(ok=False, error=cancel.REASON, cancelled=True)

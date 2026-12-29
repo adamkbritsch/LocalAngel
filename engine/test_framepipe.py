@@ -234,6 +234,57 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(dst.getvalue(), _stream(self.W, self.H, frames))
 
 
+class BoxTests(unittest.TestCase):
+    """A box over a word that is seen: painted into a frame that stays, by its number."""
+    W, H = 64, 48
+
+    def _planes(self, data):
+        import numpy as np
+        a = np.frombuffer(data, "<u2")
+        n, c = self.W * self.H, (self.W // 2) * (self.H // 2)
+        return (a[:n].reshape(self.H, self.W), a[n:n + c].reshape(self.H // 2, self.W // 2),
+                a[n + c:].reshape(self.H // 2, self.W // 2))
+
+    def _run(self, frames, boxes, runs=()):
+        dst = io.BytesIO()
+        self.assertEqual(framepipe.switch(io.BytesIO(_stream(self.W, self.H, frames)), dst, (self.W, self.H), runs,
+                                          boxes=boxes), (len(frames), sum(hi - lo for lo, hi, _f in runs)))
+        out, size = dst.getvalue(), framepipe.frame_size(self.W, self.H)
+        head = out.index(b"\n") + 1
+        self.assertEqual(len(out) - head, len(frames) * (size + 6))
+        return [out[head + i * (size + 6) + 6:head + (i + 1) * (size + 6)] for i in range(len(frames))]
+
+    def _expect(self, frame, x0, y0, x1, y1):
+        """`frame` with exactly these luma pixels black, and the colour under them grey."""
+        y, u, v = (p.copy() for p in self._planes(frame))
+        y[y0:y1, x0:x1] = 64
+        for c in (u, v):
+            c[y0 // 2:y1 // 2, x0 // 2:x1 // 2] = 512
+        return y.tobytes() + u.tobytes() + v.tobytes()
+
+    def test_it_is_black_and_everything_else_is_untouched(self):
+        frames = [_frame(self.W, self.H, i) for i in range(4)]
+        got = self._run(frames, {1: [(10, 8, 30, 20)], 3: [(0, 0, 4, 4), (60, 44, 64, 48)]})
+        self.assertEqual([got[0], got[2]], [frames[0], frames[2]])
+        self.assertEqual(got[1], self._expect(frames[1], 10, 8, 30, 20))
+        self.assertEqual(got[3], self._expect(self._expect(frames[3], 0, 0, 4, 4), 60, 44, 64, 48))
+
+    def test_every_pixel_it_touches_is_black_and_the_colour_is_never_cut_in_half(self):
+        frames = [_frame(self.W, self.H, 5)]
+        self.assertEqual(self._run(frames, {0: [(11.4, 7.9, 29.1, 19.2)]})[0], self._expect(frames[0], 10, 6, 30, 20))
+
+    def test_one_that_reaches_out_of_the_picture_ends_at_its_edge(self):
+        frames = [_frame(self.W, self.H, 5)] * 2
+        got = self._run(frames, {0: [(-20, 30, 12, 90)], 1: [(70, 10, 90, 20)]})
+        self.assertEqual(got, [self._expect(frames[0], 0, 30, 12, 48), frames[1]])
+
+    def test_a_black_screen_over_it_is_the_black_screen(self):
+        frames = [_frame(self.W, self.H, i) for i in range(3)]
+        black = framepipe.compose(self.W, self.H)
+        got = self._run(frames, {0: [(10, 8, 30, 20)], 1: [(10, 8, 30, 20)]}, [(1, 2, black)])
+        self.assertEqual(got, [self._expect(frames[0], 10, 8, 30, 20), black, frames[2]])
+
+
 class RateTests(unittest.TestCase):
     def test_the_encoder_is_told_the_rate_the_film_is_worked_at(self):
         """The decoder names the rate the container declares, right or wrong, and x265 writes it

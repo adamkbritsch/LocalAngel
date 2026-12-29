@@ -77,6 +77,7 @@ MKVMERGE = versions.MKVMERGE
 ENCODERS = ("hevc_videotoolbox", "libx265", "hevc_nvenc")
 
 SCENE_DECISIONS = ("blackout", "blackout+mute")
+BOX = "box"            # a black box that goes with a written word (wordbox.py): no black screen, and as much to look at
 SCENE_BEFORE_S = 30.0  # what leads up to a black screen, and how the film goes on after it
 SCENE_AFTER_S = 20.0
 REACH_S = 10.0         # how far from there a clip looks for a shot to begin at
@@ -140,9 +141,9 @@ def _at(m):
 
 
 def scenes(moments):
-    """PURE. Every moment the edition shows as a black screen."""
+    """PURE. Every moment the edition shows as a black screen, or with a box over a written word."""
     return [m for m in moments or []
-            if isinstance(m, dict) and m.get("decision") in SCENE_DECISIONS and _span(m)]
+            if isinstance(m, dict) and m.get("decision") in SCENE_DECISIONS + (BOX,) and _span(m)]
 
 
 def pick_words(moments, per_kind=PER_KIND):
@@ -221,7 +222,7 @@ def clips(moments, rate, total_frames=None, per_kind=PER_KIND, shots=(), lines=(
     padded = []
     for m in black + pick_words(moments, per_kind):
         a, b = _at(m)
-        if m.get("decision") in SCENE_DECISIONS:
+        if m.get("decision") in SCENE_DECISIONS + (BOX,):
             lo = begins_at(a - int(round(SCENE_BEFORE_S * fps)), shots, lines, int(REACH_S * fps))
             hi = b + int(round(SCENE_AFTER_S * fps))
         else:
@@ -320,6 +321,9 @@ def describe(m, rate):
     num, den = _rate(rate)
     a, b = _at(m)
     at = clock(a * den / float(num))
+    if m.get("decision") == BOX:
+        return "%s: a black box goes with it, for %d s at %s in the film (%s)" % (
+            m.get("label") or "Writing", int(round((b - a) * den / float(num))), at, m.get("id"))
     if m.get("decision") in SCENE_DECISIONS:
         sound = m.get("reel_sound") or ("sound off" if m.get("decision") == "blackout+mute" else "sound kept")
         return "%s: black screen, %s, for %d s at %s in the film (%s)" % (
@@ -477,10 +481,12 @@ def summary(reel_clips, rate):
     num, den = _rate(rate)
     members = [m for c in reel_clips for m in c["members"]]
     black = sum(1 for m in members if m.get("decision") in SCENE_DECISIONS)
+    boxes = sum(1 for m in members if m.get("decision") == BOX)
     frames = sum(c["end_frame"] - c["start_frame"] for c in reel_clips)
     frames += sum(card_frames(c, rate) for c in reel_clips)
-    return "%d clip(s): %d black screen(s) and %d muted word(s), %s long with its cards" % (
-        len(reel_clips), black, len(members) - black, clock(frames * den / float(num)))
+    return "%d clip(s): %d black screen(s)%s and %d muted word(s), %s long with its cards" % (
+        len(reel_clips), black, ", %d box(es) over a written word" % boxes if boxes else "", len(members) - black - boxes,
+        clock(frames * den / float(num)))
 
 
 # ---- the encode -------------------------------------------------------------------------------

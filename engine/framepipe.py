@@ -23,6 +23,10 @@ frame for one it made beforehand: limited-range black, with the caption laid in 
 white. Nothing here is a timestamp, so there is no float to round (the old script addressed
 frames by seconds), and nothing touches a frame that stays, so it reaches x265 bit for bit.
 
+ONE COVER IS SMALLER since 2026-12-29: the black box that goes with a word somebody can read in
+the picture (wordbox.py). It is painted here too, by frame number, into the frame's own ten bits
+(`paint`), and every sample beside it stays what it was.
+
 Only 10-bit 4:2:0 is spoken, because that is the only picture the renderer makes (HDR10 and
 Dolby Vision; render.build_seg_decode_command pins the format). Anything else is refused rather
 than guessed at: a wrong frame size here would shear every frame after the first.
@@ -186,6 +190,32 @@ def compose(w, h, lines=(), level=WHITE_Y):
     return y.tobytes() + c.tobytes()
 
 
+def on_pixels(box, w, h):
+    """PURE. (x0, y0, x1, y1) of the picture's pixels a box is painted on, or None: every pixel it touches, inside the
+    picture, and whole pairs of them, since two share a colour sample. The one place that says so: the painter and the
+    gate that reads the file (boxqc.py) both ask here."""
+    x0, y0, x1, y1 = box
+    x0, y0 = max(0, int(x0 // 2) * 2), max(0, int(y0 // 2) * 2)
+    x1, y1 = min(int(w), int(-(-x1 // 2)) * 2), min(int(h), int(-(-y1 // 2)) * 2)
+    return (x0, y0, x1, y1) if x1 > x0 and y1 > y0 else None
+
+
+def paint(frame, w, h, boxes):
+    """Paint boxes into one frame's bytes: limited-range black, no colour. What is seen of a word is under them
+    (wordbox.py); the rest of the frame is not touched."""
+    import numpy as np
+    w, h = int(w), int(h)
+    cw, ch = (w + 1) // 2, (h + 1) // 2
+    a = np.frombuffer(frame, dtype="<u2")
+    y, c = a[:w * h].reshape(h, w), a[w * h:].reshape(2, ch, cw)
+    for box in boxes:
+        at = on_pixels(box, w, h)
+        if at:
+            x0, y0, x1, y1 = at
+            y[y0:y1, x0:x1] = BLACK_Y
+            c[:, y0 // 2:(y1 + 1) // 2, x0 // 2:(x1 + 1) // 2] = NEUTRAL_C
+
+
 def _fill(src, view):
     """Read until `view` is full or the stream ends. A pipe returns what it has, not what was
     asked for."""
@@ -198,7 +228,7 @@ def _fill(src, view):
     return got
 
 
-def switch(src, dst, size, runs, rate=None):
+def switch(src, dst, size, runs, rate=None, boxes=None):
     """Copy a picture stream from `src` to `dst`, replacing covered frames. (frames, replaced).
 
     `size` is the (w, h) the renderer expects; `runs` is [(lo, hi, payload)], frame indexes
@@ -209,7 +239,10 @@ def switch(src, dst, size, runs, rate=None):
     process to ask why.
 
     `rate`: what the encoder is told the frames run at. The decoder says what the container
-    declares, and a container can be wrong (probe.true_rate)."""
+    declares, and a container can be wrong (probe.true_rate).
+
+    `boxes`: {frame index: [(x0, y0, x1, y1)]} painted into frames that stay (paint). A replaced
+    frame has nothing left to cover."""
     head = src.readline()
     if not head:
         raise PipeError("the decoder produced no picture")
@@ -254,6 +287,8 @@ def switch(src, dst, size, runs, rate=None):
             dst.write(held)
             replaced += 1
         else:
+            if boxes and boxes.get(n):
+                paint(buf, info["w"], info["h"], boxes[n])
             dst.write(view)
         n += 1
     return n, replaced

@@ -22,7 +22,7 @@ def _whole_run():
     """run()'s source with finish() (every check, the reclaiming, the sending) standing where a
     fresh render hands over to it: the order things happen in, as one text."""
     import inspect
-    before, after = inspect.getsource(pass2.run).rsplit("    return finish(", 1)
+    before, after = inspect.getsource(pass2.run).rsplit("finish(", 1)
     return before + inspect.getsource(pass2.finish) + after
 
 
@@ -219,6 +219,56 @@ class WholeScreenTests(unittest.TestCase):
               "moments": [self._moment("doesnt_count"), self._moment("pending"),
                           _m("L", "language", "profanity", 5, 9, "mute")]}
         self.assertEqual(pass2.build_tracks(sm, 12), [])
+
+
+class BoxTests(unittest.TestCase):
+    """A box that goes with a word that is seen (2026-12-29). It is no black screen: nothing is swapped, no reason is written,
+    and the only thing that changes is what is painted on which frame."""
+
+    BOX = _m("w", "seen", "Writing", 100, 103, "box", boxes=[[[0, 0, 10, 10]], [[2, 0, 12, 10]], [[4, 0, 14, 10], [50, 50, 60, 60]]])
+
+    def test_it_is_painted_and_never_a_black_screen(self):
+        sm = {"media": {"rate": "24/1"}, "moments": [self.BOX, _m("a", "nudity", "X", 10, 20, "blackout")]}
+        self.assertEqual([m["id"] for m in pass2.approved_visual(sm)], ["a"])
+        self.assertEqual([t["id"] for t in pass2.build_tracks(sm, 12)], ["a"])
+        self.assertEqual(pass2.boxes_by_frame(sm), {100: [(0, 0, 10, 10)], 101: [(2, 0, 12, 10)],
+                                                    102: [(4, 0, 14, 10), (50, 50, 60, 60)]})
+
+    def test_one_that_was_left_in_or_not_decided_paints_nothing(self):
+        for decision in ("doesnt_count", "pending", "blackout"):
+            self.assertEqual(pass2.boxes_by_frame({"moments": [dict(self.BOX, decision=decision)]}), {}, decision)
+        self.assertEqual(pass2.boxes_by_frame({"moments": [dict(self.BOX, category="nudity")]}), {}, "only for a word")
+
+    def test_two_words_on_one_frame_each_have_theirs(self):
+        other = _m("v", "seen", "Writing", 102, 104, "box", boxes=[[[80, 80, 90, 90]]] * 2)
+        got = pass2.boxes_by_frame({"moments": [self.BOX, other]})
+        self.assertEqual(got[102], [(4, 0, 14, 10), (50, 50, 60, 60), (80, 80, 90, 90)])
+        self.assertEqual(got[103], [(80, 80, 90, 90)])
+
+    def test_its_frames_are_encoded_like_those_of_a_black_screen(self):
+        """A copied stretch is the film's own packets: nothing can be painted there."""
+        sm = {"media": {"rate": "24/1"}, "moments": [self.BOX, _m("a", "nudity", "X", 90, 101, "blackout")]}
+        self.assertEqual(pass2.touched_spans(sm, pass2.build_tracks(sm, 12)), [(90, 103)])
+        self.assertEqual(pass2.touched_spans({"moments": []}, []), [])
+
+    def test_a_piece_is_given_its_own_boxes_by_its_own_count(self):
+        boxes = pass2.boxes_by_frame({"moments": [self.BOX]})
+        self.assertEqual(pass2.boxes_within(boxes, 101, 200), {0: [(2, 0, 12, 10)], 1: [(4, 0, 14, 10), (50, 50, 60, 60)]})
+        self.assertEqual(pass2.boxes_within(boxes, 0, 100), {})
+
+    def test_a_box_that_moved_is_another_picture_and_a_film_without_one_is_the_edition_it_was(self):
+        one = {"tier": "G", "moments": [self.BOX]}
+        moved = {"tier": "G", "moments": [dict(self.BOX, boxes=[[[2, 0, 12, 10]]] * 3)]}
+        for of in (pass2.decisions_digest, pass2.render_digest):
+            self.assertNotEqual(of(one), of(moved))
+        plain = {"tier": "G", "moments": [_m("a", "nudity", "X", 10, 20, "blackout", vidangel={"tags": [1]})]}
+        # The first read off the code as it was before there were boxes; and nothing about them is in what a film without
+        # one is known by, so none is made again for want of them.
+        self.assertEqual(pass2.decisions_digest(plain), "6bbdf00fded5d2e6")
+        with mock.patch.object(pass2.json, "dumps", wraps=json.dumps) as told:
+            pass2.render_digest(plain)
+        self.assertEqual(told.call_count, 1)
+        self.assertNotIn("'boxes'", str(told.call_args_list))
 
 
 class DigestTests(unittest.TestCase):
@@ -2456,6 +2506,27 @@ class EncodeSegmentOnRealTools(unittest.TestCase):
                 self.assertTrue(56 <= lo and hi <= 72, "frame %d is not black: %d..%d" % (i, lo, hi))
             else:
                 self.assertGreater(hi - lo, 200, "frame %d lost its picture" % i)
+
+    def test_a_box_is_painted_by_frame_number_and_the_rest_of_the_picture_stays(self):
+        import numpy as np
+        import versions
+        out = os.path.join(self.d, "seg.hevc")
+        boxes = {n: [(20 + 10 * n, 40, 100 + 10 * n, 100)] for n in range(12, 18)}
+        ok, why = pass2.encode_segment(self.src, 0, 30, None, out, "25/1", [], (320, 180), None, None, boxes=boxes)
+        self.assertTrue(ok, why)
+        self.assertEqual(len(self._luma_means(out)), 30)
+
+        def luma(path):
+            raw = subprocess.run([versions.FFMPEG, "-nostdin", "-v", "error", "-i", path, "-pix_fmt", "yuv420p10le", "-fps_mode",
+                                  "passthrough", "-f", "rawvideo", "-"], capture_output=True).stdout
+            return np.frombuffer(raw, dtype="<u2").reshape(-1, 270, 320)[:, :180].astype(int)
+        for n, (was, now) in enumerate(zip(luma(self.src), luma(out))):
+            off = np.ones((180, 320), bool)
+            for x0, y0, x1, y1 in boxes.get(n, []):
+                self.assertLess(abs(now[y0 + 4:y1 - 4, x0 + 4:x1 - 4] - 64).max(), 16, n)
+                self.assertGreater(abs(was[y0:y1, x0:x1] - 64).mean(), 100, n)
+                off[y0 - 8:y1 + 8, x0 - 8:x1 + 8] = False
+            self.assertLess(abs(now - was)[off].mean(), 12, n)
 
     def test_a_missing_source_is_reported_as_the_decode_not_as_x265(self):
         out = os.path.join(self.d, "seg.hevc")

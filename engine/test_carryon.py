@@ -272,6 +272,45 @@ class StoppedLateTests(unittest.TestCase):
         self.assertIn("no listed word left", report["last_listen"])
         self.assertEqual(self.hearings, 1)
 
+    def boxed(self, down=0):
+        """A box that goes with a word on twelve frames of it, so much further `down`."""
+        sm = segmap.load(self.map)[0]
+        sm["moments"] = [m for m in sm["moments"] if m["id"] != "m0002"]
+        sm["moments"].append(dict(sm["moments"][0], id="m0002", category="seen", label="Writing", decision="box",
+                                  start_frame=250, end_frame=262, peak_frame=250,
+                                  boxes=[[[60 + n, 40 + down, 160 + n, 80 + down]] for n in range(12)]))
+        segmap.save(sm, self.map, "2026-12-28T00:00:00Z")
+
+    def seen_card(self):
+        return [m for m in segmap.load(self.map)[0]["moments"] if m["category"] == "seen"][0]
+
+    def test_a_box_that_covers_its_word_passes(self):
+        self.boxed()
+        out, report, _ran = self.go()
+        self.assertIsNotNone(out, report.get("error"))
+        self.assertEqual((self.seen_card()["decision"], report["box_qc"]["frames"]), ("box", 12))
+        self.assertNotIn("box_refused", report)
+
+    def test_a_box_the_gate_refuses_becomes_the_whole_black_screen_and_the_sound_stays(self):
+        """Nobody paints it here. Refused and left at that, the film would say the same at every Start, and the rule is the
+        whole screen where no box can be had (2026-12-29)."""
+        self.boxed()
+        with mock.patch.object(pass2.framepipe, "paint", lambda *a, **k: None):
+            out, report, ran = self.go()
+        self.assertIsNotNone(out, report.get("error"))
+        self.assertEqual((self.seen_card()["decision"], self.seen_card().get("boxes")), ("blackout", None))
+        self.assertEqual((ran["sound_track"], ran["mux"]), (1, 2))
+        self.assertIn("not black at frame 250", report["box_refused"])
+
+    def test_a_refusal_no_box_answers_for_ships_nothing(self):
+        self.boxed()
+        no = (False, {"ok": False, "error": "box QC: another picture", "refused": [[0, 1]]})
+        with mock.patch.object(pass2.boxqc, "check", return_value=no):
+            out, report, ran = self.go()
+        self.assertIsNone(out)
+        self.assertIn("another picture", report["error"])
+        self.assertEqual((ran["mux"], self.seen_card()["decision"]), (1, "box"))
+
     def test_a_stop_in_the_last_check_leaves_only_that_check(self):
         self.stopped(**self.stop_in("muteqc"))
         out, report, ran = self.go()
@@ -369,6 +408,15 @@ class StoppedLateTests(unittest.TestCase):
 
     def test_and_so_do_other_words_on_one(self):
         self.assertEqual(self.made_after(label="Gore"), (1, 0))
+
+    def test_a_box_somewhere_else_makes_only_its_own_piece_again(self):
+        """A box is painted into the pictures, and the command that makes them says nothing of it."""
+        self.boxed()
+        first = self.stopped(**self.stop_in("concat_segments"))
+        self.assertGreater(first["encode_segment"] + first["copy_segment"], 2)
+        self.boxed(down=9)
+        again = self.stopped(**self.stop_in("concat_segments"))
+        self.assertEqual((again["encode_segment"], again["copy_segment"]), (1, 0))
 
     def test_a_piece_that_reaches_further_takes_its_neighbour_with_it(self):
         self.assertEqual(self.made_after(end=320), (1, 0))

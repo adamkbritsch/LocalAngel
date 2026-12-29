@@ -125,6 +125,35 @@ class CheckTests(unittest.TestCase):
         self.assertIn("1 word mute and 1 scene mute", rep["sound"])
         self.assertEqual(said[-2:], [rep["picture"], rep["sound"]])
 
+    def test_a_box_over_a_written_word_is_part_of_the_plan(self):
+        """The film's own frame is held against the edition's with the box on it: a frame without its box is wrong, and so is
+        one that has a box and should not."""
+        def boxed(v):
+            got = bytearray(px(v))
+            for y in range(editioncheck.H // 2):
+                got[y * editioncheck.W:y * editioncheck.W + editioncheck.W // 2] = bytes(editioncheck.W // 2)
+            return bytes(got)
+        boxes, plain = dict((n, [(0, 0, 160, 90)]) for n in range(80, 90)), self._read()
+
+        def check(painted):
+            read = lambda path, n: boxed(40 + n) if path == "/edition.mkv" and n in painted else plain(path, n)
+            return editioncheck.check("/source.mkv", "/edition.mkv", [(30, 60)], [], [], RATE, 120, read=read, listen=self._listen(),
+                                      say=lambda s: None, boxes=boxes, size=(320, 180))
+        ok, rep = check(range(80, 90))
+        self.assertTrue(ok, rep["wrong"])
+        ok, rep = check(range(81, 91))
+        self.assertEqual((ok, [w.split(" ")[1] for w in rep["wrong"]]), (False, ["80", "90"]))
+
+    def test_the_frames_round_a_box_are_looked_at_like_those_round_a_black_screen(self):
+        asked = []
+
+        def read(path, n):
+            asked.append(n)
+            return px(40)
+        editioncheck.check("/source.mkv", "/edition.mkv", [], [], [], RATE, 100000, quick=True, read=read, listen=self._listen(),
+                           say=lambda s: None, boxes=dict((n, [(0, 0, 2, 2)]) for n in range(5000, 5010)), size=(320, 180))
+        self.assertLessEqual({4999, 5000, 5005, 5009, 5010}, set(asked))
+
     def test_a_picture_a_frame_late_is_named_with_its_time(self):
         ok, rep = editioncheck.check("/source.mkv", "/edition.mkv", [(30, 60)], [], [], RATE,
                                      120, read=self._read(late=3), listen=self._listen(),
@@ -317,6 +346,42 @@ class OnRealFfmpeg(unittest.TestCase):
                                      ffmpeg=self.ff, read=lambda p, n: px(50), say=quiet_say)
         self.assertFalse(ok)
         self.assertEqual((len(rep["wrong"]), len(rep["loud"])), (0, 1))
+
+
+class TheBoxesTests(unittest.TestCase):
+    """Every frame with a box over a written word is read once more from the finished file (boxqc.check)."""
+
+    def main(self, verdict, moments):
+        from unittest import mock
+        import boxqc
+        import segmap
+        sm = {"media": {"rate": "24/1", "total_frames": 10, "width": 320, "height": 180}, "moments": moments}
+        with mock.patch.object(segmap, "load", return_value=(sm, "loaded")), \
+                mock.patch.object(editioncheck, "from_map", return_value=(([(8, 9)], [], [], "24/1", 10), "")), \
+                mock.patch.object(editioncheck, "check", return_value=(True, {})) as looked, \
+                mock.patch.object(editioncheck, "texts", return_value=True), \
+                mock.patch.object(boxqc, "check", return_value=verdict) as asked, \
+                contextlib.redirect_stdout(io.StringIO()) as said:
+            code = editioncheck.main(["--map", "m", "--source", "s", "--edition", "e"])
+        return code, said.getvalue(), looked.call_args[1], asked.call_args
+
+    BOX = {"category": "seen", "decision": "box", "start_frame": 2, "end_frame": 4, "boxes": [[[0, 0, 40, 20]], [[2, 0, 42, 20]]]}
+
+    def test_a_word_that_can_be_read_fails_the_edition(self):
+        painted = {2: [(0, 0, 40, 20)], 3: [(2, 0, 42, 20)]}
+        code, said, looked, asked = self.main((True, {"verdict": "box QC: fine"}), [self.BOX])
+        self.assertEqual((code, looked["boxes"], looked["size"]), (0, painted, (320, 180)))
+        self.assertEqual(asked[0][:4], ("e", "s", painted, [(8, 9)]))
+        self.assertIn("box QC: fine", said)
+        code, said, _looked, _asked = self.main((False, {"error": "box QC: frame 3"}), [self.BOX])
+        self.assertEqual(code, 1)
+        self.assertIn("box QC: frame 3", said)
+
+    def test_an_edition_without_one_is_not_asked(self):
+        code, said, looked, asked = self.main((False, {"error": "never asked"}), [])
+        self.assertEqual((code, looked["boxes"], asked), (0, {}, None))
+        self.assertNotIn("never asked", said)
+
 
 class TheTextsTests(unittest.TestCase):
     """Its subtitles and chapters are asked about as well (texttracks.check), and count."""

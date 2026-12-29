@@ -52,6 +52,7 @@ import unmarked
 import versions
 import vidalign
 import vidangel
+import wordbox
 import wordplace
 import worker
 
@@ -818,7 +819,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
 
     # --- a word that is SEEN -------------------------------------------------------------------
     # A mark whose word is only written in the picture mutes nothing (slotfit.word_tags): it is looked for in the
-    # film's own pictures and gets a black screen (seen.py, 2026-12-29). Here, because the look needs the shots.
+    # film's own pictures and gets a box that goes with it, or a black screen (seen.py, wordbox.py, 2026-12-29). Here,
+    # because the look needs the shots.
     written_cards = []
     if planned:
         def foreign_lines():
@@ -838,7 +840,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         t0, _load0 = time.time(), batch.load_average()
         written_cards, looked = seen.ensure(
             seed_join, seed_join["tags"], source, rate, total_frames, shot_list, cues, hdr, os.path.join(out_dir, "seen"), lx,
-            words=language["words"], ident=fp, abort=abort, foreign=foreign_lines,
+            words=language["words"], ident=fp, abort=abort, foreign=foreign_lines, size=(width, height),
+            place=(lambda *found, **kw: wordbox.place(*found, size=(width, height), **kw)) if wordbox.SWITCHED_ON else None,
             on_progress=lambda d, t: progress.progress("structure", d, t, "picture(s) read for a written word"))
         if cancel.stopped(abort):
             return _cancelled()
@@ -846,7 +849,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             sm["seen"] = looked
             report["stages"]["seen"] = {"load_start": _load0, "load_end": batch.load_average(),
                                         "seconds": round(time.time() - t0, 1), "marks": len(looked["marks"]),
-                                        "looks": looked["looks"], "black": len(written_cards)}
+                                        "looks": looked["looks"], "covers": len(written_cards)}
             _say("written words: %s" % seen.summary(looked))
 
     # --- nudity ------------------------------------------------------------------------------

@@ -1,10 +1,15 @@
 """Tests for worker.py — the engine side of the process boundary."""
+import os
+import shutil
 import sys
+import tempfile
 import threading
 import time
 import unittest
 from unittest import mock
 
+import cancel
+import procs
 import worker
 
 
@@ -57,9 +62,11 @@ class HungWorkerTests(unittest.TestCase):
             "caption": lambda o, on: worker.run_caption("s", o),
             "describe": lambda o, on: worker.run_describe("s", o, on_progress=on),
             "fill": lambda o, on: worker.run_fill("s", o, on_progress=on),
-            "voice": lambda o, on: worker.run_voice("s", o, on_progress=on)}
+            "voice": lambda o, on: worker.run_voice("s", o, on_progress=on),
+            "follow": lambda o, on: worker.run_follow("s", o, on_progress=on)}
     MARKS = {"detect": "DETECTIONS", "embed": "EMBEDDINGS", "audio": "AUDIO_EVENTS", "faces": "FACES",
-             "ocr": "OCR", "caption": "CAPTIONS", "describe": "DESCRIPTIONS", "fill": "FILLS", "voice": "VOICES"}
+             "ocr": "OCR", "caption": "CAPTIONS", "describe": "DESCRIPTIONS", "fill": "FILLS", "voice": "VOICES",
+             "follow": "FOLLOWED"}
 
     def _run(self, kind, code, seconds):
         """What run_<kind> answers of a worker that is this code."""
@@ -144,6 +151,49 @@ class OcrSeamTests(unittest.TestCase):
         cmd = worker.build_describe_command("/s.json", "/o.json", python="py", script="run.py")
         self.assertEqual(cmd, ["py", "run.py", "--spec", "/s.json", "--out", "/o.json"])
         self.assertTrue(worker.RUN_DESCRIBE.endswith("worker/lib/run_describe.py"))
+
+    def test_the_following_marker_and_command(self):
+        self.assertEqual(worker.parse_marker("FOLLOWED /x/places.json"), ("followed", "/x/places.json"))
+        cmd = worker.build_follow_command("/s.json", "/o.json", python="py", script="run.py")
+        self.assertEqual(cmd, ["py", "run.py", "--spec", "/s.json", "--out", "/o.json"])
+        self.assertTrue(worker.RUN_FOLLOW.endswith("worker/lib/run_follow.py"))
+
+
+class FollowSeamTests(unittest.TestCase):
+    def run_it(self, program, **kw):
+        with mock.patch.object(worker, "build_follow_command", lambda spec, out: [sys.executable, "-c", program]):
+            return worker.run_follow("/s.json", "/o.json", **kw)
+
+    def test_it_says_where_the_answer_is_and_how_far_it_is(self):
+        far = []
+        got = self.run_it("print('PROGRESS 1/2'); print('PROGRESS 2/2'); print('FOLLOWED /o.json')",
+                          on_progress=lambda n, t: far.append((n, t)))
+        self.assertEqual((got, far), ((True, "/o.json"), [(1, 2), (2, 2)]))
+
+    def test_one_that_fails_says_why(self):
+        self.assertEqual(self.run_it("print('ERR following spec unreadable: x'); raise SystemExit(1)"),
+                         (False, "following spec unreadable: x"))
+        self.assertEqual(self.run_it("raise SystemExit(3)"), (False, "following worker exited 3"))
+        self.assertEqual(self.run_it("raise ValueError('no such codec')"), (False, "ValueError: no such codec"))
+        self.assertFalse(self.run_it("print('FOLLOWED /o.json'); raise SystemExit(1)")[0])
+
+    def test_one_that_was_ended_for_a_session_is_asked_again(self):
+        ended = [True, False]
+        with mock.patch.object(procs, "gave_way", lambda p: ended.pop(0)):
+            got = self.run_it("import os, sys\np = '%s'\nonce = os.path.exists(p)\nopen(p, 'w').close()\n"
+                              "print('FOLLOWED /o.json')\nsys.exit(0 if once else 1)" % self.mark)
+        self.assertEqual((got, ended), ((True, "/o.json"), [False]))
+
+    def test_a_stop_is_a_stop(self):
+        stop = threading.Event()
+        stop.set()
+        self.assertEqual(self.run_it("import time; time.sleep(60)", abort=stop), (False, cancel.REASON))
+
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        self.mark = os.path.join(d, "ran")
+
 
 if __name__ == "__main__":
     unittest.main()

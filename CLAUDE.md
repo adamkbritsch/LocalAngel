@@ -2003,7 +2003,7 @@ frames and 421 mutes in 32 minutes, nothing wrong.
   46 GB film leaves too little room for the next one's four-times-its-size check.
 - Run it after any change to how the picture or the sound is made, before calling it good.
 
-## A swear word that is SEEN (engine/written.py, engine/seen.py, 2026-12-29)
+## A swear word that is SEEN (engine/written.py, engine/seen.py, engine/wordbox.py, 2026-12-29)
 
 A sign, a shirt, a phone, a page. VidAngel marks it like a word that is said, so it muted a second in which
 nobody says it, and the word itself stayed on the screen, at G too.
@@ -2019,15 +2019,52 @@ nobody says it, and the word itself stayed on the screen, at G too.
   MEASURED on 60 pictures of 13 films: the word found in all 28 that show it; 2 false in 63 questions about a word
   that is not there, both on one picture with half of some red letters. Asked to read everything that is written, it
   missed 7 of 41.
+- **A place frees nothing until it was read twice, the second time without naming the word** (`seen._sure`). One false
+  place (a university's name on a shirt, Pulp Fiction 2:25:46) counted as "found", and the rest of the marked time was let
+  go, where the word itself may be. So up to three places a shot are shown from near by and all that is written there is
+  asked for; without the word at one of them all of the marked time is black. MEASURED on 40 places: the word at all 29
+  a person can read, at none of 4 false ones, and at 1 of 7 looks at a small dark wallet. At the other six it
+  made up another word each time, so **what is read there instead never uncovers a place**.
 - **Read, it is black while it is there**, half a second more on both sides, and up to the cut where less than a
-  second would be left. **Not read, or nobody could look: all of the marked time is black.** So is a mark that is a
-  sentence about the writing and not the word (844 of 2,909 such marks): nobody can say which writing it means.
+  second would be left. Other writing in the word's very place, within a second of a look that has it, is the word too
+  (`seen.misread`): on that wallet it began half a second earlier than the first look that read it.
+- **Not read, or nobody could look: all of the marked time is black.** So is a mark that is a sentence about the
+  writing and not the word (844 of 2,909 such marks): nobody can say which writing it means.
+- **In place of that black screen stands a black box that goes with the word, wherever one can be proven**
+  (`engine/wordbox.py`, decided 2026-12-29; the moment's decision is "box"). It is the one cover here that is not the
+  whole screen, and only for a word that is SEEN. A box is never a guess: where one of these has no answer it is black.
+  **It is switched off** (`wordbox.SWITCHED_ON`) until twelve real pieces have shown no frame open; so long it is black.
+  - *Where it is*: the model's look at a whole picture is up to 40 % off, so a closer one says it, twice a second, and
+    `worker/lib/run_follow.py` (`followcore.py`, OpenCV on the processor, no model) carries that place over every
+    frame of the shot. Forwards and backwards have to agree, and letters that are out of sight for half a second nobody follows.
+    The box stays for as long as the letters are known again, up to the cut (`wordbox._stay`): a person reads them there
+    before the model does and after it.
+  - *Whether it can still be read*: the boxes are painted into the pictures and the model is asked for every piece of writing
+    right beside the black, twice a second and where the follower was least sure, and once a second for the word in the
+    whole picture. What can still be read is one more place to cover, once; after that it is black. An answer that broke
+    off is none (`seen.complete`) and is asked for once more of another view: once in seventy it counts from 1 to 78.
+  - *Painted* by frame number in the frame's own ten bits (`framepipe.paint`). Boxes are in the picture's identity only where
+    there are some, so a film without one keeps the edition it has, and none of its checks knows of this.
+  - *A gate of its own*, `boxqc`: EVERY frame with a box, and the one on either side, is read from the edition: black under the
+    box, the film's own frame round it. MEASURED on 4K HDR film (108 frames of three films): the brightest spot under a box
+    1 of 255, refused from 24; round it 0.17 off, refused from 8. Boxes a frame late, or not painted: 139.
+    A box it refuses is the whole black screen from then on, and the render walks through once more (`pass2.whole_screen_instead`).
 - **Look before covering.** Some films' subtitles are part of the picture in the copy VidAngel plays (Parasite); ours
-  has them as a track and nothing in the picture. A mark is let go only where OUR subtitles have the word at that
-  time and nobody is heard saying it (`seen.explained`), a foreign scene's own lines included.
+  has them as a track and nothing in the picture. A mark is let go only where the film's own tracks (never a file beside
+  it, which can be another cut's: `seen.of_the_film`) have the word at that time and nobody is heard saying it, or have any line
+  for talk in another language there (`seen.explained`), and where at one look a second (`seen.few`: four were hours of
+  looking at nothing) nothing of the word is read in the picture, **nor an English line, whatever it says, where a
+  subtitle stands** (`seen.subtitled`): then our copy has them in its picture too. The scan's report says how many marks
+  were let go so. A line is in our alphabet, crosses the middle and has letters no bigger than a subtitle's: a plaque in
+  Korean, one letter and a telephone in a hand had made the first half minute of Parasite's marks black. MEASURED: 40
+  real disc lines laid over pictures of ten films, grey and white, up to 1.6 times their size, all 40 told, a letter 7 to
+  21 thousandths of the picture wide (the limit is 30); without them 7 of the 40, each for English writing that is there.
+  Any line, since another translation has other words: MEASURED on Parasite's 53 such marks, a line of ours is there at
+  52 and the very word at 29, so 24 would have been black for nothing.
 - The black screen keeps its sound: what is written makes none. Its card is of category "seen", and its reason
   names no word ("Offensive writing").
-- What the model answered is kept in the scan's folder (`seen/seen.json`), so a second level asks nothing again.
+- What the model answered is kept in the scan's folder (`seen/seen.json`), so a second level asks nothing again. Whoever has
+  a question of his own about single pictures of a film asks `seen.answers`, with a folder of his own.
 - **Stills of one decode leave a second apart** (`setpts=N/TB`): two neighbours of a film can fall on one tick of
   the encoder's clock, and ffmpeg stops at the second of them with an error that names no reason.
 - A film scanned before that day has none of this: it needs a new scan.
@@ -2046,12 +2083,12 @@ nobody says it, and the word itself stayed on the screen, at G too.
 - **Never ship a file that fails a gate.** Inherited verbatim from Visionary's `dvcap.py`
   contract: there is NO uncapped, no-DV, no-frame-matched fallback. RPU missing, encode error,
   frame-count mismatch, DV lost, peak over cap, audio length changed -> the stage FAILS and ships
-  nothing. A broken file IS the failure, never a degraded success. Three gates read the EDITION
+  nothing. A broken file IS the failure, never a degraded success. Four gates read the EDITION
   itself, because every count can be right and the file still wrong: `maskqc` reads the pixels of
   black screens (both ends and the inside of EIGHT at most, spread through the film), `edgeqc`
   holds the frame before and the frame after EVERY black screen against the source's own
-  frame and the black frame next to each to black, and `muteqc` listens to every mute on the
-  speakers it was meant for.
+  frame and the black frame next to each to black, `boxqc` reads every frame with a box over a
+  written word, and `muteqc` listens to every mute on the speakers it was meant for.
 - **A gate's doubt about one pixel is settled by the whole frame, never by moving the
   pixel's line** (live-caught 2026-12-28 on the Ally: Drive at G was refused after 35 minutes
   because the centre pixel of the frame before a scene read Y=70 in the edition and Y=79 in
@@ -2079,7 +2116,8 @@ nobody says it, and the word itself stayed on the screen, at G too.
   Ally's 9.0.2: `drawbox` takes 8-bit video only and ffmpeg converts around it without a word, so
   every frame of a re-encoded stretch lost two bits, covered or not (408 luma codes became 103).
   The decode writes untouched 10-bit y4m; `engine/framepipe.py` stands in the pipe and swaps the
-  covered frames, BY FRAME NUMBER, for a ready-made black frame. Nothing there is a timestamp.
+  covered frames, BY FRAME NUMBER, for a ready-made black frame, and paints the boxes that go with a
+  written word into a frame's own bytes. Nothing there is a timestamp.
 - **Never draw text with ffmpeg.** Homebrew's ffmpeg dropped `drawtext` on 2026-12-14 (no
   libfreetype), which broke every render on the Mac while the setup check stayed green. The
   caption is drawn once by the worker (`worker/lib/run_caption.py`, Pillow) as a coverage map and

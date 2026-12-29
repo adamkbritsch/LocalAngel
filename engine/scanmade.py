@@ -22,7 +22,7 @@ WORKERS = os.path.join(os.path.dirname(HERE), "worker", "lib")
 WORDS = os.path.expanduser("~/.expurgate/lexicon.json")
 
 # The workers a scan runs, and those that only a render does (test_scanmade: a new one is in one of the two).
-SCANNERS = ("run_align", "run_audio", "run_describe", "run_detect", "run_embed", "run_faces", "run_ocr")
+SCANNERS = ("run_align", "run_audio", "run_describe", "run_detect", "run_embed", "run_faces", "run_follow", "run_ocr")
 OTHER_WORKERS = ("run_caption", "run_fill", "run_shield", "run_voice")
 
 _CODE = [None]

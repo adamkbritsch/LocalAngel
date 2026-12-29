@@ -349,7 +349,40 @@ class DecisionFitTests(unittest.TestCase):
         """Decided 2026-12-29, and the one exception to the rule above: nobody says such a word, so a mute
         took it away from nobody. It is seen, and a written word makes no sound."""
         self.assertIn("seen", segmap.CATEGORIES)
-        self.assertEqual(segmap.DECISIONS_FOR_CATEGORY["seen"], ("blackout", "doesnt_count"))
+        self.assertEqual(segmap.DECISIONS_FOR_CATEGORY["seen"], ("blackout", "box", "doesnt_count"))
+
+    def test_only_a_word_that_is_seen_may_have_a_box_and_only_with_a_place_on_every_frame(self):
+        """Decided 2026-12-29: a black box that goes with the word, where that can be done. It has a decision of its own, so
+        whatever looks for black screens leaves it alone. One frame without a place would show the word."""
+        for cat in ("nudity", "violence", "sexual", "language"):
+            self.assertFalse(segmap.decision_fits(cat, "box"), cat)
+        box = [[10, 20, 30, 40]]
+        for boxes, right in (([box] * 5, True), ([box] * 4, False), ([box] * 6, False), ([box] * 4 + [[]], False), (None, False),
+                             ([box] * 4 + [[[10, 20, 30]]], False), ([box] * 4 + [[[30, 20, 10, 40]]], False),
+                             ([box * 2] * 5, True), ("boxes", False)):
+            m = {"id": "a", "category": "seen", "bucket": "review", "decision": "box", "start_frame": 7, "end_frame": 12, "boxes": boxes}
+            ok, why = segmap.ready_for_pass2({"tier": "G", "moments": [m]})
+            self.assertEqual(ok, right, (boxes, why))
+            self.assertEqual(segmap.boxes_of(m), [[tuple(b) for b in some] for some in boxes] if right else None)
+        self.assertIsNone(segmap.boxes_of(dict(m, decision="blackout", boxes=[box] * 5)), "its screen is black: nothing to paint")
+
+    def test_a_box_that_lies_off_the_picture_is_refused_before_anything_is_made(self):
+        """Nothing would be painted for it. A map that does not say how big its picture is is held to nothing here."""
+        def ready(*box, **media):
+            m = {"id": "a", "category": "seen", "bucket": "review", "decision": "box", "start_frame": 7, "end_frame": 8,
+                 "boxes": [[[10, 20, 30, 40], list(box)]]}
+            return segmap.ready_for_pass2({"tier": "G", "moments": [m], "media": media})[0]
+        film = {"width": 1920, "height": 1080}
+        self.assertTrue(ready(1900, 1000, 2000, 1100, **film), "over the edge is on it")
+        self.assertFalse(ready(1920, 100, 2000, 200, **film))
+        self.assertFalse(ready(-50, 100, 0, 200, **film))
+        self.assertTrue(ready(1920, 100, 2000, 200))
+
+    def test_the_boxes_come_through_the_making_of_a_card(self):
+        raw = {"category": "seen", "label": "x", "start_frame": 7, "end_frame": 9, "boxes": [[[0, 0, 2, 2]]] * 2,
+               "suggested_decision": "box"}
+        got = segmap.shape_moment("m0001", raw)
+        self.assertEqual((got["boxes"], got["suggested_decision"], got["decision"]), (raw["boxes"], "box", "pending"))
 
     def test_a_map_made_that_day_loses_the_black_screen_and_keeps_the_silence(self):
         """Drive's map of 2026-12-27 holds one: the garage line, black with the sound off for
