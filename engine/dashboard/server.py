@@ -817,6 +817,24 @@ def _working_on(remote_path):
     return bool(current and len(current) > 1 and current[1] == remote_path)
 
 
+def set_level(wl, remote_path, tier):
+    """Mutates. (ok, reason). The level a queued film starts from, until it is being made. The page is
+    open on a phone and a computer at once: a level sent from the one that had not heard of the
+    other's Start would leave a film, or its finished edition, under a level it was not made at."""
+    item = _queue_item(wl, remote_path) or {}
+    fp = item.get("fingerprint")
+    if _working_on(remote_path):
+        return False, "this film is already being made"
+    if fp and (segmap.load(segmap.map_path(MAPS_DIR, fp))[0] or {}).get("state") == "done":
+        return False, "this film is already done; another level is another edition, made by Start"
+    ok, why = worklist.set_tier(wl, remote_path, tier)
+    if ok:
+        # 2026-12-27: the map follows the queue item (_retier_map). A film not scanned yet has none,
+        # which is no error: the work-list tier is what the scan reads when it runs.
+        why = "%s; %s" % (why, _retier_map(fp, tier)[1])
+    return ok, why
+
+
 def save_plan(remote_path, raw, restart=False, tier=None):
     """(ok, reason). Store the choices for a queued film. A film already scanned is scanned
     again with them — cheap, because every finished step is reused (resume.py) and only the
@@ -851,7 +869,7 @@ def save_plan(remote_path, raw, restart=False, tier=None):
         if restart and item.get("plan") is None and item.get("decide") in ("none", "checking"):
             return False, ("still looking this title up on VidAngel"
                            if item.get("decide") == "checking"
-                           else "VidAngel has no filters for this title")
+                           else item.get("refused") or "VidAngel has no filters for this title")
         fp = item.get("fingerprint")
         if fp:
             mpath = segmap.map_path(MAPS_DIR, fp)
@@ -2114,18 +2132,7 @@ class Handler(BaseHTTPRequestHandler):
                             # Nothing is working on it to clear up what it had sent.
                             threading.Thread(target=supervisor().clear_stages, daemon=True).start()
                 elif action == "tier":
-                    rpath = (body.get("remote_path") or "").strip()
-                    tier = body.get("tier") or "PG"
-                    ok, why = worklist.set_tier(wl, rpath, tier)
-                    if ok:
-                        # 2026-12-27: the review editor's tier presets need the SCAN to follow the
-                        # queue item, not just the item itself — see _retier_map. A failure here
-                        # (film not scanned yet) is normal, not an error: the work-list tier is
-                        # what the scan reads when it runs.
-                        fp = next((i.get("fingerprint") for i in wl.get("items") or []
-                                   if i.get("remote_path") == rpath), None)
-                        _mok, _mwhy = _retier_map(fp, tier)
-                        why = "%s; %s" % (why, _mwhy)
+                    ok, why = set_level(wl, (body.get("remote_path") or "").strip(), body.get("tier") or "PG")
                 elif action == "retry":
                     ok, why = worklist.retry(wl, (body.get("remote_path") or "").strip())
                 else:
@@ -2223,7 +2230,7 @@ def _folder_rows(path):
             continue                       # ._ resource forks and dotfiles are never media
         if is_dir and name == transfer.STAGE_DIR:
             continue                       # uploads in flight, never a library
-        if not is_dir and not name.lower().endswith(VIDEO_EXT):
+        if not is_dir and (not name.lower().endswith(VIDEO_EXT) or worklist.made_here(name)):
             continue
         out.append({"name": name, "size": int(size or 0), "dir": bool(is_dir),
                     "path": path.rstrip("/") + "/" + name})

@@ -42,6 +42,7 @@ import urllib.parse
 import plan
 import slotfit
 import vidangel
+import worklist
 
 PAGE = 100                    # what the site asks for at a time
 LIST_S = 6 * 3600.0           # the lists change daily on their side
@@ -178,7 +179,7 @@ def _woven(page, rest, first, after, down):
 def originals(rows):
     """PURE. The files in a film's folder that are the film: not an edition made here, not a
     trailer beside it. Largest first."""
-    films = [r for r in rows or [] if not r.get("dir") and "{edition-filtered" not in (r.get("name") or "").lower()
+    films = [r for r in rows or [] if not r.get("dir") and not worklist.made_here(r.get("name"))
              and not _EXTRA.search(r.get("name") or "")]
     return sorted(films, key=lambda r: -(r.get("size") or 0))
 

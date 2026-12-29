@@ -96,6 +96,13 @@ class ParsePathTests(unittest.TestCase):
         self.assertEqual(p["season"], 1)
 
 
+class EditionsTests(unittest.TestCase):
+    def test_an_edition_never_stands_in_for_its_episode(self):
+        names = ["Show - S01E01 - A {edition-Filtered PG, also h--l} [1080p].mkv", "Show - S01E01 - A [1080p].mkv",
+                 "Show - S01E02 - B {edition-Filtered G}.mkv"]
+        self.assertEqual(series.parse_episodes(names), [{"ep": "S01E01", "name": names[1]}])
+
+
 class SeveralEpisodesTests(unittest.TestCase):
     """Names off Adam's NAS. The second episode of such a file has a list of its own."""
 

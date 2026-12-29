@@ -91,6 +91,7 @@ async function load(p, f) {
   if (got) {
     // Moved and not started is kept when the page asks again; only another level starts it over.
     const moved = p.view && p.view.matched && got.matched && got.tier === p.view.tier && (p.again || !pick.equal(p.picks, p.saved));
+    const had = p.view && p.picks;
     p.view = got;
     p.saved = pick.fromGroups(got.groups);
     if (!moved) {
@@ -98,7 +99,7 @@ async function load(p, f) {
       p.again = null;
       // A kind with entries set against it opens by itself: "2 of 3" with the odd one out of
       // sight would be a setting nobody can see.
-      p.opened = new Set((got.groups || []).filter((g) => { const n = pick.onCount(p.picks, g); return n > 0 && n < pick.total(g); }).map((g) => g.key));
+      if (!had || !pick.equal(had, p.saved)) p.opened = new Set((got.groups || []).filter((g) => { const n = pick.onCount(p.picks, g); return n > 0 && n < pick.total(g); }).map((g) => g.key));
     }
   }
   draw();
@@ -137,7 +138,9 @@ export function filmPage(key) {
     return h("div", { class: "empty" }, icon("films"), h("h1", null, "This film is not in your films any more"), button("Your films", () => go("films"), { lit: true }));
   }
   if (store.expects === key) store.expects = null;
-  const p = pageOf(f), id = `${f.tier}|${f.decide}`;
+  const p = pageOf(f);
+  // The switches saved for it too: Start pressed on the phone changes what the computer's page shows.
+  const id = JSON.stringify([f.tier, f.decide, f.plan]);
   onScreen = key;
   if (p.asked !== id) { p.asked = id; load(p, f); }
   const r = reading(f, p), w = (r.v && r.v.work) || {};

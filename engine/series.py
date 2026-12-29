@@ -17,6 +17,7 @@ import ftplib
 import re
 
 import transfer
+import worklist
 
 # Any container ffmpeg can decode is fine here too — the engine re-encodes to a CFR
 # intermediate first, so accept every common video input, not just what the library mostly holds.
@@ -75,10 +76,11 @@ def parse_episodes(names):
     """Video basenames in a series dir -> ordered list of {"ep": "S02E11", "name": basename}.
     SxxExx keys are zero-padded so they sort numerically (E2 before E10) — Visionary's rule.
     Files without an episode pattern are skipped, not guessed at: a folder's contents that
-    match nothing are not episodes."""
+    match nothing are not episodes. Nor is an edition made here: it lies beside its episode under
+    the same number, and the first file of a number is the one that is kept."""
     eps = {}
     for n in names or []:
-        if not n.lower().endswith(_VID):
+        if not n.lower().endswith(_VID) or worklist.made_here(n):
             continue
         m = _EP.search(n) or _EPX.search(n)
         if not m:

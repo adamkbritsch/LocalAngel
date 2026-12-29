@@ -399,6 +399,10 @@ class NormalizeTests(unittest.TestCase):
         self.assertIsNone(plan.normalize("filter everything"))
         self.assertEqual(plan.normalize({}), {"groups": {}, "tags": {}})
 
+    def test_every_switch_of_a_long_list_is_kept(self):
+        tags = {str(n): "mute" for n in range(2000)}
+        self.assertEqual(plan.normalize({"tags": tags})["tags"], tags)
+
     def test_unknown_actions_are_dropped(self):
         got = plan.normalize({"groups": {"word:fuck": "mute", "scene:Sex": "explode", 3: "filter",
                                          "word:shit": "cut"},

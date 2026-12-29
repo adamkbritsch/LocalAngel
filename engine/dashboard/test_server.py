@@ -1714,6 +1714,16 @@ class TestTVLibraryBrowse(unittest.TestCase):
         self.assertEqual(body["rows"], [])
         self.assertIsNotNone(body["error"])
 
+    def test_an_edition_made_here_is_not_offered_as_a_film(self):
+        names = ["Drive (2011) [2160p].mkv", "Drive (2011) {edition-Filtered PG} [2160p].mkv", "Drive (2011) {edition-Filtered PG debug reel}.mkv",
+                 "Drive (2011) {edition-Theatrical}.mkv"]
+        with mock.patch("transfer.connect"), mock.patch("transfer.ftp_listdir_typed", return_value=[(n, 5, False) for n in names]):
+            body, _code = server._library_action({"path": "/MediaVolume3/Movies/Drive (2011)"})
+        self.assertEqual([r["name"] for r in body["rows"]], [names[0], names[3]])
+        wl = worklist.new_list()
+        self.assertEqual(worklist.add(wl, "/MediaVolume3/Movies/Drive (2011)/" + names[1])[0], False)
+        self.assertEqual(wl["items"], [])
+
     def test_movies_mode_still_requires_a_path(self):
         """The tv arm must not have made the movie arm's required path optional: a movie browse
         without a path used to be a 400, and silently listing something else would be a new
@@ -2581,6 +2591,22 @@ class DecideFirstTests(_Maps):
         self.assertFalse(ok)
         self.assertIn("already", why)
         self.assertTrue(os.path.exists(segmap.map_path(self.d, "fp1")))
+
+    def test_a_level_from_a_page_that_is_behind_changes_nothing(self):
+        """The phone pressed Start; the computer's page has not heard of it and its menu is moved."""
+        self._queue(decide="needed", plan={"groups": {}})
+        wl, _why = worklist.load(worklist.list_path(self.d))
+        with mock.patch.dict(server._SUP, {"supervisor": mock.Mock(current=("pass1", self.PATH))}):
+            ok, why = server.set_level(wl, self.PATH, "G")
+        self.assertEqual((ok, why), (False, "this film is already being made"))
+        self.assertTrue(server.set_level(wl, self.PATH, "PG-13")[0])
+        self.assertEqual(wl["items"][0]["tier"], "PG-13")
+        self._finished()
+        wl, _why = worklist.load(worklist.list_path(self.d))
+        ok, why = server.set_level(wl, self.PATH, "G")
+        self.assertEqual((ok, wl["items"][0]["tier"]), (False, "PG"))
+        self.assertIn("already done", why)
+        self.assertEqual(segmap.load(segmap.map_path(self.d, "fp1"))[0]["tier"], "PG")
 
     def test_a_level_sent_with_start_is_for_another_edition_only(self):
         """Before the first Start the level is the queue's own (the page's menu sets it at

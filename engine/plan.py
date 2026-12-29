@@ -34,7 +34,6 @@ ACTIONS = ("mute", "filter", "keep")
 _STRENGTH = {"keep": 0, "mute": 1, "filter": 1}
 SCENE_DECISIONS = ("blackout", "blackout+mute")
 _CAT_ORDER = {"language": 0, "nudity": 1, "violence": 2}
-MAX_KEYS = 400            # a plan is a few dozen choices; anything past this is not a plan
 
 # VidAngel's own filter screen has three shelves, and its category names sit under them. The
 # screen here is laid out the same way (user-dictated 2026-12-27: "the experience of expurgate
@@ -359,7 +358,8 @@ def normalize(raw):
     """PURE. A plan as stored: {"groups": {key: action}, "tags": {tag_id: action}}, with
     anything that is not a known action dropped. None when `raw` is not a plan at all — "no
     plan" and "an empty plan" are different: the first keeps the review stop, the second means
-    "every default"."""
+    "every default". NOTHING IS LEFT OUT FOR BEING TOO MUCH: only the first 400 switches were kept
+    until 2026-12-29, without a word, and Pulp Fiction's list alone has 721 entries."""
     if not isinstance(raw, dict):
         return None
     out = {"groups": {}, "tags": {}}
@@ -367,7 +367,7 @@ def normalize(raw):
         src = raw.get(field)
         if not isinstance(src, dict):
             continue
-        for k, v in list(src.items())[:MAX_KEYS]:
+        for k, v in src.items():
             if isinstance(k, (str, int)) and v in ACTIONS:
                 out[field][str(k)[:120]] = v
     return out

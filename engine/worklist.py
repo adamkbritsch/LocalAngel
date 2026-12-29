@@ -97,10 +97,18 @@ def follow_rename(wl, move):
     return changed
 
 
+def made_here(name):
+    """PURE. Is this file an edition Expurgate made (render.edition_name), or a reel cut from one? It
+    lies beside its original and is never one: nothing lists it, and nothing filters it again."""
+    return "{edition-filtered" in str(name or "").rsplit("/", 1)[-1].lower()
+
+
 def add(wl, path, tier="PG"):
     """Mutates. (ok, reason). Refuses a sixth film and a duplicate, including the same file under
-    the name Magnet has since given it."""
+    the name Magnet has since given it, and an edition made here."""
     items = wl.setdefault("items", [])
+    if made_here(path):
+        return False, "that is an edition Expurgate made; add the original"
     if any(path in (i.get("remote_path"), nas_path(i)) for i in items):
         return False, "already in the queue"
     if len(items) >= MAX_QUEUE:
