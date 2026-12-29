@@ -456,15 +456,23 @@ already trusts, the whole update shrinks to "language seeds + violence proposer"
 
 ## The copy kept here (engine/vabackup.py, 2026-12-29)
 
-Adam: "download all of the api's that aren't currently on vidangel's platform to expurgate, and also
-back up vidangel's current api's to expurgate, keep the connection to current vidangel for new things
-and things we don't want to download".
+Decided: every list VidAngel has or had is kept here and read from here; VidAngel is asked for new things
+and for what is not kept.
 
-- **VidAngel is asked first, always.** The copy answers when VidAngel does not, or no longer has the
-  title (`vidangel.timeline_for`, `timeline_for_episode`; the timeline then has `kept`).
+- **The copy answers first** (`vidangel.timeline_for`, `timeline_for_episode`; the timeline then has
+  `kept`; until later that day it was the other way round), and VidAngel is asked only for what the copy
+  does not have. First means `vabackup.certain`: the same name, and a year that agrees. A copy still
+  being filled may hold a film and not its remake, and a name and a length alone score enough. Anything
+  less certain is asked of VidAngel, and only then of the copy again, by the usual score; a kept title
+  whose year nobody wrote down (ten that VidAngel dropped) by its exact name and its list's length.
+- **Search, pictures and browsing stay live**, so a dropped title is not in them: it is added from the NAS.
 - **What:** every movie of the site map with every list it has, and the shows in his library, as the
   raw answers, gzipped, in `~/.expurgate/vidangel-backup/` (`movie`, `summary`, `preview`, `tagset`,
-  `show`, one file an id) with `index.json` to find them. For him alone: never in git.
+  `show`, one file an id) with `index.json` to find them. The same answer is the same file to the byte, so a
+  backup of the folder grows only by what changed. **None of it ever goes into this repo**: it is
+  VidAngel's work.
+- **The first fill is not the engine's to start.** With no index it waits; a folder filled elsewhere is
+  put in its place, `index.json` last, and the engine goes on from there, running or not.
 - **How it asks:** the engine's own thread, one question at a time, one a second, his films first.
   429 and 5xx are waited out, longer each time; 401 or 403 ends it for good and Settings says so
   (`vabackup.py --again` once a person has looked why). A round cut off goes on where it stood.
@@ -486,9 +494,8 @@ Pulp Fiction's transcript: 74160 finds 490 of 589 words, 64359 finds 488, and al
 What the site's own pages are made of, read off its script and asked for with plain GETs and no
 sign-in. `engine/catalog.py` is the only caller. All under `https://api.vidangel.com/api/`.
 
-- `categories-v2/` and the hero banners are its front page of the day. Not asked for (Adam, the same
-  day: "get rid of any banners or things that are 'current' to vidangel, and make the contents of it
-  linked to what's able to be retrieved via the api").
+- `categories-v2/` and the hero banners are its front page of the day. Not asked for: the pages here hold
+  what the API can answer, nothing that is only on show at VidAngel today.
 - `content/v2/works/?limit=100&offset=N`: the title list. `type` (`movie`, `show`), `genre` (a
   slug), `category` (a row's slug), `maturities` (ids, comma separated), `order_by`
   (`-popularity`, `-published_at`, `title`, `-title`). `count` only repeats the page's size: a

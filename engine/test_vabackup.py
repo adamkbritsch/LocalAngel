@@ -231,6 +231,11 @@ class RoundTests(Base):
 
 
 class RunTests(Base):
+    def setUp(self):
+        super().setUp()
+        store = vabackup.Store(self.root)          # begun by somebody: the engine goes on with it
+        store.save_index({"films": {"99": {"title": "Old", "slug": "old-1a2b3", "lastmod": "x", "lists": []}}})
+
     def run_until(self, b, waits):
         """run(), stopped after that many waits longer than a question's gap."""
         def wait(s):
@@ -255,11 +260,56 @@ class RunTests(Base):
         self.run_until(b, 25)
         self.assertEqual(len([u for _t, u in self.va.asked if u == vidangel.SITEMAP_URL]), 2)
 
+    def test_the_first_fill_is_never_the_engines_own(self):
+        """Five hours of questions are a person's to start. A folder filled elsewhere is found while
+        the engine runs, and gone on with where it stands."""
+        os.remove(os.path.join(self.root, "index.json"))
+        b = self.backup()
+        waits = []
+
+        def wait(s):
+            waits.append(s)
+            if len(waits) == 2:
+                full = vabackup.Backup(self.root, fetch=self.va.fetch, clock=lambda: self.va.now, wait=self.va.wait)
+                full.film("alpha-1a2b3", "2026-12-01")
+                full._save(now=True)
+                self.va.asked.clear()
+            elif b.index["round"].get("ended"):
+                b.stopping.set()
+        b.wait = wait
+        with mock.patch.object(b, "round", wraps=b.round) as rounds:
+            b.run()
+        self.assertEqual(waits[:2], [vabackup.EMPTY_S] * 2)
+        self.assertEqual(rounds.call_count, 1)
+        self.assertEqual(sorted(b.index["films"]), ["1", "2"])
+        self.assertNotIn(vidangel.url_movie_by_slug("alpha-1a2b3"), self.va.urls(), "what is there is not asked for")
+
     def test_a_fault_of_its_own_is_said_and_never_raised(self):
         b = self.backup()
         b.owned = lambda: 1 / 0
         self.run_until(b, 1)
         self.assertEqual(self.said, ["backup_failed"])
+
+
+class StoreTests(Base):
+    def test_the_same_answer_is_the_same_file(self):
+        """The folder is kept in a repo of its own: a file is new there only when the answer is."""
+        store, raw = vabackup.Store(self.root), json.dumps(preview(5)).encode()
+        store.write("preview", 5, raw)
+        path = store.path("preview", 5)
+        with open(path, "rb") as f:
+            first = f.read()
+        self.assertEqual(first[4:8], b"\0\0\0\0", "no time in it")
+        with open(path, "wb") as f:                      # as another machine's zlib packs it
+            f.write(gzip.compress(raw, 1))
+        with open(path, "rb") as f:
+            theirs = f.read()
+        store.write("preview", 5, raw)
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), theirs)
+        store.write("preview", 5, raw + b" ")
+        with open(path, "rb") as f:
+            self.assertNotEqual(f.read(), theirs)
 
 
 class ReadingTests(Base):
@@ -275,23 +325,54 @@ class ReadingTests(Base):
         self.assertIsNone(vabackup.film("Gamma", 2002, 6000, self.root))
         self.assertIsNone(vabackup.film("Beta", 2002, 6000, os.path.join(self.tmp, "nowhere")))
 
-    def test_vidangel_is_asked_first_and_the_copy_only_when_it_has_no_answer(self):
+    def test_the_copy_is_asked_first_and_vidangel_only_for_what_it_does_not_have(self):
+        theirs = {"tags": [1], "tag_set_id": 99}
+        with mock.patch.object(vidangel, "_movie_chain", return_value=(theirs, None)) as chain:
+            for length in (6000, None):
+                got, why = vidangel.timeline_for("Alpha", 2001, length, cache_dir=self.cache)
+                self.assertEqual((got["tag_set_id"], why), (11, None))
+            self.assertEqual(vidangel.timeline_for("Alpha", 2002, None, cache_dir=self.cache)[0]["tag_set_id"], 11)
+            chain.assert_not_called()
+            self.assertIs(vidangel.timeline_for("Gamma", 2001, 6000, cache_dir=self.cache)[0], theirs)
+            self.assertIs(vidangel.timeline_for("Alpha", 2001, 6000, cache_dir=self.cache, refresh=True)[0], theirs)
+
+    def test_another_film_of_the_same_name_is_not_answered_from_the_copy(self):
+        """The copy may hold the first film and not yet its remake: as long and called the same, it
+        scored just enough (title and length) to be taken for it."""
+        theirs = {"tags": [1], "tag_set_id": 99}
+        for title, year in (("Alpha", 2016), ("Alpha", None), ("Alpha Centauri", 2001)):
+            self.assertIsNone(vabackup.film(title, year, 6000, self.root, sure=True))
+            with mock.patch.object(vidangel, "_movie_chain", return_value=(theirs, None)):
+                self.assertIs(vidangel.timeline_for(title, year, 6000, cache_dir=self.cache)[0], theirs, title)
+
+    def test_a_dropped_title_nobody_knows_the_year_of_is_found_by_its_name(self):
+        """VidAngel still answers for ten such by number, without a year or a length; its list has the length."""
+        store = vabackup.Store(self.root)
+        index = store.index()
+        index["films"]["1"].update(year=None, runtime=None)
+        store.save_index(index)
+        with mock.patch.object(vidangel, "_movie_chain", lambda *a: (None, "no VidAngel work matched")):
+            for length, found in ((None, True), (6010, True), (9000, False)):
+                got = vidangel.timeline_for("Alpha", 2001, length, cache_dir=self.cache)[0]
+                self.assertEqual(bool(got), found, length)
+            self.assertIsNone(vidangel.timeline_for("Alpha Centauri", 2001, 6010, cache_dir=self.cache)[0])
+            self.assertIsNone(vidangel.timeline_for("Beta", 2016, None, cache_dir=self.cache)[0])
+
+    def test_nothing_waits_for_a_silent_vidangel(self):
         def silent(*a, **k):
             raise OSError("no network")
         with mock.patch.object(vidangel, "get_json", silent), mock.patch.object(vidangel, "_get_text", silent):
-            got, why = vidangel.timeline_for("Alpha", 2001, 6000, cache_dir=self.cache)
-            self.assertEqual((got["tag_set_id"], why), (11, None))
+            got = vidangel.timeline_for("Alpha", 2001, 6000, cache_dir=self.cache)[0]
+            self.assertEqual(got["tag_set_id"], 11)
+            self.assertEqual(vidangel.timeline_for("Alpha", None, 6000, cache_dir=self.cache)[0]["tag_set_id"], 11)
             none, why = vidangel.timeline_for("Gamma", 2001, 6000, cache_dir=self.cache)
             self.assertIsNone(none)
             self.assertTrue(vidangel.unreachable(why))
-        theirs = {"tags": [1], "tag_set_id": 99}
-        with mock.patch.object(vidangel, "_movie_chain", lambda *a: (theirs, None)), \
-                mock.patch.object(vabackup, "film", side_effect=AssertionError("asked the copy")):
-            self.assertIs(vidangel.timeline_for("Alpha", 2001, 6000, cache_dir=self.cache)[0], theirs)
 
     def test_a_film_vidangel_dropped_is_answered_from_the_copy(self):
         with mock.patch.object(vidangel, "_movie_chain", lambda *a: (None, "no VidAngel work matched")):
-            self.assertEqual(vidangel.timeline_for("Alpha", 2001, 6000, cache_dir=self.cache)[0]["work_id"], 1)
+            for title in ("Alpha", "The Alpha Story"):
+                self.assertEqual(vidangel.timeline_for(title, 2001, 6000, cache_dir=self.cache)[0]["work_id"], 1)
 
     def test_a_file_that_is_not_whole_is_no_list(self):
         with open(vabackup.Store(self.root).path("preview", 11), "wb") as f:
@@ -308,10 +389,12 @@ class ReadingTests(Base):
         self.assertEqual([t["tag_id"] for t in got[0]["tags"]], [2300, 2301, 2302])
         self.assertEqual(got[0]["work_id"], 2)
 
-    def test_the_copys_lists_are_tried_when_vidangel_is_away(self):
-        with mock.patch.object(vidangel, "get_json", side_effect=OSError("away")):
+    def test_the_other_lists_of_a_kept_film_are_the_copys_and_nobody_is_asked(self):
+        with mock.patch.object(vidangel, "get_json", side_effect=AssertionError("asked VidAngel")):
             own = dict(vabackup.film("Beta", 2002, 6000, self.root), work={"id": 2})
-            self.assertEqual([t["tag_set_id"] for t in vidangel.other_lists(own, cache_dir=self.cache)], [21, 22])
+            got = vidangel.other_lists(own, cache_dir=self.cache)
+        self.assertEqual([t["tag_set_id"] for t in got], [21, 22])
+        self.assertEqual([t["tag_id"] for t in got[0]["tags"]], [2300, 2301, 2302])
 
 
 class BestListTests(unittest.TestCase):

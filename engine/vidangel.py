@@ -874,6 +874,21 @@ def _asked_again(chain, refresh):
     return timeline, why
 
 
+def _copy_first(kept, chain, cache_dir, refresh):
+    """(timeline, None) or (None, reason): `kept(vabackup, its folder, sure)`, then VidAngel's `chain`,
+    then the copy once more, less strictly."""
+    if not cache_dir:
+        return _asked_again(chain, refresh)
+    import vabackup                    # it asks through this module
+    root = vabackup.beside(cache_dir)
+    timeline = None if refresh else kept(vabackup, root, True)
+    if timeline is None:
+        timeline, why = _asked_again(chain, refresh)
+    if timeline is None:
+        timeline = kept(vabackup, root, False)
+    return timeline, None if timeline else why
+
+
 def timeline_for(local_title, local_year, local_runtime_s, cache_dir=DEFAULT_CACHE,
                  refresh=False, timeout=TIMEOUT):
     """(timeline, None) or (None, reason). NEVER raises: a dead chain means scan-only, not a
@@ -881,19 +896,18 @@ def timeline_for(local_title, local_year, local_runtime_s, cache_dir=DEFAULT_CAC
     from extract_tags (normalized, mapped_to per ROOT_MAP). A reason that VidAngel did not
     ANSWER is told apart from its not carrying the title: unreachable().
 
-    VidAngel is asked first, always. When it does not answer, or has no list for the title, the copy
-    kept here answers if it can (vabackup, Adam 2026-12-29), and the timeline says so: "kept".
+    The copy kept here answers first (vabackup, since 2026-12-29) and the timeline says so: "kept".
+    VidAngel is asked for what the copy does not have for certain, and when it has no answer either,
+    the likeliest the copy has will do. `refresh` asks VidAngel whatever is kept.
 
     Lookup order: works search first (one GET, resolves most titles), then the sitemap slug
     index for the titles the incomplete search index does not have (Drive, Nomadland)."""
     if not normalize_title(local_title):
         return None, "no title"
-    timeline, why = _asked_again(lambda again: _movie_chain(local_title, local_year, local_runtime_s,
-                                                            cache_dir, again, timeout), refresh)
-    if timeline is None and cache_dir:
-        import vabackup                # it asks through this module
-        timeline = vabackup.film(local_title, local_year, local_runtime_s, vabackup.beside(cache_dir))
-    return timeline, None if timeline else why
+    return _copy_first(
+        lambda copy, root, sure: copy.film(local_title, local_year, local_runtime_s, root, sure),
+        lambda again: _movie_chain(local_title, local_year, local_runtime_s, cache_dir, again, timeout),
+        cache_dir, refresh)
 
 
 def _movie_chain(local_title, local_year, local_runtime_s, cache_dir, refresh, timeout):
@@ -951,22 +965,39 @@ def timeline_for_episode(local_title, local_year, season, episode, cache_dir=DEF
     episode_id/episode_title/episode_runtime."""
     if not normalize_title(local_title):
         return None, "no title"
-    timeline, why = _asked_again(lambda again: _episode_chain(local_title, local_year, season, episode,
-                                                              cache_dir, again, timeout), refresh)
-    if timeline is None and cache_dir:
-        import vabackup
-        timeline = vabackup.episode(local_title, local_year, season, episode, vabackup.beside(cache_dir))
-    return timeline, None if timeline else why
+    return _copy_first(
+        lambda copy, root, sure: copy.episode(local_title, local_year, season, episode, root, sure),
+        lambda again: _episode_chain(local_title, local_year, season, episode, cache_dir, again, timeout),
+        cache_dir, refresh)
 
 
 def other_lists(timeline, cache_dir=DEFAULT_CACHE, timeout=TIMEOUT):
-    """[timeline]: every OTHER list there is for the title `timeline` is of, VidAngel's and the copy's.
-    A title has one a recording, and a file refused as another cut may be the cut of another list.
+    """[timeline]: every OTHER list there is for the title `timeline` is of. A title has one a
+    recording, and a file refused as another cut may be the cut of another list. The copy holds all of
+    a title's lists: VidAngel is asked only for a title that is not in it.
     TOTAL: what cannot be had is not in it."""
     own, work = timeline.get("tag_set_id"), timeline.get("work") or {}
     episode, work_id = timeline.get("episode_id"), timeline.get("work_id")
     if not own or work_id is None:
         return []
+    found = {}
+    if cache_dir:
+        import vabackup
+        found = {tid: (preview, said) for tid, preview, said in
+                 vabackup.lists(vabackup.beside(cache_dir), work_id, episode)}
+    if own in found:
+        numbers = entries_of(found.pop(own)[1])
+    else:
+        numbers = entries_of(tag_set(own, cache_dir, False, timeout))
+        found.update(_offered_lists(timeline, own, found, cache_dir, timeout))
+    return [dict(timeline, tag_set_id=tid, preview=preview,
+                 tags=renumbered(extract_tags(preview, descriptions(said)), entries_of(said), numbers))
+            for tid, (preview, said) in found.items()]
+
+
+def _offered_lists(timeline, own, had, cache_dir, timeout):
+    """{tag set id: (preview, tag set)}: the lists VidAngel names for a title today, less `own` and `had`."""
+    work, episode, work_id = timeline.get("work") or {}, timeline.get("episode_id"), timeline.get("work_id")
     offered = timeline.get("offerings") if episode else work.get("offerings")
     if offered is None and not episode:
         try:
@@ -974,22 +1005,15 @@ def other_lists(timeline, cache_dir=DEFAULT_CACHE, timeout=TIMEOUT):
                                 timeout) or {}).get("offerings")
         except Exception:  # noqa: BLE001 — total
             pass
-    numbers, found = entries_of(tag_set(own, cache_dir, False, timeout)), {}
+    found = {}
     for o in offered if isinstance(offered, list) else []:
         tid = o.get("tag_set_id") if isinstance(o, dict) else None
-        if not tid or tid == own or tid in found:
+        if not tid or tid == own or tid in found or tid in had:
             continue
         preview = filter_preview(tid, cache_dir, False, timeout)
         if preview and preview.get("tags"):
             found[tid] = (preview, tag_set(tid, cache_dir, False, timeout))
-    if cache_dir:
-        import vabackup
-        for tid, preview, said in vabackup.lists(vabackup.beside(cache_dir), work_id, episode):
-            if tid != own:
-                found.setdefault(tid, (preview, said))
-    return [dict(timeline, tag_set_id=tid, preview=preview,
-                 tags=renumbered(extract_tags(preview, descriptions(said)), entries_of(said), numbers))
-            for tid, (preview, said) in found.items()]
+    return found
 
 
 def _episode_chain(local_title, local_year, season, episode, cache_dir, refresh, timeout):

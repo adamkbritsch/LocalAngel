@@ -1,20 +1,19 @@
 """engine/vabackup.py — VidAngel's lists, kept here as well.
 
-Adam, 2026-12-29: "download all of the api's that aren't currently on vidangel's platform to
-expurgate, and also back up vidangel's current api's to expurgate, keep the connection to current
-vidangel for new things and things we don't want to download". So:
-
-- VidAngel is asked first, always. A copy is read only when it does not answer or no longer has the
-  title (vidangel.timeline_for).
-- Kept: every film on its site map with every list it has, and the shows Adam owns. Not kept, asked
+- A film's or an episode's list is read from this copy first (vidangel.timeline_for, since 2026-12-29;
+  for a day it was the other way round). VidAngel is asked only for what the copy does not have, and
+  once a day for what is new or changed there. So no film waits for VidAngel, and a title it dropped
+  is as ready to be made as any other.
+- Kept: every film on its site map with every list it has, and the shows in the library. Not kept, asked
   for live as before: other shows, pictures, search, the pages.
-- For him alone. The lists are VidAngel's: the folder is outside the repo and never goes into git.
+- The lists are VidAngel's work: the folder lies outside this repo and none of it may ever go in here.
 
 HOW IT ASKS. One question at a time and at most one a second, what he owns first. A busy or silent
 VidAngel is left alone for longer each time. A "no entry" (401, 403) ends it for good and is said on
 the page: nothing here looks for another way in. What was fetched is never fetched again, so a round
 that was cut off goes on where it stood. After the first round it looks once a day, and asks only for
-what the site map says is new or changed.
+what the site map says is new or changed. THE FIRST FILL IS NEVER THE ENGINE'S OWN: with nothing here
+it waits until a filled folder is put in its place, index.json last, and goes on from there.
 
 ON DISK, in ~/.expurgate/vidangel-backup/: one folder a kind (movie, summary, preview, tagset, show),
 one answer a file, as it came, gzipped, named by VidAngel's own id; and index.json, which finds a
@@ -23,6 +22,7 @@ from __future__ import annotations
 
 import gzip
 import http.client
+import io
 import json
 import os
 import re
@@ -31,6 +31,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import zlib
 
 import vidangel
 
@@ -40,6 +41,7 @@ KINDS = ("movie", "summary", "preview", "tagset", "show")
 GAP_S = 1.0                      # between two questions
 WAITS = (30.0, 60.0, 120.0)      # before one question is put again
 AWAY_S = 3600.0                  # when nobody answers at all
+EMPTY_S = 60.0                   # between two looks for a filled folder
 IN_A_ROW = 3                     # titles unanswered in a row before that is what it is
 ROUND_S = 86400.0
 SAVE_S = 120.0                   # the index is written this often: at most this much is asked again
@@ -83,14 +85,25 @@ class Store:
         try:
             with gzip.open(self.path(kind, key), "rb") as f:
                 return json.loads(f.read().decode("utf-8", "replace"))
-        except (OSError, EOFError, ValueError):
+        except (OSError, EOFError, ValueError, zlib.error):
             return None
 
     def write(self, kind, key, raw):
+        """The same answer is the same file, to the byte: no time in it, and one packed by another
+        machine's zlib is left as it is. The folder is backed up by what changed in it."""
         path = self.path(kind, key)
+        try:
+            with gzip.open(path, "rb") as f:
+                if f.read() == raw:
+                    return
+        except (OSError, EOFError, zlib.error):
+            pass
+        packed = io.BytesIO()
+        with gzip.GzipFile(filename="", mode="wb", compresslevel=6, fileobj=packed, mtime=0) as f:
+            f.write(raw)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + ".part", "wb") as f:
-            f.write(gzip.compress(raw, 6))
+            f.write(packed.getvalue())
         os.replace(path + ".part", path)
 
     def index(self):
@@ -359,6 +372,11 @@ class Backup:
         """Forever, or until VidAngel refuses."""
         while not self.stopping.is_set() and not self.index.get("refused"):
             self.take_in()
+            if not self.index["films"]:
+                self.index = self.store.index()
+            if not self.index["films"]:
+                self.wait(EMPTY_S)
+                continue
             r = self.index["round"]
             rest = (r.get("ended") and r.get("began", 0) + ROUND_S - self.clock()) or 0
             if rest > 0:
@@ -412,11 +430,27 @@ def _first(store, rows):
     return None
 
 
-def film(title, year, runtime, root):
-    """The kept timeline of a film, or None. Chosen by the same rule as VidAngel's own answers."""
+def certain(work, title, year):
+    """PURE. Is this kept title the one asked for whatever else VidAngel may have? The same name, and
+    the year known to agree. VidAngel's own search answers with a film AND its remake and the better
+    one wins; a copy still being filled may hold only the wrong one, and a title and a length alone
+    are enough for the score."""
+    return year is not None and vidangel.match_key(work.get("title")) == vidangel.match_key(title) \
+        and same_year(work.get("year"), year)
+
+
+def film(title, year, runtime, root, sure=False):
+    """The kept timeline of a film, or None. Chosen by the same rule as VidAngel's own answers, `sure`
+    only among those that are `certain`."""
     store = Store(root)
-    works = [dict(e, id=int(k)) for k, e in store.index()["films"].items() if e.get("lists")]
+    works = [dict(e, id=int(k)) for k, e in store.index()["films"].items()
+             if e.get("lists") and (not sure or certain(e, title, year))]
     work, score, reason = vidangel.pick_work(works, title, year, runtime)
+    if work is None and not sure:
+        # Its year was never written down: the name alone, unless the list is for another length.
+        unknown = [dict(w, runtime=w.get("runtime") or (store.read("preview", w["lists"][0]["tag_set_id"]) or {}).get("runtime"))
+                   for w in works if w.get("year") is None and vidangel.match_key(w["title"]) == vidangel.match_key(title)]
+        work, score, reason = vidangel.pick_work(unknown, title, None, runtime, min_score=vidangel.SHOW_MIN_SCORE)
     if work is None:
         return None
     got = _first(store, work["lists"])
@@ -426,10 +460,11 @@ def film(title, year, runtime, root):
     return dict(got, work=whole, work_id=work["id"], match_score=score, match_reason=reason)
 
 
-def episode(title, year, season, number, root):
-    """The kept timeline of an episode, or None."""
+def episode(title, year, season, number, root, sure=False):
+    """The kept timeline of an episode, or None. `sure` as for a film."""
     store = Store(root)
-    works = [dict(e, id=int(k)) for k, e in store.index()["shows"].items() if e.get("episodes")]
+    works = [dict(e, id=int(k)) for k, e in store.index()["shows"].items()
+             if e.get("episodes") and (not sure or certain(e, title, year))]
     work, score, reason = vidangel.pick_work(works, title, year, None)
     if work is None:
         work, score, reason = vidangel.pick_work(works, title, None, None, min_score=vidangel.SHOW_MIN_SCORE)
