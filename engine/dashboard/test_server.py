@@ -532,8 +532,19 @@ class EventTextTests(unittest.TestCase):
                 ("pass2_failed", {"error": "mask QC failed"}, "Making the edition of Drive (2011) failed: mask QC failed."),
                 ("pass1_failed", {"error": None}, "Preparing Drive (2011) failed."),
                 ("paused", {}, "Stopped Drive (2011). Activate carries on from there."),
-                ("download_parked", {"why": "no room."}, "Drive (2011) is set aside: no room.")):
+                ("download_parked", {"why": "no room."}, "Drive (2011) is set aside: no room."),
+                ("scanned_again", {"why": "the word list has changed since its scan"},
+                 "Drive (2011) is scanned again: the word list has changed since its scan."),
+                ("sent_back_to_review", {"why": "2 marks have no answer"}, "Drive (2011) cannot be made yet: 2 marks have no answer."),
+                ("error", {"kind": "pass1", "error": "KeyError: 'x'", "traceback": "Traceback ..."}, "Something went wrong with Drive (2011): KeyError: 'x'."),
+                ("map_unusable", {"why": "not a map"}, "The scan of Drive (2011) cannot be read: not a map."),
+                ("film_renamed", {"now": "/M/x.mkv"}, "The file of Drive (2011) was renamed or moved on the NAS."),
+                ("cleanup", {"freed_bytes": 37143843083}, "Freed 37 GB on the engine's disk."),
+                ("cleanup", {"freed_bytes": 41000000}, "Freed 41 MB on the engine's disk.")):
             self.assertEqual(server.event_text(kind, dict(detail, path=self.FILM)), said)
+        self.assertEqual(server.event_text("error", {"error": "no NAS password"}), "Something went wrong: no NAS password.")
+        self.assertEqual(server.event_text("stage_discard_failed", {"path": None, "why": "the NAS is away"}),
+                         "A half-sent edition could not be taken off the NAS: the NAS is away.")
         self.assertEqual(server.event_text("activated", {"why": "Start was pressed"}), "Activated: Start was pressed.")
 
     def test_a_kind_nobody_worded_is_still_printed(self):

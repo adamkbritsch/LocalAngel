@@ -179,7 +179,8 @@ def start_following_renames():
 
 
 # The app's log, in the app's words: "Prepare" and "Make the edition" are what the film's page calls
-# the two halves. %(film)s is the film's short name, %(why)s whatever reason the event carries.
+# the two halves. %(film)s is the film's short name, %(with)s " with" it or nothing where no film is meant,
+# %(why)s whatever reason the event carries, %(freed)s how much room was made.
 EVENT_WORDS = {
     "pass1_start": "Started preparing %(film)s",
     "pass1_done": "%(film)s is prepared",
@@ -192,6 +193,23 @@ EVENT_WORDS = {
     "paused": "Stopped %(film)s. Activate carries on from there",
     "download_parked": "%(film)s is set aside%(why)s",
     "download_unparked": "%(film)s is tried again%(why)s",
+    "scanned_again": "%(film)s is scanned again%(why)s",
+    "sent_back_to_review": "%(film)s cannot be made yet%(why)s",
+    "map_unusable": "The scan of %(film)s cannot be read%(why)s",
+    "error": "Something went wrong%(with)s%(why)s",
+    "disk_full": "The engine's disk is full%(why)s",
+    "cleanup": "Freed %(freed)s on the engine's disk",
+    "swept": "Freed %(freed)s on the engine's disk",
+    "cleanup_failed": "A file could not be deleted from the engine's disk%(why)s",
+    "sweep_failed": "A file could not be deleted from the engine's disk%(why)s",
+    "reconciled": "Picked up what a restart had cut off",
+    "stage_discarded": "Took a half-sent edition off the NAS: %(film)s",
+    "stage_discard_failed": "A half-sent edition could not be taken off the NAS%(why)s",
+    "film_renamed": "The file of %(film)s was renamed or moved on the NAS",
+    "rename_refresh_failed": "Could not find out where %(film)s was moved to%(why)s",
+    "rename_record_failed": "Magnet's record of renamed files could not be read%(why)s",
+    "rename_record_stuck": "Magnet's record of renamed files could not be read%(why)s",
+    "ask_again_failed": "VidAngel could not be asked again about films it had no filters for%(why)s",
     "activated": "Activated%(why)s",
     "auto_deactivated": "Switched itself off: nothing left that it can do on its own",
     "ai_paused": "Paused for a local AI chat",
@@ -208,8 +226,10 @@ def event_text(kind, detail):
     detail = detail or {}
     if kind in EVENT_WORDS:
         why = str(detail.get("why") or detail.get("error") or "").strip().rstrip(".")
+        film, freed = short_name(os.path.basename(detail.get("path") or "")), detail.get("freed_bytes") or 0
         text = EVENT_WORDS[kind] % {
-            "film": short_name(os.path.basename(detail.get("path") or "")) or "a film",
+            "film": film or "a film", "with": " with " + film if film else "",
+            "freed": "%.0f GB" % (freed / 1e9) if freed >= 1e9 else "%.0f MB" % (freed / 1e6),
             "output": os.path.basename(detail.get("output") or "") or "the edition",
             "why": ": " + why if why else ""}
         return text[:239] + "."
