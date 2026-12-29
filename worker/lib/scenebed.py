@@ -66,6 +66,10 @@ LONGEST_FILL_S = 12.0
 ROOM_DB, ROOM_LOUDEST_DB = -3.0, -45.0
 ROOM_EVERY_S, ROOM_REACH_S, ROOM_STEP_S = 5.0, 10.0, 0.25
 
+# What the model leaves of a voice. MEASURED on Pulp Fiction: a moan's own pitch 22 dB under it and
+# 25 dB over the room; the listener has no name for that, and said owl and pigeon (_gated).
+LEAK_DB, GATE_N = -12.0, 4096
+
 
 def _db(x):
     x = np.asarray(x, dtype=np.float64)
@@ -231,11 +235,51 @@ def lift(x, rate, names, span, split, tag):
 
 
 def _even(p):
-    """PURE. A spectrum without its peaks, which are a voice's pitches or a hum: the median of
+    """PURE. A spectrum without its peaks, which are a voice's pitches or a hum: the lower third of
     what lies round each pitch."""
     at = np.unique(np.round(np.geomspace(1, len(p) - 1, 160)).astype(int))
-    mid = [np.median(p[max(0, k - max(12, k // 8)):k + max(12, k // 8) + 1]) for k in at]
-    return np.exp(np.interp(np.arange(len(p)), at, np.log(np.maximum(mid, fillcore.FLOOR))))
+    low = []
+    for k in at:
+        near = p[max(0, k - max(12, k // 8)):k + max(12, k // 8) + 1]
+        low.append(np.partition(near, len(near) // 3)[len(near) // 3])
+    return np.exp(np.interp(np.arange(len(p)), at, np.log(np.maximum(low, fillcore.FLOOR))))
+
+
+def _gated(x, bed, voice, span, words, rate):
+    """`bed` without the last of the voices, in the scene `span`: what is left at a pitch and a
+    moment where the voice taken out was LEAK_DB louder is the voice's, not the room's, and is
+    brought down to the room there. Elsewhere it is what it was, to the sample. Changes `bed` a
+    speaker at a time: a scene is 400 MB, and is here five times over already."""
+    lo, hi = span
+    n, h, reach = GATE_N, GATE_N // 4, int(ROOM_REACH_S * rate)
+    sharp = np.hanning(n + 1)[:-1]                           # a loud pitch must not raise the room beside it
+    win, first, every = np.sqrt(sharp), max(0, lo - n + h), int(ROOM_EVERY_S * rate) // h * h
+    parts = []
+    for at in range(first, hi, every):
+        rows = [s for s in range(max(first, at - reach), min(x.shape[1] - n, at + reach) + 1, int(ROOM_STEP_S * rate))
+                if not any(s < b and a < s + n for a, b in words)]
+        frames = [s for s in range(at, min(hi, at + every), h) if s + n <= x.shape[1]]
+        if len(rows) >= roomtone.ENOUGH and frames:
+            parts.append((rows, frames))
+    for c in range(len(bed)):
+        taken = np.zeros(bed.shape[1])
+        for rows, frames in parts:
+            v = np.abs(np.array([np.fft.rfft(voice[c, s:s + n] * win) for s in frames])) ** 2
+            if v.max() * 2.0 / (n * n) < 1e-9:                # nobody on this speaker
+                continue
+            b = np.array([np.fft.rfft(bed[c, s:s + n] * win) for s in frames])
+            p = np.abs(b) ** 2
+            v[:, 1:-1] = np.maximum(v[:, 1:-1], np.maximum(v[:, :-2], v[:, 2:]))
+            quiet = np.quantile(np.array([np.abs(np.fft.rfft(x[c, s:s + n] * sharp)) ** 2 for s in rows]), roomtone.QUIET, axis=0)
+            floor = _even(quiet / roomtone.UNDER_MEAN) * float((win ** 2).sum() / (sharp ** 2).sum())
+            leak = (p < v * 10.0 ** (LEAK_DB / 10.0)) & (p > floor)
+            if not leak.any():
+                continue
+            off = b * np.where(leak, 1.0 - np.sqrt(floor / np.maximum(p, fillcore.FLOOR)), 0.0)
+            for s, y in zip(frames, off):
+                taken[s:s + n] += np.fft.irfft(y, n) * win * 0.5
+        bed[c] -= taken
+    return bed
 
 
 def _room_lost(x, bed, span, words, rate, seed, key):
@@ -288,6 +332,7 @@ def make(x, rate, names, scene, split, tag, seed=0, key=0, body=BODY, bed=True):
     lo, hi = scene
     words = silences(x, int(0.01 * rate))
     in_bed, (bed, voice) = bed, split_long(x, rate, pairs, split)
+    bed = _gated(x, bed, voice, (lo, hi), words, rate)
     _again, left = split_long(bed, rate, pairs, split)
     for a, b in words:
         bed[:, a:b] = 0.0

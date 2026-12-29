@@ -334,6 +334,23 @@ class CarryOnTests(Job):
             run_fill.kept_scene_part(store, **dict(usual, **other))
             self.assertEqual(len(made), n + 2, other)
 
+    def test_a_fill_that_is_no_sound_is_not_kept(self):
+        """The network can give back nothing but NaN, once. Kept, it would be found again for good."""
+        split, asked = self.model()
+        want = run_fill.run(dict(self.job(), kept=None), split)
+        whole = self.made()
+
+        def once_bad(x, rate, pairs):
+            room_, voice = split(x, rate, pairs)
+            return (room_ * np.nan if len(asked) == 1 else room_), voice
+        del asked[:]
+        bad = run_fill.run(self.job(), once_bad)
+        self.assertNotEqual(json.dumps(bad), json.dumps(want))
+        del asked[:]
+        got = run_fill.run(self.job(), split)
+        self.assertEqual(len(asked), 1)
+        self.assertEqual((json.dumps(got), self.made()), (json.dumps(want), whole))
+
     def test_another_sentence_round_a_kept_word_is_lifted(self):
         split, _asked = self.model()
         run_fill.run(self.job(), split)
@@ -656,6 +673,25 @@ class ViolentSceneTests(Job):
         rings = [e for e in info["events"] if e["name"] == "phone"]
         self.assertEqual([e["now"] for e in rings], ["made"], info)
         self.assertGreater(tp.strength(self.after()[:, 2], tp.RING, at, at + SR // 4), 0.003)
+
+    def test_a_blow_that_sounds_like_a_door_does_not_come_back_as_one(self):
+        """MEASURED in Drive's lift: a man thrown at the wall is a knock and a door to the listener."""
+        import test_plotsounds as tp
+        self.film_with_a_shot()
+        film = np.fromfile(self.pcm + ".scenes", dtype="<f4").reshape(-1, len(NAMES))
+        more, n, a = np.zeros((len(NAMES), len(film))), 4 * SR, 15 * SR - self.range[0]
+        more[2, a:a + n] = 0.01 * np.sin(np.pi * np.arange(n) / n) * np.sin(2 * np.pi * 5000 * np.arange(n) / SR)
+        tp.ring(more, tp.KNOCK, 12.0 - self.range[0] / SR, 0.3, level=0.03)
+        (film + more.T).astype("<f4").tofile(self.pcm + ".scenes")
+        self.sounds.by_kind = dict(tp.library().by_kind, **self.sounds.by_kind)
+        both = lambda mono, rate: np.maximum(self.hear(mono, rate), tp.hear(mono, rate))
+        _g, scenes, _beds = self.run_it(self.job(), listen=both)
+        info = scenes[0]["info"][0]
+        self.assertEqual((scenes[0]["why"], info["hits"]), ("", 1), info)
+        self.assertGreater(info["bare"] + info["unsafe"], 0)
+        self.assertEqual([e["name"] for e in info["events"] if e["name"] == "knock"], [])
+        self.assertLess(tp.strength(self.after()[:, 2], tp.KNOCK, 12 * SR, 12 * SR + SR // 4), 0.002)
+        self.assertNotIn("out", info)
 
     def test_what_no_step_can_make_safe_is_named(self):
         """A listener that will not be satisfied: that window is a hole, and is said to be."""

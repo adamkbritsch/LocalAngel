@@ -325,6 +325,28 @@ class PlotTests(unittest.TestCase):
                 softscene.load_sounds(d, SR)
 
 
+class LibraryTests(unittest.TestCase):
+    """The sounds in the repo (softsounds/), which a deploy brings along because they are in here."""
+
+    def test_it_is_whole_and_has_every_kind_that_is_asked_for(self):
+        import hashlib
+        import json
+        import os
+
+        import plotsounds
+        folder = os.path.join(os.path.dirname(os.path.abspath(softscene.__file__)), "softsounds")
+        with open(os.path.join(folder, "SOUNDS.json")) as f:
+            doc = json.load(f)
+        with open(os.path.join(folder, doc["file"]), "rb") as f:
+            self.assertEqual(hashlib.sha256(f.read()).hexdigest(), doc["sha256"])
+        sounds = softscene.load_sounds(folder, SR)
+        for kind in softscene.KINDS + tuple(plotsounds.GROUPS):
+            self.assertTrue(sounds.by_kind.get(kind), kind)
+            for y in sounds.by_kind[kind]:
+                self.assertTrue(np.isfinite(y).all())
+                self.assertAlmostEqual(softscene._loudest(y, SR), 1.0, delta=0.05)
+
+
 class SaidAgainTests(unittest.TestCase):
     def test_a_line_that_is_said_again_is_taken_out_and_the_room_goes_on(self):
         """The voices chat says a shouted line again, calmly: the film's own goes, whatever the

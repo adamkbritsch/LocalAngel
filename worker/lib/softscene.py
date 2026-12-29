@@ -247,8 +247,8 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=()):
     only the speakers `full` in it; `tag(mono, rate)` the listener's [windows, 527];
     `replaced` where a line of the film's goes because a generated one says it. `holes` must
     stay silent: the muted words, and what no step could make safe. `info` has "events", [{"at",
-    "name", "now": "softer" or "lost"}], and "unheard", the talk that went with a stretch no step
-    could clean; both in samples of the window."""
+    "name", "now": "softer" or "lost"}], "unheard", the talk that went with a stretch no step could
+    clean, and "out", the hits and the cries taken out; all in samples of the window."""
     n = x.shape[1]
     lo, hi = scene
     full = [i for i, name in enumerate(names) if name != "LFE"] or list(range(len(names)))
@@ -343,6 +343,7 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=()):
     return new, holes, {"seconds": round((hi - lo) / float(rate), 2), "hits": len(out["effects"]),
                         "blows": len(landed), "cries": cries, "replaced": len(replaced), "changed": seconds(changed),
                         "bare": seconds(bare), "unsafe": seconds(unsafe), "events": events,
+                        "out": scenebed.merged(out["effects"]),
                         "unheard": [(int(a), int(b)) for a, b in unheard],
                         "shouted": [(int(a), int(b)) for a, b in shouted]}
 

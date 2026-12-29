@@ -747,5 +747,14 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(soundfill.identity(d, listener=None), "HTDemucs@cccccccccccc/r%d" % soundfill.FILL_REV)
 
 
+class LibraryPlaceTests(unittest.TestCase):
+    def test_the_soft_sounds_are_where_a_deploy_ships_everything(self):
+        """deploy/backend.sh ships worker/lib whole, and of worker's other folders only models."""
+        here = os.path.dirname(os.path.dirname(os.path.abspath(soundfill.__file__)))
+        want = os.path.join("worker", "lib", "softsounds")
+        self.assertTrue(soundfill.SOUNDS_DIR.endswith(want), soundfill.SOUNDS_DIR)
+        self.assertTrue(os.path.isfile(os.path.join(here, want, soundfill.SOUNDS_FILE)))
+
+
 if __name__ == "__main__":
     unittest.main()

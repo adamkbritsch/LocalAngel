@@ -188,6 +188,33 @@ class MakeTests(unittest.TestCase):
         self.assertEqual(holes, [(20 * SR, int(20.6 * SR))])
         self.assertFalse(bed[:, 20 * SR:int(20.6 * SR)].any())
 
+    def test_the_last_of_a_voice_goes_down_to_the_room(self):
+        """MEASURED on Pulp Fiction: a moan's own pitch was left 22 dB under it, 25 dB over the
+        room, and the listener, who knows no such body, called it an owl and a pigeon."""
+        seconds, a, b = 60, 10 * SR, 50 * SR
+        bg, v = room(seconds), talk(seconds)
+        t = np.arange(bg.shape[1])
+        bg[2] += 0.01 * np.sin(2 * np.pi * 2000.0 * t / SR)                    # the scene's own music
+        x = bg + v
+        bed, _v, holes, info = scenebed.make(x, SR, NAMES, (3 * SR, 57 * SR), Model(x, v, 0.04), nothing)
+        self.assertLess(tone(bed, a, b), 0.0008)                               # 0.008 was left in
+        self.assertEqual((holes, info["replaced"]), ([], 0))
+        music = 2.0 / (b - a) * abs((bed[2, a:b] * np.exp(-2j * np.pi * 2000.0 * t[a:b] / SR)).sum())
+        self.assertAlmostEqual(music, 0.01, delta=0.0005)
+        for c in (0, 1, 3, 4, 5):                                              # nobody spoke there
+            self.assertTrue(np.allclose(bed[c, a:b], bg[c, a:b], atol=1e-6), NAMES[c])
+
+    def test_the_room_goes_on_where_a_voice_was(self):
+        """No hole at its pitch either: that is brought down to the room, not taken out."""
+        bg, v, n = room(30), talk(30), scenebed.GATE_N
+        gate = lambda bed, voice: scenebed._gated(bg + v, bed, voice, (3 * SR, 27 * SR), [], SR)
+        new = gate(bg + 0.04 * v, 0.96 * v)
+        power = np.abs(np.fft.rfft(new[2, 5 * SR:5 * SR + 200 * n].reshape(-1, n) * np.hanning(n), axis=1)) ** 2
+        at = int(round(TALK * n / SR))
+        level = 10 * np.log10(power[:, at].mean() / power[:, at + 30:at + 60].mean())
+        self.assertLess(abs(level), 7.0)                                       # it was 37
+        self.assertTrue(np.array_equal(gate(0.1 * bg, v), 0.1 * bg))           # under the room: left alone
+
     def eaten(self, takes, tag=nothing, words=(), seconds=60, loud=0.003):
         """A model that takes that much of the room away with the voice."""
         bg, v = room(seconds, loud), talk(seconds)

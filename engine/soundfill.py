@@ -88,7 +88,7 @@ MODEL_DIR = os.path.expanduser("~/discretion/worker/separator")
 # What a very violent scene's new sound is made with (worker/lib/softscene.py): the film-sound
 # splitter, and the soft sounds that stand in for shots and blows.
 SPLITTER_DIR = os.path.expanduser("~/discretion/worker/splitter")
-SOUNDS_DIR = os.path.expanduser("~/discretion/worker/softsounds")
+SOUNDS_DIR = os.path.expanduser("~/discretion/worker/lib/softsounds")
 SOUNDS_FILE = "SOUNDS.json"
 SPLITTER_HINT = "cd ~/discretion/worker/lib && ../.venv/bin/python fetch_splitter.py"
 FETCH_HINT = "cd ~/discretion/worker/lib && ../.venv/bin/python fetch_separator.py"
@@ -198,7 +198,7 @@ def softener_ready(splitter_dir=SPLITTER_DIR, sounds_dir=SOUNDS_DIR):
 
 
 def library(sounds_dir=None):
-    """Which made sounds are here (worker/softsounds: shots far off, a knock, a phone), as a short
+    """Which made sounds are here (worker/lib/softsounds: shots far off, a knock, a phone), as a short
     checksum of their list, or "". A scene without them only names what its new sound lost."""
     try:
         with open(os.path.join(sounds_dir or SOUNDS_DIR, SOUNDS_FILE), "rb") as f:

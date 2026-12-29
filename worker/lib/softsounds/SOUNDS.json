@@ -1,0 +1,183 @@
+{
+ "schema": 1,
+ "file": "sounds.s16",
+ "rate": 24000,
+ "sounds": [
+  {
+   "kind": "shot",
+   "at": 0,
+   "samples": 18960,
+   "from": "shot-0-3.wav"
+  },
+  {
+   "kind": "shot",
+   "at": 18960,
+   "samples": 29520,
+   "from": "shot-6-3.wav"
+  },
+  {
+   "kind": "shot",
+   "at": 48480,
+   "samples": 18240,
+   "from": "shot-3-1.wav"
+  },
+  {
+   "kind": "shot",
+   "at": 66720,
+   "samples": 19440,
+   "from": "shot-3-3.wav"
+  },
+  {
+   "kind": "thud",
+   "at": 86160,
+   "samples": 11280,
+   "from": "thud-6-3.wav"
+  },
+  {
+   "kind": "thud",
+   "at": 97440,
+   "samples": 3840,
+   "from": "thud-5-3.wav"
+  },
+  {
+   "kind": "thud",
+   "at": 101280,
+   "samples": 5040,
+   "from": "thud-5-1.wav"
+  },
+  {
+   "kind": "thud",
+   "at": 106320,
+   "samples": 7680,
+   "from": "thud-2-1.wav"
+  },
+  {
+   "kind": "boom",
+   "at": 114000,
+   "samples": 23520,
+   "from": "boom-4-2.wav"
+  },
+  {
+   "kind": "boom",
+   "at": 137520,
+   "samples": 20160,
+   "from": "boom-4-3.wav"
+  },
+  {
+   "kind": "boom",
+   "at": 157680,
+   "samples": 18000,
+   "from": "boom-4-1.wav"
+  },
+  {
+   "kind": "glass",
+   "at": 175680,
+   "samples": 51600,
+   "from": "glass-2-2.wav"
+  },
+  {
+   "kind": "door",
+   "at": 227280,
+   "samples": 23040,
+   "from": "door-1-2.wav"
+  },
+  {
+   "kind": "door",
+   "at": 250320,
+   "samples": 41520,
+   "from": "door-0-3.wav"
+  },
+  {
+   "kind": "door",
+   "at": 291840,
+   "samples": 16080,
+   "from": "door-1-1.wav"
+  },
+  {
+   "kind": "knock",
+   "at": 307920,
+   "samples": 50400,
+   "from": "knock-1-1.wav"
+  },
+  {
+   "kind": "knock",
+   "at": 358320,
+   "samples": 49680,
+   "from": "knock-1-2.wav"
+  },
+  {
+   "kind": "knock",
+   "at": 408000,
+   "samples": 49440,
+   "from": "knock-1-3.wav"
+  },
+  {
+   "kind": "phone",
+   "at": 457440,
+   "samples": 57600,
+   "from": "phone-0-2.wav"
+  },
+  {
+   "kind": "phone",
+   "at": 515040,
+   "samples": 51360,
+   "from": "phone-0-1.wav"
+  },
+  {
+   "kind": "phone",
+   "at": 566400,
+   "samples": 43200,
+   "from": "phone-1-1.wav"
+  },
+  {
+   "kind": "steps",
+   "at": 609600,
+   "samples": 63840,
+   "from": "steps-4-3.wav"
+  },
+  {
+   "kind": "steps",
+   "at": 673440,
+   "samples": 57360,
+   "from": "steps-4-1.wav"
+  },
+  {
+   "kind": "steps",
+   "at": 730800,
+   "samples": 54000,
+   "from": "steps-4-2.wav"
+  },
+  {
+   "kind": "car",
+   "at": 784800,
+   "samples": 57840,
+   "from": "car-1-2.wav"
+  },
+  {
+   "kind": "car",
+   "at": 842640,
+   "samples": 36960,
+   "from": "car-0-1.wav"
+  },
+  {
+   "kind": "bell",
+   "at": 879600,
+   "samples": 46080,
+   "from": "bell-2-2.wav"
+  },
+  {
+   "kind": "bell",
+   "at": 925680,
+   "samples": 53280,
+   "from": "bell-0-3.wav"
+  },
+  {
+   "kind": "bell",
+   "at": 978960,
+   "samples": 52320,
+   "from": "bell-0-1.wav"
+  }
+ ],
+ "sha256": "f3a2c6718457a54c411e21829d12bf68f51289f2a5eafe0990558d7a75122206",
+ "made_by": "Stable Audio 3 Small SFX (Stability AI Community License)"
+}

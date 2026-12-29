@@ -2036,9 +2036,11 @@ class SpokenWiringTests(unittest.TestCase):
         machine that cannot listen to a scene, where every one of them stays silent."""
         sm = {"tier": "PG", "moments": [dict(self.SM["moments"][0]),
                                         dict(self.SM["moments"][1], decision="blackout+mute")]}
-        with mock.patch.object(pass2.soundfill, "listener_ready", return_value=("/m", "")):
-            self.assertEqual(pass2.remade_frames(sm, self.RATE, "bs-roformer/1"), [(240, 480)])
-            self.assertEqual(pass2.remade_frames(sm, self.RATE, None), [])
+        for softener, want in (((False, "no"), [(240, 480)]), ((True, ""), [(240, 480), (960, 1200)])):
+            with mock.patch.object(pass2.soundfill, "listener_ready", return_value=("/m", "")), \
+                    mock.patch.object(pass2.soundfill, "softener_ready", return_value=softener):
+                self.assertEqual(pass2.remade_frames(sm, self.RATE, "bs-roformer/1"), want)
+                self.assertEqual(pass2.remade_frames(sm, self.RATE, None), [])
         with mock.patch.object(pass2.soundfill, "listener_ready", return_value=(None, "no")):
             self.assertEqual(pass2.remade_frames(sm, self.RATE, "bs-roformer/1"), [])
 

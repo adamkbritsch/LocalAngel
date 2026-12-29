@@ -74,6 +74,8 @@ class CommandTests(unittest.TestCase):
         self.assertNotIn("/w/t.f32", cmd)
 
     def test_what_the_worker_is_told_of_a_scene(self):
+        self.addCleanup(setattr, soundfill, "SOUNDS_DIR", soundfill.SOUNDS_DIR)
+        soundfill.SOUNDS_DIR = "/nowhere"
         spec = soundfill.worker_spec(
             "/w/a.f32", NAMES, [(480000, 499200), (724800, 734400)], [(720000, 816000)],
             "/w/fills.f32", "/m", scenes=[(384000, 624000, "sex")], film="/w/scenes.f32",
@@ -802,6 +804,10 @@ class EditionCheckTests(unittest.TestCase):
 class IdentityTests(unittest.TestCase):
     def test_an_edition_says_who_listened(self):
         """Without the listener no scene is made, so the same film comes out different."""
+        self.addCleanup(setattr, soundfill, "softener_ready", soundfill.softener_ready)
+        soundfill.softener_ready = lambda: (False, "the film-sound splitter is not here")
+        self.addCleanup(setattr, soundfill, "SOUNDS_DIR", soundfill.SOUNDS_DIR)
+        soundfill.SOUNDS_DIR = "/nowhere"
         with_it = soundfill.identity("/nowhere", listener="/m/ced-base.onnx")
         self.assertEqual(with_it, "none/r%d/ced-base" % soundfill.FILL_REV)
         self.assertNotEqual(with_it, soundfill.identity("/nowhere", listener=None))

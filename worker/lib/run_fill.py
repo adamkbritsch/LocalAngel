@@ -284,8 +284,11 @@ def scene_part(x, here, w_lo, kind, replaced, names, rate, seed, split, listen, 
         for key in ("shouted", "unheard"):
             info[key] = [[w_lo + a, w_lo + b] for a, b in info[key]]
         # Its blows are told by now. What else the story needs is asked after only where more
-        # than a blow was taken out.
+        # than a blow was taken out, and of the film without them: a man thrown at a wall is a
+        # knock and a door to the listener, and would come back as one.
+        blows = info.pop("out")
         if info["bare"] or info["unsafe"]:
+            scenebed.faded(three["effects"], blows, rate)
             info["events"] += [e for e in plotsounds.bring_back(
                 bed, three["effects"], rate, names, here, holes, listen, sounds,
                 softscene.NEVER, key=w_lo) if e["name"] != "glass"]
