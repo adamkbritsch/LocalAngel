@@ -736,6 +736,19 @@ class SettingsTests(unittest.TestCase):
         rows = {t["id"]: (t["set"], t["default"]) for g in plan.summary(MARKED, "PG", LX) for t in g["tags"]}
         self.assertEqual((rows["109"], rows["110"]), (("kissing", "keep"), (None, "filter")))
 
+    def test_the_map_says_of_which_words_anything_is_muted(self):
+        def of(p, level):
+            return plan.mutes(MARKED, p, LX, level)
+        self.assertEqual([of(None, l) for l in LEVELS], [None] * 3, "the level's own is not said")
+        for a in LEVELS:
+            for b in LEVELS:
+                own = [k for k in plan.OF_WORDS if b in plan.SETTINGS[k][0]]
+                self.assertEqual(of(_as(b), a), None if a == b or own == [k for k in plan.OF_WORDS if a in plan.SETTINGS[k][0]] else own, (a, b))
+        self.assertEqual(of({"tags": {"100": "mute"}, "rule": 2}, "PG-13"), ["mild"], "one entry of it is enough")
+        self.assertEqual(of({"groups": {"word:bastard": "mute", "words:Childish Language": "mute"}, "rule": 2}, "PG"), ["strong", "god", "childish"])
+        self.assertIsNone(of({"groups": {"words:Profanity": "keep"}, "rule": 2}, "PG"), "a row switched off leaves the setting on: in doubt it is named")
+        self.assertEqual(plan.mutes([], {"set": {"strong": False}, "rule": 2}, LX, "PG"), ["god"], "heard words have no entry")
+
     def test_the_name_says_each_moved_setting_once(self):
         def name(own, level="PG", **more):
             return plan.custom(MARKED, dict({"set": own, "rule": 2}, **more), LX, level)

@@ -189,6 +189,7 @@ SETTINGS = {
 WORDING = "wording"                       # the twelfth: a level instead of on and off
 # These reach the words that are heard and that nobody marked, too: they mean something in a film whose list has none.
 OF_WORDS_HEARD = ("strong", "mild", "god")
+OF_WORDS = OF_WORDS_HEARD + ("childish",)
 _THREE = levels.LEVELS[:3]
 _SETTING_OF = {("Kissing", ("G",)): "kissing", ("Nudity & Immodesty", ("G", "PG")): "clothes",
                ("Non-graphic Violence", ("G", "PG")): "violence", (vidangel.HEARD_VIOLENCE, ("G",)): "heard_violence",
@@ -263,6 +264,19 @@ def stands(plan, tag, group, lx, tier):
         if isinstance(own, bool):
             return ("filter" if group["kind"] == "scene" else "mute") if own else "keep"
     return starts(tag, group, lx, tier)
+
+
+def mutes(tags, plan, lx, tier):
+    """PURE. The kinds of words (OF_WORDS) of which this edition mutes ANY: the setting is on, or one row or entry under
+    it was switched on by hand. None where that is just what the level mutes. For whoever writes a line for the black
+    screen (describe.words_muted): a kind too many only makes a line milder, one too few prints a muted word."""
+    plan = by_hand(plan, lx, tier) or {}
+    out = set(k for k in OF_WORDS if setting(plan, tier, k))
+    for t in tags or []:
+        g = group_of(t)
+        if g is not None and g["kind"] == "word" and action_for(plan, t, lx, tier) != "keep":
+            out.add(setting_of(t, lx))
+    return None if out & set(OF_WORDS) == set(k for k in OF_WORDS if setting(None, tier, k)) else [k for k in OF_WORDS if k in out]
 
 
 def filtered_tags(tags, plan, lx, tier):

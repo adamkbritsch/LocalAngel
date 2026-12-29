@@ -1209,6 +1209,12 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         # The edition is named for these (render.edition_name). Kept on the map because the
         # render has neither VidAngel's list nor the word list to work them out again.
         sm["plan_custom"] = plan_mod.custom(join["tags"], plan_n, lx, tier)
+        # And no line on a black screen may say a word that is muted (describe.words_muted).
+        kinds = plan_mod.mutes(join["tags"], plan_n, lx, tier)
+        if kinds is None:
+            sm.pop("mutes", None)
+        else:
+            sm["mutes"] = kinds
         report["plan"] = pstats
         plan_line = plan_mod.describe(pstats)
         # Two black screens less than a slot apart are one, at the level at which both are black.
