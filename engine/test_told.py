@@ -41,20 +41,20 @@ class WordedForTheLevelTests(unittest.TestCase):
         """What the violence is, always; toned down with the level (user-dictated 2026-12-27)."""
         self.every((
             ("A man drowns another man.", "A man drowns another man.", "A man drowns another man.",
-             "A man hurts another man."),
-            ("A man is beaten to death.", "A man is beaten to death.", "A man is beaten.", "A man is hurt."),
-            ("A man shoots another man in the chest with a gun.",
-             "A man shoots another man in the chest with a gun.", "A man shoots another man with a gun.",
+             "A man hurts another man, who does not get up again."),
+            ("A man is beaten to death.", "A man is beaten to death.", "A man is killed.", "A man is hurt and does not get up again."),
+            ("A man shoots another man in the chest with an old gun.",
+             "A man shoots another man in the chest with an old gun.", "A man shoots another man with an old gun.",
              "A man hurts another man."),
             ("A man slaps a woman.", "A man slaps a woman.", "A man slaps a woman.", "A man hurts a woman."),
-            ("Two men fight.", "Two men fight.", "Two men fight.", "Two men fight."),
-            ("Only their shadows are visible.", None, None, None),
+            ("Two boys fight in a barn.", "Two boys fight in a barn.", "Two boys fight in a barn.", "Two boys fight in a barn."),
+            ("Nothing but their outlines can be made out.", None, None, None),
             ("A bloody dead man is lying there.", "A man lies dead.", "A man lies dead.", "A man lies still."),
         ), ["graphic violence"])
 
     def test_who_does_it_to_whom_stays_at_every_level(self):
         for tier in ("PG-13", "PG", "G"):
-            line, _why = told.line("A man slashes another man's chest with a sword.", ["graphic violence"], tier)
+            line, _why = told.line("A man slashes another man's back with a broken bottle.", ["graphic violence"], tier)
             self.assertTrue(line.startswith("A man ") and "another man" in line, line)
 
     def test_love_goes_down_its_ladder(self):
@@ -102,6 +102,68 @@ class WordedForTheLevelTests(unittest.TestCase):
                          "A man shoots another man with a gun.")
 
 
+class ADeathIsSaidTests(unittest.TestCase):
+    """Decided 2026-12-29: somebody's death is the plot, so every level says it, G in its own words."""
+
+    def lines(self, raw):
+        return [told.line(raw, ["graphic violence"], t)[0] for t in ("PG-13", "PG", "G")]
+
+    def test_at_every_level(self):
+        for raw, pg, g in (
+                ("A woman is shot in the head with a crossbow.", "A woman is shot and killed.", "A woman is hurt and does not get up again."),
+                ("A boy shoots a woman in the head with an old rifle.", "A boy shoots and kills a woman.",
+                 "A boy hurts a woman, who does not get up again."),
+                ("A woman strangles another woman to death with a scarf.", "A woman kills another woman.",
+                 "A woman hurts another woman, who does not get up again."),
+                ("A woman snaps a zombie's neck.", "A woman kills a zombie.", "A woman hurts a zombie, who does not get up again."),
+                ("A man slits a woman's throat at dinner.", None, "A man hurts a woman, who does not get up again."),
+                ("Two women drown.", "Two women drown.", "Two women lie still and do not get up again."),
+                ("A boy dies in a hospital bed near his sister.", None, "A boy is very sick and does not get up again.")):
+            got = self.lines(raw)
+            self.assertEqual(got[2], g, raw)
+            if pg:
+                self.assertEqual(got[1], pg, raw)
+            self.assertRegex(got[1], "kill|die|drown", raw)
+
+    def test_a_wound_is_not_a_death(self):
+        for raw in ("A woman is stabbed in the belly with a fork.", "A boy is shot in the chest with an arrow.", "A man is hit on the head with a pan."):
+            for line in self.lines(raw):
+                self.assertNotRegex(line or "", "kill|die|get up again", raw)
+
+    def test_what_is_only_said_shown_or_played_is_none(self):
+        for raw in ("A woman explains to a boy that he should shoot himself in the head.", "A boy pretends to be dead.",
+                    "A woman pulls a rabbit's head off during a magic trick.", "The head of a doll is torn off.",
+                    "A man performs brain surgery on a woman.", "A girl slaps a boy across the face with an open hand.",
+                    "A box hits a woman in the face and throws a woman off a roof.", "A human brain floats in a jar."):
+            for line in self.lines(raw):
+                self.assertNotRegex(line or "", "kill|does not get up", raw)
+
+    def test_whoever_is_eaten_or_burnt_to_nothing_is_dead(self):
+        self.assertEqual(self.lines("A dragon eats a woman."),
+                         ["A dragon eats a woman.", "A dragon kills a woman.", "A dragon hurts a woman, who does not get up again."])
+        self.assertEqual(self.lines("Two boys are disintegrated by a ray gun.")[2], "Two boys are hurt and do not get up again.")
+        for raw in ("A woman eats an animal.", "A dragon eats a sandwich.", "A boy hits a dragon with a broom as it eats an animal."):
+            for line in self.lines(raw):
+                self.assertNotRegex(line or "", "kill|get up again", raw)
+
+    def test_a_dead_body_is_a_dead_somebody(self):
+        self.assertEqual(self.lines("A woman pushes a man's dead body into a well.")[1:], ["A man lies dead.", "A man lies still."])
+
+    def test_it_is_told_of_the_right_one(self):
+        self.assertEqual(self.lines("A boy is bitten by an animal and dies.")[2], "A boy is hurt and does not get up again.")
+        self.assertEqual(self.lines("A woman causes a boy to fall and die.")[2], "A boy is hurt and does not get up again.")
+        self.assertEqual(self.lines("Two women carry a headless body.")[1], "Someone has been killed.")
+        self.assertEqual(self.lines("Blood sprays as a boy uses an axe to decapitate a woman.")[1], "A boy kills a woman.")
+
+    def test_somebody_dead_already_lies_dead(self):
+        self.assertNotRegex(self.lines("A dead man who has been cut in half is dragged over a road.")[1], "kill")
+
+    def test_someone_who_wants_to_die(self):
+        got = self.lines("A woman ties a scarf to commit suicide.")
+        self.assertEqual(got[2], "A woman wants to hurt herself.")
+        self.assertNotIn("again", got[2])
+
+
 class FilmsNobodyReadTests(unittest.TestCase):
     """The rules were read off eight films, and on two nobody had read a word came through and ten
     acts went unsaid (2026-12-29). What holds on a film nobody has read is a last check a level,
@@ -111,11 +173,11 @@ class FilmsNobodyReadTests(unittest.TestCase):
     def test_who_was_maimed_is_told_and_not_how(self):
         for raw, pg13, g in (
                 ("A man chops a man's head off with an axe.", "A man kills another man with an axe.",
-                 "A man hurts another man."),
+                 "A man hurts another man, who does not get up again."),
                 ("Three men have their heads blown off by machine gun fire.",
-                 "Three men are killed by machine gun fire.", "Three men are hurt."),
+                 "Three men are killed by machine gun fire.", "Three men are hurt and do not get up again."),
                 ("One man's arm is shot in half.", "One man is badly hurt.", "One man is hurt."),
-                ("A cannonball takes a man's head off.", "A man is killed.", "A man is hurt."),
+                ("A cannonball takes a man's head off.", "A man is killed.", "A man is hurt and does not get up again."),
                 ("Dismembered dead men are seen.", "Several men lie dead.", "Several men lie still.")):
             self.assertEqual([told.line(raw, self.V, t)[0] for t in ("PG-13", "PG", "G")], [pg13, pg13, g], raw)
 
@@ -149,7 +211,7 @@ class FilmsNobodyReadTests(unittest.TestCase):
 
     def test_an_act_no_level_has_words_for_is_still_somebody_hurt(self):
         self.assertEqual(told.line("Many men are impaled by spears.", self.V, "PG")[0], "Many men are hurt.")
-        self.assertEqual(told.line("A man drowns.", self.V, "G")[0], "A man is hurt.")
+        self.assertEqual(told.line("A man drowns.", self.V, "G")[0], "A man lies still and does not get up again.")
         self.assertEqual(told.line("A man grabs a woman, binds her, undresses her, and sexually assaults her.",
                                    ["a sexual assault"], "G")[0], "A man hurts a woman.")
 
@@ -203,9 +265,9 @@ class WhenItIsSaidTests(unittest.TestCase):
 
     def test_every_line_can_be_read_and_none_is_up_for_more_than_five_seconds(self):
         rows = [(i, 100.0 + 6 * i, 112.0 + 6 * i, d) for i, d in enumerate((
-            "A man punches another man in the face several times.", "A man pulls another man to the floor.",
-            "A man stands on another man's throat.", "A man kicks another man in the side. Another man hits "
-            "him in the head with a gun and knocks him unconscious."))]
+            "A man punches another man in the face in a barn.", "A man pulls another man off a tractor.",
+            "A man kneels on another man's throat.", "A man kicks another man in the knee. A boy hits "
+            "him in the head with a spade and knocks him out."))]
         for tier in ("PG-13", "PG", "G"):
             up, last = [e for e in said(rows, tier, length=36.0) if e["text"]], 0
             self.assertTrue(up)
@@ -292,11 +354,11 @@ class BesideTheModelTests(unittest.TestCase):
     def test_a_place_two_agree_on_goes_with_the_act(self):
         got, _why = self.both("A man is beaten to death.", "A man looks at a wall.",
                               "A man attacks another man in an elevator.")
-        self.assertEqual(got[0], "A man is beaten in an elevator.")
+        self.assertEqual(got[0], "A man is killed in an elevator.")
         # Two places named as often as each other are none.
         got, _why = self.both("A man is beaten to death.", "A man attacks another man in an elevator.",
                               "A man attacks another man in a kitchen.")
-        self.assertEqual(got[0], "A man is beaten.")
+        self.assertEqual(got[0], "A man is killed.")
 
     def test_without_sentences_the_model_is_alone_as_it_was(self):
         s, answers = spans("A man exits a car and gestures.", "A man strikes a woman with a pole.")

@@ -1,7 +1,7 @@
 """What VidAngel's own people wrote of a scene, as the line a black screen shows.
 
 WHY (2026-12-29; it was asked for early on, when the black screens first got writing). Every scene VidAngel marks has a sentence a person wrote about it
-("A man drowns another man."), and describe.py's small model, shown four frames of the dark, said
+("A man holds another man under in a lake."), and describe.py's small model, shown four frames of the dark, said
 "A person swims out to sea at night." of the same one. So the order is: VidAngel's sentence says
 WHAT happens; the model adds what that leaves out (who comes and goes, where it is, how it ends);
 and where the two disagree VidAngel is right (describe.notes, `told`).
@@ -146,7 +146,7 @@ def _blood(s, g):
     if cut and _ONES.search(cut.group(1)):
         return "%s %s hurt" % (_person(cut.group(1)), _are(_person(cut.group(1))))
     who = whodoes.bleeder(s)
-    if who is None:
+    if who is None or whodoes.on_a_thing(s) and not re.search(r"\b%s\b" % _STAINED, s, re.I):
         return None
     of = re.match(r"^(?:a small amount of )?blood\b(?:(?! an? ).)*\b(?:on|under|across) (his|her) (?:face|forehead|chest|head|neck)\b", s, re.I)
     if who == "Someone" and of:
@@ -291,7 +291,10 @@ def _sex(s, g):
             re.search(r"\b(?:sex\w*|masturbat\w+|genital\w*|suggestive|lewd|crude|vulgar)\b", low):
         who = _person(s)
         return "%s %s a rude gesture" % (who, _verb(who, "makes", "make"))
-    if re.search(r"\b(?:masturbat\w+|pleasur\w+ (?:him|her)self|rubs her(?! (?:hand|arm|back|face|hair|shoulder|feet|foot|leg|belly|neck)\b)|touches (?:him|her)self)\b", low) \
+    hand = re.search(r"\b((?:another|an?) \w+)'s hand\b.*\bpleasur\w+ (?:him|her|it)self\b", low)
+    if hand:
+        return _by(g, "%s does something rude with %s's hand" % (_person(s), hand.group(1)), "", "")
+    if re.search(r"\b(?:masturbat\w+|pleasur\w+ (?:him|her|it)self|rubs her(?! (?:hand|arm|back|face|hair|shoulder|feet|foot|leg|belly|neck)\b)|touches (?:him|her)self)\b", low) \
             and "then has sex" not in low:
         return "" if re.search(r"\b(?:while|as|front|another)\b", low) else "%s is alone" % _person(s)
     if re.search(r"\bkiss(?:es)?\b.* and talks? about\b", low):
@@ -348,10 +351,10 @@ def _sex(s, g):
     return "%s %s" % (who, _by(g, "have sex", "make love", "kiss"))
 
 
-_LIMB = r"(?:arms?|legs?|hands?|foot|feet|fingers?|thumbs?|ears?|nose|limbs?|toes?|scalp|tongue)"
+_LIMB = r"(?:faces?|arms?|legs?|hands?|foot|feet|fingers?|thumbs?|ears?|nose|limbs?|toes?|scalp|tongue)"
 _OFF = r"(?:off|open|in (?:two\b(?!-)|half)|apart|to pieces)"
 _KILLED = re.compile(
-    r"\b(?:heads?|faces?|skulls?|throats?|stomachs?|bod(?:y|ies)|torsos?)\b(?: \w+){0,4}? %s\b(?! of| the)|"
+    r"\b(?:heads?|skulls?|throats?|stomachs?|bod(?:y|ies)|torsos?)\b(?: \w+){0,4}? %s\b(?! of| the)|"
     r"\b(?:in|into) (?:half\b|two(?=$| by | with ))|\b(?:decapitat\w*|behead\w*|headless|disembowel\w*|brains?)\b|"
     r"\b(?:pieces|parts) of (?:his|her|their|the|an?|\w+) (?:bod\w+|\w+'s body)|\bbody parts\b|\bsplatters? into\b|"
     r"\b(?:blown|blows|blow|torn|tears|cut|cuts|ripped|rips|hacked) (?:\w+ ){0,3}?(?:to|into) pieces\b" % _OFF, re.I)
@@ -359,24 +362,72 @@ _MAIMED = re.compile(
     r"\b%s\b(?: \w+){0,4}? %s\b(?! of| the)|\b(?:sever(?:s|ed|ing)|amputat\w*|dismember\w*|mutilat\w*|scalp(?:s|ed)|"
     r"castrat\w*|gouge\w*|goug\w+|carv\w+|frayed|skin|bones?|flesh|intestines?|entrails)\b|\bcuts? (?:\w+ ){1,4}open\b|"
     r"\b(?:cuts?|chops?|slices?|saws?|bites?|rips?|tears?|shoots?|blows?) off\b|\beyes? (?:\w+ ){0,3}out\b" % (_LIMB, _OFF), re.I)
-_NOT_MAIMED = re.compile(r"\b(?:robot\w*|takes? off|shackles|clothes|shirt|glasses|helmet|bullets?|arrows?|glass|surg\w+|"
+_NOT_MAIMED = re.compile(r"\b(?:robot\w*|takes? off|masks?|tricks?|toys?|dolls?|dummy|puppets?|shackles|clothes|shirt|glasses|helmet|bullets?|arrows?|glass|surg\w+|"
                          r"doctors?|lets? go|falls? off|see-?saws?|pulls? an? \w+ out)\b", re.I)
 _MEANS = re.compile(r"\b((?:with|by) (?:an? |the )?(?:\w+ )?(?:machine gun fire|gun ?fire|swords?|axe?s?|kni(?:fe|ves)|machetes?|bayonets?|guns?|"
                     r"explosions?|grenades?|bombs?|chainsaws?|cars?|trains?|trucks?|chariots?|shotguns?|"
                     r"cannons?|rockets?))\b(?! gun)", re.I)
 
 
+# "Open" of these is nobody cut open: "slaps him with an open hand", "a large open wound".
+_OPEN_THINGS = frozenset("hand hands palm palms mouth mouths eye eyes fire door doors window windows wound wounds sore sores".split())
+_DOCTORS_WORK = frozenset("jar model scan surgery surgeon medical procedure procedures".split())
+
+
+def _apart(pattern, s):
+    """PURE. `pattern` found in a sentence, but not over an "and" ("hits a man in the face and throws a man off a
+    roof" takes nobody's face off), and not of an open hand."""
+    m = pattern.search(s)
+    while m:
+        found = m.group(0).lower()
+        after = [x.w for x in whodoes.words(s[m.end():])][:1]
+        if found.endswith((" off", " open")) and " and " in found:
+            m = pattern.search(s, m.start() + found.index(" and ") + 4)
+        elif found.endswith(" open") and after and after[0] in _OPEN_THINGS:
+            m = pattern.search(s, m.end())
+        else:
+            return m
+    return None
+
+
+def _self(who):
+    kind = who.split()[-1]
+    return "themselves" if _are(who) == "are" else "herself" if kind in ("woman", "girl") else "itself" if kind in whodoes.BEASTS else "himself"
+
+
 def _maimed(s, g):
     """PURE. A line about somebody taken apart, or None: who was killed or badly hurt, by whom and
     with what. HOW is graphic at every level ("plain and literal but never graphic")."""
-    dead = _KILLED.search(s)
+    said = set(x.w for x in whodoes.words(s))
+    if said & {"brain", "brains"} and said & _DOCTORS_WORK:
+        return ""                                        # nobody's, or a doctor's work
+    for seen in ("is shown ", "is seen ", "are shown ", "are seen "):
+        for does in ("biting", "cutting"):
+            s = s.replace(seen + does, "%s %s" % (seen.split()[0], does))
+    s = re.sub(r"^Blood \w+ as an? ", "A ", s)
+    dead, maimed = _apart(_KILLED, s), _apart(_MAIMED, s)
+    if dead and re.match(r"brains?\b", dead.group(0), re.I) and re.search(r"\bbrains?\b.*\b(?:on|onto|over)\b", s, re.I) \
+            and not re.search(r"\b(?:shoots?|shot|heads?)\b", s, re.I):
+        return "Someone has been killed"                 # not the one it is on
+    names = whodoes.named(whodoes.words(s))
+    if names and names[0]["start"] == 0 and "dead" in names[0]["how"] and (dead or maimed):
+        who, at = (whodoes.lying(s) or (names[0]["who"],))[0], _WHERE.search(s)
+        return "%s %s %s%s" % (who, _verb(who, "lies", "lie"), _by(g, "dead", "dead", "still"), " " + at.group(1) if at else "")
     if not dead and whodoes.only_bones(s):
         return None
-    if (dead or _MAIMED.search(s)) and whodoes.dead_already(s):
+    if (dead or maimed) and whodoes.dead_already(s):
         return None
-    if (dead or _MAIMED.search(s)) and whodoes.not_done(whodoes.words(s)):
+    if "headless" in said:
+        if any(w.startswith(("danc", "rid", "walk", "run", "fight", "chas", "talk")) for w in said):
+            return None                                  # a ghost, or a costume
+        if len(names) > 1:
+            return "Someone has been killed"             # and not by whoever carries him
+    fate = whodoes.death(s) if said & {"explodes", "explode", "disintegrates", "disintegrate"} else None
+    if fate and not fate[0] and (dead or maimed):
+        return _end_of(fate, g, s)
+    if (dead or maimed) and whodoes.not_done(whodoes.words(s)):
         return whodoes.threat(s) or ""
-    if "bounces off" in s or not (dead or _MAIMED.search(s)) or _NOT_MAIMED.search(s) or re.search(r"\bshatter", s, re.I):
+    if "bounces off" in s or not (dead or maimed) or _NOT_MAIMED.search(s) or re.search(r"\bshatter", s, re.I):
         return None
     if re.search(r"\bdead\b", s, re.I) and not re.search(r"\b(?:cuts?|chops?|saws?|shoots?)\b", s, re.I):
         return None                                      # `_dead` says it
@@ -410,10 +461,7 @@ def _maimed(s, g):
         does = _by(g, *((("kills", "kills", "hurts") if dead else ("badly hurts", "badly hurts", "hurts"))
                         if _are(by) == "is" else
                         (("kill", "kill", "hurt") if dead else ("badly hurt", "badly hurt", "hurt"))))
-        whom = whom[0].lower() + whom[1:]
-        if whom == by[0].lower() + by[1:] and whom.startswith("a "):
-            whom = "another " + whom[2:]
-        return "%s %s %s%s" % (by, does, whom, means)
+        return "%s %s %s%s" % (by, does, whodoes.another(by, whom), means)
     who = whom or by
     return "%s %s %s%s" % (who, _are(who), _by(g, *(("killed", "killed", "hurt") if dead else
                                                     ("badly hurt", "badly hurt", "hurt"))), means)
@@ -431,9 +479,15 @@ def _sick(s, g):
         return ""
     who = _person(s)
     if re.search(r"\b(?:talks?|says?|mentions?|refers?|jokes?|describes?|asks?|tells?|sings?|references?|discuss(?:es)?|comments?|euphemism)\b", low):
-        return "%s %s about being sick" % (who, _verb(who, "talks", "talk"))
+        # Of somebody else: "A cook talks about a goat being sick" is no talk of his own stomach.
+        return "" if len(whodoes.named(whodoes.words(s))) > 1 else "%s %s about being sick" % (who, _verb(who, "talks", "talk"))
     if "passes gas" in low or "pass gas" in low:
         return "" if g == SOFT else "%s %s gas" % (who, _verb(who, "passes", "pass"))
+    # "A nurse helps a man urinate": it is the one who does it.
+    ws = whodoes.words(s)
+    k = next((i for i, x in enumerate(ws) if x.w.startswith(("vomit", "defecat", "urinat", "gag"))), None)
+    who = k and whodoes.who_does(s, k) or who
+    who = "Several people" if who.count(" and ") > 2 else who
     if "vomit" in low or "gag" in low or "sink" in low:
         return "%s %s sick%s" % (who, _verb(who, "gets", "get"), " in a sink" if "sink" in low
                                  and "vomit" not in low else "")
@@ -450,6 +504,20 @@ _RUDE = (r"\b(?:gives?|makes?|shows?|holds? up|is making|performs?|uses?|gesture
 
 # SAID ANOTHER WAY AT EVERY LEVEL, before anything else: what is told is the same.
 _FIRST = _rules((
+    # Only played, or put right again: nobody is dead.
+    (r"^.*\b(?:pretend(?:s|ing)?|plays?|playing) (?:to be |being )?dead\b.*$",
+     lambda m: "%s %s to be dead" % (_person(m.group(0)), _verb(_person(m.group(0)), "pretends", "pretend"))),
+    (r"^.*\bmagic(?:ian's)? (?:tricks?|shows?|acts?)\b.*$",
+     lambda m: "%s %s a magic trick" % (_person(m.group(0)), _verb(_person(m.group(0)), "does", "do")) if m.group(0).startswith(_person(m.group(0))) else ""),
+    (r"^.*\b(?:remov\w+|(?:takes?|pulls?|taking|pulling) off|detach\w*) (?:his|her|its|their) (?:own )?(?:heads?|arms?|legs?|hands?|eyes?)\b.*\bback\b.*$", ""),
+    (r"\b(?:rips?|pulls?|tears?) off (another \w+|an? \w+)'s (mask|hat|helmet|wig|glasses|hood)\b", r"takes off \1's \2"),
+    (r"\bperforms (?:brain surgery|a procedure|a medical procedure) on\b", "operates on"),
+    (r"\bperform (?:brain surgery|medical procedures) on (?:the brains of )?", "operate on "),
+    (r"\b(?:performs surgery|operates) on (another \w+|an? (?:\w+ )?\w+)'s brain\b", r"operates on \1"),
+    # An operation somebody talks about is an operation, whatever it is done to.
+    (r"^(?=.*\b(?:surger\w+|operations?|implants?|augmentation|reassignment|transplants?)\b).*?\b(?:sings?|talks?|speaks?|discuss(?:es)?|mentions?|"
+     r"describes?|asks?|tells?|jokes?|refers?|comments?|singing|talking)\b.*$",
+     lambda m: "%s %s about an operation" % (_person(m.group(0)), _verb(_person(m.group(0)), "talks", "talk")) if _person(m.group(0)) != "Someone" else ""),
     # A bitten lip is nobody hurt.
     (r"^.*\b(?:her|his) (?:form|outline)\b.*$", ""),
     (r"^.*\bsigns?\b.*\b(?:nude|exotic|topless) dancers?\b.*$", ""),
@@ -490,8 +558,8 @@ _FIRST = _rules((
     (r"^Blood runs down (an? \w+)'s face as (?:he|she) (.*)$", r"\1 \2"),
     (r"^Blood\b.*\bas (an? \w+) (dies|is shot)\b.*$", r"\1 \2"),
     (r"^(An? \w+)'s forehead bleeds from a car crash$", r"\1 is hurt in a car crash"),
-    # Somebody's part, where it is somebody who does the thing: "A man's arm is shown up close as he
-    # inserts a needle into it", "A dancer's knees are seen as he sits on a bench".
+    # Somebody's part, where it is somebody who does the thing: "A nurse's hand can be seen as she
+    # drops a coin into it", "A dancer's knees are seen as he sits on a bench".
     (r"^(An? \w+)'s (\w+) %s as (he|she) (.*) into it$" % _SEEN,
      lambda m: "%s %s into %s %s" % (m.group(1), m.group(4), "his" if m.group(3) == "he" else "her",
                                      m.group(2))),
@@ -606,6 +674,13 @@ _LOWER = _rules((
     (r"\bin a previously-stitched \w+ wound\b", "", ""),
     (r"\bbreaks another man's neck\b", "kills another man", "hurts another man"),
     (r",? and breaks his nose\b", "", ""),
+    (r"\b(is|are) breaking (another \w+|an? \w+)'s (?:arm|leg|wrist|fingers?|hand|foot|knee|ankle|ribs?)"
+     r"(?:,? and (?:his |her )?\w+)?(?=$|,| and | with )", r"\1 badly hurting \2", r"\1 hurting \2"),
+    (r"\b(pretends?) to be dead\b", r"\1 to be dead", r"\1 to be hurt"),
+    # The blood is a thing's: "opens a trunk and the inside is covered in blood".
+    (r"(?:,|,? and|,? as|,? while) (?:the|its|his|her|their) (?!(?:%s)\b)\w+ (?:is|are) (?:covered|smeared|splattered|stained|soaked|filled) (?:in|with) blood\b.*$"
+     % "|".join(sorted(whodoes._PARTS)), "", ""),
+    (r"\babout an operation$", "about an operation", "about a hospital"),
     (r"\bbreaks (another \w+|an? \w+)'s (?:arm|leg|wrist|fingers?|hand|foot|knee|ankle|ribs?)"
      r"(?:,? and (?:his |her )?\w+)?(?=$|,| and | with )", r"badly hurts \1", r"hurts \1"),
     (r"\bhas a hand covered in blood and wipes it\b", "is hurt and wipes his hand", "is hurt and wipes his hand"),
@@ -649,6 +724,7 @@ _LOWER = _rules((
 ))
 # The rest of the way to G. A bed is left out of the sentence, not the sentence for the bed.
 _G_REST = _rules((
+    (r"\boperates on\b", "helps"), (r"\boperate on\b", "help"),
     (r" as they head into a bedroom and lie on a bed\b| while (?:they roll around )?in bed\b", ""),
     (r"\b(?:lies|is lying) in bed$", "rests"),
     (r"\blie (?:together )?in bed(?: together)?\b", "are together"),
@@ -718,15 +794,23 @@ _NOTHING = re.compile(
 _HALF = re.compile(
     r"\b(?:is|are|was|has|have|wears?)(?:,| and\b.*|)$|\b(?:is|are) (?:and|or|but|,)|"
     r"^(?:%s )?(?:\w+ )?(?:%s|he|she|they)(?:'s)?(?: (?:is|are))? (?:(?:fully|briefly|partially|clearly) )?%s\b(?: (?:but|from|with|in|on)\b.*)?$|"
+    r"\b(?:is|are) (?:placed|put|set|laid|pressed|shoved)$|"
     r"^\S+(?: \S+)?$|^(?:%s )?%s (?:lies|lie|sits|sit|stands?)$"
     % (_WHO, _FOLK, r"(?:seen|shown|visible|heard)", _WHO, _FOLK), re.I)
+
+
+# "A man is tied up and a bag is put", of "over his head".
+_LEFT_HANGING = re.compile(r"(?:,|,? and|,? as|,? while) (?:an?|the|his|her|their) \w+ (?:is|are) (?:placed|put|set|laid|pressed|shoved)$", re.I)
 
 
 def sentences(text):
     """PURE. What VidAngel wrote of one tag, a sentence at a time, without the full stops."""
     text = " ".join(str(text or "").replace("\u2019", "'").split())
-    return [s.strip().rstrip(".!? ") for s in re.split(r"(?<=[.!?])\s+", text)
-            if len(s.split()) >= 3]
+    out = [s.strip().rstrip(".!? ") for s in re.split(r"(?<=[.!?])\s+", text)
+           if len(s.split()) >= 3]
+    for i in range(1, len(out)):
+        out[i] = whodoes.whom_he_is(out[i - 1], out[i])
+    return out
 
 
 def plainly(s):
@@ -805,6 +889,67 @@ _WOUNDED = re.compile(r"\bwounds?\b|\bbleed|\bimpaled\b", re.I)
 _NOT_THEIRS = re.compile(r"\b(?:dead|body|bodies|corpses?|fake|silhouette|sever\w+|decapitat\w+|drawing|birth|surgery|baby)\b", re.I)
 
 
+# A DEATH IS SAID AT EVERY LEVEL (decided 2026-12-29): who is dead is plot, and at G "A man is hurt" was all
+# that was left of it. A line that says one of these has told it.
+_DEATH = r"kill\w*|dies?|died|dying|dead|deaths?|drown\w*|murder\w*|execut\w*|assassinat\w*|slaughter\w*|hanged|suicide"
+_TELLS_IT = {LITERAL: r"%s|(?:fore)?heads?|throats?|necks?|explod\w*|blown|disintegrat\w*|vaporiz\w*|eats?|eaten|devour\w*" % _DEATH,
+             PLAIN: r"%s|explod\w*|blown|disintegrat\w*|vaporiz\w*" % _DEATH, SOFT: r"get up again|still"}
+_TELLS_IT = dict((g, re.compile(r"\b(?:%s)\b" % words, re.I)) for g, words in _TELLS_IT.items())
+_SICKBED = re.compile(r"\b(?:hospital|sick\w*|ill|illness|disease|pollution|natural causes|old age|cancer|fever|plague|virus)\b", re.I)
+_HARM = re.compile(r"\b(?:shot|gun\w*|wound\w*|injur\w+|bleed\w*|blood\w*|stab\w*|impaled|poison\w*|fire|burn\w*|crash\w*|falls?|falling|"
+                   r"hit|attack\w*|bitten|explosion|electrocuted|crushed|slams|knife|sword|strangl\w*|chok\w*)\b", re.I)
+
+
+def _end_of(fate, g, plain):
+    """PURE. How a level says that somebody dies (whodoes.death): "A man shoots and kills another man", at G "A
+    man hurts another man, who does not get up again"."""
+    by, who, how = fate
+    many = whodoes.are(who) == "are"
+    whom = whodoes.another(by, who) if by else ""
+    if g == SOFT:
+        up = "%s not get up again" % ("do" if many else "does")
+        if who == "Someone" and how != "dies" and not by:
+            return "Someone was hurt and did not get up again"
+        if who in ("him", "her", "them"):
+            return "%s %s %s, and %s not get up again" % (
+                by, _verb(by, "hurts", "hurt"), who, {"him": "he does", "her": "she does", "them": "they do"}[who])
+        if by:
+            kind = who.split()[-1]
+            return "%s %s %s, %s %s" % (by, _verb(by, "hurts", "hurt"), whom, "which" if kind in whodoes.CREATURES_OF_NATURE else "who", up)
+        if how == "dies" and _SICKBED.search(plain):
+            return "%s %s very sick and %s" % (who, _are(who), up)
+        if how == "dies" and not _HARM.search(plain):
+            return "%s %s still and %s" % (who, _verb(who, "lies", "lie"), up)
+        return "%s %s hurt and %s" % (who, _are(who), up)
+    if how == "himself":
+        return "%s %s %s" % (who, _verb(who, "kills", "kill"), _self(who))
+    if by:
+        return "%s %s %s" % (by, _verb(by, "shoots and kills", "shoot and kill") if how == "shot" else _verb(by, "kills", "kill"), whom)
+    if how == "dies":
+        return "%s %s" % (who, _verb(who, "dies", "die"))
+    if how == "hanged":
+        return "%s %s been hanged" % (who, _verb(who, "has", "have"))
+    return "%s %s %skilled" % (who, _are(who), "shot and " if how == "shot" else "")
+
+
+def _written(sentence):
+    """PURE. A sentence without its full stop, and without a guess at what it means: "it's implied that" is
+    never said."""
+    s = " ".join(str(sentence or "").split()).rstrip(".!? ")
+    s = re.sub(r"(?:^|,? and |,? as |, )it(?:'s| is) implied that (\w)", lambda m: (". " if m.start() else "") + m.group(1).upper(), s)
+    if "implied that" in str(sentence):
+        s = s.split(". ")[-1]
+        for a, b in (("The animal was", "An animal is"), ("The man was", "A man is"), ("The woman was", "A woman is")):
+            s = b + s[len(a):] if s.startswith(a) else s
+    s = re.sub(r"\buses an? \w+ to decapitate\b", "decapitates", s)
+    s = re.sub(r"\b(puts?|putting) ((?:some|his|her|their|an?|the) \w+) on$", r"\1 on \2", s)
+    # "A man's dead body falls": it is a dead man who does.
+    s = re.sub(r"\b(an?|another) ((?:teenage |old )?\w+)'s (?:\w+ )?dead (?:body|corpse)(?='s |\W|$)", r"\1 dead \2's body", s, flags=re.I)
+    s = s.replace(" hospital bed", " hospital") if re.search(r"\b(?:boy|girl|child|baby)\b", s) else s
+    s = re.sub(r"\b(two|three|four|several|many) (zombie|creature|animal|robot|teenager)'s\b", r"\1 \2s'", s, flags=re.I)
+    return re.sub(r", (?:implying|suggesting|indicating)(?: that)? .*$", "", s)
+
+
 def line(sentence, reasons=None, tier=None, banned=None):
     """PURE. (text, why): one sentence of VidAngel's as this level's black screen says it, or
     (None, why it is not shown). `reasons`, `banned` and `tier` are describe.clean's.
@@ -813,6 +958,8 @@ def line(sentence, reasons=None, tier=None, banned=None):
     none of them can say is somebody hurt (`_at_least`): a film is not lost for a word."""
     g = describe.grade(tier) if tier else LITERAL
     first = None
+    plain = plainly(_written(sentence))
+    fate = whodoes.death(plain)
     for level in {LITERAL: ("PG-13", "PG", "G"), PLAIN: ("PG", "G"), SOFT: ("G",)}[g]:
         text, why = _worded(sentence, reasons, level, banned)
         text = _finished(text, g, reasons) if text else text
@@ -821,11 +968,21 @@ def line(sentence, reasons=None, tier=None, banned=None):
         if text and level != tier:
             text, why = describe.clean(text, reasons, banned, tier=tier)
         if text:
-            return _other(text), ""
+            text = _other(text)
+            break
         first = first or why
         if why in ("names a child", "says only what can be seen"):
             break
-    plain = plainly(" ".join(str(sentence or "").split()).rstrip(".!? "))
+    if first != "names a child":
+        if not fate and g == SOFT:
+            # Told at PG as a killing, whatever it was written as: "is torn in half".
+            fate = whodoes.death((_worded(sentence, reasons, "PG", banned)[0] or "").rstrip("."))
+        if fate and not _TELLS_IT[g].search(text or "") and not whodoes.only_a_picture(plain.lower(), "killed"):
+            died, _why = describe.clean(_end_of(fate, g, plain) + ".", reasons, banned, tier=tier)
+            if died and not _NEVER_SAID[g].search(died):
+                return died, ""
+    if text:
+        return text, ""
     act = (whodoes.fight(plain) or whodoes.hurt(plain)) if first != "names a child" else None
     if not act and first != "names a child" and _WOUNDED.search(plain) and not _NOT_THEIRS.search(plain):
         who = whodoes.impaled(plain) or whodoes.bleeder(plain)
@@ -900,6 +1057,13 @@ def _finished(text, g, reasons=None):
         return None
     cut = whodoes.shorter(text, _too_much(text, g, reasons), not body)
     text = cut if cut is None or cut == text else whodoes.mend(cut)
+    text = _LEFT_HANGING.sub("", text) if text else text
+    if text and text.endswith((" to put", " to put on", " puts on")):
+        return None
+    if text and (" kills " in text or "suicide" in text):        # how is what the level took out
+        text = re.sub(r" by hurting (?:him|her|it)self$", "", text)
+    if text and re.search(r"\bhas (?:his|her) arms,", text):
+        return None
     if not text or _HALF.search(text) or _NEVER_SAID[g].search(text):
         return None
     return text[:1].upper() + text[1:] + "."
@@ -908,7 +1072,7 @@ def _finished(text, g, reasons=None):
 def _worded(sentence, reasons, tier, banned):
     """PURE. (text, why): a sentence by the rules of one level (`line`)."""
     g = describe.grade(tier)
-    s = " ".join(str(sentence or "").split()).rstrip(".!? ")
+    s = _written(sentence)
     low = s.lower()
     words = set(w.strip("'") for w in re.findall(r"[a-z']+", low.replace("'s", "")))
     # A child in anything about a body: asked of what was WRITTEN, before any word of it goes.
@@ -944,6 +1108,8 @@ def _worded(sentence, reasons, tier, banned):
             s = pattern.sub(plain if g == PLAIN else soft, s)
         if describe._ACT.search(s) or _BLOW.search(s):
             s = _AT.sub("", s)
+    if s and g == SOFT and " to commit suicide" in low and not words & (whodoes._SAID | {"how", "ways", "demonstrates", "demonstrate"}):
+        s = "%s %s to hurt %s" % (_person(s), _verb(_person(s), "wants", "want"), _self(_person(s)))
     if s and g == SOFT:
         for pattern, soft in _G_REST:
             s = " ".join(pattern.sub(soft, s).split())
@@ -962,7 +1128,7 @@ def _worded(sentence, reasons, tier, banned):
 # tell what the film has not come to yet.
 BEGUN_S = 7.0
 # What somebody IS, not what is done: said once a black screen. An act may come again, and does.
-_IS_SO = re.compile(r"\b(?:has|have|lies|lie|wears?|holds?|(?:is|are) (?:wounded|hurt|bleeding|unconscious|"
+_IS_SO = re.compile(r"\b(?:has|have|(?:lies|lie)(?! still and do)|wears?|holds?|(?:is|are) (?:wounded|hurt(?! and do(?:es)? not)|bleeding|unconscious|"
                     r"dead|alone|gagged|(?:\w+ )?tied up|not moving))\b", re.I)
 
 

@@ -103,6 +103,21 @@ class TooMuchTests(unittest.TestCase):
             self.assertEqual(w, w.lower().strip())
 
 
+class WhoDiesTests(unittest.TestCase):
+    """`death`: (who did it, who died, how), or None where nobody does."""
+
+    def test_who(self):
+        self.assertEqual(whodoes.death("A man drowns a woman")[:2], ("A man", "a woman"))
+        self.assertEqual(whodoes.death("A woman breaks two zombies' necks")[1], "two zombies")
+        self.assertIsNone(whodoes.death("A woman breaks a robot's neck"))     # it can be put together again
+        self.assertIsNone(whodoes.death("A man carries a woman over a stream"))
+        self.assertIsNone(whodoes.death("A man says that he will kill a woman"))
+
+    def test_he_is_whoever_the_sentence_before_was_about(self):
+        rows = told.sentences("A creature climbs a tower. It gets sick.")
+        self.assertIn("creature", rows[1].lower())
+
+
 class StillASentenceTests(unittest.TestCase):
     """The last look: what a word taken out of a line leaves has to be a sentence."""
 

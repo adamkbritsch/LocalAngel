@@ -572,9 +572,9 @@ span that says nothing new shows nothing (`describe.notes`, below). MEASURED on
 Drive: 127 spans, 111 to 114 shown a tier, the longest up 4.96 s. **Never a gate:** no model, no proxy or a
 dropped sentence leaves the reason alone and a line in the report.
 
-- **What a person at VidAngel wrote of the scene comes first** (`engine/told.py`, `WORDING` 19,
-  2026-12-29). Their sentence says WHAT happens ("A man drowns another man", where the model had seen somebody
-  swim out to sea); the model adds only what it leaves out (who, where, how it ends), and where the
+- **What a person at VidAngel wrote of the scene comes first** (`engine/told.py`, `WORDING` 20,
+  2026-12-29). Their sentence says WHAT happens ("A man holds another man under in a lake", where the model
+  had seen somebody swim out to sea); the model adds only what it leaves out (who, where, how it ends), and where the
   two disagree VidAngel is right (`describe.notes(told=)`). No model is needed for theirs.
   - **Never raw**: some are explicit. `told.line` words each for the level, by the same ladder, and
     takes the camera and the clothes out of it. How somebody was maimed is said at no level: "A man
@@ -585,6 +585,11 @@ dropped sentence leaves the reason alone and a line in the report.
   - **Read word by word** (`engine/whodoes.py`): "dead" and "bloody" are of the one they stand beside, a
     threat or a joke is not told as done, and where a sentence does not say who, nobody is named. At G
     what is done to somebody is always who hurts whom. `whodoes.mend` looks last: is it a sentence?
+  - **A death is plot, and every level says it** (`whodoes.death`, decided 2026-12-29): PG "A man shoots and
+    kills another man.", G "A man hurts another man, who does not get up again." What is said outright counts
+    (to death, drowns, beheads), and what can mean nothing else (shot in the head, a throat cut, blown up). A
+    wound in the chest or belly does not, nor a threat, a toy, a trick, an operation or somebody dead already.
+    Who dies is the one it is told of, never whoever stands nearest or carries what is left.
   - **Below PG-13 a word nobody has read is not said** (`engine/levelwords.py`). A list of what may not
     be said always missed the next word. A new one costs the end of a line, or the line. MEASURED on
     300 unread lines a level: too much 3 at G and 3 at PG, false 1 and 2, no sentence 2 and 0; the
