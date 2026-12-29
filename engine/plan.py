@@ -25,6 +25,7 @@ import lexicon
 import slotfit
 import starred
 import vidalign
+import dialogue
 import vidangel
 import written
 
@@ -224,6 +225,18 @@ def no_shots(plan, tier):
     """PURE. Is no gunshot heard behind a black screen, not even a soft one, but another sound that tells what happened
     (shotsound.py)?"""
     return setting(plan, tier, "shots")
+
+
+def has_violent_scene(tags):
+    """PURE. Is there a black screen in this list whose shots `no_shots` decides about (dialogue.remade)? Where there is
+    none the setting changes nothing, and the page does not show it."""
+    for t in tags or []:
+        g = group_of(t)
+        if g is not None and g["kind"] == "scene" and dialogue.remade({
+                "category": g["category"], "label": vidangel.UNNAMED_LABEL if g["key"] == UNNAMED_KEY else g["root"],
+                "vidangel": {"descriptions": [t.get("description")]}}) == "violent":
+            return True
+    return False
 
 
 def wording(plan, tier):

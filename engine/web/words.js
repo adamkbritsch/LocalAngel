@@ -133,6 +133,11 @@ export const SETTING_SAYS = {
 };
 export const sillySays = (on) => `A muted swear word becomes ${on ? "a silly one instead of a plain one" : "a plain one instead of a silly one"}.`;
 
+/// A gunshot behind a black screen (plan.no_shots). Two sounds to choose from, not on and off: "Gunshots, on" would say
+/// that they are heard.
+export const SHOTS = [["on", "Another sound"], ["off", "Soft"]];
+export const shotsSay = (on) => (on ? "Behind a black screen, a gunshot becomes another sound that fits what happens." : "Behind a black screen, a gunshot stays one, soft and far off.");
+
 /// How plainly a black screen says what happened (plan.wording): the same moment three times.
 export const WORDINGS = [["G", "Gentle", "A man hurts another man."], ["PG", "Plain", "A man stabs another man."], ["PG-13", "Exact", "A man stabs another man in the chest."]];
 

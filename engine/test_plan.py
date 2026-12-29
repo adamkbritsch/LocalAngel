@@ -734,6 +734,13 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual([plan.no_shots({"set": {"shots": own}}, l) for l in LEVELS], [own] * 3)
         self.assertEqual(plan.normalize({"set": {"shots": True}})["set"], {"shots": True})
 
+    def test_the_gunshots_are_a_choice_only_where_a_violent_scene_is_black(self):
+        def has(root, says="Something happens.", kind="audiovisual", cat="violence"):
+            return plan.has_violent_scene([{"tag_id": "1", "type": kind, "root": root, "leaf": root, "leaf_id": "15", "mapped_to": cat, "description": says}])
+        self.assertEqual([has("Graphic Violence"), has("Non-graphic Violence")], [True, True], "no shot in the sentence is no \"no\"")
+        self.assertEqual([has("Medical & Body Process"), has("Drugs & Alcohol"), has("Kissing", cat="nudity"), has("Graphic Violence", kind="audio")], [False] * 4)
+        self.assertEqual([plan.has_violent_scene(x) for x in (None, [], [{}])], [False] * 3)
+
     def test_a_stored_plan_keeps_settings_and_nothing_else_in_their_place(self):
         kept = {"kissing": True, "silly": False, "wording": "PG-13"}
         self.assertEqual(plan.normalize({"set": dict(kept, kisses=True, god="on", mild=1, talk=None)})["set"], kept)

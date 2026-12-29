@@ -576,7 +576,8 @@ def plan_view(remote_path, fetch=None, tier=None):
            "queued": bool(item), "plan": stored, "groups": [], "reason": info.get("reason"),
            "rule": plan_mod.RULE, "as_made": saved is None or saved.get("rule") == plan_mod.RULE,
            "refused": info.get("refused"),
-           "settings": [{"key": k, "name": name, "at": list(on), "heard": k in plan_mod.OF_WORDS_HEARD}
+           "settings": [{"key": k, "name": name, "at": list(on), "heard": k in plan_mod.OF_WORDS_HEARD
+                         or (k == "shots" and timeline is not None and plan_mod.has_violent_scene(timeline.get("tags")))}
                         for k, (on, name) in plan_mod.SETTINGS.items()],
            "unreachable": timeline is None and vidangel.unreachable(info.get("reason")),
            "work": _work_view(timeline)}

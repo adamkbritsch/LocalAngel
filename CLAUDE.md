@@ -2311,6 +2311,9 @@ nobody says it, and the word itself stayed on the screen, at G too.
   one line for each (`words.SETTING_SAYS`; a test holds it to the word list). A setting shows how its entries
   stand, "partly" too; its press moves them all and takes back single switches there (`picks.moveSetting`). One the
   film has nothing under is not shown, except the swear words and God's name, which are also heard unmarked.
+  Two filter nothing and stand under "How it is told" with the wording, only while sounds are made
+  (`settings.sound_fill`): silly words, and gunshots, a choice of two sounds (`words.SHOTS`), where the list has a
+  black screen for violence (`plan.has_violent_scene`).
   A level, its settings and the list change on the page in ONE draw, when the engine has answered for the new
   level; until then the level pressed is only marked (`p.going`). A setting moved in between is moved again at the
   new level (`p.late`), and Start in between sends the new one.

@@ -1749,6 +1749,7 @@ class DecideFirstTests(_Maps):
         self.assertEqual([s["key"] for s in view["settings"]], list(server.plan_mod.SETTINGS))
         self.assertEqual(rows["mild"], {"key": "mild", "name": "Mild swear words", "at": ["G"], "heard": True})
         self.assertFalse(rows["kissing"]["heard"])
+        self.assertEqual(rows["shots"]["heard"], server.plan_mod.has_violent_scene(self._carried(self.PATH, None)[0]["tags"]))
         self.assertEqual({t["set"] for g in view["groups"] if g["key"] == "word:hell" for t in g["tags"]}, {"mild"})
 
     def test_the_settings_go_with_start(self):

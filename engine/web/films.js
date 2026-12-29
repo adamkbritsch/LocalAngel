@@ -3,7 +3,7 @@
 
 import { h, icon, pulse, spinner, bar, toggleMany, choice, button, note, picture, still } from "./dom.js";
 import { store, draw, films, auto, isCurrent, isArmed, phase, since, act, press, choices, forget, linkLine, onBack, settings } from "./store.js";
-import { filmKey, shortTitle, failure, made, madeAt, duration, clock, runtime, amount, plural, timeOfDay, GLYPH, LEVELS, SETTING_SAYS, sillySays, WORDINGS, EVERY_LEVEL, starred, starredTag } from "./words.js";
+import { filmKey, shortTitle, failure, made, madeAt, duration, clock, runtime, amount, plural, timeOfDay, GLYPH, LEVELS, SETTING_SAYS, sillySays, SHOTS, shotsSay, WORDINGS, EVERY_LEVEL, starred, starredTag } from "./words.js";
 import * as pick from "./picks.js";
 import { go, link, REQUESTS } from "./places.js";
 import { openAdd, openRemove } from "./panels.js";
@@ -112,6 +112,9 @@ async function load(p, f) {
 let onScreen = null;
 onBack(() => { for (const p of pages.values()) p.asked = null; });
 
+/// The settings that filter nothing: they say what stands in a sound's place, and need the sounds to be made at all.
+const HOW = ["silly", "shots"];
+
 /// Everything the page works out from the film, its filters and the switches, once a draw.
 function reading(f, p) {
   const v = p.view, groups = (v && v.groups) || [], cur = isCurrent(f);
@@ -128,7 +131,7 @@ function reading(f, p) {
   // Where he can change nothing, the page shows what the engine has, not a switch he moved too late.
   const picks = editable ? p.picks : p.saved, base = (v && v.tier) || f.tier || "PG", fill = settings().sound_fill ?? true;
   return { v, groups, cur, ph, editable, dirty, steps, picks, base,
-    moves: ((v && v.settings) || []).map((s) => ({ ...s, ...pick.settingOf(picks, groups, s, base) })).filter((s) => (s.key === "silly" ? fill : s.all || s.heard)),
+    moves: ((v && v.settings) || []).map((s) => ({ ...s, ...pick.settingOf(picks, groups, s, base) })).filter((s) => (HOW.includes(s.key) ? fill && (s.key === "silly" || s.heard) : s.all || s.heard)),
     another: ph === "done" && editable && (dirty || v.as_made === false),
     begun: begun(f),
     level: p.again || base,
@@ -330,9 +333,12 @@ function moves(p, r) {
   const one = (s) => row(s.key, s.name.replace("'", "’"), (s.is === "part" ? `${s.on} of ${s.all} on. ` : "") + (s.key === "silly" ? sillySays(s.is) : SETTING_SAYS[s.key] || ""), s.is,
     r.editable ? toggleMany(s.is, s.name, (on) => move((x, groups, level) => pick.moveSetting(x, groups, s, on, level)))
       : h("span", { class: "fixed" }, s.is === "part" ? `${s.on} on` : s.is ? "on" : "off"));
+  const shots = (s) => row(s.key, s.name, shotsSay(s.is), true,
+    r.editable ? choice(s.name, SHOTS, s.is ? "on" : "off", (v) => move((x, groups, level) => pick.moveSetting(x, groups, s, v === "on", level)))
+      : h("span", { class: "fixed" }, SHOTS[s.is ? 0 : 1][1].toLowerCase()), "wording");
   const [, called, example] = WORDINGS.find(([l]) => l === now) || WORDINGS[1];
-  return [h("div", { class: "moves", key: "moves" }, r.moves.filter((s) => s.key !== "silly").map(one), h("p", null, EVERY_LEVEL)),
-    h("div", { class: "moves", key: "how" }, h("h3", null, "How it is told"), r.moves.filter((s) => s.key === "silly").map(one),
+  return [h("div", { class: "moves", key: "moves" }, r.moves.filter((s) => !HOW.includes(s.key)).map(one), h("p", null, EVERY_LEVEL)),
+    h("div", { class: "moves", key: "how" }, h("h3", null, "How it is told"), r.moves.filter((s) => s.key === "silly").map(one), r.moves.filter((s) => s.key === "shots").map(shots),
       row("wording", "Wording", settings().ai_summaries ?? true ? `A black screen says: ${example}` : "How plainly a black screen says what it covers.", true,
         r.editable ? choice("Wording", WORDINGS.map(([l, name]) => [l, name]), now, (l) => move((x, _groups, level) => pick.setWording(x, l, level)))
           : h("span", { class: "fixed" }, called.toLowerCase()), "wording"))];
