@@ -9,7 +9,9 @@ them by 1.9 s: those were made, with the sound that far off the picture and noth
 Every film here has a click at a known moment OF THE PICTURE and is put through the real thing."""
 
 import array
+import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -144,6 +146,10 @@ class LengthTests(unittest.TestCase):
 
 @unittest.skipUnless(have(versions.FFMPEG, versions.FFPROBE, versions.X265, versions.MKVMERGE),
                      "needs the real tools")
+def dovi(*args):
+    subprocess.run([versions.DOVI_TOOL] + list(args), check=True, stdout=subprocess.DEVNULL)
+
+
 class ClockTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -156,6 +162,59 @@ class ClockTests(unittest.TestCase):
         ffmpeg("-f", "lavfi", "-i", "testsrc2=s=%dx%d:r=%s:d=10" % (W, H, RATE), "-c:v", "libx265",
                "-preset", "ultrafast", "-pix_fmt", "yuv420p10le", "-x265-params",
                "log-level=error:keyint=24:min-keyint=24:scenecut=0:open-gop=0:bframes=3", cls.copied)
+
+    PQ = (":colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:hdr10=1:max-cll=1000,400:"
+          "master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1)")
+
+    @classmethod
+    def headless(cls, vision=False, mastering=True, then=None):
+        """A film cut at an open keyframe, as a disc's or a rip's opening can be: the pictures shown
+        before that keyframe lean on ones that are gone, and nothing can decode them. With
+        `vision` it is Dolby Vision, and each frame's metadata names a number of its own.
+        `then`: a film with closed keyframes, which takes over at its second keyframe."""
+        d = tempfile.mkdtemp(dir=cls.made)
+        whole, raw, cut, out = [os.path.join(d, n) for n in ("w.mkv", "w.hevc", "c.hevc", "c.mkv")]
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=s=%dx%d:r=%s:d=12" % (W, H, RATE), "-c:v", "libx265",
+               "-preset", "ultrafast", "-pix_fmt", "yuv420p10le", "-x265-params",
+               "log-level=error:keyint=48:min-keyint=48:scenecut=0:open-gop=1:bframes=4"
+               + (cls.PQ if vision else ""), whole)
+        ffmpeg("-i", whole, "-c", "copy", "-bsf:v", "hevc_mp4toannexb", "-f", "hevc", raw)
+        if vision:
+            spec, rpu, plain, raw = [os.path.join(d, n) for n in ("r.json", "r.bin", "w.hevc", "v.hevc")]
+            with open(spec, "w") as f:
+                json.dump({"cm_version": "V29", "length": 288, "level6": {
+                    "max_display_mastering_luminance": 1000, "min_display_mastering_luminance": 1,
+                    "max_content_light_level": 1000, "max_frame_average_light_level": 400},
+                    "shots": [{"start": i, "duration": 1, "metadata_blocks": [{"Level1": {
+                        "min_pq": 0, "max_pq": 2100 + i, "avg_pq": 1500}}]} for i in range(288)]}, f)
+            dovi("generate", "-j", spec, "-o", rpu)
+            dovi("inject-rpu", "-i", plain, "--rpu-in", rpu, "-o", raw)
+        with open(raw, "rb") as f:
+            nals = [n for n in f.read().split(b"\x00\x00\x01") if n.strip(b"\x00")]
+        kinds = [n[0] >> 1 & 63 for n in nals]
+        head = [nals[kinds.index(k)] for k in (32, 33, 34)]
+        if mastering:
+            head += [n for n, k in zip(nals[:10], kinds) if k == 39]
+        first = kinds.index(21)
+        after = kinds.index(21, first + 1) if then else None
+        with open(cut, "wb") as f:
+            f.write(b"".join(b"\x00\x00\x01" + n for n in head + nals[first:after]))
+        if then:
+            ffmpeg("-i", then, "-c", "copy", "-bsf:v", "hevc_mp4toannexb", "-f", "hevc", cut + "2")
+            with open(cut, "ab") as f, open(cut + "2", "rb") as rest:
+                f.write(rest.read())
+        subprocess.run([versions.MKVMERGE, "-q", "-o", out, "--default-duration",
+                        "0:%sfps" % RATE, cut], check=True)
+        return out
+
+    @staticmethod
+    def brightest(path):
+        """Each frame's own number in a film's Dolby Vision metadata (headless)."""
+        rpu, out = path + ".rpu", path + ".json"
+        dovi("extract-rpu", "-i", path, "-o", rpu)
+        dovi("export", "-i", rpu, "-d", "all=" + out)
+        with open(out) as f:
+            return [int(n) for n in re.findall(r'"max_pq":\s*(\d+)', f.read())]
 
     def setUp(self):
         self.d = tempfile.mkdtemp()
@@ -183,6 +242,8 @@ class ClockTests(unittest.TestCase):
         n = probe.packet_frame_count(src)
         sm = segmap.new_map(probe.fingerprint(src), os.path.basename(src), n * 1001 / 24000.0,
                             RATE, W, H)
+        dv = probe.dv_info(vs)
+        sm["media"]["dv_profile"] = probe.dv_profile_string(dv[0], dv[1]) if dv else None
         sm["media"].update(total_frames=n, active_area=[W, H, 0, 0], time_base=vs["time_base"])
         sm.update(tier="PG", state="approved", cuts=[])
         spans = [(SWORN - .1, SWORN + .2)] + ([(8.5, 9.2)] if tail_mute else [])
@@ -301,7 +362,7 @@ class ClockTests(unittest.TestCase):
         self.assertEqual(len(ours), len(theirs))
         for n, (a, b) in enumerate(zip(theirs, ours)):
             apart = sum(abs(x - y) for x, y in zip(a, b)) / 576.0
-            if not black[0] <= n < black[1]:
+            if not black or not black[0] <= n < black[1]:
                 self.assertLess(apart, 1.5, "frame %d is another picture" % n)
         return report
 
@@ -317,6 +378,49 @@ class ClockTests(unittest.TestCase):
             report = self.same_pictures(self.film(picture=late, sound=sound, of=self.copied), (100, 130))
             self.assertGreater(report["stages"]["plan"]["copy_frames"], 0)
             shutil.rmtree(os.path.join(self.d, "out"))
+
+    def test_a_film_that_opens_with_pictures_nobody_can_decode_is_made(self):
+        """About 8 of 790 films, Shrek 2 and Baby Driver among them: refused after their scan,
+        "the decoder produced 240 frames, expected 242"."""
+        src = self.film(of=self.headless(), codec=("ac3",))
+        self.assertEqual(probe.packet_frame_count(src), len(self.every_picture(src)))
+        for black in ((100, 130), (0, 30)):
+            self.same_pictures(src, black, seg_seconds=3)
+        report = self.same_pictures(src, None)
+        self.assertEqual(report["stages"]["plan"]["encode_frames"], 0, "nothing in it is black")
+
+    def test_such_a_film_is_still_copied_where_its_keyframes_are_closed(self):
+        src = self.film(of=self.headless(then=self.copied), codec=("ac3",))
+        report = self.same_pictures(src, (150, 160))
+        self.assertGreater(report["stages"]["plan"]["copy_frames"], 100)
+
+    def test_dolby_vision_with_no_mastering_display_is_made(self):
+        """6 of 619 such films, The Sword in the Stone among them: x265 will not open for one
+        ("requires Mastering display color volume information"), and it hung instead of ending."""
+        src = self.headless(vision=True, mastering=False)
+        self.assertEqual(render.source_mastering(src), (None, None, ""))
+        out, report = self.render(src, black=(100, 130), seg_seconds=3)
+        self.assertIsNotNone(out, report.get("error"))
+        self.assertEqual(self.brightest(out), self.brightest(src)[-len(self.every_picture(src)):])
+        self.assertEqual(render.source_mastering(out), (None, None, ""), "none is made up")
+
+    def test_its_dolby_vision_metadata_stays_with_its_own_frames(self):
+        src = self.headless(vision=True)
+        self.assertIsNotNone(render.source_mastering(src)[0])
+        theirs, shown = self.brightest(src), len(self.every_picture(src))
+        self.assertEqual(theirs, list(range(theirs[0], theirs[0] + len(theirs))))
+        self.assertLess(shown, len(theirs))
+        for black in ((100, 130), None):
+            out, report = self.render(src, black=black, seg_seconds=3)
+            self.assertIsNotNone(out, report.get("error"))
+            self.assertEqual(self.brightest(out), theirs[-shown:])
+
+    def test_the_same_opening_in_an_h264_film(self):
+        whole, cut = os.path.join(self.d, "w.mkv"), os.path.join(self.d, "c.mkv")
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=s=%dx%d:r=%s:d=6" % (W, H, RATE), "-c:v", "libx264", "-preset",
+               "veryfast", "-x264-params", "keyint=48:min-keyint=48:scenecut=0:open-gop=1:bframes=4", whole)
+        subprocess.run([versions.MKVMERGE, "-q", "-o", cut, "--split", "parts:2.01s-", whole], check=True)
+        self.assertEqual(probe.packet_frame_count(cut), len(self.every_picture(cut)))
 
     def test_the_whole_film_check_reads_a_late_picture_right(self):
         src = self.film(picture=1.9)

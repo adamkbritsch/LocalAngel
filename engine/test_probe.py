@@ -194,6 +194,28 @@ class KeyframeTests(unittest.TestCase):
 
 
 
+class LeadTests(unittest.TestCase):
+    """The pictures a film opens with that nothing can decode."""
+
+    def test_the_ones_shown_before_the_first_the_decoder_hands_on(self):
+        self.assertEqual(probe.leading([0.083, 0.042, 0.0, 0.292, 0.209, 0.125], 0.083), 2)
+
+    def test_leading_pictures_that_do_decode_are_the_films_own(self):
+        self.assertEqual(probe.leading([0.083, 0.042, 0.0, 0.125], 0.0), 0)
+
+    def test_a_copy_that_left_them_without_a_time(self):
+        """What ffmpeg writes when it copies such a film."""
+        self.assertEqual(probe.leading([0.0, None, None, 0.209, 0.126, 0.042], 0.0), 2)
+
+    def test_a_film_whose_packets_have_no_times_loses_none(self):
+        self.assertEqual(probe.leading([0.0, None, None, 0.125, None, None, 0.25], 0.0), 0)
+        self.assertEqual(probe.leading([0.083, None, None, 0.25], 0.0), 0, "they were decoded")
+
+    def test_nothing_is_taken_off_a_film_nobody_could_decode(self):
+        self.assertEqual(probe.leading([0.083, 0.042, 0.0], None), 0)
+        self.assertEqual(probe.lead_of("/not/there.mkv"), 0)
+
+
 class RequireLocalTests(unittest.TestCase):
     """One rule, one place. It was written in two entry points and MISSING from the third — pass1,
     the very decode the SMB measurement was taken on."""

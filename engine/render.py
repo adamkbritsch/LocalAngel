@@ -172,7 +172,7 @@ def decode_frames_verdict(repeated, dropped):
             % (int(repeated), int(dropped)))
 
 
-def build_seg_copy_command(ffmpeg, src, copy_seek, frames, out_hevc):
+def build_seg_copy_command(ffmpeg, src, copy_seek, frames, out_hevc, opening=False):
     """PURE. Copy `frames` packets of the source's own bitstream, starting at a keyframe.
 
     No decode, no encode, no filter — the packets that come out are byte-for-byte the packets that
@@ -184,13 +184,22 @@ def build_seg_copy_command(ffmpeg, src, copy_seek, frames, out_hevc):
     keyframe at or BEFORE the timestamp, so a decode-style midpoint starts a keyframe early.
     `-frames:v` fixes HOW MANY packets come out and says nothing about WHICH: a copy that began
     a keyframe early is the right length and the wrong film (live-caught 2026-12-27, see
-    timing.FFMPEG_SEEK_BACKOFF). pass2.copy_segment reads the first picture to know."""
+    timing.FFMPEG_SEEK_BACKOFF). pass2.copy_segment reads the first picture to know.
+
+    `opening`: leave out what is shown before the first packet: the film's opening pictures that
+    nothing can decode (probe.lead_of). The count is of what is left."""
     cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
     if copy_seek is not None:
         cmd += ["-ss", "%.6f" % copy_seek]
-    cmd += ["-i", src, "-map", "0:v:0", "-c", "copy", "-frames:v", str(frames),
-            "-f", "hevc", out_hevc]
-    return cmd
+    cmd += ["-i", src, "-map", "0:v:0", "-c", "copy", "-frames:v", str(frames)]
+    if opening:
+        cmd += ["-bsf:v", "noise=amount=0:drop='lt(pts,startpts)'"]
+    return cmd + ["-f", "hevc", out_hevc]
+
+
+def build_rpu_inject_command(dovi_tool, hevc, rpu, out_hevc):
+    """PURE. Put a stretch's Dolby Vision metadata into its encoded pictures, one each."""
+    return [dovi_tool, "inject-rpu", "-i", hevc, "--rpu-in", rpu, "-o", out_hevc]
 
 
 # ---- what a copied stretch is made of -----------------------------------------------------------
@@ -259,13 +268,16 @@ def copied_structure(path, limit=STRUCTURE_SCAN_BYTES, chunk=16 * 1024 * 1024):
 JOIN_SCAN_BYTES = 64 * 1024 * 1024
 
 
-def unjoinable(src, seconds=0.0, ffmpeg=None, abort=None, limit=JOIN_SCAN_BYTES):
+def unjoinable(src, seconds=0.0, ffmpeg=None, abort=None, limit=JOIN_SCAN_BYTES, opening=0):
     """Why this film's own stretches cannot be joined to re-encoded ones, or None when nothing
     says so. Read from its start and from its middle, before anything is encoded.
 
     x265 leaves its keyframes open unless told otherwise, so a home-made rip usually has them.
     Such a film was given up on at its first copied stretch (copied_structure, which still
-    checks every one); it is re-encoded whole instead, which is slower and always possible."""
+    checks every one); it is re-encoded whole instead, which is slower and always possible.
+
+    `opening`: how many pictures it opens with that nothing can decode (probe.lead_of). They are
+    left out of the copy, so they say nothing about its other keyframes."""
     for at in (None, seconds / 2.0) if seconds and seconds > 60 else (None,):
         cmd = build_es_command(ffmpeg or FFMPEG, src)
         if at is not None:
@@ -291,6 +303,8 @@ def unjoinable(src, seconds=0.0, ffmpeg=None, abort=None, limit=JOIN_SCAN_BYTES)
             p.wait()
         if abort is not None and abort.is_set():
             return None
+        if at is None and opening:
+            kinds = kinds[:1] + kinds[1 + opening:]
         bad = structure_verdict(kinds) if kinds else None
         if bad:
             return bad

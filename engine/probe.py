@@ -6,6 +6,7 @@ Command builders are PURE and unit-tested on their argv; only the thin runners t
 import hashlib
 import json
 import os
+import re
 import subprocess
 from fractions import Fraction
 
@@ -451,24 +452,88 @@ def probe(path, ffprobe=FFPROBE, timeout=120):
         return {}
 
 
-_LATE = {}
-
-
-def late_of(path):
-    """picture_late of a file on disk, asked once while the file is the same one. 0 for a file
-    that cannot be read: whoever seeks in it next says so better."""
+def _once(known, path, ask):
+    """`ask()` for a file on disk, asked once while it is the same file. None for one that is not
+    there, and where nobody answered: that is never remembered as an answer."""
     try:
         st = os.stat(path)
     except (OSError, TypeError):
-        return Fraction(0)
+        return None
     ident = (st.st_ino, st.st_size, st.st_mtime_ns)
-    known = _LATE.get(path)
-    if known is None or known[0] != ident:
+    if known.get(path, (None,))[0] != ident:
+        got = ask()
+        if got is None:
+            return None
+        known[path] = (ident, got)
+    return known[path][1]
+
+
+_LATE, _LEAD = {}, {}
+
+
+def late_of(path):
+    """picture_late of a file on disk. 0 for a file that cannot be read: whoever seeks in it next
+    says so better."""
+    def ask():
         j = probe(path)
-        if not j:
-            return Fraction(0)               # nobody answered: not remembered as an answer
-        known = _LATE[path] = (ident, picture_late(j))
-    return known[1]
+        return picture_late(j) if j else None
+    return _once(_LATE, path, ask) or Fraction(0)
+
+
+# THE PICTURES A FILM OPENS WITH THAT NOTHING CAN DECODE (2026-12-29; about 8 of 790 films, Shrek 2
+# and Baby Driver among them). A film cut at an open keyframe keeps the pictures that are shown
+# before it and lean on ones that are gone. No player shows them and no decoder hands them on, but
+# every count of packets has them, so such a film was refused after its scan ("the decoder produced
+# 240 frames, expected 242"). They are not frames of the film: they are in no count, frame 0 is the
+# first picture that decodes, and their Dolby Vision metadata and their packets are left out.
+LEAD_PACKETS = 64
+
+
+def leading(times, first):
+    """PURE. How many of a film's opening packets (`times`, seconds, as stored) are shown before the
+    `first` picture its decoder hands on. 0 when that is not known. A copy made by ffmpeg leaves
+    them without a time (None): then they are the ones right behind the keyframe, and only there."""
+    if first is None:
+        return 0
+    lost = sum(1 for t in times if t is not None and t < first - 0.002)
+    run = 1
+    while run < len(times) and times[run] is None:
+        run += 1
+    if abs(times[0] - first) < 0.002 and None not in times[run:]:
+        lost += run - 1
+    return lost
+
+
+def build_opening_command(ffprobe, path):
+    """PURE. When the film's opening packets are shown, in the order they are stored."""
+    return [ffprobe, "-v", "error", "-select_streams", "v:0", "-read_intervals", "%%+#%d" % LEAD_PACKETS,
+            "-show_entries", "packet=pts_time", "-of", "csv=p=0", path]
+
+
+def build_first_picture_command(ffmpeg, path):
+    """PURE. The first picture OUR decode hands on, with the container's own time (showinfo)."""
+    return [ffmpeg, "-nostdin", "-hide_banner", "-v", "info", "-copyts", "-i", path, "-map", "0:v:0",
+            "-vf", "showinfo", "-fps_mode", "passthrough", "-frames:v", "1", "-f", "null", "-"]
+
+
+def lead_of(path, ffprobe=FFPROBE):
+    """How many opening pictures of a file nothing can decode. ffprobe's start_time is already that
+    of the first that can (MEASURED on 8.1.4 and 9.0.2)."""
+    def ask():
+        try:
+            out = subprocess.run(build_opening_command(ffprobe, path), capture_output=True, text=True,
+                                 timeout=60).stdout
+            times = [None if t[0] == "N" else float(t)
+                     for t in re.findall(r"^(?:N/A|-?\d+\.\d+)", out or "", re.M)]
+            if not times or times[0] is None or all(t is not None and t >= times[0] for t in times):
+                return 0                             # it opens with the picture shown first
+            err = subprocess.run(build_first_picture_command(versions.FFMPEG, path), capture_output=True,
+                                 text=True, timeout=120).stderr
+        except (subprocess.SubprocessError, OSError):
+            return None
+        first = re.search(r"pts_time:\s*(-?[\d.]+)", err or "")
+        return leading(times, float(first.group(1)) if first else None)
+    return _once(_LEAD, path, ask) or 0
 
 
 def first_int_field(text):
@@ -487,12 +552,14 @@ def first_int_field(text):
 
 
 def packet_frame_count(path, ffprobe=FFPROBE, timeout=1800, abort=None):
-    """Exact video frame count. 0 when unreadable, and when stopped (`abort`): it reads the file
-    from end to end, a minute or more of a film, and Deactivate used to wait for it."""
+    """Exact video frame count, without the opening pictures nothing can decode (lead_of). 0 when
+    unreadable, and when stopped (`abort`): it reads the file from end to end, a minute or more
+    of a film, and Deactivate used to wait for it."""
     try:
         r = procs.run_capture(build_packet_count_command(ffprobe, path), timeout=timeout,
                               abort=abort)
-        return 0 if r.aborted else first_int_field(r.stdout)
+        n = 0 if r.aborted else first_int_field(r.stdout)
+        return max(0, n - lead_of(path, ffprobe)) if n else 0
     except (subprocess.SubprocessError, OSError):
         return 0
 

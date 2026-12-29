@@ -647,7 +647,11 @@ def _encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
     `-dolbyvision 1`'s 23-frame RPU misalignment cannot happen here by construction."""
     dec = render.build_seg_decode_command(
         versions.FFMPEG, source, timing.seek_seconds(a, rate, late=probe.late_of(source)), b - a)
-    enc = render.build_x265_command(versions.X265, seg_rpu, out_hevc, cap_mbps,
+    # x265 WILL NOT OPEN for Dolby Vision without a mastering display, and one is never made up
+    # (MEASURED 2026-12-29: 6 of the library's 619 such films carry none). Then the pictures are
+    # encoded without the metadata and it is put into them after, frame by frame.
+    after = seg_rpu if seg_rpu and not master_display else None
+    enc = render.build_x265_command(versions.X265, None if after else seg_rpu, out_hevc, cap_mbps,
                                     master_display, max_cll, colours=colours)
     part = out_hevc + ".part"
     enc = [x if x != out_hevc else part for x in enc]
@@ -701,7 +705,9 @@ def _encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
             os.unlink(part)
         except OSError:
             pass
-        return False, STUCK
+        # x265 4.4 that cannot open its encoder prints why and sleeps (live-caught 2026-12-29).
+        said = [l.strip() for l in logs[1].splitlines() if "[error]" in l]
+        return False, said[0] if said else STUCK
     dec_err, repeated, dropped = render.read_decode_log(logs[0])
     why = pipe_blame(p1.returncode, dec_err, p2.returncode, logs[1], pump_err) \
         or render.decode_frames_verdict(repeated, dropped)
@@ -720,6 +726,16 @@ def _encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
         os.unlink(part)
         return False, ("segment encoded %d frames, expected %d — the picture pipe must not add "
                        "or drop a frame" % (n, b - a))
+    if after:
+        r = procs.run_capture(render.build_rpu_inject_command(versions.DOVI_TOOL, part, after,
+                                                              part + "2"), abort=abort)
+        if r.aborted or r.returncode != 0 or not os.path.exists(part + "2"):
+            for path in (part, part + "2"):
+                if os.path.exists(path):
+                    os.unlink(path)
+            return False, cancel.REASON if r.aborted else (
+                "the Dolby Vision metadata could not be put in: %s" % (r.stderr or "").strip()[:300])
+        os.replace(part + "2", part)
     os.replace(part, out_hevc)
     return True, "%d frames, %d covered" % (n, swapped)
 
@@ -846,13 +862,13 @@ def copy_segment(source, a, b, out_hevc, rate, abort=None):
         except OSError:
             pass
 
-    late = probe.late_of(source)
+    late, opening = probe.late_of(source), a <= 0 and probe.lead_of(source) > 0
     seeks = [None] if a <= 0 else [timing.copy_seek_seconds(a, rate, late=late),
                                    timing.copy_seek_seconds(a, rate, backoff=False, late=late)]
     want = None
     why = "copy failed"
     for seek in seeks:
-        cmd = render.build_seg_copy_command(versions.FFMPEG, source, seek, b - a, part)
+        cmd = render.build_seg_copy_command(versions.FFMPEG, source, seek, b - a, part, opening)
         r = procs.run_capture(cmd, abort=abort)
         if r.aborted:
             discard()
@@ -1119,11 +1135,16 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # this branch called a function that was never written, and no film had taken it.
     t0, _load0 = time.time(), batch.load_average()
     has_dv = bool(dv) and dv[0] is not None
+    # What it opens with that nothing can decode is no frame of the film (probe.lead_of); the
+    # stream and its metadata still have an entry for each.
+    opening = probe.lead_of(source)
     rpu = None
     if not has_dv:
         progress.note("counting the film's frames")
         rpu_frames = (render.source_frame_count(source, abort=abort)
                       if vs.get("codec_name") == "hevc" else actual)
+        if rpu_frames is not None and vs.get("codec_name") == "hevc":
+            rpu_frames -= opening
         if cancel.stopped(abort):
             return None, {"error": cancel.REASON, "cancelled": True}
         if rpu_frames is None:
@@ -1142,6 +1163,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         rpu = os.path.join(out_dir, "rpu.bin")
         rpu_meta = os.path.join(out_dir, "rpu.json")
         want_meta = {"fingerprint": sm["fingerprint"], "mode": rpu_mode, "source_dv": source_dv}
+        if opening:
+            want_meta["opening"] = opening
         have_meta = None
         if os.path.exists(rpu_meta):
             try:
@@ -1163,6 +1186,14 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                 return None, {"error": cancel.REASON, "cancelled": True}
             if r.returncode != 0 or not os.path.exists(part):
                 return None, {"error": "RPU extract failed: %s" % (r.stderr or "").strip()[:300]}
+            if opening:
+                entries = render.rpu_frame_count(part)
+                ok, why = slice_rpu(part, opening, entries, entries, part + "2", abort=abort)
+                if cancel.stopped(abort):
+                    return None, {"error": cancel.REASON, "cancelled": True}
+                if not ok:
+                    return None, {"error": "RPU extract failed: %s" % why}
+                os.replace(part + "2", part)
             os.replace(part, rpu)
             tmp = rpu_meta + ".part"
             with open(tmp, "w") as f:
@@ -1308,7 +1339,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         if allow_copy and spans:
             # Asked before the plan, so a film that has to be re-encoded whole is planned that way
             # once, and a pass stopped and started again finds its finished stretches.
-            bad = render.unjoinable(source, sm["media"].get("duration_s") or 0, abort=abort)
+            bad = render.unjoinable(source, sm["media"].get("duration_s") or 0, abort=abort,
+                                    opening=opening)
             if cancel.stopped(abort):
                 return None, {"error": cancel.REASON, "cancelled": True}
             if bad:
