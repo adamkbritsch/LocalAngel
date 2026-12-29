@@ -44,6 +44,7 @@ import vidangel
 
 FOLDER = "vidangel-backup"
 INCOMING = "incoming"
+OURS = 10 ** 9                   # above every number of VidAngel's: a show it names no more gets one from here (adopt)
 GAP_S = 1.0                      # between two questions
 WAITS = (30.0, 60.0, 120.0)      # before one question is put again
 AWAY_S = 3600.0                  # when nobody answers at all
@@ -543,14 +544,38 @@ def _count(store, lists):
     return 0
 
 
+def _filled(work, e):
+    """PURE. A show's record with the episodes our index `e` has a place for (adopt) and the record does not name: they were
+    dropped out of it. Where the record has an episode of that number, its own stands."""
+    lost = [(eid, x) for eid, x in (e.get("episodes") or {}).items() if x.get("season") is not None]
+    if not lost:
+        return work
+    seasons = [dict(s, episodes=[x for x in s.get("episodes") or [] if isinstance(x, dict)])
+               for s in work.get("seasons") or [] if isinstance(s, dict)]
+    named = {str(x.get("id")) for s in seasons for x in s["episodes"]}
+    for eid, x in lost:
+        if eid in named:
+            continue
+        season = next((s for s in seasons if str(s.get("number")) == str(x["season"])), None)
+        if season is None:
+            season = {"number": x["season"], "title": "Season %s" % x["season"], "episodes": []}
+            seasons.append(season)
+        if not any(str(y.get("episode_number")) == str(x["number"]) for y in season["episodes"]):
+            season["episodes"].append({"id": int(eid), "season_number": x["season"], "episode_number": x["number"], "title": x.get("title"),
+                                       "runtime": x.get("runtime"), "tag_count": x.get("tag_count"), "from": x.get("from")})
+            season["episodes"].sort(key=lambda y: int(y.get("episode_number") or 0))
+    return dict(work, seasons=sorted(seasons, key=lambda s: int(s.get("number") or 0)))
+
+
 def counted(root, kind, work):
-    """A record of VidAngel's, with what our lists count wherever it counts nothing."""
+    """A record of VidAngel's, with what our lists count wherever it counts nothing, and with a show's lost episodes."""
     e = _titles(root, kind).get(str((work or {}).get("id"))) or {}
     if not _listed(e):
         return work
     store, eps = Store(root), e.get("episodes") or {}
     if kind == "movie":
         return work if work.get("tag_count") else dict(work, tag_count=_count(store, e["lists"]))
+    work = _filled(work, e)
 
     def one(x):
         had = eps.get(str(x.get("id"))) if isinstance(x, dict) and not x.get("tag_count") else None
@@ -672,7 +697,7 @@ def episode(title, year, season, number, root, sure=False, said=None):
                                                  title, None, None, min_score=vidangel.SHOW_MIN_SCORE)
     if work is None:
         return None
-    whole = record(store.read("show", work["id"])) or {}
+    whole = _filled(record(store.read("show", work["id"])) or work, work)
     ep = vidangel.find_episode(whole, season, number, said) or {}
     got = _first(store, (work["episodes"].get(str(ep.get("id"))) or {}).get("lists"), ep.get("runtime"))
     if got is None:
@@ -695,11 +720,29 @@ def lists(root, work_id, episode_id=None):
 
 # ---- what somebody else kept --------------------------------------------------------------------
 
+def _show_for(row, index):
+    """The number of the show an adopted episode belongs to: the one said, else the show of that name and year, else a new
+    one."""
+    shows = index["shows"]
+    sid = str(row.get("show_id") or next((k for k, e in shows.items() if vidangel.same_year(e.get("year"), row.get("show_year"))
+                                          and vidangel.match_key(e.get("title")) == vidangel.match_key(row["show"])), OURS + int(row["work_id"])))
+    if sid not in shows:
+        shows[sid] = dict(_facts({"title": row["show"], "year": row.get("show_year"), "rating": row.get("rating")}),
+                          slug="%s-%s" % (vidangel.slugify(row["show"]), sid), lastmod=None, episodes={}, at=None,
+                          gone="adopted", **{"from": row.get("from") or "archive"})
+    return sid
+
+
 def adopt(folder, store, index):
     """Take in answers another archive kept: `folder` holds <kind>/<id>.json as they came, and
     lists.json: [{tag_set_id, work_id, title, year, at, url}], and slug where it is known. What VidAngel itself
     gave stands; only what is missing here is added. A title that is new by this is one VidAngel dropped: the site
-    map's are all here, or come with the next round. Returns {"lists": n, "films": n}."""
+    map's are all here, or come with the next round.
+
+    A row with a `show` (and show_year, season, number, and show_id where it is known) is an episode's, `work_id` its
+    own number and `title` its own title, if known. `from` is "archive", or "found" where the names were worked out here and
+    nobody said them. `unnamed`: a list nobody knows the title of is kept and shown nowhere.
+    Returns {"lists": n, "films": n, "shows": n}."""
     def raw(kind, key):
         try:
             with open(os.path.join(folder, kind, "%s.json" % key), "rb") as f:
@@ -708,7 +751,7 @@ def adopt(folder, store, index):
             return None
     with open(os.path.join(folder, "lists.json")) as f:
         rows = json.load(f)
-    added, films = 0, set()
+    added, films, shows = 0, set(), set()
     for row in rows:
         tid, wid = row.get("tag_set_id"), str(row.get("work_id") or "")
         if not tid or not wid:
@@ -720,18 +763,38 @@ def adopt(folder, store, index):
                 store.write(kind, key, got)
         if not store.has("preview", tid):
             continue
+        if row.get("unnamed"):
+            index.setdefault("unnamed", {})[wid] = tid
+            continue
+        if row.get("show"):
+            sid = _show_for(row, index)
+            episodes = index["shows"][sid]["episodes"]
+            if wid not in episodes:
+                episodes[wid] = {"tag_count": None, "lists": [], "season": row["season"], "number": row["number"],
+                                 "title": row.get("title"), "runtime": row.get("runtime"), "from": row.get("from") or "archive"}
+            e = episodes[wid]
+            if tid not in [r["tag_set_id"] for r in e["lists"]]:
+                e["lists"].append(_taken(row, tid))
+                e["tag_count"] = e.get("tag_count") or _count(store, e["lists"])
+                added += 1
+                shows.add(sid)
+            continue
         work = record(store.read("movie", wid)) or {}
         if wid not in index["films"]:
             facts = _facts(dict(row, **work))
             index["films"][wid] = dict(facts, slug=row.get("slug") or work.get("slug") or "%s-%s" % (vidangel.slugify(facts.get("title") or "title"), wid),
-                                       lastmod=None, lists=[], at=None, gone=str(row.get("gone") or "adopted"))
+                                       lastmod=None, lists=[], at=None, gone=str(row.get("gone") or "adopted"), **{"from": row.get("from") or "archive"})
         e = index["films"][wid]
         if tid not in [r["tag_set_id"] for r in e["lists"]]:
-            e["lists"].append({"tag_set_id": tid, "recording_id": None, "catalog_id": None, "from": "archive",
-                               "at": row.get("at"), "url": row.get("url")})
+            e["lists"].append(_taken(row, tid))
             added += 1
             films.add(wid)
-    return {"lists": added, "films": len(films)}
+    return {"lists": added, "films": len(films), "shows": len(shows)}
+
+
+def _taken(row, tid):
+    return {"tag_set_id": tid, "recording_id": None, "catalog_id": None, "from": row.get("from") or "archive",
+            "at": row.get("at"), "url": row.get("url")}
 
 
 def main(argv):

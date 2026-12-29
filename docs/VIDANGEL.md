@@ -490,7 +490,10 @@ and for what is not kept.
   the lists themselves again only when the number of tags did. A list with fewer tags never replaces
   one with more, and one VidAngel no longer names is kept.
 - **What another archive kept** (`vabackup.adopt` has the shape) is moved, whole, to `incoming/` in that
-  folder; the engine takes it in by itself and renames the folder.
+  folder; the engine takes it in by itself and renames the folder. It may hold episodes too: a show that is still there
+  gets them back wherever its record is read (`vabackup._filled`), one that is gone gets a record of its own. A title
+  whose name was worked out here, and not said by VidAngel, is marked `from: "found"`; a list without a name is kept and
+  shown nowhere.
 
 **A file is checked against every list of its title** (`vidalign.best_list`): VidAngel's own, its
 other recordings', the copy's. Another is taken only when it fits, and the first one does not or finds

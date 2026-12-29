@@ -713,7 +713,9 @@ def find_episode(detail, season, episode, said=None, titled=False):
         return ep
     for ep_num, ep in of_season:
         if want_ep is None or ep_num == want_ep:
-            return ep
+            # The title of one that was found by itself (vabackup.adopt) is all that is known of it: against it, no number.
+            other = ep.get("from") == "found" and _episode_key(said)[0] and _episode_key(ep.get("title"))[0]
+            return None if other else ep
     return None
 
 

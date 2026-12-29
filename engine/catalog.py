@@ -870,13 +870,13 @@ def _placed(show, files):
     rows = []
     for f in files:
         said = series.title_in(f.get("name") or (f.get("path") or "").rsplit("/", 1)[-1])
-        rows.append((f, vidangel.find_episode(show, None, f.get("ep"), said, titled=True)))
+        rows.append((f, said, vidangel.find_episode(show, None, f.get("ep"), said, titled=True)))
     placed, shared, first = {}, {}, []
     for by_title in (True, False):
-        for f, ep in rows:
+        for f, said, ep in rows:
             if (ep is not None) != by_title:
                 continue
-            ep = ep or vidangel.find_episode(show, None, f.get("ep"))
+            ep = ep or vidangel.find_episode(show, None, f.get("ep"), said)
             if ep is not None and ep.get("id") not in placed:
                 placed[ep.get("id")] = f.get("path")
                 first.append((f, ep))

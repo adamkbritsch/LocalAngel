@@ -634,7 +634,7 @@ class AdoptTests(Base):
         shutil.copytree(src, again)
         b.take_in()
         self.assertEqual(self.said, ["backup_adopted"])
-        self.assertEqual(vabackup.adopt(again, b.store, b.index), {"lists": 0, "films": 0})
+        self.assertEqual(vabackup.adopt(again, b.store, b.index), {"lists": 0, "films": 0, "shows": 0})
         self.assertFalse(os.path.exists(src))
         b.take_in()
         self.assertEqual(self.said, ["backup_adopted"])
@@ -642,6 +642,68 @@ class AdoptTests(Base):
         got = vabackup.film("Dropped", 1999, 6000, self.root)
         self.assertEqual((got["tag_set_id"], got["work_id"], len(got["tags"])), (77, 9, 3))
         self.assertEqual([(w["title"], w["slug"], w["tag_count"]) for w in vabackup.dropped(self.root, "movie")], [("Dropped", "dropped", 3)])
+
+    def handed(self, rows):
+        src = os.path.join(self.tmp, "handed")
+        for kind, make in (("preview", preview), ("tagset", tagset)):
+            os.makedirs(os.path.join(src, kind), exist_ok=True)
+            for r in rows:
+                with open(os.path.join(src, kind, "%s.json" % r["tag_set_id"]), "w") as f:
+                    json.dump(make(r["tag_set_id"]), f)
+        with open(os.path.join(src, "lists.json"), "w") as f:
+            json.dump(rows, f)
+        return src
+
+    def test_a_shows_lost_episodes_stand_in_its_record_again(self):
+        store, index = vabackup.Store(self.root), vabackup.Store(self.root).index()
+        told = {"id": 700, "title": "Harbour", "year": 2005, "slug": "harbour-1a2b3", "type": "show", "seasons": [
+            {"number": n, "title": "Season %d" % n, "episodes": [{"id": n * 10 + k, "episode_number": k, "season_number": n, "title": "Told %d" % k,
+                                                                 "runtime": 2700, "tag_count": 5} for k in (1, 3)]} for n in (1, 4)]}
+        store.write("show", 700, json.dumps(told).encode())
+        index["shows"]["700"] = {"title": "Harbour", "year": 2005, "slug": "harbour-1a2b3", "episodes": {}}
+        of = {"show": "Harbour", "show_year": 2005, "show_id": 700, "runtime": 2800, "from": "found"}
+        rows = [dict(of, tag_set_id=81, work_id=21, season=2, number=2, title="Lost Lantern"),
+                dict(of, tag_set_id=82, work_id=22, season=1, number=2, title="Low Tide"),
+                dict(of, tag_set_id=83, work_id=23, season=1, number=3, title="Not Told"),
+                {"tag_set_id": 84, "work_id": 31, "show": "Orchard", "show_year": 2010, "season": 3, "number": 1, "from": "found", "rating": "TV-MA"},
+                {"tag_set_id": 85, "work_id": 32, "show": "Orchard", "show_year": 2010, "season": 3, "number": 2, "from": "found"},
+                {"tag_set_id": 86, "work_id": 5, "title": "Ladder", "year": 2003, "from": "found", "runtime": 6000},
+                {"tag_set_id": 87, "work_id": 6, "unnamed": True}]
+        src = self.handed(rows)
+        self.assertEqual(vabackup.adopt(src, store, index), {"lists": 6, "films": 1, "shows": 2})
+        self.assertEqual(vabackup.adopt(src, store, index), {"lists": 0, "films": 0, "shows": 0}, "a second time adds nothing")
+        store.save_index(index)
+
+        def shape(w):
+            return [(s["number"], [(e["episode_number"], e["title"], e["tag_count"]) for e in s["episodes"]]) for s in w["seasons"]]
+        want = [(1, [(1, "Told 1", 5), (2, "Low Tide", 3), (3, "Told 3", 5)]), (2, [(2, "Lost Lantern", 3)]), (4, [(1, "Told 1", 5), (3, "Told 3", 5)])]
+        self.assertEqual(shape(vabackup.work(self.root, "show", "harbour-1a2b3")), want)
+        self.assertEqual(shape(vabackup.counted(self.root, "show", told)), want, "VidAngel's own answer of today is filled up too")
+        self.assertEqual(len(told["seasons"]), 2)
+        got = vabackup.episode("Harbour", 2005, 2, "S02E01", self.root, True, "Lost Lantern")
+        self.assertEqual((got["tag_set_id"], got["episode_id"], got["episode_title"], got["episode_runtime"]), (81, 21, "Lost Lantern", 2800))
+        self.assertIsNone(vabackup.episode("Harbour", 2005, 2, "S02E02", self.root, True, "Another"), "its number against its title")
+        self.assertEqual(vabackup.episode("Harbour", 2005, 2, "S02E02", self.root, True)["tag_set_id"], 81)
+
+        ours = [w for w in vabackup.dropped(self.root, "show")]
+        self.assertEqual([(w["title"], w["rating"], w["slug"], shape(w)) for w in ours],
+                         [("Orchard", "TV-MA", "orchard-%d" % (vabackup.OURS + 31), [(3, [(1, None, 3), (2, None, 3)])])])
+        self.assertEqual(vabackup.episode("Orchard", 2010, 3, 2, self.root, True)["show"], "Orchard")
+        self.assertEqual(len(vabackup.list_of(self.root, 32)["tags"]), 3)
+        self.assertEqual([w["title"] for w in vabackup.dropped(self.root, "movie")], ["Ladder"], "one without a name is shown nowhere")
+        self.assertEqual((vabackup._index(self.root)["unnamed"], store.has("preview", 87)), ({"6": 87}, True))
+        self.assertEqual(vabackup._index(self.root)["films"]["5"]["from"], "found")
+
+        page = catalog._seasons(vabackup.work(self.root, "show", "harbour-1a2b3"), {"status": "here", "path": "/S/Harbour (2005)"}, {},
+                                lambda show: [{"ep": "S02E01", "name": n, "path": "/S/" + n, "holds": ["S02E01"]} for n in ("S02E01 Lost Lantern.mkv",)])
+        self.assertEqual([(e["title"], e["status"], e["path"]) for e in page[1]["episodes"]], [("Lost Lantern", "here", "/S/S02E01 Lost Lantern.mkv")])
+
+    def test_a_round_keeps_what_was_found(self):
+        b = self.backup(shows=["Gamma (2010)"])
+        b.index["shows"]["5"] = {"title": "Gamma", "episodes": {"900": {"tag_count": 3, "season": 9, "number": 1, "lists": [{"tag_set_id": 90}]}}}
+        self.va.pages[vidangel.BASE + "content/v2/shows/?slug=gamma-1a2b3"] = {"results": [{"id": 5, "title": "Gamma", "year": 2010, "seasons": []}]}
+        b.show("gamma-1a2b3", "2026")
+        self.assertEqual(b.index["shows"]["5"]["episodes"]["900"]["season"], 9)
 
     def test_a_folder_that_cannot_be_read_is_said_once_and_put_aside(self):
         src = os.path.join(self.root, vabackup.INCOMING)
