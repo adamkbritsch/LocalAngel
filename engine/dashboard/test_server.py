@@ -441,6 +441,7 @@ class ShortNameTests(unittest.TestCase):
             "Drive (2011) {edition-Theatrical} [2160p UHD BluRay HEVC 10bit TrueHD 7.1 Atmos].mkv"),
             "Drive (2011), Theatrical")
         self.assertEqual(server.short_name("a.mkv"), "a")
+        self.assertEqual(server.short_name("S.W.A.T [2160p].mkv"), "S.W.A.T", "its extension went with the tags")
 
 
 class EventTextTests(unittest.TestCase):
@@ -926,6 +927,12 @@ class CatalogTests(unittest.TestCase):
             page, _ = server.catalog_get({"page": "title", "kind": "movie", "slug": "drive-6bfce"})
         self.assertEqual((page["title"]["status"], page["title"]["path"]), ("queued", p))
 
+    def test_a_film_that_was_renamed_is_found_where_it_is_today(self):
+        added, now = "/Media/Movies/drive/drive.mkv", "/Media/Movies/Drive (2011)/Drive (2011).mkv"
+        with mock.patch.object(server.worklist, "load", return_value=({"items": [{"remote_path": added, "nas_path": now}]}, None)):
+            page, _ = server.catalog_get({"page": "title", "kind": "movie", "slug": "drive-6bfce"})
+        self.assertEqual((page["title"]["status"], page["title"]["path"]), ("queued", added))
+
     def test_a_nas_that_is_asleep_leaves_the_pages_and_says_so(self):
         self.connect.side_effect = OSError("no route to host")
         page, code = server.catalog_get({"page": "home"})
@@ -1076,6 +1083,15 @@ class WebPageTests(unittest.TestCase):
             self.assertLessEqual(got.count(b"HTTP/1."), 1, (what, got[:200]))
             self.assertNotIn(b"xxxx", got, what)
             self.assertNotIn(b" 200 ", got[:20], what)
+
+    def test_a_request_that_stops_half_way_does_not_hold_a_thread_for_good(self):
+        """A phone out of reach in the middle of a press: nothing ever comes, and nothing ever closes."""
+        import socket
+        self.assertTrue(server.Handler.timeout)
+        with mock.patch.object(server.Handler, "timeout", 0.3), \
+                socket.create_connection(self.srv.server_address, timeout=5) as s:
+            s.sendall(b"POST /api/gone HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10\r\n\r\nab")
+            self.assertEqual(s.recv(1000), b"", "let go of, and nothing done")
 
     def test_a_refused_request_is_told_so_however_much_it_carries(self):
         """A connection closed with something unread on it is cut off, and the answer goes with it."""

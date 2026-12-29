@@ -40,6 +40,11 @@ class TidyTests(unittest.TestCase):
 
 
 class MarkTests(unittest.TestCase):
+    def test_a_film_that_lies_loose_without_a_year_is_found_by_its_name(self):
+        got = catalog.mark(work("Gladiator", None), shelf("Gladiator.mkv"), [])
+        self.assertEqual(got["status"], "here")
+        self.assertEqual(catalog.entry("/Media/Movies/Dr. No")["key"], catalog.entry("/Media/Movies/Dr No")["key"])
+
     """The mark on a title: in the queue, on the NAS, or still to be downloaded."""
 
     def mark(self, w, lib, queue=()):
@@ -317,6 +322,19 @@ class PagesTests(_Fake):
         soon()
         self.assertEqual(len(runs), 2, "gathered today")
 
+    def test_a_list_that_goes_round_its_last_page_ends_the_walk(self):
+        """In every order but by name VidAngel answers for ever with the page it stopped at."""
+        asked = []
+
+        def for_ever(url):
+            asked.append(url)
+            if len(asked) > 5:
+                raise AssertionError("still asking")
+            return {"results": [work("T%d" % i, 2000, slug="t%d-aaaaa" % i) for i in range(catalog.PAGE)]}
+        self.answers["works/"] = for_ever
+        self.assertFalse(catalog.gather(slugs=lambda: ["drive-6bfce"]), "it is not known what the list left out")
+        self.assertEqual(len(asked), 2)
+
     def test_a_gathering_that_fails_leaves_the_last_one(self):
         self.answers["works/"] = {"results": []}
         self.answers["movies/?slug=drive-6bfce"] = {"results": [work("Drive", 2011, slug="drive-6bfce")]}
@@ -393,6 +411,20 @@ class TitlePageTests(_Fake):
                           episodes=lambda show: [{"ep": "S01E01", "path": here}, {"ep": "S01E02", "path": queued}])
         got = [(e["number"], e["status"], e["path"]) for e in p["title"]["seasons"][0]["episodes"]]
         self.assertEqual(got, [(1, "here", here), (2, "queued", queued), (3, "unmarked", None), (4, "away", None)])
+
+    def test_a_file_that_was_renamed_is_still_the_one_in_the_queue(self):
+        """The queue knows a file by the name it was added under, the NAS by the one it has now. Marked
+        "on the NAS", it was offered a second time and then refused."""
+        self.answers["shows/?slug="] = {"results": [work("Silo", 2023, kind="show", seasons=[
+            {"number": 1, "episodes": [{"id": 1, "episode_number": 1, "season_number": 1, "tag_count": 4}]}])]}
+        now, added = "/Media/TV-Shows/Silo (2023)/Silo S01E01 New.mkv", "/Media/TV-Shows/Silo (2023)/Silo S01E01.mkv"
+        p = catalog.title("show", "silo-2139f", shelf(shows=["Silo (2023)"]), {now: added},
+                          episodes=lambda show: [{"ep": "S01E01", "path": now}])
+        e = p["title"]["seasons"][0]["episodes"][0]
+        self.assertEqual((e["status"], e["path"]), ("queued", added))
+        # A film whose folder was given its year since.
+        got = catalog.mark(work("Heat", 1995), shelf("Heat (1995)"), {"/Media/Movies/Heat (1995)/Heat.mkv": "/Media/Movies/heat/Heat.mkv"})
+        self.assertEqual(got, {"status": "queued", "path": "/Media/Movies/heat/Heat.mkv"})
 
     def test_two_episodes_in_one_file_are_neither_missing_nor_offered(self):
         def marks(first_runtime, queue=(), extra=()):

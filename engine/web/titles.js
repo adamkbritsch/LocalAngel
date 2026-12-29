@@ -6,7 +6,7 @@ import { h, icon, choice, button, note, picture, still } from "./dom.js";
 import { draw, catalogue, addFilm, forget, films } from "./store.js";
 import { filmKey, sentence, runtime, size, clock, duration, plural } from "./words.js";
 import { SLOT_S, covered } from "./picks.js";
-import { go, link, SITE, REQUESTS } from "./places.js";
+import { go, here, link, SITE, REQUESTS } from "./places.js";
 import { hero } from "./films.js";
 
 /// VidAngel's own pages about its account. They need his sign-in there, so they are its site.
@@ -36,8 +36,9 @@ export const outOfDate = () => { stale = Date.now(); forget(); };
 function ask(p, query, take) {
   if (p.busy || (p.asked > stale && Date.now() - p.asked < 60000)) return;
   p.busy = true;
+  const at = Date.now();
   catalogue(query, p.asked > 0).then((got) => {
-    p.busy = false; p.asked = Date.now();
+    p.busy = false; p.asked = at;
     if (got.ok || !p.got) (take || ((x) => { p.got = x; }))(got);
     draw();
   });
@@ -94,11 +95,8 @@ export function listPage(q) {
   if (!p.loadingMore) ask(p, query, (got) => {
     p.got = got;
     if (!got.ok) return;
-    if (p.works.length > got.works.length) {
-      // Asked again far down the list: the first page's marks are new, the rest stays where it was.
-      const now = new Map(got.works.map((w) => [w.type + w.slug, w]));
-      p.works = p.works.map((w) => now.get(w.type + w.slug) || w);
-    } else { p.works = got.works; p.next = got.next; p.more = got.more; p.stopped = got.stopped; }
+    if (p.works.length > got.works.length) markAgain(p, query, got);
+    else { p.works = got.works; p.next = got.next; p.more = got.more; p.stopped = got.stopped; }
   });
   const o = (p.got && p.got.offers) || offers;
   if (p.got && p.got.offers) offers = p.got.offers;
@@ -118,22 +116,33 @@ export function listPage(q) {
     })),
     nasNote(p.got),
     !p.got ? note("Asking VidAngel.", true) : !p.got.ok ? failed(p) : !p.works.length ? note("Nothing on VidAngel is all of these at once.") : grid(p.works),
-    p.got && p.more && h("div", { class: "row center" }, h("button", { type: "button", class: "btn", "data-more": "1", "aria-busy": p.loadingMore ? "true" : null, onclick: () => further(p, query) }, p.loadingMore ? "Getting more" : "More")),
+    p.got && p.more && h("div", { class: "row center" }, h("button", { type: "button", class: "btn", "data-more": "1", "aria-busy": p.loadingMore ? "true" : null, onclick: () => further(p, query) }, p.loadingMore ? "Getting more" : "More"), p.noMore && h("p", { class: "dim" }, p.noMore)),
     // VidAngel goes 2,600 titles deep in every order but by name.
     p.got && p.stopped && h("div", { class: "row center" }, h("p", { class: "dim" }, "VidAngel’s list goes no further in this order."), button("See them all by name", () => set({ order: "title" }))));
 }
 let offers = null;
 
+/// Asked again far down a list: every title stays where it is, and each page that was loaded marks its
+/// own anew. Without that a film added from the second page went on saying it was not.
+async function markAgain(p, query, got) {
+  for (let page = got; page.ok; page = await catalogue({ ...query, offset: page.next })) {
+    const now = new Map(page.works.map((w) => [w.type + w.slug, w]));
+    p.works = p.works.map((w) => now.get(w.type + w.slug) || w);
+    draw();
+    if (!page.more || page.next >= p.next) return;
+  }
+}
+
 function further(p, query) {
   if (p.loadingMore) return;
-  p.loadingMore = true; draw();
+  p.loadingMore = true; p.noMore = null; draw();
   catalogue({ ...query, offset: p.next }).then((got) => {
     p.loadingMore = false;
     if (got.ok) {
       const have = new Set(p.works.map((w) => w.type + w.slug));
       p.works = [...p.works, ...got.works.filter((w) => !have.has(w.type + w.slug))];
       p.next = got.next; p.more = got.more; p.stopped = got.stopped;
-    } else p.asked = Date.now();
+    } else { p.asked = Date.now(); p.noMore = sentence(got.reason); }
     draw();
   });
 }
@@ -162,7 +171,7 @@ export function searchPage(q) {
     h("div", { class: "ask" },
       h("div", { class: "ask-line" }, icon("search"),
         h("input", { type: "search", value: s.q, placeholder: "Every title VidAngel can filter", "aria-label": "Search VidAngel’s titles", autocapitalize: "off", autocomplete: "off", spellcheck: "false", enterkeyhint: "search",
-          oninput: (e) => { s.q = e.target.value; clearTimeout(s.timer); s.timer = setTimeout(() => { s.timer = null; go("search", { q: s.q.trim() }, true); seek(); }, 350); },
+          oninput: (e) => { s.q = e.target.value; clearTimeout(s.timer); s.timer = setTimeout(() => { s.timer = null; if (here().name !== "search") return; go("search", { q: s.q.trim() }, true); seek(); }, 350); },
           onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); } })),
       !s.q && offers && h("div", { class: "genres" }, offers.genres.map((g) => h("a", { href: link("list", { genre: g.value }) }, g.name)))),
     nasNote(s.got),
@@ -172,10 +181,10 @@ export function searchPage(q) {
 }
 
 function seek() {
-  const s = search, words = s.q.trim(), mine = ++s.turn;
+  const s = search, words = s.q.trim(), mine = ++s.turn, at = Date.now();
   if (!words) { s.got = null; s.busy = false; draw(); return; }
   s.busy = true; draw();
-  catalogue({ page: "search", q: words }).then((got) => { if (mine !== s.turn) return; s.busy = false; s.got = got; s.at = Date.now(); draw(); });
+  catalogue({ page: "search", q: words }).then((got) => { if (mine !== s.turn) return; s.busy = false; s.got = got; s.at = at; draw(); });
 }
 
 // ---- a title's page ----
@@ -186,7 +195,10 @@ export function titlePage(q) {
   if (!p.got) return note("Asking VidAngel.", true);
   if (!p.got.ok) return failed(p);
   const t = p.got.title, show = t.type === "show";
-  if (!p.related) { p.related = { busy: true }; catalogue({ page: "related", id: t.id }).then((got) => { p.related = got; draw(); }); }
+  if (!p.related || p.relatedAt <= stale) {
+    p.related = p.related || { busy: true }; p.relatedAt = Date.now();
+    catalogue({ page: "related", id: t.id }).then((got) => { if (got.ok || !p.related.ok) p.related = got; draw(); });
+  }
   // A film is added from here and its own page opens; the mark follows at once, before VidAngel or
   // the NAS is asked again.
   const facts = [t.year, t.rating, t.runtime > 0 && runtime(t.runtime), show && t.seasons && plural(t.seasons.length, "season"), t.score && `${t.score} on TMDB`];
@@ -217,7 +229,7 @@ function titleAction(p, t, show) {
   return h("div", { class: "action" }, out);
 }
 
-const unread = (p) => h("div", { class: "row" }, button("Look again", () => { p.asked = 0; draw(); }), h("p", null, "The NAS could not be read, so it is not known whether this is on it."));
+const unread = (p) => h("div", { class: "row" }, button("Look again", () => { forget(); p.asked = 0; draw(); }), h("p", null, "The NAS could not be read, so it is not known whether this is on it."));
 
 function copies(p, t) {
   const files = t.files || [];
@@ -268,7 +280,7 @@ function available(p, id, what) {
   const end = f.runtime || Math.max(...f.tiles.flatMap((t) => [...t.mute, ...t.black.map((b) => b[1])]));
   const x = (s) => ((Math.min(Math.max(s, 0), end) / end) * 1000).toFixed(1);
   return [h("p", { class: "tell" }, `Select tiles to see where they fall in ${what}.`),
-    h("div", { class: "timeline" }, h("svg", { viewBox: "0 0 1000 40", preserveAspectRatio: "none", role: "img", "aria-label": lit.length ? `${lit.map((t) => t.name).join(", ")} through the film` : "Nothing selected" },
+    h("div", { class: "timeline" }, h("svg", { viewBox: "0 0 1000 40", preserveAspectRatio: "none", role: "img", "aria-label": lit.length ? `${lit.map((t) => t.name).join(", ")} through ${what}` : "Nothing selected" },
       h("path", { class: "at-mute", d: mute.map((s) => `M${x(s)} 12V28`).join("") }),
       h("path", { class: "at-black", d: black.map(([a, b]) => `M${x(a)} 0H${Math.max(Number(x(b)), Number(x(a)) + 1.5)}V40H${x(a)}Z`).join("") })),
       h("div", { class: "legend" }, h("span", null, "0:00"),

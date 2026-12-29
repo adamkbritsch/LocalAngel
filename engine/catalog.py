@@ -105,7 +105,7 @@ def entry(path):
     """PURE. A folder (or a film lying loose) on the NAS: its title and year as its name has them."""
     name = path.rstrip("/").rsplit("/", 1)[-1]
     m = _NAMED.match(name)
-    title = m.group(1) if m else name
+    title = m.group(1) if m else os.path.splitext(name)[0] if name.lower().endswith(VIDEO) else name
     return {"path": path, "name": name, "key": vidangel.match_key(title), "heads": vidangel.heads(title),
             "words": vidangel.normalize_title(title), "year": int(m.group(2)) if m else None}
 
@@ -130,6 +130,12 @@ def _find(work, entries):
     return (near[0] if near else None), True
 
 
+def _queued_as(queue, path):
+    """PURE. The name the queue has for the file at `path`. A `queue` that is a dict has each file's
+    path of today to the one it was added under (worklist.nas_path): Magnet renames files."""
+    return queue[path] if isinstance(queue, dict) else path
+
+
 def _queued_films(queue):
     """PURE. The queue's films (not episodes) as entries: a film lies in its own folder, and one
     that does not is known by its file's name."""
@@ -139,7 +145,7 @@ def _queued_films(queue):
         if len(parts) < 2 or _EPISODE.search(parts[-1]):
             continue
         folder = entry("/".join(parts[:-1]))
-        out.append(dict(folder if folder["year"] else entry(p), path=p))
+        out.append(dict(folder if folder["year"] else entry(p), path=_queued_as(queue, p)))
     return out
 
 
@@ -305,10 +311,13 @@ def gather(slugs=None):
         while True:
             query = urllib.parse.urlencode(sorted({"limit": PAGE, "offset": offset, "order_by": "title", "type": "movie"}.items()))
             got = _results(_get(vidangel.BASE + "content/v2/works/?" + query, "list-" + query, LIST_S))
+            before = len(listed)
             listed.update(w.get("slug") for w in got if isinstance(w, dict))
             offset += PAGE
             if len(got) < PAGE:
                 break
+            if len(listed) == before:       # its last page once more: what it leaves out is not known
+                return False
     except Exception:  # noqa: BLE001 — half a list would file the other half as in none
         return False
 
@@ -569,6 +578,7 @@ def _seasons(w, t, queue, episodes):
             ep = "S%02dE%02d" % (season or 0, n)
             path = (files or {}).get(ep)
             status = ("queued" if path in queue else "here") if path else (None if files is None else "away")
+            path = _queued_as(queue, path) if status == "queued" else path
             if status in ("here", "away") and shared.get(ep) and path in (None, shared[ep]) and not (
                     path and vidangel.is_double(e.get("runtime"), vidangel.usual_runtime(w, season))):
                 status, path = "shared", None

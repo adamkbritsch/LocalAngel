@@ -51,7 +51,7 @@ function settingsPanel() {
       : "Off: Visionary keeps upscaling while Expurgate works. Both share the machine, and each runs slower.",
       isRunning() && auto().current && (visionaryPaused() ? "Now: Visionary is paused for this pass." : "Now: Visionary is not paused.")),
     flip("ai_summaries", "AI summaries", sums, sums
-      ? "Under the reason, each black screen says in one sentence what is happening behind it, so the plot can still be followed. Applies to films rendered from now on."
+      ? "Under the reason, each black screen says what is happening behind it, a sentence at a time, so the plot can still be followed. Applies to films rendered from now on."
       : "Off: a black screen shows only the reason it is black. Applies to films rendered from now on."),
     flip("sound_fill", "Fill muted words", fill, fill
       ? "Where a word is muted, a clean word is said in the same voice, or the room, traffic or music behind it carries on. The word is as gone as before: nothing from the moment it is said is used. Applies to films rendered from now on."
@@ -103,7 +103,7 @@ export function openAdd() {
 
 async function look(a, path) {
   const mine = ++a.turn;
-  a.busy = true; a.error = null; draw();
+  a.busy = true; a.error = null; a.typed = null; a.show = a.tv && !!path; draw();
   const got = await browse(a.tv ? { mode: "tv", ...(path ? { path } : {}) } : { mode: "movies", path });
   if (mine !== a.turn) return;
   a.busy = false;
@@ -127,11 +127,11 @@ function addPanel(a) {
     if (why) { a.error = `Not added: ${why.replace(/\.$/, "")}.`; draw(); return; }
     outOfDate(); close(); go("film", { path: r.path });
   };
-  const up = a.tv ? (a.rows && a.rows.some((r) => !r.dir) ? "" : null) : a.path !== "/" ? parent(a.path) : null;
+  const up = a.tv ? (a.show ? "" : null) : a.path !== "/" ? parent(a.path) : null;
   return [h("div", { class: "row spread" }, choice("Kind", [["movies", "Movies"], ["tv", "TV"]], a.tv ? "tv" : "movies", kindOf),
       h("div", { class: "row" }, h("span", { class: "dim" }, "Level"), choice("Level", LEVELS.map((l) => [l, l]), a.tier, (l) => { a.tier = l; draw(); }))),
     h("p", { class: "dim" }, LEVEL_SAYS[a.tier]),
-    !a.tv && h("form", { class: "row path", onsubmit: (e) => { e.preventDefault(); look(a, a.typed ?? a.path); a.typed = null; } },
+    !a.tv && h("form", { class: "row path", onsubmit: (e) => { e.preventDefault(); look(a, a.typed ?? a.path); } },
       h("input", { value: a.path, "aria-label": "Folder on the NAS", autocapitalize: "off", autocomplete: "off", spellcheck: "false", enterkeyhint: "go", oninput: (e) => { a.typed = e.target.value; } }), h("button", { type: "submit", class: "btn" }, "Open")),
     (a.rows || []).length > 8 && h("input", { type: "search", value: a.find, placeholder: "Find in this list", "aria-label": "Find in this list", autocomplete: "off", oninput: (e) => { a.find = e.target.value; draw(); } }),
     a.error && h("p", { class: "bad", role: "alert" }, icon("fault"), a.error),
@@ -152,7 +152,7 @@ export function openRemove(f) {
       h("ul", { class: "facts-of" }, says("films", "It frees one of the five places."),
         f.state === "done" && says("done", "Its filtered edition stays on the NAS."),
         Object.keys(f.counts || {}).length ? says("drive", "Its scan is archived, not deleted.") : f.state !== "done" && says("drive", "Nothing has been scanned yet, so there is nothing to keep."),
-        f.plan && says("gear", `The switches set for it are not kept. Adding it back starts them from ${f.tier || "PG"} again.`)),
+        f.plan && says("gear", "The switches set for it are not kept.")),
       h("div", { class: "row end" }, button("Keep it", close), button("Remove", async () => {
         close();
         const body = { action: "remove" };

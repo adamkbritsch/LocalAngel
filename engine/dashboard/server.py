@@ -929,9 +929,11 @@ def short_name(name):
     (words.js shortTitle): 'Drive (2011) {edition-Theatrical} [2160p ...].mkv' -> 'Drive (2011), Theatrical'."""
     name = name or ""
     if " [" in name:
-        name = name[:name.index(" [")]
-    base, ext = os.path.splitext(name)
-    return re.sub(r" *\{edition-([^}]*)\}", r", \1", base if ext and len(ext) <= 5 else name)
+        name = name[:name.index(" [")]          # and the extension with it
+    else:
+        base, ext = os.path.splitext(name)
+        name = base if ext and len(ext) <= 5 else name
+    return re.sub(r" *\{edition-([^}]*)\}", r", \1", name)
 
 
 _VISIONARY = {"at": 0.0, "value": None}
@@ -1230,12 +1232,6 @@ def build_state():
     }
 
 
-# ---- the whole transcript, for muting what no word list can catch --------------------------------
-#
-# Decided 2026-10-06: the reviewer, a person or an AI, also sees everything that is said in the film and
-# can take out an innuendo no list has. The words are the scan's own (transcript.SCRATCH),
-# and a muted phrase becomes one decided language moment through the same map lock as every edit.
-
 # The NAS's media shares, as FTP sees them.
 _MOVIE_ROOTS = ("/Media", "/MediaVolume2", "/MediaVolume3")
 
@@ -1254,6 +1250,9 @@ class Handler(BaseHTTPRequestHandler):
     # connections it has, so one visitor's leftovers were answered before the next one's question. Never
     # back to 1.1; opening a connection from the relay to here costs nothing.
     protocol_version = "HTTP/1.0"
+    # What a caller may stay silent for in the middle of a request, in seconds; without one a phone that
+    # went out of reach there held its thread for as long as the engine ran.
+    timeout = 60
 
     def log_message(self, fmt, *args):
         pass                                # the poll would otherwise write a line every 1.5 s
@@ -1570,7 +1569,7 @@ def catalog_get(q):
         return catalog.filters(q.get("id")), 200
     lib = _library()
     wl, _why = worklist.load(worklist.list_path(STATE_DIR))
-    queue = [i["remote_path"] for i in wl.get("items") or [] if i.get("remote_path")]
+    queue = {worklist.nas_path(i): i["remote_path"] for i in wl.get("items") or [] if i.get("remote_path")}
     kind = q.get("kind") or None
     if page == "home":
         catalog.gather_soon()
@@ -1627,15 +1626,16 @@ def _library_tv(body):
             show = path.rstrip("/").rsplit("/", 1)[-1]
             eps = series.list_episodes(show)
             if eps is None:
-                err = "the NAS could not be read (asleep?); try again"
+                err = "That show's folder could not be read. Try it again."
                 _LIBRARY.update({"path": path, "rows": [], "error": err})
                 return {"path": path, "rows": [], "error": err}, 200
             rows = [{"name": e["name"], "size": 0, "dir": False,
                      "path": e["path"], "ep": e["ep"]} for e in eps]
             out_path = path
     except Exception as e:
-        _LIBRARY.update({"path": path or None, "rows": [], "error": str(e)[:300]})
-        return {"path": path, "rows": [], "error": str(e)[:300]}, 200
+        why = "The shows could not be read (%s). Try it again." % (str(e)[:240] or type(e).__name__)
+        _LIBRARY.update({"path": path or None, "rows": [], "error": why})
+        return {"path": path, "rows": [], "error": why}, 200
     _LIBRARY.update({"path": out_path, "rows": rows, "error": away})
     return {"path": out_path, "rows": rows, "error": away}, 200
 

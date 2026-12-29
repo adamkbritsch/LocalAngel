@@ -62,8 +62,8 @@ export const filmKey = (f) => f.remote_path || f.fingerprint || f.source_name ||
 export function shortTitle(f) {
   let t = f.title || f.source_name || "unknown";
   const b = t.indexOf(" [");
-  if (b > 0) t = t.slice(0, b);
-  return t.replace(/\.[A-Za-z0-9]{1,4}$/, "").replace(/ *\{edition-([^}]*)\}/, ", $1");
+  t = b > 0 ? t.slice(0, b) : t.replace(/\.[A-Za-z0-9]{1,4}$/, "");      // the extension goes with the tags
+  return t.replace(/ *\{edition-([^}]*)\}/, ", $1");
 }
 
 /// checking: VidAngel is being asked. unavailable: it has no filters for the title. ready: Start is

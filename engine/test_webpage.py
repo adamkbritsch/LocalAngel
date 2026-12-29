@@ -114,10 +114,12 @@ class WordsTests(unittest.TestCase):
 
     def test_times_and_names(self):
         got = run("""out.d = [48, 365, 4320].map(words.duration); out.c = [65, 3725].map(words.clock); out.r = [6000, 7200, 1500].map(words.runtime);
-          out.t = words.shortTitle({title: "Drive (2011) {edition-Theatrical} [2160p x].mkv"}); out.u = words.shortTitle({source_name: "Up.mkv"});""")
+          out.t = words.shortTitle({title: "Drive (2011) {edition-Theatrical} [2160p x].mkv"}); out.u = words.shortTitle({source_name: "Up.mkv"});
+          out.s = words.shortTitle({title: "S.W.A.T [2160p x].mkv"});""")
         self.assertEqual(got["d"], ["48s", "6m 05s", "1h 12m"])
         self.assertEqual((got["c"], got["r"]), (["1:05", "1:02:05"], ["1 hr 40 min", "2 hr", "25 min"]))
         self.assertEqual((got["t"], got["u"]), ("Drive (2011), Theatrical", "Up"))
+        self.assertEqual(got["s"], "S.W.A.T", "its extension went with the tags")
 
 
 class LevelsTests(unittest.TestCase):

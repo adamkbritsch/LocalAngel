@@ -4,7 +4,7 @@
 import { filmKey, phaseOf, sentence } from "./words.js";
 
 export const store = {
-  state: {}, link: "looking", notice: null, preflight: null, checking: false, skew: 0,
+  state: {}, link: "looking", refused: null, notice: null, preflight: null, checking: false, skew: 0,
   // Where a film was just added or opened from another page, before the poll that lists it.
   expects: null,
 };
@@ -43,7 +43,7 @@ export function linkLine() {
   switch (store.link) {
     case "up": return null;
     case "looking": return "Asking the engine.";
-    case "refused": return "The engine did not let this device in. It opens for its owner’s own Tailscale devices.";
+    case "refused": return store.refused ? sentence(store.refused) : "The engine did not let this device in. It opens for its owner’s own Tailscale devices.";
     case "unreadable": return "The engine answered in a way this page cannot read. Load the page again.";
     default: return navigator.onLine === false ? "This device is offline." : "The engine cannot be reached. The Ally may be asleep, or Tailscale off on this device.";
   }
@@ -70,6 +70,8 @@ export async function refresh() {
   try {
     const r = await ask("/api/state", { wait: 10000 });
     link = r.status === 403 ? "refused" : r.status !== 200 ? "offline" : r.json ? "up" : "unreadable";
+    // Why, in the engine's own words: a Tailscale that did not answer it for a moment is no stranger.
+    if (link === "refused") store.refused = (r.json || {}).error || null;
     if (link === "up") {
       got = r.json;
       const there = Date.parse(r.date || "");
@@ -123,7 +125,7 @@ export async function act(path, body) {
   let why;
   try {
     const { status, json } = await ask(path, { body, wait: 60000 });
-    if (status === 403) why = "the engine did not let this device in";
+    if (status === 403) why = (json && json.error) || "the engine did not let this device in";
     else if (json && json.ok === true) why = null;
     else why = (json && (json.reason || json.error)) || "the engine did not say why";
   } catch { why = "the engine could not be reached"; }
@@ -175,22 +177,25 @@ export async function browse(body) {
 }
 
 const kept = new Map();
+let forgotten = 0;
 /// One of VidAngel's pages, always an answer: {ok: false, reason} says why there is none. Kept a
 /// minute, so going back to a page shows it at once.
 export async function catalogue(query, fresh) {
   const q = new URLSearchParams(Object.entries(query).filter(([, v]) => v != null && v !== "")).toString();
   const was = kept.get(q);
   if (was && !fresh && Date.now() - was.at < 60000) return was.got;
+  const at = Date.now();
   let got;
   try {
     const { status, json } = await ask("/api/catalog?" + q, { wait: 90000 });
-    got = status === 200 && json ? json : { ok: false, reason: status === 403 ? "the engine did not let this device in" : "the engine could not make this page" };
+    got = status === 200 && json ? json : { ok: false, reason: status === 403 ? (json && json.error) || "the engine did not let this device in" : "the engine could not make this page" };
   } catch { got = { ok: false, reason: "the engine could not be reached" }; }
-  if (got.ok) { kept.set(q, { at: Date.now(), got }); if (kept.size > 60) kept.delete(kept.keys().next().value); }
+  // One asked for before a film was added says nothing of it, whenever it comes.
+  if (got.ok && at > forgotten) { kept.set(q, { at, got }); if (kept.size > 60) kept.delete(kept.keys().next().value); }
   return got;
 }
 /// A film was added or removed: every mark that was kept is out of date.
-export const forget = () => kept.clear();
+export const forget = () => { forgotten = Date.now(); kept.clear(); };
 
 export const filmAt = (key) => films().find((f) => filmKey(f) === key);
 export { sentence };
