@@ -205,6 +205,41 @@ class DeployTests(unittest.TestCase):
             self.assertEqual(read(os.path.join(root, "worker", "voice", "vocab.txt")), "{}",
                              "the copy goes, never what its links lead to")
 
+    def test_a_model_the_backend_has_never_had_gets_its_small_files(self):
+        """Found by the first deploy that carried one (2026-12-29): the voice's and the splitter's
+        pins are in git, the backend had no such folder, and two suites failed there over a pin that
+        was never sent. Its weights still are not: they are fetched there, and the deploy says so."""
+        write(os.path.join(self.tree, "worker", "voice", ".gitignore"),
+              "*\n!.gitignore\n!MODEL.json\n")
+        write(os.path.join(self.tree, "worker", "voice", "MODEL.json"), "the pin")
+        write(os.path.join(self.tree, "worker", "describer", "MODEL.json"), "a newer pin")
+        write(os.path.join(self.live, "worker", "describer", "MODEL.json"), "the pin of what is there")
+        write(os.path.join(self.tree, "worker", "lib", "test_voice.py"),
+              "import os, unittest\n"
+              "D = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'voice')\n"
+              "class T(unittest.TestCase):\n    def test_it(self):\n"
+              "        self.assertTrue(os.path.exists(os.path.join(D, 'MODEL.json')))\n")
+        self.commit("a voice")
+        self.git("push", "-q", "origin", "vidangel-plan")
+        write(os.path.join(self.tree, "worker", "voice", "speaker.onnx"), "weights")
+        self.assertEqual(self.deploy(), 0, self.said)
+        there = os.path.join(self.live, "worker")
+        self.assertEqual(read(os.path.join(there, "voice", "MODEL.json")), "the pin")
+        self.assertFalse(os.path.lexists(os.path.join(there, "voice", "speaker.onnx")))
+        self.assertIn("fetch_voice.py", self.said)
+        # One that is there keeps the pin its weights were fetched by.
+        self.assertEqual(read(os.path.join(there, "describer", "MODEL.json")), "the pin of what is there")
+
+    def test_a_test_file_for_another_machine_is_not_a_failure(self):
+        """The first deploy after the suites were run a file at a time (2026-12-29): a file that says
+        "Apple only" as it is imported is skipped by discovery and an error to a run by name."""
+        write(os.path.join(self.tree, "worker", "lib", "test_other.py"),
+              "import unittest\nraise unittest.SkipTest('another machine')\n")
+        self.commit("for another machine")
+        self.git("push", "-q", "origin", "vidangel-plan")
+        self.assertEqual(self.deploy(), 0, self.said)
+        self.assertIn("new", self.runs())
+
     def test_a_suite_that_fails_here_sends_nothing(self):
         self.film("new", extra="    def test_broken(self):\n        self.fail('BROKEN HERE')\n")
         self.commit("broken")

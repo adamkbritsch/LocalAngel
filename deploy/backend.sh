@@ -134,6 +134,13 @@ rsync -ac --exclude '__pycache__' --exclude '*.pyc' --exclude '.DS_Store' \
 rsync -ac --exclude '__pycache__' --exclude '*.pyc' --exclude '.DS_Store' \
   "$ROOT/worker/lib" "$HOST:$NEXT/discretion/worker/"
 rsync -ac "$ROOT/deploy/suites.sh" "$HOST:$NEXT/discretion/deploy/"
+# A model the backend has never had: what git holds of it (its pin and small files), never what is
+# linked into the copy, its weights. One that is there keeps the pin its weights were fetched by.
+PINNED="$(cd "$ROOT/worker" && for p in */MODEL.json; do [ ! -e "$p" ] || dirname "$p"; done | tr '\n' ' ')"
+NEW="$("${SSH[@]}" "for m in $PINNED; do [ -d discretion/worker/\$m ] || echo \$m; done" | tr '\n' ' ')"
+for m in $NEW; do
+  rsync -ac --no-links "$ROOT/worker/$m" "$HOST:$NEXT/discretion/worker/"
+done
 
 echo "== suites there"
 # Off the graphics card: a test that runs a real model there would take it from the local AI
@@ -174,6 +181,7 @@ if ! "${SSH[@]}" "set -e; $PUT_IN
     systemctl --user daemon-reload
   fi
   put_in $NEXT/discretion
+  for m in $NEW; do rsync -ac $NEXT/discretion/worker/\$m discretion/worker/; done
   echo '$COMMIT deployed $STAMP' > discretion/DEPLOYED
   systemctl --user restart expurgate.service"
 then STATE=down
@@ -205,7 +213,11 @@ echo "deployed: $COMMIT on $HOST (engine is $STATE)"
 # checkout is not the one the backend holds, its summaries come from another model than the repo
 # names, and only this line would say so. The same for every other pinned model (the fill's
 # separator, the voice): what needs it does without, and Setup says so.
-for m in $(cd "$ROOT/worker" && for p in */MODEL.json; do dirname "$p"; done); do
+for m in $NEW; do
+  echo "note: the model in worker/$m is new on $HOST and its weights are not there. Run"
+  echo "      worker/lib/fetch_$m.py on it, once. Until then a film is made without it."
+done
+for m in $PINNED; do
   HERE_PIN="$(shasum -a 256 "$ROOT/worker/$m/MODEL.json" 2>/dev/null | cut -d' ' -f1 || true)"
   THERE_PIN="$("${SSH[@]}" "sha256sum discretion/worker/$m/MODEL.json 2>/dev/null | cut -d' ' -f1" || true)"
   if [ -n "$HERE_PIN" ] && [ "$HERE_PIN" != "$THERE_PIN" ]; then

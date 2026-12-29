@@ -27,7 +27,9 @@ files() {
 one() {
   IFS='|' read -r dir py mod <<<"$1"
   log="$LOGS/$(echo "${dir#"$ROOT"/}" | tr / -).$mod"
-  cd "$dir" && "$py" -m unittest "$mod" >"$log.log" 2>&1 || echo "$mod" >"$log.failed"
+  # By discovery, not by name: a file for another machine (Apple's Vision, on the Ally) says so as
+  # it is imported, which discovery skips and a run by name dies of (the deploy of 2026-12-29).
+  cd "$dir" && "$py" -m unittest discover -p "$mod.py" >"$log.log" 2>&1 || echo "$mod" >"$log.failed"
 }
 export -f one; export ROOT LOGS
 files >"$LOGS/files"
