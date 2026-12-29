@@ -88,7 +88,13 @@ DEFAULT_ENTRIES = [
     ("beaner",      "slur",      5, ["beaners"]),
     ("dago",        "slur",      5, ["dagos", "dagoes"]),
     ("injun",       "slur",      5, ["injuns"]),
-    ("damn",        "profanity", 1, ["dammit", "damnit", "damned", "damning"]),
+    ("polack",      "slur",      5, ["polacks"]),
+    ("chinaman",    "slur",      5, ["chinamen"]),
+    ("greaseball",  "slur",      5, ["greaseballs"]),
+    ("yid",         "slur",      5, ["yids"]),
+    ("heeb",        "slur",      5, ["heebs"]),
+    ("damn",        "profanity", 1, ["dammit", "damnit", "damned", "damning", "damnedest",
+                                     "damndest"]),
     ("goddamn",     "deity",     3, ["goddammit", "goddamnit", "god-damn", "goddamned", "goddam",
                                      "goddamit"]),
     ("hell",        "profanity", 1, []),
@@ -99,7 +105,10 @@ DEFAULT_ENTRIES = [
     ("ass",         "crude",     2, ["asses", "asshole", "assholes", "dumbass", "dumbasses",
                                      "jackass", "jackasses", "badass", "badasses", "smartass",
                                      "smartasses", "asswipe", "asswipes", "asshat", "asshats",
-                                     "fatass", "lardass", "assed", "half-assed"]),
+                                     "fatass", "lardass", "assed", "half-assed", "wiseass",
+                                     "wiseasses", "hardass", "hardasses", "kickass", "tightass",
+                                     "tightasses", "asskicker", "asskickers", "asskicking",
+                                     "assface"]),
     ("bastard",     "profanity", 2, ["bastards"]),
     ("bitch",       "profanity", 2, ["bitches", "bitching", "bitchy", "sonofabitch"]),
     ("piss",        "crude",     2, ["pissed", "pissing", "pisses", "pissant", "pissants",
@@ -108,7 +117,7 @@ DEFAULT_ENTRIES = [
                                      "dipshit", "dipshits", "shithead", "shitheads", "chickenshit",
                                      "batshit", "apeshit", "shithole", "shitholes", "shitless",
                                      "shitload", "shitface", "shitfaced", "bullshitting",
-                                     "bullshitter", "shite"]),
+                                     "bullshitter", "shite", "shat"]),
     ("dick",        "sexual",    3, ["dicks", "dickhead", "dickheads", "dickless", "dickwad",
                                      "dickwads", "dickish"]),
     # "pricks" was missing (review 2026-12-27, Pulp Fiction: "any of you fucking pricks move" —
@@ -128,7 +137,8 @@ DEFAULT_ENTRIES = [
                                      "clusterfuck", "fuckup", "fuckhead", "fuckheads", "fuckups",
                                      "motherfucka", "motherfuckas", "mothafucka", "mothafuckas",
                                      "muthafucka", "muthafuckas", "mothafucker", "mothafuckers",
-                                     "motherfuck", "fuckface", "fuckwit", "mindfuck"]),
+                                     "motherfuck", "fuckface", "fuckwit", "mindfuck", "mofo",
+                                     "mofos"]),
     ("cunt",        "profanity", 5, ["cunts"]),
     # Asked of the list and missing, 2026-12-28. "tit" alone is left out (a bird, and "tit for
     # tat"), and so is "wop" ("doo-wop" would be read as it: see _compound).
@@ -136,8 +146,19 @@ DEFAULT_ENTRIES = [
     ("tits",        "sexual",    3, ["titties", "titty"]),
     ("blowjob",     "sexual",    3, ["blowjobs", "handjob", "handjobs"]),
     ("twat",        "sexual",    3, ["twats"]),
-    ("wanker",      "crude",     3, ["wankers", "wanking"]),
+    ("wanker",      "crude",     3, ["wankers", "wanking", "wank", "wanks"]),
     ("arse",        "crude",     2, ["arses", "arsehole", "arseholes"]),
+    # Asked of the list and missing, 2026-12-29: words neither of the first two films says. Words with an innocent use ("cum laude",
+    # "homo sapiens", "the boob tube") are muted only where a tag means them: slotfit.ONLY_WHERE_*.
+    ("boner",       "sexual",    3, ["boners", "hard-on", "hard-ons"]),
+    ("jizz",        "sexual",    3, []),
+    ("jerkoff",     "sexual",    3, ["jerkoffs", "jackoff", "jackoffs"]),
+    ("schlong",     "sexual",    3, ["schlongs"]),
+    ("dildo",       "sexual",    3, ["dildos"]),
+    ("boobs",       "sexual",    2, ["boobies"]),
+    ("bollocks",    "crude",     2, []),
+    ("douchebag",   "crude",     2, ["douchebags"]),
+    ("turd",        "crude",     2, ["turds"]),
 ]
 
 _PUNCT = re.compile(r"[^\w\s']", re.UNICODE)
@@ -186,6 +207,17 @@ _ROOTS = tuple((re.compile(rx), base) for rx, base in (
     (r"fuck", "fuck"), (r"goddam", "goddamn"), (r"bitch", "bitch"), (r"asshole", "ass"),
     (r"^whore", "whore"),
     (r"^shit(?!a|e|her|tah|tim)|(?<!mi)shit(?:s|ted|ting|tin|ter|ters|ty)?$", "shit")))
+
+# A word that breaks off, and the beginnings that can be of no other word: "mother--" and "bull--" are
+# ordinary ones. Pulp Fiction has a "fu--" that whisper hears as "f-" (2026-12-29).
+_BREAKS_OFF = re.compile(r"(?:^|[^a-z'-])([a-z]+)(?:-+|[\u2013\u2014\u2026]|\.{3})[^a-z]*$")
+_BEGINNINGS = tuple((re.compile(rx + "$"), base) for rx, base in (
+    (r"(?:motherf(?:uc?)?|f(?:uc?)?)", "fuck"), (r"(?:bullshi?|shi)", "shit"), (r"assh(?:ol?)?", "ass"),
+    (r"bitc", "bitch")))
+
+# Listed, but not what a masked spelling stands for while anything else fits: "b****" is the other one.
+_SELDOM = frozenset(("boner", "jizz", "jerkoff", "schlong", "dildo", "boobs", "bollocks",
+                     "douchebag", "turd"))
 
 # How far from the deity term a marker may sit. Two words catches "the word OF god", "in god WE
 # trust" and "we PRAY to god", and stops short of dragging in a marker from the next sentence.
@@ -237,6 +269,34 @@ def reverent_use(words, index, window=REVERENT_WINDOW):
     if at(index + 1) in _GOD_DOES and at(index - 1) not in _CRIES:
         return True
     return at(index - 1) == "in" and at(index + 1) == "we" and at(index + 2) == "trust"
+
+
+# What stands before the word and never before a name.
+_NO_NAME_AFTER = frozenset((
+    "a an the my your his her our their its this that these those some any no what which you such big "
+    "little small huge tiny long hard fucking fuckin goddamn damn stupid dumb limp wet of suck sucks sucked sucking "
+    "eat eats eating lick licking blow like total real complete").split())
+
+
+def name_use(words, index):
+    """PURE. Is the "Dick" at `index` what somebody is called? Only with the capital a name has in the
+    middle of a sentence, or with another name behind it. In doubt it is the other word."""
+    def raw(j):
+        return str((words[j] or {}).get("text") or "").strip() if 0 <= j < len(words) else ""
+
+    here = raw(index).translate(_APOS).strip(".,!?;:\"'()- ")
+    if here not in ("Dick", "Dick's") or normalize(raw(index - 1)) in _NO_NAME_AFTER:
+        return False
+    if index and raw(index - 1) and raw(index - 1)[-1] not in ".!?\u2026-\u2014\u2013\"":
+        return True
+    after = raw(index + 1)
+    return raw(index)[-1:] == "k" and after[:1].isupper() and after[1:2].islower()
+
+
+def harmless_use(words, index, category, base):
+    """PURE. A listed word that is heard all the same, unless VidAngel has a tag on it: a prayer's God, a
+    man's name."""
+    return reverent_use(words, index) if category == "deity" else base == "dick" and name_use(words, index)
 
 
 def normalize(word):
@@ -314,7 +374,13 @@ class Lexicon(object):
         if not n or n in self.allow:
             return None
         hit = self.index.get(n)
-        return hit or self._compound(word) or self._rooted(n)
+        return hit or self._compound(word) or self._rooted(n) or self._broken(word)
+
+    def _broken(self, word):
+        """PURE-ish. A word that breaks off ("You motherf--") is the listed one it began, or None."""
+        m = _BREAKS_OFF.search(str(word or "").lower())
+        base = m and next((b for rx, b in _BEGINNINGS if rx.match(m.group(1))), None)
+        return self.index.get(base) if base else None
 
     def _rooted(self, n):
         """PURE-ish. A word built on a listed one that no list will ever have whole ("dumbfuck",
@@ -386,6 +452,7 @@ class Lexicon(object):
         if not fits:
             return None
         plain = [h for h in fits if h[0] != "slur"] or fits
+        plain = [h for h in plain if h[2] not in _SELDOM] or plain
         best = max(plain, key=lambda h: h[1])
         return (best[0], best[1], best[2], True)
 
@@ -403,14 +470,15 @@ class Lexicon(object):
             hit = self.match(w.get("text"))
             if not hit:
                 continue
-            cat, sev, _base = hit
+            cat, sev, base = hit
             floor = thresholds.get(cat)
             if floor is not None and sev >= floor:
                 # A reverent deity term is still REPORTED, never silently kept: the window rule is
                 # cheap and will be wrong in both directions, so the reviewer gets a card that opens
                 # saying "doesn't count" rather than a word that quietly went missing from the
-                # queue. Only the deity category is context-read — nothing makes a slur reverent.
-                rev = cat == "deity" and reverent_use(words, i)
+                # queue. Only the deity category and a man's name are context-read — nothing makes a slur
+                # reverent.
+                rev = harmless_use(words, i, cat, base)
                 out.append((i, w, cat, sev, rev) if rev else (i, w, cat, sev))
         return out
 
@@ -439,6 +507,7 @@ def unstarred(word):
     fits = next((k for k in [[x for x in some if x[1][0] != "slur"] for some in fits] + fits if k), None)
     if not fits:
         return word
+    fits = [x for x in fits if x[1][2] not in _SELDOM] or fits
     best = max(fits, key=lambda x: (x[1][1], x[0] == x[1][2], -abs(len(x[0]) - len(seen))))[0]
     return s[:m.start()] + (best.capitalize() if m.group()[0].isupper() else best) + s[m.end():]
 

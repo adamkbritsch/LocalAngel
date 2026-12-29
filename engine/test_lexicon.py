@@ -261,6 +261,43 @@ class MissingWordTests(unittest.TestCase):
             for w in words.split():
                 self.assertEqual(self.base(w), base, w)
 
+    def test_words_other_films_say(self):
+        """Asked of the list, 2026-12-29: words neither of the first two films says, and it let them through."""
+        for like, words in (
+                ("asshole", "wiseass hardass kick-ass kickass tightasses asskicker ass-kicking asskicking assface"),
+                ("damn", "damnedest damndest"), ("shit", "shat"), ("fuck", "mofo mofos"),
+                ("prick", "boner boners hard-on hard-ons jizz jerkoff jerk-off jack-off schlong "
+                          "dildo"),
+                ("wanker", "wank wanks"), ("arse", "bollocks douchebag douchebags turd turds"),
+                ("kike", "polack polacks chinaman chinamen greaseball greaseballs yid heebs")):
+            for w in words.split():
+                self.assertEqual((self.lx.match(w) or ())[:2], self.lx.match(like)[:2], w)
+        self.assertEqual(self.lx.match("boobs")[:2], ("sexual", 2))     # a PG-13 film says it
+
+    def test_a_word_with_an_innocent_use_is_left_to_vidangel(self):
+        """cum laude, homo sapiens, doo-wop, the boob tube: muted only where a tag says so."""
+        self.assertIsNone(self.lx.match("cum"))
+        for w in ("homo", "homos", "wop", "queer", "queers", "kraut", "krauts", "boob", "pecker",
+                  "tosser", "scumbag", "effing", "frigging", "hooker", "ho"):
+            self.assertIsNone(self.lx.match(w), w)
+            self.assertIn(w, slotfit._known_only_there(), w)
+
+    def test_a_word_that_breaks_off_is_the_one_it_began(self):
+        """"You motherf--": what can be nothing else. An ordinary beginning is left alone."""
+        for base, words in (("fuck", "motherf-- motherf- Motherfu\u2014 motherfuc... fuc- fu- Fu\u2014 fu\u2026 f- F-- f\u2014"),
+                            ("shit", "bullsh- Bullshi-- shi- shi\u2014"), ("ass", "assh\u2014 assho-"),
+                            ("bitch", "bitc-"), ("goddamn", "goddam--")):
+            for w in words.split():
+                self.assertEqual((self.lx.match(w) or ("", 0, None))[2], base, w)
+                self.assertEqual((self.lx.match_any(w) or ("", 0, None))[2], base, w)
+        for w in "mother-- bull-- moth- as- it- b- s- di- cu- a-- Fu shi f fun- shin- F. for-- I- shift- fuch-".split():
+            self.assertIsNone(self.lx.match(w), w)
+
+    def test_two_ordinary_words_are_no_listed_one(self):
+        words = [{"text": t, "start_cs": i * 30, "end_cs": i * 30 + 25} for i, t in enumerate(
+            "You're too hard on him, he can't jerk off that jacket or jack off a car".split())]
+        self.assertEqual(self.lx.flagged(words, "G"), [])
+
     def test_the_whole_dictionary_reads_as_before(self):
         """The roots may take no word of the Mac's own dictionary along that is not one of them."""
         path = "/usr/share/dict/words"
@@ -272,7 +309,8 @@ class MissingWordTests(unittest.TestCase):
         self.assertEqual({w for w in new if not w.startswith(("whore", "goddam", "bitch"))}, set())
 
     def test_innocent_neighbours_are_left_alone(self):
-        for w in ("peacock", "cocktail", "cockpit", "Hancock", "tit", "title", "class", "assist", "Arsenal",
+        for w in ("cumin", "cummings", "accumulate", "Saturday", "cucumber", "yiddish", "shatter",
+                  "peacock", "cocktail", "cockpit", "Hancock", "tit", "title", "class", "assist", "Arsenal",
                   "Washita", "shiitake", "shittim", "mackintoshite", "Yoshito", "niggardly", "niggle",
                   "doo-wop", "pisces", "Dickens", "shiitake", "bass", "harass", "Montenegro"):
             self.assertIsNone(self.lx.match(w), w)
@@ -338,6 +376,25 @@ class SlurCategoryTests(unittest.TestCase):
         for w, cat, sev, _v in lexicon.DEFAULT_ENTRIES:
             if cat == "slur":
                 self.assertGreaterEqual(sev, 4, w)
+
+
+class NameTests(unittest.TestCase):
+    """"Dick" is also what a man is called: a film about one went silent at every mention of him."""
+
+    def kept(self, line):
+        words = [{"text": t, "start_cs": i * 30, "end_cs": i * 30 + 25} for i, t in enumerate(line.split())]
+        return [bool(len(r) > 4 and r[4]) for r in lexicon.load(None)[0].flagged(words, "G")]
+
+    def test_a_mans_name_is_heard(self):
+        for line in ("Dick Tracy is here", "I read Moby Dick.", "Ask Dick about it", "Hello, Dick.",
+                     "It was Dick's idea", "This is Uncle Dick", "we met Dick and Jane"):
+            self.assertEqual(self.kept(line), [True], line)
+
+    def test_anything_that_may_be_the_word_is_muted(self):
+        for line in ("You dick.", "You Dick!", "don't be a Dick", "suck my Dick", "SUCK MY DICK", "Dick!",
+                     "Dick, come here", "what a dick Tracy is", "a big Dick", "Dicks everywhere", "the Dick Tracy",
+                     "Dick I said", "Shut up. Dick.", "Eat Dick"):
+            self.assertEqual(self.kept(line), [False], line)
 
 
 class ReverentDeityTests(unittest.TestCase):

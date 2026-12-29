@@ -164,7 +164,8 @@ ONLY_WHERE_WRITTEN = frozenset((
     "skanks", "skanky", "douche", "douches", "douchebag", "douchebags", "tit", "hooker", "hookers",
     "ho", "hos", "hoe", "hoes", "breast", "breasts", "bastard", "bastards", "tramp", "tramps",
     "skinny", "skinnies", "colored", "coloreds", "oriental", "orientals", "savage", "savages",
-    "sucks", "sucked", "sucking", "bloody", "bugger", "frigging", "freaking", "wank", "wanker"))
+    "sucks", "sucked", "sucking", "bloody", "bugger", "frigging", "freaking", "effing", "wank", "wanker",
+    "pecker", "peckers", "scumbag", "scumbags", "tosser", "tossers"))
 # What a letter stands for in "f-word".
 _LETTER_WORDS = {"f": "fuck", "n": "nigger", "c": "cunt"}
 # How a sentence about a remark begins, and never a word: "Somebody talks about sex."

@@ -1282,14 +1282,20 @@ agrees; every other word keeps whisper's time, and with no weights on a machine 
 for it silences its whole slot** (`lexicon.DEFAULT_ENTRIES`, extended 2026-12-28: 74 spellings, found
 by asking the list about words instead of waiting for a film to say them). Pulp Fiction had three
 the old list let through: "Motherfuck!", "Negro" (VidAngel marks it with leaf 97) and "wanker". Left
-out on purpose: "tit" (a bird, "tit for tat") and "wop" ("doo-wop" reads as it). A word added there
+out on purpose: "tit" (a bird, "tit for tat"), "wop" ("doo-wop" reads as it) and every other word with
+an innocent use ("homo sapiens", "the boob tube", a tosser of pancakes): `slotfit.ONLY_WHERE_WRITTEN` and
+`ONLY_WHERE_MARKED` mute those only where a tag means them. 49 more spellings came on 2026-12-29, words neither
+film says; the rarer of them (`lexicon._SELDOM`) are never what a word with stars is read as while
+anything else fits ("b****"). A word added there
 needs its clean word in `sillyword.py` and in `plainword.py`: `test_plainword.py` asks for
 every one in both.
 **No list has every word built on one**, so six roots that no ordinary English word has inside it
 match anywhere ("dumbfuck", "shitstorm"; `lexicon._ROOTS`, held against the Mac's dictionary by
 `test_lexicon.py`). Such a form gets its clean word from the root (`sillyword.Table.roots`). Found the same
 day: "dickless" (Pulp Fiction) and "half-assed" (Drive) were on no list, so VidAngel's tag on each
-silenced its whole slot, 7.5 and 8 s for one word.
+silenced its whole slot, 7.5 and 8 s for one word. And a word that breaks off ("You motherf--") is the
+one it began, where it can be no other (`lexicon._BEGINNINGS`; "mother--" and "bull--" are ordinary): Pulp
+Fiction's "fu--", heard as "f-", had cost its slot too.
 **A VidAngel tag that names no word still names its family** ("Racial & Bigoted Slurs", "Sexual
 Reference": 33 of Pulp Fiction's 589), and only a word of that family answers for it
 (`slotfit.FAMILIES`): "damned" once stood in for a slur nobody had found, and "retard" for "oral
@@ -1360,6 +1366,9 @@ cannon" was a prayer (Pulp Fiction 1:53:46; only VidAngel's own tag muted it), a
 song" and "Holy Christ!" too. Since 2026-12-28 everyday words count only in a prayer's own order
 ("the hand of God", "God loves you"), stops and commas are read (`subtitles._said` keeps them for a
 line that was only read), "goddamn" never is one, and doubt means muted.
+**So is a man called Dick** (`lexicon.name_use`, 2026-12-29), unless VidAngel has a tag on it: a film about one
+went silent at every mention. Only with the capital of a name in mid-sentence or another name behind it, and
+never after "a", "you" or any word nobody puts before a name.
 
 **A listed word that is read and never heard is muted wherever it can be** (`subtitles.reach`,
 the row's `within`). Until 2026-12-28 it got half a second at a GUESS, and Pulp Fiction had 44.

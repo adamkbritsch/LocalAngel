@@ -420,7 +420,7 @@ def cross_reference(words, cues, lx, lexicon_mod, tier="PG"):
                 corroborated.setdefault(j, cue_ref)
                 continue
             s, e, how = _estimate(k, cue, toks, anchors, words)
-            reverent = cat == "deity" and lexicon_mod.reverent_use(cue_words, k)
+            reverent = lexicon_mod.harmless_use(cue_words, k, cat, base)
             read_only.append({"text": t, "base": base, "category": cat, "severity": int(sev),
                               "start_cs": round(s, 1), "end_cs": round(e, 1), "how": how,
                               "within": reach(k, cue, anchors, words),
