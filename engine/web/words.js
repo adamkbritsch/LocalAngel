@@ -107,7 +107,7 @@ export function made(detail) {
 /// plan.SCENES_OFF_BY_DEFAULT / ROWS_OFF_BY_DEFAULT: move one and move the other.
 export const LEVELS = ["G", "PG", "PG-13"];
 export const LEVEL_SAYS = {
-  "G": "Everything VidAngel marks. Every listed word but “c**p” is muted, and every marked scene is a black screen, kisses included.",
-  "PG": "Mutes slurs, God, Jesus, godd**n and d**n (one switch in VidAngel’s list), sexual words, b***h, s**t and stronger; h**l, a*s and p**s stay. Every marked scene is a black screen except kissing.",
-  "PG-13": "Mutes slurs, Jesus, Christ, f**k, the strong sexual words, and godd**n with God and d**n (one switch in VidAngel’s list); s**t, b***h, a*s, p**s and h**l stay. Graphic violence, nudity, sex, drug use and medical scenes are black screens; non-graphic violence, immodesty and kissing stay.",
+  "G": "Everything VidAngel marks. Every listed word is muted, and every marked scene is a black screen, kisses included.",
+  "PG": "Mutes slurs, God, Jesus, godd**n and d**n (one switch in VidAngel’s list), sexual words, b***h, s**t and stronger; h**l, a*s, p**s and c**p stay. Every marked scene is a black screen except kissing.",
+  "PG-13": "Mutes slurs, Jesus, Christ, f**k, the strong sexual words, and godd**n with God and d**n (one switch in VidAngel’s list); s**t, b***h, a*s, p**s, c**p and h**l stay. Graphic violence, nudity, sex, drug use and medical scenes are black screens; non-graphic violence, immodesty and kissing stay.",
 };

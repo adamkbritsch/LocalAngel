@@ -24,6 +24,8 @@ GROUPS = """const G = [
   {key: "scene:v", kind: "scene", actions: ["keep", "filter"], default: "filter", tags: [{id: "4", start: 60, end: 72}, {id: "5", start: 66, end: 66}]},
   {key: "sound:s", kind: "sound", actions: ["keep", "mute"], choice: "keep", count: 4, tags: []}];"""
 
+COMMON = ["shit", "bitch", "ass", "piss", "crap", "hell"]
+
 
 @unittest.skipUnless(NODE, "no node on this machine")
 class PicksTests(unittest.TestCase):
@@ -83,6 +85,17 @@ class WordsTests(unittest.TestCase):
         self.assertEqual(got["says"], got["again"], "a level's description names no word plainly")
         self.assertEqual(got["file"], "Hell or High Water (2016) {edition-Filtered PG, also h**l, keeps d**n+godd**n+god} [2160p].mkv",
                          "a film's own title is not a list of swear words")
+
+    def test_a_level_names_the_words_it_leaves_in(self):
+        """Read off the word table: "crap" was named at G alone, where it is muted since 2026-12-29,
+        and PG and PG-13 left it in without a word."""
+        import lexicon
+        severity = {word: (kind, level) for word, kind, level in (e[:3] for e in lexicon.DEFAULT_ENTRIES)}
+        got = run("out.says = words.LEVEL_SAYS; out.shown = Object.fromEntries(%s.map((w) => [w, words.starred(w)]));" % json.dumps(COMMON))
+        for level, says in got["says"].items():
+            stay = next((s for s in says.split(".")[0].split("; ") if s.endswith(" stay")), "")
+            kept = [w for w in COMMON if severity[w][1] < lexicon.TIERS[level][severity[w][0]]]
+            self.assertEqual([w for w in COMMON if got["shown"][w] in stay], kept, level)
 
     def test_times_and_names(self):
         got = run("""out.d = [48, 365, 4320].map(words.duration); out.c = [65, 3725].map(words.clock); out.r = [6000, 7200, 1500].map(words.runtime);
