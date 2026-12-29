@@ -233,6 +233,22 @@ class StoppedLateTests(unittest.TestCase):
         self.assertEqual([m["text"] for m in words], ["damn", "shit"])
         self.assertEqual(report["stages"]["audio"]["mutes"], 2)
 
+    def test_the_pieces_of_the_sound_are_there_for_a_second_round_and_gone_after_the_last(self):
+        self.heard([("shit", 1100, 1140)], [])
+        real, there = pass2.sound_track, []
+        folder = os.path.join(self.out, pass2.soundfill.DIR_NAME, pass2.soundfill.KEPT)
+
+        def sound(*a, **kw):
+            there.append(os.path.isdir(folder))
+            os.makedirs(folder, exist_ok=True)
+            with open(os.path.join(folder, "a.npz"), "w"):
+                pass
+            return real(*a, **kw)
+        out, report, _ran = self.go(sound_track=sound)
+        self.assertIsNotNone(out, report.get("error"))
+        self.assertEqual(there, [False, True])
+        self.assertFalse(os.path.exists(folder))
+
     def test_a_stop_in_the_last_listen_leaves_only_that(self):
         self.abort = threading.Event()
         self.heard("stop", [])

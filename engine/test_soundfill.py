@@ -661,6 +661,24 @@ class RealFfmpeg(unittest.TestCase):
         self.assertEqual(set(s[0] for s in seen), {rec["identity"]})
         self.assertFalse(os.path.exists(self.folder))
 
+    def test_who_may_ask_once_more_for_one_voice_keeps_what_was_finished(self):
+        """One made word was heard as the one it stood for, and all the sound of the film was made anew
+        for it: 213 s of an episode of 17 minutes (2026-12-29)."""
+        whole = fake_fill_worker()
+
+        def run(spec_json, out_json, **kw):
+            with open(spec_json) as f:
+                self.folder = json.load(f)["kept"]["dir"]
+            os.makedirs(self.folder, exist_ok=True)
+            with open(os.path.join(self.folder, "a.npz"), "w"):
+                pass
+            return whole(spec_json, out_json, **kw)
+        worker.run_fill = run
+        self.assertEqual(self.track(keep=True)[1], "")
+        self.assertEqual(os.listdir(self.folder), ["a.npz"])
+        soundfill.forget(self.folder)
+        self.assertFalse(os.path.exists(self.folder))
+
     def test_a_track_that_is_refused_keeps_nothing(self):
         def run(spec_json, out_json, **kw):
             with open(spec_json) as f:
@@ -670,8 +688,9 @@ class RealFfmpeg(unittest.TestCase):
                 self.folder = job["dir"]
             return False, "no memory"
         worker.run_fill = run
-        self.assertIsNone(self.track()[0])
-        self.assertFalse(os.path.exists(self.folder))
+        for keep in (False, True):
+            self.assertIsNone(self.track(keep=keep)[0])
+            self.assertFalse(os.path.exists(self.folder))
 
     def test_a_card_that_never_comes_free_has_the_fill_made_on_the_processor(self):
         """84 MB of model: slower, never a reason for silence. A cancel is a cancel."""

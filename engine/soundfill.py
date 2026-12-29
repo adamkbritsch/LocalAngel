@@ -1062,7 +1062,7 @@ def _film_of(rec, a, b):
 
 def track(source, audio_index, stream, spans, full, out_dir, audio_path, abort=None,
           on_progress=None, model_dir=MODEL_DIR, ffmpeg=None, seed=0, prove=None, scenes=None,
-          voices=None, ask=True):
+          voices=None, ask=True, keep=False):
     """(rec, why). The edition's one track WITH its muted words filled and its `scenes` (the
     parts of `full` that are made again) carrying their own background, written to
     `audio_path`; or (None, why) with nothing of it left, when the edition is to be made
@@ -1078,11 +1078,14 @@ def track(source, audio_index, stream, spans, full, out_dir, audio_path, abort=N
     printed. So where the words and scenes come to nothing (or `ask` is False, the fill switched
     off), the track is made once more with the mutes silent and the lines alone in them.
 
+    `keep`: the caller may ask again for one voice more (lastlisten.py), so what is finished
+    stays until it calls `forget`.
+
     The file of samples is 8 GB for a two-hour film and is gone when this returns."""
-    # What was finished before a stop is kept for the run after it, and for nothing else.
+    # What was finished before a stop is kept for the run after it, or for the round after (`keep`).
     rec, why = _whatever_can_be(source, audio_index, stream, spans, full, out_dir, audio_path, abort,
                                 on_progress, model_dir, ffmpeg, seed, prove, scenes, voices, ask)
-    if why != cancel.REASON:
+    if why != cancel.REASON and not (keep and rec is not None):
         forget(os.path.join(out_dir, DIR_NAME, KEPT))
     return rec, why
 

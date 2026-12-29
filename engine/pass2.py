@@ -1689,6 +1689,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                     out, after = run(**asked)
                     return out, both(report, after, t_start)
                 report["last_listen"] = line
+            # Not before: a round more makes the one voice anew and takes the rest from there.
+            soundfill.forget(os.path.join(out_dir, soundfill.DIR_NAME, soundfill.KEPT))
         report["stages"]["audio"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
                                      "mutes": len(spans),
                                      "full_mutes": len(full),
@@ -2125,7 +2127,7 @@ def sound_track(source, aidx, astream, spans, full, rate, out_dir, audio_path, f
         progress.note(doing)
         fills, why = soundfill.track(
             source, aidx, astream, spans, full, out_dir, audio_path, abort=abort,
-            on_progress=checking(doing), scenes=scenes, voices=voices, ask=bool(fill),
+            on_progress=checking(doing), scenes=scenes, voices=voices, ask=bool(fill), keep=True,
             prove=lambda path, rec: muteqc.fill_proof(path, rec, abort=abort))
         if fills is not None:
             n, of, left = soundfill.summary(fills)
