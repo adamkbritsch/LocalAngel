@@ -1117,6 +1117,9 @@ As text, on the first picture's clock, named English:
   sentence stays whole. The scan never read the foreign lines, so no card is about them: a listed word there
   goes by the film's switches (`plan.decide`). ONLY a card ruled "stays" lets a listed word be read; one nobody
   has ruled on says nothing. A line under a mute without a word is not shown.
+- **A line of nothing but "Yeah." stays** (`spoken.said(noises=True)`): what is a noise is guessed only where its
+  scene is hidden (a black screen, a scene whose sound alone is taken, a mute without a word). Until 2026-12-29
+  14 of Drive's 692 lines were gone. A line in other words keeps the film's own break (`_broken_as`).
 - **No line on a black screen**, sound on or off: cut at its frames, and gone where under half a second is left.
 - **Chapters**: their names in the level's words, "Chapter N" for one that says what a black screen in it hides.
 - `_wrong` looks at every line again before it is written and leaves out what it finds; `editioncheck` asks the

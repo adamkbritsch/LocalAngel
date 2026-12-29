@@ -101,6 +101,35 @@ class Wording(unittest.TestCase):
     def test_and_a_prayer_stays_a_prayer(self):
         self.assertEqual(self.said([cue(10, 12, "God bless you, my son.")], tier="G"), ["God bless you, my son."])
 
+    def test_an_answer_of_one_word_stays(self):
+        """"Yeah." is a noise where a black screen's caption has to guess; 14 of Drive's 692 lines were gone."""
+        self.assertEqual(self.said([cue(10, 11, "Yeah."), cue(12, 13, "Wow!"), cue(14, 15, "...")]), ["Yeah.", "Wow!"])
+        self.assertEqual(self.rows([cue(10, 12, "- You got five minutes?\n- Yeah.")])[0]["text"],
+                         "- You got five minutes?\n- Yeah.")
+        self.assertEqual(self.said([cue(10, 12, "[sighs] Yes.")]), ["Yes."])
+
+    def test_but_no_noise_is_read_over_a_scene_whose_sound_is_gone(self):
+        noise, sound = [cue(10, 12, "Oh! Oh, yes!")], card(9, 16, "", vidangel={"sound_only": True, "tags": [1]})
+        self.assertEqual(self.said(noise, [sound]), [])
+        self.assertEqual(self.said(noise, [dict(sound, decision="doesnt_count")]), ["Oh! Oh, yes!"])
+        self.assertEqual(self.said(noise, black=[(264, 480)]), [], "it runs into the black screen")
+        self.assertEqual(self.said(noise, [card(11.8, 16, "", vidangel={"slot": True, "tags": [1]})]), [])
+
+    def test_a_line_in_other_words_breaks_where_the_film_breaks_it(self):
+        for was, now in (("Take a fucking hike.\nI want to talk to my partner.", ("hike.", "I want to talk to my partner.")),
+                         ("Fuck you eating all that food\nin my restaurant?", ("food", "in my restaurant?")),
+                         ("Even though\nhe overcharged the shit out of me.", ("Even though", "out of me."))):
+            first, second = self.rows([cue(10, 13, was)], tier="G")[0]["text"].split("\n")
+            self.assertTrue(first.endswith(now[0]) and second.endswith(now[1]), (first, second))
+        long = self.rows([cue(10, 13, "I told you a hundred times to fucking leave it\nalone.")], tier="G")[0]["text"]
+        self.assertTrue(all(len(x) <= 48 for x in long.split("\n")), long)
+
+    def test_the_break_goes_with_the_words_beside_it(self):
+        for was, text, want in ((["a b", "c d"], "a b c d", "a b\nc d"), (["a x", "y d"], "a B C d", "a B\nC d"),
+                                (["a b", "x d"], "a b d", "a b\nd"), (["a x", "c d"], "a one two c d", "a one two\nc d"),
+                                (["x", "c d"], "c d", "c d"), (["a", "b"], "a " + "b" * 60, "a " + "b" * 60)):
+            self.assertEqual(tt._broken_as(was, text), want)
+
     def test_what_is_sung_stays(self):
         self.assertEqual(self.said([cue(10, 12, "\u266a Over the hills we go \u266a")]), ["Over the hills we go"])
 

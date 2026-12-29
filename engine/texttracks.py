@@ -21,12 +21,14 @@ NEVER A GATE: no track, or one that cannot be read, is an edition without it and
 
 Read off the headers of 666 films, 2026-12-29. Tracks marked as foreign lines (`_MARK`): 66 of 70 have at
 most 130 lines an hour, the other four 512 and more: they have every line in them (`FOREIGN_PER_HOUR`)."""
+import difflib
 import hashlib
 import json
 import math
 import os
 import re
 
+import captions
 import lexicon as lexicon_mod
 import lineword
 import plan as plan_mod
@@ -152,24 +154,47 @@ def _black(spans):
     return spoken._stretches([{"start_frame": a, "end_frame": b} for a, b in spans or []])
 
 
+def _broken_as(was, text):
+    """PURE. `text`, one line of the film's in the level's words, broken where the film breaks it: `was`, its
+    two rows. As it is where a half would be longer than a row may be."""
+    had, has, k = " ".join(was).split(), text.split(), len(was[0].split())
+    for _op, a, b, x, y in difflib.SequenceMatcher(None, had, has, autojunk=False).get_opcodes():
+        if a <= k <= b:
+            at = x + k - a if b - a == y - x else x if k == a else y
+            rows = [" ".join(has[:at]), " ".join(has[at:])]
+            return "\n".join(rows) if all(0 < len(r) <= captions.SPOKEN_WRAP + 6 for r in rows) else text
+    return text
+
+
 def rows(cues, moments, rate, lx, tier, plan, black, total):
     """PURE. [{"start_frame", "end_frame", "text"}]: one track's lines as an edition at `tier` shows them.
-    `black` is [(lo, hi)] frames that are black, `total` the film's frames."""
-    hush, said = _Hush(moments, rate, lx, tier, plan), []
+    `black` is [(lo, hi)] frames that are black, `total` the film's frames.
+
+    A line of nothing but "Yeah." stays: what is a noise has to be guessed only where the scene it belongs to
+    is hidden. That is on a black screen, where only a scene's sound is taken, and under a mute without a word."""
+    hush, said, broken = _Hush(moments, rate, lx, tier, plan), [], {}
     fps = float(timing.parse_rate(rate))
+    gone = list(black or []) + [(int(m["start_frame"]), int(m["end_frame"])) for m in hush.moments
+                                if isinstance(m, dict) and m.get("category") == "language" and m.get("decision") == "mute"
+                                and isinstance(m.get("vidangel"), dict) and m["vidangel"].get("sound_only")]
     for i, c in enumerate(sorted(cues or [], key=lambda c: (c["start_cs"], c["end_cs"]))):
         a, b = float(c["start_cs"]), float(c["end_cs"])
         lo, hi = timing.seconds_to_frames(a / 100.0, rate), timing.seconds_to_frames(b / 100.0, rate)
         text = re.sub("[\u266a\u266b<>]", " ", str(c.get("text") or ""))
         hidden, unplaced = hush.at(a, b, text)
         muted = []
-        shown = spoken.said(text, hidden, muted) if hi > lo else []
+        noises = not unplaced and not any(lo < y and hi > x for x, y in gone)
+        shown = spoken.said(text, hidden, muted, noises=noises) if hi > lo else []
         if shown:
+            broken["txt%05d" % i] = shown
             said.append({"id": "txt%05d" % i, "start_frame": lo, "end_frame": hi, "text": "\n".join(shown), "muted": muted,
                          "under": unplaced >= spoken.HIDE_UNPLACED})
     worded, _info = lineword.fit(said, moments, rate, tier, heard=True)
     dark, out = _black(black), []
     for r in worded:
+        was = broken.get(r.get("id")) or []
+        if len(was) == 2 and not was[0].startswith("- ") and " ".join(was) != " ".join(r["text"].split()):
+            r["text"] = _broken_as(was, r["text"])
         for lo, hi in _outside(r["start_frame"], r["end_frame"], dark, total, fps):
             out.append({"start_frame": lo, "end_frame": hi, "text": r["text"]})
     out.sort(key=lambda r: (r["start_frame"], r["end_frame"]))
