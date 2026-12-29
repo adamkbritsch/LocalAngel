@@ -60,7 +60,7 @@ import worker
 
 # Bumped when the same lines would be said differently: a kept answer of another revision is not
 # used.
-VOICE_REV = 1
+VOICE_REV = 2
 
 MODEL_DIR = os.path.expanduser("~/discretion/worker/voice")
 FETCH_HINT = "cd ~/discretion/worker/lib && ../.venv/bin/python fetch_voice.py"
@@ -71,6 +71,10 @@ FILM_NAME = "film.s16"
 SCHEMA = 1                      # of the worker's answer (run_voice.SCHEMA)
 RATE = 48000                    # of the lines and of every sample number here
 SAMPLE_RATE = 24000             # of the film as the worker hears it: what the voice model speaks at
+
+# What a row of voices.json is: a line said behind a silent black screen, or a clean word that stands
+# in its mute and fills it (cleanword.py).
+LINE, WORD = "line", "word"
 
 # A sentence that goes on in the next caption is said once through: the caption does not end it
 # and the next is up within this long.
@@ -175,6 +179,13 @@ def utterances(rows, quiet, rate):
                       "said": [round(u["said"][0], 3), round(u["said"][1], 3)],
                       "text": speakable(u["raw"])})
     return lines
+
+
+def word_lines(sentences):
+    """PURE. The clean words of cleanword.sentences as rows like `utterances`': one a mute."""
+    return [{"id": g["id"], "kind": WORD, "captions": [], "start_frame": g["start_frame"],
+             "end_frame": g["end_frame"], "lo": g["lo"], "hi": g["hi"], "text": g["word"], "of": s["of"]}
+            for s in sentences or [] for g in s["gaps"]]
 
 
 def _near_a_mute(a, b, never):
@@ -284,6 +295,8 @@ def settle(lines, answer, size, lx=None):
     for u in lines:
         g = got.get(u["id"]) or {}
         row = dict((k, u[k]) for k in ("id", "captions", "start_frame", "end_frame", "text"))
+        row["kind"] = u.get("kind") or LINE
+        info = g.get("info") or {}
         ok, why = bool(g.get("ok")), str(g.get("why") or "")
         lo, hi, at = u["lo"], u["hi"], None
         if ok:
@@ -291,16 +304,20 @@ def settle(lines, answer, size, lx=None):
                 lo, hi, at = int(g["lo"]), int(g["hi"]), int(g["offset"])
             except (KeyError, TypeError, ValueError):
                 ok, why = False, "it came back without its place"
-        if ok and not (u["lo"] <= lo < hi <= u["hi"]):
+        if ok and not (u["lo"] <= lo < hi <= u["hi"]) or ok and row["kind"] == WORD \
+                and (lo, hi) != (u["lo"], u["hi"]):
             ok, why = False, "it does not fit its time"
         if ok and not (0 <= at and at + hi - lo <= size):
             ok, why = False, "its sound is not all there"
-        if ok and _slip(u["text"], (g.get("info") or {}).get("heard"), lx):
+        if ok and _slip(info.get("said") or u["text"], info.get("heard"), lx):
             ok, why = False, "it could be heard as a word this edition mutes"
         if not ok:
             lo, hi, at, why = u["lo"], u["hi"], None, why or NOTHING
-        out.append(dict(row, lo=lo, hi=hi, offset=at, who=g.get("who"), ok=ok,
-                        why="" if ok else why, take=(g.get("info") or {}) if ok else {}))
+        row.update(lo=lo, hi=hi, offset=at, who=g.get("who"), ok=ok, why="" if ok else why,
+                   take=info if ok else {})
+        if row["kind"] == WORD:                 # and where the whole sentence it stands in is
+            row.update(of=u["of"], around=info.get("around") if ok else None)
+        out.append(row)
     while True:
         unsaid = set(c for r in out if not r["ok"] for c in r["captions"])
         more = [r for r in out if r["ok"] and unsaid & set(r["captions"])]
@@ -313,15 +330,16 @@ def settle(lines, answer, size, lx=None):
 def keepable(lines, old, ident, never):
     """PURE. [(line, its row in `old`)]: the takes of an earlier voices.json that are still the answer.
     The same words from the same moment by the same model, no longer than the room there is now; and
-    a sample that touches no word muted since."""
+    a sample that touches no word muted since. A clean word is learned from its own sentence, so
+    that has to be the same one, mutes and all ("of")."""
     if (old or {}).get("identity") != ident:
         return []
-    had = dict(((r.get("text"), r.get("lo")), r) for r in old.get("lines") or [] if r.get("ok"))
+    had = dict(((r.get("text"), r.get("lo"), r.get("of")), r) for r in old.get("lines") or [] if r.get("ok"))
     out = []
     for u in lines:
-        r = had.get((u["text"], u["lo"]))
+        r = had.get((u["text"], u["lo"], u.get("of")))
         at = ((r or {}).get("take") or {}).get("sample")
-        if at and r["hi"] <= u["hi"] and not _near_a_mute(at[0], at[1], never):
+        if at and r["hi"] <= u["hi"] and (u.get("of") or not _near_a_mute(at[0], at[1], never)):
             out.append((u, r))
     return out
 
@@ -333,24 +351,39 @@ def printed(rows, lines):
 
 
 def summary(lines):
-    """PURE. {"of", "spoken", "left": {why: count}, "voices"}."""
-    left = {}
-    for r in lines:
-        if not r["ok"]:
-            left[r["why"]] = left.get(r["why"], 0) + 1
-    return {"of": len(lines), "spoken": sum(1 for r in lines if r["ok"]), "left": left,
-            "voices": len(set(r["who"] for r in lines if r["ok"]))}
+    """PURE. {"of", "spoken", "left": {why: count}, "voices"} of the lines, and the first three of
+    the clean words in "words"."""
+    def count(rows):
+        left = {}
+        for r in rows:
+            if not r["ok"]:
+                left[r["why"]] = left.get(r["why"], 0) + 1
+        return {"of": len(rows), "spoken": sum(1 for r in rows if r["ok"]), "left": left}
+    mine = [r for r in lines if r["kind"] != WORD]
+    return dict(count(mine), voices=len(set(r["who"] for r in mine if r["ok"])),
+                words=count([r for r in lines if r["kind"] == WORD]))
+
+
+def _left(info, rest):
+    left = info["of"] - info["spoken"]
+    return "; %d %s (%s)" % (left, rest, "; ".join(
+        "%d %s" % (n, w) for w, n in sorted(info["left"].items()))) if left else ""
 
 
 def line(info):
     """PURE. The report's line."""
-    if info.get("why"):
-        return "%d line(s) behind silent black screens are captions: %s" % (info["of"], info["why"])
-    left = info["of"] - info["spoken"]
-    return "%d of %d line(s) behind silent black screens are said in %d generated voice(s)%s" % (
-        info["spoken"], info["of"], info["voices"],
-        "; %d kept as a caption (%s)" % (left, "; ".join(
-            "%d %s" % (n, w) for w, n in sorted(info["left"].items()))) if left else "")
+    words, out = info.get("words") or {"of": 0}, []
+    if info["of"] and info.get("why"):
+        out.append("%d line(s) behind silent black screens are captions: %s" % (info["of"], info["why"]))
+    elif info["of"]:
+        out.append("%d of %d line(s) behind silent black screens are said in %d generated voice(s)%s" % (
+            info["spoken"], info["of"], info["voices"], _left(info, "kept as a caption")))
+    if words["of"] and info.get("why"):
+        out.append("%d muted word(s) are left to the background: %s" % (words["of"], info["why"]))
+    elif words["of"]:
+        out.append("%d of %d muted word(s) have a clean one in the same voice%s" % (
+            words["spoken"], words["of"], _left(words, "left to the background")))
+    return ". ".join(out)
 
 
 # --- making them --------------------------------------------------------------------------
@@ -404,25 +437,29 @@ def _start_with(takes, was, key, sound, said):
 
 
 def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, words, track, out_dir,
-           avoid=None, level=None, abort=None, on_progress=None, model_dir=None, ffmpeg=None):
-    """(rec, info). Have the captions `rows` said, and leave voices.f32 and voices.json in
+           avoid=None, level=None, abort=None, on_progress=None, model_dir=None, ffmpeg=None,
+           sentences=None):
+    """(rec, info). Have the captions `rows` said, and the clean words of `sentences`
+    (cleanword.sentences) in their mutes, and leave voices.f32 and voices.json in
     <out_dir>/voice/<level>. `rec` is voices.json with "sound" and "path" (the two files), or None when the
     captions stay as they are; `info` is `summary`'s with "why" (what stood in the way, "") and
     "kept" (an earlier run of this edition had made them). `word_spans` are the seconds muted for a
     word, `avoid` the seconds of the scenes that are filtered: no sample is taken there while there
     is another. Never raises; a cancel is info["why"] == cancel.REASON."""
     model_dir = model_dir or MODEL_DIR
-    lines = utterances(rows, quiet, rate)
-    info = {"of": len(lines), "spoken": 0, "left": {}, "voices": 0, "why": "", "kept": False}
-    if not lines:
+    lines, sentences = utterances(rows, quiet, rate), list(sentences or [])
+    info = {"of": len(lines), "spoken": 0, "left": {}, "voices": 0, "why": "", "kept": False,
+            "words": {"of": sum(len(s["gaps"]) for s in sentences), "spoken": 0, "left": {}}}
+    if not lines and not sentences:
         return None, info
     ok, why = model_ready(model_dir)
     if not ok:
         return None, dict(info, why=why)
     work = os.path.join(out_dir, DIR_NAME, level or "")
     never = [[round(float(a), 3), round(float(b), 3)] for a, b in word_spans or [] if b > a]
-    asked = {"lines": lines, "talk": talk(cues, words, track, never), "never": never,
+    asked = {"lines": lines, "sentences": sentences, "talk": talk(cues, words, track, never), "never": never,
              "avoid": [[round(float(a), 3), round(float(b), 3)] for a, b in avoid or [] if b > a]}
+    lines = lines + word_lines(sentences)
     ident = identity(model_dir)
     key = hashlib.sha256(json.dumps([ident, listener(), asked], sort_keys=True).encode("utf-8")
                          ).hexdigest()[:24]

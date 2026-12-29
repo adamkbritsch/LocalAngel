@@ -1041,6 +1041,36 @@ important point, immediately behind censorship".
 - **The weights are out of git** (`worker/voice/`, pinned by `MODEL.json`, 1.4 GB):
   `worker/lib/fetch_voice.py`, run with the worker's Python where films are rendered.
 
+### A clean word in every mute (engine/cleanword.py, worker/lib/gapword.py)
+
+User, 2026-12-28, of a trial in which a word in the speaker's own voice stood where the swear word was:
+"I want every mute covered with an audio thing". Whether the picture shows or not.
+
+- **Which word**: `muteword.cover`'s, so `lineword.py`'s at every level (at G the silly ones). **In what**:
+  `cleanword.sentences` gives the worker the line the word stands in, with the lines beside it where one
+  alone is too little of a voice, never across a mute nothing is said in. It is what `pass2.sentences_for`
+  asks for, and the answers are rows of `voices.json` with `"kind": "word"`, a mute each.
+- **In whose voice**: the model (`f5.Speaker.fill`) is given the sentence with the mute empty and its text,
+  and says what is missing, so nobody has to know who speaks. MEASURED on Drive at G: a new word is as like
+  its sentence (.31) as an equally short piece of that sentence itself is (.35), and .07 like the
+  others. Of the takes that say their word the likest is kept (`_likest`); it ranks and never refuses.
+- **Nothing from a mute reaches a model** (user, standing): the worker blanks every mute to the sample
+  itself (`run_voice._Film`), since ffmpeg switches one on in steps of 5 ms.
+- **A mute is longer than its word** and takes a bit of its neighbours. `gapword.parts` lays what is
+  still heard beside the line, and what is in neither side of the mute is said in it with the clean word.
+  Beside a mute the LINE is believed and not the listener, who makes up the other half of a cut word
+  ("Granted" for "grand"); the model, told a wrong word or not told a missing one, says that.
+- **Proven like a line**: whisper hears the whole sentence with the word in its place, and in the mute there
+  must be exactly what was to be said. Refused for a word beside it, the mute is heard ALONE and has to be
+  right by itself (`gapword.alone`): subtitles leave out what the film says next to it.
+- **What counts as the same word** is `spelling.py`, for lines and words: a name spelled another way and what
+  nobody can tell apart by ear ("to", "too"). NEVER one vowel: "what" was taken for "that", and "where"
+  is one vowel from a word that is muted.
+- **Listening is what it costs** (whisper is three quarters of the time), so one take is made and heard
+  before two more, then three of the word with only as much beside it as there is time to say.
+- A mute no word can be made for keeps the film's background (soundfill), with the reason in the report:
+  nobody heard near it, too short, or no take that says it.
+
 ## Reading subtitles stored as pictures (worker/lib/run_ocr.py)
 
 Blu-ray subtitles are pictures (PGS). `engine/pgs.py` writes each one as a PNG and the worker

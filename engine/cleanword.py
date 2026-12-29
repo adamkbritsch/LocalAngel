@@ -1,0 +1,127 @@
+"""Which sentence each muted word is said again in, for the voice worker (worker/lib/gapword.py).
+
+User-dictated 2026-12-28: "I want every mute covered with an audio thing", of a trial in which a
+clean word in the speaker's own voice stood where the swear word was. muteword.cover says what the
+clean word is and in which line; this says how much of the film round it is listened to: its whole
+line, with every other muted word of it, and the lines beside it where one alone is too little of a
+voice to learn (SPEECH_S), or the next line with a muted word where those are too little too. Never
+across a mute that nothing is said in: that is silence in the only sound the worker has.
+
+ONLY WHAT A WORD CAN COVER. A mute muteword calls wide is said again as a whole line, which is
+another way of making it."""
+import hashlib
+import json
+from fractions import Fraction
+
+import spoken
+
+RATE = 48000
+PAD_S = 0.25                    # a subtitle comes up a little after its first word, now and then
+ALONE_S = 4.0                   # either side of a word whose line nobody has
+SPEECH_S = 4.0                  # of the film round a word, at least, where there is so much
+NEAR_S = 1.2                    # a line this close is the same talk
+LONGEST_S = 12.0
+TOUCH_S = 0.005                 # times are rounded on their way here
+
+
+def _seconds(frame, rate):
+    return float(Fraction(int(frame)) / Fraction(rate))
+
+
+def _lines(cues, words, spans):
+    """[(a, b, text)] in seconds: what the film says, by the track that says the most in `spans`."""
+    track = spoken.pick_track(cues, [(100 * (a - NEAR_S), 100 * (b + NEAR_S)) for a, b in spans])
+    rows = [c for c in cues or [] if isinstance(c, dict) and c.get("track") == track] \
+        if track is not None else spoken.from_words(words)
+    out = []
+    for c in rows:
+        try:
+            a, b = float(c["start_cs"]) / 100.0, float(c["end_cs"]) / 100.0
+        except (KeyError, TypeError, ValueError):
+            continue
+        text = " ".join(" ".join(spoken.said(c.get("text"))).split())
+        if b > a and text:
+            out.append((a, b, text))
+    return sorted(out)
+
+
+def _room(lo, hi, never):
+    """The longest single mute inside [lo, hi) seconds: a row of two mutes a frame apart has the
+    film's own sound between them."""
+    inside = [(max(lo, a), min(hi, b)) for a, b in never if a < hi and b > lo]
+    return max(inside, key=lambda s: s[1] - s[0]) if inside else (lo, hi)
+
+
+def _grown(g, film, never):
+    """What is listened to round the mutes of one group: ([(a, b, text)] said there, a, b, the seconds
+    of it that are not muted)."""
+    mine = [t["at"] for t in g["of"]]
+    first, last = min(a for a, _b in mine), max(b for _a, b in mine)
+    others = [s for s in never if not any(s[0] < b and s[1] > a for a, b in mine)]
+    low = max([0.0] + [q for _p, q in others if q <= first])
+    high = min([float("inf")] + [p for p, _q in others if p >= last])
+    a, b = g["a"], g["b"]
+    said = sorted(set(s for t in g["of"] for s in t["said"]))
+    if not said:
+        a, b = first - ALONE_S, last + ALONE_S
+    beside = [c for c in film if said and low <= c[0] and c[1] <= high]
+    while said and b - a - sum(q - p for p, q in mine) < SPEECH_S:
+        more = [c for c in beside if (c[1] <= a + .05 and a - c[1] <= NEAR_S and b - c[0] <= LONGEST_S)
+                or (c[0] >= b - .05 and c[0] - b <= NEAR_S and c[1] - a <= LONGEST_S)]
+        if not more:
+            break
+        c = min(more, key=lambda c: max(a - c[1], c[0] - b))
+        said, a, b = sorted(said + [c]), min(a, c[0]), max(b, c[1])
+    return (said, round(max(low, a - PAD_S), 3), round(min(high, b + PAD_S), 3),
+            b - a - sum(q - p for p, q in mine))
+
+
+def sentences(rows, cues, words, rate, never):
+    """PURE. [{"id", "a", "b", "line", "of", "gaps": [{"id", "lo", "hi", "word", "start_frame",
+    "end_frame"}]}]. `rows` are muteword.cover's, `never` the seconds of every mute. `a`..`b` is what
+    is listened to, `line` what is said there in this edition's words ("" when nobody knows), `lo`..
+    `hi` the mute in samples. `of` names the question: the same one has the same answer."""
+    todo = []
+    for r in rows or []:
+        if not r.get("word") or r.get("wide"):
+            continue
+        a, b = _seconds(r["start_frame"], rate), _seconds(r["end_frame"], rate)
+        said = [(_seconds(l["start_frame"], rate), _seconds(l["end_frame"], rate),
+                 " ".join(l["text"].split())) for l in r.get("lines") or []]
+        todo.append({"row": r, "at": _room(a, b, never), "said": said,
+                     "a": min([a] + [s[0] for s in said]), "b": max([b] + [s[1] for s in said])})
+    todo.sort(key=lambda t: t["at"])
+    film = _lines(cues, words, [t["at"] for t in todo]) if todo else []
+
+    groups = []
+    for t in todo:
+        g = groups[-1] if groups else None
+        if g and t["a"] < g["b"] and max(g["b"], t["b"]) - g["a"] <= LONGEST_S:
+            g["b"] = max(g["b"], t["b"])
+            g["of"].append(t)
+        else:
+            groups.append({"a": t["a"], "b": t["b"], "of": [t]})
+    grown = [_grown(g, film, never) for g in groups]
+    n = 0
+    while n + 1 < len(groups):
+        g, h = groups[n], groups[n + 1]
+        between = (max(t["at"][1] for t in g["of"]), min(t["at"][0] for t in h["of"]))
+        if min(grown[n][3], grown[n + 1][3]) < SPEECH_S and all(t["said"] for t in g["of"] + h["of"]) \
+                and h["a"] - g["b"] <= NEAR_S and max(g["b"], h["b"]) - g["a"] <= LONGEST_S \
+                and not any(p < between[1] - TOUCH_S and q > between[0] + TOUCH_S for p, q in never):
+            groups[n:n + 2] = [{"a": g["a"], "b": max(g["b"], h["b"]), "of": g["of"] + h["of"]}]
+            grown[n:n + 2] = [_grown(groups[n], film, never)]
+        else:
+            n += 1
+    out = []
+    for n, (g, (said, a, b, _speech)) in enumerate(zip(groups, grown)):
+        s = {"a": a, "b": b, "line": " ".join(t for _a, _b, t in said), "gaps": []}
+        for k, t in enumerate(g["of"]):
+            s["gaps"].append({"id": "w%04d.%d" % (n + 1, k + 1), "word": t["row"]["word"],
+                              "lo": int(round(t["at"][0] * RATE)), "hi": int(round(t["at"][1] * RATE)),
+                              "start_frame": t["row"]["start_frame"], "end_frame": t["row"]["end_frame"]})
+        s["of"] = hashlib.sha256(json.dumps([s["a"], s["b"], s["line"], [
+            [p["lo"], p["hi"], p["word"]] for p in s["gaps"]]]).encode("utf-8")).hexdigest()[:16]
+        s["id"] = "w%04d" % (n + 1)
+        out.append(s)
+    return out

@@ -42,9 +42,40 @@ class StepTests(unittest.TestCase):
         self.assertEqual(k["avoid"], [(10.0, 20.0), (40.0, 50.0)])
         self.assertEqual(k["level"], "PG")
 
+    def test_every_muted_word_is_asked_for_with_its_sentence(self):
+        """User, 2026-12-28: "I want every mute covered with an audio thing"."""
+        cues = [{"track": "s1", "start_cs": 2300, "end_cs": 2700, "text": "Give me the damn thing, will you?"}]
+        with mock.patch.object(pass2.spoken, "load", return_value=(cues, [], "")), \
+                mock.patch.object(pass2.voices, "ensure", return_value=("rec", {"of": 0})) as ensure:
+            pass2.voices_for(self.SM, [], {}, self.TRACKS, self.RATE, "/f.mkv", 0, [{}], "/scan", "/out")
+            (s,), = [ensure.call_args[1]["sentences"]]
+            pass2.voices_for(self.SM, self.HEARD, {}, self.TRACKS, self.RATE, "/f.mkv", 0, [{}], "/scan", "/out",
+                             words=False)
+        self.assertEqual([(g["lo"], g["hi"]) for g in s["gaps"]], [(1200000, 1224000)])
+        self.assertIn(s["gaps"][0]["word"], s["line"])
+        self.assertNotIn("damn", s["line"])
+        self.assertEqual(ensure.call_args[1]["sentences"], [])
+
+    def test_a_word_behind_a_silent_black_screen_is_its_lines(self):
+        """Its line is said again there, all of it."""
+        sm = dict(self.SM, moments=self.SM["moments"][:2] + [
+            {"id": "w2", "category": "language", "text": "damn", "decision": "mute", "start_frame": 300, "end_frame": 312}])
+        cues = [{"track": "s1", "start_cs": 1200, "end_cs": 1400, "text": "Give me the damn thing."}]
+        with mock.patch.object(pass2.spoken, "load", return_value=(cues, [], "")), \
+                mock.patch.object(pass2.voices, "ensure", return_value=("rec", {"of": 0})) as ensure:
+            pass2.voices_for(sm, self.HEARD, {}, self.TRACKS, self.RATE, "/f.mkv", 0, [{}], "/scan", "/out")
+        self.assertEqual(ensure.call_args[1]["sentences"], [])
+
+    def test_words_that_cannot_be_read_do_not_cost_the_lines(self):
+        with mock.patch.object(pass2.spoken, "load", return_value=([], [], "")), \
+                mock.patch.object(pass2.muteword, "cover", side_effect=RuntimeError("boom")), \
+                mock.patch.object(pass2.voices, "ensure", return_value=("rec", {"of": 2})) as ensure:
+            pass2.voices_for(self.SM, self.HEARD, {}, self.TRACKS, self.RATE, "/f.mkv", 0, [{}], "/scan", "/out")
+        self.assertEqual(ensure.call_args[1]["sentences"], [])
+
     def test_no_line_is_no_question(self):
         with mock.patch.object(pass2.voices, "ensure") as ensure:
-            rec, info = pass2.voices_for(self.SM, [], {}, self.TRACKS, self.RATE, "/f.mkv", 0, [{}],
+            rec, info = pass2.voices_for(dict(self.SM, moments=self.SM["moments"][:2]), [], {}, self.TRACKS, self.RATE, "/f.mkv", 0, [{}],
                                          "/scan", "/out")
         self.assertEqual((rec, info["of"]), (None, 0))
         ensure.assert_not_called()
@@ -67,7 +98,8 @@ class StepTests(unittest.TestCase):
 
     def test_where_a_made_voice_speaks_for_the_reason_line(self):
         rec = {"lines": [{"ok": True, "lo": 480000, "hi": 520000},
-                         {"ok": False, "lo": 600000, "hi": 640000}]}
+                         {"ok": False, "lo": 600000, "hi": 640000},
+                         {"ok": True, "kind": "word", "lo": 700000, "hi": 720000}]}   # it is heard there anyway
         self.assertEqual(pass2.voiced_frames(rec, self.RATE), [(240, 260)])
         self.assertEqual(pass2.voiced_frames(None, self.RATE), [])
 
@@ -76,11 +108,12 @@ class StepTests(unittest.TestCase):
         self.assertEqual(pass2.render_digest(self.SM, "m/w/f", "fill/r3", None), old)
         self.assertNotEqual(pass2.render_digest(self.SM, "m/w/f", "fill/r3", "voice/r1"), old)
 
-    def test_only_a_film_with_a_silent_scene_is_made_with_voices(self):
+    def test_only_a_film_with_something_muted_is_made_with_voices(self):
         """So that an edition nothing is said in anew is not made again for the voices' sake."""
         with mock.patch.object(pass2.voices, "model_ready", return_value=(True, "")):
             self.assertEqual(pass2.voicing(self.SM), pass2.voices.identity())
-            self.assertIsNone(pass2.voicing({"tier": "PG", "moments": self.SM["moments"][1:]}))
+            self.assertIsNone(pass2.voicing({"tier": "PG", "moments": self.SM["moments"][1:2]}))
+            self.assertEqual(pass2.voicing({"tier": "PG", "moments": self.SM["moments"][2:]}), pass2.voices.identity())
         with mock.patch.object(pass2.voices, "model_ready", return_value=(False, "absent")):
             self.assertIsNone(pass2.voicing(self.SM))
 

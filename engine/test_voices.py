@@ -178,6 +178,20 @@ def answer(us, bad=(), offset=0):
     return {"lines": out}
 
 
+SENTENCE = {"id": "w0001", "a": 9.8, "b": 14.2, "line": "Put out the flipping light and the golly lamp.",
+            "of": "abc", "gaps": [
+                {"id": "w0001.1", "lo": 576000, "hi": 600000, "word": "flipping", "start_frame": 288, "end_frame": 300},
+                {"id": "w0001.2", "lo": 648000, "hi": 672000, "word": "golly", "start_frame": 324, "end_frame": 336}]}
+
+
+def spoken_words(gaps=SENTENCE["gaps"], heard=None, **k):
+    """What the worker answers for the words (run_voice._gaps)."""
+    return {"lines": [dict({"id": g["id"], "ok": True, "why": "", "who": None, "lo": g["lo"], "hi": g["hi"],
+                            "offset": 24000 * i, "info": {"heard": heard or g["word"], "said": g["word"], "seed": 1,
+                                                          "sample": [9.8, 14.2], "around": [470000, 681000]}}, **k)
+                      for i, g in enumerate(gaps)]}
+
+
 class RecordTests(unittest.TestCase):
     def setUp(self):
         self.rows = [row(1, 0, 48, "- You'd do that?\n- I would."), row(2, 96, 144, "Good."),
@@ -379,6 +393,46 @@ class EnsureTests(unittest.TestCase):
         self.ensure(spans=((5.0, 6.0), (60.0, 60.4), (90.0, 91.0)))
         self.assertEqual(self.began[-1], [])
 
+    def words(self, sentence=SENTENCE, **k):
+        """ensure for a film with nothing to say but a sentence's words."""
+        real = self.work.side_effect
+
+        def work(spec_path, out, **kk):
+            with open(spec_path) as f:
+                self.asked.append(json.load(f))
+            with open(out) as f:
+                doc = json.load(f)
+            had = set(l["id"] for l in doc["lines"])
+            self.began.append(sorted(had))
+            new = [g for g in sentence["gaps"] if g["id"] not in had]
+            with open(self.asked[-1]["sound"], "ab") as f:
+                for i, l in enumerate(spoken_words(new)["lines"]):
+                    self.made[0] += 1
+                    doc["lines"].append(dict(l, offset=24000 * (len(had) + i)))
+                    f.write(np.full(24000, self.made[0], dtype="<f4").tobytes())
+            with open(out, "w") as f:
+                json.dump(doc, f)
+            return True, out
+        self.work.side_effect = work
+        try:
+            return self.ensure(rows=[], sentences=[sentence], spans=((12.0, 12.5), (13.5, 14.0)), **k)
+        finally:
+            self.work.side_effect = real
+
+    def test_a_film_with_nothing_but_words_to_say_says_them(self):
+        rec, info = self.words()
+        self.assertEqual((info["of"], info["words"]["spoken"]), (0, 2))
+        self.assertEqual(self.asked[-1]["sentences"], [SENTENCE])
+        self.assertEqual([(l["kind"], l["frames"]) for l in rec["lines"]], [("word", [288, 300]), ("word", [324, 336])])
+
+    def test_a_word_is_kept_while_its_sentence_is_the_same(self):
+        """Its sentence lies round a mute, its own: that is no reason to make it again."""
+        first = self._sounds(self.words()[0])
+        rec, _info = self.words(level=None, avoid=[(500.0, 510.0)])          # another question
+        self.assertEqual((self.began[-1], self._sounds(rec)), (["w0001.1", "w0001.2"], first))
+        self.words(dict(SENTENCE, of="abd"))
+        self.assertEqual(self.began[-1], [])
+
     def test_a_stop_in_the_middle_goes_on_from_there(self):
         real = self.work.side_effect
 
@@ -469,6 +523,49 @@ class EnsureTests(unittest.TestCase):
             return (False, voices.procs.GAVE_WAY) if turns[0] == 1 else real(*a, **k)
         self.work.side_effect = once
         self.assertEqual(self.ensure()[1]["spoken"], 2)
+
+
+class WordRowTests(unittest.TestCase):
+    """A clean word in its mute (user, 2026-12-28: "I want every mute covered with an audio thing")."""
+
+    def settled(self, got=None, size=48000):
+        return voices.settle(voices.word_lines([SENTENCE]), got or spoken_words(), size, lexicon.Lexicon())
+
+    def test_a_word_is_a_line_of_its_own_kind_with_the_place_of_its_sentence(self):
+        one, two = self.settled()
+        self.assertEqual((one["kind"], one["ok"], one["text"], one["captions"]), ("word", True, "flipping", []))
+        self.assertEqual((one["lo"], one["hi"], one["around"]), (576000, 600000, [470000, 681000]))
+        self.assertEqual(two["offset"], 24000)
+
+    def test_a_line_is_of_the_other_kind(self):
+        us = said([row(1, 0, 48, "Good.")])
+        self.assertEqual([l["kind"] for l in voices.settle(us, answer(us), 10 ** 6)], ["line"])
+
+    def test_a_word_that_does_not_fill_its_mute_or_is_heard_as_another_is_not_said(self):
+        for bad in (spoken_words(hi=599000), spoken_words(lo=576001), spoken_words(heard="fucking")):
+            self.assertFalse(self.settled(bad)[0]["ok"])
+
+    def test_what_the_mute_took_of_the_sentence_may_be_heard_with_it(self):
+        got = spoken_words(heard="the flipping")
+        got["lines"][0]["info"]["said"] = "the flipping"
+        self.assertTrue(self.settled(got)[0]["ok"])
+
+    def test_words_are_counted_by_themselves(self):
+        got = spoken_words()
+        got["lines"][1].update(ok=False, why="no words are heard in it")
+        info = voices.summary(self.settled(got))
+        self.assertEqual((info["of"], info["spoken"], info["left"]), (0, 0, {}))
+        self.assertEqual(info["words"], {"of": 2, "spoken": 1, "left": {"no words are heard in it": 1}})
+
+    def test_the_line_in_the_report(self):
+        words = {"of": 3, "spoken": 2, "left": {"no words are heard in it": 1}}
+        self.assertEqual(voices.line({"of": 0, "spoken": 0, "left": {}, "voices": 0, "words": words}),
+                         "2 of 3 muted word(s) have a clean one in the same voice; 1 left to the background "
+                         "(1 no words are heard in it)")
+        both = voices.line({"of": 1, "spoken": 1, "left": {}, "voices": 1, "words": words})
+        self.assertIn("1 of 1 line(s)", both)
+        self.assertIn("2 of 3 muted word(s)", both)
+        self.assertIn("no model", voices.line({"of": 0, "spoken": 0, "why": "no model", "words": dict(words, spoken=0)}))
 
 
 class WorkerSeamTests(unittest.TestCase):

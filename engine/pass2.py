@@ -45,6 +45,7 @@ import batch
 import cancel
 import captions
 import channels
+import cleanword
 import cutlist
 import describe
 import dialogue
@@ -54,6 +55,7 @@ import lexicon
 import lineword
 import maskqc
 import muteqc
+import muteword
 import probe
 import procs
 import progress
@@ -1222,11 +1224,12 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # the picture is made, because a line that is said is not printed: what could not be said well
     # enough stays a caption. Never a gate.
     said_rec, voice_info = voices_for(sm, heard, heard_info, track_list, rate, source, _aidx,
-                                      _astreams, os.path.dirname(proxy or ""), out_dir, abort)
+                                      _astreams, os.path.dirname(proxy or ""), out_dir, abort,
+                                      words=not is_cut)
     if cancel.stopped(abort) or voice_info.get("why") == cancel.REASON:
         return None, {"error": cancel.REASON, "cancelled": True}
     report["voices"] = voice_info
-    if voice_info["of"]:
+    if voice_info["of"] or (voice_info.get("words") or {}).get("of"):
         _say("voices: " + voices.line(voice_info))
     if said_rec:
         heard = voices.printed(heard, said_rec["lines"])
@@ -1830,29 +1833,47 @@ def voicing(sm):
     model and the revision) where it has a scene with its sound off and the model is on this
     machine, else None: they are printed. One of the things an edition depends on
     (render_digest)."""
-    return voices.identity() if silent_frames(sm) and voices.model_ready()[0] else None
+    return voices.identity() if (silent_frames(sm) or word_mutes(sm)) and voices.model_ready()[0] else None
 
 
 def voices_for(sm, heard, heard_info, track_list, rate, source, aidx, astreams, scan_dir, out_dir,
-               abort=None):
-    """(rec, info): voices.ensure for the lines `heard` (spoken_for's, worded for the level).
+               abort=None, words=True):
+    """(rec, info): voices.ensure for the lines `heard` (spoken_for's, worded for the level) and,
+    with `words`, for a clean word in every mute (sentences_for).
     `rec` is what is said and where, for the sound step, or None: then every line stays a caption
     and info["why"] says why. Never raises."""
     none = {"of": len(heard or []), "spoken": 0, "left": {}, "voices": 0, "why": ""}
-    if not heard:
+    muted = words and word_mutes(sm)
+    if not heard and not muted:
         return None, none
     if aidx is None or aidx >= len(astreams or []):
         return None, dict(none, why="the film has no sound to learn a voice from")
     try:
-        cues, words, _why = spoken.load(scan_dir)
+        cues, transcript, _why = spoken.load(scan_dir)
         progress.note(SAYING)
         return voices.ensure(
             heard, spoken.where_silent(track_list, silent_frames(sm)), rate, source, aidx,
-            astreams[aidx], mute_spans(word_mutes(sm), rate), cues, words, heard_info.get("track"), out_dir,
+            astreams[aidx], mute_spans(word_mutes(sm), rate), cues, transcript, heard_info.get("track"), out_dir,
             avoid=mute_spans(approved_visual(sm), rate), level=sm.get("tier"), abort=abort,
-            on_progress=lambda n, total: progress.note("%s (%d of %d)" % (SAYING, n, total)))
+            on_progress=lambda n, total: progress.note("%s (%d of %d)" % (SAYING, n, total)),
+            sentences=sentences_for(sm, track_list, rate, cues, transcript) if muted else [])
     except Exception as e:  # noqa: BLE001 - a voice must never be what fails a render
         return None, dict(none, why="the voices could not be made: %s" % e)
+
+
+def sentences_for(sm, track_list, rate, cues, transcript):
+    """The sentences a clean word is said in for every muted word (user, 2026-12-28: "I want every
+    mute covered with an audio thing"; muteword.py says which word, cleanword.py in what). A mute
+    behind a silent black screen is not one: its whole line is said there. [] when that cannot be
+    told, and the lines are said without them."""
+    try:
+        quiet = [(q["start_frame"], q["end_frame"]) for q in spoken.where_silent(track_list, silent_frames(sm))]
+        rows, _info = muteword.cover(sm.get("moments"), cues, transcript, rate, lexicon.load(voices.LEXICON)[0],
+                                     sm.get("tier") or "PG", quiet)
+        return cleanword.sentences(rows, cues, transcript, rate, mute_spans(word_mutes(sm), rate))
+    except Exception as e:  # noqa: BLE001 - a word must never be what fails a render
+        print("[pass2] no clean words for the mutes: %s" % e, flush=True)
+        return []
 
 
 def voiced_frames(rec, rate):
@@ -1860,7 +1881,7 @@ def voiced_frames(rec, rate):
     `voiced`)."""
     fps = captions._fps(rate)
     return [(int(l["lo"] * fps / voices.RATE), int(math.ceil(l["hi"] * fps / voices.RATE)))
-            for l in soundfill.spoken_lines(rec)]
+            for l in soundfill.spoken_lines(rec) if l.get("kind") != voices.WORD]
 
 
 def read_not_heard(sm, heard):

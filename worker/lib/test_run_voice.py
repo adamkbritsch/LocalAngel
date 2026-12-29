@@ -17,11 +17,18 @@ FILM, OUT = rv.FILM_RATE, rv.RATE
 class WordTests(unittest.TestCase):
     RIGHT = (("Fabienne?", "Fabian?"), ("a pot belly", "a potbelly."), ("Is it?", "Is it?"),
              ("It is very...", "It is very."), ("I'd wear it.", "I\u2019d wear it"),
-             ("You came at 6?", "You came at six?"), ("Okay.", "OK."))
+             ("You came at 6?", "You came at six?"), ("Okay.", "OK."), ("I'm goin' to it.", "I'm going, too, it."),
+             ("You got to go", "You gotta go."), ("Get 'em out.", "Get them out"), ("It's your turn.", "It's you're turn."))
     WRONG = (("Is it?", "Had some. Is it?"), ("I would punch you in it.", "I would punch."),
              ("I can go.", "I can't go."), ("We are in danger.", "We are in danger. Wait."),
              ("Pot bellies.", "Put bills."), ("Go on.", "Gone in."),
-             ("Yes, I did.", ""), ("No.", "Thank you."), ("Yes.", "Yeah, yes."))
+             ("Yes, I did.", ""), ("No.", "Thank you."), ("Yes.", "Yeah, yes."),
+             # user, 2026-12-28: it "should still stick to the plot"
+             ("Don't listen.", "Don't listened."), ("But you first.", "But you're first."),
+             # a vowel makes another word, and now and then the very one it stands for
+             ("What the fudge", "That the fudge"), ("Where is she?", "Whore is she?"), ("Give it up.", "Gave it up."),
+             ("I was botching it.", "I was bitching it."), ("She is wearing it.", "She is whoring it."),
+             ("I want it.", "I won't it."), ("It's your one.", "Is your one."), ("I'm going to it.", "I'm going it."))
 
     def test_the_same_words_however_they_are_spelled(self):
         for line, heard in self.RIGHT:

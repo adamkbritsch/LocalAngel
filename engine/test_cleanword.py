@@ -1,0 +1,107 @@
+"""Which sentence each muted word is said again in (cleanword.py; user, 2026-12-28: "I want every
+mute covered with an audio thing")."""
+import unittest
+from fractions import Fraction
+
+import cleanword
+
+RATE = Fraction(24, 1)
+
+
+def mute(a, b, word, line=None, wide=False, name="sub0001"):
+    """A row of muteword.cover: seconds, the clean word, and the line it stands in."""
+    lines = [] if line is None else [{"id": name, "start_frame": int(line[0] * 24), "end_frame": int(line[1] * 24),
+                                      "text": line[2]}]
+    return {"ids": ["m1"], "start_frame": int(a * 24), "end_frame": int(b * 24), "word": word, "wide": wide,
+            "lines": lines, "from": "subtitles", "why": ""}
+
+
+def cue(a, b, text, track="s1"):
+    return {"start_cs": a * 100.0, "end_cs": b * 100.0, "text": text, "track": track}
+
+
+LINE = (10, 14, "Put out the flipping\ncigarette. I'm eating.")
+
+
+class SentenceTests(unittest.TestCase):
+    def made(self, rows, cues=(), words=(), never=None):
+        if never is None:
+            never = [[r["start_frame"] / 24.0, r["end_frame"] / 24.0] for r in rows]
+        return cleanword.sentences(rows, list(cues), list(words), RATE, never)
+
+    def test_a_word_is_said_in_its_line(self):
+        s, = self.made([mute(12, 13, "flipping", LINE)])
+        self.assertEqual(s["line"], "Put out the flipping cigarette. I'm eating.")
+        self.assertTrue(9.5 <= s["a"] < 10 and 14 < s["b"] <= 14.5)
+        g, = s["gaps"]
+        self.assertEqual((g["lo"], g["hi"], g["word"]), (12 * 48000, 13 * 48000, "flipping"))
+        self.assertEqual((g["start_frame"], g["end_frame"]), (288, 312))
+
+    def test_two_words_of_one_line_are_said_together(self):
+        s, = self.made([mute(11, 11.5, "fudging", (10, 14, "a fudging piece of shrimp")),
+                        mute(13, 13.5, "shrimp", (10, 14, "a fudging piece of shrimp"))])
+        self.assertEqual([g["word"] for g in s["gaps"]], ["fudging", "shrimp"])
+        self.assertEqual(s["line"], "a fudging piece of shrimp")
+        self.assertEqual(len(set(g["id"] for g in s["gaps"])), 2)
+
+    def test_a_short_line_is_heard_with_its_neighbours(self):
+        """"Oh, fudge." alone is too little of a voice."""
+        s, = self.made([mute(10.5, 11.5, "fudge", (10, 11.6, "Oh, fudge."))],
+                       cues=[cue(4, 6, "Far away."), cue(8, 9.8, "Come on.\nLet's go."), cue(10, 11.6, "Oh, ****."),
+                             cue(12, 14, "No. No."), cue(8, 9, "Other", "s9")])
+        self.assertEqual(s["line"], "Come on. Let's go. Oh, fudge. No. No.")
+        self.assertTrue(s["a"] < 8 and s["b"] > 14 and s["a"] > 6)
+
+    def test_a_short_line_beside_another_mute_is_said_with_that_ones_line(self):
+        """"Shut the fudge up, you flipping monkey": each alone had too little voice beside it
+        (Drive, 1:15:48)."""
+        a = mute(12, 13, "fudge", (10, 13.4, "Shut the fudge up,"))
+        b = mute(14, 15, "flipping", (13.5, 15.6, "you flipping monkey."), name="sub0002")
+        s, = self.made([a, b])
+        self.assertEqual((s["line"], len(s["gaps"])), ("Shut the fudge up, you flipping monkey.", 2))
+        s, = self.made([a, b], never=[[11.9996, 13.0004], [13.9996, 15.0004]])      # rounded elsewhere
+        self.assertEqual(len(s["gaps"]), 2)
+        far = mute(24, 25, "flipping", (23.5, 25.6, "you flipping monkey."), name="sub0002")
+        self.assertEqual(len(self.made([a, far])), 2)
+
+    def test_never_across_another_mute(self):
+        """A muted stretch nothing is said in is nobody's voice, and ends what is listened to."""
+        s, = self.made([mute(12, 13, "flipping", LINE)], never=[[9.9, 10.5], [12, 13], [13.9, 15]])
+        self.assertEqual((s["a"], s["b"]), (10.5, 13.9))
+
+    def test_what_is_wide_or_has_no_word_is_not_a_word(self):
+        self.assertEqual(self.made([mute(12, 13, "flipping", LINE, wide=True), mute(20, 21, None)]), [])
+
+    def test_a_word_nobody_has_the_line_of_is_heard_with_what_is_round_it(self):
+        s, = self.made([mute(12, 13, "Golly")])
+        self.assertEqual(s["line"], "")
+        self.assertTrue(s["a"] <= 9 and s["b"] >= 16)
+
+    def test_no_sentence_is_longer_than_the_model_says_well(self):
+        rows = [mute(10 + 4 * i, 10.5 + 4 * i, "fudge", (9 + 4 * i, 13 + 4 * i, "Line %d fudge." % i), name="s%d" % i)
+                for i in range(6)]
+        got = self.made(rows)
+        self.assertEqual(sum(len(s["gaps"]) for s in got), 6)
+        for s in got:
+            self.assertLessEqual(s["b"] - s["a"], cleanword.LONGEST_S + 1.0)
+
+    def test_it_stays_inside_one_mute(self):
+        """Two mutes a frame apart are one row of muteword's: the frame between them is the film's."""
+        s, = self.made([mute(12, 13, "flipping", LINE)], never=[[12, 12.25], [12.29, 13]])
+        g, = s["gaps"]
+        self.assertEqual((g["lo"], g["hi"]), (int(round(12.29 * 48000)), 13 * 48000))
+
+    def test_the_start_of_the_film_is_the_start(self):
+        s, = self.made([mute(.5, 1, "fudge", (0, 3, "Oh, fudge you all."))])
+        self.assertEqual(s["a"], 0.0)
+
+    def test_what_is_kept_is_kept_for_the_same_sentence_only(self):
+        one, = self.made([mute(12, 13, "flipping", LINE)])
+        two, = self.made([mute(12, 13, "flipping", LINE)])
+        other, = self.made([mute(12, 13, "frizzling", LINE)])
+        self.assertEqual(one["of"], two["of"])
+        self.assertNotEqual(one["of"], other["of"])
+
+
+if __name__ == "__main__":
+    unittest.main()
