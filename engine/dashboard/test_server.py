@@ -2741,6 +2741,23 @@ class DecideFirstTests(_Maps):
         with mock.patch.object(server, "resolve_decide_async") as later:
             self.assertEqual(server.recheck_decides(), [])
 
+    def test_a_film_vidangel_said_no_to_is_asked_about_while_the_engine_runs(self):
+        """The engine on the Ally runs for weeks, and only its start asked again. The page says
+        "asks VidAngel again every day", so the round has to come well inside the day a kept
+        "no" stands for."""
+        self.assertLess(server.ASK_NOES_EVERY_S, server.vidangel.NO_STANDS_S / 4)
+        self._queue(decide="none")
+        self.assertEqual(server.ask_the_noes(fetch=self._unknown), {self.PATH: "none"})
+        self.assertEqual(server.ask_the_noes(fetch=self._down), {self.PATH: "none"}, "no answer is no news")
+        self.assertFalse(self._item().get("unreached"))
+        self.assertEqual(server.ask_the_noes(fetch=self._carried), {self.PATH: "needed"})
+        self.assertEqual(self._item()["decide"], "needed", "it waits for its filters like any other")
+        asked = []
+        self.assertEqual(server.ask_the_noes(fetch=lambda *a: asked.append(a)), {})
+        self._queue(decide="none", plan={"groups": {}, "tags": {}})
+        self.assertEqual(server.ask_the_noes(fetch=lambda *a: asked.append(a)), {})
+        self.assertEqual(asked, [], "a film with a list, or with its choices made, is not asked about")
+
     def test_an_old_runs_step_record_is_dropped_when_the_film_is_queued_again(self):
         """Live-caught 2026-12-27: pipelines.json kept a removed film's record for ever, so the
         same film queued again opened with "download done" and a review count from October."""

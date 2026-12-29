@@ -805,6 +805,41 @@ def recheck_decides():
     return asked
 
 
+# How often the films VidAngel said no to are gone through while the engine runs. Each is really
+# asked about once a day: a kept "no" is read off the disk until it is a day old
+# (vidangel.NO_STANDS_S), so the round only has to come well inside that day.
+ASK_NOES_EVERY_S = 3600.0
+
+
+def ask_the_noes(fetch=None):
+    """NOT pure (network). One round: ask about every queued film VidAngel has no filters for,
+    one after another. Returns {remote_path: what the film's record says now}. A film it has
+    since got filters for waits for them and for Start like any other (record_decide)."""
+    with _LOCK:
+        wl, _why = worklist.load(worklist.list_path(STATE_DIR))
+        noes = [i["remote_path"] for i in wl.get("items") or []
+                if i.get("remote_path") and worklist.unavailable(i)]
+    return {rpath: resolve_decide(rpath, fetch=fetch) for rpath in noes}
+
+
+def _noes_loop():
+    """Until 2026-12-28 only the engine's start asked again (recheck_decides), and the engine on
+    the Ally runs for weeks: a title VidAngel had got filters for since stayed refused."""
+    while True:
+        time.sleep(ASK_NOES_EVERY_S)
+        try:
+            ask_the_noes()
+        except Exception as e:  # noqa: BLE001 — the next round comes whatever this one met
+            _record_event("ask_again_failed", {"why": "%s: %s" % (e.__class__.__name__, e)})
+
+
+def start_asking_the_noes():
+    """Only the real server does (main), like every lookup nobody pressed for."""
+    t = threading.Thread(target=_noes_loop, daemon=True, name="ask-the-noes")
+    t.start()
+    return t
+
+
 def _choices_open(item):
     """May this film's choices still be made? Not once it is rendering or finished."""
     fp = item.get("fingerprint")
@@ -2618,6 +2653,7 @@ def main():
     ensure_remote_token()          # 2026-12-26: nothing wrote the file _authorized() had always read
     DECIDE_LOOKUPS["on"] = True
     recheck_decides()
+    start_asking_the_noes()
     start_following_renames()
     start_backup()
     supervisor().reset_running()   # no pass can be going on yet: what says so was cut off

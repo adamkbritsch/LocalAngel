@@ -8,10 +8,9 @@ import { h, icon, choice, button, note, picture, still } from "./dom.js";
 import { draw, catalogue, addFilm, forget, films } from "./store.js";
 import { filmKey, sentence, runtime, size, clock, duration, plural } from "./words.js";
 import { SLOT_S, covered } from "./picks.js";
-import { go, link } from "./places.js";
+import { go, link, SITE, REQUESTS } from "./places.js";
 import { hero } from "./films.js";
 
-export const SITE = "https://www.vidangel.com";
 /// VidAngel's own pages about its account. They need his sign-in there, so they are its site.
 export const THEIRS = [["Watchlist", "/watchlist"], ["History", "/history"], ["Requests", "/requests"], ["Account", "/account"]];
 const KINDS = [["", "All"], ["movie", "Movies"], ["show", "TV Shows"]];
@@ -171,7 +170,7 @@ export function searchPage(q) {
     nasNote(s.got),
     s.q.trim() && (s.busy && !s.got ? note("Asking VidAngel.", true) : s.got && !s.got.ok ? note(sentence(s.got.reason), false, seek)
       : s.got && (s.got.works.length ? grid(s.got.works) : note("VidAngel has no filters for a title called that."))),
-    s.got && s.got.ok && s.q.trim() && h("p", { class: "ask-them" }, "Don’t see what you’re looking for? ", h("a", { href: SITE + "/requests", target: "_blank", rel: "noreferrer" }, "Request it on VidAngel")));
+    s.got && s.got.ok && s.q.trim() && h("p", { class: "ask-them" }, "Don’t see what you’re looking for? ", h("a", { href: REQUESTS, target: "_blank", rel: "noreferrer" }, "Request it on VidAngel")));
 }
 
 function seek() {

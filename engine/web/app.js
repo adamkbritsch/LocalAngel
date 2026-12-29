@@ -3,10 +3,10 @@
 
 import { h, morph, icon, button } from "./dom.js";
 import { store, start, onDraw, draw, films, isArmed, isRunning, activate, linkLine, protectionOff, visionaryPaused, auto } from "./store.js";
-import { here, link, follow, settle, back } from "./places.js";
+import { here, link, follow, settle, back, SITE } from "./places.js";
 import { filmKey } from "./words.js";
 import { filmList, filmPage, filmsPage, unsaved } from "./films.js";
-import { browsePage, listPage, searchPage, titlePage, vidangelPage, settleRows, settleMore, THEIRS, SITE } from "./titles.js";
+import { browsePage, listPage, searchPage, titlePage, vidangelPage, settleRows, settleMore, THEIRS } from "./titles.js";
 import { openSettings, dialog, settlePanel, close } from "./panels.js";
 
 const wide = matchMedia("(min-width: 900px)");

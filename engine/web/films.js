@@ -7,7 +7,7 @@ import { h, icon, pulse, spinner, bar, toggleMany, choice, button, note, picture
 import { store, draw, films, auto, isCurrent, isArmed, phase, since, act, press, choices, forget, linkLine, onBack } from "./store.js";
 import { filmKey, shortTitle, failure, made, duration, clock, runtime, amount, plural, timeOfDay, GLYPH, LEVELS, LEVEL_SAYS, starred, starredTag } from "./words.js";
 import * as pick from "./picks.js";
-import { go, link } from "./places.js";
+import { go, link, REQUESTS } from "./places.js";
 import { openAdd, openRemove } from "./panels.js";
 
 const SHELVES = ["Language", "Sex & Nudity", "Violence", "Other"];
@@ -181,7 +181,8 @@ function action(f, p, r) {
       break;
     case "unavailable":
       if (f.refused) { out.push(h("p", null, `${f.refused[0].toUpperCase()}${f.refused.slice(1)}.`)); break; }
-      out.push(h("p", null, "VidAngel has no filters for this title, so there is nothing to filter it with."));
+      out.push(h("p", null, "VidAngel has no filters for this title, so there is nothing to filter it with. Expurgate asks VidAngel again every day."),
+        h("p", { class: "ask-them" }, h("a", { href: REQUESTS, target: "_blank", rel: "noreferrer" }, "Request it on VidAngel")));
       break;
     case "ready":
       if (p.loading) out.push(wait("Getting this film’s filters."));
