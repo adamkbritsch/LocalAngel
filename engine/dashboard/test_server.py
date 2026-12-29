@@ -1877,6 +1877,13 @@ class WebPageTests(unittest.TestCase):
         self.assertEqual(self._ask("/api/state", no_login)[0], 403)
         self.assertEqual(self._ask("/api/state", dict(no_login, **{"X-Expurgate-Token": "t" * 32}))[0], 200)
 
+    def test_a_relayed_request_that_changes_something_says_which_page_it_is_from(self):
+        """A browser always says it. A relayed one that does not is no page of ours."""
+        self.assertEqual(self._ask("/api/gone", self.RELAYED, "POST", "{}")[0], 403)
+        ours = dict(self.RELAYED, Origin="https://box.tail1.ts.net")
+        self.assertEqual(self._ask("/api/gone", ours, "POST", "{}")[0], 404)
+        self.assertEqual(self._ask("/api/gone", {}, "POST", "{}")[0], 404, "a program of this machine's")
+
     def test_this_machines_own_programs_need_nothing(self):
         self.assertEqual(self._ask("/api/state")[0], 200)
         self.assertEqual(self._ask("/api/state", {"Origin": "https://evil.example"})[0], 403)

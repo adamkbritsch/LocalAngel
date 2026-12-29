@@ -123,12 +123,14 @@ def authorized(client_ip, header_token, method, path, want):
 def may_enter(client_ip, headers, method, path, want, owner=webfront.owner):
     """May this request proceed? Never one that another site's page made. Then: a program of this
     machine's own, the machine's owner through Tailscale's relay, or whoever holds the token. A
-    relayed request also comes from 127.0.0.1 and is NOT this machine (webfront.py)."""
+    relayed request also comes from 127.0.0.1 and is NOT this machine (webfront.py), and one that
+    changes something has to say that it is from our page: a browser always does."""
     if not webfront.same_site(headers):
         return False
     if webfront.here(client_ip, headers):
         return True
-    if webfront.relayed(headers) and webfront.as_owner(client_ip, headers, owner()):
+    if webfront.relayed(headers) and (method in ("GET", "HEAD") or headers.get("Origin")) \
+            and webfront.as_owner(client_ip, headers, owner()):
         return True
     return authorized("elsewhere", headers.get("X-Expurgate-Token"), method, path, want)
 
