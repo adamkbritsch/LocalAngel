@@ -122,9 +122,24 @@ class ThePlainList(unittest.TestCase):
                                ("I prayed to [Jesus].", "I prayed to the Lord.")):
                 self.assertEqual(slot(said, table), want)
         self.assertEqual(slot("[Jesus], what happened?"), "Jeez, what happened?")
-        # The silly word for it alone was chosen on 2026-12-29, for wherever silly words are on; no plain list has it.
-        self.assertEqual(slot("[Jesus], what happened?", sillyword.SILLY), "Jinkies, what happened?")
         self.assertEqual(slot("[Jesus], what happened?", plainword.MILD), "Goodness, what happened?")
+
+    def test_the_silly_word_for_jesus_is_one_of_a_list(self):
+        """Decided on 2026-12-29, for wherever silly words are on: the line picks, so a voice, a subtitle and a caption of it
+        agree, and two in one line are not the same."""
+        silly = {"jinkies", "jeepers", "jiminy", "jellybeans"}
+        lines = ["[Jesus], the %s broke the %s." % (who, what) for who in "cook guard baker pilot sailor nurse farmer doctor".split()
+                 for what in "door lamp boat car roof key wall coat".split()]
+        first = [slot(x, sillyword.SILLY) for x in lines]
+        self.assertEqual(first, [slot(x, sillyword.SILLY) for x in lines])
+        self.assertEqual(set(x.split(",")[0].lower() for x in first), silly)
+        for what in "door lamp boat car roof key wall coat".split():
+            a, b = slot("[Jesus], the %s! Oh, [Jesus]!" % what, sillyword.SILLY).lower().rstrip("!").split(", the %s! oh, " % what)
+            self.assertTrue(a != b and {a, b} <= silly, (a, b))
+        for word in silly:                          # no level mutes one of them, and no plain list has one
+            self.assertIsNone(lexicon.Lexicon().match_any(word), word)
+        for table in (plainword.TABLE, plainword.MILD):
+            self.assertFalse(set(slot(x, table).split(",")[0].lower() for x in lines) & silly)
         self.assertEqual(slot("[Jesus] [Christ], what happened?"), "Jeez Louise, what happened?")
 
     def test_the_old_word_for_black_people_keeps_what_the_line_says(self):

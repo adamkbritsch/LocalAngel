@@ -402,7 +402,6 @@ class SillyAtG(unittest.TestCase):
                 ("You're an %s." % D, ["ass"], "You're an armadillo."),
                 ("the rest of his %s life" % D, ["short-ass"], "the rest of his short-pants life"),
                 ("%s, that hurt." % D, ["Jesus Christ"], "Jiminy Cricket, that hurt."),
-                ("%s, that hurt." % D, ["Jesus"], "Jinkies, that hurt."), ("Oh, %s!" % D, ["Jesus"], "Oh, jinkies!"),
                 ("%s, that hurt." % D, ["Christ"], "Crikey, that hurt."),
                 ("%s loves you." % D, ["Jesus"], "The Lord loves you."),
                 ("Oh, my %s!" % D, ["God"], "Oh, my goose!"),
