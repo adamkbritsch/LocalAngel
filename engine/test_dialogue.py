@@ -108,6 +108,14 @@ class SceneKindTests(unittest.TestCase):
         self.assertEqual(dialogue.method(self.SPEECH, {"category": "sexual"}), "blackout+mute")
         self.assertIn("sex scene", dialogue.why(self.SPEECH, self.SEX, "R"))
 
+    def test_an_assaults_sound_goes_whoever_speaks(self):
+        """It has its own label since 2026-12-28 and lost none of its mute by it."""
+        import vidangel
+        m = {"category": "nudity", "label": vidangel.ASSAULT_LABEL}
+        self.assertTrue(dialogue.sex_scene(m))
+        self.assertEqual(dialogue.method(self.SPEECH, m, "R"), "blackout+mute")
+        self.assertEqual(dialogue.method(self.SPEECH, m, "PG-13"), "blackout+mute")
+
     def test_a_bare_body_or_a_kiss_is_not_a_sex_scene(self):
         for m in (self.NUDITY, self.KISS):
             self.assertFalse(dialogue.sex_scene(m))

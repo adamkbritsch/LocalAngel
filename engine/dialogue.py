@@ -159,7 +159,9 @@ SOUND_ON, SOUND_OFF = "blackout", "blackout+mute"
 # vidangel.CONTENT_LABEL (MEASURED 2026-12-28 on Pulp Fiction: eighteen seconds of two men
 # talking to a barman were silent). What is heard still decides those: a caption that says
 # the sound is sexual mutes them like any scene that shows a body.
-SEX_LABELS = ("Sex",)
+# An assault filed under the heading has a label of its own (vidangel.ASSAULT_LABEL) and is its
+# scene all the same.
+SEX_LABELS = ("Sex", vidangel.ASSAULT_LABEL)
 SEX_CATEGORY = "sexual"
 # Violence VidAngel itself files below graphic.
 MILD_VIOLENCE_LABELS = ("Non-graphic Violence",)

@@ -237,6 +237,19 @@ class VidAngelWordingTests(unittest.TestCase):
         # what the summary model is told stays the truth: it has to know what to soften
         self.assertEqual(captions.subject_of(sex), "a sex scene")
 
+    def test_an_assault_is_never_called_kissing(self):
+        """Pulp Fiction 1:42:18, 2026-12-28: "A kissing scene" at G over a rape. "Lying is okay
+        ... if the plot is still maintained" is what he said of a sex scene, and here it is
+        not maintained: the men are avenged for it. Each level names it as plainly as it can."""
+        import vidangel
+        m = {"id": "m", "category": "nudity", "label": vidangel.ASSAULT_LABEL,
+             "decision": "blackout+mute"}
+        for tier, said in (("PG-13", "A sexual assault"), ("PG", "An assault"),
+                           ("G", "An attack"), (None, "A sexual assault")):
+            self.assertEqual(captions.caption_for(m, tier=tier)[0],
+                             said + " \u2014 picture blacked out, sound muted", tier)
+        self.assertEqual(captions.subject_of(m), "a sexual assault")
+
     def test_immodesty_is_not_called_nudity(self):
         import vidangel
         self.assertEqual(self._say("nudity", vidangel.IMMODESTY_LABEL, "blackout"),

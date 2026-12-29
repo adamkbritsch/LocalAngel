@@ -86,6 +86,11 @@ Known facts that shape the design:
   - 16 is a heading of its own ("Gore", child of itself) on one of the four.
   13, 17 and 26 are `vidangel.UNNAMED_LEAVES`: scenes with a switch and a caption that says
   only that VidAngel marks them.
+  - 40, under Sex: Pulp Fiction's 3 picture tags are the assault and its 3 sound-only ones are
+    talk about it, but Saw's one (0:43:30) is two men talking in a car. Gladiator's one
+    (1:49:42) is not placed: the file on the NAS runs 2:50:56, the length of the extended cut,
+    whatever its name says. The leaf alone names nothing; with violence marked inside the tag
+    it is an assault (`vidangel._mark_assaults`).
 - **Nudity & Immodesty's leaves, looked at 2026-12-28** (children 41 to 47 and 151): 42 is
   nudity (Drive's dressing room, Pulp Fiction 1:22:43); 43 a naked man from the side behind
   a towel; 41 nudity without detail (a shower behind glass, men hosed down seen from the

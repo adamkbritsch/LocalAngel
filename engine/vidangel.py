@@ -378,6 +378,28 @@ CONTENT_LABEL = "Sexual content"
 IMMODESTY_LEAVES = (46,)
 IMMODESTY_LABEL = "Immodesty"
 
+# AN ASSAULT IS NOT KNOWN BY ITS LEAF ALONE. Pulp Fiction's is three tags of leaf 40 (1:42:18 to
+# 1:45:24), and its black screen read "A sex scene", "A kissing scene" at G. LOOKED AT
+# 2026-12-28 in the two other films cached here that carry the leaf: Saw's one tag (0:43:30)
+# is two men talking in a car; Gladiator's (1:49:42) was not placed (the file here is longer than
+# VidAngel's film). What tells Pulp Fiction's three apart is that VidAngel marks VIOLENCE inside
+# each of them, and none over the other two. So: the leaf, with a violence heading's scene
+# overlapping it (_mark_assaults). A couple's scene somebody bursts into (37, 38) is not one.
+# The label is ours. The tag stays on the heading's own switch (plan.group_of).
+ASSAULT_LEAVES = (40,)
+ASSAULT_LABEL = "Sexual assault"
+_VIOLENT_ROOTS = tuple(r for r, c in ROOT_MAP.items() if c == "violence" and r not in NOT_VIOLENCE)
+
+
+def _mark_assaults(tags):
+    """Sets "assault": True on the tags of one film that are an assault (above)."""
+    hurt = [t for t in tags if t["root"] in _VIOLENT_ROOTS and picture(t)]
+    for t in tags:
+        if t["root"] == "Sex" and t["leaf_id"] in ASSAULT_LEAVES and picture(t) \
+                and any(h["start"] < t["end"] and h["end"] > t["start"] for h in hurt):
+            t["assault"] = True
+
+
 # Each leaf only under the heading it was SEEN under.
 _APART = {"Sex": dict([(n, GESTURE_LABEL) for n in GESTURE_LEAVES]
                       + [(n, CONTENT_LABEL) for n in CONTENT_LEAVES]),
@@ -399,14 +421,16 @@ def unnamed(tag):
 
 def apart(tag):
     """PURE. What this tag is called when it is NOT the scene its heading names
-    (GESTURE_LABEL, CONTENT_LABEL, IMMODESTY_LABEL), or has no heading to be named by
-    (UNNAMED_LABEL), else None. A black screen made of such tags carries this as its label:
+    (GESTURE_LABEL, CONTENT_LABEL, IMMODESTY_LABEL), or is the worst of it (ASSAULT_LABEL),
+    or has no heading to be named by (UNNAMED_LABEL), else None. A black screen made of such tags carries this as its label:
     the caption, the summary's question and the sound rule all read it. Only a tag that
     takes the picture, like gesture()."""
     if not isinstance(tag, dict) or not picture(tag):
         return None
     if unnamed(tag):
         return UNNAMED_LABEL
+    if tag.get("assault"):
+        return ASSAULT_LABEL
     leaves = _APART.get(str(tag.get("root") or "").strip())
     if not leaves:
         return None
@@ -421,7 +445,8 @@ def extract_tags(preview):
     {start, end, tag_id, leaf_id, leaf, root, mapped_to, type}. `mapped_to` is the Expurgate
     category via ROOT_MAP on the ROOT title, or 'unmapped' when the leaf resolves to no
     known root — V0 measured exactly that gap (Drive leaves 74 and 13). `type` is what VidAngel
-    takes away there (TAG_TYPES): the tag's own, else its heading's default, else None."""
+    takes away there (TAG_TYPES): the tag's own, else its heading's default, else None.
+    "assault": True is on the tags of a sexual assault and on no other (_mark_assaults)."""
     if not isinstance(preview, dict):
         return []
     cats = preview.get("categories") or []
@@ -453,6 +478,7 @@ def extract_tags(preview):
             row["mapped_to"] = "violence"
         out.append(row)
     out.sort(key=lambda x: x["start"])
+    _mark_assaults(out)
     return out
 
 

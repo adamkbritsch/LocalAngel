@@ -73,6 +73,18 @@ goes.
   `content:Sex`), sound read off what is said. Leaves 37, 38 and 40 were looked at the same
   day and ARE scenes. ONE film only (Drive has no tag of the leaf): look again when a second
   film carries it.
+- **An assault is not known by its leaf alone** (2026-12-28). Pulp Fiction's is three tags of
+  leaf 40, and its black screen read "A sex scene", "A kissing scene" at G. The leaf cannot be
+  renamed for every film: LOOKED AT the same day, Saw's one tag of it is two men talking in a
+  car. What tells the three apart is that VidAngel marks violence INSIDE each of them, and none
+  over Saw's or Gladiator's. `vidangel.extract_tags` marks those tags (`_mark_assaults`),
+  `apart()` calls them `ASSAULT_LABEL` ("Sexual assault": OURS), and then:
+  - the reason reads "A sexual assault" at PG-13, "An assault" at PG, "An attack" at G. Never
+    kissing: his "lying is okay" is only "if the plot is still maintained";
+  - its sound still always goes (`dialogue.SEX_LABELS`) and it stays on the "Sex" switch;
+  - the summary model is asked exactly what it was asked before (`describe.ASKED_AS`), so
+    every kept answer holds; G's gentle question is never asked of it, and no level shows an
+    answer that tells it as love (`LOVE_WORDS`: "Two men kiss" was one softening away).
 - **A caption never says more than the filing proves.** A word heading's tag that takes the
   picture read "Profanity on screen"; Drive's one (31:18) is a spoken line VidAngel removes
   with its shot, nothing written. (No black screen carries a word heading any more: above.)

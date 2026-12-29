@@ -758,6 +758,40 @@ class GestureTests(unittest.TestCase):
         for bad in (None, "x", 3, [], {}):
             self.assertIsNone(vidangel.apart(bad))
 
+    @staticmethod
+    def _preview(tags):
+        cats = [{"id": 24, "display_title": "Sex", "child_ids": [25, 36, 37, 38, 39, 40],
+                 "default_type": "audiovisual"},
+                {"id": 15, "display_title": "Graphic Violence", "child_ids": [15],
+                 "default_type": "audiovisual"}]
+        return {"categories": cats, "tags": [
+            {"id": i, "category_id": leaf, "start_approx": a, "end_approx": b, "type": kind}
+            for i, (leaf, a, b, kind) in enumerate(tags, 1)]}
+
+    def test_leaf_40_with_violence_marked_inside_it_is_the_assault(self):
+        """Pulp Fiction's assault is three leaf-40 tags (1:42:18 to 1:45:24), each with graphic
+        violence marked inside it, and read "A kissing scene" at G. The leaf ALONE is not one:
+        LOOKED AT 2026-12-28, Saw's one tag of it (0:43:30) is two men talking in a car, and
+        nothing violent is marked over it, nor over Gladiator's (1:49:42)."""
+        av, au = "audiovisual", "audio"
+        rows = vidangel.extract_tags(self._preview([
+            (40, 6138, 6204, av), (15, 6198, 6216, av),      # the assault, violence inside it
+            (40, 2610, 2610, av), (15, 2538, 2544, av),      # Saw: violence a minute before
+            (37, 7000, 7060, av), (15, 7030, 7040, av),      # a couple, and somebody walks in
+            (40, 6036, 6036, au), (15, 6030, 6042, av)]))    # only its sound is taken
+        called = dict((t["tag_id"], vidangel.apart(t)) for t in rows)
+        self.assertEqual(called[1], vidangel.ASSAULT_LABEL)
+        self.assertEqual([called[i] for i in range(2, 9)], [None] * 7)
+        self.assertEqual(vidangel.ASSAULT_LABEL, "Sexual assault")
+        self.assertNotIn(vidangel.ASSAULT_LABEL, vidangel.ROOT_MAP)
+        self.assertEqual([t["mapped_to"] for t in rows if t["tag_id"] == 1], ["nudity"])
+
+    def test_the_assault_stays_on_vidangels_own_sex_switch(self):
+        import plan
+        t = dict(self._tag(40), assault=True)
+        self.assertEqual(vidangel.apart(t), vidangel.ASSAULT_LABEL)
+        self.assertEqual(plan.group_of(t)["key"], plan.group_of(self._tag(37))["key"])
+
     def test_a_sound_only_tag_is_never_a_gesture(self):
         """A gesture is something seen. A tag VidAngel only mutes keeps being a mute."""
         self.assertFalse(vidangel.gesture(self._tag(25, kind="audio")))

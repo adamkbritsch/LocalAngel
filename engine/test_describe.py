@@ -130,6 +130,44 @@ class ReasonTests(unittest.TestCase):
         self.assertIn("because it contains sexual content",
                       describe.question(["sexual content"], frames=4))
 
+    def test_an_assault_is_asked_about_as_before_and_never_gently(self):
+        """The model is asked what it was asked before the scene had its own label, so what it
+        already said of it is kept. G's gentle question ("say only that they kiss") is never
+        asked of it, and an answer it already gave is never read."""
+        import vidangel
+        t = [track("m1", 0, 100)]
+        m = [moment("m1", vidangel.ASSAULT_LABEL, "nudity")]
+        why = describe.reasons_at(50, t, m)
+        self.assertEqual(why, ["a sexual assault"])
+        self.assertIn(why[0], describe.BODY_REASONS)
+        for tier in ("G", "PG", "PG-13"):
+            self.assertEqual(describe.question(why, 4, tier, 9),
+                             describe.question(["a sex scene"], 4, tier, 9))
+            self.assertEqual(describe.question(["sexual content", "a sexual assault"], 4, tier),
+                             describe.question(["sexual content", "a sex scene"], 4, tier))
+        self.assertEqual(describe.question(["a sex scene", "a sexual assault"], 4),
+                         describe.question(["a sex scene"], 4), "named once")
+        raw = "A man lies on top of a woman in bed."
+        self.assertTrue(describe.wants_gentle({"reasons": ["a sex scene"]}, raw, tier="G"))
+        self.assertFalse(describe.wants_gentle({"reasons": why}, raw, tier="G"))
+        self.assertFalse(describe.wants_gentle({"reasons": ["sexual content"] + why}, raw,
+                                               tier="G"))
+
+    def test_an_assault_is_never_told_as_love(self):
+        """G's own softening makes "They are having sex" "They kiss", and the model, told only
+        "a sex scene", may say either itself. Over an assault no level shows that."""
+        why = ["sexual content", "a sexual assault"]
+        for raw in ("Two men are having sex in a basement.", "A man kisses another man on a chair.",
+                    "Two men make love in a dark room.", "Two men share an intimate moment."):
+            for tier in ("G", "PG", "PG-13", None):
+                self.assertEqual(describe.clean(raw, why, tier=tier)[0], None, (raw, tier))
+        self.assertEqual(describe.clean("Two men are having sex in a basement.", why)[1],
+                         "tells an assault as love")
+        self.assertEqual(describe.clean("Two people are having sex.", ["a sex scene"], tier="G"),
+                         ("Two people kiss.", ""))
+        self.assertEqual(describe.clean("A man is held down over a bench.", why, tier="PG")[0],
+                         "A man is held down over a bench.")
+
     def test_immodesty_is_named_to_the_model_as_that_and_screened_like_a_body_reason(self):
         import vidangel
         t = [track("m1", 0, 100)]
@@ -305,7 +343,7 @@ class QuestionTests(unittest.TestCase):
         plot"). What keeps the answer decent is the instruction and the screen."""
         for r in describe.BODY_REASONS:
             q = describe.question([r], 1)
-            self.assertIn("because it contains %s." % r, q)
+            self.assertIn("because it contains %s." % describe.ASKED_AS.get(r, r), q)
             self.assertIn("Do not describe bodies", q)
 
     def test_two_reasons_are_both_named(self):

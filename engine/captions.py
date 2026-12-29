@@ -105,6 +105,8 @@ VIDANGEL_WORDS = {
     # (vidangel.CONTENT_LABEL). MEASURED 2026-12-28 on Pulp Fiction: "A sex scene" over two men
     # talking in a bar, a skirt blown up in a diner, two men tied to chairs.
     "Sexual content": "sexual content",
+    # An assault filed under Sex (vidangel.ASSAULT_LABEL). It read "A kissing scene" at G.
+    "Sexual assault": "a sexual assault",
     "Nudity & Immodesty": "nudity",
     # Not a heading: the leaf of the heading above that is the immodesty
     # (vidangel.IMMODESTY_LABEL). It read "Nudity" over a woman in a T-shirt.
@@ -180,7 +182,11 @@ def font_path(candidates=None):
 # black screen read "A sex scene" above "They kiss". His words, applied to the line they
 # were not said of, and to nothing else: nudity, a gesture and violence are named as they are.
 SOFT_TIERS = ("G",)
-SOFT_SUBJECTS = {"a sex scene": "a kissing scene"}
+SOFT_SUBJECTS = {"a sex scene": "a kissing scene", "a sexual assault": "an attack"}
+# An assault is never called kissing: that lie does not keep the plot. Each level names it as
+# plainly as it can, PG between the two.
+PLAIN_TIERS = ("PG",)
+PLAIN_SUBJECTS = {"a sexual assault": "an assault"}
 
 
 def subject_of(moment, tier=None):
@@ -195,6 +201,8 @@ def subject_of(moment, tier=None):
         or label_phrase(labels) or CATEGORY_WORDS.get(category, category or "content")
     if (tier or "") in SOFT_TIERS:
         words = SOFT_SUBJECTS.get(words, words)
+    elif (tier or "") in PLAIN_TIERS:
+        words = PLAIN_SUBJECTS.get(words, words)
     return words
 
 

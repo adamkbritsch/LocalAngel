@@ -44,7 +44,7 @@ import vidangel
 MASK = "\u2014"                 # spoken.MASK: what a muted word was printed as
 
 # A scene in which an ordinary word can be a sexual one, by the label its black screen carries.
-ASSAULT_LABELS = (getattr(vidangel, "ASSAULT_LABEL", "Sexual assault"),)
+ASSAULT_LABELS = (vidangel.ASSAULT_LABEL,)
 SEXUAL_LABELS = ("Sex", vidangel.CONTENT_LABEL, "Nudity & Immodesty", "Kissing") + ASSAULT_LABELS
 SEXUAL_CATEGORY = "sexual"
 

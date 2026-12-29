@@ -348,7 +348,16 @@ def plan(tracks, moments, shots, rate, limit=MAX_SPANS, busy=None, tier=None):
 # scene it is not told is a sex scene); what they change is the screen: a sentence that names a
 # child in one of these scenes is never shown at all.
 BODY_REASONS = ("nudity", "a sex scene", "kissing", "a sexual reference", "a crude gesture",
-                "sexual content", "immodesty")
+                "sexual content", "immodesty", "a sexual assault")
+# What a question calls a reason, where that is not the reason's own words. An assault was put to
+# the model as "a sex scene" before it had a label (2026-12-28) and still is: the same question
+# is the same answer, kept. What it is told apart by is what is done with the answer
+# (wants_gentle). Tell it the truth only together with a measurement of what it then says.
+ASKED_AS = {"a sexual assault": "a sex scene"}
+# ... and what an answer about one never says, at any level (clean).
+LOVE_WORDS = frozenset(
+    "kiss kisses kissing kissed sex love lovers romantic romantically intimate intimately "
+    "intimacy passionate passionately embrace embraces embracing cuddle cuddling".split())
 
 
 # The tier whose lines are softened (lexicon.TIERS: G, PG, PG-13).
@@ -416,8 +425,13 @@ FULL_SENTENCE = " Write a complete sentence with its articles (a, the), never a 
 def _asked_about(reasons):
     """PURE. The reasons a question names: at most two, and never the words for a scene
     VidAngel marks without a name (they give the model nothing to look for, and "it contains
-    a scene VidAngel marks" invites a guess)."""
-    return [r for r in (reasons or []) if r and r != captions.UNNAMED_WORDS][:2]
+    a scene VidAngel marks" invites a guess). Each is named once, as ASKED_AS has it."""
+    out = []
+    for r in reasons or []:
+        r = ASKED_AS.get(r, r)
+        if r and r != captions.UNNAMED_WORDS and r not in out:
+            out.append(r)
+    return out[:2]
 
 
 def question(reasons, frames=1, tier=None, words=None, gentle=False):
@@ -1394,6 +1408,8 @@ def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
     # A sentence that hands the question back ("the viewer has chosen not to see this scene").
     if "the viewer" in low or "parents' guide" in low or "parental" in low or "filter" in low:
         return None, "repeats the question"
+    if any(r in ASKED_AS for r in reasons or ()) and any(w in LOVE_WORDS for w in words):
+        return None, "tells an assault as love"
     if any(w in SMUT_WORDS for w in words):
         return None, "describes a body"
     if any(w in LURID_WORDS for w in words) or any(ph in low for ph in LURID_PHRASES):
@@ -1672,8 +1688,10 @@ GENTLE_AFTER = ("describes a body", "not for a G edition")
 
 def wants_gentle(span, raw, banned=None, tier=None):
     """PURE. Is this span to be asked G's gentle question? Only at G, only when its plain
-    answer `raw` is one a G edition cannot show (GENTLE_AFTER), and never a violent span."""
-    if not soft(tier) or raw is None or violent(_asked_about(span.get("reasons"))):
+    answer `raw` is one a G edition cannot show (GENTLE_AFTER), and never a violent span or an
+    assault: "say only that they kiss" is no way to tell one."""
+    if not soft(tier) or raw is None or violent(_asked_about(span.get("reasons"))) \
+            or any(r in ASKED_AS for r in span.get("reasons") or ()):
         return False
     text, why = clean(raw, span.get("reasons"), banned, tier=tier)
     return not text and why in GENTLE_AFTER
