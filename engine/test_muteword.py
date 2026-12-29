@@ -195,6 +195,14 @@ class WhatIsNotAnswered(unittest.TestCase):
             for tier in TIERS:
                 self.assertEqual(cover([mute(11, .4, form)], [cue(10, 3, line)], tier)[0][0]["lines"][0]["text"], want)
 
+    def test_what_stands_for_the_name_does_not_sound_like_it(self):
+        """A voice says it. "Cheeses" was written down as the name in 2 of 9 takes."""
+        for said, line in ((["jesus"], "Jesus, that hurt."), (["jesus", "christ"], "Jesus Christ, that hurt."),
+                           (["badasses"], "Those badasses.")):
+            ms = [mute(10.4 + .5 * i, .4, w) for i, w in enumerate(said)]
+            new = cover(ms, [cue(10, 3, line)], "G")[0][0]["lines"][0]["text"].lower()
+            self.assertNotRegex(new, r"chees|jee|geez|\brice\b", (said, new))
+
     def test_no_clean_word_below_g_is_a_slur_vidangel_marks_itself(self):
         """"tramp" stood in for four words at PG, and VidAngel mutes "tramp"."""
         import plainword

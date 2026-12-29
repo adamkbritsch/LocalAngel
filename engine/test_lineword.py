@@ -401,7 +401,7 @@ class SillyAtG(unittest.TestCase):
                 ("I don't give a %s." % D, ["damn"], "I don't give a doughnut."),
                 ("You're an %s." % D, ["ass"], "You're an armadillo."),
                 ("the rest of his %s life" % D, ["short-ass"], "the rest of his short-pants life"),
-                ("%s, that hurt." % D, ["Jesus Christ"], "Cheese and rice, that hurt."),
+                ("%s, that hurt." % D, ["Jesus Christ"], "Jiminy Cricket, that hurt."),
                 ("Oh, my %s!" % D, ["God"], "Oh, my goose!"),
                 ("SHUT THE %s UP!" % D, ["FUCK"], "SHUT THE FUDGE UP!"),
                 ("You %s me off." % D, ["pissed"], "You pickled me off."),

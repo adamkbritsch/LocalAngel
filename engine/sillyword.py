@@ -9,7 +9,8 @@ THE RULES OF THE LIST
     the same first sound and about the same length where one is funny enough.
   - Never a double meaning. (Out for that: "dingleberry", "fishstick", "ding-dong", and "pickled"
     for angry, which is drunk.) These words are SPOKEN: "shiitake" is out because it starts with the
-    very word it stands for, and no animal somebody could be called for their skin is ever used.
+    very word it stands for, "cheeses" because a listener wrote down the word it stood for
+    (2 of 9 takes, 2026-12-29), and no animal somebody could be called for their skin is ever used.
   - GOD SPOKEN OF IN EARNEST ("God came down from heaven") is no joke either and no "gosh": where
     an edition mutes it, it is "the Lord", at every level (`in_earnest`).
   - A SLUR IS NOT A JOKE: it becomes a plain word, or goes where it only colours a noun.
@@ -31,9 +32,9 @@ BEGIN, END = "\ue002", "\ue003"
 
 # Said as a phrase. At least one word of it must be a muted one.
 PHRASES = {
-    "jesus h christ": ("cheese and extra rice",),
-    "jesus fucking christ": ("cheese and fudging rice",),
-    "jesus christ": lambda b, a: _christ(("cheese and rice",))(b, a),
+    "jesus h christ": ("Jiminy Jumping Cricket",),
+    "jesus fucking christ": ("Jiminy Fudging Cricket",),
+    "jesus christ": lambda b, a: _christ(("Jiminy Cricket",))(b, a),
     "blow job": ("kiss",), "blow jobs": ("kisses",),
     "hand job": ("kiss",), "hand jobs": ("kisses",),
     "for christ's sake": ("for pancakes' sake",),
@@ -233,7 +234,7 @@ WORDS = {
     "goddamnit": ("dagnab it",), "goddammit": ("dagnab it",), "goddamit": ("dagnab it",),
     "goddam": ("googly",),
     "god": _god(("golly",)), "god's": ("golly's",), "gods": ("great goslings",),
-    "jesus": _christ(("cheeses",)), "christ": ("crikey",),
+    "jesus": _christ(("jellybeans",)), "christ": ("crikey",),
     "damn": ("ding-dang",), "damned": ("ding-danged",), "damning": ("ding-danging",),
     "damnin": ("ding-dangin'",), "dammit": ("dagnab it",), "damnit": ("dagnab it",),
     "hell": ("hiccup",),
@@ -244,7 +245,7 @@ WORDS = {
     "ass": ("caboose",), "asses": ("cabooses",), "asshole": ("acorn",), "assholes": ("acorns",),
     "dumbass": ("dumpling",), "dumb-ass": ("dumpling",), "jackass": ("jackrabbit",),
     "dumbasses": ("dumplings",), "jackasses": ("jackrabbits",), "smartasses": ("smarty-pantses",),
-    "badass": _badass, "badasses": ("big cheeses",), "fatass": ("fathead",),
+    "badass": _badass, "badasses": ("hotshots",), "fatass": ("fathead",),
     "asswipe": ("applehead",), "asswipes": ("appleheads",), "asshat": ("applehead",),
     "asshats": ("appleheads",), "lardass": ("marshmallow",), "assed": ("baked",),
     "half-assed": ("half-baked",), "halfassed": ("half-baked",),
