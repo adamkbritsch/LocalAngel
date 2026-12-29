@@ -901,5 +901,209 @@ class LanguageJoinTests(unittest.TestCase):
         self.assertIsNone(unm["local_start"])
 
 
+class WrittenByVidAngelTests(unittest.TestCase):
+    """A tag's `description`: what a person at VidAngel wrote of it (2026-12-29). Under a word heading
+    that is the word, with stars for some letters, or a sentence about a remark."""
+    SLUR, SEXUAL, OFF = LanguageJoinTests.SLUR, LanguageJoinTests.SEXUAL, 9.4
+
+    def setUp(self):
+        self.ev = _events()
+        self.tags = _word_tags(self.ev, lambda t: self.OFF)
+        self.at = 3000.0
+        while any(self.at - 20 < e["start"] < self.at + 50 for e in self.ev):
+            self.at += 6
+
+    def _film(self, said, *marks, long=0):
+        """`said`: (word, seconds into the slot); `marks`: (leaf, heading, description)."""
+        t0 = self.at + self.OFF
+        words = [{"text": t, "start_cs": (t0 + s) * 100, "end_cs": (t0 + s) * 100 + 30,
+                  "mark_cs": (t0 + s) * 100 + 25, "prob": 0.9} for t, s in said]
+        tags = self.tags + [dict(_tag(self.at, self.at + long, leaf_id=leaf, tag_id=9000 + i, root=root),
+                                 description=d) for i, (leaf, root, d) in enumerate(marks)]
+        heard = sorted(self.ev + slotfit.word_events(words, LX), key=lambda e: e["start"])
+        j, _s = _join(tags, heard)
+        rows, unheard = vidalign.unheard_rows(j, LX, "G")
+        return j, rows, unheard, words
+
+    def _cards(self, said, *marks, cues=(), **kw):
+        """{tag id: what answers it}: a word, "SLOT", or (start, end) of a remark in seconds from the
+        slot's start."""
+        j, rows, unheard, words = self._film(said, *marks, **kw)
+        out = {r["tag_id"]: r["events"][0]["text"] for r in rows if r["events"] and r["tag_id"] >= 9000}
+        t0 = self.at + self.OFF
+        cues = [{"track": "s3", "role": "full", "text": t, "start_cs": (t0 + a) * 100,
+                 "end_cs": (t0 + b) * 100} for t, a, b in cues]
+        found = vidalign.named(rows, unheard, words, cues)
+        remarks = vidalign.remarks(rows, unheard, cues, words, LX)
+        new, self.stats = vidalign.join_language(j, [], RATE, LX, "G", rows, unheard, found, remarks)
+        for c in new:
+            if c["vidangel"].get("remark"):
+                self.assertTrue(c["vidangel"]["lines"] and c["vidangel"]["slot"])
+            for t in c["vidangel"]["tags"]:
+                lo, hi = (timing.frames_to_seconds(c[k], RATE) - t0 for k in ("start_frame", "end_frame"))
+                out[t] = (round(lo, 1), round(hi, 1)) if c["vidangel"].get("remark") \
+                    else "SLOT" if c["vidangel"].get("slot") else c["text"]
+        return out
+
+    def test_what_is_a_word_and_what_is_a_remark(self):
+        for d, want in (("f-word", ("word", ("fuck",))), ("d*mn", ("word", ("d*mn",))),
+                        ("Jew", ("word", ("jew",))), ("*ss", ("word", ("*ss",))),
+                        ("j*ngl* b*nn**s", ("word", ("j*ngl*", "b*nn**s"))),
+                        ("sacks of coal", ("word", ("sacks", "of", "coal"))),
+                        ("p*ssy galore", ("word", ("p*ssy", "galore"))),
+                        ("A man refers to sex. ", ("remark", "A man refers to sex.")),
+                        ("Two women talk", ("remark", "Two women talk")),
+                        ("A man insults a woman.", ("remark", "A man insults a woman.")),
+                        ("z-word", (None, None)), ("", (None, None)), (None, (None, None)),
+                        ("***", (None, None)), (7, (None, None))):
+            self.assertEqual(slotfit.meaning(d), want, d)
+
+    def test_the_word_vidangel_wrote_is_the_one_that_answers(self):
+        """1:20:58 marks "m*ng*l**d" and "retard" stood in the slot too: the wrong word answered."""
+        self.assertEqual(self._cards([("retard", 1.0), ("mongoloid.", 3.0)],
+                                     (101, self.SLUR, "m*ng*l**d"), (101, self.SLUR, "r*t*rd")),
+                         {9000: "mongoloid.", 9001: "retard"})
+        self.assertEqual(self._cards([("retard", 1.0)], (101, self.SLUR, "m*ng*l**d")), {9000: "SLOT"})
+
+    def test_a_word_no_list_can_hold_is_found_where_it_is_written(self):
+        """"These old Jews" (0:02:27), "greasy yellow hands" (1:07:32): 8 s of silence each."""
+        for said, d in (("Jews", "j*w"), ("Jew", "Jew"), ("yellow", "y*ll*w"), ("eggplant,", "eggplant"),
+                        ("slopes", "sl*p*"), ("boys", "boy")):
+            self.assertEqual(self._cards([("the", 1.0), (said, 2.0)], (101, self.SLUR, d)), {9000: said}, d)
+        self.assertEqual(self._cards([("sacks", 1.0), ("of", 1.3), ("coal", 1.6)],
+                                     (101, self.SLUR, "sacks of coal")), {9000: "sacks of coal"})
+        self.assertEqual(self._cards([("fool", 1.0)], (64, "Profanity", "fool")), {9000: "fool"})
+
+    def test_a_written_word_that_was_only_read_is_muted_between_its_neighbours(self):
+        """1:07:32, "greasy yellow hands": whisper wrote "greasy other hands"."""
+        cues = [("He'd be damned if any slopes gonna", 0.5, 2.0), ("put their greasy yellow hands on it", 2.1, 4.0)]
+        said = [("the", 2.2), ("greasy", 2.6), ("other", 3.0), ("hands", 3.4), ("on", 3.8), ("it", 4.1)]
+        j, rows, unheard, words = self._film(said, (101, self.SLUR, "y*ll*w"))
+        t0 = (self.at + self.OFF) * 100
+        cues = [{"track": "s3", "text": t, "start_cs": t0 + a * 100, "end_cs": t0 + b * 100} for t, a, b in cues]
+        ((w,),) = vidalign.named(rows, unheard, words, cues).values()
+        self.assertEqual((w["text"], w["category"], w["sources"]), ("yellow", "slur", ["subtitle"]))
+        lo, hi = ((x - t0) / 100 for x in w["within"])          # muted wherever it can be
+        self.assertTrue(2.6 <= lo <= 3.0 and 3.3 <= hi <= 3.8, (lo, hi))
+        # Nothing of the line was heard: the line's own time, which is still not the slot.
+        ((w,),) = vidalign.named(rows, unheard, [], cues).values()
+        lo, hi = ((x - t0) / 100 for x in w["within"])
+        self.assertTrue(1.0 <= lo <= 2.1 and 4.0 <= hi <= 5.0, (lo, hi))
+        self.assertEqual(vidalign.named(rows, unheard, words, cues[:1]), {})
+        for c in cues:                  # said in another slot
+            c.update(start_cs=c["start_cs"] + 1500, end_cs=c["end_cs"] + 1500)
+        self.assertEqual(vidalign.named(rows, unheard, words, cues), {})
+        got = vidalign.rehear(rows, unheard, LX, lambda *_a: self.fail("heard again"), words=words,
+                              cues=[dict(c, start_cs=c["start_cs"] - 1500, end_cs=c["end_cs"] - 1500) for c in cues])
+        self.assertEqual(len(got), 1)
+
+    def test_stars_never_stand_for_an_ordinary_word(self):
+        """"d*ck" fits "duck" and "sh*t" fits "shut": the real word would stay audible."""
+        for said, d in (("duck", "d*ck"), ("shut", "sh*t"), ("coins", "c**ns"), ("bells", "b*lls"),
+                        ("jaw", "j*w"), ("fog", "f*g"), ("Gideon", "g*d")):
+            self.assertEqual(self._cards([(said, 2.0)], (101, self.SLUR, d)), {9000: "SLOT"}, said)
+        self.assertEqual(self._cards([("bells", 1.0), ("balls", 2.0)],
+                                     (89, "Childish Language", "b*lls")), {9000: "balls"})
+
+    def test_a_written_word_helps_where_the_leaf_already_knows_it(self):
+        """"Oh, God... damn" (1:52:58): the G*d tag took "damn" because it came first."""
+        self.assertEqual(self._cards([("damn", 1.0), ("God", 3.0)], (81, "Blasphemy", "G*d")), {9000: "God"})
+        self.assertEqual(self._cards([("damn", 1.0)], (81, "Blasphemy", "G*d")), {9000: "damn"})
+        self.assertEqual(self._cards([("Jesus", 1.0), ("Christ", 1.4)],
+                                     (79, "Blasphemy", "Chr*st"), (80, "Blasphemy", "J*sus")),
+                         {9000: "Christ", 9001: "Jesus"})
+
+    def test_a_remark_never_takes_a_word_from_a_tag_that_names_it(self):
+        """Drive 0:31:33, "find pussy in a whorehouse": the remark took the word, and the tag for the
+        word silenced eight seconds."""
+        cues = [("Shannon, sell him the car.", 0.0, 2.0), ("He couldn't find pussy in a whorehouse.", 2.5, 4.5),
+                ("You know what?", 5.0, 6.0)]
+        got = self._cards([("pussy", 3.4)], (150, self.SEXUAL, "A man makes a sexual remark about sex."),
+                          (137, self.SEXUAL, "p*ssy"), cues=cues)
+        self.assertEqual(got[9001], "pussy")
+        self.assertTrue(2.0 <= got[9000][0] <= 2.5 and 4.5 <= got[9000][1] <= 5.0, got)
+        self.assertEqual((self.stats["remarks"], self.stats["unheard"]), (1, 0))
+
+    def test_a_remark_is_its_whole_sentence(self):
+        """"Well, he don't like to be fucked / by anybody except his wife." is one line on two captions."""
+        cues = [("You read the Bible?", 0.0, 1.0), ("Well, he don't like to be fucked", 1.5, 3.0),
+                ("by anybody except his wife.", 3.1, 4.5), ("What time is it?", 5.2, 6.0)]
+        got = self._cards([], (150, self.SEXUAL, "A man refers to sex. "), cues=cues)[9000]
+        self.assertTrue(1.0 <= got[0] <= 1.5 and 4.5 <= got[1] <= 5.2, got)
+
+    def test_the_words_heard_move_its_edges_out(self):
+        cues = [("Go home, jerk off, and that's all.", 2.0, 4.0)]
+        said = [("Go", 1.4), ("home,", 1.7), ("that's", 4.0), ("all.", 4.4)]
+        got = self._cards(said, (150, self.SEXUAL, "A man says that he will masturbate."), cues=cues)[9000]
+        self.assertTrue(got[0] <= 1.3 and got[1] >= 4.8, got)
+
+    def test_the_transcript_stands_in_for_missing_subtitles(self):
+        said = [("I", 0.2), ("know", 0.5), ("that's", 3.0), ("oral", 3.3), ("sex,", 3.6), ("then", 3.9)]
+        got = self._cards(said, (150, self.SEXUAL, "A woman refers to oral sex."))[9000]
+        self.assertTrue(1.0 < got[0] <= 3.0 and 4.2 <= got[1] < 6.0, got)
+
+    def test_a_remark_nothing_shows_keeps_its_whole_slot(self):
+        """Censorship first: which line it means has to be seen, not guessed."""
+        talk = [("Nice package you have there.", 0.0, 2.0), ("Fuck you!", 3.0, 4.0)]
+        for d in ("A man refers to sex.", "A man makes a sexual remark."):
+            self.assertEqual(self._cards([], (150, self.SEXUAL, d), cues=talk), {9000: "SLOT"})
+        cues = talk + [("I had sex once.", 4.2, 5.5)]
+        self.assertIsInstance(self._cards([], (150, self.SEXUAL, "A man refers to sex."), cues=cues)[9000], tuple)
+        for d in ("A man makes a sexual innuendo.", "A woman makes a suggestive comment.",
+                  "A man flirts with a woman calling her nicknames."):    # hidden in ordinary words
+            self.assertEqual(self._cards([], (150, self.SEXUAL, d), cues=cues), {9000: "SLOT"}, d)
+        self.assertEqual(self._cards([], (101, self.SLUR, "A man calls black people unreliable."), cues=cues),
+                         {9000: "SLOT"})
+
+    def test_a_conversation_is_muted_from_its_first_such_line_to_its_last(self):
+        """0:26:52 to 0:27:12: between two such lines the talk is still about it. An end is only drawn
+        in where such a line stands in ITS six seconds; without one it stays as wide as it was."""
+        cues = [("One in my lip. One in my clit.", 1.0, 3.0), ("Excuse me.", 4.0, 5.0),
+                ("Why would you wear one there?", 10.0, 11.5), ("It's a sex thing.", 13.0, 14.0),
+                ("Vincenzo.", 15.0, 15.5), ("Step into my office.", 16.0, 17.0)]
+        mark = (150, self.SEXUAL, "A woman talks about oral sex.")
+        got = self._cards([], mark, cues=cues, long=12)[9000]
+        self.assertTrue(0.0 <= got[0] <= 1.0 and 14.0 <= got[1] <= 15.0, got)
+        got = self._cards([], mark, cues=cues[:3] + cues[4:], long=12)[9000]
+        self.assertTrue(0.0 <= got[0] <= 1.0 and got[1] >= 18.0, got)
+        got = self._cards([], mark, cues=cues[1:], long=12)[9000]
+        self.assertTrue(got[0] <= 0.0 and 14.0 <= got[1] <= 15.0, got)
+        self.assertEqual(self._cards([], mark, cues=cues[1:3], long=12), {9000: "SLOT"})
+
+    def test_a_remark_is_not_answered_by_a_second_listen(self):
+        _j, rows, unheard, _w = self._film([], (150, self.SEXUAL, "A man refers to sex."))
+        t = rows[unheard[0]]["window"][0] * 100 + 200
+        self.assertEqual(vidalign.rehear(rows, unheard, LX, lambda *_a: [
+            {"text": "sex", "start_cs": t, "end_cs": t + 30, "prob": 0.9}]), {})
+        _j, rows, unheard, _w = self._film([], (101, self.SLUR, "Jew"))
+        got = vidalign.rehear(rows, unheard, LX, lambda *_a: [
+            {"text": x, "start_cs": t, "end_cs": t + 30, "prob": 0.9} for x in ("gook", "Jew's")])
+        self.assertEqual([w["text"] for w in got.values()], ["Jew's"])
+
+    def test_the_scan_says_how_each_was_covered(self):
+        """It called every card a word not heard, covered as a six-second stretch, found ones too."""
+        cues = [("He tried to fuck him.", 1.0, 2.5)]
+        self._cards([("Jew", 1.0)], (101, self.SLUR, "j*w"), (101, self.SLUR, "sp*c"),
+                    (150, self.SEXUAL, "A man refers to sex."), cues=cues)
+        self.assertEqual(vidalign.covered(self.stats),
+                         "; 1 marked remark(s) muted by the line; 1 marked word(s) not heard, covered as "
+                         "6-second stretches")
+        self.assertEqual(vidalign.covered({"unheard": 0, "remarks": 0}), "")
+        self.assertEqual(vidalign.covered(None), "")
+
+    def test_goddamn_heard_as_damn_is_muted_from_its_god(self):
+        """2:09:29: VidAngel marks "G*d" and "d*mn", and whisper wrote "Damn"."""
+        j, rows, unheard, words = self._film([("Damn,", 2.0)], (60, "Profanity", "d*mn"), (81, "Blasphemy", "G*d"))
+        a, b = (timing.seconds_to_frames(words[0][k] / 100.0, RATE) for k in ("start_cs", "end_cs"))
+        card = {"category": "language", "start_frame": a, "end_frame": b, "sources": ["asr"]}
+        vidalign.join_language(j, [card], RATE, LX, "G", rows, unheard)
+        self.assertAlmostEqual((a - card["start_frame"]) / 23.976, 0.5, delta=0.1)
+        self.assertEqual(card["end_frame"], b)
+        j, rows, unheard, words = self._film([("Damn,", 2.0)], (60, "Profanity", "d*mn"))
+        card = {"category": "language", "start_frame": a, "end_frame": b, "sources": ["asr"]}
+        vidalign.join_language(j, [card], RATE, LX, "G", rows, unheard)
+        self.assertEqual(card["start_frame"], a)
+
+
 if __name__ == "__main__":
     unittest.main()

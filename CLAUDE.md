@@ -1185,6 +1185,28 @@ one in the slot is muted too, and **a slot with one tag left unfound stays silen
 a word in it. Pulp Fiction: 52 whole stretches became 46. A caption hides one or more of a muted
 word: whisper wrote "slope's" where the subtitle says "slopes" (`spoken.hush`).
 
+**What a tag's `description` says decides first** (2026-12-29, `slotfit.meaning`; the above is for a tag
+without one). Under a word heading VidAngel's people write THE WORD, with stars for some letters
+("sh*t", "j*w", "sl*p*") or plain ("Jew", "eggplant"), or a sentence about A REMARK ("A man refers to
+sex."); read on eight films, 2,184 tags. Four rules came of it:
+- **Only the word that was written answers.** "m*ng*l**d" is no longer found by a "retard" beside it,
+  and "Jew", "yellow" or "boy", which no list can hold, are found where they stand. One that is only
+  in the subtitles ("greasy yellow hands", heard as "greasy other hands") is muted between its
+  neighbours (`vidalign._read`).
+- **Stars stand for no ordinary word:** "d*ck" fits "duck", "sh*t" fits "shut", and the real one would
+  stay audible. A starred word is one our lists know (`ONLY_WHERE_MARKED`, `ONLY_WHERE_WRITTEN`) or it
+  counts as not found. A new one goes into `ONLY_WHERE_WRITTEN`, and black-screen text needs a clean
+  word for it.
+- **A remark is its whole sentence** (`engine/remark.py`), never one word in it, and takes no word from
+  the tag that names it (Drive 0:31:33 lost eight seconds to that). The six-second slot is drawn in
+  only to a line that can be SEEN to be sexual; an innuendo, or a remark about anything else, keeps
+  its slot, and so does each end of a longer tag without such a line. The mute carries
+  `vidangel.remark` and `vidangel.lines`.
+- "G*d" beside "d*mn" where only "damn" was heard is "goddamn": muted from half a second before.
+
+MEASURED, whole stretches muted because a tag had no word, PG: Pulp Fiction 46 -> 36 (394 -> 280 s),
+Drive 1 -> 0. What is audible again, 59 s and 8 s, was read line by line: nothing marked is in it.
+
 **Whisper writes some swear words with stars** ("Oh, f***.", MEASURED 2026-12-29 on short stretches
 of Drive), and nothing after it knows that word. `lexicon.unstarred` reads it as the word it stands
 for, in `asr.words_from_tokens`, so everything downstream gets "fuck".

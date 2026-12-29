@@ -35,6 +35,7 @@ Everything here is PURE and total: garbage in, an 'unverified' fit or an empty a
 """
 import bisect
 import math
+import re
 
 # VidAngel's timeline quantum, seconds (measured: every value in three films is a multiple).
 SLOT_S = 6.0
@@ -155,14 +156,90 @@ ONLY_WHERE_MARKED = {
 }
 
 
+# The same for words that are what a tag marks only where its DESCRIPTION spells them (meaning()):
+# plain words, so a heading alone never lets one answer.
+ONLY_WHERE_WRITTEN = frozenset((
+    "jew", "jews", "yellow", "gyp", "gyps", "gypped", "nip", "nips", "lesbian", "lesbians", "balls",
+    "ballsack", "nutsack", "lord", "lords", "screw", "screws", "screwed", "screwing", "skank",
+    "skanks", "skanky", "douche", "douches", "douchebag", "douchebags", "tit", "hooker", "hookers",
+    "ho", "hos", "hoe", "hoes", "breast", "breasts", "bastard", "bastards", "tramp", "tramps",
+    "skinny", "skinnies", "colored", "coloreds", "oriental", "orientals", "savage", "savages",
+    "sucks", "sucked", "sucking", "bloody", "bugger", "frigging", "freaking", "wank", "wanker"))
+# What a letter stands for in "f-word".
+_LETTER_WORDS = {"f": "fuck", "n": "nigger", "c": "cunt"}
+# How a sentence about a remark begins, and never a word: "A man refers to sex."
+_WHO_SPEAKS = frozenset(("a", "an", "two", "three", "four", "several", "some", "many", "people", "men",
+                         "women", "man", "woman", "boys", "girls", "someone", "somebody"))
+_WRITTEN_WORDS_MAX = 4
+_ENDINGS = "(?:s|es|'s|ed|d|er|ers|ing|in)?"
+
+
+def meaning(description):
+    """PURE and TOTAL. What a person at VidAngel wrote of a word tag (vidangel.extract_tags):
+      ("word", (each word in small letters, "*" for a letter left out))    "sh*t", "j*ngl* b*nn**s"
+      ("remark", the sentence)    "A man refers to sex.": what is SAID is marked, not one word of it
+      (None, None)    nothing, or nothing that can be read"""
+    text = " ".join(description.replace("\u2019", "'").split()) if isinstance(description, str) else ""
+    m = re.match(r"(?:the )?([a-z])[- ]word$", text.lower())
+    if m:
+        word = _LETTER_WORDS.get(m.group(1))
+        return ("word", (word,)) if word else (None, None)
+    said = [t for t in (re.sub(r"^[^a-z*]+|[^a-z*]+$", "", t) for t in text.lower().split()) if t]
+    if not re.search("[a-z]", "".join(said)):
+        return None, None
+    if len(said) == 1 or (len(said) <= _WRITTEN_WORDS_MAX and not text.endswith(".")
+                          and said[0] not in _WHO_SPEAKS):
+        return "word", tuple(said)
+    return "remark", text
+
+
+def _fits(written, said, ending=_ENDINGS):
+    """PURE. Can `said` (lexicon.normalize's form) be the word written like that?"""
+    return re.match(re.escape(written).replace(re.escape("*"), "[a-z']") + ending + "$", said) is not None
+
+
+_listed = []
+
+
+def _listed_forms():
+    if not _listed:
+        import lexicon
+        _listed.append(lexicon.Lexicon().index)
+    return _listed[0]
+
+
+def _written_kinds(written):
+    """PURE. The base words of our own list a written word can be, as a frozenset, or None."""
+    if len(written) != 1:
+        return None
+    return frozenset(hit[2] for form, hit in _listed_forms().items() if _fits(written[0], form)) or None
+
+
+def _known_only_there():
+    out = set(ONLY_WHERE_WRITTEN)
+    for words in ONLY_WHERE_MARKED.values():
+        out |= words
+    return out
+
+
 def family_for(root):
     """PURE. The lexicon categories an unnamed tag's word can be of, or None for any."""
     return FAMILIES.get(root.strip()) if isinstance(root, str) else None
 
 
-def marked_phrases(texts, family):
+def marked_phrases(texts, family, written=None):
     """PURE. [(first, last)] positions in `texts` of what an unnamed tag of `family` marks and no
-    list has (ONLY_WHERE_MARKED): single words and two-word phrases, in order."""
+    list has (ONLY_WHERE_MARKED): single words and two-word phrases, in order. With the word
+    `written` (meaning()) only that word. STARS STAND FOR NO ORDINARY WORD: "d*ck" fits "duck", and
+    the real one would stay audible, so a starred word is one these lists know, or not found."""
+    if written:
+        import lexicon
+        said = [lexicon.normalize(t) for t in texts]
+        n, stars = len(written), "*" in "".join(written)
+        known = _known_only_there() if stars else ()
+        return [(i, i + n - 1) for i in range(len(said) - n + 1)
+                if all(_fits(w, s) for w, s in zip(written, said[i:i + n]))
+                and (not stars or " ".join(said[i:i + n]) in known)]
     known = set()
     for cat in family or ():
         known |= ONLY_WHERE_MARKED.get(cat) or frozenset()
@@ -221,8 +298,9 @@ def word_events(words, lx):
 
 
 def word_tags(tags):
-    """PURE. The LANGUAGE tags of a timeline as dicts {a, b, kinds, family, leaf_id, tag_id}, sorted
-    by start. Garbage entries are skipped, never raised."""
+    """PURE. The LANGUAGE tags of a timeline as dicts {a, b, kinds, family, written, remark, leaf_id,
+    tag_id}, sorted by start. Garbage entries are skipped, never raised. Where the leaf names no
+    word, the description may (meaning())."""
     out = []
     for t in tags or []:
         if not isinstance(t, dict) or t.get("mapped_to") != "language":
@@ -234,8 +312,14 @@ def word_tags(tags):
         if b < a:
             a, b = b, a
         kinds = kinds_for(t.get("leaf_id"))
+        what, says = meaning(t.get("description"))
+        written = says if what == "word" else None
+        named = kinds is not None
+        if not named and written:
+            kinds = _written_kinds(written)
         out.append({"a": a, "b": b, "kinds": kinds,
-                    "family": family_for(t.get("root")) if kinds is None else None,
+                    "family": family_for(t.get("root")) if not named else None,
+                    "written": written, "remark": says if what == "remark" and not named else None,
                     "leaf_id": t.get("leaf_id"), "tag_id": t.get("tag_id")})
     out.sort(key=lambda t: (t["a"], t["b"]))
     return out
@@ -597,17 +681,32 @@ def slot_window(f, a, b, pad=TOL_S):
 def answers(row, event):
     """PURE. Is this word ({base, category}) what the tag marks: one of its own words, or, for a tag
     that names none, a word of its family. An unnamed tag over a STRETCH marks what is talked
-    about there, and no single word is that (Pulp Fiction 0:26:52)."""
+    about there, and no single word is that (Pulp Fiction 0:26:52); neither is one a REMARK
+    ("A man refers to sex."). A tag whose description spells the word is answered by that word."""
+    if row.get("remark"):
+        return False
     if row["kinds"] is not None:
         return event["base"] in row["kinds"]
+    if row.get("written"):
+        import lexicon
+        return len(row["written"]) == 1 and _fits(row["written"][0], lexicon.normalize(event.get("text")))
     if row.get("stretch"):
         return False
     return not row.get("family") or event.get("category") in row["family"]
 
 
+def _spelled(row, event):
+    """PURE. Is this word the one the tag's description spells? True where it spells none. "G*d" is
+    the "goddamn" that a "d*mn" beside it marks as well."""
+    w = row.get("written")
+    return not w or len(w) != 1 or re.search(
+        re.escape(w[0]).replace(re.escape("*"), "[a-z']"), str(event.get("base") or "")) is not None
+
+
 def assign(tags, events, f):
     """PURE. Pin each language tag to the local word it marks. Returns a list, one row per tag in
-    word_tags() order: {tag_id, leaf_id, kinds, family, window: (lo, hi), events: [event, ...]}.
+    word_tags() order: {tag_id, leaf_id, kinds, family, written, remark, stretch, window: (lo, hi),
+    ends: the window of its first and of its last slot, one where they are the same, events: [event, ...]}.
 
     One to one WITHIN A LEAF: a heard word is given to at most one tag of each leaf, earliest
     window first, which is optimal for windows of equal length. Across leaves a word may be shared,
@@ -629,7 +728,10 @@ def assign(tags, events, f):
     because nothing here can say the second tag is a duplicate."""
     wtags = word_tags(tags)
     rows = [{"tag_id": t["tag_id"], "leaf_id": t["leaf_id"], "kinds": t["kinds"],
-             "family": t["family"], "stretch": t["b"] - t["a"] > SLOT_S, "window": slot_window(f, t["a"], t["b"]), "events": [], "a": t["a"], "b": t["b"]}
+             "family": t["family"], "written": t["written"], "remark": t["remark"],
+             "stretch": t["b"] - t["a"] > SLOT_S, "window": slot_window(f, t["a"], t["b"]),
+             "ends": [slot_window(f, x, x) for x in sorted({t["a"], t["b"]})],
+             "events": [], "a": t["a"], "b": t["b"]}
             for t in wtags]
     evs = sorted((e for e in events or [] if isinstance(e, dict)), key=lambda e: e["start"])
     starts = [e["start"] for e in evs]
@@ -643,19 +745,28 @@ def assign(tags, events, f):
         if not stretch:
             # A word tag: the word STARTS in the first slot (a straddling word ends in the next).
             hi = slot_window(f, r["a"], r["a"])[1]
-        j = bisect.bisect_left(starts, lo)
+        j, other = bisect.bisect_left(starts, lo), None
         while j < len(evs) and starts[j] <= hi:
             e = evs[j]
             # A tag that cannot name its word takes only a word NOBODY holds: sharing the f-word
             # in its slot would mark an unheard slur as found.
             free = (j not in claimed) if r["kinds"] is None else ((r["leaf_id"], j) not in taken)
             if free and answers(r, e):
+                if not stretch and not _spelled(r, e):
+                    # Of the leaf's words, not the one that was written: only when that is not here.
+                    other = j if other is None else other
+                    j += 1
+                    continue
                 taken.add((r["leaf_id"], j))
                 claimed.add(j)
                 r["events"].append(e)
                 if not stretch:
                     break
             j += 1
+        if not r["events"] and other is not None:
+            taken.add((r["leaf_id"], other))
+            claimed.add(other)
+            r["events"].append(evs[other])
     # THE EDGE PASS. A tag that names its word and found none takes the nearest word of its
     # kind that NO tag holds and that starts within EDGE_S outside its window.
     held = {}                           # leaf id -> [(start, heard)] its tags hold

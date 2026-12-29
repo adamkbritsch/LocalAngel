@@ -563,13 +563,14 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
 
                     reheard = vidalign.rehear(
                         va_rows, unheard, lx, _hear, known=join["events"], abort=abort,
-                        words=language["words"],
+                        words=language["words"], cues=cues,
                         on_progress=lambda d, t: progress.progress("vidangel", d, t,
                                                                     "marked words heard again"))
                     if cancel.stopped(abort):
                         return _cancelled()
-                added, va_stats = vidalign.join_language(join, new_moments, rate, lx, lang_tier,
-                                                         va_rows, unheard, reheard)
+                added, va_stats = vidalign.join_language(
+                    join, new_moments, rate, lx, lang_tier, va_rows, unheard, reheard,
+                    vidalign.remarks(va_rows, unheard, cues, language["words"], lx))
                 new_moments += added
             # ONLY THE SCENES THAT ARE SWITCHED ON become black screens. Marked scenes that
             # touch are merged into one stretch, so a scene switched off has to be left out
@@ -582,9 +583,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             sounds = vidalign.sound_seeds(seed_join, rate, film_s)
             new_moments += sounds
             va["timeline"] = vidalign.timeline_rows(join, film_s, va_rows)
-            va["seeded"] = len(seeds) + len(sounds) \
-                + int((va_stats or {}).get("cards_added") or 0) \
-                + int((va_stats or {}).get("reheard") or 0)
+            va["seeded"] = len(seeds) + len(sounds) + int((va_stats or {}).get("cards_added") or 0)
             va["language"] = va_stats
             sm["vidangel"] = va
             drift = va.get("runtime_warning")
@@ -606,9 +605,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                                span_hi - float(fit.get("offset") or 0.0)), len(seeds)))
                 if sounds:
                     line += "; %d stretch(es) muted where only the sound is marked" % len(sounds)
-                if va_stats and va_stats.get("cards_added"):
-                    line += ("; %d marked word(s) not heard, covered as 6-second stretches"
-                             % va_stats["cards_added"])
+                line += vidalign.covered(va_stats)
             else:
                 line = ("%s (%s): too few marked words to prove this is VidAngel's version — full "
                         "local scan, %d scene(s) placed loosely for review"
