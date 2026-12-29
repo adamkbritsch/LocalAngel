@@ -2130,7 +2130,10 @@ class FreezeTests(unittest.TestCase):
         procs.freeze()
         threading.Thread(target=_thaw, daemon=True).start()
         t0 = time.time()
-        r = procs.run_capture([sys.executable, "-c", "print('done')"], timeout=1.5, poll=0.05)
+        # Half a second of work: a child that only prints can be over, on a busy machine, before
+        # it is registered to be frozen (1 run in 60, 2026-12-28; it stopped a deploy's check).
+        r = procs.run_capture([sys.executable, "-c", "import time; time.sleep(0.5); print('done')"],
+                              timeout=1.5, poll=0.05)
         self.assertEqual(r.returncode, 0)
         self.assertIn("done", r.stdout)
         self.assertGreaterEqual(time.time() - t0, 1.9)
