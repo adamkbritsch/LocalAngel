@@ -89,6 +89,7 @@ CATEGORY_WORDS = {
     "violence": "graphic violence",
     "sexual": "a sex scene",
     "language": "language",
+    "seen": "offensive writing",
 }
 
 # VidAngel's own headings, in a viewer's words. A moment made from VidAngel's list carries the

@@ -44,6 +44,8 @@ word that was pinned and muted on its own anyway.
   black screen" is gone; a switch saved under that row's key changes nothing).
 - A black screen exists only for a scene heading (`vidalign.PICTURE_CATS`), so one that
   overlaps a word is black for the scene's sake, never the word's.
+- **A word that is SEEN and not said is the one exception** (a sign, a shirt, a phone): there is no other
+  way to take it out. "A swear word that is seen", below.
 - A map written that day still holds such a moment (`segmap.ONSCREEN`). Loaded now
   (`segmap.modernise`) its black screen is gone and its silence stays, on every speaker: the
   cautious side, since that map cannot say whether the word was muted on its own. A fresh
@@ -155,9 +157,9 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
     scenes" (key `scene:unnamed`), never merged into a scene it touches. The summary model is
     not told a reason for it (nothing to look for). What VidAngel's people wrote of them, over
     36 films: 13 is violence off screen, 17 somebody dead, out or badly hurt, 26 its odds and ends.
-  - **Leaf 74 stays without a switch.** It sits among the word leaves and is a word on a
-    wallet in Pulp Fiction (2:25:35): a swear word never blacks the picture. On Drive
-    (50:34) it is a man holding out his hand and nothing that can be named.
+  - **Leaves 65 to 77 are swear words that are seen**, the word leaves 52 to 64 once more: leaf 74 is
+    written on a wallet in Pulp Fiction (2:25:35) and in a palm in Drive (50:34). "A swear word that is
+    seen", below.
   - **Where 13 and 26 take only the sound** (`vidangel.HEARD`, 295 marks on 986 films): a row each
     under a heading of ours, "Violence, sound only" (threats, a gunshot off screen) and "Other marked
     talk" (suicide, abortion, what is crude), muted for the slot like any sound-only tag. Off at PG
@@ -1632,6 +1634,32 @@ frames and 421 mutes in 32 minutes, nothing wrong.
   while the render runs (`ln`, no bytes copied) and remove the links afterwards: with them a
   46 GB film leaves too little room for the next one's four-times-its-size check.
 - Run it after any change to how the picture or the sound is made, before calling it good.
+
+## A swear word that is SEEN (engine/written.py, engine/seen.py, 2026-12-29)
+
+A sign, a shirt, a phone, a page. VidAngel marks it like a word that is said, so it muted a second in which
+nobody says it, and the word itself stayed on the screen, at G too.
+- **Which marks are of that kind** (`written.of`): the leaves 65 to 77, and any mark under a word heading whose
+  sentence says that something is written. 2,533 marks on 1,567 lists are only seen, 94 are seen and said; read by
+  hand against 668 sentences, no spoken word lost its mute. One that is only seen mutes nothing.
+- **It is looked for in the film** (`seen.ensure`, before the scan's cards are put together): four pictures a second
+  of the time it is marked for, 1,920 wide and from the film itself, and the describing model is asked whether THAT
+  WORD is written there. What it says it read is held against the word here; its yes alone counts for nothing.
+  MEASURED on 60 pictures of 13 films: the word found in all 28 that show it; 2 false in 63 questions about a word
+  that is not there, both on one picture with half of some red letters. Asked to read everything that is written, it
+  missed 7 of 41.
+- **Read, it is black while it is there**, half a second more on both sides, and up to the cut where less than a
+  second would be left. **Not read, or nobody could look: all of the marked time is black.** So is a mark that is a
+  sentence about the writing and not the word (844 of 2,909 such marks): nobody can say which writing it means.
+- **Look before covering.** Some films' subtitles are part of the picture in the copy VidAngel plays (Parasite); ours
+  has them as a track and nothing in the picture. A mark is let go only where OUR subtitles have the word at that
+  time and nobody is heard saying it (`seen.explained`), a foreign scene's own lines included.
+- The black screen keeps its sound: what is written makes none. Its card is of category "seen", and its reason
+  names no word ("Offensive writing").
+- What the model answered is kept in the scan's folder (`seen/seen.json`), so a second level asks nothing again.
+- **Stills of one decode leave a second apart** (`setpts=N/TB`): two neighbours of a film can fall on one tick of
+  the encoder's clock, and ffmpeg stops at the second of them with an error that names no reason.
+- A film scanned before that day has none of this: it needs a new scan.
 
 ## Hard rules (do NOT)
 

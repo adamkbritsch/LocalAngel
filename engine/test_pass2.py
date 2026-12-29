@@ -2141,7 +2141,8 @@ class SpokenWiringTests(unittest.TestCase):
             {"id": "d", "category": "sexual", "decision": "blackout+mute",
              "start_frame": 90, "end_frame": 99}]}
         self.assertEqual([m["id"] for m in pass2.approved_visual(raw)], ["d"])
-        self.assertEqual(pass2.PICTURE_CATEGORIES, ("nudity", "violence", "sexual"))
+        # "seen" since 2026-12-29: a word WRITTEN in the picture. One that is said never blacks it.
+        self.assertEqual(pass2.PICTURE_CATEGORIES, ("nudity", "violence", "sexual", "seen"))
 
 
 class BlackFrameTests(unittest.TestCase):

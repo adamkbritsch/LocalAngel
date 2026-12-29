@@ -104,7 +104,8 @@ def _say(msg):
 # picture should never black out when the only trigger is a swear word"). A list of what MAY
 # be blacked, where this used to be "anything that is not language": for one day a swear word
 # reached the map under a category of its own (segmap.ONSCREEN) and that test let it through.
-PICTURE_CATEGORIES = ("nudity", "violence", "sexual")
+# "seen" (2026-12-29) is a word that is WRITTEN in the picture and was looked for there (seen.py).
+PICTURE_CATEGORIES = ("nudity", "violence", "sexual", "seen")
 
 
 def approved_visual(sm):

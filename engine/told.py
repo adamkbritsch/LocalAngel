@@ -1009,6 +1009,8 @@ def events(tracks, moments, rows, rate, tier=None, banned=None, busy=None):
             if int(t["start_frame"]) >= b or int(t["end_frame"]) <= a:
                 continue
             m = by_id.get(t.get("id") or t.get("moment"))
+            if (m or {}).get("category") == "seen":
+                continue                # the sentence says what is written, which is what is covered
             for tag in ((m or {}).get("vidangel") or {}).get("tags") or []:
                 r = by_tag.get(tag)
                 if r is None or tag in done:

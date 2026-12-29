@@ -343,7 +343,13 @@ class DecisionFitTests(unittest.TestCase):
         self.assertNotIn(segmap.ONSCREEN, segmap.DECISIONS_FOR_CATEGORY)
         for cat, allowed in segmap.DECISIONS_FOR_CATEGORY.items():
             if any(d.startswith("blackout") for d in allowed):
-                self.assertIn(cat, ("nudity", "violence", "sexual"))
+                self.assertIn(cat, ("nudity", "violence", "sexual", "seen"))
+
+    def test_a_word_that_is_written_in_the_picture_is_black_and_keeps_its_sound(self):
+        """Decided 2026-12-29, and the one exception to the rule above: nobody says such a word, so a mute
+        took it away from nobody. It is seen, and a written word makes no sound."""
+        self.assertIn("seen", segmap.CATEGORIES)
+        self.assertEqual(segmap.DECISIONS_FOR_CATEGORY["seen"], ("blackout", "doesnt_count"))
 
     def test_a_map_made_that_day_loses_the_black_screen_and_keeps_the_silence(self):
         """Drive's map of 2026-12-27 holds one: the garage line, black with the sound off for

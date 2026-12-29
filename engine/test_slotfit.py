@@ -97,6 +97,14 @@ class FitTests(unittest.TestCase):
         self.assertEqual(f["verdict"], "fits")
         self.assertAlmostEqual(f["scale"], 24.0 / 25.0, places=4)
 
+    def test_a_word_that_is_only_written_in_the_picture_is_no_spoken_one(self):
+        """It took a word of its kind from the tag that means it, was listened for again and silenced its slot
+        (2026-12-29). One that is written AND said stays a spoken word."""
+        tags = [{"tag_id": 1, "leaf_id": 61, "mapped_to": "language", "start": 60, "end": 60, "description": "f*ck"},
+                {"tag_id": 2, "leaf_id": 74, "mapped_to": "language", "start": 66, "end": 66, "seen": True},
+                {"tag_id": 3, "leaf_id": 74, "mapped_to": "language", "start": 72, "end": 72, "seen": True, "said": True}]
+        self.assertEqual([t["tag_id"] for t in slotfit.word_tags(tags)], [1, 3])
+
     def test_too_few_word_tags_is_unverified_not_a_rejection(self):
         ev = film(n=3, seed=6)
         f = slotfit.fit(tags_for(ev, lambda t: 4.0), ev)

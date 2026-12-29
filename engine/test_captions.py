@@ -315,6 +315,18 @@ class VidAngelWordingTests(unittest.TestCase):
         for words in list(captions.CATEGORY_WORDS.values()) + list(captions.VIDANGEL_WORDS.values()):
             self.assertNotIn("on screen", words)
 
+    def test_a_word_that_is_written_in_the_picture_is_never_named(self):
+        """2026-12-29. The sign is what the black covers, so its reason fits a swear word and a sexual remark alike
+        and does not say which. The sound stays on and the line does not promise otherwise."""
+        m = {"id": "a", "category": "seen", "label": "Written word", "decision": "blackout", "start_frame": 0,
+             "end_frame": 96, "vidangel": {"tags": [1], "heading": "Sexual Reference"}}
+        t = [{"id": "a", "start_frame": 0, "end_frame": 96}]
+        for tier in ("G", "PG", "PG-13"):
+            self.assertEqual(captions.subject_of(m, tier), "offensive writing")
+            self.assertEqual(captions.lines_for(t, [m], "24/1", tier=tier), {"a": "Offensive writing \u2014 picture blacked out"})
+            self.assertEqual(captions.lines_for([dict(t[0], end_frame=42)], [dict(m, end_frame=42)], "24/1", tier=tier),
+                             {"a": "Offensive writing"})
+
     def test_every_heading_the_engine_maps_has_words(self):
         import vidangel
         scene_roots = [r for r, cat in vidangel.ROOT_MAP.items()

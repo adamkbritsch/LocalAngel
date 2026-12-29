@@ -36,7 +36,7 @@ _TRANSITIONS = {
     "failed": ("pass1_queued", "ready_for_pass_2", "unscanned"),
 }
 
-CATEGORIES = ("nudity", "violence", "sexual", "language")
+CATEGORIES = ("nudity", "violence", "sexual", "language", "seen")
 BUCKETS = ("high_confidence", "review", "low_confidence")
 DECISIONS = ("pending", "blackout", "blackout+mute", "mute", "bleep", "doesnt_count")
 ACTIONS = ("none", "mute", "bleep", "blackout", "blackout+mute")
@@ -338,6 +338,8 @@ DECISIONS_FOR_CATEGORY = {
     "nudity": ("blackout", "blackout+mute", "doesnt_count"),
     "violence": ("blackout", "blackout+mute", "doesnt_count"),
     "sexual": ("blackout", "blackout+mute", "doesnt_count"),
+    # A word that is WRITTEN in the picture (seen.py, 2026-12-29). Nobody says it, so nothing is muted.
+    "seen": ("blackout", "doesnt_count"),
 }
 # A SWEAR WORD NEVER BLACKS THE PICTURE (user-dictated 2026-12-28: "the picture should never
 # black out when the only trigger is a swear word"). VidAngel types every tag "audio" or

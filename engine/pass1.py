@@ -38,11 +38,13 @@ import plan as plan_mod
 import procs
 import progress
 import resume
+import seen
 import segmap
 import shutil
 import shots as shots_mod
 import slotfit
 import subtitles
+import texttracks
 import timing
 import tracks
 import versions
@@ -785,6 +787,39 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         if m.get("shot_id") is None:
             m["shot_id"] = shots_mod.shot_index_for_frame(shot_list, int(m["start_frame"]))
 
+    # --- a word that is SEEN -------------------------------------------------------------------
+    # A mark whose word is only written in the picture mutes nothing (slotfit.word_tags): it is looked for in the
+    # film's own pictures and gets a black screen (seen.py, 2026-12-29). Here, because the look needs the shots.
+    written_cards = []
+    if planned:
+        def foreign_lines():
+            """What is said in another language, in English: the track that has only that, and every line of a film whose own
+            sound is not English."""
+            folder = os.path.join(out_dir, "subs", "foreign")
+            os.makedirs(folder, exist_ok=True)
+            got, _why = texttracks._read(
+                source, texttracks.marked(j.get("streams"))[:1], folder, fp,
+                lambda film, tracks, into, abort=None: subtitles.read_all(
+                    film, j.get("streams") or [], into, versions.FFMPEG,
+                    ocr=lambda m, o, c, cb, ab: worker.run_ocr(m, o, c, on_progress=cb, abort=ab), custom_words=custom,
+                    run=lambda argv, ab: procs.run_capture(argv, abort=ab), abort=abort, picture_start=vs.get("start_time"),
+                    tracks=tracks), abort)
+            spoken_in = probe.audio_language(audio_streams, aidx)
+            return got + ([] if spoken_in in subtitles.ENGLISH + texttracks.NOT_NAMED else cues)
+        t0, _load0 = time.time(), batch.load_average()
+        written_cards, looked = seen.ensure(
+            seed_join, seed_join["tags"], source, rate, total_frames, shot_list, cues, hdr, os.path.join(out_dir, "seen"), lx,
+            words=language["words"], ident=fp, abort=abort, foreign=foreign_lines,
+            on_progress=lambda d, t: progress.progress("structure", d, t, "picture(s) read for a written word"))
+        if cancel.stopped(abort):
+            return _cancelled()
+        if looked:
+            sm["seen"] = looked
+            report["stages"]["seen"] = {"load_start": _load0, "load_end": batch.load_average(),
+                                        "seconds": round(time.time() - t0, 1), "marks": len(looked["marks"]),
+                                        "looks": looked["looks"], "black": len(written_cards)}
+            _say("written words: %s" % seen.summary(looked))
+
     # --- nudity ------------------------------------------------------------------------------
     progress.step("detect")
     if cancel.stopped(abort):
@@ -1131,6 +1166,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     if dstats["blackout"] or dstats["blackout+mute"]:
         _say("picture moments: %d keep their sound, %d are muted too (the film is rated %s)"
              % (dstats["blackout"], dstats["blackout+mute"], film_rating or "nothing VidAngel names"))
+    # After the sound of the others was settled: a written word makes none, so its black screen keeps the film's.
+    raws = sorted(raws + written_cards, key=lambda x: x["start_frame"])
     built = []
     for i, m in enumerate(raws):
         # Decisions are left PENDING deliberately: suggested_decision is what the card opens showing,

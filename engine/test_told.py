@@ -242,6 +242,21 @@ def spans(*texts):
     return s, dict((describe.answer_key(x, "PG"), t) for x, t in zip(s, texts))
 
 
+class WrittenInThePictureTests(unittest.TestCase):
+    def test_what_a_sign_says_is_not_told_under_the_black_that_covers_it(self):
+        """2026-12-29. VidAngel's sentence about writing says what is written."""
+        rows = [(1, 100.0, 120.0, "A sign at the door offers dancing girls."), (2, 100.0, 120.0, "sh*t")]
+        self.assertEqual(said(rows, category="seen", label="Written word"), [])
+
+    def test_a_scene_under_the_same_black_keeps_its_sentence(self):
+        tracks, moments, timeline = screen([(1, 100.0, 120.0, "A sign at the door offers dancing girls.")],
+                                           category="seen", label="Written word")
+        scene = dict(moments[0], id="m2", category="violence", label="Graphic Violence", vidangel={"tags": [2]})
+        timeline += [{"tag_id": 2, "local_start": 100.0, "local_end": 120.0, "description": "A man drowns another man."}]
+        got = told.events(tracks + [dict(tracks[0], id="m2")], moments + [scene], timeline, RATE, "PG")
+        self.assertEqual([e["text"] for e in got], ["A man drowns another man."])
+
+
 class BesideTheModelTests(unittest.TestCase):
     """describe.notes with `told`: VidAngel says what happens, the model who comes, who goes, where it
     is and how it ends (2026-12-29)."""
