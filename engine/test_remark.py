@@ -32,14 +32,16 @@ class SexTests(unittest.TestCase):
         self.assertTrue(remark.sexual("You're a prick.", LX, insult=True))
 
     def test_what_hides_in_ordinary_words_is_never_looked_for(self):
-        for d, want in (("A man makes a sexual innuendo.", False), ("A woman makes a suggestive comment.", False),
-                        ("A neon sign advertises exotic dancers. ", False), ("A man refers to sex. ", True),
-                        ("A man uses a sexual insult.", True), ("A man insults a woman.", False),
-                        ("A man calls black people unreliable.", False), ("Two men talk about nudie magazines.", True),
-                        ("A woman talks about her breast.", True), (None, False)):
+        for d, want in (("A man drops a sexual innuendo on a friend.", False),
+                        ("A woman says something suggestive.", False),
+                        ("A sign over the door promises nude dancing. ", False), ("Somebody talks about sex. ", True),
+                        ("A man shouts a sexual insult at a driver.", True), ("A man is rude to a woman.", False),
+                        ("A man says something hateful of a whole people.", False),
+                        ("Two men discuss nude photographs.", True),
+                        ("A woman complains of a sore breast.", True), (None, False)):
             self.assertEqual(remark.can_be_seen(d, ("sexual",)), want, d)
-        self.assertFalse(remark.can_be_seen("A man refers to sex.", ("slur",)))
-        self.assertFalse(remark.can_be_seen("A man refers to sex.", None))
+        self.assertFalse(remark.can_be_seen("Somebody talks about sex.", ("slur",)))
+        self.assertFalse(remark.can_be_seen("Somebody talks about sex.", None))
 
 
 class LineTests(unittest.TestCase):
@@ -65,7 +67,7 @@ class LineTests(unittest.TestCase):
 
     def _find(self, cues, said=(), window=(0.0, 8.0)):
         words = [{"text": t, "start_cs": a, "end_cs": b} for t, a, b in said]
-        got = remark.find({"remark": "A man refers to sex.", "family": ("sexual",), "window": window,
+        got = remark.find({"remark": "Somebody talks about sex.", "family": ("sexual",), "window": window,
                            "ends": [window]}, cues, words, LX)
         return got and (got["start_cs"], got["end_cs"])
 

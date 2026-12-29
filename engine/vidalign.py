@@ -812,8 +812,8 @@ def named(rows, unheard, words, cues=None):
 
 
 def remarks(rows, unheard, cues, words, lx):
-    """PURE. {row index: remark.find's answer} for the tags that mark what is SAID ("A man refers to
-    sex.") and whose sentence can be told. The others keep their whole slot."""
+    """PURE. {row index: remark.find's answer} for the tags that mark what is SAID ("Somebody talks
+    about sex.") and whose sentence can be told. The others keep their whole slot."""
     import remark
     out = {}
     for i in unheard or []:

@@ -1,8 +1,8 @@
 #!/usr/bin/python3
 """Which sentence a tag about a REMARK means.
 
-Under its word headings VidAngel also marks what is SAID, with no word to point at: "A man refers to
-sex.", "A woman talks about her genital piercing." (slotfit.meaning tells such a tag from a word).
+Under its word headings VidAngel also marks what is SAID, with no word to point at: "Somebody
+talks about sex." (slotfit.meaning tells such a tag from a word).
 Its time is a six-second slot, so until 2026-12-29 it took any sexual word that stood there, or muted
 the slot whole. MEASURED that day on Pulp Fiction and Drive: it took "sex." and left "French fox's
 speciality was ..." standing, took "pussy" from the tag that names that word, and four times silenced

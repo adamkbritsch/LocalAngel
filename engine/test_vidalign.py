@@ -872,16 +872,16 @@ class LanguageJoinTests(unittest.TestCase):
     def test_what_a_person_wrote_of_an_entry_goes_onto_the_map(self):
         """The text, the voices and the sound read it there: moment["vidangel"]["descriptions"]
         and the timeline row's "description"."""
-        a = dict(_tag(600, 612, "nudity", 42, tag_id=901), description="A man kisses a woman.")
-        b = dict(_tag(612, 618, "nudity", 42, tag_id=902), description="A man kisses a woman.")
-        c = dict(_tag(618, 624, "nudity", 42, tag_id=903), description="He lifts her skirt.")
+        a = dict(_tag(600, 612, "nudity", 42, tag_id=901), description="Two people kiss in the rain.")
+        b = dict(_tag(612, 618, "nudity", 42, tag_id=902), description="Two people kiss in the rain.")
+        c = dict(_tag(618, 624, "nudity", 42, tag_id=903), description="The rain gets heavier.")
         d = _tag(900, 906, "nudity", 42, tag_id=904)
         j, _sm = _join(self.tags + [a, b, c, d], self.ev)
         seeds = vidalign.visual_seeds(j, RATE, 6000.0)
         self.assertEqual([s["vidangel"]["descriptions"] for s in seeds],
-                         [["A man kisses a woman.", "He lifts her skirt."], []])
+                         [["Two people kiss in the rain.", "The rain gets heavier."], []])
         rows = {r["tag_id"]: r["description"] for r in vidalign.timeline_rows(j, 6000.0)}
-        self.assertEqual([rows[i] for i in (901, 903, 904)], ["A man kisses a woman.", "He lifts her skirt.", ""])
+        self.assertEqual([rows[i] for i in (901, 903, 904)], ["Two people kiss in the rain.", "The rain gets heavier.", ""])
 
     def test_timeline_rows_say_which_word_each_tag_is(self):
         j, sm = _join(self.tags + [_tag(600, 612, "nudity", 46), _tag(50, 60, "unmapped", 13)],
@@ -949,11 +949,11 @@ class WrittenByVidAngelTests(unittest.TestCase):
         for d, want in (("f-word", ("word", ("fuck",))), ("d*mn", ("word", ("d*mn",))),
                         ("Jew", ("word", ("jew",))), ("*ss", ("word", ("*ss",))),
                         ("j*ngl* b*nn**s", ("word", ("j*ngl*", "b*nn**s"))),
-                        ("sacks of coal", ("word", ("sacks", "of", "coal"))),
+                        ("bags of sand", ("word", ("bags", "of", "sand"))),
                         ("p*ssy galore", ("word", ("p*ssy", "galore"))),
-                        ("A man refers to sex. ", ("remark", "A man refers to sex.")),
+                        ("Somebody talks about sex. ", ("remark", "Somebody talks about sex.")),
                         ("Two women talk", ("remark", "Two women talk")),
-                        ("A man insults a woman.", ("remark", "A man insults a woman.")),
+                        ("A man is rude to a woman.", ("remark", "A man is rude to a woman.")),
                         ("z-word", (None, None)), ("", (None, None)), (None, (None, None)),
                         ("***", (None, None)), (7, (None, None))):
             self.assertEqual(slotfit.meaning(d), want, d)
@@ -970,8 +970,8 @@ class WrittenByVidAngelTests(unittest.TestCase):
         for said, d in (("Jews", "j*w"), ("Jew", "Jew"), ("yellow", "y*ll*w"), ("eggplant,", "eggplant"),
                         ("slopes", "sl*p*"), ("boys", "boy")):
             self.assertEqual(self._cards([("the", 1.0), (said, 2.0)], (101, self.SLUR, d)), {9000: said}, d)
-        self.assertEqual(self._cards([("sacks", 1.0), ("of", 1.3), ("coal", 1.6)],
-                                     (101, self.SLUR, "sacks of coal")), {9000: "sacks of coal"})
+        self.assertEqual(self._cards([("bags", 1.0), ("of", 1.3), ("sand", 1.6)],
+                                     (101, self.SLUR, "bags of sand")), {9000: "bags of sand"})
         self.assertEqual(self._cards([("fool", 1.0)], (64, "Profanity", "fool")), {9000: "fool"})
 
     def test_a_written_word_that_was_only_read_is_muted_between_its_neighbours(self):
@@ -1018,7 +1018,7 @@ class WrittenByVidAngelTests(unittest.TestCase):
         word silenced eight seconds."""
         cues = [("Shannon, sell him the car.", 0.0, 2.0), ("He couldn't find pussy in a whorehouse.", 2.5, 4.5),
                 ("You know what?", 5.0, 6.0)]
-        got = self._cards([("pussy", 3.4)], (150, self.SEXUAL, "A man makes a sexual remark about sex."),
+        got = self._cards([("pussy", 3.4)], (150, self.SEXUAL, "A man jokes about sex."),
                           (137, self.SEXUAL, "p*ssy"), cues=cues)
         self.assertEqual(got[9001], "pussy")
         self.assertTrue(2.0 <= got[9000][0] <= 2.5 and 4.5 <= got[9000][1] <= 5.0, got)
@@ -1028,31 +1028,31 @@ class WrittenByVidAngelTests(unittest.TestCase):
         """"Well, he don't like to be fucked / by anybody except his wife." is one line on two captions."""
         cues = [("You read the Bible?", 0.0, 1.0), ("Well, he don't like to be fucked", 1.5, 3.0),
                 ("by anybody except his wife.", 3.1, 4.5), ("What time is it?", 5.2, 6.0)]
-        got = self._cards([], (150, self.SEXUAL, "A man refers to sex. "), cues=cues)[9000]
+        got = self._cards([], (150, self.SEXUAL, "Somebody talks about sex. "), cues=cues)[9000]
         self.assertTrue(1.0 <= got[0] <= 1.5 and 4.5 <= got[1] <= 5.2, got)
 
     def test_the_words_heard_move_its_edges_out(self):
         cues = [("Go home, jerk off, and that's all.", 2.0, 4.0)]
         said = [("Go", 1.4), ("home,", 1.7), ("that's", 4.0), ("all.", 4.4)]
-        got = self._cards(said, (150, self.SEXUAL, "A man says that he will masturbate."), cues=cues)[9000]
+        got = self._cards(said, (150, self.SEXUAL, "A man announces that he'll masturbate."), cues=cues)[9000]
         self.assertTrue(got[0] <= 1.3 and got[1] >= 4.8, got)
 
     def test_the_transcript_stands_in_for_missing_subtitles(self):
         said = [("I", 0.2), ("know", 0.5), ("that's", 3.0), ("oral", 3.3), ("sex,", 3.6), ("then", 3.9)]
-        got = self._cards(said, (150, self.SEXUAL, "A woman refers to oral sex."))[9000]
+        got = self._cards(said, (150, self.SEXUAL, "A woman mentions oral sex to a friend."))[9000]
         self.assertTrue(1.0 < got[0] <= 3.0 and 4.2 <= got[1] < 6.0, got)
 
     def test_a_remark_nothing_shows_keeps_its_whole_slot(self):
         """Censorship first: which line it means has to be seen, not guessed."""
         talk = [("Nice package you have there.", 0.0, 2.0), ("Fuck you!", 3.0, 4.0)]
-        for d in ("A man refers to sex.", "A man makes a sexual remark."):
+        for d in ("Somebody talks about sex.", "A man says something sexual."):
             self.assertEqual(self._cards([], (150, self.SEXUAL, d), cues=talk), {9000: "SLOT"})
         cues = talk + [("I had sex once.", 4.2, 5.5)]
-        self.assertIsInstance(self._cards([], (150, self.SEXUAL, "A man refers to sex."), cues=cues)[9000], tuple)
-        for d in ("A man makes a sexual innuendo.", "A woman makes a suggestive comment.",
-                  "A man flirts with a woman calling her nicknames."):    # hidden in ordinary words
+        self.assertIsInstance(self._cards([], (150, self.SEXUAL, "Somebody talks about sex."), cues=cues)[9000], tuple)
+        for d in ("A man drops a sexual innuendo on a friend.", "A woman says something suggestive.",
+                  "A man flirts, with a nickname for her."):    # hidden in ordinary words
             self.assertEqual(self._cards([], (150, self.SEXUAL, d), cues=cues), {9000: "SLOT"}, d)
-        self.assertEqual(self._cards([], (101, self.SLUR, "A man calls black people unreliable."), cues=cues),
+        self.assertEqual(self._cards([], (101, self.SLUR, "A man says something hateful of a whole people."), cues=cues),
                          {9000: "SLOT"})
 
     def test_a_conversation_is_muted_from_its_first_such_line_to_its_last(self):
@@ -1061,7 +1061,7 @@ class WrittenByVidAngelTests(unittest.TestCase):
         cues = [("One in my lip. One in my clit.", 1.0, 3.0), ("Excuse me.", 4.0, 5.0),
                 ("Why would you wear one there?", 10.0, 11.5), ("It's a sex thing.", 13.0, 14.0),
                 ("Vincenzo.", 15.0, 15.5), ("Step into my office.", 16.0, 17.0)]
-        mark = (150, self.SEXUAL, "A woman talks about oral sex.")
+        mark = (150, self.SEXUAL, "A woman explains oral sex.")
         got = self._cards([], mark, cues=cues, long=12)[9000]
         self.assertTrue(0.0 <= got[0] <= 1.0 and 14.0 <= got[1] <= 15.0, got)
         got = self._cards([], mark, cues=cues[:3] + cues[4:], long=12)[9000]
@@ -1071,7 +1071,7 @@ class WrittenByVidAngelTests(unittest.TestCase):
         self.assertEqual(self._cards([], mark, cues=cues[1:3], long=12), {9000: "SLOT"})
 
     def test_a_remark_is_not_answered_by_a_second_listen(self):
-        _j, rows, unheard, _w = self._film([], (150, self.SEXUAL, "A man refers to sex."))
+        _j, rows, unheard, _w = self._film([], (150, self.SEXUAL, "Somebody talks about sex."))
         t = rows[unheard[0]]["window"][0] * 100 + 200
         self.assertEqual(vidalign.rehear(rows, unheard, LX, lambda *_a: [
             {"text": "sex", "start_cs": t, "end_cs": t + 30, "prob": 0.9}]), {})
@@ -1084,7 +1084,7 @@ class WrittenByVidAngelTests(unittest.TestCase):
         """It called every card a word not heard, covered as a six-second stretch, found ones too."""
         cues = [("He tried to fuck him.", 1.0, 2.5)]
         self._cards([("Jew", 1.0)], (101, self.SLUR, "j*w"), (101, self.SLUR, "sp*c"),
-                    (150, self.SEXUAL, "A man refers to sex."), cues=cues)
+                    (150, self.SEXUAL, "Somebody talks about sex."), cues=cues)
         self.assertEqual(vidalign.covered(self.stats),
                          "; 1 marked remark(s) muted by the line; 1 marked word(s) not heard, covered as "
                          "6-second stretches")

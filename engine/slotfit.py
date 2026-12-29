@@ -167,7 +167,7 @@ ONLY_WHERE_WRITTEN = frozenset((
     "sucks", "sucked", "sucking", "bloody", "bugger", "frigging", "freaking", "wank", "wanker"))
 # What a letter stands for in "f-word".
 _LETTER_WORDS = {"f": "fuck", "n": "nigger", "c": "cunt"}
-# How a sentence about a remark begins, and never a word: "A man refers to sex."
+# How a sentence about a remark begins, and never a word: "Somebody talks about sex."
 _WHO_SPEAKS = frozenset(("a", "an", "two", "three", "four", "several", "some", "many", "people", "men",
                          "women", "man", "woman", "boys", "girls", "someone", "somebody"))
 _WRITTEN_WORDS_MAX = 4
@@ -177,7 +177,7 @@ _ENDINGS = "(?:s|es|'s|ed|d|er|ers|ing|in)?"
 def meaning(description):
     """PURE and TOTAL. What a person at VidAngel wrote of a word tag (vidangel.extract_tags):
       ("word", (each word in small letters, "*" for a letter left out))    "sh*t", "j*ngl* b*nn**s"
-      ("remark", the sentence)    "A man refers to sex.": what is SAID is marked, not one word of it
+      ("remark", the sentence)    "Somebody talks about sex.": what is SAID is marked, not one word of it
       (None, None)    nothing, or nothing that can be read"""
     text = " ".join(description.replace("\u2019", "'").split()) if isinstance(description, str) else ""
     m = re.match(r"(?:the )?([a-z])[- ]word$", text.lower())
@@ -682,7 +682,7 @@ def answers(row, event):
     """PURE. Is this word ({base, category}) what the tag marks: one of its own words, or, for a tag
     that names none, a word of its family. An unnamed tag over a STRETCH marks what is talked
     about there, and no single word is that (Pulp Fiction 0:26:52); neither is one a REMARK
-    ("A man refers to sex."). A tag whose description spells the word is answered by that word."""
+    ("Somebody talks about sex."). A tag whose description spells the word is answered by that word."""
     if row.get("remark"):
         return False
     if row["kinds"] is not None:

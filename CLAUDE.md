@@ -1216,8 +1216,8 @@ word: whisper wrote "slope's" where the subtitle says "slopes" (`spoken.hush`).
 
 **What a tag's `description` says decides first** (2026-12-29, `slotfit.meaning`; the above is for a tag
 without one). Under a word heading VidAngel's people write THE WORD, with stars for some letters
-("sh*t", "j*w", "sl*p*") or plain ("Jew", "eggplant"), or a sentence about A REMARK ("A man refers to
-sex."); read on eight films, 2,184 tags. Four rules came of it:
+("sh*t", "j*w", "sl*p*") or plain ("Jew", "eggplant"), or a sentence about A REMARK ("Somebody talks
+about sex."); read on eight films, 2,184 tags. Four rules came of it:
 - **Only the word that was written answers.** "m*ng*l**d" is no longer found by a "retard" beside it,
   and "Jew", "yellow" or "boy", which no list can hold, are found where they stand. One that is only
   in the subtitles ("greasy yellow hands", heard as "greasy other hands") is muted between its
