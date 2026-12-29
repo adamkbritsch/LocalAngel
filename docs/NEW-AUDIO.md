@@ -42,6 +42,13 @@ piece also needs:
 
 Two people talking at once are two pieces, each with its own dry voice.
 
+The whole sentence is `sentences.f32` beside `voices.f32` (mono, 48 kHz, 32-bit float), with
+`sentences.json`: `{"rate", "samples", "sentences": [{"lo", "hi", "offset", "lines"}]}`, `lo` and `hi`
+in film samples, `offset` its first sample in the file, `lines` the ids of the new words in it. The
+sound step writes it from each line's `"around"`. A line behind a silent black screen has none: its
+dry voice is the whole sentence. Measured on an encoded track (2026-12-29): a voice is at its film
+sample plus the codec's 256 (5.3 ms), the same at every place.
+
 ## Where it lives, and for how long
 
 - One folder per film AND level: G, PG and PG-13 say different words, and one may not overwrite

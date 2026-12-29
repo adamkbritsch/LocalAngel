@@ -295,6 +295,81 @@ class MutedViolentTests(ReplacedTests):
         self.assertGreater(self.heard(6.2, 7.2), 0.99)
 
 
+class SentenceTests(Voiced):
+    """docs/NEW-AUDIO.md: beside the dry voice, the whole sentence as it is heard, voice only."""
+
+    SCENES, FULL = [], []
+    WORDS = [(2.0, 3.0), (6.5, 6.8), (7.2, 7.5)]
+
+    def two_words_of_one_sentence(self):
+        lines = self.lines((6.5, 6.8), (7.2, 7.5), (2.0, 3.0), kind="word")
+        for l in lines["lines"][:2]:
+            l["around"] = [int(5.5 * SR), int(8.0 * SR)]
+        return lines
+
+    def kept(self):
+        d = os.path.join(self.d, "voice")
+        try:
+            with open(os.path.join(d, soundfill.SENTENCES + ".json")) as f:
+                return json.load(f), np.fromfile(os.path.join(d, soundfill.SENTENCES + ".f32"), "<f4")
+        except OSError:
+            return None, None
+
+    def test_the_real_words_and_the_new_ones_in_their_places(self):
+        lines = self.two_words_of_one_sentence()
+        before = open(lines["sound"], "rb").read()
+        rec, why = self.track(lines=lines)
+        self.assertEqual(why, "")
+        doc, y = self.kept()
+        row, = doc["sentences"]
+        self.assertEqual((row["lines"], row["lo"], row["hi"], row["offset"]), (["v0", "v1"], int(5.5 * SR), 8 * SR, 0))
+        self.assertEqual((doc["rate"], doc["samples"], len(y)), (SR, len(y), int(2.5 * SR)))
+        at = lambda a, b: y[int((a - 5.5) * SR):int((b - 5.5) * SR)]
+        self.assertTrue(np.allclose(at(5.6, 6.4), 0.05) and np.allclose(at(6.9, 7.1), 0.05))
+        self.assertTrue(np.allclose(at(6.5, 6.8), voice(len(at(6.5, 6.8)), 0), atol=1e-6))
+        self.assertTrue(np.allclose(at(7.2, 7.5), voice(len(at(7.2, 7.5)), 1), atol=1e-6))
+        self.assertEqual(open(lines["sound"], "rb").read(), before)               # the dry voice is left alone
+
+    def test_without_the_voices_lifted_there_is_no_file_rather_than_half_a_sentence(self):
+        self.track(lines=self.two_words_of_one_sentence())
+        self.assertIsNotNone(self.kept()[0])
+        rec, why = self.track(lines=self.two_words_of_one_sentence(), ask=False)
+        self.assertEqual((why, self.kept()[0]), ("", None))
+        self.assertEqual(soundfill.voice_summary(rec)["spoken"], 3)
+
+    def test_a_sentence_whose_new_word_was_refused_is_left_out_and_the_next_keeps_its_own_voice(self):
+        lines = self.lines((2.0, 3.6), (7.2, 7.5), kind="word")          # the first is too long for its mute
+        lines["lines"][0]["around"], lines["lines"][1]["around"] = [SR, 5 * SR], [6 * SR, 8 * SR]
+        rec, why = self.track(lines=lines)
+        self.assertEqual(why, "")
+        doc, y = self.kept()
+        self.assertEqual([(r["lo"], r["offset"], r["lines"]) for r in doc["sentences"]], [(6 * SR, 0, ["v1"])])
+        self.assertFalse(y[int(0.55 * SR):int(0.75 * SR)].any())         # 6.5 to 6.8, muted and not said again
+        self.assertTrue(np.allclose(y[:int(0.4 * SR)], 0.05))
+
+    def test_a_voice_lands_on_its_own_film_sample_once_encoded(self):
+        """The later step draws a mouth to the dry voice at the film sample in voices.json, so the
+        track has to have it there: the codec's 256 samples late, everywhere the same, and
+        nothing added by the mix."""
+        spans = [(2.0, 3.0), (6.5, 6.8), (7.2, 7.5)]
+        lines = self.lines(*spans, kind="word")
+        rec, why = self.track(lines=lines)
+        self.assertEqual(why, "")
+        r = subprocess.run([self.ff, "-v", "error", "-i", self.out, "-f", "f32le", "-"], capture_output=True)
+        x, reach = np.frombuffer(r.stdout, "<f4").reshape(-1, 6)[:, 2:3], 960
+        for i, l in enumerate(lines["lines"]):
+            y = voice(l["hi"] - l["lo"], i).reshape(-1, 1)
+            lag, sure = soundfill.best_lag(x[l["lo"] - reach:l["hi"] + reach], y, reach)
+            self.assertEqual(lag, 256, spans[i])
+            self.assertGreater(sure, 0.8)
+
+    def test_nothing_is_asked_for_when_no_line_says_what_it_belongs_to(self):
+        self.track((2.0, 3.0), kind="word")
+        with open(os.path.join(self.d, "fill", "spec.json")) as f:
+            self.assertNotIn("sentences", json.load(f))
+        self.assertIsNone(self.kept()[0])
+
+
 class SaidAgainTests(Voiced):
     """A whole line said again in a scene nothing is wrong with, for the word muted in it (user,
     2026-12-28: "I want every mute covered with an audio thing"): the film's own words before and
@@ -499,7 +574,7 @@ class TrackTests(unittest.TestCase):
             "muted words are plain silence, the fill is switched off in Settings; 3 of 3 generated line(s) heard")
 
 
-for _cls in (Voiced, RealFfmpeg, ReplacedTests, MutedViolentTests, SaidAgainTests):
+for _cls in (Voiced, SentenceTests, RealFfmpeg, ReplacedTests, MutedViolentTests, SaidAgainTests):
     for _name in [n for n in dir(_cls) if n.startswith("test_")]:
         if _name not in _cls.__dict__:
             setattr(_cls, _name, None)

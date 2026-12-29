@@ -228,6 +228,15 @@ FRONT = ("FL", "FR", "FC")
 PAIRS = (("FL", "FR"), ("BL", "BR"), ("SL", "SR"), ("FLC", "FRC"))
 
 
+def speaking(names):
+    """PURE. {speaker's index: share}: where a voice is heard, as soundfill.speaking puts one in."""
+    names = list(names)
+    if "FC" in names:
+        return {names.index("FC"): 1.0}
+    pair = [i for i, n in enumerate(names) if n in ("FL", "FR")]
+    return dict((i, 0.7071) for i in pair) if len(pair) == 2 else {0: 1.0}
+
+
 def pairing(names):
     """PURE. ([(i, j)], [alone], [front]): how the speakers go through a two-channel
     model. A left and right go in together, any other speaker twice over; the bass speaker

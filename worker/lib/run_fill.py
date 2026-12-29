@@ -48,6 +48,7 @@ that file holds, in order), "spans": [{"lo", "hi", "kind", "on", "replaced"}], "
 "offset", "filled", "why"}], a row for each piece of new sound (PIECE_S of it at most). A kind
 is "sex", "violent", "sex+violent" or "other" (the last two: its people and what is violent go). Of a scene that plays today "back" is where it has the
 film's own sound, to the sample: all of it but what was changed. "holes" stay silent in either.
+"sentences": {"path", "spans"} asks for the voices alone of those stretches (Sentences).
 A span of kind "line" is no scene: it is where a line is said again, and its voices go (scenebed.lift).
 """
 
@@ -108,16 +109,19 @@ def locate(frames, gaps, muted, slack):
     return found, sorted(set(clear))
 
 
-def fill_window(x, names, gaps, muted, rate, seed, split, origin=0):
+def fill_window(x, names, gaps, muted, rate, seed, split, origin=0, heard=None):
     """PURE given `split`. [(fill [C, n] or None, parts)] for each gap of one window.
 
     `x` is [C, T], the window's sound with every muted span silent; `gaps` and `muted` are
     in the window's own samples; `split(x, rate, pairs)` gives (background, voice). What the
     model says of a muted span is thrown away before anything is measured: it was shown
-    silence there, and whatever it makes of silence is not the film."""
+    silence there, and whatever it makes of silence is not the film. `heard(voice)` is shown
+    the voices, for Sentences."""
     pairs, _alone, front = fillcore.pairing(names)
     bg, voice = split(x, rate, pairs)
     bg, voice = np.array(bg, dtype=np.float64), np.array(voice, dtype=np.float64)
+    if heard:
+        heard(voice)
     for a, b in muted:
         bg[:, a:b] = 0.0
         voice[:, a:b] = 0.0
@@ -126,6 +130,62 @@ def fill_window(x, names, gaps, muted, rate, seed, split, origin=0):
         out.append(fillcore.fill_gap(x, bg, voice[front], lo, hi, muted, rate, seed,
                                      key=origin + lo))
     return out
+
+
+class Sentences(object):
+    """The voices of the film alone, for each sentence a new word was put in (--spec "sentences"),
+    one after another in one mono file: what the edition has of that sentence but the new word,
+    which the engine puts in its place (soundfill.keep_sentences). A mute is silence in it. The
+    voices were lifted for the fill already, so most cost nothing. A failure here is no file."""
+
+    def __init__(self, job, names, mutes):
+        self.mutes = mutes            # where the silence really is, to the sample
+        self.path, self.spans = (job or {}).get("path"), [(int(a), int(b)) for a, b in (job or {}).get("spans") or []]
+        self.share, self.todo, self.out = fillcore.speaking(names), dict(enumerate(self.spans)), None
+        self.at = [sum(b - a for a, b in self.spans[:i]) for i in range(len(self.spans))]
+        if self.spans:
+            try:
+                self.out = open(self.path + ".part", "wb")
+                self.out.truncate(4 * sum(b - a for a, b in self.spans))
+            except OSError as e:
+                self.failed(e)
+
+    def failed(self, e):
+        print("NOTE no sentence is kept: %s" % str(e)[:200], flush=True)
+        self.todo = {}
+        if self.out:
+            self.out.close()
+            self.out = None
+            os.unlink(self.path + ".part")
+
+    def take(self, voice, w_lo, edge=0):
+        """Those that lie in this window, `edge` samples clear of its ends."""
+        try:
+            self._take(voice, w_lo, edge)
+        except (OSError, IndexError, ValueError) as e:
+            self.failed(e)
+
+    def _take(self, voice, w_lo, edge):
+        for i, (a, b) in list(self.todo.items()):
+            if w_lo + edge <= a and b <= w_lo + voice.shape[1] - edge:
+                y = np.array(sum(voice[c, a - w_lo:b - w_lo] * share for c, share in self.share.items()))
+                for p, q in self.mutes:
+                    y[max(0, p - a):max(0, q - a)] = 0.0
+                self.out.seek(4 * self.at[i])
+                self.out.write(np.asarray(y).astype("<f4").tobytes())
+                del self.todo[i]
+
+    def finish(self, frames, names, rate, split):
+        """The ones no window held, each on its own."""
+        pairs = fillcore.pairing(names)[0]
+        for a, b in list(self.todo.values()) if split else []:
+            lo, hi = max(0, a - int(REACH_S * rate)), min(len(frames), b + int(REACH_S * rate))
+            self.take(scenebed.split_long(np.array(frames[lo:hi], dtype=np.float64).T, rate, pairs, split)[1], lo)
+        if self.out and self.todo:
+            raise ValueError("%d of them could not be lifted" % len(self.todo))
+        if self.out:
+            self.out.close()
+            os.replace(self.path + ".part", self.path)
 
 
 # A scene is made this much at a time: every speaker of it is in memory five times over.
@@ -413,12 +473,14 @@ def run(spec, split, on_progress=None, listen=None, parts=None, sounds=None):
     count[1] = len(spans) + len(todo)
     if on_progress:
         on_progress(count[0], count[1])
+    lifted = Sentences(spec.get("sentences"), names, [g["at"] for g in found if g["at"]])
     with open(part, "ab") as keep:
         for w_lo, w_hi, group in groups:
             x = np.array(frames[w_lo:w_hi], dtype=np.float64).T
             fills = fill_window(x, names, [(a - w_lo, b - w_lo) for a, b in group],
                                 spans_in(clear, w_lo, w_hi), rate, int(spec.get("seed") or 0),
-                                split, origin=w_lo)
+                                split, origin=w_lo,
+                                heard=lambda voice: lifted.take(voice, w_lo, int(0.5 * rate)))
             for (a, b), (fill, parts) in zip(group, fills):
                 g = by_run[(a, b)]
                 g["parts"] = parts
@@ -436,6 +498,10 @@ def run(spec, split, on_progress=None, listen=None, parts=None, sounds=None):
                     g.update(filled=True, offset=written)
                     written += len(block)
                 one_done()
+        try:
+            lifted.finish(frames, names, rate, split)
+        except (RuntimeError, MemoryError, ValueError, OSError) as e:
+            lifted.failed(e)
         if spec.get("cover"):
             beds += cover(frames, spec, names, rate, found, scenes,
                           [(int(a), int(b)) for a, b in spec.get("muted") or []], keep, written, slack)

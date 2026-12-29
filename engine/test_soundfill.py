@@ -368,6 +368,13 @@ def fake_fill_worker(level_db=-40.0, fail=None, leave=(), bright=(), silent=Fals
                     on_progress(i + 1, len(spec["gaps"]))
         frames.flush()
         del frames
+        if spec.get("sentences"):                     # a real voice at 0.05, silent in every gap
+            with open(spec["sentences"]["path"], "wb") as f:
+                for lo, hi in spec["sentences"]["spans"]:
+                    y = np.full(hi - lo, 0.05, dtype="<f4")
+                    for a, b in spec["gaps"]:
+                        y[max(0, a - lo):max(0, b - lo)] = 0.0
+                    f.write(y.tobytes())
         with open(out_json, "w") as f:
             json.dump({"schema": 1, "device": "test", "gaps": gaps}, f)
         return True, out_json

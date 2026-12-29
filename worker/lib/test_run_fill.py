@@ -200,6 +200,67 @@ def hears_nobody(mono, rate):
     return np.zeros((max(1, int(len(mono) / rate) - 1), 527))
 
 
+class SentenceTests(Job):
+    """The real words round a muted one, lifted off the background (docs/NEW-AUDIO.md: a later
+    step that redraws a mouth listens to the whole sentence, voice only)."""
+
+    def lifted(self, gaps, spans, seconds=30):
+        self.room = room(seconds * SR)
+        film = self.room.copy()
+        film[:, 2] += 0.2 * np.sin(2 * np.pi * 700 * np.arange(len(film)) / SR)
+        for a, b in gaps:
+            film[a:b] = 0.0
+        film.astype("<f4").tofile(self.pcm)
+        path, calls = os.path.join(self.tmp, "sentences.f32"), []
+
+        def split(x, rate, pairs):
+            calls.append(x.shape[1])
+            return tone_model(x, rate, pairs)
+        run_fill.run(dict(self.spec(gaps), sentences={"path": path, "spans": [list(s) for s in spans]}), split)
+        return np.fromfile(path, dtype="<f4"), calls
+
+    def tone(self, y):
+        return 2.0 / len(y) * abs((y * np.exp(-2j * np.pi * 700 * np.arange(len(y)) / SR)).sum())
+
+    def test_a_sentence_is_the_films_voice_alone_and_silent_where_the_word_was(self):
+        gap, said = (12 * SR, 12 * SR + SR // 2), (10 * SR, 14 * SR)
+        y, calls = self.lifted([gap], [said])
+        self.assertEqual((len(y), len(calls)), (4 * SR, 1))              # the fill's own separation
+        a, b = gap[0] - said[0], gap[1] - said[0]
+        self.assertFalse(y[a:b].any())
+        self.assertAlmostEqual(self.tone(y[:a]), 0.2, delta=0.004)
+        rest = y[:a] - 0.2 * np.sin(2 * np.pi * 700 * np.arange(said[0], gap[0]) / SR)
+        self.assertLess(np.sqrt((rest ** 2).mean()), 0.3 * np.sqrt((self.room[said[0]:gap[0], 2] ** 2).mean()))
+
+    def test_one_that_reaches_further_than_the_fill_looks_is_lifted_on_its_own(self):
+        gap = (12 * SR, 12 * SR + SR // 2)
+        y, calls = self.lifted([gap], [(3 * SR, 14 * SR), (11 * SR, 13 * SR)])
+        self.assertEqual((len(y), len(calls)), (13 * SR, 2))
+        self.assertAlmostEqual(self.tone(y[:9 * SR]), 0.2, delta=0.004)
+        self.assertFalse(y[9 * SR:9 * SR + SR // 2].any())
+        self.assertAlmostEqual(self.tone(y[11 * SR:12 * SR]), 0.2, delta=0.004)   # the second, after the first
+
+    def test_a_film_with_no_centre_speaker_has_its_voice_from_both_sides(self):
+        self.assertEqual(fillcore.speaking(["FL", "FR", "FC"]), {2: 1.0})
+        self.assertEqual(fillcore.speaking(["FL", "FR"]), {0: 0.7071, 1: 0.7071})
+        self.assertEqual(fillcore.speaking(["FC"]), {0: 1.0})
+
+    def test_what_fails_costs_the_fill_nothing(self):
+        gap = (5 * SR, 6 * SR)
+        self.film(11, [gap])
+        spec = dict(self.spec([gap]), sentences={"path": os.path.join(self.tmp, "no", "where"), "spans": [[4 * SR, 7 * SR]]})
+        got, _s, _b = run_fill.run(spec, no_voice)
+        self.assertTrue(got[0]["filled"])
+        # And a voice that cannot be written: the gap is filled, and no half file is left.
+        self.film(11, [gap])
+        spec["sentences"]["path"] = path = os.path.join(self.tmp, "s.f32")
+        real, run_fill.fillcore.speaking = run_fill.fillcore.speaking, lambda names: {99: 1.0}
+        self.addCleanup(setattr, run_fill.fillcore, "speaking", real)
+        got, _s, _b = run_fill.run(spec, no_voice)
+        self.assertTrue(got[0]["filled"])
+        self.assertFalse(os.path.exists(path) or os.path.exists(path + ".part"))
+
+
 class SceneTests(Job):
     """A scene whose sound is made again, on a film 30 s long with the scene from 8 to 20 s."""
 

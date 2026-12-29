@@ -965,6 +965,12 @@ voices for those characters". `voices.py` makes them; `pass2.sound_track(voices=
   (`scenebed.lift`). If anybody is still heard talking in what is left, the film's own line plays
   with its mute covered by the background, and the new one is dropped with that reason. It is no
   scene: no count of scenes has it.
+- **The whole sentence is kept beside the dry voices** (`soundfill.keep_sentences`, for the later video
+  step of docs/NEW-AUDIO.md): `sentences.f32` and `sentences.json`, voice only, the film's own words
+  round a mute lifted off the background and the new word in its place. The separation is the one
+  the fill makes anyway (`run_fill.Sentences`). A mute is silence in it, never the film. And a voice
+  lands on its own film sample: the E-AC3 track has it 256 samples late, the same everywhere,
+  and the mix adds nothing (`test_scenevoices.SentenceTests`).
 - **A SPOKEN LINE IS NOT PRINTED, so it must be heard whatever else fails**: the fill switched
   off, no model, a worker that died. The track is then made once more with the lines alone
   (`track`), and `info["voices"]` and the report say if one was lost all the same.

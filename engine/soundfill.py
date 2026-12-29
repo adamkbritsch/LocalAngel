@@ -131,7 +131,10 @@ PROOF_ROUNDS = 4
 # moment its track is encoded). `taken` is the film's own sound in its muted words, kept for
 # the mute gate alone: it leaves with the edition (runners.render_leftovers).
 WORK_FILES = ("taken.f32", "fills.f32", FILE_NAME, "spec.json", "said.json", "heard.f32",
-              "scenes.f32")
+              "scenes.f32", "lifted.f32")
+# The film's own voice of each sentence a new word stands in, and the file the two make together
+# beside the dry voices (keep_sentences).
+LIFTED, SENTENCES = "lifted.f32", "sentences"
 UNPROVEN = "its fill could not be proven once encoded"
 UNDER_SCENE = "under a muted scene"
 SWITCHED_OFF = "the fill is switched off"
@@ -295,6 +298,48 @@ def line_scenes(lines, scenes, full):
         else:
             out.append((lo, hi, LINE))
     return out
+
+
+def sentence_spans(lines):
+    """PURE. [(lo, hi)]: each sentence a new word stands in ("around"), once, in samples."""
+    return sorted(set((int(l["around"][0]), int(l["around"][1])) for l in lines if l.get("around")
+                      and 0 <= l["around"][0] < l["around"][1]))
+
+
+def keep_sentences(rec, voices, lifted):
+    """The whole sentence as it is heard, voice only, for each new word (docs/NEW-AUDIO.md: a later
+    step that redraws a mouth listens to what comes before and after): sentences.f32 beside the
+    dry voices, mono, one after another, and sentences.json, {"rate", "samples", "sentences":
+    [{"lo", "hi", "offset", "lines": the new words' ids}]}. `lifted` is the film's own voice there
+    (the worker's file), and the dry takes are added in their places. Without it there is no
+    file: half a sentence would be taken for a whole one. A sentence none of whose new words is
+    heard is left out. True when it was written."""
+    import deps  # noqa: F401
+    import numpy as np
+    base = os.path.join(os.path.dirname(voices["sound"]), SENTENCES)
+    discard(base + ".json", base + ".f32")
+    spans = sentence_spans(spoken_lines(voices))
+    if not spans or not lifted or not os.path.exists(lifted):
+        return False
+    rows, at, taken, said = [], 0, 0, [l for l in rec.get("lines") or [] if not l["why"]]
+    with open(base + ".f32.part", "wb") as out:
+        for lo, hi in spans:
+            y = np.array(_read(lifted, 1, taken, hi - lo)[:, 0], dtype=np.float64)
+            taken += hi - lo
+            mine = [l for l in said if l["lo"] < hi and lo < l["hi"]]
+            if not mine:
+                continue
+            for l in mine:
+                a, b = max(lo, l["lo"]), min(hi, l["hi"])
+                y[a - lo:b - lo] += _read(voices["sound"], 1, l["offset"] + a - l["lo"], b - a)[:, 0]
+            out.write(np.clip(y, -1.0, 1.0).astype("<f4").tobytes())
+            rows.append({"lo": lo, "hi": hi, "offset": at, "lines": [l["id"] for l in mine]})
+            at += hi - lo
+    os.replace(base + ".f32.part", base + ".f32")
+    with open(base + ".json.part", "w") as f:
+        json.dump({"rate": RATE, "samples": at, "sentences": rows}, f)
+    os.replace(base + ".json.part", base + ".json")
+    return True
 
 
 def played(scenes, full):
@@ -461,7 +506,7 @@ def build_hear_command(ffmpeg, path, audio_index, ranges, out_path):
 # --- making the fills --------------------------------------------------------------------
 
 def worker_spec(pcm_path, names, gaps, muted, fills_path, model_dir=MODEL_DIR, seed=0,
-                rate=RATE, scenes=None, film=None, film_ranges=None, listener=None):
+                rate=RATE, scenes=None, film=None, film_ranges=None, listener=None, sentences=None):
     """PURE. What the fill worker is asked. No path to the film is in it. `muted` is what stays
     silent whatever the worker makes; `scenes` ([(lo, hi, kind, plays today, lines said again)]
     in samples) is what it is to make again, from `film` (build_decode_command's third file).
@@ -472,6 +517,9 @@ def worker_spec(pcm_path, names, gaps, muted, fills_path, model_dir=MODEL_DIR, s
             "gaps": [list(g) for g, yes in zip(gaps, ask) if yes],
             "muted": [list(m) for m in muted if m[1] > m[0]],
             "model": model_dir, "seed": int(seed), "slack": SLACK, "fills": fills_path, "cover": True}
+    if sentences and model_dir:
+        spec["sentences"] = {"path": os.path.join(os.path.dirname(fills_path), LIFTED),
+                             "spans": [list(s) for s in sentences]}
     if scenes:
         spec["scenes"] = {"pcm": film, "ranges": [[a * FRAME, b * FRAME] for a, b in film_ranges or []],
                           "spans": [dict({"lo": s[0], "hi": s[1], "kind": s[2]},
@@ -674,6 +722,7 @@ def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progr
     except OSError as e:
         return None, "no folder for the fills: %s" % e
     pcm = os.path.join(out_dir, PCM_NAME)
+    discard(os.path.join(work, LIFTED))                 # another render's: other words were muted
     taken, fills = os.path.join(work, "taken.f32"), os.path.join(work, "fills.f32")
     cannot = dict((kind, unmakeable(kind) if ok else unasked) for kind in set(s[2] for s in asked))
     listener = listener_ready()[0] if asked and ok else None
@@ -709,7 +758,7 @@ def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progr
             for lo, hi, kind, on in todo if lo < end]
     if ok or room:
         result, why = _ask(pcm, names, gaps, muted, fills, work, model_dir if ok else None, seed, todo, film,
-                           film_ranges, listener, abort, on_progress)
+                           film_ranges, listener, abort, on_progress, sentence_spans(lines))
         if result is None:
             return None, why
     else:
@@ -740,13 +789,14 @@ def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progr
 
 
 def _ask(pcm, names, gaps, muted, fills, work, model_dir, seed, todo, film, film_ranges, listener,
-         abort, on_progress):
+         abort, on_progress, sentences=None):
     """(the worker's answer, "") or (None, why)."""
     spec_path, said = os.path.join(work, "spec.json"), os.path.join(work, "said.json")
     try:
         with open(spec_path + ".part", "w") as f:
             json.dump(worker_spec(pcm, names, gaps, muted, fills, model_dir, seed, scenes=todo,
-                                  film=film, film_ranges=film_ranges, listener=listener), f)
+                                  film=film, film_ranges=film_ranges, listener=listener,
+                                  sentences=sentences), f)
         os.replace(spec_path + ".part", spec_path)
     except OSError as e:
         return None, "the fill's request could not be written: %s" % e
@@ -1078,6 +1128,11 @@ def _tracked(source, audio_index, stream, spans, full, out_dir, audio_path, abor
         else:
             return None, "the filled sound could not be proven in %d tries" % PROOF_ROUNDS
         rec = dict((k, v) for k, v in rec.items() if k != "pcm")
+        if voices:
+            try:
+                keep_sentences(rec, voices, os.path.join(os.path.dirname(rec["path"]), LIFTED))
+            except (OSError, KeyError, TypeError, ValueError) as e:
+                print("[soundfill] the sentences were not kept: %s" % e, flush=True)
         try:
             with open(rec["path"] + ".part", "w") as f:
                 json.dump(rec, f)
