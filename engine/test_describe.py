@@ -176,7 +176,7 @@ class ReasonTests(unittest.TestCase):
         self.assertIn("immodesty", describe.BODY_REASONS)
 
     def test_a_scene_with_no_heading_is_put_to_the_model_without_a_reason(self):
-        """"Because it contains a scene VidAngel marks" tells the model nothing and invites a
+        """"Because it contains a disturbing scene" tells the model nothing and invites a
         guess. It is asked what happens, as for a scene with no reason at all, and its
         answer is screened like any other."""
         import captions
@@ -186,7 +186,7 @@ class ReasonTests(unittest.TestCase):
         self.assertEqual(describe.reasons_at(50, t, m), [captions.UNNAMED_WORDS])
         q = describe.question([captions.UNNAMED_WORDS], frames=4)
         self.assertNotIn("because it contains", q)
-        self.assertNotIn("VidAngel", q)
+        self.assertNotIn("disturbing", q)
         self.assertIn("The viewer has chosen not to see this scene.", q)
         self.assertFalse(describe.violent([captions.UNNAMED_WORDS]))
         both = describe.question([captions.UNNAMED_WORDS, "graphic violence"], frames=4)
@@ -531,6 +531,28 @@ class CleanTests(unittest.TestCase):
                 ("A woman overdoses and is given an injection.", ["medical"]),
                 ("A man walks along a rain-soaked street.", ["violence"])):
             self.assertEqual(describe.clean(raw, reasons), (raw, ""), raw)
+
+    def test_how_somebody_sitting_there_is_dressed_is_not_what_happens(self):
+        """The reason above says "Nudity" already. Somebody naked who does something is what
+        happened, and is said (the test before this one)."""
+        for raw, want in (
+                ("A woman sits nude in a costume shop.", "A woman sits in a costume shop."),
+                ("A man stands naked by a window.", "A man stands by a window."),
+                ("Two men in a yard are attacked by two shirtless men.",
+                 "Two men in a yard are attacked by two men.")):
+            self.assertEqual(describe.clean(raw, ["nudity"]), (want, ""), raw)
+        # A child is asked for before a word of it goes.
+        self.no("A boy stands naked in a yard.", "names a child", ["graphic violence"])
+
+    def test_sex_is_a_word_for_pg13_alone(self):
+        """It is on the word list, so no level could print it. PG says "make love", G "kiss"."""
+        banned = lambda w: w in ("sex", "damn")  # noqa: E731
+        raw = "A man and a woman have sex."
+        self.assertEqual(describe.clean(raw, ["a sex scene"], banned, tier="PG-13"), (raw, ""))
+        self.assertEqual(describe.clean(raw, ["a sex scene"], banned, tier="PG"), (None, "prints a filtered word"))
+        self.assertEqual(describe.clean(raw, ["a sex scene"], banned, tier="G")[0], "A man and a woman kiss.")
+        self.assertEqual(describe.clean("A man says damn in a car.", [], banned, tier="PG-13"),
+                         (None, "prints a filtered word"))
 
     def test_a_body_put_as_something_to_look_at_is_dropped(self):
         """The same day: "censored things shouldn't be gratified or 'smut described'"."""
@@ -1865,6 +1887,12 @@ class ViolenceTests(unittest.TestCase):
                       describe.question(["a sex scene"], 4, "G", 10, gentle=True))
         # and a violent one has no gentle question at all
         self.assertEqual(describe.question(self.V, 4, "G", 10, gentle=True), g)
+
+    def test_an_act_going_on_is_a_whole_word(self):
+        """"is cutting" read "is hurtting" on a G black screen: "cut" was found inside it."""
+        self.assertEqual(describe.soften("A man is cutting a tattoo off of his shoulder."),
+                         "A man is cutting a tattoo off of his shoulder.")
+        self.assertEqual(describe.soften("A man is hitting another man."), "A man is hurting another man.")
 
     def test_what_pg_is_told_as_g_says_it(self):
         """Every line here is the model's own, of Drive or Pulp Fiction, to the plain

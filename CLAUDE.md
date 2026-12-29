@@ -138,9 +138,11 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
   - **Leaves 13, 17 and 26 are the child of no heading in any list** (five films' lists):
     Drive's drowning and its stabbing in shadow (13), Pulp Fiction's bloody revival and
     basement (17), a needle going in (26). `vidangel.unnamed(tag)` makes each a scene of
-    its own, labelled `UNNAMED_LABEL` ("Marked scene": OURS), captioned "A scene VidAngel
-    marks", one row "Other marked scenes" (key `scene:unnamed`), never merged into a scene
-    it touches. The summary model is not told a reason for it (nothing to look for).
+    its own, labelled `UNNAMED_LABEL` ("Marked scene": OURS), captioned "A disturbing scene"
+    (2026-12-29: it says no more than is known and reads like a reason), one row "Other marked
+    scenes" (key `scene:unnamed`), never merged into a scene it touches. The summary model is
+    not told a reason for it (nothing to look for). What VidAngel's people wrote of them, over
+    36 films: 13 is violence off screen, 17 somebody dead, out or badly hurt, 26 its odds and ends.
   - **Leaf 74 stays without a switch.** It sits among the word leaves and is a word on a
     wallet in Pulp Fiction (2:25:35): a swear word never blacks the picture. On Drive
     (50:34) it is a man holding out his hand and nothing that can be named.
@@ -449,6 +451,25 @@ span that says nothing new shows nothing (`describe.notes`, below). MEASURED on
 Drive: 127 spans, 111 to 114 shown a tier, the longest up 4.96 s. **Never a gate:** no model, no proxy or a
 dropped sentence leaves the reason alone and a line in the report.
 
+- **What a person at VidAngel wrote of the scene comes first** (`engine/told.py`, `WORDING` 18,
+  2026-12-29). Their sentence says WHAT happens ("A man drowns another man", where the model had seen somebody
+  swim out to sea); the model adds only what it leaves out (who, where, how it ends), and where the
+  two disagree VidAngel is right (`describe.notes(told=)`). No model is needed for theirs.
+  - **Never raw**: some are explicit. `told.line` words each for the level, by the same ladder, and
+    takes the camera and the clothes out of it. How somebody was maimed is said at no level: "A man
+    kills another man with a sword."
+  - **A last check a level** (`_NEVER_SAID`), whatever the rules made of a sentence. Read off eight
+    films, they let words through on two nobody had read. What a level's own words cannot say is said
+    in the next level's, and an act none can say is still "A man hurts another man." (`_at_least`).
+  - **Never early**: VidAngel's times are six-second slots, so a line waits until its tag has
+    certainly begun (`BEGUN_S`), or comes as late as it can still be read.
+  - Before moving a rule: `told_score.py` in the hub's black-screen-text tools counts slips and lost acts
+    per film; slips must be 0, on the exam films too (counts only: they are never read). MEASURED:
+    0 on 50 films' lists at all three levels. Then READ the lines of the films learned from.
+  - The repository is public: no sentence of theirs goes into the code or a test, only ours in the
+    same shape (and those found two mistakes theirs had not).
+  - What was written is part of the edition's identity (`pass2.describing`, `told.digest`). A map
+    scanned before 2026-12-29 has no sentences: the film needs a new scan to get these lines.
 - **A line that only says again what was just read is not shown** (`describe.nothing_new`,
   MEASURED 2026-12-28). A scene cut between two shots read A, B, A, B: Drive 0:43:36 to
   0:44:47 was twelve lines saying two things, Pulp Fiction said "A woman brushes her teeth in

@@ -881,7 +881,7 @@ class SummarySwitchTests(unittest.TestCase):
         import inspect
         src = inspect.getsource(pass2.run)
         self.assertIn("summaries_for(sm, track_list, rate, proxy, out_dir, summaries, abort,", src)
-        self.assertIn("described = describing(summaries)", src)
+        self.assertIn("described = describing(summaries, sm=sm)", src)
         # Asked of the gated edition, of one put together and not yet proven, for the mux's seed
         # and for the note the edition carries from there on.
         self.assertEqual(src.count("render_digest(sm, described, filled_by, voiced_by)"), 4)
@@ -923,6 +923,37 @@ class SummarySwitchTests(unittest.TestCase):
             self.assertEqual(pass2.describing(True), pass2.describe.identity())
         with mock.patch.object(pass2.describe, "model_ready", return_value=(False, "absent")):
             self.assertIsNone(pass2.describing(True))
+
+    def told_map(self, sentence):
+        return {"tier": "PG", "media": {"rate": "24/1"}, "shots": [0, 2400], "moments": [
+            {"id": "m1", "category": "violence", "label": "Graphic Violence", "start_frame": 0,
+             "end_frame": 480, "decision": "blackout", "vidangel": {"tags": [7]}}],
+            "vidangel": {"timeline": [{"tag_id": 7, "local_start": 0.0, "local_end": 20.0,
+                                       "description": sentence}]}}
+
+    def test_what_vidangel_wrote_of_the_scenes_is_part_of_the_edition(self):
+        """A film scanned again for its sentences is made again; one without any is the one it
+        was; and with the switch off they change nothing, because nothing of them is shown."""
+        from unittest import mock
+        with mock.patch.object(pass2.describe, "model_ready", return_value=(True, "")):
+            by = pass2.describe.identity()
+            self.assertEqual(pass2.describing(True, sm=self.told_map("")), by)
+            one = pass2.describing(True, sm=self.told_map("A man drowns another man."))
+            self.assertTrue(one.startswith(by + "+told/"), one)
+            self.assertNotEqual(one, pass2.describing(True, sm=self.told_map("Two men swim.")))
+            self.assertIsNone(pass2.describing(False, sm=self.told_map("A man drowns another man.")))
+        with mock.patch.object(pass2.describe, "model_ready", return_value=(False, "absent")):
+            self.assertIsNone(pass2.describing(True, sm=self.told_map("")))
+            self.assertIn("told/", pass2.describing(True, sm=self.told_map("A man drowns another man.")))
+
+    def test_what_vidangel_wrote_comes_first_on_the_black_screen(self):
+        from unittest import mock
+        tracks = [{"id": "m1", "start_frame": 0, "end_frame": 480}]
+        with mock.patch.object(pass2.describe, "ensure", return_value=([], {})) as ensure, \
+                mock.patch.object(pass2.lexicon, "load", return_value=(mock.Mock(match=lambda w: None), "")), \
+                mock.patch.object(pass2.progress, "note"):
+            pass2.summaries_for(self.told_map("A man drowns another man."), tracks, "24/1", "/p.mp4", "/out")
+        self.assertEqual([e["text"] for e in ensure.call_args[1]["told"]], ["A man drowns another man."])
 
     def test_an_edition_made_with_summaries_is_not_the_one_made_without(self):
         """Flip the switch after a render and the file on disk must not be reused as if it

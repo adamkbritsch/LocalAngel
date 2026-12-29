@@ -67,6 +67,7 @@ import stages
 import sidecars
 import soundfill
 import timing
+import told
 import versions
 import voices
 import worker
@@ -1044,7 +1045,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     _done_path = os.path.join(out_dir, edition_file_name(sm))
     # Asked ONCE: the edition reused here, the mux's seed and the mark left on the finished
     # file must all be for the same answer, switch and model both.
-    described = describing(summaries)
+    described = describing(summaries, sm=sm)
     # And what its muted words are filled by (settings.sound_fill, read by the runner the
     # same way; None with the switch off or no model here: plain silence, as before).
     filled_by = filling(sound_fill)
@@ -1311,8 +1312,10 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         if said_info.get("off"):
             _say("described: nothing, AI summaries are switched off in Settings")
         else:
-            _say("described: %d of %d stretch(es) say what is going on%s%s"
-                 % (len(said), said_info.get("spans", 0),
+            _say("described: %d line(s) say what is going on, %d of them in VidAngel's words, in %d "
+                 "stretch(es)%s%s"
+                 % (len(said), len([n for n in said if n["id"].startswith(told.PREFIX)]),
+                    said_info.get("spans", 0),
                     ("; left out: %s" % ", ".join("%d %s" % (v, k) for k, v in sorted(
                         (said_info.get("dropped") or {}).items()))) if said_info.get("dropped") else "",
                     (" — NOT DESCRIBED: %s" % said_info["why"]) if said_info.get("why") else ""))
@@ -2066,29 +2069,41 @@ def summaries_for(sm, track_list, rate, proxy, out_dir, summaries=True, abort=No
     """([note], info): the sentences that say what is going on behind this film's black screens
     (describe.ensure). With the "AI summaries" switch off the model is not asked at all and the
     answer is ([], {"off": True}): a black screen then carries its reason alone. `busy` is
-    read_not_heard's answer."""
+    read_not_heard's answer. What VidAngel's own people wrote of these scenes comes first
+    (told.events) and needs no model."""
     if not summaries:
         return [], {"off": True}
     progress.note("describing what is behind the black screens")
     lx, _lx_why = lexicon.load(os.path.expanduser("~/.expurgate/lexicon.json"))
+    banned = lambda w: bool(lx.match(w))  # noqa: E731 - one word, asked by both
+    try:
+        said = told.events(track_list, approved_visual(sm), (sm.get("vidangel") or {}).get("timeline"),
+                           rate, sm.get("tier"), banned, busy)
+    except Exception as e:  # noqa: BLE001 - a sentence must never be what fails a render
+        print("[pass2] VidAngel's sentences could not be used: %s" % e, flush=True)
+        said = []
     return describe.ensure(
         track_list, approved_visual(sm), sm.get("shots"), rate, proxy,
-        os.path.join(out_dir, "describe"), banned=lambda w: bool(lx.match(w)), abort=abort,
+        os.path.join(out_dir, "describe"), banned=banned, abort=abort,
         on_progress=lambda n, total: progress.note(
             "describing what is behind the black screens (%d of %d)" % (n, total)),
         on_frames=lambda n, total: progress.note(
             "reading the frames behind the black screens (%d of %d)" % (n, total)),
-        tier=sm.get("tier"), busy=busy)
+        tier=sm.get("tier"), busy=busy, told=said)
 
 
-def describing(summaries=True, model_dir=None):
+def describing(summaries=True, model_dir=None, sm=None):
     """What an edition's black screens are described by: describe.identity() (the model and the
-    wording) while the "AI summaries" switch is on AND the model is on this machine, else None.
-    One of the things an edition depends on (render_digest)."""
+    wording) while the "AI summaries" switch is on AND the model is on this machine, else None;
+    and with them what VidAngel wrote of this film's scenes, where its map `sm` has any
+    (told.digest): a film scanned again for its sentences is another edition, one without them
+    is the one it was. One of the things an edition depends on (render_digest)."""
     if not summaries:
         return None
     ready = describe.model_ready(model_dir) if model_dir else describe.model_ready()
-    return describe.identity() if ready[0] else None
+    by = describe.identity() if ready[0] else None
+    said = told.digest(approved_visual(sm), (sm.get("vidangel") or {}).get("timeline")) if sm else None
+    return by if said is None else "%s+told/w%d/%s" % (by or "", describe.WORDING, said)
 
 
 def filling(sound_fill=True, model_dir=None):

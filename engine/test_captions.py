@@ -297,13 +297,13 @@ class VidAngelWordingTests(unittest.TestCase):
         self.assertEqual(captions.subject_of({"category": "nudity",
                                               "label": vidangel.IMMODESTY_LABEL}), "immodesty")
 
-    def test_a_scene_with_no_heading_says_only_that_it_is_marked(self):
+    def test_a_scene_with_no_heading_is_called_disturbing_and_no_more(self):
         """VidAngel's free list has no name for the category (vidangel.UNNAMED_LEAVES), and a
-        caption never says more than the filing proves. The sentence under it says what
-        happens."""
+        caption never says more than the filing proves. "A scene VidAngel marks" told a viewer
+        nothing (the hub, 2026-12-29). The sentence under it says what happens."""
         import vidangel
         self.assertEqual(self._say("violence", vidangel.UNNAMED_LABEL, "blackout"),
-                         "A scene VidAngel marks \u2014 picture blacked out")
+                         "A disturbing scene \u2014 picture blacked out")
         self.assertEqual(captions.subject_of({"category": "violence",
                                               "label": vidangel.UNNAMED_LABEL}),
                          captions.UNNAMED_WORDS)

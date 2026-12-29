@@ -5,9 +5,14 @@ explaining what's going on, just a small model that's barely an ai", then "feed 
 reason the scene was cut" and "have the model itself in the repo, so it's a part of expurgate").
 A black screen has always said WHY it is black ("Graphic violence — picture blacked out",
 captions.py). It said nothing about WHAT is happening, so a viewer who sits through a minute and
-a half of black has lost the film. VidAngel writes a sentence for each of its tags, but the list
-that can be read without signing in carries a heading and two times and nothing more
-(vidangel.extract_tags), so the sentence is made here.
+a half of black has lost the film.
+
+VIDANGEL SAYS WHAT HAPPENS, AND THE MODEL ADDS TO IT (the hub, 2026-12-29). A person at VidAngel
+wrote a sentence about every scene it marks ("A man drowns another man."), which this module took
+for signed-in only until that day; the model, shown four frames of the same dark, had said "A
+person swims out to sea at night." So those sentences come first, worded for the level
+(told.py), and a line of the model's is shown beside them only for what they leave out
+(`notes`, `adds`). A film whose list has none is described by the model alone, as below.
 
 HOW. The black stretches are cut into spans a line can be read in (at shot changes, never
 shorter than MIN_SECONDS, never longer than MAX_SECONDS). For each span the worker is shown a few
@@ -100,7 +105,10 @@ MANIFEST_SCHEMA = 1
 # 17: nobody is "a character" and a cut is not something that happens; people who stay as
 #     they are are described once (same_picture); an assault is told as no love and in no
 #     posture at any level; at G a blade coming down on somebody is a threat.
-WORDING = 17
+# 18: what happens is said by VidAngel's own sentence where it wrote one (told.py) and the model
+#     adds who comes, who goes, where it is and how it ends; how somebody is dressed while they
+#     sit or stand is not said; "sex" is said at PG-13.
+WORDING = 18
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the
@@ -592,6 +600,17 @@ PLAIN_BODY_WORDS = frozenset((
     "strippers", "stripping", "prostitute", "prostitutes",
 ))
 
+# HOW SOMEBODY IS DRESSED WHILE THEY SIT OR STAND THERE IS NOT WHAT HAPPENS, and the reason above says
+# it already ("Nudity"): "A woman sits nude in a costume shop." is "A woman sits in a costume shop."
+# Somebody naked who DOES something is what happened ("A naked man runs down a hotel corridor") and
+# stays (user-dictated 2026-12-27: a line is literal, or says what the plot needs).
+_UNDRESSED = re.compile(r"\b(sits?|stands?|lies?|lays?|poses?|sitting|standing|lying|posing) (?:(?:fully|partially|"
+                        r"half)[- ])?(?:nude|naked|topless|undressed|unclothed|shirtless)\b", re.I)
+_BARE_CHEST = re.compile(r"\b(?:shirtless|bare-chested) (?=[a-z])", re.I)
+# On the word list, and said all the same at PG-13, whose own word for it this is. "make love" at PG,
+# "kiss" at G.
+SAID_AT_PG13 = frozenset(("sex",))
+
 # Answers that describe nothing.
 EMPTY_ANSWERS = ("a movie scene", "a film scene", "a scene from a movie", "a scene from a film",
                  "a black screen", "a dark screen", "a blank screen", "nothing", "unclear",
@@ -824,7 +843,7 @@ _PHRASAL = frozenset(w + e for w in (
 # ("Two people embrace", "Two men meet" are whole: of those only what ONE does to another.)
 _NEEDS_SOMEBODY = frozenset(w + e for w in (
     "confront", "restrain", "comfort", "treat", "grip", "examine", "hold", "use", "take",
-    "put", "make", "show", "give", "wear", "raise", "force", "help")
+    "put", "make", "show", "give", "wear", "raise", "force", "help", "knock")
     for e in ("", "s")) | frozenset((
         "faces", "touches", "carries", "carry", "kisses", "hugs", "embraces", "meets",
         "greets", "joins", "follows", "leads"))
@@ -1273,7 +1292,8 @@ _SOFTER_HURT = (
     (re.compile(r"\b(loads?|loading)\s+(?:(?:a|an|the|his|her|their)\s+)?(?:\w+\s+)?"
                 r"(?:bullets?|rounds?|ammunition|ammo|shells?|cartridges?|magazine|clip)"
                 r"\s+into\b", re.I), r"\1"),
-    (re.compile(r"\b(is|are|gets|get|being|been)\s+%s(?:\s+(?:dead|down))?" % _HURT_DONE, re.I),
+    # The whole word: "is cutting" and "is hitting" read "is hurtting" until 2026-12-29.
+    (re.compile(r"\b(is|are|gets|get|being|been)\s+%s\b(?:\s+(?:dead|down)\b)?" % _HURT_DONE, re.I),
      r"\1 hurt"),
     # THE REST OF THIS TABLE DOWN TO THE THREATS IS FROM THE MODEL'S OWN ANSWERS TO THE PLAIN
     # QUESTION (2026-12-28, when a G edition began to ask it: _violence_question). All 649
@@ -1451,6 +1471,11 @@ def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
     for pattern, word in _GAG:
         line = pattern.sub(word, line)
     line = line[:1].upper() + line[1:]
+    # Asked before a word of it goes: a child in one of these is never told of in other words.
+    child = bool(set(_WORD.findall(line.lower())) & CHILD_WORDS
+                 and set(_WORD.findall(line.lower())) & PLAIN_BODY_WORDS)
+    line = _BARE_CHEST.sub("", _UNDRESSED.sub(r"\1", line))
+    line = line[:1].upper() + line[1:]
     g = grade(tier) if tier else LITERAL
     if g == SOFT:
         line = soften(line)
@@ -1486,10 +1511,10 @@ def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
         return None, "not for a PG edition"
     if any(w in CHILD_WORDS for w in words) and (
             any(r in BODY_REASONS for r in reasons or ())
-            or any(w in PLAIN_BODY_WORDS for w in words)
+            or child or any(w in PLAIN_BODY_WORDS for w in words)
             or any(w in WASHROOM_WORDS for w in words)):
         return None, "names a child"
-    if banned and any(banned(w) for w in words):
+    if banned and any(banned(w) for w in words if not (g == LITERAL and w in SAID_AT_PG13)):
         return None, "prints a filtered word"
     # The same word four times running is a model stuck in a loop ("a box, a box, a box").
     for i in range(len(words) - 3):
@@ -1824,7 +1849,126 @@ def wants_gentle(span, raw, banned=None, tier=None):
     return not text and why in GENTLE_AFTER
 
 
-def notes(spans, answers, banned=None, tier=None, rate=None):
+# BESIDE WHAT VIDANGEL SAYS OF A SCENE (told.py) THE MODEL ONLY ADDS. MEASURED 2026-12-29 on Drive,
+# its lines against VidAngel's sentences of the same seconds: a drowning was "A person swims out to
+# sea at night.", surgery on a man's arm "A mechanic works on a car engine with tools." and "A man
+# uses a fork to eat meat.", and "A man strikes a woman with a pole." of a scene in which nobody
+# does. What it is good at is who comes and goes and where somebody is. So while a sentence of
+# VidAngel's holds, a line of the model's is shown for those two alone (adds), and an act of
+# violence VidAngel, who marks every one, did not mark there is not told at all (names_violence).
+_COMES_GOES = re.compile(
+    r"\b(?:(?:walk|run|enter|leave|exit|arrive|approach|return|follow|flee|escape|crawl|climb|descend|"
+    r"drive|step|rush|hurr|chase|carr|drag|hide|jump|fall|collapse|embrace|hug|get)(?:s|es|ies|y)?"
+    r"|(?:open|close)s? (?:an?|the) \w+|(?:hand|give)s? (?:an?|the|him|her|them|something|money|over)"
+    r"|picks? (?:\w+ )?up)\b", re.I)
+_VIOLENT_WORDS = re.compile(
+    r"\b(?:%s|blood\w*|corpse|dead|gunfire|restrain\w*|struggl\w*|fights?|fighting|threat\w*|"
+    r"point(?:s|ing)? (?:an?|the|his|her)|aim(?:s|ing)?|strike|attack|beat|kick|shoot|stab|punch|hit)\b"
+    % _WEAPON, re.I)
+
+
+def names_violence(text):
+    """PURE. Does a line of the model's tell of an act of violence?"""
+    return bool(_ACT.search(text or "") or re.search(
+        r"\b(?:to|and|or) (?:strike|attack|beat|kick|shoot|stab|punch|hit|hurt|choke)\b", text or "", re.I))
+
+
+def adds(text, known=None):
+    """PURE. Does a line of the model's add to what VidAngel says of the same seconds: somebody
+    comes, goes or falls, or people are somewhere this black screen has not named (`known`)?
+    Never anything violent, never a thing with nobody in the sentence, and never what somebody
+    does with a thing."""
+    words = set(_WORD.findall((text or "").lower()))
+    if not words & (_PEOPLE | {"couple"}) or _VIOLENT_WORDS.search(text) or names_violence(text):
+        return False
+    if _COMES_GOES.search(text) or _ENDS.search(text):
+        return True
+    return bool(_somewhere(text) - (known or set())) and (
+        _held_picture(text) is not None or bool(re.search(r"\b(?:sit|lie|rest|lean)s?\b", text, re.I)))
+
+
+# Somewhere the story can be. Not "a room" or "a doorway", which tell nobody anything.
+_PLACES = (r"(?:elevator|garage|parking (?:lot|garage)|bathroom|bedroom|kitchen|diner|restaurant|shop|"
+           r"store|bar|hallway|street|road|hospital|office|warehouse|basement|house|apartment|motel|"
+           r"hotel|beach|alley|yard|truck|van|helicopter|staircase|corridor|cafe|pool|shower|forest|"
+           r"woods|desert|field|train|church|prison|cell|bridge|rooftop|lobby|gym|school|theater|"
+           r"casino|station|airport|barn|tunnel|cave)")
+# VidAngel says somebody is dead or out cold.
+_OUT_COLD = re.compile(r"^(?:A|An|Someone)\b.*\b(?:lies|lie|is) (?:dead|unconscious|still)\b", re.I)
+# How something ends for somebody.
+_ENDS = re.compile(r"\bl(?:ies|ie|ying) (?:motionless|still|unconscious)\b"
+                   r"|\b(?:walk|run|drive|get|move)s? away\b|\b(?:leave|flee|escape)s?\b", re.I)
+_SOMEWHERE = re.compile(
+    r"\b(?:in|inside|into|on|outside|at|beside|near|behind) (?:an?|the|his|her|their) (?:[a-z]+ ){0,2}?"
+    r"(%s|car|taxi|bus|boat|plane|bed|floor|ground|pavement|stairs|vehicle)\b" % _PLACES, re.I)
+
+
+def _somewhere(text):
+    """PURE. The places a line names."""
+    return set(m.group(1).lower() for m in _SOMEWHERE.finditer(text or ""))
+
+
+_WHERE_IT_IS = re.compile(
+    r"\b(into|in|inside|on|outside) (an?) ((?:(?!and\b|of\b)[a-z]+ ){0,1}?)(%s)\b" % _PLACES, re.I)
+
+
+def where_seen(event, spans, answers, tier=None):
+    """PURE. " in an elevator": where an act VidAngel tells of happens, or "". Only from a line in
+    which the model saw an act too, in the same seconds: two that agree on what happens are
+    looking at the same thing. Which place it is, is what most of its lines there call it; two
+    named as often as each other are none."""
+    if not names_violence(event["text"]) or _WHERE_IT_IS.search(event["text"]):
+        return ""
+    found, agreed = {}, False
+    for s in spans or []:
+        if int(s["end_frame"]) <= event["from"] or int(s["start_frame"]) >= event["to"]:
+            continue
+        raw = (answers or {}).get(answer_key(s, tier)) or ""
+        for m in _WHERE_IT_IS.finditer(_first_sentence(raw)):
+            agreed = agreed or names_violence(raw)
+            found.setdefault(m.group(4).lower(), []).append(" %s %s %s%s" % (
+                "in" if m.group(1).lower() == "into" else m.group(1).lower(), m.group(2).lower(),
+                m.group(3).lower(), m.group(4).lower()))
+    best = sorted(found.values(), key=len, reverse=True)
+    if not agreed or len(best) > 1 and len(best[0]) == len(best[1]):
+        return ""
+    return max(sorted(set(best[0])), key=best[0].count)
+
+
+def _placed(told, spans, answers, banned, tier, fps):
+    """PURE. VidAngel's lines with the place put to the first that has none, where there is time."""
+    out, had = [], set()
+    for e in told or []:
+        e = dict(e)
+        if e.get("text") and e["stretch"] not in had and fps > 0:
+            where = where_seen(e, spans, answers, tier)
+            if where:
+                text, _why = clean(e["text"].rstrip(".") + where + ".", e.get("reasons"), banned, tier=tier)
+                room = (e["end_frame"] - e["start_frame"]) / fps
+                need = captions.read_seconds(len(text or ""))
+                if text and where.split()[-1] in text and need <= room:
+                    e["text"] = text
+                    e["least"] = max(e["least"], e["start_frame"] + int(-(-need * fps // 1)))
+                    had.add(e["stretch"])
+        out.append(e)
+    return out
+
+
+def _free(start, end, taken):
+    """PURE. The longest part of [start, end) that none of `taken` ([(lo, hi)]) has."""
+    parts = [(start, end)]
+    for lo, hi in taken:
+        parts = [p for a, b in parts for p in ((a, min(b, lo)), (max(a, hi), b)) if p[1] > p[0]]
+    return max(parts, key=lambda p: p[1] - p[0]) if parts else (start, start)
+
+
+# How much later than its own seconds a line of the model's may come up, for one of VidAngel's.
+LATE_SECONDS = 3.0
+# A black screen that has said nothing for so long may say who stands where.
+QUIET_SECONDS = 8.0
+
+
+def notes(spans, answers, banned=None, tier=None, rate=None, told=None):
     """PURE. ([note], dropped). A note is a span with its screened sentence: {"id",
     "start_frame", "end_frame", "text"}. `dropped` counts the answers that are not shown, by
     reason.
@@ -1839,8 +1983,18 @@ def notes(spans, answers, banned=None, tier=None, rate=None):
     With `rate`, EVERY NOTE CAN BE READ IN THE TIME IT IS UP (captions.read_seconds; whatever
     else is read in the span, its "lead", is read first). A sentence too long for its span is
     cut at a clause (fitted); failing that it is not shown. And no note is up for more than
-    MAX_SECONDS whatever the span it was handed."""
+    MAX_SECONDS whatever the span it was handed.
+
+    `told` (told.events) is what VidAngel says happens in these black screens, already in its
+    time. IT COMES FIRST: its lines are shown as they are, with the place the model saw the same
+    act in (where_seen); a line of the model's gets the time they leave, and only for what it
+    adds (`adds`, `names_violence`)."""
     fps = _fps(rate) if rate else 0.0
+    told = _placed(told, spans, answers, banned, tier, fps)
+    lines = [e for e in told if e.get("text")]
+    # A line of VidAngel's has the seconds it takes to read; what is left of its five is the
+    # model's if it has something to add (how it ends: "a woman watches").
+    taken = [(e["start_frame"], e["least"]) for e in lines]
     out, dropped = [], {}
 
     def drop(why):
@@ -1854,6 +2008,16 @@ def notes(spans, answers, banned=None, tier=None, rate=None):
     # 0:44:47 said one line three times. A span with no "stretch" (a plan made before that
     # day) is still told apart by touching.
     read, black_until, screen = [], None, None
+    waiting = list(lines)
+    known = {}                         # {black screen: the places its lines have named}
+
+    def tell(until):
+        """VidAngel's lines that come up before `until`, into what is shown."""
+        while waiting and (until is None or waiting[0]["start_frame"] < until):
+            e = waiting.pop(0)
+            out.append(dict((k, e[k]) for k in ("id", "start_frame", "end_frame", "text")))
+            if until is not None:
+                out[-1]["end_frame"] = min(out[-1]["end_frame"], until)
     for s in spans or []:
         start, end = int(s["start_frame"]), int(s["end_frame"])
         here = s.get("stretch")
@@ -1874,19 +2038,63 @@ def notes(spans, answers, banned=None, tier=None, rate=None):
             drop(why)
             continue
         shown = text
+        over = [e for e in told if e["from"] < end and e["to"] > start]
+        if over and names_violence(text):
+            drop("VidAngel marks no such thing there" if not any(e.get("text") for e in over)
+                 else "VidAngel says it")
+            continue
+        beside = any(e.get("act") for e in over)
+        if beside and not (adds(text, known.get(here)) or _held_picture(text) is not None
+                           and start - max([here or 0] + [b for a, b in taken if a <= start])
+                           >= QUIET_SECONDS * fps and not _VIOLENT_WORDS.search(text)
+                           and set(_WORD.findall(text.lower())) & _PEOPLE):
+            drop("adds nothing to what VidAngel says")
+            continue
+        if any(_OUT_COLD.search(e.get("text") or "") for e in over) and _held_picture(text) is not None \
+                and not re.search(r"\b(?:two|three|several|another|others?)\b|\bl(?:ies|ie|ying)\b", text, re.I):
+            drop("VidAngel says otherwise")    # one person, and VidAngel says that one is dead
+            continue
+        if taken and fps > 0:
+            lo, hi = _free(start, end, taken)
+            if (hi - lo) / fps < LEAST_SECONDS and beside and _ENDS.search(text):
+                # How it ends may come up later than its own seconds, never sooner: Drive 1:12:39,
+                # a woman sees what was done in the elevator while the line that says it is up.
+                lo = max([start] + [b for a, b in taken if a < end and b > start])
+                hi = min([int(over[-1]["until"]), lo + int(MAX_SECONDS * fps)]
+                         + [a for a, _b in taken if a >= lo])
+                if lo - end > LATE_SECONDS * fps:
+                    hi = lo
+            if (hi - lo) / fps < LEAST_SECONDS:
+                drop("VidAngel's line is up")
+                continue
+            start, end = lo, hi
         if fps > 0:
             end = min(end, start + int(MAX_SECONDS * fps))
             room = (end - start) / fps - captions.read_seconds(int(s.get("lead") or 0))
             shown = fitted(text, captions.chars_for(room))
+            if shown and shown != text and beside and not adds(shown, known.get(here)):
+                shown = None                   # what it added was cut away
             if not shown:
                 drop("no time to read")
                 continue
             read = [r for r in read if start - r[0] < REPEAT_SECONDS * fps]
+        if lines:
+            read = sorted(set(read) | set((e["start_frame"], e["text"]) for e in lines
+                                          if e["stretch"] == here and abs(e["start_frame"] - start)
+                                          < REPEAT_SECONDS * (fps or 1.0)))
         if any(nothing_new(shown, r[1]) for r in read) or same_picture(shown, [r[1] for r in read]):
             drop("says nothing new")
             continue
         read.append((start, shown))
+        known.setdefault(here, set()).update(_somewhere(shown))
+        if taken and fps > 0:
+            least = captions.read_seconds(len(shown) + int(s.get("lead") or 0))
+            taken.append((start, start + int(-(-max(LEAST_SECONDS, least) * fps // 1))))
+            if out and out[-1]["id"].startswith(NOTE_PREFIX):
+                out[-1]["end_frame"] = min(out[-1]["end_frame"], start)
+        tell(start)
         out.append({"id": s["id"], "start_frame": start, "end_frame": end, "text": shown})
+    tell(None)
     return out, dropped
 
 
@@ -2028,7 +2236,7 @@ def read_frames(spans, rate, proxy, work_dir, ffmpeg, abort=None, on_frames=None
 
 def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=None,
            on_progress=None, model_dir=MODEL_DIR, ffmpeg=None, tier=None, busy=None,
-           on_frames=None):
+           on_frames=None, told=None):
     """([note], info). Every black stretch's sentence, asking the model only for spans it has
     not answered before (work_dir/describe.json). Never raises and never fails a render: `info`
     says what was asked, what was kept and, in "why", what stood in the way. `tier` is the
@@ -2037,13 +2245,18 @@ def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=Non
 
     A G EDITION MAY ASK TWICE: every span the plain question, then the gentle one of the
     spans whose plain answer it cannot show (question, wants_gentle). `info["asked_gently"]`
-    counts the second."""
+    counts the second.
+
+    `told` is what VidAngel says of these scenes (told.events). It needs no model: whatever
+    stands in the model's way, its lines are shown."""
     spans = plan(tracks, moments, shots, rate, busy=busy, tier=tier)
     ident = identity(model_dir)
     info = {"spans": len(spans), "asked": 0, "asked_gently": 0, "kept": 0, "dropped": {},
-            "why": "", "identity": ident}
+            "why": "", "identity": ident, "told": len([e for e in told or [] if e.get("text")])}
     if not spans:
-        return [], info
+        out, info["dropped"] = notes([], {}, banned, tier, rate, told)
+        info["kept"] = len(out)
+        return out, info
     os.makedirs(work_dir, exist_ok=True)
     cache = os.path.join(work_dir, FILE_NAME)
     answers = load_answers(cache, ident)
@@ -2127,6 +2340,6 @@ def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=Non
             info["why"], stopped = ask(again, True)
             if stopped:
                 return [], info
-    out, dropped = notes(spans, answers, banned, tier, rate)
+    out, dropped = notes(spans, answers, banned, tier, rate, told)
     info["kept"], info["dropped"] = len(out), dropped
     return out, info

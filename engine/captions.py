@@ -119,8 +119,10 @@ VIDANGEL_WORDS = {
     # The heading does not tell a drink from a needle, and the caption says no more than it.
     "Drugs & Alcohol": "drug or alcohol use",
     # Not a heading: a scene VidAngel marks under a category its free list never names
-    # (vidangel.UNNAMED_LABEL). All that is known is that it is marked.
-    "Marked scene": "a scene VidAngel marks",
+    # (vidangel.UNNAMED_LABEL). It read "A scene VidAngel marks", which tells a viewer nothing
+    # they did not see. By VidAngel's own sentences for 36 films (2026-12-29) nearly all are somebody
+    # dead or unconscious (leaf 17) or violence off screen (13); 26 is its odds and ends.
+    "Marked scene": "a disturbing scene",
     # The word headings. No black screen carries one (user-dictated 2026-12-28: "the picture
     # should never black out when the only trigger is a swear word"; for one day a tag under
     # them that takes the picture was a black screen). The heading alone, never "... on
