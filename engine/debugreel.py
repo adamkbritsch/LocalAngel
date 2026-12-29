@@ -56,6 +56,7 @@ label says what the sound of a place IS now. <reel>.times.txt lists where everyt
         [--scan <the film's scan folder>] [--fill <fill.json>] [--voices <voices.json>]
     /usr/bin/python3 debugreel.py --films <films.json> --out <reel.mkv>
         films.json: [{"map", "edition", "scan", "fill", "voices", "only": [ids], "words": 3}, ...]
+        `words`: so many mutes of each kind, or the ids of exactly the mutes wanted.
 
 The planning below is PURE; the encoding at the bottom is the only part that runs anything."""
 import argparse
@@ -146,10 +147,22 @@ def scenes(moments):
             if isinstance(m, dict) and m.get("decision") in SCENE_DECISIONS + (BOX,) and _span(m)]
 
 
+def _named(moments, ids, what):
+    """PURE. Those of `moments` called `ids`; one that is not there is an error, not a gap in the reel."""
+    unknown = set(ids) - set(m.get("id") for m in moments)
+    if unknown:
+        raise ValueError("no %s is called %s" % (what, ", ".join(sorted(map(str, unknown)))))
+    return [m for m in moments if m.get("id") in set(ids)]
+
+
 def pick_words(moments, per_kind=PER_KIND):
     """PURE. Some of the muted words: up to `per_kind` of each kind, taken from the start, the
     middle and the end of that kind's run through the film, in film order. The same film gives
-    the same reel every time, so two reels of one film can be compared."""
+    the same reel every time, so two reels of one film can be compared. A list instead of a number
+    is the ids of exactly the mutes wanted."""
+    if not isinstance(per_kind, int):
+        mutes = [m for m in moments or [] if isinstance(m, dict) and m.get("decision") == "mute" and _span(m)]
+        return sorted(_named(mutes, per_kind, "mute"), key=_at)
     by = {}
     for m in moments or []:
         if isinstance(m, dict) and m.get("decision") == "mute" and _span(m):
@@ -210,15 +223,13 @@ def clips(moments, rate, total_frames=None, per_kind=PER_KIND, shots=(), lines=(
     """PURE. The reel as [{start_frame, end_frame, members}], in film order, where `members`
     are the moments each clip was made for. A clip is a moment with film round it; clips that
     touch, overlap or lie closer than the card between them would last are one clip, so a second
-    of film is never in the reel twice. `only`: the ids of the black screens wanted."""
+    of film is never in the reel twice. `only`: the ids of the black screens wanted;
+    `per_kind`: how many mutes of each kind, or their ids (pick_words)."""
     num, den = _rate(rate)
     fps = num / float(den)
     black = scenes(moments)
     if only is not None:
-        unknown = set(only) - set(m.get("id") for m in black)
-        if unknown:
-            raise ValueError("no black screen is called %s" % ", ".join(sorted(map(str, unknown))))
-        black = [m for m in black if m.get("id") in set(only)]
+        black = _named(black, only, "black screen")
     padded = []
     for m in black + pick_words(moments, per_kind):
         a, b = _at(m)

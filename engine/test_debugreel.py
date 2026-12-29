@@ -98,6 +98,18 @@ class ClipTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             debugreel.clips(ms, RATE, only=["b", "nobody"])
 
+    def test_a_film_can_give_exactly_the_mutes_named(self):
+        ms = [scene("a", 10000, 10240), word("w1", 30000), word("w2", 40000), word("w3", 50000), word("w4", 60000), word("w5", 70000)]
+        got = lambda **k: [[m["id"] for m in c["members"]] for c in debugreel.clips(ms, RATE, **k)]
+        self.assertEqual(got(per_kind=["w4", "w2"]), [["a"], ["w2"], ["w4"]])       # in the film's order, however many of a kind
+        self.assertEqual(got(per_kind=["w3"], only=[]), [["w3"]])
+        self.assertEqual(got(per_kind=[]), [["a"]])
+        self.assertEqual(got(per_kind=1), [["a"], ["w1"]])
+        for wrong in ("nobody", "a"):                                               # a black screen is asked for with `only`
+            with self.assertRaises(ValueError) as e:
+                got(per_kind=["w1", wrong])
+            self.assertIn(wrong, str(e.exception))
+
     def test_the_lines_people_say_are_the_film_s_fullest_track_or_its_transcript(self):
         cues = [{"track": 1, "role": "dialogue", "start_cs": 100 * k, "end_cs": 100 * k + 80, "text": "Come here."}
                 for k in range(1, 4)] + [{"track": 2, "role": "dialogue", "start_cs": 5000, "end_cs": 5100, "text": "EXIT"},
