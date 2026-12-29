@@ -45,7 +45,7 @@ export function linkLine() {
     case "looking": return "Asking the engine.";
     case "refused": return "The engine did not let this device in. It opens for its owner’s own Tailscale devices.";
     case "unreadable": return "The engine answered in a way this page cannot read. Load the page again.";
-    default: return navigator.onLine === false ? "This device is offline." : "The engine cannot be reached. Check that Tailscale is on, on this device.";
+    default: return navigator.onLine === false ? "This device is offline." : "The engine cannot be reached. The Ally may be asleep, or Tailscale off on this device.";
   }
 }
 
