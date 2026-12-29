@@ -2258,6 +2258,11 @@ def summaries_for(sm, track_list, rate, proxy, out_dir, summaries=True, abort=No
         return found
     rows, slow = (sm.get("vidangel") or {}).get("timeline"), set()
     try:
+        young = told.quiet(track_list, approved_visual(sm), rows)
+    except Exception as e:  # noqa: BLE001 - never what fails a render, and never a reason to look
+        print("[pass2] who is in the black screens could not be asked, so none is described: %s" % e, flush=True)
+        return [], {"why": "who is in them could not be asked (%s)" % e}
+    try:
         slow = too_slow(told.asked(approved_visual(sm), rows, sm.get("tier")))
         rows = [dict(r, description=None) if r.get("description") in slow else r for r in rows or []] if slow else rows
         said = told.events(track_list, approved_visual(sm), rows, rate, sm.get("tier"), banned, busy)
@@ -2271,7 +2276,9 @@ def summaries_for(sm, track_list, rate, proxy, out_dir, summaries=True, abort=No
             "describing what is behind the black screens (%d of %d)" % (n, total)),
         on_frames=lambda n, total: progress.note(
             "reading the frames behind the black screens (%d of %d)" % (n, total)),
-        tier=sm.get("tier"), busy=busy, told=said, too_slow=too_slow)
+        tier=sm.get("tier"), busy=busy, told=said, too_slow=too_slow, young=young)
+    if young:
+        info.setdefault("dropped", {})["black screen(s) not described, somebody young is in the scene"] = len(young)
     if slow:
         info.setdefault("dropped", {})
         info["dropped"][describe.TOO_SLOW] = info["dropped"].get(describe.TOO_SLOW, 0) + len(slow)

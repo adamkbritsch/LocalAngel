@@ -34,7 +34,7 @@ def word(job, banned=None):
     "theirs"."""
     text, reasons, tier = job["text"], job["reasons"], job.get("tier")
     if job.get("theirs"):
-        lines = [told.line(one, reasons, tier, banned)[0] for one in told.sentences(text)]
+        lines = [said for said, _why in told.lines(text, reasons, tier, banned)]
     else:
         lines = [describe.clean(text, reasons, banned, tier=tier)[0]]
     for one in lines:

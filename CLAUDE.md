@@ -690,7 +690,7 @@ span that says nothing new shows nothing (`describe.notes`, below). MEASURED on
 Drive: 127 spans, 111 to 114 shown a tier, the longest up 4.96 s. **Never a gate:** no model, no proxy or a
 dropped sentence leaves the reason alone and a line in the report.
 
-- **What a person at VidAngel wrote of the scene comes first** (`engine/told.py`, `WORDING` 25,
+- **What a person at VidAngel wrote of the scene comes first** (`engine/told.py`, `WORDING` 26,
   2026-12-29). Their sentence says WHAT happens ("A man holds another man under in a lake", where the model
   had seen somebody swim out to sea); the model adds only what it leaves out (who, where, how it ends), and where the
   two disagree VidAngel is right (`describe.notes(told=)`). No model is needed for theirs.
@@ -715,6 +715,13 @@ dropped sentence leaves the reason alone and a line in the report.
     dead, burned alive and a head that explodes (`_shot_down`, `_whose_head`), not a plane that is shot down.
   - **Whose head, arm or blood it is** (2026-12-29): "she hits her head on a wall" is her own (`describe._their_own`, the
     model's lines too), somebody who looks at blood is not hurt, and somebody held by the throat is, at G.
+  - **Somebody young in a scene of a body, and nothing is said of it, at any level** (`told.young`, decided 2026-12-29).
+    It was asked of one sentence, and the next one says "he", "her" or "the man": of 157,051 descriptions some 45 showed it
+    as if grown people were meant. Any sentence of any entry on that black screen names the young one, any other the love,
+    the undressing, the bed or the body; an entry of a body within 30 s counts too. The reason stands alone: the model
+    is not asked and gets no frame (`told.quiet`, `describe.plan(young=)`), and one that names a girl in one answer says nothing
+    more on that black screen. The voices ask the same function. So does the picture's own rule (`levels.floor`) ask the
+    whole description: a teenager's underwear in the second sentence stayed in at PG-13. What it costs: 363 descriptions.
   - **No sentence may hold a film up** (2026-12-29): "two boys' heads" went round in `whodoes.mend` for good, and one
     pattern tried every way to cut up a line's words. The loop has a count, and `test_linetime.PatternTests` reads every
     pattern of eleven files for a group one text can be split in two ways by, and times it. And each line is worded once

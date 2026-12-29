@@ -90,6 +90,19 @@ class FloorTests(unittest.TestCase):
                  nude("Two boys take a bath.", 41), nude("A girl wears a swimsuit.", 46),
                  tag("A teacher kisses a teenage girl.", "Kissing", 49, "nudity"))
 
+    def test_the_next_sentence_says_her_and_he(self):
+        """Asked of one sentence, a teenager's underwear in the next one stayed in at PG-13 (2026-12-29)."""
+        self.has(levels.YOUNG, nude("A teenage girl climbs over a fence. Her underwear is visible.", 45),
+                 nude("A boy jumps into a lake. His underwear can be seen.", 45),
+                 tag("A teenage boy and a teenage girl kiss. He kisses her neck.", "Kissing", 35, "nudity"),
+                 tag("A teenage boy and a teenage girl kiss. They sit down on a bed.", "Kissing", 35, "nudity"),
+                 tag("A teenage girl sits in a car. A man kisses her.", "Kissing", 35, "nudity"),
+                 tag("A woman wears a bikini. A boy walks by.", "Nudity & Immodesty", 46, "nudity"))
+        for one in (tag("A teenage boy and a teenage girl talk. They kiss.", "Kissing", 35, "nudity"),
+                    tag("A teenage girl laughs. A man kisses her on the cheek.", "Kissing", 35, "nudity"),
+                    tag("A boy falls down. A man with an arrow in his chest is visible.", "Graphic Violence", 29)):
+            self.assertNotIn(levels.YOUNG, levels.floor(one), one["description"])
+
     def test_a_teenager_is_otherwise_judged_like_anybody(self):
         self.free(tag("A teenage boy and a teenage girl kiss.", "Kissing", 48, "nudity"), tag("A teenage boy drinks beer.", "Drugs & Alcohol", 12),
                   tag("A teenage girl falls off a horse."), tag("Two boys wrestle."), nude("A boy wears a swimsuit.", 45),

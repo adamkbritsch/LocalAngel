@@ -810,6 +810,26 @@ class SummarySwitchTests(unittest.TestCase):
         ensure.assert_not_called()
         load.assert_not_called()
 
+    def test_who_is_in_a_scene_is_asked_before_any_picture_of_it(self):
+        """Somebody young in a scene of a body: the model never gets its frames. And where that cannot be asked, none is looked at."""
+        from unittest import mock
+        sm = dict(self.SM, vidangel={"timeline": [{"tag_id": 7, "category": "nudity", "description": "A teenage girl laughs. A man kisses her.",
+                                                   "va_start": 0.0, "va_end": 9.0, "local_start": 0.0, "local_end": 9.0}]})
+        sm["moments"] = [dict(self.SM["moments"][0], vidangel={"tags": [7]})]
+        tracks = [{"id": "m1", "start_frame": 1, "end_frame": 240}]
+        with mock.patch.object(pass2.describe, "ensure", return_value=([], {})) as ensure, \
+                mock.patch.object(pass2.linetime, "left_out", return_value=(set(), "")), \
+                mock.patch.object(pass2.lexicon, "load", return_value=(mock.Mock(**{"match.return_value": None}), "")), \
+                mock.patch.object(pass2.progress, "note"):
+            _notes, info = pass2.summaries_for(sm, tracks, "24000/1001", "/p.mp4", "/out")
+            self.assertEqual(ensure.call_args[1]["young"], [(1, 240)])
+            self.assertEqual([e["text"] for e in ensure.call_args[1]["told"] if e["text"]], [])
+            self.assertEqual(sum(info["dropped"].values()), 1)
+            ensure.reset_mock()
+            with mock.patch.object(pass2.told, "quiet", side_effect=ValueError("no")):
+                self.assertEqual(pass2.summaries_for(sm, tracks, "24000/1001", "/p.mp4", "/out")[0], [])
+            ensure.assert_not_called()
+
     def test_switched_on_the_films_black_screens_are_described_at_its_tier(self):
         from unittest import mock
         lx = mock.Mock()

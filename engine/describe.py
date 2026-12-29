@@ -119,7 +119,8 @@ MANIFEST_SCHEMA = 1
 # 23: a line has to name somebody or something no line of its black screen had yet (all_known).
 # 24: whose head, arm or blood it is; the number after "and is seen"; the other of two; held by the throat is hurt at G.
 # 25: "two boys' heads" and "one cook's hand" at the end of a list are people too (and no longer go round for good).
-WORDING = 25
+# 26: with somebody young anywhere in a scene of a body nothing is said of it, by VidAngel or by the model (told.young).
+WORDING = 26
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the
@@ -327,7 +328,7 @@ def lead_chars(frame, tracks, lines):
     return sum(len(t) for t in seen)
 
 
-def plan(tracks, moments, shots, rate, limit=MAX_SPANS, busy=None, tier=None):
+def plan(tracks, moments, shots, rate, limit=MAX_SPANS, busy=None, tier=None, young=None):
     """PURE. [{"id", "start_frame", "end_frame", "frames", "reasons", "lead", "words"}] for
     every black stretch with time to read a line in, one span after another through it. Ids
     are stable for a given plan ("d0001", in film order).
@@ -339,12 +340,14 @@ def plan(tracks, moments, shots, rate, limit=MAX_SPANS, busy=None, tier=None):
     hi)` counts there (pass2 gives the film's own captions in a MUTED scene, where they are
     read and not heard: spoken.py). `words`: how many the model is asked for (words_for).
     `tier`: the edition's, because the reason is the one that edition shows (at G a sex
-    scene's reason is a longer line: captions.SOFT_SUBJECTS)."""
+    scene's reason is a longer line: captions.SOFT_SUBJECTS).
+    `young`: the frames (told.quiet) of the black screens with somebody young in a scene of a body. Nothing is planned
+    there, so no picture of it is read and the model is never asked."""
     fps = _fps(rate)
     lines = captions.lines_for(tracks, moments, rate, tier=tier)
     out = []
     for a, b in covered(tracks):
-        if fps <= 0:
+        if fps <= 0 or any(lo < b and hi > a for lo, hi in young or ()):
             continue
         reading = captions.read_seconds(lead_chars(a, tracks, lines))
         first = a + int(-(-reading * fps // 1))
@@ -604,7 +607,17 @@ LURID_PHRASES = ("blood-soaked", "soaked in blood", "soaked with blood", "drench
 # one of the plain words below.
 CHILD_WORDS = frozenset(("child", "children", "kid", "kids", "boy", "boys", "girl", "girls",
                          "baby", "babies", "toddler", "teen", "teens", "teenager", "teenagers",
-                         "infant", "minor", "schoolgirl", "schoolboy"))
+                         "infant", "minor", "schoolgirl", "schoolboy",
+                         # 2026-12-29: "three teenage couples" stood in no list
+                         "teenage", "teenaged", "underage", "minors", "infants", "toddlers", "preteen", "preteens",
+                         "adolescent", "adolescents", "schoolgirls", "schoolboys", "schoolchildren", "youngster",
+                         "youngsters", "newborn", "newborns", "tween", "tweens"))
+# Young too, or may be, where a body is what the scene is about. In doubt nothing is said.
+YOUNG_TOO = frozenset(("son", "sons", "daughter", "daughters", "student", "students", "pupil", "pupils", "youth", "youths",
+                       "prom", "cheerleader", "cheerleaders", "stepson", "stepdaughter", "stepdaughters"))
+_SON_OF = re.compile(r"\bsons? of (?:an? )?\S+", re.I)       # that names nobody's child
+_YEARS_OLD = re.compile(r"\b(?:[1-9]|1[0-7]|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven)teen)"
+                        r"[- ]years?[- ]old\b|\b(?:high|middle|grade|elementary)[- ]school(?:er|ers)?\b", re.I)
 PLAIN_BODY_WORDS = frozenset((
     "naked", "nude", "nudity", "undressed", "unclothed", "undressing", "undresses", "shirtless",
     "sex", "sexual", "sexually", "intercourse", "intimate", "intimately", "kiss", "kisses",
@@ -1502,12 +1515,50 @@ _ONLY_THE_PICTURE = re.compile(
     r"(?:silent|still|quiet|dark|empty|calm|static|black|blank|motionless|unchanged)\W*$", re.I)
 
 
+# Love, undressing, a bed, a bath or a body, in whatever sentence of a scene (names_young).
+_OF_A_BODY = re.compile(
+    r"\b(?:kiss\w*|undress\w*|unbutton\w*|unzip\w*|unhook\w*|unclothe\w*|strip(?:s|ped|ping)?|disrob\w*|caress\w*|grop\w*|fondl\w*|"
+    r"strok(?:es|ing) (?:his|her|their|an?|the|another)|straddl\w*|cuddl\w*|nibbl\w*|spoon(?:s|ing)|mak(?:e|es|ing) (?:out|love)|lap dance\w*|seduc\w*|"
+    r"flirt\w*|suggestive\w*|provocative\w*|sex\w*|rap(?:es?|ed|ing|ist)|molest\w*|incest\w*|prostitut\w*|escort service|brothel|nud(?:e|ity|es)|naked|topless|"
+    r"shirtless|pantless|bottomless|beds?|bedroom|shower(?:s|ing|ed)?|bath(?:s|e|es|ing|tub|tubs)?|bikinis?|swimsuits?|swimwear|bathing suits?|"
+    r"underwear|undergarments?|lingerie|bras?|panties|boxers|briefs|thongs?|breast\w*|nipples?|cleavage|buttocks|butt|genital\w*|crotch|groin|"
+    r"penis\w*|vagina\w*|erection\w*|orgasm\w*|masturbat\w*|moan(?:s|ing)|private (?:areas?|parts?)|birth|diapers?|urinat\w*|"
+    r"(?:tears?|tearing|rips?|ripping|cuts?|cutting) (?:off )?(?:\w+ ){0,3}(?:clothes|clothing|shirt|dress|skirt|pants|blouse|robe|top) (?:off|open)|"
+    r"(?:lies?|lying|lays?|laying|sits?|sitting|climbs?|climbing|gets?|getting) (?:down )?on top of (?:him|her|them|each other|an?|another)|"
+    r"(?:takes?|taking|pulls?|pulling|removes?|removing|lifts?|lifting|opens?|opening|drops?|dropping|sheds?|loses|puts? on|changes?|changing) "
+    r"(?:off |down |up |open |out of |into )?(?:[\w']+ ){0,5}?"
+    r"(?:clothes|clothing|shirts?|tops?|dress(?:es)?|skirts?|pants|trousers|shorts|jeans|robes?|towels?|blouses?|swimsuits?|pajamas|nightgowns?))\b", re.I)
+
+
+# ... and what only looks like one: the butt of a rifle, unhooked from a parachute, a shower of glass.
+_NO_BODY = re.compile(
+    r"\b(?:rifle|gun|knife|pistol|shotgun) butts?\b|\bbutts? (?:end )?of (?:an?|the|his|her|their) \w+|\bunhook\w*\b[^.]*\bfrom\b|\bstrips? of\b|"
+    r"\bshower(?:s|ed|ing)? (?:of|over|down)\b|\b(?:glass|sparks|debris|dirt|rocks?|blood) shower(?:s|ed|ing)?\b|\b(?:truck|flower|river) ?beds?\b|"
+    r"\bbeds? of (?:an?|the) (?:\w+ )?(?:truck|pickup|trailer|wagon)\b", re.I)
+
+
+def names_young(text):
+    """PURE. Is a child or a teenager named in it, or somebody who may be one? Asked only of what is about a body."""
+    text = _SON_OF.sub(" ", str(text or ""))
+    ws = set(w.replace("'s", "").strip("'") for w in _WORD.findall(str(text or "").replace("\u2019", "'").lower().replace("-", " ")))
+    return bool(ws & CHILD_WORDS or ws & YOUNG_TOO or _YEARS_OLD.search(str(text or "")))
+
+
+def about_a_body(text):
+    """PURE. Has any sentence of it a word of love, undressing, a bed, a bath or a body?"""
+    text = _NO_BODY.sub(" ", str(text or "").replace("\u2019", "'"))
+    return bool(_OF_A_BODY.search(text) or set(_WORD.findall(text.lower())) & (SMUT_WORDS | PLAIN_BODY_WORDS))
+
+
 def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
     """PURE. (text, why). The one sentence that may go on the frame, or (None, why it may not).
 
     `banned(word)` is true for a word the film's own filter knows (the lexicon): a description
     must never print what the sound track is muted for. `tier` is the edition's: at G the
     sentence is softened first and held to G_WORDS."""
+    # Of the whole answer, not of the sentence that is kept: the next one says "he" and "her".
+    if names_young(raw) and (any(r in BODY_REASONS for r in reasons or ()) or about_a_body(raw)):
+        return None, "names a child"
     line = _first_sentence(_NO_VIOLENCE.sub("", raw or "", 1))
     if not line or _ONLY_THE_PICTURE.match(line):
         return None, "empty" if not (raw or "").strip() else "says nothing"
@@ -2125,6 +2176,10 @@ def notes(spans, answers, banned=None, tier=None, rate=None, told=None):
     # short for a line lies between), and each gap wiped what had been read, so 0:43:33 to
     # 0:44:47 said one line three times. A span with no "stretch" (a plan made before that
     # day) is still told apart by touching.
+    # The model names somebody young in one span of a scene of a body, and in the next calls the same one "a woman":
+    # nothing it says of that black screen is shown.
+    silent = set(s.get("stretch", s["id"]) for s in spans or [] if any(r in BODY_REASONS for r in s.get("reasons") or ()) and any(
+        names_young((answers or {}).get(answer_key(s, tier, gentle=again))) for again in (False, True)))
     read, black_until, black_from, screen = [], None, None, None
     waiting = list(lines)
     known = {}                         # {black screen: the places its lines have named}
@@ -2143,6 +2198,9 @@ def notes(spans, answers, banned=None, tier=None, rate=None, told=None):
         if (here != screen) if here is not None else (start != black_until):
             read, black_from = [], start
         black_until, screen = end, here
+        if s.get("stretch", s["id"]) in silent:
+            drop("names a child")
+            continue
         raw = (answers or {}).get(answer_key(s, tier))
         if raw is None:
             drop("not described")
@@ -2369,7 +2427,7 @@ TOO_SLOW = "that took too long to word"
 
 def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=None,
            on_progress=None, model_dir=MODEL_DIR, ffmpeg=None, tier=None, busy=None,
-           on_frames=None, told=None, too_slow=None):
+           on_frames=None, told=None, too_slow=None, young=None):
     """([note], info). Every black stretch's sentence, asking the model only for spans it has
     not answered before (work_dir/describe.json). Never raises and never fails a render: `info`
     says what was asked, what was kept and, in "why", what stood in the way. `tier` is the
@@ -2383,8 +2441,9 @@ def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=Non
     `told` is what VidAngel says of these scenes (told.events). It needs no model: whatever
     stands in the model's way, its lines are shown.
 
-    `too_slow(jobs)`: the answers nobody should word here, for it would take too long (linetime.py)."""
-    spans = plan(tracks, moments, shots, rate, busy=busy, tier=tier)
+    `too_slow(jobs)`: the answers nobody should word here, for it would take too long (linetime.py).
+    `young`: the frames of the black screens the model is not asked about (told.quiet)."""
+    spans = plan(tracks, moments, shots, rate, busy=busy, tier=tier, young=young)
     ident = identity(model_dir)
     info = {"spans": len(spans), "asked": 0, "asked_gently": 0, "kept": 0, "dropped": {},
             "why": "", "identity": ident, "told": len([e for e in told or [] if e.get("text")])}

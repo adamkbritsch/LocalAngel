@@ -89,6 +89,79 @@ class WordedForTheLevelTests(unittest.TestCase):
         self.assertEqual(told.line("A naked boy lies on the ground.", ["graphic violence"], "PG-13"),
                          (None, "names a child"))
 
+    def test_the_next_sentence_says_he_and_her(self):
+        """Decided 2026-12-29: the first names a teenager, and the second was shown as if grown people were meant."""
+        for raw, why in (("A teenage girl sits beside a man on a couch. He strokes her hair and kisses her.", "a sex scene"),
+                         ("Three teenage couples kiss. A man and a woman kiss as well.", "kissing"),
+                         ("A man and a woman lie in bed together. A baby sleeps beside them.", "a sex scene"),
+                         ("A father washes his son. He is in the bathtub.", "nudity"),
+                         ("A student shuts a door. The man takes off her coat and her shirt.", "graphic violence"),
+                         ("A sixteen-year-old climbs through a window. She lies down on a bed.", "graphic violence")):
+            for tier in ("PG-13", "PG", "G"):
+                got = told.lines(raw, [why], tier)
+                self.assertEqual([t for t, _w in got if t], [], (tier, raw))
+                self.assertEqual(set(w for _t, w in got), {"names a child"}, raw)
+        for raw in ("A teenage boy runs across a road. A car hits him.", "A boy falls off a wall. A man hits a guard with the butt of a rifle.",
+                    "A girl hides under a table. Glass showers over a man as he shoots at a door."):
+            self.assertTrue([t for t, _w in told.lines(raw, ["graphic violence"], "PG-13") if t], raw)
+
+    def test_somebody_young_in_a_scene_of_a_body_is_one_answer(self):
+        def m(label, *said, **over):
+            return dict({"category": "nudity" if label in ("Sex", "Kissing") else "violence", "label": label,
+                         "vidangel": {"tags": [], "descriptions": list(said)}}, **over)
+        yes, no = self.assertTrue, self.assertFalse
+        yes(told.young([m("Sex", "A teenage girl laughs. Someone turns off a lamp.")]))
+        yes(told.young(m("Sex", "A teenage girl laughs.")))
+        # One entry names the young one, another has the body.
+        yes(told.young([m("Graphic Violence", "A boy is hit by a man."), m("Kissing", "A man and a woman kiss.")]))
+        yes(told.young([m("Graphic Violence", "A teenage boy runs. Somebody undresses.")]))
+        # Only the sound is taken: filed among the words, and about a body all the same.
+        yes(told.young([m("Sex", "A teenage couple is heard.", category="language")]))
+        no(told.young([m("Graphic Violence", "A boy is hit by a man.")]))
+        no(told.young([m("Sex", "A man and a woman kiss.")]))
+        # A word that is muted names nobody, and in an ordinary scene it is no scene of a body whoever is near.
+        word = m("Profanity", "son of a b*tch", category="language")
+        no(told.young([word]))
+        no(told.young([m("Sex", "A man and a woman kiss."), word, m("Profanity", "boy", category="language")]))
+        no(told.young([dict(word, vidangel={"tags": [1]})], [
+            {"tag_id": 1, "category": "language", "description": "d*mn", "va_start": 60.0, "va_end": 66.0},
+            {"tag_id": 2, "category": "nudity", "description": "A teenage girl kisses a boy.", "va_start": 66.0, "va_end": 72.0}]))
+        # Nobody described anything: it cannot tell.
+        no(told.young([m("Sex")]))
+        no(told.young([]))
+        no(told.young(None, None))
+
+    def test_an_entry_near_by_says_who_she_is(self):
+        def row(tag, at, said, category="nudity"):
+            return {"tag_id": tag, "category": category, "description": said, "va_start": at, "va_end": at + 6.0, "local_start": at, "local_end": at + 6.0}
+        scene = {"id": "m2", "category": "nudity", "label": "Sex", "vidangel": {"tags": [2]}}
+        her = row(2, 100.0, "He kisses her on a couch.")
+        self.assertTrue(told.young([scene], [row(1, 90.0, "A man leads a teenage girl to a couch."), her]))
+        self.assertTrue(told.young([scene], [her, row(3, 130.0, "A teenage girl gets dressed.")]))
+        self.assertFalse(told.young([scene], [row(1, 40.0, "A man leads a teenage girl to a couch."), her]))
+        # A boy who is only hit near by is in another scene, and a remark about a girl is nobody in this one.
+        self.assertFalse(told.young([scene], [row(1, 90.0, "A boy is hit by a man.", "violence"), her]))
+        self.assertFalse(told.young([scene], [row(1, 90.0, "Someone talks about a girl's body.", "language"), her]))
+
+    def test_nothing_is_said_on_such_a_black_screen_and_the_rest_of_the_film_is_told(self):
+        tracks = [{"id": "m1", "start_frame": 0, "end_frame": 480}, {"id": "m2", "start_frame": 1200, "end_frame": 1680},
+                  {"id": "m3", "start_frame": 480, "end_frame": 720}]
+        moments = [{"id": "m1", "category": "nudity", "label": "Sex", "start_frame": 0, "end_frame": 480, "decision": "blackout", "vidangel": {"tags": [1]}},
+                   {"id": "m3", "category": "violence", "label": "Graphic Violence", "start_frame": 480, "end_frame": 720, "decision": "blackout", "vidangel": {"tags": [3]}},
+                   {"id": "m2", "category": "nudity", "label": "Sex", "start_frame": 1200, "end_frame": 1680, "decision": "blackout", "vidangel": {"tags": [2]}}]
+
+        def row(tag, a, b, said, category="nudity"):
+            return {"tag_id": tag, "category": category, "description": said, "va_start": a + 500.0 * (tag == 2), "va_end": b + 500.0 * (tag == 2), "local_start": a, "local_end": b}
+        rows = [row(1, 0.0, 20.0, "A teenage girl laughs. A man kisses her neck."), row(3, 20.0, 30.0, "A man hits a guard with a chair.", "violence"),
+                row(2, 50.0, 70.0, "A man and a woman kiss.")]
+        self.assertEqual(told.quiet(tracks, moments, rows), [(0, 720)])
+        for tier in ("PG-13", "PG", "G"):
+            said = [(e["stretch"], e["text"]) for e in told.events(tracks, moments, rows, "24/1", tier) if e["text"]]
+            self.assertEqual([t for a, t in said if a == 0 and ("kiss" in t or "girl" in t or "neck" in t)], [], tier)
+            self.assertIn((1200, "A man and a woman kiss."), said)
+        self.assertEqual(told.quiet(tracks, moments, None), [])
+        self.assertEqual(told.quiet(["t"], [], None), [])
+
     def test_at_g_no_drug_is_named(self):
         self.every((("A woman overdoses on heroin.", "A woman overdoses on heroin.",
                      "A woman overdoses on drugs.", "A woman gets very sick."),

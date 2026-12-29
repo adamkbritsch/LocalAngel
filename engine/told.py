@@ -1262,6 +1262,76 @@ def _again(text, earlier, start, near):
                for at, said in earlier)
 
 
+# --- somebody young ------------------------------------------------------------------------------
+
+# "He", "her" and "the man" go on into the next entry, which is six seconds later. So a scene of a body is asked about
+# whoever is named this near to it, before or after.
+NEAR_YOUNG_S = 30.0
+
+
+def _told_of(moment, rows):
+    """PURE. What VidAngel's people wrote of a moment: by the map's timeline, or what the moment itself carries. Of a word
+    that is muted they wrote the word ("boy", "oh baby"), which names nobody: only a sentence counts there."""
+    about = moment.get("vidangel") or {}
+    if rows is None:
+        said = [(None, d) for d in about.get("descriptions") or [] if isinstance(d, str) and d]
+    else:
+        tags = set(about.get("tags") or [])
+        said = [(r, r["description"]) for r in rows if r.get("tag_id") in tags and r.get("description")] if tags else []
+    return [(r, d) for r, d in said if moment.get("category") != "language" or len(d.split()) > 3]
+
+
+def _of_a_body(moment):
+    return moment.get("category") == "nudity" or captions.subject_of(moment) in describe.BODY_REASONS
+
+
+def young(moments, rows=None):
+    """PURE. Is somebody young in a scene of a body? ONE answer for one black screen, which is every moment in it
+    (or for one moment), and nothing is said of it then, by VidAngel, by the model or by a voice.
+
+    Decided 2026-12-29: whether somebody young is in it was asked of one sentence, and the next one says "he", "her" or
+    "the man". Of 157,051 descriptions some 45 showed such a second sentence as if grown people were meant. So any sentence
+    of any of them names the young one, and any other the love, the undressing, the bed or the body; a moment filed under
+    sex or nudity is about a body by itself. With `rows` (the map's timeline) an entry near by counts too (NEAR_YOUNG_S).
+    That another sentence is of grown people only does not matter: what is lost is small.
+
+    False where nobody described anything."""
+    moments = [moments] if isinstance(moments, dict) else list(moments or [])
+    told = [(r, d) for m in moments for r, d in _told_of(m, rows)]
+    body = any(_of_a_body(m) for m in moments)
+    if (body or any(describe.about_a_body(d) for _r, d in told)) and any(describe.names_young(d) for _r, d in told):
+        return True
+    if not body or not rows:
+        return False
+    mine = set(t for m in moments if _of_a_body(m) for t in (m.get("vidangel") or {}).get("tags") or [])
+    mine = [r for r in rows if r.get("tag_id") in mine and r.get("va_start") is not None]
+    return any(any(r["va_start"] - m["va_end"] <= NEAR_YOUNG_S and m["va_start"] - r["va_end"] <= NEAR_YOUNG_S for m in mine)
+               and describe.names_young(r["description"]) and (r.get("category") == "nudity" or describe.about_a_body(r["description"]))
+               for r in rows if mine and r.get("description") and r.get("category") != "language" and r.get("va_start") is not None)
+
+
+def quiet(tracks, moments, rows):
+    """PURE. [(first frame, one after the last)] of the black screens `young` is true of."""
+    by_id = dict((m.get("id"), m) for m in moments or [] if m.get("id"))
+    if not any(_told_of(m, rows) for m in by_id.values()):
+        return []
+    out = []
+    for a, b in describe.covered(tracks):
+        here = [by_id[i] for i in (t.get("id") or t.get("moment") for t in tracks if int(t["start_frame"]) < b and int(t["end_frame"]) > a) if i in by_id]
+        if young(here, rows):
+            out.append((a, b))
+    return out
+
+
+def lines(description, reasons=None, tier=None, banned=None):
+    """PURE. [(text, why)]: everything one entry says at a level, a sentence at a time. Nothing at all where somebody young is
+    in it and it is about a body (`young`)."""
+    said = sentences(description)
+    if describe.names_young(description) and (any(r in describe.BODY_REASONS for r in reasons or ()) or describe.about_a_body(description)):
+        return [(None, "names a child") for _one in said]
+    return [line(one, reasons, tier, banned) for one in said]
+
+
 def asked(moments, rows, tier=None):
     """PURE. What `events` will word, a row a sentence and the reason of its scene, for linetime.py."""
     by_tag = dict((r.get("tag_id"), r["description"]) for r in rows or [] if r.get("description"))
@@ -1293,12 +1363,13 @@ def events(tracks, moments, rows, rate, tier=None, banned=None, busy=None):
     if not by_tag or fps <= 0:
         return []
     by_id = dict((m.get("id"), m) for m in moments or [] if m.get("id"))
-    lines = captions.lines_for(tracks, moments, rate, tier=tier)
-    out = []
+    said_above = captions.lines_for(tracks, moments, rate, tier=tier)
+    silent, out = quiet(tracks, moments, rows), []
     for a, b in describe.covered(tracks):
-        reading = captions.read_seconds(describe.lead_chars(a, tracks, lines))
+        reading = captions.read_seconds(describe.lead_chars(a, tracks, said_above))
         first = a + int(-(-reading * fps // 1))
         here, done = [], set()
+        hush = any(lo == a for lo, _hi in silent)
         for t in tracks:
             if int(t["start_frame"]) >= b or int(t["end_frame"]) <= a:
                 continue
@@ -1311,10 +1382,12 @@ def events(tracks, moments, rows, rate, tier=None, banned=None, busy=None):
                     continue
                 done.add(tag)
                 lo, hi = float(r["local_start"]) * fps, float(r["local_end"]) * fps
-                said = sentences(r["description"])
+                # On a black screen with somebody young in a scene of a body, only what has nothing to do with one is said.
+                said = lines(r["description"], [captions.subject_of(m)], tier, banned) if not hush or not (
+                    _of_a_body(m) or describe.about_a_body(r["description"])) else [
+                        (None, "names a child") for _one in sentences(r["description"])]
                 begun = min(hi, lo + BEGUN_S * fps)
-                for k, one in enumerate(said):
-                    text, why = line(one, [captions.subject_of(m)], tier, banned)
+                for k, (text, why) in enumerate(said):
                     here.append({"stretch": a, "from": max(a, int(lo)), "to": min(b, int(hi)),
                                  "at": int(begun + (hi - begun) * k / len(said)),
                                  "text": text, "why": why, "reasons": [captions.subject_of(m)],

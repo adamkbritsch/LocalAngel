@@ -371,6 +371,50 @@ class QuestionTests(unittest.TestCase):
         self.assertNotIn("because", q)
 
 
+class YoungTests(unittest.TestCase):
+    """Decided 2026-12-29: somebody young in a scene of a body, and nothing the model says of it is shown."""
+
+    def test_the_whole_answer_is_asked_not_its_first_sentence(self):
+        for raw, why in (("Two people sit on a couch. The teenage girl leans on the man.", ["a sex scene"]),
+                         ("A person opens a door. A boy is in a bathtub.", ["graphic violence"]),
+                         ("A teenage couple stands in a hall.", ["kissing"])):
+            for tier in ("PG-13", "PG", "G"):
+                self.assertEqual(describe.clean(raw, why, tier=tier), (None, "names a child"), raw)
+        self.assertEqual(describe.clean("A man runs down a road. A boy follows him.", ["graphic violence"], tier="PG")[0], "A man runs down a road.")
+
+    def test_words_for_somebody_young(self):
+        for one in ("a teenage", "teenaged friends", "an underage guest", "two minors", "infants", "a toddler", "a preteen", "adolescents", "his son",
+                    "her daughter", "a student", "a 15-year-old", "a sixteen year old", "high school friends"):
+            self.assertTrue(describe.names_young("There is %s." % one), one)
+        for one in ("a man", "a sonnet", "a 25-year-old", "a miner", "a woman and her husband"):
+            self.assertFalse(describe.names_young("There is %s." % one), one)
+
+    def test_no_picture_of_such_a_black_screen_is_read(self):
+        tracks = [{"id": "m1", "start_frame": 0, "end_frame": 480}, {"id": "m2", "start_frame": 960, "end_frame": 1440}]
+        moments = [{"id": "m1", "category": "nudity", "label": "Sex", "start_frame": 0, "end_frame": 480},
+                   {"id": "m2", "category": "violence", "label": "Graphic Violence", "start_frame": 960, "end_frame": 1440}]
+        self.assertEqual(set(s["stretch"] for s in describe.plan(tracks, moments, [[0, 1440]], "24/1")), {0, 960})
+        spans = describe.plan(tracks, moments, [[0, 1440]], "24/1", young=[(0, 480)])
+        self.assertEqual(set(s["stretch"] for s in spans), {960})
+        self.assertTrue(all(f >= 960 for s in spans for f in s["frames"]))
+
+    def test_a_girl_in_one_answer_silences_the_model_on_that_black_screen(self):
+        def span(n, a, stretch, why):
+            return {"id": "d%04d" % n, "start_frame": a, "end_frame": a + 96, "frames": [a + 8, a + 40], "reasons": [why], "lead": 0, "words": 12, "stretch": stretch}
+        spans = [span(1, 0, 0, "a sex scene"), span(2, 96, 0, "a sex scene"), span(3, 480, 480, "a sex scene")]
+        answers = dict((describe.answer_key(s, "PG"), t) for s, t in zip(spans, (
+            "A woman sits on a couch.", "A teenage girl looks out of a window.", "A man opens a door.")))
+        shown, dropped = describe.notes(spans, answers, tier="PG", rate="24/1")
+        self.assertEqual([n["text"] for n in shown], ["A man opens a door."])
+        self.assertEqual(dropped, {"names a child": 2})
+        # In a scene that is about no body a child may be named, and costs nothing.
+        for s in spans:
+            s["reasons"] = ["graphic violence"]
+        answers = dict((describe.answer_key(s, "PG"), t) for s, t in zip(spans, (
+            "A woman sits on a couch.", "A teenage girl looks out of a window.", "A man opens a door.")))
+        self.assertEqual(len(describe.notes(spans, answers, tier="PG", rate="24/1")[0]), 3)
+
+
 class SoftTests(unittest.TestCase):
     """AT G (user-dictated 2026-12-27: "if the setting is set to 'g' then don't say they had
     sex, say they kissed, lying is okay or revising the statement if the plot is still

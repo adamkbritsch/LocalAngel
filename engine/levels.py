@@ -204,6 +204,8 @@ _ADULT_KISS = re.compile(
     r"|\b%s\b[^.;]{0,25}? %s (?:with )?(?:a |an |the |his |her |another )?(?<!underage )(?:m[ae]n|wom[ae]n|adults?|teachers?)\b"
     r"|(?<!underage )\b(?:m[ae]n|wom[ae]n) and (?:a |an |the )?%s\b[^.;]{0,25}? %s|\b%s and (?:a |an |the )?(?:m[ae]n|wom[ae]n)\b[^.;]{0,25}? %s"
     % (_KISS, _YOUNG_PERSON, _YOUNG_PERSON, _KISS, _YOUNG_PERSON, _KISS, _YOUNG_PERSON, _KISS))
+# "He kisses her neck.": in a sentence that does not say who, beside one that names somebody young. "They kiss." is a kiss.
+_KISS_OF_ONE = re.compile(r"\b(?:m[ae]n|wom[ae]n|he|she|him|her|his|neck|beds?)\b")
 _ON_TOP = re.compile(r"\b(?:on top of|lap|embrace\w*|cuddl\w+|spoon\w*|lies? (?:down )?(?:with|next to|beside|behind)|undress\w*)\b")
 _BED = re.compile(r"\b(?:in|on|into|onto|under|share[sd]?|sharing) (?:a |the |his |her |their |an? \w+ |same )?(?:beds?|sheets?|covers|blankets?|mattress)\b")
 
@@ -257,10 +259,14 @@ def floor(tag):
     leaf = _leaf(tag)
     sexual = root in ("Sex", "Nudity & Immodesty", "Kissing")
     found = set()
-    for sentence in sentences(tag.get("description") if isinstance(tag, dict) else ""):
+    said = sentences(tag.get("description") if isinstance(tag, dict) else "")
+    # Asked of the whole description (2026-12-29): the next sentence says "her" or "he". That it may be about somebody
+    # grown does not matter, in doubt it is filtered.
+    young = any(_YOUNG_ONE.search(s) for s in said)
+    for sentence in said:
         seen, told = parts(sentence)
         art, machine = bool(_ART.search(seen)), bool(_MACHINE.search(seen))
-        young = bool(_YOUNG_ONE.search(sentence))
+        unnamed = young and not _YOUNG_ONE.search(sentence)
         kicked = bool(_HIT_THERE.search(seen))
         beast = bool(_ANIMAL.search(seen)) and not _PERSON.search(seen)
         if seen.strip() and not told and (root, leaf) in _FILED:
@@ -284,10 +290,11 @@ def floor(tag):
         if _hurts_a_child(seen):
             found.add(CHILD)
         if young:
-            body = seen + " " + told if sexual else seen
+            body = seen + " " + told if sexual else re.sub(r"\bchest is \w+", " ", seen) if unnamed else seen
             if _BODY_OF_YOUNG.search(body) or _GIRL_SWIMS.search(body) or _NUDE.search(body) and not kicked or (_PART_SEEN.search(seen) and not kicked) \
                     or (sexual and (_BED.search(seen) or _ON_TOP.search(seen) and root == "Sex")) \
-                    or (_ADULT_KISS.search(seen) and not _CHASTE.search(seen)):
+                    or (_ADULT_KISS.search(seen) and not _CHASTE.search(seen)) \
+                    or (unnamed and sexual and re.search(_KISS, seen) and not _CHASTE.search(seen) and (root == "Sex" or _KISS_OF_ONE.search(seen))):
                 found.add(YOUNG)
     return tuple(k for k in FLOOR if k in found)
 
