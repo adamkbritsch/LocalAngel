@@ -637,6 +637,42 @@ class RealFfmpeg(unittest.TestCase):
         self.assertEqual((why, len(turns)), ("", 2))
         self.assertEqual(soundfill.summary(rec)[:2], (3, 3))
 
+    def test_what_was_finished_is_still_there_after_a_stop_and_gone_once_the_track_is_made(self):
+        """User, 2026-12-28: "it should continue where it left off when re-activated"."""
+        whole, seen, ends = fake_fill_worker(), [], []
+
+        def run(spec_json, out_json, **kw):
+            with open(spec_json) as f:
+                job = json.load(f)["kept"]
+            seen.append((job["by"], sorted(os.listdir(job["dir"])) if os.path.isdir(job["dir"]) else None))
+            os.makedirs(job["dir"], exist_ok=True)
+            for name in ("a.npz", "b.npz.part"):
+                with open(os.path.join(job["dir"], name), "w"):
+                    pass
+            self.folder = job["dir"]
+            return (False, ends.pop(0)) if ends else whole(spec_json, out_json, **kw)
+        worker.run_fill = run
+        ends = [soundfill.procs.GAVE_WAY, soundfill.cancel.REASON]
+        self.assertEqual(self.track(), (None, soundfill.cancel.REASON))
+        self.assertTrue(os.path.isdir(self.folder))                      # an AI session, then Deactivate
+        rec, why = self.track()
+        self.assertEqual(why, "")
+        self.assertEqual([s[1] for s in seen], [None] + 2 * [["a.npz", "b.npz.part"]])
+        self.assertEqual(set(s[0] for s in seen), {rec["identity"]})
+        self.assertFalse(os.path.exists(self.folder))
+
+    def test_a_track_that_is_refused_keeps_nothing(self):
+        def run(spec_json, out_json, **kw):
+            with open(spec_json) as f:
+                job = json.load(f).get("kept")
+            if job:
+                os.makedirs(job["dir"], exist_ok=True)
+                self.folder = job["dir"]
+            return False, "no memory"
+        worker.run_fill = run
+        self.assertIsNone(self.track()[0])
+        self.assertFalse(os.path.exists(self.folder))
+
     def test_a_card_that_never_comes_free_has_the_fill_made_on_the_processor(self):
         """84 MB of model: slower, never a reason for silence. A cancel is a cancel."""
         asked, whole = [], fake_fill_worker()

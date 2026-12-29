@@ -971,6 +971,14 @@ voices for those characters". `voices.py` makes them; `pass2.sound_track(voices=
   (`scenebed.lift`). If anybody is still heard talking in what is left, the film's own line plays
   with its mute covered by the background, and the new one is dropped with that reason. It is no
   scene: no count of scenes has it.
+- **A STOPPED FILL GOES ON WHERE IT WAS** (user, 2026-12-28: "it should continue where it left off when
+  re-activated, not at the beginning of the step"). `worker/lib/kept.py`: each finished word, sentence
+  and stretch of a scene is a file in `fill/kept/`, NAMED BY A CHECKSUM of the sound it was made from, its
+  mutes, `soundfill.identity` and the text of every module that makes the sound (`kept.CODE`: add a new
+  one there, the test follows the imports). Nothing is ever compared or migrated: anything else has
+  another name. The result is byte for byte what an unbroken run makes. The folder goes when the track
+  is finished or refused (`soundfill.forget`), never on a cancel. Only the made sound is kept: the
+  track is decoded again, and what no model is needed for (room tone) is made again.
 - **The whole sentence is kept beside the dry voices** (`soundfill.keep_sentences`, for the later video
   step of docs/NEW-AUDIO.md): `sentences.f32` and `sentences.json`, voice only, the film's own words
   round a mute lifted off the background and the new word in its place. The separation is the one

@@ -135,6 +135,8 @@ WORK_FILES = ("taken.f32", "fills.f32", FILE_NAME, "spec.json", "said.json", "he
 # The film's own voice of each sentence a new word stands in, and the file the two make together
 # beside the dry voices (keep_sentences).
 LIFTED, SENTENCES = "lifted.f32", "sentences"
+# Where the worker keeps each finished word and scene for the run after a stop (worker/lib/kept.py).
+KEPT = "kept"
 UNPROVEN = "its fill could not be proven once encoded"
 UNDER_SCENE = "under a muted scene"
 SWITCHED_OFF = "the fill is switched off"
@@ -506,7 +508,7 @@ def build_hear_command(ffmpeg, path, audio_index, ranges, out_path):
 # --- making the fills --------------------------------------------------------------------
 
 def worker_spec(pcm_path, names, gaps, muted, fills_path, model_dir=MODEL_DIR, seed=0,
-                rate=RATE, scenes=None, film=None, film_ranges=None, listener=None, sentences=None):
+                rate=RATE, scenes=None, film=None, film_ranges=None, listener=None, sentences=None, kept=None):
     """PURE. What the fill worker is asked. No path to the film is in it. `muted` is what stays
     silent whatever the worker makes; `scenes` ([(lo, hi, kind, plays today, lines said again)]
     in samples) is what it is to make again, from `film` (build_decode_command's third file).
@@ -517,6 +519,8 @@ def worker_spec(pcm_path, names, gaps, muted, fills_path, model_dir=MODEL_DIR, s
             "gaps": [list(g) for g, yes in zip(gaps, ask) if yes],
             "muted": [list(m) for m in muted if m[1] > m[0]],
             "model": model_dir, "seed": int(seed), "slack": SLACK, "fills": fills_path, "cover": True}
+    if kept and model_dir:
+        spec["kept"] = kept
     if sentences and model_dir:
         spec["sentences"] = {"path": os.path.join(os.path.dirname(fills_path), LIFTED),
                              "spans": [list(s) for s in sentences]}
@@ -798,11 +802,13 @@ def _ask(pcm, names, gaps, muted, fills, work, model_dir, seed, todo, film, film
          abort, on_progress, sentences=None):
     """(the worker's answer, "") or (None, why)."""
     spec_path, said = os.path.join(work, "spec.json"), os.path.join(work, "said.json")
+    kept = {"dir": os.path.join(work, KEPT), "by": identity(model_dir, listener or listener_ready()[0])} \
+        if model_dir else None
     try:
         with open(spec_path + ".part", "w") as f:
             json.dump(worker_spec(pcm, names, gaps, muted, fills, model_dir, seed, scenes=todo,
                                   film=film, film_ranges=film_ranges, listener=listener,
-                                  sentences=sentences), f)
+                                  sentences=sentences, kept=kept), f)
         os.replace(spec_path + ".part", spec_path)
     except OSError as e:
         return None, "the fill's request could not be written: %s" % e
@@ -1071,6 +1077,26 @@ def track(source, audio_index, stream, spans, full, out_dir, audio_path, abort=N
     off), the track is made once more with the mutes silent and the lines alone in them.
 
     The file of samples is 8 GB for a two-hour film and is gone when this returns."""
+    # What was finished before a stop is kept for the run after it, and for nothing else.
+    rec, why = _whatever_can_be(source, audio_index, stream, spans, full, out_dir, audio_path, abort,
+                                on_progress, model_dir, ffmpeg, seed, prove, scenes, voices, ask)
+    if why != cancel.REASON:
+        forget(os.path.join(out_dir, DIR_NAME, KEPT))
+    return rec, why
+
+
+def forget(folder):
+    """The worker's kept pieces, and their folder."""
+    try:
+        discard(*[os.path.join(folder, n) for n in os.listdir(folder) if n.endswith((".npz", ".npz.part"))])
+        os.rmdir(folder)
+    except OSError:
+        pass
+
+
+def _whatever_can_be(source, audio_index, stream, spans, full, out_dir, audio_path, abort, on_progress,
+                     model_dir, ffmpeg, seed, prove, scenes, voices, ask):
+    """track: with all that is asked for, else with room tone, else with the voices alone."""
     def attempt(ask, room=""):
         return _tracked(source, audio_index, stream, spans, full, out_dir, audio_path, abort,
                         on_progress, model_dir, ffmpeg, seed, prove, scenes, voices, ask, room)
@@ -1094,8 +1120,8 @@ def _tracked(source, audio_index, stream, spans, full, out_dir, audio_path, abor
                         on_progress=on_progress, model_dir=model_dir, ffmpeg=ffmpeg, seed=seed,
                         scenes=scenes, voices=voices, ask=ask, room=room)
         # A local AI session took the card with some gaps filled. The worker fills only what it
-        # finds silent, so the track is decoded again and every gap made from the start
-        # (card.take, inside, waits the session out).
+        # finds silent, so the track is decoded again, and the gaps it had finished are put
+        # back from where it kept them (KEPT; card.take, inside, waits the session out).
         if rec is not None or why != procs.GAVE_WAY:
             break
     pcm, done = os.path.join(out_dir, PCM_NAME), False

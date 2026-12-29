@@ -49,6 +49,7 @@ that file holds, in order), "spans": [{"lo", "hi", "kind", "on", "replaced"}], "
 is "sex", "violent", "sex+violent" or "other" (the last two: its people and what is violent go). Of a scene that plays today "back" is where it has the
 film's own sound, to the sample: all of it but what was changed. "holes" stay silent in either.
 "sentences": {"path", "spans"} asks for the voices alone of those stretches (Sentences).
+"kept": {"dir", "by"} is where each finished piece is kept for a run after a stop (kept.py).
 A span of kind "line" is no scene: it is where a line is said again, and its voices go (scenebed.lift).
 """
 
@@ -60,6 +61,7 @@ import sys
 import numpy as np
 
 import fillcore
+import kept
 import plotsounds
 import roomtone
 import scenebed
@@ -158,29 +160,52 @@ class Sentences(object):
             self.out = None
             os.unlink(self.path + ".part")
 
-    def take(self, voice, w_lo, edge=0):
-        """Those that lie in this window, `edge` samples clear of its ends."""
-        try:
-            self._take(voice, w_lo, edge)
-        except (OSError, IndexError, ValueError) as e:
-            self.failed(e)
+    def inside(self, lo, hi):
+        """Those not lifted yet that lie in [lo, hi)."""
+        return [i for i, (a, b) in sorted(self.todo.items()) if lo <= a and b <= hi]
 
-    def _take(self, voice, w_lo, edge):
-        for i, (a, b) in list(self.todo.items()):
-            if w_lo + edge <= a and b <= w_lo + voice.shape[1] - edge:
+    def asks(self, which, w_lo):
+        """What `which` are, in samples of a window, for the name they are kept by."""
+        return [[self.spans[i][0] - w_lo, self.spans[i][1] - w_lo,
+                 [[p - w_lo, q - w_lo] for p, q in spans_in(self.mutes, *self.spans[i])]] for i in which]
+
+    def take(self, voice, w_lo, which):
+        """[samples] of `which`, from the voices of a window that begins at `w_lo`, written."""
+        try:
+            out = []
+            for i in which:
+                a, b = self.spans[i]
                 y = np.array(sum(voice[c, a - w_lo:b - w_lo] * share for c, share in self.share.items()))
                 for p, q in self.mutes:
                     y[max(0, p - a):max(0, q - a)] = 0.0
+                out.append(y.astype("<f4"))
+            self.put(which, out)
+            return out
+        except (OSError, IndexError, ValueError) as e:
+            self.failed(e)
+            return []
+
+    def put(self, which, sound):
+        for i, y in zip(which, sound):
+            if i in self.todo and len(y) == self.spans[i][1] - self.spans[i][0]:
                 self.out.seek(4 * self.at[i])
-                self.out.write(np.asarray(y).astype("<f4").tobytes())
+                self.out.write(y.tobytes())
                 del self.todo[i]
 
-    def finish(self, frames, names, rate, split):
+    def finish(self, frames, names, rate, split, store):
         """The ones no window held, each on its own."""
         pairs = fillcore.pairing(names)[0]
-        for a, b in list(self.todo.values()) if split else []:
+        for i, (a, b) in sorted(self.todo.items()) if split else []:
             lo, hi = max(0, a - int(REACH_S * rate)), min(len(frames), b + int(REACH_S * rate))
-            self.take(scenebed.split_long(np.array(frames[lo:hi], dtype=np.float64).T, rate, pairs, split)[1], lo)
+            sound = np.array(frames[lo:hi])
+            name = store.name("sentence", [sound], [names, rate, self.asks([i], lo)])
+            old = store.get(name)
+            if old:
+                self.put([i], old[1])
+                continue
+            new = self.take(scenebed.split_long(sound.astype(np.float64).T, rate, pairs, split)[1], lo, [i])
+            if new:
+                store.put(name, {}, new)
         if self.out and self.todo:
             raise ValueError("%d of them could not be lifted" % len(self.todo))
         if self.out:
@@ -212,6 +237,27 @@ def held(ranges, lo, hi):
     raise ValueError("the scene's own sound was not kept")
 
 
+def windows_fills(frames, names, w_lo, w_hi, group, clear, rate, seed, split, lifted, store):
+    """[(fill or None, parts)] for the gaps of one window, and the sentences in it lifted: from
+    where a stopped run kept them, else made and kept."""
+    edge, sound = int(0.5 * rate), np.array(frames[w_lo:w_hi])
+    here, off = [(a - w_lo, b - w_lo) for a, b in group], spans_in(clear, w_lo, w_hi)
+    which = lifted.inside(w_lo + edge, w_hi - edge)
+    name = store.name("words", [sound], [names, rate, seed, w_lo, here, off, lifted.asks(which, w_lo)])
+    old = store.get(name)
+    if old:
+        doc, arrays = old
+        lifted.put(which, arrays[len(doc):])
+        return [(a if there else None, parts) for (there, parts), a in zip(doc, arrays)]
+    said = []
+    fills = fill_window(sound.astype(np.float64).T, names, here, off, rate, seed, split, origin=w_lo,
+                        heard=lambda voice: said.extend(lifted.take(voice, w_lo, which)))
+    if len(said) == len(which) and all(f is None or np.isfinite(f).all() for f, _p in fills):
+        store.put(name, [[f is not None, parts] for f, parts in fills],
+                  [np.zeros((0, 0), "<f4") if f is None else f.astype("<f4") for f, _p in fills] + said)
+    return fills
+
+
 def silent_part(frames, lo, hi, slack):
     """PURE. (a, b): [lo, hi) of `frames` less the few milliseconds its mute may begin late or
     end early by, or None when any of the rest is not silent."""
@@ -224,8 +270,59 @@ def silent_part(frames, lo, hi, slack):
     return (a, b) if b > a else None
 
 
+def scene_part(x, here, w_lo, kind, replaced, names, rate, seed, split, listen, parts, sounds):
+    """(sound, holes, info) for one stretch of a scene, [C, T] and in samples of its window; the
+    times in `info` are the film's."""
+    if kind == "violent":
+        three = {}
+
+        def stems(*asked):
+            three.update(parts(*asked))
+            return three
+        bed, holes, info = softscene.make(x, rate, names, here, stems, listen, sounds,
+                                          seed=seed, key=w_lo, replaced=replaced)
+        for key in ("shouted", "unheard"):
+            info[key] = [[w_lo + a, w_lo + b] for a, b in info[key]]
+        # Its blows are told by now. What else the story needs is asked after only where more
+        # than a blow was taken out.
+        if info["bare"] or info["unsafe"]:
+            info["events"] += [e for e in plotsounds.bring_back(
+                bed, three["effects"], rate, names, here, holes, listen, sounds,
+                softscene.NEVER, key=w_lo) if e["name"] != "glass"]
+    elif kind == "line":
+        bed, holes, info = scenebed.lift(x, rate, names, here, split, listen)
+    else:
+        never = scenebed.BODY + (() if kind == "sex" else softscene.NEVER)
+        in_bed = kind in ("sex", "sex+violent")
+        bed, voice, holes, info = scenebed.make(
+            x, rate, names, here, split, listen, seed=seed, key=w_lo, body=never, bed=in_bed)
+        rest = (x - voice) * x.any(axis=0)
+        info["events"] = plotsounds.bring_back(
+            bed, rest, rate, names, here, holes, listen, sounds, never, bed=in_bed,
+            violent=kind != "sex", key=w_lo)
+    info["events"] = sorted((dict(e, at=w_lo + e["at"]) for e in info.get("events") or []),
+                            key=lambda e: e["at"])
+    if not np.isfinite(bed).all():
+        raise ValueError("the scene's sound came out as no number")
+    return bed, holes, info
+
+
+def kept_scene_part(store, sound, here, w_lo, kind, replaced, names, rate, seed, split, listen, parts, sounds):
+    """scene_part for `sound` ([T, C]), from where a stopped run kept it, else made and kept."""
+    name = store.name("scene", [sound], [names, rate, seed, w_lo, here, kind, replaced, sounds is not None])
+    old = store.get(name)
+    if old:
+        bed = np.zeros((sound.shape[1], sound.shape[0]))
+        bed[:, here[0]:here[1]] = old[1][0]
+        return bed, [tuple(h) for h in old[0]["holes"]], old[0]["info"]
+    bed, holes, info = scene_part(sound.astype(np.float64).T, here, w_lo, kind, replaced, names, rate, seed,
+                                  split, listen, parts, sounds)
+    store.put(name, {"holes": holes, "info": info}, [bed[:, here[0]:here[1]].astype("<f4")])
+    return bed, holes, info
+
+
 def make_scenes(frames, spec, names, rate, split, listen, keep, on_done=None, parts=None,
-                sounds=None):
+                sounds=None, store=None):
     """(scenes, beds, frames written). Every scene's new sound, put into the silence it has in
     `frames` and into `keep`. One scene's failure is its own, and what of it was not made then
     is what the scene has today: silence, or the film's own sound ("on")."""
@@ -233,7 +330,7 @@ def make_scenes(frames, spec, names, rate, split, listen, keep, on_done=None, pa
     slack = int(spec.get("slack") or SLACK_S * rate)
     film = np.memmap(job["pcm"], dtype="<f4", mode="r").reshape(-1, len(names))
     ranges = [(int(a), int(b)) for a, b in job["ranges"]]
-    context = int(scenebed.CONTEXT_S * rate)
+    context, store = int(scenebed.CONTEXT_S * rate), store or kept.Kept(None)
     scenes, beds, written = [], [], 0
     for i, s in enumerate(job["spans"]):
         row = {"lo": int(s["lo"]), "hi": int(s["hi"]), "kind": s.get("kind"),
@@ -252,43 +349,11 @@ def make_scenes(frames, spec, names, rate, split, listen, keep, on_done=None, pa
                     raise ValueError("the sound is not off where the scene is")
                 shift, r_lo, r_hi = held(ranges, *run_at)
                 w_lo, w_hi = max(r_lo, run_at[0] - context), min(r_hi, run_at[1] + context)
-                x = np.array(film[w_lo + shift:w_hi + shift], dtype=np.float64).T
                 here = (run_at[0] - w_lo, run_at[1] - w_lo)
-                seed = int(spec.get("seed") or 0)
-                never = scenebed.BODY + (() if row["kind"] == "sex" else softscene.NEVER)
-                in_bed = row["kind"] in ("sex", "sex+violent")
-                if violent:
-                    three = {}
-
-                    def stems(*asked):
-                        three.update(parts(*asked))
-                        return three
-                    bed, holes, info = softscene.make(x, rate, names, here, stems, listen, sounds,
-                                                      seed=seed, key=w_lo, replaced=[
-                                                          (max(0, a - w_lo), min(w_hi, b) - w_lo)
-                                                          for a, b in s.get("replaced") or []
-                                                          if a < w_hi and w_lo < b])
-                    for key in ("shouted", "unheard"):
-                        info[key] = [[w_lo + a, w_lo + b] for a, b in info[key]]
-                    # Its blows are told by now. What else the story needs is asked after only
-                    # where more than a blow was taken out.
-                    if info["bare"] or info["unsafe"]:
-                        info["events"] += [e for e in plotsounds.bring_back(
-                            bed, three["effects"], rate, names, here, holes, listen, sounds,
-                            softscene.NEVER, key=w_lo) if e["name"] != "glass"]
-                elif row["kind"] == "line":
-                    bed, holes, info = scenebed.lift(x, rate, names, here, split, listen)
-                else:
-                    bed, voice, holes, info = scenebed.make(
-                        x, rate, names, here, split, listen, seed=seed, key=w_lo, body=never, bed=in_bed)
-                    rest = (x - voice) * x.any(axis=0)
-                    info["events"] = plotsounds.bring_back(
-                        bed, rest, rate, names, here, holes, listen, sounds, never, bed=in_bed,
-                        violent=row["kind"] != "sex", key=w_lo)
-                info["events"] = sorted((dict(e, at=w_lo + e["at"]) for e in info.get("events") or []),
-                                        key=lambda e: e["at"])
-                if not np.isfinite(bed).all():
-                    raise ValueError("the scene's sound came out as no number")
+                bed, holes, info = kept_scene_part(
+                    store, np.array(film[w_lo + shift:w_hi + shift]), here, w_lo, row["kind"],
+                    [(max(0, a - w_lo), min(w_hi, b) - w_lo) for a, b in s.get("replaced") or []
+                     if a < w_hi and w_lo < b], names, rate, int(spec.get("seed") or 0), split, listen, parts, sounds)
                 row["info"].append(info)
                 row["holes"] += [[w_lo + a, w_lo + b] for a, b in holes]
                 rows = scenebed.pieces(here, holes, int(scenebed.PIECE_S * rate),
@@ -432,7 +497,7 @@ def run(spec, split, on_progress=None, listen=None, parts=None, sounds=None):
     gaps = sorted((int(a), int(b)) for a, b in spec.get("gaps") or [] if b > a)
     muted = sorted((int(a), int(b)) for a, b in spec.get("muted") or [] if b > a)
     spans = [(int(s["lo"]), int(s["hi"])) for s in (spec.get("scenes") or {}).get("spans") or []]
-    count = [0, len(spans) + len(gaps)]
+    count, store = [0, len(spans) + len(gaps)], kept.Kept(spec.get("kept"))
 
     def one_done():
         count[0] += 1
@@ -446,7 +511,7 @@ def run(spec, split, on_progress=None, listen=None, parts=None, sounds=None):
             if on_progress:
                 on_progress(0, count[1])
             scenes, beds, written = make_scenes(frames, spec, names, rate, split, listen, keep,
-                                                one_done, parts, sounds)
+                                                one_done, parts, sounds, store)
             sound = [b["at"] for b in beds] + [p for s in scenes for p in s["back"]]
             muted = sorted(muted + still_silent(spans, sound, gaps, slack))
     found, clear = locate(frames, gaps, muted + gaps, slack)
@@ -476,11 +541,8 @@ def run(spec, split, on_progress=None, listen=None, parts=None, sounds=None):
     lifted = Sentences(spec.get("sentences"), names, [g["at"] for g in found if g["at"]])
     with open(part, "ab") as keep:
         for w_lo, w_hi, group in groups:
-            x = np.array(frames[w_lo:w_hi], dtype=np.float64).T
-            fills = fill_window(x, names, [(a - w_lo, b - w_lo) for a, b in group],
-                                spans_in(clear, w_lo, w_hi), rate, int(spec.get("seed") or 0),
-                                split, origin=w_lo,
-                                heard=lambda voice: lifted.take(voice, w_lo, int(0.5 * rate)))
+            fills = windows_fills(frames, names, w_lo, w_hi, group, clear, rate, int(spec.get("seed") or 0),
+                                  split, lifted, store)
             for (a, b), (fill, parts) in zip(group, fills):
                 g = by_run[(a, b)]
                 g["parts"] = parts
@@ -499,7 +561,7 @@ def run(spec, split, on_progress=None, listen=None, parts=None, sounds=None):
                     written += len(block)
                 one_done()
         try:
-            lifted.finish(frames, names, rate, split)
+            lifted.finish(frames, names, rate, split, store)
         except (RuntimeError, MemoryError, ValueError, OSError) as e:
             lifted.failed(e)
         if spec.get("cover"):

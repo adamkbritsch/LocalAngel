@@ -261,6 +261,90 @@ class SentenceTests(Job):
         self.assertFalse(os.path.exists(path) or os.path.exists(path + ".part"))
 
 
+class Stopped(Exception):
+    pass
+
+
+class CarryOnTests(Job):
+    """User, 2026-12-28: "it should continue where it left off when re-activated, not at the
+    beginning of the step". A stop is the process gone, at any moment."""
+
+    WORDS = [(5 * SR, 6 * SR), (30 * SR, 31 * SR), (55 * SR, 56 * SR)]
+    SAID = [(4 * SR, 7 * SR), (20 * SR, 40 * SR), (54 * SR, 57 * SR)]
+
+    def job(self, seed=0):
+        self.film(70, self.WORDS, seed=seed)
+        return dict(self.spec(self.WORDS), cover=True, kept={"dir": os.path.join(self.tmp, "kept"), "by": "m/r5"},
+                    sentences={"path": os.path.join(self.tmp, "s.f32"), "spans": [list(s) for s in self.SAID]})
+
+    def model(self, stop_at=None):
+        """(the model, the list of what it was asked for)"""
+        asked = []
+
+        def split(x, rate, pairs):
+            if len(asked) == stop_at:
+                raise Stopped()
+            asked.append(x.shape[1])
+            return x * 0.75, x * 0.25
+        return split, asked
+
+    def made(self):
+        with open(self.fills, "rb") as f, open(os.path.join(self.tmp, "s.f32"), "rb") as g:
+            return self.after().tobytes(), f.read(), g.read()
+
+    def test_a_stopped_fill_goes_on_where_it_was_and_the_sound_is_the_same(self):
+        split, asked = self.model()
+        want = run_fill.run(dict(self.job(), kept=None), split)
+        whole, all_of_it = self.made(), len(asked)
+        self.assertEqual(all_of_it, 4)                                      # three words, one long sentence
+        for stop in range(all_of_it):
+            shutil.rmtree(os.path.join(self.tmp, "kept"), True)
+            split, asked = self.model(stop)
+            with self.assertRaises(Stopped):
+                run_fill.run(self.job(), split)
+            split, asked = self.model()
+            got = run_fill.run(self.job(), split)
+            self.assertEqual(len(asked), all_of_it - stop)
+            self.assertEqual(self.made(), whole)
+            self.assertEqual(json.dumps(got), json.dumps(want))
+
+    def test_other_sound_or_another_mute_is_made_afresh(self):
+        split, asked = self.model()
+        run_fill.run(self.job(), split)
+        for sound, over, again in ((1, {}, 4), (0, {"seed": 9}, 4), (0, {}, 0),
+                                   (0, {"kept": {"dir": os.path.join(self.tmp, "kept"), "by": "m/r6"}}, 4)):
+            split, asked = self.model()
+            run_fill.run(dict(self.job(seed=sound), **over), split)
+            self.assertEqual(len(asked), again, (sound, over))
+
+    def test_all_that_a_scene_goes_by_is_in_the_name_it_is_kept_by(self):
+        made, sound = [], room(2000)
+        real = run_fill.scene_part
+        self.addCleanup(setattr, run_fill, "scene_part", real)
+        run_fill.scene_part = lambda x, here, *_a: made.append(1) or (x * 0.5, [(700, 800)], {"events": []})
+        store = run_fill.kept.Kept({"dir": os.path.join(self.tmp, "kept"), "by": "m"})
+        usual = {"sound": sound, "here": (500, 1500), "w_lo": 90, "kind": "violent", "replaced": [(600, 650)],
+                 "names": NAMES, "rate": SR, "seed": 0, "split": None, "listen": None, "parts": None, "sounds": {}}
+        first = run_fill.kept_scene_part(store, **usual)
+        again = run_fill.kept_scene_part(store, **usual)
+        self.assertEqual((len(made), first[1:]), (1, again[1:]))
+        self.assertTrue(np.array_equal(first[0][:, 500:1500].astype("<f4"), again[0][:, 500:1500].astype("<f4")))
+        for n, other in enumerate(({"kind": "sex"}, {"replaced": []}, {"sounds": None}, {"here": (500, 1400)},
+                                   {"w_lo": 91}, {"seed": 1}, {"sound": sound * 0.9})):
+            run_fill.kept_scene_part(store, **dict(usual, **other))
+            self.assertEqual(len(made), n + 2, other)
+
+    def test_another_sentence_round_a_kept_word_is_lifted(self):
+        split, _asked = self.model()
+        run_fill.run(self.job(), split)
+        job = self.job()
+        job["sentences"]["spans"][0] = [int(4.5 * SR), int(7.5 * SR)]          # as long as before: moved
+        split, asked = self.model()
+        run_fill.run(job, split)
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(os.path.getsize(os.path.join(self.tmp, "s.f32")), 4 * 26 * SR)
+
+
 class SceneTests(Job):
     """A scene whose sound is made again, on a film 30 s long with the scene from 8 to 20 s."""
 
@@ -323,6 +407,33 @@ class SceneTests(Job):
         kept = np.fromfile(self.fills, dtype="<f4").reshape(-1, len(NAMES))
         n = gaps[0]["offset"]
         self.assertTrue(np.array_equal(kept[n:n + word[1] - word[0]], after[word[0]:word[1]]))
+
+    def test_a_scene_that_was_made_is_not_made_again_after_a_stop(self):
+        def asks(stop=None):
+            calls = []
+
+            def split(x, rate, pairs):
+                if len(calls) == stop:
+                    raise Stopped()                             # the word, after the scene
+                calls.append(x.shape[1])
+                return tone_model(x, rate, pairs)
+            return split, calls
+        word = (25 * SR, 26 * SR)
+        keep = {"dir": os.path.join(self.tmp, "kept"), "by": "m"}
+        self.film_with_a_scene(words=[word])
+        split, all_of_it = asks()
+        want = run_fill.run(self.spec_with([word]), split, None, hears_nobody)
+        whole = self.after()
+        self.film_with_a_scene(words=[word])
+        split, _calls = asks(stop=len(all_of_it) - 1)
+        with self.assertRaises(Stopped):
+            run_fill.run(dict(self.spec_with([word]), kept=keep), split, None, hears_nobody)
+        self.film_with_a_scene(words=[word])
+        split, calls = asks()
+        got = run_fill.run(dict(self.spec_with([word]), kept=keep), split, None, hears_nobody)
+        self.assertEqual(len(calls), 1)                         # the word alone
+        self.assertEqual(json.dumps(got), json.dumps(want))
+        self.assertTrue(np.array_equal(self.after(), whole))
 
     def test_a_scene_that_cannot_be_made_stays_silent_and_so_does_a_word_in_it(self):
         word = (12 * SR, 12 * SR + SR // 2)
