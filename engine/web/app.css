@@ -1,7 +1,8 @@
 /* Black and white, taken from the thing Expurgate makes: a black box with white text on it. State is
    brightness; the one colour there is says something failed. Flat: no shadow, no blur, no ramp.
    Written for a phone first (decided 2026-12-28): what a
-   finger presses is 44 px, nothing is said by hovering alone, and the wide layout is the addition. */
+   finger presses is 44 px however wide the screen is (a tablet, a phone on its side), nothing is said by
+   hovering alone, and the wide layout is the addition. */
 
 :root {
   --bg: #0a0a0a; --card: #1a1a1a; --well: #262626; --chosen: #333; --line: #3a3a3a; --edge: #555;
@@ -353,7 +354,7 @@ dialog::backdrop { background: rgb(0 0 0 / .72); }
 
 /* ---- wide: the films stand beside the page ---- */
 @media (min-width: 900px) {
-  :root { --press: 34px; --side: 28px; --top: 58px; }
+  :root { --side: 28px; --top: 58px; }
   body { font-size: 15px; }
   .top { grid-template: "brand status readout gear power" auto / auto 1fr auto auto auto; gap: 14px; height: var(--top); padding: 0 20px; }
   .brand { font-size: 16px; }
@@ -365,7 +366,7 @@ dialog::backdrop { background: rgb(0 0 0 / .72); }
   .readout .i { width: 15px; height: 15px; }
   .frame { display: grid; grid-template-columns: 276px minmax(0, 1fr); padding: 0; min-height: calc(100vh - var(--top)); }
   .side { display: block; position: sticky; top: var(--top); height: calc(100vh - var(--top)); overflow-y: auto; border-right: 1px solid var(--line); background: var(--card); padding: 12px 10px 24px; }
-  .side li a { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; border-radius: var(--r); color: var(--soft); font-size: 14px; }
+  .side li a { display: flex; align-items: center; gap: 10px; min-height: var(--press); padding: 0 10px; border-radius: var(--r); color: var(--soft); font-size: 14px; }
   .side li .i { width: 17px; height: 17px; }
   .side li a[aria-current] { background: var(--chosen); color: var(--lit); font-weight: 600; }
   .side h2 { font-size: 13px; color: var(--dim); font-weight: 600; padding: 16px 10px 6px; }
@@ -404,18 +405,11 @@ dialog::backdrop { background: rgb(0 0 0 / .72); }
   .shelf { background: var(--bg); border: 1px solid var(--line); padding: 10px 14px 14px; }
   .shelves { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto 1fr; align-items: start; }
   .shelf:nth-child(-n + 2) { grid-row: span 2; }
-  .kind-row { min-height: 42px; }
-  .switch { height: 30px; width: 42px; }
-  .switch span { width: 38px; height: 22px; border-radius: 11px; padding: 2px; }
-  .switch span::before { width: 16px; height: 16px; }
-  .switch[aria-checked="true"] span::before { transform: translateX(16px); }
-  .choice button { min-height: 32px; }
   .entries { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); font-size: 13px; }
   .entries.scenes { grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); }
   .entries.words { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
   .entries.told { grid-template-columns: minmax(0, 1fr); }
   .entries.told > * { grid-template-columns: minmax(0, 1fr); gap: 2px; }
-  .entries > * { min-height: 30px; }
   .a-step { grid-template-columns: 20px 190px minmax(0, 1fr); align-items: center; font-size: 14px; padding: 5px 0; }
   .a-step > div { grid-column: 3; }
   .a-step .bar { flex: 0 0 200px; margin: 0; }
@@ -423,8 +417,6 @@ dialog::backdrop { background: rgb(0 0 0 / .72); }
   .strip .title { flex-basis: 158px; }
   .strip { scroll-snap-type: none; }
   .grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 24px 16px; }
-  .chips button { min-height: 32px; }
-  .genres a { min-height: 32px; }
   .tiles button { width: 112px; }
   .related { padding-top: 12px; }
   .episode { grid-template-columns: minmax(0, 1fr) auto; gap: 0 18px; }
@@ -435,8 +427,23 @@ dialog::backdrop { background: rgb(0 0 0 / .72); }
   dialog.add { width: 720px; }
   dialog.remove { width: 480px; }
   .sheet { padding: 0 24px 24px; }
-  .files button { min-height: 38px; font-size: 14px; padding: 4px 8px; }
+  .files button { font-size: 14px; padding: 4px 8px; }
   .files { min-height: 340px; }
+}
+/* A mouse needs less room than a finger. */
+@media (min-width: 900px) and (pointer: fine) {
+  :root { --press: 34px; }
+  .side li a { min-height: 36px; }
+  .kind-row { min-height: 42px; }
+  .switch { height: 30px; width: 42px; }
+  .switch span { width: 38px; height: 22px; border-radius: 11px; padding: 2px; }
+  .switch span::before { width: 16px; height: 16px; }
+  .switch[aria-checked="true"] span::before { transform: translateX(16px); }
+  .choice button { min-height: 32px; }
+  .entries > * { min-height: 30px; }
+  .chips button { min-height: 32px; }
+  .genres a { min-height: 32px; }
+  .files button { min-height: 38px; }
 }
 /* The chevrons are for a mouse; a finger swipes the row. */
 @media (min-width: 900px) and (hover: hover) {
