@@ -20,13 +20,13 @@ const goes = (f) => (begun(f) ? "Continue" : "Start");
 export function lineOf(f) {
   const p = f.pipeline || {};
   switch (phase(f)) {
-    case "working": return p.summary || "starting";
+    case "working": return p.summary || "Starting";
     case "waiting": return `Waiting ${duration(since(p.waiting.since))}: ${p.waiting.reason || ""}`;
     case "failed": return failure((p.error && p.error.message) || f.note || f.state_detail).said;
-    case "checking": return f.unreached ? "VidAngel could not be reached; asking again" : "looking this title up on VidAngel";
-    case "unavailable": return f.refused ? "more than one episode in this file" : "VidAngel has no filters for this title";
-    case "ready": return f.plan ? `stopped; press ${goes(f)} to carry on` : `set the filters and press ${goes(f)}`;
-    case "queued": return "in line";
+    case "checking": return f.unreached ? "VidAngel could not be reached; asking again" : "Looking this title up on VidAngel";
+    case "unavailable": return f.refused ? "More than one episode in this file" : "VidAngel has no filters for this title";
+    case "ready": return f.plan ? `Stopped; press ${goes(f)} to carry on` : `Set the filters and press ${goes(f)}`;
+    case "queued": return "In line";
     default: return madeAt(f.editions);
   }
 }
