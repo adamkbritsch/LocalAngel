@@ -1,0 +1,98 @@
+"""The generated voices' step in the render (pass2): after a silent scene's lines are worded for the
+level, before its picture is made (user, 2026-12-28: "everywhere subtitles appear without voices
+should now just be generated voices for those characters")."""
+import inspect
+import unittest
+from unittest import mock
+
+import deps  # noqa: F401 — the engine's own site-packages, as the app runs it
+
+import pass2
+
+
+def row(i, a, b, text):
+    return {"id": "say%04d" % i, "start_frame": a, "end_frame": b, "text": text}
+
+
+class StepTests(unittest.TestCase):
+    RATE = "24/1"
+    SM = {"tier": "PG", "moments": [
+        {"id": "m1", "category": "nudity", "label": "Sex", "decision": "blackout+mute",
+         "start_frame": 240, "end_frame": 480},
+        {"id": "m2", "category": "violence", "label": "Graphic Violence", "decision": "blackout",
+         "start_frame": 960, "end_frame": 1200},
+        {"id": "w1", "category": "language", "text": "damn", "decision": "mute",
+         "start_frame": 600, "end_frame": 612}]}
+    TRACKS = [{"id": "m1", "start_frame": 240, "end_frame": 480},
+              {"id": "m2", "start_frame": 960, "end_frame": 1200}]
+    HEARD = [row(1, 288, 336, "We should not be here."), row(2, 340, 380, "Come with me.")]
+
+    def test_the_lines_are_asked_for_with_the_films_own_sound_and_words(self):
+        with mock.patch.object(pass2.spoken, "load", return_value=(["cue"], ["word"], "")) as load, \
+                mock.patch.object(pass2.voices, "ensure", return_value=("rec", {"of": 2})) as ensure:
+            got = pass2.voices_for(self.SM, self.HEARD, {"track": "s1"}, self.TRACKS, self.RATE,
+                                   "/f.mkv", 1, [{"channels": 2}, {"channels": 6}], "/scan", "/out")
+        self.assertEqual(got, ("rec", {"of": 2}))
+        load.assert_called_once_with("/scan")
+        a, k = ensure.call_args
+        self.assertEqual(a[0], self.HEARD)
+        self.assertEqual([(q["start_frame"], q["end_frame"]) for q in a[1]], [(240, 480)])
+        self.assertEqual(a[2:11], (self.RATE, "/f.mkv", 1, {"channels": 6}, [(25.0, 25.5)], ["cue"],
+                                   ["word"], "s1", "/out"))
+        self.assertEqual(k["avoid"], [(10.0, 20.0), (40.0, 50.0)])
+        self.assertEqual(k["level"], "PG")
+
+    def test_no_line_is_no_question(self):
+        with mock.patch.object(pass2.voices, "ensure") as ensure:
+            rec, info = pass2.voices_for(self.SM, [], {}, self.TRACKS, self.RATE, "/f.mkv", 0, [{}],
+                                         "/scan", "/out")
+        self.assertEqual((rec, info["of"]), (None, 0))
+        ensure.assert_not_called()
+
+    def test_a_film_with_no_sound_to_learn_a_voice_from_keeps_its_captions(self):
+        with mock.patch.object(pass2.voices, "ensure") as ensure:
+            for aidx, streams in ((None, []), (2, [{}])):
+                rec, info = pass2.voices_for(self.SM, self.HEARD, {}, self.TRACKS, self.RATE,
+                                             "/f.mkv", aidx, streams, "/scan", "/out")
+                self.assertEqual((rec, info["of"], bool(info["why"])), (None, 2, True))
+        ensure.assert_not_called()
+
+    def test_whatever_goes_wrong_the_lines_stay_captions(self):
+        with mock.patch.object(pass2.spoken, "load", side_effect=RuntimeError("boom")):
+            rec, info = pass2.voices_for(self.SM, self.HEARD, {}, self.TRACKS, self.RATE, "/f.mkv",
+                                         0, [{}], "/scan", "/out")
+        self.assertIsNone(rec)
+        self.assertEqual(info["of"], 2)
+        self.assertIn("boom", info["why"])
+
+    def test_where_a_made_voice_speaks_for_the_reason_line(self):
+        rec = {"lines": [{"ok": True, "lo": 480000, "hi": 520000},
+                         {"ok": False, "lo": 600000, "hi": 640000}]}
+        self.assertEqual(pass2.voiced_frames(rec, self.RATE), [(240, 260)])
+        self.assertEqual(pass2.voiced_frames(None, self.RATE), [])
+
+    def test_an_edition_with_voices_is_not_the_one_without(self):
+        old = pass2.render_digest(self.SM, "m/w/f", "fill/r3")
+        self.assertEqual(pass2.render_digest(self.SM, "m/w/f", "fill/r3", None), old)
+        self.assertNotEqual(pass2.render_digest(self.SM, "m/w/f", "fill/r3", "voice/r1"), old)
+
+    def test_only_a_film_with_a_silent_scene_is_made_with_voices(self):
+        """So that an edition nothing is said in anew is not made again for the voices' sake."""
+        with mock.patch.object(pass2.voices, "model_ready", return_value=(True, "")):
+            self.assertEqual(pass2.voicing(self.SM), pass2.voices.identity())
+            self.assertIsNone(pass2.voicing({"tier": "PG", "moments": self.SM["moments"][1:]}))
+        with mock.patch.object(pass2.voices, "model_ready", return_value=(False, "absent")):
+            self.assertIsNone(pass2.voicing(self.SM))
+
+    def test_the_render_has_them_said_before_it_draws_and_puts_them_in_the_sound(self):
+        src = inspect.getsource(pass2.run)
+        at = [src.index(s) for s in ("spoken_for(sm,", "voices_for(sm, heard,", "voices.printed(heard,",
+                                     "voiced=voiced_frames(said_rec, rate)", "summaries_for(sm,",
+                                     "draw_captions(texts,", "sound_track(source,")]
+        self.assertEqual(at, sorted(at))
+        self.assertIn("voices=said_rec", src)
+        self.assertEqual(src.count("render_digest(sm, described, filled_by, voiced_by)"), 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

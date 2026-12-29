@@ -130,6 +130,26 @@ class DecodeTests(unittest.TestCase):
         self.assertIn("channel_layouts=mono", chain[chain.index("-af") + 1])
 
     @unittest.skipUnless(os.path.exists(versions.FFMPEG), "needs ffmpeg")
+    def test_the_worker_hears_the_film_on_the_pictures_clock(self):
+        """A film whose sound starts half a second after its picture: a sample taken at 1 s is what
+        is heard with the picture at 1 s (the track's "clock", pass2.run)."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        src, out = os.path.join(d, "s.mkv"), os.path.join(d, "o.s16")
+        subprocess.run([versions.FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
+                        "color=s=64x64:r=24:d=3", "-itsoffset", "0.5", "-f", "lavfi", "-i",
+                        "sine=f=300:r=48000:d=2", "-c:v", "ffv1", "-c:a", "pcm_s16le", src], check=True)
+        clock = "aresample=async=1:first_pts=0,atrim=end=3.0"
+        subprocess.run(voices.build_decode_command(versions.FFMPEG, src, 0, "mono", 1, [(1.0, 1.5)],
+                                                   out, clock=clock), check=True)
+        x = np.abs(np.fromfile(out, "<i2").astype(float))
+        r = voices.SAMPLE_RATE
+        self.assertEqual(x[:int(.48 * r)].max(), 0)
+        self.assertGreater(x[int(.55 * r):int(.95 * r)].max(), 1000)
+        self.assertEqual(x[int(1.02 * r):int(1.48 * r)].max(), 0)
+        self.assertGreater(x[int(1.55 * r):int(2.4 * r)].max(), 1000)
+
+    @unittest.skipUnless(os.path.exists(versions.FFMPEG), "needs ffmpeg")
     def test_a_swear_word_is_not_in_what_the_worker_can_hear(self):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
@@ -223,6 +243,8 @@ class RecordTests(unittest.TestCase):
 
 
 class EnsureTests(unittest.TestCase):
+    STREAM = {"channel_layout": "5.1", "channels": 6, "sample_rate": "48000"}
+
     def setUp(self):
         self.d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.d)
@@ -235,7 +257,10 @@ class EnsureTests(unittest.TestCase):
         hold.start()
         self.addCleanup(hold.stop)
 
+        self.decoded = []
+
         def decode(cmd, abort=None, **_k):
+            self.decoded.append(cmd)
             with open(cmd[-1], "wb") as f:
                 f.write(b"\1\0" * 1000)
             return voices.procs.Result(0, "", "")
@@ -276,7 +301,7 @@ class EnsureTests(unittest.TestCase):
 
     def ensure(self, rows=None, spans=((5.0, 6.0),), **k):
         return voices.ensure(self.rows if rows is None else rows, QUIET, RATE, "film.mkv", 0,
-                             {"channel_layout": "5.1", "channels": 6, "sample_rate": "48000"},
+                             self.STREAM,
                              list(spans), [], [], None, self.d, **k)
 
     def test_the_lines_are_made_and_written_where_the_sound_step_looks(self):
@@ -294,6 +319,14 @@ class EnsureTests(unittest.TestCase):
         self.ensure()
         self.assertEqual(sorted(f for f in os.listdir(os.path.join(self.d, "voice"))
                                 if f.endswith(".s16")), [])
+
+    def test_the_tracks_clock_goes_with_it(self):
+        self.ensure()
+        self.assertNotIn("-copyts", self.decoded[-1])
+        with mock.patch.dict(self.STREAM, clock="CLOCK"):
+            self.ensure(rows=self.rows[:1])
+        self.assertIn("-copyts", self.decoded[-1])
+        self.assertTrue(self.decoded[-1][self.decoded[-1].index("-af") + 1].startswith("CLOCK,"))
 
     def test_the_worker_is_told_the_time_of_every_swear_word_and_not_where_the_film_is(self):
         self.ensure()
@@ -330,9 +363,13 @@ class EnsureTests(unittest.TestCase):
         self.ensure()
         self.ensure(rows=[row(1, 25, 72, "Good evening."), row(2, 96, 144, "Is it so?")])
         self.assertEqual(self.began[-1], [])
+        self.ensure()                                          # the first two lines again
         with mock.patch.object(voices, "identity", return_value="another/r1"):
-            self.ensure(rows=self.rows[:1])
+            self.ensure(rows=self.rows[:1])                    # one of them, by another model
         self.assertEqual(self.began[-1], [])
+        self.ensure()
+        self.ensure(rows=self.rows[:1])                        # and by the same one it is kept
+        self.assertEqual(self.began[-1], ["Good evening."])
 
     def test_a_take_whose_sample_touches_a_word_muted_since_is_made_again(self):
         """Nothing from the time of a swear word is ever used."""

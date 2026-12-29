@@ -857,7 +857,7 @@ class SummarySwitchTests(unittest.TestCase):
         self.assertIn("described = describing(summaries)", src)
         # Asked of the gated edition, of one put together and not yet proven, for the mux's seed
         # and for the note the edition carries from there on.
-        self.assertEqual(src.count("render_digest(sm, described, filled_by)"), 4)
+        self.assertEqual(src.count("render_digest(sm, described, filled_by, voiced_by)"), 4)
         self.assertIs(inspect.signature(pass2.run).parameters["summaries"].default, True)
 
     def test_the_render_hands_the_fill_switch_to_the_sound_and_to_the_editions_identity(self):
@@ -1543,7 +1543,7 @@ class ShipAndResumeTests(unittest.TestCase):
         import render
         cmd = render.build_mux_command("mkvmerge", "v.hevc", "a.eac3", "out.mkv", seed="abc123")
         self.assertEqual(cmd[3:5], ["--deterministic", "abc123"])
-        self.assertIn("seed=render_digest(sm, described, filled_by)", __import__("inspect").getsource(pass2.run))
+        self.assertIn("seed=render_digest(sm, described, filled_by, voiced_by)", __import__("inspect").getsource(pass2.run))
 
 
 

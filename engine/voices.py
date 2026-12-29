@@ -206,19 +206,21 @@ def talk(cues, words, track, never):
 
 # --- the film's dialogue, for the worker --------------------------------------------------
 
-def build_decode_command(ffmpeg, src, audio_index, layout, n_channels, word_spans, out_path):
+def build_decode_command(ffmpeg, src, audio_index, layout, n_channels, word_spans, out_path,
+                         clock=None):
     """PURE. The track's dialogue speaker (all of it folded to one where it has none), through the
     word mutes, as 16-bit mono at SAMPLE_RATE. The mutes come BEFORE the change of rate and on the
     edition's own regrouped frames (channels.gate), so what is silent in the edition is silent
-    here."""
+    here. `clock` (the track's own, pass2.run) puts it all on the picture's clock."""
     names = channels.channel_names(layout, n_channels)
-    chain = [channels.REGROUP, channels.gate(word_spans)]
+    chain = [clock, channels.REGROUP, channels.gate(word_spans)]
     if channels.CENTRE in (names or ()) and len(names) > 1:
         chain.append("pan=mono|c0=%s" % channels.CENTRE)
     else:
         chain.append("aformat=channel_layouts=mono")
     chain.append("aresample=%d" % SAMPLE_RATE)
-    return [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", src,
+    return [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y"] + (
+        ["-copyts"] if clock else []) + ["-i", src,
             "-map", "0:a:%d" % int(audio_index or 0), "-vn", "-sn", "-dn",
             "-af", ",".join(c for c in chain if c), "-c:a", "pcm_s16le", "-f", "s16le", out_path]
 
@@ -442,7 +444,8 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
         _drop(path)
         r = procs.run_capture(build_decode_command(
             ffmpeg or versions.FFMPEG, source, audio_index, (stream or {}).get("channel_layout"),
-            (stream or {}).get("channels"), never, film), abort=abort)
+            (stream or {}).get("channels"), never, film, clock=(stream or {}).get("clock")),
+            abort=abort)
         if r.aborted:
             return None, dict(info, why=cancel.REASON)
         if r.returncode != 0:

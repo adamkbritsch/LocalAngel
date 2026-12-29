@@ -33,6 +33,7 @@ from __future__ import print_function
 import argparse
 import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -65,6 +66,7 @@ import sidecars
 import soundfill
 import timing
 import versions
+import voices
 import worker
 
 SCRATCH = os.path.expanduser("~/expurgate-scratch")
@@ -994,7 +996,9 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # And what its muted words are filled by (settings.sound_fill, read by the runner the
     # same way; None with the switch off or no model here: plain silence, as before).
     filled_by = filling(sound_fill)
-    _rec = verified_output(_done_path, fp, render_digest(sm, described, filled_by))
+    # And what the lines behind its silent black screens are said by (voices.py).
+    voiced_by = voicing(sm)
+    _rec = verified_output(_done_path, fp, render_digest(sm, described, filled_by, voiced_by))
     if _rec:
         report.update({"output": _done_path, "verify": _rec.get("verify"), "reused": True})
         _say("reusing the gated edition from an earlier run: %s" % _rec.get("verify"))
@@ -1009,7 +1013,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
 
     # PUT TOGETHER AND NOT YET PROVEN: a pass stopped while the finished file was being checked.
     # It goes on with the checks, from the one it was in (finish).
-    note = None if is_cut else put_together(_done_path, render_digest(sm, described, filled_by))
+    note = None if is_cut else put_together(_done_path, render_digest(sm, described, filled_by, voiced_by))
     drop_unproven(out_dir, keep=_done_path if note else None)
     if note:
         fills, _all_there = kept_fills(note.get("fills"))
@@ -1168,6 +1172,23 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     heard, heard_info = [], {}
     if texts and not is_cut:
         heard, heard_info = spoken_for(sm, track_list, rate, os.path.dirname(proxy or ""))
+    # AND SAID, each in the voice of who says it (user, 2026-12-28: "everywhere subtitles appear
+    # without voices should now just be generated voices for those characters"; voices.py). Before
+    # the picture is made, because a line that is said is not printed: what could not be said well
+    # enough stays a caption. Never a gate.
+    said_rec, voice_info = voices_for(sm, heard, heard_info, track_list, rate, source, _aidx,
+                                      _astreams, os.path.dirname(proxy or ""), out_dir, abort)
+    if cancel.stopped(abort) or voice_info.get("why") == cancel.REASON:
+        return None, {"error": cancel.REASON, "cancelled": True}
+    report["voices"] = voice_info
+    if voice_info["of"]:
+        _say("voices: " + voices.line(voice_info))
+    if said_rec:
+        heard = voices.printed(heard, said_rec["lines"])
+        # A scene somebody speaks in is not silent, and its reason does not say so.
+        texts = captions.lines_for(track_list, approved_visual(sm), rate, tier=sm.get("tier"),
+                                   remade=remade_frames(sm, rate, filled_by),
+                                   voiced=voiced_frames(said_rec, rate))
     said, said_info = [], {}
     if texts and not is_cut:
         said, said_info = summaries_for(sm, track_list, rate, proxy, out_dir, summaries, abort,
@@ -1440,7 +1461,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             # whenever a fill cannot be made, this is the plain command it always was.
             # Made by a pass that was stopped after it (keep_made): about five seconds a word.
             sound_id = made_of([plain_sound(source, aidx, astream, spans, full, rate, audio_path),
-                                filled_by, remade_scenes(sm, rate)])
+                                filled_by, remade_scenes(sm, rate)]
+                               + ([soundfill.spoken_lines(said_rec)] if said_rec else []))
             kept = made(audio_path, sound_id)
             fills, all_there = kept_fills((kept or {}).get("fills"))
             if kept and all_there:
@@ -1451,7 +1473,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                 failed, fills, fill_info = sound_track(source, aidx, astream, spans, full, rate,
                                                        out_dir, audio_path, fill=filled_by,
                                                        abort=abort,
-                                                       scenes=remade_scenes(sm, rate))
+                                                       scenes=remade_scenes(sm, rate),
+                                                       voices=said_rec)
                 if failed:
                     return None, failed
                 if "fallback" not in fill_info:
@@ -1508,7 +1531,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # packets and x265's need not agree (render.picture_length_verdict; it was None until
     # 2026-12-27, and nothing downstream timed the picture).
     cmd = render.build_mux_command(versions.MKVMERGE, bl, audio_path, out_path, fps=rate,
-                                   seed=render_digest(sm, described, filled_by)[:16],
+                                   seed=render_digest(sm, described, filled_by, voiced_by)[:16],
                                    audio_language=(probe.audio_language(probe.audio_streams(j), aidx)
                                                    if aidx is not None else None))
     r = procs.run_capture(cmd, abort=abort)
@@ -1523,7 +1546,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         # text is recorded either way rather than swallowed.
         report["mux_warnings"] = (r.stdout or "").strip()[-500:]
 
-    note = {"identity": render_digest(sm, described, filled_by), "has_dv": has_dv,
+    note = {"identity": render_digest(sm, described, filled_by, voiced_by), "has_dv": has_dv,
             "mastering": master_display is not None, "fills": (fills or {}).get("path"),
             "audio": len(_astreams) if (is_cut and audio_path) else (1 if audio_path else 0),
             "sound": report.get("sound_fill")}
@@ -1960,7 +1983,7 @@ def filling(sound_fill=True, model_dir=None):
     return (soundfill.identity(model_dir) if model_dir else soundfill.identity()) if ready[0] else None
 
 
-def render_digest(sm, described=None, filled=None):
+def render_digest(sm, described=None, filled=None, voiced=None):
     """PURE. What a rendered edition depends on: every moment as decided, the tier, what its
     black screens are described by (`described`, from describing()) and what its muted words
     are filled by (`filled`, from filling()). A state change, a re-save or a note does not
@@ -1980,6 +2003,9 @@ def render_digest(sm, described=None, filled=None):
     # keeps the digest it has: none is made again for a feature it does not use.
     if filled is not None:
         what["fill"] = filled
+    # voices: the same again, for who says the lines behind its silent black screens (voicing).
+    if voiced is not None:
+        what["voices"] = voiced
     blob = json.dumps(what, sort_keys=True, default=str)
     return hashlib.sha1(blob.encode("utf-8")).hexdigest()
 
@@ -2101,6 +2127,7 @@ def _size(path):
 # What the Render row says once every segment is made (run): the three stages that follow.
 JOINING = "joining the picture"
 SOUNDING = "making the sound"
+SAYING = "saying the lines behind the black screens"
 MUXING = "putting the picture and the sound together"
 
 

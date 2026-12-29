@@ -237,6 +237,15 @@ class RunTests(unittest.TestCase):
         self.assertAlmostEqual(lengths[0], 1.5, places=2)
         self.assertAlmostEqual(lengths[1], 4.5, places=2)
 
+    def test_a_line_a_swear_word_took_all_of_loses_that_line_alone(self):
+        """No sound at all is left of it, and the resampler died of that: the film would have had
+        no voices (caught in a measurement, 2026-12-29)."""
+        self.spec["never"] = self.never + [[59.0, 64.9]]
+        self.spec["talk"].append({"a": 41.1, "b": 41.8, "text": "One."})
+        got = self.run_it()["lines"]
+        self.assertEqual([l["ok"] for l in got], [False, True])
+        self.assertEqual(got[0]["why"], rv.NOBODY)
+
     def test_no_sample_touches_a_swear_word_or_the_filtered_scene(self):
         self.run_it()
         for (x, text) in self.kit.samples:

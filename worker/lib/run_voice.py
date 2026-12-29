@@ -223,7 +223,7 @@ def level(x, rate):
 def resample(x, rate, to):
     import julius
     import torch
-    if rate == to:
+    if rate == to or not len(x):            # julius dies of no sound at all
         return np.asarray(x, dtype=np.float32)
     return julius.resample_frac(torch.as_tensor(np.asarray(x, dtype=np.float32)), rate, to).numpy()
 
