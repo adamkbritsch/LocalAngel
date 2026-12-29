@@ -5,7 +5,7 @@
 
 import { h, icon, pulse, spinner, bar, toggle, choice, button, note, picture, still } from "./dom.js";
 import { store, draw, films, auto, isCurrent, isArmed, phase, since, act, press, choices, forget, linkLine, onBack } from "./store.js";
-import { filmKey, shortTitle, failure, made, duration, clock, runtime, amount, plural, timeOfDay, GLYPH, LEVELS, LEVEL_SAYS } from "./words.js";
+import { filmKey, shortTitle, failure, made, duration, clock, runtime, amount, plural, timeOfDay, GLYPH, LEVELS, LEVEL_SAYS, starred, starredTag } from "./words.js";
 import * as pick from "./picks.js";
 import { go, link } from "./places.js";
 import { openAdd, openRemove } from "./panels.js";
@@ -200,7 +200,7 @@ function action(f, p, r) {
     }
     default: {
       const m = made(f.state_detail);
-      out.push(h("p", { class: "good" }, icon("done"), m.said), m.file && h("p", { class: "file" }, m.file));
+      out.push(h("p", { class: "good" }, icon("done"), m.said), m.file && h("p", { class: "file" }, starredTag(m.file)));
       if (r.another) out.push(withLine("Start another edition"));
     }
   }
@@ -291,7 +291,7 @@ function shelf(name, rows, p, r) {
       const list = rows.filter((g) => (g.root || g.title || "") === root);
       // A heading with one filter that IS the heading is that one row, its name said once.
       const lone = list.length === 1 && [root, `${root}, other words`].includes(list[0].title);
-      return h("div", { class: "block", key: root }, !lone && h("h4", null, root), list.map((g) => kind(g, label(g, lone), p, r)));
+      return h("div", { class: "block", key: root }, !lone && h("h4", null, root), list.map((g) => kind(g, starred(label(g, lone)), p, r)));
     }));
 }
 

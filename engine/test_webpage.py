@@ -66,6 +66,24 @@ class WordsTests(unittest.TestCase):
         self.assertEqual((got["b"]["said"], got["c"]["said"]), ("The NAS is full.", "It failed."))
         self.assertEqual((got["g"]["said"], got["t"], got["n"]), ("The G edition is written.", "The PG-13 edition is written.", None))
 
+    def test_a_swear_word_is_listed_with_stars(self):
+        """Adam, 2026-12-28: "put * in the swear words in the places they're listed in expurgate".
+        Asked of every word a switch can be named after, so a new one cannot come out plain."""
+        import plan
+        names = sorted({title for _key, title, _kinds in plan.FAMILIES.values()})
+        got = run("""out.names = %s.map(words.starred); out.says = Object.values(words.LEVEL_SAYS); out.again = out.says.map(words.starred);
+          out.row = words.starred("damn, goddamn, god"); out.left = ["Sexual Reference, other words", "Nudity & Immodesty", "Hello, class"].map(words.starred);
+          out.file = words.starredTag("Hell or High Water (2016) {edition-Filtered PG, also hell, keeps damn+goddamn+god} [2160p].mkv");""" % json.dumps(names))
+        for name, shown in zip(names, got["names"]):
+            for word, seen in zip(name.split(", "), shown.split(", ")):
+                self.assertEqual("*" in seen, word not in ("god", "jesus", "christ"), (word, seen))
+                self.assertEqual((seen[0], seen[-1], len(seen)), (word[0], word[-1], len(word)))
+        self.assertEqual(got["row"], "d**n, godd**n, god")
+        self.assertEqual(got["left"], ["Sexual Reference, other words", "Nudity & Immodesty", "Hello, class"])
+        self.assertEqual(got["says"], got["again"], "a level's description names no word plainly")
+        self.assertEqual(got["file"], "Hell or High Water (2016) {edition-Filtered PG, also h**l, keeps d**n+godd**n+god} [2160p].mkv",
+                         "a film's own title is not a list of swear words")
+
     def test_times_and_names(self):
         got = run("""out.d = [48, 365, 4320].map(words.duration); out.c = [65, 3725].map(words.clock); out.r = [6000, 7200, 1500].map(words.runtime);
           out.t = words.shortTitle({title: "Drive (2011) {edition-Theatrical} [2160p x].mkv"}); out.u = words.shortTitle({source_name: "Up.mkv"});""")

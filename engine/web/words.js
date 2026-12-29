@@ -46,6 +46,14 @@ export function sentence(s) {
   return s[0].toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? "" : ".");
 }
 
+/// A swear word where it is listed: its ends, and stars between (Adam, 2026-12-28: "put * in the
+/// swear words in the places they're listed in expurgate"). Only how it reads: a switch is still
+/// known by its key.
+const SWEAR = /\b(god)?(fuck|shit|bitch|damn|hell|ass|piss|crap|prick|dick|nigger|negro)\b/gi;
+export const starred = (s) => s.replace(SWEAR, (_all, god, w) => (god || "") + w[0] + "*".repeat(w.length - 2) + w.at(-1));
+/// A filtered file's name lists its custom filters in its tag. The film's own title stays its own.
+export const starredTag = (name) => name.replace(/\{edition-[^}]*\}/, starred);
+
 // ---- films ----
 
 export const filmKey = (f) => f.remote_path || f.fingerprint || f.source_name || "";
@@ -99,7 +107,7 @@ export function made(detail) {
 /// plan.SCENES_OFF_BY_DEFAULT / ROWS_OFF_BY_DEFAULT: move one and move the other.
 export const LEVELS = ["G", "PG", "PG-13"];
 export const LEVEL_SAYS = {
-  "G": "Everything VidAngel marks. Every listed word but “crap” is muted, and every marked scene is a black screen, kisses included.",
-  "PG": "Mutes slurs, God, Jesus, goddamn and damn (one switch in VidAngel’s list), sexual words, bitch, shit and stronger; hell, ass and piss stay. Every marked scene is a black screen except kissing.",
-  "PG-13": "Mutes slurs, Jesus, Christ, fuck, the strong sexual words, and goddamn with God and damn (one switch in VidAngel’s list); shit, bitch, ass, piss and hell stay. Graphic violence, nudity, sex, drug use and medical scenes are black screens; non-graphic violence, immodesty and kissing stay.",
+  "G": "Everything VidAngel marks. Every listed word but “c**p” is muted, and every marked scene is a black screen, kisses included.",
+  "PG": "Mutes slurs, God, Jesus, godd**n and d**n (one switch in VidAngel’s list), sexual words, b***h, s**t and stronger; h**l, a*s and p**s stay. Every marked scene is a black screen except kissing.",
+  "PG-13": "Mutes slurs, Jesus, Christ, f**k, the strong sexual words, and godd**n with God and d**n (one switch in VidAngel’s list); s**t, b***h, a*s, p**s and h**l stay. Graphic violence, nudity, sex, drug use and medical scenes are black screens; non-graphic violence, immodesty and kissing stay.",
 };
