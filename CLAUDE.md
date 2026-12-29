@@ -641,7 +641,8 @@ dropped sentence leaves the reason alone and a line in the report.
   sex scene — picture blacked out". The line is drawn before the sound is made, and a scene
   whose sound cannot be made falls back to silence, so neither "muted" nor anything else can
   be promised there. `pass2.remade_frames` says which frames those are (none with the fill
-  off or nothing to listen with), and a scene at least half in them reads so. `describe.plan`
+  off or nothing to listen with), and a scene at least half in them reads so. So does a scene
+  in which a made voice says even one line (`lines_for`'s `voiced`). `describe.plan`
   is not told, so switching the fill moves no span and asks the model nothing again.
 - **It is a switch: Settings, "AI summaries"** (user-dictated 2026-12-27: "make the ai summaries
   optional behind a swatch in settings"; `settings.ai_summaries`, on by default). The runner

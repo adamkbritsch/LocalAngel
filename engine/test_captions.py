@@ -263,6 +263,20 @@ class VidAngelWordingTests(unittest.TestCase):
                          {"a": "A sex scene"})
         self.assertIn("sound muted", captions.lines_for(t, m, "24/1")["a"])
 
+    def test_a_scene_somebody_is_heard_in_is_not_called_muted(self):
+        """A line on a silent black screen may be SPOKEN by a made voice (voices.py). One such
+        line anywhere in a scene and "sound muted" is untrue over it."""
+        m = [{"id": "a", "category": "nudity", "label": "Sex", "decision": "blackout+mute"},
+             {"id": "b", "category": "violence", "label": "Graphic Violence",
+              "decision": "blackout+mute"}]
+        t = [{"id": "a", "start_frame": 0, "end_frame": 4800},
+             {"id": "b", "start_frame": 4800, "end_frame": 9600}]
+        self.assertEqual(captions.lines_for(t, m, "24/1", voiced=[(96, 140)]),
+                         {"a": "A sex scene \u2014 picture blacked out",
+                          "b": "Graphic violence \u2014 picture blacked out, sound muted"})
+        # a line that ends as the scene starts is not in it
+        self.assertIn("sound muted", captions.lines_for(t, m, "24/1", voiced=[(4700, 4800)])["b"])
+
     def test_an_assault_is_never_called_kissing(self):
         """Pulp Fiction 1:42:18, 2026-12-28: "A kissing scene" at G over a rape. "Lying is okay
         ... if the plot is still maintained" is what he said of a sex scene, and here it is

@@ -425,14 +425,16 @@ def _mostly(lo, hi, spans):
     return hi > lo and 2 * n >= hi - lo
 
 
-def lines_for(tracks, moments, rate=None, tier=None, remade=None):
+def lines_for(tracks, moments, rate=None, tier=None, remade=None, voiced=None):
     """PURE. {moment id: caption text} for every black screen that has something to say.
     With `rate`, a black screen too short to read its whole line in carries the brief one
     (caption_for). `tier` is the edition's: at G a reason says less (SOFT_SUBJECTS).
     `remade`: [(lo, hi)] frames this edition may give another sound (pass2.remade_frames); a
     muted scene mostly in them does not say it is silent. describe.plan is not told of them,
     so that switching the fill moves no span and asks the model nothing again: the reason is
-    then shorter than the time the first sentence waits for it."""
+    then shorter than the time the first sentence waits for it.
+    `voiced`: [(lo, hi)] frames in which a made voice says a line (voices.py); a scene with
+    any of them in it is not silent either."""
     by_id = dict((m.get("id"), m) for m in moments or [] if m.get("id"))
     fps = _fps(rate) if rate else 0.0
     out, held = {}, {}
@@ -445,11 +447,12 @@ def lines_for(tracks, moments, rate=None, tier=None, remade=None):
             seconds = (int(t["end_frame"]) - int(t["start_frame"])) / fps
             # A moment in two stretches is one line: the form its longest stretch can show.
             seconds = held[mom["id"]] = max(seconds, held.get(mom["id"], 0.0))
+        lo = int(mom.get("start_frame", t.get("start_frame", 0)))
+        hi = int(mom.get("end_frame", t.get("end_frame", 0)))
         text, _src = caption_for(mom, 0.0, None, peers_in_shot(mom, moments or []),
                                  mom.get("character"), seconds=seconds, tier=tier,
-                                 remade=_mostly(int(mom.get("start_frame", t.get("start_frame", 0))),
-                                                int(mom.get("end_frame", t.get("end_frame", 0))),
-                                                remade))
+                                 remade=_mostly(lo, hi, remade)
+                                 or any(int(v[0]) < hi and int(v[1]) > lo for v in voiced or []))
         if text and text.strip():
             out[mom["id"]] = text.strip()
     return out
