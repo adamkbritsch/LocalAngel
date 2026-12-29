@@ -53,7 +53,7 @@ class RunTests(Job):
         gap = (5 * SR, 6 * SR)
         before = self.film(11, [gap])
         seen = []
-        got = run_fill.run(self.spec([gap]), no_voice, lambda n, t: seen.append((n, t)))
+        got, _s, _b = run_fill.run(self.spec([gap]), no_voice, lambda n, t: seen.append((n, t)))
         after = self.after()
         self.assertEqual(after.shape, before.shape)
         self.assertTrue(np.array_equal(after[:gap[0]], before[:gap[0]]))
@@ -75,7 +75,7 @@ class RunTests(Job):
         mute gate hears as a word: the fill never covers it."""
         gap, loud = (5 * SR, 6 * SR), (8 * SR, 9 * SR)
         before = self.film(14, [gap])
-        got = run_fill.run(self.spec([gap, loud]), no_voice)
+        got, _s, _b = run_fill.run(self.spec([gap, loud]), no_voice)
         after = self.after()
         self.assertTrue(np.array_equal(after[loud[0]:loud[1]], before[loud[0]:loud[1]]))
         self.assertEqual([(g["filled"], g["at"] is None) for g in got], [(True, False), (False, True)])
@@ -84,7 +84,7 @@ class RunTests(Job):
     def test_the_fill_goes_where_the_silence_is_not_where_it_was_planned(self):
         real = (5 * SR + 37, 6 * SR - 203)               # switched a few ms off the plan
         before = self.film(11, [real])
-        got = run_fill.run(self.spec([(5 * SR, 6 * SR)]), no_voice)
+        got, _s, _b = run_fill.run(self.spec([(5 * SR, 6 * SR)]), no_voice)
         after = self.after()
         self.assertEqual(got[0]["at"], list(real))
         self.assertTrue(np.array_equal(after[:real[0]], before[:real[0]]))
@@ -97,23 +97,23 @@ class RunTests(Job):
         the gate to hear."""
         plan, real = (5 * SR, 7 * SR), (5 * SR, 6 * SR)
         before = self.film(12, [real])
-        got = run_fill.run(self.spec([plan]), no_voice)
+        got, _s, _b = run_fill.run(self.spec([plan]), no_voice)
         self.assertEqual((got[0]["filled"], got[0]["at"]), (False, None))
         self.assertTrue(np.array_equal(self.after(), before))
 
     def test_the_slack_is_the_engines_number(self):
         real = (5 * SR + 1500, 6 * SR)                    # 31 ms late: past the usual 20
         self.film(11, [real])
-        got = run_fill.run(self.spec([(5 * SR, 6 * SR)]), no_voice)
+        got, _s, _b = run_fill.run(self.spec([(5 * SR, 6 * SR)]), no_voice)
         self.assertFalse(got[0]["filled"])
         self.film(11, [real])
-        got = run_fill.run(dict(self.spec([(5 * SR, 6 * SR)]), slack=2000), no_voice)
+        got, _s, _b = run_fill.run(dict(self.spec([(5 * SR, 6 * SR)]), slack=2000), no_voice)
         self.assertTrue(got[0]["filled"])
 
     def test_a_muted_scene_is_never_filled_and_never_gone_by(self):
         gap, scene = (5 * SR, 6 * SR), (int(6.5 * SR), 20 * SR)
         self.film(24, [gap, scene])
-        got = run_fill.run(self.spec([gap], muted=[scene]), no_voice)
+        got, _s, _b = run_fill.run(self.spec([gap], muted=[scene]), no_voice)
         after = self.after()
         self.assertFalse(after[scene[0]:scene[1]].any())          # still silent, all of it
         self.assertTrue(got[0]["filled"])
@@ -130,7 +130,7 @@ class RunTests(Job):
         def split(x, rate, pairs):
             asked.append(x.shape[1])
             return no_voice(x, rate, pairs)
-        got = run_fill.run(self.spec([a, b]), split)
+        got, _s, _b = run_fill.run(self.spec([a, b]), split)
         self.assertEqual(len(asked), 1)                           # one window, separated once
         self.assertEqual([g["filled"] for g in got], [True, True])
         self.assertEqual(got[1]["offset"], a[1] - a[0])
@@ -145,7 +145,7 @@ class RunTests(Job):
             bg = x.copy()
             bg[:, gap[0] - 4 * SR:gap[1] - 4 * SR] = 1.0          # the window starts 4 s before
             return bg, np.zeros_like(x)
-        got = run_fill.run(self.spec([gap]), loud_in_the_gap)
+        got, _s, _b = run_fill.run(self.spec([gap]), loud_in_the_gap)
         inside = self.after()[gap[0] + SR // 10:gap[1] - SR // 10, 0].astype(np.float64)
         self.assertAlmostEqual(10 * np.log10(np.mean(inside ** 2)), -45.0 + fillcore.TRIM_DB, delta=2.5)
         self.assertTrue(got[0]["filled"])
@@ -154,7 +154,7 @@ class RunTests(Job):
         gap = (1000, 3000)
         n = 4000
         np.zeros((n, 6), dtype="<f4").tofile(self.pcm)
-        got = run_fill.run(self.spec([gap]), no_voice)
+        got, _s, _b = run_fill.run(self.spec([gap]), no_voice)
         self.assertEqual((got[0]["filled"], got[0]["why"]), (False, "no sound either side of it to go by"))
         self.assertFalse(self.after().any())
         self.assertEqual(os.path.getsize(self.fills), 0)
@@ -162,7 +162,7 @@ class RunTests(Job):
     def test_two_plans_for_one_silence_are_filled_once(self):
         gap = (5 * SR, 6 * SR)
         self.film(11, [gap])
-        got = run_fill.run(self.spec([gap, (5 * SR + 100, 6 * SR - 100)]), no_voice)
+        got, _s, _b = run_fill.run(self.spec([gap, (5 * SR + 100, 6 * SR - 100)]), no_voice)
         # one fill, written once, and BOTH plans say their silence holds it: a plan left
         # "not filled" would be listened to as silence and found full of its twin's fill
         self.assertEqual([(g["filled"], g["offset"], g["at"]) for g in got],
@@ -174,7 +174,7 @@ class RunTests(Job):
         run on into the silence the gate listens to."""
         word, scene = (5 * SR, 6 * SR), (int(5.5 * SR), 20 * SR)
         before = self.film(24, [(word[0], scene[1])])
-        got = run_fill.run(self.spec([word], muted=[scene]), no_voice)
+        got, _s, _b = run_fill.run(self.spec([word], muted=[scene]), no_voice)
         self.assertEqual((got[0]["filled"], got[0]["why"]), (False, "under a muted scene"))
         self.assertTrue(np.array_equal(self.after(), before))
 
@@ -182,6 +182,120 @@ class RunTests(Job):
         np.zeros(6 * 100 + 1, dtype="<f4").tofile(self.pcm)
         with self.assertRaises(ValueError):
             run_fill.run(self.spec([(10, 50)]), no_voice)
+
+
+def tone_model(x, rate, pairs):
+    """A model that takes a 700 Hz tone in the centre for a voice, wherever it meets one."""
+    voice = np.zeros_like(x)
+    t = np.arange(x.shape[1])
+    c, s = np.cos(2 * np.pi * 700 * t / rate), np.sin(2 * np.pi * 700 * t / rate)
+    for a in range(0, x.shape[1], rate // 10):
+        w = slice(a, a + rate // 10)
+        n = len(t[w])
+        voice[2, w] = 2.0 / n * ((x[2, w] * c[w]).sum() * c[w] + (x[2, w] * s[w]).sum() * s[w])
+    return x - voice, voice
+
+
+def hears_nobody(mono, rate):
+    return np.zeros((max(1, int(len(mono) / rate) - 1), 527))
+
+
+class SceneTests(Job):
+    """A scene whose sound is made again, on a film 30 s long with the scene from 8 to 20 s."""
+
+    SCENE = (8 * SR, 20 * SR)
+
+    def film_with_a_scene(self, words=(), level_db=-45.0):
+        self.room = room(30 * SR, level_db)
+        said = np.zeros_like(self.room)
+        said[:, 2] = 0.2 * np.sin(2 * np.pi * 700 * np.arange(30 * SR) / SR)
+        film = self.room + said
+        for a, b in words:
+            film[a:b] = 0.0
+        lo, hi = self.SCENE
+        self.range = (lo - 3 * SR, hi + 3 * SR)
+        film[self.range[0]:self.range[1]].astype("<f4").tofile(self.pcm + ".scenes")
+        gated = film.copy()
+        gated[lo:hi] = 0.0
+        gated.astype("<f4").tofile(self.pcm)
+        return gated
+
+    def spec_with(self, gaps=(), **over):
+        lo, hi = self.SCENE
+        return dict(self.spec(gaps), scenes=dict({
+            "pcm": self.pcm + ".scenes", "ranges": [list(self.range)],
+            "spans": [{"lo": lo, "hi": hi, "kind": "sex"}], "listener": "unused"}, **over))
+
+    def tone(self, x, a, b):
+        t = np.arange(b - a)
+        return 2.0 / (b - a) * abs((x[a:b, 2] * np.exp(-2j * np.pi * 700 * t / SR)).sum())
+
+    def test_the_room_comes_back_and_the_voice_does_not(self):
+        before = self.film_with_a_scene()
+        seen = []
+        gaps, scenes, beds = run_fill.run(self.spec_with(), tone_model,
+                                          lambda n, t: seen.append((n, t)), hears_nobody)
+        after = self.after()
+        lo, hi = self.SCENE
+        self.assertTrue(np.array_equal(after[:lo], before[:lo]))
+        self.assertTrue(np.array_equal(after[hi:], before[hi:]))
+        mid = slice(lo + SR, hi - SR)
+        self.assertGreater(np.corrcoef(after[mid, 0], self.room[mid, 0])[0, 1], 0.98)
+        self.assertLess(self.tone(after, lo + SR, hi - SR), 0.001)
+        self.assertEqual((gaps, scenes[0]["why"], len(beds)), ([], "", 2))
+        self.assertEqual(seen[-1], (1, 1))
+        kept = np.fromfile(self.fills, dtype="<f4").reshape(-1, len(NAMES))
+        for b in beds:
+            n = b["at"][1] - b["at"][0]
+            self.assertTrue(np.array_equal(kept[b["offset"]:b["offset"] + n],
+                                           after[b["at"][0]:b["at"][1]]))
+
+    def test_a_word_muted_inside_it_is_filled_from_the_new_sound(self):
+        word = (12 * SR, 12 * SR + SR // 2)
+        self.film_with_a_scene(words=[word])
+        gaps, _scenes, beds = run_fill.run(self.spec_with([word]), tone_model, None, hears_nobody)
+        self.assertEqual((gaps[0]["filled"], gaps[0]["at"]), (True, list(word)))
+        self.assertFalse(any(b["at"][0] < word[1] and word[0] < b["at"][1] for b in beds))
+        after = self.after()
+        self.assertTrue(after[word[0] + 2000:word[1] - 2000].any(axis=1).all())
+        self.assertLess(self.tone(after, *word), 0.002)
+        kept = np.fromfile(self.fills, dtype="<f4").reshape(-1, len(NAMES))
+        n = gaps[0]["offset"]
+        self.assertTrue(np.array_equal(kept[n:n + word[1] - word[0]], after[word[0]:word[1]]))
+
+    def test_a_scene_that_cannot_be_made_stays_silent_and_so_does_a_word_in_it(self):
+        word = (12 * SR, 12 * SR + SR // 2)
+        before = self.film_with_a_scene(words=[word])
+
+        def broken(x, rate, pairs):
+            raise RuntimeError("no memory")
+        gaps, scenes, beds = run_fill.run(self.spec_with([word]), broken, None, hears_nobody)
+        self.assertEqual((scenes[0]["why"], beds), ("no memory", []))
+        self.assertEqual((gaps[0]["filled"], gaps[0]["why"]), (False, "under a muted scene"))
+        self.assertTrue(np.array_equal(self.after(), before))
+
+    def test_a_scene_whose_sound_is_not_off_is_not_touched(self):
+        before = self.film_with_a_scene()
+        before[14 * SR:15 * SR] = 0.1
+        before.astype("<f4").tofile(self.pcm)
+        _g, scenes, beds = run_fill.run(self.spec_with(), tone_model, None, hears_nobody)
+        self.assertEqual(beds, [])
+        self.assertIn("not off", scenes[0]["why"])
+        self.assertTrue(np.array_equal(self.after(), before))
+
+    def test_a_scene_whose_own_sound_was_not_kept_is_not_made(self):
+        self.film_with_a_scene()
+        _g, scenes, beds = run_fill.run(self.spec_with(ranges=[[0, 5 * SR]]), tone_model, None,
+                                        hears_nobody)
+        self.assertEqual((beds, scenes[0]["why"]), ([], "the scene's own sound was not kept"))
+
+    def test_the_parts_of_a_long_scene(self):
+        self.assertEqual(run_fill.scene_parts(0, 180 * 10, 10), [(0, 1800)])
+        self.assertEqual(run_fill.scene_parts(5, 5 + 1801, 10), [(5, 905), (905, 1806)])
+
+    def test_what_must_stay_silent(self):
+        self.assertEqual(run_fill.still_silent([(0, 100)], [(0, 30), (60, 100)], [(30, 40), (45, 55)], 2),
+                         [(42, 60)])
 
 
 class MainTests(Job):
@@ -232,7 +346,7 @@ class RealModelTests(Job):
         self.assertIn("FILLS " + out, r.stdout)
         with open(out) as f:
             doc = json.load(f)
-        self.assertEqual((doc["schema"], doc["rate"], doc["channels"]), (1, SR, NAMES))
+        self.assertEqual((doc["schema"], doc["rate"], doc["channels"]), (run_fill.SCHEMA, SR, NAMES))
         self.assertTrue(doc["gaps"][0]["filled"])
         after = self.after()
         self.assertTrue(np.array_equal(after[:gap[0]], before[:gap[0]]))

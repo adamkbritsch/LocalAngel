@@ -18,7 +18,15 @@ the only sound this process can read. It then:
   - keeps every fill, as written, in a second file (--spec "fills") the mute gate holds the
     finished edition against.
 A gap it cannot fill (no sound either side to go by, not silent where it should be) is left
-as the silence it was, and says why. Nothing here is a gate, and a failure here costs the
+as the silence it was, and says why.
+
+A SCENE WHOSE SOUND IS MADE AGAIN is the second job (user-dictated 2026-12-28: "with sex scene
+sounds try to isolate the sex noises and remove them while keeping the background noises";
+scenebed.py). For those stretches alone the engine hands over the film's own sound, in a file
+of its own (--spec "scenes"), cut to them and decoded through the WORD mutes: a swear word
+said in such a scene is silence there too. What is made of it goes into the silence the scene
+has in the first file, before the words are filled, so a word inside a scene is filled from
+the scene's new sound. A scene that cannot be made stays silent and says why. Nothing here is a gate, and a failure here costs the
 edition nothing: the engine encodes the plain mutes instead.
 
 Input (--spec): {"pcm": path, "rate": n, "channels": [name, ...], "gaps": [[lo, hi], ...],
@@ -26,6 +34,10 @@ Input (--spec): {"pcm": path, "rate": n, "channels": [name, ...], "gaps": [[lo, 
 muted spans and slack in SAMPLES of the pcm file (32-bit float, interleaved). Output (--out): {"schema", "model",
 "device", "rate", "channels", "fills", "gaps": [{"lo", "hi", "at": [a, b], "offset",
 "filled", "why", "parts"}]}; "offset" is where a fill starts in the fills file, in frames.
+With scenes, the spec has "scenes": {"pcm": path, "ranges": [[lo, hi], ...] (what of the track
+that file holds, in order), "spans": [{"lo", "hi", "kind"}], "listener": CED's file}, and the
+answer has "scenes": [{"lo", "hi", "kind", "why", "info"}] and "beds": [{"scene", "lo", "hi",
+"at", "offset", "filled", "why"}], a row for each piece of new sound (PIECE_S of it at most).
 """
 
 import argparse
@@ -36,8 +48,9 @@ import sys
 import numpy as np
 
 import fillcore
+import scenebed
 
-SCHEMA = 1
+SCHEMA = 2
 
 # Sound handed to the model either side of a gap: the frames a fill goes by reach 3 s.
 REACH_S = 4.0
@@ -101,8 +114,94 @@ def fill_window(x, names, gaps, muted, rate, seed, split, origin=0):
     return out
 
 
-def run(spec, split, on_progress=None):
-    """The whole job on an open spec, given the model's `split`. Returns the result's gaps."""
+# A scene is made this much at a time: every speaker of it is in memory five times over.
+LONGEST_SCENE_S = 180.0
+
+
+def scene_parts(lo, hi, rate):
+    """PURE. [lo, hi) in as few parts as fit LONGEST_SCENE_S."""
+    n = max(1, int(np.ceil((hi - lo) / float(LONGEST_SCENE_S * rate))))
+    at = [lo + (hi - lo) * k // n for k in range(n + 1)]
+    return list(zip(at[:-1], at[1:]))
+
+
+def held(ranges, lo, hi):
+    """PURE. (shift, a, b): the kept range [a, b) that holds [lo, hi), and what to add to a
+    place in the track for its place in the file. ValueError when none does."""
+    at = 0
+    for a, b in ranges:
+        if a <= lo and hi <= b:
+            return at - a, a, b
+        at += b - a
+    raise ValueError("the scene's own sound was not kept")
+
+
+def silent_part(frames, lo, hi, slack):
+    """PURE. (a, b): [lo, hi) of `frames` less the few milliseconds its mute may begin late or
+    end early by, or None when any of the rest is not silent."""
+    loud = np.flatnonzero(np.asarray(frames[lo:hi]).any(axis=1))
+    head, tail = loud[loud < slack], loud[loud >= hi - lo - slack]
+    if len(head) + len(tail) != len(loud):
+        return None
+    a = lo + (int(head[-1]) + 1 if len(head) else 0)
+    b = lo + (int(tail[0]) if len(tail) else hi - lo)
+    return (a, b) if b > a else None
+
+
+def make_scenes(frames, spec, names, rate, split, listen, keep, on_done=None):
+    """(scenes, beds, frames written). Every scene's new sound, put into the silence it has in
+    `frames` and into `keep`. One scene's failure is its own."""
+    job = spec["scenes"]
+    slack = int(spec.get("slack") or SLACK_S * rate)
+    film = np.memmap(job["pcm"], dtype="<f4", mode="r").reshape(-1, len(names))
+    ranges = [(int(a), int(b)) for a, b in job["ranges"]]
+    context = int(scenebed.CONTEXT_S * rate)
+    scenes, beds, written = [], [], 0
+    for i, s in enumerate(job["spans"]):
+        row = {"lo": int(s["lo"]), "hi": int(s["hi"]), "kind": s.get("kind"), "why": "", "info": []}
+        scenes.append(row)
+        try:
+            for lo, hi in scene_parts(row["lo"], row["hi"], rate):
+                run_at = silent_part(frames, lo, hi, slack)
+                if run_at is None:
+                    raise ValueError("the sound is not off where the scene is")
+                shift, r_lo, r_hi = held(ranges, *run_at)
+                w_lo, w_hi = max(r_lo, run_at[0] - context), min(r_hi, run_at[1] + context)
+                x = np.array(film[w_lo + shift:w_hi + shift], dtype=np.float64).T
+                here = (run_at[0] - w_lo, run_at[1] - w_lo)
+                bed, _voice, holes, info = scenebed.make(
+                    x, rate, names, here, split, listen, seed=int(spec.get("seed") or 0), key=w_lo)
+                if not np.isfinite(bed).all():
+                    raise ValueError("the scene's sound came out as no number")
+                row["info"].append(info)
+                for a, b in scenebed.pieces(here, holes, int(scenebed.PIECE_S * rate),
+                                            int(scenebed.SHORTEST_S * rate)):
+                    block = np.clip(bed[:, a:b].T, -1.0, 1.0).astype("<f4")
+                    frames[w_lo + a:w_lo + b] = block
+                    keep.write(block.tobytes())
+                    beds.append({"scene": i, "lo": w_lo + a, "hi": w_lo + b,
+                                 "at": [w_lo + a, w_lo + b], "offset": written,
+                                 "filled": True, "why": ""})
+                    written += b - a
+        except (ValueError, RuntimeError, MemoryError, FloatingPointError) as e:
+            row["why"] = str(e)[:200] or type(e).__name__
+        if on_done:
+            on_done()
+    return scenes, beds, written
+
+
+def still_silent(spans, kept, words, slack):
+    """PURE. What of the scenes at `spans` is silence that must stay one: all of it but the
+    sound made for it, and the words muted inside it that this sound comes right up to (with
+    the slack a mute is found by). A word with silence round it is part of that silence."""
+    beside = [(a - slack, b + slack) for a, b in words
+              if any(abs(k[0] - b) <= slack or abs(k[1] - a) <= slack for k in kept)]
+    return [p for s in spans for p in scenebed.without(s, list(kept) + beside)]
+
+
+def run(spec, split, on_progress=None, listen=None):
+    """The whole job on an open spec, given the model's `split` and, for its scenes, the
+    listener's `listen`. Returns (gaps, scenes, beds)."""
     rate, names = int(spec["rate"]), list(spec["channels"])
     c_n = len(names)
     frames = np.memmap(spec["pcm"], dtype="<f4", mode="r+")
@@ -112,6 +211,23 @@ def run(spec, split, on_progress=None):
     slack = int(spec.get("slack") or SLACK_S * rate)
     gaps = sorted((int(a), int(b)) for a, b in spec.get("gaps") or [] if b > a)
     muted = sorted((int(a), int(b)) for a, b in spec.get("muted") or [] if b > a)
+    spans = [(int(s["lo"]), int(s["hi"])) for s in (spec.get("scenes") or {}).get("spans") or []]
+    count = [0, len(spans) + len(gaps)]
+
+    def one_done():
+        count[0] += 1
+        if on_progress:
+            on_progress(min(count), count[1])
+
+    scenes, beds, written = [], [], 0
+    part = spec["fills"] + ".part"
+    with open(part, "wb") as keep:
+        if spans:
+            if on_progress:
+                on_progress(0, count[1])
+            scenes, beds, written = make_scenes(frames, spec, names, rate, split, listen, keep,
+                                                one_done)
+            muted = sorted(muted + still_silent(spans, [b["at"] for b in beds], gaps, slack))
     found, clear = locate(frames, gaps, muted + gaps, slack)
     todo, by_run, twins = [], {}, []
     for g in found:
@@ -129,11 +245,10 @@ def run(spec, split, on_progress=None):
             by_run[run_at] = g
             todo.append(run_at)
     groups = fillcore.clusters(todo, int(REACH_S * rate), len(frames), int(LONGEST_S * rate))
-    written = 0
-    done = 0
+    count[1] = len(spans) + len(todo)
     if on_progress:
-        on_progress(0, len(todo))
-    with open(spec["fills"] + ".part", "wb") as keep:
+        on_progress(count[0], count[1])
+    with open(part, "ab") as keep:
         for w_lo, w_hi, group in groups:
             x = np.array(frames[w_lo:w_hi], dtype=np.float64).T
             fills = fill_window(x, names, [(a - w_lo, b - w_lo) for a, b in group],
@@ -142,7 +257,6 @@ def run(spec, split, on_progress=None):
             for (a, b), (fill, parts) in zip(group, fills):
                 g = by_run[(a, b)]
                 g["parts"] = parts
-                done += 1
                 if fill is None:
                     g["why"] = "no sound either side of it to go by"
                 elif not np.isfinite(fill).all():
@@ -156,15 +270,14 @@ def run(spec, split, on_progress=None):
                     keep.write(block.tobytes())
                     g.update(filled=True, offset=written)
                     written += len(block)
-                if on_progress:
-                    on_progress(done, len(todo))
+                one_done()
     # Two plans for one silence are one fill, and each says what became of it.
     for g, first in twins:
         g.update(filled=first["filled"], offset=first["offset"], why=first["why"])
     frames.flush()
     del frames
-    os.replace(spec["fills"] + ".part", spec["fills"])
-    return found
+    os.replace(part, spec["fills"])
+    return found, scenes, beds
 
 
 def main(argv=None):
@@ -208,8 +321,23 @@ def main(argv=None):
             model.device = "cpu"
             return model.split(x, rate, pairs)
 
+    listen = None
+    if spec.get("scenes"):
+        try:
+            import audio_events
+            session = audio_events.make_session(spec["scenes"]["listener"])
+
+            def listen(mono, rate):
+                return audio_events.tag(session, scenebed.for_listening(mono, rate))[0]
+        except Exception as e:  # noqa: BLE001 — with nobody to listen, no scene is made
+            print("NOTE the scenes stay silent: %s" % str(e)[:200], flush=True)
+            spec["muted"] = list(spec.get("muted") or []) + [
+                [s["lo"], s["hi"]] for s in spec["scenes"].get("spans") or []]
+            spec["scenes"] = None
+
     try:
-        gaps = run(spec, split, lambda n, total: print("PROGRESS %d/%d" % (n, total), flush=True))
+        gaps, scenes, beds = run(spec, split, lambda n, total: print(
+            "PROGRESS %d/%d" % (n, total), flush=True), listen)
     except Exception as e:  # noqa: BLE001 — a fill that fails costs the edition nothing
         print("ERR the fill failed: %s" % str(e)[:300], flush=True)
         return 1
@@ -217,7 +345,8 @@ def main(argv=None):
     with open(part, "w") as f:
         json.dump({"schema": SCHEMA, "model": os.path.basename(os.path.normpath(spec["model"])),
                    "device": model.device, "rate": int(spec["rate"]),
-                   "channels": list(spec["channels"]), "fills": spec["fills"], "gaps": gaps}, f)
+                   "channels": list(spec["channels"]), "fills": spec["fills"], "gaps": gaps,
+                   "scenes": scenes, "beds": beds}, f)
     os.replace(part, a.out)
     print("FILLS %s" % a.out, flush=True)
     return 0

@@ -1,0 +1,218 @@
+"""A muted sex scene's own background: everything in its sound but the people.
+
+WHY (user-dictated 2026-12-28: "with sex scene sounds try to isolate the sex noises and remove
+them while keeping the background noises"). Until then such a scene was plain silence from end
+to end, the score and the room with it.
+
+THREE STEPS, and the third is why the first two can be believed:
+  1. the separation model takes the voices out (separator.py): speech, and with it breathing
+     and moaning, which it files as voice;
+  2. a listener that names sounds (CED, AudioSet's 527 classes) hears what is left, two
+     seconds at a time. Kissing, a slap, a creaking bed are no voice and stay behind;
+  3. any stretch where it names a sound a person or a bed makes (BODY) is thrown away and
+     replaced by the texture of the background either side (fillcore), like a muted word.
+MEASURED 2026-12-28 on four scenes of Pulp Fiction (442 s): seconds in which a body sound is
+heard over HEARD, 302 before and 15 after step 1; what the model could still find of a voice
+in the rest was 37 to 42 dB under the voice it took out; and whisper read nothing in it but
+the "Thank you" it makes of silence. The music under the third scene came through whole.
+
+A swear word inside the scene is not in the sound this is given (soundfill decodes it through
+the word mutes), so the rule for those holds here too: nothing that plays while the word is
+said is ever used.
+"""
+
+import numpy as np
+
+import fillcore
+
+# AudioSet class ids, from mispeech/ced-base's own config.json (id2label), never guessed: every
+# sound of a voice, a mouth, breath or skin, and the ones a bed makes. NOT singing (27 to 37):
+# the model takes a singer out with the other voices, and a horn or a string left behind reads
+# as "Chant". Not a heartbeat (64, 65), which is what a bass drum reads as.
+BODY = tuple(range(0, 27)) + tuple(range(38, 51)) + (54, 55, 56, 79, 361, 446, 447, 467, 472,
+                                                      476, 486)
+# Low on purpose: what it costs to be wrong is two seconds of texture in place of the real room.
+HEARD = 0.10
+WINDOW_S, HOP_S = 2.0, 1.0            # audio_events' own, the shortest whose scores hold up
+LISTEN_RATE = 16000
+
+# A voice the model could still find in what it left, against the voice it took out.
+LEFT_DB = -25.0
+LEFT_FLOOR_DB = -60.0                 # and never a complaint about a room this quiet
+
+CONTEXT_S = 3.0                       # film either side of a scene, for the model to go by
+LONGEST_S = 40.0                      # separated at once
+BLEND_S = 0.1                         # one stretch turns into the next over this
+PIECE_S = 8.0                         # a scene is proven, or given up on, this much at a time
+SHORTEST_S = 0.25                     # and nothing shorter than this is kept
+# Texture stands in for a moment, not for a scene: it is drawn from the three seconds either
+# side, and where the model failed for longer than this those hold what it failed on.
+LONGEST_FILL_S = 12.0
+
+
+def _db(x):
+    x = np.asarray(x, dtype=np.float64)
+    return 10.0 * np.log10(float((x ** 2).mean()) + 1e-20) if x.size else -200.0
+
+
+def merged(spans):
+    """PURE. The spans in order, overlapping and touching ones joined."""
+    out = []
+    for a, b in sorted((int(a), int(b)) for a, b in spans if b > a):
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
+def without(span, holes):
+    """PURE. What is left of `span` once every one of `holes` is taken out of it."""
+    lo, hi = span
+    out = []
+    for a, b in merged(holes):
+        if b <= lo or a >= hi:
+            continue
+        if a > lo:
+            out.append((lo, a))
+        lo = max(lo, b)
+    if hi > lo:
+        out.append((lo, hi))
+    return out
+
+
+def silences(x, shortest):
+    """PURE. The runs of exact silence on every speaker of [C, T] that last `shortest` samples:
+    the words that were muted before this was handed over."""
+    quiet = np.concatenate(([False], ~np.asarray(x).any(axis=0), [False]))
+    edge = np.flatnonzero(quiet[1:] != quiet[:-1])
+    return [(int(a), int(b)) for a, b in zip(edge[::2], edge[1::2]) if b - a >= shortest]
+
+
+def pieces(span, holes, longest, shortest):
+    """PURE. `span` without its holes, in stretches no longer than `longest`."""
+    out = []
+    for a, b in without(span, holes):
+        if b - a < shortest:
+            continue
+        n = max(1, int(np.ceil((b - a) / float(longest))))
+        at = [a + (b - a) * k // n for k in range(n + 1)]
+        out += list(zip(at[:-1], at[1:]))
+    return out
+
+
+def for_listening(mono, rate):
+    """PURE. `mono` at the listener's 16 kHz. A film's track is 48 kHz: every third sample of
+    it once nothing above 7.4 kHz is left (a windowed sinc; the worker has no scipy)."""
+    if rate == LISTEN_RATE:
+        return np.asarray(mono, dtype=np.float32)
+    step, odd = divmod(int(rate), LISTEN_RATE)
+    if odd or step < 1:
+        raise ValueError("a scene is listened to at %d Hz and this is %d" % (LISTEN_RATE, rate))
+    t = np.arange(-48 * step, 48 * step + 1)
+    cut = 0.92 / step
+    taps = cut * np.sinc(cut * t) * np.hanning(len(t))
+    size = 1
+    while size < len(mono) + len(taps):
+        size *= 2
+    out = np.fft.irfft(np.fft.rfft(mono, size) * np.fft.rfft(taps, size), size)
+    half = len(taps) // 2
+    return out[half:half + len(mono)][::step].astype(np.float32)
+
+
+def body_spans(matrix, rate, n, heard=HEARD):
+    """PURE. Where in `n` samples a body sound was named, from CED's [windows, 527]."""
+    m = np.asarray(matrix, dtype=np.float64)
+    if m.ndim != 2 or not len(m):
+        return []
+    hit = m[:, list(BODY)].max(axis=1) >= heard
+    return merged([(int(k * HOP_S * rate), min(n, int((k * HOP_S + WINDOW_S) * rate)))
+                   for k in np.flatnonzero(hit)])
+
+
+def split_long(x, rate, pairs, split):
+    """(bed, voice) of [C, T], a stretch at a time, each with sound either side of it to go by
+    and turned into the next over BLEND_S: a whole scene at once would not fit in memory."""
+    n = x.shape[1]
+    step, ctx, blend = int(LONGEST_S * rate), int(CONTEXT_S * rate), int(BLEND_S * rate)
+    bed, voice, weight = np.zeros(x.shape), np.zeros(x.shape), np.zeros(n)
+    for a in range(0, n, step):
+        b = min(n, a + step)
+        lo, hi = max(0, a - ctx), min(n, b + ctx)
+        got = split(x[:, lo:hi], rate, pairs)
+        env = np.ones(b - a)
+        w_lo, w_hi = a, b
+        if a > 0:
+            w_lo = a - blend
+            env = np.concatenate((np.linspace(0.0, 1.0, blend, endpoint=False), env))
+        if b < n:
+            env[-blend:] = np.linspace(1.0, 0.0, blend, endpoint=False)
+        for out, part in zip((bed, voice), got):
+            out[:, w_lo:w_hi] += np.asarray(part)[:, w_lo - lo:w_hi - lo] * env
+        weight[w_lo:w_hi] += env
+    weight[weight == 0] = 1.0
+    return bed / weight, voice / weight
+
+
+def faded(x, spans, rate):
+    """`x` with every span silent and the sound either side of it brought down to it, in place."""
+    f = max(1, int(fillcore.FADE_S * rate))
+    down = 0.5 + 0.5 * np.cos(np.pi * (np.arange(f) + 0.5) / f)
+    for a, b in spans:
+        x[:, a:b] = 0.0
+        k = min(f, a)
+        if k:
+            x[:, a - k:a] *= down[-k:]
+        k = min(f, x.shape[1] - b)
+        if k:
+            x[:, b:b + k] *= down[::-1][:k]
+    return x
+
+
+def make(x, rate, names, scene, split, tag, seed=0, key=0):
+    """(bed [C, T], voice [C, T], holes, info) for the scene [lo, hi) of the window `x`.
+
+    `bed` is silent outside the scene and comes up from nothing at its edges.
+    `x` is the film's sound with its muted words silent; `split(x, rate, pairs)` is the
+    separation model and `tag(mono, rate)` the listener's [windows, 527]. `holes` are the
+    stretches of the scene that carry nothing and must stay silent: its muted words, and
+    anything of a body that no background was near enough to stand in for."""
+    pairs, _alone, front = fillcore.pairing(names)
+    n = x.shape[1]
+    lo, hi = scene
+    words = silences(x, int(0.01 * rate))
+    bed, voice = split_long(x, rate, pairs, split)
+    _again, left = split_long(bed, rate, pairs, split)
+    for a, b in words:
+        bed[:, a:b] = 0.0
+    full = [i for i, name in enumerate(names) if name != "LFE"] or list(range(len(names)))
+    noisy = [(lo + a, lo + b) for a, b in
+             body_spans(tag(bed[full, lo:hi].mean(axis=0), rate), rate, hi - lo)]
+    for a, b in pieces((lo, hi), words, int(WINDOW_S * rate), 1):
+        still = _db(left[full, a:b])
+        if still > LEFT_FLOOR_DB and still > _db(voice[full, a:b]) + LEFT_DB:
+            noisy.append((a, b))
+    noisy = [p for s in merged(noisy) for p in without(s, words)]
+    faded(bed, merged(words + noisy), rate)
+    clear, holes = merged(words + noisy), list(words)
+    for a, b in noisy:
+        fill = None
+        if b - a <= LONGEST_FILL_S * rate:
+            fill, _parts = fillcore.fill_gap(bed, bed, np.zeros((len(front), n)), a, b, clear,
+                                             rate, seed, key=key + a)
+        if fill is None or not np.isfinite(fill).all():
+            holes.append((a, b))
+        else:
+            bed[:, a:b] = fill
+    # Heard once more as it will play. What still sounds like somebody goes silent, no third
+    # try: the texture was made from the background round it, so that has it too.
+    again = [(lo + a, lo + b) for a, b in
+             body_spans(tag(bed[full, lo:hi].mean(axis=0), rate), rate, hi - lo)]
+    holes += again
+    faded(bed, merged(holes + [(0, lo), (hi, n)]), rate)
+    inside = [(max(lo, a), min(hi, b)) for a, b in merged(holes) if b > lo and a < hi]
+    return bed, voice, inside, {"seconds": round((hi - lo) / float(rate), 2),
+                                "replaced": round(sum(b - a for a, b in noisy) / float(rate), 2),
+                                "silent": round(sum(b - a for a, b in inside) / float(rate), 2),
+                                "bed_db": round(_db(bed[full, lo:hi]), 1),
+                                "voice_db": round(_db(voice[full, lo:hi]), 1)}
