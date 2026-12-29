@@ -59,6 +59,104 @@ class ThePlainList(unittest.TestCase):
         self.assertIn(slot("You [pissed] me off, [asshole]."),
                       ("You ticked me off, jerk.", "You ticked me off, idiot."))
 
+    def test_the_ways_other_films_say_them(self):
+        """Idioms the first two films never had (the hub's training list, 2026-12-29)."""
+        for said, want in (
+                ("They're trying to [fuck] us over.", "They're trying to mess us over."),
+                ("He [fucked] me over.", "He messed me over."),
+                ("Don't [fuck] this up.", "Don't mess this up."),
+                ("Holy [fuck]!", "Holy cow!"),
+                ("I don't give two [fucks].", "I don't give two hoots."),
+                ("Zero [fucks] given.", "Zero hoots given."),
+                ("Not one single [fuck].", "Not one single hoot."),
+                ("Poor [fuck] never saw it coming.", "Poor fool never saw it coming."),
+                ("[Fuck] knows.", "Who knows."),
+                ("Get [fucked]!", "Get stuffed!"),
+                ("We got [fucked] on that deal.", "We got burned on that deal."),
+                ("She wants to get [fucked].", "She wants to get kissed."),
+                ("Go [fuck] your mother.", "Go bother your mother."),
+                ("[Jesus] [fuck].", "Jeez Louise."),
+                ("Mother [fucker]!", "Mother hubbard!"),
+                ("You're a good [fuck].", "You're a good kisser."),
+                ("It was just a [fuck].", "It was just a fling."),
+                ("He's my [fuck] buddy.", "He's my kissing buddy."),
+                ("I [shit] you not.", "I kid you not."),
+                ("Don't [shit] me.", "Don't kid me."),
+                ("Don't [bullshit] me.", "Don't kid me."),
+                ("That's [bullshit].", "That's baloney."),
+                ("[Shit] happens.", "Stuff happens."),
+                ("I'm up [shit] creek.", "I'm up salt creek."),
+                ("I almost [shit] my pants.", "I almost wet my pants."),
+                ("I [shit] myself.", "I wet myself."),
+                ("I have to [shit].", "I have to go."),
+                ("The dog [shit] on the rug.", "The dog went on the rug."),
+                ("There's [shit] on the rug.", "There's stuff on the rug."),
+                ("You little [shit].", "You little punk."),
+                ("I hate this little [shit] of a car.", "I hate this little junk of a car."),
+                ("Not worth a [shit].", "Not worth a hoot."),
+                ("I'm [shit] out of luck.", "I'm plumb out of luck."),
+                ("You're the [shit].", "You're the best."),
+                ("That's the [shit].", "That's the stuff."),
+                ("Stop talking [shit] about my family.", "Stop talking trash about my family."),
+                ("What a load of [shit].", "What a load of baloney."),
+                ("I've got a big [dick].", "I've got a big thumb."),
+                ("She sucks [dick].", "She sucks eggs."),
+                ("Look at those [tits].", "Look at those shoulders."),
+                ("It all went [tits] up.", "It all went belly up."),
+                ("Good [God].", "Good grief."),
+                ("Dear [God], please help my son.", "Dear Lord, please help my son.")):
+            self.assertEqual(slot(said), want)
+        # A "Dick" with a capital, in the middle of a sentence, is somebody's name.
+        for _name, table in LISTS:
+            self.assertEqual(slot("Ask [Dick] about it.", table), "Ask Rick about it.")
+        self.assertEqual(slot("[Dick] is late."), "Jerk is late.")
+
+    def test_who_is_prayed_to_is_no_joke_at_any_level(self):
+        for _name, table in LISTS:
+            for said, want in (("[God] bless you.", "The Lord bless you."),
+                               ("May [God] be with you.", "May the Lord be with you."),
+                               ("Amen, praise [God].", "Amen, praise the Lord."),
+                               ("[Jesus] loves you.", "The Lord loves you."),
+                               ("Do you believe in [Jesus] [Christ]?", "Do you believe in the Lord?"),
+                               ("I prayed to [Jesus].", "I prayed to the Lord.")):
+                self.assertEqual(slot(said, table), want)
+        self.assertEqual(slot("[Jesus], what happened?"), "Jeez, what happened?")
+        self.assertEqual(slot("[Jesus] [Christ], what happened?"), "Jeez Louise, what happened?")
+
+    def test_the_old_word_for_black_people_keeps_what_the_line_says(self):
+        """A film about segregation is about exactly that: "the fella doctor" says nothing."""
+        for _name, table in LISTS:
+            for said, want in (("The [Negro] doctor is here.", "The Black doctor is here."),
+                               ("He's a [Negro].", "He's a Black man."),
+                               ("Well, [Negro], that's it.", "Well, fella, that's it."),
+                               ("No [Negroes] allowed.", "No Black folks allowed."),
+                               ("The [colored] section's in back.", "The Black section's in back.")):
+                self.assertEqual(slot(said, table), want)
+
+    def test_a_word_only_vidangel_mutes_has_a_clean_one_too(self):
+        """Our own list does not know these. Its cut is by time, so any word can be under it."""
+        for _name, table in LISTS:
+            for word in ("hooker prostitute stripper porn porno boobs tit knockers balls nuts boner "
+                         "jizz cum anal dildo orgy queer homo wop wops greaseball polack mongoloid "
+                         "douche douchebag jerkoff scumbag screw screwed virgin rape raped fart turd "
+                         "pecker schlong frigging freaking effing skank pimp orgasm penis vagina "
+                         "nipple nipples breasts condom naked horny threesome bloody bollocks "
+                         "crotch panties masturbate masturbating hickey").split():
+                said = slot("the [%s] thing" % word, table)
+                self.assertNotIn(sillyword.OPEN, said, word)
+                self.assertNotIn(word, said)
+
+    def test_a_silly_word_fits_the_way_it_is_used(self):
+        for said, want in (("[Badass] car.", "Bodacious car."), ("He's a [badass].", "He's a big cheese."),
+                           ("Don't [bullshit] me.", "Don't bamboozle me."),
+                           ("I have to [shit].", "I have to go potty."),
+                           ("I almost [shit] my pants.", "I almost split my pants."),
+                           ("He [pissed] his pants.", "He soaked his pants."),
+                           ("Don't [piss] on my leg.", "Don't tinkle on my leg."),
+                           ("She sucks [dick].", "She sucks lollipops."),
+                           ("She's [batshit] crazy.", "She's totally crazy.")):
+            self.assertEqual(slot(said, sillyword.SILLY), want)
+
     def test_with_the_picture_showing_nothing_but_the_muted_word_changes(self):
         """The rest of the line is the film's own sound: "a" is heard as "a"."""
         for _name, table in LISTS:

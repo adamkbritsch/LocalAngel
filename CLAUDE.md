@@ -765,6 +765,12 @@ is).
     it stands for: they are spoken ("shiitake" and "shipload" are out for that). A slur is not a
     joke and becomes a plain word. A word nobody listed with a listed root inside
     (`lexicon._ROOTS`) gets its clean word from the root.
+  - **A phrase the word list does not know** ("knocked up", "a hooker", "busting my balls", "he's
+    — my wife") is worded by `lineword._EXPLICIT` and `_act` wherever it is said, from the level
+    that cannot have it down. A muted word only VidAngel knows has its clean one in
+    `sillyword.OTHERS`. Both learn from whole films and a list of common idioms (2026-12-29), never
+    from a film kept back for the score. What must stay as it is ("Play ball!", "He banged her
+    head.") is in `test_lineword.py`: a rule that reaches too far changes what somebody said.
   - **The same line has the same word every time** (`lineword.seed`: the line's own letters choose
     between two words), so a caption and a voice agree, and a take that was good stays good when
     another filter is switched. Never a counter that runs through the film.

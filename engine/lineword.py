@@ -33,9 +33,11 @@ THE RULE.
   - A MUTED WORD. spoken.lines says which word each dash stands for (a row's "muted"). After the
     rules above, so that none stands in for a sexual word, it becomes a clean one: a silly word at
     G (sillyword.py), a plain one at PG and PG-13 (plainword.py; both user-dictated 2026-12-28).
-    The same line gets the same words every time. Of a word neither list knows, one that only
-    strengthens another goes, a gap grammar can close is closed ("Shut the \u2014 up!"), and any
-    other dash stays.
+    The same line gets the same words every time. Of a word neither list knows, a gap grammar can
+    close is closed ("Shut the \u2014 up!"), and any other dash stays.
+  - WHAT THE WORD LIST DOES NOT KNOW ("knocked up", "a hooker", "busting my balls") is worded by
+    `_EXPLICIT` as well, wherever it is said, from the level that cannot have it down. The hub's
+    training films (2026-12-29) are where it learns more of them.
 
 `fit` words whole lines; `slots` is the same line with nothing changed but its muted words, for a
 mute with the picture showing (muteword.py), where the rest of it is the film's own sound.
@@ -116,6 +118,53 @@ def _subject(m):
     return "%s %s" % (_I[who], verb)
 
 
+def _shoulders(m):
+    """"my left breast", "your boobs": what is shown or talked about becomes another part."""
+    side = m.group(2) or ""
+    one = side or not re.search(r"s$", m.group(0), re.I)
+    return "%s %sshoulder%s" % (m.group(1), side, "" if one else "s")
+
+
+# WHOM. A line that names the act names a person right after it: "my wife", "somebody", or "him"
+# with nothing after it that he could own or be hit on ("banged her head", "nailed him down").
+_KIN = (r"(?:wife|husband|girlfriend|boyfriend|fianc[e\u00e9]e?|sister|brother|mother|mom|mama|daughter"
+        r"|cousin|aunt|friend|boss|secretary|maid|nanny|babysitter|teacher|student|roommate|ex|girl|woman"
+        r"|guy|chick|hooker|stripper|nurse|waitress|neighbor)s?")
+_ROOM = (r"(?:bed|car|cab|back ?seat|kitchen|shower|tub|bathroom|elevator|desk|table|couch|sofa|floor"
+         r"|bedroom|pool|office|beach|closet|hallway|stairs|truck|van|hotel|motel|parking lot|barn|tent"
+         r"|woods|bathtub|jacuzzi|plane|limo|coat ?room|mail ?room)")
+_IN_A_ROOM = r"(?:in|on) (?:the|a|an|my|your|his|her|our|their) (?:\w+ )?%s\b" % _ROOM
+_HOW_LONG = (r"(?:all (?:night|day|weekend)|last night|tonight|yesterday|once|twice|again|yet|(?:two|three|four"
+             r"|five|six|ten|\d+) times|every (?:night|day|time)|for (?:hours|days)|like (?:an? )?(?:animals?"
+             r"|rabbits?|bunnies|dogs?|teenagers|newlyweds|crazy))")
+_THEN = (r"(?=\s*(?:[.,!?;:\u2026\u2014\"]|$)|\s+(?:%s|%s|and|or|but|when|while|if|because|so|too|first|before"
+         r"|after|until|till|anyway)\b)" % (_HOW_LONG, _IN_A_ROOM))
+_SOMEONE = r"(?:somebody|someone|everybody|everyone|anybody|anyone|other (?:women|men|people|girls|guys))"
+_KINFOLK = (r"(?:(?:my|your|his|her|their|our|the|an?|that|some|every|another|other people's) (?:\w+ )?%s"
+            r"|%s)\b" % (_KIN, _SOMEONE))
+_WHOM = r"(?:%s|(?:me|you|him|her|us|them)\b%s)" % (_KINFOLK, _THEN)
+
+
+def _verbs(said, literal, plain, soft, whom=_WHOM):
+    """The four forms of one verb before somebody: [(pattern, {grade: replacement})]."""
+    return [(r"\b%s (?=%s)" % (s, whom), _to(*(x and x[i] + " " if x is not KEEP else KEEP
+                                              for x in (literal, plain, soft))))
+            for i, s in enumerate(said)]
+
+
+_KISS = ("kiss", "kisses", "kissed", "kissing")
+_SLEEP = ("sleep with", "sleeps with", "slept with", "sleeping with")
+_CHEAT = ("cheat", "cheats", "cheated", "cheating")
+_SLUR = (r"(?:wop|guinea(?! pig| fowl| hen)|greaseball|polack|jigaboo|moolie|heeb|hebe|yid|lesbo"
+         r"|homo(?! sapiens| erectus| habilis| milk))")
+
+def _slur(m):
+    """Straight before a noun the slur goes ("You ... bastard"); else it is somebody."""
+    if not m.group(2) and sillyword._names("", sillyword.bare(m.string[m.end():])):
+        return m.group(1)
+    return "%s fella%s" % (m.group(1), m.group(2))
+
+
 _OPENS = r"(?:(?<=^)|(?<=, )|(?<=\bthat )|(?<=\bbecause )|(?<=\band ))"
 
 # (pattern, {grade: replacement}). In order; each sees what the one before it left. What is left
@@ -126,17 +175,17 @@ _EXPLICIT = [(re.compile(p, re.I), to) for p, to in (
      _ALL(lambda m: (m.group(0).split()[0] + " " if m.group(0).split()[0].lower() in ("into", "like")
                      else "") + "a ticklish spot")),
     (r"\bone in (?:my|her|his|your) (?:%s|%s)\b" % (_PART, _BREAST), _ALL("one where you can't see it")),
-    (r"\bgive %s (?:some |a little )?(?:oral(?: pleasure| sex)?|head|an? (?:blow|hand)[ -]?job)\b"
+    (r"\bgive %s (?:some |a little )?(?:oral(?: pleasure| sex)?|head(?! (?:start|of|first|to toe|on)\b)|an? (?:blow|hand)[ -]?job)\b"
      % _WHO, _to(r"make love to \1", r"kiss \1", r"kiss \1")),
-    (r"\bgiving %s (?:some |a little )?(?:oral(?: pleasure| sex)?|head|an? (?:blow|hand)[ -]?job)\b"
+    (r"\bgiving %s (?:some |a little )?(?:oral(?: pleasure| sex)?|head(?! (?:start|of|first|to toe|on)\b)|an? (?:blow|hand)[ -]?job)\b"
      % _WHO, _to(r"making love to \1", r"kissing \1", r"kissing \1")),
-    (r"\b(?:gave|given) %s (?:some |a little )?(?:oral(?: pleasure| sex)?|head|an? (?:blow|hand)[ -]?job)\b"
+    (r"\b(?:gave|given) %s (?:some |a little )?(?:oral(?: pleasure| sex)?|head(?! (?:start|of|first|to toe|on)\b)|an? (?:blow|hand)[ -]?job)\b"
      % _WHO, _to(r"made love to \1", r"kissed \1", r"kissed \1")),
     (r"\b(?:go) down on %s\b" % _WHO, _to(r"make love to \1", r"kiss \1", r"kiss \1")),
     (r"\b(?:goes) down on %s\b" % _WHO, _to(r"makes love to \1", r"kisses \1", r"kisses \1")),
     (r"\b(?:going) down on %s\b" % _WHO, _to(r"making love to \1", r"kissing \1", r"kissing \1")),
     (r"\b(?:went|gone) down on %s\b" % _WHO, _to(r"made love to \1", r"kissed \1", r"kissed \1")),
-    (r"\b(?:an? |some )?(?:oral (?:sex|pleasure)|(?:blow|hand|rim)[ -]?jobs?)\b", _ALL("a kiss")),
+    (r"\b(?:an? |some )?(?:oral (?:sex|pleasure)|anal (?:sex|intercourse)|(?:blow|hand|rim)[ -]?jobs?)\b", _ALL("a kiss")),
     (r"\b(?:come|cum) inside (?:of )?(me|her|you)\b", _to(r"make love to \1", r"make love to \1", r"kiss \1")),
     (r"\b(?:coming|cumming) inside (?:of )?(me|her|you)\b",
      _to(r"making love to \1", r"making love to \1", r"kissing \1")),
@@ -197,11 +246,167 @@ _EXPLICIT = [(re.compile(p, re.I), to) for p, to in (
     (r"\b(?:semen|sperm)\b(?! (?:donor|bank|count|whale))", _BELOW("traces")),
     (_OPENS + _HIS + r" %s ([a-z']+)\b" % _PART, _ALL(_subject)),
     (_OPENS + _HIS + r" %s ([a-z']+)\b" % _BREAST, _BELOW(_subject)),
+    (r"\b((?:show|flash|expos|cover|bare|baring)\w*(?: (?:me|you|him|her|us|them|off))?) %s %s\b" % (_HIS, _BREAST),
+     _BELOW(r"\1 \2 shoulders")),
+    (r"\b((?:show|flash|expos|cover|pull|whip|put|took|take|taking|hid|draw|drew)\w*(?: (?:me|you|him|her|us|them|off|out"
+     r"|away|back))*) %s %s\b" % (_HIS, _PART),
+     _to(r"\1 \2 private parts", r"\1 \2 private parts", r"\1 \2 underwear")),
     (r"\b%s %s\b" % (_HIS, _PART), _ALL(_person)),
     (r"\b%s %s\b" % (_HIS, _BREAST), _BELOW(_person)),
     (r"\b(?:an? |the )?%s\b" % _PART, _BELOW("private parts")),
     (r"\b(?:the )?nipples? of (?=(?:my|your|his|her)\b)", _BELOW("")),
+    (r"\b%s ((?:left |right )?)(?:breast|boob|tit)\b(?! cancer)" % _HIS, _BELOW(_shoulders)),
     (r"\bnipples?\b", _BELOW("chest")),
+) + tuple(
+    # WHAT OTHER FILMS CALL IT (the hub's training list, 2026-12-29). None of these is on the word
+    # list, which knows single words. The insult and the cheating first, then the act.
+    [(r"\bgive(s|n)? good head\b", _ALL(r"give\1 good kisses")),
+     (r"\b(gave|giving) good head\b", _ALL(r"\1 good kisses")),
+     (r"\b(give|gives|gave|giving|get|gets|got|getting) head(?=\s*(?:[.,!?]|$)| in | behind )",
+      _ALL(r"\1 kisses")),
+     (r"\b(you|a|an|that|this|the|big|fucking|little|some) (?:jerk|jack)-?offs?\b(?=\s*(?:[.,!?]|$)| who\b)",
+      _ALL(lambda m: m.group(1) + (" jerks" if m.group(0).lower().endswith("s") else " jerk"))),
+     (r"\b(?:jerk|jack|wack|whack|beat)(s|ed|ing|in['\u2019])?[ -]off\b(?! (?:the|a|an|my|your|his|her|their|our|any"
+      r"|some|those|these|all|\d+)\b)", _ALL(lambda m: "goof%s off" % (m.group(1) or ""))),
+     (r"\bjizz(?:ed|es|ing)\b", _ALL(lambda m: {"d": "made", "s": "makes", "g": "making"}[
+         m.group(0)[-1].lower()] + " a mess")),
+     (r"\b(?:jizz|jism|cumshots?)\b", _ALL("goo")),
+     (r"\b(so|too|be|being|very|really|bit|little) anal\b", _ALL(r"\1 fussy")),
+     (r"\beat(ing|s|en)? (?:me|her|him|you) out\b(?! of)",
+      _ALL(lambda m: "kiss%s somebody" % {"ing": "ing", "s": "es", "en": "ed"}.get(
+          (m.group(1) or "").lower(), ""))),
+     (r"\beat(ing|s|en)? (?:an?|the|some|that|my|your|his|her) (?:bitch|girl|woman|chick|broad|lady"
+      r"|wife|girlfriend) out\b(?! (?:of|to|on|for|at|there|here|back)\b)",
+      _ALL(lambda m: "kiss%s somebody" % {"ing": "ing", "s": "es", "en": "ed"}.get(
+          (m.group(1) or "").lower(), ""))),
+     (r"\b(?:an )?orgy\b", _ALL(lambda m: "a wild party" if " " in m.group(0) else "wild party")),
+     (r"\borgies\b", _ALL("wild parties")),
+     (r"\b(?:a )?gang ?-?bang\b", _ALL("a wild party")),
+     (r"\b(?:dildo|vibrator|strap-on|butt plug)(s?)\b", _ALL(r"gadget\1")),
+     (r"^((?:\W*(?:oh|well|hey|yeah|no|you can(?: just)?|just),? )?)(?:blow|eat) me\b(?=\s*(?:[.,!?]|$))",
+      _ALL(r"\1get lost")),
+     (r"\bblew (me|him|you|them)\b(?=\s*(?:[.,!?]|$)|\s+(?:%s|%s)\b)" % (_IN_A_ROOM, _HOW_LONG),
+      _to(r"made love to \1", r"kissed \1", r"kissed \1")),
+     # to cheat, to be cheated
+     (r"(?:(?<=^)|(?<=[.,!?;] )|(?<=\bsay )|(?<=\bsaid )|(?<=\bso )|(?<=\bwell )|(?<=\band ))screw "
+      r"(?=(?:you|him|her|them|that|this|it|everybody|everyone|me)\b(?! (?:up|over|in|on|into|down|out)\b)"
+      r"|(?:the|your|my|his|her|their) [\w']+\b(?! (?:on|in|into|down|off|back|to|together|up)\b))",
+      _BELOW("forget ")),
+     (r"\bscrew(ed|ing|s)? (me|you|him|her|us|them|people|everybody|my \w+|your \w+) over\b",
+      _BELOW(r"cheat\1 \2")),
+     (r"\bscrew(ed|ing|s)? (?=(?:me|you|him|her|us|them|people|everybody|my \w+|your \w+) out of\b)",
+      _BELOW(r"cheat\1 ")),
+     (r"\b(got|get|gets|getting|been) screwed\b(?! (?:in|on|into|down|up|together)\b)",
+      _BELOW(r"\1 cheated"))]
+    + _verbs(("screw", "screws", "screwed", "screwing"), KEEP, _SLEEP, _KISS,
+             r"(?:%s|(?:him|her)\b%s)" % (_KINFOLK, _THEN))
+    + _verbs(("screw", "screws", "screwed", "screwing"), KEEP, _CHEAT, _CHEAT,
+             r"(?:me|you|us|them)\b%s" % _THEN)
+    + _verbs(("bang", "bangs", "banged", "banging"), KEEP, _SLEEP, _KISS)
+    + _verbs(("shag", "shags", "shagged", "shagging"), KEEP, _SLEEP, _KISS)
+    + _verbs(("hump", "humps", "humped", "humping"), KEEP, ("hug", "hugs", "hugged", "hugging"),
+             ("hug", "hugs", "hugged", "hugging"))
+    + _verbs(("bone", "bones", "boned", "boning"), KEEP, _SLEEP, _KISS)
+    + [(r"\bget(ting|s)? laid\b(?! (?:off|out|up|down|to|by|on|in)\b)",
+        _BELOW(lambda m: "find%s a date" % {"ting": "ing", "s": "s"}.get((m.group(1) or "").lower(), ""))),
+       (r"\bgot(?:ten)? laid\b(?! (?:off|out|up|down|to|by|on|in)\b)", _BELOW("found a date")),
+       (r"\bknock(ed|ing|s)? (me|you|her|somebody|someone|a girl|(?:my|your|his|the|some|that) \w+) up\b"
+        r"(?=\s*(?:[.,!?]|$)|\s+(?:and|when|at|with|before|after|in high)\b)",
+        _BELOW(lambda m: "%s %s pregnant" % ({"ed": "got", "ing": "getting", "s": "gets"}.get(
+            (m.group(1) or "").lower(), "get"), m.group(2)))),
+       (r"\bknocked up\b", _BELOW("pregnant")),
+       # who and where
+       (r"\b(?:hooker|prostitute|call girl|streetwalker)(s?)\b", _BELOW(r"party girl\1")),
+       (r"\bprostitution\b", _BELOW("shady business")),
+       (r"\bturn(ing)? tricks\b", _BELOW(lambda m: "hustl" + ("ing" if m.group(1) else "e"))),
+       (r"\b(?:stripper|pole dancer|exotic dancer)(s?)\b", _BELOW(r"dancer\1")),
+       (r"\b(?:strip|titty) (?:club|joint|bar)(s?)\b", _BELOW(r"dance club\1")),
+       (r"\blap ?dance(s?)\b", _BELOW(r"dance\1")),
+       (r"\bporn(?:o|ographic)? star(s?)\b", _BELOW(r"movie star\1")),
+       (r"\bporn(?:o|ographic)? (?=(?:movie|film|flick|video|mag|magazine|picture|tape|site|website|shop"
+        r"|store|theater)s?\b)", _BELOW("trashy ")),
+       (r"\ba porno\b", _BELOW("a bad movie")),
+       (r"\bporn(?:os?|ography)?\b", _BELOW("bad movies")),
+       (r"\bbrothel(s?)\b", _BELOW(r"roadhouse\1")),
+       (r"\bpimp(s?)\b(?! my\b)", _BELOW(r"crook\1")),
+       (r"\bskank(s?)\b", _BELOW(r"tramp\1")), (r"\bskanky\b", _BELOW("trashy")),
+       (r"\bperv(?:ert)?(s?)\b", _BELOW(r"creep\1")), (r"\bpervy\b", _BELOW("creepy")),
+       (r"\b(?:child )?molester(s?)\b|\bp(?:a)?edophile(s?)\b", _BELOW(
+           lambda m: "bad men" if m.group(0).lower().endswith("s") else "bad man")),
+       (r"\bmolest(?:ed)\b", _to(KEEP, "attacked", "hurt")),
+       (r"\bmolesting\b", _to(KEEP, "attacking", "hurting")),
+       (r"\bmolest\b", _to(KEEP, "attack", "hurt")),
+       (r"\bkinky\b", _BELOW("silly")), (r"\berotic\b", _BELOW("romantic")),
+       (r"\barous(?:ed|ing)\b(?! suspicion)", _BELOW("happy")),
+       (r"\bone[- ]night stand(s?)\b", _BELOW(r"quick date\1")),
+       (r"\bpanties\b", _BELOW("underwear")),
+       # bodies
+       (r"\b(?:boobs|boobies|knockers|ta-?tas)\b", _BELOW("shoulders")),
+       (r"\b(nice|great|big|huge|her|those|fake|your|my) (?:jugs|hooters)\b(?! of\b)", _BELOW(r"\1 shoulders")),
+       (r"\b(nice|great|hell of a|quite a|some) rack\b(?=\s*(?:[.,!?]|$)| on\b)", _BELOW(r"\1 smile")),
+       (r"\bboob job(s?)\b", _BELOW(r"makeover\1")),
+       (r"\b((?:kick|knee|hit|punch|shoot|shot|smack|whack|boot|sock|slug|tase|nail|squeez)\w*(?: [\w']+){0,3}?)"
+        r" (?:right |square )?in (?:the|my|your|his|their) (?:balls|nuts|nads|gonads|nutsack|crotch|groin"
+        r"|testicles|privates|family jewels)\b", _BELOW(r"\1 where it hurts")),
+       (r"\bby the (?:balls|nuts|short hairs)\b", _BELOW("by the collar")),
+       (r"\b((?:bust|break|brok)\w*) (my|your|his|her|our|their|everybody's) (?:balls|nuts)\b",
+        _BELOW(r"\1 \2 chops")),
+       (r"\b(my|your|his|their|our) (?:balls|nuts) off\b", _BELOW(r"\1 toes off")),
+       (r"\bballs to the wall\b", _BELOW("full speed")), (r"\bblue balls\b", _BELOW("a headache")),
+       (r"\bballsy\b", _BELOW("gutsy")), (r"\bgrow a pair\b(?! of)", _BELOW("toughen up")),
+       (r"\bthe balls (?=to (?!the\b))", _BELOW("the nerve ")),
+       (r"\b((?:got|has|have|had|take|takes|took|grow|show|showed)(?: (?:some|any|no|real|the|a lot of|the biggest"
+        r"|such|more|enough|serious|really))*)(?: (?:big|huge|giant|brass|massive))* balls\b"
+        r"(?! (?:in|on|out|and|from|for|left|here|to play|of|at|with)\b)", _BELOW(r"\1 nerve")),
+       (r"\b(my|your|his|their) (?:balls|nutsack|ballsack|nads|gonads)\b(?! (?:is|are) (?:in|on|over|under)\b)",
+        _BELOW(r"\1 knees")),
+       # G alone
+       (r"\b(lose|lost|losing|loses|took|take|taking|takes) %s virginity\b" % _HIS,
+        _to(KEEP, KEEP, lambda m: "%s %s first kiss" % (
+            {"lost": "had", "took": "had", "losing": "having", "taking": "having", "loses": "has",
+             "takes": "has"}.get(m.group(1).lower(), "have"), m.group(2)))),
+       (r"\bvirginity\b", _to(KEEP, KEEP, "innocence")),
+       (r"\b(an?(?: \w+)?) virgin(?=\s*(?:[.,!?]|$)|\s+(?:and|until|till|when|or|at|who|again|anymore)\b)",
+        _to(KEEP, KEEP, r"\1 beginner")),
+       (r"\bvirgins\b", _to(KEEP, KEEP, "beginners")),
+       (r"\bhaving an affair with\b", _to(KEEP, KEEP, "seeing")),
+       (r"\bhaving an affair\b", _to(KEEP, KEEP, "seeing somebody")),
+       (r"\bhad an affair with\b", _to(KEEP, KEEP, "went out with")),
+       (r"\bhad an affair\b", _to(KEEP, KEEP, "went out with somebody")),
+       (r"\bhave an affair with\b", _to(KEEP, KEEP, "go out with")),
+       (r"\bhave an affair\b", _to(KEEP, KEEP, "go out with somebody")),
+       (r"\b(we|they|you two|you guys|and (?:i|me|him|her)|never|just|people|wanna|let's) hook(ed|ing)? up\b"
+        r"(?=\s*(?:[.,!?]|$)|\s+(?:with|at|%s|%s)\b)" % (_HOW_LONG, _IN_A_ROOM),
+        _to(KEEP, KEEP, lambda m: "%s %s up" % (m.group(1), {"ed": "met", "ing": "meeting"}.get(
+            (m.group(2) or "").lower(), "meet")))),
+       (r"\bmade out with\b", _to(KEEP, KEEP, "kissed")),
+       (r"\bmaking out with\b", _to(KEEP, KEEP, "kissing")),
+       (r"\bmake out with (?=%s)" % _WHOM, _to(KEEP, KEEP, "kiss ")),
+       (r"\b(we|they|you two|you guys|you|and i) slept together\b", _to(KEEP, KEEP, r"\1 went out together")),
+       (r"\b(good|great|bad|terrible|lousy|amazing) in bed\b", _to(KEEP, KEEP, r"\1 at kissing")),
+       # A slur the word list does not know. One plain word at every level.
+       (r"\bcolou?red (?=(?:people|folks?|m[ae]n|wom[ae]n|boys?|girls?|gentlem[ae]n|lad(?:y|ies)|fellas?|guys?"
+        r"|kids?|child(?:ren)?|doctors?|help|section|only|schools?|church(?:es)?|hospitals?|hotels?|motels?"
+        r"|restaurants?|bars?|neighbou?rhoods?|town|side|entrance|bathrooms?|toilets?|restrooms?|fountains?"
+        r"|musicians?|singers?|pianists?|players?|soldiers?|troops|drivers?|maids?|preachers?|famil(?:y|ies)"
+        r"|persons?|fellows?|race|music)\b)", _ALL("Black ")),
+       (r"\b(?:for|no|two|the|them|those|these|some|any|all|with|by) coloreds\b",
+        _ALL(lambda m: m.group(0).split()[0] + " Black folks")),
+       (r"\b(an?|that|the|this) colou?red(?=\s*(?:[.,!?]|$)| (?:who|that|is|was|from)\b)", _ALL(r"\1 Black man")),
+       (r"\b(you|that|this|the|an?|dumb|stupid|fat|dirty|greasy|goddamn|damn|little|them|those|these|some|old|big"
+        r"|fucking|lousy|crazy|two|three|no) %s(s?)\b" % _SLUR, _ALL(_slur)),
+       (r"\bmongoloid (?=(?:voice|face|look|kid|child|brother|son|idiot)\b)", _ALL("silly ")),
+       (r"\bmongoloid(s?)\b", _ALL(r"fool\1")), (r"\bspaz\b", _ALL("klutz")),
+       (r"\bskinnies\b", _ALL("locals")), (r"\bshemale(s?)\b", _ALL(r"dancer\1")),
+       (r"\bchinaman\b", _ALL("Chinese man")), (r"\bchinamen\b", _ALL("Chinese men")),
+       (r"\ban oriental(?=\s*(?:[.,!?]|$))", _ALL("an Asian man")), (r"\borientals\b", _ALL("Asian people")),
+       (r"\b(an?|the|you|those|these|them|goddamn|fucking|damn|dirty|lousy) krauts?\b",
+        _ALL(lambda m: m.group(1) + (" Germans" if m.group(0).lower().endswith("s") else " German"))),
+       (r"\b(an?|you|that|the|this|dirty|little|old|goddamn|fucking|some|no) queer(?=\s*(?:[.,!?]|$)"
+        r"| (?:who|and|or|in|at|is|was|from|like)\b)", _ALL(r"\1 fella")),
+       (r"\bqueers\b", _ALL("fellas")),
+       (r"((?:\b(?:is|are|am|was|were|be|been|so|really|not|turned|he|she|they|you|i|that)|['\u2019](?:s|re|m)) )"
+        r"queer(?=\s*(?:[.,!?]|$)| (?:or|and|for|as|now)\b)", _to(r"\1gay", r"\1gay", r"\1different"))]
 )]
 _CLOTHES = (r"(?:clothes|shirt|pants|dress|skirt|bra|panties|underwear|top|robe|trousers"
             r"|nightgown|blouse|jeans)")
@@ -219,7 +424,7 @@ _IN_THE_SCENE = [(re.compile(p, re.I), to) for p, to in (
     (r"\bhad %s with\b" % MASK, _to("made love to", "made love to", "kissed")),
     (r"\b%s (?:on )?%s (?:thighs?|chest|body|skin|butt|bottom|bum|crotch|groin|%s)" % (_TOUCH, _HIS, _M),
      _ALL(lambda m: "kiss " + _person(m))),
-    (r"\b(?:lick|suck|taste) (?:it|this|that|me|there|down there)\b", _ALL("kiss me")),
+    (r"\b(?:lick|suck|taste) (?:it|this|that|me|there|down there)\b(?! up\b)", _ALL("kiss me")),
     (r"\b(?:kiss|touch|stroke|rub) (?:it|this|that|there|down there|me there|me down there)\b",
      _ALL("kiss me")),
     (r"\b(?:come|cum) (?:in|on) (me|her)\b", _to(r"make love to \1", r"make love to \1", r"kiss \1")),
@@ -233,6 +438,10 @@ _IN_THE_SCENE = [(re.compile(p, re.I), to) for p, to in (
     (r"\bare you (?:coming|cumming)\b(?=[.!?,\u2014]|$)", _ALL("are you ready")),
     (r"\b(?:i'm|i am|i'm gonna|i'm going to|gonna) (?:come|coming|came|cum|cumming)(?=[.!?,\u2014]|$)",
      _NEVER),
+    (r"\b(never|always|just|almost|nearly|already) came(?=[.!?,]|$)", _ALL(r"\1 liked it")),
+    (r"\b((?:i|you|he|she|we)(?:['\u2019](?:m|re|s)| am| are| is| was| were| got)|getting|makes? me|made me)"
+     r"((?: (?:so|really|all|already|very|too))*) (?:wet|hard)(?=[.!?,]|$)", _ALL(r"\1\2 happy")),
+    (r"\bspank (?=(?:me|you|him|her)\b)", _ALL("tickle ")), (r"\btalk dirty\b", _ALL("talk sweet")),
     (r"\bclimax(ed|ing)\b", _ALL(r"finish\1")),
     (r"\btouch(ing)? (?:yourself|myself|himself|herself)\b", _ALL(lambda m: "relax" + (m.group(1) or ""))),
     (r"\bspread(?:ing)? (?:your|my|her|his) legs\b", _ALL("come closer")),
@@ -244,9 +453,7 @@ _IN_THE_SCENE = [(re.compile(p, re.I), to) for p, to in (
     (r"(?<!the )(?<!sunset )(?<!vegas )\bstrip(?: down| for me)?(?=[.!?,]|$)", _BELOW("get ready for bed")),
     (r"\b(want|wants|going|gonna|like|let me|got) to do (?=first\b|next\b)", _ALL(r"\1 ")),
     (r"\b%s do (me|her|him|them)\b" % _DOES + _NOT_A_FAVOUR, _BELOW(r"\1 kiss \2")),
-    (r"\b(?:sleep|slept|sleeping) with (?=me\b|you\b|him\b|her\b|us\b|them\b)",
-     _to(KEEP, KEEP, "kiss ")),
-)]
+) + tuple(_verbs(_SLEEP, KEEP, KEEP, _KISS, r"(?:%s|(?:me|you|him|her|us|them)\b)" % _KINFOLK))]
 # In an assault the same words are the assault. It is said to have happened, never how.
 _IN_AN_ASSAULT = [(re.compile(p, re.I), to) for p, to in (
     (r"\b(?:take|taking|took|get|getting|got) %s\b" % _OFF, _to(KEEP, OUT, OUT)),
@@ -255,7 +462,19 @@ _IN_AN_ASSAULT = [(re.compile(p, re.I), to) for p, to in (
     (r"\b%s do (me|her|him|them)\b" % _DOES + _NOT_A_FAVOUR, _ALL(r"\1 take \2")),
 )]
 # An insult, where nobody is making love.
-_ELSEWHERE = [(re.compile(r"\bsuck (?:on )?my %s" % _M, re.I), _ALL("get lost"))]
+_ELSEWHERE = [(re.compile(p, re.I), to) for p, to in (
+    (r"\bsuck (?:on )?my %s" % _M, _ALL("get lost")),
+    # At G two people go out together.
+    (r"\bsleep(s)? with (?=%s)" % _WHOM, _to(KEEP, KEEP, lambda m: "go%s out with " % ("es" if m.group(1) else ""))),
+    (r"\bslept with (?=%s)" % _WHOM, _to(KEEP, KEEP, "went out with ")),
+    (r"\bsleeping with (?=%s)" % _WHOM, _to(KEEP, KEEP, "going out with ")),
+)]
+# After every other rule: the word alone.
+_AT_LAST = [(re.compile(p, re.I), to) for p, to in (
+    (r"\b(to|gonna|gotta|wanna|i|you|me|him|her|let's|did|don't|you'll|i'll) cum\b", _ALL(r"\1 finish")),
+    (r"\bcumming\b", _ALL("finishing")),
+    (r"(?<!magna )(?<!summa )\bcum\b(?! laude)", _ALL("goo")),
+)]
 # What VidAngel mutes as a sexual reference or a slur and our own list does not know. Only where it
 # mutes something nobody has named (nameless): anywhere else these are ordinary words. A word that is
 # already marked is on our list by now and gets its clean word from there.
@@ -271,13 +490,10 @@ _NAMED = [(re.compile("(?<!%s)(?:%s)" % (OPEN, p), re.I), _ALL(to)) for p, to in
                               _ME[m.group(2).lower()] if m.group(2) else "somebody")),
     (r"\bholiest of holies\b", "heart"),
     (r"\bdickless\b", "gutless"),
-    (r"\bjerk(ing)? off\b", lambda m: "relax" + (m.group(1) or "")),
     (r"\b(?:the|an?) f[ -]word\b", "a bad word"),
     (r"\bany slopes?\b", "anybody"), (r"\b(?:the|those|them|these) slopes\b", "those people"),
     (r"\bslopes\b", "people"),
     (r"\b(greasy|dirty|filthy|slimy) yellow (?=hands?\b|fingers\b|paws\b)", r"\1 "),
-    (r"\bget(ting)? laid\b(?! off\b)", lambda m: "find%s a date" % (m.group(1) and "ing" or "")),
-    (r"\bgot laid\b(?! off\b)", "found a date"),
     (r"\bscrew(ing|ed)? (?=(?:me|you|him|her|us|them)\b)",
      lambda m: "mess%s with " % (m.group(1) or "")),
 )]
@@ -288,22 +504,26 @@ _EATING = re.compile(r"\beat(ing|s)? (?:(her|his|my|your)|an?|the|some) %s out\b
 
 # The muted word is the act itself. {ending: how "make love", "kiss", "attack", "hurt" and "mess
 # with" are said that way}.
-_ACT = re.compile(r"%s(fuck(?:s|ed|ing|in)?)%s( (?:me|you|him|her|us|them)\b)?" % (OPEN, CLOSE), re.I)
-_ACTS = {"": ("make love", "kiss", "attack", "hurt", "mess with"),
-         "s": ("makes love", "kisses", "attacks", "hurts", "messes with"),
-         "ed": ("made love", "kissed", "attacked", "hurt", "messed with"),
-         "ing": ("making love", "kissing", "attacking", "hurting", "messing with")}
+_ACT = re.compile(r"%s(fuck(?:s|ed|ing|in)?)%s( %s| (?:me|you|him|her|us|them)\b)?" % (OPEN, CLOSE, _KINFOLK), re.I)
+_ACTS = {"": ("make love", "kiss", "attack", "hurt", "mess with", "sleep with"),
+         "s": ("makes love", "kisses", "attacks", "hurts", "messes with", "sleeps with"),
+         "ed": ("made love", "kissed", "attacked", "hurt", "messed with", "slept with"),
+         "ing": ("making love", "kissing", "attacking", "hurting", "messing with", "sleeping with")}
 _ACTS["in"] = _ACTS["ing"]
-_DOER = re.compile(r"(?:\bto|\blet's|\bwe|\bthey|\bgonna|\bwanna) $", re.I)
+_DOER = re.compile(r"(?:\bto|\blet's|\bwe|\bthey|\bgonna|\bwanna|\byou two|\byou guys) $", re.I)
 _DOING = re.compile(r"(?:\b(?:we|they|you)(?:'re| are| were)) $", re.I)
+# "... all night", "... in the elevator": the sentence goes on and it is still the act. "We're ... in
+# the middle of nowhere" is not.
+_DID = re.compile(r"\b(?:we|they|you two|you guys|i|he|she|and (?:me|him|her|you)|never|ever|even|already"
+                  r"|finally|just) $", re.I)
+_GOES_ON = re.compile(r"\s+(?:%s|%s)\b" % (_HOW_LONG, _IN_A_ROOM), re.I)
+# "Go ... your mother", "I said ... the boss": nobody did.
+_CURSES = re.compile(r"\b(?:go|say|says|said|so|and|but|well|yeah|no|oh|man|okay|or|like) $", re.I)
+_PRONOUN = re.compile(r"(?:me|you|him|her|us|them)$", re.I)
 _SENTENCE_ENDS = re.compile(r"\s*(?:[.!?,]|$)")
 # "beat somebody", "swindle somebody", "spoil it".
 _NOT_THE_ACT = re.compile(r"\s+(?:up|over|off|around|with|about)\b", re.I)
 
-# A muted word that only makes the next one stronger. It goes, and nothing is lost.
-_STRONGER = re.compile(
-    r"%s(?:(?:fucking?|motherfucking?|god ?damn(?:ed)?|damn(?:ed)?|bloody|\w+-ass)\s?)+%s (?=[\"\u201c]?([\w'\u2019]+))"
-    % (OPEN, CLOSE), re.I)
 # What the word behind the dash makes plain: (pattern, replacement), before the dash is drawn.
 _CARE = r"%s(?:flying )?(?:fuck|shit|damn|crap|god ?damn|hell)%s" % (OPEN, CLOSE)
 _PLAINLY = [(re.compile(p, re.I), to) for p, to in (
@@ -317,10 +537,6 @@ _PLAINLY = [(re.compile(p, re.I), to) for p, to in (
     # "..., ... it."
     (r"(?:,\s*)?%s(?:god ?damn|damn)%s it(?=\s*(?:[.!?]|$))" % (OPEN, CLOSE), ""),
 )]
-_NOT_STRONGER = frozenset(
-    "what who how where why when if whether with up around over off about me you him her us them it and or in on at to for the a an this "
-    "that these those my your his its our their".split())
-_IS = re.compile(r"(?:'s|'re|'m|\bis|\bare|\bam|\bwas|\bwere|\bbeen|\bbe) $", re.I)
 # In an assault, and in a line VidAngel mutes for what it says: "do it" is the assault.
 _DO_IT = (re.compile(r"\b(do|doing|did|done|does) it\b", re.I), r"\1 this")
 _HELD_DOWN = re.compile(
@@ -416,9 +632,16 @@ def _act(sentence, kinds, grade, slot=False):
 
     def worded(m):
         ending = m.group(1).lower()[4:]
-        love, kiss, attack, hurt, mess = _ACTS[ending]
+        love, kiss, attack, hurt, mess, sleep = _ACTS[ending]
         who = (m.group(2) or "").strip()
         before, after = sentence[:m.start()], sentence[m.end():]
+        if who and not _PRONOUN.match(who):
+            if _NOT_THE_ACT.match(after) or not _words(before) or _CURSES.search(before) \
+                    or re.search(r"[,;:.!?]\s*$", before):
+                return m.group(0)
+            if "assault" in kinds:
+                return "%s %s" % (hurt if grade == SOFT else attack, who)
+            return "%s %s" % (kiss if grade == SOFT else sleep, who)
         begged = "sexual" in kinds and who.lower() == "me"      # not an insult, said to nobody else
         if _NOT_THE_ACT.match(after) or not (_words(before) or begged):
             return m.group(0)
@@ -427,7 +650,9 @@ def _act(sentence, kinds, grade, slot=False):
         if re.search(r"[,;:.!?]\s*$", before) and not begged and not asked:
             return m.group(0)
         if not who and not (_SENTENCE_ENDS.match(after)
-                            and (_DOING if ending in ("ing", "in") else _DOER).search(before)):
+                            and (_DOING if ending in ("ing", "in") else _DOER).search(before)) \
+                and not (_GOES_ON.match(after) and (_DOING if ending in ("ing", "in") else _DID
+                                                    if ending else _DOER).search(before)):
             return m.group(0)
         if "assault" in kinds or "said" in kinds:
             return " ".join(x for x in ((hurt if grade == SOFT else attack), who) if x)
@@ -443,33 +668,18 @@ def _act(sentence, kinds, grade, slot=False):
 
 def _close(sentence, grade, turns):
     """PURE but for `turns` (sillyword.slots' `uses`). (text, whys): a sentence with its muted
-    words dealt with: each its level's clean word; of one no list knows, a word that only
-    strengthens goes and a gap is closed where grammar does it."""
+    words dealt with: each its level's clean word; of one no list knows, a gap is closed where
+    grammar does it."""
     whys = set()
     if OPEN in sentence:
         new = sillyword.put(sentence, turns, _LISTS[grade])
         if new != sentence:
             whys.add("clean")
             sentence = new
-
-    def drop(m):
-        after = m.group(1)
-        before = sentence[:m.start()]
-        if after.lower() in _NOT_STRONGER or (after[:1].isupper() and _IS.search(before)):
-            return m.group(0)
-        return ""
     new = sentence
     for pattern, to in _PLAINLY:
         new = pattern.sub(to, new)
     if new != sentence:
-        whys.add("mended")
-        sentence = new
-    new = _STRONGER.sub(drop, sentence)
-    if new != sentence:
-        # "a ... idiot" is "an idiot".
-        new = re.sub(r"\ba (?=[aeio]\w)", "an ", new)
-        new = re.sub(r"\bA (?=[aeio]\w)", "An ", new)
-        new = re.sub(r"\ban (?=[^aeiou\W\d]\w)(?!h(?:our|onest|onou?r|eir))", "a ", new)
         whys.add("mended")
         sentence = new
     plain = re.sub("(?:%s[ -]*)+%s" % (MASK, MASK), MASK, _MARKED.sub(MASK, sentence))
@@ -625,6 +835,7 @@ def word_sentence(sentence, kinds, grade, answers=False):
     rules += _IN_THE_SCENE if "sexual" in kinds else _ELSEWHERE
     if "named" in kinds:
         rules += _NAMED
+    rules += _AT_LAST
     for pattern, to in rules:
         if not pattern.search(sentence):
             continue
@@ -632,6 +843,9 @@ def word_sentence(sentence, kinds, grade, answers=False):
         if new is None:                 # OUT
             return None, "sexual"
         sentence = pattern.sub(new, sentence)
+    if sentence != was:                 # "an erotic dance" is "a romantic dance"
+        sentence = re.sub(r"\b([Aa]) (?=[aeio][a-z])(?!one\b|once\b|eu)", r"\1n ", sentence)
+        sentence = re.sub(r"\b([Aa])n (?=[b-df-hj-np-tv-z][a-z])(?!hour|honest|honou?r|heir)", r"\1 ", sentence)
     if "assault" in kinds or "said" in kinds:
         sentence = _DO_IT[0].sub(_DO_IT[1], sentence)
     if "assault" in kinds:

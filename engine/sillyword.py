@@ -33,7 +33,9 @@ BEGIN, END = "\ue002", "\ue003"
 PHRASES = {
     "jesus h christ": ("cheese and extra rice",),
     "jesus fucking christ": ("cheese and fudging rice",),
-    "jesus christ": ("cheese and rice",),
+    "jesus christ": lambda b, a: _christ(("cheese and rice",))(b, a),
+    "blow job": ("kiss",), "blow jobs": ("kisses",),
+    "hand job": ("kiss",), "hand jobs": ("kisses",),
     "for christ's sake": ("for pancakes' sake",),
     "for god's sake": ("for goose's sake",),
     "for fuck's sake": ("for fudge's sake",),
@@ -86,11 +88,12 @@ _EATING = re.compile(r"\beat(?:ing|s|en)? (?:\w+ ){1,3}$", re.I)
 _GOD_DOES = re.compile(
     r"\s+(?:himself|came|comes|come|got|gets|puts?|makes?|made|stopped|wants?|wanted|gave|gives|is|was"
     r"|has|had|will|would|could|can|did|does|said|says|told|tells|spoke|speaks|sent|sees|saw|loves"
-    r"|loved|chose|created|took|takes|works|changed|put|let|lets|saved|touched|decided|meant)\b", re.I)
+    r"|loved|chose|created|took|takes|works|changed|put|let|lets|saved|touched|decided|meant"
+    r"|bless|be with|rest|forgive|forgives|have mercy|grant|watch over)\b", re.I)
 _OF_GOD = re.compile(
     r"\b(?:act|acts|touch|hand|hands|house|word|words|man|men|will|child|children|son|lamb|grace|voice"
     r"|power|presence|name|fear|wrath|eyes|sight|work|gift|kingdom|city|believe in|believed in|pray to"
-    r"|prayed to|talk to|talked to|speak to|faith in|trust in|find|found|serve|met|meet)"
+    r"|prayed to|talk to|talked to|speak to|faith in|trust in|find|found|serve|met|meet|praise)"
     r"(?: of)? $", re.I)
 
 
@@ -99,12 +102,92 @@ def in_earnest(before, after):
     return bool(_GOD_DOES.match(after) or _OF_GOD.search(before))
 
 
+# "Dear ..., please help my son."
+_PRAYS = re.compile(r"\s*,\s*(?:please|help|thank|forgive|we|let|give|watch|bless|i|hear)\b", re.I)
+
+
+def prays(before, after):
+    """PURE. Is this "Dear God, ..." the start of a prayer?"""
+    return bool(re.search(r"\bdear $", before, re.I) and _PRAYS.match(after))
+
+
 def _god(sworn):
+    return lambda before, after: ("the Lord",) if in_earnest(before, after) \
+        else ("Lord",) if prays(before, after) else sworn
+
+
+def _christ(sworn):
     return lambda before, after: ("the Lord",) if in_earnest(before, after) else sworn
 
 
-def _dick(insult, part):
-    return lambda before, after: part if _OF_SOMEBODY.search(before) else insult
+# "I've got a big ...": the body's part again.
+_HAS_ONE = re.compile(r"\b(?:have|has|had|got|having) (?:an? |the )?(?:\w+ ){0,2}$", re.I)
+_PICTURE = re.compile(r"\s+(?:pics?|pictures?|photos?|jokes?)\b", re.I)
+
+
+def _dick(insult, part, sucked, rude):
+    def choose(before, after):
+        if _PICTURE.match(after):
+            return rude
+        if re.search(r"\bsuck(?:s|ed|ing|in['\u2019]?)? (?:some |a )?$", before, re.I):
+            return sucked
+        return part if _OF_SOMEBODY.search(before) or _HAS_ONE.search(before) else insult
+    return choose
+
+
+_BODY = r"\s+(?:my|your|his|her|their|our)"
+_SELF = r"\s+(?:my|your|his|her|our|him|them)sel(?:f|ves)\b"
+_TO_DO = re.compile(r"(?:\b(?:to|gonna|gotta|wanna|will|would|could|might|can't|can\u2019t)|['\u2019]ll) $", re.I)
+_ENDS = re.compile(r"\s*(?:$|[.!?,;:\u2026\u2014\"\u201d])")
+
+
+def _shit(before, after):
+    """The noun is funny as it is; what somebody does needs a word for doing it."""
+    if re.match(_BODY + r" (?:\w+ )?(?:pants|trousers|shorts|britches|drawers)\b", after, re.I):
+        return ("split",)
+    if re.match(_SELF, after, re.I):
+        return ("soak",) if _TO_DO.search(before) else ("soaked",)
+    if _TO_DO.search(before) and _ENDS.match(after):
+        return ("go potty",)
+    return ("shrimp", "sherbet")
+
+
+def _piss(before, after):
+    if re.match(r"\s+(?:on|in|all over|away)\b", after, re.I) or _TO_DO.search(before):
+        return ("tinkle",)
+    return ("pickle juice",)
+
+
+def _pissed(before, after):
+    if re.match(_BODY + r"(?: \w+)? (?:pants|trousers|shorts|bed)\b", after, re.I) \
+            or re.match(_SELF, after, re.I):
+        return ("soaked",)
+    if re.match(r"\s+(?:on|in|all over)\b", after, re.I) \
+            and not re.search(r"(?:\b(?:is|are|was|were|am|be|so|get|got)|['\u2019](?:s|re|m)) $", before, re.I):
+        return ("tinkled",)
+    return ("prickly",)
+
+
+def _tits(those):
+    def choose(before, after):
+        if re.match(r"[\s-]+up\b", after, re.I):
+            return ("belly",)
+        return ("nerves",) if re.search(r"\bcalm (?:my|your|his|her|their) $", before, re.I) else those
+    return choose
+
+
+def _bullshit(noun, verb):
+    return lambda before, after: verb if re.match(
+        r"\s+(?:me|you|him|her|us|them|your|my|around)\b", after, re.I) else noun
+
+
+def _badass(before, after):
+    return ("big cheese",) if _ENDS.match(after) or re.match(
+        r"\s+(?:is|was|who|that|in|on|at|and|or|with|like|of)\b", after, re.I) else ("bodacious",)
+
+
+def _batshit(before, after):
+    return ("totally",) if re.match(r"\s+(?:crazy|insane|nuts|mad)\b", after, re.I) else ("bananas",)
 
 
 def _pussy(insult):
@@ -137,20 +220,20 @@ WORDS = {
     "muthafuckas": ("mother-cluckas",), "mothafucker": ("mother-clucker",),
     "mothafuckers": ("mother-cluckers",), "fuckface": ("fudge-face",), "fuckwit": ("flapdoodle",),
     "mindfuck": ("mind-fudge",), "fuckups": ("fudge-ups",),
-    "shit": ("shrimp", "sherbet"), "shits": ("shrimps",), "shit's": ("shrimp's",), "shitty": ("shrimpy",),
+    "shit": _shit, "shits": ("shrimps",), "shit's": ("shrimp's",), "shitty": ("shrimpy",),
     "shitting": ("shrimping",), "shittin": ("shrimpin'",), "shithead": ("shrimphead",),
     "shitless": ("silly",), "dipshit": ("dip-shrimp",),
-    "bullshit": ("bullfrogs",), "horseshit": ("horsefeathers",),
+    "bullshit": _bullshit(("bullfrogs",), ("bamboozle",)), "horseshit": ("horsefeathers",),
     "bullshitting": ("bamboozling",), "bullshittin": ("bamboozlin'",),
     "bullshitter": ("bamboozler",), "dipshits": ("dip-shrimps",), "shitheads": ("shrimpheads",),
-    "chickenshit": ("chicken-shrimp",), "batshit": ("bananas",), "apeshit": ("bananas",),
+    "chickenshit": ("chicken-shrimp",), "batshit": _batshit, "apeshit": ("bananas",),
     "shithole": ("shrimp shack",), "shitholes": ("shrimp shacks",), "shitload": ("boatload",),
     "shitface": ("shrimp-face",), "shitfaced": ("sozzled",), "shite": ("shrimp",),
     "goddamn": ("googly",), "goddamned": ("googly",),
     "goddamnit": ("dagnab it",), "goddammit": ("dagnab it",), "goddamit": ("dagnab it",),
     "goddam": ("googly",),
     "god": _god(("golly",)), "god's": ("golly's",), "gods": ("great goslings",),
-    "jesus": ("cheeses",), "christ": ("crikey",),
+    "jesus": _christ(("cheeses",)), "christ": ("crikey",),
     "damn": ("ding-dang",), "damned": ("ding-danged",), "damning": ("ding-danging",),
     "damnin": ("ding-dangin'",), "dammit": ("dagnab it",), "damnit": ("dagnab it",),
     "hell": ("hiccup",),
@@ -161,24 +244,25 @@ WORDS = {
     "ass": ("caboose",), "asses": ("cabooses",), "asshole": ("acorn",), "assholes": ("acorns",),
     "dumbass": ("dumpling",), "dumb-ass": ("dumpling",), "jackass": ("jackrabbit",),
     "dumbasses": ("dumplings",), "jackasses": ("jackrabbits",), "smartasses": ("smarty-pantses",),
-    "badass": ("big cheese",), "badasses": ("big cheeses",), "fatass": ("fathead",),
+    "badass": _badass, "badasses": ("big cheeses",), "fatass": ("fathead",),
     "asswipe": ("applehead",), "asswipes": ("appleheads",), "asshat": ("applehead",),
     "asshats": ("appleheads",), "lardass": ("marshmallow",), "assed": ("baked",),
     "half-assed": ("half-baked",), "halfassed": ("half-baked",),
     "arse": ("caboose",), "arses": ("cabooses",), "arsehole": ("acorn",), "arseholes": ("acorns",),
     "fine-ass": ("fancy-pants",), "smart-ass": ("smarty-pants",), "smartass": ("smarty-pants",),
     "crap": ("crabcakes",), "crappy": ("crabby",),
-    "piss": ("pickle juice",), "pissed": ("prickly",), "pissing": ("tinkling",),
+    "piss": _piss, "pissed": _pissed, "pissing": ("tinkling",),
     "pissin": ("tinklin'",), "pisses": ("tinkles",), "pissant": ("pipsqueak",),
     "pissants": ("pipsqueaks",), "pisser": ("pickle",),
     "prick": ("pretzel",), "pricks": ("pretzels",),
-    "dick": _dick(("doofus",), ("thumb",)), "dicks": _dick(("doofuses",), ("thumbs",)),
+    "dick": _dick(("doofus",), ("thumb",), ("lollipops",), ("silly",)),
+    "dicks": _dick(("doofuses",), ("thumbs",), ("lollipops",), ("silly",)),
     "dickhead": ("doorknob",), "dickheads": ("doorknobs",), "dickless": ("doughless",), "dickwad": ("doorknob",),
-    "dickwads": ("doorknobs",), "dickish": ("doofusy",), "cock": _dick(("rooster",), ("thumb",)),
-    "cocks": _dick(("roosters",), ("thumbs",)),
+    "dickwads": ("doorknobs",), "dickish": ("doofusy",), "cock": _dick(("rooster",), ("thumb",), ("lollipops",), ("silly",)),
+    "cocks": _dick(("roosters",), ("thumbs",), ("lollipops",), ("silly",)),
     "cocksucker": ("corn-shucker",), "cocksuckers": ("corn-shuckers",),
     "cocksucking": ("corn-shucking",), "cocksuckin": ("corn-shuckin'",),
-    "tits": ("turnips",), "titties": ("turnips",), "titty": ("turnip",),
+    "tits": _tits(("turnips",)), "titties": ("turnips",), "titty": ("turnip",),
     "blowjob": ("kiss",), "blowjobs": ("kisses",), "handjob": ("kiss",),
     "handjobs": ("kisses",), "twat": ("twit",), "twats": ("twits",),
     "wanker": ("wally",), "wankers": ("wallies",), "wanking": ("waffling",),
@@ -189,8 +273,117 @@ WORDS = {
     "whorehouse": ("pancake house",), "whorehouses": ("pancake houses",),
     "slut": ("silly goose",), "sluts": ("silly geese",), "slutty": ("silly",),
     "sexy": ("snazzy",), "sex": ("romance",), "sexual": ("romantic",),
+    "screw": lambda b, a: screw("", b, a, "kiss"), "screwed": lambda b, a: screw("ed", b, a, "kissed"),
+    "screwing": lambda b, a: screw("ing", b, a, "kissing"), "queer": ("different",),
+    "ho": ("hooligan",), "hoe": ("hooligan",), "hos": ("hooligans",), "hoes": ("hooligans",),
+    "scumbag": ("scallywag",), "scumbags": ("scallywags",), "douche": ("noodle",),
+    "douchebag": ("noodlehead",), "douchebags": ("noodleheads",), "boobs": ("turnips",),
+    "tit": ("turnip",), "frigging": ("flapping",), "friggin": ("flappin'",),
+    "bloody": ("blooming",), "bollocks": ("balderdash",),
 }
 _PISSED = {"piss": "pickle", "pissed": "pickled", "pisses": "pickles", "pissing": "pickling"}
+_WIFE = (r"(?:wife|husband|girlfriend|boyfriend|fianc[e\u00e9]e?|sister|brother|mother|mom|mama|daughter"
+         r"|cousin|aunt|friend|boss|secretary|maid|nanny|babysitter|teacher|partner|ex)")
+
+
+def screw(ending, before, after, love):
+    """PURE. "Screw", when it is muted: who is cheated and who is loved is read off what follows."""
+    said = {"": ("mess", "cheat", "forget", "goof"), "ed": ("messed", "cheated", "forgot", "finished"),
+            "ing": ("messing", "cheating", "forgetting", "goofing")}[ending]
+    if re.match(r"\s+(?:up|with|around|(?:\w+ ){1,2}up)\b", after, re.I):
+        return (said[0],)
+    if not re.search(r"\w[^\w]*$", before) or re.search(r"[.!?,;:\u2026\u2014] *$", before):
+        return (said[2],)
+    if re.match(r"\s+(?:my|your|his|her|their|our|the|a) (?:\w+ )?%s\b" % _WIFE, after, re.I):
+        return (love,)
+    if re.match(r"\s+\w", after) or re.search(r"\b(?:got|get|gets|getting|been) $", before, re.I):
+        return (said[1],)
+    return (said[3],)
+
+
+def _porn(before, after):
+    if re.match(r"\s+stars?\b", after, re.I):
+        return ("movie",)
+    return ("trashy",) if re.match(r"\s+(?!(?:and|or|on|in|is|was|all|at|with|for|to)\b)\w", after) \
+        else ("bad movies",)
+
+
+def _balls(before, after):
+    if re.search(r"\b(?:bust|break|broke)\w* (?:my|your|his|her|their|our|everybody's) $", before, re.I):
+        return ("chops",)
+    if re.search(r"\bby (?:the|my|your|his|her|their) $", before, re.I):
+        return ("collar",)
+    if re.search(r"\b(?:in|on) (?:the|my|your|his|her|their) $", before, re.I):
+        return ("shins",)
+    return ("knees",) if _OF_SOMEBODY.search(before) else ("nerve",)
+
+
+def _suck(kiss, stink):
+    return lambda before, after: kiss if re.match(
+        r"\s+(?:my|your|his|her|on|it|me|him|a|some|each)\b(?! up\b)", after, re.I) else stink
+
+
+# WHAT VIDANGEL ALONE MUTES. It cuts by time, so any word can be under it, and our own list
+# (lexicon.py) knows none of these. The same plain word at every level, unless a list has its own.
+OTHERS = {
+    "screw": lambda b, a: screw("", b, a, "sleep with"),
+    "screwed": lambda b, a: screw("ed", b, a, "slept with"),
+    "screwing": lambda b, a: screw("ing", b, a, "sleeping with"), "screws": ("cheats",),
+    "bang": ("kiss",), "banged": ("kissed",), "banging": ("kissing",), "laid": ("a date",),
+    "suck": _suck(("kiss",), ("stink",)), "sucks": _suck(("kisses",), ("stinks",)),
+    "sucked": _suck(("kissed",), ("stunk",)), "sucking": _suck(("kissing",), ("stinking",)),
+    "blow": lambda b, a: ("spare",) if re.match(r"\s+me\b", a, re.I) else ("candy",),
+    "blows": ("stinks",),
+    "hooker": ("party girl",), "hookers": ("party girls",), "prostitute": ("party girl",),
+    "prostitutes": ("party girls",), "prostitution": ("shady business",),
+    "stripper": ("dancer",), "strippers": ("dancers",), "porn": _porn, "porno": _porn,
+    "pornos": ("bad movies",), "pornography": ("bad movies",), "pornographic": ("trashy",),
+    "ho": ("tramp",), "hoe": ("tramp",), "hos": ("tramps",), "hoes": ("tramps",),
+    "skank": ("tramp",), "skanks": ("tramps",), "skanky": ("trashy",), "pimp": ("crook",),
+    "pimps": ("crooks",), "brothel": ("roadhouse",), "bimbo": ("airhead",), "bimbos": ("airheads",),
+    "boob": ("shoulder",), "boobs": ("shoulders",), "boobies": ("shoulders",), "tit": ("shoulder",),
+    "knockers": ("shoulders",), "hooters": ("shoulders",), "jugs": ("shoulders",),
+    "breast": ("shoulder",), "breasts": ("shoulders",), "nipple": ("elbow",), "nipples": ("elbows",),
+    "balls": _balls, "ballsy": ("gutsy",), "nuts": _balls, "nutsack": ("knapsack",),
+    "ballsack": ("knapsack",), "testicle": ("knee",), "testicles": ("knees",), "scrotum": ("knee",),
+    "penis": ("thumb",), "penises": ("thumbs",), "vagina": ("tummy",), "vaginas": ("tummies",),
+    "clit": ("knee",), "genitals": ("knees",), "crotch": ("lap",), "groin": ("hip",),
+    "anus": ("backside",), "butthole": ("backside",), "butt": ("behind",), "butts": ("behinds",),
+    "booty": ("behind",), "pecker": ("thumb",), "schlong": ("thumb",), "dong": ("thumb",),
+    "boner": ("crush",), "boners": ("crushes",), "hard-on": ("crush",), "erection": ("crush",),
+    "jizz": ("goo",), "jizzed": ("made a mess",), "jism": ("goo",), "semen": ("goo",),
+    "sperm": ("goo",), "cumming": ("finishing",), "cums": ("finishes",),
+    "cum": lambda b, a: ("finish",) if _TO_DO.search(b) or re.search(
+        r"\b(?:i|you|me|him|her|let's|did|don't) $", b, re.I) else ("goo",),
+    "anal": lambda b, a: ("fussy",) if re.search(
+        r"\b(?:so|too|be|being|very|that|really|is|are) $", b, re.I) else ("private",),
+    "dildo": ("gadget",), "dildos": ("gadgets",), "vibrator": ("gadget",),
+    "orgy": ("wild party",), "orgies": ("wild parties",), "threesome": ("date for three",),
+    "orgasm": ("good time",), "orgasms": ("good times",), "masturbate": ("goof off",),
+    "masturbates": ("goofs off",), "masturbated": ("goofed off",), "masturbating": ("goofing off",),
+    "masturbation": ("goofing off",), "horny": ("in the mood",), "kinky": ("silly",),
+    "naked": ("undressed",), "nude": ("undressed",), "topless": ("undressed",),
+    "condom": ("precaution",), "condoms": ("precautions",), "panties": ("underwear",),
+    "hickey": ("bruise",), "hickeys": ("bruises",), "intercourse": ("romance",),
+    "virgin": ("beginner",), "virgins": ("beginners",), "virginity": ("innocence",),
+    "rape": ("attack",), "raped": ("attacked",), "raping": ("attacking",), "rapes": ("attacks",),
+    "rapist": ("attacker",), "rapists": ("attackers",), "molest": ("hurt",), "molested": ("hurt",),
+    "molester": ("attacker",), "pedophile": ("bad man",), "pedophiles": ("bad men",),
+    "jerkoff": ("jerk",), "jerkoffs": ("jerks",), "jackoff": ("jerk",), "douche": ("drip",),
+    "douchebag": ("drip",), "douchebags": ("drips",), "scumbag": ("scoundrel",),
+    "scumbags": ("scoundrels",), "schmuck": ("chump",), "schmucks": ("chumps",), "putz": ("klutz",),
+    "fart": lambda b, a: ("geezer",) if re.search(r"\bold $", b, re.I) else ("toot",),
+    "farts": lambda b, a: ("geezers",) if re.search(r"\bold $", b, re.I) else ("toots",),
+    "farted": ("tooted",), "farting": ("tooting",), "turd": ("stinker",), "turds": ("stinkers",),
+    "frigging": ("doggone",), "friggin": ("doggone",), "fricking": ("doggone",),
+    "frickin": ("doggone",), "freaking": ("doggone",), "freakin": ("doggone",),
+    "effing": ("doggone",), "bloody": ("blooming",), "bollocks": ("nonsense",),
+    "bugger": lambda b, a: ("buzz",) if re.match(r"\s+off\b", a, re.I) else ("rascal",),
+    "sod": lambda b, a: ("buzz",) if re.match(r"\s+off\b", a, re.I) else ("fella",),
+    "tosser": ("twit",), "tossers": ("twits",),
+    "lord": lambda b, a: ("grief",) if re.search(r"\bgood $", b, re.I) else ("goodness",),
+    "lordy": ("goodness",),
+}
 # "crazy-ass", "short-ass".
 _ANY_ASS = re.compile(r"^([a-z]+)-ass(?:ed)?$")
 
@@ -203,23 +396,55 @@ PLAIN = {
     "midgets": "little fellas", "savage": "wild", "savages": "wild ones",
     "cracker": "cookie", "crackers": "cookies", "squaw": "lady", "squaws": "ladies",
     "dyke": "lady", "dykes": "ladies", "tranny": "person", "trannies": "people", "faggy": "silly",
+    "lesbo": "lady", "lesbos": "ladies", "shemale": "person",
+    "mongoloids": "fools", "spaz": "klutz", "kraut": "German", "krauts": "Germans",
+    "chinaman": "Chinese man", "chinamen": "Chinese men", "orientals": "Asian people",
+    "skinnies": "locals", "coloreds": "Black folks", "negroes": "Black folks",
+    "negros": "Black folks",
 }
 PLAIN.update((w, _ONE) for w in (
     "nigger", "nigga", "niggah", "nigguh", "chink", "spic", "wetback", "kike", "gook", "jap", "paki", "coon", "darkie",
     "darky", "faggot", "fag", "halfbreed", "half-breed", "redskin", "towelhead", "raghead",
-    "honky", "honkey", "negro", "beaner", "dago", "injun"))
+    "honky", "honkey", "beaner", "dago", "injun", "wop", "guinea", "greaseball", "polack", "homo",
+    "hebe", "heeb", "yid", "jigaboo", "moolie", "eggplant", "sambo"))
 PLAIN.update((w, _MANY) for w in (
     "niggers", "niggas", "niggaz", "niggahs", "nigguhs", "chinks", "spics", "wetbacks", "kikes", "gooks", "japs",
     "pakis", "coons", "darkies", "faggots", "fags", "halfbreeds", "half-breeds", "redskins",
-    "towelheads", "ragheads", "honkies", "negroes", "negros", "beaners", "dagos", "dagoes",
-    "injuns"))
+    "towelheads", "ragheads", "honkies", "beaners", "dagos", "dagoes", "injuns", "wops", "guineas",
+    "greaseballs", "polacks", "homos", "hebes", "heebs", "yids", "jigaboos", "moolies", "eggplants",
+    "queers"))
 # After a slur these say it was the noun itself ("that ... is", "the ... who"); any other plain
 # word after one of _COLOURS is the noun it colours.
-_COLOURS = frozenset(("chink", "gook", "jap", "paki", "spic", "redskin"))
+_COLOURS = frozenset(("chink", "gook", "jap", "paki", "spic", "redskin", "dago", "wop", "guinea"))
 _NOT_A_NOUN = frozenset(
     "is was are were has had have can could will would did does do and or but in on at to of with "
     "who that he she they you i we from for by as if so said says got gets came went ran took "
-    "the a an over up down out here there again now too right".split())
+    "the a an over up down out here there again now too right wants thinks keeps knows makes gives "
+    "looks owns runs owes needs likes even just still always never really ain't don't didn't won't "
+    "can't gonna wanted started tried called told because when while like then".split())
+
+
+def _names(before, after):
+    """PURE. Does the next word name what this one colours ("... doctor")?"""
+    word = re.match(r" ([\w'\u2019-]+)", after)
+    return bool(word) and word.group(1).lower().replace("\u2019", "'") not in _NOT_A_NOUN
+
+
+# What a film about segregation is about: the word goes and what the line says stays.
+def _black(before, after):
+    if _ENDS.match(after) and re.search(r"(?:^|[.,!?;:…—-])\s*$", before):
+        return _ONE                     # somebody spoken to
+    return "Black" if _names(before, after) or re.search(
+        r"(?:\b(?:is|are|was|were|am|he|she|they)|['\u2019](?:s|re|m)) $", before, re.I) else "Black man"
+
+
+PLAIN.update({"mongoloid": lambda b, a: "silly" if _names(b, a) else "fool",
+              "negro": _black, "colored": _black, "coloured": _black,
+              "oriental": lambda b, a: "Asian" if _names(b, a) else "Asian man",
+              "queer": lambda b, a: "gay" if _names(b, a) or not re.search(
+                  r"\b(?:an?|you|that|this|the|old|little|some) (?:\w+ )?$", b, re.I) else "fella"})
+# A name, by its capital in the middle of a sentence, that the list takes for the word.
+_NAME = {"dick": "Rick"}
 
 _WORDS_IN = re.compile(r"[\w'\u2019]+(?:-[\w'\u2019]+)*")
 _PISSED_OFF = re.compile(
@@ -248,7 +473,7 @@ class Table(object):
         self.roots = roots
         self.phrases = [(_phrase(p), p, phrases[p])
                         for p in sorted(phrases, key=lambda p: (-len(p), p))]
-        self.words, self.any_ass, self.pissed = words, any_ass, pissed
+        self.words, self.any_ass, self.pissed = dict(OTHERS, **words), any_ass, pissed
 
     def has(self, word):
         return word in self.words or word in PLAIN
@@ -333,6 +558,8 @@ def slots(text, uses=None, table=None, whole=False):
             old = [(bool(w.group(1)), w.group(2).lower().replace("\u2019", "'"),
                     m.start() + w.start(), m.start() + w.end())
                    for w in _ONE_WORD.finditer(m.group(0))]
+            if callable(choices):
+                choices = choices(bare(text[:m.start()]), bare(text[m.end():]))
             new = pick(key, choices, text[:m.start()]).split(" ")
             i = j = 0
             while i < min(len(old), len(new)) and not old[i][0] and old[i][1] == new[i].lower():
@@ -370,8 +597,13 @@ def slots(text, uses=None, table=None, whole=False):
         def known(w, left=before, right=behind):
             got = table.words.get(w)
             got = got(left, right) if callable(got) else got
-            return pick(w, got, left) if got else PLAIN.get(w)
-        new = known(word) or known(word.replace("-", ""))
+            plain = PLAIN.get(w)
+            return pick(w, got, left) if got else plain(left, right) if callable(plain) else plain
+        new = None
+        if word in _NAME and re.search(r"[a-z],? $", before) and m.group(1)[1:].islower() \
+                and m.group(1)[:1].isupper():
+            new = _NAME[word]
+        new = new or known(word) or known(word.replace("-", ""))
         if new is None and word.endswith("'s"):
             new = known(word[:-2])
             new = new and new + "'s"

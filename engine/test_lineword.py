@@ -110,6 +110,125 @@ class SexualLines(unittest.TestCase):
         for said in ("Touch it and you die.", "Come on, we have to go!", "Let's do it."):
             self.assertEqual(texts([row(0, said)], FIGHT, "G"), [said])
 
+    def test_what_other_films_call_it(self):
+        """The hub's training list, 2026-12-29: each of these was printed as it stands. The level
+        it may be said from keeps the film's own word."""
+        for said, literal, plain, soft in (
+                ("I jerk off twice a day.",) + ("I goof off twice a day.",) * 3,
+                ("He was jacking off.",) + ("He was goofing off.",) * 3,
+                ("You jerk-off!",) + ("You jerk!",) * 3,
+                ("He jizzed on the couch.",) + ("He made a mess on the couch.",) * 3,
+                ("Anal sex.",) + ("A kiss.",) * 3,
+                ("Don't be so anal.",) + ("Don't be so fussy.",) * 3,
+                ("You need to get laid.", None, "You need to find a date.", "You need to find a date."),
+                ("I got laid last night.", None, "I found a date last night.",
+                 "I found a date last night."),
+                ("I banged her.", None, "I slept with her.", "I kissed her."),
+                ("He banged my sister.", None, "He slept with my sister.", "He kissed my sister."),
+                ("He screwed my wife.", None, "He slept with my wife.", "He kissed my wife."),
+                ("Are you screwing my wife?", None, "Are you sleeping with my wife?",
+                 "Are you kissing my wife?"),
+                ("He screwed me out of my money.", None, "He cheated me out of my money.",
+                 "He cheated me out of my money."),
+                ("Screw you.", None, "Forget you.", "Forget you."),
+                ("Screw that.", None, "Forget that.", "Forget that."),
+                ("I got screwed.", None, "I got cheated.", "I got cheated."),
+                ("She got knocked up.", None, "She got pregnant.", "She got pregnant."),
+                ("He knocked her up.", None, "He got her pregnant.", "He got her pregnant."),
+                ("Nice boobs.", None, "Nice shoulders.", "Nice shoulders."),
+                ("Show me your boobs.", None, "Show me your shoulders.", "Show me your shoulders."),
+                ("Look at those knockers.", None, "Look at those shoulders.",
+                 "Look at those shoulders."),
+                ("She flashed her breasts.", None, "She flashed her shoulders.",
+                 "She flashed her shoulders."),
+                ("He pulled out his penis.", "He pulled out his private parts.",
+                 "He pulled out his private parts.", "He pulled out his underwear."),
+                ("He's got balls.", None, "He's got nerve.", "He's got nerve."),
+                ("You've got a lot of balls.", None, "You've got a lot of nerve.",
+                 "You've got a lot of nerve."),
+                ("Kicked him in the balls.", None, "Kicked him where it hurts.",
+                 "Kicked him where it hurts."),
+                ("You're busting my balls.", None, "You're busting my chops.",
+                 "You're busting my chops."),
+                ("He paid for a hooker.", None, "He paid for a party girl.",
+                 "He paid for a party girl."),
+                ("She works as a stripper.", None, "She works as a dancer.", "She works as a dancer."),
+                ("We went to a strip club.", None, "We went to a dance club.",
+                 "We went to a dance club."),
+                ("He watches porn.", None, "He watches bad movies.", "He watches bad movies."),
+                ("I lost my virginity.", None, None, "I had my first kiss."),
+                ("She's a virgin.", None, None, "She's a beginner."),
+                ("He slept with my best friend.", None, None, "He went out with my best friend."),
+                ("I'm sleeping with your boss.", None, None, "I'm going out with your boss."),
+                ("They hooked up at a party.", None, None, "They met up at a party."),
+                ("He's having an affair.", None, None, "He's seeing somebody."),
+                ("Blow me.",) + ("Get lost.",) * 3,
+                ("She gave him head.", "She made love to him.", "She kissed him.", "She kissed him."),
+                ("She gives good head.",) + ("She gives good kisses.",) * 3,
+                ("They had an orgy.",) + ("They had a wild party.",) * 3,
+                ("He's queer.", "He's gay.", "He's gay.", "He's different."),
+                ("Colored people sit in the back.",) + ("Black people sit in the back.",) * 3,
+                ("You dumb wop.",) + ("You dumb fella.",) * 3,
+                ("You guinea thief!",) + ("You thief!",) * 3,
+                ("It was an erotic dance.", None, "It was a romantic dance.", "It was a romantic dance."),
+                ("What a mongoloid voice.",) + ("What a silly voice.",) * 3,
+                ("What are you, a mongoloid?",) + ("What are you, a fool?",) * 3):
+            for tier, want in zip(TIERS, (literal, plain, soft)):
+                self.assertEqual(texts([row(0, said)], [], tier), [want or said], (tier, said))
+
+    def test_the_ordinary_word_is_left_alone(self):
+        for said in ("The balls are in the bag.", "Play ball!", "Bang the drum.", "He banged her head.",
+                     "Bang on the door.", "The screw is loose.", "I need a screwdriver.",
+                     "She slept with the light on.", "Luca sleeps with the fishes.",
+                     "Hook up the trailer.", "Hook it up to the battery.", "Knock it off.",
+                     "I'm a virgin olive oil man.", "The Virgin Mary.", "Suck it up.", "That sucks.",
+                     "He blew the whistle.", "She blew me a kiss.", "They blew him away.",
+                     "I got laid off.", "He laid the bricks.", "A queer feeling.",
+                     "Five thousand guineas.", "Guinea pigs.", "New Guinea.", "He goes nuts.",
+                     "Peanuts and nuts.", "She got ahead.", "Give him a head start.",
+                     "Gave him head of the table.", "The boob tube's on.", "A colored pencil.",
+                     "She wore a colored shirt.", "An Oriental rug.", "Beat off the attackers.",
+                     "Whack off his head.", "Escort him out.", "Black Hawk down.", "A skinny kid.",
+                     "She is the mistress of the house.", "A foreign affair.", "Tennis balls.",
+                     "The rack is full.", "Jugs of water.", "Cut the crap."):
+            for tier in TIERS:
+                self.assertEqual(texts([row(0, said)], [], tier), [said], tier)
+
+    def test_the_act_with_somebody_named_is_the_act(self):
+        """"He's -- my wife": the muted word alone is worded, on a black screen or in its own mute."""
+        for said, word, plain, soft in (
+                ("He's \u2014 my wife.", "fucking", "He's sleeping with my wife.",
+                 "He's kissing my wife."),
+                ("Did you \u2014 my sister?", "fuck", "Did you sleep with my sister?",
+                 "Did you kiss my sister?"),
+                ("We \u2014 all night.", "fucked", "We made love all night.", "We kissed all night."),
+                ("We \u2014 in the elevator.", "fucked", "We made love in the elevator.",
+                 "We kissed in the elevator."),
+                ("They were \u2014 on my desk.", "fucking", "They were making love on my desk.",
+                 "They were kissing on my desk."),
+                ("Did you two \u2014?", "fuck", "Did you two make love?", "Did you two kiss?"),
+                ("She \u2014 like an animal.", "fucks", "She makes love like an animal.",
+                 "She kisses like an animal.")):
+            for tier, want in (("PG-13", plain), ("PG", plain), ("G", soft)):
+                r = dict(row(0, said), muted=[word])
+                self.assertEqual(texts([r], [], tier), [want], tier)
+                self.assertEqual(lineword.sillyword.bare(lineword.slots(r, [], tier)), want)
+        # ... but an insult, a fight and a car are not.
+        for said, word in (("\u2014 your mother.", "Fuck"), ("Don't \u2014 with my wife.", "fuck"),
+                           ("Get your \u2014 brother.", "fucking"), ("We \u2014 up.", "fucked"),
+                           ("They were \u2014 crazy.", "fucking")):
+            r = dict(row(0, said), muted=[word])
+            for tier in TIERS:
+                self.assertNotRegex(texts([r], [], tier)[0], "love|kiss|sleep")
+
+    def test_a_scene_that_goes_black_has_its_own(self):
+        for said, want in (("I'm so wet.", "I'm so happy."), ("I never came.", "I never liked it."),
+                           ("Spank me.", "Tickle me."), ("Talk dirty to me.", "Talk sweet to me."),
+                           ("He slept with my best friend.", "He kissed my best friend."),
+                           ("I slept with him.", "I kissed him."), ("It's hard.", "It's hard."),
+                           ("Suck it up.", "Suck it up.")):
+            self.assertEqual(texts([row(0, said)], SEX, "G"), [want])
+
     def test_the_plain_talk_of_a_couple_is_untouched(self):
         for said in ("Would you like it if I had a pot belly?", "Did you get everything?",
                      "I want you to be with me.", "One more kiss, and I'll get up.",
@@ -223,14 +342,6 @@ class NothingTheStoryNeedsIsDropped(unittest.TestCase):
 class TheWordBehindTheDash(unittest.TestCase):
     """spoken.lines says which word each dash stood for (`muted`), so a dash that only makes a
     sentence stronger closes up, and what a line is about is known."""
-
-    def test_a_word_that_only_strengthens_closes_up(self):
-        """Of a word neither list knows: every word ours mutes has a clean one."""
-        for said, word, want in (
-                ("That's a %s idiot." % D, "bloody", "That's an idiot."),
-                ("Where is my %s watch?" % D, "bloody", "Where is my watch?")):
-            for tier in TIERS:
-                self.assertEqual(texts([told(0, said, word)], FIGHT, tier), [want], (tier, said))
 
     def test_below_g_the_words_are_plain_ones(self):
         for said, muted, want in (

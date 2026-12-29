@@ -21,8 +21,13 @@ import re
 import sillyword
 
 # "... him up", "... my stuff up": the first word of these is not "with".
-_UP = (r"\s+(?:me|you|him|her|it|us|them|everything|everybody|(?:my|your|his|her|their|our|this|that"
-       r"|the)\s+[\w'\u2019-]+)\s+up\b")
+_UP = (r"\s+(?:me|you|him|her|it|us|them|this|that|things|everything|everybody|people|(?:my|your|his"
+       r"|her|their|our|this|that|the)\s+[\w'\u2019-]+)\s+(?:up|over)\b")
+_OUT_OF = r"\s+(?:me|you|him|her|us|them|everybody|people)\s+out of\b"
+_FOLKS = r"\s+(?:my|your|his|her|their)\s+(?:own\s+)?(?:mother|mom|mama|sister|father|dad|family|wife)\b"
+# Somebody called something: "You dumb ...", "Poor ... never saw it coming."
+_POOR = (r"\b(?:poor|dumb|stupid|sick|crazy|lucky|old|little|fat|ugly|silly|worthless|useless|sorry|lazy"
+         r"|rich|miserable|skinny|arrogant|evil|sneaky|cheap|you) $")
 # "(What) are you doing?", "(What) is this place?", "(Why) you rolling your eyes?"
 _ASKS = r"\s*(?:(?:are|is|was|were|do|did|does|you're|you\u2019re)\b|['\u2019]s\b)"
 _NOBODY = r"\s*(?:$|[.!?,;:\u2026\u2014\"\u201d-])"        # nothing follows in its sentence
@@ -50,8 +55,21 @@ def _fuck(before, after):
         return _asks(after)
     if _is(r"\b(?:the|in|what|who|where|how|as) $", before):
         return ("heck",)
-    if _is(r"\b(?:a|flying|one|two) $", before):
+    if _is(r"\bholy $", before):
+        return ("cow",)
+    if re.match(r"\s+(?:buddy|buddies|friend|friends)\b", after, re.I):
+        return ("kissing",)
+    if _is(r"\b(?:good|great|lousy|terrible|decent) $", before) and re.match(_NOBODY, after):
+        return ("kisser",)
+    if _is(r"\b(?:just|only|quick|pity|mercy)(?: a)?(?: quick| pity| mercy)? $", before) \
+            and re.match(_NOBODY, after):
+        return ("fling",)
+    if _is(r"\b(?:a|flying|one|two|single|solitary) $", before):
         return ("hoot",)
+    if re.match(r"\s+knows\b", after, re.I):
+        return ("who",)
+    if _is(r"\bgo $", before) and re.match(_FOLKS, after, re.I):
+        return ("bother",)
     if re.match(r"[\s-]+(?:up|with|around|about)\b", after, re.I):
         return ("mess",)
     if re.match(_UP, after, re.I):
@@ -69,15 +87,29 @@ def _fuck(before, after):
         return ("forget",) if _starts(before) and not asked else ("mess with",)
     if _starts(before) and re.match(_NOBODY, after):
         return ("shoot",)
-    if re.match(_NOBODY, after):
+    if re.match(_NOBODY, after) or _is(_POOR, before):
         return ("fool",)                # "You dumb ...!"
     if re.match(r"\s+(?!(?:man|dude|baby|buddy|sir|guys)\b)\w", after, re.I) and _starts(before):
         return ("forget",)              # "... pride!"
     return ("shoot",) if _starts(before) else ("mess",)
 
 
+def _fucks(before, after):
+    if re.match(r"\s+(?:up|with|around|about)\b", after, re.I) or re.match(_UP, after, re.I):
+        return ("messes",)
+    return ("messes with",) if re.match(_WHO, after, re.I) else ("hoots",)
+
+
 def _fucked(before, after):
-    if re.match(r"[\s-]+(?:up|with|around|about)\b", after, re.I):
+    if _is(r"^\W*(?:oh,? |just |go )?get $", before) and re.match(_NOBODY, after):
+        return ("stuffed",)
+    if re.match(_OUT_OF, after, re.I):
+        return ("cheated",)
+    if _is(r"\bwants? to get $", before):
+        return ("kissed",)
+    if _is(r"\b(?:get|gets|got|getting) $", before) and not re.match(r"\s+(?:up|over|with)\b", after, re.I):
+        return ("burned",)
+    if re.match(r"[\s-]+(?:up|with|around|about|over)\b", after, re.I):
         return ("messed",)
     if re.match(_UP, after, re.I):
         return ("messed",)
@@ -93,6 +125,8 @@ def _fucking(before, after):
     if re.match(r"\s+(?:with|around|about)\b", after, re.I) or re.match(_UP, after, re.I) \
             or (re.match(r"\s+up\b", after, re.I) and not _is(r"\b(?:the|a|this|that|no) $", before)):
         return ("messing",)
+    if re.match(_OUT_OF, after, re.I):
+        return ("cheating",)
     if re.match(r"\s+freak", after, re.I):
         return ("flat-out",)
     if re.match(r"\s+(?:me|you|him|us|them)\b", after, re.I) \
@@ -102,6 +136,38 @@ def _fucking(before, after):
 
 
 def _shit(before, after):
+    if re.match(r"\s+(?:me|you|him|her|us|them)\b", after, re.I) \
+            and (_is(r"\b(?:i|you|don't|don\u2019t|not|to|would|wouldn't) $", before)):
+        return ("kid",)
+    if re.match(r"\s+(?:my|your|his|her|their|our|him|them)(?:\s+\w+)?\s*(?:pants|trousers|shorts"
+                r"|bed|sel(?:f|ves))\b", after, re.I):
+        return ("wet",)
+    if _is(r"\b(?:to|gotta|gonna|wanna) $", before) and re.match(_NOBODY, after):
+        return ("go",)
+    if _is(r"\b(?:i|he|she|we|they|who|somebody|someone|dog|cat|bird|horse|pigeon|baby|kid) $", before) \
+            and re.match(r"\s+(?:on|in|all over)\b", after, re.I):
+        return ("went",)
+    if re.match(r"\s+happen(?:s|ed)?\b", after, re.I):
+        return ("stuff",)
+    if re.match(r"\s+creek\b", after, re.I):
+        return ("salt",)
+    if re.match(r"\s+out of luck\b", after, re.I):
+        return ("plumb",)
+    if _is(r"\btalk(?:s|ed|ing|in['\u2019]?)? $", before):
+        return ("trash",)
+    if _is(r"\b(?:load|loads|crock) of $", before):
+        return ("baloney",)
+    if _is(r"\b(?:worth|matter|matters) a $", before):
+        return ("hoot",)
+    if _is(r"(?:\b(?:you|he|she|i|we|they) (?:are|is|am|was|were)|\b(?:you|we|they)['\u2019]re|\bi['\u2019]m"
+           r"|\bs?he['\u2019]s) the $", before) and re.match(_NOBODY, after):
+        return ("best",)
+    if re.match(_NOBODY, after) and _is(
+            r"\b(?:you|he's a|he\u2019s a|she's a|that|an?|the) (?:\w+ )?(?:little|lying|miserable|ungrateful"
+            r"|arrogant|sneaky|smug|sorry|lazy|selfish|dumb|crazy|rotten) $|\byou $", before):
+        return ("punk",)
+    if re.match(r"\s+of an? \w", after, re.I) and _is(r"\b(?:an?|this|that) (?:\w+ )?$", before):
+        return ("junk",)
     if _is(r"\b(?!(?:get|gets|got|take|takes|took|move|carry|throw)\b)\w+ the (?:living |holy )?$", before) \
             and re.match(r"\s+out(?:ta| of)\b", after, re.I):
         return ("stuffing",)
@@ -154,7 +220,11 @@ def _god(before, after):
         return ("Pete",)
     if sillyword.in_earnest(before, after):
         return ("the Lord",)
-    if _is(r"\b(?:thank|thanks to|honest to|swear to|good) $", before) \
+    if sillyword.prays(before, after):
+        return ("Lord",)
+    if _is(r"\bgood $", before):
+        return ("grief",)
+    if _is(r"\b(?:thank|thanks to|honest to|swear to) $", before) \
             or re.match(r"\s+(?:knows|only knows)\b", after, re.I):
         return ("goodness",)
     if re.match(r"\s+(?:forbid|help|willing)\b", after, re.I):
@@ -202,19 +272,21 @@ def _bastard(before, after):
 
 
 def _dick(insult, part):
+    body = sillyword._dick(insult, part, ("eggs",), ("rude",))
+
     def choose(before, after):
         if re.match(r"\s+around\b", after, re.I):
             return ("mess",)
         if _is(r"\b(?:know|knows|mean|means|do|does|did) $", before) and re.match(_NOBODY, after):
             return ("squat",)
-        return part if sillyword._OF_SOMEBODY.search(before) else insult
+        return body(before, after)
     return choose
 
 
 def _cock(before, after):
     if re.match(r"\s+(?:the|your|that|his|my) (?:gun|pistol|hammer|rifle)\b", after, re.I):
         return ("load",)
-    return ("thumb",) if sillyword._OF_SOMEBODY.search(before) else ("jerk",)
+    return _dick(("jerk",), ("thumb",))(before, after)
 
 
 def _pissed(before, after):
@@ -229,10 +301,6 @@ def _sex(before, after):
     return ("romance",)
 
 
-def _batshit(before, after):
-    return ("totally",) if re.match(r"\s+(?:crazy|insane|nuts|mad)\b", after, re.I) else ("bananas",)
-
-
 def _hell(before, after):
     return ("blazes",) if _is(r"\b(?:to|in|from) $", before) and re.match(_NOBODY, after) else ("heck",)
 
@@ -241,7 +309,10 @@ def _hell(before, after):
 PHRASES = {
     "jesus h christ": ("jeez Louise",),
     "jesus fucking christ": ("jeez Louise",),
-    "jesus christ": ("jeez Louise",),
+    "jesus christ": sillyword._christ(("jeez Louise",)),
+    "jesus fuck": ("jeez Louise",),
+    "blow job": ("kiss",), "blow jobs": ("kisses",),
+    "hand job": ("kiss",), "hand jobs": ("kisses",),
     "for christ's sake": ("for Pete's sake",),
     "for god's sake": ("for Pete's sake",),
     "for fuck's sake": ("for Pete's sake",),
@@ -261,10 +332,10 @@ PHRASES = {
     "took a piss": ("took a leak",),
 }
 WORDS = {
-    "fuck": _fuck, "fucks": _fuck, "fuck's": ("heck's",), "fucked": _fucked,
+    "fuck": _fuck, "fucks": _fucks, "fuck's": ("heck's",), "fucked": _fucked,
     "fucking": _fucking,
     "fuckin": lambda b, a: tuple(w.replace("ing", "in'") for w in _fucking(b, a)),
-    "fucker": ("sucker",), "fuckers": ("suckers",),
+    "fucker": lambda b, a: ("hubbard",) if _is(r"\bmother $", b) else ("sucker",), "fuckers": ("suckers",),
     "fuckhead": ("knucklehead",), "fuckheads": ("knuckleheads",), "fuckface": ("fathead",),
     "fuckwit": ("nitwit",), "fuckup": ("foul-up",), "fuckups": ("foul-ups",),
     "clusterfuck": ("train wreck",), "mindfuck": ("mind game",),
@@ -277,16 +348,17 @@ WORDS = {
     "shitting": _shitting,
     "shittin": lambda b, a: tuple(w.replace("ing", "in'") for w in _shitting(b, a)),
     "shithead": ("knucklehead",), "shitheads": ("knuckleheads",), "shitless": ("silly",),
-    "dipshit": ("dimwit",), "dipshits": ("dimwits",), "bullshit": ("baloney",),
+    "dipshit": ("dimwit",), "dipshits": ("dimwits",),
+    "bullshit": sillyword._bullshit(("baloney",), ("kid",)),
     "bullshitting": ("kidding",), "bullshittin": ("kiddin'",), "bullshitter": ("big talker",),
-    "horseshit": ("hogwash",), "chickenshit": ("chicken",), "batshit": _batshit,
+    "horseshit": ("hogwash",), "chickenshit": ("chicken",), "batshit": sillyword._batshit,
     "apeshit": ("bananas",), "shithole": ("dump",), "shitholes": ("dumps",),
     "shitload": ("boatload",), "shitface": ("fathead",), "shitfaced": ("sloshed",),
     "shite": ("rubbish",),
     "goddamn": ("darn",), "goddamned": ("darned",), "goddam": ("darn",),
     "goddamnit": ("darn it",), "goddammit": ("darn it",), "goddamit": ("darn it",),
     "god": _god, "god's": ("goodness'",), "gods": ("heavens",),
-    "jesus": ("jeez",), "christ": ("cripes",), "christ's": ("Pete's",),
+    "jesus": sillyword._christ(("jeez",)), "christ": ("cripes",), "christ's": ("Pete's",),
     "damn": ("darn",), "damned": ("darned",), "damning": ("damaging",), "damnin": ("darnin'",),
     "dammit": ("darn it",), "damnit": ("darn it",),
     "hell": _hell,
@@ -312,7 +384,7 @@ WORDS = {
     "dickwads": ("dimwits",), "dickless": ("gutless",), "dickish": ("rude",),
     "cock": _cock, "cocks": _dick(("jerks",), ("thumbs",)), "cocksucker": ("creep",),
     "cocksuckers": ("creeps",), "cocksucking": ("crooked",), "cocksuckin": ("crooked",),
-    "tits": ("looks",), "titties": ("looks",), "titty": ("dance",),
+    "tits": sillyword._tits(("shoulders",)), "titties": ("shoulders",), "titty": ("dance",),
     "blowjob": ("kiss",), "blowjobs": ("kisses",), "handjob": ("kiss",), "handjobs": ("kisses",),
     "twat": ("twit",), "twats": ("twits",), "wanker": ("twerp",), "wankers": ("twerps",),
     "wanking": ("slacking",), "wankin": ("slackin'",),
