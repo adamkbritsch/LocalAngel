@@ -174,7 +174,7 @@ class SummaryTests(unittest.TestCase):
         under two leaves (60 and 81) that also carry damn and God, nothing before the scan
         says which word a tag is, and a switch that is on mutes everything under it. So the
         one switch starts on wherever the level mutes ANY of its words: the cautious side,
-        and what the level menu's text says (macapp/TierGuide.swift). It is the only switch
+        and what the page says of each level (web/words.js LEVEL_SAYS). It is the only switch
         whose words the level table ranks differently; this test fails when another appears."""
         would = plan.vidalign._would_mute
         mixed = {}

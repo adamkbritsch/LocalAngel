@@ -1,0 +1,149 @@
+"""Who may open the web page, and what is handed out (webfront.py)."""
+
+import gzip
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+
+import webfront
+
+ME = {"login": "me@example.com", "name": "box.tail1.ts.net"}
+RELAY = {"Host": "box.tail1.ts.net", "X-Forwarded-For": "100.1.2.3", "X-Forwarded-Host": "box.tail1.ts.net"}
+
+
+class WhoTests(unittest.TestCase):
+    def test_a_relayed_request_is_never_this_machine(self):
+        """tailscale serve hands every request over from 127.0.0.1."""
+        self.assertTrue(webfront.here("127.0.0.1", {"Host": "127.0.0.1:8766"}))
+        self.assertTrue(webfront.here("::1", {"Host": "[::1]:8766"}))
+        self.assertTrue(webfront.here("127.0.0.1", {}))
+        self.assertFalse(webfront.here("127.0.0.1", RELAY))
+        for h in webfront.RELAY_HEADERS:
+            self.assertFalse(webfront.here("127.0.0.1", {"Host": "localhost:8766", h: "x"}), h)
+        self.assertFalse(webfront.here("100.1.2.3", {"Host": "127.0.0.1:8766"}))
+
+    def test_a_name_somebody_pointed_at_this_machine_is_not_this_machine(self):
+        self.assertFalse(webfront.here("127.0.0.1", {"Host": "evil.example:8766"}))
+
+    def test_only_the_owner_comes_in_through_the_relay(self):
+        def came(login, ip="127.0.0.1", me=ME, **more):
+            return webfront.as_owner(ip, dict(RELAY, **dict(more, **{"Tailscale-User-Login": login})), me)
+        self.assertTrue(came("Me@Example.com"))
+        self.assertTrue(came("me@example.com", Host="Box.tail1.ts.net:443"))
+        self.assertFalse(came("you@example.com"))
+        self.assertFalse(came(""))                      # a tagged device has no login
+        self.assertFalse(webfront.as_owner("127.0.0.1", RELAY, ME))
+        self.assertFalse(came("me@example.com", me=None))
+        self.assertFalse(came("", me={"login": "", "name": ""}))
+
+    def test_a_login_somebody_wrote_himself_is_worth_nothing(self):
+        said = dict(RELAY, **{"Tailscale-User-Login": "me@example.com"})
+        for ip in ("192.168.1.9", "100.1.2.3", ""):
+            self.assertFalse(webfront.as_owner(ip, said, ME), ip)
+        self.assertFalse(webfront.as_owner("127.0.0.1", dict(said, Host="evil.example:8766"), ME))
+
+    def test_another_sites_page_is_refused(self):
+        mine = dict(RELAY, Origin="https://box.tail1.ts.net")
+        self.assertTrue(webfront.same_site(mine))
+        self.assertTrue(webfront.same_site(dict(mine, **{"Sec-Fetch-Site": "same-origin"})))
+        self.assertTrue(webfront.same_site({"Host": "127.0.0.1:8766"}))     # a program
+        self.assertTrue(webfront.same_site({"Host": "x", "Sec-Fetch-Site": "none"}))     # typed in
+        self.assertFalse(webfront.same_site(dict(RELAY, Origin="https://evil.example")))
+        self.assertFalse(webfront.same_site(dict(RELAY, Origin="null")))
+        self.assertFalse(webfront.same_site(dict(RELAY, **{"Sec-Fetch-Site": "cross-site"})))
+        self.assertFalse(webfront.same_site(dict(RELAY, **{"Sec-Fetch-Site": "same-site"})))
+        # Same name, another port, is another site.
+        self.assertFalse(webfront.same_site({"Host": "localhost:8766", "Origin": "http://localhost:3000"}))
+
+
+class OwnerTests(unittest.TestCase):
+    def setUp(self):
+        mock.patch.dict(webfront._OWNER, {"at": 0.0, "me": None}).start()
+        mock.patch.object(webfront.shutil, "which", return_value="/usr/bin/tailscale").start()
+        self.addCleanup(mock.patch.stopall)
+        self.asked = 0
+
+    def _says(self, status, code=0):
+        def run(argv, **_kw):
+            self.asked += 1
+            self.assertEqual(argv[1:3], ["status", "--json"])
+            return mock.Mock(returncode=code, stdout=json.dumps(status).encode())
+        return run
+
+    STATUS = {"Self": {"UserID": 7, "DNSName": "box.tail1.ts.net."}, "User": {"7": {"LoginName": ME["login"]}}}
+
+    def test_it_is_the_login_the_machine_belongs_to_and_is_kept(self):
+        run = self._says(self.STATUS)
+        self.assertEqual(webfront.owner(run=run, now=lambda: 1000.0), ME)
+        self.assertEqual(webfront.owner(run=run, now=lambda: 1500.0), ME)
+        self.assertEqual(self.asked, 1)
+        webfront.owner(run=run, now=lambda: 1700.0)
+        self.assertEqual(self.asked, 2)
+
+    def test_a_tagged_machine_has_no_owner(self):
+        tagged = dict(self.STATUS, Self=dict(self.STATUS["Self"], Tags=["tag:x"]))
+        self.assertIsNone(webfront.who_is(tagged))
+        self.assertIsNone(webfront.who_is({}))
+
+    def test_no_answer_lets_nobody_in_and_is_asked_again_soon(self):
+        self.assertIsNone(webfront.owner(run=self._says({}, code=1), now=lambda: 1000.0))
+        self.assertEqual(webfront.owner(run=self._says(self.STATUS), now=lambda: 1016.0), ME)
+        webfront._OWNER["at"] = 0.0
+        self.assertIsNone(webfront.owner(run=mock.Mock(side_effect=OSError("gone")), now=lambda: 2000.0))
+
+    def test_a_machine_without_tailscale_has_no_owner(self):
+        webfront.shutil.which.return_value = None
+        self.assertIsNone(webfront.owner(run=self._says(self.STATUS), now=lambda: 1000.0))
+        self.assertEqual(self.asked, 0)
+
+
+class FileTests(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+        os.mkdir(os.path.join(self.d, "web"))
+        for name, text in (("web/index.html", "page"), ("web/app.js", "code"), ("secret.html", "no"),
+                           ("web/notes.txt", "no"), ("web/.hidden.html", "no")):
+            with open(os.path.join(self.d, name), "w") as f:
+                f.write(text)
+        self.root = os.path.join(self.d, "web")
+
+    def test_the_page_and_its_files(self):
+        self.assertEqual(webfront.page_file("/", self.root)[:2], (b"page", "text/html; charset=utf-8"))
+        self.assertEqual(webfront.page_file("/app.js?v=2", self.root)[:2], (b"code", "text/javascript; charset=utf-8"))
+        self.assertEqual(webfront.page_file("/", self.root)[2], webfront.page_file("/index.html", self.root)[2])
+
+    def test_nothing_else(self):
+        for p in ("/../secret.html", "/%2e%2e/secret.html", "//secret.html/..", "/web/index.html", "/notes.txt",
+                  "/.hidden.html", "/gone.js", "/..\\secret.html"):
+            self.assertIsNone(webfront.page_file(p, self.root), p)
+
+    def test_the_version_changes_with_any_file(self):
+        was = webfront.version(self.root)
+        self.assertEqual(webfront.version(self.root), was)
+        with open(os.path.join(self.root, "app.js"), "a") as f:
+            f.write("!")
+        self.assertNotEqual(webfront.version(self.root), was)
+
+    def test_squeezed_only_when_it_is_asked_for_and_worth_it(self):
+        big = b"title " * 2000
+        self.assertEqual(gzip.decompress(webfront.squeezed(big, "br, gzip")), big)
+        self.assertIsNone(webfront.squeezed(big, None))
+        self.assertIsNone(webfront.squeezed(b"small", "gzip"))
+
+    def test_the_real_page_asks_nobody_else_for_anything(self):
+        """No script, style or font from another address: the page works on the tailnet alone, and
+        the policy it is sent with would block it silently."""
+        for name in os.listdir(webfront.WEB):
+            if name.endswith((".html", ".css", ".js")):
+                with open(os.path.join(webfront.WEB, name), encoding="utf-8") as f:
+                    text = f.read()
+                for bad in ("http://", "@import", "<style", " style=\"", "onclick="):
+                    self.assertNotIn(bad, text.replace("http://www.w3.org/", ""), name)
+
+
+if __name__ == "__main__":
+    unittest.main()

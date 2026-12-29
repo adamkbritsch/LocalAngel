@@ -1,0 +1,105 @@
+// How times, sizes and names read, and what a film is doing in one line. No drawing here.
+
+export const plural = (n, one, many) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many || one + "s"}`;
+const two = (n) => String(n).padStart(2, "0");
+
+/// How long something takes: 48s, 6m 05s, 1h 12m.
+export function duration(s) {
+  const t = Math.max(0, Math.round(s || 0));
+  if (t < 60) return `${t}s`;
+  if (t < 3600) return `${Math.floor(t / 60)}m ${two(t % 60)}s`;
+  return `${Math.floor(t / 3600)}h ${two(Math.floor(t / 60) % 60)}m`;
+}
+
+/// A place in a film, as a player shows it.
+export function clock(s) {
+  const t = Math.max(0, Math.round(s || 0));
+  return t >= 3600 ? `${Math.floor(t / 3600)}:${two(Math.floor(t / 60) % 60)}:${two(t % 60)}` : `${Math.floor(t / 60)}:${two(t % 60)}`;
+}
+
+/// A film's length as a title page gives it: 1 hr 40 min.
+export function runtime(s) {
+  const m = Math.max(1, Math.round(s / 60));
+  if (m < 60) return `${m} min`;
+  return m % 60 ? `${Math.floor(m / 60)} hr ${m % 60} min` : `${m / 60} hr`;
+}
+
+export function size(b) {
+  if (!(b > 0)) return "";
+  return b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`;
+}
+
+/// How far a step is, in its own unit.
+export function amount(done, total, unit) {
+  if (unit === "bytes") {
+    return total >= 1e9 ? `${(done / 1e9).toFixed(1)} of ${(total / 1e9).toFixed(1)} GB` : `${Math.round(done / 1e6)} of ${Math.round(total / 1e6)} MB`;
+  }
+  const n = (x) => Math.floor(x).toLocaleString("en-US");
+  return `${n(done)} of ${n(total)}${unit ? " " + unit : ""}`;
+}
+
+export const timeOfDay = (epoch) => (epoch ? new Date(epoch * 1000).toLocaleTimeString("en-GB") : "");
+
+/// The engine's reasons are written to follow a colon; on the page they stand alone.
+export function sentence(s) {
+  if (!s) return "";
+  return s[0].toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? "" : ".");
+}
+
+// ---- films ----
+
+export const filmKey = (f) => f.remote_path || f.fingerprint || f.source_name || "";
+
+/// The film's name without its file's particulars.
+export function shortTitle(f) {
+  let t = f.title || f.source_name || "unknown";
+  const b = t.indexOf(" [");
+  if (b > 0) t = t.slice(0, b);
+  return t.replace(/\.[A-Za-z0-9]{1,4}$/, "").replace(/ *\{edition-([^}]*)\}/, ", $1");
+}
+
+/// checking: VidAngel is being asked. unavailable: it has no filters for the title. ready: Start is
+/// the next thing. queued: started, in line. The rest say themselves.
+export function phaseOf(f, current, armed) {
+  const p = f.pipeline;
+  if (f.state === "failed" || (p && p.error && !current)) return "failed";
+  if (current) return p && p.waiting ? "waiting" : "working";
+  if (f.state === "done") return "done";
+  if (!f.plan) {
+    if (f.decide === "checking") return "checking";
+    if (f.unavailable === true || f.decide === "none") return "unavailable";
+    return "ready";
+  }
+  return armed ? "queued" : "ready";
+}
+
+export const GLYPH = { waiting: "wait", failed: "fault", checking: "search", unavailable: "none", ready: "ready", queued: "line", done: "done" };
+
+/// {said, detail}: what went wrong in plain words, and the engine's own reading under it. A refused
+/// edition's reading is four lines of numbers; the one thing that matters comes first.
+export function failure(message) {
+  const m = (message || "").replaceAll("Activate to try again.", "").trim();
+  if (!m) return { said: "It failed.", detail: null };
+  const lead = "output rejected:";
+  if (!m.startsWith(lead)) return { said: sentence(m), detail: null };
+  return { said: "The edition was made, but it did not pass its checks and was not uploaded.", detail: m.slice(lead.length).trim() || null };
+}
+
+/// {said, file} of a finished film, from the engine's own note. The level is read off the file: the
+/// row's can have been moved since, for another edition.
+export function made(detail) {
+  const said = "The filtered edition is written.";
+  if (!(detail || "").startsWith("rendered ")) return { said, file: null };
+  const file = detail.slice(9).trim();
+  const level = ["PG-13", "PG", "G"].find((l) => file.includes(`{edition-Filtered ${l}}`) || file.includes(`{edition-Filtered ${l} `) || file.includes(`{edition-Filtered ${l},`));
+  return { said: level ? `The ${level} edition is written.` : said, file: file || null };
+}
+
+/// What each level starts the switches at. Read off engine/lexicon.TIERS and
+/// plan.SCENES_OFF_BY_DEFAULT / ROWS_OFF_BY_DEFAULT: move one and move the other.
+export const LEVELS = ["G", "PG", "PG-13"];
+export const LEVEL_SAYS = {
+  "G": "Everything VidAngel marks. Every listed word but “crap” is muted, and every marked scene is a black screen, kisses included.",
+  "PG": "Mutes slurs, God, Jesus, goddamn and damn (one switch in VidAngel’s list), sexual words, bitch, shit and stronger; hell, ass and piss stay. Every marked scene is a black screen except kissing.",
+  "PG-13": "Mutes slurs, Jesus, Christ, fuck, the strong sexual words, and goddamn with God and damn (one switch in VidAngel’s list); shit, bitch, ass, piss and hell stay. Graphic violence, nudity, sex, drug use and medical scenes are black screens; non-graphic violence, immodesty and kissing stay.",
+};

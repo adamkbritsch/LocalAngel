@@ -16,13 +16,6 @@ def work(title, year=None, slug=None, kind="movie", tags=9, wid=1, **kw):
                  "poster_url": "https://p/x.jpg", "runtime": 6000}, **kw)
 
 
-def tile(title, **kw):
-    """A title as the browse rows have it: other field names, and no year."""
-    w = work(title, **kw)
-    return {"id": w["id"], "slug": w["slug"], "type": w["type"], "item_type": w["type"], "name": title,
-            "rating": "R", "poster": "https://p/x.jpg", "tag_count": w["tag_count"], "offers": []}
-
-
 def shelf(*movies, **kw):
     lib = {"at": 1000.0, "movies": [], "shows": [], "error": None}
     lib["movies"] = [catalog.entry("/Media/Movies/" + m) for m in movies]
@@ -31,11 +24,11 @@ def shelf(*movies, **kw):
 
 
 class TidyTests(unittest.TestCase):
-    def test_both_shapes_come_out_the_same(self):
-        a, b = catalog.tidy(work("Drive", 2011)), catalog.tidy(tile("Drive"))
-        for k in ("id", "slug", "type", "title", "rating", "poster", "tags"):
-            self.assertEqual(a[k], b[k], k)
-        self.assertEqual((a["year"], b["year"]), (2011, None))
+    def test_a_list_and_a_record_come_out_the_same(self):
+        a, b = work("Drive", 2011), work("Drive", 2011, rating="R")
+        del b["mpaa_rating"]
+        self.assertEqual(catalog.tidy(a), catalog.tidy(b))
+        self.assertEqual((catalog.tidy(a)["year"], catalog.tidy(a)["rating"]), (2011, "R"))
 
     def test_a_movie_nobody_has_marked_cannot_be_processed_and_a_show_says_so_per_episode(self):
         rows = [work("A", tags=0), work("B", tags=3), work("C", kind="show", tags=0), {"id": 3}, "junk",
@@ -88,13 +81,21 @@ class MarkTests(unittest.TestCase):
 
     def test_a_title_without_a_year_that_might_be_here_is_not_guessed(self):
         lib = shelf("The Grinch (2018)")
-        self.assertEqual(self.mark(tile("The Grinch"), lib), (None, None))
-        self.assertEqual(self.mark(tile("Heat"), lib), ("away", None), "no film of that name at any year")
+        self.assertEqual(self.mark(work("The Grinch"), lib), (None, None))
+        self.assertEqual(self.mark(work("Heat"), lib), ("away", None), "no film of that name at any year")
+
+
+OFFERS = {"orders_by": {"options": [{"value": "-popularity", "title": "Popular", "default": True}, {"value": "title", "title": "A-Z"},
+                                    {"value": "-title", "title": "Z-A"}, {"value": "shuffle", "title": "Shuffle"}]},
+          "types": {"options": [{"title": "All", "default": True}, {"title": "Movies", "value": "movie"}]},
+          "maturity_ratings": {"options": [{"ids": [9], "title": "PG/TV-PG"}, {"ids": [17, 18], "title": "R/TV-MA"}]},
+          "categories": {"options": [{"slug": "crime", "title": "Crime", "is_genre": True}, {"slug": "drama", "title": "Drama", "is_genre": True},
+                                     {"slug": "angel-picks", "title": "Our Picks", "is_genre": False}]}}
 
 
 class _Fake(unittest.TestCase):
     def setUp(self):
-        self.asked, self.answers = [], {}
+        self.asked, self.answers = [], {"work-parameters": OFFERS}
         cache = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, cache, True)
         self._cache, catalog.vidangel.DEFAULT_CACHE = catalog.vidangel.DEFAULT_CACHE, cache
@@ -115,34 +116,75 @@ class _Fake(unittest.TestCase):
 class PagesTests(_Fake):
     LIB = shelf("The Grinch (2018)", "Drive (2011)")
 
-    def test_the_rows_carry_marks_and_ask_the_year_only_where_it_matters(self):
-        self.answers["categories-v2/"] = [
-            {"name": "New", "slug": "new", "works": [tile("The Grinch", slug="grinch-1"), tile("Heat")]},
-            {"name": "Empty", "slug": "e", "works": [tile("X", tags=0)]}]
-        self.answers["movies/?slug=grinch-1"] = {"results": [work("The Grinch", 2000)]}
+    def test_browse_is_a_row_for_each_genre_the_api_offers(self):
+        """Adam, 2026-12-28: "get rid of any banners or things that are 'current' to vidangel, and make
+        the contents of it linked to what's able to be retrieved via the api"."""
+        self.answers["genre=crime"] = {"results": [work("The Grinch", 2000), work("Drive", 2011), work("X", tags=0)]}
+        self.answers["genre=drama"] = {"results": [work("Y", tags=0)]}
         page = catalog.home("movie", self.LIB, [])
         self.assertTrue(page["ok"], page)
-        self.assertEqual([r["name"] for r in page["rows"]], ["New"], "a row with nothing to process is not a row")
-        self.assertEqual([(w["title"], w["year"], w["status"]) for w in page["rows"][0]["works"]],
-                         [("The Grinch", 2000, "away"), ("Heat", None, "away")])
-        self.assertEqual(len([u for u in self.asked if "slug=" in u]), 1)
-        self.assertIn("media_type=movies", self.asked[0])
+        self.assertEqual([(r["name"], r["slug"]) for r in page["rows"]], [("Crime", "crime")],
+                         "a genre with nothing to process is no row, and a picked shelf is no genre")
+        self.assertEqual([(w["title"], w["status"]) for w in page["rows"][0]["works"]],
+                         [("The Grinch", "away"), ("Drive", "here")])
+        self.assertTrue(all("type=movie" in u for u in self.asked if "works/" in u))
+        self.assertFalse([u for u in self.asked if "categories-v2" in u or "hero" in u], "VidAngel's own front page is not asked for")
+
+    def test_a_genre_that_did_not_come_is_said(self):
+        self.answers["genre=crime"] = {"results": [work("Drive", 2011)]}
+        page = catalog.home(None, self.LIB, [])
+        self.assertEqual((page["ok"], len(page["rows"]), page["missing"]), (True, 1, 1))
+
+    def test_what_a_list_can_be_narrowed_by_is_the_apis_to_say(self):
+        o = catalog.offered()
+        self.assertEqual(o["genres"], [{"name": "Crime", "value": "crime"}, {"name": "Drama", "value": "drama"}])
+        self.assertEqual(o["ratings"], [{"name": "PG/TV-PG", "value": "9"}, {"name": "R/TV-MA", "value": "17,18"}])
+        self.assertEqual(o["kinds"], [{"name": "All", "value": None}, {"name": "Movies", "value": "movie"}])
+        self.assertEqual([x["value"] for x in o["orders"]], ["-popularity", "title", "-title"],
+                         "a shuffled list has no second page: it is dealt again")
 
     def test_a_list_is_asked_for_the_way_vidangels_page_asks(self):
-        self.answers["works/"] = {"results": [work("Drive", 2011)] * 100}
-        page = catalog.titles(self.LIB, [], kind="movie", genre="crime", order="title", ratings=["PG", "G"], offset=100)
-        for part in ("type=movie", "genre=crime", "order_by=title", "maturities=8%2C9", "offset=100", "limit=100"):
-            self.assertIn(part, self.asked[0])
+        self.answers["works/"] = {"results": [work("Drive", 2011)] * 101}
+        page = catalog.titles(self.LIB, [], kind="movie", genre="crime", order="title", ratings="9,17", offset=100)
+        asked = self.asked[-1]
+        for part in ("type=movie", "genre=crime", "order_by=title", "maturities=9%2C17", "offset=100"):
+            self.assertIn(part, asked)
         self.assertEqual((page["more"], page["next"]), (True, 200))
         self.assertEqual(page["works"][0]["status"], "here")
+        self.assertEqual(page["offers"], catalog.offered())
 
     def test_what_nobody_offers_is_not_passed_on(self):
         self.answers["works/"] = {"results": []}
-        page = catalog.titles(self.LIB, [], kind="x&y=1", genre="../etc", order="drop table", ratings=["Q"], offset="z")
-        self.assertTrue(page["ok"])
-        for bad in ("x&y", "..", "drop", "maturities", "Q"):
-            self.assertNotIn(bad, self.asked[0])
-        self.assertIn("offset=0", self.asked[0])
+        catalog.titles(self.LIB, [], kind="junk", genre="../x", order="; drop", ratings="8,x", offset="-5")
+        asked = self.asked[-1]
+        for part in ("type=", "genre=", "maturities="):
+            self.assertNotIn(part, asked)
+        self.assertIn("order_by=-popularity", asked)
+        self.assertIn("offset=0", asked)
+
+    def test_a_poster_carries_no_stamp_of_what_is_new(self):
+        for stamp in ("new-episodes", "new-season", "new-show", "new-platform"):
+            t = catalog.tidy(work("Silo", 2023, kind="show", poster_url="https://p/posters/show-1_ab.%s.jpg" % stamp))
+            self.assertEqual(t["poster"], "https://p/posters/show-1_ab.jpg")
+        self.assertEqual(catalog.tidy(work("A", poster_url="https://p/a.poster.jpg"))["poster"], "https://p/a.poster.jpg")
+
+    def test_titles_by_number_keep_their_order_and_say_which_have_no_filters(self):
+        """The watchlist is numbers: the app reads them with his own sign-in, the engine names them."""
+        self.answers["works/2/"] = work("Drive", 2011, wid=2)
+        self.answers["works/1/"] = work("Heat", 1995, wid=1)
+        self.answers["works/4/"] = work("Lion", 2016, wid=4, tags=0)
+        page = catalog.these("2,1,4,9,x,2", self.LIB, [])
+        self.assertEqual([(w["title"], w["status"]) for w in page["works"]], [("Drive", "here"), ("Heat", "away"), ("Lion", "unmarked")])
+        self.assertEqual(page["missing"], 1, "number 9 was not answered for")
+        self.assertFalse(catalog.these("9", self.LIB, [])["ok"])
+        self.assertEqual(catalog.these("", self.LIB, [])["works"], [])
+
+    def test_more_like_this(self):
+        self.answers["recommends/public/7/"] = {"results": [{"id": 2, "poster_url": "https://p/x.jpg"}, {"id": 4}, {"id": 9}]}
+        self.answers["works/2/"] = work("Drive", 2011, wid=2)
+        self.answers["works/4/"] = work("Lion", 2016, wid=4, tags=0)
+        self.assertEqual([w["title"] for w in catalog.related("7", self.LIB, [])["works"]], ["Drive"])
+        self.assertFalse(catalog.related("../7", self.LIB, [])["ok"])
 
     def test_a_search_adds_the_titles_vidangels_own_index_leaves_out(self):
         """Drive (2011) is in the site map and not in the search index."""
@@ -168,34 +210,74 @@ class PagesTests(_Fake):
         got = [w["slug"] for w in catalog.search("saw", self.LIB, [], slugs=lambda: many)["works"]]
         self.assertEqual(got[:2], ["saw-12345", "saw-ii-99999"])
 
-    def test_the_films_no_service_streams_are_gathered_and_listed(self):
+    def gathered(self):
+        """Drive, The Walk and The Grinch are in none of VidAngel's lists; Lion has no filters."""
+        for slug, w in (("drive-6bfce", work("Drive", 2011, slug="drive-6bfce", mpaa_rating=None, rating="R", genres=["Crime", "Drama"])),
+                        ("the-walk-838bc", work("The Walk", 2015, slug="the-walk-838bc", mpaa_rating="PG", genres=["Drama"])),
+                        ("the-grinch-1", work("The Grinch", 2000, slug="the-grinch-1", mpaa_rating="PG", genres=["Comedy"])),
+                        ("lion-5282d", work("Lion", 2016, slug="lion-5282d", tags=0, genres=["Drama"]))):
+            self.answers["movies/?slug=" + slug] = {"results": [w]}
+        self.answers["works/"] = {"results": [work("Heat", 1995, slug="heat-11111")]}
+        self.assertTrue(catalog.gather(slugs=lambda: ["heat-11111", "drive-6bfce", "the-walk-838bc", "the-grinch-1", "lion-5282d"]))
+
+    def names(self, **kw):
+        return [w["title"] for w in catalog.titles(self.LIB, [], **kw)["works"]]
+
+    def test_the_films_in_no_list_are_in_the_lists_here(self):
         """VidAngel's lists hold what a streaming service has today. Drive has 85 filters and is on
         none, and Expurgate plays his own file: 585 of the site map's 3,456 films were in no list."""
-        self.answers["works/"] = {"results": [work("Heat", 1995, slug="heat-11111")]}
-        self.answers["movies/?slug=drive-6bfce"] = {"results": [work("Drive", 2011, slug="drive-6bfce", mpaa_rating=None, rating="R")]}
-        self.answers["movies/?slug=the-walk-838bc"] = {"results": [work("The Walk", 2015, slug="the-walk-838bc")]}
-        self.answers["movies/?slug=lion-5282d"] = {"results": [work("Lion", 2016, slug="lion-5282d", tags=0)]}
-        self.assertEqual(catalog.titles(self.LIB, [], category=catalog.NOT_STREAMING)["works"], [])
-        index = ["heat-11111", "drive-6bfce", "the-walk-838bc", "lion-5282d"]
-        self.assertTrue(catalog.gather(slugs=lambda: index))
+        self.gathered()
         self.assertFalse([u for u in self.asked if "slug=heat" in u], "a title in the lists is not asked for again")
-        page = catalog.titles(self.LIB, [], category=catalog.NOT_STREAMING)
-        self.assertEqual([(w["title"], w["status"]) for w in page["works"]], [("Drive", "here"), ("The Walk", "away")])
-        self.assertFalse(page["more"])
-        by_name = catalog.titles(self.LIB, [], category=catalog.NOT_STREAMING, order="-title")
-        self.assertEqual([w["title"] for w in by_name["works"]], ["The Walk", "Drive"])
-        self.assertEqual(catalog.titles(self.LIB, [], category=catalog.NOT_STREAMING, kind="show")["works"], [])
+        self.assertEqual(self.names(), ["Heat", "Drive", "The Walk", "The Grinch"], "what is on the NAS first, then the newest")
+        self.assertEqual(self.names(genre="drama"), ["Heat", "Drive", "The Walk"])
+        self.assertEqual(self.names(ratings="9"), ["Heat", "The Walk", "The Grinch"])
+        self.assertEqual(self.names(kind="show"), ["Heat"], "they are films")
+        self.assertEqual([r["name"] for r in catalog.home("movie", self.LIB, [])["rows"]], ["Crime", "Drama"])
 
-    def test_they_are_the_last_row_of_browse_and_of_movies_and_no_row_of_shows(self):
-        self.answers["categories-v2"] = [{"name": "Top 10", "slug": "top", "works": [tile("Heat")]}]
-        self.answers["works/"] = {"results": []}
-        self.answers["movies/?slug=drive-6bfce"] = {"results": [work("Drive", 2011, slug="drive-6bfce")]}
-        self.assertEqual(len(catalog.home(None, self.LIB, [])["rows"]), 1)
-        catalog.gather(slugs=lambda: ["drive-6bfce"])
-        for kind, rows in ((None, ["Top 10", "Not Streaming Right Now"]), ("movie", ["Top 10", "Not Streaming Right Now"]), ("show", ["Top 10"])):
-            page = catalog.home(kind, self.LIB, [])
-            self.assertEqual([r["name"] for r in page["rows"]], rows, kind)
-        self.assertEqual(catalog.home(None, self.LIB, [])["rows"][-1]["works"][0]["status"], "here")
+    def test_they_come_after_the_last_page_and_not_after_every_page(self):
+        self.gathered()
+        self.answers["works/"] = {"results": [work("T%03d" % i, 1990, slug="t%03d-aaaaa" % i) for i in range(101)]}
+        first = catalog.titles(self.LIB, [])
+        self.assertEqual((len(first["works"]), first["more"]), (100, True))
+        self.assertNotIn("Drive", [w["title"] for w in first["works"]])
+
+    def test_a_list_ends_where_vidangel_stops_answering(self):
+        """MEASURED 2026-12-28: past offset 2,500 every order but by name is answered with the page
+        there, over and over, and the list had no end."""
+        rows = [work("T%04d" % i, 1990, slug="t%04d-aaaaa" % i) for i in range(400)]
+
+        def answer(url):
+            q = dict(x.split("=") for x in url.split("?")[1].split("&"))
+            at, n = min(int(q["offset"]), 200), int(q["limit"])
+            return {"count": n, "next": None, "results": rows[at:at + n],
+                    "previous": "https://x/works/?limit=%d&offset=%d&order_by=-popularity" % (n, at - n) if at > n else None}
+        self.answers["works/"] = answer
+        pages, at = [], 0
+        while len(pages) < 9:
+            pages.append(catalog.titles(self.LIB, [], offset=at))
+            at = pages[-1]["next"]
+            if not pages[-1]["more"]:
+                break
+        names = [w["title"] for p in pages for w in p["works"]]
+        self.assertEqual([len(p["works"]) for p in pages], [100, 100, 100, 1])
+        self.assertEqual(names, ["T%04d" % i for i in range(301)], "each once, and the last one there too")
+        self.assertEqual([p["stopped"] for p in pages], [False, False, False, True])
+        self.assertEqual(catalog.titles(self.LIB, [], offset=5000)["works"], [])
+
+    def test_by_name_each_is_on_the_one_page_it_belongs_to(self):
+        self.gathered()
+        names = ["A%03d" % i for i in range(100)] + ["Dune", "Heat", "The Wall", "Zulu"]
+        rows = [work(n, 1990, slug=catalog.vidangel.slugify(n) + "-aaaaa") for n in names]
+
+        def answer(url):
+            q = dict(x.split("=") for x in url.split("?")[1].split("&"))
+            got = rows[::-1] if q["order_by"] == "-title" else rows
+            return {"results": got[int(q["offset"]):int(q["offset"]) + int(q["limit"])]}
+        self.answers["works/"] = answer
+        want = names[:100] + ["Drive", "Dune", "Heat", "The Grinch", "The Walk", "The Wall", "Zulu"]
+        for order in ("title", "-title"):
+            got = self.names(order=order) + self.names(order=order, offset=100)
+            self.assertEqual(got, want if order == "title" else want[::-1])
 
     def test_it_gathers_once_a_day_behind_the_page_and_never_twice_at_once(self):
         runs, real = [], catalog.gather
@@ -228,7 +310,7 @@ class PagesTests(_Fake):
         self.assertFalse(catalog.gather(slugs=lambda: []), "a site map nobody answered with is not an empty one")
         del self.answers["works/"]
         self.assertFalse(catalog.gather(slugs=lambda: ["drive-6bfce"]))
-        self.assertEqual(len(catalog.titles(self.LIB, [], category=catalog.NOT_STREAMING)["works"]), 1)
+        self.assertEqual(len(catalog._gathered_films()["works"]), 1)
 
     def test_nobody_answering_is_said_and_is_not_an_empty_page(self):
         for page in (catalog.home(None, self.LIB, []), catalog.titles(self.LIB, []),
@@ -241,15 +323,20 @@ class PagesTests(_Fake):
 class TitlePageTests(_Fake):
     def test_a_movie(self):
         self.answers["movies/?slug="] = {"results": [work("Drive", 2011, wid=1249, description="A driver.",
-                                                         genres=[{"name": "Crime"}, "Drama"], backdrop_url="https://p/b.jpg")]}
-        self.answers["filter-summary"] = {"tag_set_id": 5, "f_words": 14, "profanity": 20, "blasphemy": 3,
-                                          "sex_nudity_minutes": 0.6, "extreme_violence_minutes": 2.25}
+                                                         genres=["Crime", "Drama"], backdrop_url="https://p/b.jpg",
+                                                         title_logo="https://p/l.png", tagline="No clean getaways.",
+                                                         rating_description="Under 17 requires a parent.",
+                                                         cast=[{"actor": "Ryan Gosling", "character": "Driver"}, {"actor": None}, "x"],
+                                                         scores={"mgorg": {}, "tmdb": {"percent_human": "75%"}},
+                                                         trailer="https://www.youtube.com/watch?v=J8")]}
         p = catalog.title("movie", "drive-6bfce", shelf("Drive (2011)"), [])
         t = p["title"]
         self.assertEqual((t["title"], t["status"], t["path"], t["genres"], t["description"]),
                          ("Drive", "here", "/Media/Movies/Drive (2011)", ["Crime", "Drama"], "A driver."))
-        self.assertEqual(t["counts"], {"f_words": 14, "profanity": 20, "blasphemy": 3,
-                                       "sex_nudity_minutes": 0.6, "extreme_violence_minutes": 2.25})
+        self.assertEqual((t["logo"], t["tagline"], t["rating_reason"], t["score"], t["trailer"]),
+                         ("https://p/l.png", "No clean getaways.", "Under 17 requires a parent.", "75%",
+                          "https://www.youtube.com/watch?v=J8"))
+        self.assertEqual(t["cast"], [{"actor": "Ryan Gosling", "character": "Driver"}])
 
     def test_a_film_that_is_here_brings_its_files(self):
         """What the page's button adds is a file, and only the folder is known from the listing."""
@@ -274,11 +361,10 @@ class TitlePageTests(_Fake):
         t = catalog.title("movie", "drive-6bfce", shelf("Drive (2011).mkv"), [], files=lambda p: self.fail("a file is not a folder"))
         self.assertEqual([f["path"] for f in t["title"]["files"]], ["/Media/Movies/Drive (2011).mkv"])
 
-    def test_the_counts_are_a_nicety(self):
-        self.answers["movies/?slug="] = {"results": [work("Drive", 2011)]}
-        p = catalog.title("movie", "drive-6bfce", shelf(), [])
-        self.assertTrue(p["ok"])
-        self.assertIsNone(p["title"]["counts"])
+    def test_what_a_record_leaves_out_is_left_out(self):
+        self.answers["movies/?slug="] = {"results": [work("Drive", 2011, scores=None, cast=None, title_logo="http://p/l.png")]}
+        t = catalog.title("movie", "drive-6bfce", shelf(), [])["title"]
+        self.assertEqual((t["logo"], t["score"], t["cast"], t["trailer"], t["tagline"]), (None, None, [], None, ""))
 
     def test_a_show_marks_each_episode(self):
         eps = [{"id": 1, "episode_number": 1, "season_number": 1, "title": "One", "tag_count": 4, "runtime": 3000},
@@ -304,6 +390,36 @@ class TitlePageTests(_Fake):
         self.answers["movies/?slug="] = {"results": []}
         p = catalog.title("movie", "nope", shelf(), [])
         self.assertEqual((p["ok"], p["reason"]), (False, "VidAngel has no such title"))
+
+
+class FiltersTests(_Fake):
+    """The tiles under "Available Filters": VidAngel's headings, its icons, and where each falls."""
+    CATS = [{"id": 18, "display_title": "Profanity", "default_type": "audio", "icon_url": "https://c/lang.png", "child_ids": [52]},
+            {"id": 52, "display_title": "f", "default_type": "audio"},
+            {"id": 6, "display_title": "Graphic Violence", "default_type": "audiovisual", "icon_url": "http://c/v.png", "child_ids": [15]},
+            {"id": 32, "display_title": "Credits & Extras", "default_type": "audiovisual", "icon_url": "https://c/x.png", "child_ids": [33]}]
+    TAGS = [{"id": 1, "category_id": 52, "type": "audio", "start_approx": 288, "end_approx": 288},
+            {"id": 2, "category_id": 52, "type": "audiovisual", "start_approx": 306, "end_approx": 306},
+            {"id": 3, "category_id": 15, "type": "audiovisual", "start_approx": 600, "end_approx": 612},
+            {"id": 4, "category_id": 15, "type": "audio", "start_approx": 900, "end_approx": 900},
+            {"id": 5, "category_id": 33, "type": "audiovisual", "start_approx": 0, "end_approx": 72}]
+
+    def test_the_tiles(self):
+        self.answers["catalog_item_id=1249"] = {"tag_set_id": 5}
+        self.answers["filter-preview/5/"] = {"runtime": 6028, "categories": self.CATS, "tags": self.TAGS}
+        p = catalog.filters("1249")
+        self.assertEqual((p["ok"], p["runtime"]), (True, 6028))
+        self.assertEqual(p["tiles"], [
+            {"name": "Profanity", "icon": "https://c/lang.png", "count": 2, "mute": [288.0, 306.0], "black": []},
+            {"name": "Graphic Violence", "icon": None, "count": 2, "mute": [900.0], "black": [[600.0, 618.0]]}],
+            "a word never blacks the picture, a scene is black for its whole slots, and nothing here filters the credits")
+
+    def test_a_title_with_no_list_and_one_nobody_answered_for_are_two_things(self):
+        self.assertFalse(catalog.filters("1249")["ok"])
+        self.answers["catalog_item_id=1249"] = {"tag_set_id": None}
+        p = catalog.filters("1249")
+        self.assertEqual((p["ok"], p["tiles"]), (True, []))
+        self.assertFalse(catalog.filters("junk")["ok"])
 
 
 class OriginalsTests(unittest.TestCase):

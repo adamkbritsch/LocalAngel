@@ -5,11 +5,15 @@ Adam, 2026-12-28: "Expurgate should have nearly all of vidangel's pages (when vi
 in), it should have a navigator for titles able ot be processed by vidangel, and a signifier that
 the user still needs to download the movie, then it can process it".
 
-This is the navigator: the rows of VidAngel's Browse page, its title lists with their genres,
-ratings and orders, its search, and a title's page, each asked for the way the site asks (plain
-GETs, no sign-in, found 2026-12-28 in the site's own script; docs/VIDANGEL.md "The catalogue").
-The pages that belong to an account are VidAngel's own, shown by the app (macapp/VidAngelWeb.swift):
-no sign-in ever reaches this engine.
+This is the navigator, and the same day he said what it is made of: "get rid of any banners or things
+that are 'current' to vidangel, and make the contents of it linked to what's able to be retrieved via
+the api, not what's in that build of vidangel you're using". So nothing of VidAngel's front page is
+here (its banners, its Top 10 of the day, its picked shelves, the "new episodes" stamps on its
+posters), and nothing it offers is written down here either: the genres, the ratings, the kinds and
+the orders are asked for (`offered`), Browse is a row for each genre there is, and a title's filters
+come with VidAngel's own names and icons. Plain GETs, no sign-in (docs/VIDANGEL.md "The catalogue").
+What belongs to an account never comes this way: the app reads his watchlist with his own sign-in and
+asks here only which titles its numbers are (`these`).
 
 THE MARK every title carries is what the engine adds:
 
@@ -21,7 +25,7 @@ THE MARK every title carries is what the engine adds:
 
 VidAngel's lists hold only what a streaming service has today, because there it plays the service's
 copy. Expurgate plays his own file, so the films they leave out are gathered from the site map and
-are a row of their own (`gather`; 2026-12-28: Drive, Venom and Paddington were in no list).
+put into the lists here (`gather`; 2026-12-28: Drive, Venom and Paddington were in no list).
 
 A title VidAngel has not marked cannot be processed, so the lists leave it out. A SHOW's own count
 is always 0 there: its episodes are what is marked, and its page says so for each.
@@ -32,36 +36,33 @@ import os
 import re
 import threading
 import time
+import unicodedata
 import urllib.parse
-import uuid
 
+import plan
+import slotfit
 import vidangel
 
 PAGE = 100                    # what the site asks for at a time
-HOME_S = 6 * 3600.0           # the rows and lists change daily, by hand, on their side
+LIST_S = 6 * 3600.0           # the lists change daily on their side
 TITLE_S = 86400.0             # a title page: new episodes, filters added since
 LIBRARY_S = 120.0             # one listing of six folders, 0.2 s MEASURED on 786 films
 RETRY_S = 15.0                # and after a listing that failed: a sleeping NAS wakes in seconds
 RECORD_S = 30 * 86400.0       # a gathered film's record: its filters hardly ever change
 TIMEOUT = 15
 
-NOT_STREAMING = "not-streaming"
-NOT_STREAMING_ROW = "Not Streaming Right Now"
+SHELF = 28                    # titles in a row of Browse; the rest is behind "See all"
+THESE = 200                   # titles by number in one question
+
 KINDS = ("movie", "show")
-ORDERS = ("-popularity", "-published_at", "title", "-title")
-RATINGS = {"Y": (1, 7), "G": (8,), "PG": (9,), "PG-13": (13, 14), "R": (17, 18)}
-GENRES = (("action-and-adventure", "Action & Adventure"), ("animation", "Animation"),
-          ("comedy", "Comedy"), ("crime", "Crime"), ("documentary", "Documentary"),
-          ("drama", "Drama"), ("family", "Family"), ("history", "History"), ("horror", "Horror"),
-          ("kids", "Kids"), ("music", "Music"), ("mystery", "Mystery"), ("reality", "Reality"),
-          ("romance", "Romance"), ("sci-fi-and-fantasy", "Sci-Fi & Fantasy"),
-          ("thriller", "Thriller"), ("war-and-politics", "War & Politics"), ("western", "Western"))
 VIDEO = (".mkv", ".mp4", ".m4v", ".ts", ".mov")
-COUNTS = ("f_words", "profanity", "blasphemy", "sex_nudity_minutes", "extreme_violence_minutes")
 
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,119}$")
 _NAMED = re.compile(r"^(.+?)\s*\((\d{4})\)")
 _EPISODE = re.compile(r"[sS]\d{1,2}[eE]\d{1,3}|\b\d{1,2}x\d{2,3}\b")
+# "…/show-82596_2026.new-episodes.jpg" is the poster with a ribbon across it, and the same address
+# without the word is the poster (2026-12-28: all 47 of the 4,212 listed that had one).
+_STAMP = re.compile(r"\.new-[a-z]+(?=\.\w+$)")
 # Plex's own suffixes for what lies beside a film and is not the film.
 _EXTRA = re.compile(r"[-\s.](trailer|sample|featurette|behindthescenes|deleted|interview|scene|short|other)\.\w+$", re.I)
 
@@ -77,16 +78,16 @@ def _num(v):
 
 
 def tidy(w):
-    """PURE. One title in one shape: the browse rows call them name/poster/rating and give no year,
-    the lists title/poster_url/mpaa_rating. None for anything that is not a movie or a show."""
+    """PURE. One title in one shape, or None for anything that is not a movie or a show. A list has
+    its rating as mpaa_rating, a title's record as rating."""
     if not isinstance(w, dict) or w.get("type") not in KINDS:
         return None
-    title, slug = w.get("title") or w.get("name"), w.get("slug")
+    title, slug = w.get("title"), w.get("slug")
     if not (isinstance(title, str) and title.strip() and isinstance(slug, str) and _SLUG.match(slug)):
         return None
     return {"id": w.get("id"), "slug": slug, "type": w["type"], "title": title.strip(),
             "year": _num(w.get("year")), "rating": vidangel.rating_of(w),
-            "poster": _web(w.get("poster_url") or w.get("poster")),
+            "poster": _web(_STAMP.sub("", w.get("poster_url") or "")),
             "tags": int(_num(w.get("tag_count")) or 0)}
 
 
@@ -151,8 +152,27 @@ def mark(work, lib, queue):
     if got:
         return {"status": "here", "path": got["path"]}
     if not sure or work["type"] in (lib.get("unsure") or ()):
-        return {"status": None, "path": None, "year_would_tell": not sure}
+        return {"status": None, "path": None}
     return {"status": "away", "path": None}
+
+
+def _alphabetical(title):
+    """PURE. As VidAngel sorts them: letters and digits alone ("AKA", "Akeelah", "A Keller ...")."""
+    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKD", title).casefold())
+
+
+def _woven(page, rest, first, after, down):
+    """PURE. One page of a list by name with those of `rest` that belong on it. `first` is the name
+    the page begins with (None: the list begins here) and `after` the one the next page begins with
+    (None: there is no next), so each of `rest` is on exactly one page."""
+    lo, hi = (first, after) if not down else (after, first)
+
+    def here(w):
+        k = _alphabetical(w["title"])
+        above = lo is None or (k > _alphabetical(lo) if down else k >= _alphabetical(lo))
+        below = hi is None or (k <= _alphabetical(hi) if down else k < _alphabetical(hi))
+        return above and below
+    return sorted(page + [w for w in rest if here(w)], key=lambda w: _alphabetical(w["title"]), reverse=down)
 
 
 def originals(rows):
@@ -185,6 +205,14 @@ def _results(d):
     return d.get("results") if isinstance(d, dict) and isinstance(d.get("results"), list) else []
 
 
+def _began(d, asked, limit):
+    """PURE. The place in the whole list an answer really begins at. MEASURED 2026-12-28: in every
+    order but by name VidAngel goes no further than offset 2,500, and answers any later one with
+    that same page, `count` and `next` telling nothing. The link to the page before gives it away."""
+    before = re.search(r"[?&]offset=(\d+)", str((d or {}).get("previous") or "") if isinstance(d, dict) else "")
+    return min(asked, int(before.group(1)) + limit) if before else asked
+
+
 def _record(kind, slug, max_age):
     """VidAngel's own record of one title, or None when it has none."""
     url = vidangel.url_movie_by_slug(slug) if kind == "movie" else \
@@ -194,62 +222,52 @@ def _record(kind, slug, max_age):
 
 
 def _marked(works, lib, queue):
-    """Every title with its mark. A title whose YEAR would settle it (the browse rows have none,
-    and there is a film of that name here) is asked for its record: once, it is cached for good."""
-    marks = [mark(w, lib, queue) for w in works]
-    ask = [i for i, m in enumerate(marks) if m.pop("year_would_tell", False) and works[i]["year"] is None]
+    return [dict(w, **mark(w, lib, queue)) for w in works]
 
-    def year(i):
-        try:
-            return i, _num((_record(works[i]["type"], works[i]["slug"], False) or {}).get("year"))
-        except Exception:  # noqa: BLE001 — then it stays unknown
-            return i, None
-    if ask:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-            for i, y in pool.map(year, ask):
-                if y:
-                    works[i] = dict(works[i], year=y)
-                    marks[i] = mark(works[i], lib, queue)
-                    marks[i].pop("year_would_tell", None)
-    return [dict(w, **m) for w, m in zip(works, marks)]
+
+def offered():
+    """What VidAngel's lists can be narrowed and ordered by, as its API has it: {"genres", "ratings",
+    "kinds", "orders"}, each [{"name", "value"}]. Raises when nobody ever answered."""
+    d = _get(vidangel.BASE + "content/v2/work-parameters/", "work-parameters", TITLE_S)
+
+    def options(name):
+        got = (d.get(name) or {}).get("options") if isinstance(d, dict) else None
+        return [o for o in got or [] if isinstance(o, dict) and isinstance(o.get("title"), str)]
+
+    def row(o, value):
+        return {"name": o["title"], "value": value}
+    return {"genres": [row(o, o["slug"]) for o in options("categories") if o.get("is_genre") and _SLUG.match(o.get("slug") or "")],
+            "ratings": [row(o, ",".join(str(i) for i in o["ids"])) for o in options("maturity_ratings") if o.get("ids")],
+            "kinds": [row(o, o.get("value")) for o in options("types") if o.get("value") in (None,) + KINDS],
+            # A shuffled list is dealt again for every page of it, so it has no second page.
+            "orders": [row(o, o["value"]) for o in options("orders_by") if o.get("value") not in (None, "shuffle")]}
 
 
 def home(kind, lib, queue):
-    """VidAngel's Browse page (kind None), its Movies page or its Shows page: rows of titles."""
-    q = {"browse_session_token": str(uuid.uuid4())}
-    if kind in KINDS:
-        q["media_type"] = kind + "s"
+    """Browse: a row for each genre VidAngel's API has, with its first titles. `missing` = genres
+    that did not come this time."""
     try:
-        raw = _get(vidangel.BASE + "categories-v2/?" + urllib.parse.urlencode(sorted(q.items(), reverse=True)),
-                   "browse-%s" % (kind if kind in KINDS else "all"), HOME_S)
+        offers = offered()
     except Exception as exc:  # noqa: BLE001 — a page that says why, never a traceback
         return _failed(exc)
-    rows = []
-    for r in raw if isinstance(raw, list) else []:
-        works = usable((r or {}).get("works"))
-        if works:
-            slug = r.get("slug")
-            rows.append({"name": str(r.get("name") or ""), "works": works,
-                         "slug": slug if isinstance(slug, str) and _SLUG.match(slug) else None})
-    flat = _marked([w for r in rows for w in r["works"]], lib, queue)
-    for r in rows:
-        n = len(r["works"])
-        r["works"], flat = flat[:n], flat[n:]
-    if kind != "show":
-        rest = _not_streaming(lib, queue)[:28]      # as many as one of VidAngel's own rows has
-        if rest:
-            rows.append({"name": NOT_STREAMING_ROW, "slug": NOT_STREAMING, "works": rest})
-    return {"ok": True, "rows": rows}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        pages = list(pool.map(lambda g: titles(lib, queue, kind=kind, genre=g["value"]), offers["genres"]))
+    came = [p for p in pages if p["ok"]]
+    if pages and not came:
+        return pages[0]
+    return {"ok": True, "offers": offers, "missing": len(pages) - len(came),
+            "rows": [{"name": g["name"], "slug": g["value"], "works": p["works"][:SHELF]}
+                     for g, p in zip(offers["genres"], pages) if p.get("works")]}
 
 
-# ---- the films no service streams --------------------------------------------------------------------
+# ---- the films in none of VidAngel's lists ------------------------------------------------------------
 
 _GATHERING = threading.Lock()
 _gathered = {"tried": None}
 
 
 def _gathered_path():
-    return vidangel.cache_path(vidangel.DEFAULT_CACHE, NOT_STREAMING)
+    return vidangel.cache_path(vidangel.DEFAULT_CACHE, "not-listed")
 
 
 def _gathered_films():
@@ -261,14 +279,15 @@ def _gathered_films():
         return {"at": 0, "works": []}
 
 
-def _not_streaming(lib, queue, order=None):
-    """The gathered films, marked. There is no popularity to put them in, so what can be processed
-    now comes first and then the newest; by name when that is what was asked."""
-    works = _marked(_gathered_films()["works"], lib, queue)
-    if order in ("title", "-title"):
-        return sorted(works, key=lambda w: w["title"].lower(), reverse=order == "-title")
-    first = ("queued", "here") if order != "-published_at" else ()
-    return sorted(works, key=lambda w: (w["status"] not in first, -(w["year"] or 0), w["title"].lower()))
+def _unlisted(lib, queue, genre, ratings):
+    """The gathered films of a genre (its name) and of some ratings (VidAngel's names for them:
+    "R/TV-MA" is two), marked. Nothing says how popular one is, so what can be processed now
+    comes first and then the newest."""
+    of = {r for name in ratings for r in name.split("/")}
+    works = [w for w in _gathered_films()["works"]
+             if (genre is None or genre in (w.get("genres") or ())) and (not of or w["rating"] in of)]
+    return sorted(_marked(works, lib, queue),
+                  key=lambda w: (w["status"] not in ("queued", "here"), -(w["year"] or 0), w["title"].lower()))
 
 
 def gather(slugs=None):
@@ -282,21 +301,22 @@ def gather(slugs=None):
     try:
         while True:
             query = urllib.parse.urlencode(sorted({"limit": PAGE, "offset": offset, "order_by": "title", "type": "movie"}.items()))
-            got = _results(_get(vidangel.BASE + "content/v2/works/?" + query, "list-" + query, HOME_S))
+            got = _results(_get(vidangel.BASE + "content/v2/works/?" + query, "list-" + query, LIST_S))
             listed.update(w.get("slug") for w in got if isinstance(w, dict))
             offset += PAGE
             if len(got) < PAGE:
                 break
-    except Exception:  # noqa: BLE001 — half a list would file the other half under "not streaming"
+    except Exception:  # noqa: BLE001 — half a list would file the other half as in none
         return False
 
     def one(slug):
         try:
-            return _record("movie", slug, RECORD_S)
+            w = _record("movie", slug, RECORD_S)
+            return dict(tidy(w) or {}, genres=_genres(w))
         except Exception:  # noqa: BLE001 — one film short until the next gathering
             return None
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        works = usable(pool.map(one, [s for s in index if s not in listed]))
+        works = [w for w in pool.map(one, [s for s in index if s not in listed]) if w and w.get("tags")]
     path = _gathered_path()
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -309,7 +329,7 @@ def gather(slugs=None):
 
 
 def gather_soon():
-    """Behind the page being asked for, once a day: no page waits half a minute for its last row.
+    """Behind the page being asked for, once a day: no page waits half a minute for its last titles.
     After a gathering that failed, not again for ten minutes."""
     now = time.time()
     if 0 <= now - (_gathered_films().get("at") or 0) <= TITLE_S or not _GATHERING.acquire(False):
@@ -327,32 +347,118 @@ def gather_soon():
     threading.Thread(target=run, name="catalog-gather", daemon=True).start()
 
 
-def titles(lib, queue, kind=None, genre=None, order=None, ratings=None, category=None, offset=0):
-    """One page of VidAngel's title list. Anything it does not offer is left out of the question."""
+def titles(lib, queue, kind=None, genre=None, order=None, ratings=None, offset=0):
+    """One page of VidAngel's title list, `ratings` as `offered` gives their values. Anything its API
+    does not offer is left out of the question."""
     try:
         offset = max(0, int(offset))
     except (TypeError, ValueError):
         offset = 0
-    if category == NOT_STREAMING:
-        works = [] if kind == "show" else _not_streaming(lib, queue, order)
-        return {"ok": True, "works": works[offset:offset + PAGE], "more": len(works) > offset + PAGE, "next": offset + PAGE}
-    q = {"limit": PAGE, "offset": offset, "order_by": order if order in ORDERS else ORDERS[0]}
-    if kind in KINDS:
-        q["type"] = kind
-    if genre in dict(GENRES):
-        q["genre"] = genre
-    if category and _SLUG.match(category):
-        q["category"] = category
-    ids = sorted(i for r in ratings or [] for i in RATINGS.get(r, ()))
-    if ids:
-        q["maturities"] = ",".join(str(i) for i in ids)
-    query = urllib.parse.urlencode(sorted(q.items()))
     try:
-        got = _results(_get(vidangel.BASE + "content/v2/works/?" + query, "list-" + query, HOME_S))
+        offers = offered()
+        order = order if order in [o["value"] for o in offers["orders"]] else "-popularity"
+        # One more than a page: whether there is a next one, and in a list by name where it begins.
+        q = {"limit": PAGE + 1, "offset": offset, "order_by": order}
+        if kind in KINDS:
+            q["type"] = kind
+        genre = next((g for g in offers["genres"] if g["value"] == genre), None)
+        if genre:
+            q["genre"] = genre["value"]
+        asked = set((ratings or "").split(","))
+        chosen = [r for r in offers["ratings"] if asked & set(r["value"].split(","))]
+        if chosen:
+            q["maturities"] = ",".join(r["value"] for r in chosen)
+        query = urllib.parse.urlencode(sorted(q.items()))
+        answer = _get(vidangel.BASE + "content/v2/works/?" + query, "list-" + query, LIST_S)
+        # Past where VidAngel stops, what it answers was on the pages before: only what is new is
+        # kept, and the list ends there. Without this it went round its last page for ever.
+        begun = _began(answer, offset, PAGE + 1)
+        got = _results(answer)[offset - begun:]
     except Exception as exc:  # noqa: BLE001
         return _failed(exc)
-    return {"ok": True, "works": _marked(usable(got), lib, queue),
-            "more": len(got) >= PAGE, "next": offset + PAGE}
+    more, page = len(got) > PAGE, _marked(usable(got[:PAGE]), lib, queue)
+    rest = [] if kind == "show" else _unlisted(lib, queue, genre["name"] if genre else None, [r["name"] for r in chosen])
+    if order in ("title", "-title"):
+        page = _woven(page, rest, got[0]["title"] if offset and got else None, got[PAGE]["title"] if more else None, order == "-title")
+    elif not more:
+        page += rest
+    return {"ok": True, "works": page, "more": more, "next": offset + PAGE, "stopped": begun < offset, "offers": offers}
+
+
+def _by_number(ids, lib, queue):
+    """(the titles with these numbers, marked and in this order, how many did not come). A number
+    that is an episode's, or no title's, is left out."""
+    def one(i):
+        try:
+            return tidy(_get(vidangel.BASE + "content/v2/works/%d/" % i, "work-%d" % i, RECORD_S)) or {}
+        except Exception:  # noqa: BLE001 — counted
+            return None
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        got = list(pool.map(one, ids))
+    works = _marked([w for w in got if w], lib, queue)
+    for w in works:
+        if w["type"] == "movie" and not w["tags"] and w["status"] != "queued":
+            w["status"] = "unmarked"
+    return works, got.count(None)
+
+
+def _numbers(text):
+    return list(dict.fromkeys(int(i) for i in str(text or "").split(",") if re.match(r"^\d{1,12}$", i)))[:THESE]
+
+
+def these(ids, lib, queue):
+    """The titles with these numbers ("2,1,4"): his watchlist, which only the app can read."""
+    want = _numbers(ids)
+    works, missing = _by_number(want, lib, queue)
+    if want and missing == len(want):
+        return {"ok": False, "reason": vidangel.UNREACHABLE}
+    return {"ok": True, "works": works, "missing": missing}
+
+
+def related(item_id, lib, queue):
+    """VidAngel's "More Like This" for one title, those that can be processed."""
+    of = _numbers(item_id)
+    if len(of) != 1:
+        return {"ok": False, "reason": "not a title"}
+    try:
+        got = _results(_get(vidangel.BASE + "content/recommends/public/%d/" % of[0], "related-%d" % of[0], TITLE_S))
+    except Exception as exc:  # noqa: BLE001
+        return _failed(exc)
+    works, _missing = _by_number(_numbers(",".join(str(r.get("id")) for r in got if isinstance(r, dict))), lib, queue)
+    return {"ok": True, "works": [w for w in works if w["status"] != "unmarked"]}
+
+
+def filters(item_id):
+    """What VidAngel marks in one film or one episode, heading by heading in its order, with its
+    names and icons, and where: `mute` the seconds a word or a sound goes, `black` the stretches of
+    black screen, both in VidAngel's own time. Only what Expurgate filters (plan.group_of), so a
+    heading like Credits & Extras is not among them."""
+    of = _numbers(item_id)
+    if len(of) != 1:
+        return {"ok": False, "reason": "not a title"}
+    try:
+        s = _get(vidangel.url_summary(of[0]), "summary-%d" % of[0], TITLE_S)
+        tag_set = s.get("tag_set_id") if isinstance(s, dict) else None
+        if not tag_set:
+            return {"ok": True, "runtime": None, "tiles": []}
+        p = _get(vidangel.url_preview(tag_set), "preview-%s" % tag_set, TITLE_S)
+    except Exception as exc:  # noqa: BLE001
+        return _failed(exc)
+    icons = {c.get("display_title"): _web(c.get("icon_url")) for c in (p or {}).get("categories") or [] if isinstance(c, dict)}
+    order, tiles = list(icons), {}
+    for t in vidangel.extract_tags(p):
+        g = plan.group_of(t)
+        if g is None:
+            continue
+        row = tiles.setdefault(g["root"], {"name": g["root"], "icon": icons.get(g["root"]), "count": 0, "mute": [], "black": []})
+        row["count"] += 1
+        a, b = min(t["start"], t["end"]), max(t["start"], t["end"])
+        if g["kind"] == "scene":
+            row["black"].append([a, b + slotfit.SLOT_S])
+        else:
+            row["mute"].append(a)
+    return {"ok": True, "runtime": _num(p.get("runtime")),
+            "tiles": sorted(tiles.values(), key=lambda r: order.index(r["name"]) if r["name"] in order else len(order))}
 
 
 def _by_address(head, index):
@@ -378,7 +484,7 @@ def search(query, lib, queue, slugs=None):
         return {"ok": True, "works": []}
     try:
         got = usable(_results(_get(vidangel.BASE + "content/v2/works/?limit=60&query=" + urllib.parse.quote(query),
-                                   "find-" + vidangel.normalize_title(query), HOME_S)))
+                                   "find-" + vidangel.normalize_title(query), LIST_S)))
     except Exception as exc:  # noqa: BLE001 — the site map may still have it
         trouble = exc
     seen = {w["slug"] for w in got}
@@ -395,6 +501,10 @@ def search(query, lib, queue, slugs=None):
     return {"ok": True, "works": _marked(works, lib, queue)}
 
 
+def _genres(w):
+    return [g for g in (w or {}).get("genres") or [] if isinstance(g, str)]
+
+
 def title(kind, slug, lib, queue, episodes=None, files=None):
     """A title's page. `episodes(show folder name)`: that show's files on the NAS, and
     `files(film folder)`: what lies in it; each answers None when it could not be read."""
@@ -407,21 +517,18 @@ def title(kind, slug, lib, queue, episodes=None, files=None):
     t = tidy(w) if w else None
     if not t:
         return {"ok": False, "reason": "VidAngel has no such title"}
-    genres = [g.get("name") or g.get("title") if isinstance(g, dict) else g for g in w.get("genres") or []]
+    cast = [c for c in w.get("cast") or [] if isinstance(c, dict) and isinstance(c.get("actor"), str)]
+    score = ((w.get("scores") or {}).get("tmdb") or {}).get("percent_human")
     t.update(mark(t, lib, queue), description=w.get("description") or "", backdrop=_web(w.get("backdrop_url")),
-             runtime=_num(w.get("runtime")), genres=[g for g in genres if isinstance(g, str)],
-             counts=None, seasons=None, files=None)
-    t.pop("year_would_tell", None)
+             logo=_web(w.get("title_logo")), tagline=w.get("tagline") or "", rating_reason=w.get("rating_description") or "",
+             score=score if isinstance(score, str) else None, trailer=_web(w.get("trailer")),
+             cast=[{"actor": c["actor"], "character": c.get("character") or ""} for c in cast[:12]],
+             runtime=_num(w.get("runtime")), genres=_genres(w), seasons=None, files=None)
     if kind == "movie":
         if not t["tags"] and t["status"] != "queued":
             t["status"] = "unmarked"
         if t["status"] == "here":
             _with_files(t, files)
-        try:
-            s = _get(vidangel.url_summary(t["id"]), "summary-%s" % t["id"], TITLE_S)
-            t["counts"] = {k: _num(s.get(k)) for k in COUNTS} if isinstance(s, dict) else None
-        except Exception:  # noqa: BLE001 — a nicety on a page that stands without it
-            pass
     else:
         t["seasons"] = _seasons(w, t, queue, episodes)
     return {"ok": True, "title": t}

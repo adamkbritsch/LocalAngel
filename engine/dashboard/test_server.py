@@ -110,7 +110,7 @@ class TestPollCost(_Maps):
             self.assertNotIn(key, st)
         # everything the app's StateDTO reads, and what the deploy script and Visionary ask
         for key in ("status", "status_line", "settings", "plex", "visionary", "renames",
-                    "automation", "queue", "max_queue", "selected", "remote", "worklist",
+                    "automation", "queue", "max_queue", "selected", "worklist",
                     "events"):
             self.assertIn(key, st)
         self.assertEqual(st["queue"][0]["fingerprint"], "fp1")
@@ -1750,10 +1750,13 @@ class CatalogTests(unittest.TestCase):
 
     def vidangel(self, url, key, max_age):
         w = {"id": 1249, "slug": "drive-6bfce", "type": "movie", "title": "Drive", "year": 2011, "tag_count": 85}
-        if "categories-v2" in url:
-            return [{"name": "Popular", "slug": "p", "works": [w]}]
+        if "work-parameters" in url:
+            return {"categories": {"options": [{"slug": "crime", "title": "Crime", "is_genre": True}]},
+                    "maturity_ratings": {"options": [{"ids": [17, 18], "title": "R/TV-MA"}]}}
         if "filter-summary" in url:
-            return {"f_words": 31}
+            return {"tag_set_id": None}
+        if "works/1249/" in url:
+            return w
         return {"results": [w]}
 
     def test_each_page_answers_with_its_marks(self):
@@ -1761,14 +1764,22 @@ class CatalogTests(unittest.TestCase):
         self.soon.assert_called_once_with()
         self.assertEqual((code, page["rows"][0]["works"][0]["status"]), (200, "here"))
         self.assertIsNone(page["library_error"])
-        page, _ = server.catalog_get({"page": "titles", "genre": "crime", "ratings": "R,PG"})
+        page, _ = server.catalog_get({"page": "titles", "genre": "crime", "ratings": "17,18"})
         self.assertEqual(page["works"][0]["path"], "/Media/Movies/Drive (2011)")
         with mock.patch.object(server.vidangel, "sitemap_movie_slugs", return_value=[]):
             page, _ = server.catalog_get({"page": "search", "q": "drive"})
         self.assertEqual(len(page["works"]), 1)
         page, _ = server.catalog_get({"page": "title", "kind": "movie", "slug": "drive-6bfce"})
         self.assertEqual([f["path"] for f in page["title"]["files"]], ["/Media/Movies/Drive (2011)/Drive (2011).mkv"])
+        page, _ = server.catalog_get({"page": "these", "ids": "1249"})
+        self.assertEqual(page["works"][0]["status"], "here")
+        self.assertEqual(len(server.catalog_get({"page": "related", "id": "5"})[0]["works"]), 1)
         self.assertEqual(server.catalog_get({"page": "nonsense"})[1], 400)
+
+    def test_a_titles_filters_do_not_wait_for_the_nas(self):
+        page, code = server.catalog_get({"page": "filters", "id": "1249"})
+        self.assertEqual((code, page["ok"], page["tiles"]), (200, True, []))
+        self.connect.assert_not_called()
 
     def test_a_film_in_the_queue_is_marked_as_one(self):
         p = "/Media/Movies/Drive (2011)/Drive (2011).mkv"
@@ -1809,42 +1820,83 @@ class RemoteRoutingTests(unittest.TestCase):
     def test_a_missing_file_reads_as_empty_not_an_error(self):
         self.assertEqual(server.read_remote_token(self._token_file()), "")
 
-    def test_the_view_lists_lan_and_tailscale_urls_and_the_token(self):
-        server.ensure_remote_token(self._token_file())
-        mock.patch.object(server, "TOKEN_PATH", self._token_file()).start()
-        mock.patch.object(server, "_REACH", {"at": 0.0, "urls": None}).start()
-        own = mock.patch("naslink.own_addresses",
-                         return_value=("192.168.1.50", "100.101.1.2")).start()
-        view = server.remote_view()
-        self.assertEqual(view["urls"], ["http://192.168.1.50:%d" % server.versions.DISCRETION_PORT,
-                                        "http://100.101.1.2:%d" % server.versions.DISCRETION_PORT])
-        self.assertEqual(view["token"], server.read_remote_token(self._token_file()))
-        # The 30 s cache is the point of _REACH: /api/state is polled 40x a minute and ifconfig is
-        # a subprocess, so the second call must not look at the addresses again.
-        self.assertEqual(own.call_count, 1)
-        server.remote_view()
-        self.assertEqual(own.call_count, 1)
-
-    def test_a_broken_naslink_still_yields_a_view_with_the_token(self):
-        server.ensure_remote_token(self._token_file())
-        mock.patch.object(server, "TOKEN_PATH", self._token_file()).start()
-        mock.patch.object(server, "_REACH", {"at": 0.0, "urls": None}).start()
-        mock.patch("naslink.own_addresses", side_effect=OSError("no ifconfig")).start()
-        view = server.remote_view()
-        self.assertEqual(view["urls"], [])
-        self.assertTrue(view["token"])
-
-    def test_the_state_publishes_the_remote_view(self):
-        tok = os.path.join(self.d, "remote_token")
-        server.ensure_remote_token(tok)
+    def test_the_state_never_carries_the_token(self):
+        """It did until 2026-12-28, for the Mac app to read. A page in a browser is handed the
+        state every 1.5 s and has no use for the one password there is."""
+        tok = self._token_file()
+        token = server.ensure_remote_token(tok)
         mock.patch.object(server, "TOKEN_PATH", tok).start()
         mock.patch.object(server, "MAPS_DIR", self.d).start()
         mock.patch.object(server, "STATE_DIR", self.d).start()
-        mock.patch.object(server, "_REACH", {"at": 0.0, "urls": None}).start()
-        st = server.build_state()
-        self.assertIn("remote", st)
-        self.assertEqual(st["remote"]["token"], server.read_remote_token(tok))
-        self.assertIn("urls", st["remote"])
+        self.assertNotIn(token, json.dumps(server.build_state()))
+
+
+class WebPageTests(unittest.TestCase):
+    """The page and who gets it, over a real connection (Adam, 2026-12-28: "a locally hosted
+    browser (instead of a mac app) and then relay it to this mac via tailscale"). The rules
+    themselves are in test_webfront."""
+
+    ME = {"login": "me@example.com", "name": "box.tail1.ts.net"}
+    RELAYED = {"Host": "box.tail1.ts.net", "X-Forwarded-For": "100.1.2.3",
+               "Tailscale-User-Login": "me@example.com"}
+
+    def setUp(self):
+        import threading
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.object(server, "read_remote_token", return_value="t" * 32).start()
+        mock.patch.object(server.may_enter, "__defaults__", (lambda: self.ME,)).start()
+        mock.patch.object(server, "state_answer", return_value={"queue": [], "pad": "x" * 4000}).start()
+        self.srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def _ask(self, path, headers=None, method="GET", body=None):
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=10)
+        try:
+            c.request(method, path, body, headers or {})
+            r = c.getresponse()
+            return r.status, r.read(), r
+        finally:
+            c.close()
+
+    def test_the_page_opens_for_its_owner_and_says_nothing_to_anybody_else(self):
+        code, body, r = self._ask("/", self.RELAYED)
+        self.assertEqual((code, r.getheader("Content-Type")), (200, "text/html; charset=utf-8"))
+        self.assertIn(b"Expurgate", body)
+        self.assertIn("script-src 'self'", r.getheader("Content-Security-Policy"))
+        for wrong in ({"Tailscale-User-Login": "you@example.com"}, {"Host": "evil.example"},
+                      {"Origin": "https://evil.example"}):
+            for path in ("/", "/app.js", "/api/state", "/api/plan?path=x"):
+                self.assertEqual(self._ask(path, dict(self.RELAYED, **wrong))[0], 403, (wrong, path))
+            self.assertEqual(self._ask("/api/automation", dict(self.RELAYED, **wrong), "POST", "{}")[0], 403)
+        no_login = {k: v for k, v in self.RELAYED.items() if k != "Tailscale-User-Login"}
+        self.assertEqual(self._ask("/api/state", no_login)[0], 403)
+        self.assertEqual(self._ask("/api/state", dict(no_login, **{"X-Expurgate-Token": "t" * 32}))[0], 200)
+
+    def test_this_machines_own_programs_need_nothing(self):
+        self.assertEqual(self._ask("/api/state")[0], 200)
+        self.assertEqual(self._ask("/api/state", {"Origin": "https://evil.example"})[0], 403)
+
+    def test_a_kept_page_is_sent_again_only_when_it_changed(self):
+        tag = self._ask("/")[2].getheader("ETag")
+        code, body, _r = self._ask("/", {"If-None-Match": tag})
+        self.assertEqual((code, body), (304, b""))
+        self.assertEqual(self._ask("/", {"If-None-Match": '"old"'})[0], 200)
+
+    def test_a_long_answer_is_squeezed_for_a_browser(self):
+        import gzip
+        code, body, r = self._ask("/api/state", {"Accept-Encoding": "gzip, br"})
+        self.assertEqual((code, r.getheader("Content-Encoding")), (200, "gzip"))
+        self.assertEqual(json.loads(gzip.decompress(body))["queue"], [])
+        self.assertIsNone(self._ask("/api/state")[2].getheader("Content-Encoding"))
+
+    def test_what_is_not_there_is_404(self):
+        for path in ("/gone.js", "/api/gone", "/../server.py", "/server.py"):
+            self.assertEqual(self._ask(path)[0], 404, path)
 
 
 class TestAsset(unittest.TestCase):

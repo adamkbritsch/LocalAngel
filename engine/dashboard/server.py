@@ -1,9 +1,10 @@
-"""The engine's HTTP surface. ThreadingHTTPServer on 8766; the SwiftUI app polls /api/state.
+"""The engine's HTTP surface. ThreadingHTTPServer on 8766: Expurgate's web page (engine/web, handed
+out by webfront.py) and the API under /api that the page polls and posts to.
 
 Port 8766, not 8765: Visionary owns 8765 and both are expected to run at once.
 
-Loopback is trusted unconditionally; anything else needs the token in ~/.expurgate/remote_token,
-the same rule Visionary uses. Everything here must be POLL-SAFE — no NAS or FTP I/O on the
+This machine's own programs are trusted; the owner comes in through Tailscale's relay (webfront.py);
+anything else needs the token in ~/.expurgate/remote_token. Everything here must be POLL-SAFE — no NAS or FTP I/O on the
 /api/state path, because a cold cache during an outage would hang every poll for the duration of
 the outage (Visionary live-caught exactly that).
 """
@@ -43,6 +44,7 @@ import streamgate  # noqa: E402
 import versions  # noqa: E402
 import vidalign  # noqa: E402
 import vidangel  # noqa: E402
+import webfront  # noqa: E402
 import worklist  # noqa: E402
 
 STATE_DIR = os.path.expanduser("~/.expurgate")
@@ -118,6 +120,19 @@ def authorized(client_ip, header_token, method, path, want):
     return bool(got) and hmac.compare_digest(got, str(want))
 
 
+def may_enter(client_ip, headers, method, path, want, owner=webfront.owner):
+    """May this request proceed? Never one that another site's page made. Then: a program of this
+    machine's own, the machine's owner through Tailscale's relay, or whoever holds the token. A
+    relayed request also comes from 127.0.0.1 and is NOT this machine (webfront.py)."""
+    if not webfront.same_site(headers):
+        return False
+    if webfront.here(client_ip, headers):
+        return True
+    if webfront.relayed(headers) and webfront.as_owner(client_ip, headers, owner()):
+        return True
+    return authorized("elsewhere", headers.get("X-Expurgate-Token"), method, path, want)
+
+
 def parse_range(header, size):
     """PURE. (start, end, status) for a Range header against a file of `size` bytes: 200 with the
     whole file when there is no usable header, 206 with an inclusive clamped range, 416 when the
@@ -148,32 +163,6 @@ def parse_range(header, size):
         return (0, 0, 416)
     return (start, end, 206)
 
-
-# The reachable URLs, cached: /api/state is polled 40x a minute and ifconfig is a subprocess.
-_REACH = {"at": 0.0, "urls": None}
-
-
-def remote_view():
-    """POLL-SAFE. The URLs this engine can be reached on besides loopback, the port, and the token a
-    remote caller presents (2026-12-26: remote movies — nothing told a phone on another network which
-    address or token to use). The token rides the state because a remote caller already holds it by
-    definition, while the LOCAL app is loopback-trusted and can read it from here — so it can offer
-    it in Settings without being pasted twice. A broken ifconfig or absent Tailscale yields fewer
-    URLs, never an exception on the state path."""
-    now = time.time()
-    if _REACH["urls"] is None or now - _REACH["at"] > 30:
-        urls = []
-        try:
-            import naslink
-            lan, ts = naslink.own_addresses()
-        except Exception:  # noqa: BLE001
-            lan = ts = None
-        for ip in (lan, ts):
-            if ip:
-                urls.append("http://%s:%d" % (ip, versions.DISCRETION_PORT))
-        _REACH.update(at=now, urls=urls)
-    return {"urls": list(_REACH["urls"]), "port": versions.DISCRETION_PORT,
-            "token": read_remote_token()}
 
 # Segment maps and the queue file are read-modify-written by several handlers. It IS the queue's
 # own lock (worklist.LOCK, re-entrant), so the runner's writes of queue.json and the rename
@@ -1036,7 +1025,7 @@ def arm_pipeline(why, get=None):
 
 def _films_by_need(rows):
     """PURE. {need: how many films}: what each film on the screen is waiting for, one bucket each,
-    in the words of the page (macapp FilmPhase): a film the review era left "awaiting review" has
+    in the words of the page (web/words.js phaseOf): a film the review era left "awaiting review" has
     a Start button there, so it waits for Start here too."""
     out = {"start": 0, "lookup": 0, "none": 0, "failed": 0, "line": 0, "done": 0}
     for r in rows:
@@ -1271,9 +1260,6 @@ def build_state(selected=None, full=True):
         "queue": rows,
         "max_queue": versions.MAX_QUEUE,
         "selected": sel,
-        # Remote reachability (2026-12-26): LAN/Tailscale URLs, port and token, so an app configured
-        # to talk to this engine over a non-loopback link can learn all three from a first poll.
-        "remote": remote_view(),
     }
     if not full:
         return state
@@ -1778,6 +1764,13 @@ def apply_decision(fingerprint, decision, moment_id=None, label=None, scope=None
                               else "")), changed
 
 
+class Listener(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        # A phone that is put away drops its connection mid-question: not worth twenty lines in the log.
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            ThreadingHTTPServer.handle_error(self, request, client_address)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -1785,8 +1778,36 @@ class Handler(BaseHTTPRequestHandler):
         pass                                # the poll would otherwise write a line every 1.5 s
 
     def _authorized(self):
-        return authorized((self.client_address or ("",))[0], self.headers.get("X-Expurgate-Token"),
-                          self.command, self.path, read_remote_token())
+        return may_enter((self.client_address or ("",))[0], self.headers, self.command, self.path,
+                         read_remote_token())
+
+    def _page(self):
+        """The web page and its files. A page kept by the browser is asked about each time and
+        sent again only when it changed, so a deploy shows at the next look."""
+        got = webfront.page_file(self.path)
+        if not got:
+            self._json({"error": "not found"}, 404)
+            return
+        body, ctype, tag = got
+        known = self.headers.get("If-None-Match") == tag
+        self.send_response(304 if known else 200)
+        for name, value in webfront.PAGE_HEADERS:
+            self.send_header(name, value)
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("ETag", tag)
+        self._body(b"" if known else body, ctype)
+
+    def _body(self, body, ctype):
+        """The last headers and the answer itself, squeezed for a caller that takes that."""
+        small = webfront.squeezed(body, self.headers.get("Accept-Encoding"))
+        self.send_header("Content-Type", ctype)
+        self.send_header("Vary", "Accept-Encoding")
+        if small is not None:
+            self.send_header("Content-Encoding", "gzip")
+            body = small
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def _send_file(self, real, ctype):
         """A local file with Range honoured (review 2026-12-27): the review proxy plays through
@@ -1829,16 +1850,17 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
 
     def _json(self, payload, code=200):
-        body = json.dumps(payload).encode()
         self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        self.send_header("Cache-Control", "no-store")
+        self._body(json.dumps(payload).encode(), "application/json")
 
     def do_GET(self):
         if not self._authorized():
-            self._json({"error": "unauthorized"}, 403)
+            if self.path.startswith("/api/"):
+                self._json({"error": "unauthorized"}, 403)
+            else:
+                self.send_response(403)
+                self._body(webfront.REFUSED, webfront.TYPES[".html"])
             return
         if self.path.startswith("/api/state"):
             self._json(state_answer(self.path))
@@ -1956,9 +1978,11 @@ class Handler(BaseHTTPRequestHandler):
                 if ftp is not None:
                     transfer._close(ftp)
         elif self.path.startswith("/healthz"):
-            self._json({"ok": True, "service": "discretion"})
-        else:
+            self._json({"ok": True, "service": "discretion", "web": webfront.version()})
+        elif self.path.startswith("/api/"):
             self._json({"error": "not found"}, 404)
+        else:
+            self._page()
 
     def do_POST(self):
         if not self._authorized():
@@ -2226,11 +2250,13 @@ def _files_in(folder):
 
 
 def catalog_get(q):
-    """(payload, status) for GET /api/catalog. `page` is home, titles, search or title."""
+    """(payload, status) for GET /api/catalog. `page` is one of these."""
     import series
     page = q.get("page")
-    if page not in ("home", "titles", "search", "title"):
+    if page not in ("home", "titles", "search", "title", "these", "related", "filters"):
         return {"ok": False, "reason": "no such page"}, 400
+    if page == "filters":       # nothing in it is marked: the NAS is not asked
+        return catalog.filters(q.get("id")), 200
     with _CATALOG_LOCK:         # two pages at once must not list the NAS twice
         lib = catalog.library(os.path.join(STATE_DIR, "library.json"), _list_folders,
                               _FILM_FOLDERS, series.tv_roots())
@@ -2242,10 +2268,13 @@ def catalog_get(q):
         out = catalog.home(kind, lib, queue)
     elif page == "titles":
         out = catalog.titles(lib, queue, kind=kind, genre=q.get("genre"), order=q.get("order"),
-                             ratings=(q.get("ratings") or "").split(","), category=q.get("category"),
-                             offset=q.get("offset") or 0)
+                             ratings=q.get("ratings"), offset=q.get("offset") or 0)
     elif page == "search":
         out = catalog.search(q.get("q"), lib, queue)
+    elif page == "these":
+        out = catalog.these(q.get("ids"), lib, queue)
+    elif page == "related":
+        out = catalog.related(q.get("id"), lib, queue)
     else:
         out = catalog.title(kind, q.get("slug"), lib, queue, episodes=series.list_episodes, files=_files_in)
     # Why the marks may be old or missing, for the page to say.
@@ -2518,7 +2547,7 @@ def main():
     recheck_decides()
     start_following_renames()
     supervisor().reset_running()   # no pass can be going on yet: what says so was cut off
-    srv = ThreadingHTTPServer(("0.0.0.0", versions.DISCRETION_PORT), Handler)
+    srv = Listener(("0.0.0.0", versions.DISCRETION_PORT), Handler)
     srv.serve_forever()
 
 
