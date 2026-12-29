@@ -207,7 +207,8 @@ class PureTests(unittest.TestCase):
         tags = vidangel.extract_tags(PREVIEW)
         self.assertEqual([t["start"] for t in tags], [50.0, 70.0, 100.0])
         self.assertEqual(tags[0]["mapped_to"], "language")
-        self.assertEqual(tags[1]["mapped_to"], "unmapped")  # orphan leaf 74
+        self.assertEqual(tags[1]["mapped_to"], "language")  # leaf 74, sound only: a word that is said
+        self.assertNotIn("seen", tags[1])
         self.assertEqual(tags[2]["mapped_to"], "violence")
         self.assertEqual(tags[0]["root"], "Language")
 
@@ -280,9 +281,8 @@ class PureTests(unittest.TestCase):
         tags = {t["tag_id"]: t for t in vidangel.extract_tags(self._unnamed_preview())}
         # one VidAngel only mutes is no scene: a mute of its own, under a heading of ours
         self.assertEqual((tags[3]["mapped_to"], tags[3]["root"]), ("violence", vidangel.HEARD_TALK))
-        # leaf 74 sits among the WORD leaves (52 to 153) and is a word on a wallet in Pulp
-        # Fiction: a swear word never blacks the picture (user-dictated 2026-12-28)
-        self.assertEqual(tags[4]["mapped_to"], vidangel.UNMAPPED)
+        # leaf 74 sits among the WORD leaves (52 to 153): a swear word in the picture
+        self.assertEqual((tags[4]["mapped_to"], tags[4]["seen"]), ("language", True))
         # a leaf nobody has looked at is not guessed at
         self.assertEqual(tags[5]["mapped_to"], vidangel.UNMAPPED)
         for tid in (3, 4, 5):
@@ -300,6 +300,29 @@ class PureTests(unittest.TestCase):
         gore = [{"id": 15, "display_title": "Graphic Violence", "child_ids": [13]}]
         self.assertEqual(one(13, "audio", gore), ("violence", "Graphic Violence"), "VidAngel's own heading goes first")
         self.assertIn(vidangel.HEARD_TALK, vidangel.NOT_VIOLENCE)
+
+    def test_a_swear_word_that_is_seen_is_a_word_and_says_so(self):
+        def tags(leaf, kind, cats=()):
+            return vidangel.extract_tags({"categories": list(cats), "tags": [
+                {"id": 1, "category_id": leaf, "type": kind, "start_approx": 60, "end_approx": 60}]})[0]
+        for leaf in range(65, 78):
+            t = tags(leaf, "audiovisual")
+            self.assertEqual((t["mapped_to"], t["seen"], t["root"]), ("language", True, ""), leaf)
+            self.assertFalse(vidangel.unnamed(t))
+            # one VidAngel only mutes is said, not seen
+            self.assertEqual(tags(leaf, "audio")["mapped_to"], "language")
+            self.assertNotIn("seen", tags(leaf, "audio"))
+            self.assertNotIn("said", t)
+        self.assertNotIn("seen", tags(61, "audiovisual"))
+        self.assertEqual(tags(78, "audiovisual")["mapped_to"], vidangel.UNMAPPED, "a leaf nobody has looked at")
+
+    def test_a_word_under_a_heading_says_where_it_is_by_its_sentence(self):
+        preview = {"categories": [{"id": 1, "display_title": "Sexual Reference", "child_ids": [90]}], "tags": [
+            {"id": i, "category_id": 90, "type": "audiovisual", "start_approx": 60 * i, "end_approx": 60 * i} for i in (1, 2, 3)]}
+        got = vidangel.extract_tags(preview, {1: "A poster has a rude word on it.", 2: "Somebody tells a rude joke.",
+                                              3: "Somebody tells a rude joke. A poster has a rude word on it."})
+        self.assertEqual([(t.get("seen"), t.get("said")) for t in got], [(True, None), (None, None), (True, True)])
+        self.assertEqual({t["mapped_to"] for t in got}, {"language"})
 
     def test_the_immodesty_leaf_is_not_nudity(self):
         """LOOKED AT 2026-12-28, all 10 of leaf 46's tags in Pulp Fiction: waitresses in
@@ -797,8 +820,8 @@ class RatingTests(unittest.TestCase):
 
 
 class GestureTests(unittest.TestCase):
-    """Live-caught 2026-12-27 (user, of Drive's debug reel: "it said 'sex scene' while the 2
-    men were talking in a restaurant"). VidAngel's tag there is filed under Sex, leaf 25, one
+    """Live-caught 2026-12-27 (Drive's debug reel: two men talking in a restaurant were captioned as a
+    sex scene). VidAngel's tag there is filed under Sex, leaf 25, one
     slot: a man answers a price with a raised middle finger. The other film that has the leaf
     (Pulp Fiction, 53:36) has a man alone at a mirror, talking. Neither is a sex scene."""
 

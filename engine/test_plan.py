@@ -6,6 +6,7 @@ from unittest import mock
 import lexicon
 import plan
 import segmap
+import slotfit
 import vidangel
 
 LX = lexicon.Lexicon()
@@ -38,8 +39,8 @@ def _card(category="language", tags=None, text="", **kw):
 
 
 class CustomTests(unittest.TestCase):
-    """The custom filters: what the edition's name says after its tier (user-dictated
-    2026-12-27: "{edition - PG, followed by any custom filters}")."""
+    """The custom filters: what the edition's name says after its tier (plan.py, decided
+    2026-12-27)."""
 
     def test_every_default_is_no_custom_filter(self):
         for p in (None, {}, {"groups": {}, "tags": {}}, "nonsense", 7):
@@ -216,8 +217,8 @@ class SummaryTests(unittest.TestCase):
 
     def test_non_graphic_violence_is_left_in_at_pg13(self):
         """A PG-13 edition is held to PG-13: violence VidAngel itself files below graphic is
-        the violence a PG-13 film has (dialogue.MILD_VIOLENCE_LABELS, user-dictated
-        2026-12-27: "graphic violence that's pg-13 level violence and below"). Until
+        the violence a PG-13 film has (dialogue.MILD_VIOLENCE_LABELS, decided
+        2026-12-27). Until
         2026-12-28 the three tiers differed by words alone: every marked scene but a kiss
         was black at PG-13 exactly as at G."""
         want = {"G": "filter", "PG": "filter", "PG-13": "keep"}
@@ -275,8 +276,8 @@ class SummaryTests(unittest.TestCase):
     def test_a_tag_is_filed_by_its_heading_and_by_what_vidangel_takes_away(self):
         """A scene heading's tag that is sound only is a mute on its own shelf: its own switch,
         because what it does to the film is different from the rest of its heading. A WORD
-        heading's tag is a word whatever VidAngel takes there (user-dictated 2026-12-28: "the
-        picture should never black out when the only trigger is a swear word"): it is counted
+        heading's tag is a word whatever VidAngel takes there (decided 2026-12-28: a swear word
+        alone never takes the picture): it is counted
         with its word and has no row of its own."""
         tags = TAGS + [dict(_tag(20, "language", 61, "Profanity", 1878, 1884), type="audiovisual"),
                        dict(_tag(21, "nudity", 46, "Sex", 6036, 6036), type="audio"),
@@ -461,6 +462,83 @@ class HeardTests(unittest.TestCase):
             self.assertEqual(at(vidangel.HEARD_TALK, said), "Fkk", said)
 
 
+def _seen(tag_id, leaf, description="", start=600):
+    return {"tag_id": tag_id, "leaf_id": leaf, "leaf": "", "root": "", "mapped_to": "language",
+            "type": "audiovisual", "seen": True, "start": start, "end": start, "description": description}
+
+
+class SeenTests(unittest.TestCase):
+    """A swear word that is in the picture: the row, the level and the switch of the same word said."""
+
+    def test_it_is_on_the_row_of_its_word(self):
+        for leaf, wrote, key in ((74, "f-word", "word:fuck"), (76, "sh*t", "word:shit"), (66, "*ss", "word:ass"),
+                                 (68, "b*tch", "word:bitch"), (73, "d*mn", "word:damn"), (75, "h*ll", "word:hell"),
+                                 (77, "God", "word:damn"), (77, "p*ss*ng", "word:piss"), (77, "pr*ck", "word:dick"),
+                                 (77, "d*ck", "words:Sexual Reference"), (77, "p*ssy", "words:Sexual Reference"),
+                                 (77, "kr*ut", "words:Racial & Bigoted Slurs"), (77, "b*lls", "words:Childish Language"),
+                                 (65, "*rse", "words:Profanity"), (67, "b*st*rd", "words:Profanity"),
+                                 (77, "Somebody reads an insult.", "words:Profanity"),
+                                 # nothing written of it: the leaf says the word
+                                 (74, "", "word:fuck"), (69, "", "words:Profanity"), (77, "", "words:Profanity")):
+            g = plan.group_of(_seen(1, leaf, wrote))
+            self.assertEqual((g["key"], g["kind"]), (key, "word"), (leaf, wrote))
+            self.assertIn(plan._of_key(key)["kinds"], (g["kinds"],))
+
+    def test_one_that_is_said_without_a_heading_is_on_that_row_too(self):
+        t = dict(_seen(1, 75, "h*ll"), type="audio")
+        del t["seen"]
+        self.assertEqual(plan.group_of(t)["key"], "word:hell")
+        self.assertEqual(plan.summary([t], "PG", LX)[0]["seen"], 0)
+
+    def test_one_switch_covers_said_and_seen_and_the_row_counts_the_seen(self):
+        rows = plan.summary([_seen(2, 74, "f-word", 30), _tag(1, "language", 61, "Profanity")], "PG", LX)
+        self.assertEqual([(g["key"], g["count"], g["seen"], g["root"]) for g in rows], [("word:fuck", 2, 1, "Profanity")])
+        self.assertEqual([t.get("seen") for t in rows[0]["tags"]], [True, None])
+        both = dict(_tag(3, "language", 90, "Sexual Reference"), seen=True, said=True)
+        row, = plan.summary([both], "PG", LX)
+        self.assertEqual((row["key"], row["seen"], row["tags"][0]["said"]), ("words:Sexual Reference", 1, True))
+
+    def test_it_starts_where_the_word_starts_when_it_is_said(self):
+        for leaf, wrote, at in ((74, "f-word", "mute mute mute"), (74, "", "mute mute mute"),
+                                (76, "sh*t", "mute mute keep"), (76, "", "mute mute keep"), (71, "", "mute mute mute"),
+                                (73, "d*mn", "mute keep keep"), (77, "God", "mute mute keep"),
+                                (77, "p*ss", "mute keep keep"), (67, "b*st*rd", "mute mute keep")):
+            t = _seen(1, leaf, wrote)
+            self.assertEqual(" ".join(plan.starts(t, plan.group_of(t), LX, l) for l in ("G", "PG", "PG-13")), at,
+                             (leaf, wrote))
+
+    def test_only_the_ones_that_are_on_go_to_the_picture(self):
+        """filtered_tags: what is covered is made from it, so one that is off must not be in it."""
+        tags = [_seen(1, 74, "f-word"), _seen(2, 73, "d*mn"), _tag(3, "language", 62, "Profanity")]
+        self.assertEqual([t["tag_id"] for t in plan.filtered_tags(tags, {}, LX, "PG")], [1, 3])
+        his = {"groups": {"word:fuck": "keep"}, "tags": {"2": "mute"}, "rule": plan.RULE}
+        self.assertEqual([t["tag_id"] for t in plan.filtered_tags(tags, his, LX, "PG")], [2, 3])
+
+    def test_nothing_is_muted_for_one_that_is_only_seen(self):
+        both = dict(_tag(3, "language", 90, "Sexual Reference"), seen=True, said=True)
+        self.assertEqual([t["tag_id"] for t in slotfit.word_tags([_seen(1, 74, "f-word"), _tag(2, "language", 61), both])], [2, 3])
+
+    def test_what_covers_it_follows_its_switch(self):
+        card = _card("seen", ["1"], suggested_decision="blackout")
+        got = plan.decide([card], [_seen("1", 74, "f-word")], {}, LX, "PG-13")
+        self.assertEqual((card["decision"], got["seen"], got["blackout"]), ("blackout", 1, 0))
+        self.assertEqual(plan.describe(got), "1 covered in the picture")
+        plan.decide([card], [_seen("1", 74, "f-word")], {"groups": {"word:fuck": "keep"}, "rule": 2}, LX, "PG-13")
+        self.assertEqual(card["decision"], "doesnt_count")
+        bare = _card("seen", ["1"], suggested_decision=None)
+        plan.decide([bare], [_seen("1", 74, "f-word")], {}, LX, "PG-13")
+        self.assertEqual(bare["decision"], "blackout", "a word in the picture takes nothing from the sound")
+
+    def test_one_that_is_said_as_well_has_two_cards_under_one_switch(self):
+        both = [dict(_tag("3", "language", 90, "Sexual Reference"), seen=True, said=True)]
+        for his, want in (({}, ["mute", "blackout"]), ({"tags": {"3": "keep"}, "rule": plan.RULE}, ["doesnt_count"] * 2)):
+            for order in (1, -1):
+                cards = [_card("language", ["3"]), _card("seen", ["3"], suggested_decision="blackout")]
+                got = plan.decide(cards[::order], both, his, LX, "PG")
+                self.assertEqual([c["decision"] for c in cards], want)
+                self.assertEqual((got["decided"], got["left"]), (2, 0))
+
+
 class SpelledTests(unittest.TestCase):
     """A word our lists do not mute by themselves, spelled by a mark: it starts at its own level."""
 
@@ -614,8 +692,8 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(cards[0]["decision"], "blackout+mute")
 
     def test_a_filtered_scene_takes_the_treatment_its_lines_call_for(self):
-        """User-dictated 2026-12-27: the screen goes black; whether the sound goes too "depends
-        on the subtitle transcripts attached to the moments". The card already opens with that
+        """Decided 2026-12-27: the screen goes black, and whether the sound goes too is read from what is
+        said meanwhile, in the film's subtitles. The card already opens with that
         reading (dialogue.annotate); the plan's only say is filter or keep."""
         cards = [_card("nudity", [7], suggested_decision="blackout"),
                  _card("nudity", [8], suggested_decision="blackout+mute"),

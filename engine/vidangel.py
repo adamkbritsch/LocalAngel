@@ -30,6 +30,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import written
+
 BASE = "https://api.vidangel.com/api/"
 SITEMAP_URL = "https://www.vidangel.com/sitemap.xml"
 UA = "python-urllib"              # says what asks, never whose it is
@@ -114,9 +116,7 @@ ROOT_MAP = {
 # Scenes, all of them, and none that belongs in a G or a PG edition. VidAngel's own word for
 # the categories is behind its login, so the label is OURS and says only that the scene is
 # marked: a caption never says more than the filing proves.
-# Leaf 74 is under no heading either and is NOT here: it sits among the word leaves (52 to
-# 153) and is the word on a wallet in Pulp Fiction (2:25:35), and a swear word never blacks
-# the picture (user-dictated 2026-12-28). A leaf nobody has looked at is never guessed at.
+# A leaf nobody has looked at is never guessed at.
 UNNAMED_LEAVES = (13, 17, 26)
 UNNAMED_LABEL = "Marked scene"
 # WHERE TWO OF THEM TAKE ONLY THE SOUND (2026-12-29). What VidAngel's people wrote of these, on 986 films:
@@ -126,6 +126,10 @@ UNNAMED_LABEL = "Marked scene"
 HEARD_VIOLENCE, HEARD_TALK = "Violence, sound only", "Other marked talk"
 HEARD = {13: HEARD_VIOLENCE, 26: HEARD_TALK}
 NOT_VIOLENCE = ("Medical & Body Process", "Drugs & Alcohol", UNNAMED_LABEL, HEARD_TALK)
+# A SWEAR WORD THAT IS SEEN (2026-12-29): on a wallet, on a wall, a hand that says it. Leaves 65 to 77 are
+# under no heading either, each the same word as the said leaf thirteen before it (written.TWIN): MEASURED on
+# 986 films, 1,059 marks. Three of them take only the sound, a word that is said. written.of says it of every
+# mark of a word, by the sentence that was written of it.
 UNMAPPED = "unmapped"  # leaves under no root at all that none of the tables above names, and the credits.
 
 
@@ -313,8 +317,8 @@ def picture(tag):
     return tag.get("mapped_to") in _PICTURE_BY_HEADING
 
 
-# A LEAF CAN BE A DIFFERENT THING FROM ITS HEADING (live-caught 2026-12-27; user, of Drive's
-# debug reel: "it said 'sex scene' while the 2 men were talking in a restaurant"). The free
+# A LEAF CAN BE A DIFFERENT THING FROM ITS HEADING (live-caught 2026-12-27 on Drive's
+# debug reel: two men talking in a restaurant were captioned as a sex scene). The free
 # timeline names headings only, so every tag under Sex was a sex scene: captioned as one,
 # described to the summary model as one, and muted whoever spoke (dialogue.sex_scene). VidAngel's
 # Sex heading has six leaves (39, 38, 40, 37, 36, 25) and one of them is not a scene at all.
@@ -483,8 +487,10 @@ def extract_tags(preview, described=None):
     what a person at VidAngel wrote of that one entry (`described`, from descriptions()): "A man
     drowns another man.", "sh*t"; "" when there is none. `mapped_to` is the Expurgate
     category via ROOT_MAP on the ROOT title, or 'unmapped' when the leaf resolves to no
-    known root — V0 measured exactly that gap (Drive leaves 74 and 13). `type` is what VidAngel
+    known root — V0 measured exactly that gap (Drive leaf 13). `type` is what VidAngel
     takes away there (TAG_TYPES): the tag's own, else its heading's default, else None.
+    "seen": True is on a word that is in the picture (written.of), "said": True beside it where it is
+    in the sound as well; a word with neither is said, as nearly all are.
     "assault": True is on the tags of a sexual assault and on no other (_mark_assaults)."""
     if not isinstance(preview, dict):
         return []
@@ -522,6 +528,13 @@ def extract_tags(preview, described=None):
             row["mapped_to"] = "violence"
         elif not root_title and kind == "audio" and row["leaf_id"] in HEARD:
             row["mapped_to"], row["root"] = "violence", HEARD[row["leaf_id"]]
+        elif row["mapped_to"] == UNMAPPED and row["leaf_id"] in written.TWIN:
+            row["mapped_to"] = "language"
+        seen, said = written.of(row)
+        if seen:
+            row["seen"] = True
+            if said:
+                row["said"] = True
         out.append(row)
     out.sort(key=lambda x: x["start"])
     _mark_assaults(out)

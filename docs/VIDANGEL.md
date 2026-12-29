@@ -93,8 +93,9 @@ Known facts that shape the design:
   - 26, under NO heading: Pulp Fiction 0:30:47 (a needle into an arm, close) and one
     sound-only tag at 1:07:47. Sound-only tags of 13 and 26 are `vidangel.HEARD`: threats and
     violence off screen, and talk of suicide, abortion and the like.
-  - 74, under NO heading, numbered among the word leaves: Pulp Fiction 2:25:35 (a wallet
-    with a swear word on it), Drive 0:50:34 (a man holding out his hand). Left unmapped.
+  - 65 to 77, under NO heading, numbered among the word leaves: a swear word that is SEEN
+    (Pulp Fiction 2:25:35, a wallet; Drive 0:50:34, a hand). `written.TWIN`: each
+    leaf is one word, 77 any other. A word with "seen" on it, never muted.
   - 16 is a heading of its own ("Gore", child of itself) on one of the four.
   13, 17 and 26 are `vidangel.UNNAMED_LEAVES`: scenes with a switch and a caption that says
   only that VidAngel marks them.
@@ -438,7 +439,7 @@ already trusts, the whole update shrinks to "language seeds + violence proposer"
    longer the product but stays in the tree, off by default.
 3. **Label-tree dump DEFERRED.** It needs a VidAngel login and this machine has no credentials;
    V1 needs no auth at all (the whole chain is unauthenticated, verified). Unknown leaves get the
-   generic "unmapped" label (V0 measured the gap: Drive leaves 74 and 13). If a login ever lands,
+   generic "unmapped" label (V0 measured the gap: Drive leaf 13). If a login ever lands,
    the dump caches under `~/.expurgate/vidangel/` like every other fetch, so it survives API
    changes; nothing in V1-V4 depends on it.
 4. **Blasphemy stays MUTE.** It rides under the Language root (V0's CATMAP), which is the

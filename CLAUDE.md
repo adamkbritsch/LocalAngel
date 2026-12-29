@@ -159,7 +159,9 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
     36 films: 13 is violence off screen, 17 somebody dead, out or badly hurt, 26 its odds and ends.
   - **Leaves 65 to 77 are swear words that are seen**, the word leaves 52 to 64 once more: leaf 74 is
     written on a wallet in Pulp Fiction (2:25:35) and in a palm in Drive (50:34). "A swear word that is
-    seen", below.
+    seen", below. On the page each is on the row and at the level of the same word said (`written.TWIN`,
+    `plan._row_of_the_word`), listed as "covered in the picture" and counted apart. One whose switch is
+    off is not in `plan.filtered_tags`, which is what the covers are made from.
   - **Where 13 and 26 take only the sound** (`vidangel.HEARD`, 295 marks on 986 films): a row each
     under a heading of ours, "Violence, sound only" (threats, a gunshot off screen) and "Other marked
     talk" (suicide, abortion, what is crude), muted for the slot like any sound-only tag. Off at PG

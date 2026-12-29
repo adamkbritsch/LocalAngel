@@ -1,7 +1,5 @@
 // His films: the list, and a film's page, which is VidAngel's title page with Start in place of
-// Play (Adam, 2026-12-27: "the experience of expurgate should mirror the experience in vidangel,
-// except when you 'start' the movie in expurgate, you're starting processing instead of the
-// movie"). The switches are the page's own until Start; the engine holds them from then on.
+// Play: it starts the processing (decided 2026-12-27). The switches are the page's own until Start; the engine holds them from then on.
 
 import { h, icon, pulse, spinner, bar, toggleMany, choice, button, note, picture, still } from "./dom.js";
 import { store, draw, films, auto, isCurrent, isArmed, phase, since, act, press, choices, forget, linkLine, onBack } from "./store.js";
@@ -227,10 +225,11 @@ function outcomeLine(p, r) {
   const o = pick.outcome(p.picks, r.groups), parts = [];
   if (o.black > 0) parts.push(`black screen for up to ${duration(o.black)}`);
   if (o.words > 0) parts.push(`${plural(o.words, "word")} muted`);
+  if (o.seen > 0) parts.push(`${plural(o.seen, "word")} covered in the picture`);
   if (o.sounds > 0) parts.push(`${plural(o.sounds, "other sound")} muted`);
   if (!parts.length) return "Every filter is off: the edition would be the film as it is.";
   const said = parts.join(", ");
-  return said[0].toUpperCase() + said.slice(1) + "." + (o.black ? (o.words || o.sounds ? "" : " No word is muted.") : " The picture is untouched.");
+  return said[0].toUpperCase() + said.slice(1) + "." + (o.black || o.seen ? (o.words || o.sounds ? "" : " No word is muted.") : " The picture is untouched.");
 }
 
 async function begin(f, p, r) {
@@ -305,9 +304,11 @@ function label(g, alone) {
 
 function kind(g, name, p, r) {
   const all = pick.total(g), on = pick.onCount(p.picks, g), open = p.opened.has(g.key), some = on > 0 && on < all;
+  // A word that is only seen is not muted: the row says how many of its times are in the picture.
+  const seen = pick.seenIn(p.picks, g), inPicture = seen.all > 0 ? `, ${seen.on ? `${seen.on} covered` : seen.all} in the picture` : "";
   const says = g.kind === "scene"
     ? (some ? `${on} of ${plural(all, "scene")} on` : `${plural(all, "scene")}, ${duration(g.seconds)}`)
-    : (some ? `${on} of ${plural(all, "time")} on` : plural(all, "time"));
+    : (some ? `${on} of ${plural(all, "time")} on` : plural(all, "time")) + inPicture;
   return h("div", { class: "kind" + (on ? " on" : ""), key: g.key },
     h("div", { class: "kind-row" },
       h("button", { type: "button", class: "opens", "aria-expanded": String(open), onclick: () => { if (open) p.opened.delete(g.key); else p.opened.add(g.key); draw(); } },
@@ -325,10 +326,12 @@ function entries(g, p, r) {
   return h("div", { class: "entries" + (told ? " told" : scene ? " scenes" : worded ? " words" : "") }, all.map((t) => {
     const on = pick.isOn(p.picks, g, t), time = scene ? `${clock(t.start)} to ${clock(pick.endOf(t))}` : clock(t.start);
     const what = (told || worded) && t.description ? starred(t.description) : "";
-    const at = told ? [h("span", null, what || time), what && h("small", null, time)] : what ? `${time} ${what}` : time;
+    const where = t.seen && (t.said ? "also " : "") + (on ? "covered in the picture" : "in the picture");
+    const at = told ? [h("span", null, what || time), (what || where) && h("small", null, [what && time, where].filter(Boolean).join(", "))]
+      : [time, what, where].filter(Boolean).join(" ");
     return r.editable
-      ? h("button", { key: t.id, type: "button", "aria-pressed": String(on), onclick: () => { p.picks = pick.setEntry(p.picks, g, t, !on); draw(); } }, at)
-      : h("span", { key: t.id, class: on ? "on" : "" }, at);
+      ? h("button", { key: t.id, class: t.seen ? "seen" : "", type: "button", "aria-pressed": String(on), onclick: () => { p.picks = pick.setEntry(p.picks, g, t, !on); draw(); } }, at)
+      : h("span", { key: t.id, class: (on ? "on" : "") + (t.seen ? " seen" : "") }, at);
   }));
 }
 

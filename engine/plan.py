@@ -1,8 +1,8 @@
 #!/usr/bin/python3
 """The decisions, made BEFORE anything is processed.
 
-User-dictated 2026-12-27: "the deciding happens before everything, then all the processing
-happens until it spits out the final file." Until now a film was downloaded, decoded, scanned
+Decided 2026-12-27: every choice is made first, and then the processing runs to the finished file
+without a question. Until then a film was downloaded, decoded, scanned
 and photographed, and only THEN stopped for a person to decide card by card — an hour of
 machine time before the first question, and a second stop in the middle of every film.
 
@@ -26,6 +26,7 @@ import slotfit
 import starred
 import vidalign
 import vidangel
+import written
 
 WORD_ACTIONS = ("mute", "keep")
 # A scene is filtered or kept. HOW it is filtered is not a choice: the screen goes black, and
@@ -40,8 +41,7 @@ SCENE_DECISIONS = ("blackout", "blackout+mute")
 _CAT_ORDER = {"language": 0, "nudity": 1, "violence": 2}
 
 # VidAngel's own filter screen has three shelves, and its category names sit under them. The
-# screen here is laid out the same way (user-dictated 2026-12-27: "the experience of expurgate
-# should mirror the experience in vidangel").
+# screen here is laid out the same way (decided 2026-12-27: whoever knows VidAngel knows this).
 SECTIONS = ("Language", "Sex & Nudity", "Violence", "Other")
 _SECTION_OF = {"language": "Language", "nudity": "Sex & Nudity", "violence": "Violence"}
 # What VidAngel offers that is none of the three: a drug scene and a medical one ride in the
@@ -64,8 +64,7 @@ UNNAMED_TITLE = "Other marked scenes"
 # A PG-13 EDITION IS HELD TO PG-13 (2026-12-28). Until then the three tiers differed by words
 # alone: every marked scene but a kiss was black at PG-13 exactly as at G. Violence VidAngel
 # itself files below graphic is the violence a PG-13 film has: the same line the sound rule
-# draws (dialogue.MILD_VIOLENCE_LABELS, user-dictated 2026-12-27: "graphic violence that's
-# pg-13 level violence and below"). MEASURED on the two films here, by reading every line
+# draws (dialogue.MILD_VIOLENCE_LABELS, decided 2026-12-27). MEASURED on the two films here, by reading every line
 # their 18 such scenes show: a gun pointed, a car chase and crash, men held or tied, a blow
 # without its wound. It is one switch on the page for whoever wants them gone. Graphic
 # violence, nudity, sex, drugs and medical scenes are filtered at every tier: nothing in the
@@ -125,7 +124,8 @@ def _spelled(description):
 
 
 def starts(tag, group, lx, tier):
-    """PURE. What this film's level does with ONE entry: "filter", "mute" or "keep"."""
+    """PURE. What this film's level does with ONE entry: "filter", "mute" or "keep". A word that is
+    seen starts where the same word starts when it is said; its "mute" is a cover in the picture."""
     on = "filter" if group["kind"] == "scene" else "mute"
     if group["kind"] == "word":
         if tag.get("goddamn"):
@@ -168,12 +168,13 @@ def default_for(group, lx, tier):
 
 
 def filtered_tags(tags, plan, lx, tier):
-    """PURE. `tags` without the SCENE tags the plan keeps. Word tags all stay: a kept word still
-    has to be pinned, so its card can be marked kept instead of left undecided."""
+    """PURE. `tags` without the tags of the PICTURE the plan keeps: scenes, and words that are seen. The
+    tags of words that are said all stay: a kept word still has to be pinned, so its card can be marked
+    kept instead of left undecided."""
     out = []
     for t in tags or []:
         g = group_of(t)
-        if g is not None and g["kind"] != "word" and action_for(plan, t, lx, tier) == "keep":
+        if g is not None and (g["kind"] != "word" or t.get("seen")) and action_for(plan, t, lx, tier) == "keep":
             continue
         out.append(t)
     return out
@@ -265,6 +266,32 @@ def _families():
 
 FAMILIES = _families()
 
+# WHERE A WORD OF NO HEADING GOES (written.TWIN: nearly all of them are seen, not said): to the row of the
+# same word under its heading, so that one switch is the word. Its leaf says which word; the last one, 77, is
+# any other, and goes where VidAngel files the said one (MEASURED on 929 films: "dick" 897 of 897 under Sexual
+# Reference, though the leaf of "prick" has it too). What is on no row of its own is Profanity, as "bastard",
+# "bugger" and "screw" are.
+_SEEN_UNDER = {"Sexual Reference": ("cock", "cunt", "dick", "pussy", "douche"),
+               "Childish Language": ("balls", "penis"),
+               "Racial & Bigoted Slurs": ("kraut",)}
+
+
+def _row_of_the_word(tag):
+    """PURE. (key, title, kinds, root) of the row a word of no heading belongs to."""
+    row = FAMILIES.get(written.TWIN[tag["leaf_id"]])
+    if row:
+        return row + ("Profanity",)
+    what, said = slotfit.meaning(tag.get("description"))
+    if what == "word" and len(said) == 1:
+        for root, words in _SEEN_UNDER.items():
+            if any(slotfit._fits(said[0], w) for w in words):
+                return "words:" + root, "%s, other words" % root, None, root
+        is_one = slotfit._written_kinds(said) or ()
+        for key, title, kinds in FAMILIES.values():
+            if any(k in kinds for k in is_one):
+                return key, title, kinds, {"word:damn": "Blasphemy", "word:dick": "Sexual Reference"}.get(key, "Profanity")
+    return "words:Profanity", "Profanity, other words", None, "Profanity"
+
 
 def group_of(tag):
     """PURE. {key, kind, category, title, kinds} for one VidAngel tag — the choice it falls
@@ -278,8 +305,8 @@ def group_of(tag):
     # heading, on its heading's shelf, as its own switch: it does something different to the
     # film from the rest of the heading, and the count beside a switch has to be the count of
     # that thing.
-    # A WORD heading's tag is a word whatever VidAngel takes there (user-dictated 2026-12-28:
-    # "the picture should never black out when the only trigger is a swear word"). For a day
+    # A WORD heading's tag is a word whatever VidAngel takes there (decided 2026-12-28: a
+    # swear word alone never takes the picture). For a day
     # one that takes the picture had a row of its own, "Profanity, black screen"; it is
     # counted with its word now and its row is gone.
     takes_picture = vidangel.picture(tag)
@@ -287,6 +314,9 @@ def group_of(tag):
         root = root or cat.capitalize()
         return {"key": "sound:" + root, "kind": "sound", "category": cat, "kinds": None, "root": root,
                 "title": root if root in vidangel.HEARD.values() else "%s, sound only" % root}
+    if cat == "language" and tag.get("leaf_id") in written.TWIN:
+        key, title, kinds, root = _row_of_the_word(tag)
+        return {"key": key, "kind": "word", "category": cat, "title": title, "kinds": kinds, "root": root}
     if cat == "language":
         try:
             fam = FAMILIES.get(int(tag.get("leaf_id")))
@@ -365,8 +395,9 @@ def summary(tags, tier, lx):
     section, root, title, count, seconds, actions, default, locked, tags}], language first,
     most frequent first.
 
+    `seen` is how many of a word row's `count` are in the picture.
     `tags` is every single entry under the row, in film order, as {id, start, end, description,
-    default} (VidAngel's seconds: each is the start of a 6-second slot; `description` is what a person
+    default, and "seen": True on such an entry, "said": True where it is in the sound too} (VidAngel's seconds: each is the start of a 6-second slot; `description` is what a person
     there wrote of it, "" when nothing; `default` is where this level starts it). The row's own
     `default` is on where any of its entries is. `locked` is always False now and is kept only so an older app
     still reads the row: every filter has a switch (user-dictated 2026-12-27), and the scan cards
@@ -378,10 +409,11 @@ def summary(tags, tier, lx):
             continue
         row = groups.get(g["key"])
         if row is None:
-            row = dict(g, count=0, seconds=0.0, tags=[])
+            row = dict(g, count=0, seen=0, seconds=0.0, tags=[])
             groups[g["key"]] = row
             order.append(g["key"])
         row["count"] += 1
+        row["seen"] += 1 if t.get("seen") else 0
         try:
             a, b = float(t.get("start", 0)), float(t.get("end", 0))
         except (TypeError, ValueError):
@@ -392,6 +424,7 @@ def summary(tags, tier, lx):
             row["tags"].append({"id": str(t["tag_id"]), "start": min(a, b), "end": max(a, b),
                                 "description": t.get("description") or "",
                                 "default": starts(t, g, lx, tier)})
+            row["tags"][-1].update({k: True for k in ("seen", "said") if t.get(k)})
     out = []
     for key in order:
         g = groups[key]
@@ -426,8 +459,8 @@ def custom(tags, plan, lx, tier):
     filter it. Counted entry by entry (`starts`): the whole row by its name, fewer as
     "2 of Kissing".
 
-    User-dictated 2026-12-27, on the first edition to reach Plex: the edition's name "should
-    say {edition - PG, followed by any custom filters}". The tier alone told two editions of
+    Decided 2026-12-27, on the first edition to reach Plex: the edition's name says the level and then
+    whatever was switched by hand. The tier alone told two editions of
     one film apart only when their tiers differed; two PG copies, one with every kiss blacked
     out, were the same name and the second replaced the first.
 
@@ -526,7 +559,7 @@ def _heard_only_action(m, plan, lx, tier):
 def decide(moments, tags, plan, lx, tier):
     """Mutates `moments`: every card the plan can speak for gets its `decision` and
     `decision_source: "plan"`. Returns {"decided", "mute", "blackout", "blackout+mute", "keep",
-    "left"}.
+    "left"}, and "seen" (words covered in the picture, not counted as black screens) where there are any.
 
       a word VidAngel's tags sit on       -> muted or kept, the strongest choice among its tags; where
                                              he set none of them himself, the word that is HEARD there
@@ -581,11 +614,13 @@ def decide(moments, tags, plan, lx, tier):
             decision = "mute"
         else:
             opens = m.get("suggested_decision")
-            decision = opens if opens in SCENE_DECISIONS else "blackout+mute"
+            # A word in the picture takes nothing from the sound: one that is also said has a card of its own.
+            decision = opens if opens in SCENE_DECISIONS else "blackout" if m.get("category") == "seen" else "blackout+mute"
         m["decision"] = decision
         m["decision_source"] = "plan"
         stats["decided"] += 1
-        stats["keep" if decision == "doesnt_count" else decision] += 1
+        what = "keep" if decision == "doesnt_count" else "seen" if m.get("category") == "seen" else decision
+        stats[what] = stats.get(what, 0) + 1
     return stats
 
 
@@ -596,7 +631,8 @@ def describe(stats):
         return ""
     parts = []
     for key, word in (("mute", "muted"), ("blackout", "blacked out"),
-                      ("blackout+mute", "blacked out and muted"), ("keep", "kept")):
+                      ("blackout+mute", "blacked out and muted"), ("seen", "covered in the picture"),
+                      ("keep", "kept")):
         n = int(stats.get(key) or 0)
         if n:
             parts.append("%d %s" % (n, word))

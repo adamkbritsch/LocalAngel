@@ -34,7 +34,7 @@ class PicksTests(unittest.TestCase):
           out.q = pick.fromPlan({groups: {"word:x": "keep"}, tags: {"4": "keep"}, rule: 2}); out.then = G.map((g) => pick.onCount(out.q, g));""")
         self.assertEqual(got["p"], {"kinds": {}, "singles": {}})
         self.assertEqual(got["on"], [2, 2, 0])
-        self.assertEqual(got["o"], {"black": 18, "words": 2, "sounds": 0}, "60 to 78 and 66 to 72 are one black screen")
+        self.assertEqual(got["o"], {"black": 18, "words": 2, "seen": 0, "sounds": 0}, "60 to 78 and 66 to 72 are one black screen")
         self.assertEqual((got["q"], got["then"]), ({"kinds": {"word:x": "keep"}, "singles": {"4": "keep"}}, [0, 1, 0]))
 
     def test_a_partly_on_kind_goes_on_whole_then_off_whole(self):
@@ -44,6 +44,15 @@ class PicksTests(unittest.TestCase):
         self.assertEqual(got["is"], ["part", True, False, False])
         self.assertEqual((got["on"], got["off"]), ({"kinds": {"word:x": "mute"}, "singles": {}}, {"kinds": {"word:x": "keep"}, "singles": {}}))
         self.assertEqual((got["n"], got["sound"]), ([3, 0], 4))
+
+    def test_a_word_in_the_picture_is_counted_apart_from_the_muted(self):
+        got = run(GROUPS + """G[0].tags[0].seen = G[0].tags[1].seen = true; const off = pick.setEntry(none, G[0], G[0].tags[0], false);
+          out.o = [none, off, pick.setKind(none, G[0], true)].map((p) => { const o = pick.outcome(p, G); return [o.words, o.seen]; });
+          out.s = [G[0], G[1]].map((g) => pick.seenIn(none, g));
+          G[0].tags[0].said = true; const b = pick.outcome(none, G); out.both = [b.words, b.seen];""")
+        self.assertEqual(got["o"], [[1, 1], [1, 0], [1, 2]])
+        self.assertEqual(got["both"], [2, 1], "one that is said as well is muted and covered")
+        self.assertEqual(got["s"], [{"all": 2, "on": 1}, {"all": 0, "on": 0}])
 
     def test_only_what_he_switched_is_kept_and_a_level_moves_the_rest(self):
         got = run(GROUPS + """const g = G[0], p = pick.setEntry(none, g, g.tags[1], true), up = {...g, tags: g.tags.map((t) => ({...t, default: "keep"}))};
@@ -76,8 +85,7 @@ class WordsTests(unittest.TestCase):
         self.assertEqual((got["g"]["said"], got["t"], got["n"]), ("The G edition is written.", "The PG-13 edition is written.", None))
 
     def test_a_swear_word_is_listed_with_stars(self):
-        """Adam, 2026-12-28: "put * in the swear words in the places they're listed in expurgate".
-        Asked of every word a switch can be named after, so a new one cannot come out plain."""
+        """Decided 2026-12-28: wherever a swear word is listed, it is written with stars. Asked of every word a switch can be named after, so a new one cannot come out plain."""
         import plan
         names = sorted({title for _key, title, _kinds in plan.FAMILIES.values()})
         got = run("""out.names = %s.map(words.starred); out.says = Object.values(words.LEVEL_SAYS); out.again = out.says.map(words.starred);

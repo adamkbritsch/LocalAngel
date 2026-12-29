@@ -64,15 +64,25 @@ export function covered(spans) {
   return sum;
 }
 
-/// What the edition will be with the switches as they stand: {black: seconds, words, sounds}.
+/// How many of a row's words are in the picture: all of them, and the ones that are on.
+export const seenIn = (p, g) => {
+  const seen = (g.tags || []).filter((t) => t.seen);
+  return { all: seen.length, on: seen.filter((t) => isOn(p, g, t)).length };
+};
+
+/// What the edition will be with the switches as they stand: {black: seconds, words, seen, sounds}.
 export function outcome(p, groups) {
   const spans = [];
-  let words = 0, sounds = 0;
+  let words = 0, seen = 0, sounds = 0;
   for (const g of groups) {
     if (g.kind === "scene") {
       for (const t of g.tags || []) if (isOn(p, g, t)) spans.push([t.start || 0, endOf(t)]);
     } else if (g.kind === "sound") sounds += onCount(p, g);
-    else words += onCount(p, g);
+    else {
+      // One that is in the picture is muted too only where it is also said.
+      const silent = (g.tags || []).filter((t) => t.seen && !t.said && isOn(p, g, t)).length;
+      seen += seenIn(p, g).on; words += onCount(p, g) - silent;
+    }
   }
-  return { black: covered(spans), words, sounds };
+  return { black: covered(spans), words, seen, sounds };
 }

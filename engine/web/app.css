@@ -1,6 +1,6 @@
 /* Black and white, taken from the thing Expurgate makes: a black box with white text on it. State is
    brightness; the one colour there is says something failed. Flat: no shadow, no blur, no ramp.
-   Written for a phone first (Adam, 2026-12-28: "make sure it is built with mobile in mind"): what a
+   Written for a phone first (decided 2026-12-28): what a
    finger presses is 44 px, nothing is said by hovering alone, and the wide layout is the addition. */
 
 :root {
@@ -188,6 +188,8 @@ input[type="search"]::-webkit-search-decoration { display: none; }
 .entries.told { grid-template-columns: minmax(0, 1fr); }
 .entries.told > * { grid-template-columns: minmax(0, 1fr) auto; align-items: center; justify-items: start; gap: 12px; padding: 8px 12px; text-align: left; line-height: 1.35; }
 .entries small { font-size: 13px; white-space: nowrap; }
+.entries > .seen { grid-column: 1 / -1; }
+.entries.told > .seen { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .entries > .on, .entries > [aria-pressed="true"] { background: var(--chosen); border-color: var(--dim); color: var(--lit); }
 
 .reading { display: flex; gap: 10px; padding: 10px 12px; border: 1px solid var(--bad); border-radius: var(--r); color: var(--bad); font-size: 14px; overflow-wrap: anywhere; user-select: text; }
