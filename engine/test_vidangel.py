@@ -417,7 +417,7 @@ class FetchTests(unittest.TestCase):
                               ("sitemap.xml", OSError("boom"))])
         tl, err = vidangel.timeline_for("Drive", 2011, 6034.5, cache_dir=self.dir)
         self.assertIsNone(tl)
-        self.assertIn("no VidAngel work matched", err)
+        self.assertTrue(vidangel.unreachable(err), "nothing answered, so nothing said no")
 
     def test_timeline_no_tags(self):
         self._stub([
@@ -544,6 +544,169 @@ class FetchTests(unittest.TestCase):
         self.fake = fake
         return fake, None
 
+
+
+class SameTitleTests(unittest.TestCase):
+    """VidAngel's title index and the name on the folder spell one title in different ways.
+    MEASURED 2026-12-28 on the cached index (3,455 movies): 654 of them begin with "the-" and
+    the fallback found none, because "The" was dropped from the local side only; and a film
+    named by a year ("1917", "2012") had no title left at all."""
+
+    INDEX = ["the-magnificent-seven-82ae7", "breakfast-at-tiffanys-e4f7e", "1917-c972e",
+             "2012-94415", "fear-street-1994-9b385", "fast-furious-e22ab", "drive-6bfce",
+             "bones-and-all-7f29f", "a-beautiful-mind-f7417"]
+
+    def test_the_fallback_finds_each_of_them(self):
+        for title, slug in (("The Magnificent Seven", "the-magnificent-seven-82ae7"),
+                            ("Breakfast at Tiffany's", "breakfast-at-tiffanys-e4f7e"),
+                            ("Breakfast at Tiffany\u2019s", "breakfast-at-tiffanys-e4f7e"),
+                            ("1917", "1917-c972e"), ("2012", "2012-94415"),
+                            ("Fear Street 1994", "fear-street-1994-9b385"),
+                            ("Fast & Furious", "fast-furious-e22ab"),
+                            ("Fast and Furious", "fast-furious-e22ab"),
+                            ("Bones & All", "bones-and-all-7f29f"),
+                            ("Bones and All", "bones-and-all-7f29f"),
+                            ("A Beautiful Mind", "a-beautiful-mind-f7417"),
+                            ("The Drive (2011)", "drive-6bfce")):
+            self.assertEqual(vidangel.slug_candidates(self.INDEX, title), [slug], title)
+
+    def test_a_different_title_is_not_found_by_it(self):
+        for title in ("Fear Street", "Fear Street 1978", "Seven", "The", "", None, "Tiffany"):
+            self.assertEqual(vidangel.slug_candidates(self.INDEX, title), [], title)
+
+    def test_a_year_that_is_the_title_is_kept_and_one_in_brackets_is_not(self):
+        self.assertEqual(vidangel.normalize_title("1917 (2019)"), "1917")
+        self.assertEqual(vidangel.normalize_title("Blade Runner 2049 (2017)"), "blade runner 2049")
+        self.assertEqual(vidangel.normalize_title("Drive [2011]"), "drive")
+
+    def test_accents_and_apostrophes_are_spelling(self):
+        self.assertEqual(vidangel.normalize_title("Am\u00e9lie"), "amelie")
+        self.assertEqual(vidangel.normalize_title("Ocean\u2019s Eleven"), "oceans eleven")
+
+    def test_two_spellings_are_the_same_film_to_the_matcher(self):
+        for a, b in (("Fast and Furious", "Fast & Furious"), ("Ocean's Eleven", "Oceans Eleven"),
+                     ("Spiderman", "Spider-Man"), ("Amelie", "Am\u00e9lie"), ("1917", "1917"),
+                     ("Matrix", "The Matrix")):
+            score, reasons = vidangel.score_work(a, 2001, None, {"title": b, "year": 2001})
+            self.assertIn("title exact", reasons, (a, b))
+            self.assertGreaterEqual(score, vidangel.MIN_SCORE)
+
+    def test_a_sequel_named_by_a_year_is_another_film(self):
+        score, reasons = vidangel.score_work("Blade Runner 2049", None, None,
+                                             {"title": "Blade Runner", "year": 1982})
+        self.assertNotIn("title exact", reasons)
+        self.assertLess(score, vidangel.SHOW_MIN_SCORE)
+
+
+class NoAnswerIsNotNoTests(unittest.TestCase):
+    """A lookup that got NO ANSWER (the network down, VidAngel's server failing) used to read
+    exactly like VidAngel answering "not carried": the film's page said "VidAngel has no
+    filters for this title" and Start was refused, for a film it has."""
+
+    setUp, tearDown, _stub = FetchTests.setUp, FetchTests.tearDown, FetchTests._stub
+
+    HIT = [("filter-preview", PREVIEW),
+           ("filter-summary", {"catalog_item_id": 1249, "tag_set_id": 40613}),
+           ("movies/?slug=", {"results": [WORK_1249]}),
+           ("works/", {"results": [WORK_WRONG]}), ("sitemap.xml", SITEMAP_XML)]
+
+    def _failing(self, part, exc):
+        """Every answer as it should be, but `part` of the chain fails with `exc`."""
+        fake, _ = self._stub(self.HIT)
+
+        def call(req, timeout=None):
+            if part in req.full_url:
+                fake.calls.append(req.full_url)
+                raise exc
+            return fake(req, timeout)
+        vidangel.urllib.request.urlopen = call
+        return fake
+
+    @staticmethod
+    def _http(code):
+        import urllib.error
+        return urllib.error.HTTPError("https://example.invalid", code, "x", {}, None)
+
+    def test_a_failure_anywhere_in_the_chain_is_not_a_no(self):
+        for part in ("sitemap.xml", "movies/?slug=", "filter-summary", "filter-preview"):
+            for exc in (OSError("no route to host"), self._http(503), self._http(429),
+                        self._http(403), TimeoutError("timed out")):
+                self._failing(part, exc)
+                tl, why = vidangel.timeline_for("Drive", 2011, None,
+                                                cache_dir=os.path.join(self.dir, "none"))
+                shutil.rmtree(os.path.join(self.dir, "none"), True)
+                self.assertIsNone(tl)
+                self.assertTrue(vidangel.unreachable(why), (part, exc, why))
+
+    def test_an_answer_that_says_no_is_a_no(self):
+        self._failing("filter-summary", self._http(404))
+        tl, why = vidangel.timeline_for("Drive", 2011, None, cache_dir=self.dir)
+        self.assertIsNone(tl)
+        self.assertFalse(vidangel.unreachable(why), why)
+        self._stub([("works/", {"results": []}), ("sitemap.xml", SITEMAP_XML)])
+        _tl, why = vidangel.timeline_for("Nothing Like It", 2011, None, cache_dir=self.dir)
+        self.assertFalse(vidangel.unreachable(why), why)
+
+    def test_a_failure_the_chain_got_past_does_not_matter(self):
+        self._failing("works/", OSError("down"))
+        tl, why = vidangel.timeline_for("Drive", 2011, None, cache_dir=self.dir)
+        self.assertEqual((tl or {}).get("work_id"), 1249, why)
+
+    def test_an_episode_the_same(self):
+        self._stub([("works/", {"results": [SHOW_BB]})])      # and nothing else answers
+        tl, why = vidangel.timeline_for_episode("Breaking Bad", 2008, 1, 1, cache_dir=self.dir)
+        self.assertIsNone(tl)
+        self.assertTrue(vidangel.unreachable(why), why)
+
+    def test_garbage_is_not_unreachable(self):
+        for why in (None, "", 7, "no title"):
+            self.assertFalse(vidangel.unreachable(why))
+        self.assertTrue(vidangel.unreachable("vidangel fetch failed: 'NoneType' ..."))
+
+    # A NO IS ASKED AGAIN. VidAngel adds titles; the answers were cached for good, so a film
+    # looked up the week before it arrived there stayed "no filters" even after Remove and add.
+
+    def _older(self, seconds):
+        for n in os.listdir(self.dir):
+            p = os.path.join(self.dir, n)
+            t = os.path.getmtime(p) - seconds
+            os.utime(p, (t, t))
+
+    def _said_no(self):
+        self._stub([("works/", {"results": []}), ("sitemap.xml", "<urlset></urlset>")])
+        tl, _why = vidangel.timeline_for("Drive", 2011, None, cache_dir=self.dir)
+        self.assertIsNone(tl)
+
+    def test_a_no_from_days_ago_is_asked_again(self):
+        self._said_no()
+        self._older(3 * 86400)
+        self._stub(self.HIT)
+        tl, why = vidangel.timeline_for("Drive", 2011, None, cache_dir=self.dir)
+        self.assertEqual((tl or {}).get("work_id"), 1249, why)
+
+    def test_a_no_from_today_costs_nothing(self):
+        self._said_no()
+        self._stub(self.HIT)
+        tl, _why = vidangel.timeline_for("Drive", 2011, None, cache_dir=self.dir)
+        self.assertIsNone(tl)
+        self.assertEqual(self.fake.calls, [])
+
+    def test_a_yes_is_never_asked_again(self):
+        self._stub(self.HIT)
+        vidangel.timeline_for("Drive", 2011, None, cache_dir=self.dir)
+        self._older(400 * 86400)
+        self._stub(self.HIT)
+        tl, _why = vidangel.timeline_for("Drive", 2011, None, cache_dir=self.dir)
+        self.assertEqual(tl["work_id"], 1249)
+        self.assertEqual(self.fake.calls, [], "VidAngel's data for a title does not change")
+
+    def test_an_old_no_stands_while_vidangel_cannot_be_asked(self):
+        self._said_no()
+        self._older(3 * 86400)
+        self._failing("", OSError("down"))
+        tl, why = vidangel.timeline_for("Drive", 2011, None, cache_dir=self.dir)
+        self.assertIsNone(tl)
+        self.assertFalse(vidangel.unreachable(why), "it was answered, only not today: %s" % why)
 
 
 class RatingTests(unittest.TestCase):

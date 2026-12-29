@@ -41,6 +41,7 @@ import settings as settings_mod  # noqa: E402
 import streamgate  # noqa: E402
 import versions  # noqa: E402
 import vidalign  # noqa: E402
+import vidangel  # noqa: E402
 import worklist  # noqa: E402
 
 STATE_DIR = os.path.expanduser("~/.expurgate")
@@ -612,8 +613,9 @@ def plan_view(remote_path, fetch=None, tier=None):
     """NOT poll-safe (it may ask VidAngel; the answer is cached on disk). The filters for one
     film BEFORE anything is processed (user-dictated 2026-12-27): VidAngel's list for the title
     needs only the title and year in the path, so this works on a film that has not been
-    downloaded. {ok, matched, title, year, tier, work, groups: [...], plan, reason}. Each group
-    carries `choice`, what is currently set for it (the stored choice, else where the tier
+    downloaded. {ok, matched, unreachable, title, year, tier, work, groups: [...], plan,
+    reason}. `unreachable`: VidAngel did not answer, so not matched says nothing about whether it
+    carries the title. Each group carries `choice`, what is currently set for it (the stored choice, else where the tier
     starts it), and each of its `tags` carries its own `choice` (its own switch if one was set,
     else its group's).
 
@@ -630,6 +632,7 @@ def plan_view(remote_path, fetch=None, tier=None):
     out = {"ok": True, "matched": timeline is not None, "remote_path": remote_path,
            "title": info.get("title"), "year": info.get("year"), "tier": tier,
            "queued": bool(item), "plan": stored, "groups": [], "reason": info.get("reason"),
+           "unreachable": timeline is None and vidangel.unreachable(info.get("reason")),
            "work": _work_view(timeline)}
     if timeline is None:
         return out
@@ -646,24 +649,42 @@ def plan_view(remote_path, fetch=None, tier=None):
 
 
 def resolve_decide(remote_path, fetch=None):
-    """Ask VidAngel whether there is anything to DECIDE for a queued film, and record it on the
-    film: "needed" (it has a list: the film waits for the choices) or "none" (no list, or
-    VidAngel could not be reached: the film is scanned and stops for review, as before — a film
-    is never held back by a lookup that failed)."""
+    """Ask VidAngel whether there is anything to DECIDE for a queued film, and record what it
+    said (record_decide). Returns what the film's record says afterwards, or None when the film
+    is not queued."""
     try:
         view = plan_view(remote_path, fetch=fetch)
-        value = "needed" if view.get("groups") else "none"
-    except Exception:  # noqa: BLE001 — total: an odd answer must not leave a film at "checking"
-        value = "none"
+    except Exception as exc:  # noqa: BLE001 — total: an answer nobody could read is no answer
+        view = {"unreachable": True, "reason": str(exc)[:200]}
+    return record_decide(remote_path, view)
+
+
+def record_decide(remote_path, view):
+    """Record one lookup (a plan_view) on the queued film: "needed" (VidAngel has a list, and
+    the film waits for its filters and Start) or "none" (it has none, and the page says so).
+
+    NO ANSWER IS NOT "NO" (2026-12-28). A lookup that failed was recorded as "none", so a film
+    added while the network was down read "VidAngel has no filters for this title" and could not
+    be started. It is recorded as `unreached` now: a film still being asked about stays so, the
+    page says why, and ask_until_answered asks again. An answer already given stands."""
     path = worklist.list_path(STATE_DIR)
     with _LOCK:
         wl, _why = worklist.load(path)
         item = _queue_item(wl, remote_path)
-        if item is None or item.get("decide") == value:
-            return value
-        worklist.set_decide(wl, remote_path, value)
-        worklist.save(wl, path)
-    return value
+        if item is None:
+            return None
+        had = (item.get("decide"), bool(item.get("unreached")))
+        if view.get("unreachable"):
+            if item.get("decide") is None and item.get("plan") is None and _choices_open(item):
+                item["decide"] = "checking"
+            if item.get("decide") == "checking":
+                item["unreached"] = True
+        else:
+            item.pop("unreached", None)
+            worklist.set_decide(wl, remote_path, "needed" if view.get("groups") else "none")
+        if (item.get("decide"), bool(item.get("unreached"))) != had:
+            worklist.save(wl, path)
+        return item.get("decide")
 
 
 # Only the real server asks VidAngel when a film is queued (main() switches this on). Imported —
@@ -671,11 +692,46 @@ def resolve_decide(remote_path, fetch=None):
 DECIDE_LOOKUPS = {"on": False}
 
 
+# How long to wait before asking VidAngel again when nothing answered: soon at first (a network
+# that is just coming back), then rarely. The last one repeats.
+ASK_AGAIN_S = (5, 15, 60, 300, 900, 1800)
+_ASKING = set()                 # the films a thread is asking about now
+
+
+def ask_until_answered(remote_path, fetch=None, sleep=time.sleep):
+    """NOT pure (network, waits). Ask about one queued film until VidAngel answers, the film
+    leaves the queue, or something else recorded an answer meanwhile (its page was opened)."""
+    tries = 0
+    value = resolve_decide(remote_path, fetch=fetch)
+    while value == "checking":
+        sleep(ASK_AGAIN_S[min(tries, len(ASK_AGAIN_S) - 1)])
+        tries += 1
+        with _LOCK:
+            wl, _why = worklist.load(worklist.list_path(STATE_DIR))
+            item = _queue_item(wl, remote_path)
+        if item is None or item.get("decide") != "checking":
+            return (item or {}).get("decide")
+        value = resolve_decide(remote_path, fetch=fetch)
+    return value
+
+
 def resolve_decide_async(remote_path):
+    """Ask in the background, one thread per film. None when nothing was started."""
     if not DECIDE_LOOKUPS["on"]:
         return None
-    t = threading.Thread(target=resolve_decide, args=(remote_path,), daemon=True,
-                         name="decide-lookup")
+    with _LOCK:
+        if remote_path in _ASKING:
+            return None
+        _ASKING.add(remote_path)
+
+    def ask():
+        try:
+            ask_until_answered(remote_path)
+        finally:
+            with _LOCK:
+                _ASKING.discard(remote_path)
+
+    t = threading.Thread(target=ask, daemon=True, name="decide-lookup")
     t.start()
     return t
 
@@ -685,7 +741,10 @@ def recheck_decides():
     in flight when the engine last stopped left its film at "checking", which nothing else
     would ever move; and a film queued before the choices existed has never been asked at all
     (live 2026-12-27: Pulp Fiction, scanned on the Ally the day before, had a list and no way
-    to reach it). A film already rendering or finished is left alone: its choices are closed."""
+    to reach it). A film already rendering or finished is left alone: its choices are closed.
+
+    AND EVERY FILM IT SAID NO TO (2026-12-28). VidAngel adds titles, and until that day a lookup
+    that failed was recorded as a no. It stays "none" while it is asked: held either way."""
     if not DECIDE_LOOKUPS["on"]:
         return []
     path = worklist.list_path(STATE_DIR)
@@ -695,7 +754,7 @@ def recheck_decides():
         for i in wl.get("items") or []:
             if not i.get("remote_path") or i.get("plan") is not None:
                 continue
-            if i.get("decide") == "checking":
+            if i.get("decide") in ("checking", "none"):
                 asked.append(i["remote_path"])
             elif i.get("decide") is None and _choices_open(i):
                 # HELD while it is asked, exactly as a film just added is: the runner must not
@@ -788,15 +847,25 @@ def save_plan(remote_path, raw, restart=False, tier=None):
                 why = "making another edition"
         if ok:
             if restart:
+                again = again or _stopped_on_an_error(remote_path)
                 # A failure from before a map existed is the queue record's own (worklist.retry).
                 item.pop("failed", None)
                 item.pop("note", None)
             worklist.save(wl, path)
     if ok and again:
         # A NEW LIFE on the queue, as for a film that is added: the steps the page shows are
-        # this run's, not the finished edition's.
+        # this run's, not the finished edition's, nor those of the run that failed. That record
+        # was kept until the film's own turn came, so a film started again behind another one
+        # went on reading "failed", with a Start button (2026-12-28).
         forget_pipeline(remote_path)
     return ok, why
+
+
+def _stopped_on_an_error(remote_path):
+    """Does this film's step record end in a failure? Never true of a film being worked on."""
+    sup = _SUP.get("supervisor")
+    rec = sup.pipeline_for(remote_path) if sup is not None else None
+    return bool((rec or _persisted_pipelines().get(remote_path) or {}).get("error"))
 
 
 def start_film(remote_path, raw, arm=None, tier=None):
@@ -805,10 +874,17 @@ def start_film(remote_path, raw, arm=None, tier=None):
     processing instead of the movie"). One press does all of it: the filters as they stand are
     saved, a film that failed is put back in line, a film that is finished is put in line for
     another edition (at `tier` when one is sent: save_plan), and the pipeline is switched on.
-    Nothing is switched on for a press that was refused."""
+    Nothing is switched on for a press that was refused.
+
+    A film SET ASIDE (no room, a download that kept failing) gets its turn back here: switching
+    the pipeline on does that only when it was off, so Start pressed while another film was
+    being made said "started" and changed nothing."""
     ok, why = save_plan(remote_path, raw, restart=True, tier=tier)
     if not ok:
         return False, why
+    sup = _SUP.get("supervisor")
+    if sup is not None:
+        sup.unpark([remote_path], "Start was pressed")
     (arm or (lambda: supervisor().start()))()
     return True, "started"
 
@@ -1030,6 +1106,8 @@ def build_state(selected=None, full=True):
         # The choices made before the scan (plan.py), and whether the film is waiting for them.
         row["plan"] = item.get("plan")
         row["decide"] = item.get("decide")
+        # Still being asked about because VidAngel has not answered (record_decide).
+        row["unreached"] = bool(item.get("unreached")) and item.get("decide") == "checking"
         row["needs_decision"] = bool(worklist.needs_decision(item)
                                      and row.get("state") in worklist.PASS1_READY)
         # VidAngel has no filters for it: not scanned, and the film's page says so.
@@ -1073,6 +1151,9 @@ def build_state(selected=None, full=True):
                                        bool(r.get("transcript_pending")), sup,
                                        r.get("plan"), r.get("decide"))
     wl_items = wl.get("items") or []
+    # Set aside until Start is pressed on it, or the pipeline is switched off and on: not what
+    # Activate, or the runner, is about to start.
+    aside = sup.parked() if sup else {}
     automation = {
         "running": bool(sup and sup.running()),
         # ARMED: running and not asked to stop. Visionary prefers this over `running` when deciding
@@ -1096,7 +1177,7 @@ def build_state(selected=None, full=True):
         "queued": len(wl_items),
         "waiting": sum(1 for i in wl_items
                        if not (i.get("failed") and not by_fp.get(i.get("fingerprint")))
-                       and not worklist.held(i)
+                       and not worklist.held(i) and i.get("remote_path") not in aside
                        and (by_fp.get(i.get("fingerprint")) or {}).get("state")
                        in (None, "unscanned", "pass1_queued")),
         # Films waiting for a PERSON before anything is processed: not "queued" in the sense the
@@ -1707,8 +1788,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "reason": "no path"}, 400)
                 return
             view = plan_view(rpath, tier=(q.get("tier") or [""])[0].strip() or None)
-            if view.get("queued"):
-                resolve_decide(rpath)
+            if view.get("queued") and record_decide(rpath, view) == "checking":
+                resolve_decide_async(rpath)
             self._json(view)
         elif self.path.startswith("/api/preflight"):
             self._json(preflight_view())

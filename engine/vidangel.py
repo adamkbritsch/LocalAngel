@@ -24,6 +24,9 @@ confidence and review must show it, not hide it.
 import json
 import os
 import re
+import time
+import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -32,6 +35,15 @@ SITEMAP_URL = "https://www.vidangel.com/sitemap.xml"
 UA = "Expurgate (local filter, python-urllib)"
 TIMEOUT = 30
 DEFAULT_CACHE = os.path.expanduser("~/.expurgate/vidangel")
+
+# A "NO" STANDS FOR A DAY (2026-12-28). A title's own data never changes, so a "yes" is cached
+# for good; but VidAngel adds titles, and a film looked up the week before its title arrived
+# stayed "no filters" for ever, Remove and add included: the same cached answers were read again.
+NO_STANDS_S = 86400.0
+
+# How every reason starts when nothing ANSWERED (unreachable() below). A film's page must never
+# say "no filters for this title" because the network was down for a second.
+UNREACHABLE = "VidAngel could not be reached"
 
 # Matcher floor. Below this, the film gets a full scan and no seeds.
 MIN_SCORE = 0.60
@@ -129,13 +141,29 @@ def rating_of(work):
 
 
 def normalize_title(title):
-    """PURE. Lowercase, drop leading articles, strip 4-digit years and all punctuation.
-    'The Drive (2011)' and 'drive' are the same film as far as matching is concerned."""
-    t = (title or "").lower().strip()
-    t = re.sub(r"^\s*the\s+", "", t)
-    t = re.sub(r"\b(19|20)\d{2}\b", " ", t)
+    """PURE. Lowercase, drop a leading "the", a year in brackets, accents and all punctuation.
+    'The Drive (2011)' and 'drive' are the same film as far as matching is concerned.
+
+    A YEAR IN THE TITLE STAYS (2026-12-28). Every four-digit year used to be cut: "1917" and
+    "2012" had no title left ("no title", so no filters), and "Blade Runner 2049" was looked up
+    and matched as "Blade Runner". The year a film came out is written in brackets."""
+    t = unicodedata.normalize("NFKD", str(title or "")).lower()
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    t = re.sub(r"[(\[]\s*(19|20)\d{2}\s*[)\]]", " ", t).strip()
+    t = re.sub(r"['\u2018\u2019`]", "", t)             # Ocean's = Oceans, as VidAngel's slugs have it
+    t = re.sub(r"^the\s+(?=\S)", "", t)
     t = re.sub(r"[^a-z0-9\s]", " ", t)
     return " ".join(t.split())
+
+
+def match_key(title):
+    """PURE. One spelling for a title however it is written: 'The Magnificent Seven' and VidAngel's
+    'the-magnificent-seven', 'Fast & Furious' and 'fast-furious', 'Spider-Man' and 'Spiderman'.
+    Only ever compared with another match_key; the year and the runtime tell namesakes apart."""
+    words = [w for w in normalize_title(title).split() if w != "and"]
+    if len(words) > 1 and words[0] == "the":
+        words = words[1:]
+    return "".join(words)
 
 
 def slugify(title):
@@ -157,7 +185,7 @@ def score_work(local_title, local_year, local_runtime_s, work):
     if not lt or not wt:
         return 0.0, ["missing title"]
     score = 0.0
-    if lt == wt:
+    if match_key(local_title) == match_key(work.get("title")):
         score += 0.50
         reasons.append("title exact")
     elif lt in wt or wt in lt:
@@ -221,16 +249,17 @@ def pick_work(works, local_title, local_year, local_runtime_s, min_score=MIN_SCO
 
 def slug_candidates(index, title):
     """PURE. Sitemap slugs whose title head matches the local title. VidAngel slugs end in a
-    disambiguating hash segment (drive-6bfce); strip it and compare slugified titles."""
-    want = slugify(title)
+    disambiguating hash segment (drive-6bfce); strip it and compare the two titles.
+
+    BY match_key, NOT BY SPELLING (2026-12-28). "The" was dropped from the local title only, so
+    not one of the 654 slugs that start "the-" (of 3,455) could ever be found, and neither could
+    "breakfast-at-tiffanys" or "1917". For a title the works search does not know this index is
+    the only way in, so each of them read "VidAngel has no filters for this title"."""
+    want = match_key(title)
     if not want:
         return []
-    out = []
-    for s in index or []:
-        head = re.sub(r"-[0-9a-f]{4,7}$", "", s)
-        if head == want:
-            out.append(s)
-    return out
+    return [s for s in index or []
+            if match_key(re.sub(r"-[0-9a-f]{4,7}$", "", s).replace("-", " ")) == want]
 
 
 def root_of(category_id, categories):
@@ -539,13 +568,53 @@ def parse_sitemap(xml_text):
     return sorted(slugs)
 
 
+def unreachable(reason):
+    """PURE. Does this reason (timeline_for's, vidalign's info) say that VidAngel did not ANSWER,
+    rather than that it does not carry the title? An answer that broke the reader ("vidangel
+    fetch failed", vidalign.fetch_timeline) is not a no either."""
+    return isinstance(reason, str) and reason.startswith((UNREACHABLE, "vidangel fetch failed"))
+
+
+def _no_answer(exc):
+    """PURE. Was this exception a lookup that got no answer? VidAngel saying "there is no such
+    thing" (404, 410, or 400 for an id it does not know) IS an answer. Everything else is not:
+    no network, a timeout, its server failing or refusing (5xx, 429, 401, 403), a page that is
+    not JSON."""
+    return not (isinstance(exc, urllib.error.HTTPError) and exc.code in (400, 404, 410))
+
+
+def _missed(trouble, exc):
+    if trouble is not None and _no_answer(exc):
+        trouble.append(("%s: %s" % (type(exc).__name__, exc))[:200])
+
+
+def _verdict(trouble, reason):
+    """PURE. Why there is no timeline: `reason`, unless part of the chain never answered, when
+    nothing here can say VidAngel does not have it."""
+    return "%s (%s)" % (UNREACHABLE, trouble[0]) if trouble else reason
+
+
 # ---- network (thin; everything cached) ----------------------------------------------------------------
+
+def _from_cache(path, refresh):
+    """NOT pure (disk). May this cached answer be read? `refresh` is False (yes), True (no, ask
+    again), or a number of seconds: ask again only what is older than that."""
+    if not path or refresh is True or not os.path.exists(path):
+        return False
+    if not refresh:
+        return True
+    try:
+        return time.time() - os.path.getmtime(path) <= float(refresh)
+    except OSError:
+        return False
+
 
 def get_json(url, cache_dir=None, key=None, refresh=False, timeout=TIMEOUT):
     """Fetched once, cached indefinitely — VidAngel's data is static. A corrupt cache file is
-    deleted and refetched, never blessed. Cache failures (disk, perms) degrade to no cache."""
+    deleted and refetched, never blessed. Cache failures (disk, perms) degrade to no cache.
+    `refresh`: see _from_cache."""
     path = cache_path(cache_dir, key) if (cache_dir and key) else None
-    if path and not refresh and os.path.exists(path):
+    if _from_cache(path, refresh):
         try:
             with open(path) as f:
                 return json.load(f)
@@ -571,7 +640,7 @@ def get_json(url, cache_dir=None, key=None, refresh=False, timeout=TIMEOUT):
 
 def _get_text(url, cache_dir=None, key=None, refresh=False, timeout=TIMEOUT):
     path = cache_path(cache_dir, key) if (cache_dir and key) else None
-    if path and not refresh and os.path.exists(path):
+    if _from_cache(path, refresh):
         try:
             with open(path) as f:
                 return json.load(f)
@@ -595,92 +664,125 @@ def _get_text(url, cache_dir=None, key=None, refresh=False, timeout=TIMEOUT):
     return text
 
 
-def sitemap_movie_slugs(cache_dir=DEFAULT_CACHE, refresh=False, timeout=TIMEOUT):
+def sitemap_movie_slugs(cache_dir=DEFAULT_CACHE, refresh=False, timeout=TIMEOUT,
+                        trouble=None):
     """The full movie slug index. Cached like everything else; the sitemap changes slowly."""
     try:
         blob = _get_text(SITEMAP_URL, cache_dir, "sitemap", refresh, timeout)
         xml = blob.get("xml", "") if isinstance(blob, dict) else blob
         return parse_sitemap(xml)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 — total; `trouble` hears about it
+        _missed(trouble, exc)
         return []
 
 
-def search_works(query, cache_dir=DEFAULT_CACHE, refresh=False, timeout=TIMEOUT):
+def search_works(query, cache_dir=DEFAULT_CACHE, refresh=False, timeout=TIMEOUT,
+                 trouble=None):
     try:
         d = get_json(url_search(query), cache_dir, "search-%s" % normalize_title(query),
                      refresh, timeout)
         return d.get("results") or []
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 — total; `trouble` hears about it
+        _missed(trouble, exc)
         return []
 
 
-def work_by_slug(slug, cache_dir=DEFAULT_CACHE, refresh=False, timeout=TIMEOUT):
+def work_by_slug(slug, cache_dir=DEFAULT_CACHE, refresh=False, timeout=TIMEOUT,
+                 trouble=None):
     try:
         d = get_json(url_movie_by_slug(slug), cache_dir, "movie-%s" % slug, refresh, timeout)
         results = d.get("results") or []
         return results[0] if results else None
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 — total; `trouble` hears about it
+        _missed(trouble, exc)
         return None
 
 
-def filter_summary(catalog_item_id, cache_dir=DEFAULT_CACHE, refresh=False, timeout=TIMEOUT):
+def filter_summary(catalog_item_id, cache_dir=DEFAULT_CACHE, refresh=False, timeout=TIMEOUT,
+                   trouble=None):
     try:
         d = get_json(url_summary(catalog_item_id), cache_dir, "summary-%s" % catalog_item_id,
                      refresh, timeout)
         return d if isinstance(d, dict) else None
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 — total; `trouble` hears about it
+        _missed(trouble, exc)
         return None
 
 
-def filter_preview(tag_set_id, cache_dir=DEFAULT_CACHE, refresh=False, timeout=TIMEOUT):
+def filter_preview(tag_set_id, cache_dir=DEFAULT_CACHE, refresh=False, timeout=TIMEOUT,
+                   trouble=None):
     try:
         d = get_json(url_preview(tag_set_id), cache_dir, "preview-%s" % tag_set_id,
                      refresh, timeout)
         return d if isinstance(d, dict) else None
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 — total; `trouble` hears about it
+        _missed(trouble, exc)
         return None
 
 
-def show_detail(show_id, cache_dir=DEFAULT_CACHE, refresh=False, timeout=TIMEOUT):
+def show_detail(show_id, cache_dir=DEFAULT_CACHE, refresh=False, timeout=TIMEOUT,
+                trouble=None):
     """The show record (seasons[] -> episodes[]), cached like everything else. None when the
     show cannot be read."""
     try:
         d = get_json(url_show(show_id), cache_dir, "show-%s" % show_id, refresh, timeout)
         return d if isinstance(d, dict) else None
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 — total; `trouble` hears about it
+        _missed(trouble, exc)
         return None
+
+
+def _asked_again(chain, refresh):
+    """(timeline, None) or (None, reason) from `chain(refresh)`, asked a second time when the
+    cached answers add up to a "no": whatever is older than NO_STANDS_S is fetched again. A no
+    from today costs no request; one that cannot be asked again now stands as it was."""
+    timeline, why = chain(refresh)
+    if timeline is None and not refresh and not unreachable(why):
+        later, late_why = chain(NO_STANDS_S)
+        if later is not None or not unreachable(late_why):
+            return later, late_why
+    return timeline, why
 
 
 def timeline_for(local_title, local_year, local_runtime_s, cache_dir=DEFAULT_CACHE,
                  refresh=False, timeout=TIMEOUT):
     """(timeline, None) or (None, reason). NEVER raises: a dead chain means scan-only, not a
     failed film. timeline = {work, work_id, tag_set_id, summary, preview, tags} with tags
-    from extract_tags (normalized, mapped_to per ROOT_MAP).
+    from extract_tags (normalized, mapped_to per ROOT_MAP). A reason that VidAngel did not
+    ANSWER is told apart from its not carrying the title: unreachable().
 
     Lookup order: works search first (one GET, resolves most titles), then the sitemap slug
     index for the titles the incomplete search index does not have (Drive, Nomadland)."""
     if not normalize_title(local_title):
         return None, "no title"
-    candidates = list(search_works(local_title, cache_dir, refresh, timeout))
+    return _asked_again(lambda again: _movie_chain(local_title, local_year, local_runtime_s,
+                                                   cache_dir, again, timeout), refresh)
+
+
+def _movie_chain(local_title, local_year, local_runtime_s, cache_dir, refresh, timeout):
+    missed = []
+    candidates = list(search_works(local_title, cache_dir, refresh, timeout, missed))
     work, score, reason = pick_work(candidates, local_title, local_year, local_runtime_s)
     if work is None:
-        for slug in slug_candidates(sitemap_movie_slugs(cache_dir, refresh, timeout),
+        for slug in slug_candidates(sitemap_movie_slugs(cache_dir, refresh, timeout, missed),
                                     local_title)[:5]:
-            w = work_by_slug(slug, cache_dir, refresh, timeout)
+            w = work_by_slug(slug, cache_dir, refresh, timeout, missed)
             if w:
                 candidates.append(w)
         work, score, reason = pick_work(candidates, local_title, local_year, local_runtime_s)
     if work is None:
-        return None, "no VidAngel work matched %r (%s, best score %.2f)" % (
-            local_title, reason, score)
+        return None, _verdict(missed, "no VidAngel work matched %r (%s, best score %.2f)" % (
+            local_title, reason, score))
+    missed = []                    # the title is found: only what is asked from here on counts
     work_id = work.get("id")
-    summary = filter_summary(work_id, cache_dir, refresh, timeout)
+    summary = filter_summary(work_id, cache_dir, refresh, timeout, missed)
     tag_set_id = (summary or {}).get("tag_set_id")
     if not tag_set_id:
-        return None, "work %s matched but filter-summary returned no tag_set_id" % work_id
-    preview = filter_preview(tag_set_id, cache_dir, refresh, timeout)
+        return None, _verdict(missed, "work %s matched but filter-summary returned no tag_set_id"
+                              % work_id)
+    preview = filter_preview(tag_set_id, cache_dir, refresh, timeout, missed)
     if not preview or not preview.get("tags"):
-        return None, "tag_set %s returned no tags" % tag_set_id
+        return None, _verdict(missed, "tag_set %s returned no tags" % tag_set_id)
     return {
         "work": work,
         "work_id": work_id,
@@ -712,10 +814,17 @@ def timeline_for_episode(local_title, local_year, season, episode, cache_dir=DEF
     episode_id/episode_title/episode_runtime."""
     if not normalize_title(local_title):
         return None, "no title"
-    candidates = [w for w in search_works(local_title, cache_dir, refresh, timeout)
+    return _asked_again(lambda again: _episode_chain(local_title, local_year, season, episode,
+                                                     cache_dir, again, timeout), refresh)
+
+
+def _episode_chain(local_title, local_year, season, episode, cache_dir, refresh, timeout):
+    missed = []
+    candidates = [w for w in search_works(local_title, cache_dir, refresh, timeout, missed)
                   if isinstance(w, dict) and w.get("season_count")]
     if not candidates:
-        return None, "no VidAngel show matched %r (search returned no show)" % local_title
+        return None, _verdict(missed, "no VidAngel show matched %r (search returned no show)"
+                              % local_title)
     show, score, reason = pick_work(candidates, local_title, local_year, None)
     if show is None:
         # Yearless local show: only an exact title can clear the lower floor (a partial title
@@ -726,19 +835,20 @@ def timeline_for_episode(local_title, local_year, season, episode, cache_dir=DEF
         return None, "no VidAngel show matched %r (%s, best score %.2f)" % (
             local_title, reason, score)
     show_id = show.get("id")
-    detail = show_detail(show_id, cache_dir, refresh, timeout)
+    detail = show_detail(show_id, cache_dir, refresh, timeout, missed)
     ep = find_episode(detail, season, episode)
     if not ep:
-        return None, "show %s matched but season %s episode %s not found" % (
-            show_id, season, episode)
+        return None, _verdict(missed, "show %s matched but season %s episode %s not found" % (
+            show_id, season, episode))
     ep_id = ep.get("id")
-    summary = filter_summary(ep_id, cache_dir, refresh, timeout)
+    summary = filter_summary(ep_id, cache_dir, refresh, timeout, missed)
     tag_set_id = (summary or {}).get("tag_set_id")
     if not tag_set_id:
-        return None, "episode %s matched but filter-summary returned no tag_set_id" % ep_id
-    preview = filter_preview(tag_set_id, cache_dir, refresh, timeout)
+        return None, _verdict(missed, "episode %s matched but filter-summary returned no "
+                              "tag_set_id" % ep_id)
+    preview = filter_preview(tag_set_id, cache_dir, refresh, timeout, missed)
     if not preview or not preview.get("tags"):
-        return None, "tag_set %s returned no tags" % tag_set_id
+        return None, _verdict(missed, "tag_set %s returned no tags" % tag_set_id)
     timeline = {
         "work": show,
         "work_id": show_id,

@@ -781,17 +781,16 @@ class Supervisor(object):
             return False
         return self._nas(item) != src
 
-    def unpark(self, paths):
+    def unpark(self, paths, why="its file was renamed on the NAS and has been followed"):
         """Films whose file Magnet has just moved (renames.FOLLOWED): a download parked under the
-        old location is free to try the new one at the next tick, with a clean count. Returns
-        the ones that were parked."""
+        old location is free to try the new one at the next tick, with a clean count. Also a film
+        Start was pressed on (server.start_film). Returns the ones that were parked."""
         freed = [p for p in paths if p in self._parked]
         for p in paths:
             self._parked.pop(p, None)
             self._dl_fails.pop(p, None)
         for p in freed:
-            self._on_event("download_unparked", {"path": p, "why": "its file was renamed on "
-                                                                  "the NAS and has been followed"})
+            self._on_event("download_unparked", {"path": p, "why": why})
         return freed
 
     def _download_failed(self, path, step, why):

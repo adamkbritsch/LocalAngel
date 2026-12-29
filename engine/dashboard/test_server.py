@@ -197,6 +197,9 @@ class LivePipelineTests(_Maps):
             def pipeline_for(self, path):
                 return None
 
+            def parked(self):
+                return {}
+
         server._SUP["supervisor"] = _Sup()
         st = server.build_state()
         self.assertEqual((st["automation"]["running"], st["automation"]["enabled"]), (True, False))
@@ -2011,14 +2014,92 @@ class DecideFirstTests(_Maps):
         self.assertEqual(server.resolve_decide(self.PATH, fetch=self._unknown), "none")
         self.assertEqual(self._item()["decide"], "none")
 
-    def test_a_lookup_that_blows_up_never_leaves_a_film_held(self):
+    # NO ANSWER IS NOT "NO" (2026-12-28). A lookup that failed used to be recorded as "none": the
+    # page said "VidAngel has no filters for this title" and Start was refused, for a film
+    # VidAngel has, until somebody happened to open its page again. That was written when a film
+    # without a list was scanned in full and reviewed; since Start came, "none" is a dead end.
+
+    @staticmethod
+    def _down(path, runtime):
+        return None, {"title": "A Film", "year": 2001,
+                      "reason": "VidAngel could not be reached (OSError: no route to host)"}
+
+    @staticmethod
+    def _boom(path, runtime):
+        raise RuntimeError("an answer nobody expected")
+
+    def test_a_lookup_nobody_answered_is_not_a_no(self):
+        for fetch in (self._down, self._boom):
+            self._queue(decide="checking")
+            self.assertEqual(server.resolve_decide(self.PATH, fetch=fetch), "checking")
+            self.assertEqual(self._item()["decide"], "checking")
+            row = server.build_state()["queue"][0]
+            self.assertTrue(row["unreached"], "the page can say why it is still asking")
+            self.assertFalse(row["unavailable"])
+            # And the answer, when it comes, clears it.
+            self.assertEqual(server.resolve_decide(self.PATH, fetch=self._carried), "needed")
+            row = server.build_state()["queue"][0]
+            self.assertEqual((row["decide"], row["unreached"]), ("needed", False))
+
+    def test_an_answer_already_given_is_not_lost_to_a_lookup_nobody_answered(self):
+        for had in ("needed", "none"):
+            self._queue(decide=had)
+            self.assertEqual(server.resolve_decide(self.PATH, fetch=self._down), had)
+            self.assertEqual(self._item()["decide"], had)
+
+    def test_the_film_page_is_told_that_vidangel_did_not_answer(self):
         self._queue(decide="checking")
+        self.assertTrue(server.plan_view(self.PATH, fetch=self._down)["unreachable"])
+        self.assertFalse(server.plan_view(self.PATH, fetch=self._unknown)["unreachable"])
+        self.assertFalse(server.plan_view(self.PATH, fetch=self._carried)["unreachable"])
 
-        def boom(path, runtime):
-            raise RuntimeError("vidangel is down")
+    def test_it_is_asked_again_until_somebody_answers_and_less_and_less_often(self):
+        self._queue(decide="checking")
+        answers, naps = [self._down] * 9 + [self._carried], []
+        got = server.ask_until_answered(self.PATH, sleep=naps.append,
+                                        fetch=lambda p, r: answers.pop(0)(p, r))
+        self.assertEqual(got, "needed")
+        self.assertEqual(len(naps), 9)
+        self.assertEqual(naps, sorted(naps))
+        self.assertLessEqual(naps[0], 10)
+        self.assertLessEqual(naps[-1], 1800)
 
-        self.assertEqual(server.resolve_decide(self.PATH, fetch=boom), "none")
-        self.assertEqual(self._item()["decide"], "none")
+    def test_the_asking_ends_with_the_film_or_with_an_answer_from_elsewhere(self):
+        def gone(_s):
+            worklist.save(worklist.new_list(), worklist.list_path(self.d))
+        self._queue(decide="checking")
+        self.assertIsNone(server.ask_until_answered(self.PATH, fetch=self._down, sleep=gone))
+        # The film's page was opened meanwhile, and that lookup was answered.
+        self._queue(decide="checking")
+        asked = []
+
+        def down(path, runtime):
+            asked.append(path)
+            return self._down(path, runtime)
+        self.assertEqual(server.ask_until_answered(self.PATH, fetch=down,
+                                                   sleep=lambda _s: self._queue(decide="needed")),
+                         "needed")
+        self.assertEqual(len(asked), 1)
+
+    def test_a_film_is_asked_about_by_one_thread_at_a_time(self):
+        import threading
+        self._queue(decide="checking")
+        server.DECIDE_LOOKUPS["on"] = True
+        self.addCleanup(server.DECIDE_LOOKUPS.__setitem__, "on", False)
+        hold, calls = threading.Event(), []
+
+        def slow(path, **_k):
+            calls.append(path)
+            hold.wait(5)
+        with mock.patch.object(server, "ask_until_answered", slow):
+            first = server.resolve_decide_async(self.PATH)
+            self.assertIsNone(server.resolve_decide_async(self.PATH), "already being asked")
+            hold.set()
+            first.join(5)
+            again = server.resolve_decide_async(self.PATH)
+            self.assertIsNotNone(again)
+            again.join(5)
+        self.assertEqual(calls, [self.PATH, self.PATH])
 
     def test_importing_the_server_never_starts_a_lookup(self):
         """Only the real server (main) switches lookups on: a test or a tool adding a film must
@@ -2105,6 +2186,56 @@ class DecideFirstTests(_Maps):
         self.assertTrue(server.save_plan(self.PATH, {"groups": {}})[0])
         sm, _ = segmap.load(segmap.map_path(self.d, "fp1"))
         self.assertEqual(sm["state"], "failed")
+
+    def _step_record(self, failed=True):
+        rec = server.progress.new()
+        server.progress.begin(rec, "download", 1.0)
+        if failed:
+            server.progress.fail(rec, "download", "download failed 3 times: gone", 2.0)
+        with open(os.path.join(self.d, "pipelines.json"), "w") as f:
+            json.dump({self.PATH: rec}, f)
+        server._PIPES["mtime"] = None
+
+    def test_a_film_started_again_does_not_go_on_reading_as_failed(self):
+        """The step record of the run that failed was kept until the film's own turn came, so a
+        film started again behind another one still said "failed", with a Start button."""
+        self._queue(decide="needed", failed=True, note="download failed")
+        self._step_record()
+        self.assertEqual(server.build_state()["queue"][0]["pipeline"]["error"]["message"],
+                         "download failed 3 times: gone")
+        self.assertTrue(server.start_film(self.PATH, {"groups": {}}, arm=lambda: None)[0])
+        self.assertIsNone(server.build_state()["queue"][0]["pipeline"].get("error"))
+
+    def test_saving_filters_alone_keeps_the_record_of_the_failure(self):
+        self._queue(decide="needed", failed=True)
+        self._step_record()
+        self.assertTrue(server.save_plan(self.PATH, {"groups": {}})[0])
+        self.assertTrue(server.build_state()["queue"][0]["pipeline"]["error"])
+
+    def test_start_gives_a_film_that_was_set_aside_its_turn_back(self):
+        """A film set aside (no room on the disk, three failed downloads) was only ever let back
+        in by switching the whole pipeline off and on. Start on its own page, pressed while
+        another film was being made, said "started" and did nothing."""
+        self._queue(decide="needed", plan={"groups": {}, "tags": {}})
+        self._step_record()
+        sup = server.runners.Supervisor(state_dir=self.d, scratch=self.d)
+        sup._parked = {self.PATH: "not enough room", "/Media/other.mkv": "not enough room"}
+        was = server._SUP["supervisor"]
+        self.addCleanup(server._SUP.__setitem__, "supervisor", was)
+        server._SUP["supervisor"] = sup
+        st = server.build_state()
+        self.assertEqual(st["automation"]["waiting"], 0, "Activate is not about to start it")
+        self.assertTrue(server.start_film(self.PATH, {"groups": {}}, arm=lambda: None)[0])
+        self.assertEqual(list(sup.parked()), ["/Media/other.mkv"])
+        st = server.build_state()
+        self.assertIsNone(st["queue"][0]["pipeline"].get("error"))
+        self.assertEqual(st["automation"]["waiting"], 1)
+
+    def test_a_second_press_on_start_leaves_a_running_films_steps_alone(self):
+        self._queue(decide="needed", plan={"groups": {}, "tags": {}})
+        self._step_record(failed=False)
+        self.assertTrue(server.start_film(self.PATH, {"groups": {}}, arm=lambda: None)[0])
+        self.assertIn(self.PATH, server._persisted_pipelines())
 
     # ANOTHER EDITION OF A FINISHED FILM (2026-12-28; user: "the experience of expurgate should
     # mirror the experience in vidangel"). On VidAngel a title's filters can be changed and the
@@ -2231,8 +2362,15 @@ class DecideFirstTests(_Maps):
             self.assertEqual(server.recheck_decides(), [self.PATH])
         later.assert_called_once_with(self.PATH)
         self.assertEqual(self._item()["decide"], "checking")
-        # A film that already has its choices, or its answer, is not asked again.
+        # "No filters" is asked again at every start: VidAngel adds titles, and before
+        # 2026-12-28 a lookup that failed was recorded as a no. It stays a no while it is asked.
         self._queue(decide="none")
+        with mock.patch.object(server, "resolve_decide_async") as later:
+            self.assertEqual(server.recheck_decides(), [self.PATH])
+        later.assert_called_once_with(self.PATH)
+        self.assertEqual(self._item()["decide"], "none")
+        # A film that already has its choices, or a list to choose from, is not.
+        self._queue(decide="needed")
         with mock.patch.object(server, "resolve_decide_async") as later:
             self.assertEqual(server.recheck_decides(), [])
         self._queue(plan={"groups": {}, "tags": {}})
