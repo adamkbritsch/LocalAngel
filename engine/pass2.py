@@ -60,6 +60,7 @@ import render
 import segmap
 import shots as shots_mod
 import spoken
+import stages
 import sidecars
 import soundfill
 import timing
@@ -865,7 +866,7 @@ def concat_segments(paths, out_path, abort=None):
 
 def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         upload_to=None, allow_copy=True, abort=None, proxy=None, summaries=True,
-        sound_fill=True):
+        sound_fill=True, stages_file=None):
     """Render one approved film. Returns (out_path, report). out_path is None on any failure.
 
     `proxy` is the scan's small copy of the film (pass 1's proxy.mp4). The lines that say what
@@ -990,7 +991,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         progress.reused("render", "the gated edition from an earlier run")
         progress.reused("qc", _rec.get("verify") or "passed on an earlier run")
         if upload_to:
-            failed = _ship(_done_path, upload_to, abort, report)
+            failed = _ship(_done_path, upload_to, abort, report, sm, stages_file)
             if failed:
                 return None, failed
         report["total_seconds"] = round(time.time() - t_start, 1)
@@ -1013,7 +1014,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                   (sm["media"]["width"], sm["media"]["height"], 0, 0)),
             listen_for=((mute_spans(word_mutes(sm), rate),
                          mute_spans(full_mute_moments(sm), rate), []) if note["audio"] else None),
-            fills=fills, upload_to=upload_to, abort=abort, t_start=t_start)
+            fills=fills, upload_to=upload_to, abort=abort, t_start=t_start,
+            stages_file=stages_file)
 
     # AUDIO PRECONDITIONS, BEFORE ANY ENCODE. These used to sit next to the audio stage, which is
     # after the RPU extract, the keyframe scan and every segment — so a film that could never be
@@ -1520,12 +1522,12 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         keep_made(out_path, **note)
     return finish(out_path, source, sm, note, report, rate, total_frames, out_frames, colours,
                   track_list, active, listen_for=listen_for, fills=fills, is_cut=is_cut,
-                  upload_to=upload_to, abort=abort, t_start=t_start)
+                  upload_to=upload_to, abort=abort, t_start=t_start, stages_file=stages_file)
 
 
 def finish(out_path, source, sm, note, report, rate, total_frames, out_frames, colours, track_list,
            active, listen_for=None, fills=None, is_cut=False, upload_to=None, abort=None,
-           t_start=0.0):
+           t_start=0.0, stages_file=None):
     """(out_path, report), or (None, the failure): from the edition put together to the edition
     on the NAS. Every check, then the intermediates go, the sidecars are written and it is sent.
 
@@ -1673,7 +1675,7 @@ def finish(out_path, source, sm, note, report, rate, total_frames, out_frames, c
 
     # --- upload --------------------------------------------------------------------------------
     if upload_to:
-        failed = _ship(out_path, upload_to, abort, report)
+        failed = _ship(out_path, upload_to, abort, report, sm, stages_file)
         if failed:
             return None, failed
 
@@ -2037,8 +2039,11 @@ def shipped_line(remote, nbytes):
     return ", ".join(parts)
 
 
-def _ship(out_path, upload_to, abort, report, sm=None):
-    """Upload the gated edition. Returns None on success, else the failure report."""
+def _ship(out_path, upload_to, abort, report, sm=None, stages_file=None):
+    """Upload the gated edition. Returns None on success, else the failure report: "cancelled", or
+    "upload_failed", which is not the film's fault (the runner tries it again, and what was sent
+    stays on the NAS to continue from). `stages_file` is where a part-sent edition is written
+    down, so one nobody will finish can be taken away (stages.py)."""
     import transfer
     import streamgate
     on_wait = lambda why, waited: (progress.waiting(why),
@@ -2053,6 +2058,11 @@ def _ship(out_path, upload_to, abort, report, sm=None):
         if block:
             return streamgate.wait_for_no_stream(abort=abort, on_wait=on_wait)
         return not (streamgate.throttle_enabled() and streamgate.streaming()[0])
+    final, film = upload_to.rstrip("/") + "/" + os.path.basename(out_path), None
+    if stages_file and sm:
+        film = sm["fingerprint"]
+        stages.discard(stages_file, stages.others(stages.load(stages_file), final, film))
+        stages.begin(stages_file, final, film)
     t0, _load0 = time.time(), batch.load_average()
     progress.step("upload", unit="bytes")
     xfer = progress.TransferReport(key="upload", link=transfer.link_now)
@@ -2065,7 +2075,9 @@ def _ship(out_path, upload_to, abort, report, sm=None):
     if not ok and cancel.stopped(abort):
         return {"error": cancel.REASON, "cancelled": True, "output": out_path}
     if not ok:
-        return {"error": "upload failed: %s" % uwhy, "output": out_path}
+        return {"error": "upload failed: %s" % uwhy, "output": out_path, "upload_failed": True}
+    if film:
+        stages.end(stages_file, final)
     progress.done("upload", shipped_line(remote, _size(out_path)))
     report["stages"]["upload"] = {"load_start": _load0, "load_end": batch.load_average(),
                                   "seconds": round(time.time() - t0, 1), "remote": remote,

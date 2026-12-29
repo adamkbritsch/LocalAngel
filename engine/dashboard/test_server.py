@@ -2251,14 +2251,57 @@ class DecideFirstTests(_Maps):
             self.assertEqual(sm["state"], "pass1_queued", state)
 
     def test_a_film_already_rendering_or_finished_keeps_the_choices_it_was_made_with(self):
-        for state in ("pass2_running", "done"):
+        for state in ("ready_for_pass_2", "pass2_queued", "pass2_running", "done"):
             self.sm["state"] = state
             segmap.save(self.sm, segmap.map_path(self.d, "fp1"))
             self._queue(decide="needed", fingerprint="fp1")
-            ok, why = server.save_plan(self.PATH, {"groups": {}})
-            self.assertFalse(ok)
+            with self._working_on(self.PATH, "pass2"):
+                ok, why = server.save_plan(self.PATH, {"groups": {}})
+            self.assertFalse(ok, state)
             self.assertIn("already", why)
             self.assertIsNone(self._item()["plan"])
+
+    def _working_on(self, path, kind):
+        sup = mock.Mock(current=(kind, path))
+        sup.pipeline_for.return_value = None
+        return mock.patch.dict(server._SUP, {"supervisor": sup})
+
+    def _paused(self, state, plan, tier="PG", **sm):
+        self.sm.update(dict(sm, state=state, tier="PG"))
+        segmap.save(self.sm, segmap.map_path(self.d, "fp1"))
+        self._queue(decide="needed", fingerprint="fp1", plan=plan, tier=tier)
+
+    def _state(self):
+        return segmap.load(segmap.map_path(self.d, "fp1"))[0]["state"]
+
+    def test_continue_carries_a_paused_film_on_where_it_was(self):
+        """Found 2026-12-28: Deactivate in the middle of a render, then Continue on the film's
+        page: "this film is already pass2 running". Adam: "it should continue where it left off
+        when re-activated, not at the beginning of the step"."""
+        plan = {"groups": {"word:fuck": "keep"}, "tags": {}}
+        for state in ("pass2_running", "pass2_queued", "ready_for_pass_2"):
+            self._paused(state, plan)
+            armed = []
+            ok, why = server.start_film(self.PATH, plan, arm=lambda: armed.append(1))
+            self.assertTrue(ok, why)
+            self.assertEqual(armed, [1])
+            self.assertIn(self._state(), ("pass2_queued", "ready_for_pass_2"), state)
+
+    def test_other_switches_send_a_paused_film_through_its_scan_again(self):
+        for state in ("pass2_running", "pass2_queued", "pass1_running"):
+            self._paused(state, {"groups": {}, "tags": {}})
+            ok, why = server.start_film(self.PATH, {"groups": {"word:fuck": "keep"}},
+                                        arm=lambda: None)
+            self.assertTrue(ok, why)
+            self.assertEqual(self._state(), "pass1_queued", state)
+
+    def test_so_does_another_level(self):
+        """The level menu re-tiers the finished scan's map (_retier_map), which cannot add a word
+        the first level never looked for: the same switches at another level is another scan."""
+        self._paused("pass2_queued", {"groups": {}, "tags": {}}, tier="G")
+        server._retier_map("fp1", "G")
+        self.assertTrue(server.start_film(self.PATH, {"groups": {}}, arm=lambda: None)[0])
+        self.assertEqual(self._state(), "pass1_queued")
 
     def test_start_saves_the_filters_and_switches_the_pipeline_on(self):
         """User-dictated 2026-12-27: "when you 'start' the movie in expurgate, you're starting
@@ -2404,10 +2447,49 @@ class DecideFirstTests(_Maps):
         self.sm["state"] = "pass2_running"
         segmap.save(self.sm, segmap.map_path(self.d, "fp1"))
         self._queue(decide="needed", fingerprint="fp1")
-        ok, why = server.start_film(self.PATH, {"groups": {}}, tier="G", arm=lambda: None)
+        with self._working_on(self.PATH, "pass2"):
+            ok, why = server.start_film(self.PATH, {"groups": {}}, tier="G", arm=lambda: None)
         self.assertFalse(ok)
         self.assertIn("already", why)
         self.assertEqual(self._item()["tier"], "PG")
+
+    def _remove_over_http(self, cancelled):
+        """(the queue as it is on disk when the pass is stopped, was the NAS cleared up)."""
+        import http.client
+        import threading
+        self._queue(decide="needed", fingerprint="fp1")
+        seen, cleared = [], threading.Event()
+
+        def stop(*_a):
+            seen.append(worklist.load(worklist.list_path(self.d))[0]["items"])
+            return cancelled, "stopped"
+        sup = mock.Mock(current=None)
+        sup.pipeline_for.return_value = None
+        sup.clear_stages.side_effect = cleared.set
+        srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        with mock.patch.dict(server._SUP, {"supervisor": sup}), \
+                mock.patch.object(server, "cancel_in_flight", stop), \
+                mock.patch.object(server, "_worklist_view", return_value={}), \
+                mock.patch.object(server.Handler, "log_message", lambda *_a: None):
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+            c.request("POST", "/api/queue", json.dumps({"action": "remove", "fingerprint": "fp1",
+                                                        "remote_path": self.PATH}),
+                      {"Content-Type": "application/json"})
+            self.assertEqual(c.getresponse().status, 200)
+            c.close()
+            cleared.wait(0.2 if cancelled else 5)
+        return seen, cleared.is_set()
+
+    def test_a_removed_film_is_off_the_queue_before_its_pass_is_stopped(self):
+        """The pass asks the queue whether it was paused or removed: told "paused", it keeps the
+        source and the part-sent edition of a film nobody has any more."""
+        self.assertEqual(self._remove_over_http(cancelled=True), ([[]], False))
+
+    def test_removing_a_paused_film_clears_what_it_had_sent(self):
+        self.assertEqual(self._remove_over_http(cancelled=False), ([[]], True))
 
     def test_saving_filters_alone_never_restarts_a_finished_film(self):
         self._finished()

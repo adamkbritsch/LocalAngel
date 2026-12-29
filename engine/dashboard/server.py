@@ -441,6 +441,10 @@ def _retier_map(fingerprint, tier):
     if not sm:
         return False, why or "no map"
     cal, _cwhy = calibration.load(calibration.calibration_path(STATE_DIR))
+    if sm.get("tier") != tier:
+        # What the scan was made at, for save_plan: a finished scan at another level is not one
+        # a render can carry on from.
+        sm["scanned_tier"] = sm.get("scanned_tier") or sm.get("tier")
     sm["tier"] = tier
     changed = 0
     for m in sm.get("moments") or []:
@@ -808,6 +812,12 @@ def _choices_open(item):
                                                     "ready_for_pass_2", "failed")
 
 
+def _working_on(remote_path):
+    """Is a pass on this film going on right now?"""
+    current = getattr(_SUP.get("supervisor"), "current", None)
+    return bool(current and len(current) > 1 and current[1] == remote_path)
+
+
 def save_plan(remote_path, raw, restart=False, tier=None):
     """(ok, reason). Store the choices for a queued film. A film already scanned is scanned
     again with them — cheap, because every finished step is reused (resume.py) and only the
@@ -815,7 +825,9 @@ def save_plan(remote_path, raw, restart=False, tier=None):
 
     `restart` is Start pressed on the film's page (start_film): a film that failed is put back
     in line as well, and a title VidAngel has no filters for is refused, because there is
-    nothing to start it with.
+    nothing to start it with. A film that was PAUSED in its render (2026-12-28) carries on where
+    it was when nothing about it was changed; with other switches, or at another level, it is
+    scanned again as any other. Only a pass that is really going on is "already rendering".
 
     ANOTHER EDITION (2026-12-28; user: "the experience of expurgate should mirror the experience
     in vidangel"). On VidAngel a title's filters can be changed and the film played again as
@@ -846,16 +858,29 @@ def save_plan(remote_path, raw, restart=False, tier=None):
             mpath = segmap.map_path(MAPS_DIR, fp)
             sm, _mwhy = segmap.load(mpath)
             state = (sm or {}).get("state")
+            working = _working_on(remote_path)
+            stopped = bool(sm) and not working and state in runners.RUNNING_TO_QUEUED
+            if stopped:
+                state = sm["state"] = runners.RUNNING_TO_QUEUED[state]
+            # The level a scan was made at is the map's own unless the menu has moved it since.
+            carry_on = (restart and state in worklist.PASS2_READY and plan == item.get("plan")
+                        and (sm.get("scanned_tier") or sm.get("tier")) == item.get("tier"))
             if sm and state == "done" and restart:
                 if tier is not None and tier not in segmap.TIERS:
                     return False, "unknown tier %r" % tier
                 again = True
-            elif sm and state not in ("unscanned", "pass1_queued", "awaiting_review",
-                                      "ready_for_pass_2", "failed"):
-                return False, "this film is already %s" % state.replace("_", " ")
-            if sm and state in ("awaiting_review", "ready_for_pass_2"):
-                if state == "ready_for_pass_2":
-                    segmap.set_state(sm, "awaiting_review", "choices changed")
+            elif sm and (state not in ("unscanned", "pass1_queued", "awaiting_review",
+                                       "ready_for_pass_2", "pass2_queued", "failed")
+                         or (working and state in worklist.PASS2_READY)):
+                # Its map says "ready" while the film is fetched for the render, and the pass
+                # holds its own copy of that map: choices saved now would be written over.
+                return False, "this film is already %s" % (
+                    "being made" if working else state.replace("_", " "))
+            if carry_on:
+                segmap.save(sm, mpath)
+            elif sm and state in ("awaiting_review", "ready_for_pass_2", "pass2_queued"):
+                for st in ("ready_for_pass_2", "awaiting_review"):
+                    segmap.set_state(sm, st, "choices changed")
                 ok, why = segmap.set_state(sm, "pass1_queued", "choices changed")
                 if not ok:
                     return False, why
@@ -864,6 +889,8 @@ def save_plan(remote_path, raw, restart=False, tier=None):
                 ok, why = segmap.set_state(sm, "pass1_queued", "started again")
                 if not ok:
                     return False, why
+                segmap.save(sm, mpath)
+            elif stopped:
                 segmap.save(sm, mpath)
         ok, why = worklist.set_plan(wl, remote_path, plan)
         if ok and again:
@@ -2038,11 +2065,17 @@ class Handler(BaseHTTPRequestHandler):
                         for g in gone:
                             forget_pipeline(g)
                     if ok:
+                        # OFF THE QUEUE ON DISK FIRST: a pass that is stopped asks the queue
+                        # whether it was paused or removed, and must not be told "paused".
+                        worklist.save(wl, path)
                         stopped, swhy = cancel_in_flight(
                             rpath, (body.get("source_name") or "").strip() or None,
                             _SUP.get("supervisor"))
                         if stopped:
                             why = "%s; %s" % (why, swhy)
+                        else:
+                            # Nothing is working on it to clear up what it had sent.
+                            threading.Thread(target=supervisor().clear_stages, daemon=True).start()
                 elif action == "tier":
                     rpath = (body.get("remote_path") or "").strip()
                     tier = body.get("tier") or "PG"
@@ -2483,6 +2516,7 @@ def main():
     DECIDE_LOOKUPS["on"] = True
     recheck_decides()
     start_following_renames()
+    supervisor().reset_running()   # no pass can be going on yet: what says so was cut off
     srv = ThreadingHTTPServer(("0.0.0.0", versions.DISCRETION_PORT), Handler)
     srv.serve_forever()
 

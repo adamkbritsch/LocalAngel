@@ -35,6 +35,7 @@ import card
 import progress
 import procs
 import segmap
+import stages
 import versions
 import worklist
 
@@ -55,7 +56,9 @@ IDLE_SECONDS = 5.0
 # thread — measured ~60 ticks/second, re-parsing every segment map on each one.
 BUSY_SECONDS = 1.0
 
-RUNNING_TO_QUEUED = {"pass1_running": "pass1_queued", "pass2_running": "pass2_queued"}
+# Where a film whose pass is over but not finished stands: in line again, and in a state its page
+# still lets a person change, continue or remove it in (2026-12-28: "pass2_queued" was none of it).
+RUNNING_TO_QUEUED = {"pass1_running": "pass1_queued", "pass2_running": "ready_for_pass_2"}
 
 # HALF THE LEASE TTL. One missed renewal then still leaves a whole TTL of slack before Visionary
 # resumes, and the TTL itself stays short — it is the only thing that stops a crashed Expurgate
@@ -283,7 +286,8 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
         return pass2.run(mpath, source, upload_to=dest, abort=abort,
                          proxy=os.path.join(_film_dir(source), "proxy.mp4"),
                          summaries=settings_mod.ai_summaries(settings_mod.path_for(state_dir)),
-                         sound_fill=settings_mod.sound_fill(settings_mod.path_for(state_dir)))
+                         sound_fill=settings_mod.sound_fill(settings_mod.path_for(state_dir)),
+                         stages_file=stages.path_for(state_dir))
 
     # No pass1 upload function. The review assets stay in scratch, which _cleanup_source does not
     # touch — it deletes the 33 GB source and nothing else — so review works from the local copy.
@@ -513,6 +517,7 @@ class Supervisor(object):
         self._auto_stop = auto_stop
         self.stopped_because = None         # {"auto", "why", "at"} for the header
         self._dl_fails = {}                 # remote path -> consecutive download failures
+        self._ul_fails = {}                 # the same for its upload
         self._parked = {}                   # remote path -> why it is skipped until the next start
         # AI-SESSION PAUSE: the watcher thread, started idempotently with start(). Probe, cadence and
         # the Settings read are injectable so tests drive the state machine without a backend.
@@ -662,6 +667,14 @@ class Supervisor(object):
 
         Called ONCE before any work is taken. `*_running` means a process that no longer exists was
         working on it — respecting that state would idle forever, ignoring it would double-render."""
+        reset = self.reset_running()
+        self.sweep_downloads()
+        return reset
+
+    def reset_running(self):
+        """The first half of `reconcile`, which the engine also does as it comes up: a film it was
+        working on when it went down is in line again, not "rendering" on a page that then
+        refuses to continue it or let it go."""
         reset = []
         for fp, sm in self.load_maps().items():
             old = sm.get("state")
@@ -674,8 +687,37 @@ class Supervisor(object):
             reset.append(fp)
         if reset:
             self._on_event("reconciled", {"reset": reset})
-        self.sweep_downloads()
         return reset
+
+    def _back_in_line(self, fp):
+        """A pass stopped by Deactivate leaves its film in line at once. Its map used to say
+        "rendering" until the next Activate (2026-12-28), and nothing else could be done with
+        the film meanwhile."""
+        if not fp:
+            return
+        path = segmap.map_path(self._maps_dir(), fp)
+        sm, _why = segmap.load(path)
+        new = RUNNING_TO_QUEUED.get((sm or {}).get("state"))
+        if new:
+            sm["state"] = new
+            sm["state_detail"] = "stopped by Deactivate; it carries on from there"
+            segmap.save(sm, path, self._now())
+
+    def clear_stages(self):
+        """Take the part-sent editions of films that left the queue off the NAS (stages.py). Never
+        raises, and never reads a queue it could not load as an empty one: that would take away
+        what a queued film is going to continue from."""
+        try:
+            wl, why = worklist.load(worklist.list_path(self.state_dir))
+            if why != "loaded":
+                return
+            where = stages.path_for(self.state_dir)
+            films = set(i.get("fingerprint") for i in wl["items"])
+            for final, ok, said in stages.discard(where, stages.left(stages.load(where), films)):
+                self._on_event("stage_discarded" if ok else "stage_discard_failed",
+                               {"path": final, "why": said})
+        except Exception as e:  # noqa: BLE001 — housekeeping must not fail a pass
+            self._on_event("stage_discard_failed", {"path": None, "why": str(e)[:200]})
 
     # ---- one unit of work --------------------------------------------------------------------
 
@@ -790,6 +832,7 @@ class Supervisor(object):
         for p in paths:
             self._parked.pop(p, None)
             self._dl_fails.pop(p, None)
+            self._ul_fails.pop(p, None)
         for p in freed:
             self._on_event("download_unparked", {"path": p, "why": why})
         return freed
@@ -798,20 +841,24 @@ class Supervisor(object):
         """Count a failed download; park the film after the "Tries before a film is set aside"
         setting in a row (DOWNLOAD_ATTEMPTS by default), saying so on the film's own step so the
         timeline shows what needs doing."""
-        n = self._dl_fails.get(path, 0) + 1
-        self._dl_fails[path] = n
+        self._try_failed(self._dl_fails, path, step, "download failed", why)
+
+    def _try_failed(self, fails, path, step, what, why):
+        n = fails.get(path, 0) + 1
+        fails[path] = n
         limit = self._setting("download_attempts")
+        why = why[len(what):].lstrip(": ") if why.startswith(what) else why
         if n < limit:
-            progress.waiting("download failed (attempt %d of %d), will retry: %s"
-                             % (n, limit, why))
+            progress.waiting("%s (attempt %d of %d), will retry: %s" % (what, n, limit, why))
             return
-        self._set_aside(path, step, "download failed %s: %s"
-                        % ("once" if n == 1 else "%d times" % n, why))
+        self._set_aside(path, step, "%s %s: %s"
+                        % (what, "once" if n == 1 else "%d times" % n, why))
 
     def _set_aside(self, path, step, reason):
         """Park the film until the next Activate, with the reason on its own step."""
         self._parked[path] = reason
         self._dl_fails.pop(path, None)
+        self._ul_fails.pop(path, None)
         progress.failed(step, "%s. Activate to try again." % reason)
         self._on_event("download_parked", {"path": path, "why": reason})
 
@@ -1284,6 +1331,18 @@ class Supervisor(object):
                 # stopped. Writing `failed` here would lose that.
                 return self._cancelled("pass2", path)
             self._measure(os.path.basename(path), report, sm)
+            if not out and report.get("upload_failed"):
+                # NOT THE FILM'S FAULT, and not the edition's: it is made, checked and on this
+                # disk, and what was sent of it is on the NAS to continue from. It gets the tries
+                # a download gets (2026-12-28; it used to fail the film at once, and what had
+                # been sent was deleted, so Start again sent all of it from the first byte).
+                keep_source = True
+                for st in ("pass2_queued", "ready_for_pass_2"):
+                    segmap.set_state(sm, st, "its upload failed; it is tried again")
+                segmap.save(sm, mpath, self._now())
+                self._try_failed(self._ul_fails, path, "upload", "upload failed",
+                                 report.get("error") or "")
+                return None, report.get("error") or "upload failed"
             if not out:
                 # KEPT FOR THE RETRY (2026-12-26, same reasoning as Pass 1): a render failure can be
                 # a bug that a fix changes, and deleting the download here made every retry pay the
@@ -1294,8 +1353,8 @@ class Supervisor(object):
                 ok, _ = segmap.set_state(sm, "failed", (report.get("error") or "")[:400])
                 if ok:
                     segmap.save(sm, mpath, self._now())
-                self._discard_stage(path, report, beside)
                 return "pass2", "render failed: %s" % report.get("error")
+            self._ul_fails.pop(path, None)
             # AND ADVANCE IT. A successful render used to leave the film in ready_for_pass_2, so the
             # supervisor picked the same film again on the very next tick and re-downloaded and
             # re-rendered it forever — no other queued film's Pass 2 ever ran.
@@ -1319,29 +1378,13 @@ class Supervisor(object):
             if not still:
                 # REMOVED mid-pass: an upload it had begun leaves a stage on the NAS that nothing
                 # else would ever delete (review 2026-10-07).
-                self._discard_stage(path, report, beside)
+                self.clear_stages()
             if paused:
+                self._back_in_line(fp)
                 self._on_event("paused", {"path": path})
             elif not (keep_source and still):
                 self._cleanup_source(item)
             self._end_lease("Pass 2 finished")
-
-    def _discard_stage(self, path, report, folder=None):
-        """Delete the staged upload of a film that will not finish, when the pass got far enough to
-        name its edition. `folder` is the NAS folder the render was told to upload into (beside
-        the file where it is now); without one it is the folder the film was queued from.
-        Best-effort and never raises: housekeeping must not fail a pass."""
-        out = (report or {}).get("output") if isinstance(report, dict) else None
-        if not out or not path:
-            return
-        try:
-            import transfer
-            ok, why = transfer.discard_stage((folder or os.path.dirname(path)).rstrip("/") + "/"
-                                             + os.path.basename(out))
-            self._on_event("stage_discarded" if ok else "stage_discard_failed",
-                           {"path": path, "why": why})
-        except Exception as e:  # noqa: BLE001
-            self._on_event("stage_discard_failed", {"path": path, "why": str(e)[:200]})
 
     def _cleanup_render(self, out, report):
         """Free what a finished, uploaded edition left in scratch (render_leftovers). Never fails
@@ -1432,6 +1475,7 @@ class Supervisor(object):
             self.last_error = None          # a fresh start: an old failure is on its film, not here
             self._parked.clear()            # Activate is how a parked download is retried
             self._dl_fails.clear()
+            self._ul_fails.clear()
             self._reset_due = False
             self.reconcile()
             self._ensure_ai_watcher()
@@ -1591,6 +1635,7 @@ class Supervisor(object):
 
     def _loop(self):
         me = threading.current_thread()
+        self.clear_stages()                 # one the NAS was not there for when its film left
         while True:
             # THE EXIT DECISION AND start()'s RE-ARM SHARE A LOCK, so an Activate never lands on a
             # thread that has already decided to go.

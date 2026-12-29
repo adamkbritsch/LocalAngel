@@ -959,17 +959,107 @@ class RenamedOnTheNasTests(Pass2Tests):
         told = [d for k, d in self.events if k == "download_unparked"]
         self.assertEqual([d["path"] for d in told], [self.OLD])
 
-    def test_a_staged_upload_is_discarded_where_it_was_staged(self):
+
+class UploadFailedTests(Pass2Tests):
+    """Found 2026-12-28: one upload that failed (a NAS that restarts takes longer than the twelve
+    tries a transfer has) failed the FILM, and the bytes it had sent were deleted, so Start again
+    sent 40 GB from the first one. A download that fails has always been tried again."""
+
+    PATH = "/Media/Movies/a.mkv"
+    FINAL = "/Elsewhere/a {edition-Filtered PG}.mkv"
+
+    def _sending(self, tries=3, answers=None, **kw):
+        import settings
+        import stages
+        settings.set_settings({"download_attempts": tries}, settings.path_for(self.tmp))
+        self._ready_map()
+        self._queue((self.PATH, "f1", "PG"))
+        self.stages = stages.path_for(self.tmp)
+        answers = list(answers or [])
+
+        def render(local, sm, remote_dir, abort=None):
+            self.renders.append(local)
+            stages.begin(self.stages, self.FINAL, "f1")
+            if answers and answers.pop(0) == "sent":
+                stages.end(self.stages, self.FINAL)
+                return "/out/a {edition-Filtered PG}.mkv", {"ok": True}
+            return None, {"error": "upload failed: timed out", "upload_failed": True,
+                          "output": "/out/a {edition-Filtered PG}.mkv"}
+        return self._sup(render=render, **kw)
+
+    def _tick(self, s):
+        """One tick, and the stages it took off the NAS."""
         import transfer
         from unittest import mock
-        s = self._sup()
         with mock.patch.object(transfer, "discard_stage", return_value=(True, "gone")) as gone:
-            s._discard_stage(self.OLD, {"output": "/tmp/out/Drive {edition-Filtered PG}.mkv"},
-                             "/MediaVolume2/Movies/Drive (2011)")
-            s._discard_stage(self.OLD, {"output": "/tmp/out/Drive {edition-Filtered PG}.mkv"})
-        self.assertEqual([c.args[0] for c in gone.call_args_list],
-                         ["/MediaVolume2/Movies/Drive (2011)/Drive {edition-Filtered PG}.mkv",
-                          "/MediaVolume3/Movies/Drive (2011)/Drive {edition-Filtered PG}.mkv"])
+            got = s.tick()
+        return got, [c.args[0] for c in gone.call_args_list]
+
+    def test_it_is_tried_again_and_carries_on_from_what_was_sent(self):
+        import stages
+        s = self._sending(answers=["failed", "sent"])
+        (kind, detail), dropped = self._tick(s)
+        self.assertIsNone(kind, "nothing more this tick: the loop takes its pause")
+        self.assertIn("upload failed", detail)
+        self.assertEqual(dropped, [])
+        self.assertEqual(stages.load(self.stages), {self.FINAL: "f1"})
+        self.assertEqual(s.load_maps()["f1"]["state"], "ready_for_pass_2")
+        self.assertIn("attempt 1 of 3", s.pipeline_for(self.PATH)["waiting"]["reason"])
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "scratch", "in", "a.mkv")))
+        self.assertEqual(self._tick(s)[0][0], "pass2")
+        self.assertEqual(s.load_maps()["f1"]["state"], "done")
+
+    def test_after_its_tries_the_film_is_set_aside_not_failed(self):
+        s = self._sending(tries=2)
+        self._tick(s)
+        self._tick(s)
+        self.assertIn("upload failed 2 times", s.parked()[self.PATH])
+        self.assertEqual(s.load_maps()["f1"]["state"], "ready_for_pass_2")
+        self.assertEqual(s.tick(), (None, "idle"))
+
+    def test_a_good_upload_forgets_the_bad_ones_before_it(self):
+        s = self._sending(tries=2, answers=["failed", "sent"])
+        self._tick(s)
+        self._tick(s)
+        self.assertEqual(s._ul_fails, {})
+
+    def test_a_film_removed_mid_upload_leaves_nothing_on_the_nas(self):
+        """Wherever it was being sent: the folder in Settings is not the film's own."""
+        import stages
+        s = self._sending()
+        render = s._render
+
+        def removed(*a, **kw):
+            got = render(*a, **kw)
+            self._queue()
+            return got
+        s._render = removed
+        _got, dropped = self._tick(s)
+        self.assertEqual(dropped, [self.FINAL])
+        self.assertEqual(stages.load(self.stages), {})
+
+    def test_a_film_removed_after_its_upload_was_stopped_leaves_nothing_either(self):
+        import transfer
+        from unittest import mock
+        s = self._sending()
+        self._tick(s)
+        with mock.patch.object(transfer, "discard_stage", return_value=(True, "gone")) as gone:
+            s.clear_stages()
+            self.assertEqual(gone.call_count, 0, "still queued")
+            self._queue()
+            s.clear_stages()
+        self.assertEqual([c.args[0] for c in gone.call_args_list], [self.FINAL])
+
+    def test_a_queue_that_cannot_be_read_condemns_nothing(self):
+        import transfer
+        from unittest import mock
+        s = self._sending()
+        self._tick(s)
+        with open(worklist.list_path(self.tmp), "w") as f:
+            f.write("{")
+        with mock.patch.object(transfer, "discard_stage", return_value=(True, "gone")) as gone:
+            s.clear_stages()
+        self.assertEqual(gone.call_count, 0)
 
 
 class ReconcileTests(Harness):
@@ -982,7 +1072,7 @@ class ReconcileTests(Harness):
         self.assertEqual(sorted(s.reconcile()), ["f1", "f2"])
         maps = s.load_maps()
         self.assertEqual(maps["f1"]["state"], "pass1_queued")
-        self.assertEqual(maps["f2"]["state"], "pass2_queued")
+        self.assertEqual(maps["f2"]["state"], "ready_for_pass_2")
 
     def test_reconcile_says_why_on_the_film(self):
         self._map("f1", "pass1_running")
@@ -1358,6 +1448,26 @@ class DeactivateStopsTheWorkTests(Harness):
                         "a paused film keeps its 47 GB source")
         self.assertTrue(any(k == "paused" for k, _d in self.events))
 
+    def test_a_paused_film_is_back_in_line_at_once(self):
+        """Found 2026-12-28: its map went on saying "rendering" until the next Activate, so the
+        page offered Continue, which was refused ("this film is already pass2 running"), and
+        the film could not be removed."""
+        from unittest import mock
+        m = {"id": "m0", "category": "nudity", "label": "X", "start_frame": 10, "end_frame": 20,
+             "shot_id": 0, "severity": 4, "bucket": "review", "decision": "blackout"}
+        self._map("f1", "ready_for_pass_2", [m])
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = None
+
+        def render(local, sm, remote_dir, abort=None):
+            self.assertEqual(s.load_maps()["f1"]["state"], "pass2_running")
+            s.disarm()
+            return None, {"cancelled": True, "error": "cancelled"}
+        s = self._sup(render=render)
+        with mock.patch.object(runners.progress, "deactivate"):
+            s.tick()
+        self.assertEqual(s.load_maps()["f1"]["state"], "ready_for_pass_2")
+
     def test_a_failed_download_keeps_its_bytes_for_the_retry(self):
         """Review 2026-10-07: a whole file whose read-back verify hit a NAS blip was deleted by the
         supervisor and fetched again from byte 0 — transfer.download deletes a bad copy itself."""
@@ -1494,8 +1604,7 @@ class ActivatedAgainTests(Harness):
                     s = self._sup(scan=work, render=work)
                     s.tick()
                     s.reconcile()
-                    self.assertEqual(s.load_maps()["f1"]["state"],
-                                     {"unscanned": "unscanned"}.get(state, "pass2_queued"))
+                    self.assertEqual(s.load_maps()["f1"]["state"], state)
                     item = s.load_list()["items"][0]
                     self.assertIsNone(item.get("failed"))
                     self.assertTrue(os.path.exists(os.path.join(self.tmp, "scratch", "in",
