@@ -19,6 +19,7 @@ to decide on up front. Those keep the review stop: `decide` is only called on a 
 Everything here is PURE and total: garbage in gives an empty answer, never a raise."""
 import lexicon
 import slotfit
+import starred
 import vidalign
 import vidangel
 
@@ -309,10 +310,10 @@ def summary(tags, tier, lx):
 def _name_in_a_title(g):
     """PURE. A filter's name as it reads inside a LIST of filters. A row's own title can hold
     commas ("damn, goddamn, god"; "Profanity, black screen"), and in a comma-separated list
-    that reads as three filters."""
+    that reads as three filters. A swear word is not written out: Plex shows the name."""
     title = str(g.get("title") or "")
     if str(g.get("key") or "").startswith("word:"):
-        return title.replace(", ", "+")
+        return starred.starred(title.replace(", ", "+"), starred.IN_A_FILE_NAME)
     return title.replace(", ", " ")
 
 

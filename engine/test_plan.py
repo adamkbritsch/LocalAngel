@@ -51,7 +51,7 @@ class CustomTests(unittest.TestCase):
     def test_a_word_the_tier_keeps_switched_on_is_also(self):
         hell = plan.group_of(TAGS[2])["key"]
         self.assertEqual(plan.custom(TAGS, {"groups": {hell: "mute"}}, LX, "PG"),
-                         {"also": ["hell"], "keeps": []})
+                         {"also": ["h--l"], "keeps": []})
 
     def test_a_scene_switched_off_is_kept_and_a_kiss_switched_on_is_also(self):
         got = plan.custom(TAGS, {"groups": {"scene:Graphic Violence": "keep",
@@ -67,11 +67,11 @@ class CustomTests(unittest.TestCase):
         got = plan.custom(TAGS, {"groups": {fam["key"]: "keep"}}, LX, "PG")
         self.assertEqual(len(got["keeps"]), 1)
         self.assertNotIn(",", got["keeps"][0])
-        self.assertIn("goddamn", got["keeps"][0])
+        self.assertIn("godd--n", got["keeps"][0])
 
     def test_a_single_entry_switched_against_its_row_is_counted_under_it(self):
         got = plan.custom(TAGS, {"tags": {"1": "keep", "11": "filter"}}, LX, "PG")
-        self.assertEqual(got, {"also": ["1 of Kissing"], "keeps": ["1 of fuck"]})
+        self.assertEqual(got, {"also": ["1 of Kissing"], "keeps": ["1 of f--k"]})
 
     def test_a_single_entry_that_agrees_with_its_row_is_not_custom(self):
         self.assertEqual(plan.custom(TAGS, {"tags": {"1": "mute"}}, LX, "PG"),

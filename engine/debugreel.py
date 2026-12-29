@@ -56,6 +56,7 @@ import subprocess
 import sys
 import tempfile
 
+import starred
 import timing
 import versions
 
@@ -209,7 +210,7 @@ def describe(m, rate):
             m.get("label") or m.get("category") or "Scene", sound,
             int(round((b - a) * den / float(num))), at, m.get("id"))
     kind = mute_kind(m)
-    text = " ".join(str(m.get("text") or "").split())
+    text = starred.starred(" ".join(str(m.get("text") or "").split()))     # Plex shows these
     what = "muted stretch" if kind == "stretch" else 'muted "%s"' % (text or m.get("label") or "?")
     return "%s: %s, at %s in the film (%s)" % (what, WHY[kind], at, m.get("id"))
 
