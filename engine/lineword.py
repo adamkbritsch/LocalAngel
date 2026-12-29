@@ -257,8 +257,9 @@ _IN_AN_ASSAULT = [(re.compile(p, re.I), to) for p, to in (
 # An insult, where nobody is making love.
 _ELSEWHERE = [(re.compile(r"\bsuck (?:on )?my %s" % _M, re.I), _ALL("get lost"))]
 # What VidAngel mutes as a sexual reference or a slur and our own list does not know. Only where it
-# mutes something nobody has named (nameless): anywhere else these are ordinary words.
-_NAMED = [(re.compile(p, re.I), _ALL(to)) for p, to in (
+# mutes something nobody has named (nameless): anywhere else these are ordinary words. A word that is
+# already marked is on our list by now and gets its clean word from there.
+_NAMED = [(re.compile("(?<!%s)(?:%s)" % (OPEN, p), re.I), _ALL(to)) for p, to in (
     # PG-13 keeps the noun, so it is not between marks and _EATING does not see it.
     (r"\beat(ing|s|en)? (?:an?|the|some|that|my|your|his|her) [\w'\u2019]+(?: [\w'\u2019]+)? out\b"
      r"(?! (?:of|to|on|for|at|there|here|back)\b)",

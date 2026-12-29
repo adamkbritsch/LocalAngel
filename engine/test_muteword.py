@@ -180,6 +180,22 @@ class NoMutedWordIsEverSaid(unittest.TestCase):
                                 hit = LX.match_any(w)
                                 self.assertFalse(hit, (tier, form, line, text))
 
+    def test_nor_is_a_line_lost_for_one(self):
+        """2026-12-29: "dickless" had a rule of its own in lineword until the list learned the word.
+        The two together left a word neither knew, and the line was not said at all."""
+        lx = lexicon.Lexicon(lexicon.DEFAULT_ENTRIES + [("dickless", "sexual", 3, ["slopes"])])
+        for tier in TIERS:
+            for form in sorted(LX.index) + ["dickless"]:
+                line = "Some %s piece of junk did it." % form
+                cat, _sev, base = lx.match_any(form)
+                # What VidAngel does not name can only be found by a slur, a body or the act.
+                nameless = cat in ("slur", "sexual") or base == "fuck"
+                r = muteword.cover([mute(10, 6, None if nameless else form, slot=True),
+                                    mute(11, .4, form)],
+                                   [cue(10, 4, line)], [], RATE, lx, tier)[0][0]
+                self.assertEqual(len(r["lines"]), 1, (tier, form, r))
+                self.assertNotIn(form, r["lines"][0]["text"].lower().split(), (tier, form))
+
 
 if __name__ == "__main__":
     unittest.main()
