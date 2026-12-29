@@ -10,8 +10,7 @@ here (its banners, its Top 10 of the day, its picked shelves, the "new episodes"
 posters), and nothing it offers is written down here either: the genres, the ratings, the kinds and
 the orders are asked for (`offered`), Browse is a row for each genre there is, and a title's filters
 come with VidAngel's own names and icons. Plain GETs, no sign-in (docs/VIDANGEL.md "The catalogue").
-What belongs to an account never comes this way: the app reads his watchlist with his own sign-in and
-asks here only which titles its numbers are (`these`).
+What belongs to an account never comes this way: the page has links to it on VidAngel's own site.
 
 THE MARK every title carries is what the engine adds:
 
@@ -398,12 +397,12 @@ def titles(lib, queue, kind=None, genre=None, order=None, ratings=None, offset=0
 
 
 def _by_number(ids, lib, queue):
-    """(the titles with these numbers, marked and in this order, how many did not come). A number
-    that is an episode's, or no title's, is left out."""
+    """The titles with these numbers, marked and in this order. A number that is an episode's, or no
+    title's, or was not answered for, is left out."""
     def one(i):
         try:
             return tidy(_get(vidangel.BASE + "content/v2/works/%d/" % i, "work-%d" % i, RECORD_S)) or {}
-        except Exception:  # noqa: BLE001 — counted
+        except Exception:  # noqa: BLE001 — left out
             return None
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         got = list(pool.map(one, ids))
@@ -411,20 +410,11 @@ def _by_number(ids, lib, queue):
     for w in works:
         if w["type"] == "movie" and not w["tags"] and w["status"] != "queued":
             w["status"] = "unmarked"
-    return works, got.count(None)
+    return works
 
 
 def _numbers(text):
     return list(dict.fromkeys(int(i) for i in str(text or "").split(",") if re.match(r"^\d{1,12}$", i)))[:THESE]
-
-
-def these(ids, lib, queue):
-    """The titles with these numbers ("2,1,4"): his watchlist, which only the app can read."""
-    want = _numbers(ids)
-    works, missing = _by_number(want, lib, queue)
-    if want and missing == len(want):
-        return {"ok": False, "reason": vidangel.UNREACHABLE}
-    return {"ok": True, "works": works, "missing": missing}
 
 
 def related(item_id, lib, queue):
@@ -436,7 +426,7 @@ def related(item_id, lib, queue):
         got = _results(_get(vidangel.BASE + "content/recommends/public/%d/" % of[0], "related-%d" % of[0], TITLE_S))
     except Exception as exc:  # noqa: BLE001
         return _failed(exc)
-    works, _missing = _by_number(_numbers(",".join(str(r.get("id")) for r in got if isinstance(r, dict))), lib, queue)
+    works = _by_number(_numbers(",".join(str(r.get("id")) for r in got if isinstance(r, dict))), lib, queue)
     return {"ok": True, "works": [w for w in works if w["status"] != "unmarked"]}
 
 

@@ -233,32 +233,6 @@ def _record_event(kind, detail):
         del _SUP["events"][:-MAX_EVENTS]
 
 
-def _worklist_view():
-    """POLL-SAFE. The queue card's data: local files only, never the NAS."""
-    wl, _why = worklist.load(worklist.list_path(STATE_DIR))
-    maps = {}
-    for row in _maps():
-        fp = row.get("fingerprint")
-        if fp:
-            maps[fp] = row
-    items = []
-    for i in wl.get("items") or []:
-        fp = i.get("fingerprint")
-        sm = maps.get(fp) or {}
-        items.append({"remote_path": i.get("remote_path"),
-                      "name": os.path.basename(i.get("remote_path") or ""),
-                      "tier": i.get("tier"), "fingerprint": fp,
-                      "note": i.get("note") or "",
-                      "state": sm.get("state", "unscanned"),
-                      "state_detail": sm.get("state_detail", ""),
-                      "counts": sm.get("counts")})
-    sup = _SUP["supervisor"]
-    return {"max": worklist.MAX_QUEUE, "items": items,
-            "running": bool(sup and sup.running()),
-            "current": list(sup.current) if (sup and sup.current) else None,
-            "last_error": sup.last_error if sup else None}
-
-
 # The maps as last read, by path: (what the file was then, the map). See _maps.
 _MAP_CACHE = {}
 _MAP_LOCK = threading.Lock()
@@ -1099,12 +1073,6 @@ def state_answer():
     2026-12-28 it carried the selected film's every moment for review screens that were gone:
     MEASURED, 600 KB of a 606 KB answer, on every poll."""
     state = build_state()
-    # `worklist`, NOT `queue`. build_state already publishes `queue` as the array of films
-    # that have a segment map, and the app decodes it as an array — overwriting it with the
-    # work list's object broke the decode outright rather than degrading, which is the one
-    # mercy here (caught before it shipped, 2026-09-23). The two are genuinely different
-    # things: `queue` is what has been scanned, `worklist` is what Adam picked.
-    state["worklist"] = _worklist_view()
     state["events"] = _SUP["events"][-25:]
     return state
 
@@ -1425,8 +1393,7 @@ class Handler(BaseHTTPRequestHandler):
                 arm_pipeline("failed scan retried")
             if ok and action == "add":
                 resolve_decide_async((body.get("remote_path") or "").strip())
-            self._json({"ok": ok, "reason": why, "worklist": _worklist_view()},
-                       200 if ok else 400)
+            self._json({"ok": ok, "reason": why}, 200 if ok else 400)
         elif self.path.startswith("/api/settings"):
             code, payload = apply_settings(body, _SUP["supervisor"])
             self._json(payload, code)
@@ -1563,7 +1530,7 @@ def catalog_get(q):
     """(payload, status) for GET /api/catalog. `page` is one of these."""
     import series
     page = q.get("page")
-    if page not in ("home", "titles", "search", "title", "these", "related", "filters"):
+    if page not in ("home", "titles", "search", "title", "related", "filters"):
         return {"ok": False, "reason": "no such page"}, 400
     if page == "filters":       # nothing in it is marked: the NAS is not asked
         return catalog.filters(q.get("id")), 200
@@ -1579,8 +1546,6 @@ def catalog_get(q):
                              ratings=q.get("ratings"), offset=q.get("offset") or 0)
     elif page == "search":
         out = catalog.search(q.get("q"), lib, queue)
-    elif page == "these":
-        out = catalog.these(q.get("ids"), lib, queue)
     elif page == "related":
         out = catalog.related(q.get("id"), lib, queue)
     else:
@@ -1602,9 +1567,8 @@ def _library_tv(body):
     returns None for unreadable, [] for empty) needs no probe — an unreadable show says so
     instead of rendering an empty show during exactly the moments FTP is least likely to answer.
 
-    Rows keep the movie shape (name/size/dir/path) so the app's row DTO decodes unchanged; the
-    extra "ep" key is optional on the Swift side. Poll-safety is untouched: this whole branch
-    runs only on an explicit browse, never from /api/state."""
+    Rows keep the movie shape (name/size/dir/path); "ep" is there besides. This whole branch runs only
+    on an explicit browse, never from /api/state."""
     path, away = (body.get("path") or "").strip(), None
     try:
         import series

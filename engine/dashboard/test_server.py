@@ -74,7 +74,6 @@ class TestPollCost(_Maps):
         calls, patched = self._counting()
         with patched:
             server.build_state()
-            server._worklist_view()
             server.state_answer()
             self.assertEqual(calls, ["fp1.json"])
             self.sm["state_detail"] = "changed on disk"
@@ -103,10 +102,9 @@ class TestPollCost(_Maps):
         st = server.state_answer()
         for key in self.REVIEW_ERA:
             self.assertNotIn(key, st)
-        # everything the app's StateDTO reads, and what the deploy script and Visionary ask
+        # everything the page reads, and what the deploy script and Visionary ask
         for key in ("status", "status_line", "settings", "plex", "visionary", "renames",
-                    "automation", "queue", "max_queue", "worklist",
-                    "events"):
+                    "automation", "queue", "max_queue", "events"):
             self.assertIn(key, st)
         self.assertEqual(st["queue"][0]["fingerprint"], "fp1")
         self.assertLess(len(json.dumps(st)), 6000)
@@ -597,21 +595,6 @@ class QueueEndpointTests(unittest.TestCase):
         server.STATE_DIR, server.MAPS_DIR = self.olds
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def test_the_view_is_empty_before_anything_is_queued(self):
-        v = server._worklist_view()
-        self.assertEqual(v["items"], [])
-        self.assertEqual(v["max"], worklist.MAX_QUEUE)
-        self.assertFalse(v["running"])
-
-    def test_a_queued_film_with_no_map_shows_as_unscanned(self):
-        wl = worklist.new_list()
-        worklist.add(wl, "/Media/Movies/Arrival (2016).mkv", "PG-13")
-        worklist.save(wl, worklist.list_path(self.tmp))
-        v = server._worklist_view()
-        self.assertEqual(v["items"][0]["state"], "unscanned")
-        self.assertEqual(v["items"][0]["tier"], "PG-13")
-        self.assertEqual(v["items"][0]["name"], "Arrival (2016).mkv")
-
     def test_the_event_ring_is_bounded(self):
         """An unbounded log on a long overnight batch is a memory leak in a process that has to
         survive until morning."""
@@ -628,35 +611,6 @@ class QueueEndpointTests(unittest.TestCase):
         a = server.supervisor()
         b = server.supervisor()
         self.assertIs(a, b)
-
-
-class StatePayloadShapeTests(unittest.TestCase):
-    """The app decodes `queue` as an ARRAY of films. Publishing the work list under the same key
-    replaced an array with an object and broke the decode outright — which is the one mercy, because
-    a shape change that merely degrades is the kind that ships."""
-
-    def setUp(self):
-        self.tmp = tempfile.mkdtemp()
-        self.olds = server.STATE_DIR, server.MAPS_DIR
-        server.STATE_DIR = self.tmp
-        server.MAPS_DIR = os.path.join(self.tmp, "maps")
-        os.makedirs(server.MAPS_DIR, exist_ok=True)
-
-    def tearDown(self):
-        server.STATE_DIR, server.MAPS_DIR = self.olds
-        shutil.rmtree(self.tmp, ignore_errors=True)
-
-    def test_queue_stays_an_array_and_the_worklist_is_its_own_key(self):
-        state = server.build_state()
-        state["worklist"] = server._worklist_view()
-        self.assertIsInstance(state["queue"], list)
-        self.assertIsInstance(state["worklist"], dict)
-
-    def test_they_describe_different_things(self):
-        """`queue` is what has been scanned; `worklist` is what Adam picked. A film can be in one and
-        not the other in both directions."""
-        self.assertIn("items", server._worklist_view())
-        self.assertIn("max", server._worklist_view())
 
 
 class SubmitGateTests(_Maps):
@@ -902,8 +856,6 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(len(page["works"]), 1)
         page, _ = server.catalog_get({"page": "title", "kind": "movie", "slug": "drive-6bfce"})
         self.assertEqual([f["path"] for f in page["title"]["files"]], ["/Media/Movies/Drive (2011)/Drive (2011).mkv"])
-        page, _ = server.catalog_get({"page": "these", "ids": "1249"})
-        self.assertEqual(page["works"][0]["status"], "here")
         self.assertEqual(len(server.catalog_get({"page": "related", "id": "5"})[0]["works"]), 1)
         self.assertEqual(server.catalog_get({"page": "nonsense"})[1], 400)
 
@@ -1647,7 +1599,6 @@ class DecideFirstTests(_Maps):
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         with mock.patch.dict(server._SUP, {"supervisor": sup}), \
                 mock.patch.object(server, "cancel_in_flight", stop), \
-                mock.patch.object(server, "_worklist_view", return_value={}), \
                 mock.patch.object(server.Handler, "log_message", lambda *_a: None):
             c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
             c.request("POST", "/api/queue", json.dumps({"action": "remove", "fingerprint": "fp1",

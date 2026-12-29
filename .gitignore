@@ -1,5 +1,4 @@
-# Built bundle + releases
-Expurgate.app/
+# Releases
 dist/
 
 # Local config and secrets — never committed

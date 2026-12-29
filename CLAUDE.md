@@ -138,10 +138,10 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
   in at PG-13. Leaves 41, 42, 43, 45 and 47 stay what the heading says. ONE film (Drive has
   only leaf 42): look again when a second film carries leaf 46.
 - **Until 2026-12-28 the levels differed in words alone** (MEASURED on both films: every scene
-  row but Kissing was "filter" at all three), and `macapp/TierGuide.swift`, the hover text on
-  the level menu, still described a nudity detector's thresholds that no film had been made
-  with since VidAngel's list became the only way. It is read off the tables above now; move
-  one and move the other.
+  row but Kissing was "filter" at all three), and what the page says of each level (now
+  `LEVEL_SAYS` in `engine/web/words.js`) still described a nudity detector's thresholds that no
+  film had been made with since VidAngel's list became the only way. It is read off the tables
+  above; move one and move the other.
 - **A heading with no engine category was never filtered, at any level, G included, and
   nothing on the page said so** (MEASURED that day: Pulp Fiction 147 s of marked picture left
   in, Drive 53 s). Looked at, frame by frame:
@@ -175,7 +175,74 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
   level, and the tags still under no switch, from the cached lists (`extract_tags` +
   `plan.summary`), before any render.
 
-## Another edition of a finished film (dashboard/server.save_plan, macapp/FilmPage.swift)
+## VidAngel's pages (engine/catalog.py, engine/web/titles.js)
+
+Decided 2026-12-28: Expurgate has nearly all the pages VidAngel shows somebody signed in, laid out as
+closely but in our own look, with a mark on what still has to be downloaded; and they hold what the
+API can answer, no banner or anything else that is only on show there today. So Browse (a row a genre), a list with its kinds,
+genres, orders and ratings, Search and a title's page are drawn from VidAngel's public API
+(`GET /api/catalog`; docs/VIDANGEL.md "The catalogue"), and what can be chosen in them is what
+`work-parameters` offers today (`catalog.offered`). Its front page, its banners and its picked
+shelves are never asked for. Watchlist, History, Requests and Account need his sign-in there, so
+they are links to VidAngel's own site.
+
+- **Every title says where it stands** (`catalog.mark`): in the films, on the NAS, still to be
+  downloaded, or no filters yet. **Not known is not "not downloaded"**: a NAS that did not answer
+  marks nothing and the page says why. A remake is another film: the years may differ by one.
+- **Nothing there downloads or offers to.** The mark is the whole of it; "Choose filters" appears
+  only for a file that is on the NAS, and adds it at PG like the add sheet does.
+- **VidAngel's lists leave out what no streaming service has today**, because there it plays the
+  service's copy. Expurgate plays his own file. MEASURED that day: 585 of the site map's 3,456
+  films are in no list; 383 of them have filters, 19 of those are on the NAS (Drive, Venom,
+  Paddington, The Hateful Eight). `catalog.gather` finds them behind the page, once a day, about
+  half a minute, and the lists here hold them: by name each in its place, else after the last page.
+- **A list in any order but by name ends at 2,600 titles, and VidAngel does not say so** (MEASURED
+  the same day by walking one: it never ended). Past offset 2,500 every question is answered with
+  the page there; only the link to the page before says where that is (`catalog._began`). The page
+  says the list goes no further and offers the one by name, which has them all. **A check that
+  walks a list stops itself**: mine asked VidAngel two thousand pages before anybody looked.
+- The tiles on a title's page (`catalog.filters`) only show where things fall, in VidAngel's own
+  time. What a film is filtered to is set on the film's page.
+
+## Looking a film up at VidAngel (engine/vidangel.py, engine/plan.py)
+
+**A lookup nobody answered is not "no filters"** (2026-12-28). VidAngel out of reach used to be
+kept as "this title has no filters" and the film was refused for good. An answer that did not come
+is its own state ("could not be reached"), is never kept, and is asked again; a real "no" stands
+for a day (`vidangel.NO_STANDS_S`), then is asked again too. Names are compared by
+`vidangel.match_key`, never letter by letter: a folder's spelling is not VidAngel's.
+
+**What a person at VidAngel wrote of each entry** comes from a second address, joined by the tag's id
+(`vidangel.tag_descriptions`, 2026-12-29): "Two men wrestle for a suitcase on a ferry.", "d*mn".
+It is `description` on every tag and timeline row, `vidangel.descriptions` on a scene's moment, and
+what an opened row on the film's page shows. It decides nothing about what is filtered, and one
+that cannot be had costs the description, never the list. A map scanned before that day has none.
+
+**A film's list is read from our own copy first** (`engine/vabackup.py`, decided 2026-12-29), so no film
+waits for VidAngel and one it dropped is as ready as any other. VidAngel is asked for what the copy
+does not have for certain (`vabackup.certain`: the same name AND year) and once a day for what is new
+or changed. The engine never starts the first fill: it goes on from the folder it is given, on a
+thread of its own, and stops for good at a 401 or 403. Never make it try another way in, and **never
+put any of VidAngel's lists in this repo**: it is public and they are not ours. And a file is checked against EVERY list its title has (`vidalign.best_list`), VidAngel's
+other recordings and the copy's: one that is another cut for the first list may be the cut of the
+second. docs/VIDANGEL.md, "The copy kept here".
+
+**A file with two episodes in it is refused** (`series.held_in`, `vidalign.SEVERAL_EPISODES`, 2026-12-28:
+"S05E01-E02"). VidAngel has a list an episode, so it got the first one's filters
+and the second would have been shipped with nothing taken out, every check passed. Allowed only where
+VidAngel's own episode is the double one (`vidangel.is_double`, by its length). And an edition made
+here is never taken for an original (`worklist.made_here`), in a folder, in a show or in the queue.
+
+**A title that is only a part of another's is not that title** (`vidangel.score_work`, `heads`, `same_year`,
+2026-12-29). "It" and "Home" were given another film's list. Part of a name counts where one is the other up to
+a colon or a dash, else only with the same year and length; a year more than one apart is another film; a show
+that says no year is not taken for a namesake (`vabackup.episode` too). MEASURED on 786 film folders against
+the 3,463 films. After a change there, do that again.
+
+**The catalogue knows a queued film by where it is today** (`catalog._queued_as`): `remote_path` is only its name
+for good, and a file Magnet had renamed was offered a second time.
+
+## Another edition of a finished film (dashboard/server.save_plan, engine/web/films.js)
 
 On VidAngel a title's filters are changed and the film played again as often as you like.
 Until 2026-12-28 a finished film's page was locked and Start was refused ("this film is
@@ -209,24 +276,33 @@ Phase 0 verification results live in
 Visionary is fully automatic. Expurgate takes one thing from a person, before anything is
 downloaded: the filter switches and a press of Start (`POST /api/start`). After that there is no
 stop in the middle: download, scan, render, checks, upload. Adam hand-picks at most **5 films**.
-There is no per-moment review, no player and no covered stills in the app any more; an edition is
+There is no per-moment review, no player and no covered stills any more; an edition is
 checked by watching it.
 
-## Where it runs: the engine on the Ally, a thin front on the Mac
+## Where it runs: the engine on the Ally, a web page on every device
 
-User-dictated 2026-12-27: "the entire backend should be on the ally, only a thin front should
-be on the mac" (and earlier that day: "the backend of expurgate isn't even this mac").
+Decided 2026-12-27 and 28: the whole backend is on the Ally, the page is a web page relayed over
+Tailscale, written with a phone in mind. There is no Mac app any more.
 
-- **The Mac app starts no engine and carries none.** It shows the engine at the address saved
-  in its Settings ("Engine connection": the address and the token, `engineBase` and
-  `engineToken` in the app's defaults) and sends it what is pressed. Until that day it
-  launched its own copy from its bundle on every start, so a Mac whose app pointed at the
-  Ally still ran a second engine beside it, with a queue of its own that nothing showed.
-  Quit always quits: closing the front stops nothing on the backend.
 - **The engine is the Ally's systemd USER unit `expurgate.service`** (`~/discretion/engine`
   and `~/discretion/worker` there, no git; linger is on, so it runs without a login). It
-  listens on 8766 on every interface. A caller from another machine presents the token in
-  the engine's `~/.expurgate/remote_token` as `X-Expurgate-Token`; loopback is trusted.
+  listens on 8766 on every interface and hands out the page itself (`engine/web/`).
+- **The page is at the Ally's own `https://<name>.<tailnet>.ts.net/`**, relayed by `tailscale serve --bg
+  8766` on the Ally: https, on his own tailnet only (never `tailscale funnel`, which is the whole
+  internet). On an iPhone: Share, Add to Home Screen.
+- **Who is let in** (`webfront.py`, `server.why_not`, which answers with the sentence that is shown). The relay hands every request over from
+  127.0.0.1, which the engine trusted outright, so a relayed request is never "this machine": it
+  enters only when it came through loopback, names the machine's own ts.net address, and carries
+  the login Tailscale vouches for (`Tailscale-User-Login`), which has to be the login the Ally
+  itself belongs to. Another user's device that can reach the Ally is refused, and so is a machine of that
+  very login nobody sits at (a server, a NAS): Tailscale is asked what it runs (`webfront.system`), and one
+  it cannot name stays out. A program on the Ally has to use a loopback name; a request another site's page made is refused from anywhere;
+  every other caller presents the token in `~/.expurgate/remote_token` as `X-Expurgate-Token`.
+  The token is never in an answer.
+- **One request a connection** (`server.Handler.protocol_version`, 2026-12-29). The relay carries
+  everybody's requests over connections it keeps; with those kept open here too, what a refused request
+  carried was read as the next one, which came from this machine and was let in. Found by the lock's test
+  on the live relay: a refusal followed by a 501 is somebody's leftovers. `WebPageTests` sends them.
 - **An engine or worker edit does nothing until it is deployed, and what is deployed is what is
   PUSHED** (`deploy/backend.sh`, 2026-12-28). Several chats edit this one tree, so it nearly
   always holds a half-made edit; the script used to refuse over one, and sending the folder
@@ -251,8 +327,7 @@ be on the mac" (and earlier that day: "the backend of expurgate isn't even this 
   render half the processor of a machine somebody was playing on. Alone, a film still has all
   of it. Nothing DETECTS a game (Visionary's worker does, in several hundred lines): a game
   that fills the graphics card is only another program that has it (`card.take`).
-- The engine still runs on a Mac (the suites do, which is why the Python 3.9 rule stays). The
-  app just never starts one.
+- The engine still runs on a Mac (the suites do, which is why the Python 3.9 rule stays).
 
 ## Where a VidAngel timestamp lands (engine/slotfit.py)
 
@@ -375,7 +450,7 @@ A new reader of the machine itself gets both dialects and a test from each one's
 writes each change to `/MediaVolume3/magnet/renames.jsonl`. The engine reads that record every
 60 s, pipeline on or off, from a saved byte offset, and from byte 0 the first time.
 `remote_path` stays the film's NAME for good (its scan folder, its downloaded copy, its plan
-and the app's page are found by it). Where the file is today is `nas_path` beside it, and
+and the film's page are found by it). Where the file is today is `nas_path` beside it, and
 every NAS access for a film goes through the queue module's `nas_path(item)`, not
 `remote_path`. A change to `queue.json` is made holding the queue module's `LOCK`, which the
 server's `_LOCK` also is: a followed rename is applied exactly once, so a write that lost a
@@ -485,7 +560,7 @@ included, is parked on the branch `parked/settings-with-power-pause`.
 
 **One `{edition-...}` tag per file, and it reads `Filtered <tier>`, then the custom filters, then
 the film's own edition in brackets** (user-dictated 2026-12-27: "{edition-Filtered PG} ... start
-with this and add the custom filters"): `Drive (2011) {edition-Filtered PG, also hell, keeps
+with this and add the custom filters"): `Drive (2011) {edition-Filtered PG, also h--l, keeps
 Kissing (Theatrical)} [2160p ...].mkv`. The tag sits where the film's own tag was, or at the
 end when it had none.
 
@@ -501,6 +576,9 @@ end when it had none.
   render starts), not the name it was queued under: Magnet renames library files.
 - A name too long for the NAS (240 bytes, leaving room for the staged `.part`) counts the
   filters, then drops them. The tier always stays.
+- **A swear word is never written out where he reads it** (decided 2026-12-28, for the page and for
+  Plex): `h**l` on the page (`web/words.js` `starred`) and on the debug reel's labels, `h--l` in a
+  file's name, which a shared folder lets hold no star (`engine/starred.py`). Only how it reads.
 - **The sound tag in the name is the edition's own** (`render._resounded`, `edition_sound`;
   live-caught 2026-12-28 by Magnet's Automatic: Drive's two editions on the NAS still read
   "TrueHD 7.1 Atmos" like the original). The name is the source's and its square bracket
@@ -1726,8 +1804,7 @@ waiting for.
 
 ## Checking an edition: the debug reel (engine/debugreel.py)
 
-Not a feature and not called by the app (user, 2026-12-27: "it's just for me and you to bug
-test expurgate"). `/usr/bin/python3 engine/debugreel.py --map <map> --edition <edition.mkv>
+Not a feature and not called by the page (decided 2026-12-27: it is only for testing). `/usr/bin/python3 engine/debugreel.py --map <map> --edition <edition.mkv>
 --out <reel.mkv>` cuts a FINISHED edition down to every black screen, whole, plus three muted
 words of each kind (heard, on VidAngel's list, found on a second listen, read in the
 subtitles, muted as a stretch), each with film either side, at 1080p HDR10. Each clip
@@ -1804,7 +1881,7 @@ nobody says it, and the word itself stayed on the screen, at G too.
 - **Never depend on Visionary.** Expurgate must work completely on a Mac where Visionary is not
   installed (user-dictated 2026-10-07). Coexistence is optional and benign: the yield lease fails
   harmlessly, Visionary's config is at most a FALLBACK (Plex settings live in
-  `~/.expurgate/config.json`), and the app hides Visionary-only controls when it is absent
+  `~/.expurgate/config.json`), and the page hides Visionary-only controls when it is absent
   (`visionary.presence`). `test_standalone.py` runs without it; keep it green.
 
 - **Never modify or overwrite an original media file.** Every output is a new file or a sidecar.
@@ -1940,7 +2017,7 @@ nobody says it, and the word itself stayed on the screen, at G too.
   truncated artifact that resume would bless.
 - UI (universal, user-dictated): no emojis anywhere; no left accent bars; hide inert controls rather
   than disabling them; state is brightness on the steel ramp, never hue. Decisions are distinguished
-  by SF Symbol glyph plus brightness.
+  by glyph plus brightness.
 
 ## Architecture
 
@@ -1949,22 +2026,20 @@ nobody says it, and the word itself stayed on the screen, at G too.
 - `worker/` — a SEPARATE uv-managed venv for inference, invoked as a subprocess over a line-marker
   stdio protocol. The engine never imports it; it never imports the engine. This quarantines the ML
   dependency mess behind one process boundary.
-- `macapp/` — SwiftUI + AppKit, forked from Visionary's sources and recoloured. A FRONT ONLY: no
-  engine in the bundle, none started. Bare `swiftc`, no Xcode project. Window is a fixed 1280x800: a sidebar of films beside the selected film's
-  page (title, Start, filters, then its progress).
-- Server on **:8766** (Visionary owns 8765). UI polls `GET /api/state` every 1.5 s.
+- `engine/web/` — the page: plain HTML, CSS and ES modules. No build step, no package, nothing
+  from another site but VidAngel's pictures. `engine/webfront.py` hands it out and says who may in.
+- Server on **:8766** (Visionary owns 8765). The page polls `GET /api/state` every 1.5 s while it is looked at.
   **That answer is the queue, the runner and the settings, a few KB, and it reads no map
   that has not changed** (2026-12-28). MEASURED on the Ally with two films before that: every
   poll parsed 11 MB of maps from disk twice (0.2 s of the engine's processor, forty times a
   minute, on the machine that renders) and sent 600 KB, 99% of it a film's every moment for
-  review screens the app no longer has. `dashboard/server._maps` now keeps a map until its
+  review screens that are gone. `dashboard/server._maps` now keeps a map until its
   file's inode, size or time changes (every writer replaces the file), so whatever it hands
-  out is READ-ONLY; `?full=1` adds the review-era keys (`server.REVIEW_KEYS`) for a tool that
-  wants them. Anything new on the poll path: time it with real maps first.
+  out is READ-ONLY. Anything new on the poll path: time it with real maps first.
 
 ## Working on the code
 
-- **Run engine tests with `/usr/bin/python3`, not bare `python3`.** The app launches the engine
+- **Run engine tests with `/usr/bin/python3`, not bare `python3`.** The engine is launched
   with `/usr/bin/python3`, which is CLT Python 3.9.6; bare `python3` on this machine is miniconda
   3.12, which cannot catch a 3.9 incompatibility — so the 3.9 rule above is only enforced by the
   production interpreter.
@@ -1976,7 +2051,6 @@ nobody says it, and the word itself stayed on the screen, at G too.
   - Engine: `cd engine && /usr/bin/python3 -m unittest discover -p 'test_*.py'`
   - Dashboard: `cd engine/dashboard && /usr/bin/python3 -m unittest test_server`
   - Worker: `cd worker/lib && ../.venv/bin/python -m unittest discover -p 'test_*.py'`
-- Build: `bash macapp/build.sh` (verify it prints `built:`).
 - Preflight: `/usr/bin/python3 engine/preflight.py --json` (exit 0 pass, 1 hard fail, 2 warnings).
 - **An engine on a Mac runs ISOLATED: `/usr/bin/python3 -I` with a minimal environment**
   (`deps.engine_launch`; Visionary's lease contract, 2026-10-06). `-I` hides the user
@@ -1985,8 +2059,7 @@ nobody says it, and the word itself stayed on the screen, at G too.
   `engine/deps.py`. A new third-party import in the engine must be added there, and
   `test_isolation.py` (the real interpreter with the real flags) must pass — every other suite
   sees the user site and cannot catch it. Live-caught 2026-10-07: a scan died at the gore probe
-  an hour in. The app no longer starts an engine (2026-12-27), so nothing on the Mac does this
-  by itself.
+  an hour in. Nothing on the Mac starts an engine by itself (2026-12-27).
 - **The worker loads onnxruntime one way: `from quiet_ort import onnxruntime as ort`**
   (live-caught 2026-12-28, onnxruntime 1.30.0). Imported bare, the library posts telemetry
   to Microsoft, and when the reply lands as Python shuts down the process ABORTS (exit 134)
@@ -1996,41 +2069,41 @@ nobody says it, and the word itself stayed on the screen, at G too.
   before the import does (0 of 80). A suite that passes and exits non-zero: read the crash
   report in `~/Library/Logs/DiagnosticReports` before blaming a test.
 - **Engine and worker edits reach a film only by a deploy to the Ally** ("Where it runs"
-  above). `macapp/build.sh` builds the front alone; rebuilding it changes nothing the pipeline
-  does. On the machine the engine runs on, it invokes the WORKER by absolute path
+  above), and so do the page's. On the machine the engine runs on, it invokes the WORKER by absolute path
   (`~/discretion/worker/...`, `engine/worker.py`), so a half-synced `worker/` there is what
   the next scan runs.
 
-## The app
+## The page (engine/web)
 
-- `bash macapp/build.sh` must print `built:`. It compiles the `macapp/*.swift` files with a
-  bare `swiftc` (no Xcode project), assembles the bundle by hand, and signs. A new Swift file must
-  be added to that `swiftc` list by hand.
-- **Every build draws the film's page off screen** (`macapp/smoke.sh`, seven states, the settings menu in two and the sidebar, from the
-  engine's own JSON shapes) and refuses to build if it aborts or draws nothing. A typecheck and
-  a clean compile once passed on a view that aborted the app the first time it appeared
-  (2026-12-27: a bare `swiftc` linked SwiftUI's video overlay without AVKit). `bash
-  macapp/smoke.sh <folder>` also leaves a PNG of each state there: that is how the page is looked
-  at without taking the screen.
-- **The real pages, off screen, from the engine's real answers** (2026-12-28): `bash
-  macapp/smoke.sh <folder> <state.json> [<plan.json> ...]` also draws every film in a saved
-  `GET /api/state` with its own `GET /api/plan?path=` answer, and the sidebar, as
-  `live-<n>.png` and `live-sidebar.png`, plus each film's step list opened as
-  `live-<n>-steps.png` (a finished film's page folds it away). It is the way to see what the app shows for a film
-  that is running without taking the screen, and a real answer that does not decode fails
-  there. Fetch the answers on the engine's own machine (loopback needs no token) and drop the
-  state's `remote` key before saving it anywhere: it holds the token. The first look found
-  "reused  reused from an earlier run" and a step still titled "Review previews".
-- `macapp/FilmPage.swift` is the film's page. Its switches are local until Start; the engine
-  holds them from then on.
-- **`-target` is explicit and load-bearing.** `swiftc` otherwise defaults the deployment target to
-  the HOST OS, which is how Visionary ended up with a binary stamped minos 16.0 while its own
-  Info.plist advertises macOS 13. Adding `-target` here immediately proved the point: at 13.0 the
-  build fails on `onChange(of:initial:_:)`, a macOS 14 API used by the `SteelBar` lifted from
-  Visionary — so Visionary's app would not launch on the OS it claims to support. 14.0 is this
-  code's real floor.
-- `Design.swift` is Visionary's design system lifted and recoloured to BLACK AND WHITE, taken from
-  the thing the app makes: a black box with white text on it (user-dictated 2026-09-24; it was
-  violet before that, and there is no purple anywhere now). There is no accent hue — state is
-  brightness only, and red `fault` is the single exception. Flat, after Plexify: no gradients, no
-  shadows, no glass. Resting surfaces are black with white on them; a LIT surface inverts.
+- **Written for a phone first**, widened at 900 px (the films stand beside the page) and for a
+  phone on its side. What a finger presses is 44 px at every width: the smaller sizes hang on `pointer: fine`,
+  since a tablet and a large phone on its side are wide too. Inputs are 16 px (iOS zooms in on less), nothing
+  is said by hovering alone, Start stands above the tabs while the switches scroll, and what opens
+  over the page is a sheet from the bottom with its X.
+- **What is where:** `dom.js` drawing (`h` makes, `morph` changes what is on screen into it, so a
+  poll never closes a list, moves the scroll or steals the caret; `still` keeps a large part from
+  being made again), `store.js` what the engine says and what is sent, `words.js` wording and a
+  film's phase, `picks.js` the switches, `films.js` the list and a film's page, `titles.js`
+  VidAngel's pages, `panels.js` settings, add and remove, `places.js` the address after the #.
+- A film's switches are the page's until Start; the engine holds them from then on. Every other
+  thing pressed goes to the engine at once and the page shows what it answered, never a guess.
+- **What is being made is said in three pieces** (`at_work` in the state: film with its level, step, count), so
+  a phone cuts the first two with dots and never the count.
+- **It is open on a phone and a computer at once.** What one of them saved is asked for again by the
+  other (a film's `plan` in the poll), or its next Start would write the old switches over them; and
+  the engine refuses a level for a film that is being made or done (`server.set_level`).
+- **Its policy forbids inline script and style** (`webfront.PAGE_HEADERS`): set a style through
+  `h`'s `style`, never a `style=` in the HTML. `test_webfront` reads the files for both, and for
+  any address that is not ours.
+- **A page on a Home Screen stays open for days.** `/healthz` says which page the engine has
+  (`webfront.version`), and one that is older loads itself again when it is next looked at,
+  unless switches were moved and not started.
+- **Look at it without the Ally:** a stand-in that imports `dashboard/server.py`, answers
+  `state_answer`, `plan_view` and `catalog_get` with saved real answers and runs with a throwaway
+  HOME. Every state at 375x812, 768x1024 and 1280x800. An iPhone's browser is WebKit, whatever its
+  name: draw the pages in a WKWebView too (a hidden window counts as a hidden page, and a hidden
+  page asks nothing: tell it `document.hidden` is false).
+- Black and white, taken from the thing Expurgate makes: a black box with white text on it
+  (user-dictated 2026-09-24). There is no accent hue: state is brightness only, and red `--bad`
+  is the single exception. Flat: no gradients, no shadows, no glass. Resting surfaces are black
+  with white on them; a LIT surface inverts.

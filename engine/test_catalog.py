@@ -188,15 +188,11 @@ class PagesTests(_Fake):
         self.assertEqual(catalog.tidy(work("A", poster_url="https://p/a.poster.jpg"))["poster"], "https://p/a.poster.jpg")
 
     def test_titles_by_number_keep_their_order_and_say_which_have_no_filters(self):
-        """The watchlist is numbers: the app reads them with his own sign-in, the engine names them."""
         self.answers["works/2/"] = work("Drive", 2011, wid=2)
         self.answers["works/1/"] = work("Heat", 1995, wid=1)
         self.answers["works/4/"] = work("Lion", 2016, wid=4, tags=0)
-        page = catalog.these("2,1,4,9,x,2", self.LIB, [])
-        self.assertEqual([(w["title"], w["status"]) for w in page["works"]], [("Drive", "here"), ("Heat", "away"), ("Lion", "unmarked")])
-        self.assertEqual(page["missing"], 1, "number 9 was not answered for")
-        self.assertFalse(catalog.these("9", self.LIB, [])["ok"])
-        self.assertEqual(catalog.these("", self.LIB, [])["works"], [])
+        works = catalog._by_number(catalog._numbers("2,1,4,9,x,2"), self.LIB, [])
+        self.assertEqual([(w["title"], w["status"]) for w in works], [("Drive", "here"), ("Heat", "away"), ("Lion", "unmarked")])
 
     def test_more_like_this(self):
         self.answers["recommends/public/7/"] = {"results": [{"id": 2, "poster_url": "https://p/x.jpg"}, {"id": 4}, {"id": 9}]}

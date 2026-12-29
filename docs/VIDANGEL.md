@@ -6,7 +6,7 @@ V1 (engine/vidangel.py fetch+match chain) built and tested 2026-12-25 — all th
 V2 (engine/align.py affine alignment) built, tested, measured on the Drive fixture 2026-12-25
 (see "V2 results"). V3 (cut render: engine/cutlist.py, the pass2 fork, cut-mode audio, maskqc
 remap) built and tested 2026-12-26 (see "V3 results"). V4 (review UI: engine/vidalign.py attach,
-the server plumbing, macapp VidAngelCard) built 2026-12-26 (see "V4 results"); V5 (real batch,
+the server plumbing) built 2026-12-26 (see "V4 results"); V5 (real batch,
 Atmos measurement) is the remaining step. Adam: the
 open questions below were decided with defaults (see "Decisions"); say so if any should flip.
 
@@ -240,10 +240,8 @@ Landed: `engine/vidalign.py` (`attach`: title/year from the source path, timelin
 V1's cached chain, affine fit through V2's align, seed moments) + `engine/test_vidalign.py`; the
 pass1 wiring (`attach` between the local moments and the asset loop, `--no-vidangel` flag, a
 `_say` line per film); the dashboard plumbing (`server.py` sends `sm["vidangel"]` with the poll;
-`test_server.py` asserts absent-when-never-joined vs joined); the app (`macapp/VidAngelCard.swift`,
-`VidAngelDTO` in Models.swift, `showVidAngel` in Store.swift, the HeaderBar sparkles button and
-popover in Views.swift, build.sh entry). Full suite green (2271 tests); `macapp/build.sh` prints
-`built:`. Decisions and limitations recorded while building it:
+`test_server.py` asserts absent-when-never-joined vs joined); a card in the Mac app of that time, which
+the web page (`engine/web/`) has replaced. Decisions and limitations recorded while building it:
 
 1. **Seeds are merged BEFORE the asset loop, not after.** attach runs once the local moments
    exist (they are the fit's anchors) and before pass1 shapes moments, so seeded scenes get the
@@ -262,8 +260,8 @@ popover in Views.swift, build.sh entry). Full suite green (2271 tests); `macapp/
    carry no coarse boxes, and a mask needs a box while a cut does not; a seeded nudity moment
    opens on `cut`, and the reviewer can flip it to `cut+mask` or a box decision.
 6. **Shortcut keys c / x.** Cut takes "c" and cut+mask "x": e/p/j/k are already the cursor and
-   reveal keys in the review flow, so the cut pair sits on the next-open home-row keys (the WHY
-   comment is in `Views.swift`'s DecisionKind).
+   reveal keys in the review flow, so the cut pair sits on the next-open home-row keys. (That review
+   went with the Mac app.)
 7. **bleep stays out of the UI enum on purpose.** The engine's `DECISIONS` still offers bleep and
    it remains reachable through other paths, but the review's key-driven decision list does not
    carry it — that enum is what a reviewer can pick with one key, and bleep has no key.
@@ -372,7 +370,7 @@ at `approved_visual` (`pass2.py:79`) vs `approved_mutes` (`pass2.py:91`). Workli
 **Tests at risk** (all in `engine/`, all must stay green; cut mode adds new ones):
 `test_render.py`, `test_tracks.py`, `test_segmap.py`, `test_timing.py`, `test_pass2.py`,
 `test_masks.py`, `test_channels.py`, `test_worklist.py`, `test_adjudicate.py`,
-`dashboard/test_server.py`. Engine edits need `bash macapp/build.sh` (must print `built:`).
+`dashboard/test_server.py`.
 
 **Gates** — "never ship a failing gate" now applies to a file whose runtime CHANGED: frame-count
 and audio-length gates must compare against the cut timeline's expected duration, and the verify

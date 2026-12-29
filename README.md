@@ -93,7 +93,6 @@ The code expects to live in `~/discretion`, from the project's first name.
 | `worker/` | everything that runs a model, in its own process |
 | `deploy/` | the tests, and sending the code to the machine that makes the films |
 | `docs/` | how VidAngel's lists are read, how new sound is recorded, measurements |
-| `macapp/` | the first front, a Mac app. The page replaces it |
 
 [CLAUDE.md](CLAUDE.md) is the working notebook: what was measured, what went wrong, and why things are the way
 they are.
