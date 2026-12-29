@@ -36,6 +36,9 @@ LIKE = 0.30
 # one that does not is that much less likely. MEASURED on the 42 labelled lines: 39 right by the
 # film alone, 42 with the scene, the closest call won by .09; at 120 s for the 60, 41.
 HERE_S, HERE_SAYS_S, ELSEWHERE = 60.0, 6.0, 0.10
+# How a voice sounds round a line is learned within the first of these many seconds in which it says
+# HERE_SAYS_S. Two people can be one voice here (Pulp Fiction: two men, their means .62 alike).
+ROUND_S = (60.0, 150.0, 300.0)
 HERE_LIKE = 0.15                # and this will do for somebody who talks in this very scene
 # Who says a line is known when it is this much like them and this far ahead of the next. MEASURED
 # there on 792 pieces of .5 to 1.4 s, each held against the voices made without it: 83% are, and none
@@ -187,6 +190,24 @@ class Cast(object):
                    for i in range(len(talk))]
             self.of = [g[0] if g and g[1] >= LIKE else None for g in got]
         self.members = dict((k, [i for i, o in enumerate(self.of) if o == k]) for k in self.centre)
+
+    def near(self, voice, a, b):
+        """How this voice sounds round the time from `a` to `b`, a unit vector: what it says there and not in
+        the whole film, for a voice may be two people. Its centre where it says too little there."""
+        mine = np.array(self.members[voice], dtype=int)
+        for reach in ROUND_S:
+            there = mine[(self.mid[mine] >= a - reach) & (self.mid[mine] <= b + reach)]
+            if self.long[there].sum() >= HERE_SAYS_S:
+                return self._mean(there)
+        return self.centre[voice]
+
+    def _mean(self, lines):
+        v = (self.prints[lines] * self.long[lines][:, None]).sum(axis=0)
+        return v / max(float(np.linalg.norm(v)), 1e-9)
+
+    def alike(self, lines, v):
+        """How like `v` these lines of the film's talk are, taken together."""
+        return float(self._mean(np.array(lines, dtype=int)) @ v)
 
     def whose(self, v, a, b, reach=300.0):
         """(voice, how alike, by how much it beats the next) for a line heard from `a` to `b` whose

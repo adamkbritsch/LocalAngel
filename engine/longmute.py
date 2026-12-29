@@ -21,6 +21,7 @@ import re
 
 import cleanword
 import spoken
+import turns
 import voices
 
 LEAST_S = 0.15                  # of a line in the mute, or it is not in it
@@ -114,7 +115,7 @@ def _parts(line, room, words, rate, never, cues=None):
     lo, hi = room
     if min(b, hi) - max(a, lo) < LEAST_S:
         return []
-    people = voices._people(line["text"])
+    people = turns.people(line["text"])
     at = [(i, m.start(), m.end(), m.group()) for i, p in enumerate(people) for m in _WORD.finditer(p)]
     text = [w[3] for w in at]
     before = cleanword._heard(words, a, lo, never) if a < lo else []
@@ -140,14 +141,14 @@ def _parts(line, room, words, rate, never, cues=None):
     if first is None or last is None:
         return []
     kept, out = at[first:len(at) - last], []
-    for i, (x, y, part) in enumerate(voices._shares(a, b, people)):
+    for i, (x, y, own, part, alone) in enumerate(turns.of(people, a, b, cues, words)):
         mine = [w for w in kept if w[0] == i]
         if not mine or min(y, hi) - max(x, lo) < LEAST_S:
             continue
         whole = [w for w in at if w[0] == i]
         begin, late = 0 if mine[0] == whole[0] else mine[0][1], mine[-1] != whole[-1]
-        out.append({"captions": [], "raw": part[begin:mine[-1][2] if late else len(part)], "said": [x, y],
-                    "from": max(x, lo), "where": room, "until": hi, "late": late, "alone": len(people) == 1,
+        out.append({"captions": [], "raw": part[begin:mine[-1][2] if late else len(part)], "said": list(own),
+                    "from": max(x, lo), "where": room, "until": hi, "late": late, "alone": alone,
                     "start_frame": line["start_frame"], "end_frame": line["end_frame"]})
     return out
 

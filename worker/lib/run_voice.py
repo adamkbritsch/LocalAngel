@@ -68,6 +68,10 @@ SAMPLE_LEAST_S = 2.5
 PAUSE_S = 1.0                   # between two lines of one sample
 SAMPLES = 4                     # tried for one person in one scene before giving up
 SCENE_S = 60.0                  # lines closer than this are one scene: one sample, one sound
+# A sample less like who says the line than this is somebody else's. MEASURED on Pulp Fiction, 6,747 pairs of a
+# scene and a sample of the same voice from elsewhere and 55,168 of another's: it keeps .84 and lets .001 in,
+# and .09 of a man the grouping had taken for him, whose voice 20 of his lines had.
+THEIRS = 0.45
 FAR_S, FAR = 900.0, 0.10        # how much a sample's distance counts against it, against its likeness
 
 # --- a line
@@ -149,11 +153,11 @@ def _touches(a, b, spans):
     return any(a < q and b > p for p, q in spans or [])
 
 
-def samples(talk, of, voice, near, avoid, never, likeness=None):
+def samples(talk, of, voice, near, avoid, never, like=None):
     """PURE. [{"a", "b", "text", "rows"}]: stretches of this voice talking, best first. One line, or
     a few running with nobody else between them; nothing shouted; nothing across a muted word.
-    `likeness` is how like the voice each line of `talk` is, `near` the time of the line. The scenes
-    in `avoid` come last."""
+    `like(rows)` is how like who says the line those lines of `talk` are, and under THEIRS they are somebody
+    else's; `near` is the time of the line. The scenes in `avoid` come last."""
     order = sorted(range(len(talk)), key=lambda i: talk[i]["a"])
     found = []
     for n, i in enumerate(order):
@@ -170,11 +174,14 @@ def samples(talk, of, voice, near, avoid, never, likeness=None):
         if rows and b - a >= SAMPLE_LEAST_S:
             found.append({"a": a, "b": b, "rows": rows,
                           "text": " ".join(talk[j]["text"] for j in rows)})
+            if like is not None:
+                found[-1]["like"] = like(rows)
+                if found[-1]["like"] < THEIRS:
+                    found.pop()
 
     def rank(s):
-        like = float(np.mean([likeness[j] for j in s["rows"]])) if likeness is not None else 0.0
         far = FAR * min(1.0, abs((s["a"] + s["b"]) / 2.0 - near) / FAR_S)
-        return (_touches(s["a"], s["b"], avoid), s["b"] - s["a"] < SAMPLE_S[0], far - like, s["a"])
+        return (_touches(s["a"], s["b"], avoid), s["b"] - s["a"] < SAMPLE_S[0], far - s.get("like", 0.0), s["a"])
     out = []
     for s in sorted(found, key=rank):
         if not any(set(s["rows"]) & set(o["rows"]) for o in out):
@@ -284,11 +291,11 @@ class _Voice(object):
     """One person in one scene: their samples in the order to try them, each made ready when it is
     wanted."""
 
-    def __init__(self, film, kit, cast, spec, voice, near):
-        self.film, self.kit, self.centre, self.never = film, kit, cast.centre[voice], spec["never"]
-        likeness = [float(cast.centre[voice] @ p) for p in cast.prints]
-        self.left = samples(spec["talk"], cast.of, voice, near, spec.get("avoid"), spec["never"],
-                            likeness)[:SAMPLES]
+    def __init__(self, film, kit, cast, spec, voice, a, b):
+        self.film, self.kit, self.never = film, kit, spec["never"]
+        self.like = cast.near(voice, a, b)              # as they sound in this scene, from `a` to `b`
+        self.left = samples(spec["talk"], cast.of, voice, (a + b) / 2.0, spec.get("avoid"), spec["never"],
+                            lambda rows: cast.alike(rows, self.like))[:SAMPLES]
         self.ready = []
         # As loud as they usually are, not as a sample is, which may be murmured.
         lines = [spec["talk"][i] for i in cast.members[voice]]
@@ -311,7 +318,7 @@ class _Voice(object):
             if alike(s["text"], heard) < SPELLED or strained(self.kit.tag(y)):
                 continue
             letters = sum(len(w) for w in spelling.words(heard))
-            self.ready.append({"x": x, "text": heard, "loud": loud, "a": s["a"], "b": s["b"],
+            self.ready.append({"x": x, "text": heard, "loud": loud, "a": s["a"], "b": s["b"], "theirs": s["like"],
                                "pace": min(20.0, max(8.0, letters * self.film.rate / float(len(x)))),
                                "print": self.kit.prints([y])[0]})
         return self.ready[n] if n < len(self.ready) else None
@@ -322,8 +329,9 @@ def strained(tags):
     return float(np.max(np.asarray(tags)[list(STRAINED)])) >= STRAIN
 
 
-def judge(take, u, heard, kit, cast, who, sample):
-    """(y, why, how good) for one take: `y` the finished sound when it passes, None when not."""
+def judge(take, u, heard, kit, cast, who, sample, theirs):
+    """(y, why, how good) for one take: `y` the finished sound when it passes, None when not. `theirs` is how
+    who says it sounds in this scene (_Voice.like)."""
     y = finish(take, sample["loud"])
     if y is None:
         return None, "no words are heard in it", 0.0
@@ -334,7 +342,7 @@ def judge(take, u, heard, kit, cast, who, sample):
         return None, NO_ROOM, 0.0
     x = resample(y, RATE, voiceprint.RATE)
     v = kit.prints([x])[0]
-    like = float(cast.centre[who] @ v) if v is not None else 0.0
+    like = float(theirs @ v) if v is not None else 0.0
     if v is not None and sample["print"] is not None:
         like = max(like, float(sample["print"] @ v))
     others = [float(c @ v) for k, c in cast.centre.items() if k != who and k in cast.here] \
@@ -439,8 +447,8 @@ def run(spec, kit, on_progress=None):
     for scene in _scenes(spec["lines"]):
         if all(u["id"] in done for u in scene):
             continue
-        # Who is in the scene, and where its middle is, goes by all of it, whatever is made already.
-        near = (scene[0]["said"][0] + scene[-1]["said"][1]) / 2.0
+        # Who is in the scene, and where it is, goes by all of it, whatever is made already.
+        from_, to = scene[0]["said"][0], scene[-1]["said"][1]
         people = {}
         whose = []
         for u, v in zip(scene, kit.prints([whose16(u) for u in scene])):
@@ -451,7 +459,7 @@ def run(spec, kit, on_progress=None):
                 continue
             sure = voiceprint.sure(w)
             if sure and w[0] not in people:
-                people[w[0]] = _Voice(film, kit, cast, spec, w[0], near)
+                people[w[0]] = _Voice(film, kit, cast, spec, w[0], from_, to)
             b = {"u": u, "w": w, "anew": anew.get(u["id"], 0), "voice": people[w[0]] if sure else None,
                  "best": None, "why": "" if sure else NOBODY, "info": {}, "round": 0}
             _go_on(b, waiting.get(u["id"]))
@@ -608,7 +616,7 @@ def _say(b, kit, cast):
     takes = kit.say(sample["x"], sample["text"], u["text"], min(room, long * SLOWER[turn]), seeds)
     heard = kit.hear([resample(x, FILM_RATE, voiceprint.RATE) for x in takes])
     for seed, x, text in zip(seeds, takes, heard):
-        y, why, good = judge(x, u, text, kit, cast, b["w"][0], sample)
+        y, why, good = judge(x, u, text, kit, cast, b["w"][0], sample, b["voice"].like)
         if y is None:
             b["why"] = why
             if b["best"] is None:
@@ -618,7 +626,8 @@ def _say(b, kit, cast):
         elif b["best"] is None or good > b["best"][1]:
             b["best"] = (y, good)
             b["info"] = {"heard": text, "like": round(good, 3), "seed": seed, "round": turn,
-                         "sample": [round(sample["a"], 2), round(sample["b"], 2)], "learned": [sample["text"]]}
+                         "sample": [round(sample["a"], 2), round(sample["b"], 2)], "learned": [sample["text"]],
+                         "theirs": round(sample["theirs"], 3)}
 
 
 # --- a clean word in its mute (gapword.py) ------------------------------------------------

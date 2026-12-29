@@ -57,6 +57,18 @@ class LongMuteTests(Case):
         self.assertEqual((a["text"], b["text"]), ("I didn't.", "Yes, you did."))
         self.assertLessEqual(a["said"][1], b["said"][0])
 
+    def test_each_of_two_people_is_asked_after_by_their_own_words(self):
+        """The first one's line came in the voice of the second: most of its share by letters was theirs."""
+        heard = [word("He", 10.7, 10.9), word("can.", 10.9, 11.2), word("Yes,", 11.2, 11.5), word("you", 11.5, 11.8),
+                 word("can.", 11.8, 12.8)]
+        a, b = self.made([mute(10, 20, line(11, 13, "- I can't.\n- Yes, you can."))], heard)
+        self.assertEqual(a["said"], [11, 11])                  # too little of it to know a voice by
+        self.assertEqual((b["said"], b["lo"]), ([11.3, 13], int(11.3 * 48000)))
+        cues = [{"track": "s1", "start_cs": 1100, "end_cs": 1300, "text": "- Yes. Yes.\n- You did it."}]
+        heard = [word("Yeah.", 10.7, 11.3), word("Yeah.", 11.3, 11.9), word("You", 11.9, 12.2), word("did", 12.2, 12.4), word("it.", 12.4, 13)]
+        u, = self.made([mute(10, 20, line(11, 13, "You did it."))], heard, cues=cues)
+        self.assertEqual((u["said"], u["lo"]), ([12, 13], 12 * 48000))
+
     def test_what_a_word_already_covers_is_not_said_again(self):
         """cleanword.sentences says one word in a mute up to LONG_MUTE_S, and every mute of one word."""
         short = mute(10, 14, line(11, 13, "Oh, fudge me."), word="fudge")

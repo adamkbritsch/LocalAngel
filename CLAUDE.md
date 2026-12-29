@@ -1428,6 +1428,16 @@ is black. And what is said there stays with the story: that comes second, right 
   with no rule 2% are given to somebody else, with it none, and 83% still are given to somebody).
   Silence where a word was cut out is nobody's voice and is left out of the print. A group that is
   in many scenes and in none of them for long is everybody's whispers and shouts, not a person.
+- **Asked of the line's OWN words** (`turns.py`, 2026-12-29). A caption of two people has one time for both. Shared
+  out by letters its border was more than 0.3 s off in every third one, and a "Yes. Yes." was no line at all, so its
+  time counted as the other's. The first pass says where the border is; where it did not hear it, each has only what is
+  surely theirs, and under 0.4 s nobody is known to speak. `voices.talk` (what voices are learned from),
+  `utterances` and `longmute` all ask `turns.py`. A take is kept only while its stretch is the same (`"turn"`).
+- **A sample is theirs only if it sounds as they do IN THAT SCENE** (`Cast.near`, `THEIRS`, 2026-12-29). Two people can be
+  one voice in the grouping: two men of Pulp Fiction are (their means .62 alike), a sample was held against the
+  two together, and 20 of the 79 lines said in a whole edition came in the other man's voice. Who speaks was right and the
+  voice was wrong, so no check saw it: a take is held against its own sample too. MEASURED: the 20 samples were .25 to
+  .44 like who speaks there, those taken now .57 to .94. A line made before that was asked is made again.
 - **How it is said** (`f5.py`: F5-TTS, code MIT, weights CC BY-NC 4.0, so for use at home only):
   from 4 to 10 calm seconds of that person, near the line first. The text that goes with a sample is
   what whisper hears in it, never the subtitle: a word too many there is said in the line.

@@ -11,6 +11,7 @@ from unittest import mock
 import numpy as np
 
 import run_voice as rv
+import voiceprint
 
 FILM, OUT = rv.FILM_RATE, rv.RATE
 
@@ -82,6 +83,11 @@ class SampleTests(unittest.TestCase):
 
     def test_near_the_line_comes_first(self):
         self.assertEqual(self.spans(near=95.0)[0], (100, 106))
+
+    def test_what_does_not_sound_like_them_is_not_theirs(self):
+        like = {0: .9, 1: .9, 3: .9, 4: rv.THEIRS - .01, 5: .6}
+        got = [(s["a"], s["b"]) for s in rv.samples(self.TALK, self.OF, 0, 0.0, [], [], lambda rows: like[rows[0]])]
+        self.assertEqual(got, [(0, 6), (100, 106)])
 
     def test_a_filtered_scene_is_the_last_place_to_look(self):
         self.assertEqual(self.spans(avoid=[(0, 40)])[0], (100, 106))
@@ -239,6 +245,21 @@ class RunTests(unittest.TestCase):
         self.assertEqual([(who, text) for who, text, _s, _x in self.kit.asked],
                          [("ann", GOOD), ("bob", NIGHT)])
         self.assertNotEqual(got["lines"][0]["who"], got["lines"][1]["who"])
+
+    def test_a_line_is_not_learned_from_somebody_else_the_grouping_took_for_them(self):
+        """20 lines of a man in bed came in the voice of an officer who had talked ten minutes before."""
+        plain, talks = self.kit.prints, [10, 14]             # hers; the other even ones are the officer's
+        def prints(sounds):
+            f = [self.kit.pitch_of(x, 16000) for x in sounds]
+            officer = np.array([.62, 0, .7846, 0])
+            return [officer if k is not None and 200 <= k < 224 and k - 200 not in talks + [12] else v
+                    for k, v in zip(f, plain(sounds))]
+        self.kit.prints = prints
+        with mock.patch.object(voiceprint, "ROUND_S", (12.0,)), mock.patch.object(voiceprint, "HERE_SAYS_S", 4.0):
+            got = self.run_it()["lines"][0]
+        self.assertTrue(got["ok"])
+        self.assertIn(got["info"]["sample"][0] // 5.0, talks)
+        self.assertGreater(got["info"]["theirs"], .9)
 
     def test_what_is_heard_in_the_sample_is_told(self):
         """The engine looks for a swear word nobody muted in it (voices.settle)."""

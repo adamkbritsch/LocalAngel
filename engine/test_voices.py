@@ -48,6 +48,15 @@ class UtteranceTests(unittest.TestCase):
         self.assertTrue(0 < b["lo"] < 96000)
         self.assertLessEqual(a["hi"], b["lo"])
 
+    def test_a_question_whose_answer_is_only_a_yes_is_not_asked_in_the_answerers_voice(self):
+        cues = [{"track": "s1", "start_cs": 0, "end_cs": 300, "text": "-You would go?\n-Yes. Yes."}]
+        words = [{"text": t, "start_cs": a, "end_cs": b} for t, a, b in (
+            ("You", 0, 40), ("would", 40, 60), ("go?", 60, 120), ("Yeah.", 120, 200), ("Yeah.", 200, 300))]
+        u, v = voices.utterances([row(1, 0, 72, "You would go?"), row(2, 74, 120, "and never come back?")], QUIET, RATE,
+                                 cues, words)
+        self.assertEqual((u["text"], u["said"], u["turn"]), ("You would go?", [0, 1.2], [0, 1.2]))
+        self.assertNotIn("turn", v)                            # and it does not go on in the next caption
+
     def test_a_sentence_over_two_captions_is_said_once_through(self):
         got = said([row(1, 0, 48, "It's unfortunate what we find pleasing\nto the touch"),
                     row(2, 50, 96, "and pleasing to the eye\nis seldom the same."),
@@ -121,6 +130,14 @@ class TalkTests(unittest.TestCase):
         self.assertEqual([t["text"] for t in got],
                          ["I will be home by six.", "Take the car.", "Now?", "Yes, now."])
         self.assertAlmostEqual(got[0]["a"], 1.0)
+
+    def test_a_line_that_is_only_a_yes_is_somebody_too(self):
+        """Its time was counted as the other's, and their voice was learned from both."""
+        cues = [{"track": "s1", "start_cs": 1000, "end_cs": 1300, "text": "-You would go?\n-Yes. Yes."}]
+        words = [{"text": t, "start_cs": a, "end_cs": b} for t, a, b in (
+            ("You", 1000, 1040), ("would", 1040, 1060), ("go?", 1060, 1120), ("Yeah.", 1120, 1200), ("Yeah.", 1200, 1300))]
+        self.assertEqual(voices.talk(cues, words, "s1", []), [
+            {"a": 10.0, "b": 11.2, "text": "You would go?"}, {"a": 11.3, "b": 13.0, "text": "Yes. Yes."}])
 
     def test_nothing_from_the_time_of_a_swear_word_is_ever_a_sample(self):
         # The user's rule, 2026-12-27.
@@ -220,7 +237,7 @@ def answer(us, bad=(), offset=0):
         out.append({"id": u["id"], "ok": ok, "why": "" if ok else "the words are not the line's",
                     "who": "voice 1", "lo": u["lo"], "hi": u["lo"] + 24000,
                     "offset": offset if ok else None,
-                    "info": {"heard": u["text"], "like": .7, "seed": 0, "sample": [60.0, 65.0]}})
+                    "info": {"heard": u["text"], "like": .7, "seed": 0, "sample": [60.0, 65.0], "theirs": .8}})
         offset += 24000 if ok else 0
     return {"lines": out}
 
@@ -574,6 +591,29 @@ class EnsureTests(unittest.TestCase):
         self.assertEqual(self.began[-1], ["Good evening."])
         self.assertEqual(self._sounds(rec)["Good evening."], first["Good evening."])
 
+    def test_a_take_is_not_kept_when_who_speaks_was_asked_of_another_stretch(self):
+        cues = [{"track": "s1", "start_cs": 100, "end_cs": 300, "text": "-Good evening.\n-Yes. Yes."}]
+        heard = [{"text": t, "start_cs": a, "end_cs": b} for t, a, b in (("Good", 100, 140), ("evening.", 140, 200), ("Yeah.", 200, 300))]
+        self.ensure()
+        ask = lambda **k: voices.ensure(self.rows, QUIET, RATE, "film.mkv", 0, self.STREAM, [(5.0, 6.0)], cues, heard, "s1", self.d, **k)
+        rec, _info = ask()
+        self.assertEqual(self.began[-1], ["Is it?"])           # one person's caption is what it was
+        self.assertEqual(rec["lines"][0]["turn"], [1.0, 2.0])
+        n, was = len(self.asked), self._sounds(rec)
+        again, _info = ask(level=None, avoid=[(500.0, 510.0)])
+        self.assertEqual(len(self.asked), n)                   # and then both stay
+        self.assertTrue(self._sounds(again) == was)
+
+    def test_a_line_whose_sample_was_never_held_against_who_speaks_there_is_said_again(self):
+        """Before 2026-12-29 nobody asked, and it may be somebody else's. A clean word is learned from its own line."""
+        rec, _info = self.ensure()
+        doc = voices._load(rec["path"])
+        doc["lines"][0]["take"].pop("theirs")
+        doc["key"] = None
+        voices._save(rec["path"], doc)
+        self.ensure()
+        self.assertEqual(self.began[-1], ["Is it?"])
+
     def test_a_take_is_not_kept_for_another_text_time_or_model(self):
         self.ensure()
         self.ensure(rows=[row(1, 25, 72, "Good evening."), row(2, 96, 144, "Is it so?")])
@@ -742,7 +782,7 @@ class EnsureTests(unittest.TestCase):
         self.learned["learned_at"] = [[10, 11.9]]
         rec, info = self.words(**k)
         self.assertEqual(([l["ok"] for l in rec["lines"]], info["kept"]), ([True, True], False))
-        with mock.patch.object(voices, "SETTLED", 3):
+        with mock.patch.object(voices, "SETTLED", voices.SETTLED + 1):
             again, info = self.words(**k)
         self.assertEqual((len(self.asked), info["kept"], self._sounds(again)), (2, False, self._sounds(rec)))
 

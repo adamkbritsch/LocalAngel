@@ -124,6 +124,22 @@ class CastTests(unittest.TestCase):
         self.assertEqual(len(cast.members), 3)
         self.assertEqual(cast.of[49:], [None, None])
 
+    def test_two_people_taken_for_one_voice_are_told_apart_by_where_they_speak(self):
+        """Two men of one film were one voice (their means .62 alike), and one said his lines with the other's."""
+        one, two = np.array([1.0, 0, 0]), np.array([.62, .7846, 0])
+        talk = [{"a": 10.0 * i, "b": 10.0 * i + 2.0, "text": "x"} for i in range(80)]
+        cast = voiceprint.Cast(talk, np.array([one] * 50 + [two] * 30))
+        self.assertEqual(len(cast.members), 1)
+        self.assertGreater(float(cast.near(0, 700.0, 710.0) @ two), .99)
+        self.assertGreater(float(cast.near(0, 100.0, 110.0) @ one), .99)
+        self.assertLess(cast.alike([3, 4], cast.near(0, 700.0, 710.0)), .65)
+        self.assertGreater(cast.alike([70], cast.near(0, 700.0, 710.0)), .99)
+
+    def test_who_hardly_speaks_there_sounds_as_in_the_whole_film(self):
+        talk = [{"a": 10.0 * i, "b": 10.0 * i + 2.0, "text": "x"} for i in range(20)]
+        cast = voiceprint.Cast(talk, np.array([[1.0, 0]] * 20))
+        np.testing.assert_allclose(cast.near(0, 5000.0, 5002.0), cast.centre[0])
+
     def test_a_film_that_hardly_speaks_has_the_voices_it_has(self):
         cast = voiceprint.Cast(self.talk[:2], self.E[:2])
         self.assertEqual(len(cast.members), 1)
