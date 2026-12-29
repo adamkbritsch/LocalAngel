@@ -51,6 +51,7 @@ import dialogue
 import edgeqc
 import framepipe
 import lexicon
+import linetime
 import lineword
 import listened
 import longmute
@@ -2248,20 +2249,33 @@ def summaries_for(sm, track_list, rate, proxy, out_dir, summaries=True, abort=No
     progress.note("describing what is behind the black screens")
     lx, _lx_why = lexicon.load(os.path.expanduser("~/.expurgate/lexicon.json"))
     banned = lambda w: bool(lx.match(w))  # noqa: E731 - one word, asked by both
+
+    def too_slow(jobs):
+        """Those of these lines that would hold the film up (linetime.py)."""
+        found, why = linetime.left_out(jobs, abort=abort)
+        if why:
+            print("[pass2] how long the lines of the black screens take could not be asked: %s" % why, flush=True)
+        return found
+    rows, slow = (sm.get("vidangel") or {}).get("timeline"), set()
     try:
-        said = told.events(track_list, approved_visual(sm), (sm.get("vidangel") or {}).get("timeline"),
-                           rate, sm.get("tier"), banned, busy)
+        slow = too_slow(told.asked(approved_visual(sm), rows, sm.get("tier")))
+        rows = [dict(r, description=None) if r.get("description") in slow else r for r in rows or []] if slow else rows
+        said = told.events(track_list, approved_visual(sm), rows, rate, sm.get("tier"), banned, busy)
     except Exception as e:  # noqa: BLE001 - a sentence must never be what fails a render
         print("[pass2] VidAngel's sentences could not be used: %s" % e, flush=True)
         said = []
-    return describe.ensure(
+    out, info = describe.ensure(
         track_list, approved_visual(sm), sm.get("shots"), rate, proxy,
         os.path.join(out_dir, "describe"), banned=banned, abort=abort,
         on_progress=lambda n, total: progress.note(
             "describing what is behind the black screens (%d of %d)" % (n, total)),
         on_frames=lambda n, total: progress.note(
             "reading the frames behind the black screens (%d of %d)" % (n, total)),
-        tier=sm.get("tier"), busy=busy, told=said)
+        tier=sm.get("tier"), busy=busy, told=said, too_slow=too_slow)
+    if slow:
+        info.setdefault("dropped", {})
+        info["dropped"][describe.TOO_SLOW] = info["dropped"].get(describe.TOO_SLOW, 0) + len(slow)
+    return out, info
 
 
 def describing(summaries=True, model_dir=None, sm=None):

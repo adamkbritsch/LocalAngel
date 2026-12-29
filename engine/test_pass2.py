@@ -1000,6 +1000,23 @@ class SummarySwitchTests(unittest.TestCase):
             pass2.summaries_for(self.told_map("A man drowns another man."), tracks, "24/1", "/p.mp4", "/out")
         self.assertEqual([e["text"] for e in ensure.call_args[1]["told"]], ["A man drowns another man."])
 
+    def test_a_line_that_takes_too_long_to_word_is_left_out_and_named(self):
+        """2026-12-29: one sentence stood a film still for good, with no error."""
+        from unittest import mock
+        sm = self.told_map("A man drowns another man.")
+        tracks = [{"id": "m1", "start_frame": 0, "end_frame": 480}]
+        for left, told_lines, dropped in ((set(["A man drowns another man."]), [], {pass2.describe.TOO_SLOW: 1}),
+                                          (set(), ["A man drowns another man."], {})):
+            with mock.patch.object(pass2.describe, "ensure", side_effect=lambda *a, **k: ([], {"dropped": {}})) as ensure, \
+                    mock.patch.object(pass2.linetime, "left_out", return_value=(left, "")) as asked, \
+                    mock.patch.object(pass2.lexicon, "load", return_value=(mock.Mock(match=lambda w: None), "")), \
+                    mock.patch.object(pass2.progress, "note"):
+                _out, info = pass2.summaries_for(sm, tracks, "24/1", "/p.mp4", "/out")
+                self.assertEqual(ensure.call_args[1]["too_slow"]([]), left)
+            self.assertEqual([j["text"] for j in asked.call_args_list[0][0][0]], ["A man drowns another man."])
+            self.assertEqual([e["text"] for e in ensure.call_args[1]["told"]], told_lines)
+            self.assertEqual(info["dropped"], dropped)
+
     def test_an_edition_made_with_summaries_is_not_the_one_made_without(self):
         """Flip the switch after a render and the file on disk must not be reused as if it
         were what the switch now asks for."""

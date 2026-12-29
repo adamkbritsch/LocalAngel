@@ -2364,9 +2364,12 @@ def read_frames(spans, rate, proxy, work_dir, ffmpeg, abort=None, on_frames=None
     return images, ""
 
 
+TOO_SLOW = "that took too long to word"
+
+
 def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=None,
            on_progress=None, model_dir=MODEL_DIR, ffmpeg=None, tier=None, busy=None,
-           on_frames=None, told=None):
+           on_frames=None, told=None, too_slow=None):
     """([note], info). Every black stretch's sentence, asking the model only for spans it has
     not answered before (work_dir/describe.json). Never raises and never fails a render: `info`
     says what was asked, what was kept and, in "why", what stood in the way. `tier` is the
@@ -2378,7 +2381,9 @@ def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=Non
     counts the second.
 
     `told` is what VidAngel says of these scenes (told.events). It needs no model: whatever
-    stands in the model's way, its lines are shown."""
+    stands in the model's way, its lines are shown.
+
+    `too_slow(jobs)`: the answers nobody should word here, for it would take too long (linetime.py)."""
     spans = plan(tracks, moments, shots, rate, busy=busy, tier=tier)
     ident = identity(model_dir)
     info = {"spans": len(spans), "asked": 0, "asked_gently": 0, "kept": 0, "dropped": {},
@@ -2457,19 +2462,33 @@ def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=Non
             if got == cancel.REASON or not new or tries >= ASK_TRIES:
                 return str(got), False
 
+    slow = set()
+
+    def usable(gentle):
+        """`answers` without what would take too long to word. What the model said stays on the disk as it was."""
+        jobs = [{"text": answers.get(answer_key(s, tier, gentle=gentle)), "reasons": s.get("reasons") or [], "tier": tier} for s in spans]
+        slow.update(too_slow(jobs) if too_slow else ())
+        return dict((k, "" if v in slow else v) for k, v in answers.items()) if slow else answers
+
     todo = [s for s in spans if answer_key(s, tier) not in answers]
     if todo:
         info["why"], stopped = ask(todo, False)
         if stopped:
             return [], info
+    read = usable(False)
     if soft(tier) and not info["why"]:
         again = [s for s in spans
                  if answer_key(s, tier, gentle=True) not in answers
-                 and wants_gentle(s, answers.get(answer_key(s, tier)), banned, tier)]
+                 and wants_gentle(s, read.get(answer_key(s, tier)), banned, tier)]
         if again:
             info["why"], stopped = ask(again, True)
             if stopped:
                 return [], info
-    out, dropped = notes(spans, answers, banned, tier, rate, told)
+    if soft(tier):
+        read = usable(True)
+    out, dropped = notes(spans, read, banned, tier, rate, told)
+    if slow:
+        dropped[TOO_SLOW] = len([s for s in spans if answers.get(answer_key(s, tier)) in slow
+                                 or answers.get(answer_key(s, tier, gentle=True)) in slow])
     info["kept"], info["dropped"] = len(out), dropped
     return out, info

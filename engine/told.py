@@ -845,7 +845,7 @@ _HALF = re.compile(
 # "is as", a thing is moved along nothing, a word that wants "with" stands at the end.
 _TOLD_WHAT = re.compile(r"\b(tells?|telling) ((?:%s )?(?:\w+[- ]){0,2}?%s(?: of (?:\w+[- ]){0,2}?%s)?(?: and (?:\w+[- ]){0,2}?%s)?|him|her|them)(?=$|,| (?:while|as|then)\b| and (?!(?:\w+[- ]){0,2}?%s\b))" % (_WHO, _FOLK, _FOLK, _FOLK, _FOLK), re.I)
 # Whole words, one way to read them: "(\w+ ?)*" tried every way to cut the words up, and a few more of them took
-# minutes (2026-12-29). test_told.PatternTests asks it of every pattern here.
+# minutes (2026-12-29). test_linetime.PatternTests asks it of every pattern here.
 _NO_SENTENCE = re.compile(
     r"\b(?:is|are) (?:while|when|because|as (?:he|she|it|they|an?|the|another|two|his|her|their))\b|"
     r"\b(?:runs?|slides?|moves?|draws?|drags?|traces?|glides?) (?:the|an?|his|her|their) (?:(?!into|onto|over|across|along|down|up|through|"
@@ -1260,6 +1260,13 @@ def _again(text, earlier, start, near):
     """PURE. Has a line of this black screen (`earlier`: [(frame, text)]) said this already?"""
     return any(describe.nothing_new(text, said) and (start - at < near or _IS_SO.search(text))
                for at, said in earlier)
+
+
+def asked(moments, rows, tier=None):
+    """PURE. What `events` will word, a row a sentence and the reason of its scene, for linetime.py."""
+    by_tag = dict((r.get("tag_id"), r["description"]) for r in rows or [] if r.get("description"))
+    return [{"text": by_tag[tag], "reasons": [captions.subject_of(m)], "tier": tier, "theirs": True}
+            for m in moments or [] for tag in (m.get("vidangel") or {}).get("tags") or [] if tag in by_tag]
 
 
 def events(tracks, moments, rows, rate, tier=None, banned=None, busy=None):

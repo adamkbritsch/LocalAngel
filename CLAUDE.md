@@ -713,7 +713,10 @@ dropped sentence leaves the reason alone and a line in the report.
   - **Whose head, arm or blood it is** (2026-12-29): "she hits her head on a wall" is her own (`describe._their_own`, the
     model's lines too), somebody who looks at blood is not hurt, and somebody held by the throat is, at G.
   - **No sentence may hold a film up** (2026-12-29): "two boys' heads" went round in `whodoes.mend` for good, and one
-    pattern tried every way to cut up a line's words. The loop has a count, `test_told.PatternTests` times the patterns.
+    pattern tried every way to cut up a line's words. The loop has a count, and `test_linetime.PatternTests` reads every
+    pattern of eleven files for a group one text can be split in two ways by, and times it. And each line is worded once
+    in a process of its own first (`engine/linetime.py`): what takes over a second there, or breaks, is left out and
+    counted in the report. Nothing inside the engine can stop a pattern at work. The lines of the captions are not asked.
   - **Who is looked after is plot too** (`whodoes.tended`, 2026-12-29): surgery, stitches, a bullet taken out.
     PG "A man treats another man's wound.", G "A man helps another man, who is hurt."; at G nearly every such
     line had been nothing (Drive: 26 s with the reason alone). A knife pulled out of somebody says they are hurt.
