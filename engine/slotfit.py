@@ -16,9 +16,8 @@ MEASURED 2026-12-27 on Pulp Fiction, Drive and Saw (none of this is VidAngel doc
     timeline) drifts from +1 s to +17 s to +30 s as added footage accumulates.
   * Leaf category ids are words: 61 is the f-word, 63 "shit", and so on (LEAF_WORDS).
 
-THE RULE (Adam, 2026-12-27): "expurgate should automatically know if my file will suit vidangel's
-timestamps meant for a certain version, and reject it if it can't match to the vidangel version".
-So this module does not chase a drifting offset in sections. It fits one offset, checks that it
+THE RULE (decided 2026-12-27): Expurgate finds out by itself whether a file is the version VidAngel's
+timestamps were made for, and rejects one that is not. So this module does not chase a drifting offset in sections. It fits one offset, checks that it
 holds in every stretch of the film, and returns a VERDICT the scan acts on:
 
   fits            one offset explains the tags everywhere; every timestamp can be pinned
@@ -27,13 +26,13 @@ holds in every stretch of the film, and returns a VERDICT the scan acts on:
   unverified      too few spoken-word tags to tell (a clean film); the caller proceeds, visibly
                   unconfirmed ("unknown is not a no")
 
-And (Adam, same day): "if you can correctly assign the right things to each vidangel timestamp,
-then it will be reliable" — assign() pins each word tag to ONE heard word of its own kind inside
-its slot, one to one.
+And the list can only be relied on with the right word on every timestamp: assign() pins each word
+tag to ONE heard word of its own kind inside its slot, one to one.
 
 Everything here is PURE and total: garbage in, an 'unverified' fit or an empty assignment out.
 """
 import bisect
+import functools
 import math
 import re
 
@@ -178,17 +177,19 @@ def _levels(*rows):
 
 SPELLED = _levels(
     ("profanity", 1, "bloody blimey crikey gosh geez jeez gee dang darn heck golly"),
-    ("deity", 1, "lord"),
+    ("deity", 1, "lord allah"),
     ("crude", 1, "stupid idiot idiotic crazy dumb dummy fool jerk loser moron nut freak punk liar insane fat "
                  "maniac weird weirdo brat coward pathetic monster ugly mad creep creepy nerd nerdy twit twerp "
                  "maggot dork bozo lunatic wimp useless knucklehead chump sicko psycho wacko ridiculous "
                  "disgusting scum dirtbag runt nasty fatty dimwit nimrod dipstick lame hate butt buttocks "
-                 "butthead booty bum fart poop pee shut_up shut_it shut_your_mouth zip_it nut_job whack_job"),
+                 "butthead booty bum fart poop pee shut_up shut_it shut_your_mouth zip_it nut_job whack_job "
+                 "wuss junk tush"),
     ("crude", 2, "screw balls bugger suck douche do-che sod knob tosser git frigging friggin freaking freakin "
-                 "frickin frick frack effing scumbag pissy"),
+                 "frickin frick frack effing scumbag pissy "
+                 "butthole wiener weiner weenie crotch gonad poof slag shag"),
     ("sexual", 2, "penis vagina anus anal testicle scrotum nipple breast bosom boob genital genitals pubes "
                   "pecker hooker prostitute pimp porn porno orgasm erection horny hump labia nutsack nut_sack "
-                  "ballsack tramp condom"),
+                  "ballsack tramp condom sphincter snatch"),
     ("sexual", 3, "tit clit clitoris masturbate masturbation fellatio cunnilingus skank skanky ho hoe jerk_off "
                   "jerks_off jerked_off jerking_off jack_off jacked_off jacking_off oral_sex oral_pleasure "
                   "hand_job blow_job hard_on suck_it"),
@@ -198,7 +199,7 @@ SPELLED = _levels(
                 "jungle_bunny jungle_bunnies camel_jockey porch_monkey white_trash"))
 # Words that say nothing of how strong the ones beside them are: "the h*ll", "scr*w you".
 _BESIDE = frozenset("a an the and or in on of to for up off it you him her me us them this that these my your his "
-                    "our oh what well swear thank".split())
+                    "our oh what well good swear thank".split())
 # What a letter stands for in "f-word".
 _LETTER_WORDS = {"f": "fuck", "n": "nigger", "c": "cunt"}
 # How a sentence about a remark begins, and never a word: "Somebody talks about sex."
@@ -252,29 +253,42 @@ def _written_kinds(written):
 _spelled_forms = {}
 
 
-def _bases_spelled(phrase):
-    """PURE. The words of SPELLED that a written word or phrase can be, endings and all."""
+# Cries have no endings ("g**d" was "geed").
+_ONE_FORM = frozenset("crikey blimey gosh geez jeez gee heck golly".split())
+
+
+def _forms():
+    """{form: the words of SPELLED it can be}, endings and all."""
     if not _spelled_forms:
         for base in SPELLED:
-            for end in ("", "s", "es", "'s", "ed", "d", "er", "ers", "ing", "in"):
+            for end in ("",) if base in _ONE_FORM else ("", "s", "es", "'s", "ed", "er", "ers", "ing", "in"):
                 _spelled_forms.setdefault(base + end, set()).add(base)
-                if base.endswith("e") and end[:1] in "ei":
+                if base.endswith("e") and end[:1] in ("e", "i"):
                     _spelled_forms.setdefault(base[:-1] + end, set()).add(base)
+    return _spelled_forms
+
+
+@functools.lru_cache(maxsize=4096)
+def _bases_spelled(phrase):
+    """PURE. The words of SPELLED that a written word or phrase can be."""
     if "*" not in phrase:
-        return frozenset(_spelled_forms.get(phrase) or ())
-    return frozenset(b for form, bases in _spelled_forms.items() if _fits(phrase, form, "") for b in bases)
+        return frozenset(_forms().get(phrase) or ())
+    return frozenset(b for form, bases in _forms().items() if _fits(phrase, form, "") for b in bases)
 
 
 def spelled(written):
     """PURE. (base words, whole): the words our lists can weigh (lexicon's own, else SPELLED's) in what a
-    description spells (meaning()), and whether every word of it is one. A word nobody knows may be the
-    very one that is marked, so what is not `whole` is not weighed."""
+    description spells (meaning()), and whether every word of it is one. A word nobody knows ("***" is
+    one) may be the very one that is marked, so what is not `whole` is not weighed."""
     written = tuple(written or ())
     phrase = _bases_spelled(" ".join(written))
     if phrase:
         return (_written_kinds(written) or phrase), True
     found, whole = set(), bool(written)
     for w in written:
+        if not w.strip("*"):
+            whole = False
+            continue
         bases = _written_kinds((w,)) or _bases_spelled(w)
         found |= bases
         if not bases and not any(_fits(w, b, "") for b in _BESIDE):
@@ -284,10 +298,12 @@ def spelled(written):
     return frozenset(found), whole and bool(found)
 
 
-def _known_only_there():
-    out = set(ONLY_WHERE_WRITTEN)
-    for words in ONLY_WHERE_MARKED.values():
-        out |= words
+def _known_only_there(family=()):
+    """PURE. The words a starred one may be. Under the heading of the slurs no milder word is one."""
+    out = set(ONLY_WHERE_WRITTEN).union(_forms(), *ONLY_WHERE_MARKED.values())
+    if "slur" in (family or ()):
+        out -= {form for form, bases in _forms().items() if all(SPELLED[b][0] != "slur" for b in bases)}
+        out |= ONLY_WHERE_MARKED["slur"]
     return out
 
 
@@ -300,15 +316,24 @@ def marked_phrases(texts, family, written=None):
     """PURE. [(first, last)] positions in `texts` of what an unnamed tag of `family` marks and no
     list has (ONLY_WHERE_MARKED): single words and two-word phrases, in order. With the word
     `written` (meaning()) only that word. STARS STAND FOR NO ORDINARY WORD: "d*ck" fits "duck", and
-    the real one would stay audible, so a starred word is one these lists know, or not found."""
+    the real one would stay audible, so a starred word is one our lists know, or not found. Beside
+    another one it may be a small one of _BESIDE ("scr*w th*s")."""
     if written:
         import lexicon
         said = [lexicon.normalize(t) for t in texts]
+        written = tuple(w for w in written if w.strip("*"))         # "scr*w ***": a word left out
         n, stars = len(written), "*" in "".join(written)
-        known = _known_only_there() if stars else ()
-        return [(i, i + n - 1) for i in range(len(said) - n + 1)
-                if all(_fits(w, s) for w, s in zip(written, said[i:i + n]))
-                and (not stars or " ".join(said[i:i + n]) in known)]
+        known = _known_only_there(family) if stars else ()
+
+        def fits(there):
+            if not all(_fits(w, s) for w, s in zip(written, there)):
+                return False
+            if not stars or " ".join(there) in known:
+                return True
+            tell = [s for w, s in zip(written, there) if s not in _BESIDE]
+            return n > 1 and bool(tell) and all("*" not in w or s in known or s in _BESIDE or s in _listed_forms()
+                                                for w, s in zip(written, there))
+        return [(i, i + n - 1) for i in range(len(said) - n + 1) if n and fits(said[i:i + n])]
     known = set()
     for cat in family or ():
         known |= ONLY_WHERE_MARKED.get(cat) or frozenset()
@@ -374,6 +399,8 @@ def word_tags(tags):
     for t in tags or []:
         if not isinstance(t, dict) or t.get("mapped_to") != "language":
             continue
+        if t.get("seen") and not t.get("said"):
+            continue                    # a word on a sign or a shirt: nobody says it (written.py)
         try:
             a, b = float(t.get("start", 0)), float(t.get("end", 0))
         except (TypeError, ValueError):

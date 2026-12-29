@@ -1,8 +1,7 @@
 """The whole transcript at review time, so innuendo can be muted by whoever is reviewing.
 
-User-dictated 2026-10-06: "the 'user' at the review step should also see the entire transcribed text
-of the movie to manually remove innuendos (sexual, etc), if the user is AI it should have the right
-information to be able to intelligently remove these". The lexicon only ever flags WORDS, and
+Decided 2026-10-06: whoever reviews a film, a person or an AI, sees all that is said in it and can
+take innuendo out by hand. The lexicon only ever flags WORDS, and
 innuendo is not a word: "she's got a great pair of headlights" contains nothing a word list could
 catch, while the line it sits in is unmistakable to anyone reading it in context. So the reviewer —
 Adam in the app, or an AI through the adjudication tools — reads the dialogue as dialogue, selects a

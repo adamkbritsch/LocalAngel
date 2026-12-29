@@ -323,8 +323,7 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(sorted(s["label"] for s in seeds), ["Nudity & Immodesty", "Sex"])
 
     def test_a_word_tag_never_blacks_the_picture_even_where_vidangel_takes_it(self):
-        """User-dictated 2026-12-28: "the picture should never black out when the only trigger
-        is a swear word". VidAngel types some tags under its WORD headings "audiovisual" (13 on
+        """Decided 2026-12-28. VidAngel types some tags under its WORD headings "audiovisual" (13 on
         Pulp Fiction, 1 on Drive at 31:18: a line it removes with its shot). For a day such a
         tag was a black screen with the sound off for its whole stretch, fourteen seconds of
         a garage conversation for one word that already had its own mute. It is a word: it is
@@ -1006,6 +1005,44 @@ class WrittenByVidAngelTests(unittest.TestCase):
         got = vidalign.rehear(rows, unheard, LX, lambda *_a: self.fail("heard again"), words=words,
                               cues=[dict(c, start_cs=c["start_cs"] - 1500, end_cs=c["end_cs"] - 1500) for c in cues])
         self.assertEqual(len(got), 1)
+
+    def test_a_starred_word_of_every_day_is_found(self):
+        """One starred word in a hundred that VidAngel's people write is on no list: 2,172 marks in 1,065 of
+        5,612 films and episodes, each a silent slot though the word is said."""
+        root = "Childish Language"
+        for d, said in (("st*pid", "stupid."), ("n*ts", "nuts"), ("g*sh", "Gosh,"), ("s*d", "sod"),
+                        ("b*tthead", "butthead"), ("*n*s", "anus"), ("h*rny", "horny")):
+            self.assertEqual(self._cards([("the", 1.0), (said, 2.0)], (89, root, d)), {9000: said}, d)
+        for d, said in (("s*d", "sad"), ("n*t", "not"), ("b*m", "bam"), ("g*y", "guy")):
+            self.assertEqual(self._cards([(said, 2.0)], (89, root, d)), {9000: "SLOT"}, d)
+
+    def test_a_starred_slur_is_no_milder_word(self):
+        """The slur would stay audible, and its tag be answered."""
+        for d, said in (("p*nk", "punk"), ("n*ppl*", "nipple"), ("m*g**t", "maggot")):
+            self.assertEqual(self._cards([(said, 2.0)], (101, self.SLUR, d)), {9000: "SLOT"}, d)
+        self.assertEqual(self._cards([("lame", 2.0)], (89, "Childish Language", "l*me")), {9000: "lame"})
+        self.assertEqual(self._cards([("savages", 2.0)], (101, self.SLUR, "s*v*g*s")), {9000: "savages"})
+
+    def test_a_mark_that_is_only_written_is_no_spoken_word(self):
+        """A sign, a shirt, a phone ("seen", from vidangel.extract_tags): nothing is pinned to it, listened for or
+        muted. One whose sentence has something spoken as well is a word like any other."""
+        tag = {"mapped_to": "language", "start": 6.0, "end": 6.0, "leaf_id": 63, "root": "Profanity",
+               "tag_id": 1, "description": "sh*t"}
+        self.assertEqual(len(slotfit.word_tags([tag])), 1)
+        self.assertEqual(slotfit.word_tags([dict(tag, seen=True)]), [])
+        self.assertEqual(len(slotfit.word_tags([dict(tag, seen=True, said=True)])), 1)
+
+    def test_small_words_beside_a_starred_one(self):
+        root = "Profanity"
+        for d, said in (("scr*w*d *p", "screwed up"), ("scr*w th*s", "Screw this!"), ("scr*w *t", "screw it"),
+                        ("scr*w th* r*nt", None), ("bl**dy h*ll", "bloody hell"), ("*h my g*sh", "Oh my gosh"),
+                        ("n*t s*ck", "nut sack")):
+            words = [(w, 1.0 + .3 * i) for i, w in enumerate((said or "screw the rent").split())]
+            self.assertEqual(self._cards(words, (64, root, d)), {9000: said or "SLOT"}, d)
+        # Only stars: a word left out altogether. The one beside it is the one that is found.
+        self.assertEqual(self._cards([("Screw", 1.0), ("you", 1.3)], (64, root, "scr*w ***")), {9000: "Screw"})
+        # Small words alone are never the marked one.
+        self.assertEqual(self._cards([("off", 1.0), ("it", 1.3)], (64, root, "*ff *t")), {9000: "SLOT"})
 
     def test_a_spelled_word_the_level_keeps_silences_nothing(self):
         """Nobody found it, and PG lets "screw" through: until 2026-12-29 its slot went silent."""

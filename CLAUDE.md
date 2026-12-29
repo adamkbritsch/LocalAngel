@@ -1327,7 +1327,7 @@ Told by the number of pieces the time was 43% of the truth at the median and 14%
 
 ## How a film is listened to (asr.transcribe, rebuilt 2026-12-28)
 
-Adam, 2026-12-28: "try to get it to recognize more speech so more speech is able to be replaced".
+Decided 2026-12-28: as much speech as possible is recognised, since only what is heard can be replaced.
 - **The film is heard in cuts of 14 to 28 s, split at its quietest points** (`asr.cut_spans`),
   each a listen of its own and each made equally loud first (`cut_wav(even=True)`). Heard in one
   run, whisper carried its place over from one half minute to the next: it lost it in music and
@@ -1355,6 +1355,8 @@ tail (0.6 s, never into the next word), and starts at the word before it but at 
 - Four or more words with their marks on the same instant (`stacked_runs`) mean whisper lost its
   place there, mostly a line it made up over music. They are heard again like a loop, and take
   whisper's rougher offsets meanwhile.
+- Over a quiet stretch whisper writes the credit of a caption company (two of the first three films).
+  `asr.without_credits` takes those out: a film without subtitles would show them on a black screen.
 - A repair replaces words only INSIDE the bad stretch, never the real ones it needed for context.
 - A second listen for a marked word (`vidalign.rehear`) hears 4 s either side of the slot and
   counts only a word that starts inside it. MEASURED on Pulp Fiction's 71 unfound tags: the slot
@@ -1418,13 +1420,20 @@ about sex."); read on eight films, 2,184 tags. Four rules came of it:
   in the subtitles ("greasy yellow hands", heard as "greasy other hands") is muted between its
   neighbours (`vidalign._read`).
 - **Stars stand for no ordinary word:** "d*ck" fits "duck", "sh*t" fits "shut", and the real one would
-  stay audible. A starred word is one our lists know (`ONLY_WHERE_MARKED`, `ONLY_WHERE_WRITTEN`) or it
-  counts as not found. A new one goes into `ONLY_WHERE_WRITTEN`, and black-screen text needs a clean
-  word for it.
+  stay audible. A starred word is one our lists know (`ONLY_WHERE_MARKED`, `ONLY_WHERE_WRITTEN`, and
+  since 2026-12-29 every word of `slotfit.SPELLED` with its endings) or it counts as not found. Small
+  words may stand beside a known one ("scr*w th*s"), and one of stars only is a word left out.
+  MEASURED on 5,622 lists: marks that no listen could ever answer 2,172 -> 422 of 233,542, each a
+  silent slot. Under the heading of the slurs no milder word answers (`_known_only_there`). A new one
+  goes into `SPELLED` with its strength, and black-screen text should have a clean word for it.
+- **A mark that is only written in the picture** (`seen` without `said`, vidangel.extract_tags) is no
+  word tag at all (`slotfit.word_tags`): nothing is pinned to it, listened for or muted.
 - **A remark is its whole sentence** (`engine/remark.py`), never one word in it, and takes no word from
   the tag that names it (Drive 0:31:33 lost eight seconds to that). The six-second slot is drawn in
-  only to a line that can be SEEN to be sexual; an innuendo, or a remark about anything else, keeps
-  its slot, and so does each end of a longer tag without such a line. The mute carries
+  only to a line that can be SEEN to be sexual, by a listed word or by a few ways of naming an act that
+  mean nothing else (`remark._ACT`: a line taken wrongly leaves the marked one audible); an innuendo, or a remark about anything else, keeps
+  its slot, and so does each end of a longer tag without such a line. Where two people make
+  comments, one such line is not enough: the other's may be of ordinary words. The mute carries
   `vidangel.remark` and `vidangel.lines`.
 - "G*d" beside "d*mn" where only "damn" was heard is "goddamn": muted from half a second before.
 - **A word no list has is weighed too** (`slotfit.SPELLED`, `slotfit.spelled`): "scr*w", "bl**dy", "b*lls",
@@ -1488,11 +1497,12 @@ the row's `within`). Until 2026-12-28 it got half a second at a GUESS, and Pulp 
   Pulp Fiction's were never tried). Found there, it is a word's mute like any other.
 - "Goddamn" heard as "God damn" IS heard (`subtitles._joined`), and the other way round.
 - Left like that after all this: 20 words on Pulp Fiction (39 s) and 2 on Drive (5 s).
+- Told the line, whisper writes its word whether it hears it or not. One shorter than `WORD_LEAST_CS`
+  is no measurement: 0.06 s long at Pulp Fiction 1:56:08, and the mute stood on the word behind it.
 
 ## A stretch of sound heard once is not heard again (asr.WindowMemory)
 
-User, 2026-12-27: "see if you can get the processing down". MEASURED 2026-12-28 on the Ally:
-every Start of a film that was already scanned (a second level of the same film, a retry
+Decided 2026-12-27: a film should take less processing. MEASURED 2026-12-28 on the Ally: every Start of a film that was already scanned (a second level of the same film, a retry
 after a refused render) heard the same looped stretches (15 on Drive), the same subtitle
 lines and the same unheard marked words again, 4 to 14 minutes a time on the handheld's
 graphics chip, and got the answer it had. The transcript and the subtitle read were already

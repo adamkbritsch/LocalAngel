@@ -38,8 +38,22 @@ _DOING = re.compile(r"\b(?:to|be|been|being|get|gets|getting|got|wanna|gonna|let
                     r"together)\b))", re.I)
 _PART = re.compile(r"\b(?:my|your|his|their|our|\w+'s|big|hard|small|little|suck\w*|lick\w*|touch\w*)"
                    r"\s+(?:\w+\s+)?(?:dick|cock|prick)s?\b", re.I)
+# Said with no word of the list, and never about anything else: "slept with her", not "with her dog".
+_STOPS = r"(?=\s*(?:[.?!,\u2026-]|$|(?:again|tonight|yet|once|twice|before|last|all|to|and|or|when|because)\b))"
+_ACT = re.compile(r"\b(?:eat|eats|ate|eaten|eating)\s+(?:(?:my|your|his|her|their|some|that)\s+)?ass\b|"
+                  r"\bfingers?\s+(?:in|up)\s+(?:my|your|his|her|their)\s+ass\b|"
+                  r"\b(?:i|you|he|she|we|they)\s+(?:comes?|came)\s+so\s+hard\b(?!\s+(?:to|at|for|on|we|that)\b)|"
+                  r"\bsloppy\s+top\b|\bdoggy[- ]style\b|\bvirginity\b|\bvirgin\b" + _STOPS + r"|"
+                  r"\b(?:have|has|had|having)\s+an\s+affair\b|"
+                  r"\b(?:give|gives|giving|gave|get|gets|getting|got)\s+(?:(?:me|you|him|her|them)\s+)?"
+                  r"(?:(?:good|great|some)\s+)?head\b" + _STOPS + r"|"
+                  r"\b(?:sleep|sleeps|slept|sleeping)\s+with\s+(?:me|you|him|her|us|them|some(?:body|one)|any(?:body|one))\b"
+                  + _STOPS + r"|\bma(?:k(?:e|es|ing)|de)\s+love\b" + _STOPS, re.I)
 _NAMED = re.compile(r"\bthe f[- ]word\b", re.I)
 _INSULTS = ("dick", "prick", "cock")        # listed as sexual, and mostly just names for a man
+# Each of them says a line of their own, and one may be of ordinary words.
+_EACH_SAYS = re.compile(r"^\s*(?:an?\s+\w+\s+and\s+(?:an?\s+)?\w+|two|three|four|several|some|people|men|women)\b"
+                        r".*\bmake\b.*\b(?:comments|remarks|jokes)\b", re.I)
 
 _ENDS = re.compile(r"(?:[.!?\u2026]|--|\u2014)[\"'\u201d\u2019)\]]*\s*$")
 GOES_ON_CS = 150                # a sentence's next caption comes this soon
@@ -76,7 +90,7 @@ def sexual(text, lx, insult=False):
         if hit and hit[0] == "sexual" and (insult or hit[2] not in _INSULTS):
             return True
     if slotfit.marked_phrases(said, ("sexual",)) or _PART.search(text) or _NAMED.search(text) \
-            or _the_act(text):
+            or _ACT.search(text) or _the_act(text):
         return True
     # And whatever a caption would not say as it stands. Slurs and words broken off are reworded
     # for what they are.
@@ -153,6 +167,9 @@ def find(row, cues, words, lx):
         import spoken
         rows = lines(spoken.from_words(words))
         near, hits = shown(rows)
+    if _EACH_SAYS.search(row["remark"]) and all(sum(l["track"] == t for l in hits) < 2
+                                                for t in set(l["track"] for l in hits)):
+        return None
     ends = [[l for l in hits if l["start_cs"] < b * 100.0 and l["end_cs"] > a * 100.0]
             for a, b in row["ends"]]
     if not all(ends) and not (row.get("stretch") and any(ends)):

@@ -1,7 +1,7 @@
 """Blu-ray PGS subtitles (.sup) -> timed cues, each with its bitmap(s) written as a PNG for OCR.
 
-Why this exists (user-dictated 2026-10-07: cross-reference the language pass with the subtitles "that
-way we know where specific words are, while making sure we don't miss certain words"). The library is
+Why this exists (decided 2026-10-07: the language pass is checked against the subtitles, to know where
+a word is and to miss none). The library is
 UHD Blu-ray remuxes, and their English subtitles are PGS — pictures of text, not text (Drive (2011):
 16 tracks, all hdmv_pgs_subtitle). The words come from OCR in the worker; everything about TIME
 stays here, in pure Python the isolated engine can run (standard library only: no numpy needed).

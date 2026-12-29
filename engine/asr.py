@@ -662,6 +662,24 @@ def words_from_doc(doc, keep=None):
     return words_from_tokens(parse_tokens(doc)), dropped
 
 
+# Whisper learnt from captions, and over a quiet stretch it writes the credit that ended them. None of
+# these is ever said in a film.
+_CREDIT = re.compile(r"\b(?:transcription|transcribed|subtitles?|captions?|captioning) by (?:the )?"
+                     r"(?:castingwords|amara\.org(?: community)?)\S*|"
+                     r"\bfor more information,? (?:please )?visit www\.\S+", re.I)
+
+
+def without_credits(words):
+    """PURE. The words without the credits whisper makes up (_CREDIT)."""
+    at, text = [], ""
+    for w in words or []:
+        t = " ".join(str(w.get("text") or "").split())
+        at.append((len(text), len(text) + len(t)))
+        text += t + " "
+    out = [m.span() for m in _CREDIT.finditer(text)]
+    return [w for w, (a, b) in zip(words or [], at) if not any(a < y and b > x for x, y in out)]
+
+
 # A LOOPED STRETCH IS RE-HEARD, NOT JUST DELETED (2026-10-07). Dropping loop copies stops a mute on
 # audio that never held the word — but where Whisper looped OVER real dialogue, the dialogue was never
 # transcribed at all. On Drive (2011) that left 26 minutes of the film with no words even after the
@@ -724,6 +742,7 @@ def repair_loops(doc, wav, work_prefix, keep=None, transcribe=None, abort=None, 
     report = {"dropped": dropped, "regions": len(regions), "stacked": len(stacks), "reheard": 0, "failed": 0,
               "words_before": len(words), "seconds": 0.0}
     if not regions:
+        words = without_credits(words)
         report["words_after"] = len(words)
         return words, report
     import time as _t
@@ -747,7 +766,7 @@ def repair_loops(doc, wav, work_prefix, keep=None, transcribe=None, abort=None, 
                   and (a <= _mid(w) < b
                        or not any(_same_word(w, x) for x in near))]
         report["reheard"] += 1
-    words.sort(key=lambda w: float(w["start_cs"]))
+    words = without_credits(sorted(words, key=lambda w: float(w["start_cs"])))
     report["words_after"] = len(words)
     report["seconds"] = round(_t.time() - t0, 1)
     return words, report
@@ -778,8 +797,8 @@ def cut_wav(src, dst, start_cs, end_cs, even=False):
     return a * 100.0 / rate
 
 
-# A STRETCH HEARD ONCE IS NOT HEARD AGAIN (2026-12-28; user, 2026-12-27: "see if you can get the
-# processing down"). MEASURED on the Ally: every Start of a film that was already scanned heard
+# A STRETCH HEARD ONCE IS NOT HEARD AGAIN (2026-12-28; a film should take less processing).
+# MEASURED on the Ally: every Start of a film that was already scanned heard
 # the same looped stretches (15 on Drive), the same subtitle lines and the same unheard marked
 # words again, 4 to 14 minutes a time, and got the answer it had. The film's WAV does not
 # change between runs, so what whisper said of a stretch is kept beside the scan

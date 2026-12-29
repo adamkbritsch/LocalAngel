@@ -128,8 +128,8 @@ def seek_seconds(frame, rate, late=0):
     return None if at is None else float(Fraction(at) + Fraction(late))
 
 
-# FFMPEG SEEKS EARLIER THAN IT IS ASKED (live-caught 2026-12-27, user: "it shows blood for a split
-# second before cutting away", then "the audio isn't aligned anymore"). fftools/ffmpeg_demux.c
+# FFMPEG SEEKS EARLIER THAN IT IS ASKED (live-caught 2026-12-27: a hidden scene showed for a split
+# second before the cut, and then the sound was no longer aligned). fftools/ffmpeg_demux.c
 # takes 3/23 of a second off an input seek whenever the container does not seek by pts and a
 # stream has B-frame delay (its "dts_heuristic"). A decode seek never notices: ffmpeg lands a
 # little earlier and throws frames away until the time asked for. A COPY starts at whatever

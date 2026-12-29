@@ -611,8 +611,8 @@ def _status_tool(args, maps_dir=None, state_dir=None):
 
 # ---- the transcript: innuendo is a LINE, not a word ----------------------------------------------
 #
-# User-dictated 2026-10-06: an AI reviewer "should have the right information to be able to
-# intelligently remove" innuendo. The lexicon flags words; a double meaning lives in a line and the
+# Decided 2026-10-06: an AI reviewer gets what it needs to take innuendo out. The lexicon flags
+# words; a double meaning lives in a line and the
 # lines around it. So the AI reads the dialogue in order, in pages, with each line's timecode, its
 # word-index range, and what is already flagged or muted on it — then mutes a word range with a
 # stated reason, through the engine, attributed to "ai".
@@ -694,8 +694,7 @@ def _unmute_span_tool(args, base=None, opener=None):
 
 # ---- VidAngel's timestamps as a seam (Task B, 2026-12-26) -----------------------------------------
 #
-# Adam: "have it's inner engine present it's timestamps to a local ai (you, basically what happens in
-# magnet) and you can then figure out how to 100 percent it according to those timestamps." The map
+# The engine shows its timestamps to a local AI, which brings the film in line with them. The map
 # already carries one row per raw tag (vidalign.timeline_rows, persisted by attach); these three tools
 # are how a local AI reads them, finds the gaps a seeded timeline left, and fills them — the same
 # read-then-write shape Magnet runs over its own data.

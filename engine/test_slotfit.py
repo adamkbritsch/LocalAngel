@@ -426,8 +426,13 @@ class SpelledTests(unittest.TestCase):
             for tier, want in (("G", g), ("PG", pg), ("PG-13", pg13)):
                 self.assertEqual(self._muted(description, tier), bool(want), (description, tier))
 
+    def test_a_word_that_says_nothing_is_not_read_as_one_that_does(self):
+        """"g**d g*d" was "geed" beside God, and muted where God alone is let through."""
+        self.assertEqual(slotfit.spelled(("g**d", "g*d")), (frozenset(("god",)), True))
+        self.assertEqual(slotfit.spelled(("g*sh", "d*rn*d"))[0], frozenset(("gosh", "darn")))
+
     def test_a_word_nobody_knows_is_not_weighed(self):
-        for d in ("bags of sand", "bl**dy fr*nch", "eggplant", "it", "*h m*"):
+        for d in ("bags of sand", "bl**dy fr*nch", "eggplant", "it", "*h m*", "scr*w ***"):
             self.assertFalse(slotfit.spelled(slotfit.meaning(d)[1])[1], d)
             self.assertIsNone(self._muted(d, "PG"))
         self.assertEqual(slotfit.spelled(("bl**dy", "fr*nch"))[0], frozenset(("bloody",)))

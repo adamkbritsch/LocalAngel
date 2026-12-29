@@ -1,8 +1,7 @@
 """Cross-reference the language pass with the film's subtitles.
 
-User-dictated 2026-10-07: "the pipeline should naturally check the language the way it does now, but
-then cross reference that with the subtitles, that way we know where specific words are, while making
-sure we don't miss certain words".
+Decided 2026-10-07: what was heard is checked against the subtitles, to know where a word is and to
+miss none.
 
 The audio transcript stays the primary signal; the subtitles are a second, independent reading of the
 same dialogue on the same clock (both pass1's WAV and the cues count from the film's first picture:
@@ -446,6 +445,7 @@ def cross_reference(words, cues, lx, lexicon_mod, tier="PG"):
 
 
 REFINE_PAD_CS = 100        # heard with a second either side of the cue
+WORD_LEAST_CS = 16         # asr's: told the line, whisper writes its word though it hears none, on no time at all
 REFINE_MAX = 400           # lines per film. It was 60, and Pulp Fiction had more (2026-12-28)
 
 
@@ -479,7 +479,7 @@ def refine(read_only, wav, work_prefix, lx, transcribe, abort=None, limit=REFINE
             # that once stretched a mute a second before its line and called it measured).
             same = [w for w in (got or [])
                     if (lx.match_any(w.get("text")) or (None, None, None))[2] == h["base"]
-                    and float(w["end_cs"]) - float(w["start_cs"]) <= ANCHOR_MAX_CS
+                    and WORD_LEAST_CS <= float(w["end_cs"]) - float(w["start_cs"]) <= ANCHOR_MAX_CS
                     and a - 50 <= float(w["start_cs"]) <= b + 50
                     and float(w["start_cs"]) > win_lo + 1]
             if same:

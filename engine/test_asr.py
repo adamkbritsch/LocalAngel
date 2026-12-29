@@ -276,6 +276,30 @@ class TestSpansToFrames(unittest.TestCase):
         self.assertEqual(asr.spans_to_frames([(0, 10)], "0/0"), [])
 
 
+class InventedCreditTests(unittest.TestCase):
+    def _left(self, text):
+        words = [{"text": t, "start_cs": 10.0 * i, "end_cs": 10.0 * i + 8} for i, t in enumerate(text.split())]
+        return " ".join(w["text"] for w in asr.without_credits(words))
+
+    def test_a_credit_whisper_makes_up_over_a_quiet_stretch_is_not_said(self):
+        """Drive and an episode both opened with one; a film without subtitles would have shown it."""
+        self.assertEqual(self._left("Thank you. Transcription by CastingWords There's a town"), "Thank you. There's a town")
+        self.assertEqual(self._left("No. Subtitles by the Amara.org community Go on."), "No. Go on.")
+        self.assertEqual(self._left("Well. For more information, visit www.fema.gov Thank you."), "Well. Thank you.")
+
+    def test_what_is_said_stays(self):
+        for t in ("Is the transcription ready?", "Find us at www.shop.com today.", "For more information, visit the desk.",
+                  "The subtitles by him are bad.", ""):
+            self.assertEqual(self._left(t), t)
+
+    def test_the_repaired_transcript_is_without_them(self):
+        seg = {"offsets": {"from": 0, "to": 900}, "text": " Transcription by CastingWords", "tokens": [
+            {"text": t, "offsets": {"from": 300 * i, "to": 300 * i + 200}, "p": 0.9, "t_dtw": 30 * i + 20}
+            for i, t in enumerate((" Transcription", " by", " CastingWords"))]}
+        words, report = asr.repair_loops({"transcription": [seg]}, "x.wav", "x")
+        self.assertEqual((words, report["words_after"]), ([], 0))
+
+
 class LoopRepairTests(unittest.TestCase):
     """2026-10-07, Drive (2011): a looped stretch kept 11 words where the subtitles carry 206; heard
     again with the context reset it came back as 214."""

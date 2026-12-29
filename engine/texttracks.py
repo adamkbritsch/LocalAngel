@@ -14,8 +14,8 @@ EVERY LINE IS IN THE LEVEL'S WORDS (rows): spoken.hush and lineword.fit, the sam
 so a line reads what the voice in its mute says. A listed word nobody has a card for, as in a track of
 foreign lines, which the scan does not read, goes by the film's switches (plan.decide).
 
-NO LINE IS INSIDE A BLACK SCREEN, sound on or off (user, 2026-12-27: "the subtitles shouldn't appear on
-blacked blocks that still have sound"; with the sound off it is on the picture or spoken there already).
+NO LINE IS INSIDE A BLACK SCREEN, sound on or off (decided 2026-12-27: none over a black
+screen that keeps its sound; with the sound off it is on the picture or spoken there already).
 
 NEVER A GATE: no track, or one that cannot be read, is an edition without it and a line in the report.
 

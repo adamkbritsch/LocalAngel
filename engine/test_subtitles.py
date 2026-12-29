@@ -250,6 +250,14 @@ class RefineTests(unittest.TestCase):
         st.refine(hits, "/a.wav", "/tmp/x", LX, lambda *a, **k: ([W("hell", 900, 1207)], "ok"))
         self.assertEqual((hits[0]["refined"], hits[0]["reheard"]), (False, True))
 
+    def test_a_word_shorter_than_any_word_is_a_guess_from_the_prompt(self):
+        """Told the line, whisper writes its word whether or not it hears it: 0.06 s long, half a second late,
+        and the mute stood on the word behind it."""
+        hits = st.cross_reference([], [cue(1000, 1200, "hell, man")], LX, lexicon, "G")["read_only"]
+        st.refine(hits, "/a.wav", "/tmp/x", LX, lambda *a, **k: ([W("hell", 1100, 1106), W("man", 1106, 1150)], "ok"))
+        self.assertEqual((hits[0]["refined"], hits[0]["reheard"]), (False, True))
+        self.assertTrue(st.flagged_with_sources([], {"read_only": hits}, LX, "G")[0][1]["within"])
+
     def test_a_listen_that_never_ran_is_not_reported_as_one(self):
         hits = st.cross_reference([], [cue(1000, 1200, "hell")], LX, lexicon, "G")["read_only"]
         st.refine(hits, "/a.wav", "/tmp/x", LX, lambda *a, **k: (None, "whisper missing"))

@@ -7,18 +7,17 @@ put 96 of 586 word tags near a heard word, opened 234 language cards that were n
 left every nudity seed without a box. What replaced it, in the order a scan uses it:
 
   open_join()        fetch the timeline and CHECK THE VERSION against the words heard in this
-                     file. Adam, 2026-12-27: "expurgate should automatically know if my file will
-                     suit vidangel's timestamps meant for a certain version, and reject it if it
-                     can't match to the vidangel version".
+                     file. Decided 2026-12-27: Expurgate finds out by itself whether a file is
+                     the version VidAngel's timestamps were made for, and rejects one that is not.
   rejection()        the sentence a scan of the wrong cut fails with — before any picture work.
   visual_spans()     where VidAngel marks nudity and violence, on the local clock, as the full
                      6-second slots the timestamps can mean. Also what the picture steps are
-                     NARROWED to (Adam, same day: "I don't think we need to do as much processing
-                     as we are currently doing now that we have the map vidangel has").
-  join_language()    pin each word tag to the heard word it marks (Adam: "if you can correctly
-                     assign the right things to each vidangel timestamp, then it will be
-                     reliable"); a tag whose word this tier keeps makes no card; a tag nothing
-                     was heard for is heard again, and only then becomes a slot-wide card.
+                     NARROWED to (decided the same day: with VidAngel's list, less has to be
+                     looked for).
+  join_language()    pin each word tag to the heard word it marks: with the right word on every
+                     timestamp the list can be relied on. A tag whose word this tier keeps makes
+                     no card; a tag nothing was heard for is heard again, and only then becomes a
+                     slot-wide card.
   visual_seeds()     one cut card per marked scene.
   absorb_detections() local nudity detections inside a marked scene become that card's boxes
                      instead of being thrown away.
@@ -52,8 +51,7 @@ def scene_category(tag):
     its heading's own for a scene; None for a sound-only tag, for a tag with no filter, and
     for EVERY tag under a word heading.
 
-    A SWEAR WORD NEVER BLACKS THE PICTURE (user-dictated 2026-12-28: "the picture should never
-    black out when the only trigger is a swear word"). VidAngel types some tags under its word
+    A SWEAR WORD NEVER BLACKS THE PICTURE (decided 2026-12-28). VidAngel types some tags under its word
     headings "audiovisual" (13 on Pulp Fiction, 1 on Drive: a line it removes with its shot,
     a word on a wall). From 2026-12-27 such a tag was a black screen with the sound off for
     its whole stretch (segmap.ONSCREEN): on Drive, fourteen seconds of two men talking in a

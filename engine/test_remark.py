@@ -27,6 +27,21 @@ class SexTests(unittest.TestCase):
                   "It's fucking his.", "Eating a bitch of a sandwich", "Shut the fuck up.", "", None):
             self.assertFalse(remark.sexual(t, LX), t)
 
+    def test_acts_that_are_named_by_no_word_of_the_list(self):
+        for t in ("She said she eats ass.", "Would you eat her ass?", "He put a finger in my ass.", "I came so hard.",
+                  "Is that a sloppy top?", "She gives great head.", "He likes getting head.", "I slept with her.",
+                  "Did you sleep with him?", "He's sleeping with somebody.", "We made love.", "They make love.",
+                  "Doggy style.", "They were having an affair.", "He had an affair with her.", "She's a virgin.",
+                  "I lost my virginity."):
+            self.assertTrue(remark.sexual(t, LX), t)
+        for t in ("Get your ass in here and eat.", "The rain came so hard we stopped.", "Move your ass.",
+                  "I came so far.", "He has a stick up his ass.", "It came so hard to me.",
+                  "Off with her head.", "He gives the orders, head down.", "She gave me her head start.",
+                  "She slept with the light on.", "I slept with her dog.", "You made love look easy.",
+                  "It was a formal affair.", "The virgin forest.", "That is an affair of state.",
+                  "He's getting head cold after head cold."):
+            self.assertFalse(remark.sexual(t, LX), t)
+
     def test_an_insult_is_one_only_for_a_tag_about_insults(self):
         self.assertFalse(remark.sexual("You're a prick.", LX))
         self.assertTrue(remark.sexual("You're a prick.", LX, insult=True))
@@ -70,6 +85,24 @@ class LineTests(unittest.TestCase):
         got = remark.find({"remark": "Somebody talks about sex.", "family": ("sexual",), "window": window,
                            "ends": [window]}, cues, words, LX)
         return got and (got["start_cs"], got["end_cs"])
+
+    def test_two_who_speak_are_not_answered_by_one_line(self):
+        """The other's line may be the one of ordinary words beside it."""
+        cues = [self._cue("I would not say no.", 100, 250), self._cue("I want to have sex.", 300, 450),
+                self._cue("What a day.", 500, 600)]
+        row = {"family": ("sexual",), "window": (0.0, 8.0), "ends": [(0.0, 8.0)], "stretch": False}
+
+        def find(remark_, more=()):
+            return remark.find(dict(row, remark=remark_), cues + list(more), [], LX)
+        self.assertIsNotNone(find("A man makes sexual comments."))
+        for d in ("A woman and a man make sexual comments.", "Two men make sexual comments.",
+                  "Several people make sexual remarks."):
+            self.assertIsNone(find(d), d)
+            self.assertIsNotNone(find(d, [self._cue("She loves sex.", 620, 700)]), d)
+        # The same line on the track beside it is no second one.
+        self.assertIsNone(find("Two men make sexual comments.", [self._cue("I want to have sex.", 300, 450, "s4")]))
+        # They talk ABOUT one thing: a line that shows it is the talk.
+        self.assertIsNotNone(find("Two men talk about sex."))
 
     def test_the_slack_never_reaches_into_the_line_beside_it(self):
         """Drive 0:31:37: 0.2 s of "Shannon, sell him the car." was muted with it, so that whole line
