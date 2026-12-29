@@ -77,7 +77,8 @@ import worker
 # numbers (fillcore, scenebed), how the model is asked (separator), or which mutes are filled.
 # 2: a sex scene keeps its background (2026-12-28).
 # 3: a very violent scene has milder sounds (2026-12-28).
-FILL_REV = 3
+# 4: no mute is left silent: room tone where nothing better can be made (2026-12-28).
+FILL_REV = 4
 
 MODEL_DIR = os.path.expanduser("~/discretion/worker/separator")
 # What a very violent scene's new sound is made with (worker/lib/softscene.py): the film-sound
@@ -121,9 +122,9 @@ OF_FILM = 0.25
 FILE_NAME = "fill.json"
 DIR_NAME = "fill"
 PCM_NAME = "audio.gated.f32"
-# How often the track is encoded again with the gaps that could not be proven put back to
-# silence. One is the rule; a second is for a neighbour the first change disturbed.
-PROOF_ROUNDS = 3
+# How often the track is encoded again: what could not be proven is made softer, then put back
+# to silence. One is the rule; the last is for a neighbour the change before it disturbed.
+PROOF_ROUNDS = 4
 # Everything this module leaves in a film's render folder (the 8 GB of samples is gone the
 # moment its track is encoded). `taken` is the film's own sound in its muted words, kept for
 # the mute gate alone: it leaves with the edition (runners.render_leftovers).
@@ -142,7 +143,7 @@ SCENE_CONTEXT_S = 3.0
 JUDGED_S = 1.0
 NOTHING_KEPT = "nothing of its background could be kept"
 # The kinds of scene (pass2.remade_scenes).
-SEX, VIOLENT = ("sex", "sex+violent"), ("violent",)
+SEX, VIOLENT = ("sex", "sex+violent", "other"), ("violent",)
 
 
 # --- the model ---------------------------------------------------------------------------
@@ -365,8 +366,10 @@ def _select(ranges):
 # --- the three commands ------------------------------------------------------------------
 
 def build_decode_command(ffmpeg, src, audio_index, word_spans, full_spans, layout, pcm_path,
-                         taken_path, ranges, silent=None, film_path=None, film_ranges=None):
-    """PURE. One decode, two files of 32-bit float samples in the shipping layout:
+                         taken_path, ranges, silent=None, film_path=None, film_ranges=None, rate=RATE,
+                         clock=None):
+    """PURE. One decode, two files of 32-bit float samples in the shipping layout, on the
+    picture's clock when `clock` says how (render.on_picture_clock, as the plain edition's is):
     `pcm_path`, the whole track through the mutes (the plain edition's own gates,
     channels.gate, after the same regrouping), and `taken_path`, the film's own sound in the
     frames `ranges` and nothing else, for the mute gate.
@@ -378,7 +381,11 @@ def build_decode_command(ffmpeg, src, audio_index, word_spans, full_spans, layou
     A third file, `film_path`, when there are scenes to make again: the film's own sound in the
     frames `film_ranges` through the WORD mutes and the mutes of the scenes that stay silent
     (`silent`). It is the only place the worker can hear a scene, and a swear word said in it
-    is silence there like everywhere else."""
+    is silence there like everywhere else.
+
+    `rate` is the track's own. Everything here is counted at RATE, so a track at another is
+    brought to it first, before a sample is numbered (until 2026-12-28 it was refused, and every
+    mute of such a film was dead silence)."""
     words = channels.gate(word_spans)
     gates = [g for g in (words, channels.gate(full_spans)) if g]
     outs = [("g", ",".join(gates) if gates else "anull", "gated", pcm_path)]
@@ -387,12 +394,14 @@ def build_decode_command(ffmpeg, src, audio_index, word_spans, full_spans, layou
     if film_ranges:
         outs.append(("s", ",".join([g for g in (words, channels.gate(silent)) if g]
                                    + ["aselect='%s'" % _select(film_ranges)]), "scenes", film_path))
-    head = "[0:a:%d]aformat=sample_fmts=flt:channel_layouts=%s,%s" % (
-        int(audio_index or 0), layout, channels.REGROUP)
+    head = "[0:a:%d]%saformat=sample_fmts=flt:channel_layouts=%s,%s" % (
+        int(audio_index or 0), (clock + "," if clock else "")
+        + ("" if int(rate) == RATE else "aresample=%d," % RATE), layout, channels.REGROUP)
     split = ",asplit%s%s" % ("=%d" % len(outs) if len(outs) != 2 or film_ranges else "",
                              "".join("[%s]" % o[0] for o in outs))
-    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", src,
-           "-filter_complex", ";".join([head + split] + ["[%s]%s[%s]" % o[:3] for o in outs])]
+    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
+    cmd += (["-copyts"] if clock else []) + [
+        "-i", src, "-filter_complex", ";".join([head + split] + ["[%s]%s[%s]" % o[:3] for o in outs])]
     for _in, _chain, label, path in outs:
         cmd += ["-map", "[%s]" % label, "-c:a", "pcm_f32le", "-f", "f32le", path]
     return cmd
@@ -422,12 +431,14 @@ def worker_spec(pcm_path, names, gaps, muted, fills_path, model_dir=MODEL_DIR, s
                 rate=RATE, scenes=None, film=None, film_ranges=None, listener=None):
     """PURE. What the fill worker is asked. No path to the film is in it. `muted` is what stays
     silent whatever the worker makes; `scenes` ([(lo, hi, kind, plays today, lines said again)]
-    in samples) is what it is to make again, from `film` (build_decode_command's third file)."""
+    in samples) is what it is to make again, from `film` (build_decode_command's third file).
+    With no `model_dir` it is asked for room tone alone; "cover" asks for that wherever nothing
+    better comes of a mute (worker/lib/roomtone.py)."""
     ask = askable(gaps, muted)
     spec = {"pcm": pcm_path, "rate": int(rate), "channels": list(names),
             "gaps": [list(g) for g, yes in zip(gaps, ask) if yes],
             "muted": [list(m) for m in muted if m[1] > m[0]],
-            "model": model_dir, "seed": int(seed), "slack": SLACK, "fills": fills_path}
+            "model": model_dir, "seed": int(seed), "slack": SLACK, "fills": fills_path, "cover": True}
     if scenes:
         spec["scenes"] = {"pcm": film, "ranges": [[a * FRAME, b * FRAME] for a, b in film_ranges or []],
                           "spans": [dict({"lo": s[0], "hi": s[1], "kind": s[2]},
@@ -494,7 +505,7 @@ def scene_summary(rec, kinds=SEX):
         of += 1
         if not s.get("on"):
             silent += sum(b - a for a, b in _without((s["lo"], s["hi"]), made))
-        mine = [b for b in beds if b.get("scene") == i]
+        mine = [b for b in beds if b.get("scene") == i and not b.get("cover")]
         if any(b.get("filled") for b in mine) or (s.get("on") and not mine and not s.get("why")):
             kept += 1
             continue
@@ -572,7 +583,7 @@ CARD_PATIENCE = 600.0
 
 
 def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progress=None,
-         model_dir=MODEL_DIR, ffmpeg=None, seed=0, scenes=None, voices=None, ask=True):
+         model_dir=MODEL_DIR, ffmpeg=None, seed=0, scenes=None, voices=None, ask=True, room=""):
     """(rec, why). Decode `source`'s track through the mutes, have the worker fill the word
     gaps and make the scenes' new sound, and return the record with "pcm" set to the file to
     encode; or (None, why) when the edition is to be made with the plain mutes. `scenes` are
@@ -580,15 +591,16 @@ def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progr
     of it (a very violent scene that plays). Those are muted in the file too, so that the
     worker writes over silence there as everywhere, and it gives back what it does not make.
     `voices` is voices.ensure's record: its lines are said into what came of all that (say).
-    With `ask` False the worker is not asked, and there are only the lines. Never raises; a
-    cancel is (None, cancel.REASON)."""
+    With `ask` False the worker is not asked, and there are only the lines. `room` is why it is
+    asked for nothing but room tone in every mute, which needs no model (without the model's
+    folder that is why). Never raises; a cancel is (None, cancel.REASON)."""
     ffmpeg = ffmpeg or versions.FFMPEG
     try:
         rate = int((stream or {}).get("sample_rate") or 0)
     except (TypeError, ValueError):
         rate = 0
-    if rate != RATE:
-        return None, "the track is %s Hz, and a fill is made at %d" % (rate or "an unknown", RATE)
+    if rate < 8000:
+        return None, "the track's sample rate is not known"
     shape = pcm_layout((stream or {}).get("channel_layout"), (stream or {}).get("channels"))
     if shape is None:
         return None, "the track's speakers cannot be named (%r)" % (stream or {}).get("channel_layout")
@@ -598,10 +610,12 @@ def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progr
     asked = [(lo, hi, s[2], on) for s, on, (lo, hi) in
              zip(scenes, played(scenes, full), sample_spans([s[:2] for s in scenes]))]
     lines = spoken_lines(voices)
-    if not asked and not lines and not any(hi > lo for lo, hi in gaps):
+    if not asked and not lines and not full and not any(hi > lo for lo, hi in gaps):
         return None, "no muted word to fill"
     ok, unasked = model_ready(model_dir) if ask is True else (False, ask or SWITCHED_OFF)
-    if not ok and not lines:
+    if ask is True and not (ok and not room):
+        ok, room, unasked = False, room or unasked, room or unasked
+    if not ok and not room and not lines:
         return None, unasked
     work = os.path.join(out_dir, DIR_NAME)
     try:
@@ -611,20 +625,21 @@ def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progr
     pcm = os.path.join(out_dir, PCM_NAME)
     taken, fills = os.path.join(work, "taken.f32"), os.path.join(work, "fills.f32")
     cannot = dict((kind, unmakeable(kind) if ok else unasked) for kind in set(s[2] for s in asked))
-    listener = listener_ready()[0] if asked else None
+    listener = listener_ready()[0] if asked and ok else None
     todo = [s for s in asked if not cannot[s[2]]]
     silent = silent_spans(full, [s for s in scenes if not cannot[s[2]]])
     off = list(full or []) + [s[:2] for s, a in zip(scenes, asked) if a[3] and not cannot[s[2]]]
     muted = sample_spans(silent)
     ranges = frame_ranges([(lo - SLACK, hi + SLACK) for lo, hi in gaps
-                           + [(l["lo"], l["hi"]) for l in lines] if hi > lo])
+                           + [(l["lo"], l["hi"]) for l in lines] + muted if hi > lo])
     film = os.path.join(work, "scenes.f32") if todo else None
     reach = int(SCENE_CONTEXT_S * RATE)
     film_ranges = frame_ranges([(s[0] - reach, s[1] + reach) for s in todo])
     try:
         r = procs.run_capture(build_decode_command(
             ffmpeg, source, audio_index, spans, off, layout, pcm, taken, ranges, silent=silent,
-            film_path=film, film_ranges=film_ranges), abort=abort)
+            film_path=film, film_ranges=film_ranges, rate=rate,
+            clock=(stream or {}).get("clock")), abort=abort)
     except (subprocess.SubprocessError, OSError) as e:
         return None, "the sound could not be decoded for filling: %s" % e
     if r.aborted:
@@ -641,8 +656,8 @@ def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progr
     end = size // (4 * len(names))
     todo = [(lo, min(hi, end), kind, on, said_again(lines, lo, min(hi, end), not on) if kind in VIOLENT else [])
             for lo, hi, kind, on in todo if lo < end]
-    if ok:
-        result, why = _ask(pcm, names, gaps, muted, fills, work, model_dir, seed, todo, film,
+    if ok or room:
+        result, why = _ask(pcm, names, gaps, muted, fills, work, model_dir if ok else None, seed, todo, film,
                            film_ranges, listener, abort, on_progress)
         if result is None:
             return None, why
@@ -684,7 +699,7 @@ def _ask(pcm, names, gaps, muted, fills, work, model_dir, seed, todo, film, film
         os.replace(spec_path + ".part", spec_path)
     except OSError as e:
         return None, "the fill's request could not be written: %s" % e
-    hold, why = card.take(CARD_MIB, abort=abort, patience=CARD_PATIENCE)
+    hold, why = card.take(CARD_MIB, abort=abort, patience=CARD_PATIENCE) if model_dir else (None, "")
     if hold is None and why == cancel.REASON:
         return None, cancel.REASON
     try:
@@ -700,6 +715,66 @@ def _ask(pcm, names, gaps, muted, fills, work, model_dir, seed, todo, film, film
             return json.load(f), ""
     except (OSError, ValueError) as e:
         return None, "the fills could not be read: %s" % e
+
+
+def soften(pcm_path, rec, indexes):
+    """Make these rows' sound again in a form the codec cannot fail to hold, and return the
+    indexes of those it is not done for. What the gate refused is replaced by steady noise of its
+    own colour, a little quieter and with nothing over SOFTER_HZ: no wave of the film in it, and
+    no edges. Once a row: refused again, it goes (unfill). Not a voice, nor sound a line is said
+    over: there the line is what covers the mute."""
+    rows, left, done = _rows(rec), [], {}
+    said = [(l["lo"], l["hi"]) for l in rec.get("lines") or [] if not l.get("why")]
+    c_n = len(rec["channels"])
+    for i in indexes:
+        g = rows[i]
+        a, b = g.get("at") or (0, 0)
+        if (a, b) in done:
+            g["softer"] = True
+            continue
+        if not g.get("filled") or g.get("softer") or g.get("voice") or b - a < 2 * SOFTER_N \
+                or any(p < b and a < q for p, q in said):
+            left.append(i)
+            continue
+        new = steady(_read(rec["fills"], c_n, int(g["offset"]), b - a), a)
+        for path, at in ((pcm_path, a), (rec["fills"], int(g["offset"]))):
+            with open(path, "r+b") as f:
+                f.seek(at * c_n * 4)
+                f.write(new.tobytes())
+        g["softer"], done[(a, b)] = True, True
+    # A second plan for the same silence is the same sound, whether it was asked about or not.
+    for g in rows:
+        if g.get("at") and tuple(g["at"]) in done:
+            g["softer"] = True
+    return left
+
+
+SOFTER_N, SOFTER_HZ, SOFTER_DB = 2048, 6000.0, -3.0
+
+
+def steady(x, seed):
+    """PURE. Noise as long as `x` ([T, C]), steady from end to end, with each speaker's usual
+    spectrum (the median over time, brought to a mean: noise is spread as an exponential)."""
+    import numpy as np
+    n, hop = SOFTER_N, SOFTER_N // 2
+    win = np.hanning(n + 1)[:-1]
+    starts = range(0, len(x) - n + 1, hop)
+    roll = np.clip(2.0 - np.fft.rfftfreq(n, 1.0 / RATE) / SOFTER_HZ, 0.0, 1.0)
+    fade = min(720, len(x) // 4)
+    env = np.ones(len(x))
+    env[:fade] = 0.5 - 0.5 * np.cos(np.pi * (np.arange(fade) + 0.5) / fade)
+    env[-fade:] = env[:fade][::-1]
+    out = np.zeros(x.shape, dtype="<f4")
+    for c in range(x.shape[1]):
+        p = np.median([np.abs(np.fft.rfft(x[s:s + n, c] * win)) ** 2 for s in starts], axis=0) / np.log(2.0)
+        shape = np.sqrt(p / (win ** 2).sum()) * roll
+        noise = np.random.default_rng([int(seed), c, 11]).standard_normal(len(x) + 2 * n)
+        y, norm = np.zeros(len(noise)), np.zeros(len(noise))
+        for s in range(0, len(noise) - n + 1, hop):
+            y[s:s + n] += np.fft.irfft(np.fft.rfft(noise[s:s + n] * win) * shape, n) * win
+            norm[s:s + n] += win ** 2
+        out[:, c] = (y / np.maximum(norm, 1e-9))[n:n + len(x)] * env * 10.0 ** (SOFTER_DB / 20.0)
+    return out
 
 
 # --- the generated voices ----------------------------------------------------------------
@@ -886,10 +961,14 @@ def track(source, audio_index, stream, spans, full, out_dir, audio_path, abort=N
     off), the track is made once more with the mutes silent and the lines alone in them.
 
     The file of samples is 8 GB for a two-hour film and is gone when this returns."""
-    def attempt(ask):
+    def attempt(ask, room=""):
         return _tracked(source, audio_index, stream, spans, full, out_dir, audio_path, abort,
-                        on_progress, model_dir, ffmpeg, seed, prove, scenes, voices, ask)
+                        on_progress, model_dir, ffmpeg, seed, prove, scenes, voices, ask, room)
     rec, why = attempt(ask)
+    # Whatever stopped the models, a mute is not left dead for it: room tone needs none of them.
+    if rec is None and ask is True and why != cancel.REASON and model_ready(model_dir)[0]:
+        rec, _why = attempt(True, room=why)
+        why = why if rec is None and _why != cancel.REASON else _why
     if rec is None and ask is True and why != cancel.REASON and spoken_lines(voices):
         rec, _why = attempt(why)
         why = _why if rec is None else ""
@@ -897,13 +976,13 @@ def track(source, audio_index, stream, spans, full, out_dir, audio_path, abort=N
 
 
 def _tracked(source, audio_index, stream, spans, full, out_dir, audio_path, abort, on_progress,
-             model_dir, ffmpeg, seed, prove, scenes, voices, ask):
+             model_dir, ffmpeg, seed, prove, scenes, voices, ask, room=""):
     """track, once."""
     ffmpeg = ffmpeg or versions.FFMPEG
     while True:
         rec, why = make(source, audio_index, stream, spans, full, out_dir, abort=abort,
                         on_progress=on_progress, model_dir=model_dir, ffmpeg=ffmpeg, seed=seed,
-                        scenes=scenes, voices=voices, ask=ask)
+                        scenes=scenes, voices=voices, ask=ask, room=room)
         # A local AI session took the card with some gaps filled. The worker fills only what it
         # finds silent, so the track is decoded again and every gap made from the start
         # (card.take, inside, waits the session out).
@@ -935,7 +1014,9 @@ def _tracked(source, audio_index, stream, spans, full, out_dir, audio_path, abor
             if not bad:
                 break
             try:
-                unfill(pcm, rec, bad)
+                bad = soften(pcm, rec, bad)
+                if bad:
+                    unfill(pcm, rec, bad)
             except (OSError, KeyError, TypeError, ValueError) as e:
                 return None, "an unproven fill could not be taken back: %s" % e
             if not anything(rec):

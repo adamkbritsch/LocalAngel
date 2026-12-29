@@ -344,6 +344,7 @@ class RealFfmpeg(test_soundfill.RealFfmpeg):
         self.assertIn("scene", rep["error"])
 
     def test_a_piece_the_codec_cannot_hold_goes_back_to_silence_alone(self):
+        self.refused_twice()
         whole = fake_scene_worker()
 
         def run(spec_json, out_json, **kw):
@@ -412,6 +413,8 @@ def fake_violent_worker(hit=(10.5, 11.0), broken=None, lost=False, loud=False):
     def run(spec_json, out_json, **kw):
         with open(spec_json) as f:
             spec = json.load(f)
+        if "scenes" not in spec:                 # asked for room tone alone
+            return words(spec_json, out_json, **kw)
         c, job = len(spec["channels"]), spec["scenes"]
         frames = np.memmap(spec["pcm"], dtype="<f4", mode="r+").reshape(-1, c)
         film = np.fromfile(job["pcm"], "<f4").reshape(-1, c)
@@ -501,6 +504,7 @@ class ViolentRealFfmpeg(test_soundfill.RealFfmpeg):
         self.assertEqual(soundfill.scene_summary(rec)["of"], 0)
 
     def test_what_cannot_be_proven_has_the_films_own_sound_again(self):
+        self.refused_twice()
         worker.run_fill = fake_violent_worker(loud=True)
         rec, why = self.track()
         self.assertEqual(why, "")
@@ -521,11 +525,14 @@ class ViolentRealFfmpeg(test_soundfill.RealFfmpeg):
     def test_a_played_scene_is_never_left_silent_without_a_reason(self):
         """It is muted in the file the worker is given. Were it not given back, an edition whose
         scene plays today would lose its sound with nothing to say so: the track is then made
-        the plain way."""
+        again with that scene left alone, as it plays today."""
         worker.run_fill = fake_violent_worker(lost=True)
         rec, why = self.track()
-        self.assertIsNone(rec)
-        self.assertIn("without its sound", why)
+        self.assertEqual(why, "")
+        today = self.heard(self.plain(), 8.5, 11.9)
+        self.assertGreater(self.alike(self.heard(self.out, 8.5, 11.9), today), 0.98)
+        self.assertIn("without its sound", str(soundfill.scene_summary(rec, soundfill.VIOLENT)["left"]))
+        self.assertTrue(all(g["filled"] for g in rec["gaps"]))
 
     def test_with_no_splitter_it_plays_as_it_does_today_and_a_muted_one_is_silent(self):
         soundfill.softener_ready = lambda: (False, "the film-sound splitter is not here")
@@ -583,17 +590,25 @@ class WhichScenesTests(unittest.TestCase):
         self.assertEqual([m["id"] for m in pass2.word_mutes(sm)], ["w"])
         self.assertEqual([m["id"] for m in pass2.approved_mutes(sm)], ["a", "w"])
 
-    def test_silence_wins_where_a_scene_that_stays_silent_overlaps(self):
+    def test_any_other_muted_scene_has_its_background_too(self):
+        """User, 2026-12-28: "I want every mute covered with an audio thing". A drug scene in which
+        nobody speaks is muted: the people go, and whatever is violent, and the room stays."""
+        self.assertEqual(self.scenes(
+            _m("a", "violence", "Drugs & Alcohol", 240, 480, "blackout+mute"),
+            _m("b", "violence", "Medical & Body Process", 960, 1200, "blackout")), [(10.0, 20.0, "other")])
+
+    def test_where_it_overlaps_a_sex_scene_the_sex_scene_has_it(self):
         self.assertEqual(self.scenes(
             _m("a", "nudity", "Sex", 240, 1200, "blackout+mute"),
             _m("b", "violence", "Medical & Body Process", 480, 720, "blackout+mute"),
             _m("c", "nudity", "Nudity & Immodesty", 1100, 1300, "blackout+mute")),
-            [(10.0, 20.0, "sex"), (30.0, 1300 / 24.0, "sex")])
+            [(10.0, 1300 / 24.0, "sex+violent")])
 
-    def test_a_scrap_beside_a_silent_scene_is_left_to_it(self):
+    def test_a_scrap_of_a_scene_is_no_scene(self):
         self.assertEqual(self.scenes(
             _m("a", "nudity", "Sex", 240, 500, "blackout+mute"),
-            _m("b", "violence", "Medical & Body Process", 252, 960, "blackout+mute")), [])
+            _m("b", "violence", "Medical & Body Process", 252, 510, "blackout+mute")),
+            [(10.0, 500 / 24.0, "sex+violent")])
 
     def violent(self, *moments, **kw):
         import pass2
@@ -606,20 +621,21 @@ class WhichScenesTests(unittest.TestCase):
         on = _m("a", "violence", "Graphic Violence", 240, 480, "blackout")
         off = _m("b", "violence", "Graphic Violence", 960, 1200, "blackout+mute")
         self.assertEqual(self.violent(on, off), [(10.0, 20.0, "violent"), (40.0, 50.0, "violent")])
-        self.assertEqual(self.violent(on, off, rating="PG-13"), [])     # that level keeps its own
+        # At that level a scene keeps its own; one that was muted all the same is not left dead.
+        self.assertEqual(self.violent(on, off, rating="PG-13"), [(40.0, 50.0, "other")])
         self.assertEqual(self.violent(
             _m("c", "violence", "Non-graphic Violence", 240, 480, "blackout"),
             _m("d", "violence", "Medical & Body Process", 960, 1200, "blackout"),
-            _m("e", "violence", "Drugs & Alcohol", 1300, 1400, "blackout+mute"),
+            _m("e", "violence", "Drugs & Alcohol", 1300, 1400, "blackout"),
             _m("f", "violence", "Graphic Violence", 1500, 1600, "doesnt_count"),
             _m("g", "violence", "Graphic Violence", 1700, 1800, "pending")), [])
 
     def test_where_scenes_overlap_the_stricter_one_has_it(self):
-        """Silence, then a sex scene, then a muted violent one, then one that plays."""
+        """A sex scene, then any other whose people go, then a muted violent one, then one that plays."""
         played = _m("a", "violence", "Graphic Violence", 240, 1200, "blackout")
         self.assertEqual(self.violent(
             played, _m("b", "violence", "Medical & Body Process", 480, 720, "blackout+mute")),
-            [(10.0, 20.0, "violent"), (30.0, 50.0, "violent")])
+            [(10.0, 20.0, "violent"), (20.0, 30.0, "other"), (30.0, 50.0, "violent")])
         self.assertEqual(self.violent(played, _m("c", "nudity", "Sex", 480, 720, "blackout+mute")),
                          [(10.0, 20.0, "violent"), (20.0, 30.0, "sex+violent"), (30.0, 50.0, "violent")])
         self.assertEqual(self.violent(

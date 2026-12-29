@@ -131,10 +131,10 @@ class RealFfmpeg(test_soundfill.RealFfmpeg):
             self.assertGreater(self.heard(15.5, 16.5, 1), 0.99)
             self.assertEqual(soundfill.voice_summary(rec)["spoken"], 2)
             self.assertEqual([g["filled"] for g in rec["gaps"]], [False, False])
-            self.assertIn(ready[1] or "it broke", rec["gaps"][0]["why"])
+            self.assertIn("it broke", rec["gaps"][0]["why"])
             ok, rep = self.check(rec)
             self.assertTrue(ok, rep)
-        self.assertEqual(len(asked), 1)
+        self.assertEqual(len(asked), 3)          # the models, and each time the room alone
 
     def test_a_very_violent_scene_that_plays_is_never_silent_for_it(self):
         worker.run_fill = lambda *a, **k: (False, "it broke")

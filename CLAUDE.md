@@ -812,10 +812,10 @@ through the gap. The word is exactly as gone as it was.
   "found" a delay in the loud film beside it and passed nonsense.
 - **Never a gate, ever a fallback.** `soundfill.track(prove=muteqc.fill_proof)` asks the
   gate's own question of the track as it is encoded, while the plain one can still be made:
-  a gap whose fill cannot be proven goes back to silence on its own (`unfill`), the track is
-  encoded again, three rounds at most. A fill that cannot be made at all (no model, a rate
-  that is not 48 kHz, a worker that fails) is the plain mutes and a line in the report
-  (`pass2.sound_track`, `fill_line`). So the gate on the finished film is never where an
+  a gap whose fill cannot be proven is made softer, then goes back to silence on its own
+  (`unfill`), the track encoded again each time, four rounds at most. A fill that cannot be made
+  at all (a worker that will not run, speakers nobody can name) is the plain mutes and a line
+  in the report (`pass2.sound_track`, `fill_line`). So the gate on the finished film is never where an
   honest fill is first found out. The picture is made BEFORE the sound in `pass2`; the proof
   is early for the track, not for the hour.
 - **Do not judge the gate with white noise.** E-AC3 codes full-band white noise at about
@@ -848,8 +848,9 @@ time as the swear word". So a muted sex scene is no longer a stretch of dead sil
 music, the room and the street go on, and the people are gone.
 
 - **Which scenes** (`pass2.remade_scenes`, `dialogue.remade`): a full mute filed under
-  nudity or sexual content, and a sound-only tag under Sex. Every other muted scene stays
-  silent. Where the two overlap, silence wins; a scrap under a second is left silent.
+  nudity or sexual content, and a sound-only tag under Sex. Since the same evening any OTHER
+  muted scene too (kind "other": a drug scene nobody speaks in), less whatever is violent in it.
+  Where they overlap the sex scene has it; a scrap under a second gets room tone.
 - **A sound-only tag of a scene is not a word** (`pass2.word_mutes` against `sound_off`). It
   rides in the word lane of the map, and read as a word it would be filled like one. The
   render, the mute gate and `editioncheck` all ask `word_mutes`.
@@ -913,6 +914,12 @@ voices for those characters". `voices.py` makes them; `pass2.sound_track(voices=
   inside the word's own mute, the picture showing or not), else the line said again, else the
   background alone. `soundfill.mute_summary` counts them (voice, background, silent) in
   `info["mutes"]` and the report names why a silent one is silent. The goal is none.
+- **Room tone is the last resort** (`worker/lib/roomtone.py`, the spec's `"cover"`): steady noise in
+  the colour of the quietest the film gets nearby, or further off where nearby is muted too,
+  measured only outside every mute, with no wave of the film in it. It needs no model, so a missing
+  or failed one costs quality and never silence (`track` asks again for room tone alone). What
+  the gate refuses is made softer once (`soften`: its own colour, steady, nothing over 6 kHz)
+  before it goes back to silence. A track at another rate is brought to 48 kHz first.
 - A line is added to the centre speaker over whatever is there, silence, a word's fill or the
   scene's new sound, and the gate holds the edition to the sum. It is said only where the film's
   own sound is off, or where the film's own line was taken out for it (`"replaces"`, a shouted

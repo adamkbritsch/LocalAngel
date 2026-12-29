@@ -18,7 +18,9 @@ the only sound this process can read. It then:
   - keeps every fill, as written, in a second file (--spec "fills") the mute gate holds the
     finished edition against.
 A gap it cannot fill (no sound either side to go by, not silent where it should be) is left
-as the silence it was, and says why.
+as the silence it was, and says why. With --spec "cover" every silence still left in a mute at
+the end, a word's or a scene's, is given room tone (roomtone.py); that needs no model, so with
+"model" null it is the whole job.
 
 A SCENE WHOSE SOUND IS MADE AGAIN is the second job (user-dictated 2026-12-28: "with sex scene
 sounds try to isolate the sex noises and remove them while keeping the background noises";
@@ -44,7 +46,7 @@ that file holds, in order), "spans": [{"lo", "hi", "kind", "on", "replaced"}], "
 "splitter" and "sounds": the folders softscene.py goes by}, and the answer has "scenes": [{"lo",
 "hi", "kind", "on", "why", "info", "back", "holes"}] and "beds": [{"scene", "lo", "hi", "at",
 "offset", "filled", "why"}], a row for each piece of new sound (PIECE_S of it at most). A kind
-is "sex", "violent" or "sex+violent". Of a scene that plays today "back" is where it has the
+is "sex", "violent", "sex+violent" or "other" (the last two: its people and what is violent go). Of a scene that plays today "back" is where it has the
 film's own sound, to the sample: all of it but what was changed. "holes" stay silent in either.
 """
 
@@ -56,6 +58,7 @@ import sys
 import numpy as np
 
 import fillcore
+import roomtone
 import scenebed
 import softscene
 
@@ -176,6 +179,8 @@ def make_scenes(frames, spec, names, rate, split, listen, keep, on_done=None, pa
         scenes.append(row)
         violent, made_to = row["kind"] == "violent", row["lo"]
         try:
+            if split is None:
+                raise ValueError(NO_MODEL)
             if violent and (parts is None or sounds is None):
                 raise ValueError("the film-sound splitter could not be loaded")
             for lo, hi in scene_parts(row["lo"], row["hi"], rate,
@@ -198,7 +203,7 @@ def make_scenes(frames, spec, names, rate, split, listen, keep, on_done=None, pa
                 else:
                     bed, _voice, holes, info = scenebed.make(
                         x, rate, names, here, split, listen, seed=seed, key=w_lo,
-                        body=scenebed.BODY + (softscene.NEVER if "violent" in str(row["kind"]) else ()))
+                        body=scenebed.BODY + (() if row["kind"] == "sex" else softscene.NEVER))
                 if not np.isfinite(bed).all():
                     raise ValueError("the scene's sound came out as no number")
                 row["info"].append(info)
@@ -269,6 +274,67 @@ def still_silent(spans, kept, words, slack):
     return [p for s in spans for p in scenebed.without(s, list(kept) + beside)]
 
 
+NO_MODEL = "no separation model"
+SHORTEST_COVER_S = 0.01              # under this a silence is the edge of a mute, not one
+
+
+def owned(a, b, scenes, gaps, slack, longest):
+    """PURE. [(scene or None, p, q)]: the silence [a, b) in pieces that each lie in one scene, or
+    in a word's mute or outside every scene (None). The gate holds a piece against what the film
+    had there, and that is kept in two places: a scene's sound in one file, with the words in it
+    silent, and the sound of the words and of what stays silent in the other. An edge nearer
+    than `slack` to another is the same edge."""
+    edges = sorted(set(e for s in list(scenes) + list(gaps) for e in (s["lo"], s["hi"]) if a + slack < e < b - slack))
+    cuts = [a]
+    for e in edges:
+        if e - cuts[-1] > slack:
+            cuts.append(e)
+    out = []
+    for p, q in zip(cuts, cuts[1:] + [b]):
+        mid, mine = (p + q) // 2, None
+        if not any(g["lo"] <= mid < g["hi"] for g in gaps):
+            mine = next((i for i, s in enumerate(scenes) if s["lo"] <= mid < s["hi"]), None)
+        out += [(mine, u, v) for u, v in scenebed.pieces((p, q), [], longest, 1)]
+    return out
+
+
+def cover(frames, spec, names, rate, found, scenes, muted, keep, written, slack):
+    """[bed]: room tone (roomtone.py) in every silence that is still in a mute when all else was
+    tried, so that no mute is dead (user, 2026-12-28: "I want every mute covered with an audio
+    thing"). A word's whole silence is that word's fill; any other is a row of beds, in pieces.
+    Each says in "cover" why it is only that. What is not silent is not touched, and a word
+    whose mute only half happened gets nothing: the gate has to hear that."""
+    seed, beds = int(spec.get("seed") or 0), []
+    # Nothing at all of a mute is measured, not even what was just made in it: a hiss made from
+    # a hiss, a scene away, is not the film's room.
+    # Of a scene that plays only its holes are a mute: a quiet moment in it is the film's own.
+    off = [(g["lo"], g["hi"]) for g in found] + list(muted) + [
+        p for s in scenes for p in (s["holes"] if s.get("on") else [(s["lo"], s["hi"])])]
+    clear = scenebed.merged([(max(0, a - slack), min(len(frames), b + slack)) for a, b in off])
+    broken = [(g["lo"], g["hi"]) for g in found if g["at"] is None]
+    silent = roomtone.silences(frames, clear, int(SHORTEST_COVER_S * rate))
+    for a, b in silent:
+        words = [g for g in found if g["at"] is not None and not g["filled"] and tuple(g["at"]) == (a, b)]
+        if any(p < b and a < q for p, q in broken):
+            continue
+        block, far = roomtone.tone(frames, names, a, b, clear, rate, seed)
+        if block is None or not np.isfinite(block).all():
+            continue
+        frames[a:b] = block
+        keep.write(block.tobytes())
+        if words:
+            for g in words:
+                g.update(filled=True, offset=written, cover=g["why"] or NO_MODEL, far_s=round(far, 1), why="")
+        else:
+            for i, p, q in owned(a, b, scenes, found, slack, int(scenebed.PIECE_S * rate)):
+                beds.append({"scene": i, "lo": p, "hi": q, "at": [p, q],
+                             "offset": written + p - a, "filled": True, "why": "", "far_s": round(far, 1),
+                             "cover": (scenes[i]["why"] if i is not None else "")
+                             or "nothing else could be made there"})
+        written += b - a
+    return beds
+
+
 def run(spec, split, on_progress=None, listen=None, parts=None, sounds=None):
     """The whole job on an open spec, given the model's `split` and, for its scenes, the
     listener's `listen`, and for the very violent ones the splitter's `parts` and the soft
@@ -316,6 +382,10 @@ def run(spec, split, on_progress=None, listen=None, parts=None, sounds=None):
         else:
             by_run[run_at] = g
             todo.append(run_at)
+    if split is None:
+        for run_at in todo:
+            by_run[run_at]["why"] = NO_MODEL
+        todo = []
     groups = fillcore.clusters(todo, int(REACH_S * rate), len(frames), int(LONGEST_S * rate))
     count[1] = len(spans) + len(todo)
     if on_progress:
@@ -343,6 +413,9 @@ def run(spec, split, on_progress=None, listen=None, parts=None, sounds=None):
                     g.update(filled=True, offset=written)
                     written += len(block)
                 one_done()
+        if spec.get("cover"):
+            beds += cover(frames, spec, names, rate, found, scenes,
+                          [(int(a), int(b)) for a, b in spec.get("muted") or []], keep, written, slack)
     # Two plans for one silence are one fill, and each says what became of it.
     for g, first in twins:
         g.update(filled=first["filled"], offset=first["offset"], why=first["why"])
@@ -361,12 +434,14 @@ def main(argv=None):
     try:
         with open(a.spec) as f:
             spec = json.load(f)
-        for key in ("pcm", "rate", "channels", "fills", "model"):
+        for key in ("pcm", "rate", "channels", "fills") + (() if spec.get("cover") else ("model",)):
             if not spec.get(key):
                 raise ValueError("no %r in it" % key)
     except (OSError, ValueError) as e:
         print("ERR fill spec unreadable: %s" % e, flush=True)
         return 1
+    if not spec.get("model"):
+        return finish(a.out, spec, None, "cpu")
     if not os.path.isdir(spec["model"]):
         print("ERR no separation model at %s" % spec["model"], flush=True)
         return 1
@@ -425,20 +500,26 @@ def main(argv=None):
             except Exception as e:  # noqa: BLE001 — a violent scene then keeps what it has
                 print("NOTE no very violent scene is made again: %s" % str(e)[:200], flush=True)
 
+    return finish(a.out, spec, split, lambda: model.device, listen, parts, sounds)
+
+
+def finish(out, spec, split, device, listen=None, parts=None, sounds=None):
+    """Do the job and write the answer. With no `split` there is room tone only. `device` may be
+    asked for afterwards: a model can move to the processor on the way."""
     try:
         gaps, scenes, beds = run(spec, split, lambda n, total: print(
             "PROGRESS %d/%d" % (n, total), flush=True), listen, parts, sounds)
     except Exception as e:  # noqa: BLE001 — a fill that fails costs the edition nothing
         print("ERR the fill failed: %s" % str(e)[:300], flush=True)
         return 1
-    part = a.out + ".part"
+    part = out + ".part"
     with open(part, "w") as f:
-        json.dump({"schema": SCHEMA, "model": os.path.basename(os.path.normpath(spec["model"])),
-                   "device": model.device, "rate": int(spec["rate"]),
+        json.dump({"schema": SCHEMA, "model": os.path.basename(os.path.normpath(spec.get("model") or "")),
+                   "device": device() if callable(device) else device, "rate": int(spec["rate"]),
                    "channels": list(spec["channels"]), "fills": spec["fills"], "gaps": gaps,
                    "scenes": scenes, "beds": beds}, f)
-    os.replace(part, a.out)
-    print("FILLS %s" % a.out, flush=True)
+    os.replace(part, out)
+    print("FILLS %s" % out, flush=True)
     return 0
 
 

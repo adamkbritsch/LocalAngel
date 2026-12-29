@@ -873,8 +873,11 @@ class SummarySwitchTests(unittest.TestCase):
         with mock.patch.object(pass2.soundfill, "model_ready", return_value=(True, "")):
             self.assertIsNone(pass2.filling(False))
             self.assertEqual(pass2.filling(True), pass2.soundfill.identity())
+        # Without the model a mute has room tone (soundfill.make), and the edition is another one
+        # than the model's: it is made again once the model is here.
         with mock.patch.object(pass2.soundfill, "model_ready", return_value=(False, "absent")):
-            self.assertIsNone(pass2.filling(True))
+            self.assertIn("room tone", pass2.filling(True))
+            self.assertNotEqual(pass2.filling(True), pass2.soundfill.identity())
 
     def test_an_edition_made_with_fills_is_not_the_one_made_without(self):
         """And an edition made before there were fills, or with them off, keeps the very

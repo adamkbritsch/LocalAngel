@@ -205,7 +205,7 @@ class ProbeTests(unittest.TestCase):
 
 class FillModelTests(unittest.TestCase):
     """The model that takes the voices out for a fill is out of git too. Without it a muted
-    word is plain silence, as it always was: a warning, and only while the fill is on."""
+    word has plain room tone and no better: a warning, and only while the fill is on."""
 
     def setUp(self):
         import shutil
@@ -216,7 +216,7 @@ class FillModelTests(unittest.TestCase):
     def test_a_machine_without_the_model_is_warned_and_told_how_to_fetch_it(self):
         row = preflight.check_sound_fill(on=True, model_dir=os.path.join(self.tmp, "absent"))[0]
         self.assertEqual((row["id"], row["ok"], row["severity"]), ("render:sound_fill", False, "warn"))
-        self.assertIn("plain silence", row["detail"])
+        self.assertIn("room tone", row["detail"])
         self.assertIn("fetch_separator.py", row["fix"])
         self.assertEqual(preflight.summarize([row]), (True, 0, 1), "a warning, never a failed setup")
 

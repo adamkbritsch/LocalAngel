@@ -486,9 +486,8 @@ def check_sound_fill(on=None, model_dir=None, worker_ok=None):
     """Can a muted word be filled on THIS machine: is the separation model here (its weights
     are out of git like the describing model's), and can the worker load it?
 
-    A WARNING, never a failure: without it a muted word is plain silence, as in every
-    edition before 2026-12-28, and the film is as filtered as ever. And only a question
-    while the fill is switched on."""
+    A WARNING, never a failure: without it a muted word has plain room tone (soundfill.make),
+    and the film is as filtered as ever. And only a question while the fill is switched on."""
     import settings
     import soundfill
     cid = "render:sound_fill"
@@ -498,12 +497,12 @@ def check_sound_fill(on=None, model_dir=None, worker_ok=None):
         return [_check(cid, True, "the fill is switched off in Settings", "", severity="warn")]
     ok, why = soundfill.model_ready(model_dir) if model_dir else soundfill.model_ready()
     if not ok:
-        return [_check(cid, False, "muted words will be plain silence: %s" % why,
+        return [_check(cid, False, "muted words will have plain room tone and no better: %s" % why,
                        soundfill.FETCH_HINT, severity="warn")]
     ok, why = (worker_ok or _fill_worker_ok)()
     if not ok:
-        return [_check(cid, False, "muted words will be plain silence: the worker cannot load "
-                       "the separation model (%s)" % why,
+        return [_check(cid, False, "muted words will have plain room tone and no better: the worker "
+                       "cannot load the separation model (%s)" % why,
                        "uv pip install --python %s -r ~/discretion/worker/requirements.txt"
                        % WORKER_PY, severity="warn")]
     rows = [_check(cid, True, "filled by %s" % (soundfill.identity(model_dir) if model_dir

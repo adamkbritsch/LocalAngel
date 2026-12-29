@@ -132,7 +132,7 @@ class CommandTests(unittest.TestCase):
         was decoded through the mutes."""
         spec = soundfill.worker_spec("/w/audio.gated.f32", ["FL", "FR"], [(10, 20), (5, 5)],
                                      [(100, 200)], "/w/fill/fills.f32", "/m", 7)
-        self.assertEqual(sorted(spec), ["channels", "fills", "gaps", "model", "muted", "pcm",
+        self.assertEqual(sorted(spec), ["channels", "cover", "fills", "gaps", "model", "muted", "pcm",
                                         "rate", "seed", "slack"])
         self.assertEqual(spec["gaps"], [[10, 20]])
         self.assertEqual(spec["slack"], soundfill.SLACK)
@@ -411,6 +411,11 @@ class RealFfmpeg(unittest.TestCase):
         self.addCleanup(setattr, soundfill.card, "take", self._take)
         soundfill.card.take = lambda *a, **k: (soundfill.card.Hold(), "")
 
+    def refused_twice(self):
+        """What the gate refuses is made softer once (test_covered); here that is refused too."""
+        self.addCleanup(setattr, soundfill, "soften", soundfill.soften)
+        soundfill.soften = lambda pcm, rec, indexes: list(indexes)
+
     def track(self, words=None, full=None, stream=None, src=None, prove=muteqc.fill_proof, **kw):
         return soundfill.track(src or self.src, 0, stream or self.stream,
                                self.WORDS if words is None else words,
@@ -539,6 +544,7 @@ class RealFfmpeg(unittest.TestCase):
         self.assertIn("not the fill", rep["error"])
 
     def test_a_fill_the_codec_cannot_hold_goes_back_to_silence_and_the_rest_keep_theirs(self):
+        self.refused_twice()
         """NEVER A GATE: what cannot be proven is found on the encoded track, before the
         picture is made, and costs one gap its fill. The finished film is not what fails."""
         worker.run_fill = fake_fill_worker(bright=(1,))
@@ -565,6 +571,7 @@ class RealFfmpeg(unittest.TestCase):
         self.assertEqual(rep["fills"]["bad_indexes"], [1])
 
     def test_when_nothing_can_be_proven_there_is_no_track(self):
+        self.refused_twice()
         worker.run_fill = fake_fill_worker(bright=(0, 1, 2))
         rec, why = self.track()
         self.assertIsNone(rec)
@@ -651,14 +658,14 @@ class RealFfmpeg(unittest.TestCase):
         self.assertIsNone(rec)
         self.assertIn("no gap could be filled", why)
         worker.run_fill = fake_fill_worker()
-        for stream, word in ((dict(self.stream, sample_rate="44100"), "44100 Hz"),
+        for stream, word in ((dict(self.stream, sample_rate="?"), "sample rate is not known"),
                              ({"sample_rate": "48000"}, "cannot be named")):
             rec, why = self.track(stream=stream)
             self.assertIsNone(rec)
             self.assertIn(word, why)
-        rec, why = self.track(words=[])
+        rec, why = self.track(words=[], full=[])
         self.assertEqual((rec, why), (None, "no muted word to fill"))
-        soundfill.model_ready = lambda model_dir=None: (False, "the separation model is not in /x")
+        worker.run_fill = fake_fill_worker(fail="the separation model is not in /x")
         rec, why = self.track()
         self.assertEqual((rec, why), (None, "the separation model is not in /x"))
         rec, why = self.track(src=os.path.join(self.d, "absent.mkv"))
@@ -674,7 +681,8 @@ class RealFfmpeg(unittest.TestCase):
         self.assertEqual(soundfill.summary(rec)[:2], (3, 3))
         ok, rep = muteqc.check(self.out, self.WORDS, self.FULL, [], ffmpeg=self.ff, fills=rec)
         self.assertTrue(ok, rep)
-        self.assertEqual((rep["fills"]["gaps"], rep["fills"]["lags"]), (3, [256]))
+        self.assertEqual((rep["fills"]["gaps"], rep["fills"]["lags"]), (3 + 2, [256]))   # and the scene's room
+        self.assertEqual(soundfill.mute_summary(rec)["silent"], 0)
 
 
 class ModelTests(unittest.TestCase):

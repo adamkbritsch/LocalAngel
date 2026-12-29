@@ -146,27 +146,29 @@ def sound_off(sm):
     return sorted(full, key=lambda m: int(m["start_frame"]))
 
 
-# A scrap of a scene between two that stay silent is no scene: it is left to them.
+# A scrap of a scene between two others is no scene: nothing can be listened to in it.
 SHORTEST_SCENE_S = 1.0
 
 
 def remade_scenes(sm, rate):
     """PURE. [(start_s, end_s, kind)]: the parts of this film's scenes that are given a sound
     of their own (dialogue.remade says which scenes and what). Muted scenes, and the very
-    violent ones that play. Each moment of the film is in one at most, and in the strictest:
-    a scene that stays silent has it first (nothing says which of the two a sound belongs to),
-    then a sex scene ("sex+violent" where it is a very violent one as well), then a very
-    violent scene that is muted, then one that plays."""
+    violent ones that play. Each moment of the film is in one at most, and in the strictest: a
+    sex scene ("sex+violent" where another lies over it), then any OTHER scene that is muted (a
+    drug scene nobody speaks in: its people go, and what is violent, and its room stays; user,
+    2026-12-28: "I want every mute covered with an audio thing"), then a very violent scene that
+    is muted, then one that plays. Under SHORTEST_SCENE_S it is left to room tone (soundfill)."""
     rating = (sm.get("vidangel") or {}).get("rating")
     off = [(m, dialogue.remade(m, rating)) for m in sound_off(sm)]
     played = mute_spans([m for m in approved_visual(sm) if m.get("decision") == dialogue.SOUND_ON
                          and dialogue.remade(m, rating) == "violent"], rate)
     muted = mute_spans([m for m, kind in off if kind == "violent"], rate)
-    taken, out = mute_spans([m for m, kind in off if kind is None], rate), []
+    other = mute_spans([m for m, kind in off if kind is None], rate)
+    taken, out = [], []
     for kind, spans in (("sex", mute_spans([m for m, k in off if k == "sex"], rate)),
-                        ("violent", muted), ("violent", played)):
+                        ("other", other), ("violent", muted), ("violent", played)):
         for a, b in soundfill.silent_spans(spans, [(p, q, "") for p, q in taken]):
-            both = kind == "sex" and any(p < b and a < q for p, q in muted + played)
+            both = kind == "sex" and any(p < b and a < q for p, q in other + muted + played)
             if b - a >= SHORTEST_SCENE_S:
                 out.append((a, b, "sex+violent" if both else kind))
         taken = taken + spans
@@ -1975,12 +1977,14 @@ def describing(summaries=True, model_dir=None):
 
 def filling(sound_fill=True, model_dir=None):
     """What an edition's muted words are filled by: soundfill.identity() (the model and the
-    fill's revision) while the fill is switched on AND its model is on this machine, else
-    None. One of the things an edition depends on (render_digest)."""
+    fill's revision) while the fill is switched on, room tone alone without its model, and None
+    switched off. One of the things an edition depends on (render_digest)."""
     if not sound_fill:
         return None
     ready = soundfill.model_ready(model_dir) if model_dir else soundfill.model_ready()
-    return (soundfill.identity(model_dir) if model_dir else soundfill.identity()) if ready[0] else None
+    if not ready[0]:
+        return "room tone/r%d" % soundfill.FILL_REV
+    return soundfill.identity(model_dir) if model_dir else soundfill.identity()
 
 
 def render_digest(sm, described=None, filled=None, voiced=None):
