@@ -45,8 +45,9 @@ def _lines(cues, words, spans):
         except (KeyError, TypeError, ValueError):
             continue
         text = " ".join(" ".join(spoken.said(c.get("text"))).split())
-        if b > a and text:
-            out.append((a, b, text))
+        if b > a and text:                      # a dash by itself is a new speaker too, and `said` drops it
+            alone = text[0] != "-" and re.match(r"\s*(<[^>]*>\s*)*[-\u2013]\s*\w", str(c.get("text")))
+            out.append((a, b, "- " + text if alone else text))
     return sorted(out)
 
 
@@ -72,6 +73,15 @@ def _heard(words, a, b, never):
     return out
 
 
+def _taken_up(last, text):
+    """PURE. Does who broke off in `last` go on in `text`: "...and", or the last words said once more
+    ("I can't..." and "I can't stop")? One word again is as likely an answer ("Can't what?")."""
+    if not re.search(r"(\.\.\.|\u2026|--|\u2014)$", last):
+        return False
+    a, b = [re.findall(r"[\w']+", t.lower()) for t in (last, text)]
+    return bool(re.match(r"\.\.\.|\u2026", text)) or any(a[-n:] == b[:n] for n in range(2, min(len(a), len(b)) + 1))
+
+
 def _turns(said):
     """PURE. [[text, [a, b]]]: the captions `said` [(a, b, text)] in a row, a new one wherever
     somebody else may begin to speak: a caption is one person's, or two people's with a dash each
@@ -79,15 +89,14 @@ def _turns(said):
     out = []
     for a, b, text in said:
         two = text.lstrip()[:1] == "-"
-        for n, part in enumerate(re.split(r"(?:^|\s)-\s*(?=\S)", text) if two else [text]):
-            part = " ".join(part.split())
-            if not part:
-                continue
-            if out and not two and re.search(r"[\w,;:]$", out[-1][0]):
+        parts = [" ".join(p.split()) for p in (re.split(r"(?:^|\s)-\s*(?=\S)", text) if two else [text])]
+        parts = [p for p in parts if p]
+        for part in parts:
+            if out and not two and (re.search(r"[\w,;:]$", out[-1][0]) or _taken_up(out[-1][0], part)):
                 last = out[-1]
                 out[-1] = [last[0] + " " + part, [last[1][0], b] if last[1] else None]
             else:
-                out.append([part, None if two else [round(a, 3), round(b, 3)]])
+                out.append([part, None if len(parts) > 1 else [round(a, 3), round(b, 3)]])
     return out
 
 

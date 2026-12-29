@@ -90,6 +90,20 @@ class SentenceTests(unittest.TestCase):
         self.assertEqual(s["line"], "What did he say?\nFudge you.")
         self.assertEqual(s["turns"], [None, None])          # nobody knows when the second begins
 
+    def test_who_breaks_off_and_takes_it_up_again_is_one_person(self):
+        """Then what is heard after the mute tells whose word it is (Drive, 1:03:53). All four places like
+        it in the subtitles of two films are one person's."""
+        def line(first, then):
+            return self.made([mute(12, 12.5, "Fudge", (11, 13, first))], cues=[cue(13.1, 15, then)])[0]
+        s = line("Fudge, we can't...", "We can't leave the boat here.")
+        self.assertEqual((s["line"], s["turns"]), ("Fudge, we can't... We can't leave the boat here.", [[11.0, 15.0]]))
+        self.assertEqual(line("Fudge, and then--", "...then it sank.")["line"], "Fudge, and then-- ...then it sank.")
+        for first, then in (("Fudge, we can't...", "Can't what?"),           # one word again is an answer
+                            ("Fudge, we can't.", "We can't leave the boat here."),
+                            ("Fudge, we can't...", "- We can't leave the boat here."),
+                            ("Fudge, we can't...", "Leave the boat here.")):
+            self.assertEqual(line(first, then)["turns"], [[11.0, 13.0], [13.1, 15.0]], then)
+
     def test_and_when_each_has_the_word_is_told(self):
         s, = self.made([mute(12, 12.5, "fudge", (11, 13, "Oh, fudge."))],
                        cues=[cue(9.5, 10.2, "I say"), cue(10.3, 10.9, "it's a"), cue(13.2, 15, "No.")])

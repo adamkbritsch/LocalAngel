@@ -462,7 +462,7 @@ class EnsureTests(unittest.TestCase):
     def ensure(self, rows=None, spans=((5.0, 6.0),), **k):
         return voices.ensure(self.rows if rows is None else rows, QUIET, RATE, "film.mkv", 0,
                              self.STREAM,
-                             list(spans), [], [], None, self.d, **k)
+                             list(spans), [], k.pop("film", []), None, self.d, **k)
 
     def test_what_the_voiceprint_listens_to_is_kept_nowhere(self):
         more = [{"id": "m0001", "kind": voices.LONG, "captions": [], "start_frame": 240, "end_frame": 288,
@@ -556,6 +556,8 @@ class EnsureTests(unittest.TestCase):
         self.ensure(spans=((5.0, 6.0), (60.0, 60.4), (90.0, 91.0)))
         self.assertEqual(self.began[-1], [])
 
+    learned = {}
+
     def words(self, sentence=SENTENCE, **k):
         """ensure for a film with nothing to say but a sentence's words."""
         real = self.work.side_effect
@@ -571,6 +573,7 @@ class EnsureTests(unittest.TestCase):
             with open(self.asked[-1]["sound"], "ab") as f:
                 for i, l in enumerate(spoken_words(new)["lines"]):
                     self.made[0] += 1
+                    l["info"].update(self.learned)
                     doc["lines"].append(dict(l, offset=24000 * (len(had) + i)))
                     f.write(np.full(24000, self.made[0], dtype="<f4").tobytes())
             with open(out, "w") as f:
@@ -660,6 +663,30 @@ class EnsureTests(unittest.TestCase):
         self.assertEqual(rec["lines"][1]["why"], first["lines"][1]["why"])
         self.ensure(spans=((5.0, 6.5),))                            # another question
         self.assertNotIn("Is it?", self.began[-1])
+
+    def test_a_word_refused_before_the_pieces_had_their_times_is_asked_again(self):
+        """Nobody can tell from that answer whether a swear word was heard or only thought of."""
+        us = voices.word_lines([SENTENCE])
+
+        def asked_again(**info):
+            old = {"identity": "i", "lines": [dict(u, ok=False, why=voices.LEARNED_FROM_A_SWEAR_WORD, failed=info) for u in us]}
+            return not voices.standing(us, old, "i", False)
+        self.assertTrue(asked_again(learned=["Pull the fucking rope."]))
+        self.assertFalse(asked_again(learned=["Pull the fucking rope."], learned_at=[[10, 11.9]]))
+
+    def test_the_words_of_the_film_say_which_swear_word_was_only_thought_of(self):
+        """And an answer judged before they were asked is looked at again, its good takes as they are."""
+        film = [{"text": "fucking", "start_cs": 1210.0, "end_cs": 1240.0, "placed": True}]
+        k = {"film": film, "level": "PG"}
+        self.learned = {"learned": ["Pull the fucking rope."]}
+        with mock.patch.object(voices, "SETTLED", 1):
+            self.assertEqual([l["ok"] for l in self.words(**k)[0]["lines"]], [False, False])
+        self.learned["learned_at"] = [[10, 11.9]]
+        rec, info = self.words(**k)
+        self.assertEqual(([l["ok"] for l in rec["lines"]], info["kept"]), ([True, True], False))
+        with mock.patch.object(voices, "SETTLED", 3):
+            again, info = self.words(**k)
+        self.assertEqual((len(self.asked), info["kept"], self._sounds(again)), (2, False, self._sounds(rec)))
 
     def test_the_times_of_a_kept_take_are_kept(self):
         first = self.ensure()[0]
@@ -865,6 +892,29 @@ class WordRowTests(unittest.TestCase):
         got["lines"][0]["info"]["learned"] = ["Look at that.", "Oh, shit, man!"]
         self.assertEqual([(l["ok"], l["why"]) for l in self.settled(got)],
                          [(False, voices.LEARNED_FROM_A_SWEAR_WORD), (True, "")])
+
+    def test_a_swear_word_a_listener_only_thought_of_is_none(self):
+        """What is heard beside a mute ends in the middle of a sentence, and whisper ends it: "Pull the"
+        came back with the word that is muted there (Drive, 1:14:38). One word of the film whose edges
+        are measured and which the mute holds explains one, in a piece that reaches up to it."""
+        def ok(learned, at, *film):
+            got = spoken_words()
+            got["lines"][0]["info"].update(learned=learned, learned_at=at)
+            words = [{"text": t, "start_cs": a * 100.0, "end_cs": b * 100.0, "placed": placed} for t, a, b, placed in film]
+            hidden = voices.hidden(words, [[12, 12.5], [20, 21]], lexicon.Lexicon())
+            return voices.settle(voices.word_lines([SENTENCE]), got, 48000, lexicon.Lexicon(), "PG", hidden)[0]["ok"]
+        pull, at, there = ["Pull the fucking rope.", "Rope."], [[10, 11.9], [12.6, 14]], ("fuckin'", 12.1, 12.4, True)
+        self.assertTrue(ok(pull, at, there))
+        self.assertTrue(ok(["Pull the", "Fucking rope."], at, there))
+        self.assertFalse(ok(pull, at))                                          # nobody knows of one
+        self.assertFalse(ok(pull, at, ("fucking", 12.1, 12.4, False)))          # by whisper's own time
+        self.assertFalse(ok(pull, at, ("fucking", 12.1, 12.7, True)))           # some of it is heard
+        self.assertFalse(ok(pull, at, ("shit", 12.1, 12.4, True)))              # another word
+        self.assertFalse(ok(pull, at, ("fucking", 20.2, 20.6, True)))           # another mute
+        self.assertFalse(ok(pull, [[9, 11.4], [12.6, 14]], there))              # it ended long before the mute
+        self.assertFalse(ok(["Fuck, pull the fucking rope.", "Rope."], at, there))   # one explains one
+        self.assertFalse(ok(["Pull the fucking", "Fucking rope."], at, there))
+        self.assertFalse(ok(pull, None, there))                                 # a worker that did not say where
 
     def test_the_lines_of_long_mutes_are_counted_by_themselves(self):
         us = [dict(u, kind=voices.LONG, captions=[]) for u in said([row(1, 0, 48, "Good."), row(2, 96, 144, "Bad.")])]

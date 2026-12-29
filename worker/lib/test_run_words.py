@@ -218,6 +218,9 @@ class WordsTests(unittest.TestCase):
         (voices.settle)."""
         got, = self.run_it()
         self.assertEqual((got["ok"], got["info"]["learned"]), (True, ["put out the", "cigarette im eating"]))
+        (a, b), (c, d) = got["info"]["learned_at"]              # and when each was said, by the film
+        lo, hi = got["lo"] / float(rv.RATE), got["hi"] / float(rv.RATE)
+        self.assertTrue(a < b <= lo and lo - b < .5 and hi <= c < d and c - hi < .5, got["info"]["learned_at"])
 
     def test_a_refused_word_is_made_with_other_seeds(self):
         """The same ones give the same take (engine/voices.py's `refused`)."""
@@ -253,6 +256,14 @@ class WordsTests(unittest.TestCase):
         self.asked[0]["heard"] = [["Foot", 10.0, 10.5], ["out", 10.5, 11.0], ["the", 11.0, 11.5]]
         self.run_it()
         self.assertEqual(self.kit.filled[0][2], LINE)
+
+    def test_an_oh_beside_the_mute_is_told_to_the_model(self):
+        """The line of the subtitle has none (gapword.calls)."""
+        real = self.kit.hear
+        self.kit.hear = lambda sounds: [{"put out the": "put out the oh"}.get(t, t) for t in real(sounds)]
+        self.asked[0]["heard"] = self.HEARD[:3] + [["Oh,", 11.3, 11.48]] + self.HEARD[3:]
+        self.run_it()
+        self.assertEqual(self.kit.filled[0][2], LINE.replace("flipping", "oh flipping"))
 
     def test_more_than_can_be_said_in_a_mute_is_beside_it(self):
         """Somebody talks there and the listener makes nothing of it (Pulp Fiction, 0:08:44)."""

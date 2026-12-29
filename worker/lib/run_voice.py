@@ -656,7 +656,7 @@ def _ready(batch, film, kit):
         for p, q in b["gaps"]:                  # what a lift smears into the silence is not the film's
             x[p:q] = 0
         b["x"], b["at"], b["heard"], b["fill"] = x, {}, [""] * (len(b["gaps"]) + 1), list(b["gaps"])
-        b["others"], b["learned"] = [("", "")] * len(b["gaps"]), []
+        b["others"], b["learned"], b["learned_at"] = [("", "")] * len(b["gaps"]), [], []
         ends = [0] + [t for gap in b["gaps"] for t in gap] + [len(x)]
         for n in range(len(b["gaps"]) + 1):
             p, q = ends[2 * n], ends[2 * n + 1]
@@ -671,6 +671,7 @@ def _ready(batch, film, kit):
         # but where a subtitle is up somebody talks, and where the first pass heard a word. Of a
         # third of a second a listener hears nothing: then it is what the first pass heard there.
         b["learned"].append(text)
+        b["learned_at"].append([round((int(b["s"]["a"] * FILM_RATE) + t) / float(FILM_RATE), 3) for t in b["at"][n]])
         first = _first_pass(b, n)
         if len(spelling.words(first)) > len(spelling.words(text)):
             text = first
@@ -685,6 +686,7 @@ def _ready(batch, film, kit):
             b["all"] = NOBODY_NEAR
             continue
         b["said"], own = gapword.lay(b["s"].get("line"), words, b["heard"])
+        b["said"] = gapword.calls(b["said"], b["heard"], [_first_pass(b, n) for n in range(len(b["heard"]))])
         if any(len("".join(spelling.words(w))) > RUSHED * (q - p) / FILM_RATE
                for w, (p, q) in zip(words, b["gaps"])):
             b["all"] = NO_ROOM                  # and the sentence round it could not be said either
@@ -820,6 +822,7 @@ def _hear(b, seed, turn, cuts, text, good, again):
         why, there = gapword.wrong(b["said"], 2 * i + 1, text, b["others"][i])
         info = {"heard": there, "said": b["said"][2 * i + 1], "sentence": text,
                 "seed": seed, "round": turn, "sample": [b["s"]["a"], b["s"]["b"]], "learned": b["learned"],
+                "learned_at": b["learned_at"],
                 "around": [2 * (lo + min(p for p, _q in ends)), 2 * (lo + max(q for _p, q in ends))]}
         if why or edges(y, RATE) is None:
             if edges(y, RATE) is not None:

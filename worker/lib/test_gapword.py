@@ -127,6 +127,34 @@ class SwallowedTests(unittest.TestCase):
         self.assertEqual(self.said("Well... heck, no.", ["heck,"], ["Well", "no"]), ["Well...", "heck,", "no."])
 
 
+class CallTests(unittest.TestCase):
+    """Subtitles leave out an "Oh," or a "Hey,". The film still says it beside the mute, so a take that was
+    right had a word too many (Pulp Fiction, 1:14:28: six of six)."""
+
+    def told(self, said, before, after=("", "")):
+        """`before` and `after` the mute: (what the worker hears, what the first pass heard)."""
+        return gapword.calls(said, [before[0], after[0]], [before[1], after[1]])
+
+    def test_a_call_that_both_heard_right_beside_the_mute_is_the_films(self):
+        said = ["He left.", "Shoot,", "Scotty, that is bad."]
+        self.assertEqual(self.told(said, ("He left. Oh,", "left. Oh,")), ["He left. Oh,", "Shoot,", "Scotty, that is bad."])
+        self.assertEqual(self.told(said, ("He left.", "left."), ("Hey, Scotty", "Hey, Scotty")),
+                         ["He left.", "Shoot,", "Hey, Scotty, that is bad."])
+        self.assertEqual(self.told(["", "Shoot!", ""], ("Oh!", "Oh")), ["Oh!", "Shoot!", ""])
+        self.assertEqual(self.told(["Oh, he left us there.", "Shoot,", "Scotty."], ("Oh, he left us there. Oh,", "there. Oh,")),
+                         ["Oh, he left us there. Oh,", "Shoot,", "Scotty."])      # the line's own is another one
+
+    def test_no_other_word_is(self):
+        said = ["He left.", "Shoot,", "Scotty, that is bad."]
+        for before in (("He left. Oh,", "left."), ("He left.", "left. Oh,"),       # one of them only
+                       ("He left us", "left us"), ("Oh, he left", "Oh, he left"), ("", "")):
+            self.assertEqual(self.told(said, before), said, before)
+        for there in (["He left, oh,", "shoot,", "Scotty."], ["He left.", "Oh, shoot,", "Scotty."]):
+            self.assertEqual(self.told(there, ("He left. Oh,", "left. Oh,")), there)      # it has it already
+        there = ["He left.", "Shoot,", "Scott. Hey, come here."]                          # and here, further on
+        self.assertEqual(self.told(there, ("", ""), ("Hey, come here.", "Hey, come here.")), there)
+
+
 class HeardTests(unittest.TestCase):
     """Accept a take only if exactly the words are heard."""
 

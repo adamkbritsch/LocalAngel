@@ -1314,6 +1314,8 @@ swear word was: no mute is to be left empty, whether the picture shows or not.
   A word is said only where some of its own line is heard: one of its words, or `OWN_S` of voice in the
   line's own time outside the mutes (a listener leaves out what is murmured). Else it would come in the
   voice of whoever answers (`WHOSE`). What a mute swallowed of the NEXT line is not said in it.
+  Who breaks off and takes the last words up again ("I can't..." "I can't stop") is one person
+  (`cleanword._taken_up`): 4 places in two films' 3,039 captions, all four so.
 - **A mute up to `LONG_MUTE_S`** (VidAngel's slots): over `LONG_S` the word is said at the pace of talk in a
   part of it, right beside its speaker's own voice, and the rest stays quiet. With no line for it nobody
   knows where in it the word was (`TOO_LONG`), and it is left to the film's background.
@@ -1344,7 +1346,7 @@ swear word was: no mute is to be left empty, whether the picture shows or not.
   (`pass2.mutes_are_said`). The lines behind a silent black screen are said all the same.
 - **Each row also keeps** `times` (of its words, wordplace.py), `shots`, `sha256` and `who` (a voice's number,
   only where the prints are sure): docs/NEW-AUDIO.md. None of them can fail a word.
-- **MEASURED 2026-12-29 on the Ally, 16 kHz sound:** Drive at G 40 of 49 words in under three minutes with
+- **MEASURED 2026-12-29 on the Ally, 16 kHz sound:** Drive at G 41 of 49 words in under three minutes with
   loading; Pulp Fiction at PG 312 of 378 in 19 minutes (3 s a word; 279 before `"heard"` was handed over). Most
   of what is left is a line wholly inside its mute, so nobody can tell whose it is. A few words come out
   unlike their speaker (one of Drive's 40 is as near to strangers): likeness ranks, and refuses nothing yet.
@@ -1358,6 +1360,8 @@ swear word was: no mute is to be left empty, whether the picture shows or not.
   Beside a mute the LINE is believed and not the listener, who makes up the other half of a cut word
   ("Granted" for "grand"); the model, told a wrong word or not told a missing one, says that. But nobody
   says more than `RUSHED` letters a second: what does not fit is beside the mute, unheard (`gapword.around`).
+  An "Oh," or "Hey," that the worker AND the first pass hear right beside the mute is the film's, though the
+  subtitle has none (`gapword.calls`): without it a take that was right had a word too many.
 - **Proven like a line**: whisper hears the whole sentence with the word in its place, and in the mute there
   must be exactly what was to be said. Refused for a word beside it, the mute is heard ALONE and has to be
   right by itself (`gapword.alone`): subtitles leave out what the film says next to it. Exactly the next
@@ -1378,7 +1382,11 @@ swear word was: no mute is to be left empty, whether the picture shows or not.
   to HOW words are said needs a new `VOICE_REV`, or the old refusals stand too.
 - **Nothing is learned from a swear word nobody muted either** (2026-12-29): the worker tells what it heard in
   the sound each voice came from (`"learned"`), and `voices.settle` refuses the take where the level mutes a word
-  of it. MEASURED on Pulp Fiction at PG: 6 of 312 words, some of them only a listener's guess into a silence.
+  of it. MEASURED on Pulp Fiction at PG: 6 of 312 words. What stops at a mute stops in mid-sentence, though, and
+  whisper ends it with the word that is muted there: one word of the film whose edges are measured and which
+  that mute holds explains ONE (`voices.hidden`, the last listen's rule, piece by piece). Another word, or one
+  with whisper's own time only, explains nothing. `SETTLED` is bumped when answers are judged differently: good
+  takes stay as they are.
 - A mute no word can be made for keeps the film's background (soundfill), with the reason in the report:
   nobody heard near it, too short, or no take that says it.
 

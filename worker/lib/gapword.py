@@ -71,6 +71,27 @@ def parts(line, words, heard):
     return lay(line, words, heard)[0]
 
 
+# What subtitles leave out and somebody says all the same.
+CALLS = frozenset(("ah", "hey", "oh", "okay", "well", "wow", "yeah"))
+
+
+def calls(said, heard, first):
+    """PURE. `said` of lay() with the "Oh," or "Hey," the film says right beside a mute, where the line has
+    none: the last (or first) word there that both the worker (`heard`) and the first pass (`first`) hear."""
+    out = list(said)
+    for k in range(len(heard)):
+        mine, theirs = _tokens(heard[k]), spelling.words(first[k])
+        for i, at in ((2 * k + 1, -1), (2 * k - 1, 0)):         # the mute after this piece, and before it
+            if not 0 < i < len(said) or not mine or not theirs:
+                continue
+            word, near = spelling.words(mine[at]), spelling.words(said[2 * k])
+            if len(word) != 1 or word[0] not in CALLS or word[0] != theirs[at] \
+                    or word[0] in spelling.words(said[i]) + (near[-3:] if at else near[:3]):
+                continue
+            out[2 * k] = " ".join(p for p in ((out[2 * k], mine[at]) if at else (mine[at], out[2 * k])) if p)
+    return out
+
+
 def _reach(line, heard):
     """PURE. (of `line`, of `heard`): how many of the line's words, from the first on, the last words
     heard before a mute are. What sounds like them is them ("laughter" is "laugh at her"); else a

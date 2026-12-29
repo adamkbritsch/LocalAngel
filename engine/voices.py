@@ -64,6 +64,8 @@ import worker
 # Bumped when the same lines would be said differently: a kept answer of another revision is not
 # used.
 VOICE_REV = 3
+# Bumped when an answer is judged differently: the takes that passed stay, the others are looked at again.
+SETTLED = 2
 
 MODEL_DIR = os.path.expanduser("~/discretion/worker/voice")
 FETCH_HINT = "cd ~/discretion/worker/lib && ../.venv/bin/python fetch_voice.py"
@@ -90,6 +92,8 @@ JOINED_CHARS = 160
 BETWEEN_S = 0.08
 # A sample keeps this far from a muted word: a mute ends a little before a word's last sound can.
 KEEP_OFF_S = 0.25
+# A piece of the film that ends (or begins) this close to a mute stops there in mid-sentence.
+TOUCHES_S = 0.5
 
 # What the voice model wants free on the graphics card.
 CARD_MIB = 5000
@@ -350,21 +354,46 @@ def _slip(text, heard, lx):
                if w and w not in mine)
 
 
-def _sworn(info, lx, level):
+def hidden(words, never, lx):
+    """PURE. [(what word it is, the seconds its mute begins and ends)]: each listed word of the film whose
+    edges are measured in the sound (`placed`, wordplace.py) and lie inside the muted seconds `never`."""
+    mutes = []
+    for a, b in sorted(never or []):
+        if mutes and a <= mutes[-1][1]:
+            mutes[-1][1] = max(b, mutes[-1][1])
+        else:
+            mutes.append([a, b])
+    return [(lx.match(w["text"])[2], a, b) for w in words or [] if w.get("placed") and lx.match(w.get("text"))
+            for a, b in mutes if a <= w["start_cs"] / 100.0 and w["end_cs"] / 100.0 <= b]
+
+
+def _sworn(info, lx, level, film=()):
     """PURE. Does the worker hear a word this level mutes in the sound a voice was learned from: a line's
     sample, or the sentence round a word's mute? A mute there would have been silence, so nobody
-    knows of it: the subtitles, VidAngel and the first pass may all miss one (Pulp Fiction, 2:18:44)."""
+    knows of it: the subtitles, VidAngel and the first pass may all miss one (Pulp Fiction, 2:18:44).
+    But what stops at a mute stops in mid-sentence, and a listener ends it with the word that is muted
+    there. So one of `film` (hidden) explains ONE such word, heard in a piece that reaches up to its
+    mute: the last listen's rule (lastlisten.judge), measured on 58 words."""
     if lx is None:
         return False
-    heard = [{"text": w} for t in info.get("learned") or [] for w in str(t).split()]
-    return any(not (len(r) > 4 and r[4]) for r in lx.flagged(heard, level or "PG"))
+    left, at = list(film), info.get("learned_at") or []
+    for n, text in enumerate(info.get("learned") or []):
+        for r in lx.flagged([{"text": w} for w in str(text).split()], level or "PG"):
+            if len(r) > 4 and r[4]:
+                continue
+            mine = [f for f in left if n < len(at) and f[0] == lx.match(r[1]["text"])[2]
+                    and min(abs(f[1] - at[n][1]), abs(at[n][0] - f[2])) <= TOUCHES_S]
+            if not mine:
+                return True
+            left.remove(mine[0])
+    return False
 
 
-def settle(lines, answer, size, lx=None, level=None):
+def settle(lines, answer, size, lx=None, level=None, film=()):
     """PURE. The rows of voices.json: each line with what the worker made of it. `size` is how
     many samples voices.f32 holds. A line is spoken only when it is all there and inside its room,
     and when nothing in it was heard as a word of the list `lx` that is not in its text, nor a word that
-    `level` mutes in what its voice was learned from.
+    `level` mutes in what its voice was learned from (_sworn, which asks `film`).
     A caption is heard whole or read whole: where one of its lines cannot be said, the others that
     share it are not said either."""
     got = dict((g.get("id"), g) for g in (answer or {}).get("lines") or [] if isinstance(g, dict))
@@ -390,7 +419,7 @@ def settle(lines, answer, size, lx=None, level=None):
             ok, why = False, "its sound is not all there"
         if ok and _slip(info.get("said") or u["text"], info.get("heard"), lx):
             ok, why = False, "it could be heard as a word this edition mutes"
-        if ok and _sworn(info, lx, level):
+        if ok and _sworn(info, lx, level, film):
             ok, why = False, LEARNED_FROM_A_SWEAR_WORD
         if not ok:
             lo, hi, at, why = u["lo"], u["hi"], None, why or NOTHING
@@ -439,7 +468,10 @@ def standing(lines, old, ident, same, dropped=()):
     if (old or {}).get("identity") == ident:
         had = dict((_known_by(r), r) for r in old.get("lines") or [] if not r.get("ok"))
         for u in lines:
-            why = (had.get(_known_by(u)) or {}).get("why")
+            r = had.get(_known_by(u)) or {}
+            why, info = r.get("why"), r.get("failed") or {}
+            if why == LEARNED_FROM_A_SWEAR_WORD and info.get("learned") and u.get("of") and "learned_at" not in info:
+                continue                        # a worker that did not say where it heard it
             if why and (same or u.get("of")) and not why.startswith((NOTHING, STOPPED, BROKE)):
                 out[u["id"]] = why
     out.update((i, LIKE_A_LISTED_WORD) for i in dropped)
@@ -659,7 +691,7 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
 
     def digest(*question):
         return hashlib.sha256(json.dumps(question, sort_keys=True).encode("utf-8")).hexdigest()[:24]
-    base = digest(ident, listener(), asked)
+    base = digest(ident, listener(), asked, SETTLED)
     anew, dropped = turned_down(lines, refused)
     no_more = set(r.get("sha256") for r in refused or [])
     key = digest(base, anew, sorted(dropped), sorted(map(str, no_more))) if refused else base
@@ -716,9 +748,10 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
         for g in (got or {}).get("lines") or [] if no_more else []:
             if g.get("ok") and _fingerprint(sound, g["offset"], g["hi"] - g["lo"]) in no_more:
                 g.update(ok=False, why=LIKE_A_LISTED_WORD)
+        lx = lexicon.load(LEXICON)[0]
         doc = {"rev": VOICE_REV, "identity": ident, "key": None if why else key, "base": None if why else base,
                "level": level, "rate": RATE, "samples": size,
-               "lines": settle(lines, got, size, lexicon.load(LEXICON)[0], level)}
+               "lines": settle(lines, got, size, lx, level, hidden(words, never, lx))}
         times = dict((r.get("sha256"), r.get("times")) for r in kept.get("lines") or [])
         for r in doc["lines"]:
             if why and r["why"] == NOTHING:
