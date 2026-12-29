@@ -103,6 +103,12 @@ export function made(detail) {
   return { said: level ? `The ${level} edition is written.` : said, file: file || null };
 }
 
+/// A finished film's line in the list: every level it was made at (the row's `editions`).
+export function madeAt(levels) {
+  const l = levels || [];
+  return l.length ? `Filtered at ${l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}` : l[0]}` : "Filtered edition written";
+}
+
 /// What each level starts the switches at (plan.starts). Read off engine/lexicon.TIERS, engine/levels.py and
 /// plan.SCENES_OFF_BY_DEFAULT / ROWS_OFF_BY_DEFAULT: move one and move the other.
 export const LEVELS = ["G", "PG", "PG-13"];

@@ -3,7 +3,7 @@
 
 import { h, icon, pulse, spinner, bar, toggleMany, choice, button, note, picture, still } from "./dom.js";
 import { store, draw, films, auto, isCurrent, isArmed, phase, since, act, press, choices, forget, linkLine, onBack } from "./store.js";
-import { filmKey, shortTitle, failure, made, duration, clock, runtime, amount, plural, timeOfDay, GLYPH, LEVELS, LEVEL_SAYS, starred, starredTag } from "./words.js";
+import { filmKey, shortTitle, failure, made, madeAt, duration, clock, runtime, amount, plural, timeOfDay, GLYPH, LEVELS, LEVEL_SAYS, starred, starredTag } from "./words.js";
 import * as pick from "./picks.js";
 import { go, link, REQUESTS } from "./places.js";
 import { openAdd, openRemove } from "./panels.js";
@@ -22,7 +22,7 @@ export function lineOf(f) {
     case "unavailable": return f.refused ? "more than one episode in this file" : "VidAngel has no filters for this title";
     case "ready": return f.plan ? "stopped; press Start to carry on" : "set the filters and press Start";
     case "queued": return "in line";
-    default: return "filtered edition written";
+    default: return madeAt(f.editions);
   }
 }
 

@@ -125,6 +125,81 @@ class TestState(_Maps):
         self.assertEqual(len(server.build_state()["queue"]), 1)
 
 
+class EditionsTests(_Maps):
+    """A finished film's row says at which levels it was made: by the NAS, which is looked at behind the poll."""
+    FILM = "/Media/Movies/A Film (2011)/A Film (2011) [2160p].mkv"
+    G, PG = ("A Film (2011) [2160p] {edition-Filtered %s}.mkv" % x for x in ("G", "PG"))
+
+    def setUp(self):
+        super(EditionsTests, self).setUp()
+        wl = worklist.new_list()
+        worklist.add(wl, self.FILM, "G")
+        wl["items"][-1]["fingerprint"] = "fp1"
+        worklist.save(wl, worklist.list_path(self.d))
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.dict(server._BESIDE, clear=True).start()
+        mock.patch.dict(server.DECIDE_LOOKUPS, on=True).start()
+        self.asked, self.names, self.waiting = [], [], []
+        mock.patch.object(server, "_list_folders", self._listing).start()
+        # A thread that runs when the test says so.
+        mock.patch.object(server.threading, "Thread", lambda target, args=(), **_k: mock.Mock(start=lambda: self.waiting.append((target, args)))).start()
+
+    def _listing(self, folders):
+        self.asked.append(list(folders))
+        if isinstance(self.names, Exception):
+            raise self.names
+        return {f: self.names and [(n, False) for n in self.names] for f in folders}
+
+    def _look(self):
+        while self.waiting:
+            target, args = self.waiting.pop()
+            target(*args)
+
+    def _row(self, state="done", detail=None):
+        row = {"fingerprint": "fp1", "state": state, "state_detail": "rendered " + self.G if detail is None else detail}
+        with mock.patch.object(server, "_maps", return_value=[{"fingerprint": "fp1"}]), mock.patch.object(server, "_film_row", return_value=row):
+            return server.build_state()["queue"][0].get("editions")
+
+    def test_the_other_level_is_found_behind_the_poll(self):
+        self.names = ["A Film (2011) [2160p].mkv", self.G, self.PG]
+        self.assertEqual((self._row(), self.asked), (["G"], []), "the poll itself asks the NAS nothing")
+        self._look()
+        self.assertEqual((self._row(), self.asked), (["G", "PG"], [["/Media/Movies/A Film (2011)"]]))
+        self._row()
+        self._look()
+        self.assertEqual(len(self.asked), 1, "not at every poll")
+
+    def test_an_edition_just_made_is_looked_for_at_once(self):
+        self.names = [self.PG]
+        self.assertEqual(self._row(detail="rendered " + self.PG), ["PG"])
+        self._look()
+        self.names = [self.PG, self.G]
+        self.assertEqual(self._row(), ["G"])
+        self._look()
+        self.assertEqual(self._row(), ["G", "PG"])
+
+    def test_a_nas_that_does_not_answer_leaves_what_is_known(self):
+        for self.names in (OSError("away"), None, []):
+            server._BESIDE.clear()
+            self._row()
+            self._look()
+            self.assertEqual(self._row(), ["G"])
+        self.names = [self.G, self.PG]
+        server._BESIDE.clear()
+        self._row()
+        self._look()
+        self.names = OSError("away")
+        with mock.patch.object(server.time, "time", return_value=server.time.time() + 1000):
+            self._row()
+            self._look()
+            self.assertEqual(self._row(), ["G", "PG"])
+
+    def test_a_film_that_is_not_finished_has_none_and_nothing_is_asked(self):
+        self.assertIsNone(self._row("pass2_running", ""))
+        server.DECIDE_LOOKUPS["on"] = False
+        self.assertEqual((self._row(), self.waiting), (["G"], []), "a test or a tool never reaches the NAS")
+
+
 class LivePipelineTests(_Maps):
     """2026-10-06, "I want to see what's happening"."""
 

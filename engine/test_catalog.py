@@ -487,6 +487,33 @@ class OriginalsTests(unittest.TestCase):
         self.assertEqual([r["size"] for r in catalog.originals(rows)], [8, 3])
 
 
+class EditionsTests(unittest.TestCase):
+    """At which levels a film has been made, by what lies beside it."""
+
+    def test_every_level_a_film_was_made_at_mildest_first(self):
+        film = "A Film (2011) [2160p TrueHD 7.1 Atmos]-X.mkv"
+        names = [film, "A Film (2011) [2160p DDP 5.1]-X {edition-Filtered PG-13}.mkv", "A Film (2011) [2160p DDP 5.1]-X {edition-Filtered G, also Kissing}.mkv",
+                 "A Film (2011) [2160p DDP 5.1]-X {edition-Filtered G}.mkv", "movie.nfo"]
+        self.assertEqual(catalog.editions(names, film), ["G", "PG-13"])
+        self.assertEqual(catalog.editions([film], film), [])
+
+    def test_another_cut_another_episode_and_a_reel_are_not_it(self):
+        cut, plain = "A Film (2011) {edition-Theatrical} [2160p].mkv", "A Film (2011) [1080p].mkv"
+        names = [cut, plain, "A Film (2011) {edition-Filtered G (Theatrical)} [2160p].mkv", "A Film (2011) {edition-Filtered PG} [1080p].mkv",
+                 "A Film (2011) {edition-Filtered PG-13 (Theatrical)} debug reel.mkv"]
+        self.assertEqual((catalog.editions(names, cut), catalog.editions(names, plain)), (["G"], ["PG"]))
+        season = ["A Show (2007) - S01E01 - One [1080p].mkv", "A Show (2007) - S01E01 - One [1080p] {edition-Filtered PG}.mkv",
+                  "A Show (2007) - S01E02 - Two [1080p].mkv"]
+        self.assertEqual([catalog.editions(season, season[i]) for i in (0, 2)], [["PG"], []])
+
+    def test_a_name_the_engine_gives_is_read_back(self):
+        import render
+        for film in ("A Film (2011).mkv", "A Film (2011) {edition-Director's Cut} [2160p DTS 5.1].mkv", "A Film (2011) 1080p x264.mkv"):
+            for level in ("G", "PG", "PG-13"):
+                made = render.edition_name(film, level, {"also": ["Kissing"], "keeps": ["h--l"]})
+                self.assertEqual(catalog.editions([film, made], film), [level], made)
+
+
 class LibraryTests(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()

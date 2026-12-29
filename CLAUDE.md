@@ -265,6 +265,9 @@ the lookup and Start, four steps nothing on the page led to.
   level and the same custom filters, or a name so long the filters were dropped from it).
 - A film that is rendering is still refused, and saving filters without Start never
   restarts anything.
+- **The list names every level a film was made at** ("Filtered at G and PG", 2026-12-29), and the NAS says which:
+  the map knows the last edition alone. `server._name_editions` looks into the film's own folder
+  behind the poll, never in it; until an answer comes, the map's own is told.
 
 It is a sibling to **Visionary** (`~/topaz-overnight-pipeline`) and deliberately reuses its Dolby
 Vision, HEVC and FTP code. Read `PLAN.md` for phases and open questions. The design spec and all

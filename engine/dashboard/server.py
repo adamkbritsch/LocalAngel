@@ -974,6 +974,49 @@ def arm_pipeline(why, get=None):
     return sup.armed()
 
 
+# AT WHICH LEVELS A FINISHED FILM WAS MADE (2026-12-29). Its map knows the last edition alone, and one can come
+# from beside the queue or be taken away by hand, so the film's own folder on the NAS says it. A poll never waits
+# for that: it is told what is held, and a look that is due starts behind it.
+_BESIDE = {}                    # {remote_path: {"made": the map's note then, "tried": when, "levels": [...]}}
+_BESIDE_LOCK = threading.Lock()
+
+
+def _look_beside(due):
+    """{remote_path: where the file is today}: one listing of their folders. What did not answer keeps what it had."""
+    try:
+        got = _list_folders(sorted({os.path.dirname(p) for p in due.values()}))
+    except Exception:  # noqa: BLE001 — no NAS now; the next look is due as always
+        return
+    with _BESIDE_LOCK:
+        for name, path in due.items():
+            rows = got.get(os.path.dirname(path))
+            if rows is not None and name in _BESIDE:
+                _BESIDE[name]["levels"] = catalog.editions([n for n, is_dir in rows if not is_dir], os.path.basename(path))
+
+
+def _name_editions(rows, items):
+    """Mutates: "editions" on every finished film's row, the levels it was made at, mildest first."""
+    now, due, where = time.time(), {}, {i.get("remote_path"): worklist.nas_path(i) for i in items}
+    with _BESIDE_LOCK:
+        for r in rows:
+            if r.get("state") != "done":
+                continue
+            made, path = r.get("state_detail") or "", where.get(r.get("remote_path"))
+            held = _BESIDE.get(r.get("remote_path"))
+            if path and DECIDE_LOOKUPS["on"]:
+                if held is None or held["made"] != made:         # another edition since: what was seen is older
+                    held = _BESIDE[r["remote_path"]] = {"made": made, "tried": None, "levels": []}
+                if held["tried"] is None or not 0 <= now - held["tried"] <= catalog.LIBRARY_S:
+                    held["tried"] = now
+                    due[r["remote_path"]] = path
+            last = made[len("rendered "):] if made.startswith("rendered ") else ""
+            r["editions"] = list((held or {}).get("levels") or catalog.level_of(last))
+        for gone in set(_BESIDE) - set(where):
+            del _BESIDE[gone]
+    if due:
+        threading.Thread(target=_look_beside, args=(due,), daemon=True, name="editions").start()
+
+
 def _films_by_need(rows):
     """PURE. {need: how many films}: what each film on the screen is waiting for, one bucket each,
     in the words of the page (web/words.js phaseOf): a film the review era left "awaiting review" has
@@ -1132,6 +1175,8 @@ def build_state():
     for f in films:
         if f.get("fingerprint") not in claimed:
             rows.append(_film_row(f))
+
+    _name_editions(rows, wl.get("items") or [])
 
     # THE RUNNER, so the app can both start it and see what it is doing. The supervisor is read
     # from _SUP directly rather than through supervisor(), because that accessor CREATES one and a

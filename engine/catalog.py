@@ -37,6 +37,7 @@ import unicodedata
 import urllib.parse
 
 import plan
+import render
 import slotfit
 import vidangel
 import worklist
@@ -189,6 +190,37 @@ def originals(rows):
     films = [r for r in rows or [] if not r.get("dir") and not worklist.made_here(r.get("name"))
              and not _EXTRA.search(r.get("name") or "")]
     return sorted(films, key=lambda r: -(r.get("size") or 0))
+
+
+_LEVEL = re.compile(r"^Filtered (PG-13|PG|G)(?=$|[ ,])", re.IGNORECASE)
+_LEVELS = ("G", "PG", "PG-13")
+
+
+def _named(name):
+    """PURE. (what a file's name begins with, up to its first tag; the edition it says it is, or "")."""
+    stem = os.path.splitext(name)[0]
+    return re.split(r"[\[{]", stem)[0].strip().lower(), ", ".join(m.group(1).strip() for m in render.EDITION_TAG.finditer(stem))
+
+
+def level_of(name):
+    """PURE. [the level an edition's own name says], or [] of any other file."""
+    level = _LEVEL.match(_named(name)[1])
+    return [level.group(1).upper()] if level else []
+
+
+def editions(names, film):
+    """PURE. At which levels the file `film` was made, mildest first, by the `names` in its folder. Another cut
+    of it there, another episode or a debug reel is not it (render.edition_name puts the film's own edition last)."""
+    begins, own = _named(film)
+    cuts = {o for b, o in map(_named, (n for n in names if not worklist.made_here(n))) if b == begins and o and o != own}
+    found = set()
+    for n in names:
+        b, tag = _named(n)
+        level = _LEVEL.match(tag)
+        if level and b == begins and "debug reel" not in n.lower() and (
+                tag.endswith("(%s)" % own) if own else not any(tag.endswith("(%s)" % c) for c in cuts)):
+            found.add(level.group(1).upper())
+    return [x for x in _LEVELS if x in found]
 
 
 # ---- asking VidAngel ---------------------------------------------------------------------------------

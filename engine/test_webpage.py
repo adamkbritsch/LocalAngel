@@ -91,6 +91,10 @@ class WordsTests(unittest.TestCase):
         self.assertEqual((got["b"]["said"], got["c"]["said"]), ("The NAS is full.", "It failed."))
         self.assertEqual((got["g"]["said"], got["t"], got["n"]), ("The G edition is written.", "The PG-13 edition is written.", None))
 
+    def test_a_finished_film_names_every_level_it_was_made_at(self):
+        got = run("out.o = [['G'], ['G', 'PG'], ['G', 'PG', 'PG-13'], [], undefined].map(words.madeAt);")
+        self.assertEqual(got["o"], ["Filtered at G", "Filtered at G and PG", "Filtered at G, PG and PG-13", "Filtered edition written", "Filtered edition written"])
+
     def test_a_swear_word_is_listed_with_stars(self):
         """Decided 2026-12-28: wherever a swear word is listed, it is written with stars. Asked of every word a switch can be named after, so a new one cannot come out plain."""
         import plan
