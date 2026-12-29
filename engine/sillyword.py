@@ -31,6 +31,8 @@ import difflib
 import re
 import zlib
 
+import everyday
+
 OPEN, CLOSE = "\ue000", "\ue001"        # private characters: no film's line has them
 # In what `slots` answers: a new word, after as many BEGINs as muted words it stands for.
 BEGIN, END = "\ue002", "\ue003"
@@ -628,14 +630,16 @@ class Table(object):
     becomes; `pissed` the four forms of "... somebody off"; `roots` [(root, what it becomes)] for a
     word nobody listed that has one inside it ("un...believable": lexicon's _ROOTS); `milder` {a clean word:
     what this list says for it, or a function of the text before and after}: G mutes "jerk" too, so a list for
-    G never puts one in."""
+    G never puts one in. `everyday_words`: everyday.py's, below all the others."""
 
-    def __init__(self, phrases, words, any_ass, pissed, roots, milder=None):
+    def __init__(self, phrases, words, any_ass, pissed, roots, milder=None, everyday_words=None):
         self.milder = milder or {}
         self.roots, phrases = roots, dict(OTHER_PHRASES, **phrases)
         self.phrases = [(_phrase(p), p, phrases[p])
                         for p in sorted(phrases, key=lambda p: (-len(p), p))]
-        self.words, self.any_ass, self.pissed = dict(OTHERS, **words), any_ass, pissed
+        own = dict(OTHERS, **words)
+        self.words, self.any_ass, self.pissed = dict(everyday_words or {}, **own), any_ass, pissed
+        self.everyday = frozenset(everyday_words or ()) - frozenset(own)
 
     def has(self, word):
         return word in self.words or word in PLAIN
@@ -647,12 +651,12 @@ class Table(object):
 
 
 # What the lists share is said at PG too. "Golly" and "crikey" stay: they are the joke.
-SILLY = Table(PHRASES, WORDS, "%s-pants", _PISSED, (
+SILLY = Table(dict(everyday.PHRASES_SILLY, **PHRASES), WORDS, "%s-pants", _PISSED, (
     ("fucking", "fudging"), ("fuck", "fudge"), ("goddamn", "googly"), ("goddam", "googly"),
     ("bitch", "biscuit"), ("asshole", "acorn"), ("whore", "hooligan"), ("shit", "shrimp")), {
         "sleep with": "kiss", "slept with": "kissed", "sleeping with": "kissing", "jerk": "joker", "jerks": "jokers",
         "fool": "goof", "fools": "goofs", "dummy": "goof", "dummies": "goofs", "twit": "ninny", "twits": "ninnies",
-        "chump": "goose", "chumps": "geese", "idiot": "oaf", "idiots": "oafs", "floozy": "hooligan", "floozies": "hooligans", "gay": "different"})
+        "chump": "goose", "chumps": "geese", "idiot": "oaf", "idiots": "oafs", "floozy": "hooligan", "floozies": "hooligans", "gay": "different"}, everyday.SILLY)
 
 
 def bare(text):
@@ -663,7 +667,7 @@ def bare(text):
 _SOUNDS = (("tch", "C"), ("ch", "C"), ("sh", "S"), ("ck", "k"), ("dge", "J"), ("ph", "f"), ("wh", "w"), ("qu", "kw"), ("igh", "I"), ("ee", "i"), ("ea", "i"),
            ("oo", "U"), ("ou", "V"), ("ow", "V"), ("x", "ks"), ("c", "k"), ("ing", "in"), ("ng", "N"), ("mn", "m"), ("ed", "d"))
 _VOWELS = "aeiouyUIV"
-_WEAK_END = ("in", "er", "ers", "y", "d", "s", "an", "on", "is", "ys", "iis", "ier", "iest", "aly")
+_WEAK_END = ("in", "er", "ers", "y", "d", "s", "an", "on", "is", "ys", "iis", "ier", "iest", "aly", "est", "yest")
 
 
 def _sound(word):
@@ -736,6 +740,17 @@ def _swap(text, a, b, new, n, whole):
     head, was = text[:a], bare(text[a:b])
     new = _cased(new, was, not re.search(r"\w", head))
     return (_articles(head, new) if whole else head) + BEGIN * n + new + END, text[b:]
+
+
+KIND = ("kind",)        # in `uses`, beside the counts: how strong the film's list calls what is muted here
+
+
+def strength(word):
+    """PURE. "slur", "sexual", "crude" or "profanity" of a form of a word slotfit.SPELLED has, else None."""
+    import slotfit                      # which reads the word lists itself
+    bases = slotfit._forms().get(word.replace(" ", "_")) or ()
+    found = set(slotfit.SPELLED[b][0] for b in bases if b in slotfit.SPELLED)
+    return next((k for k in ("slur", "sexual", "crude", "profanity") if k in found), None)
 
 
 def slots(text, uses=None, table=None, whole=False):
@@ -831,13 +846,16 @@ def slots(text, uses=None, table=None, whole=False):
             new = new and new + "'s"
         if new is None and _ANY_ASS.match(word):
             first = _ANY_ASS.match(word).group(1)
-            new = table.any_ass % (known(first, before, "") or table.mild(first, before, behind))
+            # "crazy-ass": the first half is only muted with it. Where "crazy" alone is muted too, it goes as well.
+            new = table.any_ass % (first not in table.everyday and known(first, before, "") or table.mild(first, before, behind))
         if new is None and "-" in word and any(table.has(p) for p in word.split("-")):
             parts = word.split("-")             # "messed-up": each part it is
-            new = "-".join(known(p, before if not i else "", "".join(
+            new = "-".join((table.milder or p not in table.everyday) and known(p, before if not i else "", "".join(
                 "-" + x for x in parts[i + 1:])) or p for i, p in enumerate(parts))
         if new is None:
             new = next((word.replace(r, to) for r, to in table.roots if r in word), None)
+        if new is None:                         # nobody listed it: what fits there, by how strong it is
+            new = everyday.default(word, before, behind, strength(word) or uses.get(KIND))
         if new is None:
             at = m.end()
             continue

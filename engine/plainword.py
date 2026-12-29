@@ -19,6 +19,7 @@ THE RULES OF THE LIST
 PURE. sillyword.put and sillyword.slots do the work; this is only their other table."""
 import re
 
+import everyday
 import sillyword
 
 # "... him up", "... my stuff up": the first word of these is not "with".
@@ -438,9 +439,9 @@ WORDS = {
     "sexier": ("lovelier",), "sexiest": ("loveliest",),
 }
 _TICK = {"piss": "tick", "pissed": "ticked", "pisses": "ticks", "pissing": "ticking"}
-TABLE = sillyword.Table(PHRASES, WORDS, "%s", _TICK, (
+TABLE = sillyword.Table(dict(everyday.PHRASES_PLAIN, **PHRASES), WORDS, "%s", _TICK, (
     ("fucking", "freaking"), ("fuck", "freak"), ("goddamn", "darn"), ("goddam", "darn"),
-    ("bitch", "snake"), ("asshole", "jerk"), ("whore", "floozy"), ("shit", "crud")))
+    ("bitch", "snake"), ("asshole", "jerk"), ("whore", "floozy"), ("shit", "crud")), None, everyday.PLAIN)
 
 # The same list for G: {what it says at PG: what it says there}.
 MILDER = {
@@ -467,8 +468,8 @@ MILDER = {
     "crazy": "wild", "stupid": "silly", "lame": "poor", "weird": "odd", "ugly": "plain", "nasty": "awful",     # "...-ass"
     "fling": "date", "sleep with": "kiss", "slept with": "kissed", "sleeping with": "kissing",
 }
-MILD = sillyword.Table(PHRASES, dict(
+MILD = sillyword.Table(dict(everyday.PHRASES_PLAIN, **PHRASES), dict(
     WORDS, bastard=lambda b, a: ("scoundrel",) if _bastard(b, a) == ("jerk",) else _bastard(b, a),
     bastards=("scoundrels",)), "%s", _TICK, (
     ("fucking", "flipping"), ("fuck", "goof"), ("goddamn", "doggone"), ("goddam", "doggone"),
-    ("bitch", "snake"), ("asshole", "clown"), ("whore", "troublemaker"), ("shit", "crud")), MILDER)
+    ("bitch", "snake"), ("asshole", "clown"), ("whore", "troublemaker"), ("shit", "crud")), MILDER, everyday.PLAIN)

@@ -363,8 +363,7 @@ class NoneSoundsLikeTheRealOne(unittest.TestCase):
            "chicken": "the clean half of it alone", "fatso": HALF, "funny-face": HALF, "chicken noodle": HALF, "half-baked": HALF, "boatload": HALF,
            "smarty-pants": HALF, "smarty-pantses": HALF, "smart aleck": HALF, "tightwad": HALF, "wise guy": HALF, "hard case": HALF,
            "hard cases": HALF, "mind game": HALF, "pancake houses": HALF, "roadhouses": HALF, "date for three": HALF,
-           "cabooses": ENDING, "softies": ENDING, "wild parties": ENDING, "snazziest": ENDING, "loveliest": ENDING, "level best": ENDING,
-           "dagnabbedest": ENDING, "pickles off": "an s against a k and an l", "pickling off": "an s against a k and an l"}
+           "cabooses": ENDING, "softies": ENDING, "wild parties": ENDING, "pickles off": "an s against a k and an l", "pickling off": "an s against a k and an l"}
 
     @staticmethod
     def answers(v):

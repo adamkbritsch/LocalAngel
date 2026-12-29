@@ -18,6 +18,7 @@ except ImportError:         # before Python 3.11
 import captions
 import cleartalk
 import describe
+import everyday
 import linetime
 import levels
 import lineword
@@ -30,7 +31,7 @@ import texttracks
 import told
 import whodoes
 
-MINE = (told, describe, whodoes, lineword, captions, spoken, cleartalk, sillyword, plainword, muteword, texttracks, levels)
+MINE = (told, describe, whodoes, lineword, captions, spoken, cleartalk, sillyword, plainword, everyday, muteword, texttracks, levels)
 
 
 def patterns(modules=MINE):

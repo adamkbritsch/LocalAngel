@@ -86,7 +86,8 @@ _are = whodoes.are
 
 
 # A slip of the pen must not go round a rule: asked before any of them, at every level (_written).
-_SLIPS = ((re.compile(r"\bmar[ia](?:jiu|jau|hu|ju)a?n+a\b", re.I), "marijuana"),
+_SLIPS = ((re.compile(r"\b(he|she)'s (?=(?:being )?(?:burned|burnt|shot|stabbed|beaten|hit|thrown|dragged|choked|strangled|attacked|killed|cut|tied)\b)", re.I), r"\1 is "),
+          (re.compile(r"\bmar[ia](?:jiu|jau|hu|ju)a?n+a\b", re.I), "marijuana"),
           (re.compile(r"\b(?:theatrical|stage|prop|movie|artificial|costume) blood\b", re.I), "fake blood"),
           (re.compile(r"\b((?:covered|smeared|soaked|splattered) (?:in|with) blood) and (?:broken |shattered )?(?:glass|mud|dirt|sweat|dust|soot|ash|paint)\b", re.I), r"\1"),
           (re.compile(r"^(?:Gun ?shots?|Gun ?fire) (?:is|are) (?:seen|heard) (?:as|while) they are\b", re.I), "They are"),
@@ -320,6 +321,12 @@ def _drugs(s, g):
     """PURE. A line about a drug taken, or None. At G a line names no drug (describe.G_WORDS): what
     it did to somebody is all that is said."""
     low = s.lower()
+    # Nobody has one in the chest, the heart or the neck but by another's hand: they are being saved.
+    put = re.search(r"\b(?:protrud\w+ from|stick\w* out of|(?:stuck|lodged) in) (an?(?:other)? (?:\w+ )??\w+)'s (?:chest|heart|neck)\b", s, re.I)
+    if put and ("needle" in low or "syringe" in low):
+        whom = re.sub("^another ", "a ", put.group(1), flags=re.I)
+        whom = whom[:1].upper() + whom[1:]
+        return "%s has a syringe in %s chest" % (whom, _whose(whom)) if g == LITERAL else "%s is given %s" % (whom, "a shot" if g == PLAIN else "medicine")
     who = _person(s)
     ns = whodoes.named(whodoes.words(s))
     both = whodoes.together(whodoes.words(s), ns, ns[0]["start"], True) if ns and _person(s) == ns[0]["who"] else None
@@ -361,8 +368,10 @@ def _drugs(s, g):
                                    "overdoses on drugs", "gets very sick"))
     if re.search(r"\b(?:syringe|needle)\b(?!-)", low):
         if re.search(r"\bprotrud", low):
-            return _by(g, "%s has a syringe in %s chest" % (who, _whose(who)),
-                       "%s has a needle in %s chest" % (who, _whose(who)),
+            part = re.search(r"'s (?:\w+ )?(arm|leg|neck|thigh|foot|hand|back|shoulder)\b", low)
+            part = part.group(1) if part else "chest"
+            return _by(g, "%s has a syringe in %s %s" % (who, _whose(who), part),
+                       "%s has a needle in %s %s" % (who, _whose(who), part),
                        "%s needs help" % who)
         what = "draws blood into a syringe" if "draws blood" in low else "puts a needle into his arm" \
             if "woman" not in low else "puts a needle into her arm"
@@ -1153,7 +1162,7 @@ _NEVER_SAID = {
     LITERAL: r"%s|gore|gory|entrails|intestines|brains?|guts|flesh|sever(?:s|ed|ing)|decapitat\w*|behead\w*|dismember\w*|"
              r"mutilat\w*|disembowel\w*|scalp\w*|castrat\w*|feces|urin\w+" % _NO_BODY}
 _NEVER_SAID[PLAIN] = _NEVER_SAID[LITERAL] + (
-    r"|sex\w*|rap(?:e|es|ed|ing|ist)|blood\w*|bleed\w*|bled|corpses?|prostitut\w*|stripp\w*|strip club|hookers?|"
+    r"|burn\w* alive|sex\w*|rap(?:e|es|ed|ing|ist)|blood\w*|bleed\w*|bled|corpses?|prostitut\w*|stripp\w*|strip club|hookers?|"
     r"cocaine|heroin|marijuana|meth\w*|opium|crack pipe|to death|slit\w*|gash\w*|"
     r"in(?:to)? the (?:head|face|chest|neck|throat|stomach|abdomen|eyes?|legs?|arms?|back|mouth)")
 _NEVER_SAID[SOFT] = _NEVER_SAID[PLAIN] + (
@@ -1460,6 +1469,12 @@ def _finished(text, g, reasons=None):
         text = re.sub(r" by hurting (?:him|her|it)self$", "", text)
     if text and re.search(r"\bhas (?:his|her) arms,", text):
         return None
+    # "scream as Shots are fired", "An explosions hurts": theirs, and seen only at the end.
+    text = text and re.sub(r"\b(as|and|while|when|but|then) (Shots|Men|Women|People|Blood|Several|Two|Three|A|An|The|His|Her|He|She|They|Someone|Another)\b",
+                           lambda m: m.group(1) + " " + m.group(2).lower(), text)
+    text = text and re.sub(r"\b([Aa]n?) (explosion|gunshot|shot|bomb|car|fire)s (?=(?:hurts|hits|kills|is|has|goes)\b)", r"\1 \2 ", text)
+    if text and g != LITERAL:
+        text = re.sub(r"\bbegins? to explode(?: from the inside)?\b", "is badly hurt" if g == PLAIN else "is hurt", text)
     text = text and re.sub(r"\b(danc(?:es?|ing))(?: \w+ly)? and danc(?:es?|ing) (?=with\b)", r"\1 ", text)
     if text and re.match(r"^(?:an?|the|several|two|another) (?:\w+ )?\w+'s? \w+$", text, re.I):
         return None                     # "A man's hands"

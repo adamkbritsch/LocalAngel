@@ -767,6 +767,20 @@ class WhoIsHurtAndHowMuchIsTold(unittest.TestCase):
                 if w:
                     self.assertEqual(told.line(said, ["graphic violence"], tier)[0], w, (said, tier))
 
+    def test_a_syringe_in_a_chest_was_given_to_them(self):
+        """What saves somebody is the plot of its scene. In an arm it is somebody's drug."""
+        for tier, want in (("PG-13", "A guard has a syringe in their chest."), ("PG", "A guard is given a shot."), ("G", "A guard is given medicine.")):
+            self.assertEqual(told.line("A long syringe protrudes from a guard's chest.", ["drug use"], tier)[0], want)
+        self.assertEqual(told.line("A dirty syringe protrudes from a man's leg.", ["drug use"], "PG-13")[0], "A man has a syringe in his leg.")
+        self.assertNotIn("given", told.line("A syringe protrudes from a man's arm.", ["drug use"], "PG")[0] or "")
+
+    def test_small_slips_of_theirs(self):
+        for said, tier, want in (("Two girls scream as Shots are fired outside.", "PG", "Two girls scream as shots are fired outside."),
+                                 ("An explosions hurts two guards.", "G", "An explosion hurts two guards."),
+                                 ("A robot begins to explode from the inside.", "G", "A robot is hurt."),
+                                 ("A girl is screaming as she's burned alive in a furnace.", "G", "A girl is hurt and does not get up again.")):
+            self.assertEqual(told.line(said, ["graphic violence"], tier)[0], want)
+
     def test_a_drivers_and_a_creatures_blood(self):
         """Nobody knows whether a driver is a he, and a creature is an it."""
         for said, want in (("Blood is on a lizard creature's face.", "A creature has blood on its face."),

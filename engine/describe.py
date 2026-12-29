@@ -123,7 +123,8 @@ MANIFEST_SCHEMA = 1
 # 26: with somebody young anywhere in a scene of a body nothing is said of it, by VidAngel or by the model (told.young).
 # 27: a bloody knife hurts nobody; who does something goes before the blood on them; two with blood are both named; less of a
 #     dance, a hand up a skirt and a shot in the arm below PG-13.
-WORDING = 27
+# 28: a syringe that stands in somebody's chest was given to them.
+WORDING = 28
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the

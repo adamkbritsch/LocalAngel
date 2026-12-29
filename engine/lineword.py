@@ -888,6 +888,14 @@ def seed(text, muted=None):
     return sillyword.seed(_mark(str(text or ""), muted))
 
 
+def _strength(moments, lo, hi):
+    """PURE. How strong the film's list calls what is muted between two frames, for a word no list of ours has: one of
+    everyday.default's kinds, or None where it says nothing or more than one thing."""
+    found = set(m.get("label") for m in moments or [] if isinstance(m, dict) and m.get("category") == "language"
+                and m.get("decision") == "mute" and int(m.get("start_frame", hi)) < hi and int(m.get("end_frame", lo)) > lo)
+    return found.pop() if len(found) == 1 and found <= {"slur", "sexual", "crude", "profanity"} else None
+
+
 def slots(row, moments, tier, silly=None, wording=None, mutes=None):
     """PURE. One row of spoken.said's (its "text" and "muted", on frames) with a clean word for
     each muted one and NOTHING else changed: the text, each new word marked as sillyword.slots
@@ -899,7 +907,8 @@ def slots(row, moments, tier, silly=None, wording=None, mutes=None):
     text, muted = str(row.get("text") or "").replace("\u2019", "'"), row.get("muted")
     if not isinstance(muted, (list, tuple)) or len(muted) != text.count(MASK):
         return text
-    uses, words, out = {"": seed(text, muted)}, iter(muted), []
+    strong = _strength(moments, int(row["start_frame"]), int(row["end_frame"]))
+    uses, words, out = {"": seed(text, muted), sillyword.KIND: strong}, iter(muted), []
 
     def mark(m):
         word = " ".join(str(next(words) or "").split())
@@ -972,7 +981,7 @@ def fit(rows, moments, rate, tier, heard=False, silly=None, wording=None, mutes=
         # VidAngel mutes it at PG-13 too, whose own words would let it stand: it is worded as PG
         # has it.
         level = PLAIN if grade == LITERAL and "named" in kinds else grade
-        uses = {"": seed(text, muted)}
+        uses = {"": seed(text, muted), sillyword.KIND: _strength(moments, lo, hi)}
         at = 0
         for turn, was in zip(cleared.get(r.get("id")) or (), turns):
             said, why = _close(turn, uses, table)

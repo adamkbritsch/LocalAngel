@@ -790,7 +790,7 @@ dropped sentence leaves the reason alone and a line in the report.
   - **A thing hurts nobody, and an act goes before the blood** (WORDING 27, 2026-12-29). "A bloody hammer" had made its holder
     hurt; a sentence with an act and some blood tells the act; two people with blood on them are both named. Nobody knows
     whether a nurse is a he ("their clothes"), a creature is an it. A carcass is a dead animal, stage blood is fake. Below
-    PG-13 a needle is "is given a shot", a private dance "dances", a hand up a skirt nothing. What no rule can word but says
+    PG-13 a needle or a syringe in somebody's chest is "is given a shot", a private dance "dances", a hand up a skirt nothing. What no rule can word but says
     who is shot or beaten in it still says that they are hurt (`told._somebody_is`).
   - **Who is looked after is plot too** (`whodoes.tended`, 2026-12-29): surgery, stitches, a bullet taken out.
     PG "A man treats another man's wound.", G "A man helps another man, who is hurt."; at G nearly every such
@@ -1172,6 +1172,11 @@ keeps its sound carries none, because the line is heard. They are burned into th
   - "God" spoken of in earnest ("God came down from heaven", which Pulp Fiction's plot turns on)
     is "the Lord" at G and PG: neither a joke nor "gosh". Since 2026-12-29 that is the rule for every holy name, and only one
     that is called out ("Oh, ...!", alone, behind a mark) gets another word (`sillyword.in_earnest`, `_called_out`).
+  - **"Stupid", "shut up", "gosh": the everyday words** (`engine/everyday.py`, 2026-12-29). G mutes some 120 of them and no list had
+    a word, so 3,716 places of 3,463 films' lists were background alone; now none is. They lie below every list's own words, and
+    what stands for one goes by its sentence ("mad at me", "a mad dog"). Behind them `everyday.default`: a word nobody
+    listed gets one by how strong it is (`slotfit.SPELLED`, or the mark of the film's list), only where the place says what kind of
+    word it is. A find of the last listening alone that is `doubtful` gets none (`muteword.cover`).
   - **A clean word never sounds like the one it stands for** (`sillyword.too_close`, 2026-12-29): the voice says it, and the
     listening afterwards must not hear the old one. Asked by spelling of every pair in every list; a new word has to pass.
   - **What stands beside a muted word is the film's own, and is heard.** So a word for a person goes only

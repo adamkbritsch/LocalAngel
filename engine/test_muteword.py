@@ -132,10 +132,19 @@ class OneWord(unittest.TestCase):
         self.assertEqual((r["word"], r["lines"], r["wide"]), ("shoot", [], False))
 
     def test_what_a_list_does_not_know_is_not_made_up(self):
-        r, info = cover([mute(10.6, .4, "blimey")], [cue(10, 2, "Oh blimey, no.")])
+        r, info = cover([mute(10.6, .4, "wally")], [cue(10, 2, "Oh wally, no.")])
         self.assertIsNone(r[0]["word"])
         self.assertTrue(r[0]["why"])
         self.assertEqual(info["none"], 1)
+
+    def test_a_doubtful_find_of_the_last_listening_has_no_word(self):
+        """Heard by it alone, where the others wrote "yet": the mute stays, and nothing is said in it."""
+        card = mute(10.6, .4, "shit", last_listen={"doubtful": True, "lone": True, "first": "yet"})
+        r, info = cover([card], [cue(10, 2, "Not yet, no.")])
+        self.assertEqual((r[0]["word"], r[0]["lines"], info["none"]), (None, [], 1))
+        self.assertTrue(r[0]["why"])
+        r = cover([mute(10.6, .4, "shit", last_listen={"doubtful": False})], [cue(10, 2, "Oh shit, no.")])[0]
+        self.assertTrue(r[0]["word"])
 
     def test_gods_name_in_earnest(self):
         for tier in ("PG", "G"):

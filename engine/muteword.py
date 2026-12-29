@@ -277,6 +277,14 @@ def cover(moments, cues, words, rate, lx, tier, quiet=(), silly=None, wording=No
 
     out = []
     for (lo, hi, ms), (a, b) in zip(todo, spans):
+        # Only the last listening heard a word here, and both the first hearing and the subtitles have another: the mute is
+        # right, a clean word in it would be a guess. The film's own background, and nothing said.
+        if ms and all((m.get("last_listen") or {}).get("doubtful") for m in ms):
+            info["stretches"] += 1
+            info["none"] += 1
+            out.append({"ids": [m.get("id") for m in ms], "start_frame": lo, "end_frame": hi, "word": None, "wide": False,
+                        "lines": [], "from": None, "why": "only the last listening heard a word here"})
+            continue
         # VidAngel's name for one word it does not say which ("christ / jesus") is one word.
         names = []
         for m in ms:
