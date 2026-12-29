@@ -1485,15 +1485,16 @@ swear word was: no mute is to be left empty, whether the picture shows or not.
 - **A take the last listen refuses** (`voices.ensure(refused=...)`, by its `sha256`, for lines and words): it
   is never kept, and its line is made with other seeds, since a seed makes one take (`run_voice._seeds`).
   With `drop` the line is left out. Every other take stays to the sample, and what could not be said for
-  the same question is not tried again (`voices.standing`): a round costs the refused voices only. So a change
-  to HOW words are said needs a new `VOICE_REV`, or the old refusals stand too.
+  the same question is not tried again (`voices.standing`): a round costs the refused voices only. A refusal
+  that stands keeps what was heard and who speaks. **After a change to how words are said, heard or judged, bump
+  `SETTLED`**: every refusal is then asked again, once, and good takes stay (`VOICE_REV` would make those
+  anew too). Until 2026-12-29 three of Drive's words, refused by a rule mended since, stood for good.
 - **Nothing is learned from a swear word nobody muted either** (2026-12-29): the worker tells what it heard in
   the sound each voice came from (`"learned"`), and `voices.settle` refuses the take where the level mutes a word
   of it. MEASURED on Pulp Fiction at PG: 6 of 312 words. What stops at a mute stops in mid-sentence, though, and
   whisper ends it with the word that is muted there: one word of the film whose edges are measured and which
   that mute holds explains ONE (`voices.hidden`, the last listen's rule, piece by piece). Another word, or one
-  with whisper's own time only, explains nothing. `SETTLED` is bumped when answers are judged differently: good
-  takes stay as they are.
+  with whisper's own time only, explains nothing.
 - A mute no word can be made for keeps the film's background (soundfill), with the reason in the report:
   nobody heard near it, too short, or no take that says it.
 

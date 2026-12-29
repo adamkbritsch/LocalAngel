@@ -25,7 +25,7 @@ as before.
 
 WHAT IT LEAVES, for the sound step: <edition>/voice/<level>/voices.f32, mono 48 kHz 32-bit float, the
 lines one after another at the level of the dialogue speaker, and voices.json:
-    {"rev", "identity", "key", "base", "level", "rate": 48000, "samples", "lines": [{"id", "kind", "captions",
+    {"rev", "settled", "identity", "key", "base", "level", "rate": 48000, "samples", "lines": [{"id", "kind", "captions",
      "start_frame", "end_frame", "lo", "hi", "frames", "offset", "text", "who", "ok", "why", "take", "sha256",
      "times", "shots"}]}
 `lo`/`hi` are samples of the film at 48 kHz and `frames` the frames they touch, `offset` the first
@@ -64,7 +64,8 @@ import worker
 # Bumped when the same lines would be said differently: a kept answer of another revision is not
 # used.
 VOICE_REV = 3
-# Bumped when an answer is judged differently: the takes that passed stay, the others are looked at again.
+# Bumped when words are chosen, heard or judged differently: the takes that passed stay, every other line
+# is asked again, once (standing).
 SETTLED = 2
 
 MODEL_DIR = os.path.expanduser("~/discretion/worker/voice")
@@ -460,21 +461,20 @@ def _known_by(r):
 
 
 def standing(lines, old, ident, same, dropped=()):
-    """PURE. {line id: why} of the lines that need no asking since the answer is no: the `dropped`, and
-    what an earlier voices.json could not have said. All of those when it answers this `same`
-    question, or a word whose sentence is the same; a line goes by the voices of the whole film. What
-    only broke, or was never reached, is asked again."""
+    """PURE. {line id: {"why", "who", "info"}} of the lines that need no asking since the answer is no: the
+    `dropped`, and what an earlier voices.json could not have said, with what its takes were heard as.
+    All of those when it answers this `same` question, or a word whose sentence is the same; a line goes by
+    the voices of the whole film. What only broke, was never reached, or was judged by other rules
+    (SETTLED), is asked again."""
     out = {}
-    if (old or {}).get("identity") == ident:
+    if (old or {}).get("identity") == ident and old.get("settled") == SETTLED:
         had = dict((_known_by(r), r) for r in old.get("lines") or [] if not r.get("ok"))
         for u in lines:
             r = had.get(_known_by(u)) or {}
-            why, info = r.get("why"), r.get("failed") or {}
-            if why == LEARNED_FROM_A_SWEAR_WORD and info.get("learned") and u.get("of") and "learned_at" not in info:
-                continue                        # a worker that did not say where it heard it
+            why = r.get("why")
             if why and (same or u.get("of")) and not why.startswith((NOTHING, STOPPED, BROKE)):
-                out[u["id"]] = why
-    out.update((i, LIKE_A_LISTED_WORD) for i in dropped)
+                out[u["id"]] = {"why": why, "who": r.get("who"), "info": r.get("failed") or {}}
+    out.update((i, {"why": LIKE_A_LISTED_WORD}) for i in dropped)
     return out
 
 
@@ -593,7 +593,7 @@ def _samples(path):
 
 def _start_with(takes, was, key, sound, said, no=None):
     """Leave an answer that holds the kept `takes` (keepable's) and their sound, for the worker to go
-    on from (run_voice._begin), and why there is none for the lines in `no` (standing). `was` is the
+    on from (run_voice._begin), and the lines there is none for, `no` (standing). `was` is the
     sound file they are in."""
     rows, at = [], 0
     with open(sound + ".part", "wb") as f:
@@ -608,7 +608,7 @@ def _start_with(takes, was, key, sound, said, no=None):
             rows.append({"id": u["id"], "ok": True, "why": "", "who": r.get("who"), "lo": r["lo"],
                          "hi": r["hi"], "offset": at, "info": r["take"]})
             at += len(y) // 4
-    rows += [{"id": i, "ok": False, "why": why} for i, why in sorted((no or {}).items())]
+    rows += [dict(no[i], id=i, ok=False) for i in sorted(no or {})]
     os.replace(sound + ".part", sound)
     _save(said, {"schema": SCHEMA, "key": key, "lines": rows})
 
@@ -749,7 +749,7 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
             if g.get("ok") and _fingerprint(sound, g["offset"], g["hi"] - g["lo"]) in no_more:
                 g.update(ok=False, why=LIKE_A_LISTED_WORD)
         lx = lexicon.load(LEXICON)[0]
-        doc = {"rev": VOICE_REV, "identity": ident, "key": None if why else key, "base": None if why else base,
+        doc = {"rev": VOICE_REV, "settled": SETTLED, "identity": ident, "key": None if why else key, "base": None if why else base,
                "level": level, "rate": RATE, "samples": size,
                "lines": settle(lines, got, size, lx, level, hidden(words, never, lx))}
         times = dict((r.get("sha256"), r.get("times")) for r in kept.get("lines") or [])

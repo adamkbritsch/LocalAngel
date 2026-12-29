@@ -664,15 +664,34 @@ class EnsureTests(unittest.TestCase):
         self.ensure(spans=((5.0, 6.5),))                            # another question
         self.assertNotIn("Is it?", self.began[-1])
 
-    def test_a_word_refused_before_the_pieces_had_their_times_is_asked_again(self):
-        """Nobody can tell from that answer whether a swear word was heard or only thought of."""
+    def test_an_answer_by_other_rules_is_asked_again_once_whatever_it_was(self):
+        """Drive's three words, refused before a word could be known as only thought of, stood for good. And
+        so did whatever else the new rules would have let through: only a line's answer hung on them."""
+        self.learned = {"learned": ["Pull the fucking rope."]}
+        with mock.patch.object(voices, "SETTLED", voices.SETTLED - 1):
+            self.words(level="PG")
+        for n, asked in enumerate((2, 2, 2)):
+            self.words(level="PG", avoid=[(500.0 + n, 510.0)])
+            self.assertEqual(len(self.asked), asked)
         us = voices.word_lines([SENTENCE])
+        old = {"identity": "i", "lines": [dict(u, ok=False, why="other words are heard in it") for u in us]}
+        self.assertEqual(voices.standing(us, old, "i", False), {})                # of an engine that wrote no such note
+        self.assertEqual(len(voices.standing(us, dict(old, settled=voices.SETTLED), "i", False)), len(us))
 
-        def asked_again(**info):
-            old = {"identity": "i", "lines": [dict(u, ok=False, why=voices.LEARNED_FROM_A_SWEAR_WORD, failed=info) for u in us]}
-            return not voices.standing(us, old, "i", False)
-        self.assertTrue(asked_again(learned=["Pull the fucking rope."]))
-        self.assertFalse(asked_again(learned=["Pull the fucking rope."], learned_at=[[10, 11.9]]))
+    def test_an_answer_that_stands_keeps_what_was_heard_and_who_speaks(self):
+        """It is all there is to judge it by again, and the last listen goes round up to three times."""
+        self.learned = {"learned": ["Pull the fucking rope."], "learned_at": [[10, 11.9]]}
+        first = self.words(level="PG")[0]["lines"]
+        self.assertEqual([(l["why"], bool(l["failed"])) for l in first], [(voices.LEARNED_FROM_A_SWEAR_WORD, True)] * 2)
+        doc = voices._load(os.path.join(self.d, "voice", "PG", "voices.json"))
+        for l in doc["lines"]:
+            l["who"] = 3
+        voices._save(os.path.join(self.d, "voice", "PG", "voices.json"), doc)
+        for n in range(2):                                                       # two more rounds
+            rec, _info = self.words(level="PG", avoid=[(500.0 + n, 510.0)])
+            self.assertEqual([(l["why"], l["failed"], l["who"]) for l in rec["lines"]],
+                             [(l["why"], l["failed"], 3) for l in first])
+        self.assertEqual(len(self.asked), 1)
 
     def test_the_words_of_the_film_say_which_swear_word_was_only_thought_of(self):
         """And an answer judged before they were asked is looked at again, its good takes as they are."""
