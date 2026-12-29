@@ -451,11 +451,12 @@ class ProcsTests(unittest.TestCase):
             self.assertFalse(self._watched("import time; time.sleep(60)", 4))
 
     def test_the_processor_time_of_a_child_is_read(self):
-        used = procs.cpu_seconds(os.getpid())
-        until = time.time() + 1.2
-        while time.time() < until:
-            pass
-        self.assertGreater(procs.cpu_seconds(os.getpid()) - used, 0.3)
+        used, until, more = procs.cpu_seconds(os.getpid()), time.time() + 60, 0
+        while more <= 0.3 and time.time() < until:      # a second and a bit was too little on a Mac busy with suites
+            for _ in range(200000):
+                pass
+            more = procs.cpu_seconds(os.getpid()) - used
+        self.assertGreater(more, 0.3)
         self.assertIsNone(procs.cpu_seconds(2 ** 22 + 12345))
 
     def test_the_watchdog_is_free_when_there_is_nothing_to_watch(self):
