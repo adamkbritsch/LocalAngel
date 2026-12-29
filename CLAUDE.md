@@ -385,6 +385,28 @@ end when it had none.
   edition made before this has the old name, and a new render replaces only a file of the
   very same name: rename the old one first (Magnet), or two copies sit side by side.
 
+## Films that are not Dolby Vision (probe.picture_verdict)
+
+MEASURED 2026-12-28 on Adam's library, 1,021 film files: 619 Dolby Vision, 137 HDR10, 265
+plain (SDR). Only the first kind could be made. An HDR10 film died in `pass2` on `dv[0]` of a
+None, after its download and its scan; a plain one was refused at the same point. Every piece
+had passing tests and no test had put such a film through `pass2.run`
+(`test_sources.WholeRenderTests` does now, with a real decoder and encoder and every gate).
+- **One question, asked by both passes**: `probe.picture_verdict(stream)`. A film Pass 2 will
+  refuse is declined before it is scanned, whatever kind it is.
+- **The encoder names the film's own colours** (`render.build_x265_command(colours=)`). It
+  named every picture PQ BT.2020, which is why SDR was refused. A film that names none (156 of
+  the 265) gets an edition that names none: nothing is guessed. `verify_output` holds the
+  output to them. Wide colour with no curve named is refused: it could be HDR.
+- **Only 10-bit HEVC is copied in stretches** (`probe.copyable`). H.264, VC-1 or 8-bit is
+  re-encoded from end to end, and so is a film whose keyframes are open
+  (`render.unjoinable`, asked before the plan: x265 leaves them open by default, so most
+  home-made rips are). Such a film used to be given up on at its first copied stretch.
+- Its name says so: "x264" becomes "HEVC 10bit" (`render._repictured`), brackets only, like
+  the sound tag.
+- Still refused, 11 files that day, each with its reason: Dolby Vision 8.6 (6), 5 (1) and an
+  8.1 on a bt709 base (1), and full-range pictures (3: the renderer's black is limited range).
+
 ## What is going on behind a black screen: AI summaries (engine/describe.py)
 
 A black screen's first line is its reason (user-dictated 2026-09-23). Under it, one sentence

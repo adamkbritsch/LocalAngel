@@ -146,6 +146,71 @@ def maskable_verdict(profile, compat_id, color_transfer=None):
                                                   ".1" if profile == 8 else " (converts to 8.1)")
 
 
+# What the encoder is told about an HDR10 or Dolby Vision picture.
+PQ_COLOURS = {"primaries": "bt2020", "transfer": "smpte2084", "matrix": "bt2020nc"}
+# The standard-range curves, by the one name ffprobe and x265 share for each.
+SDR_TRANSFERS = frozenset(("bt709", "smpte170m", "bt470m", "bt470bg", "smpte240m"))
+INTERLACED = frozenset(("tt", "bb", "tb", "bt"))
+
+
+def colours_of(video_stream):
+    """PURE. {"primaries", "transfer", "matrix"} as the stream names them, None where it names
+    nothing."""
+    def named(key):
+        v = str((video_stream or {}).get(key) or "").lower()
+        return None if v in ("", "unknown", "unspecified", "reserved") else v
+    return {"primaries": named("color_primaries"), "transfer": named("color_transfer"),
+            "matrix": named("color_space")}
+
+
+def picture_verdict(video_stream):
+    """PURE. (ok, reason, colours). Can an edition of this picture be made, and what colours is
+    the encoder to name? Asked by BOTH passes: a film Pass 2 will refuse is declined before it
+    is scanned.
+
+    WHY (2026-12-28). Adam's library held 619 Dolby Vision files, 137 HDR10 and 265 plain (SDR)
+    ones, and only the first kind could be made. The plain ones were refused because the encoder
+    named every picture PQ BT.2020 (maskable_verdict, which still judges those two kinds). It
+    now names the film's own colours. A film that names none, as 156 of the 265 do, gets an
+    edition that names none: a player assumes for it whatever it assumes for the original, and
+    nothing is guessed here.
+
+    Still refused: what the pipe cannot carry honestly. It moves 10-bit 4:2:0 limited-range
+    whole frames, and its black is limited-range black."""
+    vs = video_stream or {}
+    dv, colours = dv_info(vs), colours_of(vs)
+    tx = colours["transfer"]
+    if dv or (tx is not None and tx not in SDR_TRANSFERS):
+        ok, why = maskable_verdict(dv[0] if dv else None, dv[1] if dv else None,
+                                   vs.get("color_transfer"))
+        if not ok:
+            return False, why, None
+        colours = dict(PQ_COLOURS)
+    elif tx is None and (colours["primaries"] == "bt2020"
+                         or str(colours["matrix"] or "").startswith("bt2020")):
+        return False, ("the film says its colours are bt2020 and not which curve they are on: it "
+                       "could be HDR, and an edition would have to guess"), None
+    else:
+        why = "standard range%s" % (", %s" % tx if tx else ", no colours named (nor will the "
+                                                           "edition name any)")
+    fmt = str(vs.get("pix_fmt") or "")
+    if vs.get("color_range") == "pc" or fmt.startswith("yuvj"):
+        return False, "the picture is full range, and the renderer's black is limited range", None
+    if fmt and "420" not in fmt and fmt not in ("nv12", "p010le"):
+        return False, "the picture is %s, and the renderer only carries 4:2:0" % fmt, None
+    if vs.get("field_order") in INTERLACED:
+        return False, "the picture is interlaced, and the renderer works in whole frames", None
+    return True, why, colours
+
+
+def copyable(video_stream):
+    """PURE. Can stretches of this film be copied in between re-encoded ones? Only when they are
+    what the encoder writes, 10-bit HEVC: a stream cannot change its codec or its depth partway.
+    Anything else is re-encoded from end to end."""
+    vs = video_stream or {}
+    return vs.get("codec_name") == "hevc" and vs.get("pix_fmt") in ("yuv420p10le", "p010le")
+
+
 def is_refused_profile(profile):
     """PURE. True for a DV profile Discretion must decline rather than mask wrongly.
 

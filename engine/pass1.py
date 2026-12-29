@@ -226,12 +226,12 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     dv_profile = None
     if dv:
         dv_profile = probe.dv_profile_string(dv[0], dv[1])
-        # Mirrored from Pass 2 so a film Pass 2 will refuse is declined BEFORE half an hour of
-        # scanning and a review Adam cannot use. A non-DV source is allowed here — Pass 1 only
-        # reads pixels — so the verdict is only consulted when the file claims Dolby Vision.
-        ok, why = probe.maskable_verdict(dv[0], dv[1], vs.get("color_transfer"))
-        if not ok:
-            return None, {"error": why}
+    # Pass 2's own question, asked before half an hour of scanning for an edition that cannot be
+    # made. Until 2026-12-28 it was asked of Dolby Vision films only, and a film of any other
+    # kind learned the answer after its scan.
+    ok, why, _colours = probe.picture_verdict(vs)
+    if not ok:
+        return None, {"error": why}
 
     total_frames = probe.packet_frame_count(source)
     if total_frames <= 0:

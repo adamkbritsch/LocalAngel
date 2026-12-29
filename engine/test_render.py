@@ -433,7 +433,7 @@ class EditionTagTests(unittest.TestCase):
              "Pulp Fiction (1994) [2160p BluRay HDR10 DV HEVC 10bit DDP 5.1]-NAHOM "
              "{edition-Filtered PG}.mkv"),
             ("A (2001) [1080p BluRay x264 DTS-HD MA 7.1].mkv",
-             "A (2001) [1080p BluRay x264 DDP 5.1] {edition-Filtered PG}.mkv"),
+             "A (2001) [1080p BluRay HEVC 10bit DDP 5.1] {edition-Filtered PG}.mkv"),
             ("A (2001) [2160p WEB-DL DV HEVC TrueHD Atmos 7.1].mkv",
              "A (2001) [2160p WEB-DL DV HEVC DDP 5.1] {edition-Filtered PG}.mkv"),
             ("A (2001) [2160p UHD BluRay HEVC DTS-X 7.1].mkv",
@@ -442,12 +442,12 @@ class EditionTagTests(unittest.TestCase):
              "A (2001) [2160p WEB-DL HEVC DDP 5.1] {edition-Filtered PG}.mkv"),
             # a narrower track stays as wide as it was
             ("A (2001) [1080p WEB-DL x264 AAC 2.0].mkv",
-             "A (2001) [1080p WEB-DL x264 DDP 2.0] {edition-Filtered PG}.mkv"),
+             "A (2001) [1080p WEB-DL HEVC 10bit DDP 2.0] {edition-Filtered PG}.mkv"),
             ("A (1941) [1080p BluRay x264 FLAC 1.0].mkv",
-             "A (1941) [1080p BluRay x264 DDP 1.0] {edition-Filtered PG}.mkv"),
+             "A (1941) [1080p BluRay HEVC 10bit DDP 1.0] {edition-Filtered PG}.mkv"),
             # no width named: none invented
             ("A (2001) [1080p BluRay x264 DTS].mkv",
-             "A (2001) [1080p BluRay x264 DDP] {edition-Filtered PG}.mkv"),
+             "A (2001) [1080p BluRay HEVC 10bit DDP] {edition-Filtered PG}.mkv"),
             # a second track's tag goes: the edition has one
             ("A (2001) [2160p HEVC TrueHD 7.1 Atmos AC3 5.1].mkv",
              "A (2001) [2160p HEVC DDP 5.1] {edition-Filtered PG}.mkv"),
@@ -458,7 +458,7 @@ class EditionTagTests(unittest.TestCase):
         # a title is never touched, and a name with nothing recognised is left as it is
         for src, want in (
             ("Opus (2025) [1080p WEB-DL x264].mkv",
-             "Opus (2025) [1080p WEB-DL x264] {edition-Filtered PG}.mkv"),
+             "Opus (2025) [1080p WEB-DL HEVC 10bit] {edition-Filtered PG}.mkv"),
             ("DTS Demo Disc (1999).mkv", "DTS Demo Disc (1999) {edition-Filtered PG}.mkv"),
             ("A (2016) [2160p HDR10 DV HEVC 10bit].mkv",
              "A (2016) [2160p HDR10 DV HEVC 10bit] {edition-Filtered PG}.mkv"),

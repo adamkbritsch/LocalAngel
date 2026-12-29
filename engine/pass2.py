@@ -546,7 +546,7 @@ def pipe_blame(dec_rc, dec_err, enc_rc, enc_err, pump_err):
 
 
 def encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
-                   master_display, max_cll, cap_mbps=VIDEO_CAP_MBPS, abort=None):
+                   master_display, max_cll, cap_mbps=VIDEO_CAP_MBPS, abort=None, colours=None):
     """Decode [a, b), swap its covered frames, straight into x265. (ok, reason).
 
     `cover` is framepipe's [(lo, hi, frame)] for this segment and `size` the picture's (w, h).
@@ -559,7 +559,7 @@ def encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
     dec = render.build_seg_decode_command(versions.FFMPEG, source, timing.seek_seconds(a, rate),
                                           b - a)
     enc = render.build_x265_command(versions.X265, seg_rpu, out_hevc, cap_mbps,
-                                    master_display, max_cll)
+                                    master_display, max_cll, colours=colours)
     part = out_hevc + ".part"
     enc = [x if x != out_hevc else part for x in enc]
     # Both logs go to files, not pipes: this process is busy moving frames, and a process whose
@@ -882,11 +882,10 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
              % (len(cut_removed), total_frames - out_frames, total_frames, out_frames))
 
     dv = probe.dv_info(vs)
-    ok, why = probe.maskable_verdict(dv[0] if dv else None, dv[1] if dv else None,
-                                     vs.get("color_transfer"))
+    ok, why, colours = probe.picture_verdict(vs)
     if not ok:
         return None, {"error": why}
-    source_dv = probe.dv_profile_string(dv[0], dv[1])
+    source_dv = probe.dv_profile_string(dv[0], dv[1]) if dv else None
     # The ship gate must compare the output to the INPUT, not to the constant Discretion itself
     # chose. Checking the map's record too catches a source swapped between the two passes.
     mapped = (sm["media"] or {}).get("dv_profile")
@@ -897,8 +896,16 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # Profile 7 is dual-layer and x265 has no enhancement-layer encoder, so the RPU is rewritten
     # to 8.1 on extraction. The base layer alone is a correct HDR10 picture (Dolby calls P7
     # "dual-layer Blu-ray HDR10 compatible") — the loss is the EL refinement, not correctness.
-    rpu_mode = 2 if dv[0] == 7 else None
-    _say("source: DV %s -> 8.1%s (%s)" % (source_dv, " via dovi_tool -m 2" if rpu_mode else "", why))
+    rpu_mode = 2 if dv and dv[0] == 7 else None
+    if dv:
+        _say("source: DV %s -> 8.1%s (%s)" % (source_dv, " via dovi_tool -m 2" if rpu_mode else "",
+                                              why))
+    else:
+        _say("source: %s" % why)
+    # Stretches nobody filters are copied, when they can stand beside what the encoder writes.
+    if allow_copy and not probe.copyable(vs):
+        allow_copy = False
+        report["not_copied"] = "the film is not 10-bit HEVC, so all of it is re-encoded"
 
     # KEYED BY FINGERPRINT. The default used to be one directory shared by every film, so film B
     # reused film A's rpu.bin whenever A had left one behind, and the ONLY thing between that and a
@@ -954,11 +961,11 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # with no child process doing anything a person would call rendering. It reads as a hang.
     # The step is begun again at the first segment, so its clock and ETA are the segments' own.
     progress.step("render")
-    progress.note("reading the film's Dolby Vision data")
+    progress.note("reading the film's Dolby Vision data" if dv else "reading the film")
 
     # --- RPU ---------------------------------------------------------------------------------
     #
-    # SKIPPED ENTIRELY ON AN HDR10 SOURCE. A library is not uniformly Dolby Vision, and the renderer
+    # SKIPPED ENTIRELY WITHOUT DOLBY VISION. A library is not uniformly that, and the renderer
     # used to refuse anything that was not — confusing an ABSENT enhancement layer with an unusable
     # one. An HDR10 file has no RPU to carry and needs none: its grade lives in the mastering-display
     # and MaxCLL metadata the encoder already carries through, and x265 is simply not given the
@@ -967,7 +974,9 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     #
     # What the RPU was genuinely load-bearing for is the FRAME-COUNT GROUND TRUTH — container
     # nb_frames over-reports, and planning against it caused a permanent park — so without one that
-    # number comes from the film's own stream: its pictures, counted (render.source_frame_count).
+    # number comes from the film's own stream: its pictures, counted (render.source_frame_count;
+    # HEVC only, so a film in another codec keeps its packet count, and each of its stretches is
+    # held to the frames it decodes to: encode_segment).
     # Not the container's packets, which is the number the map already holds. Until 2026-12-28
     # this branch called a function that was never written, and no film had taken it.
     t0, _load0 = time.time(), batch.load_average()
@@ -975,7 +984,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     rpu = None
     if not has_dv:
         progress.note("counting the film's frames")
-        rpu_frames = render.source_frame_count(source, abort=abort)
+        rpu_frames = (render.source_frame_count(source, abort=abort)
+                      if vs.get("codec_name") == "hevc" else actual)
         if cancel.stopped(abort):
             return None, {"error": cancel.REASON, "cancelled": True}
         if rpu_frames is None:
@@ -989,7 +999,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                                    "seconds": round(time.time() - t0, 1),
                                    "frames": rpu_frames, "mode": None,
                                    "skipped": "no Dolby Vision in the source"}
-        _say("rpu: none needed — HDR10 source, %d frames verified" % rpu_frames)
+        _say("rpu: none needed — no Dolby Vision, %d frames verified" % rpu_frames)
     else:
         rpu = os.path.join(out_dir, "rpu.bin")
         rpu_meta = os.path.join(out_dir, "rpu.json")
@@ -1134,6 +1144,19 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         kf = []
         copied = cutlist.plan_copied_frames(plan)
     else:
+        spans = mask_spans(track_list)
+        if allow_copy and spans:
+            # Asked before the plan, so a film that has to be re-encoded whole is planned that way
+            # once, and a pass stopped and started again finds its finished stretches.
+            bad = render.unjoinable(source, sm["media"].get("duration_s") or 0, abort=abort)
+            if cancel.stopped(abort):
+                return None, {"error": cancel.REASON, "cancelled": True}
+            if bad:
+                allow_copy = False
+                report["not_copied"] = ("the film's own stretches cannot be joined, so all of it "
+                                        "is re-encoded: %s" % bad)
+        if report.get("not_copied"):
+            _say("copy: %s" % report["not_copied"])
         kf_path = os.path.join(out_dir, KEYFRAMES_NAME)
         kf_id = keyframes_identity(sm, rate, sm["media"].get("time_base") or "1/1000",
                                    vs.get("start_time") or 0)
@@ -1142,7 +1165,6 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         if allow_copy and not kf:
             kf = probe.keyframes(source, rate, kf_id["time_base"], vs.get("start_time") or 0)
             save_keyframes(kf_path, kf_id, kf)
-        spans = mask_spans(track_list)
         plan = plan_render(spans, kf, cut_frames, total_frames, rate, seg_seconds, allow_copy)
         copied = copy_frames_planned(plan)
         _say("keyframes: %d %s" % (len(kf), "kept from an earlier render of this file" if kf_kept
@@ -1216,7 +1238,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                 return None, {"error": "segment %d RPU: %s" % (i, why)}
         cover = black.cover(a, b, track_list)
         ok, why = encode_segment(source, a, b, seg_rpu, seg_hevc, rate, cover, size,
-                                 master_display, max_cll, abort=abort)
+                                 master_display, max_cll, abort=abort, colours=colours)
         if not ok:
             if cancel.stopped(abort):
                 return None, {"error": cancel.REASON, "cancelled": True}
@@ -1375,7 +1397,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # cut — kept_ranges([], total) is the whole film). rpu_frames from the source no longer
     # describes the output; the concat gate above already proved the segment arithmetic.
     ok, why = render.verify_output(out_path, out_frames, out_frames, expect_dv=has_dv,
-                                   expect_mastering=master_display is not None, rate=rate)
+                                   expect_mastering=master_display is not None, rate=rate,
+                                   expect_colours=colours)
     if not ok:
         os.unlink(out_path)
         return None, {"error": "output rejected: %s (shipped nothing)" % why}

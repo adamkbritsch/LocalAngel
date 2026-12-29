@@ -254,6 +254,48 @@ def copied_structure(path, limit=STRUCTURE_SCAN_BYTES, chunk=16 * 1024 * 1024):
     return structure_verdict(kinds)
 
 
+# How much of a film is read, at each place, to learn whether its keyframes are closed.
+JOIN_SCAN_BYTES = 64 * 1024 * 1024
+
+
+def unjoinable(src, seconds=0.0, ffmpeg=None, abort=None, limit=JOIN_SCAN_BYTES):
+    """Why this film's own stretches cannot be joined to re-encoded ones, or None when nothing
+    says so. Read from its start and from its middle, before anything is encoded.
+
+    x265 leaves its keyframes open unless told otherwise, so a home-made rip usually has them.
+    Such a film was given up on at its first copied stretch (copied_structure, which still
+    checks every one); it is re-encoded whole instead, which is slower and always possible."""
+    for at in (None, seconds / 2.0) if seconds and seconds > 60 else (None,):
+        cmd = build_es_command(ffmpeg or FFMPEG, src)
+        if at is not None:
+            i = cmd.index("-i")
+            cmd = cmd[:i] + ["-ss", "%.3f" % at] + cmd[i:]
+        try:
+            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            return None
+        kinds, carry, done = [], b"", 0
+        try:
+            while done < limit and not (abort is not None and abort.is_set()):
+                piece = p.stdout.read(min(4 * 1024 * 1024, limit - done))
+                if not piece:
+                    break
+                done += len(piece)
+                data = carry + piece
+                kinds.extend(picture_nal_types(data))
+                carry = data[-5:]
+        finally:
+            p.kill()
+            p.stdout.close()
+            p.wait()
+        if abort is not None and abort.is_set():
+            return None
+        bad = structure_verdict(kinds) if kinds else None
+        if bad:
+            return bad
+    return None
+
+
 # Small enough to hash in no time, large enough that two different pictures never agree.
 PICTURE_PROBE = "scale=320:180"
 
@@ -284,7 +326,7 @@ def picture_md5(stdout):
 
 
 def build_x265_command(x265, rpu, out_hevc, cap_mbps, master_display=None, max_cll=None,
-                       crf=X265_CRF, preset=X265_PRESET):
+                       crf=X265_CRF, preset=X265_PRESET, colours=None):
     """PURE. Native-DV x265: CRF quality under a hard VBV ceiling, RPU interleaved by x265 itself.
 
     repeat-headers/aud/hrd are DV conformance requirements. `--aud` is also load-bearing for
@@ -306,15 +348,21 @@ def build_x265_command(x265, rpu, out_hevc, cap_mbps, master_display=None, max_c
     # RPU would produce a file that CLAIMS Dolby Vision and has none, which is worse than either.
     if rpu:
         cmd += ["--dolby-vision-profile", "8.1", "--dolby-vision-rpu", rpu]
-    cmd += ["--range", "limited", "--colorprim", "bt2020",
-            "--transfer", "smpte2084", "--colormatrix", "bt2020nc"]
+    # THE FILM'S OWN COLOURS (probe.picture_verdict), PQ BT.2020 when not told otherwise. One the
+    # film does not name is not named here either.
+    import probe
+    colours = probe.PQ_COLOURS if colours is None else colours
+    cmd += ["--range", "limited"]
+    for flag, key in (("--colorprim", "primaries"), ("--transfer", "transfer"),
+                      ("--colormatrix", "matrix")):
+        if colours.get(key):
+            cmd += [flag, colours[key]]
     # BOTH STATIC METADATA BLOCKS ARE PASSED ONLY IF THE SOURCE CARRIED THEM. --max-cll always was;
     # --master-display used to fall back to a fabricated 1000-nit BT.2020 block, which made the
     # re-encoded minutes of a film claim a grade its copied minutes did not. See the note on
-    # FALLBACK_MASTER_DISPLAY above. The colour signalling on the line above is NOT the same thing and
-    # stays unconditional: primaries, transfer and matrix describe the pixels this encoder is writing,
-    # which are PQ BT.2020 because that is what it was told to write. A mastering display describes the
-    # monitor the film was graded on, which this pipeline cannot know and must not guess.
+    # FALLBACK_MASTER_DISPLAY above. The colour signalling on the lines above is NOT the same thing:
+    # primaries, transfer and matrix describe the pixels this encoder is writing. A mastering display
+    # describes the monitor the film was graded on, which this pipeline cannot know and must not guess.
     if master_display:
         cmd += ["--master-display", master_display]
     if max_cll:
@@ -554,6 +602,27 @@ def edition_sound(width=None):
     return "%s %s" % (SOUND_NAME, m.group(0))
 
 
+# THE PICTURE TOO (2026-12-28). A film that is not already 10-bit HEVC is re-encoded whole
+# (probe.copyable), so an edition of an "x264" film that kept the word would be wrong about
+# itself. In his own spelling, which is "HEVC 10bit".
+_PICTURE_TAG = re.compile(r"(?<![A-Za-z0-9])(?:[xh][ .]?264|AVC|VC-?1|AV1|MPEG-?[24]|XviD|DivX)"
+                          r"(?![A-Za-z0-9])", re.IGNORECASE)
+_DEPTH_TAG = re.compile(r"(?<![A-Za-z0-9])(?:8|10)[ -]?bit(?![A-Za-z0-9])", re.IGNORECASE)
+
+
+def _repictured(stem):
+    """PURE. `stem` with the picture tag in its square brackets saying what the edition holds.
+    The same limits as _resounded: brackets only, and only a tag that is recognised."""
+    def bracket(found):
+        inner = found.group(0)[1:-1]
+        if not _PICTURE_TAG.search(inner):
+            return found.group(0)
+        inner = _DEPTH_TAG.sub("", inner)
+        inner = _PICTURE_TAG.sub("HEVC 10bit", inner, count=1)
+        return "[%s]" % " ".join(_PICTURE_TAG.sub("", inner).split())
+    return _SQUARE.sub(bracket, stem)
+
+
 def _resounded(stem):
     """PURE. `stem` with the sound tag in its square brackets saying what the edition holds.
     Only inside square brackets (a title is never touched: "Opus (2025)", "DTS Demo Disc"),
@@ -580,12 +649,13 @@ def edition_name(source_name, tier, custom=None):
     copies that differ by a switch. A name too long for the NAS gives up detail before it
     gives up anything else: the filters are counted, then left out, and the tier always stays.
     It is never the source's own name: a source already named "Filtered PG" comes out as
-    "Filtered PG (Filtered PG)". And its sound tag is the edition's own (_resounded)."""
+    "Filtered PG (Filtered PG)". And its sound and picture tags are the edition's own
+    (_resounded, _repictured)."""
     base = os.path.basename(str(source_name or ""))
     stem, ext = os.path.splitext(base)
     if not ext or len(ext) > 5 or " " in ext:      # "Dr. Strangelove (1964)" has no extension
         stem, ext = base, ".mkv"
-    stem = _resounded(stem)
+    stem = _repictured(_resounded(stem))
     of = ", ".join(t for t in (_in_a_name(m.group(1)) for m in EDITION_TAG.finditer(stem)) if t)
     name = None
     for detail in ("full", "count", "tier"):
@@ -962,7 +1032,7 @@ def picture_length_verdict(span_s, frames, rate, tolerance_frames=PICTURE_TOLERA
 
 
 def verify_output(out_path, source_frames, rpu_frames, ffprobe=FFPROBE, expect_dv=True,
-                  expect_mastering=None, rate=None):
+                  expect_mastering=None, rate=None, expect_colours=None):
     """(ok, reason). The ship gate. Inherited verbatim in spirit from Visionary's contract: there is
     NO degraded success. Any mismatch fails the stage and ships nothing, because a misaligned file
     IS the broken file.
@@ -991,6 +1061,11 @@ def verify_output(out_path, source_frames, rpu_frames, ffprobe=FFPROBE, expect_d
         tok, twhy = picture_length_verdict(probe.video_span(out_path, ffprobe), n, rate)
         if not tok:
             return False, twhy
+    if expect_colours is not None and probe.colours_of(vs) != expect_colours:
+        # What a player is told the numbers mean. Wrong, and the whole film is the wrong colour
+        # with every count above still right.
+        return False, ("the output names its colours %s, not %s (shipped nothing)"
+                       % (probe.colours_of(vs), expect_colours))
     dv = probe.dv_info(vs)
     if not expect_dv:
         # AN HDR10 RENDER MUST NOT CLAIM DOLBY VISION. This is not a skipped check, it is the
@@ -1003,7 +1078,8 @@ def verify_output(out_path, source_frames, rpu_frames, ffprobe=FFPROBE, expect_d
         ok, why = _mastering_matches(out_path, expect_mastering, ffprobe)
         if not ok:
             return False, why
-        return True, "verified %d frames, HDR10 (no Dolby Vision, as the source)%s" % (n, why)
+        kind = "HDR10" if probe.colours_of(vs)["transfer"] == "smpte2084" else "standard range"
+        return True, "verified %d frames, %s (no Dolby Vision, as the source)%s" % (n, kind, why)
     if not dv:
         return False, "Dolby Vision lost in the render"
     profile, compat, _el, _rpu = dv
