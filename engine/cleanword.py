@@ -57,6 +57,21 @@ def _room(lo, hi, never):
     return max(inside, key=lambda s: s[1] - s[0]) if inside else (lo, hi)
 
 
+def _heard(words, a, b, never):
+    """PURE. [[text, a, b]] in seconds: what the first pass heard in [a, b) outside every mute. It had
+    the whole film to hear it in; beside a mute there may be a third of a second of a line."""
+    out = []
+    for w in words or []:
+        try:
+            p, q = [float(t) / 100.0 for t in w.get("exact_cs") or (w["start_cs"], w["end_cs"])]
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+        text, mid = " ".join(str(w.get("text") or "").split()), (p + q) / 2.0
+        if re.search(r"\w", text) and a <= mid < b and not any(lo <= mid < hi for lo, hi in never):
+            out.append([text, round(p, 3), round(q, 3)])
+    return out
+
+
 def _turns(said):
     """PURE. [[text, [a, b]]]: the captions `said` [(a, b, text)] in a row, a new one wherever
     somebody else may begin to speak: a caption is one person's, or two people's with a dash each
@@ -101,10 +116,12 @@ def _grown(g, film, never):
 
 
 def sentences(rows, cues, words, rate, never):
-    """PURE. [{"id", "a", "b", "line", "turns", "of", "gaps": [{"id", "lo", "hi", "word", "start_frame",
-    "end_frame"}]}]. `rows` are muteword.cover's, `never` the seconds of every mute. `a`..`b` is what
+    """PURE. [{"id", "a", "b", "line", "turns", "heard", "of", "gaps": [{"id", "lo", "hi", "word",
+    "start_frame", "end_frame"}]}]. `rows` are muteword.cover's, `never` the seconds of every mute. `a`..`b` is what
     is listened to, `line` what is said there in this edition's words ("" when nobody knows), a line
-    break where somebody else may begin to speak and `turns` the seconds of each (_turns), `lo`..`hi` the mute in samples. `of` names the question: the same one has the same answer."""
+    break where somebody else may begin to speak and `turns` the seconds of each (_turns), `heard`
+    what the first pass heard of it (_heard), `lo`..`hi` the mute in samples. `of` names the
+    question: the same one has the same answer."""
     todo = []
     for r in rows or []:
         a, b = _seconds(r["start_frame"], rate), _seconds(r["end_frame"], rate)
@@ -140,12 +157,13 @@ def sentences(rows, cues, words, rate, never):
     out = []
     for n, (g, (said, a, b, _speech)) in enumerate(zip(groups, grown)):
         turns = _turns(said)
-        s = {"a": a, "b": b, "line": "\n".join(t for t, _at in turns), "turns": [at for _t, at in turns], "gaps": []}
+        s = {"a": a, "b": b, "line": "\n".join(t for t, _at in turns), "turns": [at for _t, at in turns],
+             "heard": _heard(words, a, b, never), "gaps": []}
         for k, t in enumerate(g["of"]):
             s["gaps"].append({"id": "w%04d.%d" % (n + 1, k + 1), "word": t["row"]["word"],
                               "lo": int(round(t["at"][0] * RATE)), "hi": int(round(t["at"][1] * RATE)),
                               "start_frame": t["row"]["start_frame"], "end_frame": t["row"]["end_frame"]})
-        s["of"] = hashlib.sha256(json.dumps([s["a"], s["b"], s["line"], [
+        s["of"] = hashlib.sha256(json.dumps([s["a"], s["b"], s["line"], s["heard"], [
             [p["lo"], p["hi"], p["word"]] for p in s["gaps"]]]).encode("utf-8")).hexdigest()[:16]
         s["id"] = "w%04d" % (n + 1)
         out.append(s)

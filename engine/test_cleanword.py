@@ -63,6 +63,19 @@ class SentenceTests(unittest.TestCase):
         far = mute(24, 25, "flipping", (23.5, 25.6, "you flipping monkey."), name="sub0002")
         self.assertEqual(len(self.made([a, far])), 2)
 
+    def test_what_the_first_pass_heard_outside_the_mutes_goes_with_it(self):
+        """Beside a mute there may be a third of a second of a line, and a listener makes nothing of it
+        (Drive, 0:32:24). Never a word whose middle is muted, by this mute or by any other."""
+        def word(a, b, text, **more):
+            return dict(more, start_cs=a * 100.0, end_cs=b * 100.0, text=text)
+        words = [word(5, 5.5, "Before."), word(10, 10.5, "Put"), word(11, 12.4, "out", exact_cs=[1150.0, 1190.0]),
+                 word(12.2, 12.8, "swear", placed=True), word(12.9, 13.6, "cigarette."), word(13.6, 13.7, "-"),
+                 word(14.1, 14.3, "other"), word(20, 21, "After.")]
+        s, = self.made([mute(12, 13, "flipping", LINE)], words=words, never=[[12, 13], [14, 14.4]])
+        self.assertEqual(s["heard"], [["Put", 10.0, 10.5], ["out", 11.5, 11.9], ["cigarette.", 12.9, 13.6]])
+        other, = self.made([mute(12, 13, "flipping", LINE)], words=words[:2], never=[[12, 13], [14, 14.4]])
+        self.assertNotEqual(s["of"], other["of"])
+
     def test_where_somebody_else_may_begin_to_speak_the_line_breaks(self):
         """A caption is one person, two with dashes, and goes on in the next one unless it has ended:
         a word is never said in the voice of who speaks before or after."""

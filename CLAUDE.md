@@ -1248,14 +1248,17 @@ swear word was: no mute is to be left empty, whether the picture shows or not.
   knows where in it the word was (`TOO_LONG`), and it is left to the film's background.
 - **Each row also keeps** `times` (of its words, wordplace.py), `shots`, `sha256` and `who` (a voice's number,
   only where the prints are sure): docs/NEW-AUDIO.md. None of them can fail a word.
-- **MEASURED 2026-12-29 on the Ally, 16 kHz sound:** Drive at G 33 of 47 words in 118 s (2.5 s a word);
-  Pulp Fiction at PG 256 of 348 in about 18 minutes (3.1 s a word; its refused sentences were made again
-  after the last changes, not the whole film). Most of what is left is a line wholly inside its mute, so
-  nobody can tell whose it is: a mute closer round its word is what helps there, not another take.
+- **MEASURED 2026-12-29 on the Ally, 16 kHz sound:** Drive at G 40 of 49 words in under three minutes with
+  loading; Pulp Fiction at PG 279 of 378 in 19.5 minutes (3.1 s a word), before `"heard"` was handed over. Most
+  of what is left is a line wholly inside its mute, so nobody can tell whose it is. A few words come out
+  unlike their speaker (one of Drive's 40 is as near to strangers): likeness ranks, and refuses nothing yet.
 - **Nothing from a mute reaches a model** (user, standing): the worker blanks every mute to the sample
   itself (`run_voice._Film`), since ffmpeg switches one on in steps of 5 ms.
 - **A mute is longer than its word** and takes a bit of its neighbours. `gapword.parts` lays what is
   still heard beside the line, and what is in neither side of the mute is said in it with the clean word.
+  Of a third of a second a listener hears nothing at all, and the line's words there were then taken for
+  muted (Drive, 0:32:24): so each sentence brings what the first pass heard of it outside the mutes
+  (`"heard"`, from the whole film and at the exact times), and it counts wherever it says more.
   Beside a mute the LINE is believed and not the listener, who makes up the other half of a cut word
   ("Granted" for "grand"); the model, told a wrong word or not told a missing one, says that. But nobody
   says more than `RUSHED` letters a second: what does not fit is beside the mute, unheard (`gapword.around`).
