@@ -3,7 +3,7 @@
 WHY (2026-12-29; it was asked for early on, when the black screens first got writing). Every scene VidAngel marks has a sentence a person wrote about it
 ("A man holds another man under in a lake."), and describe.py's small model, shown four frames of the dark, said
 "A person swims out to sea at night." of the same one. So the order is: VidAngel's sentence says
-WHAT happens; the model adds what that leaves out (who comes and goes, where it is, how it ends);
+WHAT happens; the model adds what that leaves out (who is there, where it is, how it ends);
 and where the two disagree VidAngel is right (describe.notes, `told`).
 
 NEVER RAW. Some of these sentences are explicit and all of them talk about the camera ("is shown
@@ -40,7 +40,9 @@ _TYPOS = ((r"\b[Aa] a\b", "A"), (r"^Man\b", "A man"), (r"^Woman\b", "A woman"), 
           (r"^Bloody sprays\b", "Blood sprays"), (r"\bmachinegun\b", "machine gun"),
           (r"\b(lay)s?(?= (?:on|in|together))", "lies"), (r"\bmen and women lies\b", "men and women lie"),
           (r"\b([Aa]) (man|woman) and (man|woman)\b", r"\1 \2 and a \3"),
-          (r"\bpicture of woman\b", "picture of a woman"),
+          (r"\bpicture of woman\b", "picture of a woman"), (r" until (?:bloody and )?unconscious\b", ""),
+          (r"\b(danc\w+(?: together| with (?:each other|an?other \w+|an? \w+))?|yells?|propositions?|teases? \w+) sexually\b", r"\1"),
+          (r"\bsexually (propositions?)\b", r"\1"),
           (r"^Aman\b", "A man"), (r"^A (?=(?:makes|gives|shoots|hits|stabs|kicks)\b)", "Someone "),
           (r"\b([Aa])(?= (?:accident|arrow|animal|explosion|injured|unconscious|old|elderly|officer)\b)", r"\1n"),
           (r"\b([Tt]wo|[Tt]hree|[Ss]everal) (?:dressed )?(wom|m)an\b", r"\1 \2en"), (r"^Also, (\w)", lambda m: m.group(1).upper()),
@@ -661,6 +663,9 @@ def _him(m, does):
 
 # SAID LESS OF BELOW PG-13, beyond what describe.plainer and soften do: (pattern, at PG, at G).
 _LOWER = _rules((
+    # Down from a rope is no blow.
+    (r"\bcut(s|ting)? (another \w+|an? \w+|him|her|them|\w+ \w+) down(?: from .*)?$",
+     lambda m: m.group(0), lambda m: "help%s %s down" % ((m.group(1) or "").replace("t", ""), m.group(2))),
     (r"\bperform(s|ing)? (?:emergency )?surgery\b(?: (?:to remove \w+ from|on) (an?|another) man's (?:arm|leg))?",
      lambda m: "operat%s on %s man" % ({"s": "es", "ing": "ing"}.get(m.group(1), "e"), m.group(2) or "another"),
      lambda m: "help%s a hurt man" % (m.group(1) or "")),
@@ -928,7 +933,7 @@ _NOT_THEIRS = re.compile(r"\b(?:dead|body|bodies|corpses?|fake|silhouette|sever\
 # A DEATH IS SAID AT EVERY LEVEL (decided 2026-12-29): who is dead is plot, and at G "A man is hurt" was all
 # that was left of it. A line that says one of these has told it.
 _DEATH = r"kill\w*|dies?|died|dying|dead|deaths?|drown\w*|murder\w*|execut\w*|assassinat\w*|slaughter\w*|hanged|suicide"
-_TELLS_IT = {LITERAL: r"%s|(?:fore)?heads?|throats?|necks?|explod\w*|blown|disintegrat\w*|vaporiz\w*|eats?|eaten|devour\w*" % _DEATH,
+_TELLS_IT = {LITERAL: r"%s|alive|riddled|run through with|lifeless|until \w+ stops? (?:moving|breathing)|(?:fore)?heads?|throats?|necks?|explod\w*|blown|disintegrat\w*|vaporiz\w*|eats?|eaten|devour\w*" % _DEATH,
              PLAIN: r"%s|explod\w*|blown|disintegrat\w*|vaporiz\w*" % _DEATH, SOFT: r"get up again|still"}
 _TELLS_IT = dict((g, re.compile(r"\b(?:%s)\b" % words, re.I)) for g, words in _TELLS_IT.items())
 _SICKBED = re.compile(r"\b(?:hospital|sick\w*|ill|illness|disease|pollution|natural causes|old age|cancer|fever|plague|virus)\b", re.I)
@@ -968,6 +973,41 @@ def _end_of(fate, g, plain):
     if how == "hanged":
         return "%s %s been hanged" % (who, _verb(who, "has", "have"))
     return "%s %s %skilled" % (who, _are(who), "shot and " if how == "shot" else "")
+
+
+def _looked_after(care, g):
+    """PURE. How a level below PG-13 says that somebody is looked after (whodoes.tended): "A man treats another man's
+    wound", at G "A man helps another man, who is hurt". A weapon pulled out of somebody says that they are hurt."""
+    who, whom, how = care
+    own = whom == "self"
+    other = None if own or not whom else whodoes.another(who, whom) if who else whom
+    if how == "stuck":
+        hurt = who if own else whom
+        return "%s %s hurt" % (hurt, _are(hurt)) if hurt else None
+    if g == SOFT:
+        if own:
+            return "%s %s hurt and %s care of %s" % (who, _are(who), _verb(who, "takes", "take"), _self(who))
+        if not who:
+            return "%s %s being taken care of" % (whom, _are(whom))
+        return "%s %s %s" % (who, _verb(who, "helps", "help"), ("somebody who is hurt" if how == "treats" else "somebody") if not other else other if how != "treats" else
+                             "%s, who %s hurt" % (other, _are(other)))
+    if how == "helps":
+        return "%s %s %s" % (who, _verb(who, "treats", "treat"), other or "somebody") if who else "%s %s being treated" % (whom, _are(whom))
+    if how == "operates":
+        return "%s %s being operated on" % (whom, _are(whom)) if not who else "%s %s" % (who, _verb(who, "performs", "perform") + " an operation") \
+            if not other else "%s %s on %s" % (who, _verb(who, "operates", "operate"), other)
+    if own:
+        many = _are(who) == "are"
+        return "%s %s %s own wound%s" % (who, _verb(who, "treats", "treat"), "their" if many else "her" if who.split()[-1] in ("woman", "girl") else
+                                         "his" if who.split()[-1] in ("man", "boy") else "its", "s" if many else "")
+    of = lambda x: x + ("'" if x.endswith("s") else "'s")  # noqa: E731
+    if not who:
+        return "%s wound is being treated" % of(whom)
+    return "%s %s %s wound" % (who, _verb(who, "treats", "treat"), of(other) if other else "a")
+
+
+# What a line has to say to be left as it is where somebody is looked after.
+_MORE_THAN_CARE = re.compile(r" (?:hurts?|kills?|stabs?|shoots?|cuts?|throws?|attacks?) ")
 
 
 def _written(sentence):
@@ -1019,6 +1059,13 @@ def line(sentence, reasons=None, tier=None, banned=None):
             died, _why = describe.clean(_end_of(fate, g, plain) + ".", reasons, banned, tier=tier)
             if died and not _NEVER_SAID[g].search(died):
                 return died, ""
+    care = whodoes.tended(plain) if first != "names a child" and (g != LITERAL or not text) else None
+    if care and (not text or care[2] in ("operates", "helps") or not _MORE_THAN_CARE.search(text) and (
+            re.search(r" (?:pull|remov)\w+ ", text) and g == SOFT if care[2] == "stuck" else g == SOFT or re.search(r" (?:is|are) hurt\.$", text))):
+        care = _looked_after(care, g)
+        said, _why = describe.clean(care + ".", reasons, banned, tier=tier) if care else (None, "")
+        if said and not _NEVER_SAID[g].search(said):
+            return said, ""
     if text:
         return text, ""
     act = (whodoes.fight(plain) or whodoes.hurt(plain)) if first != "names a child" else None

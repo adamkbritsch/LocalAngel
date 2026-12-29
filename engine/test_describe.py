@@ -877,10 +877,10 @@ class NoteTests(unittest.TestCase):
         read in its own span is not shown, and the span after it says its own."""
         sp = self.timed([2, 4])
         long_ = "A man with a hammer threatens another man in a room full of mirrors."
-        got, dropped = describe.notes(sp, self.say(sp, long_, "Somebody leaves the room."),
+        got, dropped = describe.notes(sp, self.say(sp, long_, "Somebody paints the room."),
                                       rate=RATE)
         self.assertEqual([(n["start_frame"], n["end_frame"], n["text"]) for n in got],
-                         [(48, 144, "Somebody leaves the room.")])
+                         [(48, 144, "Somebody paints the room.")])
         self.assertEqual(dropped, {"no time to read": 1})
 
     def test_it_never_takes_time_from_another_black_stretch(self):
@@ -888,9 +888,9 @@ class NoteTests(unittest.TestCase):
         b = self.timed([10.0], starts=1000)
         long_ = "A man with a hammer threatens another man in a room full of mirrors."
         got, dropped = describe.notes(a + [dict(b[0], id="d0002")],
-                                      self.say(a + b, long_, "Somebody leaves the room."),
+                                      self.say(a + b, long_, "Somebody paints the room."),
                                       rate=RATE)
-        self.assertEqual([n["text"] for n in got], ["Somebody leaves the room."])
+        self.assertEqual([n["text"] for n in got], ["Somebody paints the room."])
         self.assertEqual(dropped, {"no time to read": 1})
 
     def test_no_line_is_up_for_more_than_five_seconds(self):
@@ -1094,10 +1094,10 @@ class EnsureTests(unittest.TestCase):
                                args.pop("proxy", self.proxy), self.work, **args)
 
     def test_each_span_is_asked_once_and_remembered(self):
-        self.says = {"d0001": "Two men argue in a kitchen.", "d0002": "A man leaves the house."}
+        self.says = {"d0001": "Two men argue in a kitchen.", "d0002": "A man paints the house."}
         got, info = self.ensure()
         self.assertEqual([n["text"] for n in got],
-                         ["Two men argue in a kitchen.", "A man leaves the house."])
+                         ["Two men argue in a kitchen.", "A man paints the house."])
         self.assertEqual((info["spans"], info["asked"], info["kept"], info["why"]), (2, 2, 2, ""))
         got2, info2 = self.ensure()
         self.assertEqual(got2, got)
@@ -1107,11 +1107,11 @@ class EnsureTests(unittest.TestCase):
     def test_a_session_that_takes_the_card_costs_no_answer(self):
         """The pause ENDS the worker that holds the card (procs.freeze). What it had already
         said is kept, and only the rest is asked for once the session is over."""
-        self.says = {"d0001": "Two men argue in a kitchen.", "d0002": "A man leaves the house."}
+        self.says = {"d0001": "Two men argue in a kitchen.", "d0002": "A man paints the house."}
         self.answering((1, describe.procs.GAVE_WAY), (0, describe.procs.GAVE_WAY), (9, ""))
         got, info = self.ensure()
         self.assertEqual([n["text"] for n in got],
-                         ["Two men argue in a kitchen.", "A man leaves the house."])
+                         ["Two men argue in a kitchen.", "A man paints the house."])
         self.assertEqual(self.asked, [["d0001", "d0002"], ["d0002"], ["d0002"]])
         self.assertEqual((info["asked"], info["why"]), (2, ""))
         self.assertEqual(len(self.taken), 3)                   # the card, asked for each time
@@ -1119,7 +1119,7 @@ class EnsureTests(unittest.TestCase):
     def test_a_worker_that_fails_halfway_is_asked_for_the_rest(self):
         """A card that fills up under it: until 2026-12-28 every answer of the film went with
         the one that failed."""
-        self.says = {"d0001": "Two men argue in a kitchen.", "d0002": "A man leaves the house."}
+        self.says = {"d0001": "Two men argue in a kitchen.", "d0002": "A man paints the house."}
         self.answering((1, "the describing model failed on d0002: CUDA out of memory"), (9, ""))
         got, info = self.ensure()
         self.assertEqual((len(got), info["why"]), (2, ""))
@@ -1135,7 +1135,7 @@ class EnsureTests(unittest.TestCase):
     def test_a_cancelled_film_keeps_what_was_said(self):
         """User, of Deactivate: "it should continue where it left off when re-activated, not
         at the beginning of the step"."""
-        self.says = {"d0001": "Two men argue in a kitchen.", "d0002": "A man leaves the house."}
+        self.says = {"d0001": "Two men argue in a kitchen.", "d0002": "A man paints the house."}
         self.answering((1, describe.cancel.REASON), (9, ""))
         self.ensure()
         got, info = self.ensure()
@@ -1191,14 +1191,14 @@ class EnsureTests(unittest.TestCase):
 
     def test_a_screened_answer_leaves_its_span_bare(self):
         self.says = {"d0001": "A man lies mutilated on the floor.",
-                     "d0002": "A man leaves the house."}
+                     "d0002": "A man paints the house."}
         got, info = self.ensure()
         self.assertEqual([(n["start_frame"], n["text"]) for n in got],
-                         [(169, "A man leaves the house.")])
+                         [(169, "A man paints the house.")])
         self.assertEqual(info["dropped"], {"dwells on an injury": 1})
 
     def test_the_films_own_filtered_words_are_screened(self):
-        self.says = {"d0001": "A sign reads damn the torpedoes.", "d0002": "A man leaves the house."}
+        self.says = {"d0001": "A sign reads damn the torpedoes.", "d0002": "A man paints the house."}
         got, info = self.ensure(banned=lambda w: w == "damn")
         self.assertEqual(len(got), 1)
         self.assertEqual(info["dropped"], {"prints a filtered word": 1})
@@ -1206,10 +1206,10 @@ class EnsureTests(unittest.TestCase):
     def test_a_g_edition_asks_the_plain_question_and_softens_the_answer(self):
         self.moments = [moment("m1", "Sex", "nudity")]
         self.says = {"d0001": "Two characters have sex in a kitchen.",
-                     "d0002": "A man leaves the house."}
+                     "d0002": "A man paints the house."}
         got, info = self.ensure(tier="G")
         self.assertEqual([n["text"] for n in got],
-                         ["Two people kiss in a kitchen.", "A man leaves the house."])
+                         ["Two people kiss in a kitchen.", "A man paints the house."])
         self.assertEqual((info["asked"], info["asked_gently"]), (2, 0))
         self.assertEqual(self.gently, [[False, False]])        # one ask, the plain question
         got_pg, info_pg = self.ensure(tier="PG")
@@ -1245,20 +1245,20 @@ class EnsureTests(unittest.TestCase):
     def test_a_violent_scene_is_never_asked_gently(self):
         """The gentle question is what made a rescue of an attack (describe._violence_question).
         A violent span whose plain answer G cannot show shows nothing."""
-        self.says = {"d0001": "A man is shot in a car.", "d0002": "A man leaves the house."}
+        self.says = {"d0001": "A man is shot in a car.", "d0002": "A man paints the house."}
         self.says_gently = {"d0001": "A man rests in a car."}
         got, info = self.ensure(tier="G")
-        self.assertEqual([n["text"] for n in got], ["A man is hurt in a car.", "A man leaves the house."])
-        self.says = {"d0001": "A man stabbing motion repeats again.", "d0002": "A man leaves the house."}
+        self.assertEqual([n["text"] for n in got], ["A man is hurt in a car.", "A man paints the house."])
+        self.says = {"d0001": "A man stabbing motion repeats again.", "d0002": "A man paints the house."}
         shutil.rmtree(self.work)
         got, info = self.ensure(tier="G")
-        self.assertEqual([n["text"] for n in got], ["A man leaves the house."])
+        self.assertEqual([n["text"] for n in got], ["A man paints the house."])
         self.assertEqual(info["asked_gently"], 0)
         self.assertTrue(all(not any(g) for g in self.gently))
 
     def test_a_gentle_answer_that_fails_leaves_the_plain_ones(self):
         self.moments = [moment("m1", "Sex", "nudity")]
-        self.says = {"d0001": "Two people lie naked in a bed.", "d0002": "A man leaves the house."}
+        self.says = {"d0001": "Two people lie naked in a bed.", "d0002": "A man paints the house."}
         calls = []
         real = describe.worker.run_describe
 
@@ -1269,7 +1269,7 @@ class EnsureTests(unittest.TestCase):
             return real(spec_json, out_json, **kw)
         describe.worker.run_describe = flaky
         got, info = self.ensure(tier="G")
-        self.assertEqual([n["text"] for n in got], ["A man leaves the house."])
+        self.assertEqual([n["text"] for n in got], ["A man paints the house."])
         self.assertIn("did not finish", info["why"])
 
     def test_a_violent_scene_is_asked_once_for_g_and_pg(self):
@@ -1277,7 +1277,7 @@ class EnsureTests(unittest.TestCase):
         (describe._violence_question), so the second of the two for one film is worded
         from the answers the first was given, and only the wording differs."""
         self.says = {"d0001": "A man attacks another with a hammer in a room.",
-                     "d0002": "A man leaves the house."}
+                     "d0002": "A man paints the house."}
         got_pg, info_pg = self.ensure(tier="PG")
         self.assertEqual(info_pg["asked"], 2)
         self.assertEqual(got_pg[0]["text"], "A man attacks another with a hammer in a room.")
@@ -1286,7 +1286,7 @@ class EnsureTests(unittest.TestCase):
         got, info = self.ensure(tier="G")
         self.assertEqual(info["asked"], 0)                     # nothing is asked again
         self.assertEqual([n["text"] for n in got],
-                         ["A man hurts another in a room.", "A man leaves the house."])
+                         ["A man hurts another in a room.", "A man paints the house."])
         self.assertEqual(len(self.asked), 1)
         got13, info13 = self.ensure(tier="PG-13")
         self.assertEqual(info13["asked"], 2)                   # PG-13 asks exactly how
@@ -2382,7 +2382,7 @@ class ReadInFilmOrder(unittest.TestCase):
 
     def test_anything_that_happens_is_still_said(self):
         for then in ("A man puts a mug on a table.", "A man throws a mug.",
-                     "Two men leave a kitchen.", "A woman stands in a kitchen.",
+                     "Two men clean a kitchen.", "A woman stands in a kitchen.",
                      "Three men stand in a kitchen.", "Two men stand in a kitchen, one hurt.",
                      "A man holds a gun in a kitchen."):
             self.assertEqual(self.shown((self.KITCHEN[0], then))[0], [self.KITCHEN[0], then])
@@ -2392,6 +2392,23 @@ class ReadInFilmOrder(unittest.TestCase):
         lines = ("A man lies on a bed.", "A man holds a gun.", "A man runs in a hallway.",
                  "Two men run.")
         self.assertEqual(self.shown(lines)[0], list(lines))
+
+    def test_nobody_is_seen_to_come_or_go(self):
+        """Stills do not show it: the model had somebody enter the shop they come out of (2026-12-29)."""
+        for raw, said in (("A man exits a toy shop.", "A man is at a toy shop."), ("Two men enter a kitchen, then paint it.", "Two men are in a kitchen, then paint it."),
+                          ("A woman is entering a car while a man waves.", "A woman is at a car while a man waves."),
+                          ("A man leaves a room as a woman stands alone inside.", "A man is in a room as a woman stands."),
+                          ("A man exits a barn through a side door, holding a bag.", "A man is at a barn, holding a bag.")):
+            self.assertEqual(describe.stands(raw), said)
+            self.assertEqual(self.shown((raw,))[0], [said])
+        for raw in ("A woman leaves a man on the floor.", "A man leaves the car door open.", "Two men argue and one of them leaves.", "A man opens a gate to enter a room."):
+            self.assertEqual(describe.stands(raw), raw)
+
+    def test_where_it_is_stands_before_how_it_ends(self):
+        for line, said in (("A man is hurt and does not get up again.", "A man is hurt in a lift and does not get up again."),
+                           ("A man hurts two men, who do not get up again.", "A man hurts two men in a lift, who do not get up again."),
+                           ("A man hurts a boy.", "A man hurts a boy in a lift.")):
+            self.assertEqual(describe._with_place(line, " in a lift"), said)
 
     def test_it_is_said_again_once_it_has_been_a_while(self):
         n = int(describe.REPEAT_SECONDS // 5) + 1

@@ -9,6 +9,7 @@ import unittest
 import captions
 import describe
 import told
+import whodoes
 import vidangel
 
 RATE = "24/1"
@@ -155,6 +156,35 @@ class ADeathIsSaidTests(unittest.TestCase):
         self.assertEqual(self.lines("Two women carry a headless body.")[1], "Someone has been killed.")
         self.assertEqual(self.lines("Blood sprays as a boy uses an axe to decapitate a woman.")[1], "A boy kills a woman.")
 
+    def test_whoever_goes_down_under_fire(self):
+        for raw, thirteen, g in (
+                ("A woman is gunned down.", "A woman is shot and killed.", "A woman is hurt and does not get up again."),
+                ("Two women gun down a man with rifles.", "Two women shoot and kill a man.", "Two women hurt a man, who does not get up again."),
+                ("A woman mows down three men.", "A woman shoots and kills three men.", "A woman hurts three men, who do not get up again."),
+                ("A boy is shot dead in his boat.", None, "A boy is hurt and does not get up again."),
+                ("A woman shoots a boy and his head explodes.", None, "A woman hurts a boy, who does not get up again."),
+                ("A woman is riddled with bullets.", "A woman is riddled with bullets.", "A woman is hurt and does not get up again."),
+                ("A boy is run through with a lance.", "A boy is run through with a lance.", "A boy is hurt and does not get up again."),
+                ("A woman chokes a man until he stops moving.", None, "A woman hurts a man, who does not get up again."),
+                ("The back of her head explodes.", None, "A woman is hurt and does not get up again."),
+                ("A woman is burned alive.", "A woman is burned alive.", "A woman is hurt and does not get up again.")):
+            got = self.lines(raw)
+            self.assertEqual(got[2], g, raw)
+            self.assertRegex(got[1], "kill", raw)
+            if thirteen:
+                self.assertEqual(got[0], thirteen, raw)
+        for raw in ("A kite is shot down.", "A woman shoots down a drone.", "A woman shoots down a long corridor.", "A plane is shot down and crashes.",
+                    "A woman is shot down but gets back up.", "A tree is cut down.", "A woman shoots a dead man.", "A woman looks as though her head explodes."):
+            for line in self.lines(raw):
+                self.assertNotRegex(line or "", "kill|not get up again", raw)
+        self.assertEqual(self.lines("A woman cuts a boy down from a rope.")[2], "A woman helps a boy down.")
+
+    def test_a_blade_through_somebody_is_in_them_and_not_in_who_holds_it(self):
+        """27 sentences of the lists named the one who stabs as the one who is hurt (2026-12-29)."""
+        for raw in ("A woman stabs a boy through the shoulder.", "A woman impales a boy twice through the arm with a fork.", "A woman shoots a boy through the knee."):
+            self.assertEqual(self.lines(raw)[2], "A woman hurts a boy.", raw)
+            self.assertNotEqual(self.lines(raw)[1], "A woman is hurt.", raw)
+
     def test_somebody_dead_already_lies_dead(self):
         self.assertNotRegex(self.lines("A dead man who has been cut in half is dragged over a road.")[1], "kill")
 
@@ -162,6 +192,38 @@ class ADeathIsSaidTests(unittest.TestCase):
         got = self.lines("A woman ties a scarf to commit suicide.")
         self.assertEqual(got[2], "A woman wants to hurt herself.")
         self.assertNotIn("again", got[2])
+
+
+class LookedAfterTests(unittest.TestCase):
+    """Decided 2026-12-29: who is operated on or has a wound seen to is the plot. At G nearly every such line was nothing."""
+
+    def test_at_every_level(self):
+        for raw, pg, g in (
+                ("Two women perform surgery to remove a splinter from a boy's foot.", "Two women operate on a boy.", "Two women help a boy."),
+                ("A woman performs surgery on a boy's ear.", "A woman operates on a boy.", "A woman helps a boy."),
+                ("A boy undergoes surgery.", "A boy is being operated on.", "A boy is being taken care of."),
+                ("A woman sews up her own wound.", None, "A woman is hurt and takes care of herself."),
+                ("Two boys pull glass out of a woman's bleeding foot.", "Two boys treat a woman's wound.", "Two boys help a woman, who is hurt."),
+                ("A woman bandages another woman's arm.", None, "A woman helps another woman, who is hurt."),
+                ("A boy pulls a spear out of a creature's bloody toe.", "A creature is hurt.", "A creature is hurt."),
+                ("A woman removes an arrow from a boy's shoulder.", "A boy is hurt.", "A boy is hurt.")):
+            for tier, want in (("PG", pg), ("G", g)):
+                got = told.line(raw, ["graphic violence"], tier)[0]
+                self.assertTrue(got, raw)
+                if want:
+                    self.assertEqual(got, want, raw)
+
+    def test_no_care_is_made_up(self):
+        for raw in ("A woman takes a drink from a glass.", "A boy talks about an operation.", "A woman wears a bandage on her arm.", "A woman dresses a boy.",
+                    "A woman pulls an arrow from a dead man's back.", "Ants crawl over a bandage on a boy's arm.", "A boy cuts a piece of paper."):
+            self.assertIsNone(whodoes.tended(raw), raw)
+        self.assertEqual(told.line("A woman pulls a knife out of a man's leg and stabs him again.", ["graphic violence"], "G")[0], "A woman hurts a man.")
+
+    def test_what_a_level_can_say_of_an_assault_is_said_of_it(self):
+        listed = lambda w: w == "sexually"  # noqa: E731
+        self.assertEqual(told.line("A man sexually assaults a neighbor.", ["a sexual assault"], "PG-13", listed)[0], "A man sexually assaults a neighbor.")
+        self.assertNotIn("sexually", told.line("A man sexually assaults a neighbor.", ["a sexual assault"], "PG", listed)[0] or "")
+        self.assertEqual(told.line("Two women dance together sexually.", ["sexual content"], "G", listed)[0], "Two women dance together.")
 
 
 class FilmsNobodyReadTests(unittest.TestCase):
@@ -393,9 +455,9 @@ class BesideTheModelTests(unittest.TestCase):
         self.assertEqual(got, [])
         self.assertEqual(why, {"VidAngel marks no such thing there": 1})
 
-    def test_the_model_says_who_comes_and_goes(self):
+    def test_the_model_says_where_they_are(self):
         got, _why = self.both("A man is shot down.", "A man exits a car and gestures.")
-        self.assertEqual(got, ["A man exits a car and gestures.", "A man is shot."])
+        self.assertEqual(got, ["A man is at a car and gestures.", "A man is shot and killed."])
 
     def test_how_it_ends_may_come_after_the_line_that_says_what_happened(self):
         """Drive 1:12:39: a woman sees what was done in the elevator."""

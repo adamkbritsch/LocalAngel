@@ -592,7 +592,7 @@ span that says nothing new shows nothing (`describe.notes`, below). MEASURED on
 Drive: 127 spans, 111 to 114 shown a tier, the longest up 4.96 s. **Never a gate:** no model, no proxy or a
 dropped sentence leaves the reason alone and a line in the report.
 
-- **What a person at VidAngel wrote of the scene comes first** (`engine/told.py`, `WORDING` 21,
+- **What a person at VidAngel wrote of the scene comes first** (`engine/told.py`, `WORDING` 22,
   2026-12-29). Their sentence says WHAT happens ("A man holds another man under in a lake", where the model
   had seen somebody swim out to sea); the model adds only what it leaves out (who, where, how it ends), and where the
   two disagree VidAngel is right (`describe.notes(told=)`). No model is needed for theirs.
@@ -613,7 +613,11 @@ dropped sentence leaves the reason alone and a line in the report.
     (to death, drowns, beheads), and what can mean nothing else (shot in the head, a throat cut, blown up). A
     wound in the chest or belly does not, nor a threat, a toy, a trick, an operation or somebody dead already.
     Who dies is the one it is told of, never whoever stands nearest or carries what is left. A head that is
-    off is a death too (`whodoes.beheaded`), its owner's where the sentence says whose.
+    off is a death too (`whodoes.beheaded`), its owner's where the sentence says whose. So are gunned down, shot
+    dead, burned alive and a head that explodes (`_shot_down`, `_whose_head`), not a plane that is shot down.
+  - **Who is looked after is plot too** (`whodoes.tended`, 2026-12-29): surgery, stitches, a bullet taken out.
+    PG "A man treats another man's wound.", G "A man helps another man, who is hurt."; at G nearly every such
+    line had been nothing (Drive: 26 s with the reason alone). A knife pulled out of somebody says they are hurt.
   - **Below PG-13 a word nobody has read is not said** (`engine/levelwords.py`). A list of what may not
     be said always missed the next word. A new one costs the end of a line, or the line. MEASURED on
     300 unread lines a level: too much 3 at G and 3 at PG, false 1 and 2, no sentence 2 and 0; the
@@ -627,6 +631,8 @@ dropped sentence leaves the reason alone and a line in the report.
     same shape (and those found two mistakes theirs had not).
   - What was written is part of the edition's identity (`pass2.describing`, `told.digest`). A map
     scanned before 2026-12-29 has no sentences: the film needs a new scan to get these lines.
+- **Which way somebody goes cannot be seen on stills** (`describe.stands`, 2026-12-29): the model had a man
+  enter the shop he comes out of. Its "enters", "exits" and "leaves" a place are "is in" or "is at" it.
 - **A line that only says again what was just read is not shown** (`describe.nothing_new`,
   MEASURED 2026-12-28). A scene cut between two shots read A, B, A, B: Drive 0:43:36 to
   0:44:47 was twelve lines saying two things, Pulp Fiction said "A woman brushes her teeth in

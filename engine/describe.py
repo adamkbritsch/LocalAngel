@@ -114,7 +114,9 @@ MANIFEST_SCHEMA = 1
 # 20: a death is said at every level (whodoes.death).
 # 21: what a cut leaves that is no sentence is asked in general (told._NO_SENTENCE and its neighbours); whose the head,
 #     the stomach or the nose is; a picture, a birth and an injection are told as what they are.
-WORDING = 21
+# 22: gunned down, shot dead and burned alive are deaths (whodoes._shot_down); who is operated on or has a wound seen to
+#     is said (whodoes.tended); a line of the model's says where somebody is, never which way they go (stands).
+WORDING = 22
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the
@@ -1520,7 +1522,8 @@ def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
             or child or any(w in PLAIN_BODY_WORDS for w in words)
             or any(w in WASHROOM_WORDS for w in words)):
         return None, "names a child"
-    if banned and any(banned(w) for w in words if not (g == LITERAL and w in SAID_AT_PG13)):
+    if banned and any(banned(w) for i, w in enumerate(words) if not (g == LITERAL and (
+            w in SAID_AT_PG13 or w == "sexually" and "".join(words[i + 1:i + 2]).startswith("assault")))):
         return None, "prints a filtered word"
     # The same word four times running is a model stuck in a loop ("a box, a box, a box").
     for i in range(len(words) - 3):
@@ -1859,7 +1862,7 @@ def wants_gentle(span, raw, banned=None, tier=None):
 # its lines against VidAngel's sentences of the same seconds: a drowning was "A person swims out to
 # sea at night.", surgery on a man's arm "A mechanic works on a car engine with tools." and "A man
 # uses a fork to eat meat.", and "A man strikes a woman with a pole." of a scene in which nobody
-# does. What it is good at is who comes and goes and where somebody is. So while a sentence of
+# does. What it is good at is who is there and where. So while a sentence of
 # VidAngel's holds, a line of the model's is shown for those two alone (adds), and an act of
 # violence VidAngel, who marks every one, did not mark there is not told at all (names_violence).
 _COMES_GOES = re.compile(
@@ -1941,6 +1944,16 @@ def where_seen(event, spans, answers, tier=None):
     return max(sorted(set(best[0])), key=best[0].count)
 
 
+_AND_NO_MORE = re.compile(r"(?:,? who|, which| and) do(?:es)? not get up again$")
+
+
+def _with_place(text, where):
+    """PURE. A line with where it happens: "A man is hurt in an elevator and does not get up again."."""
+    text = text.rstrip(".")
+    m = _AND_NO_MORE.search(text)
+    return "%s%s%s." % (text[:m.start()], where, m.group(0)) if m else text + where + "."
+
+
 def _placed(told, spans, answers, banned, tier, fps):
     """PURE. VidAngel's lines with the place put to the first that has none, where there is time."""
     out, had = [], set()
@@ -1949,10 +1962,10 @@ def _placed(told, spans, answers, banned, tier, fps):
         if e.get("text") and e["stretch"] not in had and fps > 0:
             where = where_seen(e, spans, answers, tier)
             if where:
-                text, _why = clean(e["text"].rstrip(".") + where + ".", e.get("reasons"), banned, tier=tier)
+                text, _why = clean(_with_place(e["text"], where), e.get("reasons"), banned, tier=tier)
                 room = (e["end_frame"] - e["start_frame"]) / fps
                 need = captions.read_seconds(len(text or ""))
-                if text and where.split()[-1] in text and need <= room:
+                if text and where.strip() in text and need <= room:
                     e["text"] = text
                     e["least"] = max(e["least"], e["start_frame"] + int(-(-need * fps // 1)))
                     had.add(e["stretch"])
@@ -1972,6 +1985,26 @@ def _free(start, end, taken):
 LATE_SECONDS = 3.0
 # A black screen that has said nothing for so long may say who stands where.
 QUIET_SECONDS = 8.0
+
+
+# WHICH WAY SOMEBODY GOES CANNOT BE SEEN ON STILLS (2026-12-29): the model had a man enter the shop he comes out of. So a
+# line of ITS says where they are. What VidAngel wrote is somebody who watched.
+_INSIDE = r"(?:\w*room|kitchen|hallway|corridor|tent|tunnel|cave|pool|water|lobby|basement|stairwell|cell|garage|apartment|cabin|office|parking lot)"
+_OUTSIDE = r"(?:shop|store|building|house|home|door|doorway|gate|entrance|restaurant|bar|diner|hotel|motel|church|hospital|school|warehouse|barn|club|" \
+           r"station|shed|theater|bank|residence|facility|structure|car|vehicle|truck|van|bus|train|plane|aircraft|helicopter|taxi|cab|elevator|lift)"
+_GOES = re.compile(r"(?<!to )\b(enter|exit|leave|leav)(s|ing)? ((?:an?|the|his|her|their|another) (?:(?!%s\b|%s\b)[\w'-]+ ){0,3}?(?:(%s)|%s))\b(?! (?:door|seat|key))"
+                   r"(?: (?:through|from|via) (?:an?|the|its) (?:[\w'-]+ ){0,2}?\w+(?=[,.]|$| and | as | while ))?" % (_INSIDE, _OUTSIDE, _INSIDE, _OUTSIDE), re.I)
+
+
+def stands(raw):
+    """PURE. An answer of the model's with nobody entering or leaving a place: "A man is at a shop."."""
+    def put(m):
+        be = {"s": "is ", "ing": ""}.get((m.group(2) or "").lower(), "are ")
+        return "%s%s %s" % (be, "in" if m.group(4) else "at", m.group(3))
+    if not isinstance(raw, str):
+        return raw
+    said = _GOES.sub(put, raw)
+    return said if said == raw else re.sub(r" (?:alone )?inside(?=[.,]|$)", "", said)
 
 
 def notes(spans, answers, banned=None, tier=None, rate=None, told=None):
@@ -2034,12 +2067,13 @@ def notes(spans, answers, banned=None, tier=None, rate=None, told=None):
         if raw is None:
             drop("not described")
             continue
+        raw = stands(raw)
         text, why = clean(raw, s.get("reasons"), banned, tier=tier)
         if not text and wants_gentle(s, raw, banned, tier):
             # G's second question, asked because the plain answer cannot be shown (ensure).
             again = (answers or {}).get(answer_key(s, tier, gentle=True))
             if again is not None:
-                text, why = clean(again, s.get("reasons"), banned, tier=tier)
+                text, why = clean(stands(again), s.get("reasons"), banned, tier=tier)
         if not text:
             drop(why)
             continue
