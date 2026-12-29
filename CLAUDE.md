@@ -868,11 +868,54 @@ music, the room and the street go on, and the people are gone.
   proven goes back to silence on its own and the track is encoded again. Without the listener
   model no scene is given a sound at all (`listener_ready`): nobody would have checked it.
 - The report says "N of M muted scene(s) keep their background". The switch is the fill's own
-  (`settings.sound_fill`). `FILL_REV` is 2 and the listener is in the fill's identity
+  (`settings.sound_fill`). `FILL_REV` and the listener are in the fill's identity
   (`soundfill.identity`), so a finished file whose sound was made the old way is never reused
   as this one.
 - MEASURED on Pulp Fiction's 16 kHz mono sound, seconds in which the listener hears a human
   sound over 0.10, before and after: 193 to 7 of 216, 16 to 0 of 18, 82 to 8 of 192.
+
+## A very violent scene keeps its vibe, milder (worker/lib/softscene.py, splitter.py)
+
+User, 2026-12-28: "redo the sound of the very violent scenes to reflect the same vibe but less
+violent", made as the quote above says: voices selected and selectively redone, background
+sounds selected, everything else thrown out and regenerated.
+
+- **Which scenes** (`dialogue.remade`, `pass2.remade_scenes`): violence over the PG-13 line
+  (`mild_violence` says what is not), muted or PLAYING today. At that line and below the film's
+  sound is untouched. Each moment is in one scene only, the strictest: silent, then sex
+  ("sex+violent" where both), then violent.
+- **The splitter** (`worker/splitter/`, pinned by `MODEL.json`, 447 MB out of git,
+  `fetch_splitter.py`) parts film sound into speech, music and effects: Bandit v2, code
+  Apache-2.0, weights CC BY-SA 4.0. `splitter.py` is our own small copy of the network and gives
+  the makers' answer to -61 dB and better.
+- **Hits go, soft sounds land at the same instants.** A hit is a jump in the effects that the
+  listener names violent; it is taken out and the room goes on. A muffled sound from
+  `worker/softsounds/` (made once with Stable Audio 3 Small SFX, Stability AI Community Licence) lands
+  there instead, at least 14 dB under it, from the same speakers. Wordless screams go. A shouted
+  line is turned down and named in the worker's answer. Then the whole is listened to as it
+  will play, and what still sounds violent loses more, to silence at the last.
+- **A scene that plays is never left silent for this** (`"on"`): it is muted only in the worker's
+  own file. Where nothing violent is heard the film's own sound comes back to the sample, and
+  so does the whole scene if it cannot be made. One that did not come back sinks the filled
+  track, not the scene (`soundfill.without_sound`).
+- Without the splitter or the sounds (`soundfill.softener_ready`) the scenes are as they were,
+  and Setup warns (`render:violent_sound`).
+
+## Generated voices in the sound (soundfill.say)
+
+User, 2026-12-28: "everywhere subtitles appear without voices should now just be generated
+voices for those characters". `voices.py` makes them; `pass2.sound_track(voices=)` mixes them.
+
+- A line is added to the centre speaker over whatever is there, silence or the scene's new
+  sound, and the gate holds the edition to the sum. It is said only where the film's own sound
+  is off, or where the film's own line was taken out for it (`"replaces"`, a shouted line in a
+  very violent scene said again calmly). Such a line and the film's own are never both heard
+  and never half of each (`unfill`).
+- **A SPOKEN LINE IS NOT PRINTED, so it must be heard whatever else fails**: the fill switched
+  off, no model, a worker that died. The track is then made once more with the lines alone
+  (`track`), and `info["voices"]` and the report say if one was lost all the same.
+- `best_lag` looks for where two sounds are most ALIKE, not loudest: beside a swell, a note
+  agrees with itself more loudly one period off (a voice read 655 samples out, 2026-12-28).
 
 ## Reading subtitles stored as pictures (worker/lib/run_ocr.py)
 

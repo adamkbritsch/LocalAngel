@@ -120,12 +120,12 @@ def for_listening(mono, rate):
     return out[half:half + len(mono)][::step].astype(np.float32)
 
 
-def body_spans(matrix, rate, n, heard=HEARD):
+def body_spans(matrix, rate, n, heard=HEARD, body=BODY):
     """PURE. Where in `n` samples a body sound was named, from CED's [windows, 527]."""
     m = np.asarray(matrix, dtype=np.float64)
     if m.ndim != 2 or not len(m):
         return []
-    hit = m[:, list(BODY)].max(axis=1) >= heard
+    hit = m[:, list(body)].max(axis=1) >= heard
     return merged([(int(k * HOP_S * rate), min(n, int((k * HOP_S + WINDOW_S) * rate)))
                    for k in np.flatnonzero(hit)])
 
@@ -169,12 +169,13 @@ def faded(x, spans, rate):
     return x
 
 
-def make(x, rate, names, scene, split, tag, seed=0, key=0):
+def make(x, rate, names, scene, split, tag, seed=0, key=0, body=BODY):
     """(bed [C, T], voice [C, T], holes, info) for the scene [lo, hi) of the window `x`.
 
     `bed` is silent outside the scene and comes up from nothing at its edges.
     `x` is the film's sound with its muted words silent; `split(x, rate, pairs)` is the
-    separation model and `tag(mono, rate)` the listener's [windows, 527]. `holes` are the
+    separation model and `tag(mono, rate)` the listener's [windows, 527], asked for the sounds
+    `body`. `holes` are the
     stretches of the scene that carry nothing and must stay silent: its muted words, and
     anything of a body that no background was near enough to stand in for."""
     pairs, _alone, front = fillcore.pairing(names)
@@ -187,7 +188,7 @@ def make(x, rate, names, scene, split, tag, seed=0, key=0):
         bed[:, a:b] = 0.0
     full = [i for i, name in enumerate(names) if name != "LFE"] or list(range(len(names)))
     noisy = [(lo + a, lo + b) for a, b in
-             body_spans(tag(bed[full, lo:hi].mean(axis=0), rate), rate, hi - lo)]
+             body_spans(tag(bed[full, lo:hi].mean(axis=0), rate), rate, hi - lo, body=body)]
     for a, b in pieces((lo, hi), words, int(WINDOW_S * rate), 1):
         still = _db(left[full, a:b])
         if still > LEFT_FLOOR_DB and still > _db(voice[full, a:b]) + LEFT_DB:
@@ -207,7 +208,7 @@ def make(x, rate, names, scene, split, tag, seed=0, key=0):
     # Heard once more as it will play. What still sounds like somebody goes silent, no third
     # try: the texture was made from the background round it, so that has it too.
     again = [(lo + a, lo + b) for a, b in
-             body_spans(tag(bed[full, lo:hi].mean(axis=0), rate), rate, hi - lo)]
+             body_spans(tag(bed[full, lo:hi].mean(axis=0), rate), rate, hi - lo, body=body)]
     holes += again
     faded(bed, merged(holes + [(0, lo), (hi, n)]), rate)
     inside = [(max(lo, a), min(hi, b)) for a, b in merged(holes) if b > lo and a < hi]

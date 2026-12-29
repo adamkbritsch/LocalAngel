@@ -26,8 +26,13 @@ scenebed.py). For those stretches alone the engine hands over the film's own sou
 of its own (--spec "scenes"), cut to them and decoded through the WORD mutes: a swear word
 said in such a scene is silence there too. What is made of it goes into the silence the scene
 has in the first file, before the words are filled, so a word inside a scene is filled from
-the scene's new sound. A scene that cannot be made stays silent and says why. Nothing here is a gate, and a failure here costs the
-edition nothing: the engine encodes the plain mutes instead.
+the scene's new sound. A scene that cannot be made stays silent and says why. Nothing here is a
+gate, and a failure here costs the edition nothing: the engine encodes the plain mutes instead.
+
+A VERY VIOLENT SCENE is the same job by another road (softscene.py): its shots, blows and
+screams go and the rest of it is the film's own sound. Most of them play today, because
+somebody speaks ("on" in their span): the engine mutes those too in the file handed over here,
+so that nothing is written over sound, and what cannot be made is given its own sound back.
 
 Input (--spec): {"pcm": path, "rate": n, "channels": [name, ...], "gaps": [[lo, hi], ...],
 "muted": [[lo, hi], ...], "model": folder, "seed": n, "slack": n, "fills": path}; gaps,
@@ -35,9 +40,12 @@ muted spans and slack in SAMPLES of the pcm file (32-bit float, interleaved). Ou
 "device", "rate", "channels", "fills", "gaps": [{"lo", "hi", "at": [a, b], "offset",
 "filled", "why", "parts"}]}; "offset" is where a fill starts in the fills file, in frames.
 With scenes, the spec has "scenes": {"pcm": path, "ranges": [[lo, hi], ...] (what of the track
-that file holds, in order), "spans": [{"lo", "hi", "kind"}], "listener": CED's file}, and the
-answer has "scenes": [{"lo", "hi", "kind", "why", "info"}] and "beds": [{"scene", "lo", "hi",
-"at", "offset", "filled", "why"}], a row for each piece of new sound (PIECE_S of it at most).
+that file holds, in order), "spans": [{"lo", "hi", "kind", "on", "replaced"}], "listener": CED's file,
+"splitter" and "sounds": the folders softscene.py goes by}, and the answer has "scenes": [{"lo",
+"hi", "kind", "on", "why", "info", "back", "holes"}] and "beds": [{"scene", "lo", "hi", "at",
+"offset", "filled", "why"}], a row for each piece of new sound (PIECE_S of it at most). A kind
+is "sex", "violent" or "sex+violent". Of a scene that plays today "back" is where it has the
+film's own sound, to the sample: all of it but what was changed. "holes" stay silent in either.
 """
 
 import argparse
@@ -49,6 +57,7 @@ import numpy as np
 
 import fillcore
 import scenebed
+import softscene
 
 SCHEMA = 2
 
@@ -116,11 +125,13 @@ def fill_window(x, names, gaps, muted, rate, seed, split, origin=0):
 
 # A scene is made this much at a time: every speaker of it is in memory five times over.
 LONGEST_SCENE_S = 180.0
+LONGEST_VIOLENT_S = 60.0              # and a very violent one, in its three parts, ten times
+SEAM_S = 0.25
 
 
-def scene_parts(lo, hi, rate):
-    """PURE. [lo, hi) in as few parts as fit LONGEST_SCENE_S."""
-    n = max(1, int(np.ceil((hi - lo) / float(LONGEST_SCENE_S * rate))))
+def scene_parts(lo, hi, rate, longest=LONGEST_SCENE_S):
+    """PURE. [lo, hi) in as few parts as fit `longest` seconds."""
+    n = max(1, int(np.ceil((hi - lo) / float(longest * rate))))
     at = [lo + (hi - lo) * k // n for k in range(n + 1)]
     return list(zip(at[:-1], at[1:]))
 
@@ -148,9 +159,11 @@ def silent_part(frames, lo, hi, slack):
     return (a, b) if b > a else None
 
 
-def make_scenes(frames, spec, names, rate, split, listen, keep, on_done=None):
+def make_scenes(frames, spec, names, rate, split, listen, keep, on_done=None, parts=None,
+                sounds=None):
     """(scenes, beds, frames written). Every scene's new sound, put into the silence it has in
-    `frames` and into `keep`. One scene's failure is its own."""
+    `frames` and into `keep`. One scene's failure is its own, and what of it was not made then
+    is what the scene has today: silence, or the film's own sound ("on")."""
     job = spec["scenes"]
     slack = int(spec.get("slack") or SLACK_S * rate)
     film = np.memmap(job["pcm"], dtype="<f4", mode="r").reshape(-1, len(names))
@@ -158,10 +171,15 @@ def make_scenes(frames, spec, names, rate, split, listen, keep, on_done=None):
     context = int(scenebed.CONTEXT_S * rate)
     scenes, beds, written = [], [], 0
     for i, s in enumerate(job["spans"]):
-        row = {"lo": int(s["lo"]), "hi": int(s["hi"]), "kind": s.get("kind"), "why": "", "info": []}
+        row = {"lo": int(s["lo"]), "hi": int(s["hi"]), "kind": s.get("kind"),
+               "on": bool(s.get("on")), "why": "", "info": [], "back": [], "holes": []}
         scenes.append(row)
+        violent, made_to = row["kind"] == "violent", row["lo"]
         try:
-            for lo, hi in scene_parts(row["lo"], row["hi"], rate):
+            if violent and (parts is None or sounds is None):
+                raise ValueError("the film-sound splitter could not be loaded")
+            for lo, hi in scene_parts(row["lo"], row["hi"], rate,
+                                      LONGEST_VIOLENT_S if violent else LONGEST_SCENE_S):
                 run_at = silent_part(frames, lo, hi, slack)
                 if run_at is None:
                     raise ValueError("the sound is not off where the scene is")
@@ -169,13 +187,31 @@ def make_scenes(frames, spec, names, rate, split, listen, keep, on_done=None):
                 w_lo, w_hi = max(r_lo, run_at[0] - context), min(r_hi, run_at[1] + context)
                 x = np.array(film[w_lo + shift:w_hi + shift], dtype=np.float64).T
                 here = (run_at[0] - w_lo, run_at[1] - w_lo)
-                bed, _voice, holes, info = scenebed.make(
-                    x, rate, names, here, split, listen, seed=int(spec.get("seed") or 0), key=w_lo)
+                seed = int(spec.get("seed") or 0)
+                if violent:
+                    bed, holes, info = softscene.make(x, rate, names, here, parts, listen, sounds,
+                                                      seed=seed, key=w_lo, replaced=[
+                                                          (max(0, a - w_lo), min(w_hi, b) - w_lo)
+                                                          for a, b in s.get("replaced") or []
+                                                          if a < w_hi and w_lo < b])
+                    info["shouted"] = [[w_lo + a, w_lo + b] for a, b in info["shouted"]]
+                else:
+                    bed, _voice, holes, info = scenebed.make(
+                        x, rate, names, here, split, listen, seed=seed, key=w_lo,
+                        body=scenebed.BODY + (softscene.NEVER if "violent" in str(row["kind"]) else ()))
                 if not np.isfinite(bed).all():
                     raise ValueError("the scene's sound came out as no number")
                 row["info"].append(info)
-                for a, b in scenebed.pieces(here, holes, int(scenebed.PIECE_S * rate),
-                                            int(scenebed.SHORTEST_S * rate)):
+                row["holes"] += [[w_lo + a, w_lo + b] for a, b in holes]
+                rows = scenebed.pieces(here, holes, int(scenebed.PIECE_S * rate),
+                                       int(scenebed.SHORTEST_S * rate))
+                if row["on"]:
+                    own = film[w_lo + shift:w_hi + shift]
+                    rows, same = unlike(bed, own, here, holes, rate)
+                    for a, b in same:
+                        frames[w_lo + a:w_lo + b] = own[a:b]
+                    row["back"] += [[w_lo + a, w_lo + b] for a, b in same]
+                for a, b in rows:
                     block = np.clip(bed[:, a:b].T, -1.0, 1.0).astype("<f4")
                     frames[w_lo + a:w_lo + b] = block
                     keep.write(block.tobytes())
@@ -183,11 +219,45 @@ def make_scenes(frames, spec, names, rate, split, listen, keep, on_done=None):
                                  "at": [w_lo + a, w_lo + b], "offset": written,
                                  "filled": True, "why": ""})
                     written += b - a
-        except (ValueError, RuntimeError, MemoryError, FloatingPointError) as e:
+                made_to = hi
+        except (ValueError, RuntimeError, MemoryError, ArithmeticError) as e:
             row["why"] = str(e)[:200] or type(e).__name__
+            if row["on"]:
+                row["back"] += given_back(frames, film, ranges, made_to, row["hi"], slack)
         if on_done:
             on_done()
     return scenes, beds, written
+
+
+def unlike(bed, own, here, holes, rate):
+    """PURE. (changed, same): the spans of `here`, less its holes, where the new sound is not the
+    film's own to the sample, in pieces, and the rest of it. Two changes closer than SEAM_S are
+    one. `bed` is [C, T], `own` [T, C]."""
+    lo, hi = here
+    diff = np.flatnonzero((np.abs(bed[:, lo:hi].T.astype("<f4") - own[lo:hi]) > 0).any(axis=1)) + lo
+    if not len(diff):
+        return [], scenebed.without(here, holes)
+    ends = np.flatnonzero(np.diff(diff) > int(SEAM_S * rate))
+    spans = list(zip([int(diff[0])] + [int(diff[i + 1]) for i in ends],
+                     [int(diff[i]) + 1 for i in ends] + [int(diff[-1]) + 1]))
+    changed = [p for s in spans for p in scenebed.pieces(s, holes, int(scenebed.PIECE_S * rate), 1)]
+    return changed, scenebed.without(here, scenebed.merged(changed + list(holes)))
+
+
+def given_back(frames, film, ranges, lo, hi, slack):
+    """[[a, b]]: the film's own sound put back into the silence of [lo, hi), or [] when it is
+    not silent there or that sound was not kept (it is then as silent as it was handed over,
+    which the engine sees: soundfill.make)."""
+    run_at = silent_part(frames, lo, hi, slack)
+    if run_at is None:
+        return []
+    try:
+        shift, _a, _b = held(ranges, *run_at)
+    except ValueError:
+        return []
+    a, b = run_at
+    frames[a:b] = film[a + shift:b + shift]
+    return [[a, b]]
 
 
 def still_silent(spans, kept, words, slack):
@@ -199,9 +269,10 @@ def still_silent(spans, kept, words, slack):
     return [p for s in spans for p in scenebed.without(s, list(kept) + beside)]
 
 
-def run(spec, split, on_progress=None, listen=None):
+def run(spec, split, on_progress=None, listen=None, parts=None, sounds=None):
     """The whole job on an open spec, given the model's `split` and, for its scenes, the
-    listener's `listen`. Returns (gaps, scenes, beds)."""
+    listener's `listen`, and for the very violent ones the splitter's `parts` and the soft
+    `sounds`. Returns (gaps, scenes, beds)."""
     rate, names = int(spec["rate"]), list(spec["channels"])
     c_n = len(names)
     frames = np.memmap(spec["pcm"], dtype="<f4", mode="r+")
@@ -226,8 +297,9 @@ def run(spec, split, on_progress=None, listen=None):
             if on_progress:
                 on_progress(0, count[1])
             scenes, beds, written = make_scenes(frames, spec, names, rate, split, listen, keep,
-                                                one_done)
-            muted = sorted(muted + still_silent(spans, [b["at"] for b in beds], gaps, slack))
+                                                one_done, parts, sounds)
+            sound = [b["at"] for b in beds] + [p for s in scenes for p in s["back"]]
+            muted = sorted(muted + still_silent(spans, sound, gaps, slack))
     found, clear = locate(frames, gaps, muted + gaps, slack)
     todo, by_run, twins = [], {}, []
     for g in found:
@@ -321,7 +393,7 @@ def main(argv=None):
             model.device = "cpu"
             return model.split(x, rate, pairs)
 
-    listen = None
+    listen = parts = sounds = None
     if spec.get("scenes"):
         try:
             import audio_events
@@ -330,14 +402,32 @@ def main(argv=None):
             def listen(mono, rate):
                 return audio_events.tag(session, scenebed.for_listening(mono, rate))[0]
         except Exception as e:  # noqa: BLE001 — with nobody to listen, no scene is made
-            print("NOTE the scenes stay silent: %s" % str(e)[:200], flush=True)
-            spec["muted"] = list(spec.get("muted") or []) + [
-                [s["lo"], s["hi"]] for s in spec["scenes"].get("spans") or []]
-            spec["scenes"] = None
+            print("NOTE no scene is made again: %s" % str(e)[:200], flush=True)
+
+            def listen(mono, rate):
+                raise ValueError("the sound listener could not be loaded")
+        if any(s.get("kind") == "violent" for s in spec["scenes"].get("spans") or []):
+            try:
+                import splitter
+                sounds = softscene.load_sounds(spec["scenes"]["sounds"], int(spec["rate"]))
+                three = splitter.Splitter(spec["scenes"]["splitter"], model.device)
+
+                def parts(x, rate, speakers):
+                    try:
+                        return three.parts(x, rate, speakers)
+                    except RuntimeError as e:
+                        if three.device == "cpu":
+                            raise
+                        print("NOTE %s could not run the splitter (%s); using the processor" % (
+                            three.device, str(e)[:120]), flush=True)
+                        three.to("cpu")
+                        return three.parts(x, rate, speakers)
+            except Exception as e:  # noqa: BLE001 — a violent scene then keeps what it has
+                print("NOTE no very violent scene is made again: %s" % str(e)[:200], flush=True)
 
     try:
         gaps, scenes, beds = run(spec, split, lambda n, total: print(
-            "PROGRESS %d/%d" % (n, total), flush=True), listen)
+            "PROGRESS %d/%d" % (n, total), flush=True), listen, parts, sounds)
     except Exception as e:  # noqa: BLE001 — a fill that fails costs the edition nothing
         print("ERR the fill failed: %s" % str(e)[:300], flush=True)
         return 1

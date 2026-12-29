@@ -149,16 +149,25 @@ SHORTEST_SCENE_S = 1.0
 
 
 def remade_scenes(sm, rate):
-    """PURE. [(start_s, end_s, kind)]: the parts of this film's muted scenes that are given a
-    sound of their own (dialogue.remade says which scenes and what). Where one overlaps a
-    scene that stays silent, silence wins: nothing says which of the two a sound belongs to."""
-    off = [(m, dialogue.remade(m)) for m in sound_off(sm)]
-    silent = mute_spans([m for m, kind in off if kind is None], rate)
-    out = []
-    for kind in sorted(set(k for _m, k in off if k)):
-        spans = mute_spans([m for m, k in off if k == kind], rate)
-        out += [(a, b, kind) for a, b in soundfill.silent_spans(spans, silent)
-                if b - a >= SHORTEST_SCENE_S]
+    """PURE. [(start_s, end_s, kind)]: the parts of this film's scenes that are given a sound
+    of their own (dialogue.remade says which scenes and what). Muted scenes, and the very
+    violent ones that play. Each moment of the film is in one at most, and in the strictest:
+    a scene that stays silent has it first (nothing says which of the two a sound belongs to),
+    then a sex scene ("sex+violent" where it is a very violent one as well), then a very
+    violent scene that is muted, then one that plays."""
+    rating = (sm.get("vidangel") or {}).get("rating")
+    off = [(m, dialogue.remade(m, rating)) for m in sound_off(sm)]
+    played = mute_spans([m for m in approved_visual(sm) if m.get("decision") == dialogue.SOUND_ON
+                         and dialogue.remade(m, rating) == "violent"], rate)
+    muted = mute_spans([m for m, kind in off if kind == "violent"], rate)
+    taken, out = mute_spans([m for m, kind in off if kind is None], rate), []
+    for kind, spans in (("sex", mute_spans([m for m, k in off if k == "sex"], rate)),
+                        ("violent", muted), ("violent", played)):
+        for a, b in soundfill.silent_spans(spans, [(p, q, "") for p, q in taken]):
+            both = kind == "sex" and any(p < b and a < q for p, q in muted + played)
+            if b - a >= SHORTEST_SCENE_S:
+                out.append((a, b, "sex+violent" if both else kind))
+        taken = taken + spans
     return sorted(out)
 
 
@@ -166,10 +175,11 @@ def remade_frames(sm, rate, filled_by):
     """[(lo, hi)] frames: remade_scenes as the reason line needs them (captions.lines_for),
     before the sound is made. `filled_by` is filling()'s answer. Empty when no scene can be
     given a sound here: the fill is off or its model absent, or nothing can listen to one."""
-    if not filled_by or not soundfill.listener_ready()[0]:
+    if not filled_by:
         return []
     fps = captions._fps(rate)
-    return [(int(round(a * fps)), int(round(b * fps))) for a, b, _kind in remade_scenes(sm, rate)]
+    return [(int(round(a * fps)), int(round(b * fps))) for a, b, kind in remade_scenes(sm, rate)
+            if not soundfill.unmakeable(kind)]
 
 
 def full_mute_moments(sm):
@@ -1782,7 +1792,7 @@ def plain_sound(source, aidx, astream, spans, full, rate, audio_path):
 
 
 def sound_track(source, aidx, astream, spans, full, rate, out_dir, audio_path, fill=None,
-                abort=None, scenes=None):
+                abort=None, scenes=None, voices=None):
     """(failed, fills, info). The edition's one track at `audio_path`.
 
     With the fill on (`fill` is filling()'s answer) and a word to fill or a scene to give its
@@ -1791,25 +1801,36 @@ def sound_track(source, aidx, astream, spans, full, rate, out_dir, audio_path, f
     (soundfill.track, muteqc.fill_proof); `fills` is then the record the mute gate holds
     the finished edition to. Off, or whenever that cannot be made, it is the plain command
     it always was (render.build_audio_command), `fills` is None and `info` says why. NEVER
-    A GATE: the only failures are the plain command's own and a cancel."""
+    A GATE: the only failures are the plain command's own and a cancel.
+
+    `voices` is voices.ensure's record: the lines a character says where the film's sound is
+    off. They are put in with the fill switched off too, and `info["voices"]` says how many
+    are heard: a line that was to be spoken is not printed."""
     info = {"off": True}
-    if fill and (spans or scenes):
-        doing = REMAKING if scenes else FILLING
+    lines = soundfill.spoken_lines(voices)
+    if (fill and (spans or scenes)) or lines:
+        doing = REMAKING if scenes or lines else FILLING
         progress.note(doing)
         fills, why = soundfill.track(
             source, aidx, astream, spans, full, out_dir, audio_path, abort=abort,
-            on_progress=checking(doing), scenes=scenes,
+            on_progress=checking(doing), scenes=scenes, voices=voices, ask=bool(fill),
             prove=lambda path, rec: muteqc.fill_proof(path, rec, abort=abort))
         if fills is not None:
             n, of, left = soundfill.summary(fills)
-            info = {"filled": n, "of": of, "left": left,
-                    "by": fills.get("identity"), "device": fills.get("device")}
-            if scenes:
+            if fill:
+                info = {"filled": n, "of": of, "left": left,
+                        "by": fills.get("identity"), "device": fills.get("device")}
+            if lines:
+                info["voices"] = soundfill.voice_summary(fills)
+            if fill and scenes:
                 info["scenes"] = soundfill.scene_summary(fills)
+                info["violent"] = soundfill.scene_summary(fills, soundfill.VIOLENT)
             return None, fills, info
         if why == cancel.REASON or cancel.stopped(abort):
             return {"error": cancel.REASON, "cancelled": True}, None, info
-        info = {"fallback": why}
+        info = {"fallback": why} if fill else info
+        if lines:
+            info["voices"] = {"spoken": 0, "of": len(lines), "left": {why: len(lines)}}
         progress.note(SOUNDING)
     r = procs.run_capture(plain_sound(source, aidx, astream, spans, full, rate, audio_path),
                           abort=abort)
@@ -1821,25 +1842,40 @@ def sound_track(source, aidx, astream, spans, full, rate, out_dir, audio_path, f
 
 
 def fill_line(info):
-    """PURE. What the report says of a film's muted words."""
+    """PURE. What the report says of a film's muted words, its scenes and its generated lines."""
+    got = info.get("voices") or {}
+    if not got.get("of"):
+        return _fill_line(info)
+    left = ", ".join("%d %s" % (n, why) for why, n in sorted((got.get("left") or {}).items()))
+    return "%s; %d of %d generated line(s) heard%s" % (
+        _fill_line(info), got["spoken"], got["of"],
+        " (%s): what is missing is neither heard nor printed" % left if left else "")
+
+
+def _fill_line(info):
     if info.get("off"):
         return "muted words are plain silence, the fill is switched off in Settings"
     if "fallback" in info:
         return "muted words are plain silence, the fill could not be made: %s" % info["fallback"]
-    left, scenes = info.get("left") or {}, info.get("scenes")
+    left = info.get("left") or {}
     line = "%d of %d muted word(s) filled from the sound round them by %s" % (
         info.get("filled") or 0, info.get("of") or 0, info.get("by"))
     if left:
         line += "; %d left silent (%s)" % (sum(left.values()), ", ".join(
             "%d %s" % (n, why) for why, n in sorted(left.items())))
-    if not scenes:
+    said = []
+    for key, what in (("scenes", "muted scene(s) keep their background"),
+                      ("violent", "very violent scene(s) have milder sounds")):
+        got = info.get(key) or {}
+        if not got.get("of"):
+            continue
+        rest = ["%.1fs of them silent" % got["silent_s"]] if got.get("silent_s") else []
+        rest += ["%d %s" % (n, why) for why, n in sorted((got.get("left") or {}).items())]
+        said.append("%d of %d %s%s" % (got["kept"], got["of"], what,
+                                       " (%s)" % "; ".join(rest) if rest else ""))
+    if not said:
         return line
-    rest = ["%.1fs of them silent" % scenes["silent_s"]] if scenes.get("silent_s") else []
-    rest += ["%d %s" % (n, why) for why, n in sorted((scenes.get("left") or {}).items())]
-    said = "%d of %d muted scene(s) keep their background" % (scenes["kept"], scenes["of"])
-    tail = " (%s)" % "; ".join(rest) if rest else ""
-    return "%s; %s%s" % (line, said, tail) if info.get("of") else "%s, by %s%s" % (
-        said, info.get("by"), tail)
+    return "; ".join([line] + said) if info.get("of") else "%s, by %s" % ("; ".join(said), info.get("by"))
 
 
 def summaries_for(sm, track_list, rate, proxy, out_dir, summaries=True, abort=None, busy=None):

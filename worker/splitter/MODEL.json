@@ -1,0 +1,15 @@
+{
+ "schema": 1,
+ "name": "Bandit-v2-multi",
+ "source": "zenodo.org/records/12701995",
+ "revision": "12701995",
+ "license": "CC BY-SA 4.0 (weights: K. N. Watcharasupat and others); the network's code is Apache-2.0 (kwatcharasupat/bandit-v2)",
+ "files": [
+  {
+   "name": "checkpoint-multi.ckpt",
+   "bytes": 446680129,
+   "sha256": "abcfccf65446752a057f4a302c941479a54b7560ebf8d7bca039d2ea98e64cfc",
+   "url": "https://zenodo.org/api/records/12701995/files/checkpoint-multi.ckpt/content"
+  }
+ ]
+}

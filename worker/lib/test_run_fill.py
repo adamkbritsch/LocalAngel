@@ -298,6 +298,158 @@ class SceneTests(Job):
                          [(42, 60)])
 
 
+class ViolentSceneTests(Job):
+    """A very violent scene from 8 to 20 s, a shot at 12, whose sound is on today (`on`)."""
+
+    SCENE = (8 * SR, 20 * SR)
+
+    def film_with_a_shot(self, words=()):
+        import test_softscene
+        n = 30 * SR
+        self.calm = room(n, -52.0)
+        shot = np.zeros((n, len(NAMES)))
+        k = SR // 2
+        shot[12 * SR:12 * SR + k, 2] = 0.2 * np.sin(2 * np.pi * 5000 * np.arange(k) / SR) \
+            * np.exp(-np.arange(k) / (0.1 * SR))
+        film = self.calm + shot
+        for a, b in words:
+            film[a:b] = 0.0
+        lo, hi = self.SCENE
+        self.range = (lo - 3 * SR, hi + 3 * SR)
+        self.film_ = film.astype("<f4")
+        self.film_[self.range[0]:self.range[1]].tofile(self.pcm + ".scenes")
+        gated = self.film_.copy()
+        gated[lo:hi] = 0.0
+        gated.tofile(self.pcm)
+        self.hear, self.sounds = test_softscene.hear, test_softscene.soft_sounds()
+        return gated
+
+    def job(self, gaps=(), **over):
+        lo, hi = self.SCENE
+        span = dict({"lo": lo, "hi": hi, "kind": "violent", "on": True}, **over)
+        return dict(self.spec(gaps), scenes={"pcm": self.pcm + ".scenes", "ranges": [list(self.range)],
+                                             "spans": [span], "listener": "unused"})
+
+    @staticmethod
+    def parts(x, rate, full):
+        """Everything is effects, as the splitter has it when nobody talks and nothing plays."""
+        effects = np.array(x)
+        effects[[i for i in range(len(x)) if i not in full]] = 0.0
+        return {"speech": np.zeros_like(x), "music": np.zeros_like(x), "effects": effects}
+
+    def strength(self, x, a, b):
+        t = np.arange(b - a)
+        return 2.0 / (b - a) * abs((x[a:b, 2] * np.exp(-2j * np.pi * 5000 * t / SR)).sum())
+
+    def run_it(self, spec, parts=None, listen=None):
+        return run_fill.run(spec, no_voice, None, listen or self.hear, parts=parts or self.parts,
+                            sounds=self.sounds)
+
+    def test_the_shot_goes_and_every_other_sample_is_the_films(self):
+        self.film_with_a_shot()
+        _g, scenes, beds = self.run_it(self.job())
+        after = self.after()
+        self.assertEqual((scenes[0]["why"], scenes[0]["info"][0]["hits"]), ("", 1))
+        self.assertGreater(self.strength(self.film_, 12 * SR, 12 * SR + SR // 4), 0.05)
+        self.assertLess(self.strength(after, 12 * SR, 12 * SR + SR // 4), 0.001)
+        self.assertTrue(np.array_equal(after[:11 * SR], self.film_[:11 * SR]))
+        self.assertTrue(np.array_equal(after[14 * SR:], self.film_[14 * SR:]))
+        # New sound is what is not the film's: the rest is given back, and all of it is said.
+        self.assertEqual(len(beds), 1)
+        (a, b), back = beds[0]["at"], scenes[0]["back"]
+        self.assertTrue(11.5 * SR < a <= 12 * SR and 12.3 * SR < b < 14 * SR, (a, b))
+        self.assertEqual(back, [[self.SCENE[0], a], [b, self.SCENE[1]]])
+        self.assertFalse(np.array_equal(after[a:a + 10], self.film_[a:a + 10]))
+        kept = np.fromfile(self.fills, dtype="<f4").reshape(-1, len(NAMES))
+        self.assertTrue(np.array_equal(kept[:b - a], after[a:b]))
+
+    def test_a_muted_scene_is_all_new_sound(self):
+        """Its calm stretches are the film's own too, and the gate holds a muted scene to
+        silence wherever no new sound is recorded: so all of it is recorded."""
+        self.film_with_a_shot()
+        _g, scenes, beds = self.run_it(self.job(on=False))
+        self.assertEqual((beds[0]["at"][0], beds[-1]["at"][1]), self.SCENE)
+        self.assertEqual(scenes[0]["back"], [])
+        self.assertTrue(np.array_equal(self.after()[14 * SR:], self.film_[14 * SR:]))
+
+    def test_what_no_step_can_make_safe_is_named(self):
+        """A listener that will not be satisfied: that window is a hole, and is said to be."""
+        self.film_with_a_shot()
+
+        def never(mono, rate):
+            m = np.array(self.hear(mono, rate))
+            m[4:6, 427] = 0.9                                  # a gunshot at 12 to 15 s, whatever
+            return m
+        _g, scenes, _beds = self.run_it(self.job(), listen=never)
+        (a, b), = scenes[0]["holes"]
+        self.assertFalse(self.after()[a:b].any())
+        self.assertTrue(a < 13 * SR < b)
+
+    def test_a_scene_that_cannot_be_made_has_the_sound_it_has_today(self):
+        """Played, it plays; muted, it stays muted (the hub's rule: every new sound feature
+        falls back alone, to what that scene has today)."""
+        def broken(x, rate, full):
+            raise RuntimeError("no memory")
+        gated = self.film_with_a_shot()
+        _g, scenes, beds = self.run_it(self.job(), parts=broken)
+        self.assertEqual((scenes[0]["why"], scenes[0]["back"], beds), ("no memory", [list(self.SCENE)], []))
+        self.assertTrue(np.array_equal(self.after(), self.film_))
+        gated = self.film_with_a_shot()
+        _g, scenes, beds = self.run_it(self.job(on=False), parts=broken)
+        self.assertEqual((scenes[0]["why"], scenes[0]["back"], beds), ("no memory", [], []))
+        self.assertTrue(np.array_equal(self.after(), gated))
+
+    def test_a_scene_half_made_keeps_its_first_half(self):
+        self.film_with_a_shot()
+        calls = []
+
+        def second_fails(x, rate, full):
+            calls.append(1)
+            if len(calls) == 2:
+                raise RuntimeError("no memory")
+            return self.parts(x, rate, full)
+        was = run_fill.LONGEST_VIOLENT_S
+        self.addCleanup(setattr, run_fill, "LONGEST_VIOLENT_S", was)
+        run_fill.LONGEST_VIOLENT_S = 6.0
+        _g, scenes, beds = self.run_it(self.job(), parts=second_fails)
+        self.assertEqual(scenes[0]["back"][-1], [14 * SR, 20 * SR])
+        self.assertLess(beds[-1]["at"][1], 14 * SR)
+        self.assertTrue(np.array_equal(self.after()[14 * SR:], self.film_[14 * SR:]))
+
+    def test_a_line_that_is_said_again_reaches_the_softener(self):
+        import softscene
+        self.film_with_a_shot()
+        seen = []
+        was = softscene.make
+        self.addCleanup(setattr, softscene, "make", was)
+        softscene.make = lambda *a, **k: (seen.append(k["replaced"]), was(*a, **k))[1]
+        self.run_it(self.job(replaced=[[9 * SR, 10 * SR]]))
+        w = self.range[0]
+        self.assertEqual(seen, [[(9 * SR - w, 10 * SR - w)]])
+
+    def test_a_word_muted_in_it_is_filled_made_or_not(self):
+        word = (16 * SR, 16 * SR + SR // 2)
+        for parts in (None, lambda x, rate, full: 1 / 0):
+            self.film_with_a_shot(words=[word])
+            gaps, _scenes, _beds = self.run_it(self.job([word]), parts=parts)
+            self.assertEqual((gaps[0]["filled"], gaps[0]["at"]), (True, list(word)), gaps[0]["why"])
+
+    def test_with_no_splitter_it_says_so(self):
+        self.film_with_a_shot()
+        _g, scenes, _b = run_fill.run(self.job(), no_voice, None, self.hear)
+        self.assertIn("splitter", scenes[0]["why"])
+        self.assertTrue(np.array_equal(self.after(), self.film_))
+
+    def test_a_shot_in_a_sex_scene_goes_with_the_people(self):
+        """Where a sex scene and a very violent one overlap, both are taken out."""
+        for kind, least, most in (("sex", 0.05, 1.0), ("sex+violent", 0.0, 0.002)):
+            self.film_with_a_shot()
+            _g, scenes, _b = self.run_it(self.job(kind=kind, on=False))
+            self.assertEqual(scenes[0]["why"], "")
+            got = self.strength(self.after(), 12 * SR, 12 * SR + SR // 4)
+            self.assertTrue(least <= got <= most, (kind, got))
+
+
 class MainTests(Job):
     def test_no_spec_and_no_model_are_said_not_raised(self):
         out = os.path.join(self.tmp, "out.json")
@@ -307,6 +459,32 @@ class MainTests(Job):
             json.dump(dict(self.spec([]), model=os.path.join(self.tmp, "no-model")), f)
         self.assertEqual(run_fill.main(["--spec", spec, "--out", out]), 1)
         self.assertFalse(os.path.exists(out))
+
+    def test_a_listener_that_will_not_load_leaves_every_scene_as_it_is_today(self):
+        scene = ViolentSceneTests("run_it")
+        scene.setUp()
+        self.addCleanup(scene.doCleanups)
+        scene.film_with_a_shot()
+        spec, out = os.path.join(scene.tmp, "spec.json"), os.path.join(scene.tmp, "out.json")
+        job = scene.job()
+        job["scenes"].update(listener=os.path.join(scene.tmp, "nobody.onnx"),
+                             splitter=scene.tmp, sounds=scene.tmp)
+        with open(spec, "w") as f:
+            json.dump(job, f)
+        import separator
+
+        class NoModel(object):
+            def __init__(self, *_a):
+                self.device = "cpu"
+        was = separator.Separator
+        self.addCleanup(setattr, separator, "Separator", was)
+        separator.Separator = NoModel
+        self.assertEqual(run_fill.main(["--spec", spec, "--out", out, "--device", "cpu"]), 0)
+        with open(out) as f:
+            doc = json.load(f)
+        self.assertEqual((doc["scenes"][0]["back"], doc["beds"]), ([list(scene.SCENE)], []))
+        self.assertTrue(doc["scenes"][0]["why"])
+        self.assertTrue(np.array_equal(scene.after(), scene.film_))
 
     def test_where_the_model_runs(self):
         self.assertEqual(run_fill.pick_device(True, True), "cuda")

@@ -236,6 +236,19 @@ class FillModelTests(unittest.TestCase):
         self.assertIn("demucs", row["detail"])
         self.assertIn("requirements.txt", row["fix"])
 
+    def test_a_machine_with_no_splitter_is_warned_that_violent_scenes_keep_their_sound(self):
+        import soundfill
+        import test_describe
+        from unittest import mock
+        d = test_describe.model_folder(os.path.join(self.tmp, "m"))
+        with mock.patch.object(soundfill, "listener_ready", return_value=("/ced.onnx", "")), \
+                mock.patch.object(soundfill, "softener_ready",
+                                  return_value=(False, "the film-sound splitter is not on this machine")):
+            row = preflight.check_sound_fill(on=True, model_dir=d, worker_ok=lambda: (True, ""))[1]
+        self.assertEqual((row["id"], row["ok"], row["severity"]), ("render:violent_sound", False, "warn"))
+        self.assertIn("splitter", row["detail"])
+        self.assertIn("fetch_splitter.py", row["fix"])
+
     def test_switched_off_a_missing_model_is_nothing_to_report(self):
         row = preflight.check_sound_fill(on=False, model_dir=os.path.join(self.tmp, "absent"))[0]
         self.assertTrue(row["ok"])

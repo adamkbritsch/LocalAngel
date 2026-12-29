@@ -1,0 +1,331 @@
+"""A very violent scene's sound, made milder: the same scene, without its shots, blows and screams.
+
+WHY (user-dictated 2026-12-28: "redo the sound of the very violent scenes to reflect the same
+vibe but less violent"; "voices selected, and selectively redone, and background sounds
+selected, and everything else thrown out and regenerated"). Until then such a scene was dead
+silence, or, when somebody spoke during it, every gunshot at full strength under a black screen.
+
+HOW, and why the listener is asked at every step:
+  1. the splitter (splitter.py, Bandit v2, made for film sound) gives the scene's speech, its
+     music and its effects. MEASURED on twelve scenes of Drive and Pulp Fiction: every hit is
+     in the effects, and with nobody talking the music is clean of it. But speech strays into
+     the effects and the music, so a part is never thrown away whole, only where something
+     violent is HEARD in it (CED, AudioSet's 527 names, the model scenebed.py listens with);
+  2. a hit is a jump in the effects' level that the listener calls violent. From where it
+     starts to where the room is back, the effects are taken out and their own quiet texture
+     from either side goes on (fillcore), under the music and the talk of that moment;
+  3. at the instant of each blow a soft sound lands instead (softsounds/, made once by Stable
+     Audio 3 and listened to one by one): muffled, at least SOFTER_DB under what it stands
+     for, never over LOUDEST_DB, and from the same speakers, so the scene keeps its rhythm;
+  4. a cry with no words in it goes. A line that is shouted is turned down, and named in the
+     answer: a calm voice may be made for it (voices);
+  5. the whole is listened to as it will play. Where something violent is still heard the soft
+     sounds go first, then the effects and the music, and if it is in the voices, the sound.
+Where nothing violent is heard the film's own sound is untouched, to the sample.
+
+A swear word inside the scene is silence in what this is given (scenebed.py says how), so
+nothing that plays while one is said is ever used.
+"""
+
+import json
+import os
+
+import numpy as np
+
+import fillcore
+import scenebed
+
+# AudioSet class ids, from ced-base's own config.json (id2label). NEVER: may not be heard in
+# what is made. Explosion to Firecracker, Burst, Boom; Chop, Splinter, Crack, Shatter, Squish;
+# Bang, Slap, Whack, Smash, Breaking, Whip; Crushing, Crunch. NOT Eruption (435): it is what a
+# car's engine reads as (MEASURED, 13 of 72 windows of two men talking in one).
+BLASTS = tuple(range(426, 435)) + (436,)
+GLASS = (440, 443, 469, 470)
+NEVER = BLASTS + GLASS + (438, 439, 447, 466, 467, 468, 472, 478, 499)
+# Taken out as well when a hit sounds like one of these, but a soft thud may: Thump, Thunk.
+VIOLENT = NEVER + (460, 461)
+# Shout, Bellow, Yell, Battle cry, Screaming, Crying, Whimper, Wail, Groan, Grunt. Not Gasp or
+# Pant: somebody out of breath is no violence.
+CRIES = (8, 9, 11, 12, 14, 22, 24, 25, 38, 39)
+SHOUTS = (8, 9, 11, 12, 14)
+SPEECH = 0
+HEARD = scenebed.HEARD
+CRY_HEARD = 0.15
+WORDS_HEARD = 0.30                    # Speech at this or over: the cry has words in it
+
+STEP_S = 0.01                         # the level is read this often
+FLOOR_REACH, FLOOR_Q = 150, 20        # the room: this percentile of 1.5 s either side
+OVER_DB, RISE_DB, LEAST_DB = 10.0, 6.0, -36.0
+BACK_DB, BACK_STEPS = 4.0, 8          # a hit is over when the room has been back this long
+BEFORE_S = 0.02                       # and its span starts this much before it
+BLOW_RISE_DB, BLOW_UNDER_DB, BLOW_APART = 8.0, 14.0, 12
+FADE_S = 0.012
+
+SOFTER_DB = 14.0                      # a soft sound against the blow it stands for
+LOUDEST_DB = -30.0                    # and at its loudest, over 50 ms
+SHOUT_DOWN_DB = 10.0
+KINDS = ("thud", "pop", "boom", "clink")
+SHORTEST_SOFT_S = 0.08
+
+
+class Sounds(object):
+    """The soft sounds: {kind: [samples]}, each as loud as 1.0 over its loudest 50 ms."""
+
+    def __init__(self, by_kind, rate):
+        self.by_kind, self.rate = by_kind, rate
+
+    def pick(self, kind, key):
+        """The sound for the blow at sample `key` of the film: always the same one."""
+        some = self.by_kind.get(kind) or self.by_kind["thud"]
+        return some[int(np.random.default_rng([int(key) & 0xFFFFFFFF, len(kind)]).integers(len(some)))]
+
+
+def load_sounds(folder, rate):
+    """The library (softsounds/SOUNDS.json and the one file of samples beside it), at `rate`."""
+    with open(os.path.join(folder, "SOUNDS.json")) as f:
+        doc = json.load(f)
+    flat = np.fromfile(os.path.join(folder, doc["file"]), dtype="<i2").astype(np.float64) / 32768.0
+    up, odd = divmod(int(rate), int(doc["rate"]))
+    if odd or up < 1:
+        raise ValueError("the soft sounds are %d Hz and the film %d" % (doc["rate"], rate))
+    out = {}
+    for s in doc["sounds"]:
+        y = flat[s["at"]:s["at"] + s["samples"]]
+        spec = np.fft.rfft(y)
+        y = np.fft.irfft(spec, len(y) * up) * up
+        out.setdefault(s["kind"], []).append(y / _loudest(y, rate))
+    if "thud" not in out:
+        raise ValueError("the soft sounds have no thud among them")
+    return Sounds(out, rate)
+
+
+def _loudest(y, rate):
+    """PURE. The level of the loudest 50 ms of `y`."""
+    k = max(1, int(0.05 * rate))
+    total = np.concatenate(([0.0], np.cumsum(np.asarray(y, dtype=np.float64) ** 2)))
+    if len(total) <= k:
+        return float(np.sqrt(total[-1] / k)) + 1e-12
+    return float(np.sqrt((total[k:] - total[:-k]).max() / k)) + 1e-12
+
+
+def level(x, rate):
+    """PURE. dB of [C, T] every STEP_S, all speakers' power together."""
+    k = int(STEP_S * rate)
+    n = x.shape[1] // k
+    return 10 * np.log10((x[:, :n * k].reshape(x.shape[0], n, k) ** 2).mean(axis=2).sum(axis=0) + 1e-12)
+
+
+def room(e):
+    """PURE. The level of the room round each step."""
+    out = np.empty(len(e))
+    for i in range(0, len(e), 10):
+        out[i:i + 10] = np.percentile(e[max(0, i - FLOOR_REACH):i + FLOOR_REACH + 1], FLOOR_Q)
+    return out
+
+
+def jumps(e, floor):
+    """PURE. [(start, end, loudest step)]: where the level jumps out of the room, in steps."""
+    out, i = [], 1
+    while i < len(e):
+        if e[i] < floor[i] + OVER_DB or e[i] < LEAST_DB - 10 or e[i] - e[max(0, i - 5):i].min() < RISE_DB:
+            i += 1
+            continue
+        a = i
+        while a > 0 and i - a < 5 and e[a - 1] < e[a]:
+            a -= 1
+        j, quiet = i, 0
+        while j < len(e) and quiet < BACK_STEPS:
+            quiet = quiet + 1 if e[j] < floor[j] + BACK_DB else 0
+            j += 1
+        out.append((a, j, i + int(np.argmax(e[i:j]))))
+        i = j
+    return out
+
+
+def blows(e, a, b):
+    """PURE. The separate blows in the steps [a, b): the sharpest jumps near its loudest."""
+    rise = np.array([e[i] - e[max(0, i - 4):i].min() if i else 0.0 for i in range(a, b)])
+    top, out = e[a:b].max(), []
+    for i in np.argsort(-rise, kind="stable"):
+        if rise[i] < BLOW_RISE_DB:
+            break
+        if e[a + i:min(b, a + i + 4)].max() >= top - BLOW_UNDER_DB \
+                and all(abs(i - o) >= BLOW_APART for o in out):
+            out.append(int(i))
+    return sorted(a + o for o in out)
+
+
+def _windows(at, rows):
+    """PURE. The listener's windows that hold the second `at` of what it was given."""
+    some = [k for k in range(rows)
+            if k * scenebed.HOP_S <= at < k * scenebed.HOP_S + scenebed.WINDOW_S]
+    return some or [rows - 1]
+
+
+def _kind(row, seconds):
+    """PURE. Which soft sound stands for a hit the listener names like this."""
+    best = max(VIOLENT, key=lambda c: row[c])
+    if best in GLASS:
+        return "clink"
+    if best in BLASTS:
+        return "boom" if best in (426, 430, 434, 436) and seconds > 0.6 else "pop"
+    return "thud"
+
+
+def _spans(rows, rate, lo, hi):
+    """PURE. Samples of the scene [lo, hi) that the listener's windows `rows` cover."""
+    return scenebed.merged([(lo + int(k * scenebed.HOP_S * rate),
+                             min(hi, lo + int((k * scenebed.HOP_S + scenebed.WINDOW_S) * rate)))
+                            for k in rows if lo + int(k * scenebed.HOP_S * rate) < hi])
+
+
+def still_violent(matrix):
+    """PURE. The windows in which what is made still sounds violent, or like a cry."""
+    m = np.asarray(matrix, dtype=np.float64)
+    cry = (m[:, list(CRIES)].max(axis=1) >= CRY_HEARD) & (m[:, SPEECH] < WORDS_HEARD)
+    return [int(k) for k in np.flatnonzero((m[:, list(NEVER)].max(axis=1) >= HEARD) | cry)]
+
+
+def _ramp(n, spans, rate):
+    """PURE. 1 inside the spans, 0 outside, turning over FADE_S inside them."""
+    w = np.zeros(n)
+    f = max(1, int(FADE_S * rate))
+    up = 0.5 - 0.5 * np.cos(np.pi * (np.arange(f) + 0.5) / f)
+    for a, b in spans:
+        k = min(f, (b - a) // 2)
+        w[a:b] = 1.0
+        if k:
+            w[a:a + k], w[b - k:b] = up[:k] if k == f else up[::max(1, f // k)][:k], \
+                (up[:k] if k == f else up[::max(1, f // k)][:k])[::-1]
+    return w
+
+
+def _without(part, spans, words, rate, seed, key):
+    """`part` with its `spans` taken out and its own texture from either side put there."""
+    out = np.array(part, dtype=np.float64)
+    if not spans:
+        return out
+    clear = scenebed.merged(list(spans) + list(words))
+    scenebed.faded(out, clear, rate)
+    silent = np.zeros((1, out.shape[1]))
+    fills = []
+    for a, b in spans:
+        if b - a > scenebed.LONGEST_FILL_S * rate:
+            continue
+        fill, _parts = fillcore.fill_gap(out, out, silent, a, b, clear, rate, seed, key=key + a)
+        if fill is not None and np.isfinite(fill).all():
+            fills.append((a, b, fill))
+    for a, b, fill in fills:
+        out[:, a:b] = fill
+    return out
+
+
+def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=()):
+    """(new [C, T], holes, info) for the scene [lo, hi) of the window `x`: what plays there
+    instead, silent outside it. `x` is the film's sound with its muted words silent;
+    `parts(x, rate, full)` the splitter's {"speech", "music", "effects"}, each like `x` with
+    only the speakers `full` in it; `tag(mono, rate)` the listener's [windows, 527];
+    `replaced` where a line of the film's goes because a generated one says it. `holes` must
+    stay silent: the muted words, and what no step could make safe."""
+    n = x.shape[1]
+    lo, hi = scene
+    full = [i for i, name in enumerate(names) if name != "LFE"] or list(range(len(names)))
+    bass = [i for i in range(len(names)) if i not in full]
+    words = scenebed.silences(x, int(0.01 * rate))
+    got = {k: np.asarray(v, dtype=np.float64) for k, v in parts(x, rate, full).items()}
+    heard = {k: np.asarray(tag(v[full, lo:hi].mean(axis=0), rate)) for k, v in got.items()}
+    step = int(STEP_S * rate)
+
+    # What is violent in the effects, hit by hit.
+    e = level(got["effects"][full], rate)
+    out = {"speech": list(replaced), "music": [], "effects": []}
+    landed = []
+    for a, b, loudest in jumps(e, room(e)):
+        s_a, s_b = max(lo, a * step - int(BEFORE_S * rate)), min(hi, b * step)
+        at = loudest * step
+        if s_b <= s_a or not lo <= at < hi or e[loudest] < LEAST_DB:
+            continue
+        rows = _windows((at - lo) / float(rate), len(heard["effects"]))
+        row = heard["effects"][rows].max(axis=0)
+        if row[list(VIOLENT)].max() < HEARD:
+            continue
+        out["effects"].append((s_a, s_b))
+        kind = _kind(row, (s_b - s_a) / float(rate))
+        for i in blows(e, a, b) or [loudest]:
+            if s_a <= i * step < s_b:
+                landed.append((i * step, s_b, float(e[i:min(b, i + 5)].max()), kind))
+
+    # Cries: out of whichever part they are in. With words in them they are lines, turned down.
+    shouted, cries = [], 0
+    for part, m in heard.items():
+        cry = m[:, list(CRIES)].max(axis=1) >= CRY_HEARD
+        wordless = [int(k) for k in np.flatnonzero(cry & (m[:, SPEECH] < WORDS_HEARD))]
+        loud = np.flatnonzero((m[:, list(SHOUTS)].max(axis=1) >= CRY_HEARD) & (m[:, SPEECH] >= WORDS_HEARD))
+        cries += len(wordless)
+        shouted += _spans(loud, rate, lo, hi)
+        keep = _spans([k for k in range(len(m)) if k not in wordless and m[k, SPEECH] >= WORDS_HEARD],
+                      rate, lo, hi) if part == "speech" else []
+        out[part] += [p for s in _spans(wordless, rate, lo, hi) for p in scenebed.without(s, keep)]
+    shouted = scenebed.merged(shouted)
+
+    unsafe, quiet_blows, bare = [], [], []
+    again = []
+    for _try in range(4):
+        gone = {k: scenebed.merged(v + (bare if k != "speech" else [])) for k, v in out.items()}
+        gone = {k: [p for s in v for p in scenebed.without(s, words)] for k, v in gone.items()}
+        new = _mixed(x, rate, got, gone, shouted, words, full, bass, seed, key)
+        for at, end, db, kind in landed:
+            if not any(a <= at < b for a, b in quiet_blows + bare + words):
+                _land(new, got["effects"], full, at, min([end] + [a for a, _b in words if a > at]),
+                      db, sounds.pick(kind, key + at), rate)
+        for a, b in words + unsafe:
+            new[:, a:b] = 0.0
+        new[:, :lo], new[:, hi:] = 0.0, 0.0
+        bad = _spans(still_violent(tag(new[full, lo:hi].mean(axis=0), rate)), rate, lo, hi)
+        if not bad:
+            break
+        if _try == 0:
+            again = quiet_blows = bad
+        elif _try == 1:
+            bare = scenebed.merged(bare + bad)
+        elif _try == 2:
+            unsafe = bad
+    holes = [(max(lo, a), min(hi, b)) for a, b in scenebed.merged(words + unsafe) if b > lo and a < hi]
+    changed = scenebed.merged([p for v in gone.values() for p in v] + shouted + unsafe)
+    seconds = lambda spans: round(sum(b - a for a, b in spans) / float(rate), 2)
+    return new, holes, {"seconds": round((hi - lo) / float(rate), 2), "hits": len(out["effects"]),
+                        "blows": len(landed), "cries": cries, "replaced": len(replaced), "changed": seconds(changed),
+                        "again": seconds(again), "bare": seconds(bare), "unsafe": seconds(unsafe),
+                        "shouted": [(int(a), int(b)) for a, b in shouted]}
+
+
+def _mixed(x, rate, got, gone, shouted, words, full, bass, seed, key):
+    """The film's own sound, and wherever something was taken out of it or turned down, its
+    three parts put together again without that."""
+    n = x.shape[1]
+    changed = scenebed.merged([p for v in gone.values() for p in v] + list(shouted))
+    if not changed:
+        return np.array(x, dtype=np.float64)
+    speech = got["speech"] * (1.0 - _ramp(n, gone["speech"], rate))
+    under = _without(got["music"], gone["music"], words, rate, seed, key) \
+        + _without(got["effects"], gone["effects"], words, rate, seed + 1, key)
+    down = 1.0 - (1.0 - 10.0 ** (-SHOUT_DOWN_DB / 20.0)) * _ramp(n, shouted, rate)
+    w = _ramp(n, changed, rate)
+    new = np.array(x, dtype=np.float64)
+    new[full] = x[full] * (1.0 - w) + ((speech + under) * down)[full] * w
+    if bass:
+        new[bass] = x[bass] * (1.0 - _ramp(n, scenebed.merged(gone["effects"] + list(shouted)), rate))
+    return new
+
+
+def _land(new, effects, full, at, end, db, sound, rate):
+    """One soft sound into `new`, from the speakers the blow came from."""
+    k = min(len(sound), end - at)
+    if k < int(SHORTEST_SOFT_S * rate):
+        return
+    power = (effects[full, at:at + int(0.05 * rate)] ** 2).mean(axis=1)
+    share = np.sqrt(power / power.sum()) if power.sum() > 0 else np.ones(len(full)) / np.sqrt(len(full))
+    y = np.array(sound[:k]) * 10.0 ** (min(LOUDEST_DB, db - SOFTER_DB) / 20.0)
+    tail = min(k // 2, int(0.05 * rate))
+    y[-tail:] *= 0.5 + 0.5 * np.cos(np.pi * (np.arange(tail) + 0.5) / tail)
+    new[full, at:at + k] += share[:, None] * y

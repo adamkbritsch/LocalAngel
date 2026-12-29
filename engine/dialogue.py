@@ -176,15 +176,23 @@ def sex_scene(moment):
                                          or moment.get("label") in SEX_LABELS)
 
 
-def remade(moment):
-    """PURE. What a scene whose sound is OFF is given back, or None for a scene that stays
-    silent. "sex": its own background with the people taken out of it (user-dictated
-    2026-12-28: "with sex scene sounds try to isolate the sex noises and remove them while
-    keeping the background noises"; soundfill.py, worker/lib/scenebed.py). Anything of nudity
-    or sex that is muted is muted for that sound, whatever its heading, and so is a stretch
-    whose sound alone VidAngel takes under one."""
+def remade(moment, rating=None):
+    """PURE. What sound a scene is given in place of its own, or None for one that keeps what
+    it has (its own sound, or silence). `rating` is the film's.
+    "sex", when its sound is off: its own background with the people taken out of it
+    (user-dictated 2026-12-28: "with sex scene sounds try to isolate the sex noises and remove
+    them while keeping the background noises"; soundfill.py, worker/lib/scenebed.py). Anything
+    of nudity or sex that is muted is muted for that sound, whatever its heading, and so is a
+    stretch whose sound alone VidAngel takes under one.
+    "violent", sound on or off: violence above PG-13 level, with its shots, blows and screams
+    exchanged for soft ones (user-dictated the same day: "redo the sound of the very violent
+    scenes to reflect the same vibe but less violent"; worker/lib/softscene.py). Violence at
+    that level or below keeps its own (mild_violence)."""
     if not isinstance(moment, dict):
         return None
+    if moment.get("category") == "violence":
+        ours = moment.get("label") in vidangel.NOT_VIOLENCE or mild_violence(moment, rating)
+        return None if ours else "violent"
     if moment.get("category") in SEX_CATEGORIES:
         return "sex"
     tag = moment.get("vidangel")

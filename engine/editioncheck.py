@@ -243,7 +243,7 @@ def check(source, edition, spans, word_spans, full_spans, rate, total, quick=Fal
     rep["scene_mutes"] = sum(1 for m in mutes if m[0] == "scene")
     rep["filled"], held = len(carrying), ""
     louder = len(rep["loud"])
-    scenes = soundfill.scene_summary(fills)["kept"] if fills else 0
+    scenes = soundfill.scene_summary(fills, soundfill.SEX + soundfill.VIOLENT)["kept"] if fills else 0
     if carrying or scenes:
         if proof is None:
             import muteqc

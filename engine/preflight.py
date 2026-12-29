@@ -506,8 +506,14 @@ def check_sound_fill(on=None, model_dir=None, worker_ok=None):
                        "the separation model (%s)" % why,
                        "uv pip install --python %s -r ~/discretion/worker/requirements.txt"
                        % WORKER_PY, severity="warn")]
-    return [_check(cid, True, "filled by %s" % (soundfill.identity(model_dir) if model_dir
+    rows = [_check(cid, True, "filled by %s" % (soundfill.identity(model_dir) if model_dir
                                                 else soundfill.identity()), "", severity="warn")]
+    why = soundfill.unmakeable(soundfill.VIOLENT[0])
+    if why:
+        rows.append(_check("render:violent_sound", False,
+                           "very violent scenes will keep the sound they have: %s" % why,
+                           soundfill.SPLITTER_HINT, severity="warn"))
+    return rows
 
 
 def run_all(deep=False, network=False):

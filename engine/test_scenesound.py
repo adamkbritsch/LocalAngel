@@ -402,6 +402,153 @@ for _name in [n for n in dir(test_soundfill.RealFfmpeg) if n.startswith("test_")
         setattr(RealFfmpeg, _name, None)
 
 
+def fake_violent_worker(hit=(10.5, 11.0), broken=None, lost=False, loud=False):
+    """The worker's protocol for a very violent scene whose sound is on: `hit` (seconds) is the
+    only thing changed, everything else is given back as the film has it. `broken`: it could
+    not be made, and is all given back. `lost`: and nothing says so. `loud`: the new sound of
+    the hit is more than the codec can hold."""
+    words = test_soundfill.fake_fill_worker(level_db=-30.0)
+
+    def run(spec_json, out_json, **kw):
+        with open(spec_json) as f:
+            spec = json.load(f)
+        c, job = len(spec["channels"]), spec["scenes"]
+        frames = np.memmap(spec["pcm"], dtype="<f4", mode="r+").reshape(-1, c)
+        film = np.fromfile(job["pcm"], "<f4").reshape(-1, c)
+        scenes, beds, made = [], [], []
+        for i, s in enumerate(job["spans"]):
+            quiet = np.flatnonzero(~frames[s["lo"]:s["hi"]].any(axis=1)) + s["lo"]
+            a, b = int(quiet[0]), int(quiet[-1]) + 1
+            row = dict(s, why=broken or "", info=[], back=[], holes=[])
+            scenes.append(row)
+            if lost:
+                continue
+            base = job["ranges"][0][0]
+            frames[a:b] = film[a - base:b - base]
+            p, q = int(hit[0] * SR), int(hit[1] * SR)
+            row["back"] = [[a, b]] if broken else [[a, p], [q, b]]
+            if not broken:
+                new = (test_soundfill._noise(q - p, c, -25.0, 5) if loud else _room(q - p, c, -30.0, p))
+                new[:, 3] = 0.0                  # the bass speaker rests under a hit (softscene.py)
+                frames[p:q] = new.astype("<f4")
+                made.append(np.array(frames[p:q]))
+                beds.append({"scene": i, "lo": p, "hi": q, "at": [p, q], "filled": True, "why": ""})
+        frames.flush()
+        del frames
+        ok, path = words(spec_json, out_json, **kw)
+        with open(path) as f:
+            doc = json.load(f)
+        written = os.path.getsize(spec["fills"]) // (4 * c)
+        with open(spec["fills"], "ab") as keep:
+            for b, block in zip(beds, made):
+                b["offset"], written = written, written + len(block)
+                keep.write(block.tobytes())
+        with open(out_json, "w") as f:
+            json.dump(dict(doc, schema=2, scenes=scenes, beds=beds), f)
+        return True, out_json
+    return run
+
+
+class ViolentRealFfmpeg(test_soundfill.RealFfmpeg):
+    """A very violent scene (8 to 13 s) whose sound plays today, a word muted in it at 12 s,
+    a shot at 10.5, and a muted scene after it that stays silent."""
+
+    WORDS = [(2.0, 3.0), (12.0, 12.4)]
+    FULL = [(15.0, 17.0)]
+    SCENES = [(8.0, 13.0, "violent")]
+
+    def setUp(self):
+        super(ViolentRealFfmpeg, self).setUp()
+        worker.run_fill = fake_violent_worker()
+        for name, answer in (("listener_ready", ("/ced.onnx", "")), ("softener_ready", (True, ""))):
+            self.addCleanup(setattr, soundfill, name, getattr(soundfill, name))
+            setattr(soundfill, name, lambda answer=answer: answer)
+
+    def track(self, scenes=None, **kw):
+        return super(ViolentRealFfmpeg, self).track(scenes=self.SCENES if scenes is None else scenes, **kw)
+
+    def check(self, path, rec):
+        return muteqc.check(path, self.WORDS, self.FULL, [], ffmpeg=self.ff, fills=rec)
+
+    def heard(self, path, a, b):
+        r = subprocess.run([self.ff, "-v", "error", "-i", path, "-f", "f32le", "-"], capture_output=True)
+        x = np.frombuffer(r.stdout, "<f4").reshape(-1, 6)
+        return x[int(a * SR) + 256:int(b * SR) + 256]
+
+    def film(self, rec, a, b):
+        x = np.fromfile(rec["film"], "<f4").reshape(-1, 6)
+        lo = rec["film_ranges"][0][0] * soundfill.FRAME
+        return x[int(a * SR) - lo:int(b * SR) - lo]
+
+    def alike(self, x, y):
+        return float((x * y).sum() / np.sqrt((x ** 2).sum() * (y ** 2).sum()))
+
+    def test_only_the_shot_is_another_sound_and_the_gate_passes_it(self):
+        rec, why = self.track()
+        self.assertEqual(why, "")
+        with open(os.path.join(self.d, "fill", "spec.json")) as f:
+            spec = json.load(f)
+        self.assertEqual(spec["muted"], [[720000, 816000]])
+        self.assertEqual(spec["scenes"]["spans"],
+                         [{"lo": 384000, "hi": 624000, "kind": "violent", "on": True}])
+        self.assertEqual((os.path.basename(spec["scenes"]["splitter"]),
+                          os.path.basename(spec["scenes"]["sounds"])), ("splitter", "softsounds"))
+        self.assertGreater(self.alike(self.heard(self.out, 8.5, 10.4), self.film(rec, 8.5, 10.4)), 0.98)
+        self.assertLess(self.alike(self.heard(self.out, 10.55, 10.95), self.film(rec, 10.55, 10.95)), 0.1)
+        ok, rep = self.check(self.out, rec)
+        self.assertTrue(ok, rep)
+        self.assertEqual(soundfill.scene_summary(rec, soundfill.VIOLENT)["kept"], 1)
+        self.assertEqual(soundfill.scene_summary(rec)["of"], 0)
+
+    def test_what_cannot_be_proven_has_the_films_own_sound_again(self):
+        worker.run_fill = fake_violent_worker(loud=True)
+        rec, why = self.track()
+        self.assertEqual(why, "")
+        self.assertEqual([b["filled"] for b in rec["beds"]], [False])
+        self.assertGreater(self.alike(self.heard(self.out, 10.55, 10.95), self.film(rec, 10.55, 10.95)), 0.98)
+        self.assertTrue(all(g["filled"] for g in rec["gaps"]))        # and no word is touched by it
+        ok, rep = self.check(self.out, rec)
+        self.assertTrue(ok, rep)
+        self.assertEqual(soundfill.scene_summary(rec, soundfill.VIOLENT)["kept"], 0)
+
+    def test_a_scene_that_could_not_be_made_plays_as_it_does_today(self):
+        worker.run_fill = fake_violent_worker(broken="no memory")
+        rec, why = self.track()
+        self.assertEqual(why, "")
+        self.assertGreater(self.alike(self.heard(self.out, 8.5, 11.9), self.film(rec, 8.5, 11.9)), 0.98)
+        self.assertEqual(soundfill.scene_summary(rec, soundfill.VIOLENT)["left"], {"no memory": 1})
+
+    def test_a_played_scene_is_never_left_silent_without_a_reason(self):
+        """It is muted in the file the worker is given. Were it not given back, an edition whose
+        scene plays today would lose its sound with nothing to say so: the track is then made
+        the plain way."""
+        worker.run_fill = fake_violent_worker(lost=True)
+        rec, why = self.track()
+        self.assertIsNone(rec)
+        self.assertIn("without its sound", why)
+
+    def test_with_no_splitter_it_plays_as_it_does_today_and_a_muted_one_is_silent(self):
+        soundfill.softener_ready = lambda: (False, "the film-sound splitter is not here")
+        worker.run_fill = test_soundfill.fake_fill_worker(level_db=-30.0)
+        self.FULL = [(8.0, 10.0), (15.0, 17.0)]
+        rec, why = self.track(scenes=[(8.0, 10.0, "violent"), (10.0, 13.0, "violent")], full=self.FULL)
+        self.assertEqual(why, "")
+        with open(os.path.join(self.d, "fill", "spec.json")) as f:
+            spec = json.load(f)
+        self.assertNotIn("scenes", spec)
+        self.assertEqual(spec["muted"], [[384000, 480000], [720000, 816000]])
+        self.assertEqual(soundfill.scene_summary(rec, soundfill.VIOLENT)["left"],
+                         {"the film-sound splitter is not here": 2})
+        self.assertTrue(self.heard(self.out, 10.6, 11.9).any())
+        ok, rep = self.check(self.out, rec)
+        self.assertTrue(ok, rep)
+
+
+for _name in [n for n in dir(test_soundfill.RealFfmpeg) if n.startswith("test_")]:
+    if _name not in ViolentRealFfmpeg.__dict__:
+        setattr(ViolentRealFfmpeg, _name, None)
+
+
 def _m(mid, category, label, a, b, decision, **kw):
     return dict({"id": mid, "category": category, "label": label, "start_frame": a, "end_frame": b,
                  "decision": decision}, **kw)
@@ -448,12 +595,43 @@ class WhichScenesTests(unittest.TestCase):
             _m("a", "nudity", "Sex", 240, 500, "blackout+mute"),
             _m("b", "violence", "Medical & Body Process", 252, 960, "blackout+mute")), [])
 
+    def violent(self, *moments, **kw):
+        import pass2
+        return pass2.remade_scenes({"moments": list(moments), "vidangel": {"rating": kw.get("rating", "R")}},
+                                   "24/1")
+
+    def test_a_very_violent_scene_is_muted_or_not(self):
+        """Adam, 2026-12-28: "redo the sound of the very violent scenes to reflect the same vibe
+        but less violent". Most of them play, because somebody speaks."""
+        on = _m("a", "violence", "Graphic Violence", 240, 480, "blackout")
+        off = _m("b", "violence", "Graphic Violence", 960, 1200, "blackout+mute")
+        self.assertEqual(self.violent(on, off), [(10.0, 20.0, "violent"), (40.0, 50.0, "violent")])
+        self.assertEqual(self.violent(on, off, rating="PG-13"), [])     # that level keeps its own
+        self.assertEqual(self.violent(
+            _m("c", "violence", "Non-graphic Violence", 240, 480, "blackout"),
+            _m("d", "violence", "Medical & Body Process", 960, 1200, "blackout"),
+            _m("e", "violence", "Drugs & Alcohol", 1300, 1400, "blackout+mute"),
+            _m("f", "violence", "Graphic Violence", 1500, 1600, "doesnt_count"),
+            _m("g", "violence", "Graphic Violence", 1700, 1800, "pending")), [])
+
+    def test_where_scenes_overlap_the_stricter_one_has_it(self):
+        """Silence, then a sex scene, then a muted violent one, then one that plays."""
+        played = _m("a", "violence", "Graphic Violence", 240, 1200, "blackout")
+        self.assertEqual(self.violent(
+            played, _m("b", "violence", "Medical & Body Process", 480, 720, "blackout+mute")),
+            [(10.0, 20.0, "violent"), (30.0, 50.0, "violent")])
+        self.assertEqual(self.violent(played, _m("c", "nudity", "Sex", 480, 720, "blackout+mute")),
+                         [(10.0, 20.0, "violent"), (20.0, 30.0, "sex+violent"), (30.0, 50.0, "violent")])
+        self.assertEqual(self.violent(
+            played, _m("d", "violence", "Graphic Violence", 480, 720, "blackout+mute")),
+            [(10.0, 20.0, "violent"), (20.0, 30.0, "violent"), (30.0, 50.0, "violent")])
+
     def test_the_render_asks_for_them(self):
         import inspect
         import pass2
         src = inspect.getsource(pass2.run)
         self.assertIn("spans = mute_spans(word_mutes(sm), rate)", src)
-        self.assertIn("scenes=remade_scenes(sm, rate)", src)
+        self.assertIn("remade_scenes(sm, rate)", src)
 
 
 class TrackTests(unittest.TestCase):
@@ -474,7 +652,8 @@ class TrackTests(unittest.TestCase):
                                     scenes=list(scenes))
         return got, asked, ran
 
-    REC = {"gaps": [], "scenes": [{"lo": 0, "hi": 96000, "why": ""}, {"lo": 96000, "hi": 192000, "why": "no memory"}],
+    REC = {"gaps": [], "scenes": [{"lo": 0, "hi": 96000, "kind": "sex", "why": ""},
+                                  {"lo": 96000, "hi": 192000, "kind": "sex", "why": "no memory"}],
            "beds": [{"scene": 0, "at": [0, 72000], "filled": True}], "identity": "M/r2", "rate": 48000}
 
     def test_a_film_with_a_scene_and_no_muted_word_is_asked_for(self):
@@ -498,6 +677,20 @@ class TrackTests(unittest.TestCase):
         info = {"filled": 0, "of": 0, "by": "M", "left": {},
                 "scenes": {"kept": 1, "of": 1, "silent_s": 0.0, "left": {}}}
         self.assertEqual(pass2.fill_line(info), "1 of 1 muted scene(s) keep their background, by M")
+
+    def test_and_how_many_very_violent_ones_have_milder_sounds(self):
+        import pass2
+        none = {"kept": 0, "of": 0, "silent_s": 0.0, "left": {}}
+        violent = {"kept": 6, "of": 7, "silent_s": 0.0, "left": {"no memory": 1}}
+        self.assertEqual(
+            pass2.fill_line({"filled": 3, "of": 3, "by": "M", "left": {}, "scenes": none, "violent": violent}),
+            "3 of 3 muted word(s) filled from the sound round them by M; 6 of 7 very violent "
+            "scene(s) have milder sounds (1 no memory)")
+        self.assertEqual(
+            pass2.fill_line({"filled": 0, "of": 0, "by": "M", "left": {},
+                             "scenes": {"kept": 1, "of": 1, "silent_s": 0.0, "left": {}}, "violent": violent}),
+            "1 of 1 muted scene(s) keep their background; 6 of 7 very violent scene(s) have milder "
+            "sounds (1 no memory), by M")
 
 
 class EditionCheckTests(unittest.TestCase):
