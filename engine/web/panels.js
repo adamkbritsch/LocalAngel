@@ -116,7 +116,7 @@ async function look(a, path) {
 const parent = (p) => p.replace(/\/+$/, "").replace(/\/[^/]*$/, "") || "/";
 
 function addPanel(a) {
-  const find = a.find.trim().toLowerCase(), rows = (a.rows || []).filter((r) => !find || (r.name || "").toLowerCase().includes(find));
+  const find = a.find.trim().toLowerCase(), rows = (a.rows || []).filter((r) => (find ? (r.name || "").toLowerCase().includes(find) : !r.mild));
   const kindOf = (v) => { const tv = v === "tv"; if (tv === a.tv) return; a.tv = tv; a.rows = null; look(a, tv ? "" : ROOT); };
   const take = async (r) => {
     if (r.dir) return look(a, r.path);

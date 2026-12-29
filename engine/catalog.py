@@ -26,6 +26,11 @@ put into the lists here (`gather`; 2026-12-28: Drive, Venom and Paddington were 
 
 A title VidAngel has not marked cannot be processed, so the lists leave it out. A SHOW's own count
 is always 0 there: its episodes are what is marked, and its page says so for each.
+
+A TITLE THAT IS G OR PG ITSELF IS ON NO PAGE (decided 2026-12-29; `shown`): not in Browse, a list, "more
+like this" or the "Add from the NAS" panel. It is found by searching, there too, and its page and its filtering
+are like any other's. Its own rating as VidAngel has it, on television too, and never a filter level; one
+that has none stays.
 """
 import concurrent.futures
 import json
@@ -54,6 +59,7 @@ SHELF = 28                    # titles in a row of Browse; the rest is behind "S
 THESE = 200                   # titles by number in one question
 
 KINDS = ("movie", "show")
+MILD = ("G", "PG", "TV-G", "TV-PG", "TV-Y", "TV-Y7", "TV-Y7-FV")
 VIDEO = (".mkv", ".mp4", ".m4v", ".ts", ".mov")
 
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,119}$")
@@ -88,6 +94,39 @@ def tidy(w):
             "year": _num(w.get("year")), "rating": vidangel.rating_of(w),
             "poster": _web(_STAMP.sub("", w.get("poster_url") or "")),
             "tags": int(_num(w.get("tag_count")) or 0)}
+
+
+def mild(rating):
+    """PURE. Is this a rating whose titles the pages leave out? NR, none at all and one nobody knows are not."""
+    return str(rating or "").strip().upper() in MILD
+
+
+def shown(works):
+    """PURE. Those of these titles the pages show: search and a title's own page do not ask."""
+    return [w for w in works if not mild(w.get("rating"))]
+
+
+def unshown(rows, works):
+    """PURE. The paths among a NAS folder's `rows` that are such a title by VidAngel's record. `works` are every title
+    with its rating: where a name and a year fit two of them equally well, all must be mild."""
+    entries = {}
+    for r in rows:
+        e = entry(r["path"])
+        entries.setdefault((e["key"], e["year"]), []).append(e)
+    by_key, by_year = {}, {}
+    for (key, year), same in entries.items():
+        by_key.setdefault(key, []).append(same[0])
+        by_year.setdefault(year, []).append(same[0])
+    fits = {}
+    for w in works:
+        key = vidangel.match_key(w["title"])
+        # All that `_find` can take: the same name, or the same year.
+        for e in by_key.get(key) or ([] if w["year"] is None else by_year.get(w["year"]) or []):
+            if _find(w, [e])[0]:
+                off = 1 if None in (w["year"], e["year"]) else abs(w["year"] - e["year"])
+                fits.setdefault((e["key"], e["year"]), []).append((e["key"] != key, off, not mild(w["rating"])))
+    # The nearest decides, and of two as near the one that is not mild.
+    return {e["path"] for at, of in fits.items() if not max(f[2] for f in of if f[:2] == min(of)[:2]) for e in entries[at]}
 
 
 def usable(works):
@@ -267,7 +306,8 @@ def _marked(works, lib, queue):
 
 def offered():
     """What VidAngel's lists can be narrowed and ordered by, as its API has it: {"genres", "ratings",
-    "kinds", "orders"}, each [{"name", "value"}]. Raises when nobody ever answered."""
+    "kinds", "orders"}, each [{"name", "value"}]. A rating that would show nothing is not offered (`mild`).
+    Raises when nobody ever answered."""
     d = _get(vidangel.BASE + "content/v2/work-parameters/", "work-parameters", TITLE_S)
 
     def options(name):
@@ -277,7 +317,8 @@ def offered():
     def row(o, value):
         return {"name": o["title"], "value": value}
     return {"genres": [row(o, o["slug"]) for o in options("categories") if o.get("is_genre") and _SLUG.match(o.get("slug") or "")],
-            "ratings": [row(o, ",".join(str(i) for i in o["ids"])) for o in options("maturity_ratings") if o.get("ids")],
+            "ratings": [row(o, ",".join(str(i) for i in o["ids"])) for o in options("maturity_ratings")
+                        if o.get("ids") and not all(mild(r) for r in o["title"].split("/"))],
             "kinds": [row(o, o.get("value")) for o in options("types") if o.get("value") in (None,) + KINDS],
             # A shuffled list is dealt again for every page of it, so it has no second page.
             "orders": [row(o, o["value"]) for o in options("orders_by") if o.get("value") not in (None, "shuffle")]}
@@ -291,7 +332,7 @@ def home(kind, lib, queue):
     except Exception as exc:  # noqa: BLE001 — a page that says why, never a traceback
         return _failed(exc)
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-        pages = list(pool.map(lambda g: titles(lib, queue, kind=kind, genre=g["value"]), offers["genres"]))
+        pages = list(pool.map(lambda g: titles(lib, queue, kind=kind, genre=g["value"], want=SHELF), offers["genres"]))
     came = [p for p in pages if p["ok"]]
     if pages and not came:
         return pages[0]
@@ -324,7 +365,7 @@ def _unlisted(lib, queue, genre, ratings):
     "R/TV-MA" is two), marked. Nothing says how popular one is, so what can be processed now
     comes first and then the newest."""
     of = {r for name in ratings for r in name.split("/")}
-    works = [w for w in _gathered_films()["works"]
+    works = [w for w in shown(_gathered_films()["works"])
              if (genre is None or genre in (w.get("genres") or ())) and (not of or w["rating"] in of)]
     return sorted(_marked(works, lib, queue),
                   key=lambda w: (w["status"] not in ("queued", "here"), -(w["year"] or 0), w["title"].lower()))
@@ -390,9 +431,13 @@ def gather_soon():
     threading.Thread(target=run, name="catalog-gather", daemon=True).start()
 
 
-def titles(lib, queue, kind=None, genre=None, order=None, ratings=None, offset=0):
+def titles(lib, queue, kind=None, genre=None, order=None, ratings=None, offset=0, want=PAGE):
     """One page of VidAngel's title list, `ratings` as `offered` gives their values. Anything its API
-    does not offer is left out of the question."""
+    does not offer is left out of the question.
+
+    VidAngel is asked on until there are `want` titles to show (`shown`): a page of a genre like Family would be
+    nearly empty else. It cannot be asked for all ratings but these: that leaves out what has none. `next` is
+    the place in ITS list where the next page begins, so nothing is missed and nothing comes twice."""
     try:
         offset = max(0, int(offset))
     except (TypeError, ValueError):
@@ -401,7 +446,7 @@ def titles(lib, queue, kind=None, genre=None, order=None, ratings=None, offset=0
         offers = offered()
         order = order if order in [o["value"] for o in offers["orders"]] else "-popularity"
         # One more than a page: whether there is a next one, and in a list by name where it begins.
-        q = {"limit": PAGE + 1, "offset": offset, "order_by": order}
+        q = {"limit": PAGE + 1, "order_by": order}
         if kind in KINDS:
             q["type"] = kind
         genre = next((g for g in offers["genres"] if g["value"] == genre), None)
@@ -411,21 +456,38 @@ def titles(lib, queue, kind=None, genre=None, order=None, ratings=None, offset=0
         chosen = [r for r in offers["ratings"] if asked & set(r["value"].split(","))]
         if chosen:
             q["maturities"] = ",".join(r["value"] for r in chosen)
-        query = urllib.parse.urlencode(sorted(q.items()))
-        answer = _get(vidangel.BASE + "content/v2/works/?" + query, "list-" + query, LIST_S)
-        # Past where VidAngel stops, what it answers was on the pages before: only what is new is
-        # kept, and the list ends there. Without this it went round its last page for ever.
-        begun = _began(answer, offset, PAGE + 1)
-        got = _results(answer)[offset - begun:]
     except Exception as exc:  # noqa: BLE001
         return _failed(exc)
-    more, page = len(got) > PAGE, _marked(usable(got[:PAGE]), lib, queue)
+    at, came, works, first, after, more, stopped = offset, [], [], None, None, True, False
+    while more and len(works) < want:
+        query = urllib.parse.urlencode(sorted(dict(q, offset=at).items()))
+        try:
+            answer = _get(vidangel.BASE + "content/v2/works/?" + query, "list-" + query, LIST_S)
+        except Exception as exc:  # noqa: BLE001
+            if not works:
+                return _failed(exc)
+            break                   # what came is a page, and the next one begins with what did not
+        # Past where VidAngel stops, what it answers was on the pages before: only what is new is
+        # kept, and the list ends there. Without this it went round its last page for ever.
+        begun = _began(answer, at, PAGE + 1)
+        got = _results(answer)[at - begun:]
+        before = len(usable(came))
+        came += got[:PAGE]
+        if at == offset:
+            first = got[0]["title"] if offset and got else None
+        elif len(usable(came)) == before:       # the same titles once more: that was its end
+            more = False
+            break
+        more, stopped, after = len(got) > PAGE, begun < at, got[PAGE]["title"] if len(got) > PAGE else None
+        works = shown(usable(came))
+        at += PAGE
+    page = _marked(works, lib, queue)
     rest = [] if kind == "show" else _unlisted(lib, queue, genre["name"] if genre else None, [r["name"] for r in chosen])
     if order in ("title", "-title"):
-        page = _woven(page, rest, got[0]["title"] if offset and got else None, got[PAGE]["title"] if more else None, order == "-title")
+        page = _woven(page, rest, first, after if more else None, order == "-title")
     elif not more:
         page += rest
-    return {"ok": True, "works": page, "more": more, "next": offset + PAGE, "stopped": begun < offset, "offers": offers}
+    return {"ok": True, "works": page, "more": more, "next": at, "stopped": stopped, "offers": offers}
 
 
 def _by_number(ids, lib, queue):
@@ -450,7 +512,7 @@ def _numbers(text):
 
 
 def related(item_id, lib, queue):
-    """VidAngel's "More Like This" for one title, those that can be processed."""
+    """VidAngel's "More Like This" for one title, those that can be processed and are `shown`."""
     of = _numbers(item_id)
     if len(of) != 1:
         return {"ok": False, "reason": "not a title"}
@@ -459,7 +521,7 @@ def related(item_id, lib, queue):
     except Exception as exc:  # noqa: BLE001
         return _failed(exc)
     works = _by_number(_numbers(",".join(str(r.get("id")) for r in got if isinstance(r, dict))), lib, queue)
-    return {"ok": True, "works": [w for w in works if w["status"] != "unmarked"]}
+    return {"ok": True, "works": [w for w in shown(works) if w["status"] != "unmarked"]}
 
 
 def filters(item_id):

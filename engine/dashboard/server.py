@@ -1534,12 +1534,24 @@ def _library_action(body):
         return {"error": "need a remote path to browse"}, 400
     try:
         out = _folder_rows(path)
+        if catalog.entry(path)["year"] is None:         # a title's own folder shows its files
+            out = _told_mild(out, "movie")
     except Exception as e:
         why = "That folder could not be read (%s). Try it again." % (str(e)[:240] or type(e).__name__)
         _LIBRARY.update({"path": path, "rows": [], "error": why})
         return {"path": path, "rows": [], "error": why}, 200
     _LIBRARY.update({"path": path, "rows": out, "error": None})
     return {"path": path, "rows": out, "error": None}, 200
+
+
+def _told_mild(rows, kind):
+    """`rows` with "mild" on each title that is G or PG itself (catalog.shown): the panel leaves it out until somebody
+    looks for it by name. The kept copy tells, so nobody is asked; where it cannot, nothing is left out."""
+    try:
+        gone = catalog.unshown(rows, vabackup.rated(vabackup.beside(vidangel.DEFAULT_CACHE), kind))
+    except Exception:  # noqa: BLE001
+        return rows
+    return [dict(r, mild=True) if r["path"] in gone else r for r in rows]
 
 
 def _folder_rows(path):
@@ -1668,8 +1680,8 @@ def _library_tv(body):
                 pass
             names = series.list_series()
             roots = series.tv_roots()
-            rows = [{"name": n, "size": 0, "dir": True,
-                     "path": series.show_path(n)} for n in names]
+            rows = _told_mild([{"name": n, "size": 0, "dir": True,
+                                "path": series.show_path(n)} for n in names], "show")
             out_path = roots[0] if roots else None
             if series.UNREAD:
                 away = "%s did not answer, so shows may be missing here. Try it again." % " and ".join(series.UNREAD)

@@ -209,6 +209,12 @@ they are links to VidAngel's own site.
 - **Every title says where it stands** (`catalog.mark`): in the films, on the NAS, still to be
   downloaded, or no filters yet. **Not known is not "not downloaded"**: a NAS that did not answer
   marks nothing and the page says why. A remake is another film: the years may differ by one.
+- **A title that is G or PG itself is on no page** (decided 2026-12-29; `catalog.shown`, `MILD`: its own rating as
+  VidAngel has it, TV-G, TV-PG, TV-Y and TV-Y7 too, never a filter level). Not in Browse, a list, "more like this" or
+  the "Add from the NAS" panel, and its rating is no chip. SEARCH finds it as before, the panel's "Find in this
+  list" too (the server marks such a row `mild`, by the kept copy: `catalog.unshown`), and its page, its filtering
+  and the Films list are like any other's. NR or no rating at all stays: unknown is not a no. `catalog.titles`
+  asks VidAngel on until a page is full, so a page holds 100 to 199 and `next` is a place in VidAngel's list.
 - **Nothing there downloads or offers to.** The mark is the whole of it; "Choose filters" appears
   only for a file that is on the NAS, and adds it at PG like the add sheet does.
 - **VidAngel's lists leave out what no streaming service has today**, because there it plays the

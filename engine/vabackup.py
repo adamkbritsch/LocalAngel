@@ -500,6 +500,12 @@ def _index(root):
     return _READ["index"]
 
 
+def rated(root, kind):
+    """Every title of a kind ("movie" or "show") the copy knows of: [{"title", "year", "rating"}]."""
+    return [{k: e.get(k) for k in ("title", "year", "rating")} for e in _index(root)["shows" if kind == "show" else "films"].values()
+            if isinstance(e.get("title"), str)]
+
+
 def _list(store, tag_set_id, runtime=None):
     """(preview, tag set) of a kept list, or None when there is no such list."""
     preview, said = store.read("preview", tag_set_id), store.read("tagset", tag_set_id)

@@ -115,7 +115,7 @@ export function listPage(q) {
       } }, r.name);
     })),
     nasNote(p.got),
-    !p.got ? note("Asking VidAngel.", true) : !p.got.ok ? failed(p) : !p.works.length ? note("Nothing on VidAngel is all of these at once.") : grid(p.works),
+    !p.got ? note("Asking VidAngel.", true) : !p.got.ok ? failed(p) : !p.works.length ? note("Nothing here is all of these at once.") : grid(p.works),
     p.got && p.more && h("div", { class: "row center" }, h("button", { type: "button", class: "btn", "data-more": "1", "aria-busy": p.loadingMore ? "true" : null, onclick: () => further(p, query) }, p.loadingMore ? "Getting more" : "More"), p.noMore && h("p", { class: "dim" }, p.noMore)),
     // VidAngel goes 2,600 titles deep in every order but by name.
     p.got && p.stopped && h("div", { class: "row center" }, h("p", { class: "dim" }, "VidAngel’s list goes no further in this order."), button("See them all by name", () => set({ order: "title" }))));

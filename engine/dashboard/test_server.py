@@ -885,6 +885,26 @@ class TestTVLibraryBrowse(unittest.TestCase):
         self.assertEqual(worklist.add(wl, "/MediaVolume3/Movies/Drive (2011)/" + names[1])[0], False)
         self.assertEqual(wl["items"], [])
 
+    def test_a_title_that_is_g_or_pg_itself_is_told_and_its_own_folder_shows_its_files(self):
+        """The panel leaves out the rows that say "mild" and finds them by name (web/panels.js)."""
+        known = {"movie": [{"title": "Paddington", "year": 2014, "rating": "PG"}, {"title": "Drive", "year": 2011, "rating": "R"}],
+                 "show": [{"title": "Psych", "year": 2006, "rating": "TV-PG"}]}
+
+        def browse(path, *names, **kw):
+            with mock.patch("transfer.connect"), mock.patch.object(server.vabackup, "rated", **(kw or {"side_effect": lambda root, kind: known[kind]})), \
+                    mock.patch("transfer.ftp_listdir_typed", return_value=[(n, 5, not n.endswith(".mkv")) for n in names]):
+                body, _code = server._library_action({"path": path})
+            self.assertIsNone(body["error"])
+            return {r["name"]: r.get("mild") for r in body["rows"]}
+        root = ("Drive (2011)", "Paddington (2014)", "Paddington in Oz (2031)")
+        self.assertEqual(browse("/Media/Movies", *root), {root[0]: None, root[1]: True, root[2]: None})
+        self.assertEqual(browse("/Media/Movies/Paddington (2014)", "Paddington (2014) [2160p].mkv"), {"Paddington (2014) [2160p].mkv": None})
+        self.assertEqual(browse("/Media/Movies", *root, side_effect=OSError("no copy")), dict.fromkeys(root), "nothing is known: all are shown")
+        with mock.patch("transfer.connect"), mock.patch.object(server.vabackup, "rated", side_effect=lambda root, kind: known[kind]), \
+                mock.patch("series.list_series", return_value=["Heroes (2006)", "Psych (2006)"]), mock.patch("series.show_path", side_effect=lambda n: "/Media/TV-Shows/" + n):
+            body, _code = server._library_action({"mode": "tv"})
+        self.assertEqual([r.get("mild") for r in body["rows"]], [None, True])
+
     def test_movies_mode_still_requires_a_path(self):
         """The tv arm must not have made the movie arm's required path optional: a movie browse
         without a path used to be a 400, and silently listing something else would be a new
