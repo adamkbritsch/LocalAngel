@@ -538,7 +538,7 @@ class EventTextTests(unittest.TestCase):
                 ("sent_back_to_review", {"why": "2 marks have no answer"}, "Drive (2011) cannot be made yet: 2 marks have no answer."),
                 ("error", {"kind": "pass1", "error": "KeyError: 'x'", "traceback": "Traceback ..."}, "Something went wrong with Drive (2011): KeyError: 'x'."),
                 ("map_unusable", {"why": "not a map"}, "The scan of Drive (2011) cannot be read: not a map."),
-                ("film_renamed", {"now": "/M/x.mkv"}, "The file of Drive (2011) was renamed or moved on the NAS."),
+                ("film_renamed", {"now": "/M/Drive (2011) [1080p].mkv"}, "Drive (2011) was renamed or moved on the NAS: Drive (2011) [1080p].mkv."),
                 ("cleanup", {"freed_bytes": 37143843083}, "Freed 37 GB on the engine's disk."),
                 ("cleanup", {"freed_bytes": 41000000}, "Freed 41 MB on the engine's disk.")):
             self.assertEqual(server.event_text(kind, dict(detail, path=self.FILM)), said)

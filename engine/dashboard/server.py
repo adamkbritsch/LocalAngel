@@ -205,7 +205,7 @@ EVENT_WORDS = {
     "reconciled": "Picked up what a restart had cut off",
     "stage_discarded": "Took a half-sent edition off the NAS: %(film)s",
     "stage_discard_failed": "A half-sent edition could not be taken off the NAS%(why)s",
-    "film_renamed": "The file of %(film)s was renamed or moved on the NAS",
+    "film_renamed": "%(film)s was renamed or moved on the NAS: %(now)s",
     "rename_refresh_failed": "Could not find out where %(film)s was moved to%(why)s",
     "rename_record_failed": "Magnet's record of renamed files could not be read%(why)s",
     "rename_record_stuck": "Magnet's record of renamed files could not be read%(why)s",
@@ -231,6 +231,7 @@ def event_text(kind, detail):
             "film": film or "a film", "with": " with " + film if film else "",
             "freed": "%.0f GB" % (freed / 1e9) if freed >= 1e9 else "%.0f MB" % (freed / 1e6),
             "output": os.path.basename(detail.get("output") or "") or "the edition",
+            "now": os.path.basename(detail.get("now") or "") or "its new place is not known",
             "why": ": " + why if why else ""}
         return text[:239] + "."
     bits = []
