@@ -216,18 +216,15 @@ def segment_boundaries(cut_frames, total_frames, rate, seg_seconds=SEG_SECONDS,
                        max_factor=2.0):
     """PURE. Encode-segment END frames, aligned to shot cuts wherever possible.
 
-    Takes the SAME cut frames that bound shots, not a separately-thresholded set. That is what makes
-    the invariant hold by construction: every segment boundary is a shot cut, every moment lives
-    inside one shot, therefore no moment ever spans a segment boundary and each segment's sendcmd
-    script is self-contained.
+    Takes the SAME cut frames that bound shots, not a separately-thresholded set: with the threshold
+    found from each film's own distribution there is one confident cut set, and a second knob would
+    only be something more to mis-tune.
 
-    (This used to use a second, stricter threshold on the theory that segments want precision where
-    shots want recall. With the threshold now found from each film's own distribution there is one
-    confident cut set, and two knobs would only be two things to mis-tune.)
+    A black screen may run across a boundary, and does (a scene runs across cuts): what covers a frame
+    is chosen by its number in the film, whichever piece it is in (framepipe).
 
     `max_factor` is the escape hatch: a single shot longer than seg_seconds * max_factor is split
-    mid-shot rather than producing one enormous unresumable segment. That is the only case where a
-    box can straddle a boundary, and it is why the renderer still emits a carry-over state block."""
+    mid-shot rather than producing one enormous unresumable segment."""
     r = timing.parse_rate(rate)
     if total_frames <= 0 or r is None:
         return []

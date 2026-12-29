@@ -1,5 +1,10 @@
 """Whole-body covers with every face cut out of them.
 
+NO FILM GETS ONE SINCE 2026-12-27. A black screen covers the whole picture, faces included, and with the
+filters chosen before the scan nobody looks for bodies or faces (pass1, `detect_why`). What is still asked
+of this module is `cover_at`, by the mask gate (maskqc): for a black screen that is the whole frame. The rest
+is how the covers of the maps before that day were made.
+
 User-dictated 2026-10-06: "make sure the entire body is blacked out if nudity is detected, with the
 face cut out of that blackout, literally cut out, if the black rectangle naturally overlaps the face,
 the face takes priority, and gets cut out so it's not covered".
