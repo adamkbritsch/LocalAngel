@@ -42,6 +42,7 @@ import segmap
 import settings as settings_mod  # noqa: E402
 import streamgate  # noqa: E402
 import versions  # noqa: E402
+import vabackup  # noqa: E402
 import vidalign  # noqa: E402
 import vidangel  # noqa: E402
 import webfront  # noqa: E402
@@ -261,6 +262,9 @@ EVENT_WORDS = {
     "auto_deactivated": "Switched itself off: nothing left that it can do on its own",
     "ai_paused": "Paused for a local AI chat",
     "ai_resumed": "The local AI chat ended; carrying on",
+    "backup_adopted": "Took in VidAngel's lists from another archive",
+    "backup_failed": "Saving VidAngel's lists failed%(why)s",
+    "backup_refused": "VidAngel refused to be asked for its lists, so nothing asks any more%(why)s",
 }
 
 
@@ -1258,6 +1262,8 @@ def build_state(selected=None, full=True):
         # How far Magnet's rename record has been followed, and what (if anything) stops the
         # reader. Read from its own small file: the poll never touches the NAS.
         "renames": renames.view(STATE_DIR),
+        # VidAngel's lists kept here: how many, and when it was last asked. None where nothing keeps.
+        "backup": _BACKUP["it"].status() if _BACKUP["it"] else None,
         "automation": automation,
         "queue": rows,
         "max_queue": versions.MAX_QUEUE,
@@ -2251,6 +2257,19 @@ def _files_in(folder):
         return None
 
 
+def _library():
+    """The names of his film and show folders (catalog.library)."""
+    import series
+    with _CATALOG_LOCK:         # two at once must not list the NAS twice
+        return catalog.library(os.path.join(STATE_DIR, "library.json"), _list_folders,
+                               _FILM_FOLDERS, series.tv_roots())
+
+
+def _owned():
+    lib = _library()
+    return lib["movies"], lib["shows"]
+
+
 def catalog_get(q):
     """(payload, status) for GET /api/catalog. `page` is one of these."""
     import series
@@ -2259,9 +2278,7 @@ def catalog_get(q):
         return {"ok": False, "reason": "no such page"}, 400
     if page == "filters":       # nothing in it is marked: the NAS is not asked
         return catalog.filters(q.get("id")), 200
-    with _CATALOG_LOCK:         # two pages at once must not list the NAS twice
-        lib = catalog.library(os.path.join(STATE_DIR, "library.json"), _list_folders,
-                              _FILM_FOLDERS, series.tv_roots())
+    lib = _library()
     wl, _why = worklist.load(worklist.list_path(STATE_DIR))
     queue = [i["remote_path"] for i in wl.get("items") or [] if i.get("remote_path")]
     kind = q.get("kind") or None
@@ -2542,12 +2559,25 @@ def _trim_action(body):
     return {"ok": True, "moment": mid, "start_frame": a, "end_frame": b}, 200
 
 
+_BACKUP = {"it": None}
+
+
+def start_backup():
+    """VidAngel's lists are kept here as well (vabackup). Only the real server does it, on a thread
+    of its own: neither a film nor an AI session stops it, it waits for the network and little else."""
+    it = _BACKUP["it"] = vabackup.Backup(vabackup.beside(vidangel.DEFAULT_CACHE), owned=_owned,
+                                         tell=_record_event)
+    threading.Thread(target=it.run, daemon=True, name="vidangel-backup").start()
+    return it
+
+
 def main():
     os.makedirs(MAPS_DIR, exist_ok=True)
     ensure_remote_token()          # 2026-12-26: nothing wrote the file _authorized() had always read
     DECIDE_LOOKUPS["on"] = True
     recheck_decides()
     start_following_renames()
+    start_backup()
     supervisor().reset_running()   # no pass can be going on yet: what says so was cut off
     srv = Listener(("0.0.0.0", versions.DISCRETION_PORT), Handler)
     srv.serve_forever()

@@ -51,6 +51,11 @@ Chain, all plain GETs on `https://api.vidangel.com/api/`, curl `-sL -A 'Mozilla/
    person wrote ("A man drowns another man.", "sh*t") and a `ref_id`. No category names, so it comes
    beside step 3. Found 2026-12-29 (the hub, looking through the Internet Archive); Drive 85 of 85,
    Pulp Fiction 721 of 721. Not to be confused with `bff/tag-sets/`, which wants a login.
+   Its `ref_id` is the entry itself, the same in every list of a title, where the tag ids differ.
+5. `content/v2/movies/<work_id>/` — one movie's own record by the number that never changes (slugs
+   do). Its `offerings` name a list a recording, up to one a service: Terminator 2 has 71917 and
+   70453. A search result has no `offerings`, and `filter-summary` names one list only, sometimes
+   one that no offering names (Pulp Fiction's 74160, Drive's 40613): ask both to have them all.
 
 TV: `content/v2/shows/<show_id>/` embeds `seasons[].episodes[]` (id, runtime, tag_count);
 same steps 2-3 per episode. BB S1E1: episode id 300933, runtime 2940 s, summary tag_set 48020
@@ -448,6 +453,33 @@ already trusts, the whole update shrinks to "language seeds + violence proposer"
    the source, the local AI is the adjudicator, and every completion is auditable because a span
    without a reason is refused. Seeds and rows are separate views of the same tags: seeds are the
    scan's merge path, rows are what a reader sees, including the tags the seed step skipped.
+
+## The copy kept here (engine/vabackup.py, 2026-12-29)
+
+Adam: "download all of the api's that aren't currently on vidangel's platform to expurgate, and also
+back up vidangel's current api's to expurgate, keep the connection to current vidangel for new things
+and things we don't want to download".
+
+- **VidAngel is asked first, always.** The copy answers when VidAngel does not, or no longer has the
+  title (`vidangel.timeline_for`, `timeline_for_episode`; the timeline then has `kept`).
+- **What:** every movie of the site map with every list it has, and the shows in his library, as the
+  raw answers, gzipped, in `~/.expurgate/vidangel-backup/` (`movie`, `summary`, `preview`, `tagset`,
+  `show`, one file an id) with `index.json` to find them. For him alone: never in git.
+- **How it asks:** the engine's own thread, one question at a time, one a second, his films first.
+  429 and 5xx are waited out, longer each time; 401 or 403 ends it for good and Settings says so
+  (`vabackup.py --again` once a person has looked why). A round cut off goes on where it stood.
+  MEASURED 2026-12-29: 5 questions and 25 KB a film, so about five hours and 80 MB for the lot.
+- **Then once a day:** the site map, and only what is new or whose `lastmod` moved (hundreds a day);
+  the lists themselves again only when the number of tags did. A list with fewer tags never replaces
+  one with more, and one VidAngel no longer names is kept.
+- **What another archive kept** (`vabackup.adopt` has the shape) is moved, whole, to `incoming/` in that
+  folder; the engine takes it in by itself and renames the folder.
+
+**A file is checked against every list of its title** (`vidalign.best_list`): VidAngel's own, its
+other recordings', the copy's. Another is taken only when it fits, and the first one does not or finds
+fewer of its words in this file; its entries get the first one's numbers by `ref_id`, so what he
+switched one by one stays switched, and a list that lacks such an entry is not taken. MEASURED on
+Pulp Fiction's transcript: 74160 finds 490 of 589 words, 64359 finds 488, and all 721 entries carry over.
 
 ## The catalogue (2026-12-28)
 

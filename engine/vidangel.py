@@ -32,7 +32,7 @@ import urllib.request
 
 BASE = "https://api.vidangel.com/api/"
 SITEMAP_URL = "https://www.vidangel.com/sitemap.xml"
-UA = "Expurgate (local filter, python-urllib)"
+UA = "python-urllib"              # says what asks, never whose it is
 TIMEOUT = 30
 DEFAULT_CACHE = os.path.expanduser("~/.expurgate/vidangel")
 
@@ -456,6 +456,23 @@ def descriptions(answer):
     return out
 
 
+def entries_of(answer):
+    """PURE. A tag set (url_tag_set) -> {tag id: ref_id}. A title's lists number their tags each for
+    itself; `ref_id` is the ENTRY, the same in all of them (MEASURED 2026-12-28: Terminator 2's two
+    lists 209 of 209, Pulp Fiction's 721 of 721)."""
+    tags = answer.get("tags") if isinstance(answer, dict) else None
+    return {t["id"]: t["ref_id"] for t in (tags if isinstance(tags, list) else [])
+            if isinstance(t, dict) and t.get("id") is not None and t.get("ref_id") is not None}
+
+
+def renumbered(tags, theirs, own):
+    """PURE. Another list's tags under the numbers `own` (the list the filters were chosen from) has
+    for the same entries, so a single entry he switched is the same entry here. `theirs` and `own`
+    are entries_of. An entry the other list alone has keeps its number."""
+    number = {ref: tid for tid, ref in own.items()}
+    return [dict(t, tag_id=number.get(theirs.get(t["tag_id"]), t["tag_id"])) for t in tags]
+
+
 def extract_tags(preview, described=None):
     """PURE. Preview JSON -> normalized tag list, each
     {start, end, tag_id, leaf_id, leaf, root, mapped_to, type, description}. `description` is
@@ -761,6 +778,12 @@ def filter_summary(catalog_item_id, cache_dir=DEFAULT_CACHE, refresh=False, time
         return None
 
 
+def url_movie(work_id):
+    """PURE. A movie's own record, by the number that never changes. The only place that names all of
+    its lists: a search result has no `offerings`."""
+    return BASE + "content/v2/movies/%s/" % urllib.parse.quote(str(work_id))
+
+
 def filter_preview(tag_set_id, cache_dir=DEFAULT_CACHE, refresh=False, timeout=TIMEOUT,
                    trouble=None):
     try:
@@ -780,8 +803,14 @@ _undescribed = {}
 
 
 def tag_descriptions(tag_set_id, cache_dir=DEFAULT_CACHE, refresh=False, timeout=TIMEOUT):
-    """{tag id: description} for one list, cached beside its preview. TOTAL, and it reports
-    nothing: a description that cannot be had costs the description, never the list."""
+    """{tag id: description} for one list. TOTAL: one that cannot be had costs the description,
+    never the list."""
+    return descriptions(tag_set(tag_set_id, cache_dir, refresh, timeout))
+
+
+def tag_set(tag_set_id, cache_dir=DEFAULT_CACHE, refresh=False, timeout=TIMEOUT):
+    """One list's entries as people wrote them (url_tag_set), cached beside its preview. {} when it
+    cannot be had, and nothing is reported."""
     key, at = "tagset-%s" % tag_set_id, (cache_dir, tag_set_id)
     kept = _from_cache(cache_path(cache_dir, key), refresh) if cache_dir else False
     if not kept and time.time() - _undescribed.get(at, -DESCRIBE_AGAIN_S) < DESCRIBE_AGAIN_S:
@@ -790,8 +819,8 @@ def tag_descriptions(tag_set_id, cache_dir=DEFAULT_CACHE, refresh=False, timeout
             return {}
     for again in ((refresh, False) if refresh else (False,)):
         try:
-            got = descriptions(get_json(url_tag_set(tag_set_id), cache_dir, key, again,
-                                        min(timeout, DESCRIBE_TIMEOUT)))
+            got = get_json(url_tag_set(tag_set_id), cache_dir, key, again,
+                           min(timeout, DESCRIBE_TIMEOUT))
             _undescribed.pop(at, None)
             return got
         except Exception:  # noqa: BLE001 — total
@@ -832,12 +861,19 @@ def timeline_for(local_title, local_year, local_runtime_s, cache_dir=DEFAULT_CAC
     from extract_tags (normalized, mapped_to per ROOT_MAP). A reason that VidAngel did not
     ANSWER is told apart from its not carrying the title: unreachable().
 
+    VidAngel is asked first, always. When it does not answer, or has no list for the title, the copy
+    kept here answers if it can (vabackup, Adam 2026-12-29), and the timeline says so: "kept".
+
     Lookup order: works search first (one GET, resolves most titles), then the sitemap slug
     index for the titles the incomplete search index does not have (Drive, Nomadland)."""
     if not normalize_title(local_title):
         return None, "no title"
-    return _asked_again(lambda again: _movie_chain(local_title, local_year, local_runtime_s,
-                                                   cache_dir, again, timeout), refresh)
+    timeline, why = _asked_again(lambda again: _movie_chain(local_title, local_year, local_runtime_s,
+                                                            cache_dir, again, timeout), refresh)
+    if timeline is None and cache_dir:
+        import vabackup                # it asks through this module
+        timeline = vabackup.film(local_title, local_year, local_runtime_s, vabackup.beside(cache_dir))
+    return timeline, None if timeline else why
 
 
 def _movie_chain(local_title, local_year, local_runtime_s, cache_dir, refresh, timeout):
@@ -895,8 +931,45 @@ def timeline_for_episode(local_title, local_year, season, episode, cache_dir=DEF
     episode_id/episode_title/episode_runtime."""
     if not normalize_title(local_title):
         return None, "no title"
-    return _asked_again(lambda again: _episode_chain(local_title, local_year, season, episode,
-                                                     cache_dir, again, timeout), refresh)
+    timeline, why = _asked_again(lambda again: _episode_chain(local_title, local_year, season, episode,
+                                                              cache_dir, again, timeout), refresh)
+    if timeline is None and cache_dir:
+        import vabackup
+        timeline = vabackup.episode(local_title, local_year, season, episode, vabackup.beside(cache_dir))
+    return timeline, None if timeline else why
+
+
+def other_lists(timeline, cache_dir=DEFAULT_CACHE, timeout=TIMEOUT):
+    """[timeline]: every OTHER list there is for the title `timeline` is of, VidAngel's and the copy's.
+    A title has one a recording, and a file refused as another cut may be the cut of another list.
+    TOTAL: what cannot be had is not in it."""
+    own, work = timeline.get("tag_set_id"), timeline.get("work") or {}
+    episode, work_id = timeline.get("episode_id"), timeline.get("work_id")
+    if not own or work_id is None:
+        return []
+    offered = timeline.get("offerings") if episode else work.get("offerings")
+    if offered is None and not episode:
+        try:
+            offered = (get_json(url_movie(work_id), cache_dir, "work-%s" % work_id, NO_STANDS_S,
+                                timeout) or {}).get("offerings")
+        except Exception:  # noqa: BLE001 — total
+            pass
+    numbers, found = entries_of(tag_set(own, cache_dir, False, timeout)), {}
+    for o in offered if isinstance(offered, list) else []:
+        tid = o.get("tag_set_id") if isinstance(o, dict) else None
+        if not tid or tid == own or tid in found:
+            continue
+        preview = filter_preview(tid, cache_dir, False, timeout)
+        if preview and preview.get("tags"):
+            found[tid] = (preview, tag_set(tid, cache_dir, False, timeout))
+    if cache_dir:
+        import vabackup
+        for tid, preview, said in vabackup.lists(vabackup.beside(cache_dir), work_id, episode):
+            if tid != own:
+                found.setdefault(tid, (preview, said))
+    return [dict(timeline, tag_set_id=tid, preview=preview,
+                 tags=renumbered(extract_tags(preview, descriptions(said)), entries_of(said), numbers))
+            for tid, (preview, said) in found.items()]
 
 
 def _episode_chain(local_title, local_year, season, episode, cache_dir, refresh, timeout):
@@ -945,5 +1018,6 @@ def _episode_chain(local_title, local_year, season, episode, cache_dir, refresh,
         "episode_id": ep_id,
         "episode_title": ep.get("title"),
         "episode_runtime": ep.get("runtime"),
+        "offerings": ep.get("offerings"),
     }
     return timeline, None

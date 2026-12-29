@@ -274,8 +274,27 @@ def fetch_timeline(source, local_runtime, fetch=None, cache_dir=None, refresh=Fa
     return timeline, info
 
 
+def best_list(timeline, events, others, keep=()):
+    """PURE. (timeline, fit, tried): the list of the title that is this file's. A title has a list a
+    recording, and the one VidAngel answers with is only the first of them. Another is taken only
+    when it FITS, and only when the first does not or finds fewer of its words in this file. And only
+    when it has every single entry he switched (`keep`): one it lacks would be left in unasked."""
+    def fit(t):
+        return slotfit.fit([x for x in (t.get("tags") or []) if isinstance(x, dict)], events)
+    rows = [(timeline, fit(timeline))]
+    keep = {str(k) for k in keep or ()}
+    for t in others:
+        f = fit(t)
+        rows.append((t, f if keep <= {str(x.get("tag_id")) for x in t.get("tags") or []}
+                     else dict(f, verdict="lacks an entry he switched")))
+    best = max([rows[0]] + [r for r in rows[1:] if slotfit.usable(r[1])],
+               key=lambda r: (slotfit.usable(r[1]), r[1]["matched"]))
+    return best[0], best[1], [{"tag_set_id": t.get("tag_set_id"), "verdict": f["verdict"],
+                               "matched": f["matched"], "typed": f["typed"]} for t, f in rows]
+
+
 def open_join(sm, source, events, fetch=None, cache_dir=None, refresh=False, fetch_episode=None,
-              checkable=True):
+              checkable=True, others=None, keep=()):
     """NOT pure (network), total. Fetch the film's VidAngel timeline and check it against the
     words heard locally (`events`: slotfit.word_events of the transcript). Stores the whole
     picture on sm["vidangel"] for the review card and returns the JOIN — a dict every later step
@@ -283,7 +302,10 @@ def open_join(sm, source, events, fetch=None, cache_dir=None, refresh=False, fet
 
     `checkable=False` says the local side had NOTHING to check with (no audio track, a failed
     transcription): a fit that would reject the file is then recorded as `unverified` instead.
-    "Nothing lined up" is only evidence of a wrong version when there was something to line up."""
+    "Nothing lined up" is only evidence of a wrong version when there was something to line up.
+
+    Every list the title has is tried (best_list, which has `keep`). `others(timeline)` answers them;
+    with a `fetch` of the caller's own there are none unless it says so."""
     media = (sm or {}).get("media") or {}
     local_runtime = media.get("duration_s")
     timeline, info = fetch_timeline(source, local_runtime, fetch=fetch, cache_dir=cache_dir,
@@ -292,9 +314,13 @@ def open_join(sm, source, events, fetch=None, cache_dir=None, refresh=False, fet
         if isinstance(sm, dict):
             sm["vidangel"] = info
         return None
-    tags = [t for t in (timeline.get("tags") or []) if isinstance(t, dict)]
     events = [e for e in (events or []) if isinstance(e, dict) and "start" in e and "base" in e]
-    f = slotfit.fit(tags, events)
+    if others is None and not (fetch or fetch_episode):
+        def others(t):
+            return vidangel.other_lists(t, **({"cache_dir": cache_dir} if cache_dir else {}))
+    timeline, f, tried = best_list(timeline, events, others(timeline) if others and checkable else [],
+                                   keep)
+    tags = [t for t in (timeline.get("tags") or []) if isinstance(t, dict)]
     if not checkable and slotfit.rejects(f):
         f = dict(f, verdict="unverified", scale=1.0, offset=0.0, confidence=0.0, sections=[],
                  reasons=["there is no transcript of this file to check VidAngel's timestamps "
@@ -309,6 +335,8 @@ def open_join(sm, source, events, fetch=None, cache_dir=None, refresh=False, fet
     info.update({
         "matched": True,
         "work_id": timeline.get("work_id"),
+        "tag_set_id": timeline.get("tag_set_id"),
+        "lists": tried,
         # The film's own rating: what decides whether its violence keeps its sound behind a
         # black screen (dialogue.mild_violence).
         "rating": vidangel.rating_of(timeline.get("work")),
