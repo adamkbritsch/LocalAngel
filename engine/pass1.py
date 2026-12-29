@@ -38,6 +38,7 @@ import plan as plan_mod
 import procs
 import progress
 import resume
+import scanmade
 import seen
 import segmap
 import shutil
@@ -131,6 +132,13 @@ def _extract_on_disk(fdir, ddir, proxy, wav, cuts_file, crop_file, stride, rate,
         return True, "complete"
     except Exception as e:  # noqa: BLE001 — anything odd means "extract again", never a crash
         return False, "%s: %s" % (type(e).__name__, e)
+
+
+def _runs_past_the_film(wav, probe_json):
+    """Is this sound longer than its whole file? Until 2026-12-29 silence was put into a track that changes on
+    the way (render.one_kind), and everything after it was heard that late."""
+    whole = probe.length_of((probe_json or {}).get("format"))
+    return bool(whole) and os.path.getsize(wav) > (whole + 1.0) * 32000
 
 
 def _transcript_on_disk(tpath, wav):
@@ -270,6 +278,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                         timing.frames_to_seconds(total_frames, rate) or 0.0,
                         rate, width, height, tb, dv_profile, tier)
     sm["media"]["total_frames"] = total_frames
+    sm["made_from"] = scanmade.mark(fp)          # before the lists are read: one changed meanwhile is a change
     # Through pass1_queued, not straight to pass1_running: the machine refuses
     # unscanned -> pass1_running, and set_state returns (ok, reason) rather than raising — so
     # ignoring it left the film in `unscanned` with a fully populated map (live-caught 2026-09-23).
@@ -311,7 +320,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         # One recorded for this one is whole whatever its length: a film's sound may end long
         # before its picture (The Iron Claw, 51 s), and it was pulled again at every Start, which
         # threw away every stretch already heard twice (asr.WindowMemory is that file's).
-        whole = os.path.exists(wav) and (
+        whole = os.path.exists(wav) and not _runs_past_the_film(wav, j) and (
             resume.reusable(out_dir, fp, "audio", params_a) if recorded is not None
             else not clock and os.path.getsize(wav) >= max(0.0, film_s - 3.0) * 32000)
         if whole:

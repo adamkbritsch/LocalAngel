@@ -432,6 +432,29 @@ def on_picture_clock(picture_start, seconds=None):
     return ",".join(chain)
 
 
+AS_IT_IS = ("-c:a", "pcm_f32le")
+
+
+def one_kind(audio_index, *kinds):
+    """PURE. (arguments, labels): the film's track as samples of ONE kind, for the filters of the
+    command they are put into, right after its `-i`. Every chain with on_picture_clock begins at a label.
+
+    ffmpeg makes its filters anew when a track changes its samples, its rate or its layout on the way,
+    and a new `aresample` begins at 0 again: silence from there to the film's beginning, and everything
+    after it that late. LIVE-CAUGHT 2026-12-29 on Pulp Fiction, whose very last packet does it: 932 s
+    too long, refused once the picture and every voice were made. So the track is decoded to plain samples
+    first (the graph of an output keeps the kind it began with, and the times are the file's own), and
+    ffmpeg reads those back itself (`-dec`). MEASURED on seven kinds of track: every sample as it was.
+
+    `kinds`: what each chain is given (one, AS_IT_IS, with none). A track that is wanted with fewer
+    channels is folded HERE: an AC-3 track says itself how loud each speaker is in that, and plain samples
+    don't (MEASURED 0.3 to 1.8 dB). One chain split for two outputs would share its layout, a mono one's too."""
+    args, kinds = [], kinds or (AS_IT_IS,)
+    for i, kind in enumerate(kinds):
+        args += ["-map", "0:a:%d" % int(audio_index or 0)] + list(kind) + ["-f", "null", "-", "-dec", "%d:0" % i]
+    return args, ["[dec:%d]" % i for i in range(len(kinds))]
+
+
 def build_audio_command(ffmpeg, src, audio_index, mute_spans, out_path, rate,
                         bitrate=AUDIO_BITRATE, layout=None, channel_mutes=None,
                         source_channels=None, full_mutes=None, clock=None):
@@ -478,7 +501,10 @@ def build_audio_command(ffmpeg, src, audio_index, mute_spans, out_path, rate,
         raise ValueError("the per-speaker mutes have no picture clock")
     cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
     cmd += (["-copyts"] if clock else []) + ["-i", src]
-    if fc is not None:
+    if clock:
+        steady, (track,) = one_kind(audio_index)
+        cmd += steady + ["-filter_complex", "%s%s[a]" % (track, af), "-map", "[a]"]
+    elif fc is not None:
         cmd += ["-filter_complex", fc, "-map", "[a]"]
     else:
         cmd += ["-map", "0:a:%d" % audio_index, "-af", af]

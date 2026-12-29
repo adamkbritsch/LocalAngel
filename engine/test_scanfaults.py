@@ -13,6 +13,8 @@ import unittest
 from unittest import mock
 
 import pass1
+import scanmade
+import segmap
 import versions
 import vidangel
 
@@ -87,6 +89,34 @@ class ScanFaultTests(unittest.TestCase):
         self.assertLess(len(films) - first, 3, "it began again")
         self.assertEqual(len({next(x for x in c if x.endswith("%d.jpg")) for c in films}), 4)
         self.assertEqual(report["stages"]["structure"]["scored_frames"], 95)
+
+    def test_a_finished_map_says_what_it_was_made_from(self):
+        """And passes its own question, or its film would go through its scan for ever."""
+        sm, report = pass1.run(self.src, out_dir=tempfile.mkdtemp(dir=self.d), skip_asr=True, skip_detect=True,
+                               skip_faces=True, use_vidangel=False)
+        self.assertIsNotNone(sm, report)
+        kept, why = segmap.load(report["map"])
+        self.assertEqual(why, "loaded")
+        self.assertEqual(scanmade.older(kept), "")
+        self.assertIn("the engine has changed", scanmade.older(kept, code=lambda: "another"))
+
+    def test_an_older_scans_sound_that_is_longer_than_its_film_is_pulled_again(self):
+        """ffmpeg put silence into a track that changes on the way (render.one_kind): every word after it was
+        late, and the edition, made with the mend, would have been muted at those times."""
+        out = tempfile.mkdtemp(dir=self.d)
+        wav, pulled, real = os.path.join(out, "audio.wav"), [], pass1.frames_mod.extract_audio
+
+        def scan():
+            with mock.patch.object(pass1.asr, "transcribe", return_value=(None, "whisper exited -6")), \
+                    mock.patch.object(pass1.frames_mod, "extract_audio",
+                                      side_effect=lambda *a, **kw: pulled.append(1) or real(*a, **kw)):
+                pass1.run(self.src, out_dir=out, plan={"tier": "PG"})
+            return os.path.getsize(wav)
+        right = scan()
+        self.assertEqual((scan(), len(pulled)), (right, 1), "a right one is taken as it is")
+        with open(wav, "ab") as f:
+            f.write(b"\0" * 32000 * 2)
+        self.assertEqual((scan(), len(pulled)), (right, 2))
 
     def test_a_finished_decode_with_a_file_gone_is_made_again(self):
         """Noted as finished, it was never looked at: without its pictures the film failed at every

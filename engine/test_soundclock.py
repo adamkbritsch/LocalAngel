@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import wave
 from fractions import Fraction
 from unittest import mock
 
@@ -97,7 +98,7 @@ class ChainTests(unittest.TestCase):
         the sound alone that is the sound: a start could never be seen."""
         cmd = render.build_audio_command("ffmpeg", "f.mkv", 0, [], "o.eac3", RATE, clock="C")
         self.assertLess(cmd.index("-copyts"), cmd.index("-i"))
-        self.assertEqual(cmd[cmd.index("-af") + 1], "C")
+        self.assertEqual(cmd[cmd.index("-filter_complex") + 1], "[dec:0]C[a]")
         self.assertNotIn("-copyts", render.build_audio_command("ffmpeg", "f", 0, [], "o", RATE))
 
 
@@ -108,8 +109,8 @@ class ChainTests(unittest.TestCase):
         said = voices.build_decode_command("ffmpeg", "f.mkv", 0, "5.1", 6, [(1.0, 2.0)], "o", clock="C")
         for cmd in (fill, said):
             self.assertLess(cmd.index("-copyts"), cmd.index("-i"))
-        self.assertTrue(fill[fill.index("-filter_complex") + 1].startswith("[0:a:0]C,aformat="))
-        self.assertTrue(said[said.index("-af") + 1].startswith("C,"))
+        self.assertTrue(fill[fill.index("-filter_complex") + 1].startswith("[dec:0]C,aformat="))
+        self.assertTrue(said[said.index("-filter_complex") + 1].startswith("[dec:0]C,"))
         for module in (soundfill, voices):
             self.assertIn('clock=(stream or {}).get("clock")', open(module.__file__).read())
 
@@ -314,6 +315,87 @@ class ClockTests(unittest.TestCase):
 
     def test_a_hole_in_the_sound_moves_nothing_after_it(self):
         self.held(self.film(codec=("ac3",), bsf="noise=drop='between(pts*tb,1,3)'"))
+
+    def changing(self, a=63, b=172, until=SECONDS):
+        """A film whose sound is 5.1, then three speakers, then 5.1 again from those blocks on (32 ms each).
+        Every speaker has all of it."""
+        src = self.film(until=until)
+        whole = os.path.join(self.d, "whole.ac3")
+        with open(whole, "wb") as out:
+            for lo, hi, layout, n in ((0, a, "5.1", 6), (a, b, "3.0", 3), (b, 10 ** 6, "5.1", 6)):
+                part = os.path.join(self.d, "part.ac3")
+                if lo * 0.032 < until:
+                    ffmpeg("-i", src, "-map", "0:a:0", "-af", "atrim=start_sample=%d:end_sample=%d,asetpts=N/SR/TB,"
+                           "pan=%s|%s" % (lo * 1536, hi * 1536, layout, "|".join("c%d=c0" % i for i in range(n))),
+                           "-c:a", "ac3", part)
+                    with open(part, "rb") as f:
+                        out.write(f.read())
+        path = os.path.join(self.d, "Changing (2020).mkv")
+        ffmpeg("-i", src, "-i", whole, "-map", "0:v", "-map", "1:a", "-c", "copy", "-metadata:s:a:0",
+               "language=eng", path)
+        return path
+
+    def test_sound_that_changes_its_kind_on_the_way(self):
+        """ffmpeg makes its filters anew at such a place, and the new ones began at 0 again: up to 932 s of
+        silence there and everything after it that late. Pulp Fiction's track does it with its very last
+        packet, and was refused once its picture and all its voices were made (2026-12-29)."""
+        self.held(self.changing())
+
+    def test_and_with_its_last_block(self):
+        self.held(self.changing(a=312, b=10 ** 5))
+
+    def test_the_scan_hears_such_a_film_on_the_same_clock(self):
+        src, wav, box = self.changing(), os.path.join(self.d, "scan.wav"), os.path.join(self.d, "frames")
+        ok, why = frames.extract_audio(src, wav, 0)
+        self.assertTrue(ok, why)
+        os.makedirs(box)
+        proxy, both = os.path.join(self.d, "proxy.mp4"), os.path.join(self.d, "both.wav")
+        subprocess.run(frames.build_extract_command(versions.FFMPEG, src, box, proxy, both, 12, False,
+                                                    hwaccel=False), check=True)
+        for path in (wav, both, proxy):
+            found = clicks(samples(path))
+            self.assertEqual(len(found), 2, (path, found))
+            self.assertAlmostEqual(found[0], SWORN, delta=0.03, msg=path)
+            self.assertAlmostEqual(found[1], HEARD, delta=0.03, msg=path)
+
+    def test_the_scan_folds_an_ac3_track_as_the_track_itself_says(self):
+        """It carries how loud each speaker is in a fold, and the samples it is decoded to don't."""
+        src, wav = os.path.join(self.d, "Film (2020).mkv"), os.path.join(self.d, "scan.wav")
+        ffmpeg("-f", "lavfi", "-i", "aevalsrc=%s:c=5.1:s=%d:d=3" % (
+            "|".join("0.2*sin(2*PI*%d*t)" % f for f in (200, 300, 400, 50, 600, 700)), SR), "-c:a", "ac3", src)
+        ok, why = frames.extract_audio(src, wav, 0)
+        self.assertTrue(ok, why)
+        plain = subprocess.run([versions.FFMPEG, "-v", "error", "-i", src, "-ac", "1", "-ar", "16000", "-f", "s16le",
+                                "-"], stdout=subprocess.PIPE, check=True).stdout
+        with wave.open(wav) as f:
+            heard = f.readframes(f.getnframes())
+        self.assertEqual(len(heard), len(plain))
+        self.assertEqual(heard, plain)
+
+    def test_and_so_do_the_fill_and_the_voices(self):
+        src, clock = self.changing(), render.on_picture_clock(0, SECONDS)
+        pcm, taken, said, only = [os.path.join(self.d, n) for n in ("p", "t", "s", "o")]
+        at = soundfill.frame_ranges([(int(SWORN * SR), int(SWORN * SR) + 4800)])
+        subprocess.run(soundfill.build_decode_command(versions.FFMPEG, src, 0, [(SWORN - .1, SWORN + .2)], [],
+                                                      "5.1", pcm, taken, at, clock=clock), check=True)
+        subprocess.run(voices.build_decode_command(versions.FFMPEG, src, 0, "5.1", 6, [(SWORN - .1, SWORN + .2)],
+                                                   said, clock=clock, listen=([(3.5, 4.5)], only)), check=True)
+        heard = {}
+        for path, kind, n, rate in ((pcm, "f", 6, SR), (taken, "f", 6, SR), (said, "h", 1, voices.SAMPLE_RATE),
+                                    (only, "h", 1, voices.SAMPLE_RATE)):
+            x = array.array(kind)
+            with open(path, "rb") as f:
+                x.frombytes(f.read())
+            full = 1.0 if kind == "f" else 32768.0
+            loud = [max(abs(v) for v in x[i:i + n]) / full > 0.25 for i in range(0, len(x), n)]
+            heard[path] = (len(x) / n / float(rate), [i / float(rate) for i, v in enumerate(loud)
+                                                      if v and not any(loud[max(0, i - rate // 4):i])])
+        self.assertAlmostEqual(heard[pcm][0], SECONDS, delta=0.03)
+        self.assertAlmostEqual(heard[taken][0], sum(b - a for a, b in at) * soundfill.FRAME / float(SR), delta=0.001)
+        self.assertEqual(len(heard[taken][1]), 1, "the film's own sound under the mute")
+        for path, where in ((pcm, HEARD), (said, HEARD), (only, SWORN)):
+            self.assertEqual(len(heard[path][1]), 1, (path, heard[path]))
+            self.assertAlmostEqual(heard[path][1][0], where, delta=0.012)
 
     def test_sound_that_ends_before_the_picture(self):
         report = self.held(self.film(until=8.0), ends=8.0)

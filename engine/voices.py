@@ -57,6 +57,7 @@ import lexicon
 import models
 import plan as plan_mod
 import procs
+import render
 import soundfill
 import spoken
 import timing
@@ -280,15 +281,20 @@ def build_decode_command(ffmpeg, src, audio_index, layout, n_channels, word_span
     names = channels.channel_names(layout, n_channels)
     centre = channels.CENTRE in (names or ()) and len(names) > 1
 
-    def heard_through(mutes, path):
+    steady, tracks = render.one_kind(audio_index, *[render.AS_IT_IS] * (2 if listen else 1)) if clock else ([], [])
+
+    def heard_through(mutes, path, label):
         chain = [clock, channels.REGROUP, channels.gate(mutes),
                  "pan=mono|c0=%s" % channels.CENTRE if centre else "aformat=channel_layouts=mono",
                  "aresample=%d" % SAMPLE_RATE]
-        return ["-map", "0:a:%d" % int(audio_index or 0), "-vn", "-sn", "-dn",
-                "-af", ",".join(c for c in chain if c), "-c:a", "pcm_s16le", "-f", "s16le", path]
+        chain, out = ",".join(c for c in chain if c), ["-c:a", "pcm_s16le", "-f", "s16le", path]
+        if tracks:
+            return ["-filter_complex", tracks.pop(0) + chain + label, "-map", label] + out
+        return ["-map", "0:a:%d" % int(audio_index or 0), "-vn", "-sn", "-dn", "-af", chain] + out
     return [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y"] + (
-        ["-copyts"] if clock else []) + ["-i", src] + (
-            heard_through(all_but(listen[0]), listen[1]) if listen else []) + heard_through(word_spans, out_path)
+        ["-copyts"] if clock else []) + ["-i", src] + steady + (
+            heard_through(all_but(listen[0]), listen[1], "[long]") if listen else []) + heard_through(
+                word_spans, out_path, "[said]")
 
 
 def all_but(spans):

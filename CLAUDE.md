@@ -587,6 +587,15 @@ User, 2026-12-28: "it should continue where it left off when re-activated, not a
 - **A stage that was stopped is a pause whatever it calls itself**, and its film is in line again at
   once, also when the engine comes up after being cut off (its map no longer says "rendering").
   Continue with nothing changed goes on with the render; other switches send it through its scan.
+- **A film that waits for its render is scanned again when what its scan was made from has changed**
+  (`engine/scanmade.py`, 2026-12-29). The slow steps always knew that of themselves; the finished map said nothing,
+  so after a deploy or a new word list it was rendered as it lay there. `made_from` on the map: checksums of the
+  code of a scan (pass1 with everything it imports, its workers), of the word list and of the film's words nobody
+  marked. What still holds is taken as it is. A new worker goes into one of that file's two lists (the test asks).
+- **A piece of the picture is named by everything it is made from** (`pass2.piece_from`, 2026-12-29): the film, the
+  very commands, each black frame by its own bytes with its writing, `PICTURE_REV`. A render takes over the pieces it
+  would make anyway and makes the rest: one black screen a second longer was the whole picture again (55 minutes for
+  Pulp Fiction). What a new piece depends on belongs into `piece_from`. The pieces go when the edition is proven.
 - **Anything that reads a film from end to end takes `abort`** and waits an AI session out.
 - **A step of the scan that failed says nothing about the file** (2026-12-29): a transcript that could not
   be made, or a VidAngel that did not answer, fails the scan with that reason. Both were called
@@ -686,6 +695,13 @@ edition each counted from another moment.
   (`stream["clock"]`): the plain command, the fill and the voices are all given it, and a new decode
   of the film's sound has to use it. Shifted by its stamps: `aresample`'s `first_pts` counts in the
   input's rate, and 1.9 s became 0.63.
+- **The track is brought to one kind of samples before that clock** (`render.one_kind`, 2026-12-29). Where a
+  track changes its samples, rate or layout on the way ffmpeg makes its filters anew, and a new `aresample`
+  begins at 0 again: up to 932 s of silence there and everything after it that late. Pulp Fiction's DTS does it
+  with its very last packet, and was refused once its picture and every voice were made; a change in the
+  middle would have put every mute after it in the wrong place. MEASURED: an ordinary film's bytes stay the
+  same (seven kinds of track), also in the scan, which folds to one channel BEFORE it, with the mix levels
+  an AC-3 track carries.
 - **A seek counts from the file, a frame number from the picture** (`probe.late_of`, `picture_late`):
   a seek adds the difference, in both gates' readers too.
 - A track that ends before the picture passes only where the film's own sound ends there

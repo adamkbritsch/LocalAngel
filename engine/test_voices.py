@@ -558,7 +558,7 @@ class EnsureTests(unittest.TestCase):
         with mock.patch.dict(self.STREAM, clock="CLOCK"):
             self.ensure(rows=[row(1, 24, 72, "Good night.")])
         self.assertIn("-copyts", self.decoded[-1])
-        self.assertTrue(self.decoded[-1][self.decoded[-1].index("-af") + 1].startswith("CLOCK,"))
+        self.assertTrue(self.decoded[-1][self.decoded[-1].index("-filter_complex") + 1].startswith("[dec:0]CLOCK,"))
 
     def test_the_worker_is_told_the_time_of_every_swear_word_and_not_where_the_film_is(self):
         self.ensure()

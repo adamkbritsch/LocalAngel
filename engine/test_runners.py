@@ -888,6 +888,51 @@ class Pass2Tests(Harness):
         self.assertTrue(os.path.exists(os.path.join(self.tmp, "scratch", "in", "a.mkv")))
 
 
+class OutdatedMapTests(Pass2Tests):
+    """A film that waits for its render, and what its scan was made from is no longer what there is (a
+    deploy, another word list). It used to be rendered as it lay there (scanmade.py, 2026-12-29)."""
+
+    def test_it_goes_through_its_scan_again_and_is_rendered_then(self):
+        self._ready_map()
+        self._queue(("/Media/Movies/a.mkv", "f1", "PG"))
+        asked = []
+
+        def outdated(sm):
+            asked.append(sm["fingerprint"])
+            return "the engine has changed since" if len(asked) == 1 else ""
+
+        def scan(local, tier, abort=None):
+            self.scans.append((local, tier))
+            return self._ready_map(), {"ok": True}
+        s = self._sup(scan=scan, outdated=outdated)
+        kind, detail = s.tick()
+        self.assertEqual(kind, "pass1")
+        self.assertIn("the engine has changed since", detail)
+        self.assertEqual((self.renders, self.downloads), ([], []))
+        self.assertEqual(s.load_maps()["f1"]["state"], "pass1_queued")
+        self.assertIn("the engine has changed since", s.load_maps()["f1"]["state_detail"])
+        s.tick()
+        self.assertEqual(len(self.scans), 1)
+        s.tick()
+        self.assertEqual(len(self.renders), 1)
+
+    def test_one_stopped_in_its_render_is_asked_too(self):
+        self._map("f1", "pass2_queued", [{"id": "m0", "category": "nudity", "label": "X", "start_frame": 10,
+                                          "end_frame": 20, "shot_id": 0, "severity": 4, "bucket": "review",
+                                          "decision": "blackout"}])
+        self._queue(("/Media/Movies/a.mkv", "f1", "PG"))
+        s = self._sup(outdated=lambda sm: "the word list has changed since")
+        self.assertEqual(s.tick()[0], "pass1")
+        self.assertEqual(s.load_maps()["f1"]["state"], "pass1_queued")
+        self.assertEqual(self.renders, [])
+
+    def test_a_map_that_is_up_to_date_is_rendered(self):
+        self._ready_map()
+        self._queue(("/Media/Movies/a.mkv", "f1", "PG"))
+        self.assertEqual(self._sup(outdated=lambda sm: "").tick()[0], "pass2")
+        self.assertEqual(len(self.renders), 1)
+
+
 class RenamedOnTheNasTests(Pass2Tests):
     """Magnet renamed the film's file after it was queued (renames.py). The film keeps the name
     it was queued under; everything that reaches the NAS goes where the file is now. Found

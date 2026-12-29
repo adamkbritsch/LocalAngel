@@ -483,14 +483,16 @@ def build_decode_command(ffmpeg, src, audio_index, word_spans, full_spans, layou
     if film_ranges:
         outs.append(("s", ",".join([g for g in (words, channels.gate(silent)) if g]
                                    + ["aselect='%s'" % _select(film_ranges)]), "scenes", film_path))
-    head = "[0:a:%d]%saformat=sample_fmts=flt:channel_layouts=%s,%s" % (
-        int(audio_index or 0), (clock + "," if clock else "")
+    import render
+    steady, (track,) = render.one_kind(audio_index) if clock else ([], ["[0:a:%d]" % int(audio_index or 0)])
+    head = "%s%saformat=sample_fmts=flt:channel_layouts=%s,%s" % (
+        track, (clock + "," if clock else "")
         + ("" if int(rate) == RATE else "aresample=%d," % RATE), layout, channels.REGROUP)
     split = ",asplit%s%s" % ("=%d" % len(outs) if len(outs) != 2 or film_ranges else "",
                              "".join("[%s]" % o[0] for o in outs))
     cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
     cmd += (["-copyts"] if clock else []) + [
-        "-i", src, "-filter_complex", ";".join([head + split] + ["[%s]%s[%s]" % o[:3] for o in outs])]
+        "-i", src] + steady + ["-filter_complex", ";".join([head + split] + ["[%s]%s[%s]" % o[:3] for o in outs])]
     for _in, _chain, label, path in outs:
         cmd += ["-map", "[%s]" % label, "-c:a", "pcm_f32le", "-f", "f32le", path]
     return cmd

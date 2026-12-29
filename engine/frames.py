@@ -57,6 +57,8 @@ CROP_SAMPLE_DIVISOR = 12      # cropdetect on every 12th surviving frame: letter
                               # property of the whole film and one frame's answer is unreliable
 PROXY_CRF = 23
 ASR_RATE = 16000
+# How the ears get a film's sound: folded to one channel by ffmpeg, as the track itself says (render.one_kind).
+FOR_ASR = ("-ac", "1", "-ar", str(ASR_RATE), "-c:a", "pcm_s16le")
 TARGET_SAMPLE_FPS = 2.0
 NOMINAL_PEAK_NITS = 100       # npl for the linear-light stage
 
@@ -302,12 +304,15 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
         cmd += ["-ss", "%.6f" % seek]
     if length is not None:
         cmd += ["-t", "%.6f" % length]
-    cmd += ["-copyts", "-i", src,
+    small = [("-ac", "2") + render.AS_IT_IS] + [FOR_ASR] * bool(asr_audio)
+    steady, tracks = render.one_kind(audio_index, *small) if with_audio else ([], [])
+    cmd += ["-copyts", "-i", src] + steady + [
             "-filter_complex", build_filter_complex(stride, hdr, infer_w, infer_h, proxy_h, hwaccel,
                                                     cuts_file=cuts_file, crop_file=crop_file,
                                                     pix_fmt=pix_fmt, detail=bool(detail_dir),
                                                     detail_h=detail_h, windows=windows,
-                                                    detail_windows=detail_windows, lead=lead)]
+                                                    detail_windows=detail_windows, lead=lead)
+            + "".join(";%s%s[heard%d]" % (t, clock, i) for i, t in enumerate(tracks))]
     # inference frames
     cmd += ["-map", "[infer]", "-fps_mode", "passthrough", "-frame_pts", "1", "-q:v", "3",
             name_pattern(frames_dir, "%d.jpg")]
@@ -320,7 +325,7 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
     # review proxy (video from the shared decode, audio re-encoded alongside when present)
     cmd += ["-map", "[proxy]"]
     if with_audio:
-        cmd += ["-map", "0:a:%d" % audio_index]
+        cmd += ["-map", "[heard0]"]
     cmd += ["-fps_mode", "passthrough",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", str(PROXY_CRF), "-pix_fmt", "yuv420p"]
     if with_audio:
@@ -328,7 +333,7 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
         # "unknown / 6 channels", and its own native aac DECODER-side encoder then refuses to
         # re-encode it — which made every review preview clip cut from this proxy 0 bytes. A review
         # proxy has no use for surround, and stereo is also what AVPlayer wants.
-        cmd += ["-af", clock, "-ac", "2", "-c:a", "aac", "-b:a", "128k"]
+        cmd += ["-c:a", "aac", "-b:a", "128k"]
     cmd += ["-movflags", "+faststart", proxy_path]
     # ASR audio — omitted entirely when there is none, never emitted as an empty output
     if with_audio and asr_audio:
@@ -337,8 +342,7 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
         # late (3.000 s on a real release here) yields a transcript on a clock shifted by exactly that
         # much, and every mute in the film is placed that far from its word with nothing to show it.
         # On the common case, both starting at 0, it pads nothing and is a no-op.
-        cmd += ["-map", "0:a:%d" % audio_index, "-vn", "-ac", "1", "-ar", str(ASR_RATE),
-                "-af", clock, "-c:a", "pcm_s16le", audio_path]
+        cmd += ["-map", "[heard1]", "-c:a", "pcm_s16le", audio_path]
     # The analysis branches produce metadata files, not media; they still need a mapped sink.
     if cuts_file:
         cmd += ["-map", "[scdout]", "-f", "null", "-"]
@@ -354,9 +358,10 @@ def build_audio_command(ffmpeg, src, audio_path, audio_index=0, picture_start=0)
     (render.on_picture_clock), and a word is muted where it was heard. It was the container's
     start until 2026-12-28, which is the same moment in all but 36 of 790 films."""
     import render
-    return [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y", "-copyts", "-i", src,
-            "-map", "0:a:%d" % audio_index, "-vn", "-sn", "-dn", "-ac", "1", "-ar", str(ASR_RATE),
-            "-af", render.on_picture_clock(picture_start), "-c:a", "pcm_s16le", "-f", "wav",
+    steady, (track,) = render.one_kind(audio_index, FOR_ASR)
+    return [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y", "-copyts", "-i", src] + steady + [
+            "-filter_complex", "%s%s[heard]" % (track, render.on_picture_clock(picture_start)),
+            "-map", "[heard]", "-c:a", "pcm_s16le", "-f", "wav",
             audio_path + ".part"]
 
 

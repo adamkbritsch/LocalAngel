@@ -165,9 +165,9 @@ class TestExtractCommand(unittest.TestCase):
         Taking the first `-ac` in the command found the PROXY's downmix once the proxy was made
         stereo, so this passed or failed depending on argument order rather than on what the WAV is."""
         cmd = frames.build_extract_command("ffmpeg", "/s.mkv", "/d", "/p.mp4", "/a.wav", 12, True)
-        tail = cmd[cmd.index("/a.wav") - 14:cmd.index("/a.wav")]
-        self.assertIn("-ac", tail)
-        self.assertEqual(tail[tail.index("-ac") + 1], "1")
+        self.assertEqual(cmd[cmd.index("/a.wav") - 4:cmd.index("/a.wav")], ["-map", "[heard1]", "-c:a", "pcm_s16le"])
+        folded = cmd[:cmd.index("1:0")]                     # what the loop back that is [heard1] was given
+        self.assertEqual(folded[len(folded) - 1 - folded[::-1].index("-ac"):][:2], ["-ac", "1"])
 
     def test_the_review_proxy_audio_is_stereo(self):
         """A 6-channel AAC with an unknown layout cannot be re-encoded, and every preview cut from
@@ -203,7 +203,7 @@ class ExtractProgressTests(unittest.TestCase):
     def test_the_first_output_is_the_sampled_frames(self):
         """ffmpeg's "frame=" counts the first video output; the readout is in sampled frames."""
         cmd = self._cmd(progress=True)
-        self.assertEqual(cmd[cmd.index("-map") + 1], "[infer]")
+        self.assertEqual([a for f, a in zip(cmd, cmd[1:]) if f == "-map" and not a.startswith("0:a:")][0], "[infer]")
 
     def test_only_the_picture_count_is_read_from_the_report(self):
         self.assertEqual(frames.progress_frames("frame=5818"), 5818)
@@ -482,12 +482,12 @@ class TestWindowedExtraction(unittest.TestCase):
     def test_the_audio_only_command_matches_the_single_decode_audio_arguments(self):
         cmd = frames.build_audio_command("ffmpeg", "/s.mkv", "/a.wav", 2)
         self.assertEqual(cmd[-1], "/a.wav.part")
-        for arg in ("-vn", "0:a:2", "aresample=async=1:first_pts=0", "-copyts", "pcm_s16le", "16000"):
+        for arg in ("0:a:2", "[dec:0]aresample=async=1:first_pts=0[heard]", "-copyts", "pcm_s16le", "16000"):
             self.assertIn(arg, cmd)
-        self.assertEqual(cmd[cmd.index("-f") + 1], "wav")   # .part has no extension to infer from
+        self.assertEqual(cmd[-3:-1], ["-f", "wav"])         # .part has no extension to infer from
         base = frames.build_extract_command("ffmpeg", "/s.mkv", "/f", "/p.mp4", "/a.wav", 12, False,
                                             audio_index=2)
-        self.assertIn("aresample=async=1:first_pts=0", base)
+        self.assertIn("[dec:1]aresample=async=1:first_pts=0[heard1]", base[base.index("-filter_complex") + 1])
 
     def test_real_ffmpeg_writes_exactly_the_frames_inside_the_windows(self):
         """Not an argv assertion: `n` inside a select counts frames THAT FILTER saw, which is the

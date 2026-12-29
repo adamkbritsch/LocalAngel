@@ -34,6 +34,7 @@ import plan as plan_mod  # noqa: E402
 import progress  # noqa: E402
 import renames  # noqa: E402
 import runners  # noqa: E402
+import scanmade  # noqa: E402
 import segmap
 import settings as settings_mod  # noqa: E402
 import streamgate  # noqa: E402
@@ -136,6 +137,7 @@ def supervisor():
                                                     upload=up, refresh=_refresh_renames,
                                                     disk_free=diskroom.free_gb,
                                                     disk_settle=diskroom.settle,
+                                                    outdated=scanmade.older,
                                                     remote_size=transfer.size)
         return _SUP["supervisor"]
 

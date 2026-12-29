@@ -487,7 +487,7 @@ class Supervisor(object):
                  on_event=None, sleep=None, yield_to_visionary=True,
                  lease_renew_seconds=LEASE_RENEW_SECONDS, is_open=None, auto_stop=True,
                  ai_probe=None, ai_sleep=None, ai_enabled=None, refresh=None,
-                 disk_free=None, remote_size=None, disk_settle=None):
+                 disk_free=None, remote_size=None, disk_settle=None, outdated=None):
         self.state_dir = state_dir
         self.scratch = scratch
         # `refresh(queued path) -> bool`: read Magnet's rename record now and say whether this
@@ -501,6 +501,9 @@ class Supervisor(object):
         # `disk_settle()`: have the disk write down what it has been told (diskroom.settle),
         # called before a "no room" is believed. None: the first reading is the answer.
         self._disk_settle = disk_settle
+        # `outdated(map) -> why, or ""`: is a map that waits for its render still what a scan would make
+        # (scanmade.older)? None: nobody asks.
+        self._outdated = outdated
         self._download = download
         self._upload = upload
         self._scan = scan
@@ -1340,6 +1343,18 @@ class Supervisor(object):
                 segmap.save(sm, segmap.map_path(self._maps_dir(), fp), self._now())
                 self._on_event("sent_back_to_review", {"path": path, "why": why})
             return None, "not ready: %s" % why
+        old = self._outdated(sm) if self._outdated else ""
+        if old:
+            # ITS SCAN IS MADE AGAIN (2026-12-29), and costs what has changed: every step that still holds is
+            # taken as it is, and so is what the render had finished where the decisions come out the same.
+            for st in ("ready_for_pass_2", "awaiting_review", "pass1_queued"):
+                moved, mwhy = segmap.set_state(sm, st, "scanned again: %s" % old)
+            if not moved:
+                return None, "state machine refused pass1_queued: %s" % mwhy
+            segmap.save(sm, segmap.map_path(self._maps_dir(), fp), self._now())
+            self._on_event("scanned_again", {"path": path, "why": old})
+            print("%s is scanned again: %s" % (os.path.basename(path), old), flush=True)
+            return "pass1", "scanned again: %s" % old
         self._on_event("pass2_start", {"path": path})
         token = cancel.token(path)
         pipe = self._pipe(path)
