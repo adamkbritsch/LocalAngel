@@ -289,6 +289,12 @@ class TestFrameIndexing(unittest.TestCase):
         ok, _ = frames.sample_consistency(self.d, 12, "24000/1001", "1/24000")
         self.assertFalse(ok)
 
+    def test_names_nobody_can_turn_into_frames_are_not_called_consistent(self):
+        """With a time base ffprobe does not know, no name could be held against the rule, and "all of none
+        are right" let the scan go on with every frame number in doubt."""
+        self._write(["0.jpg", "7.jpg", "93.jpg"])
+        self.assertFalse(frames.sample_consistency(self.d, 12, "24000/1001", "0/0")[0])
+
     def test_a_video_stream_that_starts_one_frame_in_is_accepted(self):
         """Live-caught 2026-10-06 on The Sopranos S01E01: pts 1, 13, 25, 37 at stride 12, refused.
         The container's video starts at 0.0417 s — one frame — so the first decoded frame IS the
@@ -669,6 +675,17 @@ class PiecesTests(unittest.TestCase):
         with self.asked(seen):
             self.assertEqual(self.run_it(out, made_from=("film", 2)), (True, "extracted"))
         self.assertEqual(len([c for c in seen if self.src in c]), 4)
+
+    def test_a_film_with_a_per_cent_sign_in_its_name_is_scanned(self):
+        """Its folder has the name of its file, and ffmpeg numbers the pictures by a pattern that has the
+        folder in it (2026-12-29: "100% Wolf" could not be scanned)."""
+        whole = self.paths("whole4")
+        self.run_it(whole, pieces=False)
+        for pieces in (False, True):
+            with self.subTest(pieces=pieces):
+                out = self.paths("100% film, 5%d " + str(pieces))
+                self.assertEqual(self.run_it(out, pieces=pieces), (True, "extracted"))
+                self.assertEqual(self.made(whole)[:3], self.made(out)[:3])
 
     def test_a_film_a_seek_does_not_land_in_is_decoded_in_one_run(self):
         """Two pictures off in one piece: every count is right, and every picture in it is another."""

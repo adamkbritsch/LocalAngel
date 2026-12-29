@@ -16,8 +16,8 @@ WHAT IT PROVES, EXACTLY: that at the frames it looked at, the sample values insi
 are limited-range black, and the sample values just outside it are not. Nothing more. It is a spot
 check by construction — a 115-minute film is 165,000 frames and a gate that decoded all of them would
 cost more than the encode it is checking — so `bleed_check` carries the part that CAN be checked
-exhaustively for free, because the keyframe plan is already in memory: no mask keyframe may fall
-outside its moment's own shot. The pixel probe then confirms that the plan is what actually reached
+exhaustively for free, because the plan is already in memory: no black screen may cover a frame
+outside the scene it was approved for. The pixel probe then confirms that the plan is what actually reached
 the file. Plan-correct-but-rendered-wrong is the class of bug frame 737 was in, and it is invisible
 to every other gate in the repo.
 
@@ -42,10 +42,9 @@ MEASURED ON THIS MACHINE, and the reason `is_black` can be strict rather than st
 So the tolerance is headroom for a lower-quality encode and for a probe that lands near a moving
 edge, not a fudge factor the values actually need today.
 
-WHERE IT RUNS: `segmap.STATES` already routes `pass2_running -> awaiting_mask_qc -> done`, which is
-this gate's slot. A failure here is not a crash, it is a film that waits for a human — which is the
-only honest outcome, because the one benign explanation for a control probe reading black (the
-content there really is black) can be settled by looking at the frame and by nothing else.
+WHERE IT RUNS: in `pass2.finish`, on the edition as it was put together and before it is sent. Nobody
+looks at a frame any more, so the one harmless reason for black outside a scene, a film that is black
+there itself, is settled by reading the same frame of the source (SOURCE_MATCH, PICTURE_MATCH).
 
 BOTH DIRECTIONS OF ERROR ARE SEVERE, and that is not symmetry for its own sake. `pass2.py` calls
 `check` between the audio gate and the point where the intermediates are reclaimed, and on a failure
@@ -157,11 +156,9 @@ UNPAINTED = ("is inside an approved black screen that the renderer does not cove
              "frame ships as picture")
 
 # The decisions that paint pixels. A `mute` is the audio gate's business and has nothing to check
-# here; `skip` and `doesnt_count` paint nothing by design. V3 adds `cut+mask`: it paints pixels AND
-# removes frames (the mask rides the cut encode — pass2.approved_cut_masks). The pixel gate verifies
-# the mask, so it probes these too; the removal itself is checked by the frame-count gate in pass2,
-# not here.
-MASK_DECISIONS = ("blackout", "blackout+mute")   # the whole screen; no boxes since 2026-12-27
+# here; `skip` and `doesnt_count` paint nothing by design. What a map of the cut render decided
+# (`cut`, `cut+mask`) is a black screen by the time it gets here (segmap.RETIRED_VISUAL).
+MASK_DECISIONS = ("blackout", "blackout+mute")   # the whole screen
 
 
 # ---- pure: what black is ---------------------------------------------------------------------
@@ -1144,14 +1141,18 @@ def _read_frame(ffmpeg, path, group, active, width, height, depth, timeout, late
     how long after its file the picture starts: a row's seconds count from the first picture."""
     at = group[0].get("seconds")
     cmd = build_frame_read_command(ffmpeg, path, None if at is None else at + float(late), depth)
-    try:
-        r = procs.run_capture(cmd, timeout=timeout, abort=abort, text=False)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if r.returncode != 0:
-        return None
     px = [point_to_pixels(p["point"], active, width, height) for p in group]
-    return sample_points(r.stdout, width, height, px, depth)
+    # TWICE, like the edge gate. A frame without a reading refuses the edition and the edition is deleted: one
+    # decode that ran out of time on a busy machine is not enough for that (2026-12-29).
+    for _try in (1, 2):
+        try:
+            r = procs.run_capture(cmd, timeout=timeout, abort=abort, text=False)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        got = sample_points(r.stdout, width, height, px, depth) if r.returncode == 0 else None
+        if got is not None or cancel.stopped(abort):
+            return got
+    return None
 
 
 def check(path, sm, tracks=None, per_moment=DEFAULT_PER_MOMENT, limit=DEFAULT_MAX_MOMENTS,

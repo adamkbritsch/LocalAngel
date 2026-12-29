@@ -1,6 +1,10 @@
 #!/usr/bin/python3
 """engine/cutlist.py — V3: the math between a decision map and a CUT render plan.
 
+NOTHING IS CUT OUT OF A FILM SINCE 2026-12-27: a scene that was to be cut becomes a black screen with its
+sound off as its map is loaded (segmap.RETIRED_VISUAL). The render and the mask gate still ask what a map
+removes, and the answer is nothing: every frame is kept, and no frame's number shifts.
+
 The model (docs/VIDANGEL.md "V3 — the cut render"): a moment decided "cut" or "cut+mask"
 does not get blacked out, it gets REMOVED. Everything after it slides backwards by exactly
 its length, so the only thing that survives a cut decision is the arithmetic: which

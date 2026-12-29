@@ -80,6 +80,13 @@ def filter_path(path):
     return "".join("\\" + c if c in "\\'[],;" else c for c in lvl1)
 
 
+def name_pattern(folder, name):
+    """PURE. `name` ("%d.jpg") in `folder`, the way ffmpeg numbers the pictures it writes. A scan's folder is
+    called after the film's file, and ffmpeg read the per cent sign of "100% Wolf" as part of the number: no such
+    film could be scanned (2026-12-29). Written twice it is a per cent sign."""
+    return os.path.join(str(folder).replace("%", "%%"), name)
+
+
 def hw_download_format(pix_fmt):
     """PURE. The format a VideoToolbox surface must be downloaded AS, for this source.
 
@@ -303,13 +310,13 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
                                                     detail_windows=detail_windows, lead=lead)]
     # inference frames
     cmd += ["-map", "[infer]", "-fps_mode", "passthrough", "-frame_pts", "1", "-q:v", "3",
-            os.path.join(frames_dir, "%d.jpg")]
+            name_pattern(frames_dir, "%d.jpg")]
     # detail frames for the person-crop tier. The SAME -frame_pts naming as the inference stream,
     # which is what lets the two be joined by basename — both branches are decimated by the same
     # stride off the same decode, so a sampled frame has one name in both directories.
     if detail_dir:
         cmd += ["-map", "[detail]", "-fps_mode", "passthrough", "-frame_pts", "1", "-q:v", "3",
-                os.path.join(detail_dir, "%d.jpg")]
+                name_pattern(detail_dir, "%d.jpg")]
     # review proxy (video from the shared decode, audio re-encoded alongside when present)
     cmd += ["-map", "[proxy]"]
     if with_audio:
@@ -565,7 +572,7 @@ def sample_consistency(frames_dir, stride, rate=None, time_base=None, start_time
         return True, "pts is the frame index"
     if rate and time_base:
         converted = [timing.pts_to_frame(p, rate, time_base) for p in names]
-        if all(c == k * stride for k, c in enumerate(converted) if c is not None):
+        if all(c == k * stride for k, c in enumerate(converted)):
             return True, "pts converts to the frame index via the container timebase"
     # A VIDEO STREAM THAT STARTS AFTER ZERO (live-caught 2026-10-06, The Sopranos S01E01: pts 1, 13,
     # 25 ...). The names then count from the stream's start, and the ordinal rule still holds — but

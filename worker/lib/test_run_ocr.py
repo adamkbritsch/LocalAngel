@@ -198,6 +198,16 @@ class MainTests(unittest.TestCase):
         self.assertTrue(reader.closed)
         self.assertFalse(os.path.exists(self.out + ".part"))
 
+    def test_a_reader_that_could_read_none_of_the_pictures_has_failed(self):
+        """As "0 subtitle lines" that was kept, and every later scan took the film for one without any."""
+        broken = IOError("unreadable image")
+        reader = _Fake({"a.png": broken, "b.png": broken, "bad.png": broken, "none.png": broken})
+        code, lines = _run(["--manifest", self.manifest, "--out", self.out], reader)
+        self.assertEqual(code, 1)
+        self.assertEqual(lines[-1], "ERR none of the 4 subtitle pictures could be read: unreadable image")
+        self.assertFalse(os.path.exists(self.out))
+        self.assertTrue(reader.closed)
+
     def test_reading_needs_a_manifest_and_somewhere_to_write(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             run_ocr.main(["--out", self.out])

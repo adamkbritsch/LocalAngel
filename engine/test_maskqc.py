@@ -11,6 +11,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import masks
 import maskqc
@@ -1243,6 +1244,30 @@ class UnreadableProbeTests(unittest.TestCase):
         frames = len(set(int(p["frame"]) for p in self.probes if p.get("point") is not None))
         self.assertGreater(frames, 1)
         self.assertEqual(seen, [(i + 1, frames) for i in range(frames)])
+
+    def test_a_frame_that_could_not_be_read_the_first_time_is_read_again(self):
+        """An unread frame refuses the edition, and a refused edition is deleted. The edge gate tries
+        twice; this one took a decode that ran out of time on a busy machine for its answer (2026-12-29)."""
+        fd, path = tempfile.mkstemp(suffix=".mkv")
+        os.write(fd, b"a film")
+        os.close(fd)
+        black = b"\x40\x00" * (320 * 240) + b"\x00\x02" * (2 * 160 * 120)
+        good, asked = maskqc.procs.Result(0, black, b"", aborted=False), []
+
+        def busy(cmd, **kw):
+            asked.append(cmd)
+            if len(asked) % 2:
+                raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+            return good
+        try:
+            with mock.patch.object(maskqc.procs, "run_capture", side_effect=busy):
+                got = maskqc.read_probes(path, self.probes, (320, 240, 0, 0), 320, 240)
+        finally:
+            os.unlink(path)
+        planned = [p for p in self.probes if p.get("point") is not None]
+        self.assertEqual(sorted(got), sorted(set(maskqc.probe_key(p) for p in planned)))
+        self.assertEqual(set(got.values()), {(64, 512, 512)})
+        self.assertEqual(len(asked), 2 * len(set(p["frame"] for p in planned)))
 
     def test_a_decode_that_exits_nonzero_contributes_no_readings(self):
         """A gate whose whole premise is "we could not check does not ship as checked" had no test

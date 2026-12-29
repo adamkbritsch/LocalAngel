@@ -285,6 +285,11 @@ def main(argv=None):
         if k % 25 == 0 or k == total:
             print("PROGRESS %d/%d" % (k, total), flush=True)
     reader.close()
+    if failures and len(failures) == sum(len(c.get("images") or []) for _track, c in jobs):
+        # Not "0 subtitle lines": the engine keeps that as an answer (subtitles.was_read).
+        print("ERR none of the %d subtitle pictures could be read: %s"
+              % (len(failures), failures[0]["error"]), flush=True)
+        return 1
 
     tmp = a.out + ".part"
     with open(tmp, "w") as f:

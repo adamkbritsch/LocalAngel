@@ -386,7 +386,7 @@ def stills(source, frames, rate, hdr, work_dir, ffmpeg=None, abort=None, on_fram
         os.makedirs(part)
         try:
             r = procs.run_capture(build_stills_command(ffmpeg or versions.FFMPEG, source, wanted, rate, late, hdr,
-                                                       os.path.join(part, "%06d.jpg")), abort=abort)
+                                                       frames_mod.name_pattern(part, "%06d.jpg")), abort=abort)
         except Exception:                       # it is not looked at then, and all of its time is black
             r = None
         if cancel.stopped(abort):

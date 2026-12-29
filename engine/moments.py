@@ -1,8 +1,12 @@
 """Turning sparse per-frame detections into reviewable moments.
 
-A moment is ONE detected subject or flagged span within ONE shot. That definition does the work:
-because a moment never crosses a cut, and because every encode-segment boundary is a shot cut, no
-moment ever spans a segment boundary and each Pass 2 segment's sendcmd script is self-contained.
+A DETECTED moment is one subject within ONE shot (`group_detections`). The other two kinds are not: a
+word's mute is the word's own time (`language_moments`), and a scene VidAngel marks runs across cuts
+(vidalign.visual_seeds). Nothing after the scan leans on a moment ending at a cut: the render covers
+frames by their number, whichever piece of the film they are in (framepipe).
+
+For a film whose filters were chosen before the scan, which is every film since 2026-12-27, the detector
+is not asked (pass1, `detect_why`), so of this module only `language_moments` runs.
 
 Detections arrive only on sampled frames — every 12th at 2 fps — so the grouping has to bridge the
 gaps. Association is (same label) AND (same shot) AND (boxes overlap), walking forward in sampled
@@ -360,11 +364,9 @@ def language_moments(flagged, rate, shots, stride=1):
             "unheard": 1 if word.get("unheard") else 0,
             "subtitle": word.get("subtitle"),
             "coarse_boxes": [],
-            # A reverent "God bless you" still becomes a card, because the two-word window rule is
-            # cheap and will be wrong in both directions — but it opens saying it does not count,
-            # instead of proposing to silence a prayer. Left PENDING rather than pre-decided: the
-            # tier table is Adam's policy and this reading is an inference about his intent, and
-            # those two are not the same authority.
+            # A reverent "God bless you" still becomes a card, one that opens saying it does not
+            # count. It is not decided here: plan.decide has the last word, and a VidAngel tag on
+            # the word outweighs this reading of it.
             "suggested_decision": "doesnt_count" if reverent else "mute",
             "reverent": reverent or None,
             "text": word.get("text"),

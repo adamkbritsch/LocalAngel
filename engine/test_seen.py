@@ -464,6 +464,12 @@ class LookTests(unittest.TestCase):
             for f in frames:
                 os.unlink(got[f])
 
+    def test_a_film_with_a_per_cent_sign_in_its_name_is_looked_at(self):
+        """Its folder has the name of its file, and ffmpeg numbers the pictures by a pattern that has the folder in it."""
+        there = os.path.join(self.dir, "100% film, 5%d off")
+        os.makedirs(there)
+        self.assertEqual(sorted(seen.stills(self.film, [60, 72], RATE, False, there)), [60, 72])
+
     def test_a_decode_that_brings_too_few_pictures_brings_none(self):
         """Nobody could say which frame is which, so it was not looked at."""
         short = os.path.join(self.dir, "short.mkv")
