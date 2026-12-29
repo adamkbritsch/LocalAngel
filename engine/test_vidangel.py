@@ -764,6 +764,13 @@ class NoAnswerIsNotNoTests(unittest.TestCase):
         self.assertFalse(vidangel.unreachable(why), "it was answered, only not today: %s" % why)
 
 
+class CutOffEndTests(unittest.TestCase):
+    def test_a_mark_that_ends_before_it_begins_is_one_slot_at_its_start(self):
+        (tag,) = vidangel.extract_tags({"categories": [], "tags": [
+            {"id": 1, "category_id": 13, "type": "audiovisual", "start_approx": 900, "end_approx": 600}]})
+        self.assertEqual((tag["start"], tag["end"]), (900.0, 900.0))
+
+
 class RatingTests(unittest.TestCase):
     def test_the_record_names_the_rating_two_ways(self):
         """A search result has mpaa_rating; a title fetched by its address has rating (Drive:

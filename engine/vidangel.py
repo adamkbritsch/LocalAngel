@@ -509,6 +509,10 @@ def extract_tags(preview, described=None):
             "mapped_to": ROOT_MAP.get(root_title, UNMAPPED),
             "description": (described or {}).get(t.get("id")) or "",
         }
+        # An end before its start is one VidAngel cut off at the end of the film (2026-12-29: 45 of 68,500
+        # marks, 6 of 357 films). Only the start is known; read as a stretch, the two ends the wrong way
+        # round were up to twenty minutes of black screen or silence.
+        row["end"] = max(row["start"], row["end"])
         if unnamed(row):
             # The engine's bucket for a scene that is not sex or nudity (NOT_VIOLENCE).
             row["mapped_to"] = "violence"
