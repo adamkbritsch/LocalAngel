@@ -697,7 +697,7 @@ class DecideTests(unittest.TestCase):
         st = plan.decide(cards, TAGS, plan.normalize({}), LX, "PG")
         self.assertEqual([c["decision"] for c in cards], ["pending", "doesnt_count", "pending"])
         self.assertEqual(st["left"], 2)
-        self.assertIn("2 left for review", plan.describe(st))
+        self.assertIn("2 with no answer", plan.describe(st))
 
     def test_a_scene_is_never_muted(self):
         cards = [_card("nudity", [7])]

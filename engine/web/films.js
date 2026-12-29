@@ -214,6 +214,7 @@ function action(f, p, r) {
 function nowDoing(f, r) {
   const s = runningStep(f), at = fraction(s), w = (f.pipeline || {}).waiting;
   return h("div", { class: "doing" },
+    f.tier && h("p", null, `Making the ${f.tier} edition`),
     h("p", { class: "step" }, r.ph === "waiting" ? icon("wait") : pulse(), h("b", null, (s && s.title) || "Starting"),
       at != null && h("span", null, `${Math.round(at * 100)}%`), r.ph === "working" && s && s.eta_seconds != null && h("span", null, `about ${duration(s.eta_seconds)} left`)),
     at != null && bar(at, "wide"),

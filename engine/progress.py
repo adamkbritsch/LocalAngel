@@ -14,6 +14,7 @@ Two halves:
     one film at a time, so one active pipeline is the whole truth.
 """
 
+import re
 import threading
 import time
 
@@ -391,6 +392,24 @@ def view(p, sm=None, transcript_pending=False, plan=None, decide=None):
         if moot(s):
             s["moot"] = True
     return out
+
+
+_OF = re.compile(r"\s*\((\d[\d,]* of \d[\d,]*|\d+%)\)$")
+
+
+def how_far(p):
+    """PURE. summary in two: (what is being done, how far it is). How far is the part that moves, None
+    where nothing is counted: the page shows it whole where the rest has to be cut."""
+    s = running(p)
+    if p.get("error") or p.get("waiting") or not s:
+        return summary(p), None
+    detail, count = str(s.get("detail") or ""), None
+    if s.get("total"):
+        count = "%d%%" % int(100 * s.get("done", 0) / float(s["total"]))
+    elif _OF.search(detail):
+        count = _OF.search(detail).group(1)
+        detail = _OF.sub("", detail)
+    return "%s, %s" % (s["title"], detail) if detail else s["title"], count
 
 
 def summary(p):

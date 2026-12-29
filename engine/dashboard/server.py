@@ -12,6 +12,7 @@ the outage (Visionary live-caught exactly that).
 import hmac
 import json
 import os
+import re
 import secrets
 import sys
 import threading
@@ -924,13 +925,13 @@ def _pipeline_view(remote_path, sm, transcript_pending, sup, plan=None, decide=N
 
 
 def short_name(name):
-    """PURE. A film's name without its release tags or extension, as the app's sidebar shows it:
-    'Drive (2011) {edition-Theatrical} [2160p ...].mkv' -> 'Drive (2011) {edition-Theatrical}'."""
+    """PURE. A film's name without its release tags or extension, as the page's list shows it
+    (words.js shortTitle): 'Drive (2011) {edition-Theatrical} [2160p ...].mkv' -> 'Drive (2011), Theatrical'."""
     name = name or ""
     if " [" in name:
         name = name[:name.index(" [")]
     base, ext = os.path.splitext(name)
-    return base if ext and len(ext) <= 5 else name
+    return re.sub(r" *\{edition-([^}]*)\}", r", \1", base if ext and len(ext) <= 5 else name)
 
 
 _VISIONARY = {"at": 0.0, "value": None}
@@ -1036,13 +1037,28 @@ def _need_words(need):
     return ", ".join(bits)
 
 
+def at_work(automation, rows):
+    """PURE. What is being done at this moment in three pieces, {"film", "step", "count"}, or None while
+    no film is worked on: the page keeps the count in sight where the line is too long for it."""
+    current = automation.get("current")
+    if not (automation.get("running") and automation.get("enabled") and current) or automation.get("ai_paused"):
+        return None
+    kind, path = current[0], current[1]
+    row = next((r for r in rows if r.get("remote_path") == path), None) or {}
+    name = short_name(row.get("title") or os.path.basename(path or ""))
+    level = "the %s edition of " % row["tier"] if row.get("tier") else "the edition of " if kind != "pass1" else ""
+    pipe = row.get("pipeline") or {}
+    step, count = progress.how_far(pipe) if pipe.get("steps") else (pipe.get("summary") or "", None)
+    return {"film": "%s %s%s" % ("Preparing" if kind == "pass1" else "Making", level, name),
+            "step": step[:1].upper() + step[1:], "count": count}
+
+
 def status_line(automation, rows):
     """PURE. The one sentence under the title: is it on, what is it doing, and if nothing — why.
 
     Decided 2026-10-06: the header says what is being done at this moment. The old one said Running or
     Stopped, which is true of a film downloading at 80 MB/s and of one sitting behind a Plex stream
     for an hour alike."""
-    current = automation.get("current")
     if automation.get("running") and not automation.get("enabled"):
         return "Deactivated. Stopping the work in progress; Activate continues from where it stopped."
     if not automation.get("running"):
@@ -1061,14 +1077,10 @@ def status_line(automation, rows):
         # beside a bar that does not move reads as a hang (review 2026-12-27).
         return ("Paused while a local AI chat is open on this machine. "
                 "It carries on by itself when the chat ends.")
-    if current:
-        kind, path = current[0], current[1]
-        row = next((r for r in rows if r.get("remote_path") == path), None) or {}
-        name = short_name(row.get("title") or os.path.basename(path or ""))
-        doing = "Preparing" if kind == "pass1" else "Making the edition of"
-        pipe = row.get("pipeline") or {}
-        tail = pipe.get("summary") or ""
-        return "%s %s%s" % (doing, name, (". " + tail[0].upper() + tail[1:]) if tail else "")
+    now = at_work(automation, rows)
+    if now:
+        tail = "%s (%s)" % (now["step"], now["count"]) if now["count"] else now["step"]
+        return now["film"] + (". " + tail if tail else "")
     need = _films_by_need(rows)
     if automation.get("waiting") or need["line"]:
         return "Starting the next film."
@@ -1201,6 +1213,7 @@ def build_state():
     return {
         "status": "idle" if not rows else "ready",
         "status_line": status_line(automation, rows),
+        "at_work": at_work(automation, rows),
         # Settings, validated (a hand-edited wrong type must never reach the app's decoder), and what
         # the stream gate last saw — cached by the gate itself, because the poll never touches the NAS.
         "settings": settings_mod.get_settings(settings_path()),

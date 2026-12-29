@@ -1,19 +1,18 @@
-"""The app's own settings: the knobs Adam reaches for from the header gear, kept apart from config.
+"""The page's settings, behind the gear at its top, kept apart from config.
 
 Decided 2026-10-06: settings like Visionary's, its Plex throttle among them. Visionary's engine/settings.py is the model — one JSON file, every
 key with a default, validated on write, read at USE time so a change applies to the next decision
 without a relaunch. Two deliberate differences:
 
   - VALIDATED ON READ TOO. Visionary serves the raw file on its state poll, so a hand-edited
-    `"plex_throttle": "off"` would arrive as a string where the app decodes a Bool and fail the whole
-    poll (its own reader flagged this). Here every read goes through the validators, and keys this
-    version does not know are dropped rather than echoed forever.
+    `"plex_throttle": "off"` would arrive as a string where a yes or no is read (its own reader
+    flagged this). Here every read goes through the validators, and keys this version does not
+    know are dropped rather than echoed forever.
   - NOT config.json. ~/.expurgate/config.json holds the FTP password at chmod 600; a file the UI
     writes on every toggle has no business beside it.
 
-Every default is the behaviour the app had before the setting existed, so an untouched install
-behaves exactly as it did. The one switch that arrived WITH its feature is "ai_summaries": the
-summaries and the switch are the same day's work, and he asked for the summaries first.
+Every default is the behaviour from before the setting existed, so an untouched install behaves
+exactly as it did. A switch that arrived WITH its feature ("ai_summaries") starts on.
 """
 
 import json

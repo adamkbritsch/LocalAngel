@@ -14,10 +14,12 @@ wide.addEventListener("change", draw);
 
 function header() {
   const why = linkLine(), broken = store.preflight && store.preflight.hard_ok === false, armed = isArmed();
-  const bad = (why && store.link !== "looking") || store.notice;
+  const bad = (why && store.link !== "looking") || store.notice, now = !why && !store.notice && store.state.at_work;
   return h("header", { class: "top" },
     h("a", { class: "brand", href: link("films"), "aria-label": "Expurgate, your films" }, h("img", { src: "/icon-192.png", alt: "", width: 28, height: 28 }), h("b", null, "Expurgate")),
-    h("p", { class: "status" + (bad ? " bad" : ""), role: store.notice ? "alert" : null }, why || store.notice || store.state.status_line || ""),
+    h("p", { class: "status" + (bad ? " bad" : now ? " now" : ""), role: store.notice ? "alert" : null },
+      now ? [h("span", { class: "whole" }, now.film + "."), now.step && h("span", null, now.step), now.count && h("b", null, now.count)]
+        : why || store.notice || store.state.status_line || ""),
     visionaryPaused() && h("span", { class: "readout" }, icon("pause"), "Visionary paused"),
     h("button", { type: "button", class: "x gear" + (broken ? " bad" : protectionOff() ? " forward" : ""), "aria-label": broken ? "Settings, Setup needs attention" : protectionOff() ? "Settings, a protection is switched off" : "Settings", onclick: openSettings }, icon("gear")),
     // The switch for the whole line. A film's Start turns it on by itself; here is where the work is

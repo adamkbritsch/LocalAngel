@@ -11,10 +11,10 @@ the file, and it already says what is in the film: which words, how many times, 
 scenes. So the choice is made once, per KIND of thing ("the f-word: mute", "Graphic Violence:
 cut", "Non-graphic Violence: keep"), when the film is queued. The scan then proves the file is
 the cut the list was made for (slotfit), pins each entry to its word or scene, and this module
-turns the choices into a decision on every card — no review stop.
+turns the choices into a decision on every card. Nothing stops for a person in the middle.
 
-A film VidAngel does not carry, or whose list cannot be confirmed against the file, has nothing
-to decide on up front. Those keep the review stop: `decide` is only called on a confirmed fit.
+A film VidAngel does not carry has nothing to decide on and is not made, and neither is a file its
+list cannot be confirmed against: `decide` is only called on a confirmed fit.
 
 Everything here is PURE and total: garbage in gives an empty answer, never a raise."""
 import functools
@@ -216,8 +216,8 @@ def card_tier(plan, tier):
 def prune_to_tier(moments, tier):
     """PURE. `moments` without the word cards that exist only because the scan carded at
     lexicon.EVERY: the ones this tier keeps. For a film whose choices could NOT be applied
-    (VidAngel's list not confirmed for the file), which stops for review under its tier like any
-    other, and must not open with cards for words the tier allows."""
+    (VidAngel's list not confirmed for the file): it is not made, and its map must not say that
+    words the tier allows were waiting for an answer."""
     floors = lexicon.TIERS.get(tier) or lexicon.TIERS["PG"]
     out = []
     for m in moments or []:
@@ -297,7 +297,7 @@ def _row_of_the_word(tag):
 
 def group_of(tag):
     """PURE. {key, kind, category, title, kinds} for one VidAngel tag — the choice it falls
-    under — or None for a tag Expurgate has no filter for (Kissing, Credits)."""
+    under — or None for a tag Expurgate has no filter for (Credits)."""
     if not isinstance(tag, dict):
         return None
     cat = tag.get("mapped_to")
@@ -482,8 +482,8 @@ def custom(tags, plan, lx, tier):
 def normalize(raw):
     """PURE. A plan as stored: {"groups": {key: action}, "tags": {tag_id: action}}, and "rule" where
     they are only what he switched himself (by_hand), with anything that is not a known action dropped. None when `raw` is not a plan at all — "no
-    plan" and "an empty plan" are different: the first keeps the review stop, the second means
-    "every default". NOTHING IS LEFT OUT FOR BEING TOO MUCH: only the first 400 switches were kept
+    plan" and "an empty plan" are different: the first is a film nobody has chosen for yet, the
+    second means "every default". NOTHING IS LEFT OUT FOR BEING TOO MUCH: only the first 400 switches were kept
     until 2026-12-29, without a word, and Pulp Fiction's list alone has 721 entries."""
     if not isinstance(raw, dict):
         return None
@@ -574,7 +574,7 @@ def decide(moments, tags, plan, lx, tier):
                                              below is not, anything else keeps its sound
                                              while somebody speaks)
       a picture moment with no tag        -> LEFT pending: nobody chose anything for it, so the
-                                             film stops at review rather than guess"""
+                                             film ends there with that reason, never a guess"""
     stats = {"decided": 0, "mute": 0, "blackout": 0, "blackout+mute": 0, "keep": 0, "left": 0}
     plan = by_hand(plan if isinstance(plan, dict) else {}, lx, tier)
     by_id = {}
@@ -639,5 +639,5 @@ def describe(stats):
         if n:
             parts.append("%d %s" % (n, word))
     if int(stats.get("left") or 0):
-        parts.append("%d left for review" % int(stats["left"]))
+        parts.append("%d with no answer" % int(stats["left"]))
     return ", ".join(parts) or "nothing to filter"

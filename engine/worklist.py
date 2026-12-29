@@ -4,24 +4,21 @@ NOT `queue.py`. That name would shadow the standard library's `queue` module for
 this directory, and the failure would be at import time in something unrelated.
 
 WHAT MAKES THIS DIFFERENT FROM VISIONARY. Visionary is an appliance: it picks its own work and runs
-until told to stop. Discretion is the opposite — Adam hand-picks at most five films and a human
-decision sits in the middle of the pipeline, so it can never be unattended end to end. MAX_QUEUE is
-therefore a CONSTANT and not a setting, the same call Visionary made for WARMUP_VIDEOS: the
-architecture does not need to scale past five and deliberately does not try to.
+until told to stop. Here at most five films are picked by hand, and each waits for its filters to be
+chosen and Start pressed. MAX_QUEUE is therefore a CONSTANT and not a setting, the same call Visionary
+made for WARMUP_VIDEOS: the architecture does not need to scale past five and does not try to.
 
-THE ORDERING RULE, which is the whole design in one sentence: Pass 1 drains the entire queue before
-any Pass 2 work is picked up, and after that a submitted review is rendered immediately
-(user-dictated). That gives the batch its shape — five scans overnight, then review, with each
-film's render happening while Adam reviews the next one. The overlap is free because reviewing is
-human time during which the machine is idle.
+THE ORDERING RULE (decided 2026-12-27): a film goes straight through, from its download to its
+edition, before the next one is begun. Its download is still on the disk, which holds one film at a
+time. Until then every film was scanned first and waited for a person in the middle.
 
 ONE UNIT OF WORK AT A TIME, enforced structurally rather than by a lock: `next_work` returns a single
 item and the supervisor that calls it has one thread. Pass 1 and Pass 2 each want the whole machine —
 extraction is IO-and-decode bound and the render is eight cores of x265 — so two of them running
-together is slower than either alone plus a laptop that is unusable.
+together is slower than either alone, on a machine nobody else can use meanwhile.
 
 RESUME IS DERIVED, NOT RECORDED. A film's state lives in its segment map, which is the same file the
-review UI reads and Pass 2 renders from, so there is no second source of truth to fall out of step.
+page reads and Pass 2 renders from, so there is no second source of truth to fall out of step.
 The work list holds only the ordering and the per-film tier.
 """
 
@@ -63,7 +60,7 @@ def new_item(path, tier="PG", fingerprint=None):
             # THE DECISIONS, made before anything is processed (plan.py, user-dictated 2026-12-27).
             # `plan` None = not decided; `decide` says whether there is anything to decide FROM:
             # "checking" (VidAngel is being asked), "needed" (it has a list: the film waits for the
-            # choices), "none" (no list: the film is scanned and stops for review, as before).
+            # choices), "none" (VidAngel has no list for it: the film is not made).
             "plan": None, "decide": None}
 
 
@@ -211,7 +208,7 @@ def state_of(item, maps):
     """PURE. The film's state, read from its segment map, or `unscanned` when it has none.
 
     Read rather than stored. A second copy of this would be a second thing that can disagree with
-    the file the review UI shows and Pass 2 renders from."""
+    the file the page shows and Pass 2 renders from."""
     fp = item.get("fingerprint")
     sm = maps.get(fp) if fp else None
     if sm:
@@ -227,14 +224,12 @@ def state_of(item, maps):
 def next_work(wl, maps):
     """PURE. (kind, item) for the single next unit of work, or (None, None).
 
-    Pass 1 first, for EVERY film, before any Pass 2 — that is the user-dictated batch shape, and it
-    is what makes the review queue open all at once instead of trickling."""
+    A film that is ready to render first, then the next scan."""
     items = wl.get("items") or []
-    # A FILM DECIDED UP FRONT GOES STRAIGHT THROUGH (user-dictated 2026-12-27: "all the
-    # processing happens until it spits out the final file"). Its scan left it ready to render
-    # with its download still on disk, so its render comes before the next film's scan — the
-    # laptop holds one film at a time, and scanning another first would mean fetching this one
-    # twice. The batch shape below still serves films that stop for review.
+    # A FILM GOES STRAIGHT THROUGH (decided 2026-12-27). Its scan left it ready to render with its
+    # download still on disk, so its render comes before the next film's scan: the disk holds one film
+    # at a time, and scanning another first would mean fetching this one twice. The last loop is for a
+    # film from before that day, which has no plan of its own.
     for item in items:
         if item.get("plan") is not None and state_of(item, maps) in PASS2_READY:
             return "pass2", item
@@ -249,7 +244,7 @@ def next_work(wl, maps):
 
 
 def awaiting_decision(wl, maps):
-    """PURE. The films waiting for Adam to choose what to filter, in queue order."""
+    """PURE. The films waiting for somebody to choose what to filter, in queue order."""
     return [i for i in (wl.get("items") or [])
             if needs_decision(i) and state_of(i, maps) in PASS1_READY]
 
@@ -264,7 +259,7 @@ def counts(wl, maps):
 
 
 def awaiting_review(wl, maps):
-    """PURE. The films Adam can review right now, in queue order."""
+    """PURE. The films whose map has a card without an answer, in queue order."""
     return [i for i in (wl.get("items") or []) if state_of(i, maps) == "awaiting_review"]
 
 

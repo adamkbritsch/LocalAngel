@@ -412,12 +412,34 @@ class StatusLineTests(unittest.TestCase):
             line = server.status_line({"running": True, "enabled": True, "current": [kind, "/M/a.mkv"]}, rows)
             self.assertEqual(line, said + " Waiting: someone is streaming from Plex")
 
+    def test_working_says_the_level_and_how_far_it_is(self):
+        """The count is what moves: it comes apart, so that a narrow screen cuts something else."""
+        title = "Drive (2011) {edition-Theatrical} [2160p].mkv"
+        steps = [dict(key="render", title="Render", status="running", total=None, done=0,
+                      detail="describing what is behind the black screens (133 of 140)")]
+        auto = {"running": True, "enabled": True, "current": ["pass2", "/M/a.mkv"]}
+        row = {"remote_path": "/M/a.mkv", "title": title, "tier": "G",
+               "pipeline": {"steps": steps, "summary": "Render, describing what is behind the black screens (133 of 140)"}}
+        self.assertEqual(server.at_work(auto, [row]), {
+            "film": "Making the G edition of Drive (2011), Theatrical",
+            "step": "Render, describing what is behind the black screens", "count": "133 of 140"})
+        self.assertEqual(server.status_line(auto, [row]), "Making the G edition of Drive (2011), Theatrical. "
+                         "Render, describing what is behind the black screens (133 of 140)")
+        steps[0].update(detail="listening to the finished sound once more (42%)")
+        self.assertEqual(server.at_work(auto, [row])["count"], "42%")
+        steps[0].update(total=200, done=113, detail="")
+        self.assertEqual(server.at_work(auto, [row])["count"], "56%")
+        self.assertEqual(server.at_work(dict(auto, current=["pass1", "/M/a.mkv"]), [row])["film"],
+                         "Preparing the G edition of Drive (2011), Theatrical")
+        for still in ({"enabled": False}, {"running": False}, {"ai_paused": True}, {"current": None}):
+            self.assertIsNone(server.at_work(dict(auto, **still), [row]), still)
+
 
 class ShortNameTests(unittest.TestCase):
     def test_release_tags_and_extension_go(self):
         self.assertEqual(server.short_name(
             "Drive (2011) {edition-Theatrical} [2160p UHD BluRay HEVC 10bit TrueHD 7.1 Atmos].mkv"),
-            "Drive (2011) {edition-Theatrical}")
+            "Drive (2011), Theatrical")
         self.assertEqual(server.short_name("a.mkv"), "a")
 
 

@@ -35,6 +35,14 @@ main:focus { outline: none; }
 .brand img { border-radius: 6px; outline: 1px solid var(--edge); }
 .status { grid-area: status; font-size: 13px; color: var(--soft); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; min-height: 1.45em; }
 .status.bad { color: var(--bad); }
+/* What is being done: the film on a line of its own, then the step. Too long, they end in dots; how far
+   it is never does. */
+.status.now { display: flex; flex-wrap: wrap; gap: 0 6px; }
+.status.now span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status.now .whole { flex: 0 0 100%; }
+.status.now .whole + span { max-width: calc(100% - 13ch); }
+.status.now .whole + span:last-child { max-width: 100%; white-space: normal; }
+.status.now b { flex: none; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .readout { display: none; }
 .gear { grid-area: gear; }
 .gear.forward { color: var(--lit); }
@@ -350,6 +358,9 @@ dialog::backdrop { background: rgb(0 0 0 / .72); }
   .top { grid-template: "brand status readout gear power" auto / auto 1fr auto auto auto; gap: 14px; height: var(--top); padding: 0 20px; }
   .brand { font-size: 16px; }
   .status { -webkit-line-clamp: 1; line-clamp: 1; min-height: 0; }
+  .status.now { flex-wrap: nowrap; }
+  .status.now .whole { flex: 0 1 auto; }
+  .status.now .whole + span, .status.now .whole + span:last-child { max-width: none; white-space: nowrap; }
   .readout { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--dim); }
   .readout .i { width: 15px; height: 15px; }
   .frame { display: grid; grid-template-columns: 276px minmax(0, 1fr); padding: 0; min-height: calc(100vh - var(--top)); }
@@ -378,6 +389,7 @@ dialog::backdrop { background: rgb(0 0 0 / .72); }
 
   .hero { margin: 0; border: 1px solid var(--line); padding: 28px; grid-template-columns: 220px minmax(0, 1fr); gap: 32px; justify-items: start; align-items: center; text-align: left; }
   .hero > .poster { width: 220px; }
+  .hero .cut { padding: 0; }
   .hero h1 { font-size: 34px; }
   .hero h1.logo img { margin: 0; max-width: 380px; max-height: 120px; object-position: left; }
   .about { justify-items: start; }
@@ -445,6 +457,9 @@ dialog::backdrop { background: rgb(0 0 0 / .72); }
   :root { --tabs: 42px; }
   .top { position: static; grid-template: "brand status gear power" auto / auto 1fr auto auto; gap: 14px; }
   .status { -webkit-line-clamp: 1; line-clamp: 1; min-height: 0; }
+  .status.now { flex-wrap: nowrap; }
+  .status.now .whole { flex: 0 1 auto; }
+  .status.now .whole + span, .status.now .whole + span:last-child { max-width: none; white-space: nowrap; }
   .tabs a { grid-auto-flow: column; gap: 8px; justify-content: center; align-items: center; font-size: 13px; }
   .tabs .i { width: 19px; height: 19px; }
   .startbar { padding-top: 6px; padding-bottom: 6px; }
