@@ -360,7 +360,9 @@ class LookTests(unittest.TestCase):
         return path
 
     def frames_of(self, pictures):
-        return [g[0] * 219 / 255.0 for g in greys(pictures, 1, "scale=1:1:flags=area")]    # a JPEG's black is 0, a film's 16
+        # The stills' own values, put through no scaler: shrunk to one pixel the same still came out up to two frames
+        # darker on the engine's machine than on a Mac, and a right picture was called wrong (2026-12-29).
+        return [sum(g) / float(len(g)) - 16 for g in greys(pictures, 320 * 180, "extractplanes=y")]
 
     def model(self, first, last, fails=None):
         """Sees the word on the frames first..last, told by their brightness alone."""
