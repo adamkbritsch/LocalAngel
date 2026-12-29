@@ -408,6 +408,11 @@ def merge_overlapping_language(ms):
             prev["confidence"] = min(float(prev.get("confidence") or 0.0),
                                      float(m.get("confidence") or 0.0))
             prev["text"] = ("%s %s" % (prev.get("text") or "", m.get("text") or "")).strip()
+            # A prayer only when all of it is one: a card read as a prayer is heard in the film,
+            # and it took the swear word beside it along (2026-12-28).
+            if not m.get("reverent"):
+                prev["reverent"] = None
+                prev["suggested_decision"] = m.get("suggested_decision")
             prev["merged"] = int(prev.get("merged") or 1) + 1
             prev["sources"] = sorted(set(prev.get("sources") or []) | set(m.get("sources") or []))
             prev["unheard"] = int(prev.get("unheard") or 0) + int(m.get("unheard") or 0)

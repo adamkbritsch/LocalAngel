@@ -998,11 +998,19 @@ tail (0.6 s, never into the next word), and starts at the word before it but at 
   A film heard in cuts has most of them already: the second listen then adds 2.
 
 **A word the list does not know is never muted, never listened for again, and the tag VidAngel has
-for it silences its whole slot** (`lexicon.DEFAULT_ENTRIES`, extended 2026-12-28: 47 spellings, found
+for it silences its whole slot** (`lexicon.DEFAULT_ENTRIES`, extended 2026-12-28: 74 spellings, found
 by asking the list about words instead of waiting for a film to say them). Pulp Fiction had three
 the old list let through: "Motherfuck!", "Negro" (VidAngel marks it with leaf 97) and "wanker". Left
 out on purpose: "tit" (a bird, "tit for tat") and "wop" ("doo-wop" reads as it). A word added there
 needs its silly word in `sillyword.py`: `test_lineword.py` asks for every one.
+
+**What is read as a prayer is HEARD in the film** (`lexicon.reverent_use`): "God bless you" keeps its
+God, unless VidAngel has a tag on it. The rule was a word like "hand", "love" or "will" within two
+words, written for a reviewer who looked at the card, and nobody does now. So "with a goddamn hand
+cannon" was a prayer (Pulp Fiction 1:53:46; only VidAngel's own tag muted it), and "God, I love this
+song" and "Holy Christ!" too. Since 2026-12-28 everyday words count only in a prayer's own order
+("the hand of God", "God loves you"), stops and commas are read (`subtitles._said` keeps them for a
+line that was only read), "goddamn" never is one, and doubt means muted.
 
 **A listed word that is read and never heard is muted wherever it can be** (`subtitles.reach`,
 the row's `within`). Until 2026-12-28 it got half a second at a GUESS, and Pulp Fiction had 44.

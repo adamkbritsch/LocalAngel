@@ -173,6 +173,15 @@ class CrossReferenceTests(unittest.TestCase):
         rows = st.flagged_with_sources([], x, LX, "G")
         self.assertTrue(rows and len(rows[0]) > 4 and rows[0][4])
 
+    def test_the_stops_of_a_line_are_read_with_it(self):
+        """"Thank you. God, that hurt." is no prayer, and only the full stop says so."""
+        def reverent(text):
+            return [h["reverent"] for h in
+                    st.cross_reference([], [cue(1000, 1200, text)], LX, lexicon, "G")["read_only"]]
+        self.assertEqual(reverent("Thank you. God, that hurt."), [False])
+        self.assertEqual(reverent("- Well, thank God.\n- Oh, God, I love it."), [True, False])
+        self.assertEqual(reverent("Oh, hell. God bless you."), [False, True])
+
     def test_a_loop_copy_the_subtitles_carry_is_corroborated(self):
         self.assertTrue(st.corroborates("No, no, no", 1000, 1150, [cue(990, 1200, "No, no, no!")], lexicon))
         self.assertFalse(st.corroborates("No, no, no", 9000, 9150, [cue(990, 1200, "No, no, no!")], lexicon))

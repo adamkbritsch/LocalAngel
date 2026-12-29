@@ -485,6 +485,30 @@ class ReverentLanguageMomentTests(unittest.TestCase):
         self.assertEqual(ms[0]["suggested_decision"], "mute")
         self.assertIsNone(ms[0]["reverent"])
 
+    def test_a_prayer_does_not_take_the_swear_word_beside_it_along(self):
+        """Two cards that touch are one, and the first one's verdict was kept: the prayer's, which
+        is heard in the film, swear word and all."""
+        for line in ("bless god fucking everyone", "fucking god bless"):
+            ws = [{"text": w, "start_cs": i * 30, "end_cs": i * 30 + 30}
+                  for i, w in enumerate(line.split())]
+            import lexicon
+            from fractions import Fraction
+            lx, _ = lexicon.load()
+            ms = moments.language_moments(lx.flagged(ws, "PG"), Fraction(24000, 1001), [(0, 100000)])
+            touching = [m for m in ms if "fucking" in m["text"]]
+            self.assertEqual([m["suggested_decision"] for m in touching], ["mute"], line)
+            self.assertIsNone(touching[0]["reverent"], line)
+
+    def test_two_prayers_that_touch_are_still_one(self):
+        ws = [{"text": w, "start_cs": i * 10, "end_cs": i * 10 + 30}
+              for i, w in enumerate("bless god bless jesus".split())]
+        import lexicon
+        from fractions import Fraction
+        lx, _ = lexicon.load()
+        ms = moments.language_moments(lx.flagged(ws, "PG"), Fraction(24000, 1001), [(0, 100000)])
+        self.assertEqual([(m["reverent"], m["suggested_decision"]) for m in ms],
+                         [(True, "doesnt_count")])
+
     def test_it_is_left_PENDING_rather_than_pre_decided(self):
         """The tier table is Adam's policy; reading a phrase as reverent is an inference about his
         intent. Those are not the same authority, so this one waits for him."""

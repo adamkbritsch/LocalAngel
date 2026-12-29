@@ -152,39 +152,79 @@ _HYPHENS = dict.fromkeys(map(ord, "‐‑–"), "-")
 #
 # The plan's own table models severity but not USE: it marks PG-13 as keeping exclamatory deity
 # terms by leaving them under the floor, and has no way at all to say that the same word can be
-# reverent. This is that missing axis, and it is deliberately cheap — a two-word window, no parsing,
-# no model. It will be wrong sometimes in both directions, which is why a reverent hit still becomes
-# a review card rather than disappearing.
+# reverent. This is that missing axis, and it is deliberately cheap: a two-word window, no parsing,
+# no model.
+#
+# WHAT IT CALLS REVERENT IS HEARD IN THE FILM. It was written for a reviewer who looked at the card;
+# since the filters are chosen up front nobody does, and plan.decide keeps the word unless VidAngel
+# has a tag on it. So when in doubt it is an exclamation (2026-12-28: "with a goddamn hand cannon"
+# was a prayer for the word "hand", "God, I love this song" for "love", and "Holy Christ!" for
+# "holy"). Words that are only ever religious count from either side, within a sentence.
 REVERENT_MARKERS = frozenset("""
 bless blessed blessing blesses praise praised praising pray prayed prayer prayers praying
-thank thanks thankful worship worshipped lord almighty trust word words holy father son spirit
-grace mercy merciful glory glorious kingdom heaven heavenly faith faithful believe believed
-serve served forgive forgiven amen hallelujah scripture gospel church temple altar priest
-will commandment commandments love loves loved gift gifts plan hand hands house speak spoke
+thank thanks thankful worship worshipped lord almighty grace mercy merciful glory glorious
+kingdom heaven heavenly faith faithful forgive forgiven amen hallelujah scripture gospel church
+temple altar priest commandment commandments
 """.split())
+# Everyday words count only where a prayer puts them, with no comma between:
+_OF_GOD = frozenset("word words hand hands house love will son spirit gift gifts plan voice".split())
+_TO_GOD = frozenset("speak speaks spoke spoken believe believes believed trust serve served".split())
+_LOVES_GOD = frozenset("love loves loved serve serves served trust trusts praise fear".split())
+_GOD_DOES = frozenset("will willing loves loved spoke speaks".split())
+_HIS = frozenset("word words hand hands house love will son plan gift gifts voice".split())
+_DAMNS = frozenset("damn damned dammit damnit dam damns".split())
+_CRIES = frozenset("oh my good holy".split())         # "Oh God will you stop"
 
 # How far from the deity term a marker may sit. Two words catches "the word OF god", "in god WE
 # trust" and "we PRAY to god", and stops short of dragging in a marker from the next sentence.
 REVERENT_WINDOW = 2
 
 
-def reverent_use(words, index, window=REVERENT_WINDOW, markers=REVERENT_MARKERS):
-    """PURE. Does the deity term at `index` read as reverent rather than exclamatory?
-
-    Looks both ways because the marker can precede ("thank god", "we pray to god") or follow ("god
-    bless you", "god almighty"). Absence of a marker means exclamatory, which is the safe default:
-    an unmarked "oh my god" keeps being muted, and the cost of the rule being wrong is a card the
-    reviewer has to decide rather than a word that slipped through."""
+def reverent_use(words, index, window=REVERENT_WINDOW):
+    """PURE. Does the deity term at `index` read as reverent rather than exclamatory? Said with doubt
+    it does not: an unmarked "oh my god" is muted, and what this calls reverent is heard."""
     n = len(words or [])
-    lo = max(0, int(index) - int(window))
-    hi = min(n, int(index) + int(window) + 1)
-    for j in range(lo, hi):
-        if j == index:
-            continue
-        w = normalize((words[j] or {}).get("text") or "")
-        if w and w in markers:
+    if not 0 <= int(index) < n:
+        return False
+    index = int(index)
+
+    def raw(j):
+        return str((words[j] or {}).get("text") or "").strip() if 0 <= j < n else ""
+
+    def at(j):
+        return normalize(raw(j))
+
+    def stops(a, b, marks):
+        """Does a mark of `marks` end any word from a up to, not including, b?"""
+        return any(raw(j)[-1:] in marks and raw(j) for j in range(a, b))
+
+    here = at(index)
+    if here.startswith(("goddam", "god-dam")) or at(index + 1) in _DAMNS:
+        return False
+    if at(index - 1) == "holy" and not stops(index - 1, index, ".!?"):
+        return False
+    ends, commas = ".!?\u2026", ".!?\u2026,;:-\u2014\u2013"
+    for j in range(max(0, index - window), min(n, index + window + 1)):
+        if j != index and at(j) in REVERENT_MARKERS \
+                and not stops(min(j, index), max(j, index), ends):
             return True
-    return False
+    if not stops(index - 2, index, commas):
+        link, word = at(index - 1), at(index - 2)
+        if link in ("of", "from") and word in _OF_GOD:
+            return not (word == "love" and at(index - 3) == "the" and at(index - 4) == "for")
+        if link in ("to", "in") and word in _TO_GOD:
+            return True
+    if at(index - 1) in _LOVES_GOD and not stops(index - 1, index, commas):
+        return True
+    his = raw(index).translate(_APOS).lower().endswith("'s")
+    if his and (at(index + 1) in _HIS
+                or at(index + 2) in _HIS and not stops(index, index + 2, commas)):
+        return True
+    if stops(index, index + 1, commas):
+        return False
+    if at(index + 1) in _GOD_DOES and at(index - 1) not in _CRIES:
+        return True
+    return at(index - 1) == "in" and at(index + 1) == "we" and at(index + 2) == "trust"
 
 
 def normalize(word):

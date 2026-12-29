@@ -359,6 +359,38 @@ class ReverentDeityTests(unittest.TestCase):
         self.assertTrue(gd)
         self.assertFalse(len(gd[0]) > 4 and gd[0][4])
 
+    def reads_as_prayer(self, line):
+        rows = [h for h in self._hits(line, "G") if h[2] == "deity"]
+        self.assertTrue(rows, line)
+        return [len(h) > 4 and bool(h[4]) for h in rows]
+
+    def test_goddamn_is_no_prayer_whatever_stands_beside_it(self):
+        """Pulp Fiction 1:53:46: "with a goddamn hand cannon" was read as a prayer for the word
+        "hand", and only VidAngel's own tag muted it. The test above has "bless" three words off."""
+        for line in ("with a goddamn hand cannon", "my goddamn house", "I love this goddamn car",
+                     "will you goddammit", "bless your goddamned heart", "God damn your hands",
+                     "Thank you, God damn it"):
+            self.assertEqual(self.reads_as_prayer(line)[-1 if "Thank" not in line else 0], False, line)
+
+    def test_an_everyday_word_near_it_makes_no_prayer(self):
+        """Nobody looks at the card any more: what is read as a prayer is heard in the film."""
+        for line in ("God, I love this song.", "Oh my God, will you stop?", "Jesus, give me your hand.",
+                     "Take my word. Jesus!", "Christ, what a house.", "Oh God will you shut up",
+                     "Jesus Christ, trust me", "Put your hands up! God!", "Jesus, son, slow down",
+                     "I will, Jesus!", "For the love of God, stop!", "for the love of Christ",
+                     "Holy Christ!", "Holy Jesus, look at that", "Thank you. God, that hurt.",
+                     "I believe you. Christ.", "speak up, God"):
+            self.assertNotIn(True, self.reads_as_prayer(line), line)
+
+    def test_the_same_words_in_a_prayers_own_order_still_do(self):
+        for line in ("the hand of God", "in God's hands", "the house of God", "it is God's will",
+                     "God will provide", "God loves you", "a gift from God", "God's plan for us",
+                     "I believe in God.", "I trust in Jesus", "the son of God", "God willing",
+                     "I love God", "to serve God", "the love of God is with us", "He spoke to God",
+                     "In God we trust.", "by the grace of God", "God spoke to him",
+                     "Thank you, Jesus.", "Dear God, bless this house.", "Lord Jesus"):
+            self.assertEqual(self.reads_as_prayer(line)[0], True, line)
+
     def test_the_window_helper_is_pure_and_handles_the_edges(self):
         words = self._mk("god")
         self.assertFalse(lexicon.reverent_use(words, 0))

@@ -188,6 +188,14 @@ def tokens(text):
     return _TOKEN.findall(text or "")
 
 
+def _said(text):
+    """PURE. The same words with what is written after each ("God,"): lexicon.reverent_use reads it."""
+    text = text or ""
+    ms = list(_TOKEN.finditer(text))
+    ends = [m.start() for m in ms[1:]] + [len(text)]
+    return [{"text": m.group() + text[m.end():e].strip()} for m, e in zip(ms, ends)]
+
+
 # ---- the cross-reference --------------------------------------------------------------------------
 
 def _norm(w, lexicon_mod):
@@ -330,7 +338,7 @@ def cross_reference(words, cues, lx, lexicon_mod, tier="PG"):
                 if float(w["end_cs"]) >= lo and float(w["start_cs"]) <= hi]
         anchors = _anchors(toks, words, idxs, lexicon_mod) if idxs else {}
         taken = claimed.setdefault(cue.get("track"), set())
-        cue_words = [{"text": t} for t in toks]
+        cue_words = _said(clean(cue.get("text")))
         answered = set()                        # the second half of a word heard as one
         for k, t in enumerate(toks):
             if k in answered:
