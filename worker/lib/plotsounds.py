@@ -13,7 +13,7 @@ so is what was made. One that is missing comes back, in this order:
           louder, when the listener was SURE of it: nothing is added that the film does not have;
   lost    and is named, so the text on the screen can tell it.
 CENSORSHIP COMES FIRST. A shot or breaking glass in a scene filtered for violence is never the
-film's own again, only a softer one ("softer"). And knocking that goes on in a sex scene is the
+film's own again, only a softer one ("softer"), or, where not even that may be heard, another sound ("other"). And knocking that goes on in a sex scene is the
 bed: it is taken out with the people (scenebed.bed_spans) and never brought back.
 """
 
@@ -82,11 +82,12 @@ def moment(source, a, b, until, rate):
     return a + first * step, min(until, a + (last + 1) * step + int(0.05 * rate)), float(e[first:first + 5].max())
 
 
-def bring_back(new, source, rate, names, scene, holes, tag, sounds, never, bed=False, violent=False, key=0):
+def bring_back(new, source, rate, names, scene, holes, tag, sounds, never, bed=False, violent=False, key=0, instead=None, shots=()):
     """[{"at", "name", "now"}] for the scene [lo, hi), in samples of the window, and into `new`
     ([C, T], in place) what was missing. `source` is the film's sound there without its voices;
     `tag(mono, rate)` the listener; `never` the classes that may not be heard; `holes` what stays
-    silent; `bed` a sex scene; `violent` one filtered for violence as well."""
+    silent; `bed` a sex scene; `violent` one filtered for violence as well; `instead`: no shot may be heard, and
+    what stands for one (softscene.stand_in: "other", "as" what); `shots` those that are told of already."""
     lo, hi = scene
     full = [i for i, name in enumerate(names) if name != "LFE"] or list(range(len(names)))
     listen = lambda x, a, b: np.asarray(tag(x[full, a:b].mean(axis=0), rate), dtype=np.float64)
@@ -106,6 +107,9 @@ def bring_back(new, source, rate, names, scene, holes, tag, sounds, never, bed=F
             a, b = (min(hi, lo + int(s * rate)) for s in where((first, last), k))
             at, end, db = moment(source[full], a, b, min(hi, b + int(scenebed.HOP_S * rate)), rate)
             row = {"at": int(at), "name": name, "now": "lost"}
+            other = name == "shot" and instead is not None
+            if other and any(abs(at - t) < softscene.BURST_S * rate for t in shots):
+                continue
             events.append(row)
             if name in ("knock", "door") and any(p < b - lo and a - lo < q for p, q in knocking):
                 continue
@@ -114,6 +118,13 @@ def bring_back(new, source, rate, names, scene, holes, tag, sounds, never, bed=F
                 row["now"] = "own"
                 continue
             if any(p < at + int(0.1 * rate) and at < q for p, q in holes):
+                continue
+            if other:
+                shots = list(shots) + [at]
+                stood = sounds is not None and softscene.stand_in(
+                    new, source, full, at, min([hi] + [p for p, _q in holes if p > at]), db, softscene.named(instead, at),
+                    key, rate, tag, sounds, (lo, hi), never)
+                row.update({"now": "other", "as": stood} if stood else {})
                 continue
             end = min([end, at + int(LONGEST_S * rate), hi] + [p for p, _q in holes if p > at])
             if not softened and _own(new, source, full, rate, (lo, hi), at, end, tag, never, ids, holes):

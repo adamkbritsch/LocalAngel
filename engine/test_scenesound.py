@@ -698,10 +698,10 @@ class WhichScenesTests(unittest.TestCase):
         on = _m("a", "violence", "Graphic Violence", 240, 480, "blackout")
         off = _m("b", "violence", "Graphic Violence", 960, 1200, "blackout+mute")
         self.assertEqual(self.violent(on, off), [(10.0, 20.0, "violent"), (40.0, 50.0, "violent")])
-        # At that level a scene keeps its own; one that was muted all the same is not left dead.
-        self.assertEqual(self.violent(on, off, rating="PG-13"), [(40.0, 50.0, "other")])
+        # Whatever the film is rated and whatever the heading (2026-12-29): a mild one was the film's own until then.
+        self.assertEqual(self.violent(on, off, rating="PG-13"), self.violent(on, off))
+        self.assertEqual(self.violent(_m("c", "violence", "Non-graphic Violence", 240, 480, "blackout")), [(10.0, 20.0, "violent")])
         self.assertEqual(self.violent(
-            _m("c", "violence", "Non-graphic Violence", 240, 480, "blackout"),
             _m("d", "violence", "Medical & Body Process", 960, 1200, "blackout"),
             _m("e", "violence", "Drugs & Alcohol", 1300, 1400, "blackout"),
             _m("f", "violence", "Graphic Violence", 1500, 1600, "doesnt_count"),
@@ -734,6 +734,54 @@ class WhichScenesTests(unittest.TestCase):
         with mock.patch.object(soundfill, "unmakeable", return_value=""):
             sm = {"moments": [gun, fight], "vidangel": {"rating": "R"}}
             self.assertEqual(pass2.remade_frames(sm, "24/1", "m"), [(240, 480), (960, 1200)])
+
+    def test_where_no_shot_may_be_heard_each_row_says_what_stands_for_one(self):
+        import pass2
+        gun = _m("a", "violence", "Non-graphic Violence", 240, 480, "blackout")
+        gun["vidangel"] = {"descriptions": ["A guard shoots the lock off a door."]}
+        late = _m("b", "violence", "Graphic Violence", 400, 720, "blackout")
+        late["vidangel"] = {"descriptions": ["Another guard is shot."]}
+        fight, drug = _m("c", "violence", "Graphic Violence", 960, 1200, "blackout"), _m("d", "violence", "Drugs & Alcohol", 1300, 1400, "blackout+mute")
+        sex = _m("e", "nudity", "Sex", 1500, 1700, "blackout+mute")
+        rows = lambda **how: pass2.remade_scenes(dict({"moments": [gun, late, fight, drug, sex]}, **how), "24/1")
+        want = [(10.0, 30.0, "violent", True, ((10.0, 20.0, "door"), (400 / 24.0, 30.0, "thud"))),
+                (40.0, 50.0, "violent", False, ()), (1300 / 24.0, 1400 / 24.0, "other", False, ()), (62.5, 1700 / 24.0, "sex")]
+        self.assertEqual(rows(tier="G"), want)
+        self.assertEqual(rows(tier="PG", no_shots=True), want)
+        self.assertEqual(rows(tier="PG", plan={"set": {"shots": True}}), want, "a map from before it was written there")
+        soft = [(10.0, 30.0, "violent", True), (40.0, 50.0, "violent"), (1300 / 24.0, 1400 / 24.0, "other"), (62.5, 1700 / 24.0, "sex")]
+        for how in ({"tier": "PG"}, {"tier": "PG-13"}, {"tier": "G", "no_shots": False}, {}):
+            self.assertEqual(rows(**how), soft, how)
+
+    def test_the_worker_is_told_what_stands_for_a_shot(self):
+        spec = lambda *more: soundfill.worker_spec("/p", ["FC"], [], [], "/f", film="/s", film_ranges=[(0, 1)], listener="/c",
+                                                   scenes=[(0, 9, "violent", True, [], False) + more])["scenes"]["spans"][0]
+        self.assertEqual(spec([(2, 5, "door")])["instead"], [[2, 5, "door"]])
+        self.assertEqual(spec([])["instead"], [])
+        self.assertNotIn("instead", spec(None))
+        self.assertNotIn("instead", spec())
+
+    def test_what_stands_for_a_shot_is_in_the_story(self):
+        rec = {"rate": 10, "scenes": [{"lo": 0, "hi": 100, "on": True, "no_shots": True, "info": [{"events": [
+            {"at": 20, "name": "shot", "now": "other", "as": "door"}, {"at": 60, "name": "shot", "now": "other", "as": "thud"}]}]}],
+               "beds": [{"scene": 0, "at": [50, 70], "filled": False, "why": "x"}]}
+        self.assertEqual(soundfill.story(rec), [{"at": 2.0, "name": "shot", "now": "other", "as": "door", "scene": 0},
+                                                {"at": 6.0, "name": "shot", "now": "lost", "scene": 0}])
+
+    def test_a_piece_the_gate_refuses_never_brings_the_shot_back(self):
+        """What is refused in a scene that plays is the film's own again, and the shot was in it."""
+        with tempfile.TemporaryDirectory() as d:
+            pcm, film = os.path.join(d, "p"), os.path.join(d, "f")
+            size = 4 * soundfill.FRAME
+            for quiet in (True, False):
+                np.full((size, 1), 0.25, "<f4").tofile(pcm)
+                np.full((size, 1), 0.5, "<f4").tofile(film)
+                a, b = soundfill.FRAME, 2 * soundfill.FRAME
+                rec = {"channels": ["FC"], "film": film, "film_ranges": [[0, 4]], "gaps": [], "fills": os.path.join(d, "x"),
+                       "scenes": [dict({"lo": 0, "hi": size, "on": True}, **({"no_shots": True} if quiet else {}))],
+                       "beds": [{"scene": 0, "lo": a, "hi": b, "at": [a, b], "offset": 0, "filled": True, "why": ""}]}
+                self.assertEqual(soundfill.unfill(pcm, rec, [0]), 1)
+                self.assertEqual(set(np.fromfile(pcm, "<f4")[a:b]), {0.0 if quiet else 0.5})
 
     def test_the_worker_is_told_of_the_gun(self):
         spec = lambda *more: soundfill.worker_spec("/p", ["FC"], [], [], "/f", film="/s", film_ranges=[(0, 1)], listener="/c",
@@ -778,6 +826,31 @@ class TrackTests(unittest.TestCase):
         self.assertEqual(asked[0][1]["scenes"], [(8.0, 13.0, "sex")])
         self.assertEqual(info["scenes"], {"kept": 1, "of": 2, "silent_s": 2.5, "left": {"no memory": 1}})
 
+    SHOT = (20.0, 24.0, "violent", True, ((20.0, 24.0, "door"),))
+
+    def silent(self, ran):
+        """Is that scene off in the plain track?"""
+        return "20.000" in " ".join(ran[-1]) or "between(t,20" in " ".join(ran[-1])
+
+    def test_where_no_shot_may_be_heard_and_nothing_can_be_made_the_scene_is_silent(self):
+        got, _asked, ran = self.make(scenes=(self.SHOT,), answer=(None, "no memory"))
+        self.assertEqual(got[2]["fallback"], "no memory")
+        self.assertTrue(self.silent(ran), ran)
+        for calm in (self.SHOT[:4], self.SHOT[:3] + (False, ())):
+            self.assertFalse(self.silent(self.make(scenes=(calm,), answer=(None, "no memory"))[2]), calm)
+
+    def test_nor_is_it_left_to_a_machine_that_cannot_make_one(self):
+        with mock.patch.object(soundfill, "unmakeable", return_value="no splitter"):
+            _got, asked, _ran = self.make(scenes=(self.SHOT, (8.0, 13.0, "sex")), answer=(self.REC, ""))
+        self.assertEqual(asked[0][1]["scenes"], [(8.0, 13.0, "sex")])
+        self.assertEqual(asked[0][0][4], [(8.0, 13.0), (20.0, 24.0)])
+
+    def test_the_report_says_what_stands_for_the_shots(self):
+        import pass2
+        info = {"filled": 1, "of": 1, "by": "M", "left": {}, "story": [
+            {"at": 3242.0, "name": "shot", "now": "other", "as": "thud"}, {"at": 10.0, "name": "shot", "now": "softer"}]}
+        self.assertTrue(pass2.fill_line(info).endswith("; 1 shot(s) told by another sound (thud 0:54:02)"), pass2.fill_line(info))
+
     def test_with_neither_the_plain_track_is_made(self):
         _got, asked, ran = self.make(scenes=())
         self.assertEqual((asked, len(ran)), ([], 1))
@@ -799,12 +872,12 @@ class TrackTests(unittest.TestCase):
         violent = {"kept": 6, "of": 7, "silent_s": 0.0, "left": {"no memory": 1}}
         self.assertEqual(
             pass2.fill_line({"filled": 3, "of": 3, "by": "M", "left": {}, "scenes": none, "violent": violent}),
-            "3 of 3 muted word(s) filled from the sound round them by M; 6 of 7 very violent "
+            "3 of 3 muted word(s) filled from the sound round them by M; 6 of 7 violent "
             "scene(s) have milder sounds (1 no memory)")
         self.assertEqual(
             pass2.fill_line({"filled": 0, "of": 0, "by": "M", "left": {},
                              "scenes": {"kept": 1, "of": 1, "silent_s": 0.0, "left": {}}, "violent": violent}),
-            "1 of 1 muted scene(s) keep their background; 6 of 7 very violent scene(s) have milder "
+            "1 of 1 muted scene(s) keep their background; 6 of 7 violent scene(s) have milder "
             "sounds (1 no memory), by M")
 
 

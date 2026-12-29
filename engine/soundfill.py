@@ -90,7 +90,9 @@ import worker
 # 10: a mute whose sound the gate refuses is made softer round a line said in it too, instead of
 #    dead silence before and after the line; and where a hit or a cry is taken out of a very violent
 #    scene the film's room goes on in every speaker (2026-12-29).
-FILL_REV = 10
+# 11: every violent scene behind a black screen has milder sounds, whatever its heading and the film's rating, and
+#    where no shot may be heard another sound stands for it (2026-12-29).
+FILL_REV = 11
 
 MODEL_DIR = os.path.expanduser("~/discretion/worker/separator")
 # What a very violent scene's new sound is made with (worker/lib/softscene.py): the film-sound
@@ -523,7 +525,8 @@ def worker_spec(pcm_path, names, gaps, muted, fills_path, model_dir=MODEL_DIR, s
                 rate=RATE, scenes=None, film=None, film_ranges=None, listener=None, sentences=None, kept=None):
     """PURE. What the fill worker is asked. No path to the film is in it. `muted` is what stays
     silent whatever the worker makes; `scenes` ([(lo, hi, kind, plays today, lines said again,
-    a gun is in it)] in samples) is what it is to make again, from `film` (build_decode_command's third file).
+    a gun is in it, what stands for a shot where none may be heard)] in samples) is what it is to make again, from
+    `film` (build_decode_command's third file).
     With no `model_dir` it is asked for room tone alone; "cover" asks for that wherever nothing
     better comes of a mute (worker/lib/roomtone.py)."""
     ask = askable(gaps, muted)
@@ -541,7 +544,8 @@ def worker_spec(pcm_path, names, gaps, muted, fills_path, model_dir=MODEL_DIR, s
                           "spans": [dict({"lo": s[0], "hi": s[1], "kind": s[2]},
                                          **dict(([("on", True)] if s[3:] and s[3] else [])
                                                 + ([("replaced", s[4])] if s[4:] and s[4] else [])
-                                                + ([("gun", True)] if s[5:] and s[5] else [])))
+                                                + ([("gun", True)] if s[5:] and s[5] else [])
+                                                + ([("instead", [list(p) for p in s[6]])] if s[6:] and s[6] is not None else [])))
                                     for s in scenes],
                           "listener": listener}
         if any(s[2] in VIOLENT for s in scenes):
@@ -618,7 +622,7 @@ def scene_summary(rec, kinds=SEX):
 def story(rec):
     """PURE. [{"at", "name", "now", "scene"}], in seconds: the sounds a scene's story needs (a shot,
     a door, a phone; plotsounds.py, softscene.py) and what the edition has of each: the film's
-    "own", a "softer" or "made" one, or none ("lost"). What of a muted scene could not be made lost
+    "own", a "softer" or "made" one, for a shot where none may be heard an "other" one ("as" what), or none ("lost"). What of a muted scene could not be made lost
     all it had ("everything", with "to" and "why"); one that plays has its own sound. A piece the
     gate refused is told as what it became: noise (soften), silence, or the film's own."""
     rate, out = float((rec or {}).get("rate") or RATE), []
@@ -632,9 +636,16 @@ def story(rec):
             now = e["now"]
             for b in beds:
                 if b["at"][0] <= e["at"] < b["at"][1] and (b.get("softer") or not b.get("filled")):
-                    now = "own" if s.get("on") and not b.get("filled") else "lost"
-            out.append({"at": round(e["at"] / rate, 2), "name": e["name"], "now": now, "scene": i})
+                    now = "own" if _films_own(s) and not b.get("filled") else "lost"
+            out.append(dict({"at": round(e["at"] / rate, 2), "name": e["name"], "now": now, "scene": i},
+                            **({"as": e["as"]} if now == "other" else {})))
     return sorted(out, key=lambda e: e["at"])
+
+
+def _films_own(scene):
+    """PURE. Is it the film's own sound that comes back where a piece of this scene goes? In one that plays, and
+    where a shot may be heard: else it is silence."""
+    return bool(scene.get("on")) and not scene.get("no_shots")
 
 
 def voice_summary(rec):
@@ -730,7 +741,8 @@ def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progr
     gaps = sample_spans(spans)
     scenes, lines = [s for s in scenes or [] if s[1] > s[0]], spoken_lines(voices)
     scenes += line_scenes(lines, scenes, full)
-    asked = [(lo, hi, s[2], on, bool(s[3:] and s[3])) for s, on, (lo, hi) in
+    asked = [(lo, hi, s[2], on, bool(s[3:] and s[3]), [p + (n[2],) for n, p in zip(s[4], sample_spans([n[:2] for n in s[4]]))]
+              if s[4:] else None) for s, on, (lo, hi) in
              zip(scenes, played(scenes, full), sample_spans([s[:2] for s in scenes]))]
     if not asked and not lines and not full and not any(hi > lo for lo, hi in gaps):
         return None, "no muted word to fill"
@@ -777,8 +789,8 @@ def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progr
     if not size or size % (4 * len(names)):
         return None, "the decoded sound is not whole frames (%d bytes)" % size
     end = size // (4 * len(names))
-    todo = [(lo, min(hi, end), kind, on, said_again(lines, lo, min(hi, end), not on) if kind in VIOLENT else [], gun)
-            for lo, hi, kind, on, gun in todo if lo < end]
+    todo = [(lo, min(hi, end), kind, on, said_again(lines, lo, min(hi, end), not on) if kind in VIOLENT else [], gun, instead)
+            for lo, hi, kind, on, gun, instead in todo if lo < end]
     if ok or room:
         result, why = _ask(pcm, names, gaps, muted, fills, work, model_dir if ok else None, seed, todo, film,
                            film_ranges, listener, abort, on_progress, sentence_spans(lines))
@@ -789,7 +801,7 @@ def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progr
         result = {"gaps": [{"lo": lo, "hi": hi, "why": unasked} for lo, hi in gaps]}
     result = dict(result, scenes=list(result.get("scenes") or []) + [
         {"lo": lo, "hi": hi, "kind": kind, "on": on, "why": cannot[kind], "info": [], "back": []}
-        for lo, hi, kind, on, _gun in asked if cannot[kind]])
+        for lo, hi, kind, on, *_more in asked if cannot[kind]])
     rec = record(spans, gaps, result, layout, names, fills, taken, ranges,
                  identity(model_dir, listener or listener_ready()[0]), muted=muted, film=film,
                  film_ranges=film_ranges)
@@ -1028,12 +1040,12 @@ def unfill(pcm_path, rec, indexes, why=UNPROVEN):
     sound: _rows), in the file of samples, and say so in the record. Two rows that share one
     fill (two plans for one silence) go together, and a filled word goes with the piece of a
     scene it stands beside: with silence round it, it is a lone breath of room. In a scene that
-    plays today it is the film's own sound that comes back, not silence."""
+    plays today it is the film's own sound that comes back, not silence (_films_own)."""
     rows, scenes = _rows(rec), rec.get("scenes") or []
     gone = set(tuple(rows[i]["at"]) for i in indexes if rows[i].get("filled"))
     lines = [l for l in rec.get("lines") or [] if not l["why"]]
     on = set(tuple(b["at"]) for b in rec.get("beds") or [] if b.get("filled")
-             and b.get("scene") is not None and scenes[b["scene"]].get("on"))
+             and b.get("scene") is not None and _films_own(scenes[b["scene"]]))
     # Where a line of the film's comes back, the one that says it again goes, all of it, and
     # all of the film's comes back with it: also under a line looked at before it.
     before = None

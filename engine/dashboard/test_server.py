@@ -1771,7 +1771,7 @@ class DecideFirstTests(_Maps):
             self.assertTrue(server.set_level(wl, self.PATH, tier)[0])
             self.assertEqual(wl["items"][0]["plan"], plan, "what he switched in the list stays")
             made = segmap.load(segmap.map_path(self.d, "fp1"))[0]
-            self.assertEqual((made["silly"], made["wording"]), (says, tier))
+            self.assertEqual((made["silly"], made["wording"], made["no_shots"]), (says, tier, tier == "G"))
 
     def test_a_level_sent_with_start_goes_to_a_started_film_with_its_switches(self):
         """Paused, failed or in line: the scan made at the old level is not rendered under the new one's name."""

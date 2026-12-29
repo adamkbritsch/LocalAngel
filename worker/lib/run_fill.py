@@ -269,7 +269,7 @@ def silent_part(frames, lo, hi, slack):
     return (a, b) if b > a else None
 
 
-def scene_part(x, here, w_lo, kind, replaced, names, rate, seed, split, listen, parts, sounds, gun=False):
+def scene_part(x, here, w_lo, kind, replaced, names, rate, seed, split, listen, parts, sounds, gun=False, instead=None):
     """(sound, holes, info) for one stretch of a scene, [C, T] and in samples of its window; the
     times in `info` are the film's."""
     if kind == "violent":
@@ -279,7 +279,7 @@ def scene_part(x, here, w_lo, kind, replaced, names, rate, seed, split, listen, 
             three.update(parts(*asked))
             return three
         bed, holes, info = softscene.make(x, rate, names, here, stems, listen, sounds,
-                                          seed=seed, key=w_lo, replaced=replaced, gun=gun)
+                                          seed=seed, key=w_lo, replaced=replaced, gun=gun, instead=instead)
         for key in ("shouted", "unheard"):
             info[key] = [[w_lo + a, w_lo + b] for a, b in info[key]]
         # Its blows are told by now. What else the story needs is asked after only where more
@@ -287,10 +287,11 @@ def scene_part(x, here, w_lo, kind, replaced, names, rate, seed, split, listen, 
         # knock and a door to the listener, and would come back as one.
         blows = info.pop("out")
         if info["bare"] or info["unsafe"]:
+            shots = [e["at"] for e in info["events"] if e["name"] in softscene.GUNS]
             scenebed.faded(three["effects"], blows, rate)
             info["events"] += [e for e in plotsounds.bring_back(
                 bed, three["effects"], rate, names, here, holes, listen, sounds,
-                softscene.NEVER, key=w_lo) if e["name"] != "glass"]
+                softscene.NEVER, key=w_lo, instead=instead, shots=shots) if e["name"] != "glass"]
     elif kind == "line":
         bed, holes, info = scenebed.lift(x, rate, names, here, split, listen)
     else:
@@ -301,7 +302,7 @@ def scene_part(x, here, w_lo, kind, replaced, names, rate, seed, split, listen, 
         rest = (x - voice) * x.any(axis=0)
         info["events"] = plotsounds.bring_back(
             bed, rest, rate, names, here, holes, listen, sounds, never, bed=in_bed,
-            violent=kind != "sex", key=w_lo)
+            violent=kind != "sex", key=w_lo, instead=instead)
     info["events"] = sorted((dict(e, at=w_lo + e["at"]) for e in info.get("events") or []),
                             key=lambda e: e["at"])
     if not np.isfinite(bed).all():
@@ -310,16 +311,17 @@ def scene_part(x, here, w_lo, kind, replaced, names, rate, seed, split, listen, 
 
 
 def kept_scene_part(store, sound, here, w_lo, kind, replaced, names, rate, seed, split, listen, parts, sounds,
-                    gun=False):
+                    gun=False, instead=None):
     """scene_part for `sound` ([T, C]), from where a stopped run kept it, else made and kept."""
-    name = store.name("scene", [sound], [names, rate, seed, w_lo, here, kind, replaced, sounds is not None, gun])
+    name = store.name("scene", [sound], [names, rate, seed, w_lo, here, kind, replaced, sounds is not None, gun, instead,
+                                          parts is softscene.whole])
     old = store.get(name)
     if old:
         bed = np.zeros((sound.shape[1], sound.shape[0]))
         bed[:, here[0]:here[1]] = old[1][0]
         return bed, [tuple(h) for h in old[0]["holes"]], old[0]["info"]
     bed, holes, info = scene_part(sound.astype(np.float64).T, here, w_lo, kind, replaced, names, rate, seed,
-                                  split, listen, parts, sounds, gun)
+                                  split, listen, parts, sounds, gun, instead)
     store.put(name, {"holes": holes, "info": info}, [bed[:, here[0]:here[1]].astype("<f4")])
     return bed, holes, info
 
@@ -328,7 +330,9 @@ def make_scenes(frames, spec, names, rate, split, listen, keep, on_done=None, pa
                 sounds=None, store=None):
     """(scenes, beds, frames written). Every scene's new sound, put into the silence it has in
     `frames` and into `keep`. One scene's failure is its own, and what of it was not made then
-    is what the scene has today: silence, or the film's own sound ("on")."""
+    is what the scene has today: silence, or the film's own sound ("on"). Where no shot may be heard ("instead")
+    the shots of one that plays go all the same, with all that is heard in their moment (softscene.whole); and with
+    nobody to say where they are, a scene that one is told of is silent, a hole."""
     job = spec["scenes"]
     slack = int(spec.get("slack") or SLACK_S * rate)
     film = np.memmap(job["pcm"], dtype="<f4", mode="r").reshape(-1, len(names))
@@ -340,11 +344,15 @@ def make_scenes(frames, spec, names, rate, split, listen, keep, on_done=None, pa
                "on": bool(s.get("on")), "why": "", "info": [], "back": [], "holes": []}
         scenes.append(row)
         violent, made_to = row["kind"] == "violent", row["lo"]
+        instead = s.get("instead")
+        if instead is not None:
+            row["no_shots"] = True
+        must = violent and row["on"] and instead is not None
+        cannot = NO_MODEL if split is None else "the %s could not be loaded" % (
+            "film-sound splitter" if parts is None else "soft sounds") if violent and (parts is None or sounds is None) else ""
         try:
-            if split is None:
-                raise ValueError(NO_MODEL)
-            if violent and (parts is None or sounds is None):
-                raise ValueError("the %s could not be loaded" % ("film-sound splitter" if parts is None else "soft sounds"))
+            if cannot and not must:
+                raise ValueError(cannot)
             for lo, hi in scene_parts(row["lo"], row["hi"], rate,
                                       LONGEST_VIOLENT_S if violent else LONGEST_SCENE_S):
                 run_at = silent_part(frames, lo, hi, slack)
@@ -353,11 +361,22 @@ def make_scenes(frames, spec, names, rate, split, listen, keep, on_done=None, pa
                 shift, r_lo, r_hi = held(ranges, *run_at)
                 w_lo, w_hi = max(r_lo, run_at[0] - context), min(r_hi, run_at[1] + context)
                 here = (run_at[0] - w_lo, run_at[1] - w_lo)
-                bed, holes, info = kept_scene_part(
-                    store, np.array(film[w_lo + shift:w_hi + shift]), here, w_lo, row["kind"],
+                sound = np.array(film[w_lo + shift:w_hi + shift])
+                one = lambda parts, sounds: kept_scene_part(
+                    store, sound, here, w_lo, row["kind"],
                     [(max(0, a - w_lo), min(w_hi, b) - w_lo) for a, b in s.get("replaced") or []
                      if a < w_hi and w_lo < b], names, rate, int(spec.get("seed") or 0), split, listen, parts, sounds,
-                    bool(s.get("gun")))
+                    bool(s.get("gun")), None if instead is None else [[a - w_lo, b - w_lo, name] for a, b, name in instead
+                                                                      if a < w_hi and w_lo < b])
+                try:
+                    if cannot:
+                        raise ValueError(cannot)
+                    bed, holes, info = one(parts, sounds)
+                except (ValueError, RuntimeError, MemoryError, ArithmeticError) as e:
+                    if not must:
+                        raise
+                    bed, holes, info = one(softscene.whole, sounds or softscene.Sounds({}, rate))
+                    info["plain"] = str(e)[:200] or type(e).__name__
                 row["info"].append(info)
                 row["holes"] += [[w_lo + a, w_lo + b] for a, b in holes]
                 rows = scenebed.pieces(here, holes, int(scenebed.PIECE_S * rate),
@@ -379,7 +398,9 @@ def make_scenes(frames, spec, names, rate, split, listen, keep, on_done=None, pa
                 made_to = hi
         except (ValueError, RuntimeError, MemoryError, ArithmeticError) as e:
             row["why"] = str(e)[:200] or type(e).__name__
-            if row["on"]:
+            if must and s.get("gun"):
+                row["holes"].append([made_to, row["hi"]])
+            elif row["on"]:
                 row["back"] += given_back(frames, film, ranges, made_to, row["hi"], slack)
         if on_done:
             on_done()

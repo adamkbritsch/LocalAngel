@@ -347,7 +347,8 @@ class CarryOnTests(Job):
         self.assertEqual((len(made), first[1:]), (1, again[1:]))
         self.assertTrue(np.array_equal(first[0][:, 500:1500].astype("<f4"), again[0][:, 500:1500].astype("<f4")))
         for n, other in enumerate(({"kind": "sex"}, {"replaced": []}, {"sounds": None}, {"here": (500, 1400)},
-                                   {"w_lo": 91}, {"seed": 1}, {"sound": sound * 0.9}, {"gun": True})):
+                                   {"w_lo": 91}, {"seed": 1}, {"sound": sound * 0.9}, {"gun": True}, {"instead": []},
+                                   {"instead": [(1, 2, "door")]}, {"parts": run_fill.softscene.whole})):
             run_fill.kept_scene_part(store, **dict(usual, **other))
             self.assertEqual(len(made), n + 2, other)
 
@@ -666,6 +667,43 @@ class ViolentSceneTests(Job):
         self.assertEqual(names(gun=True), ["shot"])
         self.film_with_a_shot()
         self.assertEqual(names(), ["thud"])
+
+    def test_what_stands_for_a_shot_reaches_the_scene(self):
+        self.film_with_a_shot()
+        self.sounds.by_kind["door"] = self.sounds.by_kind["thud"]
+        _g, scenes, _b = self.run_it(self.job(instead=[[0, 11 * SR, "thud"], [11 * SR, 14 * SR, "door"]]))
+        told, = scenes[0]["info"][0]["events"]
+        self.assertEqual((told["name"], told["now"], told["as"], scenes[0]["no_shots"]), ("shot", "other", "door", True))
+        self.film_with_a_shot()
+        self.assertNotIn("no_shots", self.run_it(self.job())[1][0])
+
+    def broken(self, *_a):
+        raise RuntimeError("out of memory")
+
+    def test_where_the_scene_cannot_be_made_the_shot_goes_all_the_same(self):
+        """Where a soft one is allowed, it plays as it did. Where none is, the room goes on without it."""
+        at = 12 * SR, 12 * SR + SR // 4
+        self.film_with_a_shot()
+        _g, scenes, _b = self.run_it(self.job(), parts=self.broken)
+        self.assertEqual((scenes[0]["why"], scenes[0]["back"]), ("out of memory", [list(self.SCENE)]))
+        self.assertGreater(self.strength(self.after(), *at), 0.05)
+        for parts in (self.broken, False):
+            self.film_with_a_shot()
+            _g, scenes, _b = run_fill.run(self.job(instead=[]), no_voice, None, self.hear, parts=parts or None, sounds=self.sounds)
+            after = self.after()
+            self.assertEqual((scenes[0]["why"], [e["now"] for e in scenes[0]["info"][0]["events"]]), ("", ["other"]))
+            self.assertIn("splitter" if not parts else "memory", scenes[0]["info"][0]["plain"])
+            self.assertLess(self.strength(after, *at), 0.001)
+            self.assertTrue(np.array_equal(after[14 * SR:], self.film_[14 * SR:]))
+            self.assertTrue(after[at[0]:at[1]].any(axis=1).all())
+
+    def test_with_nobody_to_listen_a_scene_a_shot_is_told_of_is_silent(self):
+        for gun in (True, False):
+            self.film_with_a_shot()
+            _g, scenes, _b = self.run_it(self.job(instead=[], gun=gun), listen=self.broken)
+            self.assertEqual(scenes[0]["why"], "out of memory")
+            self.assertEqual((scenes[0]["holes"], scenes[0]["back"]), ([list(self.SCENE)], []) if gun else ([], [list(self.SCENE)]))
+            self.assertEqual(self.after()[self.SCENE[0]:self.SCENE[1]].any(), not gun)
 
     def test_a_muted_scene_is_all_new_sound(self):
         """Its calm stretches are the film's own too, and the gate holds a muted scene to

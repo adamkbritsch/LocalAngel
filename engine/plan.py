@@ -173,7 +173,7 @@ def default_for(group, lx, tier):
 # moves them all, and each can be moved alone. Counted over 4,220 lists: every entry the three levels do not treat alike
 # falls under one of the ten filters below, by its heading and by the levels it is on at. {key: (on at, name)}.
 # A heading that gets a new step (levels.py) needs a line here and one in _SETTING_OF; until then its entries follow
-# the level alone and `unnamed` finds them. For others: silly, wording, setting, setting_of; which words are muted is asked of plan.decide.
+# the level alone and `unnamed` finds them. For others: silly, no_shots, wording, setting, setting_of; which words are muted is asked of plan.decide.
 SETTINGS = {
     "strong": (("G", "PG"), "Strong swear words"),
     "mild": (("G",), "Mild swear words"),
@@ -186,8 +186,9 @@ SETTINGS = {
     "crude_talk": (("G", "PG"), "Crude talk"),
     "talk": (("G",), "Talk about hard subjects"),
     "silly": (("G",), "Silly words"),
+    "shots": (("G",), "Gunshots"),        # on: another sound stands for each; off: it stays one, soft and far off
 }
-WORDING = "wording"                       # the twelfth: a level instead of on and off
+WORDING = "wording"                       # the last: a level instead of on and off
 # These reach the words that are heard and that nobody marked, too: they mean something in a film whose list has none.
 OF_WORDS_HEARD = ("strong", "mild", "god")
 OF_WORDS = OF_WORDS_HEARD + ("childish",)
@@ -217,6 +218,12 @@ def silly(plan, tier):
     """PURE. Does a silly word stand in a muted word's place (True), or a plain one? Which word it is, never how mild a
     line is worded: that is `wording`."""
     return setting(plan, tier, "silly")
+
+
+def no_shots(plan, tier):
+    """PURE. Is no gunshot heard behind a black screen, not even a soft one, but another sound that tells what happened
+    (shotsound.py)?"""
+    return setting(plan, tier, "shots")
 
 
 def wording(plan, tier):
@@ -597,6 +604,7 @@ def custom(tags, plan, lx, tier):
         if key != "silly" and key in under and now != setting(None, tier, key):
             out["also" if now else "keeps"].append(name if key == "god" else name[0].lower() + name[1:])
     told = [] if silly(p, tier) == silly(None, tier) else ["silly words" if silly(p, tier) else "plain words"]
+    told += [] if no_shots(p, tier) == no_shots(None, tier) else ["no gunshots" if no_shots(p, tier) else "soft gunshots"]
     told += [] if wording(p, tier) == tier else [_TOLD_AS[wording(p, tier)]]
     if told:
         out["told"] = told

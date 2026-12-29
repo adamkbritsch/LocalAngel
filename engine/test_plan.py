@@ -672,7 +672,7 @@ class SettingsTests(unittest.TestCase):
     def test_every_entry_the_levels_treat_differently_has_a_setting(self):
         """plan.unnamed over what each heading can be graded as is asked of VidAngel's own lists, which are not here."""
         keys = [plan.setting_of(t, LX) for t in MARKED]
-        self.assertEqual(set(keys) - {None}, set(plan.SETTINGS) - {"silly"})
+        self.assertEqual(set(keys) - {None}, set(plan.SETTINGS) - {"silly", "shots"})
         for t, key in zip(MARKED, keys):
             at = {plan.action_for(None, t, LX, l) for l in LEVELS}
             self.assertEqual(key is None, len(at) == 1, t)
@@ -726,6 +726,14 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual([plan.silly({"set": {"silly": own}}, l) for l in LEVELS], [own] * 3)
         self.assertEqual([plan.wording({"set": {"wording": "PG"}}, l) for l in LEVELS], ["PG"] * 3)
 
+    def test_a_shot_stays_one_or_is_another_sound(self):
+        self.assertEqual(plan.SETTINGS["shots"], (("G",), "Gunshots"))
+        for nothing in (None, {}, {"set": {"shots": "no"}}):
+            self.assertEqual([plan.no_shots(nothing, l) for l in LEVELS + (None,)], [True, False, False, False], nothing)
+        for own in (True, False):
+            self.assertEqual([plan.no_shots({"set": {"shots": own}}, l) for l in LEVELS], [own] * 3)
+        self.assertEqual(plan.normalize({"set": {"shots": True}})["set"], {"shots": True})
+
     def test_a_stored_plan_keeps_settings_and_nothing_else_in_their_place(self):
         kept = {"kissing": True, "silly": False, "wording": "PG-13"}
         self.assertEqual(plan.normalize({"set": dict(kept, kisses=True, god="on", mild=1, talk=None)})["set"], kept)
@@ -764,6 +772,8 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(name({"mild": False, "god": False, "silly": False}, "G"),
                          {"also": [], "keeps": ["mild swear words", "God's name"], "told": ["plain words"]})
         self.assertEqual(name({"kissing": False, "strong": True, "silly": False, "wording": "PG"}), {"also": [], "keeps": []}, "where the level has it")
+        self.assertEqual(name({"shots": True, "wording": "G"})["told"], ["no gunshots", "gentle wording"])
+        self.assertEqual(name({"shots": False}, "G")["told"], ["soft gunshots"])
         self.assertEqual(name({"kissing": True}, tags={"109": "keep"}), {"also": ["kissing"], "keeps": ["1 of Kissing"]})
         self.assertEqual(name({"kissing": True}, groups={"scene:Kissing": "filter"}), {"also": ["kissing"], "keeps": []})
         self.assertEqual(plan.custom([], {"set": {"kissing": True, "mild": True}, "rule": 2}, LX, "PG"), {"also": ["mild swear words"], "keeps": []},

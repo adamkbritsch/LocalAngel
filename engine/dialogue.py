@@ -210,23 +210,24 @@ def sex_scene(moment):
                                          or moment.get("label") in SEX_LABELS)
 
 
-def remade(moment, rating=None):
+def remade(moment):
     """PURE. What sound a scene is given in place of its own, or None for one that keeps what
-    it has (its own sound, or silence). `rating` is the film's.
+    it has (its own sound, or silence).
     "sex", when its sound is off: its own background with the people taken out of it
     (decided 2026-12-28; soundfill.py, worker/lib/scenebed.py). Anything
     of nudity or sex that is muted is muted for that sound, whatever its heading, and so is a
     stretch whose sound alone VidAngel takes under one.
-    "violent", sound on or off: violence above PG-13 level, with its shots, blows and screams
-    exchanged for soft ones (decided the same day; worker/lib/softscene.py). Violence at
-    that level or below keeps its own (mild_violence)."""
+    "violent", sound on or off: violence, with its shots, blows and screams exchanged for
+    milder sounds (decided the same day; worker/lib/softscene.py). Whatever VidAngel files it
+    under and whatever the film is rated (2026-12-29): until then a shotgun filed as
+    non-graphic was heard behind its black screen as it is in the film. It is still not muted
+    (method)."""
     if not isinstance(moment, dict):
         return None
     if moment.get("decision") == SOUND_ON and (moment.get("vidangel") or {}).get("between"):
         return None                     # the hole between two black screens (edges.joined): heard as it is
     if moment.get("category") == "violence":
-        ours = moment.get("label") in vidangel.NOT_VIOLENCE or mild_violence(moment, rating)
-        return None if ours else "violent"
+        return "violent" if moment.get("label") not in vidangel.NOT_VIOLENCE or gun_told(moment) else None
     if moment.get("category") in SEX_CATEGORIES:
         return "sex"
     tag = moment.get("vidangel")
@@ -252,19 +253,30 @@ def mild_violence(moment, rating=None):
 _GOES_OFF = re.compile(r"\b(?:\w*gun ?(?:fire|fights?|shots?(?! wounds?))|gun(?:s|ned) (?:\w+ ){0,3}down|shoot\w*|"
                        r"(?<!gun )shots?|firefights?|explo\w+|bombs?|blow(?:s|n) up|detonat\w*|artillery|"
                        r"opens? fire|fir(?:e|es|ed|ing) (?:\w+ ){0,4}(?:\w*guns?|rifles?|pistols?|revolvers?|weapons?|"
-                       r"rockets?|cannons?))\b", re.I)
+                       r"rockets?|cannons?|rounds?|bullets?|missiles?))\b", re.I)
 _ARROW = re.compile(r"\b(?:arrows?|(?:cross)?bows?|darts?|taser)\b", re.I)
 
 
-def gun_told(moment):
-    """PURE. Does the list say that something is fired or explodes in this violent moment? False is
-    no "no": most lists tell it, an old map tells nothing."""
+_DRINK = re.compile(r"\b(?:tak\w+|took|dr[aiu]nk\w*|pour\w*|serv\w*) (?:\w+ ){0,3}shots?\b|\bshots? of\b", re.I)
+
+
+def goes_off(moment):
+    """PURE. The sentences of the list that say something is fired or explodes in this violent moment. None is
+    no "no": most lists tell it, an old map tells nothing. A scene under no heading at all may have one too
+    (329 entries of 4,220 lists), and there a shot may be a drink."""
+    label = (moment or {}).get("label") if isinstance(moment, dict) else None
     if not isinstance(moment, dict) or moment.get("category") != "violence" \
-            or moment.get("label") in vidangel.NOT_VIOLENCE:
-        return False
+            or (label in vidangel.NOT_VIOLENCE and label != vidangel.UNNAMED_LABEL):
+        return []
     said = [s for text in (moment.get("vidangel") or {}).get("descriptions") or [] if isinstance(text, str)
             for s in re.split(r"(?<=[.!?])\s+", text)]
-    return any(_GOES_OFF.search(s) and not _ARROW.search(s) for s in said)
+    return [s for s in said if _GOES_OFF.search(s) and not _ARROW.search(s)
+            and not (label == vidangel.UNNAMED_LABEL and _DRINK.search(s))]
+
+
+def gun_told(moment):
+    """PURE. Does the list say that something is fired or explodes in this moment?"""
+    return bool(goes_off(moment))
 
 
 def method(read, moment=None, rating=None):

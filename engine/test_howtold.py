@@ -138,6 +138,12 @@ class AnotherEdition(unittest.TestCase):
             other = [pass2.render_digest(of(tier, SEX, **dict(own, **how))) for how in moved]
             self.assertEqual(len(set(other + [was])), 4)
 
+    def test_and_so_do_moved_gunshots(self):
+        for tier in ("G", "PG"):
+            was = pass2.render_digest(of(tier, SEX))
+            self.assertEqual(pass2.render_digest(of(tier, SEX, no_shots=tier == "G")), was)
+            self.assertNotEqual(pass2.render_digest(of(tier, SEX, no_shots=tier != "G")), was)
+
     def test_one_told_in_the_words_of_before_is_not_this_one(self):
         """The words are in the picture. But a piece of it knows its own by its frames, so those that
         still say the same are taken over."""

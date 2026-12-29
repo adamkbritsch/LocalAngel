@@ -202,7 +202,7 @@ class WordsTests(unittest.TestCase):
         got = run("out.says = words.SETTING_SAYS; out.every = words.EVERY_LEVEL; out.again = Object.values(out.says).concat(out.every).map(words.starred); out.told = words.WORDINGS.map((w) => w[0]);"
                   "out.shown = Object.fromEntries(%s.map((w) => [w, words.starred(w)]));" % json.dumps(COMMON + ["goddamn", "fuck", "jesus", "christ"]))
         lx, says = lexicon.Lexicon(), got["says"]
-        self.assertEqual(set(says), set(plan.SETTINGS) - {"silly"}, "every setting has its line, and no line is left over")
+        self.assertEqual(set(says), set(plan.SETTINGS) - {"silly", "shots"}, "every setting has its line, and no line is left over")
         self.assertEqual(got["again"], list(says.values()) + [got["every"]], "none names a swear word plainly")
         self.assertEqual(got["told"], ["G", "PG", "PG-13"])
         for word, shown in got["shown"].items():

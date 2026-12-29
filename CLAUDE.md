@@ -16,8 +16,10 @@ decided by what the scene IS first (user-dictated 2026-12-27: "sex scenes should
 that's pg-13 level violence and below should not be muted"; `engine/dialogue.py`): a sex scene
 is always muted, and since 2026-12-28 is given its own background back without the people in it
 ("What a muted scene leaves behind", below); violence at PG-13 level or below (the film is rated PG-13 or lower, or
-VidAngel files it as Non-graphic Violence) always keeps its sound; anything else keeps its
-sound while someone speaks and is muted otherwise. The film's own rating rides on the map from
+VidAngel files it as Non-graphic Violence) is never muted; anything else keeps its
+sound while someone speaks and is muted otherwise. Not muted is not untouched: since 2026-12-29 every violent
+scene behind a black screen has its shots, blows and cries exchanged for milder sounds ("A violent scene keeps
+its vibe", below). The film's own rating rides on the map from
 VidAngel's record (`sm["vidangel"]["rating"]`).
 Nothing is cut, so the frame count never changes and the Dolby Vision metadata stays lined up.
 VidAngel is the authority: each of its timestamps is pinned to the local word or scene, the file
@@ -1360,14 +1362,16 @@ of dead silence: the music, the room and the street go on, and the people are go
 - MEASURED on Pulp Fiction's 16 kHz mono sound, seconds in which the listener hears a human
   sound over 0.10, before and after: 193 to 7 of 216, 16 to 0 of 18, 82 to 8 of 192.
 
-## A very violent scene keeps its vibe, milder (worker/lib/softscene.py, splitter.py)
+## A violent scene keeps its vibe, milder (worker/lib/softscene.py, splitter.py)
 
 Decided 2026-12-28: a very violent scene keeps its mood and loses its violence, made the same way:
 what is worth keeping of the voices and the background is picked out, everything else is made anew.
 
-- **Which scenes** (`dialogue.remade`, `pass2.remade_scenes`): violence over the PG-13 line
-  (`mild_violence` says what is not), muted or PLAYING today. At that line and below the film's
-  sound is untouched. Each moment is in one scene only, the strictest: silent, then sex
+- **Which scenes** (`dialogue.remade`, `pass2.remade_scenes`): every black screen for violence, whatever VidAngel
+  files it under and whatever the film is rated, muted or PLAYING today (2026-12-29: until then mild violence was
+  the film's own, and a shotgun filed as Non-graphic was heard at G as it is in the film). A scene under no heading
+  counts when its sentence tells of a shot. Not one for drugs or medicine, and not the hole between two black
+  screens (`edges.joined`). Each moment is in one scene only, the strictest: silent, then sex
   ("sex+violent" where both), then violent.
 - **The splitter** (`worker/splitter/`, pinned by `MODEL.json`, 447 MB out of git,
   `fetch_splitter.py`) parts film sound into speech, music and effects: Bandit v2, code
@@ -1388,6 +1392,21 @@ what is worth keeping of the voices and the background is picked out, everything
   listened to without the soft sounds, and a stretch that still sounds violent loses all its
   effects, then becomes the room alone, and only then silence. What went that way is in
   `soundfill.story` too, and the talk that went with it in the scene's `"unheard"`.
+- **WHERE NO SHOT MAY BE HEARD, NOT EVEN A SOFT ONE, ANOTHER SOUND TELLS WHAT HAPPENED** (2026-12-29: what
+  replaces it has to make the plot make sense). A setting, `plan.no_shots` (key `shots`, "Gunshots"; on at G where
+  nobody moved it), in the map as `no_shots` (`shots` there is the film's camera shots), read by `pass2.no_shots`.
+  `engine/shotsound.py` reads off VidAngel's sentence what happened: somebody drops, a door, glass, a car, people
+  run. READ on 4,220 lists: 27,140 entries tell of a shot or an explosion, 97 % of them of somebody who is hit. The
+  names go with each row of `remade_scenes` to the worker (`instead` in the spec). There a burst (`BURST_S`) has one
+  sound, at its first shot, and the rest of it is the room: several shots are not several bodies. Each is listened to
+  where it lands, take by take, and one in which anything of `NEVER` is heard is not used (`softscene.stand_in`).
+  Blows, cries and glass are as at every level. MEASURED on eight split scenes: 43 windows with something violent in
+  them, 0 after; with soft shots 13 and 7 on the four with a gun in them. In `soundfill.story` such a shot is
+  `"now": "other"`, `"as"` the sound.
+  - WHERE MAKING IT FAILS the shot goes all the same: with no splitter, together with all that is heard in its moment
+    (`softscene.whole`); a piece the gate refuses is silence, never the film's own again (`soundfill._films_own`); and
+    with nothing that can listen, a scene the list tells of a shot in is silent. Where a soft shot is allowed, a scene
+    that plays keeps the film's sound then, as below.
 - **A scene that plays is never left silent for this** (`"on"`): it is muted only in the worker's
   own file. Where nothing violent is heard the film's own sound comes back to the sample, and
   so does the whole scene if it cannot be made. One that did not come back sinks the filled

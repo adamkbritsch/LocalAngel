@@ -69,6 +69,7 @@ import shots as shots_mod
 import spoken
 import stages
 import sidecars
+import shotsound
 import soundfill
 import subtitles
 import texttracks
@@ -163,17 +164,18 @@ SHORTEST_SCENE_S = 1.0
 
 def remade_scenes(sm, rate):
     """PURE. [(start_s, end_s, kind)]: the parts of this film's scenes that are given a sound
-    of their own (dialogue.remade says which scenes and what). Muted scenes, and the very
+    of their own (dialogue.remade says which scenes and what). Muted scenes, and the
     violent ones that play. Each moment of the film is in one at most, and in the strictest: a
     sex scene ("sex+violent" where another lies over it), then any OTHER scene that is muted (a
     drug scene nobody speaks in: its people go, and what is violent, and its room stays; user,
-    2026-12-28: "I want every mute covered with an audio thing"), then a very violent scene that
+    2026-12-28: "I want every mute covered with an audio thing"), then a violent scene that
     is muted, then one that plays. Under SHORTEST_SCENE_S it is left to room tone (soundfill).
-    A violent one in which the list tells of a gun (dialogue.gun_told) has True after its kind."""
-    rating = (sm.get("vidangel") or {}).get("rating")
-    off = [(m, dialogue.remade(m, rating)) for m in sound_off(sm)]
+    A violent one in which the list tells of a gun (dialogue.gun_told) has True after its kind.
+    Where no shot may be heard (no_shots) every one but a plain sex scene has that and then what stands for a shot
+    in it: ((start_s, end_s, name), ...) of the moments that tell of one (shotsound.stands_for)."""
+    off = [(m, dialogue.remade(m)) for m in sound_off(sm)]
     played = mute_spans([m for m in approved_visual(sm) if m.get("decision") == dialogue.SOUND_ON
-                         and dialogue.remade(m, rating) == "violent"], rate)
+                         and dialogue.remade(m) == "violent"], rate)
     muted = mute_spans([m for m, kind in off if kind == "violent"], rate)
     other = mute_spans([m for m, kind in off if kind is None], rate)
     taken, out = [], []
@@ -184,9 +186,21 @@ def remade_scenes(sm, rate):
             if b - a >= SHORTEST_SCENE_S:
                 out.append((a, b, "sex+violent" if both else kind))
         taken = taken + spans
-    guns = mute_spans([m for m in sm.get("moments") or [] if dialogue.gun_told(m)], rate)
-    return sorted(s + (True,) if s[2] == "violent" and any(p < s[1] and s[0] < q for p, q in guns) else s
-                  for s in out)
+    guns = sorted(s + (shotsound.stands_for(m),) for m in sm.get("moments") or [] if dialogue.gun_told(m)
+                  for s in mute_spans([m], rate))
+    quiet, rows = no_shots(sm), []
+    for a, b, kind in sorted(out):
+        mine = tuple(g for g in guns if g[0] < b and a < g[1])
+        gun = kind == "violent" and bool(mine)
+        rows.append((a, b, kind) + ((gun, mine) if quiet and kind != "sex" else (True,) if gun else ()))
+    return rows
+
+
+def no_shots(sm):
+    """PURE. Is no gunshot heard in this edition, not even a soft one? As its map says (plan.no_shots); one from
+    before that was written there goes by its plan and its level."""
+    own = sm.get("no_shots")
+    return own if isinstance(own, bool) else plan_mod.no_shots(sm.get("plan"), sm.get("tier"))
 
 
 def remade_frames(sm, rate, filled_by):
@@ -2338,6 +2352,11 @@ def sound_track(source, aidx, astream, spans, full, rate, out_dir, audio_path, f
     `voices` is voices.ensure's record: the lines a character says where the film's sound is
     off. They are put in with the fill switched off too, and `info["voices"]` says how many
     are heard: a line that was to be spoken is not printed."""
+    # Where no shot may be heard, a scene that plays and that one is told of is not left to play as it is by a
+    # machine that cannot make it: with nothing to make the room with, all of it is silent.
+    loud = [s for s, on in zip(scenes or [], soundfill.played(scenes, full)) if on and s[3:] and s[3] and s[4:]]
+    if loud and not (fill and not soundfill.unmakeable("violent")):
+        full, scenes, loud = sorted(list(full) + [s[:2] for s in loud]), [s for s in scenes if s not in loud], []
     info = {"off": True, "mutes": soundfill.all_silent(spans, full, soundfill.SWITCHED_OFF)}
     lines = soundfill.spoken_lines(voices)
     if (fill and (spans or scenes)) or lines:
@@ -2362,6 +2381,7 @@ def sound_track(source, aidx, astream, spans, full, rate, out_dir, audio_path, f
             return None, fills, info
         if why == cancel.REASON or cancel.stopped(abort):
             return {"error": cancel.REASON, "cancelled": True}, None, info
+        full = sorted(list(full) + [s[:2] for s in loud])
         info = dict({"fallback": why} if fill else info, mutes=soundfill.all_silent(spans, full, why))
         if lines:
             info["voices"] = {"spoken": 0, "of": len(lines), "left": {why: len(lines)}}
@@ -2388,6 +2408,10 @@ def fill_line(info):
         line += "; %d sound(s) of the story lost (%s)" % (len(lost), ", ".join(
             "%s %d:%02d:%02d" % (e["name"], e["at"] // 3600, e["at"] % 3600 // 60, e["at"] % 60)
             for e in lost))
+    others = [e for e in info.get("story") or [] if e["now"] == "other"]
+    if others:
+        line += "; %d shot(s) told by another sound (%s)" % (len(others), ", ".join(
+            "%s %d:%02d:%02d" % (e.get("as"), e["at"] // 3600, e["at"] % 3600 // 60, e["at"] % 60) for e in others))
     if got.get("of"):
         line += "; %d of %d generated line(s) heard%s" % (
             got["spoken"], got["of"], " (%s): what is missing is neither heard nor printed"
@@ -2408,7 +2432,7 @@ def _fill_line(info):
             "%d %s" % (n, why) for why, n in sorted(left.items())))
     said = []
     for key, what in (("scenes", "muted scene(s) keep their background"),
-                      ("violent", "very violent scene(s) have milder sounds")):
+                      ("violent", "violent scene(s) have milder sounds")):
         got = info.get(key) or {}
         if not got.get("of"):
             continue
@@ -2527,6 +2551,8 @@ def render_digest(sm, described=None, filled=None, voiced=None, worded=None):
     moved = dict((k, sorted(v) if k == "mutes" else v) for k, v in how.items() if v is not None and v != own[k])
     if moved:
         what["told"] = moved
+    if no_shots(sm) != plan_mod.no_shots(None, tier):
+        what["no_shots"] = no_shots(sm)
     blob = json.dumps(what, sort_keys=True, default=str)
     return hashlib.sha1(blob.encode("utf-8")).hexdigest()
 

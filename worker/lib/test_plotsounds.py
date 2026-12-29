@@ -180,6 +180,28 @@ class BringBackTests(unittest.TestCase):
         self.assertEqual(len(told(new, source)), 1)
 
 
+class NoShotTests(unittest.TestCase):
+    def test_a_shot_that_went_with_its_stretch_is_another_sound(self):
+        """In a scene that is muted, too: a soft shot is still a shot."""
+        k = int(0.4 * SR)
+        sounds = library()
+        sounds.by_kind["thud"] = [np.sin(2 * np.pi * 120 * np.arange(k) / SR) * 1.4]
+        source = ring(room(), SHOT, 8.0)
+        never = scenebed.BODY + softscene.NEVER
+        for said, name in (((), "thud"), ([(7 * SR, 9 * SR, "knock")], "knock")):
+            new = room(4)
+            row, = told(new, source, sounds=sounds, never=never, violent=True, instead=said)
+            self.assertEqual((row["name"], row["now"], row["as"]), ("shot", "other", name))
+            self.assertLess(strength(new[2], SHOT, int(8 * SR), int(8.4 * SR)), 0.001)
+            self.assertGreater(strength(new[2], {"thud": 120, "knock": KNOCK}[name], int(8 * SR), int(8.4 * SR)), 0.005)
+
+    def test_one_of_a_burst_that_is_told_already_is_not_told_twice(self):
+        new, source = room(4), ring(room(), SHOT, 8.0)
+        was = new.copy()
+        self.assertEqual(told(new, source, never=softscene.NEVER, violent=True, instead=(), shots=[int(6.5 * SR)]), [])
+        self.assertTrue(np.array_equal(new, was))
+
+
 class MomentTests(unittest.TestCase):
     def test_it_starts_where_the_sound_does_and_ends_after_the_last_of_it(self):
         x = ring(ring(room(), KNOCK, 8.2, 0.1), KNOCK, 8.7, 0.1)

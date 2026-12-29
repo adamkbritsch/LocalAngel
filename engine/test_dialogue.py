@@ -205,6 +205,28 @@ class SceneKindTests(unittest.TestCase):
         self.assertEqual(dialogue.method(None), "blackout+mute")
 
 
+class RemadeTests(unittest.TestCase):
+    """Every black screen for violence has a milder sound, whatever its heading (2026-12-29)."""
+
+    def of(self, label, said=(), **over):
+        return dialogue.remade(dict({"category": "violence", "label": label, "decision": "blackout",
+                                     "vidangel": {"descriptions": list(said)}}, **over))
+
+    def test_mild_violence_too(self):
+        for label in ("Graphic Violence", "Non-graphic Violence", "Gore"):
+            self.assertEqual(self.of(label), "violent")
+            self.assertEqual(self.of(label, decision="blackout+mute"), "violent")
+
+    def test_what_is_no_violence_keeps_its_own_unless_a_shot_is_told(self):
+        for label in vidangel.NOT_VIOLENCE:
+            self.assertIsNone(self.of(label), label)
+        self.assertEqual(self.of(vidangel.UNNAMED_LABEL, ["A guard is shot."]), "violent")
+        self.assertIsNone(self.of("Drugs & Alcohol", ["She takes a shot."]))
+
+    def test_the_hole_between_two_black_screens_is_heard_as_it_is(self):
+        self.assertIsNone(self.of("Graphic Violence", vidangel={"between": ["a", "b"]}))
+
+
 class GunTests(unittest.TestCase):
     """What a person wrote of a violent moment says whether anything goes off in it."""
 
@@ -228,6 +250,12 @@ class GunTests(unittest.TestCase):
         """Drugs and medicine ride in the violence bucket."""
         for label in vidangel.NOT_VIOLENCE:
             self.assertFalse(self.told("She takes a shot.", label=label), label)
+
+    def test_a_scene_nobody_filed_can_have_a_gun_in_it(self):
+        """No heading, and the sentence tells it: a drink is still none."""
+        self.assertTrue(self.told("A gunshot is heard outside.", label=vidangel.UNNAMED_LABEL))
+        for said in ("She takes two quick shots.", "He drinks a shot of rum.", "A shot of whisky stands there."):
+            self.assertFalse(self.told(said, label=vidangel.UNNAMED_LABEL), said)
 
     def test_a_fight_an_arrow_and_a_silent_list_tell_nothing(self):
         for said in ("Somebody is beaten with a rod.", "A guard is shot with an arrow.", "A knife is thrown.", ""):

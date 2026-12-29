@@ -372,6 +372,7 @@ def _retier_map(fingerprint, tier, plan=None):
         # a render can carry on from.
         sm["scanned_tier"] = sm.get("scanned_tier") or sm.get("tier")
     sm["tier"], sm["silly"], sm["wording"] = tier, plan_mod.silly(plan, tier), plan_mod.wording(plan, tier)
+    sm["no_shots"] = plan_mod.no_shots(plan, tier)
     sm.pop("mutes", None)                      # the old level's; the scan that follows works it out again (plan.mutes)
     changed = 0
     for m in sm.get("moments") or []:

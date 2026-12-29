@@ -28,7 +28,9 @@ Where nothing violent is heard the film's own sound is untouched, to the sample.
 THE PLOT COMES RIGHT AFTER THE CENSORSHIP (decided 2026-12-28). So a shot is still known for a
 shot, far off, and a fall for a fall: they land wherever the film's own is out, and the listener
 is not asked to find nothing in them (it was, for a day: every one it could name was dropped,
-and a man was shot in silence). Every blow and cry is in the answer's "events" with its moment
+and a man was shot in silence). WHERE NO SHOT MAY BE HEARD, not even a soft one (`instead`, 2026-12-29), the
+sound of what happened stands for it: somebody drops, a door, a car (engine/shotsound.py), one for a whole
+burst; and that one is listened to where it lands, take by take, until nothing of NEVER is heard with it. Every blow and cry is in the answer's "events" with its moment
 and what became of it, and so is talk that went ("unheard"), for the text on the screen.
 
 A swear word inside the scene is silence in what this is given (scenebed.py says how), so
@@ -76,6 +78,10 @@ SOFTER_DB = 14.0                      # a soft sound against the blow it stands 
 LOUDEST_DB = -30.0                    # and at its loudest, over 50 ms
 SHOUT_DOWN_DB = 10.0
 KINDS = ("thud", "shot", "boom", "glass")
+GUNS = ("shot", "boom")               # what another sound stands for where no shot may be heard
+INSTEAD = "thud"                      # this one where nobody says which: something drops
+BURST_S, LONGEST_BURST_S = 3.0, 12.0  # shots closer together are one burst, but no longer than this
+ROUND_S = 1.5                         # what stands for one is listened to with this much either side
 SHORTEST_SOFT_S = 0.08
 # A shot, and glass, are told only where the listener is this sure of one. MEASURED: real gunshots
 # 0.38 to 0.71 in four scenes; a beating in a lift, with no gun in the film, 0.27.
@@ -92,8 +98,47 @@ class Sounds(object):
 
     def pick(self, kind, key):
         """The sound for the blow at sample `key` of the film: always the same one."""
-        some = self.by_kind[kind]
-        return some[int(np.random.default_rng([int(key) & 0xFFFFFFFF, len(kind)]).integers(len(some)))]
+        return self.takes(kind, key)[0]
+
+    def takes(self, kind, key):
+        """All of that kind, the one for this blow first. [] when there is none."""
+        some = self.by_kind.get(kind) or []
+        k = int(np.random.default_rng([int(key) & 0xFFFFFFFF, len(kind)]).integers(len(some))) if some else 0
+        return some[k:] + some[:k]
+
+
+def whole(x, rate, full):
+    """PURE. The splitter's answer where there is no splitter: everything is effects. So a shot goes with all that is
+    heard in its moment, and the room goes on. For a scene in which none may be heard, when it cannot be made."""
+    effects = np.zeros(x.shape)
+    effects[full] = x[full]
+    return {"speech": np.zeros(x.shape), "music": np.zeros(x.shape), "effects": effects}
+
+
+def named(instead, at):
+    """PURE. What stands for a shot at `at`: the name of the shortest stretch of [(start, end, name)] it is in."""
+    mine = [r for r in instead if r[0] <= at < r[1]]
+    return min(mine, key=lambda r: r[1] - r[0])[2] if mine else INSTEAD
+
+
+def stand_in(new, source, full, at, end, db, name, key, rate, tag, sounds, scene, never=()):
+    """What stands for the shot at `at`, put into `new`: its name, or None when no take of it, nor of INSTEAD, is
+    free of violence where it lands, or there is no room for one."""
+    lo, hi = scene
+    p, q = max(lo, at - int(ROUND_S * rate)), min(hi, end, at + int(2 * ROUND_S * rate))
+    ear = lambda x: scenebed.attend(tag, x[full].mean(axis=0), rate) >= HEARD
+    before = None
+    for kind in dict.fromkeys((name, INSTEAD)):
+        bad = [c for c in dict.fromkeys(tuple(NEVER) + tuple(never)) if not (kind == "glass" and c in GLASS)]
+        for sound in sounds.takes(kind, key + at):
+            trial = np.array(new[:, p:q])
+            if not _land(trial, source[:, p:q], full, at - p, q - p, db, sound, rate):
+                return None
+            before = ear(new[:, p:q]) if before is None else before
+            if not (ear(trial) & ~before)[:, bad].any():
+                new[:, p:q] = trial
+                return kind
+    return None
 
 
 def load_sounds(folder, rate):
@@ -242,15 +287,16 @@ def _without(part, spans, words, rate, seed, key):
     return out
 
 
-def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=(), gun=False):
+def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=(), gun=False, instead=None):
     """(new [C, T], holes, info) for the scene [lo, hi) of the window `x`: what plays there
     instead, silent outside it. `x` is the film's sound with its muted words silent;
     `parts(x, rate, full)` the splitter's {"speech", "music", "effects"}, each like `x` with
     only the speakers `full` in it; `tag(mono, rate)` the listener's [windows, 527];
     `replaced` where a line of the film's goes because a generated one says it; `gun`: the list
-    tells of one in it. `holes` must
+    tells of one in it; `instead`: no shot may be heard, and what stands for one is named by [(start, end, name)]
+    (named), in samples of the window; None: a soft one may. `holes` must
     stay silent: the muted words, and what no step could make safe. `info` has "events", [{"at",
-    "name", "now": "softer" or "lost"}], "unheard", the talk that went with a stretch no step could
+    "name", "now": "softer", "other" (and "as", what stands for it) or "lost"}], "unheard", the talk that went with a stretch no step could
     clean, and "out", the hits and the cries taken out; all in samples of the window."""
     n = x.shape[1]
     lo, hi = scene
@@ -323,18 +369,37 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=(), 
         if j > i and row[list(VIOLENT)].max() >= HEARD and not any(p < b and a < q for p, q, _r, _i in hits):
             hits.append((a, b, row, [i + int(np.argmax(e[i:j]))]))
     armed = gun or any(row[list(BLASTS)].max() >= GUN_SURE for _a, _b, row, _i in hits)
-    landed, last = [], {}
+    landed, bursts, last = [], [], {}
     for a, b, row, blown in sorted(hits, key=lambda h: h[0]):
         kind = _kind(row, (b - a) / float(rate), armed)
+        if instead is not None and kind in GUNS:
+            for i in blown:
+                shot = (i * step, float(e[i:min(max(i + 1, b // step), i + 5)].max()), kind)
+                if bursts and shot[0] - bursts[-1][-1][0] < BURST_S * rate and shot[0] - bursts[-1][0][0] < LONGEST_BURST_S * rate:
+                    bursts[-1].append(shot)
+                else:
+                    bursts.append([shot])
+            continue
         for i in blown:
             if kind not in last or i * step - last[kind] >= int(SOFT_APART_S[kind] * rate):
                 last[kind] = i * step
                 landed.append((i * step, b, float(e[i:min(max(i + 1, b // step), i + 5)].max()), kind))
     events = []
+    for burst in bursts:                   # several shots in a row are not several bodies
+        stood = None
+        for at, db, kind in burst:
+            if not any(a <= at < b for a, b in off):
+                stood = stand_in(new, got["effects"], full, at, min([hi] + [a for a, _b in off if a > at]), db,
+                                 named(instead, at), key, rate, tag, sounds, scene)
+            if stood:
+                break
+        else:
+            at, _db, kind = burst[0]
+        events.append(dict({"at": int(at), "name": kind, "now": "other" if stood else "lost"}, **({"as": stood} if stood else {})))
     for at, end, db, kind in landed:
-        there = not any(a <= at < b for a, b in off) and _land(
-            new, got["effects"], full, at, min([end] + [a for a, _b in off if a > at]), db,
-            sounds.pick(kind, key + at), rate)
+        takes = sounds.takes(kind, key + at)
+        there = bool(takes) and not any(a <= at < b for a, b in off) and _land(
+            new, got["effects"], full, at, min([end] + [a for a, _b in off if a > at]), db, takes[0], rate)
         events.append({"at": int(at), "name": kind, "now": "softer" if there else "lost"})
     for a, _b in scenebed.merged(cried):
         events.append({"at": int(a), "name": "cry", "now": "lost"})
@@ -345,7 +410,7 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=(), 
     changed = scenebed.merged([p for v in gone.values() for p in v] + shouted + unsafe)
     seconds = lambda spans: round(sum(b - a for a, b in spans) / float(rate), 2)
     return new, holes, {"seconds": round((hi - lo) / float(rate), 2), "hits": len(out["effects"]),
-                        "blows": len(landed), "cries": cries, "replaced": len(replaced), "changed": seconds(changed),
+                        "blows": len(landed) + len(bursts), "cries": cries, "replaced": len(replaced), "changed": seconds(changed),
                         "bare": seconds(bare), "unsafe": seconds(unsafe), "events": events,
                         "out": scenebed.merged(out["effects"]),
                         "unheard": [(int(a), int(b)) for a, b in unheard],

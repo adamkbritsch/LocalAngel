@@ -413,6 +413,72 @@ class PlotTests(unittest.TestCase):
                 softscene.load_sounds(d, SR)
 
 
+class NoShotTests(unittest.TestCase):
+    """At the gentlest level no shot is heard, not even a soft one: another sound tells what happened (2026-12-29)."""
+
+    def sounds(self, **more):
+        """A door is 400 Hz here, and everything else 120."""
+        k = int(0.4 * SR)
+        y = np.sin(2 * np.pi * 400 * np.arange(k) / SR)
+        return softscene.Sounds(dict(soft_sounds().by_kind, **dict({"door": [y * 1.4]}, **more)), SR)
+
+    def told(self, film, instead=(), **kw):
+        new, holes, info = made(film, sounds=kw.pop("sounds", self.sounds()), instead=[(int(a * SR), int(b * SR), n) for a, b, n in instead], **kw)
+        self.assertEqual(holes, [])
+        return new, [(round(e["at"] / SR, 1), e["name"], e["now"], e.get("as")) for e in info["events"]]
+
+    def bang(self, new, at):
+        return strength(new[2], 5000, int(at * SR), int((at + 0.3) * SR))
+
+    def test_a_shot_is_what_the_list_says_happened_there(self):
+        new, events = self.told(Film(shots=[6.0]), [(3, 17, "thud"), (5, 8, "door")])
+        self.assertEqual(events, [(6.0, "shot", "other", "door")])
+        a, b = int(6 * SR), int(6.3 * SR)
+        self.assertGreater(strength(new[2], 400, a, b), 0.005)
+        self.assertLess(self.bang(new, 6.0), 0.0008)
+        self.assertLess(db(new[2, a:b]), softscene.LOUDEST_DB + 1)
+
+    def test_where_the_list_says_nothing_something_drops(self):
+        for instead in ((), [(9, 12, "door")], [(5, 8, "no such sound")]):
+            self.assertEqual(self.told(Film(shots=[6.0]), instead)[1], [(6.0, "shot", "other", "thud")])
+
+    def test_several_shots_in_a_row_are_one_body(self):
+        new, events = self.told(Film(shots=[6.0, 7.1, 7.8, 9.4]))
+        self.assertEqual(events, [(6.0, "shot", "other", "thud")])
+        for at in (7.1, 7.8, 9.4):
+            self.assertLess(self.bang(new, at), 0.0008)
+            self.assertLess(db(new[2, int(at * SR):int((at + 0.3) * SR)]), -45)
+        self.assertEqual([e[0] for e in self.told(Film(shots=[5.0, 11.0]))[1]], [5.0, 11.0])
+
+    def test_a_take_that_sounds_like_a_shot_is_not_used(self):
+        """The listener hears each where it lands; another take, then something that drops, then nothing."""
+        k = int(0.4 * SR)
+        bad, good = (np.sin(2 * np.pi * hz * np.arange(k) / SR) * 1.4 for hz in (5000, 400))
+        for doors in ([bad, good], [good, bad]):
+            new, events = self.told(Film(shots=[6.0]), [(5, 8, "door")], sounds=self.sounds(door=doors))
+            self.assertEqual(events, [(6.0, "shot", "other", "door")])
+            self.assertLess(self.bang(new, 6.0), 0.0008)
+        self.assertEqual(self.told(Film(shots=[6.0]), [(5, 8, "door")], sounds=self.sounds(door=[bad]))[1], [(6.0, "shot", "other", "thud")])
+        new, events = self.told(Film(shots=[6.0]), [(5, 8, "door")], sounds=self.sounds(door=[bad], thud=[bad]))
+        self.assertEqual(events, [(6.0, "shot", "lost", None)])
+        self.assertLess(self.bang(new, 6.0), 0.0008)
+
+    def test_a_blow_is_what_it_is_at_every_level(self):
+        half = lambda mono, rate: hear(mono, rate) * np.where(np.arange(527) == SHOT, 0.45, 1.0)
+        self.assertEqual([e[1:] for e in self.told(Film(shots=[6.0]), tag=half)[1]], [("thud", "softer", None)])
+
+    def test_with_no_splitter_the_shot_goes_and_the_room_goes_on(self):
+        f = Film(shots=[6.0])
+        f.parts = softscene.whole
+        new, events = self.told(f)
+        self.assertEqual(events, [(6.0, "shot", "other", "thud")])
+        self.assertLess(self.bang(new, 6.0), 0.0008)
+        a, b = int(6.45 * SR), int(6.7 * SR)
+        self.assertAlmostEqual(db(new[0, a:b]), db(f.x[0, int(3 * SR):int(4 * SR)]), delta=3)
+        for a, b in ((3.0, 4.4), (8.4, 15.0)):
+            self.assertTrue(np.array_equal(new[:, int(a * SR):int(b * SR)], f.x[:, int(a * SR):int(b * SR)]))
+
+
 class LibraryTests(unittest.TestCase):
     """The sounds in the repo (softsounds/), which a deploy brings along because they are in here."""
 
