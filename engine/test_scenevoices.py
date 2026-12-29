@@ -347,6 +347,21 @@ class SentenceTests(Voiced):
         self.assertFalse(y[int(0.55 * SR):int(0.75 * SR)].any())         # 6.5 to 6.8, muted and not said again
         self.assertTrue(np.allclose(y[:int(0.4 * SR)], 0.05))
 
+    def test_each_sentence_after_a_refused_one_has_its_own_voice(self):
+        lines = self.lines((2.0, 3.6), (6.5, 6.8), (7.2, 7.5), kind="word")
+        for l, around in zip(lines["lines"], ([SR, 5 * SR], [6 * SR, 7 * SR], [7 * SR, 8 * SR])):
+            l["around"] = around
+        rec, why = self.track(lines=lines)
+        self.assertEqual(why, "")
+        doc, y = self.kept()
+        self.assertEqual([(r["offset"], r["lines"]) for r in doc["sentences"]], [(0, ["v1"]), (SR, ["v2"])])
+        self.assertTrue(np.allclose(y[SR:SR + int(0.15 * SR)], 0.05))
+
+    def test_with_no_separation_model_the_worker_is_not_asked_for_them(self):
+        ask = lambda model: soundfill.worker_spec("/p", ["FC"], [(5, 9)], [], "/w/f", model, sentences=[(0, 20)])
+        self.assertIn("sentences", ask("/m"))
+        self.assertNotIn("sentences", ask(None))
+
     def test_a_voice_lands_on_its_own_film_sample_once_encoded(self):
         """The later step draws a mouth to the dry voice at the film sample in voices.json, so the
         track has to have it there: the codec's 256 samples late, everywhere the same, and

@@ -601,16 +601,22 @@ def scene_summary(rec, kinds=SEX):
 def story(rec):
     """PURE. [{"at", "name", "now", "scene"}], in seconds: the sounds a scene's story needs (a shot,
     a door, a phone; plotsounds.py, softscene.py) and what the edition has of each: the film's
-    "own", a "softer" or "made" one, or none ("lost"). A muted scene that could not be made lost
-    all it had ("everything", with "to" and "why"); one that plays has its own sound."""
+    "own", a "softer" or "made" one, or none ("lost"). What of a muted scene could not be made lost
+    all it had ("everything", with "to" and "why"); one that plays has its own sound. A piece the
+    gate refused is told as what it became: noise (soften), silence, or the film's own."""
     rate, out = float((rec or {}).get("rate") or RATE), []
     for i, s in enumerate((rec or {}).get("scenes") or []):
+        beds = [b for b in rec.get("beds") or [] if b.get("scene") == i]
         if s.get("why") and not s.get("on"):
-            out.append({"at": round(s["lo"] / rate, 2), "to": round(s["hi"] / rate, 2),
+            lo = max([s["lo"]] + [b["at"][1] for b in beds if not b.get("cover")])
+            out.append({"at": round(lo / rate, 2), "to": round(s["hi"] / rate, 2),
                         "name": "everything", "now": "lost", "scene": i, "why": s["why"]})
-        for info in s.get("info") or []:
-            out += [{"at": round(e["at"] / rate, 2), "name": e["name"], "now": e["now"], "scene": i}
-                    for e in info.get("events") or []]
+        for e in [e for info in s.get("info") or [] for e in info.get("events") or []]:
+            now = e["now"]
+            for b in beds:
+                if b["at"][0] <= e["at"] < b["at"][1] and (b.get("softer") or not b.get("filled")):
+                    now = "own" if s.get("on") and not b.get("filled") else "lost"
+            out.append({"at": round(e["at"] / rate, 2), "name": e["name"], "now": now, "scene": i})
     return sorted(out, key=lambda e: e["at"])
 
 

@@ -584,6 +584,26 @@ class StoryTests(unittest.TestCase):
             {"at": 20.0, "to": 30.0, "name": "everything", "now": "lost", "scene": 1, "why": "no memory"}])
         self.assertEqual(soundfill.story(None), [])
 
+    def test_a_piece_the_gate_took_back_lost_what_was_in_it(self):
+        """Refused once it is noise of its own colour, twice it is silence: no phone rings in either.
+        In a scene that plays it is the film's own sound that came back."""
+        bed = lambda i, a, b, **k: dict({"scene": i, "at": [a * 48000, b * 48000], "filled": True}, **k)
+        rec = self.rec()
+        rec["scenes"][0]["info"][1]["events"][0]["now"] = "own"
+        for how in ({"softer": True}, {"filled": False}):
+            got = soundfill.story(dict(rec, beds=[bed(0, 0, 4), bed(0, 4, 10, **how)]))
+            self.assertEqual([e["now"] for e in got[:2]], ["made", "lost"], how)
+        rec["scenes"][0]["on"] = True
+        got = soundfill.story(dict(rec, beds=[bed(0, 0, 4, filled=False), bed(0, 4, 10, softer=True)]))
+        self.assertEqual([e["now"] for e in got[:2]], ["own", "lost"])
+
+    def test_a_scene_half_made_lost_the_other_half(self):
+        rec = self.rec()
+        beds = [{"scene": 1, "at": [960000, 1200000], "filled": True},
+                {"scene": 1, "at": [1200000, 1440000], "filled": True, "cover": "no memory"}]
+        lost = soundfill.story(dict(rec, beds=beds))[2]
+        self.assertEqual((lost["name"], lost["at"], lost["to"]), ("everything", 25.0, 30.0))
+
     def test_the_report_says_what_was_lost_and_where(self):
         import pass2
         info = {"filled": 1, "of": 1, "left": {}, "by": "M", "story": soundfill.story(self.rec())}

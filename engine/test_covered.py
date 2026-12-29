@@ -146,6 +146,22 @@ class CoveredTests(test_soundfill.RealFfmpeg):
         self.assertTrue(rec["gaps"][0]["softer"])
         self.covered(rec)
 
+    def test_what_is_never_made_softer(self):
+        """A line somebody says, the sound under one, what was made softer once, and what is too
+        short to be steady: those go back to silence instead (the caller's work), untouched here."""
+        pcm, fills = os.path.join(self.d, "s.f32"), os.path.join(self.d, "f.f32")
+        x = test_soundfill._noise(12 * SR, 1, -30.0, 7).astype("<f4")
+        for path in (pcm, fills):
+            x.tofile(path)
+        row = lambda a, b, **k: dict({"at": [int(a * SR), int(b * SR)], "offset": int(a * SR), "filled": True}, **k)
+        rows = [row(0, 1), row(2, 3, voice=True), row(4, 5), row(6, 7, softer=True), row(8, 8.05), row(10, 11, filled=False)]
+        rec = {"channels": ["FC"], "gaps": rows, "beds": [], "fills": fills,
+               "lines": [{"lo": 4 * SR, "hi": int(4.5 * SR), "why": ""}, {"lo": 0, "hi": SR, "why": "refused"}]}
+        self.assertEqual(soundfill.soften(pcm, rec, range(6)), [1, 2, 3, 4, 5])
+        after = np.fromfile(pcm, "<f4").reshape(x.shape)
+        self.assertFalse(np.array_equal(after[:SR], x[:SR]))
+        self.assertTrue(np.array_equal(after[SR:], x[SR:]))
+
     def test_the_softer_sound_is_as_loud_as_what_it_replaces_and_a_little_under(self):
         rng = np.random.default_rng(3)
         x = (rng.standard_normal((SR, 2)) * [0.01, 0.001]).astype("<f4")

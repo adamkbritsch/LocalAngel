@@ -101,9 +101,9 @@ class CoverTests(Job):
         x = self.film(11, [gap])
         x[5 * SR + 20000:5 * SR + 30000] = 0.3
         x.tofile(self.pcm)
-        got, _s, _b = self.run_it([gap])
-        self.assertTrue(np.array_equal(self.after()[5 * SR + 20000:5 * SR + 30000], x[5 * SR + 20000:5 * SR + 30000]))
-        self.assertFalse(got[0]["filled"])                          # the gate must hear that mute
+        got, _s, beds = self.run_it([gap])
+        self.assertTrue(np.array_equal(self.after(), x))            # nor the silence on either side of it
+        self.assertEqual((got[0]["filled"], beds), (False, []))     # the gate must hear that mute
 
     def test_with_no_other_sound_in_the_film_it_stays_silent_and_says_so(self):
         gap = (0, 3000)
