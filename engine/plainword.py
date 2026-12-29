@@ -217,12 +217,6 @@ def _shitting(before, after):
 
 
 def _god(before, after):
-    if _is(r"\blove of $", before):
-        return ("Pete",)
-    if sillyword.in_earnest(before, after):
-        return ("the Lord",)
-    if sillyword.prays(before, after):
-        return ("Lord",)
     if _is(r"\bgood $", before):
         return ("grief",)
     if _is(r"\b(?:thank|thanks to|honest to|swear to) $", before) \
@@ -232,7 +226,8 @@ def _god(before, after):
         return ("heaven",)
     if _is(r"\bby $", before):
         return ("golly",)
-    return ("gosh",)
+    said = sillyword.in_earnest(before, after)
+    return (said,) if said else ("gosh",)
 
 
 def _bitch(before, after):
@@ -345,12 +340,10 @@ PHRASES = {
     "jesus h christ": ("jeez Louise",),
     "jesus fucking christ": ("jeez Louise",),
     "jesus christ": sillyword._christ(("jeez Louise",)),
-    "jesus fuck": ("jeez Louise",),
+    "jesus fuck": ("jeez Louise",), "jesus christ's": sillyword.of_the_lord,
     "blow job": ("kiss",), "blow jobs": ("kisses",),
     "hand job": ("kiss",), "hand jobs": ("kisses",),
-    "for christ's sake": ("for Pete's sake",),
-    "for god's sake": ("for Pete's sake",),
-    "for fuck's sake": ("for Pete's sake",),
+    **sillyword._sakes(*["Pete's"] * 3), **sillyword._loves("Pete"),
     "god damn it": ("darn it",),
     "god damn": ("darn",),
     "damn it": ("darn it",),
@@ -394,8 +387,9 @@ WORDS = {
     "shite": ("rubbish",),
     "goddamn": ("darn",), "goddamned": ("darned",), "goddam": ("darn",),
     "goddamnit": ("darn it",), "goddammit": ("darn it",), "goddamit": ("darn it",),
-    "god": _god, "god's": ("goodness'",), "gods": ("heavens",),
-    "jesus": sillyword._christ(("jeez",)), "christ": ("cripes",), "christ's": ("Pete's",),
+    "god": _god, "god's": sillyword.of_the_lord, "gods": ("heavens",),
+    "jesus": sillyword._christ(("jeez",)), "christ": sillyword._christ(("cripes",)),
+    "jesus's": sillyword.of_the_lord, "christ's": sillyword.of_the_lord,
     "damn": ("darn",), "damned": ("darned",), "damning": ("harmful",),
     "damnedest": ("darnedest",), "damndest": ("darnedest",),
     "damnin": ("darnin'",),

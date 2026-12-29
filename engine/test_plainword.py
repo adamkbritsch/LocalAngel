@@ -119,8 +119,52 @@ class ThePlainList(unittest.TestCase):
                                ("Amen, praise [God].", "Amen, praise the Lord."),
                                ("[Jesus] loves you.", "The Lord loves you."),
                                ("Do you believe in [Jesus] [Christ]?", "Do you believe in the Lord?"),
-                               ("I prayed to [Jesus].", "I prayed to the Lord.")):
+                               ("I prayed to [Jesus].", "I prayed to the Lord."),
+                               # What follows turned the default round on 2026-12-29: these had a funny word each.
+                               ("[Christ] died for our sins.", "The Lord died for our sins."), ("The body of [Christ].", "The body of the Lord."),
+                               ("[Jesus] [Christ] died for you.", "The Lord died for you."), ("[Jesus] saves.", "The Lord saves."),
+                               ("He looks like [Jesus].", "He looks like the Lord."), ("What would [Jesus] do?", "What would the Lord do?"),
+                               ("One nation under [God].", "One nation under the Lord."), ("[God] hates me.", "The Lord hates me."),
+                               ("[God] doesn't care.", "The Lord doesn't care."), ("And [God] made the sea.", "And the Lord made the sea."),
+                               ("She told her [God] loves her.", "She told her the Lord loves her."),
+                               ("In [Jesus]' name.", "In the Lord's name."), ("In [Jesus'] name.", "In the Lord's name."),
+                               ("[Jesus]'s mother.", "The Lord's mother."), ("It's [God's] will.", "It's the Lord's will."),
+                               ("In [Christ's] name.", "In the Lord's name."), ("Our [God's] house.", "Our Lord's house."),
+                               # Behind a small word it is "Lord", and never said twice.
+                               ("Is there a [God]?", "Is there a Lord?"), ("There is no [God].", "There is no Lord."),
+                               ("Our Lord [Jesus] [Christ].", "Our Lord above."), ("The baby [Jesus].", "The baby boy."),
+                               ("The Lord our [God].", "The Lord our King."), ("Like [Christ] on the cross.", "Like the Lord on the cross."),
+                               ("[God] sometimes tests us.", "The Lord sometimes tests us."), ("He's a [Jesus] freak.", "He's a Bible freak."),
+                               ("My [God] is good to me.", "My Lord is good to me."), ("[Jesus] [Christ's] blood.", "The Lord's blood."),
+                               # Spoken to.
+                               ("[God], please let her live.", "Lord, please let her live."), ("Please [God] no.", "Please Lord no."),
+                               ("Thank you, [Jesus].", "Thank you, Lord."), ("Are you there, [God]?", "Are you there, Lord?"),
+                               ("My name is [Jesus].", "My name is Jose.")):
                 self.assertEqual(slot(said, table), want)
+
+    def test_a_holy_name_called_out_keeps_its_word(self):
+        """Alone or cut off by a mark, behind "oh" and the like, or before a sentence that is not about him."""
+        jesus = {"Jinkies", "Jeepers", "Jiminy", "Jellybeans"}
+        for said in ("[Jesus]!", "[Jesus], that hurts!", "[Jesus] that hurts!", "[Jesus] what a mess!", "[Jesus] did you see that?",
+                     "[Jesus] it's cold.", "[Jesus]... Look at it.", "[Jesus], Mary and Joseph!", "[Jesus] this is bad."):
+            self.assertIn(slot(said, sillyword.SILLY).split(" ")[0].strip("!,."), jesus, said)
+            self.assertEqual(slot(said).split(" ")[0].strip("!,."), "Jeez", said)
+        for said, silly, plain in (("[Christ], that hurts!", "Crikey, that hurts!", "Cripes, that hurts!"),
+                                   ("Oh, [God], no!", "Oh, golly, no!", "Oh, gosh, no!"), ("Sweet [Christ]!", "Sweet crikey!", "Sweet cripes!"),
+                                   ("Holy [fucking] [Christ]!", "Holy %s crikey!", "Holy freaking cripes!"),
+                                   ("I swear to [God].", "I swear to golly.", "I swear to goodness."), ("Thank [God].", "Thank golly.", "Thank goodness."),
+                                   ("But [God] I hate this.", "But golly I hate this.", "But gosh I hate this."),
+                                   ("[God] is that you?", "Golly is that you?", "Gosh is that you?"),
+                                   ("Dear [God]!", "Dear golly!", "Dear gosh!"),
+                                   ("[Jesus] [H.] [Christ]!", "Jiminy Jumping Cricket!", "Jeez Louise!"),
+                                   ("For the love of [God]!", "For the love of pancakes!", "For the love of Pete!"),
+                                   ("For [Christ] sake!", "For pancakes' sake!", "For Pete's sake!"),
+                                   ("For [God's] sakes.", "For goose's sakes.", "For Pete's sakes.")):
+            got = slot(said, sillyword.SILLY)
+            self.assertIn(got, [silly % w for w in ("fudging", "flapping", "frizzling", "flipping")] if "%s" in silly else [silly], said)
+            self.assertEqual(slot(said), plain)
+
+    def test_a_plain_exclamation(self):
         self.assertEqual(slot("[Jesus], what happened?"), "Jeez, what happened?")
         self.assertEqual(slot("[Jesus], what happened?", plainword.MILD), "Goodness, what happened?")
 
@@ -211,7 +255,7 @@ class ThePlainWordsOfG(unittest.TestCase):
                     got = sillyword.slots(marked(frame % ("[%s]" % form)), None, table)
                     for new in sillyword._PIECE.findall(got):
                         for w in re.findall(r"[a-z'-]+", new.lower()):
-                            if w in ("lord", "sleep") or w in joke:      # prayed to: the same word at every level
+                            if w in ("lord", "lord's", "sleep") or w in joke:      # spoken of: the same word at every level
                                 continue
                             self.assertFalse(w in everyday or lx.match_any(w), (name, form, frame, got))
 
@@ -312,7 +356,7 @@ class NoneSoundsLikeTheRealOne(unittest.TestCase):
     USUAL = "the mild word everybody says for it"
     HALF = "the half they share is a clean word, and the other half is another one"
     ENDING = "only an ending without stress is the same"
-    MAY = {"fudge": USUAL, "fudges": USUAL, "fudged": USUAL, "fudging": USUAL, "fudgin'": USUAL, "fudge's": USUAL, "for fudge's sake": USUAL,
+    MAY = {"fudge": USUAL, "fudges": USUAL, "fudged": USUAL, "fudging": USUAL, "fudgin'": USUAL, "fudge's": USUAL, "for fudge's sake": USUAL, "for fudge's sakes": USUAL,
            "Jiminy Fudging Cricket": USUAL, "freaking": USUAL, "freakin'": USUAL, "freaking A": USUAL, "no freaking kidding": USUAL, "heck": USUAL,
            "hecks": USUAL, "shoot": USUAL, "gosh": USUAL, "darnedest": USUAL, "darnin'": USUAL, "peed": USUAL, "pees": USUAL, "peein'": USUAL,
            "peeing": USUAL, "jerk": "the clean half of it alone", "jerks": "the clean half of it alone",

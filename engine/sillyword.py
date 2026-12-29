@@ -36,17 +36,27 @@ OPEN, CLOSE = "\ue000", "\ue001"        # private characters: no film's line has
 BEGIN, END = "\ue002", "\ue003"
 
 # Said as a phrase. At least one word of it must be a muted one.
+def _sakes(christ, god, fuck):
+    """PURE. "For ...'s sake" as it is written: with the 's or without, one sake or more."""
+    return {"for %s%s %s" % (w, s, sake): ("for %s %s" % (new, sake),) for w, new in (
+        ("christ", christ), ("jesus", christ), ("jesus christ", christ), ("god", god), ("fuck", fuck))
+        for s in ("'s", "") for sake in ("sake", "sakes")}
+
+
+def _loves(new):
+    return {"for the love of " + w: ("for the love of " + new,) for w in ("god", "christ", "jesus", "jesus christ")}
+
+
 PHRASES = {
     "jesus h christ": ("Jiminy Jumping Cricket",),
     "jesus fucking christ": ("Jiminy Fudging Cricket",),
     "jesus christ": lambda b, a: _christ(("Jiminy Cricket",))(b, a),
     "blow job": ("kiss",), "blow jobs": ("kisses",),
     "hand job": ("kiss",), "hand jobs": ("kisses",),
-    "for christ's sake": ("for pancakes' sake",),
-    "for god's sake": ("for goose's sake",),
-    "for fuck's sake": ("for fudge's sake",),
+    **_sakes("pancakes'", "goose's", "fudge's"), **_loves("pancakes"),
     "oh my god": ("oh my goose",),
-    "my god": ("my goose",),
+    "my god": lambda b, a: ("my Lord",) if _DOES.match(a) else ("my goose",),
+    "jesus christ's": lambda b, a: of_the_lord(b, a),
     "god damn it": ("dagnab it",),
     "goddamn it": ("dagnab it",),
     "god damn": ("googly",),
@@ -91,39 +101,90 @@ _OF_SOMEBODY = re.compile(r"\b(?:my|your|his|her|their|our|each other's|one anot
 _EATING = re.compile(r"\beat(?:ing|s|en)? (?:\w+ ){1,3}$", re.I)
 
 
-_GOD_DOES = re.compile(
-    r"\s+(?:himself|came|comes|come|got|gets|puts?|makes?|made|stopped|wants?|wanted|gave|gives|is|was"
-    r"|has|had|will|would|could|can|did|does|said|says|told|tells|spoke|speaks|sent|sees|saw|loves"
-    r"|loved|chose|created|took|takes|works|changed|put|let|lets|saved|touched|decided|meant"
-    r"|bless|be with|rest|forgive|forgives|have mercy|grant|watch over)\b", re.I)
-_OF_GOD = re.compile(
-    r"\b(?:act|acts|touch|hand|hands|house|word|words|man|men|will|child|children|son|lamb|grace|voice"
-    r"|power|presence|name|fear|wrath|eyes|sight|work|gift|kingdom|city|believe in|believed in|pray to"
-    r"|prayed to|talk to|talked to|speak to|faith in|trust in|find|found|serve|met|meet|praise)"
-    r"(?: of)? $", re.I)
-
-
-def in_earnest(before, after):
-    """PURE. Is a "God" between these spoken OF, as somebody who does things, and not sworn by?"""
-    return bool(_GOD_DOES.match(after) or _OF_GOD.search(before))
-
-
-# "Dear ..., please help my son."
+# A HOLY NAME IS A JOKE ONLY WHERE IT IS CALLED OUT (turned round on 2026-12-29: "... died for our sins" got the funny word).
+# Called out is: alone in its sentence or cut off by a mark, after "oh", "thank", "swear to" and the like, or in front of a
+# sentence that is not about him ("... what a mess"). Everywhere else somebody is spoken of, and that is "the Lord".
+_SWORN_BY = re.compile(
+    r"\b(?:sweet|holy|good|great|dear|thank|my|by|(?:swear|swore|swearing|honest|hand) to)\s$", re.I)
+_BEGINS = re.compile(r"(?:^|[.!?,;:\u2026\u2014\"\u201c\u201d\u266a]|--|(?:^|\s)-)\s*$")
+_CALLS = re.compile(r"(?:\b(?:oh+|o|ooh|ah+|aw+|yeah|nah|hey|wow|ugh|uh|um|jeez)|(?:^|[^\w\s]\s*)(?:no|yes|well|man|boy|okay|ok))\s$", re.I)
+_JOINS = re.compile(r"\b(?:and|but|so|then|because|'cause|cause)\s$", re.I)
+_CUT_OFF = re.compile(r"\s*(?:$|[.!?,;:\u2026\u2014\"\u201d\u266a]|--?(?:\s|$)|almighty\b(?!\s+\w))", re.I)
+_SWEARING = re.compile(r"\b(?:(?:fuck|fudg|flapp|frizzl|flipp|freak|frigg)in[g'\u2019]?|bloody|(?:god)?damn(?:ed)?|dagnab|googly|doggone"
+                       r"|darn|jesus)\s$", re.I)
+_WHO = r"(?:you|i|he|she|it|we|they|that|this|these|those|there|anyone|anybody)\b"
+# What somebody does. A question turned round ("... did you see that?") is not about him.
+_DOES = re.compile(
+    r"\s+(?:(?:almighty|only|never|always|also|really|still|sometimes|already|probably|just)\s+)?(?:(?:is|was|can|could|will|would|did|does|has|had)\b(?!\s+" + _WHO + r")"
+    r"|(?:is|was|did|does|would|could|has|wo|ca|ai)n['\u2019]?t\b(?!\s+" + _WHO + r")"
+    r"|don['\u2019]t (?:like|love|make|care|want|need|give|play|listen|exist|hear|see|work|know|forgive)\b"
+    r"|come(?! (?:on|here|back)\b)|keep (?:you|us|him|her|them|the|me)\b"
+    r"|(?:himself|alone|came|got|puts?|make|made|gave|sent|saw|knew|said|told|spoke|chose|took|meant|built|brought|left|kept"
+    r"|heard|rose|wept|wrote|taught|found|let|want|bless|be with|rest|save|strike|help|forbid|willing|protect|forgive|have mercy"
+    r"|grant|watch over|and|or|of|in|only knows|the (?:lord|king|redeemer|savio\w+|son|father|almighty))\b"
+    r"|(?!(?:this|his|its|yes|us|as|always|guys|boys|kids|girls|things|sometimes|perhaps|unless|plus|indeed|need|speed)\b)"
+    r"[a-z]+(?:[^s\W]s|ed)\b(?!['\u2019]))", re.I)
+# Behind these it is "Lord": "a ...", "no ...", "our almighty ...".
+_A_LORD = re.compile(r"\b(?:an?|the|no|one|any|every|another|your|our|his|her|their|my|whose|little|poor|almighty|living|loving|true|merciful"
+                     r"|vengeful|jealous|angry|cruel|heavenly|help me)\s$", re.I)
+_TOLD_HER = re.compile(r"\b(?:tell|tells|told|telling|ask|asked|remind|reminded|promise|promised|show|showed|taught) (?:her|his)\s$", re.I)
+# Spoken TO: "Thank you, ...", "Are you there, ...?", "Dear ..., please help my son."
+_SPOKEN_TO = re.compile(
+    r"\b(?:thank you|please|forgive (?:me|us|him|her|them)|help (?:me|us|him|her|them)|save (?:me|us|him|her|them)|hear (?:me|us)"
+    r"|bless (?:me|us|him|her|them|you)|are you (?:there|up there|listening)|love you|praise you|amen),?\s$", re.I)
+_ASKS_HIM = re.compile(r"\s*,\s*(?:please (?:let|help|make|don['\u2019]t|save|forgive|give|bless|watch)|are you (?:there|up there|listening)"
+                       r"|(?:if|can) you(?:['\u2019]re| are)? (?:there|listening|hear)|forgive (?:me|us)|hear (?:me|us|my|our))\b", re.I)
 _PRAYS = re.compile(r"\s*,\s*(?:please|help|thank|forgive|we|let|give|watch|bless|i|hear)\b", re.I)
 
 
-def prays(before, after):
-    """PURE. Is this "Dear God, ..." the start of a prayer?"""
-    return bool(re.search(r"\bdear $", before, re.I) and _PRAYS.match(after))
+def _called_out(before, after):
+    """PURE. Is a holy name between these called out, and nobody spoken of?"""
+    if _SWORN_BY.search(before):
+        return not (re.search(r"\bmy\s$", before, re.I) and _DOES.match(after))
+    begins = bool(_BEGINS.search(before) or _CALLS.search(before))
+    if _CUT_OFF.match(after):
+        return begins
+    return (begins or bool(_JOINS.search(before))) and not _DOES.match(after)
+
+
+def in_earnest(before, after):
+    """PURE. What stands for a holy name that is spoken of or spoken to between these, "" where it is called out. After
+    "baby" and after "Lord" the name itself would say it twice."""
+    before = before.replace("\n", " ")
+    while _SWEARING.search(before):
+        before = _SWEARING.sub("", before)
+    if re.search(r"\b(?:baby|infant|newborn)\s$", before, re.I):
+        return "boy"
+    if re.search(r"\blord\s$", before, re.I):
+        return "above"
+    if re.search(r"\blord,? (?:our|your|my|thy)\s$", before, re.I):
+        return "King"
+    if re.search(r"(?<!\bto )\bplease\s$", before, re.I) or _ASKS_HIM.match(after) and _BEGINS.search(before):
+        return "Lord"
+    if _CUT_OFF.match(after) and _SPOKEN_TO.search(before) or re.search(r"\bdear\s$", before, re.I) and _PRAYS.match(after):
+        return "Lord"
+    if _called_out(before, after):
+        return ""
+    return "Lord" if _A_LORD.search(before) and not _TOLD_HER.search(before) else "the Lord"
+
+
+def of_the_lord(before, after):
+    """PURE. The same for "...'s": nobody calls that out."""
+    return (("Lord's" if _A_LORD.search(before.replace("\n", " ")) else "the Lord's"),)
 
 
 def _god(sworn):
-    return lambda before, after: ("the Lord",) if in_earnest(before, after) \
-        else ("Lord",) if prays(before, after) else sworn
+    return lambda before, after: (in_earnest(before, after),) if in_earnest(before, after) else sworn
 
 
 def _christ(sworn):
-    return lambda before, after: ("the Lord",) if in_earnest(before, after) else sworn
+    def choose(before, after):
+        if re.search(r"\bname(?:['\u2019]s|\s+is|d)\s$", before, re.I) and _CUT_OFF.match(after):
+            return ("Jose",)                    # a man of that name
+        if re.match(r"\s+freaks?\b", after, re.I):
+            return ("Bible",)
+        return (in_earnest(before, after),) if in_earnest(before, after) else sworn
+    return choose
 
 
 # "I've got a big ...": the body's part again.
@@ -239,8 +300,9 @@ WORDS = {
     "goddamn": ("googly",), "goddamned": ("googly",),
     "goddamnit": ("dagnab it",), "goddammit": ("dagnab it",), "goddamit": ("dagnab it",),
     "goddam": ("googly",),
-    "god": _god(("golly",)), "god's": ("golly's",), "gods": ("great goslings",),
-    "jesus": _christ(("jinkies", "jeepers", "jiminy", "jellybeans")), "christ": ("crikey",),    # a list, decided 2026-12-29
+    "god": _god(("golly",)), "god's": of_the_lord, "gods": ("great goslings",),
+    "jesus": _christ(("jinkies", "jeepers", "jiminy", "jellybeans")), "christ": _christ(("crikey",)),
+    "jesus's": of_the_lord, "christ's": of_the_lord,        # "jesus": a list, decided 2026-12-29
     "damn": ("dagnab",), "damned": ("dagnabbed",), "damning": ("dagnabbing",),
     "damnedest": ("dagnabbedest",), "damndest": ("dagnabbedest",),
     "damnin": ("dagnabbin'",), "dammit": ("dagnab it",), "damnit": ("dagnab it",),
@@ -554,10 +616,10 @@ _ARTICLE = re.compile(r"\b(a)(n?)( )$", re.I)
 
 
 def _phrase(words):
-    """One phrase, any of its words muted, a hyphen as good as a space."""
+    """One phrase, any of its words muted, a hyphen as good as a space and a dot allowed behind an initial."""
     one = "%s?%%s%s?" % (OPEN, CLOSE)
     return re.compile(r"(?<![\w-])" + r"[ -]".join(
-        one % re.escape(w).replace("'", "['\u2019]") for w in words.split()) + r"(?![\w-])", re.I)
+        one % (re.escape(w) + (r"\.?" if len(w) == 1 and w != "a" else "")).replace("'", "['\u2019]") for w in words.split()) + r"(?![\w-])", re.I)
 
 
 class Table(object):
@@ -630,10 +692,11 @@ def _one_off(a, b):
 def too_close(was, new):
     """PURE. Does a clean word sound like the word it stands for: a rhyme, one sound away, much the same all through, or one
     that begins with it ("prickly")? By the spelling, so roughly. What both have (a phrase's other words) is not asked."""
-    for a in was.lower().split():
-        for b in new.lower().split():
+    olds, news = was.lower().split(), new.lower().split()
+    for a in olds:
+        for b in news:
             x, y = _sound(a), _sound(b)
-            if a == b or len(x) < 3 or len(y) < 3:
+            if a in news or b in olds or len(x) < 3 or len(y) < 3:
                 continue
             end = _rhyme(x)
             if len(end) > 1 and end not in _WEAK_END and y.endswith(end) or y.startswith(x) \
@@ -641,6 +704,10 @@ def too_close(was, new):
                     or any(_one_off(x, _sound(part)) for part in b.split("-") if len(_sound(part)) > 2):
                 return True
     return False
+
+
+# "In ...' name": the mark stands behind the muted word, or in it.
+_HIS = re.compile("(?<!['\u2018])(" + OPEN + "(?:Jesus|Christ|God))(?:" + CLOSE + "['\u2019]s?|['\u2019]" + CLOSE + ")(?=\\s+[a-z])", re.I)
 
 
 def seed(line):
@@ -692,6 +759,7 @@ def slots(text, uses=None, table=None, whole=False):
     # A run of muted words under one dash: each on its own.
     text = _MUTED.sub(lambda m: " ".join(OPEN + w + CLOSE for w in m.group(1).split())
                       or OPEN + CLOSE, text)
+    text = _HIS.sub(lambda m: m.group(1) + "'s" + CLOSE, text)
     at = 0
     while True:
         m = _PISSED_OFF.search(text, at)
