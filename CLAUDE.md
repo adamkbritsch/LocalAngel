@@ -378,6 +378,20 @@ every black screen sat 27 frames apart on the two and one could show the end of 
   scene is black for about 8 s where it was 7. Do not narrow it to make a black screen
   shorter: the pad alone (0.5 s) is less than half of what two machines disagreed by.
 
+**Where a black screen begins and ends** (`engine/edges.py`, decided 2026-12-29). It covers the whole slot of its
+start and of its end, and what was marked could still be seen right beside it: a scrap of the shot, or the four
+seconds of film between two slots of one fight. A written word is exact and is in neither rule.
+- **Less than 1.5 s of a shot is not shown beside a black screen** (`edges.scraps`): it begins at the cut where the
+  shot had just begun and ends at the cut where it is nearly over, once and to the nearest cut. In the scan, before
+  `dialogue.annotate` asks what is said in the scene. The range of VidAngel's slots stays beside it (`vidangel.marked`).
+- **Two black screens of scenes less than a slot apart are one** (`edges.joined`), at the level at which both are
+  black, so it comes after `plan.decide`. The hole is a moment of its own with no tag (`vidangel.between`) and not a
+  longer scene: the sound a scene is given would go into it too. In the hole the film is heard as it is
+  (`dialogue.remade` answers None); only where the sound is off on both sides is it off there.
+- MEASURED on both kept maps at G: Drive 20 black screens of scenes -> 15, 640 -> 667 s black; Pulp Fiction 55 -> 43,
+  2,170 -> 2,236 s. No scene's sound was decided otherwise for it. 3 and 10 whole shots under 1.5 s still stand
+  beside one: an edge that went on from cut to cut would eat its way through a fight that is cut fast.
+
 **A marked word that is not found costs its whole slot, so finding it is worth real work**
 (MEASURED 2026-12-28 on Pulp Fiction, the second film: 589 word tags, 537 found, and the 54
 slot-wide mutes that followed were 501 s of silence, 309 s of it over dialogue that was not

@@ -222,6 +222,8 @@ def remade(moment, rating=None):
     that level or below keeps its own (mild_violence)."""
     if not isinstance(moment, dict):
         return None
+    if moment.get("decision") == SOUND_ON and (moment.get("vidangel") or {}).get("between"):
+        return None                     # the hole between two black screens (edges.joined): heard as it is
     if moment.get("category") == "violence":
         ours = moment.get("label") in vidangel.NOT_VIOLENCE or mild_violence(moment, rating)
         return None if ours else "violent"

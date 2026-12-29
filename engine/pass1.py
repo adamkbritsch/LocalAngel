@@ -24,6 +24,7 @@ import batch
 import bodymask
 import cancel
 import dialogue
+import edges
 import calibration
 import cast
 import concepts
@@ -1178,6 +1179,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     # cards are shaped, so every card opens with the treatment its lines call for and the plan
     # below only has to say filter or keep.
     film_rating = (sm.get("vidangel") or {}).get("rating")
+    # First where each of them begins and ends, because what is said in it hangs on that (edges.py).
+    moved, holes = edges.scraps(raws, sm.get("shots"), rate), []
     dstats = dialogue.annotate(raws, rate, cues, language["words"], rating=film_rating)
     report["dialogue"] = dict(dstats, rating=film_rating)
     if dstats["blackout"] or dstats["blackout+mute"]:
@@ -1207,6 +1210,9 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         sm["plan_custom"] = plan_mod.custom(join["tags"], plan_n, lx, tier)
         report["plan"] = pstats
         plan_line = plan_mod.describe(pstats)
+        # Two black screens less than a slot apart are one, at the level at which both are black.
+        holes = edges.joined(built, rate)
+        built = sm["moments"] = sorted(segmap.assign_ids(built + holes), key=lambda x: x["start_frame"])
         # THE READ FOR INNUENDO (user-dictated 2026-10-06) IS A REVIEW STEP, and this film has
         # none (user-dictated 2026-12-27: decide first, then process to the final file). What
         # stands in for it is VidAngel's own "Sexual Reference" tags, which a person placed.
@@ -1226,6 +1232,9 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                      "not confirmed for this file, so the film stops for review")
         sm["plan_result"] = {"unused": plan_line}
         _say("plan: %s" % plan_line)
+    report["edges"] = {"moved": moved, "holes": [[c["start_frame"], c["end_frame"]] for c in holes], "line": edges.line(moved, holes, rate)}
+    if report["edges"]["line"]:
+        _say("black screens: %s" % report["edges"]["line"])
     report["stages"]["assets"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1), "moments": len(built)}
 
     map_dir = os.path.join(out_dir, "maps")
