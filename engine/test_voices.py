@@ -640,6 +640,30 @@ class EnsureTests(unittest.TestCase):
         self.assertEqual(self.ensure()[1]["spoken"], 2)
         self.assertEqual(self.began[-1], ["Good evening."])
 
+    def test_the_prints_of_the_film_wait_for_the_next_worker_and_leave_with_the_last(self):
+        real, had = self.work.side_effect, []
+
+        def stopped(spec_path, out, **k):
+            real(spec_path, out, **k)
+            with open(spec_path) as f:
+                had.append(json.load(f)["prints"])
+            if len(had) == 1:
+                with open(had[0], "wb") as f:
+                    f.write(b"prints")
+                return False, cancel.REASON
+            had.append(os.path.exists(had[0]))
+            return True, out
+        self.work.side_effect = stopped
+        self.assertEqual(self.ensure()[1]["why"], cancel.REASON)
+        self.assertTrue(os.path.exists(had[0]))
+        with open(os.path.join(os.path.dirname(had[0]), "said.json"), "r+") as f:
+            doc = json.load(f)
+            f.seek(0), f.truncate()
+            json.dump(dict(doc, lines=doc["lines"][:1]), f)
+        self.assertEqual(self.ensure()[1]["spoken"], 2)
+        self.assertEqual((had[1], had[2]), (had[0], True))
+        self.assertFalse(os.path.exists(had[0]))
+
     def test_a_worker_that_dies_costs_the_lines_it_had_not_made(self):
         """2026-12-29: 59 good lines of 66 were thrown away with the one it died on. The lines that
         are missing are asked for again by the next render, and those alone."""

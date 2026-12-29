@@ -637,7 +637,8 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
     kept = kept if isinstance(kept, dict) else {}
     if kept.get("key") == key and _samples(sound) == kept.get("samples"):
         return ready(kept, True)
-    film, spec_path, said, who = (os.path.join(work, n) for n in (FILM_NAME, "spec.json", "said.json", WHO_NAME))
+    film, spec_path, said, who, prints = (os.path.join(work, n) for n in (
+        FILM_NAME, "spec.json", "said.json", WHO_NAME, "prints.npz"))
     try:
         os.makedirs(work, exist_ok=True)
         if (_load(said) or {}).get("key") != key:            # else a run of this very question stopped
@@ -664,7 +665,7 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
                                   separator=soundfill.MODEL_DIR if soundfill.model_ready()[0] else None,
                                   whisper=versions.WHISPER_CLI,
                                   whisper_model=models.model_path("whisper-large-v3-turbo"),
-                                  sound=sound, work=work, **({"listen_to": who} if asked.get("listen") else {})))
+                                  sound=sound, work=work, prints=prints, **({"listen_to": who} if asked.get("listen") else {})))
             why = _ask(spec_path, said, abort, on_progress)
             if why and (why == cancel.REASON or not (_load(said) or {}).get("lines")):
                 return None, dict(info, why=why)
@@ -686,7 +687,7 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
                 r["sha256"] = _fingerprint(sound, r["offset"], r["hi"] - r["lo"])
                 r["times"] = times.get(r["sha256"])
         when_said(doc["lines"], sound, os.path.join(work, "times"), abort)
-        _drop(said)
+        _drop(said, prints)
         return ready(doc, False)
     except (subprocess.SubprocessError, OSError, KeyError, TypeError, ValueError) as e:
         return None, dict(info, why="the voices could not be made: %s" % e)

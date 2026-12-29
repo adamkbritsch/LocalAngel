@@ -1229,6 +1229,12 @@ is black. And what is said there stays with the story: that comes second, right 
 - **Never a gate, and one line costs only itself**: no model, no card or a dead worker leaves the
   captions. A line that breaks the model is that line's caption (`_try`). A worker that died has
   made what it had answered, and the next render asks for the rest alone.
+- **An AI session costs the line it was on** (2026-12-29). The worker saves after every round of a line, and of at
+  most `AT_ONCE` takes of the sentences: what is settled, and of the rest the round that is next and the best
+  take so far (`"open"` in said.json). Until then eight lines were saved together, after all their rounds,
+  and sessions a minute apart stopped a film's voices for good. The prints of the film's lines (42 s on a long
+  one) are kept beside it (`prints.npz`) until the step ends. Broken off after every round, the sound is byte
+  for byte what one run makes: a change to the rounds has to keep that (`test_run_voice`, `test_run_words`).
 - **What was made is kept** (docs/NEW-AUDIO.md): `voice/<level>/voices.f32` is the dry voice and
   `voices.json` says for each line who, when (samples and frames), from which sample and with which
   seed. A take that passed is used again sample for sample unless its words, its place, the model or
@@ -1284,6 +1290,7 @@ swear word was: no mute is to be left empty, whether the picture shows or not.
     model gets any of it (`test_run_voice` looks through all they are given). Not sure: nobody speaks.
     MEASURED on Pulp Fiction: of 59 lines 5 had half a second to be known by and 41 have with it; the print is
     sure of 14 (2 without), every one the right person. Most of the rest are shouted, unlike their speaker.
+    13 of the 14 are said, the words heard right; for the last there is no time.
 - **"Fill muted words" switched off** is plain silence in every mute: no clean word, no line of a long one
   (`pass2.mutes_are_said`). The lines behind a silent black screen are said all the same.
 - **Each row also keeps** `times` (of its words, wordplace.py), `shots`, `sha256` and `who` (a voice's number,

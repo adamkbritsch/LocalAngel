@@ -1,5 +1,6 @@
 """The voice worker (run_voice.py) with stand-ins for its models: a "voice" here is a tone, and a
 line said in it is that tone with the line's words written beside it."""
+import contextlib
 import json
 import os
 import shutil
@@ -142,6 +143,10 @@ LETTERS = "abcdefghijklmnopqrstuvwxyz"
 GOOD, NIGHT = "Good evening to you.", "And a good night."
 
 
+class Stopped(BaseException):
+    """An AI session took the worker's card: it is gone at once, and nothing in it hears of that."""
+
+
 class Kit(object):
     """The models, made up. Every sentence is a pitch of its own, low for Ann and high for Bob, so
     what is "heard" in a sound and whose "voice" it is are read off the sound and nothing else."""
@@ -149,8 +154,9 @@ class Kit(object):
     def __init__(self, texts):
         self.pitch = dict((t, f) for f, t in texts.items())
         self.texts = texts
-        self.asked, self.samples = [], []
+        self.asked, self.samples, self.printed = [], [], []
         self.garbled, self.strained, self.other = {}, set(), {}
+        self.late, self.lasts = {}, None                    # the round a line first comes out in; `says` until a stop
 
     @staticmethod
     def pitch_of(x, rate):
@@ -159,6 +165,7 @@ class Kit(object):
         return int(round(float(np.abs(np.fft.rfft(x, 4 * rate)).argmax()) / 4.0))
 
     def prints(self, sounds):
+        self.printed.append(len(sounds))
         f = [self.pitch_of(x, 16000) for x in sounds]
         return [None if k is None else np.eye(4)[int(k > 280)] for k in f]
 
@@ -177,11 +184,16 @@ class Kit(object):
         return x
 
     def say(self, sample, sample_text, text, seconds, seeds):
+        if self.lasts is not None:
+            if not self.lasts:
+                raise Stopped()
+            self.lasts -= 1
         self.asked.append(("ann" if self.pitch_of(sample, FILM) < 280 else "bob", text, seconds,
                            tuple(seeds)))
         self.samples.append((sample.copy(), sample_text))
         n = int(seconds * FILM)
-        x = .2 * np.sin(2 * np.pi * self.other.get(text, self.pitch[text]) * np.arange(n) / FILM)
+        pitch = self.other.get(text, self.pitch[text]) if seeds[0] >= 1000 * self.late.get(text, 0) else 200
+        x = .2 * np.sin(2 * np.pi * pitch * np.arange(n) / FILM)
         x[:n // 10] = x[-(n // 10):] = 0
         return np.stack([x] * len(seeds)).astype(np.float32)
 
@@ -444,6 +456,88 @@ class RunTests(unittest.TestCase):
         self.assertEqual(again, whole)
         with open(self.spec["sound"], "rb") as f:
             self.assertEqual(f.read(), sound)
+
+    def stopped_and_asked_again(self, says=1):
+        """The answer of as many workers as it takes, each stopped after `says` lines were said once, and
+        what all of them were asked."""
+        asked, kit = [], self.kit
+        for _ in range(20):
+            self.kit = Kit(self.texts)
+            self.kit.garbled, self.kit.late, self.kit.lasts = kit.garbled, kit.late, says
+            try:
+                got = self.run_it()
+            except Stopped:
+                got = None
+            asked += self.kit.asked
+            if got:
+                return got, asked
+        self.fail("it never got to its end")
+
+    def test_a_worker_stopped_after_every_round_makes_the_same_and_nothing_twice(self):
+        """An AI session took a whole batch of eight lines with it, and sessions a minute apart stopped the
+        voices of a film for good (2026-12-29)."""
+        for garbled in ({}, {NIGHT: "And a good fight."}):
+            self.kit = Kit(self.texts)
+            self.kit.late, self.kit.garbled = {GOOD: 2, NIGHT: 1}, garbled
+            whole, once = self.run_it(), self.kit.asked
+            with open(self.spec["sound"], "rb") as f:
+                sound = f.read()
+            os.remove(self.spec["out"])
+            got, asked = self.stopped_and_asked_again()
+            self.assertEqual((got, asked), (whole, once))
+            with open(self.spec["sound"], "rb") as f:
+                self.assertEqual(f.read(), sound)
+            with open(self.spec["out"]) as f:
+                self.assertEqual(json.load(f), whole)       # nothing of what was open is left in it
+            os.remove(self.spec["out"])
+
+    def test_each_line_is_on_the_disk_before_the_next_is_begun(self):
+        said, real = [], self.kit.say
+
+        def say(*a):
+            with contextlib.suppress(OSError):
+                with open(self.spec["out"]) as f:
+                    said.append([l["id"] for l in json.load(f)["lines"]])
+            return real(*a)
+        self.kit.say = say
+        self.run_it()
+        self.assertEqual(said[-1], ["v0001"])
+
+    def test_the_prints_of_the_film_are_made_once(self):
+        """42 s for the 1,888 lines of a long film, again for every worker."""
+        self.spec["prints"] = os.path.join(self.d, "prints.npz")
+        whole = self.run_it()
+        of, once = len(self.spec["talk"]), list(self.kit.printed)
+        self.assertEqual(once[0], of)
+
+        def again(**more):
+            os.remove(self.spec["out"])
+            self.spec.update(more)
+            self.kit = Kit(self.texts)
+            return self.run_it(), sum(self.kit.printed) - sum(once[1:])
+        self.assertEqual(again(), (whole, 0))
+        self.assertEqual(again(key="another")[1], of)
+        with open(self.spec["prints"], "wb") as f:
+            f.write(b"PK not one")
+        self.assertEqual(again()[1], of)
+        with mock.patch.object(rv, "PRINTS_AT_ONCE", 10):   # stopped in the middle of them
+            os.remove(self.spec["prints"])
+            os.remove(self.spec["out"])
+            self.kit = Kit(self.texts)
+            real, calls = self.kit.prints, []
+
+            def prints(sounds):
+                if len(calls) == 2:
+                    raise Stopped()
+                calls.append(len(sounds))
+                return real(sounds)
+            self.kit.prints = prints
+            with self.assertRaises(Stopped):
+                self.run_it()
+            self.kit = Kit(self.texts)
+            got = self.run_it()
+        self.assertEqual((calls, self.kit.printed[0]), ([10, 10], of - 20))
+        self.assertEqual(got["lines"], whole["lines"])
 
     def test_an_answer_to_another_question_is_not_gone_on_from(self):
         whole = self.run_it()

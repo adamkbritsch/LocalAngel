@@ -23,9 +23,14 @@ def tone(word, seconds, rate=FILM, loud=.1):
     return (loud * np.sin(2 * np.pi * PITCH[word] * t)).astype(np.float32)
 
 
+class Stopped(BaseException):
+    """An AI session took the worker's card."""
+
+
 class Kit(object):
     def __init__(self):
         self.filled, self.instead, self.heard_calls, self.listened = [], {}, 0, []
+        self.lasts = None                                   # sentences said until a stop
 
     def prints(self, sounds):
         return [None if not len(x) or np.abs(x).max() < 1e-4 else np.eye(4)[0] for x in sounds]
@@ -55,6 +60,9 @@ class Kit(object):
         return [" ".join(self.words_in(np.asarray(x), 16000)) for x in sounds]
 
     def fill(self, x, gaps, text, seeds):
+        if self.lasts is not None:
+            if self.lasts < len(self.filled) + 1:
+                raise Stopped()
         self.filled.append((x.copy(), list(gaps), text, tuple(seeds)))
         have, groups, on = self.words_in(x, FILM), [[]], False
         for w in rv.spelling.words(text):
@@ -312,22 +320,48 @@ class WordsTests(unittest.TestCase):
         self.assertEqual(got["info"]["beside"], ["put out the", "cigarette im eating"])
         self.assertTrue(got["info"]["tried"])
 
-    def test_a_batch_that_breaks_starts_anew(self):
-        """Live-caught 2026-12-29: a word that was good in the broken batch and not after it."""
+    def test_a_round_that_breaks_leaves_nothing_and_costs_no_other(self):
+        """Live-caught 2026-12-29: a word that was refused after a break still had the notes of its good take."""
         self.asked.append(dict(self.asked[0], id="w0002", gaps=[self.gap("w0002a", 11.5, 12.0, "flipping")]))
-        real, asked = self.kit.hear, []
+        self.kit.prints = lambda sounds: [np.eye(4)[int(len(x) < 16000)] for x in sounds]    # like nobody: more rounds
+        whole, real, asked = self.run_it(), self.kit.hear, []
+        for worse in (False, True):                                 # after it, all as before, or nothing good again
+            os.remove(self.spec["out"])
+            del asked[:]
+
+            def hear(sounds):
+                asked.append(1)
+                if len(asked) == 3:                                 # after a first round that was good
+                    raise RuntimeError("no")
+                if len(asked) > 3 and worse:
+                    self.kit.instead = {"flipping": "fucking"}
+                return real(sounds)
+            self.kit.hear = hear
+            got = self.run_it()
+            self.assertGreater(len(asked), 4)
+            self.assertEqual([(g["ok"], g["info"]["heard"], g["info"]["round"]) for g in got], [(True, "flipping", 0)] * 2)
+            if not worse:
+                self.assertEqual(got, whole)
+
+    def test_the_last_round_is_made_again_when_it_breaks(self):
+        """It says the word alone. What it had begun to do was taken for done, and the word was never said."""
+        self.say(20.0, "put out the fucking cigarette im eating")
+        self.never = [[11.0, 12.5], [21.0, 22.5]]
+        self.asked = [{"id": n, "a": a - .2, "b": a + 3.8, "line": LINE, "gaps": [self.gap(n + "a", a + 1, a + 2.5, "flipping")]}
+                      for n, a in (("w0001", 10.0), ("w0002", 20.0))]
+        self.kit.instead["the"] = "for"
+        whole, real, broken = self.run_it(), self.kit.hear, []
+        self.assertEqual([(g["ok"], g["info"]["round"]) for g in whole], [(True, 3)] * 2)
+        os.remove(self.spec["out"])
+        del self.kit.filled[:]
 
         def hear(sounds):
-            asked.append(1)
-            if len(asked) == 3:                                     # after a first round that was good
+            if not broken and self.kit.filled and self.kit.filled[-1][3][0] >= 3000:
+                broken.append(1)
                 raise RuntimeError("no")
-            if len(asked) > 3:
-                self.kit.instead = {"flipping": "fucking"}
             return real(sounds)
         self.kit.hear = hear
-        self.kit.prints = lambda sounds: [np.eye(4)[int(len(x) < 16000)] for x in sounds]    # like nobody: more rounds
-        got = self.run_it()
-        self.assertEqual([g["why"] for g in got], ["other words are heard in it"] * 2)
+        self.assertEqual((self.run_it(), broken), (whole, [1]))
 
     def test_who_says_it_is_told_where_it_is_sure(self):
         """One id for the whole film (docs/NEW-AUDIO.md)."""
@@ -503,6 +537,64 @@ class WordsTests(unittest.TestCase):
         self.assertEqual([g["id"] for g in got], ["w0001a", "w0002a"])
         self.assertEqual(len(self.kit.filled), 1)
         np.testing.assert_array_equal(np.fromfile(self.spec["sound"], "<f4"), first)
+
+    def test_a_worker_stopped_after_every_round_makes_the_same_and_nothing_twice(self):
+        """Also what a sentence has already: its best take so far, and how short its words have become."""
+        self.say(20.0, "we pay for this fucking piece of fucking now")
+        self.say(30.0, "put out the fucking cigarette im eating")
+        self.say(5.0, "put out the fucking im eating")
+        self.never += [[22.0, 22.5], [23.5, 24.0], [31.0, 32.5], [6.5, 7.0]]
+        self.asked += [{"id": "w0002", "a": 19.8, "b": 24.8, "line": "We pay for this fudging piece of shrimp now",
+                        "gaps": [self.gap("w0002a", 22.0, 22.5, "fudging"), self.gap("w0002b", 23.5, 24.0, "shrimp")]},
+                       {"id": "w0003", "a": 29.8, "b": 33.8, "line": LINE, "gaps": [self.gap("w0003a", 31.0, 32.5, "flipping")]},
+                       # The word alone is all there is time for, and does not come out: no round is left for it.
+                       {"id": "w0004", "a": 4.8, "b": 8.3, "line": "Put out the cigarette shrimp, I'm eating.",
+                        "gaps": [self.gap("w0004a", 6.5, 7.0, "shrimp")]}]
+        self.kit.instead.update({("fudging", 0): "fucking", "shrimp": "fucking", "the": "for", ("cigarette", 0): "now"})
+        instead = self.kit.instead
+        whole = self.run_it()
+        once = [(text, seeds) for _x, _g, text, seeds in self.kit.filled]
+        self.assertEqual([g["ok"] for g in whole], [True, True, False, True, False])
+        self.assertGreater(len(once), 6)
+        with open(self.spec["sound"], "rb") as f:
+            sound = f.read()
+        os.remove(self.spec["out"])
+        asked, got = [], None
+        with mock.patch.object(rv, "AT_ONCE", 3):           # three takes at most between two saves
+            for _ in range(30):
+                self.kit = Kit()
+                self.kit.instead, self.kit.lasts = instead, 3
+                try:
+                    got = self.run_it()
+                except Stopped:
+                    pass
+                asked += [(text, seeds) for _x, _g, text, seeds in self.kit.filled]
+                if got:
+                    break
+        self.assertEqual(got, whole)
+        self.assertEqual(sorted(set(asked)), sorted(set(once)))
+        self.assertLessEqual(len(asked), len(once) + 2 * 3)
+        with open(self.spec["sound"], "rb") as f:
+            self.assertEqual(f.read(), sound)
+        with open(self.spec["out"]) as f:
+            self.assertNotIn("open", json.load(f))
+
+    def test_a_sentence_that_breaks_the_model_late_keeps_the_word_it_had(self):
+        self.say(20.0, "we pay for this fucking piece of fucking now")
+        self.never += [[22.0, 22.5], [23.5, 24.0]]
+        self.asked = [{"id": "w0002", "a": 19.8, "b": 24.8, "line": "We pay for this fudging piece of shrimp now",
+                       "gaps": [self.gap("w0002a", 22.0, 22.5, "fudging"), self.gap("w0002b", 23.5, 24.0, "shrimp")]}]
+        self.kit.instead["shrimp"] = "fucking"
+        real = self.kit.fill
+
+        def breaks(x, gaps, text, seeds):
+            if seeds[0] >= 1000:
+                raise ValueError("no")
+            return real(x, gaps, text, seeds)
+        self.kit.fill = breaks
+        one, two = self.run_it()
+        self.assertEqual((one["ok"], two["ok"]), (True, False))
+        self.assertIn("could not be made", two["why"])
 
     def test_progress_counts_every_mute(self):
         said = []
