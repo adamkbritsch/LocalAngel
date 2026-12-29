@@ -1080,6 +1080,21 @@ the old list let through: "Motherfuck!", "Negro" (VidAngel marks it with leaf 97
 out on purpose: "tit" (a bird, "tit for tat") and "wop" ("doo-wop" reads as it). A word added there
 needs its clean word in `sillyword.py` and in `plainword.py`: `test_plainword.py` asks for
 every one in both.
+**No list has every word built on one**, so six roots that no ordinary English word has inside it
+match anywhere ("dumbfuck", "shitstorm"; `lexicon._ROOTS`, held against the Mac's dictionary by
+`test_lexicon.py`). Such a form gets its clean word from the root (`sillyword.Table.roots`). Found the same
+day: "dickless" (Pulp Fiction) and "half-assed" (Drive) were on no list, so VidAngel's tag on each
+silenced its whole slot, 7.5 and 8 s for one word.
+**A VidAngel tag that names no word still names its family** ("Racial & Bigoted Slurs", "Sexual
+Reference": 33 of Pulp Fiction's 589), and only a word of that family answers for it
+(`slotfit.FAMILIES`): "damned" once stood in for a slur nobody had found, and "retard" for "oral
+pleasure", which stayed audible. In such a tag's slot, and nowhere else, `slotfit.ONLY_WHERE_MARKED`
+says which innocent words are the marked one ("slope", "spook", "penis", "jerk off"); "Jew" is left
+out on purpose, a plain word the slur may stand beside. One word answers for one tag, every further
+one in the slot is muted too, and **a slot with one tag left unfound stays silent whole**
+(`vidalign.named`). An unnamed tag over a stretch (0:26:52, twelve seconds of talk) is never found by
+a word in it. Pulp Fiction: 52 whole stretches became 46. A caption hides one or more of a muted
+word: whisper wrote "slope's" where the subtitle says "slopes" (`spoken.hush`).
 
 **What is read as a prayer is HEARD in the film** (`lexicon.reverent_use`): "God bless you" keeps its
 God, unless VidAngel has a tag on it. The rule was a word like "hand", "love" or "will" within two

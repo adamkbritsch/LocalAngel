@@ -677,19 +677,67 @@ def unheard_rows(join, lx, tier):
                   if not r["events"] and _would_mute(r["kinds"], lx, tier)]
 
 
-def rehear(rows, unheard, lx, hear, known=None, on_progress=None, abort=None, limit=REHEAR_MAX):
+def named(rows, unheard, words):
+    """PURE. {row index: [word dicts]} for the unnamed tags whose word stands in the transcript and
+    on no list (slotfit.ONLY_WHERE_MARKED: "slopes", "jerk off"), in rehear()'s shape. One word a
+    tag, in the order they are said, never one answering for two; a slot with more of them than
+    tags mutes every one (the extra ones ride with the last tag). A tag left over stays unfound,
+    and an unfound tag keeps its whole slot."""
+    by_slot = {}
+    for i in unheard or []:
+        if rows[i]["kinds"] is None and rows[i].get("family") and not rows[i].get("stretch"):
+            by_slot.setdefault(rows[i]["window"], []).append(i)
+    said = [w for w in words or [] if isinstance(w, dict)]
+    out = {}
+    for (lo, hi), idxs in sorted(by_slot.items()):
+        near = [w for w in said if lo * 100.0 - 300 <= float(w["start_cs"]) <= hi * 100.0 + 300]
+        texts, used, last = [w.get("text") for w in near], set(), None
+
+        def free(family):
+            for a, b in slotfit.marked_phrases(texts, family):
+                w = _spoken(near[a], near[b])
+                if w is not None and a not in used and lo * 100.0 <= float(w["start_cs"]) <= hi * 100.0:
+                    used.add(a)
+                    yield dict(w, category=family[0], severity=_kind_shape((), None)[1], base=None)
+        # The tag whose family is the narrowest chooses first: the other may take what is left.
+        for i in sorted(idxs, key=lambda i: (len(rows[i]["family"]), i)):
+            w = next(free(rows[i]["family"]), None)
+            if w is not None:
+                out[i], last = [w], i
+        for i in idxs:
+            if last is not None:
+                out[last] += list(free(rows[i]["family"]))
+    return out
+
+
+def _spoken(first, last):
+    """PURE. One word dict for the words from `first` to `last`, or None when its timing is no
+    word's (the start of one that long would be cut off, asr.mute_span_cs)."""
+    if first is not last:
+        first = dict(first, text="%s %s" % (first.get("text"), last.get("text")),
+                     end_cs=last["end_cs"], mark_cs=last.get("mark_cs"))
+        first.pop("placed", None)
+    long = float(first["end_cs"]) - float(first["start_cs"]) > REHEAR_WORD_MAX_CS
+    return None if long else first
+
+
+def rehear(rows, unheard, lx, hear, known=None, on_progress=None, abort=None, limit=REHEAR_MAX,
+           words=None):
     """Hear each unheard slot again, with REHEAR_CONTEXT_CS either side of it.
     `hear(lo_cs, hi_cs, n)` -> [word dicts] or None (the test seam for asr.transcribe_window). A
     word of the tag's own kind, with a word's timing, that STARTS IN THE SLOT and is not a word
     already known at that instant, PINS the tag: the context is there to be understood, not to be
     searched. One hearing per distinct slot, shared by every tag in it. Returns {row index: word
-    dict}; rows that still found nothing are simply absent."""
+    dict, or a list of them}; rows that still found nothing are simply absent. What the film's
+    `words` already answer (named) is not listened for."""
+    out = named(rows, unheard, words)
     by_win = {}
     for i in unheard:
-        by_win.setdefault(rows[i]["window"], []).append(i)
+        if i not in out:
+            by_win.setdefault(rows[i]["window"], []).append(i)
     items = sorted(by_win.items())[:limit]
-    known = sorted(float(e["start"]) for e in (known or []))
-    out = {}
+    known = sorted([float(e["start"]) for e in (known or [])]
+                   + [float(w["start_cs"]) / 100.0 for ws in out.values() for w in ws])
     for n, ((lo, hi), idxs) in enumerate(items):
         if abort is not None and abort.is_set():
             break
@@ -702,7 +750,10 @@ def rehear(rows, unheard, lx, hear, known=None, on_progress=None, abort=None, li
             on_progress(n + 1, len(items))
         used = set()
         for i in idxs:
-            kinds = rows[i]["kinds"]
+            family = rows[i].get("family")
+            marked = {a for a, b in slotfit.marked_phrases(
+                [w.get("text") if isinstance(w, dict) else None for w in got or []], family)
+                if a == b}
             for k, w in enumerate(got or []):
                 if k in used or not isinstance(w, dict):
                     continue
@@ -711,7 +762,9 @@ def rehear(rows, unheard, lx, hear, known=None, on_progress=None, abort=None, li
                     a, b = float(w["start_cs"]), float(w["end_cs"])
                 except (KeyError, TypeError, ValueError):
                     continue
-                if not hit or (kinds is not None and hit[2] not in kinds):
+                if not hit and k in marked:
+                    hit = (family[0], _kind_shape((), lx)[1], None)
+                if not hit or not slotfit.answers(rows[i], {"base": hit[2], "category": hit[0]}):
                     continue
                 if b - a > REHEAR_WORD_MAX_CS or a < lo_cs or a > hi_cs:
                     continue
@@ -785,15 +838,17 @@ def join_language(join, moments, rate, lx, tier, rows=None, unheard=None, rehear
     slots = {}
     for i in unheard or []:
         r = rows[i]
-        w = (reheard or {}).get(i)
-        if w is not None:
-            made = moments_mod.language_moments([(None, w, w["category"], w["severity"])], rate, [])
-            if made:
-                m = made[0]
+        ws = (reheard or {}).get(i)
+        if ws is not None:
+            made = moments_mod.language_moments(
+                [(None, w, w["category"], w["severity"])
+                 for w in (ws if isinstance(ws, list) else [ws])], rate, [])
+            for m in made:
                 m["sources"] = ["asr", "vidangel"]
                 m["vidangel"] = {"tags": [r["tag_id"]], "confirmed": True, "reheard": True}
-                m["note"] = "heard again inside the slot VidAngel marks"
+                m["note"] = "heard inside the slot VidAngel marks"
                 out.append(m)
+            if made:
                 stats["reheard"] += 1
                 continue
         slots.setdefault(r["window"], []).append(r)

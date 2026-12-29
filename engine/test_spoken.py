@@ -104,6 +104,14 @@ class HushTests(unittest.TestCase):
         self.assertFalse(hidden("water"))
         self.assertEqual(unplaced, 0.0)
 
+    def test_one_or_more_of_it_is_the_same_word(self):
+        """Pulp Fiction 1:07:30: whisper wrote "slope's", the subtitles say "slopes", no list has
+        either (VidAngel marks it), and the caption printed it."""
+        for heard, read in (("slope's", "slopes"), ("mongoloids", "Mongoloid!"), ("fairy", "fairies")):
+            hidden = spoken.hush([mute(10.5, 11, heard)], RATE, LX)(1000, 1300)[0]
+            self.assertTrue(hidden(read), read)
+        self.assertFalse(spoken.hush([mute(10.5, 11, "ass")], RATE, None)(1000, 1300)[0]("as"))
+
     def test_a_mute_elsewhere_in_the_film_hides_nothing_here(self):
         over = spoken.hush([mute(60, 61, "frak")], RATE, LX)
         self.assertFalse(over(1000, 1300)[0]("frak"))

@@ -720,6 +720,120 @@ class LanguageJoinTests(unittest.TestCase):
         boom = lambda *a: (_ for _ in ()).throw(OSError("whisper"))
         self.assertEqual(vidalign.rehear(rows, unheard, LX, boom), {})
 
+    # ---- tags that name a family and no word (Pulp Fiction, 2026-12-28) ----------------------------
+
+    SLUR, SEXUAL = "Racial & Bigoted Slurs", "Sexual Reference"
+
+    def _slot(self, said, *roots, leaf=101, long=0):
+        """(rows, unheard, words, the slot's start) of the film with one more slot in it, where
+        `said` is spoken ("a word", seconds into the slot) and one unnamed tag per root sits."""
+        at = 3000.0
+        while any(at - 20 < e["start"] < at + 36 for e in self.ev):
+            at += 6
+        off = 9.4                       # the film's clock against VidAngel's, as setUp has it
+        words = [{"text": t, "start_cs": (at + off + s) * 100, "end_cs": (at + off + s) * 100 + 30,
+                  "mark_cs": (at + off + s) * 100 + 25, "prob": 0.9} for t, s in said]
+        tags = self.tags + [_tag(at, at + long, leaf_id=leaf, tag_id=9000 + i, root=r)
+                            for i, r in enumerate(roots)]
+        heard = sorted(self.ev + vidalign.slotfit.word_events(words, LX), key=lambda e: e["start"])
+        j, _s = _join(tags, heard)
+        rows, unheard = vidalign.unheard_rows(j, LX, "PG")
+        return j, rows, unheard, words
+
+    def _marked(self, said, *roots, **kw):
+        j, rows, unheard, words = self._slot(said, *roots, **kw)
+        found = vidalign.named(rows, unheard, words)
+        new, st = vidalign.join_language(j, [], RATE, LX, "PG", rows, unheard, found)
+        return new, st
+
+    def test_a_listed_word_does_not_answer_for_a_tag_of_another_family(self):
+        """1:07:30: VidAngel marks a slur, and "damned" stood in the same slot. 1:20:28: it marks a
+        sexual reference, and "retard" was taken for it, so the phrase stayed audible."""
+        for said, root in (("damned", self.SLUR), ("retard", self.SEXUAL)):
+            _j, rows, unheard, _w = self._slot([(said, 2.0)], root)
+            self.assertEqual([rows[i]["tag_id"] for i in unheard], [9000], said)
+        _j, rows, unheard, _w = self._slot([("retard", 2.0)], self.SLUR)
+        self.assertEqual(unheard, [])
+
+    def test_a_word_that_is_a_slur_only_where_vidangel_marks_one(self):
+        """"He'd be damned if any slopes" — and a ski slope is a ski slope."""
+        new, st = self._marked([("damned", 1.0), ("slope's", 2.5)], self.SLUR)
+        (c,) = new
+        self.assertEqual((c["text"], st["unheard"], st["reheard"]), ("slope's", 0, 1))
+        self.assertEqual(c["vidangel"]["tags"], [9000])
+        self.assertFalse(c["vidangel"].get("slot"))
+        self.assertLess(c["end_frame"] - c["start_frame"], 30)
+        self.assertIsNone(LX.match("slope"))
+        for root in (self.SEXUAL, "Profanity", ""):         # not that kind of tag: the whole slot
+            (c,) = self._marked([("slopes", 2.5)], root)[0]
+            self.assertTrue(c["vidangel"].get("slot"), root)
+
+    def test_every_marked_word_must_be_found_or_the_whole_slot_stays(self):
+        """Two tags on that line: "slopes", and the words after it, which no list has."""
+        new, st = self._marked([("slopes", 2.5)], self.SLUR, self.SLUR)
+        self.assertEqual(st["unheard"], 1)
+        slot = [c for c in new if c["vidangel"].get("slot")]
+        self.assertEqual(len(slot), 1)
+        self.assertGreaterEqual((slot[0]["end_frame"] - slot[0]["start_frame"]) / 23.976, 6.0)
+
+    def test_one_word_never_answers_for_two_marks(self):
+        """0:26:52: a "Childish Language" and a "Sexual Reference" mark, and one word heard."""
+        new, st = self._marked([("clit.", 2.0)], "Childish Language", self.SEXUAL)
+        self.assertEqual(st["unheard"], 1)
+        self.assertEqual(sum(bool(c["vidangel"].get("slot")) for c in new), 1)
+        new, st = self._marked([("clit.", 2.0), ("fellatio.", 5.0)], "Childish Language", self.SEXUAL)
+        self.assertEqual((st["unheard"], sorted(c["text"] for c in new)), (0, ["clit.", "fellatio."]))
+
+    def test_what_the_transcript_already_answers_is_not_listened_for_again(self):
+        _j, rows, unheard, words = self._slot([("slopes", 2.0)], self.SLUR)
+        asked = []
+        got = vidalign.rehear(rows, unheard, LX, lambda *a: asked.append(a) or [], words=words)
+        self.assertEqual((asked, [w["text"] for w in got[unheard[0]]]), ([], ["slopes"]))
+        _j, rows, unheard, words = self._slot([("slopes", 2.0)], self.SLUR, self.SLUR)
+        got = vidalign.rehear(rows, unheard, LX, lambda *a: asked.append(a) or [], words=words)
+        self.assertEqual((len(asked), len(got)), (1, 1))        # the second mark still is
+
+    def test_a_marked_conversation_is_not_found_by_one_word_in_it(self):
+        """0:26:52: twelve seconds marked as one sexual reference. "sex" is said in them, and that
+        was taken for the whole of it: the lines round it stayed audible."""
+        for said in ("sex", "clit"):
+            j, rows, unheard, words = self._slot([(said, 7.0)], self.SEXUAL, leaf=150, long=12)
+            self.assertEqual(vidalign.named(rows, unheard, words), {})
+            self.assertEqual(vidalign.rehear(rows, unheard, LX, lambda *_a: list(words)), {})
+            new, st = vidalign.join_language(j, [], RATE, LX, "PG", rows, unheard, {})
+            (c,) = [c for c in new if c["vidangel"].get("slot")]
+            self.assertGreaterEqual((c["end_frame"] - c["start_frame"]) / 23.976, 18.0, said)
+
+    def test_a_marked_word_said_again_in_the_slot_is_muted_again(self):
+        """1:20:58, "much better than mongoloid. I'm going to call you mongoloid": one tag."""
+        new, st = self._marked([("mongoloid", 1.0), ("mongoloid.", 4.0)], self.SLUR)
+        self.assertEqual([c["text"] for c in new], ["mongoloid", "mongoloid."])
+        self.assertEqual({c["vidangel"]["tags"][0] for c in new}, {9000})
+        self.assertEqual(st["unheard"], 0)
+
+    def test_two_words_that_are_one_marked_word(self):
+        new, st = self._marked([("jerk", 2.0), ("off,", 2.4)], self.SEXUAL, leaf=150)
+        (c,) = new
+        self.assertEqual((c["text"], st["unheard"]), ("jerk off,", 0))
+        self.assertGreaterEqual((c["end_frame"] - c["start_frame"]) / 23.976, 0.7)
+        for said in ([("jerk", 2.0)], [("jerk", 1.0), ("off", 4.5)]):
+            self.assertTrue(self._marked(said, self.SEXUAL, leaf=150)[0][0]["vidangel"].get("slot"))
+
+    def test_only_a_marked_word_that_starts_in_the_slot_counts(self):
+        for at in (-3.0, 9.0):
+            self.assertTrue(self._marked([("slopes", at)], self.SLUR)[0][0]["vidangel"].get("slot"))
+
+    def test_the_second_listen_knows_these_words_too(self):
+        _j, rows, unheard, _w = self._slot([], self.SLUR)
+        t = rows[unheard[0]]["window"][0] * 100 + 200
+
+        def hears(text):
+            return vidalign.rehear(rows, unheard, LX, lambda *_a: [
+                {"text": text, "start_cs": t, "end_cs": t + 30, "prob": 0.9}])
+        self.assertEqual(list(hears("slopes")), unheard)
+        self.assertEqual(list(hears("gook")), unheard)
+        self.assertEqual(hears("damn"), {})
+
     def test_an_unverified_or_rejected_join_touches_nothing(self):
         ev = _events(n=2)
         j, _s = _join(_word_tags(ev, lambda t: 0.0), ev)

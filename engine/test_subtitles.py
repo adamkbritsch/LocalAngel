@@ -97,6 +97,11 @@ class ReadingTests(unittest.TestCase):
 
     def test_ocr_capital_i_misreads_are_repaired(self):
         self.assertEqual(st.clean("l've got it. l know."), "I've got it. I know.")
+        # "lf they find us" was printed on a black screen (Pulp Fiction 1:18:51, 2026-12-28).
+        self.assertEqual(st.clean("lf they find us\n- ls he a bad guy? lt's lrish, lsn't it"),
+                         "If they find us Is he a bad guy? It's Irish, Isn't it")
+        for fine in ("two lbs of it", "Smith ltd", "the llama", "lying low, all", "l***", "the lt. said"):
+            self.assertEqual(st.clean(fine), fine)
 
     def test_tokens_keep_masks_and_apostrophes(self):
         self.assertEqual(st.tokens("Don't f*** with me, all-right"),

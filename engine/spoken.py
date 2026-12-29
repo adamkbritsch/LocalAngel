@@ -84,12 +84,19 @@ def _tokens(text):
     return out
 
 
+def _one(word):
+    """PURE. A normalised word as one of it, near enough to know "slopes" by "slope"."""
+    if len(word) > 4 and word.endswith("ies"):
+        return word[:-3] + "y"
+    return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
+
+
 def hush(moments, rate, lx=None):
     """PURE. f(a_cs, b_cs) -> (hidden, unplaced) for a caption up over that time.
 
     `hidden(word)` says whether the word is printed as MASK:
-      - it is a word of a mute over this caption (the mute's own text: what was heard, read in
-        the subtitles or named by VidAngel there), or
+      - it is a word of a mute over this caption, one or more of it (the mute's own text: what
+        was heard, read in the subtitles or named by VidAngel there), or
       - the list names it and nothing here says this edition keeps it (a `doesnt_count`
         moment of that word over this caption).
     `unplaced` is how much of the caption's time (0..1) lies under a mute that has NO word: a
@@ -151,10 +158,11 @@ def hush(moments, rate, lx=None):
         taken_bases = set()
         if lx is not None:
             taken_bases = set(hit[2] for hit in (lx.match_any(t) for t in taken) if hit)
+        ones = set(_one(t) for t in taken)
 
         def hidden(word):
             for n in _tokens(word):
-                if n in taken:
+                if n in taken or _one(n) in ones:
                     return True
                 hit = lx.match_any(n) if lx is not None else None
                 if hit and (hit[2] in taken_bases or hit[2] not in kept):

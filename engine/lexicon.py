@@ -58,7 +58,8 @@ TIERS[EVERY] = {"slur": 1, "deity": 1, "sexual": 1, "profanity": 1, "crude": 1}
 # over-coverage, muting one harmless line is the cheap error and letting a slur reach the family is
 # the expensive one.
 DEFAULT_ENTRIES = [
-    ("nigger",      "slur",      5, ["niggers", "nigga", "niggas", "niggaz"]),
+    ("nigger",      "slur",      5, ["niggers", "nigga", "niggas", "niggaz", "niggah",
+                                     "niggahs", "nigguh", "nigguhs"]),
     ("chink",       "slur",      5, ["chinks"]),
     ("spic",        "slur",      5, ["spics"]),
     ("wetback",     "slur",      5, ["wetbacks"]),
@@ -97,16 +98,19 @@ DEFAULT_ENTRIES = [
     ("christ",      "deity",     2, []),
     ("ass",         "crude",     2, ["asses", "asshole", "assholes", "dumbass", "dumbasses",
                                      "jackass", "jackasses", "badass", "badasses", "smartass",
-                                     "smartasses", "asswipe", "asswipes", "asshat", "fatass"]),
+                                     "smartasses", "asswipe", "asswipes", "asshat", "asshats",
+                                     "fatass", "lardass", "assed", "half-assed"]),
     ("bastard",     "profanity", 2, ["bastards"]),
     ("bitch",       "profanity", 2, ["bitches", "bitching", "bitchy", "sonofabitch"]),
-    ("piss",        "crude",     2, ["pissed", "pissing", "pisses"]),
+    ("piss",        "crude",     2, ["pissed", "pissing", "pisses", "pissant", "pissants",
+                                     "pisser"]),
     ("shit",        "crude",     3, ["shits", "shitty", "shitting", "bullshit", "horseshit",
                                      "dipshit", "dipshits", "shithead", "shitheads", "chickenshit",
                                      "batshit", "apeshit", "shithole", "shitholes", "shitless",
                                      "shitload", "shitface", "shitfaced", "bullshitting",
-                                     "bullshitter"]),
-    ("dick",        "sexual",    3, ["dicks", "dickhead", "dickheads"]),
+                                     "bullshitter", "shite"]),
+    ("dick",        "sexual",    3, ["dicks", "dickhead", "dickheads", "dickless", "dickwad",
+                                     "dickwads", "dickish"]),
     # "pricks" was missing (review 2026-12-27, Pulp Fiction: "any of you fucking pricks move" —
     # VidAngel tags it, the transcript had it, and the list only knew the singular).
     ("prick",       "sexual",    3, ["pricks"]),
@@ -174,6 +178,14 @@ _GOD_DOES = frozenset("will willing loves loved spoke speaks".split())
 _HIS = frozenset("word words hand hands house love will son plan gift gifts voice".split())
 _DAMNS = frozenset("damn damned dammit damnit dam damns".split())
 _CRIES = frozenset("oh my good holy".split())         # "Oh God will you stop"
+
+# ROOTS THAT NO ORDINARY WORD HAS INSIDE IT (2026-12-28, against the Mac's dictionary of 235,976
+# words; test_lexicon.py asks it again). "shit" is the one with innocent neighbours: "shittim",
+# "Washita", a mishit ball.
+_ROOTS = tuple((re.compile(rx), base) for rx, base in (
+    (r"fuck", "fuck"), (r"goddam", "goddamn"), (r"bitch", "bitch"), (r"asshole", "ass"),
+    (r"^whore", "whore"),
+    (r"^shit(?!a|e|her|tah|tim)|(?<!mi)shit(?:s|ted|ting|tin|ter|ters|ty)?$", "shit")))
 
 # How far from the deity term a marker may sit. Two words catches "the word OF god", "in god WE
 # trust" and "we PRAY to god", and stops short of dragging in a marker from the next sentence.
@@ -302,7 +314,15 @@ class Lexicon(object):
         if not n or n in self.allow:
             return None
         hit = self.index.get(n)
-        return hit if hit is not None else self._compound(word)
+        return hit or self._compound(word) or self._rooted(n)
+
+    def _rooted(self, n):
+        """PURE-ish. A word built on a listed one that no list will ever have whole ("dumbfuck",
+        "shitstorm"): the listed word's own entry, or None."""
+        for rx, base in _ROOTS:
+            if rx.search(n):
+                return self.index.get(base)
+        return None
 
     def _compound(self, word):
         """PURE-ish. A hyphenated compound that is on the list under none of its spellings is

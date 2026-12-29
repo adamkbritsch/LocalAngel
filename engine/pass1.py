@@ -550,6 +550,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
 
                     reheard = vidalign.rehear(
                         va_rows, unheard, lx, _hear, known=join["events"], abort=abort,
+                        words=language["words"],
                         on_progress=lambda d, t: progress.progress("vidangel", d, t,
                                                                     "marked words heard again"))
                     if cancel.stopped(abort):

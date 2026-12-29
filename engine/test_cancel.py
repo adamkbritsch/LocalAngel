@@ -107,16 +107,18 @@ class ProcsTests(unittest.TestCase):
         self.assertFalse(r.aborted)
 
     def test_stderr_is_heard_a_line_at_a_time_and_still_returned_whole(self):
-        heard, when = [], []
-        t0 = time.monotonic()
+        """The child says "two" only once "one" was heard: a first line kept back until the end
+        would leave it waiting for good (a clock said 0.53 s for 0.5 on a busy Mac)."""
+        folder, heard = tempfile.mkdtemp(), []
+        self.addCleanup(shutil.rmtree, folder, True)
+        told = os.path.join(folder, "told")
 
         def on_line(line):
             heard.append(line)
-            when.append(time.monotonic() - t0)
-        r = procs.run_capture(["/bin/sh", "-c", "echo one 1>&2; sleep 0.6; echo two 1>&2; echo out"],
-                              on_line=on_line)
+            open(told, "w").close()
+        r = procs.run_capture(["/bin/sh", "-c", 'echo one 1>&2; while [ ! -e "$0" ]; do sleep 0.02; '
+                               "done; echo two 1>&2; echo out", told], on_line=on_line, timeout=60)
         self.assertEqual(heard, ["one", "two"])
-        self.assertLess(when[0], 0.5, "the first line must arrive while the child is still running")
         self.assertEqual((r.returncode, r.stdout, r.stderr, r.aborted), (0, "out\n", "one\ntwo\n", False))
 
     def test_stdout_can_be_heard_the_same_way(self):

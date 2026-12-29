@@ -173,6 +173,8 @@ def clean(text):
         line = re.sub(r"(?<![A-Za-z#])#+(?![A-Za-z#])", " ", line)
         line = re.sub(r"\bl(?=['\u2019](ve|ll|m|d)\b)", "I", line)
         line = re.sub(r"(?<![\w'])l(?=\s)", "I", line)
+        # No English word begins with an l and one of these: "lf", "ls", "lt's", "lrish".
+        line = re.sub(r"(?<![\w'\u2019])l(?=[cdfgkmnprstvz][a-z]*\b)(?!(?:td|t\.))", "I", line)
         out.append(line)
     return " ".join(" ".join(out).split())
 

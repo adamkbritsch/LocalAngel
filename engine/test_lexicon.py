@@ -1,4 +1,5 @@
 """Tests for lexicon.py. The variant tests encode the live-caught orthography failure."""
+import os
 import unittest
 
 import lexicon
@@ -225,8 +226,37 @@ class MissingWordTests(unittest.TestCase):
         self.assertEqual(self.lx.match("Negro,")[0], "slur")
         self.assertIn("negro", slotfit.kinds_for(97))
 
+    def test_a_word_built_on_one_of_these_roots_is_that_word(self):
+        """Nobody can list them all, and no ordinary word has these inside it."""
+        for base, words in (
+                ("fuck", "fuckery dumbfuck fucktard unfuckingbelievable absofuckinglutely fuckall "
+                         "brainfucked motherfuckingest Fuckface."),
+                ("shit", "shitstorm shitbag dogshit shitcan bullshitted shittiest batshit's shite"),
+                ("bitch", "bitchass bitched bitchin'"), ("goddamn", "goddamnedest goddams"),
+                ("ass", "assholery"), ("whore", "whoremonger")):
+            for w in words.split():
+                self.assertEqual(self.base(w), base, w)
+
+    def test_the_rest_of_the_family_is_listed(self):
+        """Pulp Fiction has "dickless", and the list did not."""
+        for base, words in (("dick", "dickless dickwad dickish"), ("piss", "pissant pisser"),
+                            ("ass", "half-assed assed lardass"), ("nigger", "niggah nigguh")):
+            for w in words.split():
+                self.assertEqual(self.base(w), base, w)
+
+    def test_the_whole_dictionary_reads_as_before(self):
+        """The roots may take no word of the Mac's own dictionary along that is not one of them."""
+        path = "/usr/share/dict/words"
+        if not os.path.exists(path):
+            self.skipTest("no dictionary on this machine")
+        with open(path) as f:
+            words = [w.strip() for w in f if w.strip()]
+        new = {w.lower() for w in words if self.lx.match(w) and lexicon.normalize(w) not in self.lx.index}
+        self.assertEqual({w for w in new if not w.startswith(("whore", "goddam", "bitch"))}, set())
+
     def test_innocent_neighbours_are_left_alone(self):
         for w in ("peacock", "cocktail", "cockpit", "Hancock", "tit", "title", "class", "assist", "Arsenal",
+                  "Washita", "shiitake", "shittim", "mackintoshite", "Yoshito", "niggardly", "niggle",
                   "doo-wop", "pisces", "Dickens", "shiitake", "bass", "harass", "Montenegro"):
             self.assertIsNone(self.lx.match(w), w)
 

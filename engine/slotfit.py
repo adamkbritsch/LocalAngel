@@ -118,6 +118,69 @@ LEAF_WORDS = {
 }
 
 
+# A TAG THAT NAMES NO WORD STILL NAMES ITS FAMILY (Pulp Fiction, 2026-12-28: 33 of 589 tags). The
+# lexicon categories a word must be of to be what such a tag marks; a root not here ("Profanity",
+# an unknown one) may be any listed word. Without this "damned" answered for a slur nobody had
+# found, and "retard" for "oral pleasure", which then stayed audible.
+FAMILIES = {
+    "Racial & Bigoted Slurs": ("slur",),
+    "Sexual Reference": ("sexual",),
+    "Childish Language": ("crude", "sexual"),
+    "Blasphemy": ("deity",),
+}
+
+# WORDS THAT ARE THE MARKED WORD ONLY WHERE VIDANGEL MARKS ONE. "slope" is a ski slope in every
+# other line, "spook" a ghost, and a doctor says "penis": on the word list each would silence
+# innocent films. In the slot of an unnamed tag of its family it is what the tag marks. Only words
+# that need nothing beside them to be it: "Jew" is not here (a plain word, and the slur may be the
+# next one), nor "breast". {category: words and two-word phrases, in lexicon.normalize's form}.
+ONLY_WHERE_MARKED = {
+    "slur": frozenset((
+        "slope", "slopes", "mongoloid", "mongoloids", "mongol", "spook", "spooks", "spade", "spades",
+        "guinea", "guineas", "wop", "wops", "mick", "micks", "kraut", "krauts", "polack", "polacks",
+        "homo", "homos", "queer", "queers", "fairy", "fairies", "pansy", "pansies", "lesbo", "lesbos",
+        "gimp", "spaz", "yid", "yids", "heeb", "heebs", "hymie", "coolie", "coolies", "zipperhead",
+        "zipperheads", "redneck", "rednecks", "hillbilly", "hillbillies", "whitey", "negroid",
+        "jungle bunny", "jungle bunnies", "camel jockey", "camel jockeys", "porch monkey",
+        "porch monkeys", "white trash")),
+    "sexual": frozenset((
+        "penis", "penises", "vagina", "vaginas", "clit", "clitoris", "nipple", "nipples", "testicle",
+        "testicles", "boob", "boobs", "boobies", "boner", "erection", "dildo", "dildos", "orgasm",
+        "orgasms", "masturbate", "masturbates", "masturbated", "masturbating", "masturbation",
+        "jerk off", "jerks off", "jerked off", "jerking off", "jack off", "jacked off",
+        "jacking off", "fellatio", "cunnilingus", "oral pleasure", "oral sex", "hard on", "hand job", "blow job")),
+    "crude": frozenset((
+        "butt", "butts", "buttocks", "fart", "farts", "farted", "farting", "poop", "pooped",
+        "pooping", "pee", "peed", "peeing", "turd", "turds")),
+}
+
+
+def family_for(root):
+    """PURE. The lexicon categories an unnamed tag's word can be of, or None for any."""
+    return FAMILIES.get(root.strip()) if isinstance(root, str) else None
+
+
+def marked_phrases(texts, family):
+    """PURE. [(first, last)] positions in `texts` of what an unnamed tag of `family` marks and no
+    list has (ONLY_WHERE_MARKED): single words and two-word phrases, in order."""
+    known = set()
+    for cat in family or ():
+        known |= ONLY_WHERE_MARKED.get(cat) or frozenset()
+    if not known:
+        return []
+    import lexicon
+    said = [lexicon.normalize(t) for t in texts]
+    out, i = [], 0
+    while i < len(said):
+        if i + 1 < len(said) and said[i] + " " + said[i + 1] in known:
+            out.append((i, i + 1))
+            i += 1
+        elif said[i] in known:
+            out.append((i, i))
+        i += 1
+    return out
+
+
 def kinds_for(leaf_id):
     """PURE. The base words a leaf marks, as a frozenset, or None for "any listed word"."""
     try:
@@ -158,8 +221,8 @@ def word_events(words, lx):
 
 
 def word_tags(tags):
-    """PURE. The LANGUAGE tags of a timeline as dicts {a, b, kinds, leaf_id, tag_id}, sorted by
-    start. Garbage entries are skipped, never raised."""
+    """PURE. The LANGUAGE tags of a timeline as dicts {a, b, kinds, family, leaf_id, tag_id}, sorted
+    by start. Garbage entries are skipped, never raised."""
     out = []
     for t in tags or []:
         if not isinstance(t, dict) or t.get("mapped_to") != "language":
@@ -170,7 +233,9 @@ def word_tags(tags):
             continue
         if b < a:
             a, b = b, a
-        out.append({"a": a, "b": b, "kinds": kinds_for(t.get("leaf_id")),
+        kinds = kinds_for(t.get("leaf_id"))
+        out.append({"a": a, "b": b, "kinds": kinds,
+                    "family": family_for(t.get("root")) if kinds is None else None,
                     "leaf_id": t.get("leaf_id"), "tag_id": t.get("tag_id")})
     out.sort(key=lambda t: (t["a"], t["b"]))
     return out
@@ -529,9 +594,20 @@ def slot_window(f, a, b, pad=TOL_S):
     return float(a) * scale + lo - pad, float(b) * scale + hi + SLOT_S + pad
 
 
+def answers(row, event):
+    """PURE. Is this word ({base, category}) what the tag marks: one of its own words, or, for a tag
+    that names none, a word of its family. An unnamed tag over a STRETCH marks what is talked
+    about there, and no single word is that (Pulp Fiction 0:26:52)."""
+    if row["kinds"] is not None:
+        return event["base"] in row["kinds"]
+    if row.get("stretch"):
+        return False
+    return not row.get("family") or event.get("category") in row["family"]
+
+
 def assign(tags, events, f):
     """PURE. Pin each language tag to the local word it marks. Returns a list, one row per tag in
-    word_tags() order: {tag_id, leaf_id, kinds, window: (lo, hi), events: [event, ...]}.
+    word_tags() order: {tag_id, leaf_id, kinds, family, window: (lo, hi), events: [event, ...]}.
 
     One to one WITHIN A LEAF: a heard word is given to at most one tag of each leaf, earliest
     window first, which is optimal for windows of equal length. Across leaves a word may be shared,
@@ -553,7 +629,7 @@ def assign(tags, events, f):
     because nothing here can say the second tag is a duplicate."""
     wtags = word_tags(tags)
     rows = [{"tag_id": t["tag_id"], "leaf_id": t["leaf_id"], "kinds": t["kinds"],
-             "window": slot_window(f, t["a"], t["b"]), "events": [], "a": t["a"], "b": t["b"]}
+             "family": t["family"], "stretch": t["b"] - t["a"] > SLOT_S, "window": slot_window(f, t["a"], t["b"]), "events": [], "a": t["a"], "b": t["b"]}
             for t in wtags]
     evs = sorted((e for e in events or [] if isinstance(e, dict)), key=lambda e: e["start"])
     starts = [e["start"] for e in evs]
@@ -573,7 +649,7 @@ def assign(tags, events, f):
             # A tag that cannot name its word takes only a word NOBODY holds: sharing the f-word
             # in its slot would mark an unheard slur as found.
             free = (j not in claimed) if r["kinds"] is None else ((r["leaf_id"], j) not in taken)
-            if free and (r["kinds"] is None or e["base"] in r["kinds"]):
+            if free and answers(r, e):
                 taken.add((r["leaf_id"], j))
                 claimed.add(j)
                 r["events"].append(e)
