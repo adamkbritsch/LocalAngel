@@ -3,7 +3,7 @@
 // except when you 'start' the movie in expurgate, you're starting processing instead of the
 // movie"). The switches are the page's own until Start; the engine holds them from then on.
 
-import { h, icon, pulse, spinner, bar, toggle, choice, button, note, picture, still } from "./dom.js";
+import { h, icon, pulse, spinner, bar, toggleMany, choice, button, note, picture, still } from "./dom.js";
 import { store, draw, films, auto, isCurrent, isArmed, phase, since, act, press, choices, forget, linkLine, onBack } from "./store.js";
 import { filmKey, shortTitle, failure, made, duration, clock, runtime, amount, plural, timeOfDay, GLYPH, LEVELS, LEVEL_SAYS, starred, starredTag } from "./words.js";
 import * as pick from "./picks.js";
@@ -82,24 +82,24 @@ async function load(p, f) {
   clearTimeout(p.timer);
   const mine = (p.turn = (p.turn || 0) + 1);
   p.loading = !p.view;
-  const got = f.remote_path ? await choices(f.remote_path) : { matched: false, reason: "" };
+  if (phase(f) !== "done" || p.again === f.tier) p.again = null;
+  const got = f.remote_path ? await choices(f.remote_path, p.again) : { matched: false, reason: "" };
   if (mine !== p.turn) return;
   p.loading = false;
   // Asked again by itself while there is nothing to show: the engine did not answer, or VidAngel
   // did not. What is on the page stays there, switches and all.
   if (!got || got.unreachable) p.timer = setTimeout(() => { if (onScreen === p.key && !document.hidden) load(p, f); else p.asked = null; }, got ? 20000 : 4000);
   if (got) {
-    // Moved and not started is kept when the page asks again; only another level starts it over.
-    const moved = p.view && p.view.matched && got.matched && got.tier === p.view.tier && (p.again || !pick.equal(p.picks, p.saved));
+    // What he switched and did not start is kept when the page asks again, and at another level too: a
+    // level moves only what he did not switch.
+    const moved = p.view && p.view.matched && got.matched && !pick.equal(p.picks, p.saved);
     const had = p.view && p.picks;
     p.view = got;
-    p.saved = pick.fromGroups(got.groups);
+    p.saved = pick.fromPlan(got.plan);
     if (!moved) {
       p.picks = p.saved;
-      p.again = null;
-      // A kind with entries set against it opens by itself: "2 of 3" with the odd one out of
-      // sight would be a setting nobody can see.
-      if (!had || !pick.equal(had, p.saved)) p.opened = new Set((got.groups || []).filter((g) => { const n = pick.onCount(p.picks, g); return n > 0 && n < pick.total(g); }).map((g) => g.key));
+      // A kind he switched a single entry of opens by itself: a setting nobody can see is none.
+      if (!had || !pick.equal(had, p.saved)) p.opened = new Set((got.groups || []).filter((g) => (g.tags || []).some((t) => p.picks.singles[t.id])).map((g) => g.key));
     }
   }
   draw();
@@ -121,7 +121,7 @@ function reading(f, p) {
   const dirty = !pick.equal(p.picks, p.saved);
   const steps = ((f.pipeline || {}).steps || []).filter((s) => s.pass > 0 && !s.moot);
   return { v, groups, cur, ph, editable, dirty, steps,
-    another: ph === "done" && editable && (dirty || (p.again && p.again !== f.tier)),
+    another: ph === "done" && editable && (dirty || (p.again && p.again !== f.tier) || v.as_made === false),
     levelOffered: editable && (!f.plan || ph === "done"),
     begun: steps.some((s) => s.status === "done" || s.status === "running"),
     level: p.again || (v && v.tier) || f.tier || "PG",
@@ -205,7 +205,7 @@ function action(f, p, r) {
     default: {
       const m = made(f.state_detail);
       out.push(h("p", { class: "good" }, icon("done"), m.said), m.file && h("p", { class: "file" }, starredTag(m.file)));
-      if (r.another) out.push(withLine("Start another edition"));
+      if (r.another) out.push(withLine("Start another edition"), !r.dirty && !p.again && h("p", null, "What this level filters has changed since the edition was made."));
     }
   }
   if (p.refused) out.push(h("p", { class: "bad", role: "alert" }, p.refused));
@@ -234,11 +234,8 @@ function outcomeLine(p, r) {
 
 async function begin(f, p, r) {
   if (p.busy || !f.remote_path) return;
-  // Every kind is sent, not only the ones touched: what is saved is then what was on the page when
-  // Start was pressed, and a later change to where a level starts cannot change it.
-  const groups = {};
-  for (const g of r.groups) groups[g.key] = pick.kindOf(p.picks, g);
-  const sent = p.picks, body = { remote_path: f.remote_path, plan: { groups, tags: sent.singles } };
+  // Only what he switched: the rest is the level's, decided for each entry where the film is scanned.
+  const sent = p.picks, body = { remote_path: f.remote_path, plan: { groups: sent.kinds, tags: sent.singles, rule: r.v.rule } };
   // Another edition goes at the level its menu stands on; any other film's level is the engine's.
   if (r.ph === "done" && p.again) body.tier = p.again;
   p.busy = true; p.refused = null; draw();
@@ -263,8 +260,6 @@ async function setLevel(f, p, r, tier) {
   if (p.again !== tier) return;
   if (!got || !got.matched) { p.again = null; p.refused = `The engine could not be asked where ${tier} starts the switches.`; draw(); return; }
   p.view = { ...p.view, groups: got.groups };
-  p.picks = pick.fromGroups(got.groups);
-  p.opened = new Set();
   p.unfolded = true;
   draw();
 }
@@ -290,7 +285,7 @@ function shelf(name, rows, p, r) {
   const roots = [...new Set(rows.map((g) => g.root || g.title || ""))];
   return h("div", { class: "shelf", key: name },
     h("div", { class: "shelf-head" + (on ? " on" : "") }, h("div", null, h("h3", null, name), h("span", null, rows.length ? `${on} of ${all} on` : "nothing marked in this film")),
-      r.editable && rows.length > 0 && toggle(on > 0, name, (v) => { for (const g of rows) p.picks = pick.setKind(p.picks, g, v); draw(); })),
+      r.editable && rows.length > 0 && toggleMany(pick.stands(on, all), name, (v) => { for (const g of rows) p.picks = pick.setKind(p.picks, g, v); draw(); })),
     roots.map((root) => {
       const list = rows.filter((g) => (g.root || g.title || "") === root);
       // A heading with one filter that IS the heading is that one row, its name said once.
@@ -310,13 +305,13 @@ function label(g, alone) {
 function kind(g, name, p, r) {
   const all = pick.total(g), on = pick.onCount(p.picks, g), open = p.opened.has(g.key), some = on > 0 && on < all;
   const says = g.kind === "scene"
-    ? (some ? `${on} of ${plural(all, "scene")}` : `${plural(all, "scene")}, ${duration(g.seconds)}`)
-    : (some ? `${on} of ${plural(all, "time")}` : plural(all, "time"));
+    ? (some ? `${on} of ${plural(all, "scene")} on` : `${plural(all, "scene")}, ${duration(g.seconds)}`)
+    : (some ? `${on} of ${plural(all, "time")} on` : plural(all, "time"));
   return h("div", { class: "kind" + (on ? " on" : ""), key: g.key },
     h("div", { class: "kind-row" },
       h("button", { type: "button", class: "opens", "aria-expanded": String(open), onclick: () => { if (open) p.opened.delete(g.key); else p.opened.add(g.key); draw(); } },
         icon(open ? "down" : "right"), h("span", null, h("b", null, name), h("span", null, says))),
-      r.editable ? toggle(on > 0, name, (v) => { p.picks = pick.setKind(p.picks, g, v); draw(); }) : h("span", { class: "fixed" }, on === 0 ? "off" : on === all ? "on" : `${on} on`)),
+      r.editable ? toggleMany(pick.stands(on, all), name, (v) => { p.picks = pick.setKind(p.picks, g, v); draw(); }) : h("span", { class: "fixed" }, on === 0 ? "off" : on === all ? "on" : `${on} on`)),
     open && still("e", [p.picks, r.editable, g.tags], () => entries(g, p, r)));
 }
 

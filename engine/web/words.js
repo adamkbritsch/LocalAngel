@@ -103,11 +103,11 @@ export function made(detail) {
   return { said: level ? `The ${level} edition is written.` : said, file: file || null };
 }
 
-/// What each level starts the switches at. Read off engine/lexicon.TIERS and
+/// What each level starts the switches at (plan.starts). Read off engine/lexicon.TIERS, engine/levels.py and
 /// plan.SCENES_OFF_BY_DEFAULT / ROWS_OFF_BY_DEFAULT: move one and move the other.
 export const LEVELS = ["G", "PG", "PG-13"];
 export const LEVEL_SAYS = {
   "G": "Everything VidAngel marks. Every listed word is muted, and every marked scene is a black screen, kisses included.",
-  "PG": "Mutes slurs, God, Jesus, godd**n and d**n (one switch in VidAngel’s list), sexual words, b***h, s**t and stronger; h**l, a*s, p**s and c**p stay. Every marked scene is a black screen except kissing.",
-  "PG-13": "Mutes slurs, Jesus, Christ, f**k, the strong sexual words, and godd**n with God and d**n (one switch in VidAngel’s list); s**t, b***h, a*s, p**s, c**p and h**l stay. Graphic violence, nudity, sex, drug use and medical scenes are black screens; non-graphic violence, immodesty and kissing stay.",
+  "PG": "Mutes slurs, God, Jesus, godd**n, sexual words, b***h, s**t and stronger; d**n, h**l, a*s, p**s and c**p stay. Every marked scene is a black screen except a kiss that VidAngel describes as nothing more.",
+  "PG-13": "Mutes slurs, Jesus, Christ, godd**n, f**k and the strong sexual words; God, d**n, s**t, b***h, a*s, p**s, c**p and h**l stay. Graphic violence, nudity, sex, drug use and medical scenes are black screens; non-graphic violence, immodesty and kissing stay where VidAngel describes nothing worse.",
 };

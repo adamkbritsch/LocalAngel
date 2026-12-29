@@ -644,36 +644,40 @@ def plan_view(remote_path, fetch=None, tier=None):
     needs only the title and year in the path, so this works on a film that has not been
     downloaded. {ok, matched, unreachable, title, year, tier, work, groups: [...], plan,
     reason}. `unreachable`: VidAngel did not answer, so not matched says nothing about whether it
-    carries the title. Each group carries `choice`, what is currently set for it (the stored choice, else where the tier
-    starts it), and each of its `tags` carries its own `choice` (its own switch if one was set,
-    else its group's).
+    carries the title. `plan` is what he switched himself (plan.by_hand). Each entry in a group's `tags`
+    has its `default`, where the level starts it, and its `choice`, how it stands now; a group's own two
+    say "on" where any entry of it is.
 
     `tier` asks a different question, and changes nothing: where would THAT level start every
     switch? It is what a finished film's page shows when its level menu is moved, before Start
-    makes another edition (save_plan). The stored choices are the finished edition's and are
-    left out of the answer; a level nobody offers is answered as the film's own."""
+    makes another edition (save_plan). What he switched himself stays switched (2026-12-29); a level
+    nobody offers is answered as the film's own.
+
+    `rule` goes back with the switches at Start. `as_made` False: the levels have changed since these
+    choices were saved, so the edition made of them is not what the switches show."""
     wl, _why = worklist.load(worklist.list_path(STATE_DIR))
     item = _queue_item(wl, remote_path) or {}
     asked = tier if tier in segmap.TIERS else None
-    tier = asked or item.get("tier") or "PG"
-    stored = None if asked else plan_mod.normalize(item.get("plan"))
+    own_tier = item.get("tier") or "PG"
+    tier = asked or own_tier
+    lx, _lwhy = lexicon.load(os.path.join(STATE_DIR, "lexicon.json"))
+    saved = plan_mod.normalize(item.get("plan"))
+    stored = plan_mod.by_hand(saved, lx, own_tier)
     timeline, info = (fetch or vidalign.fetch_timeline)(remote_path, None)
     out = {"ok": True, "matched": timeline is not None, "remote_path": remote_path,
            "title": info.get("title"), "year": info.get("year"), "tier": tier,
            "queued": bool(item), "plan": stored, "groups": [], "reason": info.get("reason"),
+           "rule": plan_mod.RULE, "as_made": saved is None or saved.get("rule") == plan_mod.RULE,
            "refused": info.get("refused"),
            "unreachable": timeline is None and vidangel.unreachable(info.get("reason")),
            "work": _work_view(timeline)}
     if timeline is None:
         return out
-    lx, _lwhy = lexicon.load(os.path.join(STATE_DIR, "lexicon.json"))
-    chosen = (stored or {}).get("groups") or {}
-    single = (stored or {}).get("tags") or {}
     for g in plan_mod.summary(timeline.get("tags"), tier, lx):
-        g["choice"] = chosen.get(g["key"]) if chosen.get(g["key"]) in g["actions"] else g["default"]
-        for t in g.get("tags") or []:
-            own = single.get(t["id"])
-            t["choice"] = own if own in g["actions"] else g["choice"]
+        for t in g["tags"]:
+            t["choice"] = plan_mod.chosen(stored or {}, g, t["id"]) or t["default"]
+        g["choice"] = plan_mod.chosen(stored or {}, g) or next(
+            (t["choice"] for t in g["tags"] if t["choice"] != "keep"), "keep" if g["tags"] else g["default"])
         out["groups"].append(g)
     return out
 
@@ -860,12 +864,16 @@ def save_plan(remote_path, raw, restart=False, tier=None):
     if plan is None:
         return False, "not a set of choices"
     path = worklist.list_path(STATE_DIR)
+    lx, _lwhy = lexicon.load(os.path.join(STATE_DIR, "lexicon.json"))
     again = False
     with _LOCK:
         wl, _why = worklist.load(path)
         item = _queue_item(wl, remote_path)
         if item is None:
             return False, "not queued"
+        # A page from before 2026-12-29 sends every row it shows; ours only what he moved.
+        plan = dict(plan_mod.by_hand(plan, lx, tier if tier in segmap.TIERS else item.get("tier") or "PG"),
+                    rule=plan_mod.RULE)
         if restart and item.get("plan") is None and item.get("decide") in ("none", "checking"):
             return False, ("still looking this title up on VidAngel"
                            if item.get("decide") == "checking"

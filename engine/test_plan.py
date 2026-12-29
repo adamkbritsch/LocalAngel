@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Tests for engine/plan.py — the decisions made before anything is processed (2026-12-27)."""
 import unittest
+from unittest import mock
 
 import lexicon
 import plan
@@ -71,7 +72,7 @@ class CustomTests(unittest.TestCase):
 
     def test_a_single_entry_switched_against_its_row_is_counted_under_it(self):
         got = plan.custom(TAGS, {"tags": {"1": "keep", "11": "filter"}}, LX, "PG")
-        self.assertEqual(got, {"also": ["1 of Kissing"], "keeps": ["1 of f--k"]})
+        self.assertEqual(got, {"also": ["Kissing"], "keeps": ["1 of f--k"]}, "all of one is the whole row")
 
     def test_a_single_entry_that_agrees_with_its_row_is_not_custom(self):
         self.assertEqual(plan.custom(TAGS, {"tags": {"1": "mute"}}, LX, "PG"),
@@ -168,14 +169,13 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(plan.custom(tags, {"groups": {"scene:unnamed": "keep"}}, LX, "PG"),
                          {"also": [], "keeps": ["Other marked scenes"]})
 
-    def test_damn_goddamn_and_god_are_one_switch_on_at_every_level(self):
+    def test_damn_goddamn_and_god_with_nothing_written_are_on_at_every_level(self):
         """MEASURED 2026-12-28 on Drive's PG-13 page: the row "damn, goddamn, god" started on,
         for two "Oh my God"s, at a level whose word table keeps God. VidAngel files goddamn
-        under two leaves (60 and 81) that also carry damn and God, nothing before the scan
-        says which word a tag is, and a switch that is on mutes everything under it. So the
-        one switch starts on wherever the level mutes ANY of its words: the cautious side,
-        and what the page says of each level (web/words.js LEVEL_SAYS). It is the only switch
-        whose words the level table ranks differently; this test fails when another appears."""
+        under two leaves (60 and 81) that also carry damn and God. What its people wrote says which
+        (StartsTests); where they wrote nothing, an entry starts on wherever the level mutes ANY of
+        the row's words: the cautious side. It is the only row whose words the level table ranks
+        differently; this test fails when another appears."""
         would = plan.vidalign._would_mute
         mixed = {}
         for _leaf, (key, _title, kinds) in plan.FAMILIES.items():
@@ -352,6 +352,87 @@ class SummaryTests(unittest.TestCase):
         self.assertIsNone(plan.group_of("x"))
 
 
+def _said(tag, description, **kw):
+    return dict(tag, description=description, **kw)
+
+
+class StartsTests(unittest.TestCase):
+    """Where a switch starts is decided for each entry, by what VidAngel's people wrote of it (2026-12-29)."""
+
+    def at(self, tag, p=None):
+        return "".join("k" if plan.action_for(p, tag, LX, t) == "keep" else "F" for t in ("G", "PG", "PG-13"))
+
+    def test_a_word_goes_by_the_word_that_was_written(self):
+        for leaf, root, written, want in (
+                (60, "Profanity", "d*mn", "Fkk"), (81, "Blasphemy", "G*d", "FFk"), (60, "Profanity", "g*dd*mn", "FFF"),
+                (81, "Blasphemy", "G*d d*mn", "FFF"), (81, "Blasphemy", "*h m* G*d", "FFk"), (62, "Profanity", "th* h*ll", "Fkk"),
+                (60, "Profanity", "", "FFF"), (999, "Childish Language", "t*ts", "FFF"), (999, "Childish Language", "d*rk", "Fkk"),
+                (999, "Profanity", "b*st*rd", "FFk"), (999, "Profanity", "xx*xx", "FFF"), (999, "Sexual Reference", "", "FFF")):
+            self.assertEqual(self.at(_said(_tag(1, "language", leaf, root), written)), want, (leaf, written))
+
+    def test_god_beside_damn_in_one_slot_is_goddamn(self):
+        """How VidAngel writes it: 642 of 1,428 "d*mn" on 276 films have a "G*d" in their own slot."""
+        from vidangel import _mark_goddamns
+        tags = [_said(_tag(1, "language", 60, "Profanity", 600), "d*mn"), _said(_tag(2, "language", 81, "Blasphemy", 600), "G*d"),
+                _said(_tag(3, "language", 60, "Profanity", 606), "d*mn"), _said(_tag(4, "language", 81, "Blasphemy", 660), "G*d")]
+        _mark_goddamns(tags)
+        self.assertEqual([self.at(t) for t in tags], ["FFF", "FFF", "Fkk", "FFk"])
+
+    def test_a_scene_goes_by_its_grade_and_by_its_row_where_there_is_none(self):
+        graphic, kiss = _tag(9, "violence", 15, "Graphic Violence"), _tag(11, "nudity", 13, "Kissing")
+        for grade, want in (("G", "kkk"), ("PG", "Fkk"), ("PG-13", "FFk"), ("R", "FFF")):
+            with mock.patch.object(plan, "_graded", return_value=grade):
+                self.assertEqual((self.at(graphic), self.at(kiss)), (want, want), grade)
+        with mock.patch.object(plan, "_graded", return_value=None):
+            self.assertEqual((self.at(graphic), self.at(kiss)), ("FFF", "Fkk"))
+
+    def test_the_real_judge_is_asked(self):
+        """Our own sentence, of the kind the floor is for: a kiss that is more than one."""
+        self.assertEqual(self.at(_said(_tag(11, "nudity", 13, "Kissing"), "Two naked people kiss.")), "FFF")
+
+    def test_a_row_is_partly_on_and_the_scan_the_page_and_the_name_agree(self):
+        tags = [_said(_tag(n, "violence", 15, "Graphic Violence", 100 * n), "x%d" % n) for n in (1, 2, 3)]
+        with mock.patch.object(plan, "_graded", side_effect=lambda *a: {"x1": "PG", "x2": "R", "x3": "PG-13"}[a[-1]]):
+            (row,) = plan.summary(tags, "PG", LX)
+            self.assertEqual(([t["default"] for t in row["tags"]], row["default"]), (["keep", "filter", "filter"], "filter"))
+            self.assertEqual([t["tag_id"] for t in plan.filtered_tags(tags, None, LX, "PG")], [2, 3])
+            for p, also, keeps in ((None, [], []), ({"groups": {"scene:Graphic Violence": "filter"}, "rule": 2}, ["1 of Graphic Violence"], []),
+                                   ({"groups": {"scene:Graphic Violence": "keep"}}, [], ["2 of Graphic Violence"]),
+                                   ({"tags": {"1": "filter", "2": "keep", "3": "filter"}}, ["1 of Graphic Violence"], ["1 of Graphic Violence"])):
+                self.assertEqual(plan.custom(tags, p, LX, "PG"), {"also": also, "keeps": keeps}, p)
+
+    def test_a_plan_from_before_has_only_what_he_moved_in_it(self):
+        """The page used to send every row. Pulp Fiction's and Drive's saved plans were read that day: every
+        row of both stands where its level put it."""
+        tags = [_said(t, "d*mn") if t["tag_id"] == 4 else t for t in TAGS]
+        old = {"groups": {r["key"]: plan.default_for(plan._of_key(r["key"]), LX, "PG") for r in plan.summary(tags, "PG", LX)}, "tags": {}}
+        self.assertEqual(plan.by_hand(old, LX, "PG"), {"groups": {}, "tags": {}, "rule": plan.RULE})
+        self.assertEqual(plan.action_for(old, tags[3], LX, "PG"), "keep", "the row was on, and he had not touched it")
+        moved = {"groups": dict(old["groups"], **{"scene:Kissing": "filter", "word:damn": "keep", "x": "mute"}), "tags": {"9": "keep"}}
+        kept = plan.by_hand(moved, LX, "PG")
+        self.assertEqual((kept["groups"], kept["tags"]), ({"scene:Kissing": "filter", "word:damn": "keep", "x": "mute"}, {"9": "keep"}))
+        self.assertEqual(plan.by_hand(kept, LX, "PG-13"), kept, "a plan of the new kind is what it says")
+        self.assertIsNone(plan.by_hand(None, LX, "PG"))
+
+    def test_every_row_of_the_page_can_be_told_from_its_key(self):
+        tags = TAGS + [_tag(20, "violence", 13), dict(_tag(21, "nudity", 40, "Sex"), type="audio"), _tag(22, "nudity", 25, "Sex"),
+                       _tag(23, "nudity", 36, "Sex"), _tag(24, "nudity", 46, "Nudity & Immodesty"), _tag(25, "language", 5, "Childish Language")]
+        for tier in ("G", "PG", "PG-13"):
+            for t in tags:
+                g = plan.group_of(t)
+                if g is not None:
+                    self.assertEqual(plan.default_for(plan._of_key(g["key"]), LX, tier), plan.default_for(g, LX, tier), g["key"])
+
+    def test_the_word_heard_has_a_say_where_he_switched_nothing(self):
+        """VidAngel wrote "d*mn" and "goddamn" is what is said there."""
+        tags = [_said(_tag(4, "language", 60, "Profanity"), "d*mn")]
+        for text, p, want in (("goddamn", None, "mute"), ("damn", None, "doesnt_count"), ("goddamn", {"tags": {"4": "keep"}, "rule": 2}, "doesnt_count"),
+                              ("goddamn", {"groups": {"word:damn": "keep"}, "rule": 2}, "doesnt_count"), ("damn", {"tags": {"4": "mute"}, "rule": 2}, "mute")):
+            m = _card(tags=[4], text=text)
+            plan.decide([m], tags, p, LX, "PG")
+            self.assertEqual(m["decision"], want, (text, p))
+
+
 class CardingTests(unittest.TestCase):
     def test_chosen_filters_card_every_listed_word_and_no_plan_cards_the_tier(self):
         self.assertEqual(plan.card_tier(plan.normalize({}), "PG"), lexicon.EVERY)
@@ -394,6 +475,11 @@ class CardingTests(unittest.TestCase):
 
 
 class NormalizeTests(unittest.TestCase):
+    def test_which_rule_a_plan_was_saved_under_is_kept(self):
+        self.assertEqual(plan.normalize({"rule": 2})["rule"], 2)
+        for junk in ({}, {"rule": "2"}, {"rule": 0}, {"rule": None}):
+            self.assertNotIn("rule", plan.normalize(junk))
+
     def test_no_plan_and_an_empty_plan_are_different(self):
         self.assertIsNone(plan.normalize(None))
         self.assertIsNone(plan.normalize("filter everything"))

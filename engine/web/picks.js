@@ -1,49 +1,49 @@
-// The filter switches of one film as they stand on the page: one action per kind of thing, plus the
-// single entries set against their kind. Plain values and pure functions.
+// What he switched himself on one film's page: a whole kind, or a single entry. Every other entry stands
+// where the film's level starts it (`default`, plan.starts), which a level's change moves and he need not
+// have touched. Plain values and pure functions.
 
 export const total = (g) => Math.max((g.tags || []).length, g.count || 0);
 export const onAction = (g) => (g.actions || []).find((a) => a !== "keep") || "filter";
 
-/// As the engine has them.
-export function fromGroups(groups) {
-  const p = { kinds: {}, singles: {} };
-  for (const g of groups || []) {
-    const c = g.choice || g.default || "keep";
-    p.kinds[g.key] = c;
-    for (const t of g.tags || []) if ((t.choice || c) !== c) p.singles[t.id] = t.choice;
-  }
-  return p;
-}
+/// As the engine has them (plan_view's `plan`).
+export const fromPlan = (plan) => ({ kinds: { ...((plan || {}).groups || {}) }, singles: { ...((plan || {}).tags || {}) } });
 
-export const kindOf = (p, g) => p.kinds[g.key] || g.choice || g.default || "keep";
-const entryOf = (p, g, t) => p.singles[t.id] || kindOf(p, g);
+const starts = (g, t) => t.default || g.default || "keep";
+const entryOf = (p, g, t) => p.singles[t.id] || p.kinds[g.key] || starts(g, t);
 export const isOn = (p, g, t) => entryOf(p, g, t) !== "keep";
 
 export function onCount(p, g) {
   const tags = g.tags || [];
-  if (!tags.length) return kindOf(p, g) !== "keep" ? g.count || 0 : 0;
+  if (!tags.length) return (p.kinds[g.key] || g.default || "keep") !== "keep" ? g.count || 0 : 0;
   return tags.reduce((n, t) => n + (isOn(p, g, t) ? 1 : 0), 0);
+}
+
+/// true, false or "part": how a switch over `all` entries stands with `on` of them on. Pressed, one that is
+/// partly on goes on whole, and the next press takes it all off.
+export const stands = (on, all) => (on === 0 ? false : on < all ? "part" : true);
+
+/// A kind that stands where the level starts it is one he did not switch.
+function tidy(p, g) {
+  const tags = g.tags || [];
+  if (!(tags.length ? tags.every((t) => entryOf(p, g, t) === starts(g, t)) : p.kinds[g.key] === (g.default || "keep"))) return p;
+  const next = { kinds: { ...p.kinds }, singles: { ...p.singles } };
+  delete next.kinds[g.key];
+  for (const t of tags) delete next.singles[t.id];
+  return next;
 }
 
 /// A kind's own switch sets every entry under it, as VidAngel's does.
 export function setKind(p, g, on) {
   const singles = { ...p.singles };
   for (const t of g.tags || []) delete singles[t.id];
-  return { kinds: { ...p.kinds, [g.key]: on ? onAction(g) : "keep" }, singles };
+  return tidy({ kinds: { ...p.kinds, [g.key]: on ? onAction(g) : "keep" }, singles }, g);
 }
 
 export function setEntry(p, g, t, on) {
   const want = on ? onAction(g) : "keep";
   const singles = { ...p.singles };
-  if (want === kindOf(p, g)) delete singles[t.id]; else singles[t.id] = want;
-  const next = { kinds: { ...p.kinds }, singles };
-  // Every entry now says the same thing: that is the kind's switch, not so many exceptions to it.
-  const tags = g.tags || [];
-  if (tags.length && tags.every((x) => entryOf(next, g, x) === want)) {
-    next.kinds[g.key] = want;
-    for (const x of tags) delete singles[x.id];
-  }
-  return next;
+  if (want === (p.kinds[g.key] || starts(g, t))) delete singles[t.id]; else singles[t.id] = want;
+  return tidy({ kinds: { ...p.kinds }, singles }, g);
 }
 
 const flat = (o) => Object.keys(o).sort().map((k) => k + "=" + o[k]).join("|");

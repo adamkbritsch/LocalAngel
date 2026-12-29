@@ -515,7 +515,24 @@ def extract_tags(preview, described=None):
         out.append(row)
     out.sort(key=lambda x: x["start"])
     _mark_assaults(out)
+    _mark_goddamns(out)
     return out
+
+
+DAMN_LEAF, GOD_LEAF = 60, 81
+
+
+def _mark_goddamns(tags):
+    """Mutates: "goddamn": True on both tags of a "goddamn". VidAngel files the one word twice, "G*d" as
+    blasphemy and "d*mn" as profanity, in the same six seconds: MEASURED 2026-12-29 on 276 films, 642 of
+    1,428 "d*mn" have a "G*d" in their own slot, 34 in the next one. Each of the two alone is a milder
+    word than the one that is said, and a level that keeps both would let it through."""
+    def slots(leaf):
+        return {t["start"] for t in tags if t["leaf_id"] == leaf}
+    both = slots(DAMN_LEAF) & slots(GOD_LEAF)
+    for t in tags:
+        if t["start"] in both and t["leaf_id"] in (DAMN_LEAF, GOD_LEAF):
+            t["goddamn"] = True
 
 
 def find_episode(detail, season, episode):

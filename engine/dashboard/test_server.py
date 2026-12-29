@@ -2183,8 +2183,9 @@ class DecideFirstTests(_Maps):
         by = {g["key"]: g for g in server.plan_view(self.PATH, fetch=self._carried)["groups"]}
         self.assertEqual(by["word:fuck"]["choice"], "keep")
         self.assertEqual(by["word:hell"]["choice"], "mute", "a word the tier keeps can be switched on")
-        self.assertEqual(by["scene:Sex"]["choice"], "filter")
+        self.assertEqual(by["scene:Sex"]["default"], "filter")
         self.assertEqual(by["scene:Sex"]["tags"][0]["choice"], "keep", "its own switch wins")
+        self.assertEqual(by["scene:Sex"]["choice"], "keep", "and nothing else of the row is on")
         self.assertEqual(by["word:fuck"]["tags"][0]["choice"], "keep", "garbage falls back to its kind")
 
     def test_the_title_facts_come_from_vidangels_own_record_and_only_a_few(self):
@@ -2324,7 +2325,7 @@ class DecideFirstTests(_Maps):
                                                "junk": 1})
         self.assertTrue(ok, why)
         item = self._item()
-        self.assertEqual(item["plan"], {"groups": {"word:fuck": "keep"}, "tags": {}})
+        self.assertEqual(item["plan"], {"groups": {"word:fuck": "keep"}, "tags": {}, "rule": server.plan_mod.RULE})
         self.assertFalse(worklist.needs_decision(item))
 
     def test_saving_is_refused_for_garbage_and_for_a_film_that_is_not_queued(self):
@@ -2372,7 +2373,7 @@ class DecideFirstTests(_Maps):
         """Found 2026-12-28: Deactivate in the middle of a render, then Continue on the film's
         page: "this film is already pass2 running". Adam: "it should continue where it left off
         when re-activated, not at the beginning of the step"."""
-        plan = {"groups": {"word:fuck": "keep"}, "tags": {}}
+        plan = {"groups": {"word:fuck": "keep"}, "tags": {}, "rule": server.plan_mod.RULE}
         for state in ("pass2_running", "pass2_queued", "ready_for_pass_2"):
             self._paused(state, plan)
             armed = []
@@ -2380,6 +2381,13 @@ class DecideFirstTests(_Maps):
             self.assertTrue(ok, why)
             self.assertEqual(armed, [1])
             self.assertIn(self._state(), ("pass2_queued", "ready_for_pass_2"), state)
+
+    def test_so_does_a_level_that_filters_other_things_since(self):
+        """Its cards were decided by the old rule, and the page shows the new one."""
+        old = {"groups": {"word:fuck": "keep"}, "tags": {}}
+        self._paused("pass2_queued", old)
+        self.assertTrue(server.start_film(self.PATH, dict(old, rule=server.plan_mod.RULE), arm=lambda: None)[0])
+        self.assertEqual(self._state(), "pass1_queued")
 
     def test_other_switches_send_a_paused_film_through_its_scan_again(self):
         for state in ("pass2_running", "pass2_queued", "pass1_running"):
@@ -2406,7 +2414,7 @@ class DecideFirstTests(_Maps):
                                                 "tags": {"3": "keep"}},
                                     arm=lambda: armed.append(1))
         self.assertTrue(ok, why)
-        self.assertEqual(self._item()["plan"], {"groups": {"word:fuck": "keep"}, "tags": {"3": "keep"}})
+        self.assertEqual(self._item()["plan"], {"groups": {"word:fuck": "keep"}, "tags": {"3": "keep"}, "rule": server.plan_mod.RULE})
         self.assertEqual(armed, [1])
 
     def test_a_refused_start_switches_nothing_on(self):
@@ -2505,12 +2513,12 @@ class DecideFirstTests(_Maps):
     def test_start_on_a_finished_film_makes_another_edition(self):
         self._finished()
         armed = []
-        ok, why = server.start_film(self.PATH, {"groups": {"word:fuck": "mute", "word:hell": "mute"}},
+        ok, why = server.start_film(self.PATH, {"groups": {"word:fuck": "keep", "word:hell": "mute"}},
                                     tier="G", arm=lambda: armed.append(1))
         self.assertTrue(ok, why)
         item = self._item()
         self.assertEqual(item["tier"], "G")
-        self.assertEqual(item["plan"]["groups"], {"word:fuck": "mute", "word:hell": "mute"})
+        self.assertEqual(item["plan"]["groups"], {"word:fuck": "keep"}, "G mutes the other by itself: he did not switch it")
         # The finished edition's record is put away whole, never destroyed, exactly as Remove
         # does it, and the film is in line as one that has not been scanned.
         self.assertFalse(os.path.exists(segmap.map_path(self.d, "fp1")))
@@ -2617,7 +2625,7 @@ class DecideFirstTests(_Maps):
 
     def test_the_page_can_ask_where_another_level_starts_the_switches(self):
         """The finished film's page offers the level again. Its switches must then show where
-        THAT level starts them, not what the finished edition was made with."""
+        THAT level starts them; what he switched himself stays switched (2026-12-29)."""
         self._finished()
         wl, _why = worklist.load(worklist.list_path(self.d))
         wl["items"][0]["plan"] = {"groups": {"word:hell": "keep", "word:fuck": "keep"}, "tags": {}}
@@ -2627,7 +2635,12 @@ class DecideFirstTests(_Maps):
         view = server.plan_view(self.PATH, fetch=self._carried, tier="G")
         at_g = {g["key"]: g for g in view["groups"]}
         self.assertEqual(view["tier"], "G")
-        self.assertEqual((at_g["word:hell"]["choice"], at_g["word:fuck"]["choice"]), ("mute", "mute"))
+        self.assertEqual((at_g["word:hell"]["choice"], at_g["word:fuck"]["choice"]), ("mute", "keep"))
+        self.assertEqual((view["plan"]["groups"], view["rule"]), ({"word:fuck": "keep"}, server.plan_mod.RULE))
+        self.assertFalse(view["as_made"], "saved before each entry had a start of its own")
+        wl["items"][0]["plan"]["rule"] = server.plan_mod.RULE
+        worklist.save(wl, worklist.list_path(self.d))
+        self.assertTrue(server.plan_view(self.PATH, fetch=self._carried)["as_made"])
         self.assertEqual([t["choice"] for t in at_g["word:hell"]["tags"]], ["mute"])
         # Asking changes nothing the engine holds.
         self.assertEqual(self._item()["tier"], "PG")

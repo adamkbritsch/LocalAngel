@@ -99,17 +99,29 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
 
 - **Words:** `lexicon.TIERS`, a severity floor per kind of word. G mutes every listed word;
   PG keeps hell, ass, piss and crap; PG-13 also keeps shit and bitch.
-- **Damn, goddamn and God are ONE switch, on at every level** (MEASURED 2026-12-28: Drive's
-  PG-13 page started "damn, goddamn, god" on for two "Oh my God"s; Pulp Fiction's PG edition
-  mutes 7 plain "damn"s). The word table alone would keep damn at PG and God and damn at
-  PG-13, and the level menu said so for a day. But VidAngel files goddamn under two leaves
-  (60 and 81) that also carry damn and God (`plan.FAMILIES`), nothing before the scan says
-  which word a tag is, and a switch that is on mutes everything under it: so the switch
-  starts on wherever the level mutes ANY of its words. Over-muting, the cautious side.
-  Telling them apart needs the word HEARD (a "damn" heard alone can be the end of a
-  "goddamn"; only a subtitle reading it as "damn" settles it) and a page that can show a
-  switch per word before the scan. Adam's call; `test_plan` pins what happens now.
-- **Scenes:** every heading is filtered unless `plan.SCENES_OFF_BY_DEFAULT` lists it for the
+- **Where a switch starts is decided for each ENTRY, by what VidAngel's people wrote of it** (decided
+  2026-12-29; `plan.starts`, the one place). A row is a heading, and one heading holds a peck and a
+  bedroom, a shove and a stabbing. So:
+  - a word goes by the word that was written ("d*mn", "G*d"), at that word's own level; one no list has
+    goes by its row;
+  - a scene or a remark goes by `levels.grade`: the mildest level it may stay in, "R" for filtered at all
+    three, None for "nothing here can say", and then its row's rule holds as before;
+  - an entry with nothing written goes by its row (`plan.default_for`).
+  The page, the scan's cards, the edition's name and the count of custom filters all ask it, so a row can be
+  on, off or partly on. Pressed, a partly-on one goes on whole, then off whole.
+- **"Goddamn" is mostly two entries in one slot**, "G*d" (leaf 81) and "d*mn" (leaf 60): 642 of 1,428 "d*mn" on
+  276 films' lists, where one slot off it is 34, which is chance. `vidangel.extract_tags` marks both, and both
+  are muted at every level. Alone, damn stays at PG and PG-13 and God at PG-13. An unwritten entry of that
+  row starts on wherever ANY of its words is muted. And where he switched nothing, the word HEARD has a
+  say too: a "goddamn" is muted though "d*mn" is what was written (`plan.decide`).
+- **A plan holds only what he switched himself** (`rule` says it is one of these). Until then the page sent
+  every row, so an old plan's row that stands where the old rule put it was never touched and follows the
+  new one; everything else in it he moved, and it is kept (`plan.by_hand`; every function converts by itself).
+  A level moves only what he did not switch.
+- MEASURED on 357 films' lists: PG leaves in 1,009 word entries more (nearly all of them a plain damn) and
+  takes 64; PG-13 leaves in 4,975 (God, damn, bastard) and takes 64; 756 scenes go black at PG-13 that it used to leave in, and 30 at PG.
+  Read both films' rows after a change to either table or to `levels.py`.
+- **Scenes with no grade:** every heading is filtered unless `plan.SCENES_OFF_BY_DEFAULT` lists it for the
   level: Kissing is left in at PG and PG-13, Non-graphic Violence at PG-13 (the violence a
   PG-13 film has; the same line as `dialogue.MILD_VIOLENCE_LABELS`). One ROW of a heading can
   start off too (`plan.ROWS_OFF_BY_DEFAULT`): immodesty at PG-13 (below). Nudity, sex,
@@ -167,7 +179,7 @@ the lookup and Start, four steps nothing on the page led to.
   file it already has). Moved, the page offers "Start another edition".
 - **The level is the page's until Start**, like the switches. Moving the menu asks the
   engine where THAT level starts every switch (`GET /api/plan?path=&tier=`, which changes
-  nothing and leaves the finished edition's saved choices out of the answer). Start sends
+  nothing; what he switched himself stays switched). Start sends
   the level with the switches (`POST /api/start` `tier`); the engine honours it for a
   finished film only. Before the first Start the level is still the queue's own.
 - **Start on a finished film does exactly what Remove, add and Start did**: the finished
@@ -393,7 +405,7 @@ end when it had none.
   it. Drive's first edition was the source name plus ` {edition-Filtered PG}`, so Plex filed it
   under "Theatrical" as a second version of the original's own item. With one tag the two are
   two items, and an 86-character title with commas and brackets came back whole.
-- The custom filters are `plan.custom`: every switch that is not where the film's tier starts
+- The custom filters are `plan.custom`: every entry that is not where the film's tier starts
   it. "also X" is filtered though the tier would leave it; "keeps X" is left in though the
   tier would filter it; a single entry switched against its row is "2 of X". Pass 1 puts them
   on the map (`plan_custom`); the render has no VidAngel list to work them out from.

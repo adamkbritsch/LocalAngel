@@ -129,6 +129,12 @@ export function toggle(on, label, change) {
     onclick: (e) => { e.stopPropagation(); change(!on); } }, h("span"));
 }
 
+/// One over many: true, false or "part". Only a checkbox can say "mixed" to a screen reader.
+export function toggleMany(on, label, change) {
+  return h("button", { type: "button", role: "checkbox", class: "switch", "aria-checked": on === "part" ? "mixed" : String(!!on), "aria-label": label,
+    onclick: (e) => { e.stopPropagation(); change(on !== true); } }, h("span"));
+}
+
 /// One of a few, all of them in sight.
 export function choice(label, options, now, pick, cls) {
   return h("div", { class: "choice" + (cls ? " " + cls : ""), role: "radiogroup", "aria-label": label }, options.map(([value, name]) =>

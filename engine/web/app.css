@@ -87,6 +87,8 @@ main { min-width: 0; padding: 0 var(--side); }
 .switch span::before { content: ""; display: block; width: 20px; height: 20px; border-radius: 50%; background: var(--dim); transition: transform .15s; }
 .switch[aria-checked="true"] span { background: var(--lit); border-color: var(--lit); }
 .switch[aria-checked="true"] span::before { background: #000; transform: translateX(18px); }
+.switch[aria-checked="mixed"] span { border-color: var(--lit); display: grid; place-items: center; }
+.switch[aria-checked="mixed"] span::before { background: var(--lit); height: 6px; border-radius: 3px; }
 
 .choice { display: inline-flex; border: 1px solid var(--edge); border-radius: var(--r); background: var(--well); overflow: hidden; max-width: 100%; }
 .choice button { min-height: 42px; padding: 0 14px; font-size: 14px; font-weight: 550; color: var(--soft); white-space: nowrap; flex: 1 1 auto; text-align: center; }

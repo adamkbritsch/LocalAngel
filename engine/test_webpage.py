@@ -20,33 +20,40 @@ def run(script):
 
 
 GROUPS = """const G = [
-  {key: "word:x", kind: "word", actions: ["keep", "mute"], choice: "mute", tags: [{id: "1", start: 10}, {id: "2", start: 20, choice: "keep"}, {id: "3", start: 30}]},
-  {key: "scene:v", kind: "scene", actions: ["keep", "filter"], default: "filter", tags: [{id: "4", start: 60, end: 72}, {id: "5", start: 66, end: 66}]},
-  {key: "sound:s", kind: "sound", actions: ["keep", "mute"], choice: "keep", count: 4, tags: []}];"""
+  {key: "word:x", kind: "word", actions: ["keep", "mute"], default: "mute", tags: [{id: "1", start: 10, default: "mute"}, {id: "2", start: 20, default: "keep"}, {id: "3", start: 30, default: "mute"}]},
+  {key: "scene:v", kind: "scene", actions: ["keep", "filter"], default: "filter", tags: [{id: "4", start: 60, end: 72, default: "filter"}, {id: "5", start: 66, end: 66, default: "filter"}]},
+  {key: "sound:s", kind: "sound", actions: ["keep", "mute"], default: "keep", count: 4, tags: []}], none = pick.fromPlan(null);"""
 
-COMMON = ["shit", "bitch", "ass", "piss", "crap", "hell"]
+COMMON = ["damn", "shit", "bitch", "ass", "piss", "crap", "hell"]
 
 
 @unittest.skipUnless(NODE, "no node on this machine")
 class PicksTests(unittest.TestCase):
-    def test_the_switches_come_as_the_engine_has_them(self):
-        got = run(GROUPS + "const p = pick.fromGroups(G); out.p = p; out.on = G.map((g) => pick.onCount(p, g)); out.o = pick.outcome(p, G);")
-        self.assertEqual(got["p"], {"kinds": {"word:x": "mute", "scene:v": "filter", "sound:s": "keep"}, "singles": {"2": "keep"}})
+    def test_with_nothing_switched_every_entry_stands_where_the_level_starts_it(self):
+        got = run(GROUPS + """out.p = none; out.on = G.map((g) => pick.onCount(none, g)); out.o = pick.outcome(none, G);
+          out.q = pick.fromPlan({groups: {"word:x": "keep"}, tags: {"4": "keep"}, rule: 2}); out.then = G.map((g) => pick.onCount(out.q, g));""")
+        self.assertEqual(got["p"], {"kinds": {}, "singles": {}})
         self.assertEqual(got["on"], [2, 2, 0])
         self.assertEqual(got["o"], {"black": 18, "words": 2, "sounds": 0}, "60 to 78 and 66 to 72 are one black screen")
+        self.assertEqual((got["q"], got["then"]), ({"kinds": {"word:x": "keep"}, "singles": {"4": "keep"}}, [0, 1, 0]))
 
-    def test_a_kinds_switch_sets_every_entry_and_the_last_exception_is_the_kinds_switch(self):
-        got = run(GROUPS + """const p = pick.fromGroups(G), g = G[0];
-          out.off = pick.setKind(p, g, false); out.on = pick.setKind(p, g, true);
-          let q = pick.setEntry(p, g, g.tags[0], false); out.two = q; q = pick.setEntry(q, g, g.tags[2], false); out.all = q;
-          out.same = pick.equal(p, pick.setEntry(pick.setEntry(p, g, g.tags[0], false), g, g.tags[0], true)); out.moved = pick.equal(p, q);
-          out.sound = pick.onCount(pick.setKind(p, G[2], true), G[2]); out.untouched = p.singles;""")
-        self.assertEqual((got["off"]["kinds"]["word:x"], got["off"]["singles"]), ("keep", {}))
-        self.assertEqual((got["on"]["kinds"]["word:x"], got["on"]["singles"]), ("mute", {}))
-        self.assertEqual(got["two"]["singles"], {"1": "keep", "2": "keep"})
-        self.assertEqual((got["all"]["kinds"]["word:x"], got["all"]["singles"]), ("keep", {}))
-        self.assertEqual((got["same"], got["moved"], got["sound"]), (True, False, 4))
-        self.assertEqual(got["untouched"], {"2": "keep"}, "what was saved is not changed by moving a switch")
+    def test_a_partly_on_kind_goes_on_whole_then_off_whole(self):
+        got = run(GROUPS + """const g = G[0]; out.is = [[2, 3], [3, 3], [0, 3], [0, 0]].map(([on, all]) => pick.stands(on, all));
+          const on = pick.setKind(none, g, true), off = pick.setKind(on, g, false);
+          out.on = on; out.off = off; out.n = [pick.onCount(on, g), pick.onCount(off, g)]; out.sound = pick.onCount(pick.setKind(none, G[2], true), G[2]);""")
+        self.assertEqual(got["is"], ["part", True, False, False])
+        self.assertEqual((got["on"], got["off"]), ({"kinds": {"word:x": "mute"}, "singles": {}}, {"kinds": {"word:x": "keep"}, "singles": {}}))
+        self.assertEqual((got["n"], got["sound"]), ([3, 0], 4))
+
+    def test_only_what_he_switched_is_kept_and_a_level_moves_the_rest(self):
+        got = run(GROUPS + """const g = G[0], p = pick.setEntry(none, g, g.tags[1], true), up = {...g, tags: g.tags.map((t) => ({...t, default: "keep"}))};
+          out.p = p; out.now = pick.onCount(p, g); out.then = pick.onCount(p, up);
+          out.back = pick.setEntry(p, g, g.tags[1], false); out.row = pick.setKind(pick.setKind(none, G[1], false), G[1], true);
+          out.under = pick.setEntry(pick.setKind(none, g, false), g, g.tags[0], true); out.none = none;""")
+        self.assertEqual((got["p"], got["now"], got["then"]), ({"kinds": {}, "singles": {"2": "mute"}}, 3, 1))
+        self.assertEqual((got["back"], got["row"]), (got["none"], got["none"]), "back where the level has it is not switched")
+        self.assertEqual(got["under"], {"kinds": {"word:x": "keep"}, "singles": {"1": "mute"}})
+        self.assertEqual(got["none"], {"kinds": {}, "singles": {}}, "what was saved is not changed by moving a switch")
 
 
 @unittest.skipUnless(NODE, "no node on this machine")

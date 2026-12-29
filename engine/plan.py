@@ -17,6 +17,9 @@ A film VidAngel does not carry, or whose list cannot be confirmed against the fi
 to decide on up front. Those keep the review stop: `decide` is only called on a confirmed fit.
 
 Everything here is PURE and total: garbage in gives an empty answer, never a raise."""
+import functools
+
+import levels
 import lexicon
 import slotfit
 import starred
@@ -81,10 +84,65 @@ def section_of(group):
     return _SECTION_OF.get(group.get("category"), OTHER_SECTION)
 
 
+# WHERE A SWITCH STARTS IS DECIDED FOR EACH ENTRY (2026-12-29), by what VidAngel's people wrote of it:
+# levels.grade for a scene or a remark, the word they spelled for a word. The row's own rule
+# (default_for, the tables above) is what is left where they wrote nothing, or nothing anybody can read.
+# So a row is on, off or partly on, and `starts` is the one place that is asked: the page, the scan and
+# the edition's name would disagree if any of them went by the row.
+RULE = 2
+
+
+@functools.lru_cache(maxsize=65536)
+def _graded(mapped_to, root, leaf, kind, assault, description):
+    return levels.grade({"mapped_to": mapped_to, "root": root, "leaf_id": leaf, "type": kind,
+                         "assault": assault, "description": description})
+
+
+def _above(tag, tier):
+    """PURE. Is the moment more than this level lets in? None where nobody can say."""
+    said = _graded(tag.get("mapped_to"), tag.get("root"), tag.get("leaf_id"), tag.get("type"),
+                   bool(tag.get("assault")), str(tag.get("description") or ""))
+    if said not in levels.LEVELS or tier not in levels.LEVELS:
+        return None
+    return levels.LEVELS.index(said) > levels.LEVELS.index(tier)
+
+
+@functools.lru_cache(maxsize=4096)
+def _spelled(description):
+    """PURE. (the listed words a description spells, whether each of its words is one)."""
+    what, said = slotfit.meaning(description)
+    if what != "word":
+        return (), False
+    each = [slotfit._written_kinds((w,)) for w in said]
+    found = {k for kinds in each for k in kinds or ()}
+    return tuple(sorted({"goddamn"} if {"god", "damn"} <= found else found)), all(each)
+
+
+def starts(tag, group, lx, tier):
+    """PURE. What this film's level does with ONE entry: "filter", "mute" or "keep"."""
+    on = "filter" if group["kind"] == "scene" else "mute"
+    if group["kind"] == "word":
+        if tag.get("goddamn"):
+            return "mute" if vidalign._would_mute(("goddamn",), lx, tier) else "keep"
+        words, whole = _spelled(str(tag.get("description") or ""))
+        if words and vidalign._would_mute(words, lx, tier):
+            return "mute"
+        # A word the level keeps, beside one no list has ("*h m* g*d"): the leaf says whether it is one
+        # of its own family. Where the row names no word either, the row's own rule holds.
+        if words and (whole or group.get("kinds") is not None):
+            return "keep"
+        if slotfit.meaning(tag.get("description"))[0] == "word":
+            return default_for(group, lx, tier)
+    above = _above(tag, tier)
+    if above is None:
+        return default_for(group, lx, tier)
+    return on if above else "keep"
+
+
 def default_for(group, lx, tier):
-    """PURE. Where a filter's switch starts for this film's tier: a word the tier mutes is on,
-    a marked scene is on unless its heading is in SCENES_OFF_BY_DEFAULT, or its own row in
-    ROWS_OFF_BY_DEFAULT, at this tier."""
+    """PURE. Where every entry of a row started until 2026-12-29, and still does where nothing readable
+    was written of it (starts): a word the tier mutes is on, a marked scene is on unless its heading is
+    in SCENES_OFF_BY_DEFAULT, or its own row in ROWS_OFF_BY_DEFAULT, at this tier."""
     if group["kind"] == "word":
         if group.get("kinds") is None \
                 and tier in WORDS_OFF_BY_DEFAULT.get(group.get("root") or "", ()):
@@ -260,16 +318,45 @@ def group_of(tag):
     return None
 
 
+def _of_key(key):
+    """PURE. The row a saved key belongs to, as far as default_for asks: None for one nobody knows."""
+    kind, _, root = str(key).partition(":")
+    if kind == "word":
+        for name, _title, kinds in FAMILIES.values():
+            if name == key:
+                return {"key": key, "kind": "word", "kinds": kinds, "root": ""}
+        return None
+    if kind == "words":
+        return {"key": key, "kind": "word", "kinds": None, "root": root}
+    if kind in ("scene", "sound", "gesture", "content", "immodesty"):
+        return {"key": key, "kind": "sound" if kind == "sound" else "scene", "kinds": None,
+                "root": UNNAMED_TITLE if key == UNNAMED_KEY else root}
+    return None
+
+
+def by_hand(plan, lx, tier):
+    """PURE. A plan holding only what he switched himself, as every plan saved since 2026-12-29 does
+    ("rule"). One from before has every row of the page in it: a row that stands where the old rule put
+    it was not touched, and follows the new one. A single entry in it was."""
+    if not isinstance(plan, dict) or plan.get("rule"):
+        return plan
+    rows = {}
+    for key, action in (plan.get("groups") or {}).items():
+        g = _of_key(key)
+        if g is None or action != default_for(g, lx, tier):
+            rows[key] = action
+    return {"groups": rows, "tags": dict(plan.get("tags") or {}), "rule": RULE}
+
+
 def summary(tags, tier, lx):
     """PURE. What VidAngel marks in a film, as the filters to switch: [{key, kind, category,
     section, root, title, count, seconds, actions, default, locked, tags}], language first,
     most frequent first.
 
-    `default` is where a switch starts: a word the film's tier mutes is on, a word it keeps is
-    off, and a marked scene is on. `tags` is every single entry under the row, in film order,
-    as {id, start, end, description} (VidAngel's seconds: each is the start of a 6-second slot;
-    `description` is what a person there wrote of it, "" when nothing) so one of them
-    can be switched on its own. `locked` is always False now and is kept only so an older app
+    `tags` is every single entry under the row, in film order, as {id, start, end, description,
+    default} (VidAngel's seconds: each is the start of a 6-second slot; `description` is what a person
+    there wrote of it, "" when nothing; `default` is where this level starts it). The row's own
+    `default` is on where any of its entries is. `locked` is always False now and is kept only so an older app
     still reads the row: every filter has a switch (user-dictated 2026-12-27), and the scan cards
     every listed word when the filters are chosen up front (card_tier)."""
     groups, order = {}, []
@@ -291,12 +378,14 @@ def summary(tags, tier, lx):
             row["seconds"] += abs(b - a) + slotfit.SLOT_S
         if t.get("tag_id") is not None:
             row["tags"].append({"id": str(t["tag_id"]), "start": min(a, b), "end": max(a, b),
-                                "description": t.get("description") or ""})
+                                "description": t.get("description") or "",
+                                "default": starts(t, g, lx, tier)})
     out = []
     for key in order:
         g = groups[key]
         g["actions"] = list(SCENE_ACTIONS if g["kind"] == "scene" else WORD_ACTIONS)
-        g["default"] = default_for(g, lx, tier)
+        g["default"] = next((t["default"] for t in g["tags"] if t["default"] != "keep"), "keep") \
+            if g["tags"] else default_for(g, lx, tier)
         g["locked"] = False
         g["section"] = section_of(g)
         g["seconds"] = round(g["seconds"], 1)
@@ -322,8 +411,8 @@ def custom(tags, plan, lx, tier):
     """PURE. The CUSTOM filters: how the chosen switches differ from where this film's tier
     starts them, as {"also": [name], "keeps": [name]} in the filter screen's order. `also` is
     filtered although the tier would leave it; `keeps` is left in although the tier would
-    filter it. A single entry switched against its own row is counted under that row
-    ("2 of Kissing").
+    filter it. Counted entry by entry (`starts`): the whole row by its name, fewer as
+    "2 of Kissing".
 
     User-dictated 2026-12-27, on the first edition to reach Plex: the edition's name "should
     say {edition - PG, followed by any custom filters}". The tier alone told two editions of
@@ -331,32 +420,21 @@ def custom(tags, plan, lx, tier):
     out, were the same name and the second replaced the first.
 
     Total: no plan, or one that is not a plan, is "every default" and gives two empty lists."""
-    p = normalize(plan) or {"groups": {}, "tags": {}}
+    p = by_hand(normalize(plan), lx, tier) or {"groups": {}, "tags": {}}
     out = {"also": [], "keeps": []}
     for g in summary(tags, tier, lx):
-        chosen = p["groups"].get(g["key"])
-        choice = chosen if chosen in g["actions"] else g["default"]
         name = _name_in_a_title(g)
-        if choice != g["default"]:
-            out["keeps" if choice == "keep" else "also"].append(name)
-        on = off = 0
-        for t in g["tags"]:
-            own = p["tags"].get(t["id"])
-            if own in g["actions"] and own != choice:
-                if own == "keep":
-                    off += 1
-                else:
-                    on += 1
-        if on:
-            out["also"].append("%d of %s" % (on, name))
-        if off:
-            out["keeps"].append("%d of %s" % (off, name))
+        moved = [a for a, t in ((chosen(p, g, t["id"]) or t["default"], t) for t in g["tags"]) if a != t["default"]]
+        off = moved.count("keep")
+        for n, where in ((len(moved) - off, "also"), (off, "keeps")):
+            if n:
+                out[where].append(name if n == len(g["tags"]) else "%d of %s" % (n, name))
     return out
 
 
 def normalize(raw):
-    """PURE. A plan as stored: {"groups": {key: action}, "tags": {tag_id: action}}, with
-    anything that is not a known action dropped. None when `raw` is not a plan at all — "no
+    """PURE. A plan as stored: {"groups": {key: action}, "tags": {tag_id: action}}, and "rule" where
+    they are only what he switched himself (by_hand), with anything that is not a known action dropped. None when `raw` is not a plan at all — "no
     plan" and "an empty plan" are different: the first keeps the review stop, the second means
     "every default". NOTHING IS LEFT OUT FOR BEING TOO MUCH: only the first 400 switches were kept
     until 2026-12-29, without a word, and Pulp Fiction's list alone has 721 entries."""
@@ -370,6 +448,8 @@ def normalize(raw):
         for k, v in src.items():
             if isinstance(k, (str, int)) and v in ACTIONS:
                 out[field][str(k)[:120]] = v
+    if isinstance(raw.get("rule"), int) and raw["rule"] > 0:
+        out["rule"] = raw["rule"]
     return out
 
 
@@ -380,19 +460,37 @@ def _allowed(group, action):
     return action if action in ok else None
 
 
+def chosen(plan, group, tag_id=None):
+    """PURE. What he set for one entry himself: its own switch, else its row's, else None."""
+    a = _allowed(group, (plan.get("tags") or {}).get(str(tag_id)))
+    return a if a is not None else _allowed(group, (plan.get("groups") or {}).get(group["key"]))
+
+
 def action_for(plan, tag, lx, tier):
-    """PURE. What the plan does with ONE VidAngel tag: its own override, else its group's
-    choice, else the group's default. None for a tag with no filter."""
+    """PURE. What the plan does with ONE VidAngel tag: what he set for it himself, else where this
+    film's level starts it. None for a tag with no filter."""
     g = group_of(tag)
     if g is None:
         return None
-    plan = plan or {}
-    a = _allowed(g, (plan.get("tags") or {}).get(str(tag.get("tag_id"))))
-    if a is None:
-        a = _allowed(g, (plan.get("groups") or {}).get(g["key"]))
-    if a is None:
-        a = default_for(g, lx, tier)
-    return a
+    return chosen(by_hand(plan, lx, tier) or {}, g, tag.get("tag_id")) or starts(tag, g, lx, tier)
+
+
+def _by_its_word(m, groups, lx, tier):
+    """PURE. What becomes of the listed words in a card's own text, the strongest of them: his choice for
+    the word's row, else the word's own level. None when no word of it is listed."""
+    best = None
+    for w in str(m.get("text") or "").replace("/", " ").split():
+        hit = lx.match(w) if lx is not None else None
+        if not hit:
+            continue
+        a = "mute" if vidalign._would_mute((hit[2],), lx, tier) else "keep"
+        for key, _title, kinds in FAMILIES.values():
+            if hit[2] in kinds and groups.get(key) in WORD_ACTIONS:
+                a = groups[key]
+                break
+        if best is None or _STRENGTH[a] > _STRENGTH[best]:
+            best = a
+    return best
 
 
 def _heard_only_action(m, plan, lx, tier):
@@ -400,20 +498,7 @@ def _heard_only_action(m, plan, lx, tier):
     word ("shit: keep" keeps every one of them, tagged or not); a word with no choice follows
     the film's tier, exactly as a tagged one does (the scan cards every listed word now, so
     "it is a card" no longer means "the tier mutes it")."""
-    groups = (plan or {}).get("groups") or {}
-    best = None
-    words = str(m.get("text") or "").replace("/", " ").split()
-    for w in words:
-        hit = lx.match(w) if lx is not None else None
-        if not hit:
-            continue
-        a = "mute" if vidalign._would_mute((hit[2],), lx, tier) else "keep"
-        for _leaf, (key, _title, kinds) in FAMILIES.items():
-            if hit[2] in kinds and groups.get(key) in WORD_ACTIONS:
-                a = groups[key]
-                break
-        if best is None or _STRENGTH[a] > _STRENGTH[best]:
-            best = a
+    best = _by_its_word(m, (by_hand(plan, lx, tier) or {}).get("groups") or {}, lx, tier)
     if best is not None:
         return best
     # Nothing in the card's text is a listed word (a slot-wide card, an older map): the card's
@@ -431,7 +516,9 @@ def decide(moments, tags, plan, lx, tier):
     `decision_source: "plan"`. Returns {"decided", "mute", "blackout", "blackout+mute", "keep",
     "left"}.
 
-      a word VidAngel's tags sit on       -> muted or kept, the strongest choice among its tags
+      a word VidAngel's tags sit on       -> muted or kept, the strongest choice among its tags; where
+                                             he set none of them himself, the word that is HEARD there
+                                             has a say too ("goddamn" under a tag that reads "d*mn")
       a heard word with no tag            -> the choice for that word, else muted
       a "God bless you" (reverent)        -> kept, unless a VidAngel tag is on it
       a scene VidAngel marks, filtered    -> a black screen, with or without its sound: what
@@ -442,7 +529,7 @@ def decide(moments, tags, plan, lx, tier):
       a picture moment with no tag        -> LEFT pending: nobody chose anything for it, so the
                                              film stops at review rather than guess"""
     stats = {"decided": 0, "mute": 0, "blackout": 0, "blackout+mute": 0, "keep": 0, "left": 0}
-    plan = plan if isinstance(plan, dict) else {}
+    plan = by_hand(plan if isinstance(plan, dict) else {}, lx, tier)
     by_id = {}
     for t in tags or []:
         if isinstance(t, dict) and t.get("tag_id") is not None:
@@ -451,13 +538,16 @@ def decide(moments, tags, plan, lx, tier):
         if not isinstance(m, dict):
             continue
         va = m.get("vidangel") if isinstance(m.get("vidangel"), dict) else {}
-        acts = []
+        acts, his = [], False
         for tid in va.get("tags") or []:
             t = by_id.get(str(tid))
             a = action_for(plan, t, lx, tier) if t else None
             if a is not None:
                 acts.append(a)
+                his = his or chosen(plan, group_of(t), tid) is not None
         language = m.get("category") == "language"
+        if language and acts and not his:
+            acts.append(_by_its_word(m, plan.get("groups") or {}, lx, tier) or "keep")
         action = None
         if acts:
             action = max(acts, key=lambda a: _STRENGTH[a])
