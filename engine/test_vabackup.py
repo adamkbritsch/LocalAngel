@@ -8,6 +8,7 @@ import unittest
 import urllib.error
 from unittest import mock
 
+import catalog
 import vabackup
 import vidalign
 import vidangel
@@ -497,6 +498,112 @@ class BestListTests(unittest.TestCase):
         self.assertEqual(vidalign.best_list(first, self.events, [second], keep={"0": "mute"})[0]["tag_set_id"], 1)
 
 
+class DroppedTests(Base):
+    """What VidAngel dropped stays (decided 2026-12-29): on the pages and in the run, from the copy alone."""
+    LIB = {"at": 1, "error": None, "unsure": [], "movies": [catalog.entry("/M/Movies/The Beta (2002)")], "shows": []}
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(vabackup._READ.clear)
+        beta = dict(work(2, "The Beta", 2002, [21, 22], "the-beta-1a2b3"), type="movie", genres=["Drama"], rating="R")
+        self.va.film(beta, lastmod="2026-12-02", summary=23)
+        self.show = {"id": 50, "type": "show", "title": "Gamma", "year": 2010, "slug": "gamma-1a2b3", "rating": "TV-MA", "genres": ["Drama"], "seasons": [
+            {"number": 1, "episodes": [{"id": 51, "episode_number": 1, "season_number": 1, "tag_count": 3, "offerings": [{"tag_set_id": 71}]}]}]}
+        self.va.pages[vidangel.url_summary(51)] = {"tag_set_id": 71}
+        self.va.pages[vidangel.url_preview(71)], self.va.pages[vidangel.url_tag_set(71)] = preview(71), tagset(71)
+        self.va.show(self.show)
+        self.va.show({"id": 60, "type": "show", "title": "Delta", "year": 2011, "slug": "delta-1a2b3", "seasons": []})
+        self.b = self.backup()
+        self.b.round()
+        self.offers = {"genres": [{"name": "Drama", "value": "drama"}], "ratings": [], "orders": [{"name": "Popular", "value": "-popularity"}]}
+
+    def drop(self, slugs=("the-beta-1a2b3", "gamma-1a2b3")):
+        """Their records 404, they are out of the site map, and so is every list of theirs; a day goes by."""
+        self.va.map = {k: v for k, v in self.va.map.items() if k.split("/")[1] not in slugs}
+        for url in [u for u in self.va.pages if any(s in u for s in slugs) or u in {
+                f(n) for n in (2, 51, 21, 22, 23, 71) for f in (vidangel.url_summary, vidangel.url_preview, vidangel.url_tag_set)}]:
+            del self.va.pages[url]
+        self.va.now += 2 * vabackup.ROUND_S
+        self.b.round()
+
+    def web(self, request, timeout=None):
+        url = request.full_url
+        if "content/v2/works/?" in url:
+            raw = b'{"results": []}'
+        else:
+            raw = self.va.fetch(url)
+        return mock.MagicMock(__enter__=lambda s: mock.Mock(read=lambda *a: raw))
+
+    def pages(self):
+        return mock.patch.multiple(catalog.vidangel, DEFAULT_CACHE=self.cache), mock.patch.object(catalog, "offered", return_value=self.offers), \
+            mock.patch("urllib.request.urlopen", self.web)
+
+    def test_a_dropped_film_stands_on_every_page_and_is_processed(self):
+        self.drop()
+        self.assertEqual({e["title"]: bool(e.get("gone")) for e in self.b.index["films"].values()}, {"Alpha": False, "The Beta": True})
+        a, b, c = self.pages()
+        with a, b, c:
+            got = catalog.title("movie", "the-beta-1a2b3", self.LIB, {})
+            self.assertTrue(got["ok"], got)
+            self.assertEqual((got["title"]["title"], got["title"]["tags"], got["title"]["status"], got["title"]["genres"]), ("The Beta", 3, "here", ["Drama"]))
+            self.assertEqual([w["title"] for w in catalog.titles(self.LIB, {}, genre="drama")["works"]], ["The Beta", "Gamma"])
+            self.assertEqual([w["title"] for w in catalog.titles(self.LIB, {}, kind="movie")["works"]], ["The Beta"])
+            self.assertEqual([r["name"] for r in catalog.home("show", self.LIB, {})["rows"]], ["Drama"])
+            self.assertEqual([w["title"] for w in catalog.search("beta", self.LIB, {}, slugs=lambda: ["alpha-1a2b3"])["works"]], ["The Beta"])
+            tiles = catalog.filters(2)
+            self.assertTrue(tiles["ok"])
+            self.assertEqual(sum(t["count"] for t in tiles["tiles"]), 3)
+            self.assertEqual(catalog.related(2, self.LIB, {}), {"ok": True, "works": []})
+            timeline, why = vidangel.timeline_for("The Beta", 2002, 6000, cache_dir=self.cache)
+            self.assertEqual((why, timeline["work_id"], len(timeline["tags"])), (None, 2, 3))
+            own = catalog.owned(self.LIB, {}, {k: vabackup.known(self.root, k) for k in catalog.KINDS}, {"movie": [], "show": []})
+            self.assertEqual([(w["title"], w["slug"], w["filters"], w["group"]) for w in own], [("The Beta", "the-beta-1a2b3", True, "R")])
+
+    def test_so_does_a_dropped_show_with_its_episodes(self):
+        self.drop()
+        a, b, c = self.pages()
+        with a, b, c:
+            got = catalog.title("show", "gamma-1a2b3", self.LIB, {})
+            self.assertTrue(got["ok"], got)
+            self.assertEqual([(e["number"], e["status"]) for e in got["title"]["seasons"][0]["episodes"]], [(1, "away")])
+            self.assertEqual([w["title"] for w in catalog.search("gamma", self.LIB, {}, slugs=lambda: [])["works"]], ["Gamma"])
+            self.assertEqual(sum(t["count"] for t in catalog.filters(51)["tiles"]), 3)
+            timeline, why = vidangel.timeline_for_episode("Gamma", 2010, 1, 1, cache_dir=self.cache)
+            self.assertEqual((why, timeline["episode_id"], len(timeline["tags"])), (None, 51, 3))
+
+    def test_a_record_that_counts_nothing_any_more_is_no_other_case(self):
+        """MEASURED 2026-12-29: 198 films have a record at VidAngel with no entry in it, and their lists here."""
+        gone = dict(self.va.pages[vidangel.url_movie_by_slug("the-beta-1a2b3")]["results"][0], tag_count=0, offerings=[])
+        self.va.pages[vidangel.url_movie_by_slug("the-beta-1a2b3")] = {"results": [gone]}
+        self.va.pages[vidangel.url_summary(2)] = {}
+        self.va.map["movie/the-beta-1a2b3"] = "2026-12-28"
+        self.show["seasons"][0]["episodes"][0].update(tag_count=0, offerings=[])
+        self.b.round()
+        self.assertEqual(len(self.b.index["films"]["2"]["lists"]), 3)
+        a, b, c = self.pages()
+        with a, b, c:
+            got = catalog.title("movie", "the-beta-1a2b3", self.LIB, {})["title"]
+            self.assertEqual((got["tags"], got["status"]), (3, "here"))
+            self.assertEqual([w["title"] for w in catalog.titles(self.LIB, {}, kind="movie")["works"]], ["The Beta"])
+            self.assertEqual(sum(t["count"] for t in catalog.filters(2)["tiles"]), 3)
+            self.assertEqual(catalog.title("show", "gamma-1a2b3", self.LIB, {})["title"]["seasons"][0]["episodes"][0]["status"], "away")
+
+    def test_what_the_site_map_names_again_is_back_and_half_a_site_map_drops_nothing(self):
+        films = self.b.index["films"]
+        self.drop()
+        self.b._mark_gone("films", {"alpha-1a2b3": "1", "the-beta-1a2b3": "1"})
+        self.assertFalse(any(e.get("gone") for e in films.values()))
+        films.update({str(n): {"slug": "x-%d" % n} for n in range(100, 110)})
+        self.b._mark_gone("films", {"alpha-1a2b3": "1"})
+        self.assertFalse(any(e.get("gone") for e in films.values()))
+
+    def test_one_dropped_before_its_year_was_noted_is_known_by_its_name(self):
+        gone = {"type": "movie", "title": "Unheard", "year": None, "gone": True}
+        self.assertEqual(catalog.mark(gone, {"at": 1, "movies": [catalog.entry("/M/Movies/Unheard (2019)")], "shows": []}, {})["status"], "here")
+        two = [catalog.entry("/M/Movies/Unheard (%d)" % y) for y in (1990, 2019)]
+        self.assertIsNone(catalog.mark(gone, {"at": 1, "movies": two, "shows": []}, {})["status"], "either could be meant")
+
+
 class AdoptTests(Base):
     def test_what_another_archive_kept_is_added_and_vidangels_own_stands(self):
         b = self.backup()
@@ -521,6 +628,7 @@ class AdoptTests(Base):
         self.assertEqual(len(vabackup.Store(self.root).read("preview", 11)["tags"]), 3)
         got = vabackup.film("Dropped", 1999, 6000, self.root)
         self.assertEqual((got["tag_set_id"], got["work_id"], len(got["tags"])), (77, 9, 3))
+        self.assertEqual([(w["title"], w["slug"], w["tag_count"]) for w in vabackup.dropped(self.root, "movie")], [("Dropped", "dropped", 3)])
 
     def test_a_folder_that_cannot_be_read_is_said_once_and_put_aside(self):
         src = os.path.join(self.root, vabackup.INCOMING)

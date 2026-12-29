@@ -212,6 +212,11 @@ levels a film was made at come from Plex's names of its editions. Every other pa
 posters go through `posters.py`: the page asks the engine by two numbers, one picture at a time and only in view; Plex's
 address and token never reach it, and only what Plex named in its last list can be asked for.
 
+**What VidAngel dropped stays** (decided 2026-12-29; `vabackup.dropped`): a title our copy holds a list for stands in
+Browse, in search and on a page of its own and can be processed, from the copy alone. Dropped is what its site map no
+longer names (`Backup._mark_gone`, each round) and what has a record there that counts nothing (198 films on 2026-12-29,
+besides ten that are gone altogether). A 404 or an empty answer never replaces or removes what is kept.
+
 **Nothing one can read or press in Expurgate names VidAngel or leads to its site** (decided 2026-12-29): not the
 page, not a sentence the engine sends (a reason, an error, an event, a step). Say "filters", "the filter list",
 "there are no filters for this title". Field names, picture addresses, comments and the code's own names keep it.

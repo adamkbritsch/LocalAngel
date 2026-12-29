@@ -39,6 +39,7 @@ import re
 import threading
 import time
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -49,6 +50,7 @@ import posters
 import render
 import slotfit
 import transfer
+import vabackup
 import vidangel
 import worklist
 
@@ -98,10 +100,10 @@ def tidy(w):
     title, slug = w.get("title"), w.get("slug")
     if not (isinstance(title, str) and title.strip() and isinstance(slug, str) and _SLUG.match(slug)):
         return None
-    return {"id": w.get("id"), "slug": slug, "type": w["type"], "title": title.strip(),
-            "year": _num(w.get("year")), "rating": vidangel.rating_of(w),
-            "poster": _web(_STAMP.sub("", w.get("poster_url") or "")),
-            "tags": int(_num(w.get("tag_count")) or 0)}
+    return dict({"id": w.get("id"), "slug": slug, "type": w["type"], "title": title.strip(),
+                 "year": _num(w.get("year")), "rating": vidangel.rating_of(w),
+                 "poster": _web(_STAMP.sub("", w.get("poster_url") or "")),
+                 "tags": int(_num(w.get("tag_count")) or 0)}, **({"gone": True} if w.get("gone") else {}))
 
 
 def mild(rating):
@@ -193,6 +195,19 @@ def owned(lib, queue, known, plex, looks=None):
     return sorted(out, key=lambda r: (_alphabetical(r["title"]), r["year"] or 0))
 
 
+def lend(works, plex):
+    """Mutates: Plex's poster for each of these titles that is on the NAS and has none of its own."""
+    for w in works:
+        if w.get("poster") or not w.get("path"):
+            continue
+        e = entry(w["path"])
+        if w["path"].lower().endswith(VIDEO):       # a film in the queue is known by its file: its folder has the name
+            folder = entry(w["path"].rsplit("/", 1)[0])
+            e = folder if folder["year"] else e
+        has = _nearest({(e["key"], e["year"]): [e]}, plex[w["type"]]).get((e["key"], e["year"])) or []
+        w["poster"] = next((p for p in (posters.address(x.get("thumb")) for x in has) if p), None)
+
+
 def _made_at(edition):
     """PURE. [the level an edition of Plex's was made at], or [] of any other and of a debug reel."""
     level = _LEVEL.match(edition or "")
@@ -239,6 +254,8 @@ def _find(work, entries):
         return (cut[0], True) if cut else (None, not any(vidangel.holds(e["words"], words) for e in near))
     if work["year"] is None:
         plain = [e for e in same if e["year"] is None]
+        if not plain and work.get("gone") and len({e["year"] for e in same}) == 1:
+            plain = same        # one dropped before its year was noted: its name alone, as its list is found (vabackup.film)
         return (plain[0], True) if plain else (None, False)
     near = [e for e in same if e["year"] is None or abs(e["year"] - work["year"]) <= 1]
     near.sort(key=lambda e: 2 if e["year"] is None else abs(e["year"] - work["year"]))
@@ -368,12 +385,23 @@ def _began(d, asked, limit):
     return min(asked, int(before.group(1)) + limit) if before else asked
 
 
+def _copy():
+    return vabackup.beside(vidangel.DEFAULT_CACHE)
+
+
 def _record(kind, slug, max_age):
-    """VidAngel's own record of one title, or None when it has none."""
+    """VidAngel's own record of one title, or the one our copy holds where VidAngel has none any more or does not
+    answer (vabackup.dropped). None when neither has it."""
     url = vidangel.url_movie_by_slug(slug) if kind == "movie" else \
         vidangel.BASE + "content/v2/shows/?slug=" + urllib.parse.quote(slug)
-    got = _results(_get(url, ("movie-%s" if kind == "movie" else "show-slug-%s") % slug, max_age))
-    return got[0] if got else None
+    try:
+        got = _results(_get(url, ("movie-%s" if kind == "movie" else "show-slug-%s") % slug, max_age))
+    except Exception:  # noqa: BLE001 — raised again when the copy has none either
+        kept = vabackup.work(_copy(), kind, slug)
+        if kept is None:
+            raise
+        return kept
+    return vabackup.counted(_copy(), kind, got[0]) if got else vabackup.work(_copy(), kind, slug)
 
 
 def _marked(works, lib, queue):
@@ -443,12 +471,17 @@ def looks():
     return _gathered_films()["posters"]
 
 
-def _unlisted(lib, queue, genre, ratings):
-    """The gathered films of a genre (its name) and of some ratings (VidAngel's names for them:
-    "R/TV-MA" is two), marked. Nothing says how popular one is, so what can be processed now
-    comes first and then the newest."""
+def _unlisted(lib, queue, kind, genre, ratings):
+    """The gathered films and what VidAngel dropped, of a kind (None = both), of a genre (its name) and of some ratings
+    (VidAngel's names for them: "R/TV-MA" is two), marked. Nothing says how popular one is, so what can be
+    processed now comes first and then the newest."""
     of = {r for name in ratings for r in name.split("/")}
-    works = [w for w in shown(_gathered_films()["works"])
+    all_ = [] if kind == "show" else list(_gathered_films()["works"])
+    had = {(w["type"], w["slug"]) for w in all_}
+    for k in KINDS:
+        if kind not in KINDS or kind == k:
+            all_ += [dict(t, genres=_genres(w)) for w in vabackup.dropped(_copy(), k) for t in usable([w]) if (k, t["slug"]) not in had]
+    works = [w for w in shown(all_)
              if (genre is None or genre in (w.get("genres") or ())) and (not of or w["rating"] in of)]
     return sorted(_marked(works, lib, queue),
                   key=lambda w: (w["status"] not in ("queued", "here"), -(w["year"] or 0), w["title"].lower()))
@@ -642,7 +675,8 @@ def titles(lib, queue, kind=None, genre=None, order=None, ratings=None, offset=0
         works = shown(usable(came))
         at += PAGE
     page = _marked(works, lib, queue)
-    rest = [] if kind == "show" else _unlisted(lib, queue, genre["name"] if genre else None, [r["name"] for r in chosen])
+    here = {(w["type"], w["slug"]) for w in page}
+    rest = [w for w in _unlisted(lib, queue, kind, genre["name"] if genre else None, [r["name"] for r in chosen]) if (w["type"], w["slug"]) not in here]
     if order in ("title", "-title"):
         page = _woven(page, rest, first, after if more else None, order == "-title")
     elif not more:
@@ -678,6 +712,10 @@ def related(item_id, lib, queue):
         return {"ok": False, "reason": "not a title"}
     try:
         got = _results(_get(vidangel.BASE + "content/recommends/public/%d/" % of[0], "related-%d" % of[0], TITLE_S))
+    except urllib.error.HTTPError as exc:
+        if exc.code not in (400, 404, 410):
+            return _failed(exc)
+        got = []                # one that was dropped is like nothing over there
     except Exception as exc:  # noqa: BLE001
         return _failed(exc)
     works = _by_number(_numbers(",".join(str(r.get("id")) for r in got if isinstance(r, dict))), lib, queue)
@@ -692,14 +730,17 @@ def filters(item_id):
     of = _numbers(item_id)
     if len(of) != 1:
         return {"ok": False, "reason": "not a title"}
+    p = trouble = None
     try:
         s = _get(vidangel.url_summary(of[0]), "summary-%d" % of[0], TITLE_S)
         tag_set = s.get("tag_set_id") if isinstance(s, dict) else None
-        if not tag_set:
-            return {"ok": True, "runtime": None, "tiles": []}
-        p = _get(vidangel.url_preview(tag_set), "preview-%s" % tag_set, TITLE_S)
-    except Exception as exc:  # noqa: BLE001
-        return _failed(exc)
+        p = _get(vidangel.url_preview(tag_set), "preview-%s" % tag_set, TITLE_S) if tag_set else None
+    except Exception as exc:  # noqa: BLE001 — our copy may have it
+        trouble = exc
+    if not (isinstance(p, dict) and p.get("tags")):
+        p = vabackup.list_of(_copy(), of[0])
+    if p is None:
+        return _failed(trouble) if trouble else {"ok": True, "runtime": None, "tiles": []}
     icons = {c.get("display_title"): _web(c.get("icon_url")) for c in (p or {}).get("categories") or [] if isinstance(c, dict)}
     order, tiles = list(icons), {}
     for t in vidangel.extract_tags(p):
@@ -751,6 +792,10 @@ def search(query, lib, queue, slugs=None):
             extra += usable([_record("movie", s, False)])
         except Exception as exc:  # noqa: BLE001
             trouble = trouble or exc
+    # What was dropped is in no index over there: by its title, films and shows.
+    seen |= {w["slug"] for w in extra}
+    gone = {"%s-%d" % (vidangel.slugify(w["title"]), n): w for n, w in enumerate(w for k in KINDS for w in vabackup.dropped(_copy(), k))}
+    extra += [w for s in _by_address(vidangel.slugify(query), gone)[:12] for w in usable([gone[s]]) if w["slug"] not in seen]
     works = sorted(got + extra, key=lambda w: vidangel.match_key(w["title"]) != want)
     if trouble and not works:
         return _failed(trouble)

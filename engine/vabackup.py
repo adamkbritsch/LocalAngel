@@ -386,6 +386,18 @@ class Backup:
 
     # -- one round --
 
+    def _mark_gone(self, kind, slugs):
+        """What the site map no longer names was dropped there and stays here; what it names again is back. One with
+        less than half of what is kept says nothing."""
+        kept = self.index[kind]
+        if len(slugs) * 2 < len(kept):
+            return
+        for e in kept.values():
+            if e.get("slug") in slugs:
+                e.pop("gone", None)
+            elif not e.get("gone"):
+                e["gone"] = time.strftime("%Y%m%d", time.gmtime(self.clock()))
+
     def round(self):
         """Everything that is new or changed, what he owns first. Returns how many titles were left
         unanswered; they are asked for again in the next round."""
@@ -393,6 +405,8 @@ class Backup:
         films, shows = site_map(xml.decode("utf-8", "replace"))
         if not films:
             raise Away("the site map names no film")
+        self._mark_gone("films", films)
+        self._mark_gone("shows", shows)
         mine = {kind: {e["key"] for e in had} for kind, had in zip(("film", "show"), self.owned())}
         todo = [("film", s) for s in due(films, self.index["films"], self.index["empty"])] + \
             [("show", s) for s in due(shows, self.index["shows"], self.index["empty"])]
@@ -496,17 +510,89 @@ def _index(root):
         return Store(root).index()
     now = (root, st.st_ino, st.st_size, st.st_mtime_ns)
     if _READ.get("of") != now:
-        _READ.update(index=Store(root).index(), of=now)
+        _READ.update(index=Store(root).index(), of=now, slugs={}, dropped={})
     return _READ["index"]
 
 
+def _titles(root, kind):
+    return _index(root)["shows" if kind == "show" else "films"]
+
+
+def _listed(e):
+    """PURE. Is a list of this title, or of an episode of it, kept here?"""
+    return bool(e.get("lists") or any((p or {}).get("lists") for p in (e.get("episodes") or {}).values()))
+
+
 def known(root, kind):
-    """Every title of a kind ("movie" or "show") the copy knows of: [{"title", "year", "rating", "slug", "filters"}],
+    """Every title of a kind ("movie" or "show") the copy knows of: [{"title", "year", "rating", "slug", "filters", "gone"}],
     "filters" where there is a list of it here or VidAngel counts any."""
-    def marked(e):
-        return bool(e.get("lists") or e.get("tag_count") or any((p or {}).get("lists") for p in (e.get("episodes") or {}).values()))
-    return [dict({k: e.get(k) for k in ("title", "year", "rating", "slug")}, filters=marked(e))
-            for e in _index(root)["shows" if kind == "show" else "films"].values() if isinstance(e.get("title"), str)]
+    return [dict({k: e.get(k) for k in ("title", "year", "rating", "slug", "gone")}, filters=bool(_listed(e) or e.get("tag_count")))
+            for e in _titles(root, kind).values() if isinstance(e.get("title"), str)]
+
+
+# WHAT VIDANGEL DROPPED STAYS (decided 2026-12-29). A title the copy holds a list for is a title like any other: it stands
+# in Browse, in search and on a page of its own, and can be processed. What VidAngel says of it today, a 404 or
+# a record that counts nothing, takes none of that away.
+
+def _count(store, lists):
+    """How many entries the first of these kept lists has."""
+    for r in lists or []:
+        n = len((store.read("tagset", r["tag_set_id"]) or store.read("preview", r["tag_set_id"]) or {}).get("tags") or [])
+        if n:
+            return n
+    return 0
+
+
+def counted(root, kind, work):
+    """A record of VidAngel's, with what our lists count wherever it counts nothing."""
+    e = _titles(root, kind).get(str((work or {}).get("id"))) or {}
+    if not _listed(e):
+        return work
+    store, eps = Store(root), e.get("episodes") or {}
+    if kind == "movie":
+        return work if work.get("tag_count") else dict(work, tag_count=_count(store, e["lists"]))
+
+    def one(x):
+        had = eps.get(str(x.get("id"))) if isinstance(x, dict) and not x.get("tag_count") else None
+        return dict(x, tag_count=had.get("tag_count") or _count(store, had["lists"])) if had and had.get("lists") else x
+    return dict(work, seasons=[dict(s, episodes=[one(x) for x in s.get("episodes") or []]) if isinstance(s, dict) else s for s in work.get("seasons") or []])
+
+
+def _whole(root, kind, wid):
+    """The title as VidAngel's record had it, or as much of it as was ever known."""
+    e = _titles(root, kind)[wid]
+    work = dict(record(Store(root).read(kind, wid)) or {})
+    for k in ("title", "year", "rating", "runtime"):
+        if not work.get(k):
+            work[k] = e.get(k)
+    work.update(id=int(wid), type=kind, slug=e.get("slug"), gone=e.get("gone"))
+    return counted(root, kind, work)
+
+
+def work(root, kind, slug):
+    """The kept record of the title with this address, or None when the copy has no list of it."""
+    titles = _titles(root, kind)
+    if kind not in _READ.setdefault("slugs", {}):
+        _READ["slugs"][kind] = {e.get("slug"): wid for wid, e in titles.items() if _listed(e) and isinstance(e.get("title"), str)}
+    wid = _READ["slugs"][kind].get(slug)
+    return _whole(root, kind, wid) if slug and wid in titles else None
+
+
+def dropped(root, kind):
+    """The records of the titles that are in none of VidAngel's lists any more, or count nothing there, and have a list here."""
+    titles = _titles(root, kind)
+    if kind not in _READ.setdefault("dropped", {}):
+        _READ["dropped"][kind] = [_whole(root, kind, wid) for wid, e in titles.items()
+                                  if _listed(e) and e.get("slug") and isinstance(e.get("title"), str)
+                                  and (e.get("gone") or kind == "movie" and not e.get("tag_count"))]
+    return _READ["dropped"][kind]
+
+
+def list_of(root, number):
+    """The preview of the kept list of the film or the episode with this number, or None."""
+    index, store, n = _index(root), Store(root), str(number)
+    e = index["films"].get(n) or next((s["episodes"][n] for s in index["shows"].values() if n in (s.get("episodes") or {})), None)
+    return next((got[0] for got in (_list(store, r["tag_set_id"]) for r in (e or {}).get("lists") or []) if got), None)
 
 
 def _list(store, tag_set_id, runtime=None):
@@ -601,8 +687,9 @@ def lists(root, work_id, episode_id=None):
 
 def adopt(folder, store, index):
     """Take in answers another archive kept: `folder` holds <kind>/<id>.json as they came, and
-    lists.json: [{tag_set_id, work_id, title, year, at, url}]. What VidAngel itself gave stands; only
-    what is missing here is added. Returns {"lists": n, "films": n}."""
+    lists.json: [{tag_set_id, work_id, title, year, at, url}], and slug where it is known. What VidAngel itself
+    gave stands; only what is missing here is added. A title that is new by this is one VidAngel dropped: the site
+    map's are all here, or come with the next round. Returns {"lists": n, "films": n}."""
     def raw(kind, key):
         try:
             with open(os.path.join(folder, kind, "%s.json" % key), "rb") as f:
@@ -624,7 +711,11 @@ def adopt(folder, store, index):
         if not store.has("preview", tid):
             continue
         work = record(store.read("movie", wid)) or {}
-        e = index["films"].setdefault(wid, dict(_facts(dict(row, **work)), slug=None, lastmod=None, lists=[], at=None))
+        if wid not in index["films"]:
+            facts = _facts(dict(row, **work))
+            index["films"][wid] = dict(facts, slug=row.get("slug") or work.get("slug") or "%s-%s" % (vidangel.slugify(facts.get("title") or "title"), wid),
+                                       lastmod=None, lists=[], at=None, gone=str(row.get("gone") or "adopted"))
+        e = index["films"][wid]
         if tid not in [r["tag_set_id"] for r in e["lists"]]:
             e["lists"].append({"tag_set_id": tid, "recording_id": None, "catalog_id": None, "from": "archive",
                                "at": row.get("at"), "url": row.get("url")})

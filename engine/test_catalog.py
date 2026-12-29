@@ -670,6 +670,16 @@ class OwnedTests(unittest.TestCase):
         self.assertEqual((drive["queued"], psych["queued"]), (["/Media/Movies/Drive (2011)/old.mkv"], ["a", "b"]))
 
 
+class LendTests(unittest.TestCase):
+    def test_a_title_on_the_nas_without_a_poster_gets_plex_s_and_no_other_does(self):
+        plex = {"movie": [{"title": "Unplanned", "year": 2019, "rating": "R", "thumb": "/library/metadata/3/thumb/4"}], "show": []}
+        works = [{"type": "movie", "poster": None, "path": "/M/Movies/Unplanned (2019)"}, {"type": "movie", "poster": None, "path": "/M/Movies/Unplanned (2019)/U.mkv"},
+                 {"type": "movie", "poster": "https://a.example/b.jpg", "path": "/M/Movies/Unplanned (2019)"}, {"type": "movie", "poster": None, "path": None},
+                 {"type": "movie", "poster": None, "path": "/M/Movies/Else (2019)"}]
+        catalog.lend(works, plex)
+        self.assertEqual([w["poster"] for w in works], ["/api/poster?of=3-4", "/api/poster?of=3-4", "https://a.example/b.jpg", None, None])
+
+
 class PlexTests(unittest.TestCase):
     """What Plex has, read once an hour (catalog.read_plex)."""
     LIBS = ('<M><Directory key="2" type="movie" agent="tv.plex.agents.movie"/><Directory key="4" type="show"/><Directory key="7" type="artist"/>'

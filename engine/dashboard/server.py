@@ -1689,6 +1689,10 @@ def catalog_get(q):
         out = catalog.related(q.get("id"), lib, queue)
     else:
         out = catalog.title(kind, q.get("slug"), lib, queue, episodes=series.list_episodes, files=_files_in)
+    if page != "library":
+        works = [w for r in out.get("rows") or [] for w in r["works"]] + list(out.get("works") or []) + ([out["title"]] if out.get("title") else [])
+        if any(w.get("path") and not w.get("poster") for w in works):
+            catalog.lend(works, catalog.plex_rated(_ratings_path()))
     # Why the marks may be old or missing, for the page to say.
     return dict(out, library_error=lib.get("error")), 200
 
