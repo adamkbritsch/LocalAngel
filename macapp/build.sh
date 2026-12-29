@@ -37,11 +37,13 @@ swiftc \
   "$TMP/src/AddFilmSheet.swift" \
   "$TMP/src/FilmPage.swift" \
   "$TMP/src/Pipeline.swift" \
+  "$TMP/src/Catalog.swift" \
+  "$TMP/src/VidAngelWeb.swift" \
   "$TMP/src/Settings.swift" \
   "$TMP/src/Views.swift" \
   "$TMP/src/main.swift" \
   -target "arm64-apple-macosx$MIN_MACOS" \
-  -o "$BIN" -framework AppKit -framework SwiftUI
+  -o "$BIN" -framework AppKit -framework SwiftUI -framework WebKit
 
 # THE FILM'S PAGE IS DRAWN BEFORE THE APP IS ASSEMBLED (2026-12-27). A typecheck and a clean
 # compile both passed on a view that aborted the app the first time it appeared; only drawing it

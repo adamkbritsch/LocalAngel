@@ -182,12 +182,14 @@ extension AppStore {
 
 struct FilmsSidebar: View {
     @ObservedObject var store: AppStore
+    @ObservedObject var catalog: Catalog
     static let width: CGFloat = 260
 
     var body: some View {
         let films = store.state.queue ?? []
         let cap = store.state.max_queue ?? 5
         VStack(alignment: .leading, spacing: 0) {
+            CatalogNav(catalog: catalog)
             HStack(spacing: 8) {
                 Text("FILMS").font(.system(size: 11, weight: .semibold)).tracking(0.8)
                     .foregroundStyle(DS.steelDim)
@@ -219,8 +221,8 @@ struct FilmsSidebar: View {
                         // mid-pass orphans the work in flight, and an inert control is hidden by
                         // house rule.
                         let removable = !film.isRunning && !current
-                        Button { Task { await store.choose(film) } } label: {
-                            FilmRow(film: film, selected: film.key == store.selectedFilm?.key,
+                        Button { catalog.open(.films); Task { await store.choose(film) } } label: {
+                            FilmRow(film: film, selected: catalog.root == .films && film.key == store.selectedFilm?.key,
                                     current: current,
                                     phase: FilmPhase.of(film, current: current, armed: store.isArmed),
                                     line: store.line(for: film), removable: removable)
@@ -323,6 +325,8 @@ private struct FilmRow: View {
 
 struct FilmDetail: View {
     @ObservedObject var store: AppStore
+    /// To VidAngel's titles, from an empty window.
+    var browse: () -> Void = {}
 
     var body: some View {
         if let film = store.selectedFilm {
@@ -348,8 +352,10 @@ struct FilmDetail: View {
             VStack(spacing: 10) {
                 Image(systemName: "film.stack").font(.system(size: 28)).foregroundStyle(DS.steelDim)
                 Text("No films yet").font(.system(size: 14, weight: .semibold)).foregroundStyle(DS.steel)
-                Text("Add a film on the left. It opens on its filters and a Start button.")
+                Text("Choose one from VidAngel's titles, or add one from the NAS on the left. It opens on its filters and a Start button.")
                     .font(.system(size: 11)).foregroundStyle(DS.steelDim)
+                Button("Browse", action: browse).buttonStyle(SteelButtonStyle(lit: true))
+                    .font(.system(size: 12, weight: .semibold)).padding(.top, 4)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

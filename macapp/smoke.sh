@@ -21,7 +21,7 @@ for f in "$WORK"/src/*.swift; do
 done
 swiftc "${SOURCES[@]}" "$WORK"/src/smoke/*.swift \
   -target "arm64-apple-macosx$MIN_MACOS" \
-  -o "$WORK/smoke" -framework AppKit -framework SwiftUI 2>"$WORK/build.log" \
+  -o "$WORK/smoke" -framework AppKit -framework SwiftUI -framework WebKit 2>"$WORK/build.log" \
   || { cat "$WORK/build.log"; echo "page smoke FAILED: the harness did not compile"; exit 1; }
 
 set +e

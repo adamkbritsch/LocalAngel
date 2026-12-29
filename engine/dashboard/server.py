@@ -2238,6 +2238,7 @@ def catalog_get(q):
     queue = [i["remote_path"] for i in wl.get("items") or [] if i.get("remote_path")]
     kind = q.get("kind") or None
     if page == "home":
+        catalog.gather_soon()
         out = catalog.home(kind, lib, queue)
     elif page == "titles":
         out = catalog.titles(lib, queue, kind=kind, genre=q.get("genre"), order=q.get("order"),

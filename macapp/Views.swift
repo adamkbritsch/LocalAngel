@@ -128,14 +128,21 @@ struct HeaderBar: View {
 }
 
 struct RootView: View {
-    @StateObject private var store = AppStore()
+    @StateObject private var store: AppStore
+    @StateObject private var catalog: Catalog
+
+    init() {
+        let s = AppStore()
+        _store = StateObject(wrappedValue: s)
+        _catalog = StateObject(wrappedValue: Catalog(store: s))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             HeaderBar(store: store)
             HStack(spacing: 0) {
-                FilmsSidebar(store: store)
-                FilmDetail(store: store)
+                FilmsSidebar(store: store, catalog: catalog)
+                MainPane(store: store, catalog: catalog)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -144,6 +151,8 @@ struct RootView: View {
         )
         .tint(Color.brand)
         .onAppear { store.start() }
+        // A film just added is the page to be on, wherever it was added from.
+        .onChange(of: store.focusKey) { catalog.open(.films) }
         .onReceive(NotificationCenter.default.publisher(for: .expurgateOpenSettings)) { _ in
             store.showSettings = true
         }

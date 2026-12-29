@@ -190,6 +190,58 @@ let sidebarJSON = """
  ]}
 """
 
+// VidAngel's pages, as the engine answers them (engine/catalog.py): one title of each mark, and
+// one the NAS could not be asked about.
+func workJSON(_ title: String, _ year: Int, _ status: String, _ slug: String, _ kind: String = "movie") -> String {
+    """
+    {"id": 1, "slug": "\(slug)", "type": "\(kind)", "title": "\(title)", "year": \(year), "rating": "R",
+     "poster": null, "tags": 9, "path": null, "status": \(status)}
+    """
+}
+let worksJSON = "[" + [("A Film", 2001, "\"queued\""), ("Another Film", 2011, "\"here\""), ("A Much Longer Title Than Fits", 1994, "\"away\""),
+                       ("Unmarked", 2020, "null"), ("Fifth", 1999, "\"away\""), ("Sixth", 1999, "\"away\""), ("Seventh", 1999, "\"away\""),
+                       ("Eighth", 1999, "\"away\"")].enumerated().map { workJSON($1.0, $1.1, $1.2, "t-\($0)") }.joined(separator: ",") + "]"
+let homeJSON = """
+{"ok": true, "library_error": null, "rows": [{"name": "New on VidAngel", "slug": "new", "works": \(worksJSON)},
+ {"name": "Top 10 Movies Today", "slug": "top", "works": \(worksJSON)}, {"name": "Trending Comedies", "slug": null, "works": \(worksJSON)}]}
+"""
+let listJSON = #"{"ok": true, "more": false, "next": 100, "library_error": "no route to host", "works": "# + worksJSON + "}"
+func titlePageJSON(_ status: String, _ more: String, kind: String = "movie") -> String {
+    """
+    {"ok": true, "library_error": null, "title": {"id": 1249, "slug": "drive-6bfce", "type": "\(kind)", "title": "A Film", "year": 2001,
+     "rating": "R", "poster": null, "tags": 85, "runtime": 6000, "genres": ["Crime", "Drama"], "status": \(status), "path": "/M/A Film (2001)",
+     "description": "Two people talk for a hundred minutes, and one of them drives. The talk goes badly and the driving goes worse.",
+     "counts": {"f_words": 31, "profanity": 12, "blasphemy": 3, "sex_nudity_minutes": 1.58, "extreme_violence_minutes": 4.75}\(more)}}
+    """
+}
+let titleJSON = titlePageJSON("\"here\"", #", "files": [{"name": "A Film (2001) {edition-Theatrical} [2160p UHD BluRay HDR10 DV HEVC 10bit TrueHD 7.1 Atmos].mkv", "size": 47400494055, "path": "/M/a.mkv"}, {"name": "A Film (2001) [1080p].mkv", "size": 9400494055, "path": "/M/b.mkv"}]"#)
+let titleStates: [(String, String)] = [
+    ("title-one", titlePageJSON("\"here\"", #", "files": [{"name": "A Film (2001).mkv", "size": 47400494055, "path": "/M/a.mkv"}]"#)),
+    ("title-two", titleJSON), ("title-queued", titlePageJSON("\"queued\"", "")), ("title-away", titlePageJSON("\"away\"", "")),
+    ("title-unmarked", titlePageJSON("\"unmarked\"", "")), ("title-unknown", titlePageJSON("null", "")),
+    ("title-show", titlePageJSON("\"here\"", """
+     , "seasons": [{"number": 1, "title": "Season 1", "episodes": [
+       {"id": 1, "number": 1, "title": "Freedom Day", "description": "A plan is thrown off course.", "status": "here", "path": "/T/1.mkv"},
+       {"id": 2, "number": 2, "title": "Holston's Pick", "description": "Somebody new.", "status": "queued", "path": "/T/2.mkv"},
+       {"id": 3, "number": 3, "title": "Machines", "description": "", "status": "away", "path": null},
+       {"id": 4, "number": 10, "title": "Outside", "description": null, "status": "unmarked", "path": null}]},
+      {"number": 2, "title": "Season 2", "episodes": []}]
+     """, kind: "show"))]
+
+/// The window at one of VidAngel's pages.
+@MainActor func windowAt(_ places: [Place], _ state: StateDTO) -> some View {
+    let store = AppStore()
+    store.link = .up
+    store.state = state
+    let catalog = Catalog(store: store)
+    if let first = places.first { catalog.open(first) }
+    places.dropFirst().forEach { catalog.push($0) }
+    return VStack(spacing: 0) {
+        HeaderBar(store: store)
+        HStack(spacing: 0) { FilmsSidebar(store: store, catalog: catalog); MainPane(store: store, catalog: catalog) }
+    }
+}
+
 @MainActor func run() {
     let out = CommandLine.arguments.count > 1 ? URL(fileURLWithPath: CommandLine.arguments[1]) : nil
     let decoder = JSONDecoder()
@@ -253,9 +305,9 @@ let sidebarJSON = """
     do {
         let store = AppStore()
         store.state = listed
-        let side = FilmsSidebar(store: store).frame(height: 420).background(DS.bg)
+        let side = FilmsSidebar(store: store, catalog: Catalog(store: store)).frame(height: 620).background(DS.bg)
         let host = NSHostingView(rootView: AnyView(side))
-        let window = NSWindow(contentRect: NSRect(x: -34000, y: -30000, width: FilmsSidebar.width, height: 420),
+        let window = NSWindow(contentRect: NSRect(x: -34000, y: -30000, width: FilmsSidebar.width, height: 620),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
@@ -283,15 +335,23 @@ let sidebarJSON = """
         let store = AppStore()
         store.link = .up
         store.state = (try? decoder.decode(StateDTO.self, from: Data(#"{"status_line": "Off. No films yet.", "queue": [], "max_queue": 5}"#.utf8))) ?? StateDTO()
-        draw("window-empty", VStack(spacing: 0) {
-            HeaderBar(store: store)
-            HStack(spacing: 0) { FilmsSidebar(store: store); FilmDetail(store: store) }
-        }, width: AppWindow.width, height: AppWindow.height)
+        draw("window-empty", windowAt([], store.state), width: AppWindow.width, height: AppWindow.height)
+    }
+    // VIDANGEL'S PAGES, each in the window it is seen in.
+    draw("browse", windowAt([.rows(nil)], listed), width: AppWindow.width, height: AppWindow.height)
+    draw("search", windowAt([.search], listed), width: AppWindow.width, height: AppWindow.height)
+    draw("list", windowAt([.rows("movie"), .list(TitleListAsk(name: "Trending Comedies", category: "tc", kind: "movie"))], listed),
+         width: AppWindow.width, height: AppWindow.height)
+    draw("site", windowAt([.web("/movie/drive-6bfce")], listed), width: AppWindow.width, height: 420)
+    draw("browse-old-engine", windowAt([.rows("show")], listed), width: AppWindow.width, height: 420)
+    for (name, _) in titleStates {
+        draw(name, windowAt([.rows(nil), .title(TitleRef(kind: "movie", slug: name))], listed),
+             width: AppWindow.width, height: name == "title-show" ? AppWindow.height : 640)
     }
     draw("window-refused", VStack(spacing: 0) {
         let store = headerStore("refused", StateDTO())
         HeaderBar(store: store)
-        HStack(spacing: 0) { FilmsSidebar(store: store); FilmDetail(store: store) }
+        HStack(spacing: 0) { FilmsSidebar(store: store, catalog: Catalog(store: store)); FilmDetail(store: store) }
     }, width: AppWindow.width, height: 420)
     draw("headers", VStack(spacing: 14) {
         ForEach(["looking", "offline", "refused", "unreadable", "notice", "working"], id: \.self) { name in
@@ -306,6 +366,17 @@ let sidebarJSON = """
     }
     draw("add", AddFilmSheet(store: AppStore(), onClose: {}), width: 620)
     draw("log", RunnerLog(events: listed.events ?? [], open: true), width: 980)
+
+    // VIDANGEL'S REAL PAGES, for a look by hand: EXPURGATE_CATALOG names a folder of answers from
+    // GET /api/catalog (home.json, titles.json, title.json, show.json). The posters are fetched
+    // from VidAngel then, and never in a build.
+    if ProcessInfo.processInfo.environment["EXPURGATE_CATALOG"] != nil {
+        for (name, places) in [("live-browse", [Place.rows(nil)]), ("live-search", [.search]),
+                               ("live-title", [.title(TitleRef(kind: "movie", slug: "live"))]),
+                               ("live-show", [.title(TitleRef(kind: "show", slug: "live"))])] {
+            draw(name, windowAt(places, listed), width: AppWindow.width, height: AppWindow.height)
+        }
+    }
 
     // THE ENGINE'S REAL ANSWERS, when they are given (2026-12-28): after the folder, a file
     // holding GET /api/state and one file per film holding its GET /api/plan. Every film in
@@ -361,9 +432,9 @@ let sidebarJSON = """
         }
         let store = AppStore()
         store.state = state
-        let side = FilmsSidebar(store: store).frame(height: 420).background(DS.bg)
+        let side = FilmsSidebar(store: store, catalog: Catalog(store: store)).frame(height: 620).background(DS.bg)
         let host = NSHostingView(rootView: AnyView(side))
-        let window = NSWindow(contentRect: NSRect(x: -38000, y: -30000, width: FilmsSidebar.width, height: 420),
+        let window = NSWindow(contentRect: NSRect(x: -38000, y: -30000, width: FilmsSidebar.width, height: 620),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
@@ -375,7 +446,7 @@ let sidebarJSON = """
     // longer than the wait did, so whether a sheet's first listing was in the picture was luck.
     Task { @MainActor in
         for h in hosts { h.1.layoutSubtreeIfNeeded() }
-        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        try? await Task.sleep(nanoseconds: PaperEngine.pictures ? 9_000_000_000 : 1_200_000_000)
         do {
             for (name, host, window) in hosts {
                 host.layoutSubtreeIfNeeded()
@@ -399,6 +470,20 @@ let sidebarJSON = """
     }
 }
 
+/// GET /api/catalog on paper.
+func catalogAnswer(_ sent: [String: Any]) -> PaperEngine.Answer? {
+    let page = sent["page"] as? String ?? "", slug = sent["slug"] as? String ?? ""
+    if let dir = ProcessInfo.processInfo.environment["EXPURGATE_CATALOG"], sent["kind"] == nil || slug == "live" {
+        let name = page == "title" ? (sent["kind"] as? String == "show" ? "show" : "title") : page
+        if let s = try? String(contentsOfFile: "\(dir)/\(name).json", encoding: .utf8) { return .init(body: s) }
+    }
+    switch page {
+    case "home":  return sent["kind"] as? String == "show" ? .init(code: 404) : .init(body: homeJSON)
+    case "title": return .init(body: titleStates.first { $0.0 == slug }?.1 ?? titleStates[0].1)
+    default:      return .init(body: listJSON)
+    }
+}
+
 /// The bar across the top with the engine in each state it can be in.
 @MainActor func headerStore(_ name: String, _ listed: StateDTO) -> AppStore {
     let store = AppStore()
@@ -415,6 +500,7 @@ MainActor.assumeIsolated {
     // this process's memory only.
     UserDefaults.standard.register(defaults: ["engineBase": "http://100.0.0.1:8766"])
     URLProtocol.registerClass(PaperEngine.self)
+    VidAngelSession.paper = true
     NSApplication.shared.setActivationPolicy(.prohibited)
     Task { @MainActor in
         let wrong = await checks()
@@ -422,12 +508,14 @@ MainActor.assumeIsolated {
             for w in wrong { say("page smoke FAILED: not true of the app: \(w)") }
             exit(1)
         }
+        PaperEngine.pictures = ProcessInfo.processInfo.environment["EXPURGATE_CATALOG"] != nil
         PaperEngine.answers = { path, sent in
             switch path {
             case "/api/state": return .init(body: sidebarJSON)
             case "/api/plan": return .init(body: planJSON)
             case "/api/preflight": return .init(body: preflightJSON)
             case "/api/library": return .init(body: libraryJSON)
+            case "/api/catalog": return catalogAnswer(sent)
             default: return nil
             }
         }

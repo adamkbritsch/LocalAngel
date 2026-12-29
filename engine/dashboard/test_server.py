@@ -1730,9 +1730,13 @@ class CatalogTests(unittest.TestCase):
         self.d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.d)
         for p in (mock.patch.object(server, "STATE_DIR", self.d),
+                  mock.patch.object(server.catalog.vidangel, "DEFAULT_CACHE", self.d),
                   mock.patch.object(server.catalog, "_get", self.vidangel)):
             p.start()
             self.addCleanup(p.stop)
+        soon = mock.patch.object(server.catalog, "gather_soon")
+        self.soon = soon.start()
+        self.addCleanup(soon.stop)
         self.folders = {"/Media/Movies": [("Drive (2011)", 0, True)], "/MediaVolume2/Movies": [],
                         "/MediaVolume3/Movies": [], "/Media/TV-Shows": [], "/MediaVolume2/TV-Shows": [],
                         "/MediaVolume3/TV-Shows": [],
@@ -1754,6 +1758,7 @@ class CatalogTests(unittest.TestCase):
 
     def test_each_page_answers_with_its_marks(self):
         page, code = server.catalog_get({"page": "home", "kind": "movie"})
+        self.soon.assert_called_once_with()
         self.assertEqual((code, page["rows"][0]["works"][0]["status"]), (200, "here"))
         self.assertIsNone(page["library_error"])
         page, _ = server.catalog_get({"page": "titles", "genre": "crime", "ratings": "R,PG"})

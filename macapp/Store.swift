@@ -346,6 +346,24 @@ final class AppStore: ObservableObject {
         return await act("/api/start", body).map { "It was not started: \($0)." }
     }
 
+    /// One of VidAngel's pages, each title marked (GET /api/catalog; Catalog.swift). Always an
+    /// answer: a page that could not be had says why.
+    func catalog(_ query: [String: String]) async -> CatalogDTO {
+        let q = query.sorted { $0.key < $1.key }.map { "\($0.key)=\(AppStore.queryValue($0.value))" }.joined(separator: "&")
+        guard let url = URL(string: base + "/api/catalog?" + q) else { return .failed("the engine's address is not one") }
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: auth(URLRequest(url: url)))
+            switch (resp as? HTTPURLResponse)?.statusCode ?? 200 {
+            case 200: return (try? JSONDecoder().decode(CatalogDTO.self, from: data)) ?? .failed("the engine answered in a way this app cannot read")
+            case 403: return .failed("the engine did not accept this Mac's token: check it in Settings")
+            case 404: return .failed("the engine is older than this app and does not have VidAngel's pages yet")
+            default:  return .failed("the engine could not make this page")
+            }
+        } catch {
+            return .failed("the engine could not be reached")
+        }
+    }
+
     // MARK: - derived
 
     /// Falls back to the FIRST film, which is what the engine does too (`if sel is None and rows`).

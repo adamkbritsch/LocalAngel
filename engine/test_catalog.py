@@ -95,6 +95,10 @@ class MarkTests(unittest.TestCase):
 class _Fake(unittest.TestCase):
     def setUp(self):
         self.asked, self.answers = [], {}
+        cache = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, cache, True)
+        self._cache, catalog.vidangel.DEFAULT_CACHE = catalog.vidangel.DEFAULT_CACHE, cache
+        self.addCleanup(lambda: setattr(catalog.vidangel, "DEFAULT_CACHE", self._cache))
         self._get, catalog._get = catalog._get, self.get
         self.addCleanup(lambda: setattr(catalog, "_get", self._get))
 
@@ -146,6 +150,85 @@ class PagesTests(_Fake):
         self.answers["movies/?slug=drive-6bfce"] = {"results": [work("Drive", 2011, slug="drive-6bfce")]}
         page = catalog.search("drive", self.LIB, [], slugs=lambda: ["drive-6bfce", "driven-1", "overdrive-77"])
         self.assertEqual([(w["title"], w["status"]) for w in page["works"]], [("Drive", "here"), ("Driven", "away")])
+
+    def test_a_title_that_begins_with_the_is_found_by_its_name(self):
+        """The Hateful Eight has filters and is in no search answer. What is typed loses its "the",
+        the site map's addresses keep theirs, so no such title was ever found (2026-12-28)."""
+        self.answers["works/"] = {"results": []}
+        self.answers["movies/?slug=the-hateful-eight-27ba0"] = {"results": [work("The Hateful Eight", 2015, slug="the-hateful-eight-27ba0")]}
+        for typed in ("The Hateful Eight", "hateful eight", "hatefu", "eight"):
+            page = catalog.search(typed, self.LIB, [], slugs=lambda: ["the-hateful-eight-27ba0", "freight-1a2b3"])
+            self.assertEqual([w["title"] for w in page["works"]], ["The Hateful Eight"], typed)
+
+    def test_the_title_typed_comes_before_the_ones_that_only_hold_its_words(self):
+        self.answers["works/"] = {"results": []}
+        many = ["a-%d-saw-1a2b%d" % (i, i) for i in range(9)] + ["saw-ii-99999", "saw-12345"]
+        for s in many:
+            self.answers["movies/?slug=" + s] = {"results": [work(s, 2004, slug=s)]}
+        got = [w["slug"] for w in catalog.search("saw", self.LIB, [], slugs=lambda: many)["works"]]
+        self.assertEqual(got[:2], ["saw-12345", "saw-ii-99999"])
+
+    def test_the_films_no_service_streams_are_gathered_and_listed(self):
+        """VidAngel's lists hold what a streaming service has today. Drive has 85 filters and is on
+        none, and Expurgate plays his own file: 585 of the site map's 3,456 films were in no list."""
+        self.answers["works/"] = {"results": [work("Heat", 1995, slug="heat-11111")]}
+        self.answers["movies/?slug=drive-6bfce"] = {"results": [work("Drive", 2011, slug="drive-6bfce", mpaa_rating=None, rating="R")]}
+        self.answers["movies/?slug=the-walk-838bc"] = {"results": [work("The Walk", 2015, slug="the-walk-838bc")]}
+        self.answers["movies/?slug=lion-5282d"] = {"results": [work("Lion", 2016, slug="lion-5282d", tags=0)]}
+        self.assertEqual(catalog.titles(self.LIB, [], category=catalog.NOT_STREAMING)["works"], [])
+        index = ["heat-11111", "drive-6bfce", "the-walk-838bc", "lion-5282d"]
+        self.assertTrue(catalog.gather(slugs=lambda: index))
+        self.assertFalse([u for u in self.asked if "slug=heat" in u], "a title in the lists is not asked for again")
+        page = catalog.titles(self.LIB, [], category=catalog.NOT_STREAMING)
+        self.assertEqual([(w["title"], w["status"]) for w in page["works"]], [("Drive", "here"), ("The Walk", "away")])
+        self.assertFalse(page["more"])
+        by_name = catalog.titles(self.LIB, [], category=catalog.NOT_STREAMING, order="-title")
+        self.assertEqual([w["title"] for w in by_name["works"]], ["The Walk", "Drive"])
+        self.assertEqual(catalog.titles(self.LIB, [], category=catalog.NOT_STREAMING, kind="show")["works"], [])
+
+    def test_they_are_the_last_row_of_browse_and_of_movies_and_no_row_of_shows(self):
+        self.answers["categories-v2"] = [{"name": "Top 10", "slug": "top", "works": [tile("Heat")]}]
+        self.answers["works/"] = {"results": []}
+        self.answers["movies/?slug=drive-6bfce"] = {"results": [work("Drive", 2011, slug="drive-6bfce")]}
+        self.assertEqual(len(catalog.home(None, self.LIB, [])["rows"]), 1)
+        catalog.gather(slugs=lambda: ["drive-6bfce"])
+        for kind, rows in ((None, ["Top 10", "Not Streaming Right Now"]), ("movie", ["Top 10", "Not Streaming Right Now"]), ("show", ["Top 10"])):
+            page = catalog.home(kind, self.LIB, [])
+            self.assertEqual([r["name"] for r in page["rows"]], rows, kind)
+        self.assertEqual(catalog.home(None, self.LIB, [])["rows"][-1]["works"][0]["status"], "here")
+
+    def test_it_gathers_once_a_day_behind_the_page_and_never_twice_at_once(self):
+        runs, real = [], catalog.gather
+        self.addCleanup(lambda: setattr(catalog, "gather", real))
+        self.addCleanup(lambda: catalog._gathered.update(tried=None))
+        catalog.gather = lambda: runs.append(1)
+
+        def soon():
+            catalog.gather_soon()
+            with catalog._GATHERING:        # held until the one it started is done
+                pass
+        catalog._gathered["tried"] = None
+        soon()
+        soon()
+        self.assertEqual(len(runs), 1, "one that failed is not tried again at every page")
+        catalog._gathered["tried"] = 1.0
+        soon()
+        self.assertEqual(len(runs), 2)
+        self.answers["works/"] = {"results": []}
+        self.answers["movies/?slug=drive-6bfce"] = {"results": [work("Drive", 2011, slug="drive-6bfce")]}
+        real(slugs=lambda: ["drive-6bfce"])
+        catalog._gathered["tried"] = 1.0
+        soon()
+        self.assertEqual(len(runs), 2, "gathered today")
+
+    def test_a_gathering_that_fails_leaves_the_last_one(self):
+        self.answers["works/"] = {"results": []}
+        self.answers["movies/?slug=drive-6bfce"] = {"results": [work("Drive", 2011, slug="drive-6bfce")]}
+        self.assertTrue(catalog.gather(slugs=lambda: ["drive-6bfce"]))
+        self.assertFalse(catalog.gather(slugs=lambda: []), "a site map nobody answered with is not an empty one")
+        del self.answers["works/"]
+        self.assertFalse(catalog.gather(slugs=lambda: ["drive-6bfce"]))
+        self.assertEqual(len(catalog.titles(self.LIB, [], category=catalog.NOT_STREAMING)["works"]), 1)
 
     def test_nobody_answering_is_said_and_is_not_an_empty_page(self):
         for page in (catalog.home(None, self.LIB, []), catalog.titles(self.LIB, []),
@@ -273,6 +356,9 @@ class LibraryTests(unittest.TestCase):
         self.assertIn("asleep", lib["error"])
         self.read(9001.0, fail="all")
         self.assertEqual(self.calls, 2)
+        # "Look again" on a title's page: a NAS that has woken up is not kept waiting two minutes.
+        self.assertIsNone(self.read(9000.0 + catalog.RETRY_S + 1)["error"])
+        self.assertEqual(self.calls, 3)
 
 
 if __name__ == "__main__":

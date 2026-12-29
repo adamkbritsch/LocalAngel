@@ -19,6 +19,10 @@ THE MARK every title carries is what the engine adds:
     unmarked  VidAngel has the title and no filters for it yet
     None      NOT KNOWN: the NAS could not be read. Never shown as "still to be downloaded".
 
+VidAngel's lists hold only what a streaming service has today, because there it plays the service's
+copy. Expurgate plays his own file, so the films they leave out are gathered from the site map and
+are a row of their own (`gather`; 2026-12-28: Drive, Venom and Paddington were in no list).
+
 A title VidAngel has not marked cannot be processed, so the lists leave it out. A SHOW's own count
 is always 0 there: its episodes are what is marked, and its page says so for each.
 """
@@ -26,6 +30,7 @@ import concurrent.futures
 import json
 import os
 import re
+import threading
 import time
 import urllib.parse
 import uuid
@@ -36,8 +41,12 @@ PAGE = 100                    # what the site asks for at a time
 HOME_S = 6 * 3600.0           # the rows and lists change daily, by hand, on their side
 TITLE_S = 86400.0             # a title page: new episodes, filters added since
 LIBRARY_S = 120.0             # one listing of six folders, 0.2 s MEASURED on 786 films
+RETRY_S = 15.0                # and after a listing that failed: a sleeping NAS wakes in seconds
+RECORD_S = 30 * 86400.0       # a gathered film's record: its filters hardly ever change
 TIMEOUT = 15
 
+NOT_STREAMING = "not-streaming"
+NOT_STREAMING_ROW = "Not Streaming Right Now"
 KINDS = ("movie", "show")
 ORDERS = ("-popularity", "-published_at", "title", "-title")
 RATINGS = {"Y": (1, 7), "G": (8,), "PG": (9,), "PG-13": (13, 14), "R": (17, 18)}
@@ -226,7 +235,96 @@ def home(kind, lib, queue):
     for r in rows:
         n = len(r["works"])
         r["works"], flat = flat[:n], flat[n:]
+    if kind != "show":
+        rest = _not_streaming(lib, queue)[:28]      # as many as one of VidAngel's own rows has
+        if rest:
+            rows.append({"name": NOT_STREAMING_ROW, "slug": NOT_STREAMING, "works": rest})
     return {"ok": True, "rows": rows}
+
+
+# ---- the films no service streams --------------------------------------------------------------------
+
+_GATHERING = threading.Lock()
+_gathered = {"tried": None}
+
+
+def _gathered_path():
+    return vidangel.cache_path(vidangel.DEFAULT_CACHE, NOT_STREAMING)
+
+
+def _gathered_films():
+    try:
+        with open(_gathered_path()) as f:
+            d = json.load(f)
+        return d if isinstance(d.get("works"), list) else {"at": 0, "works": []}
+    except (OSError, ValueError, AttributeError):
+        return {"at": 0, "works": []}
+
+
+def _not_streaming(lib, queue, order=None):
+    """The gathered films, marked. There is no popularity to put them in, so what can be processed
+    now comes first and then the newest; by name when that is what was asked."""
+    works = _marked(_gathered_films()["works"], lib, queue)
+    if order in ("title", "-title"):
+        return sorted(works, key=lambda w: w["title"].lower(), reverse=order == "-title")
+    first = ("queued", "here") if order != "-published_at" else ()
+    return sorted(works, key=lambda w: (w["status"] not in first, -(w["year"] or 0), w["title"].lower()))
+
+
+def gather(slugs=None):
+    """The films of the site map that are in none of VidAngel's lists and have filters, kept in one
+    file. MEASURED 2026-12-28: 585 of 3,456, each asked for by itself, about half a minute. False =
+    somebody did not answer, and the last gathering stands."""
+    index = (slugs or (lambda: vidangel.sitemap_movie_slugs(refresh=vidangel.NO_STANDS_S)))()
+    if not index:
+        return False
+    listed, offset = set(), 0
+    try:
+        while True:
+            query = urllib.parse.urlencode(sorted({"limit": PAGE, "offset": offset, "order_by": "title", "type": "movie"}.items()))
+            got = _results(_get(vidangel.BASE + "content/v2/works/?" + query, "list-" + query, HOME_S))
+            listed.update(w.get("slug") for w in got if isinstance(w, dict))
+            offset += PAGE
+            if len(got) < PAGE:
+                break
+    except Exception:  # noqa: BLE001 — half a list would file the other half under "not streaming"
+        return False
+
+    def one(slug):
+        try:
+            return _record("movie", slug, RECORD_S)
+        except Exception:  # noqa: BLE001 — one film short until the next gathering
+            return None
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        works = usable(pool.map(one, [s for s in index if s not in listed]))
+    path = _gathered_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".part", "w") as f:
+            json.dump({"at": time.time(), "works": works}, f)
+        os.replace(path + ".part", path)
+    except OSError:
+        return False
+    return True
+
+
+def gather_soon():
+    """Behind the page being asked for, once a day: no page waits half a minute for its last row.
+    After a gathering that failed, not again for ten minutes."""
+    now = time.time()
+    if 0 <= now - (_gathered_films().get("at") or 0) <= TITLE_S or not _GATHERING.acquire(False):
+        return
+    if _gathered["tried"] is not None and 0 <= now - _gathered["tried"] <= 600:
+        _GATHERING.release()
+        return
+    _gathered["tried"] = now
+
+    def run():
+        try:
+            gather()
+        finally:
+            _GATHERING.release()
+    threading.Thread(target=run, name="catalog-gather", daemon=True).start()
 
 
 def titles(lib, queue, kind=None, genre=None, order=None, ratings=None, category=None, offset=0):
@@ -235,6 +333,9 @@ def titles(lib, queue, kind=None, genre=None, order=None, ratings=None, category
         offset = max(0, int(offset))
     except (TypeError, ValueError):
         offset = 0
+    if category == NOT_STREAMING:
+        works = [] if kind == "show" else _not_streaming(lib, queue, order)
+        return {"ok": True, "works": works[offset:offset + PAGE], "more": len(works) > offset + PAGE, "next": offset + PAGE}
     q = {"limit": PAGE, "offset": offset, "order_by": order if order in ORDERS else ORDERS[0]}
     if kind in KINDS:
         q["type"] = kind
@@ -254,6 +355,20 @@ def titles(lib, queue, kind=None, genre=None, order=None, ratings=None, category
             "more": len(got) >= PAGE, "next": offset + PAGE}
 
 
+def _by_address(head, index):
+    """PURE. The addresses holding what was typed at the start of a word, the title itself first.
+    `head` has lost its "the" (vidangel.normalize_title) and an address keeps it: held against
+    the front of the address alone, no title that begins with one was ever found."""
+    if not head:
+        return []
+
+    def far(slug):
+        name = slug.rsplit("-", 1)[0]
+        name = name[4:] if name.startswith("the-") else name
+        return (name != head, not name.startswith(head), len(name))
+    return sorted((s for s in index if "-" + head in "-" + s.rsplit("-", 1)[0]), key=far)
+
+
 def search(query, lib, queue, slugs=None):
     """VidAngel's search, and the titles its index leaves out: Drive (2011) has filters and a page
     and is in no search answer, only in the site map."""
@@ -266,10 +381,10 @@ def search(query, lib, queue, slugs=None):
                                    "find-" + vidangel.normalize_title(query), HOME_S)))
     except Exception as exc:  # noqa: BLE001 — the site map may still have it
         trouble = exc
-    head, seen = vidangel.slugify(query), {w["slug"] for w in got}
+    seen = {w["slug"] for w in got}
     index = (slugs or (lambda: vidangel.sitemap_movie_slugs(refresh=vidangel.NO_STANDS_S)))()
     extra = []
-    for s in [s for s in index if (s + "-").startswith(head + "-") and s not in seen][:8]:
+    for s in _by_address(vidangel.slugify(query), [s for s in index if s not in seen])[:12]:
         try:
             extra += usable([_record("movie", s, False)])
         except Exception as exc:  # noqa: BLE001
@@ -356,7 +471,7 @@ def _seasons(w, t, queue, episodes):
 
 def library(path, listing, movie_roots, show_roots, now=None):
     """{"at", "movies", "shows", "unsure", "error"}: the folders of the film and show volumes, read
-    again once they are LIBRARY_S old, kept in the file `path`.
+    again once they are LIBRARY_S old (RETRY_S after a failure), kept in the file `path`.
 
     `listing(roots)` answers {root: [(name, is_dir)] or None for a volume that did not answer}, and
     raises when the NAS is not there at all. A volume that does not answer keeps what it had; one
@@ -371,7 +486,7 @@ def library(path, listing, movie_roots, show_roots, now=None):
         held = {"at": None, "tried": None, "roots": {}, "error": None}
     roots = list(movie_roots) + list(show_roots)
     tried = held.get("tried")
-    if tried is None or not 0 <= now - tried <= LIBRARY_S:
+    if tried is None or not 0 <= now - tried <= (RETRY_S if held.get("error") else LIBRARY_S):
         held["tried"] = now
         try:
             for root, rows in listing(roots).items():

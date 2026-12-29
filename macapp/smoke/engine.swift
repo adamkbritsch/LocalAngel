@@ -12,16 +12,23 @@ final class PaperEngine: URLProtocol {
         var body = "{}"
         var after = 0.0
     }
-    /// (path, what was sent) -> the answer, or nil for "nothing there".
+    /// (path, what was sent, a GET's query included) -> the answer, or nil for "nothing there".
     static var answers: (String, [String: Any]) -> Answer? = { _, _ in nil }
 
-    override class func canInit(with request: URLRequest) -> Bool { true }
+    /// VidAngel's posters may really be fetched, for a look by hand (EXPURGATE_CATALOG). Never
+    /// in a build.
+    static var pictures = false
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        !(pictures && (request.url?.host ?? "").hasSuffix("vidangel.com"))
+    }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
 
     override func startLoading() {
         let url = request.url!
-        let sent = Self.sent(request)
+        var sent = Self.sent(request)
+        for i in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] { sent[i.name] = i.value }
         guard let a = Self.answers(url.path, sent) else {
             client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
             return
@@ -120,5 +127,54 @@ final class PaperEngine: URLProtocol {
     engine { _, _ in nil }
     why = await store.addFilm(path: "/M/c.mkv", tier: "PG")
     want(why != nil && store.focusKey == "/M/a.mkv", "an add nobody answered is not an add")
+
+    // VIDANGEL'S PAGES. What was asked for is sent whole, and a page that could not be had says why.
+    var asked: [String: Any] = [:]
+    engine { path, sent in
+        if path == "/api/catalog" { asked = sent }
+        return .init(body: titleJSON)
+    }
+    var page = await store.catalog(["page": "search", "q": "Fast & Furious + more"])
+    want(asked["q"] as? String == "Fast & Furious + more", "a search is sent as it was typed: \(asked)")
+    want(page.ok == true && page.title?.mark == .here && page.title?.files?.count == 2, "a title's page decodes")
+    for (code, word) in [(403, "token"), (404, "older"), (500, "could not make")] {
+        engine { _, _ in .init(code: code, body: "{}") }
+        page = await store.catalog(["page": "home"])
+        want(page.ok == false && (page.reason ?? "").contains(word), "a page refused with \(code) says why")
+    }
+    engine { _, _ in nil }
+    page = await store.catalog(["page": "home"])
+    want((page.reason ?? "").contains("could not be reached"), "a page nobody answered says so")
+
+    // THE MARK. Not known is never "not downloaded".
+    want(TitleMark(nil) == .unknown && TitleMark("something new").words.isEmpty, "an unknown mark says nothing")
+    want(TitleMark("away").words == "Not downloaded" && TitleMark("here").words == "On the NAS", "the marks read as they are")
+    let tally = TitlePage.tally(try! JSONDecoder().decode(TitleCountsDTO.self, from: Data(#"{"f_words": 31, "sex_nudity_minutes": 1.58, "extreme_violence_minutes": 0.25}"#.utf8)))
+    want(tally.map(\.1) == ["31", "0", "0", "1 min 35 s", "15 s"], "VidAngel's counts: \(tally)")
+
+    // THE WAY ROUND: Back returns to the page behind, the sidebar starts afresh, a film ends it.
+    let catalog = Catalog(store: store)
+    let drive = TitleRef(kind: "movie", slug: "drive-6bfce")
+    catalog.open(.rows(nil))
+    catalog.push(.title(drive))
+    want(catalog.place == .title(drive) && catalog.root == .rows(nil), "a title opens over the page it was on")
+    catalog.back()
+    want(catalog.place == .rows(nil), "Back is the page behind")
+    catalog.open(.search)
+    want(catalog.stack == [.search], "the sidebar starts afresh")
+    engine { path, _ in .init(body: path == "/api/state" ? state : #"{"ok": true}"#) }
+    why = await catalog.add("/M/a.mkv")
+    want(why == nil && catalog.place == .films && store.focusKey == "/M/a.mkv", "a title added is on its film's page")
+    engine { path, _ in path == "/api/state" ? .init(body: state) : .init(code: 400, body: no) }
+    catalog.open(.title(drive))
+    why = await catalog.add("/M/b.mkv")
+    want(why == "already in the queue" && catalog.place == .title(drive), "a title that was refused stays, with the reason")
+
+    // VIDANGEL'S SITE: the address alone says which title it is, and only on VidAngel's own.
+    func at(_ s: String) -> TitleRef? { VidAngelSession.title(at: URL(string: s)) }
+    want(at("https://www.vidangel.com/movie/drive-6bfce") == drive && at("https://www.vidangel.com/guide/drive-6bfce") == drive, "a movie's page is known")
+    want(at("https://www.vidangel.com/show/silo-2139f/season/1") == TitleRef(kind: "show", slug: "silo-2139f"), "a show's season is the show")
+    want(at("https://www.vidangel.com/watchlist") == nil && at("https://evil-vidangel.com/movie/x") == nil
+         && at("http://www.vidangel.com/movie/x") == nil, "nothing else is")
     return wrong
 }
