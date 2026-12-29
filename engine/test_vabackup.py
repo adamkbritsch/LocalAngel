@@ -570,6 +570,10 @@ class DroppedTests(Base):
             self.assertEqual(sum(t["count"] for t in catalog.filters(51)["tiles"]), 3)
             timeline, why = vidangel.timeline_for_episode("Gamma", 2010, 1, 1, cache_dir=self.cache)
             self.assertEqual((why, timeline["episode_id"], len(timeline["tags"])), (None, 51, 3))
+            self.assertIsNone(vabackup.episode("Gamma", 2010, 1, 4, self.root))
+            with mock.patch.object(vidangel, "find_episode", wraps=vidangel.find_episode) as asked:
+                vidangel.timeline_for_episode("Gamma", 2010, 1, 1, cache_dir=self.cache, said="Its Title")
+            self.assertEqual(asked.call_args[0][3], "Its Title", "the copy goes by the title too")
 
     def test_a_record_that_counts_nothing_any_more_is_no_other_case(self):
         """MEASURED 2026-12-29: 198 films have a record at VidAngel with no entry in it, and their lists here."""

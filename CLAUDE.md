@@ -228,6 +228,10 @@ without from the start (test_webfront.UnnamedTests, test_server.TestUnnamed).
 - **Every title says where it stands** (`catalog.mark`): in the films, on the NAS, still to be
   downloaded, or no filters yet. **Not known is not "not downloaded"**: a NAS that did not answer
   marks nothing and the page says why. A remake is another film: the years may differ by one.
+- **An episode is found by its title first** (2026-12-29; `vidangel.find_episode`, `series.title_in`): what its file's name says
+  after the number, held against the titles of the same season, and by its number where that says nothing. VidAngel counts
+  a special as an episode, or two as one, and every later one is one off. The copy, the live chain and a show's page
+  (`catalog._placed`) all go by it, and no episode there has two files.
 - **A title that is G or PG itself** (decided 2026-12-29; its own rating as VidAngel has it, never a filter level) is in
   Browse and its lists when its tab is on, and at first it is off. "More like this" and the "Add from the NAS" panel
   leave it out (`catalog.shown`, `MILD`). SEARCH finds it as before, the panel's "Find in this list" too (the server marks such a row `mild`, by the kept copy: `catalog.unshown`), and its page, its filtering

@@ -299,14 +299,14 @@ class OpenJoinTests(unittest.TestCase):
         seen = {}
 
         def ep(title, year, season, episode, **kw):
-            seen.update(title=title, season=season, episode=episode)
+            seen.update(title=title, season=season, episode=episode, said=kw.get("said"))
             return {"tags": [], "episode_runtime": 2900}, None
 
         sm = _sm(2900.0)
         vidalign.open_join(sm, "/Media/TV-Shows/Mad Men (2007)/Season 01/"
                                "Mad Men (2007) - S01E01 - Smoke Gets in Your Eyes.mkv", [],
                            fetch=lambda *a, **k: self.fail("movie chain used"), fetch_episode=ep)
-        self.assertEqual((seen["title"], seen["season"], seen["episode"]), ("Mad Men", 1, "S01E01"))
+        self.assertEqual((seen["title"], seen["season"], seen["episode"], seen["said"]), ("Mad Men", 1, "S01E01", "Smoke Gets in Your Eyes"))
         self.assertTrue(sm["vidangel"]["matched"])
 
     def test_garbage_is_total(self):

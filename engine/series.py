@@ -14,6 +14,7 @@ one connect per call, errors returned as None/[] rather than raised.
 """
 from __future__ import annotations
 import ftplib
+import os
 import re
 
 import transfer
@@ -72,6 +73,25 @@ def held_in(name):
         last = int(more.group(1))
         more = _MORE.match(name, more.end())
     return ["S%02dE%02d" % (season, n) for n in range(first, last + 1)]
+
+
+# Where an episode's title ends in a file's name: at a bracket that is no part's number, or at the first word about the copy.
+_TITLE_END = re.compile(r"[\[{]|\((?!\s*(?i:part\s*)?(?:\d|[iIvV]{1,3})\s*\))|\bWEB\b|\bNF\b|\bDV\b|(?i:\b(?:\d{3,4}[pi]|[48]k|uhd|hdr\w*"
+                        r"|web[ -]?(?:dl|rip)|blu-?ray|b[dr]rip|dvd\w*|hdtv|remux|proper|repack|amzn|dsnp|hmax|x ?26[45]|h ?26[45]|hevc|10bit)\b)")
+
+
+def title_in(name):
+    """PURE. The episode's own title as its file's name has it, between the number and the copy's marks, or ""."""
+    name = os.path.splitext(name or "")[0]
+    m = _EP.search(name) or _EPX.search(name)
+    if not m:
+        return ""
+    end, more = m.end(), _MORE.match(name, m.end())
+    while more:
+        end, more = more.end(), _MORE.match(name, more.end())
+    rest = re.sub(r"[._]", " ", name[end:])
+    stop = _TITLE_END.search(rest)
+    return (rest[:stop.start()] if stop else rest).strip(" -")
 
 
 def parse_episodes(names):

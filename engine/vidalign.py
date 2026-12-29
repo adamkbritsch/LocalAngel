@@ -263,7 +263,7 @@ def fetch_timeline(source, local_runtime, fetch=None, cache_dir=None, refresh=Fa
                 info["reason"] = "season known but episode number missing"
                 return None, info
             get_ep = fetch_episode or vidangel.timeline_for_episode
-            timeline, why = get_ep(title, year, tv["season"], tv["ep"], **kw)
+            timeline, why = get_ep(title, year, tv["season"], tv["ep"], said=series.title_in(os.path.basename(source)), **kw)
         else:
             get = fetch or vidangel.timeline_for
             timeline, why = get(title, year, local_runtime, **kw)

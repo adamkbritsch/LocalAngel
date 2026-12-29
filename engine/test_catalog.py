@@ -694,6 +694,31 @@ class OwnedTests(unittest.TestCase):
         self.assertEqual((drive["queued"], psych["queued"]), (["/Media/Movies/Drive (2011)/old.mkv"], ["a", "b"]))
 
 
+class PlacedTests(unittest.TestCase):
+    """Which file is which episode of a show's page (catalog._placed): the title in its name, then its number."""
+
+    def placed(self, titles, *names):
+        import series
+        show = {"seasons": [{"number": 1, "episodes": [{"id": n, "episode_number": n, "season_number": 1, "title": t} for n, t in enumerate(titles, 1)]}]}
+        return catalog._placed(show, [{"ep": series.held_in(n)[0], "name": n, "path": "/S/" + n, "holds": series.held_in(n)} for n in names])
+
+    def test_a_season_that_is_one_ahead_there(self):
+        got, shared = self.placed(["Special", "Harbour", "Lantern", "Orchard"], "X - S01E01 - Harbour (1080p).mkv", "X - S01E02 - Lantern (1080p).mkv", "X - S01E03.mkv")
+        self.assertEqual(got, {2: "/S/X - S01E01 - Harbour (1080p).mkv", 3: "/S/X - S01E02 - Lantern (1080p).mkv"},
+                         "the file without a title gets nothing, for the one with its number has its file")
+        self.assertEqual(shared, {})
+
+    def test_two_that_say_one_title_are_not_both_it(self):
+        got, _ = self.placed(["Harbour", "Lantern"], "S01E01 Harbour.mkv", "S01E02 Harbour.mkv")
+        self.assertEqual(got, {1: "/S/S01E01 Harbour.mkv"})
+
+    def test_a_double_there_is_one_and_the_next_file_has_its_own(self):
+        got, shared = self.placed(["Harbour", "Lantern", "Orchard"], "S01E01-E02 Harbour.mkv", "S01E03 Lantern.mkv")
+        self.assertEqual((got, shared), ({1: "/S/S01E01-E02 Harbour.mkv", 2: "/S/S01E03 Lantern.mkv"}, {1: "/S/S01E01-E02 Harbour.mkv"}))
+        _got, shared = self.placed(["Special", "Harbour", "Lantern"], "S01E01-E02 Harbour.mkv")
+        self.assertEqual(sorted(shared), [2, 3], "both it holds, by VidAngel's count")
+
+
 class LendTests(unittest.TestCase):
     def test_a_title_on_the_nas_without_a_poster_gets_plex_s_and_no_other_does(self):
         plex = {"movie": [{"title": "Unplanned", "year": 2019, "rating": "R", "thumb": "/library/metadata/3/thumb/4"}], "show": []}

@@ -211,5 +211,14 @@ class FlatScratchPathTests(unittest.TestCase):
         got = series.parse_path("/Media/TV-Shows/Mad Men (2007)/Season 01/ep - S01E01.mkv")
         self.assertEqual((got["show"], got["year"]), ("Mad Men", 2007))
 
+class TitleTests(unittest.TestCase):
+    def test_the_title_in_an_episodes_name(self):
+        for name, want in (("X (2005) - S02E05 - Harbour Lights (1) (2160p BluRay x265 Q) HDR10.mkv", "Harbour Lights (1)"),
+                           ("X.S01E02.Part.Two.Lamp.and.Ladder.UHD.BluRay.2160p.mkv", "Part Two Lamp and Ladder"),
+                           ("X - S01E01-E02 - Harbour [1080p].mkv", "Harbour"), ("X 1x03 Lantern WEB-DL.mkv", "Lantern"),
+                           ("X S01E04 The Web We Wove.mkv", "The Web We Wove"), ("X.S01E05.1080p.WEB.mkv", ""), ("X S01E06.mkv", ""), ("Harbour.mkv", ""), (None, "")):
+            self.assertEqual(series.title_in(name), want, name)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -20,6 +20,7 @@ The preview's tags carry only category and timing; what a person wrote of each c
 address (url_tag_set). The match is by title+year+runtime and nothing stronger exists (the search
 index has no IMDB/TMDB ids), so the scan holds the list against the file's own words (slotfit).
 """
+import difflib
 import json
 import os
 import re
@@ -605,9 +606,51 @@ def _mark_goddamns(tags):
             t["goddamn"] = True
 
 
-def find_episode(detail, season, episode):
+_PARTS = {"one": 1, "two": 2, "three": 3, "four": 4, "i": 1, "ii": 2, "iii": 3, "iv": 4}
+
+
+def _episode_key(title):
+    """PURE. (an episode's title for comparing, which part of it or None): letters and digits alone, "&" as "and", without
+    "the", "a", "(1)" and "Part 1". A star stays: VidAngel writes one for a letter. ("", None) for a title that says nothing."""
+    t = unicodedata.normalize("NFKD", spelled(title)).lower().replace("&", " and ")
+    t = "".join(c for c in t if not unicodedata.combining(c) and c not in "'\u2018\u2019`")
+    t = " ".join(re.sub(r"[^a-z0-9*]+", " ", re.sub(r"\(\s*(\d|i{1,3}|iv)\s*\)", r" part \1 ", t)).split())
+    part = re.search(r"\bpart (\d{1,2}|one|two|three|four|i{1,3}|iv)\b", t) or re.search(r"\bparts (\d)( and)? \d\b", t)
+    if part:
+        t = t[:part.start()] + t[part.end():]
+    key = "".join(w for w in t.split() if w not in ("the", "a"))
+    if re.match(r"^(episode\d*)?$", key):
+        return "", None
+    return key, (_PARTS.get(part.group(1)) or int(part.group(1))) if part else None
+
+
+def _titled(episodes, said):
+    """PURE. The one of a season's episodes whose title a file's name says, or None: it says none, or there is no or more
+    than one of that title. Where no title is the same, one that is off by a letter or two is it (VidAngel
+    misspells some), unless a number or its last letter is another, as in a second part."""
+    key, part = _episode_key(said)
+    if not key:
+        return None
+    keys = [(ep,) + _episode_key(ep.get("title")) for ep in episodes]
+    keys = [(ep, theirs, p) for ep, theirs, p in keys if theirs and (part is None or p in (None, part))]
+    same = [(p == part, ep) for ep, theirs, p in keys if re.match("^%s$" % re.escape(theirs).replace(r"\*", "[a-z0-9]"), key)]
+    if not same:
+        same = [(p == part, ep) for ep, theirs, p in keys
+                if theirs[-1] == key[-1] and re.sub(r"\D", "", theirs) == re.sub(r"\D", "", key)
+                and difflib.SequenceMatcher(None, theirs, key).ratio() >= 0.9]
+    best = [ep for exact, ep in same if exact] or [ep for _exact, ep in same]
+    return best[0] if len(best) == 1 else None
+
+
+def find_episode(detail, season, episode, said=None, titled=False):
     """PURE. A show record (content/v2/shows/<id>/) + (season, episode) -> the matching episode
-    dict, or None. `episode` may be "S03E07" (the parsed local key) or a bare number; its
+    dict, or None.
+
+    `said` is the title in the file's name (series.title_in), and in its season it goes before the number: VidAngel counts
+    a special as an episode or two as one, and every later one is one off (MEASURED 2026-12-29: 106 of the library's episodes
+    in nine shows got a neighbour's list). `titled` = by the title alone.
+
+    `episode` may be "S03E07" (the parsed local key) or a bare number; its
     season wins over the `season` argument when both are given. An episode dict's OWN
     season_number is absent on some records, so the PARENT season's `number` is the fallback.
     Returns (episode_dict, None) when found, else None — the caller turns it into a reason."""
@@ -640,6 +683,7 @@ def find_episode(detail, season, episode):
             want_season = int(season)
         except (TypeError, ValueError):
             want_season = None
+    of_season = []
     for s in detail.get("seasons") or []:
         if not isinstance(s, dict):
             continue
@@ -657,18 +701,19 @@ def find_episode(detail, season, episode):
                 ep_num = int(ep.get("episode_number"))
             except (TypeError, ValueError):
                 ep_num = None
-            if want_ep is not None and ep_num != want_ep:
-                continue
             try:
                 es = int(ep_season) if ep_season is not None else None
             except (TypeError, ValueError):
                 es = None
             if want_season is not None and es is not None and es != want_season:
                 continue
+            of_season.append((ep_num, ep))
+    ep = _titled([ep for _n, ep in of_season], said) if said and want_season is not None else None
+    if ep is not None or titled:
+        return ep
+    for ep_num, ep in of_season:
+        if want_ep is None or ep_num == want_ep:
             return ep
-        if want_season is not None and snum == want_season:
-            # The right season answered and had no matching episode number in it.
-            return None
     return None
 
 
@@ -1033,7 +1078,7 @@ def _movie_chain(local_title, local_year, local_runtime_s, cache_dir, refresh, t
 
 
 def timeline_for_episode(local_title, local_year, season, episode, cache_dir=DEFAULT_CACHE,
-                         refresh=False, timeout=TIMEOUT):
+                         refresh=False, timeout=TIMEOUT, said=None):
     """(timeline, None) or (None, reason). NEVER raises — the episode sibling of timeline_for
     (2026-12-26, the Visionary-port task: TV shows get the same timeline as movies).
 
@@ -1047,13 +1092,14 @@ def timeline_for_episode(local_title, local_year, season, episode, cache_dir=DEF
       - the tag chain runs on the EPISODE's catalog id (filter-summary accepts it), not the
         show's, because tags are per episode.
     Matching: title exact + year exact 0.75 (year None -> title exact alone hits SHOW_MIN_SCORE
-    on the second pass). The timeline shape extends timeline_for's with show/season/episode/
+    on the second pass); the episode by `said`, the title in its file's name, before its number
+    (find_episode). The timeline shape extends timeline_for's with show/season/episode/
     episode_id/episode_title/episode_runtime."""
     if not normalize_title(local_title):
         return None, "no title"
     return _copy_first(
-        lambda copy, root, sure: copy.episode(local_title, local_year, season, episode, root, sure),
-        lambda again: _episode_chain(local_title, local_year, season, episode, cache_dir, again, timeout),
+        lambda copy, root, sure: copy.episode(local_title, local_year, season, episode, root, sure, said),
+        lambda again: _episode_chain(local_title, local_year, season, episode, cache_dir, again, timeout, said),
         cache_dir, refresh)
 
 
@@ -1102,7 +1148,7 @@ def _offered_lists(timeline, own, had, cache_dir, timeout):
     return found
 
 
-def _episode_chain(local_title, local_year, season, episode, cache_dir, refresh, timeout):
+def _episode_chain(local_title, local_year, season, episode, cache_dir, refresh, timeout, said=None):
     missed = []
     candidates = [w for w in search_works(local_title, cache_dir, refresh, timeout, missed)
                   if isinstance(w, dict) and w.get("season_count")]
@@ -1121,7 +1167,7 @@ def _episode_chain(local_title, local_year, season, episode, cache_dir, refresh,
             local_title, reason, score)
     show_id = show.get("id")
     detail = show_detail(show_id, cache_dir, refresh, timeout, missed)
-    ep = find_episode(detail, season, episode)
+    ep = find_episode(detail, season, episode, said)
     if not ep:
         return None, _verdict(missed, "show %s matched but season %s episode %s not found" % (
             show_id, season, episode))

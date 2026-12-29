@@ -862,14 +862,40 @@ def _with_files(t, files):
         t.update(status="away", path=None)      # a folder waiting for its film
 
 
+def _placed(show, files):
+    """PURE. ({episode id: path}, {episode id: path}) for a show's files on the NAS (series.list_episodes): the file of each
+    episode, and every episode that lies in a file with several. A file has the episode whose title its name says; one that
+    goes by its number gets what is left, never an episode another file has (vidangel.find_episode)."""
+    import series
+    rows = []
+    for f in files:
+        said = series.title_in(f.get("name") or (f.get("path") or "").rsplit("/", 1)[-1])
+        rows.append((f, vidangel.find_episode(show, None, f.get("ep"), said, titled=True)))
+    placed, shared, first = {}, {}, []
+    for by_title in (True, False):
+        for f, ep in rows:
+            if (ep is not None) != by_title:
+                continue
+            ep = ep or vidangel.find_episode(show, None, f.get("ep"))
+            if ep is not None and ep.get("id") not in placed:
+                placed[ep.get("id")] = f.get("path")
+                first.append((f, ep))
+    for f, ep in first:
+        holds = f.get("holds") or []
+        for n, held in enumerate(holds if len(holds) > 1 else []):
+            also = vidangel.find_episode(show, None, "%sE%02d" % (held.split("E")[0], (_num(ep.get("episode_number")) or 0) + n))
+            if also is not None and placed.get(also.get("id")) in (None, f.get("path")):
+                shared[also.get("id")] = f.get("path")
+    return placed, shared
+
+
 def _seasons(w, t, queue, episodes):
     """A show's seasons, each episode with its own mark and, when it is on the NAS, its file. Two
     episodes in one file are "shared": here, and not to be filtered (vidalign.SEVERAL_EPISODES)."""
     files, shared = {} if t["status"] == "away" else None, {}
     if t["status"] == "here" and episodes:
         got = episodes(t["path"].rsplit("/", 1)[-1])
-        files = None if got is None else {e.get("ep"): e.get("path") for e in got}
-        shared = {ep: e.get("path") for e in got or [] if len(e.get("holds") or []) > 1 for ep in e["holds"]}
+        files, shared = (None, {}) if got is None else _placed(w, got)
     out = []
     for s in w.get("seasons") or []:
         rows = []
@@ -878,7 +904,7 @@ def _seasons(w, t, queue, episodes):
             if n is None:
                 continue
             season = _num(s.get("number")) if season is None else season
-            ep = "S%02dE%02d" % (season or 0, n)
+            ep = e.get("id")
             path = (files or {}).get(ep)
             status = ("queued" if path in queue else "here") if path else (None if files is None else "away")
             path = _queued_as(queue, path) if status == "queued" else path

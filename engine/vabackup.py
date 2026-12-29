@@ -661,8 +661,8 @@ def film(title, year, runtime, root, sure=False):
     return dict(got, work=whole, work_id=work["id"], match_score=score, match_reason=reason)
 
 
-def episode(title, year, season, number, root, sure=False):
-    """The kept timeline of an episode, or None. `sure` as for a film."""
+def episode(title, year, season, number, root, sure=False, said=None):
+    """The kept timeline of an episode, or None. `sure` as for a film, `said` as in vidangel.find_episode."""
     store = Store(root)
     works = [dict(e, id=int(k)) for k, e in _index(root)["shows"].items()
              if e.get("episodes") and (not sure or certain(e, title, year))]
@@ -673,7 +673,7 @@ def episode(title, year, season, number, root, sure=False):
     if work is None:
         return None
     whole = record(store.read("show", work["id"])) or {}
-    ep = vidangel.find_episode(whole, season, number) or {}
+    ep = vidangel.find_episode(whole, season, number, said) or {}
     got = _first(store, (work["episodes"].get(str(ep.get("id"))) or {}).get("lists"), ep.get("runtime"))
     if got is None:
         return None

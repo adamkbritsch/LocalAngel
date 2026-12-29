@@ -535,6 +535,28 @@ class FetchTests(unittest.TestCase):
         self.assertIsNone(tl)
         self.assertEqual(err, "no title")
 
+    def test_the_title_in_the_name_goes_before_the_number(self):
+        """VidAngel counts a special as an episode, so its numbers run one ahead of a file's."""
+        titles = ["The Winter Special", "Harbour Lights", "A Lamp & a Ladder", "The Cr*ck in the Wall", "Low Tide (1)", "Low Tide (2)",
+                  "Orchard Street", "Two Moons, Part II", "Twins", "Twins", "Episode 11", "The Gardner's Folly"]
+        show = {"seasons": [{"number": 2, "episodes": [{"id": n, "episode_number": n, "season_number": 2, "title": t} for n, t in enumerate(titles, 1)]},
+                            {"number": 3, "episodes": [{"id": 99, "episode_number": 1, "season_number": 3, "title": "Lantern Row"}]}]}
+
+        def got(number, said, season=2):
+            return (vidangel.find_episode(show, season, number, said) or {}).get("id")
+        for number, said, want, why in (
+                (1, "Harbour Lights", 2, "the title"), (0, "The Winter Special", 1, "a number VidAngel has not"),
+                (2, "Lamp and a Ladder", 3, "& is and, the and a do not count"), (3, "The Crack in the Wall", 4, "a star is a letter"),
+                (4, "Low Tide (1)", 5, "the first part"), (5, "Low Tide Part Two", 6, "the second"), (4, "Low Tide", 4, "either could be meant"),
+                (4, "Low Tide, Parts 1-2", 5, "a file with both begins with the first"), (9, "Two Moons (2)", 8, ""), (7, "Two Moons (1)", 7, "another part"),
+                (11, "The Gardener's Folly", 12, "off by a letter"), (3, "Orchard Street II", 3, "a second part is another episode"),
+                (3, "Twins", 3, "two of that title"), (3, "Episode 11", 3, "says nothing"), (3, "", 3, ""), (3, "PROPER", 3, ""),
+                (3, "Lantern Row", 3, "of another season")):
+            self.assertEqual(got(number, said), want, (said, why))
+        self.assertEqual(got("S02E01", "Harbour Lights", None), 2)
+        self.assertIsNone(vidangel.find_episode(show, 2, 3, "Nobody Knows", titled=True))
+        self.assertIsNone(vidangel.find_episode(show, 2, 40, "Nobody Knows"))
+
     # ---- the episode chain (timeline_for_episode) --------------------------
     # Route order matters: "content/v2/shows/" must precede any looser route that could
     # also match a show-detail URL (FakeUrlopen takes the FIRST substring match).
