@@ -390,12 +390,12 @@ WORDS = {
     "wanking": ("slacking",), "wankin": ("slackin'",),
     "pussy": sillyword._pussy(("wimp",)), "pussies": ("wimps",), "cunt": ("creep",),
     "cunts": ("creeps",),
-    "whore": ("tramp",), "whores": ("tramps",), "whoring": ("carousing",), "whorin": ("carousin'",),
+    "whore": ("floozy",), "whores": ("floozies",), "whoring": ("carousing",), "whorin": ("carousin'",),
     "whorehouse": ("roadhouse",), "whorehouses": ("roadhouses",),
-    "slut": ("tramp",), "sluts": ("tramps",), "slutty": ("trashy",),
+    "slut": ("floozy",), "sluts": ("floozies",), "slutty": ("trashy",),
     "sexy": ("lovely",), "sex": _sex, "sexual": ("romantic",),
 }
 TABLE = sillyword.Table(PHRASES, WORDS, "%s", {
     "piss": "tick", "pissed": "ticked", "pisses": "ticks", "pissing": "ticking"}, (
     ("fucking", "freaking"), ("fuck", "freak"), ("goddamn", "darn"), ("goddam", "darn"),
-    ("bitch", "witch"), ("asshole", "jerk"), ("whore", "tramp"), ("shit", "crud")))
+    ("bitch", "witch"), ("asshole", "jerk"), ("whore", "floozy"), ("shit", "crud")))

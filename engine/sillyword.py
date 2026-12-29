@@ -278,7 +278,7 @@ WORDS = {
     "ho": ("hooligan",), "hoe": ("hooligan",), "hos": ("hooligans",), "hoes": ("hooligans",),
     "scumbag": ("scallywag",), "scumbags": ("scallywags",), "douche": ("noodle",),
     "douchebag": ("noodlehead",), "douchebags": ("noodleheads",), "boobs": ("turnips",),
-    "tit": ("turnip",), "frigging": ("flapping",), "friggin": ("flappin'",),
+    "tit": ("turnip",), "douches": ("noodles",), "frigging": ("flapping",), "friggin": ("flappin'",),
     "bloody": ("blooming",), "bollocks": ("balderdash",),
 }
 _PISSED = {"piss": "pickle", "pissed": "pickled", "pisses": "pickles", "pissing": "pickling"}
@@ -338,8 +338,10 @@ OTHERS = {
     "prostitutes": ("party girls",), "prostitution": ("shady business",),
     "stripper": ("dancer",), "strippers": ("dancers",), "porn": _porn, "porno": _porn,
     "pornos": ("bad movies",), "pornography": ("bad movies",), "pornographic": ("trashy",),
-    "ho": ("tramp",), "hoe": ("tramp",), "hos": ("tramps",), "hoes": ("tramps",),
-    "skank": ("tramp",), "skanks": ("tramps",), "skanky": ("trashy",), "pimp": ("crook",),
+    "ho": ("floozy",), "hoe": ("floozy",), "hos": ("floozies",), "hoes": ("floozies",),
+    "skank": ("floozy",), "skanks": ("floozies",), "tramp": ("flirt",), "tramps": ("flirts",),
+    "wank": lambda b, a: ("break",) if re.search(r"\ba $", b, re.I) else ("goof off",),
+    "douches": ("drips",), "skanky": ("trashy",), "pimp": ("crook",),
     "pimps": ("crooks",), "brothel": ("roadhouse",), "bimbo": ("airhead",), "bimbos": ("airheads",),
     "boob": ("shoulder",), "boobs": ("shoulders",), "boobies": ("shoulders",), "tit": ("shoulder",),
     "knockers": ("shoulders",), "hooters": ("shoulders",), "jugs": ("shoulders",),
@@ -390,7 +392,7 @@ OTHERS = {
     "sod": lambda b, a: ("buzz",) if re.match(r"\s+off\b", a, re.I) else ("fella",),
     "tosser": ("twit",), "tossers": ("twits",),
     "lord": lambda b, a: ("grief",) if re.search(r"\bgood $", b, re.I) else ("goodness",),
-    "lordy": ("goodness",),
+    "lords": ("goodness",), "lordy": ("goodness",),
 }
 # The same of two words.
 OTHER_PHRASES = {
@@ -408,6 +410,7 @@ _ANY_ASS = re.compile(r"^([a-z]+)-ass(?:ed)?$")
 _ONE, _MANY = "fella", "fellas"
 PLAIN = {
     "retard": "dummy", "retards": "dummies", "retarded": "silly", "gyp": "cheat",
+    "gyps": "cheats", "jews": "folks", "lesbians": "ladies",
     "gypped": "cheated", "gypsy": "traveler", "gypsies": "travelers", "cripple": "hurt fella",
     "cripples": "hurt fellas", "crippled": "hurt", "midget": "little fella",
     "midgets": "little fellas", "savage": "wild", "savages": "wild ones",
@@ -459,6 +462,19 @@ def _black(before, after):
         r"(?:\b(?:is|are|was|were|am|he|she|they)|['\u2019](?:s|re|m)) $", before, re.I) else "Black man"
 
 
+def _nip(one, body):
+    """The slur, or what somebody has two of."""
+    return lambda b, a: body if re.search(r"\b(?:my|your|her|his|their|those) $", b, re.I) else one
+
+
+# Words of every day, muted only where VidAngel's own people wrote the word (slotfit, 2026-12-29).
+PLAIN.update({"jew": lambda b, a: "talk" if re.match(r" (?:me|you|him|her|us|them|it)\b.* down\b", a, re.I)
+              else "old" if _names(b, a) else _ONE,
+              "lesbian": lambda b, a: "gay" if _names(b, a) else "lady",
+              "yellow": lambda b, a: "chicken" if not _names(b, a) else "little" if re.search(
+                  r"\b(?:greasy|dirty|filthy|slimy|lousy) $", b, re.I) else "lousy",
+              "skinny": lambda b, a: "scrawny" if _names(b, a) else "local",
+              "nip": _nip(_ONE, "elbow"), "nips": _nip(_MANY, "elbows")})
 PLAIN.update({"mongoloid": lambda b, a: "silly" if _names(b, a) else "fool",
               "negro": _black, "colored": _black, "coloured": _black,
               "oriental": lambda b, a: "Asian" if _names(b, a) else "Asian man",

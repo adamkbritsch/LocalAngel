@@ -171,16 +171,39 @@ class WhatIsNotAnswered(unittest.TestCase):
                 cover([mute(10.6, .4, "fuck")], self.CUES, quiet=junk)
 
     def test_a_word_only_a_marked_slot_can_name_is_covered(self):
-        """slotfit.ONLY_WHERE_MARKED: words of no list, muted where VidAngel marks a slur or a
-        sexual reference."""
-        for form in sorted(set().union(*slotfit.ONLY_WHERE_MARKED.values())):
+        """slotfit.ONLY_WHERE_MARKED and ONLY_WHERE_WRITTEN: words of no list, muted where VidAngel
+        marks a slur or a sexual reference, or writes the very word."""
+        for form in sorted(slotfit.ONLY_WHERE_WRITTEN.union(*slotfit.ONLY_WHERE_MARKED.values())):
             for tier in TIERS:
                 line = "He said the %s was over there." % form
                 r = cover([mute(11, .4, form)], [cue(10, 3, line)], tier)[0][0]
                 self.assertTrue(r["word"], (form, tier, r))
-                self.assertNotIn(form, r["word"])
+                self.assertNotIn(form, r["word"].split())
                 self.assertTrue(r["lines"], (form, tier, r))
-                self.assertNotIn(form, r["lines"][0]["text"])
+                self.assertNotIn(form, r["lines"][0]["text"].lower().split())
+
+    def test_a_word_of_every_day_has_a_clean_one_that_fits_its_line(self):
+        for form, line, want in (
+                ("jew", "That Jew lawyer called.", "That old lawyer called."),
+                ("jew", "Don't try to jew me down.", "Don't try to talk me down."),
+                ("nips", "The Nips are coming.", "The fellas are coming."),
+                ("nips", "I can see your nips.", "I can see your elbows."),
+                ("yellow", "You're yellow.", "You're chicken."),
+                ("yellow", "You yellow coward.", "You lousy coward."),
+                ("skinny", "There's a skinny on the roof.", "There's a local on the roof."),
+                ("wank", "I had a wank.", "I had a break.")):
+            for tier in TIERS:
+                self.assertEqual(cover([mute(11, .4, form)], [cue(10, 3, line)], tier)[0][0]["lines"][0]["text"], want)
+
+    def test_no_clean_word_below_g_is_a_slur_vidangel_marks_itself(self):
+        """"tramp" stood in for four words at PG, and VidAngel mutes "tramp"."""
+        import plainword
+        import sillyword
+        slurs = slotfit.ONLY_WHERE_MARKED["slur"] | {"tramp", "tramps", "ho", "hoe", "skank", "hooker"}
+        for table in (sillyword.SILLY, plainword.TABLE):
+            for word, clean in table.words.items():
+                if not callable(clean):
+                    self.assertFalse(set(" ".join(clean).lower().split()) & slurs, (word, clean))
 
     def test_only_what_the_edition_mutes(self):
         for more in ({"decision": "keep"}, {"category": "violence"}, {"end_frame": 0}):

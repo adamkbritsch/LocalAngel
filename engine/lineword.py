@@ -329,7 +329,7 @@ _EXPLICIT = [(re.compile(p, re.I), to) for p, to in (
        (r"\bporn(?:os?|ography)?\b", _BELOW("bad movies")),
        (r"\bbrothel(s?)\b", _BELOW(r"roadhouse\1")),
        (r"\bpimp(s?)\b(?! my\b)", _BELOW(r"crook\1")),
-       (r"\bskank(s?)\b", _BELOW(r"tramp\1")), (r"\bskanky\b", _BELOW("trashy")),
+       (r"\bskank\b", _BELOW("floozy")), (r"\bskanks\b", _BELOW("floozies")), (r"\bskanky\b", _BELOW("trashy")),
        (r"\bperv(?:ert)?(s?)\b", _BELOW(r"creep\1")), (r"\bpervy\b", _BELOW("creepy")),
        (r"\b(?:child )?molester(s?)\b|\bp(?:a)?edophile(s?)\b", _BELOW(
            lambda m: "bad men" if m.group(0).lower().endswith("s") else "bad man")),
