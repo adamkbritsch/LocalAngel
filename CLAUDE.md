@@ -164,9 +164,11 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
     off is not in `plan.filtered_tags`, which is what the covers are made from.
   - **Where 13 and 26 take only the sound** (`vidangel.HEARD`, 295 marks on 986 films): a row each
     under a heading of ours, "Violence, sound only" (threats, a gunshot off screen) and "Other marked
-    talk" (suicide, abortion, what is crude), muted for the slot like any sound-only tag. Off at PG
-    and PG-13; at G the first is on only where its sentence names killing (`plan._KILLING`), since
-    `levels.grade` judges what is seen. Leaf 17 has none and would stay unmapped.
+    talk" (suicide, abortion, what is crude), muted for the slot like any sound-only tag. `levels.grade`
+    judges what is seen, so these go by `levels.heard`: the first is on at G alone, and only where it is
+    more than a plain threat, a shot or a fall (killing, torture, somebody eaten, burned or whipped); the
+    second at G, and at PG too where it is crude or says how somebody killed himself. Leaf 17 has none and
+    would stay unmapped.
 - **`vidangel.NOT_VIOLENCE`** (Drugs & Alcohol, Medical & Body Process, the unnamed scenes)
   ride in the engine's "violence" bucket, which only means "a scene that is not sex or
   nudity". They sit on the page's Other shelf (`plan.section_of`), and a film's rating says
@@ -722,6 +724,12 @@ dropped sentence leaves the reason alone and a line in the report.
     is not asked and gets no frame (`told.quiet`, `describe.plan(young=)`), and one that names a girl in one answer says nothing
     more on that black screen. The voices ask the same function. So does the picture's own rule (`levels.floor`) ask the
     whole description: a teenager's underwear in the second sentence stayed in at PG-13. What it costs: 363 descriptions.
+  - **What stayed in although it belongs out** (`levels._also`, read 2026-12-29 off every scene of 4,220 lists). A list of single
+    words missed it, so it is asked beside them, at every level: somebody young under "Nudity & Immodesty" (a body by
+    definition, whatever the garment), any kiss of a grown one and a young one but a fond one, two teenagers who do more than
+    kiss, "during sex", somebody nude who is hit there, a drill, a branding iron, a brain or somebody on fire under the milder
+    violence, a poster of somebody nude (a photographed person is a person), somebody undressed by force, and a child a grown
+    one hurts wherever it stands in the sentence. To be pushed or grabbed is not in it.
   - **No sentence may hold a film up** (2026-12-29): "two boys' heads" went round in `whodoes.mend` for good, and one
     pattern tried every way to cut up a line's words. The loop has a count, and `test_linetime.PatternTests` reads every
     pattern of eleven files for a group one text can be split in two ways by, and times it. And each line is worded once

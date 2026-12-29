@@ -449,17 +449,18 @@ class HeardTests(unittest.TestCase):
         for g in rows:
             self.assertEqual(plan._of_key(g["key"])["root"], g["root"], "a saved key finds its row")
 
-    def test_a_threat_is_on_at_g_alone_and_only_where_somebody_is_killed(self):
+    def test_a_threat_is_on_at_g_alone_and_only_where_it_is_a_hard_one(self):
         def at(root, said):
             t = self.tag(root, said)
             return "".join("k" if plan.starts(t, plan.group_of(t), LX, l) == "keep" else "F" for l in ("G", "PG", "PG-13"))
         for said, want in (("One man says he will kill another.", "Fkk"), ("Somebody is shot out of sight.", "Fkk"),
                            ("A witness speaks of a murder.", "Fkk"), ("She tells them to hang him.", "Fkk"),
-                           ("One boy threatens another.", "kkk"), ("A gun goes off somewhere.", "kkk"),
+                           ("Somebody is heard being whipped.", "Fkk"), ("One boy threatens another.", "kkk"), ("A gun goes off somewhere.", "kkk"),
                            ("Somebody shouts in the next room.", "kkk"), ("", "Fkk")):
             self.assertEqual(at(vidangel.HEARD_VIOLENCE, said), want, said)
         for said in ("Two people speak of a suicide.", "Somebody makes a joke about a toilet.", ""):
             self.assertEqual(at(vidangel.HEARD_TALK, said), "Fkk", said)
+        self.assertEqual(at(vidangel.HEARD_TALK, "Somebody mentions condoms."), "FFk")
 
 
 def _seen(tag_id, leaf, description="", start=600):

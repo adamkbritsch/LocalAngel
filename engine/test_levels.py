@@ -105,8 +105,98 @@ class FloorTests(unittest.TestCase):
 
     def test_a_teenager_is_otherwise_judged_like_anybody(self):
         self.free(tag("A teenage boy and a teenage girl kiss.", "Kissing", 48, "nudity"), tag("A teenage boy drinks beer.", "Drugs & Alcohol", 12),
-                  tag("A teenage girl falls off a horse."), tag("Two boys wrestle."), nude("A boy wears a swimsuit.", 45),
+                  tag("A teenage girl falls off a horse."), tag("Two boys wrestle."), tag("A boy in a swimsuit runs from a wave."),
                   tag("A mother kisses a girl on the forehead.", "Kissing", 48, "nudity"), tag("Several girls throw towels at a coach."))
+
+
+class WhatStayedInTests(unittest.TestCase):
+    """Read off every scene of 4,220 lists, with what each level does with it (2026-12-29): these stayed in at PG-13."""
+
+    def each(self, kind, make, *texts):
+        for text in texts:
+            self.assertIn(kind, levels.floor(make(text)), text)
+            self.assertEqual(levels.grade(make(text)), "R", text)
+
+    def none(self, make, *texts):
+        for text in texts:
+            self.assertEqual(levels.floor(make(text)), (), text)
+
+    def kiss(self, text):
+        return tag(text, "Kissing", 48, "nudity")
+
+    def test_somebody_young_under_a_heading_that_shows_a_body(self):
+        """What is filed there is a body by definition: no list of garments is asked."""
+        self.each(levels.YOUNG, nude, "A girl straightens her tights.", "Two girls show their stomachs.", "A sailor hums. A boy wears a wetsuit.",
+                  "A baby is weighed by a nurse.")
+        self.none(nude, "A diver wears a wetsuit.", "A kids show is on a screen behind a man in shorts.")
+
+    def test_a_grown_one_and_a_young_one_kiss(self):
+        self.each(levels.YOUNG, self.kiss, "A man and a teenage girl hold each other as they kiss.", "A woman touches a teenage boy's face while they kiss.",
+                  "A teenage girl tells a man to kiss her.", "Two men and two teenage girls sit on a bench kissing.")
+        self.none(self.kiss, "A man kisses a boy on the head.", "A woman kisses a girl's cheek.", "A father kisses a girl goodnight.", "A woman kisses a baby.",
+                  "A man and a woman kiss.")
+
+    def test_two_teenagers_may_kiss_and_no_more(self):
+        self.each(levels.YOUNG, self.kiss, "Two teenagers kiss passionately.", "Two teenagers kiss at length.", "Two teenagers kiss in the back seat of a car.",
+                  "A teenage boy licks a teenage girl's ear.", "Two teenagers kiss. He lays her down.")
+        self.none(self.kiss, "A teenage boy and a teenage girl kiss.", "Two teenagers kiss at a bus stop.", "A teenage girl kisses a teenage boy on the lips.")
+
+    def test_during_and_after_sex(self):
+        self.each(levels.SEX, tag, "A pilot slaps a singer during sex.", "A clerk hits a man with a belt in a sexual manner.")
+        self.each(levels.SEX, self.kiss, "A baker and a florist kiss after sex.")
+        self.each(levels.SEX, nude, "A singer wears a robe before sex.")
+
+    def test_somebody_nude_who_is_hurt_is_nude(self):
+        self.each(levels.NUDITY, tag, "A guard hits a naked man in the groin.")
+        self.none(tag, "A guard kicks a man in the groin.", "A naked horse kicks another horse in the groin.")
+
+    def test_torture_and_gore_filed_as_mild(self):
+        self.each(levels.TORTURE, tag, "A nurse drills into a man's skull.", "A guard burns a man with a branding iron.", "A sailor nails a man's hand to a mast.",
+                  "A thief presses his thumb into a cook's wound.", "A man staples his own wound.", "A sailor holds a brain.", "Dogs eat a corpse.",
+                  "Bloody bodies lie in a field.", "A man is on fire.", "A woman catches fire.", "A man's shirt catches on fire.", "Two men are seen on fire.",
+                  "A cook helps a man whose clothes are on fire.", "A guard whips a bound man.")
+        self.none(tag, "A barn is on fire.", "A truck hits a pole and catches fire.", "A carpenter drills a hole in a wall.", "A brainy clerk trips.",
+                  "A man nails a sign to a door.", "A guard pistol-whips a thief.", "A nurse talks about a brain scan.")
+
+    def test_more_than_immodest(self):
+        self.each(levels.NUDITY, nude, "A singer without pants stands behind a chair.", "A dancer's genitals are blurred out.", "A towel barely covers a singer's buttocks.",
+                  "A woman's buttocks are visible through her dress.", "A poster shows a naked woman.", "The camera focuses on a woman's buttocks.",
+                  "A woman takes off her bra.")
+        self.each(levels.ASSAULT, nude, "Two women are forced to undress.", "A woman in lingerie is handcuffed to a chair.", "A man in his underwear is bound and gagged.")
+        self.none(nude, "A woman wears a low-cut dress.", "A statue of a naked man stands in a square.", "A drawing shows a naked woman.")
+
+    def test_a_child_that_a_grown_one_hurts_wherever_it_stands_in_the_sentence(self):
+        self.each(levels.CHILD, tag, "Two men shoot a woman and a boy.", "A woman chases a girl and hits her.", "A man holds a boy under water.",
+                  "A man grabs a girl by the throat.", "A man throws a boy off a roof.", "A woman runs over a girl.", "A woman tries to drown a boy.",
+                  "A woman gives poison to a girl.", "A man cuts a girl's hand.", "A man slams a boy's head into a door.", "A creature eats a girl.",
+                  "A man drops a child into a fire.", "A man shoots an arrow at a boy.", "A man trips a boy and kicks two girls.")
+        self.none(tag, "A man grabs a boy.", "A woman pushes a girl.", "A man carries a child to a car.", "A boy hits a boy and a girl.", "A man throws snowballs at a boy.",
+                  "A man watches as a boy kicks a girl.", "A man eats a boy's lunch.", "A man shoots a woman beside a door.")
+
+
+class HeardTests(unittest.TestCase):
+    """What only the sound of is taken: no picture to judge, so two lists of their own."""
+
+    def test_violence(self):
+        for text in ("A cook says he will kill a clerk.", "A clerk speaks of a man who was tortured.", "A sailor talks about eating a man.", "A man is heard being whipped.",
+                     "A thief says he will cut out a cook's tongue.", "A clerk mentions a suicide.", "A sailor says that a village was burned.",
+                     "A baker jokes about splitting a man's head."):
+            self.assertEqual(levels.heard(text, True), "PG", text)
+        for text in ("A clerk threatens several boys.", "Several shouts are heard.", "A sailor falls down the stairs off screen.", "A cook says he will punch a clerk.",
+                     "A cook talks about eating with a woman."):
+            self.assertEqual(levels.heard(text, True), "G", text)
+
+    def test_other_talk(self):
+        for text in ("A clerk mentions condoms.", "A cook jokes about a thing in his behind.", "A nurse speaks of an enema.", "A sailor tells how a man hanged himself.",
+                     "A thief tells a cook to kill himself."):
+            self.assertEqual(levels.heard(text, False), "PG-13", text)
+        for text in ("A sailor says that a man killed himself.", "Two cooks speak of an abortion.", "A clerk mentions his divorce.", "A nurse asks for a urine sample."):
+            self.assertEqual(levels.heard(text, False), "PG", text)
+
+    def test_nothing_written(self):
+        for text in ("", None, "  "):
+            self.assertIsNone(levels.heard(text, True))
+            self.assertIsNone(levels.heard(text, False))
 
 
 class TurnedRoundTests(unittest.TestCase):

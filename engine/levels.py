@@ -67,7 +67,7 @@ _SEEN_AGAIN = re.compile(r"\b(?:as|while|and|when|with)\b(?= .*\b(?:visible|seen
 _ART = re.compile(
     r"\b(?:statues?|statuettes?|sculptures?|sculpted|figurines?|figures? of|carvings?|carved|paintings?|painted"
     r"|murals?|drawings?|drawn|sketch(?:es)?|illustrat\w+|artworks?|art piece|works? of art|tapestr\w+|frescos?|frescoes"
-    r"|dolls?|mannequins?|dummy|dummies|posters?|cartoon (?:picture|drawing)s?|engravings?|busts?|cherubs?"
+    r"|dolls?|mannequins?|dummy|dummies|cartoon (?:picture|drawing|poster)s?|engravings?|busts?|cherubs?"
     r"|gargoyles?|tattoos?|puppets?|toys?|action figures?|anatom\w+ models?|logo|emblem|ship's figurehead"
     r"|figurehead|hieroglyph\w*)\b")
 _MACHINE = re.compile(r"\b(?:robots?|robotic|androids?|droids?|cyborgs?|machines?|mechanical|terminators?|snowm[ae]n"
@@ -75,7 +75,7 @@ _MACHINE = re.compile(r"\b(?:robots?|robotic|androids?|droids?|cyborgs?|machines
 
 _YOUNG = r"(?:teen(?:age(?:rs?)?|s)?|underage|under-age|minors?|boys?|girls?|child(?:ren)?|kids?|toddlers?|bab(?:y|ies)|infants?" \
          r"|newborns?|students?|school ?(?:girl|boy)s?|adolescents?|youths?|preteens?|tweens?)"
-_YOUNG_ONE = re.compile(r"\b%s\b(?!'?s? (?:toy|doll|book|show|program|movie|room|bed\b))(?<!baby sitter)" % _YOUNG)
+_YOUNG_ONE = re.compile(r"\b%s\b(?!'?s? (?:toy|doll|book|program|movie|room|bed\b)|'s? show\b)(?<!\bkids(?= show\b))(?<!baby sitter)" % _YOUNG)
 _ANIMAL = re.compile(r"\b(?:animals?|cats?|dogs?|horses?|birds?|monkeys?|apes?|gorillas?|pigs?|cows?|bulls?|insects?|fish|bears?|donkeys?"
                      r"|elephants?|lions?|goats?|sheep|rabbits?|mice|mouse|rats?|chickens?|ducks?|penguins?|dinosaurs?)\b")
 _PERSON = re.compile(r"\b(?:m[ae]n|wom[ae]n|boys?|girls?|teen\w*|person|people|child(?:ren)?|bab(?:y|ies)|adults?|he|she|"
@@ -197,7 +197,7 @@ _BODY_OF_YOUNG = re.compile(
     r"|condoms?|virgin\w*|hickey|lust\w*|erotic\w*|breasts?|thighs?|chest is (?:focused|visible)|pole ?danc\w*|moan\w*|on top of (?:each other|one another))\b")
 _GIRL_SWIMS = re.compile(r"\bgirls?\b.*\b(?:swim ?suits?|bathing suits?|swimwear)\b")
 _KISS = r"(?:kiss(?:es|ed|ing)?|makes? out|making out)"
-_CHASTE = re.compile(r"\bkiss\w* (?:[\w']+ ){0,4}?(?:on |her |his |their |the )*(?:cheeks?|forehead|foreheads|head|hand|hands|top of|nose)\b|\bblow\w* (?:\w+ )?kiss\w*|\bkissing (?:noises?|sounds?|gestures?)")
+_CHASTE = re.compile(r"\bkiss\w* (?:[\w']+ ){0,4}?(?:on |her |his |their |the )*(?:cheeks?|forehead|foreheads|head|hand|hands|top of|nose)\b|\bkiss\w* (?:an? |the |his |her |their )?(?:bab(?:y|ies)|infants?|newborns?|toddlers?)\b(?!'|[- ](?:sitter|faced))|\bblow\w* (?:\w+ )?kiss\w*|\bkissing (?:noises?|sounds?|gestures?)")
 _YOUNG_PERSON = r"(?:underage \w+|teen(?:age(?:r|rs| (?:boy|girl|boys|girls)))|boys?|girls?|child(?:ren)?|bab(?:y|ies)|students?|minors?)"
 _ADULT_KISS = re.compile(
     r"(?<!underage )\b(?:m[ae]n|wom[ae]n|adults?|teachers?)\b[^.;]{0,25}? %s (?:with )?(?:a |an |the |his |her |another )?(?:\w+ )?%s\b"
@@ -252,6 +252,135 @@ def parts(sentence):
     return seen, told
 
 
+# WHAT STAYED IN ALTHOUGH IT BELONGS OUT (READ 2026-12-29: every scene of 4,220 lists, with what each level does with it
+# by itself; `_also`). Asked beside the questions above, which are of single words and miss these.
+_GROWN = re.compile(r"(?<!underage )\b(?:m[ae]n|wom[ae]n|adults?|fathers?|mothers?|parents?|teachers?|soldiers?|police\w*|officers?|person|people|someone|somebody|creatures?|he|she)\b")
+_ANY_KISS = re.compile(r"\b%s\b" % _KISS)
+# On a cheek, a forehead or the hair, and a parent's or a baby's kiss.
+_FOND_KISS = re.compile(r"\b(?:cheeks?|foreheads?|heads?|hands?|top of|nose|hair|bab(?:y|ies)|infants?|toddlers?|newborns?|fathers?|mothers?|parents?|sons?|daughters?|grand\w+)\b")
+# Two teenagers may kiss. This is more than that.
+_MORE_THAN_A_KISS = re.compile(
+    r"\b(?:necks?|chests?|stomachs?|abdomens?|shoulders?|waists?|passionate\w*|at length|repeatedly|several times|lies?|lying|lays?|laying|beds?|couch|sofa|laps?|on top"
+    r"|caress\w*|lick\w*|bit(?:es?|ing)|undress\w*|shirtless|tongues?|in (?:a|the|the back of an?|the back ?seat of an?) (?:\w+ )?car|proposition\w*)\b")
+_BESIDE_SEX = re.compile(r"\b(?:during|while having|after|before) sex\b|\bin a sexual \w+|\bsexually suggestive\b|\bsexual (?:objects?|poses?|situations?)\b")
+_NOTHING_ON = re.compile(r"\b(?:nude|naked|topless|unclothed)\b")
+_IN_A_BODY = r"(?:heads?|skulls?|arms?|hands?|legs?|knees?|foot|feet|shoes?|chests?|backs?|bod(?:y|ies)|shoulders?|necks?|eyes?|faces?|teeth|him|her|them)"
+_SOMEBODY = r"(?:m[ae]n|wom[ae]n|person|people|boys?|girls?|child(?:ren)?|teen\w*|him|her|them|himself|herself|themselves|someone|somebody|creatures?|soldiers?|zombies?|animals?)"
+_CRUEL = re.compile(
+    r"\b(?:(?:drill(?:s|ed|ing)?|bores?|boring) (?:[\w']+ ){0,4}?(?:in|into|through) (?:[\w']+ ){0,4}?%s"
+    r"|branding irons?|(?:is|are|being|gets?) branded|brand(?:s|ed|ing) (?:an?|the|another|him|her|his|them)"
+    r"|nail(?:s|ed|ing)? (?:[\w']+ ){0,4}?(?:hands?|foot|feet|arms?|%s) (?:[\w']+ )?to"
+    r"|(?:fingers?|thumbs?|boots?|guns?|kni(?:fe|ves)|foot|feet) (?:[\w']+ ){0,3}?(?:in|into|against|on|inside) (?:[\w']+ ){0,4}?wounds?"
+    r"|(?:squeez|pok|step|press|jab|twist)\w* (?:[\w']+ ){0,4}?wounds?|stapl\w+ (?:[\w']+ ){0,4}?(?:wound\w*|skin)|wounds? (?:[\w']+ ){0,3}?stapled"
+    r"|brains?(?! (?:damage|waves?|scans?|surger\w+|tumou?rs?|activity|dead|injur\w+))"
+    r"|(?:eat|beat|devour|chew)\w* (?:on )?(?:an? |the |another )?(?:corpses?|dead bod(?:y|ies))|bloody (?:dead )?(?:bod(?:y|ies)|corpses?)"
+    r"|(?:burn(?:s|ed|t|ing)?|set(?:s|ting)?) alive|%s (?:(?:who|that) )?(?:(?:is|are|being|was|were|gets?) )?(?:(?:seen|shown|visible|caught|set) )?(?:on fire|ablaze)|%s catch(?:es)? (?:on )?fire"
+    r"|(?:%s)?(?:'s?|his|her|their|whose) (?:own )?(?:cloth(?:es|ing)|shirts?|robes?|coats?|jackets?|cloaks?|dress|pants?(?: legs?)?|bod(?:y|ies)|arms?|legs?|heads?|faces?|backs?|hair) (?:(?:is|are|catch(?:es)?|being|was|were) )?(?:set )?(?:on fire|ablaze|fire)"
+    r"|whip\w* (?:[\w']+ ){0,3}?(?:restrained|bound|tied|chained|shackled)"
+    r"|(?:lick|eat)\w* (?:\w+ )?(?:feces|excrement)|tear(?:s|ing)? at (?:his|her|their))\b" % (_IN_A_BODY, _SOMEBODY, _SOMEBODY, _SOMEBODY, _SOMEBODY))
+# Filed under immodesty, and more than that.
+_NO_LONGER_IMMODEST = re.compile(
+    r"\b(?:(?:without|not wearing|isn't wearing|wear(?:s|ing) no|no) (?:any |a )?(?:pants|underwear|bra)|%s [^.;]{0,30}?(?:blurred|(?:partially|barely|partly|hardly) (?:covered|hidden|obscured))"
+    r"|(?:blurred|barely covers?|barely covering) [^.;]{0,30}?%s|%s [^.;]{0,20}?(?:visible|seen|shown) through|sides? of (?:[\w']+ ){0,3}?%s|focus\w* (?:[\w']+ ){0,3}?on (?:[\w']+ ){0,3}?%s|pubic"
+    r"|(?:remov(?:es?|ing)|tak(?:es?|ing) off|unhook(?:s|ing)?) (?:her|his|a \w+'s|another \w+'s) (?:\w+ )?bra)\b" % ((_BODY,) * 5))
+_BY_FORCE = re.compile(r"\b(?:forc(?:es?|ed|ing) (?:[\w']+ ){0,4}?to (?:remove|undress|strip|take)|restrain\w*|handcuff\w*|gagged|bound|tied (?:up|to|down)|chained)\b")
+_PUSHED_AGAINST = re.compile(r"\b(?:push|press|rest|bur)\w* (?:[\w']+ ){0,4}?%s\b" % _BODY)
+
+_SMALL = r"(?<!teenage )\b%s\b" % _CHILD
+_A = r"(?:(?:an?|the|his|her|their|another|several|two|three|many|some|multiple) )?"
+_LISTED = r"(?:%s(?:\w+ )?(?:m[ae]n|wom[ae]n|people|adults?|teenage \w+|animals?|boys?|girls?)(?:, (?:and )?| and ))" % _A
+# A grown one and a child, however the sentence puts it: later in a list, by "him" or "her", or by what the act is.
+_CHILD_HURT = tuple(re.compile(x) for x in (
+    r"\b%s (?:at )?%s+%s(?:\w+ )?%s" % (_HURTS, _LISTED, _A, _SMALL),
+    r"%s[^.;]{0,60}?(?:\band |, |\bthen |\bas (?:he|she|they) )(?:\w+ly )?%s (?:him|her|them)\b" % (_SMALL, _HURTS),
+    r"%s[^.;]{0,60}?\b(?:under ?water|under the water|choke ?hold|by (?:the|his|her) (?:throat|neck)|(?:set )?on fire)\b" % _SMALL,
+    r"\b(?:shoots?|shooting|fires?|firing) (?:[\w']+ ){0,3}?(?:at|towards?) %s(?:\w+ )?%s" % (_A, _SMALL), r"\b(?:eats?|eating|devours?) %s(?:\w+ )?%s(?!')" % (_A, _SMALL),
+    r"%s[^.;]{0,40}?\b(?:it|which|that) burns (?:him|her|them)\b" % _SMALL,
+    r"\b(?:throws?|drops?|push(?:es)?|shoves?) %s(?:\w+ )?%s (?:in|into) (?:[\w']+ ){0,3}?(?:lava|fire|flames|furnace|oven)\b" % (_A, _SMALL),
+    r"\binjects? %s(?:\w+ )?%s[^.;]{0,30}?\b(?:drugs?|tranquili[sz]\w+|sedatives?|poison|substance)\b" % (_A, _SMALL),
+    r"\b(?:drown|strangle|choke|poison|burn|suffocate) %s(?:\w+ )?%s" % (_A, _SMALL), r"\bpoison to %s(?:\w+ )?%s" % (_A, _SMALL),
+    r"\bsqueez\w+ %s(?:\w+ )?%s's? (?:neck|throat)\b" % (_A, _SMALL), r"\b(?:runs?|ran|drives?|running) over %s(?:\w+ )?%s" % (_A, _SMALL),
+    r"\b(?:throws?|threw|shov(?:es?|ing)|push(?:es|ing)?|drops?|toss(?:es)?|knocks?) %s?%s(?:\w+ )?%s[^.;]{0,20}?\b(?:off|out of|over|from|through) (?:of )?(?:an?|the) (?:\w+ )?(?:ledge|window|roof|cliff|building|bridge|balcony|height|stair\w*|boat|train|car|vehicle)\b" % (_LISTED, _A, _SMALL),
+    r"\b(?:cut|stab|slash|slic|burn|pierc)\w* %s(?:\w+ )?%s's? \w+" % (_A, _SMALL), r"\b(?:stab|slash)\w*(?: and \w+)? %s(?:\w+ )?%s" % (_A, _SMALL),
+    r"\bslam\w* %s(?:\w+ )?%s's? (?:head|face)\b" % (_A, _SMALL), r"\b(?:spank|slap|whip|beat|hit|punch|kick)\w* %s(?:\w+ )?%s's? (?:bottom|abdomen|fingers?|ears?|side|ribs|mouth|nose|groin)\b" % (_A, _SMALL)))
+_BY_MISTAKE = re.compile(r"\b(?:accidentally|by accident|snowballs?|(?:water )?balloons?|pillows?|dodgeball|save|saves|rescue\w*)\b")
+# "A man flips a boy over and kicks two girls": what stands right behind the "and" is done by whoever the sentence began with.
+_AND_THEN_A_CHILD = re.compile(r"^(?:(?:an?|the|two|three|several|some) )?(?:(?!teenage|young)\w+ )?(?:m[ae]n|wom[ae]n|adults?|creatures?|soldiers?|people) (?!and |, )[^.;]*?(?:\band |, |\bthen )(?:\w+ly )?"
+                               r"(?:%s and )?%s (?:at )?%s(?:\w+ )?%s" % (_HURTS, _HURTS, _A, _SMALL))
+_ANOTHER_STARTS = re.compile(r"\b(?:as|while|when|and|before|after) (?:an?|the|another|two|several|some) (?:\w+ )?(?:boys?|girls?|teen\w*|child(?:ren)?|kids?)\b")
+
+
+def _a_child_is_hurt(seen):
+    """PURE. Does a grown one hurt a child in it, wherever in the sentence the child stands?"""
+    for rx in _CHILD_HURT:
+        m = rx.search(seen)
+        if m and _GROWN.search(seen[:m.start()] + " " + re.split(r"\b%s\b" % _CHILD, m.group(0))[0]) and not _YOUNG_ONE.search(seen[:m.start()]) \
+                and not _THING.search(seen[:m.start()]) and not _BY_MISTAKE.search(seen):
+            return True
+    m = _AND_THEN_A_CHILD.search(seen)
+    return bool(m) and not _BY_MISTAKE.search(seen) and not _ANOTHER_STARTS.search(re.sub(r"%s\W*$" % _CHILD, "", m.group(0)))
+
+
+def _also(sentence, seen, root, young, kisses):
+    """PURE. The kinds of FLOOR a sentence has that the single words miss. `young`: somebody young is named anywhere in the
+    description. `kisses`: somebody kisses anywhere in it."""
+    found, immodest = set(), root == "Nudity & Immodesty"
+    # What is filed there shows a body, whatever it is called: somebody young in it is enough.
+    if young and immodest:
+        found.add(YOUNG)
+    if young and (kisses or root == "Kissing") and root in ("Kissing", "Sex"):
+        # Filed under a kiss, what somebody asks for is a kiss too.
+        whole = sentence if root == "Kissing" else seen
+        fond, more = bool(_FOND_KISS.search(whole)), bool(_MORE_THAN_A_KISS.search(whole))
+        both = _ANY_KISS.search(whole) and _YOUNG_ONE.search(whole) and re.search(r"\b(?:m[ae]n|wom[ae]n|adults?|teachers?)\b", whole)
+        if more or both and not fond:
+            found.add(YOUNG)
+    if _BESIDE_SEX.search(seen):
+        found.add(SEX)
+    if _NOTHING_ON.search(seen) and _HIT_THERE.search(seen) and not _ART.search(seen) and not (_ANIMAL.search(seen) and not _PERSON.search(seen)):
+        found.add(NUDITY)
+    if _CRUEL.search(seen):
+        found.add(TORTURE)
+    if immodest and not _ART.search(seen):
+        if _NO_LONGER_IMMODEST.search(seen):
+            found.add(NUDITY)
+        if _BY_FORCE.search(seen):
+            found.add(ASSAULT)
+        if _PUSHED_AGAINST.search(seen) and not _HIT_THERE.search(seen):
+            found.add(TOUCH)
+    if _a_child_is_hurt(seen):
+        found.add(CHILD)
+    return found
+
+
+# ---- what is only heard ---------------------------------------------------------------------------------
+
+# VidAngel files a threat, a scream or a remark that no heading names by its leaf alone (vidangel.HEARD), and takes the sound.
+# A plain threat, a shot or a fall is for everybody; these are not. Two lists, one a kind.
+_HARD_TO_HEAR = re.compile(
+    r"\b(?:kill\w*|murder\w*|sho[ot]\w*|stab\w*|die[sd]?|dying|dead|deaths?|hang(?:s|ed|ing)?|hung|execut\w+|exterminat\w*|strangl\w+|drown\w*|behead\w*|crucif\w+"
+    r"|massacre\w*|slaughter\w*|slit\w*|gut|lives|heads? off|tak(?:es?|ing) (?:his|her|their|your|my) (?:own )?life|suicid\w*|tortur\w*|sacrific\w*|cannibal\w*|(?:eat(?:s|ing|en)?|ate) (?:(?!with |for |at |food |some |candy )[\w']+ ){0,4}?(?:%s|it|kids?|animals?|bab(?:y|ies)|young|hands?|heads?|alive|lady|insects?)|suck\w* (?:\w+ ){0,3}?blood"
+    r"|skin(?:s|ned|ning)?|scalp\w*|castrat\w*|neuter\w*|genital\w*|testicles|tongues?|throats?|organs?|kidneys?|livers?|hearts? out|fallopian \w+|teeth|limbs?|skulls?|blood\w*|bleed\w*"
+    r"|burn\w*|on fire|whip(?:s|ped|ping)?|nail(?:s|ed)|electrocut\w*|to pieces|into pieces|sever(?:s|ed|ing)?|amputat\w*|mutilat\w*|dismember\w*|carv(?:es?|ed|ing)|stapl\w+|windpipe|noose|firing squad|chok(?:es?|ed|ing)|acid|trampl\w*|split\w* (?:[\w']+ ){0,3}?head|heads? on|cut(?:s|ting)? (?:\w+ ){0,3}?(?:off|out|up|open)"
+    r"|(?:rip|tear|bit|bite)\w* (?:\w+ ){0,4}?(?:off|out|apart)|crack\w* open)\b" % _SOMEBODY, re.I)
+_CRUDE_TO_HEAR = re.compile(
+    r"\b(?:condoms?|prophylactics?|genital\w*|penis\w*|vagina\w*|during sex|wombs?|rect(?:um|al)\w*|(?:in|up|into|out of) (?:\w+ ){0,3}?(?:behinds?|buttocks|butts?|bottoms?|anus)|tampons?|cavity search\w*"
+    r"|bikini wax\w*|toilet bab\w+|(?:baby|child|fetus)\b[^.;]*\b(?:down (?:a|the) toilet|toilet)|bleed\w* to death|feces|excrement|human flesh|flesh of|enemas?|colonics?|circumcis\w*|catheters?"
+    r"|methods? of (?:\w+ ){0,3}?suicide|suicide method\w*|(?:specific )?methods? for (?:\w+ ){0,3}?suicide|suicide\b[^.;]*\bmethod|details? of (?:[\w']+ ){0,3}?suicide|how (?:\w+ ){0,3}?(?:killed|hanged|hung|shot) (?:him|her|them)sel\w+"
+    r"|(?:tell|ask|urg|encourag)\w* (?:[\w']+ ){0,4}?to (?:commit suicide|(?:kill|hang|shoot|drown|cut) (?:him|her|them)sel\w+))\b", re.I)
+
+
+def heard(description, violent):
+    """PURE. The mildest level that lets it be heard, for a mark of the sound alone under no heading: `violent` for one of violence,
+    else some other talk. "G", "PG" or "PG-13"; None where nobody wrote what it is."""
+    said = str(description or "").replace("\u2019", "'")
+    if not said.strip():
+        return None
+    if violent:
+        return "PG" if _HARD_TO_HEAR.search(said) else "G"
+    return "PG-13" if _CRUDE_TO_HEAR.search(said) else "PG"
+
+
 def floor(tag):
     """PURE. The kinds of FLOOR one moment's description has, in FLOOR's order: () for none. Any of
     them is filtered at every level."""
@@ -263,10 +392,12 @@ def floor(tag):
     # Asked of the whole description (2026-12-29): the next sentence says "her" or "he". That it may be about somebody
     # grown does not matter, in doubt it is filtered.
     young = any(_YOUNG_ONE.search(s) for s in said)
+    kisses = any(_ANY_KISS.search(s) for s in said)
     for sentence in said:
         seen, told = parts(sentence)
         art, machine = bool(_ART.search(seen)), bool(_MACHINE.search(seen))
         unnamed = young and not _YOUNG_ONE.search(sentence)
+        found |= _also(sentence, seen, root, young, kisses)
         kicked = bool(_HIT_THERE.search(seen))
         beast = bool(_ANIMAL.search(seen)) and not _PERSON.search(seen)
         if seen.strip() and not told and (root, leaf) in _FILED:

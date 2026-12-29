@@ -69,13 +69,10 @@ UNNAMED_TITLE = "Other marked scenes"
 # without its wound. It is one switch on the page for whoever wants them gone. Graphic
 # violence, nudity, sex, drugs and medical scenes are filtered at every tier: nothing in the
 # free list tells a PG-13 one from an R one.
-# What is only heard or talked about under no heading (vidangel.HEARD) is on at G alone, and there a
-# threat only where somebody is killed in it (starts).
+# What is only heard or talked about under no heading (vidangel.HEARD) is on at G alone where nobody wrote what it
+# is. Where they did, levels.heard decides (starts).
 SCENES_OFF_BY_DEFAULT = {"Kissing": ("PG", "PG-13"), "Non-graphic Violence": ("PG-13",),
                          vidangel.HEARD_VIOLENCE: ("PG", "PG-13"), vidangel.HEARD_TALK: ("PG", "PG-13")}
-_KILLING = re.compile(r"\b(?:kill\w*|murder\w*|sho[ot]\w*|stab\w*|die[sd]?|dying|dead|death|hang(?:s|ed|ing)?|hung"
-                      r"|execut\w+|strangl\w+|drown\w*|behead\w*|crucif\w+|massacre\w*|slaughter\w*"
-                      r"|slit\w*|gut|lives|heads? off)\b", re.I)
 # The same for a WORD heading whose tags name no listed word. "A word VidAngel marked and nobody
 # can name is muted" is right for a slur; for Childish Language ("butt", "poop") it would mute
 # six seconds at a time in an edition whose tier keeps "hell". On at G, where everything goes.
@@ -145,10 +142,10 @@ def starts(tag, group, lx, tier):
             return default_for(group, lx, tier)
     if group.get("root") in vidangel.HEARD.values():
         # levels.grade judges what is SEEN. Nothing is, here.
-        said = str(tag.get("description") or "")
-        if said and group["root"] == vidangel.HEARD_VIOLENCE and not _KILLING.search(said):
-            return "keep"
-        return default_for(group, lx, tier)
+        least = levels.heard(tag.get("description"), group["root"] == vidangel.HEARD_VIOLENCE)
+        if least is None or tier not in levels.LEVELS:
+            return default_for(group, lx, tier)
+        return on if levels.LEVELS.index(least) > levels.LEVELS.index(tier) else "keep"
     above = _above(tag, tier)
     if above is None:
         return default_for(group, lx, tier)
