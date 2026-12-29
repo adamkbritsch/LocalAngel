@@ -50,6 +50,7 @@ the render out of the world, if this ever fails."""
 import re
 
 import captions
+import cleartalk
 import describe
 import plainword
 import sillyword
@@ -691,7 +692,7 @@ def _close(sentence, grade, turns):
     return plain, whys
 
 
-def _said_tag(m):
+def said_tag(m):
     """PURE. Is this moment a tag of VidAngel's on what is SAID (kinds_at's "said")?"""
     return m.get("category") == "language" and m.get("decision") == "mute" \
         and m.get("label") in SEXUAL_LABELS and isinstance(m.get("vidangel"), dict) \
@@ -702,40 +703,9 @@ def nameless(m):
     """PURE. Is this moment a stretch VidAngel mutes for a word or a phrase nobody has named: not
     its own list, not the transcript, not the subtitles?"""
     return m.get("category") == "language" and m.get("decision") == "mute" \
-        and not _said_tag(m) and not (isinstance(m.get("vidangel"), dict)
+        and not said_tag(m) and not (isinstance(m.get("vidangel"), dict)
                                       and m["vidangel"].get("sound_only")) \
         and not re.search(r"\w", str(m.get("text") or ""))
-
-
-def _said_over(moments, lo, hi):
-    """PURE. [(lo, hi)] of the tags on what is said that the frames [lo, hi) touch."""
-    out = []
-    for m in moments or []:
-        try:
-            if _said_tag(m) and int(m["start_frame"]) < hi and int(m["end_frame"]) > lo:
-                out.append((int(m["start_frame"]), int(m["end_frame"])))
-        except (AttributeError, KeyError, TypeError, ValueError):
-            continue
-    return out
-
-
-def _found(rows, moments):
-    """PURE. ({row id}, {(lo, hi)}): the lines under a tag on what is said that PG's own rules
-    would reword or leave out, and the frames of the tags they are under. VidAngel's slot is six
-    seconds and more, so a tag on one word takes the talk round it too; with the word found, the
-    rest is only the story."""
-    which, spans = set(), set()
-    for lo, hi in _said_over(moments, 0, float("inf")):
-        for r in rows or []:
-            a, b = int(r["start_frame"]), int(r["end_frame"])
-            if a >= hi or b <= lo:
-                continue
-            kinds = kinds_at(moments, a, b)
-            text = " ".join(str(r.get("text") or "").split())
-            if word_turn(text, kinds, PLAIN)[1] & {"reworded", "sexual"}:
-                which.add(r.get("id"))
-                spans.add((lo, hi))
-    return which, spans
 
 
 def kinds_at(moments, lo, hi):
@@ -756,7 +726,7 @@ def kinds_at(moments, lo, hi):
             continue
         label = m.get("label")
         if m.get("category") == "language":
-            if _said_tag(m):
+            if said_tag(m):
                 out.update(("said", "sexual"))
             elif nameless(m):
                 out.add("named")
@@ -901,14 +871,6 @@ def seed(text, muted=None):
     return sillyword.seed(_mark(str(text or ""), muted))
 
 
-def rewords(row, moments):
-    """PURE. Would PG's own rules, before any word list, reword this row or leave it out? Then what
-    VidAngel takes a line for was found in it."""
-    kinds = kinds_at(moments, int(row["start_frame"]), int(row["end_frame"]))
-    text = " ".join(str(row.get("text") or "").split())
-    return bool(word_turn(text, kinds, PLAIN, muted=row.get("muted"))[1] & {"reworded", "sexual"})
-
-
 def slots(row, moments, tier):
     """PURE. One row of spoken.said's (its "text" and "muted", on frames) with a clean word for
     each muted one and NOTHING else changed: the text, each new word marked as sillyword.slots
@@ -934,27 +896,52 @@ def slots(row, moments, tier):
     return " ".join(out)
 
 
+def _cleared(rows, moments, tier, fps, kinds):
+    """PURE. {row id: [text] a turn} for the rows in a talk that is silenced for what it says, as
+    cleartalk.py leaves them: "under" on a row (a mute that names no word), or a tag on what is said."""
+    under = dict((r.get("id"), bool(r.get("under") or "said" in kinds[r.get("id")])) for r in rows)
+    if not any(under.values()):
+        return {}
+    todo = []
+    for r in rows:
+        text, muted = str(r.get("text") or ""), r.get("muted")
+        flat = _mark(text, muted)
+        lines = flat.split("\n")
+        turns = [_TURN.sub("", x) for x in lines] if len(lines) > 1 and all(_TURN.match(x) for x in lines) else [flat]
+        todo.append({"turns": turns, "under": under[r.get("id")], "id": r.get("id"),
+                     "start_frame": int(r["start_frame"]), "end_frame": int(r["end_frame"])})
+    names = cleartalk.names_in(r["turns"][0] for r in todo) | frozenset(n for r in rows for n in r.get("names") or ())
+    # An act is worded as G has it at every level: what VidAngel takes the talk for is the act.
+    marks = [(int(m["start_frame"]), int(m["end_frame"])) for m in moments or []
+             if isinstance(m, dict) and (said_tag(m) or nameless(m))]
+    done = cleartalk.clear(todo, lambda s, r: word_sentence(s, kinds[r["id"]], SOFT)[0], fps, names, marks)
+    return dict((r["id"], turns) for r, turns in zip(todo, done) if r["under"])
+
+
 def fit(rows, moments, rate, tier, heard=False):
     """PURE. ([row], info): spoken.lines' rows as an edition at `tier` words them, in film
     order. A row keeps its id and its frames; one whose words are not the film's own carries
     "reworded": True, one that still has a muted word's dash in it "masked": True. A row's
     "muted" (the words its dashes stand for) is read here and goes no further. The rows
     handed in are not changed. `heard`: the film's own sound plays round these lines (muteword.py),
-    so none is left out for being the sound of a scene. `info` counts what was "reworded", "masked"
-    and "left_out"."""
-    info = {"reworded": 0, "masked": 0, "left_out": 0}
+    so none is left out for being the sound of a scene. A row with "under" (or one under a tag on what
+    is said) shows only what cleartalk.py leaves of it. `info` counts what was "reworded", "masked",
+    "left_out", and left out for being "muted" for what it says."""
+    info = {"reworded": 0, "masked": 0, "left_out": 0, "muted": 0}
     grade = describe.grade(tier)
     fps = captions._fps(rate)
     out = []
     asked = None                # the frame a question ended at
     hangs = None                # the frame a sexual line left out ended at
     again = None                # (text, frame) of the last reworded line
-    guilty, known = _found(rows, moments)
     beside = [m for m in moments or [] if isinstance(m, dict) and m.get("category") == "language"] \
         if heard else moments
-    for r in sorted(rows or [], key=lambda r: (int(r["start_frame"]), int(r["end_frame"]))):
+    rows = sorted(rows or [], key=lambda r: (int(r["start_frame"]), int(r["end_frame"])))
+    all_kinds = dict((r.get("id"), kinds_at(beside, int(r["start_frame"]), int(r["end_frame"]))) for r in rows)
+    cleared = _cleared(rows, moments, tier, fps, all_kinds)
+    for r in rows:
         lo, hi = int(r["start_frame"]), int(r["end_frame"])
-        kinds = kinds_at(beside, lo, hi)
+        kinds = all_kinds[r.get("id")]
         text = str(r.get("text") or "")
         lines = text.split("\n")
         turns = lines if len(lines) > 1 and all(_TURN.match(x) for x in lines) else [text]
@@ -965,10 +952,16 @@ def fit(rows, moments, rate, tier, heard=False):
             muted = None
         # VidAngel mutes it at PG-13 too, whose own words would let it stand: it is worded as PG
         # has it.
-        level = PLAIN if grade == LITERAL and (r.get("id") in guilty or "named" in kinds) else grade
+        level = PLAIN if grade == LITERAL and "named" in kinds else grade
         uses = {"": seed(text, muted)}
         at = 0
-        for turn in turns:
+        for turn, was in zip(cleared.get(r.get("id")) or (), turns):
+            said, why = _close(turn, grade, uses)
+            if said and _words(said):
+                spoken.append(_capital(said) if _TURN.sub("", was)[:1].isupper() else said)
+            if turn != " ".join(_mark(_TURN.sub("", was), None).split()):
+                whys.add("cleared")
+        for turn in turns if r.get("id") not in cleared else ():
             n = turn.count(MASK)
             said, why = word_turn(_TURN.sub("", turn), kinds, level, answers,
                                   None if muted is None else muted[at:at + n], uses)
@@ -976,13 +969,6 @@ def fit(rows, moments, rate, tier, heard=False):
             whys |= why
             if said:
                 spoken.append(said)
-        # VidAngel takes this line for what it says. It is shown when something in it was
-        # reworded, or when that was found in another line under the same tag (_found). With
-        # nothing found in any of them, nobody can tell which it is about: none is shown.
-        if "said" in kinds and "reworded" not in whys and spoken \
-                and set(_said_over(moments, lo, hi)) - known:
-            spoken = []
-            whys.add("sexual")
         if spoken and not whys and hangs is not None \
                 and not _REFUSES.match(" ".join(_words(" ".join(spoken)))) and lo - hangs <= HANGS_ON_S * fps \
                 and all(w in _HANGS_ON for w in _words(" ".join(spoken))):
@@ -990,7 +976,7 @@ def fit(rows, moments, rate, tier, heard=False):
             whys.add("sexual")
         asked = hi if text.rstrip().endswith("?") else asked
         if not spoken:
-            info["left_out"] += 1
+            info["muted" if r.get("id") in cleared else "left_out"] += 1
             hangs = hi if "sexual" in whys else hangs
             continue
         changed = bool(whys)
@@ -1006,7 +992,7 @@ def fit(rows, moments, rate, tier, heard=False):
         else:
             shown = text
         hangs = None
-        row = dict((k, v) for k, v in r.items() if k != "muted")
+        row = dict((k, v) for k, v in r.items() if k not in ("muted", "under", "names"))
         row["text"] = shown
         if changed:
             row["reworded"] = True

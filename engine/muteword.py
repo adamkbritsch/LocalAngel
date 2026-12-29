@@ -33,14 +33,15 @@ THE SAME LINE HAS THE SAME WORDS EVERY TIME, in a caption, a voice and here: wha
 the line and the level alone (lineword.seed), so a take that was good stays good when another filter
 is switched.
 
-WHERE NOBODY KNOWS THE WORD (lineword.nameless: 17 stretches of Pulp Fiction) a line is only said
-again if what VidAngel means was found in one of the lines there: a word our list has for a slur, a
-body or the act, or one lineword rewords. Otherwise any of them may be the line, and none is said.
+WHERE VIDANGEL TAKES A STRETCH FOR WHAT IS SAID IN IT (a remark, or a mark that names no word: 25
+stretches of Pulp Fiction) only what cleartalk.py leaves of its lines is said again, and the row says
+"cleared": True. A line that is left out is simply not among its `lines`.
 
 THE WORD THAT WAS MUTED IS NEVER IN THE ANSWER. PURE."""
 import re
 
 import captions
+import cleartalk
 import lineword
 import sillyword
 import spoken
@@ -55,7 +56,6 @@ WIDE_NEXT_S = 0.8
 SLACK_CS = spoken.SLACK_CS
 _NEW = re.compile("(%s+)([^%s]*)%s|%s([^%s]*)%s" % (BEGIN, END, END, OPEN, CLOSE, CLOSE))
 _TRIM = " \t\n.,!?;:\u2026\u2014\"\u201c\u201d-"
-_FOUND_KINDS = ("slur", "sexual")
 
 
 def _cs(frame, rate):
@@ -223,6 +223,12 @@ def _words_of(m):
     return str(m.get("text") or "")
 
 
+def _unsaid(m):
+    """PURE. Is this mute there for what is SAID, a remark or a mark that names no word? Then only lines
+    made for that (cleartalk.py) are said in it, and its row says "cleared"."""
+    return lineword.nameless(m) or lineword.said_tag(m)
+
+
 def cover(moments, cues, words, rate, lx, tier, quiet=()):
     """PURE. ([row], info), as this module's docstring says. `moments` carry the edition's own
     decisions, `cues` and `words` are what spoken.load gives, `lx` the word list. A mute wholly
@@ -244,27 +250,21 @@ def cover(moments, cues, words, rate, lx, tier, quiet=()):
             r["id"] = "%s%04d" % (name, i + 1)
             r["plain"], r["places"] = _places(
                 r if name == "sub" else dict(r, text=r["text"] + " \u2026"), moments, tier, lx)
-        whole, _n = lineword.fit([dict((k, r[k]) for k in (
-            "id", "start_frame", "end_frame", "text", "muted")) for r in rows], moments, rate, tier,
-            heard=True)
+        whole, _n = lineword.fit([dict(((k, r[k]) for k in (
+            "id", "start_frame", "end_frame", "text", "muted")), under=any(
+                p < r["b"] and q > r["a"] for p, q in unsaid), names=names) for r in rows],
+            moments, rate, tier, heard=True)
         whole = dict((w["id"], w) for w in whole)
         for r in rows:
             r["whole"] = whole.get(r["id"])
         return rows
 
+    unsaid = [(_cs(int(m["start_frame"]), rate), _cs(int(m["end_frame"]), rate)) for _a, _b, ms in todo for m in ms if _unsaid(m)]
     track = spoken.pick_track(cues, spans)
+    names = cleartalk.names_in(c.get("text") for c in cues or [] if isinstance(c, dict) and c.get("track") == track)
     subs = read(_lines_of([c for c in cues or [] if isinstance(c, dict) and c.get("track") == track],
                           moments, rate, lx, spans), "sub") if track is not None else []
     heard = read(_lines_of(spoken.from_words(words), moments, rate, lx, spans), "asr")
-
-    def found(row):
-        """Is what VidAngel means, and nobody has named, found in this line?"""
-        for p in row["places"]:
-            for f in p["forms"]:
-                hit = lx.match_any(f) if lx is not None else None
-                if hit and (hit[0] in _FOUND_KINDS or hit[2] == "fuck"):
-                    return True
-        return lineword.rewords(row, moments)
 
     out = []
     for (lo, hi, ms), (a, b) in zip(todo, spans):
@@ -297,8 +297,6 @@ def cover(moments, cues, words, rate, lx, tier, quiet=()):
         if wide:
             word = word if len(holds) < 2 else None
             under += [r for r in holds if all(r is not x for x in under)]
-            if under and any(lineword.nameless(m) for m in ms) and not any(found(r) for r in under):
-                why, under = "nobody can tell which of the words here VidAngel means", []
         else:
             under = holds
         said = [dict((k, r["whole"][k]) for k in ("id", "start_frame", "end_frame", "text"))
@@ -315,4 +313,6 @@ def cover(moments, cues, words, rate, lx, tier, quiet=()):
         info["word" if word and not wide else "line" if said else "none"] += 1
         out.append({"ids": [m.get("id") for m in ms], "start_frame": lo, "end_frame": hi,
                     "word": word, "wide": bool(wide), "lines": said, "from": source, "why": why})
+        if any(_unsaid(m) for m in ms):
+            out[-1]["cleared"] = True
     return out, info

@@ -8,6 +8,7 @@ import unittest
 
 import captions
 import lexicon
+import lineword
 import spoken
 
 RATE = "24/1"          # a frame is 1/24 s, so 100 cs is 24 frames
@@ -278,8 +279,10 @@ class LinesTests(unittest.TestCase):
         over = spoken.hush([mute(11, 19)], RATE, LX)
         rows, info = spoken.lines([track(10, 20)], [cue(12, 14, "Any word here may be it.")],
                                   [], RATE, over)
-        self.assertEqual(rows, [])
-        self.assertEqual(info["muted"], 1)
+        self.assertEqual([(r["text"], r["under"], r["names"]) for r in rows], [("Any word here may be it.", True, [])])
+        mutes = [dict(mute(11, 19), vidangel={"slot": True})]
+        shown, info = lineword.fit(rows, mutes, RATE, "PG")     # and what may be shown of it is decided there
+        self.assertEqual((shown, info["muted"]), ([], 1))
 
     def test_two_black_screens_a_line_spans_each_carry_it(self):
         rows, _i = spoken.lines([track(10, 12), track(13, 20, "m2")],

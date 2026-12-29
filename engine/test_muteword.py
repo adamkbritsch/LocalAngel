@@ -121,14 +121,15 @@ class WideStretches(unittest.TestCase):
         self.assertFalse(cover([mute(12.4, .6, "fuck")], self.CUES)[0][0]["wide"])
 
     def test_a_word_vidangel_does_not_name_is_not_guessed(self):
+        """What may be said round it is cleartalk.py's, and the row says that its lines were made so."""
         plain = [cue(10, 2, "I had it in storage."), cue(12, 2, "It was out five days.")]
         r, info = cover([mute(10, 5, None, slot=True)], plain)
         self.assertEqual((r[0]["lines"], info["none"]), ([], 1))
-        self.assertIn("nobody can tell", r[0]["why"])
+        self.assertTrue(r[0]["cleared"] and r[0]["why"])
         # Found: one of the lines there says it in words our list has.
         said = plain + [cue(14, 2, "Some dickless piece of junk did it.")]
         r = cover([mute(10, 6, None, slot=True)], said, "G")[0]
-        self.assertEqual(len(r[0]["lines"]), 3)
+        self.assertEqual(len(r[0]["lines"]), 2)             # that one is left out, and the two stay
         self.assertNotIn("dick", " ".join(x["text"] for x in r[0]["lines"]))
 
     def test_nobody_speaking_says_so(self):
@@ -256,8 +257,10 @@ class NoMutedWordIsEverSaid(unittest.TestCase):
                 r = muteword.cover([mute(10, 6, None if nameless else form, slot=True),
                                     mute(11, .4, form)],
                                    [cue(10, 4, line)], [], RATE, lx, tier)[0][0]
-                self.assertEqual(len(r["lines"]), 1, (tier, form, r))
-                self.assertNotIn(form, r["lines"][0]["text"].lower().split(), (tier, form))
+                self.assertEqual("cleared" in r, nameless)
+                if not nameless:            # else the line may be what is marked (cleartalk.py)
+                    self.assertEqual(len(r["lines"]), 1, (tier, form, r))
+                self.assertNotIn(form, " ".join(x["text"] for x in r["lines"]).lower().split(), (tier, form))
 
 
 if __name__ == "__main__":

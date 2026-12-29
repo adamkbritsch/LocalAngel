@@ -163,9 +163,10 @@ def rows(cues, moments, rate, lx, tier, plan, black, total):
         text = re.sub("[\u266a\u266b<>]", " ", str(c.get("text") or ""))
         hidden, unplaced = hush.at(a, b, text)
         muted = []
-        shown = spoken.said(text, hidden, muted) if hi > lo and unplaced < spoken.HIDE_UNPLACED else []
+        shown = spoken.said(text, hidden, muted) if hi > lo else []
         if shown:
-            said.append({"id": "txt%05d" % i, "start_frame": lo, "end_frame": hi, "text": "\n".join(shown), "muted": muted})
+            said.append({"id": "txt%05d" % i, "start_frame": lo, "end_frame": hi, "text": "\n".join(shown), "muted": muted,
+                         "under": unplaced >= spoken.HIDE_UNPLACED})
     worded, _info = lineword.fit(said, moments, rate, tier, heard=True)
     dark, out = _black(black), []
     for r in worded:

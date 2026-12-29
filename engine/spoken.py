@@ -40,6 +40,7 @@ import re
 import hashlib
 
 import captions
+import cleartalk
 import dialogue
 import lexicon
 import subtitles
@@ -54,8 +55,8 @@ MIN_WORD_PROB = dialogue.MIN_WORD_PROB
 # A subtitle is up a little before and after its words are said: a mute this close to a
 # caption's time is looked at for words of that caption.
 SLACK_CS = 50
-# A caption this much under a mute that has no word (hush) is not shown: on Drive one such
-# stretch held a word the list does not know, and the caption printed it.
+# A caption this much under a mute that has no word (hush) shows only what is known to be harmless
+# (cleartalk.py): on Drive one such stretch held a word the list does not know, and the caption printed it.
 HIDE_UNPLACED = 0.25
 # The transcript as captions (a film with no subtitles): a new line after this long a pause,
 # this many characters or this many seconds, and each stays up a little past its last word.
@@ -333,9 +334,10 @@ def lines(tracks, cues, words, rate, over=None, limit=MAX_LINES):
     joined by a line break; a row with a dash in it also carries "muted", the word each dash
     stands for (said()), which lineword.fit reads and takes away. `over` is hush()'s answer (what
     the edition mutes for a word, by time); without it nothing is hidden. `info` says where
-    the lines came from ("subtitles" and the track, or "transcript"), how many are shown, how
-    many carry a hidden word and how many a mute with no word took whole."""
-    info = {"source": None, "track": None, "shown": 0, "masked": 0, "muted": 0}
+    the lines came from ("subtitles" and the track, or "transcript"), how many are shown and how
+    many carry a hidden word. A line under a mute with no word carries "under": True and the film's
+    "names" in it: what may be shown of it is lineword.fit's to say (cleartalk.py)."""
+    info = {"source": None, "track": None, "shown": 0, "masked": 0}
     black = _stretches(tracks)
     if not black:
         return [], info
@@ -357,6 +359,7 @@ def lines(tracks, cues, words, rate, over=None, limit=MAX_LINES):
         if rows:
             info.update(source="transcript", track="transcript")
     out, timed = [], []
+    names = cleartalk.names_in(c.get("text") for c in rows)
     for c in rows:
         try:
             a = float(c.get("start_cs"))
@@ -380,17 +383,15 @@ def lines(tracks, cues, words, rate, over=None, limit=MAX_LINES):
             if fps > 0 and (y - x) / fps < MIN_SECONDS and (y - x) < (fb - fa):
                 continue
             if shown is None:
-                if unplaced >= HIDE_UNPLACED:
-                    info["muted"] += 1 if said(c.get("text")) else 0
-                    shown = []
-                else:
-                    shown = said(c.get("text"), hidden, behind)
+                shown = said(c.get("text"), hidden, behind)
                 if not shown:
                     break
             out.append({"id": "%s%04d" % (PREFIX, len(out) + 1), "start_frame": x,
                         "end_frame": y, "text": "\n".join(shown)})
             if behind:
                 out[-1]["muted"] = list(behind)
+            if unplaced >= HIDE_UNPLACED:
+                out[-1].update(under=True, names=sorted(n for n in names if n in out[-1]["text"]))
             if MASK in "\n".join(shown):
                 info["masked"] += 1
             if len(out) >= limit:

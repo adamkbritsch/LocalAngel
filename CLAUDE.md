@@ -882,10 +882,10 @@ keeps its sound carries none, because the line is heard. They are burned into th
   that is only noises are left out: on a black screen they describe exactly what was filtered.
 - **A word the edition mutes is never printed** (`spoken.hush`): the words of the mutes over
   that caption become a dash, and so does any listed word unless a `doesnt_count` moment
-  shows this edition keeps that very utterance. A line under a mute that names no word (a
-  stretch VidAngel takes for something nobody could place) is not shown at all. MEASURED on
-  Drive: the list did not know a word VidAngel takes there and the caption printed it; the
-  word is on the list now. Do not read "what was muted" off the transcript's word times:
+  shows this edition   this edition keeps that very utterance. A line under a mute that names no word (a
+  stretch VidAngel takes for something nobody could place) shows only what is known to be harmless
+  ("What may still be said of a remark", below). MEASURED on Drive: the list did not know a word VidAngel
+  takes there and the caption printed it; the word is on the list now. Do not read "what was muted" off the transcript's word times:
   they run up to 1.6 s a word and overlap.
 - **A scene's own mute hides nothing.** That is the case the rule was dictated for.
 - **But each line is worded for the edition's level** (`engine/lineword.py`, the last thing
@@ -905,11 +905,17 @@ keeps its sound carries none, because the line is heard. They are burned into th
   - In an assault, shouts of four words or fewer are left out at every level and calm lines
     stay. At G a line about holding somebody down goes too, and below PG-13 one about
     undressing somebody.
-  - A line under a stretch VidAngel takes for what it SAYS (a sound-only tag under Sex) is
-    shown if something in it was reworded, or if that was found in another line under the same
-    tag: the slot is six seconds and more, and a tag on one word of Pulp Fiction's deal at
-    1:48:10 took the whole deal. Found in none of them, none is shown. Under violence that kind
-    of tag is a noise, and the lines over it are shown.
+  - **What may still be said of a remark** (`engine/cleartalk.py`, 2026-12-29; one answer for a black
+    screen, a voice and the subtitles). A stretch taken for what is SAID in it (a remark, a mark that names
+    no word, a sound-only tag under Sex) used to be silent whole. Now a clause of it is said when every word
+    is known to be harmless in such a talk (`HARMLESS`, read one by one) and they mean nothing else together
+    (`_DOUBLE`). The act becomes one harmless thing through the whole talk, a foot rub, or a kiss where it is
+    about feet. A body, a fluid, a people or a word nobody has read is left out, with what hangs on it.
+    - **Under a mark where nothing was found that it may be about, nothing is said**: innuendo is made of
+      harmless words, and then the marked line is one of those that look so. Of 70 lines made up to get
+      through, 16 passed the words alone. Never take this out because a stretch is quiet.
+    - Under violence a sound-only tag is a noise, and the lines over it are shown.
+    - Before moving a word or a rule, make up lines to break it, then read every such stretch of the films.
   - **Which word a dash stands for** comes with the row (`spoken.said`'s `words`, a row's
     "muted"); `fit` reads it and takes it away, so the word itself goes no further.
   - **EVERY SWEAR WORD HAS A CLEAN ONE, AT EVERY LEVEL** (user, 2026-12-28: "on g tier have fun
@@ -945,8 +951,8 @@ keeps its sound carries none, because the line is heard. They are burned into th
   words anything itself. The word alone changes nothing but what is muted: the rest of the line is
   the film's own sound ("an ass" can't become "a caboose"). A stretch far longer than its word
   (VidAngel's six-second slots, a widened mute) is "wide": the talk round the word is silent too,
-  so only its lines cover it. Where VidAngel does not say which word it means and none of the
-  lines there has one our list knows, nothing is said: any of them may be the line. MEASURED,
+  so only its lines cover it. Where VidAngel takes the talk itself its lines are what `cleartalk.py` leaves
+  of them, and the row says `"cleared"`, without which nobody says a line there. MEASURED,
   every answer read at G, PG and PG-13: Drive 49, 45 and 36 stretches, all answered; Pulp Fiction
   426, 389 and 309, all but the same two (0:25:58, where nobody can tell which word is meant, and
   1:35:46, where the subtitles have nobody speaking).

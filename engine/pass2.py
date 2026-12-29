@@ -604,7 +604,9 @@ def slice_rpu(rpu, a, b, total, out_path, dovi_tool=versions.DOVI_TOOL, cfg_path
 #    this one already made would be taken for the one this makes.
 # 9: a swear word in those lines has a clean one at every level (sillyword.py, plainword.py,
 #    2026-12-29), the same one every time. The Ally ran 8 from that evening.
-PICTURE_REV = 9
+# 10: a line under a mute that is there for what is SAID shows what of it is harmless (cleartalk.py,
+#    2026-12-29). Until then none of it was shown.
+PICTURE_REV = 10
 
 
 def x265_error(text):

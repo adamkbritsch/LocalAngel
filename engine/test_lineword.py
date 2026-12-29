@@ -544,10 +544,8 @@ class WhatVidAngelMutesForWhatIsSaid(unittest.TestCase):
             self.assertEqual(texts([row(1, "Which one of 'em you want to do first?")],
                                    self.MARKED, tier), ["Which one of 'em you want first?"])
             self.assertEqual(texts([row(1, "You want to do it in here?"),
-                                    row(4, "No. Let's do it back there\nin Russell's old room.")],
-                                   self.MARKED, tier),
-                             ["You want to do this in here?",
-                              "No. Let's do this back / there in Russell's old room."])
+                                    row(4, "No. Let's do it back there\nin the old room.")],
+                                   self.MARKED, tier), ["No."])
             self.assertEqual(texts([row(1, "I bet he squeals.")], self.MARKED, tier), [])
 
     def test_the_lines_round_the_one_it_is_about_stay(self):
@@ -569,7 +567,7 @@ class WhatVidAngelMutesForWhatIsSaid(unittest.TestCase):
     def test_with_nothing_found_in_any_of_them_none_is_shown(self):
         for tier in TIERS:
             self.assertEqual(texts([row(0, "I bet he squeals."), row(3, "Read here.")],
-                                   self.MARKED, tier), [])
+                                   self.MARKED, tier), [])         # test_cleartalk.py has the rest
 
     def test_a_line_found_under_one_tag_does_not_clear_another(self):
         two = self.MARKED + [dict(self.MARKED[1], id="m9", start_frame=20 * 24, end_frame=30 * 24)]
