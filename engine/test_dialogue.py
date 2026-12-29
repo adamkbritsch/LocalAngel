@@ -81,6 +81,12 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual((r["speech_words"], r["source"]), (4, "transcript"))
         self.assertEqual(dialogue.method(r), "blackout")
 
+    def test_a_number_is_speech(self):
+        cues = [{"start_cs": 100, "end_cs": 300, "text": "- How old?\n- 17.", "track": "s1"}]
+        self.assertEqual(dialogue.reading(0, 10, "violence", cues, [])["speech_words"], 3)
+        words = [{"start_cs": 100, "end_cs": 130, "text": "$430,000.", "prob": 0.9}]
+        self.assertEqual(dialogue.reading(0, 10, "violence", [], words)["lines"], ["$430,000."])
+
     def test_noises_and_guessed_words_are_not_speech(self):
         words = [_w(101, "Oh"), _w(102, "ah,"), _w(103, "Mmm"), _w(104, "yes"),
                  _w(105, "table", prob=0.1), _w(106, "chair", prob=0.2)]

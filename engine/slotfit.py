@@ -63,6 +63,18 @@ MIN_LIFT = 4
 # 2026-12-29: those eight placed 7% to 25%, and one refused as another cut 32%; the three right ones
 # 84% and more, and 56% with half of their swear words taken out of the transcript.
 MIN_SHARE = 0.4
+# A FEW MARKS (few). The odds cannot be beaten by two to four words, however well they lie: 201 of the 3,463 films
+# have fewer than five. All of them in place at one offset within a minute, and a file as long as VidAngel's copy
+# (vidalign.few_marks), are proof enough together (decided 2026-12-29). MEASURED, 1,500 draws of so many marks
+# from Drive's own list: a wrong offset for 0.2 in a hundred of two marks, 0.1 of three, none of four or five; from
+# other films' lists 0.1 of two, none of more. In Pulp Fiction, with a listed word every 15 s, up to 3.
+FEW_RANGE_S = 60.0
+FEW_LEAST = 2
+FEW_WIDEST_S = 2 * SLOT_S     # one word leaves 7 s of offsets, and every scene is black for as much longer
+# From four marks on, one may be unheard: 96 in a hundred of Drive's fours are placed then, not 84, and none wrong.
+# One of three would let 7 in a hundred of other films' lists into Pulp Fiction.
+FEW_MISS = 4
+FEW_LUCK = 0.02               # how often words said as often as these would line up like this by luck
 # HOW WELL THE OFFSET IS KNOWN (live-caught 2026-12-27 on Drive). The count above is the same
 # across about a second of offsets, and one tag more or less moved its top by 0.9 s: this Mac
 # fitted +9.25 s and the Ally +10.375 s for the same file, so every black screen sat 27 frames
@@ -782,6 +794,50 @@ def fit(tags, events, words=None):
     else:
         out["verdict"] = "fits"
     return out
+
+
+def _product(xs):
+    out = 1.0
+    for x in xs:
+        out *= x
+    return out
+
+
+def few(tags, events, words=None):
+    """PURE and TOTAL. {"offset_lo", "offset_hi", "placed", "marks"}: the ONE stretch of offsets within
+    FEW_RANGE_S at which every word marked by name is in place, or from FEW_MISS marks on all but one. None
+    where there is none, or they lie further apart than FEW_WIDEST_S. For a list fit() can say nothing about.
+
+    The one that is missing has to be unheard. Heard at another offset before or behind all the others, it is
+    what a scene added or taken out looks like; between two that are in place it is not.
+    A word that was only read has its line's time, not its own, and places nothing."""
+    wtags = [t for t in word_tags(tags) if not t["remark"]]
+    by = _index([e for e in events or [] if e.get("heard") is not False])
+    _written_times(wtags, words)
+    marks = [dict(t, times=t["exact"]) if "exact" in t else t for t in wtags if t["kinds"] is not None or t["written"]]
+    n, mid, reach = len(marks), _nbins() // 2, int(FEW_RANGE_S / OFFSET_STEP)
+    if n < FEW_LEAST:
+        return None
+    whole = [_histogram([t], by, 1.0) for t in marks]
+    own = [h[mid - reach:mid + reach + 1] for h in whole]
+    count = [sum(h[i] for h in own) for i in range(2 * reach + 1)]
+    placed = n if n in count else n - 1
+    if placed < n and n < FEW_MISS:
+        return None
+    at = [i for i, c in enumerate(count) if c == placed]
+    if not at or (at[-1] - at[0]) * OFFSET_STEP > FEW_WIDEST_S:
+        return None
+    # How often would it happen at any offset, from how much of the minutes round each mark has its word?
+    often = sorted(sum(h) / float(len(h)) for h in whole)[n - placed:]
+    if (1 if placed == n else n) * 2.0 * FEW_RANGE_S / SLOT_S * _product(often) > FEW_LUCK:
+        return None
+    for t, h in zip(marks, own):
+        if any(h) and not all(h[i] for i in at):
+            others = [m["a"] for m, k in zip(marks, own) if all(k[i] for i in at)]
+            if not (others and min(others) < t["a"] < max(others)):
+                return None
+    return {"offset_lo": _bin_offset(mid - reach + at[0]) - UNREFINED_SLACK_S,
+            "offset_hi": _bin_offset(mid - reach + at[-1]) + UNREFINED_SLACK_S, "placed": placed, "marks": n}
 
 
 def usable(f):

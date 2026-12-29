@@ -64,6 +64,15 @@ class SaidTests(unittest.TestCase):
         for word in ("Ow, my arm!", "A gun!", "Among us.", "High.", "Hang on!", "No!"):
             self.assertEqual(spoken.said(word), [word])
 
+    def test_a_number_is_something_said(self):
+        """A sum, an age or a time is plot; a line of nothing else was dropped, and that half of a line of two."""
+        for line in ("$430,000.", "45.60.", "11:00.", "100%."):
+            self.assertEqual(spoken.said(line), [line])
+            self.assertEqual(spoken.said(line, noises=True), [line])
+        self.assertEqual(spoken.said("- She was 19 years old.\n- 17."), ["- She was 19 years old.", "- 17."])
+        self.assertEqual(spoken.said("[2 gunshots]"), [])
+        self.assertEqual(spoken.said("MAN 2: Oh!"), [])
+
     def test_a_speaker_label_goes_and_the_line_stays(self):
         self.assertEqual(spoken.said("IRENE: Who were they?"), ["Who were they?"])
 
@@ -122,8 +131,9 @@ class SaidTests(unittest.TestCase):
         self.assertLessEqual(len(rows), captions.MAX_SPOKEN_LINES)
 
     def test_garbage_is_total(self):
-        for junk in (None, "", 7, "\n\n"):
+        for junk in (None, "", "\n\n", "...", "-"):
             self.assertEqual(spoken.said(junk), [])
+        self.assertEqual(spoken.said(7), ["7"])
 
 
 class HushTests(unittest.TestCase):

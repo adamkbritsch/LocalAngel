@@ -173,6 +173,75 @@ class FitTests(unittest.TestCase):
         self.assertFalse(slotfit.usable(f))
         self.assertIn("too few", f["reasons"][0])
 
+    def few(self, heard, marked, offset=lambda t: 4.0):
+        """slotfit.few of a film with these words heard, and of a list with these marked: [(seconds, word)]."""
+        row = lambda i, w: {"start": float(w[0]), "end": w[0] + 0.3, "base": w[1], "index": i, "text": w[1]}
+        ev = [row(i, w) for i, w in enumerate(heard)]
+        return slotfit.few(tags_for([row(i, w) for i, w in enumerate(marked)], offset), ev)
+
+    def test_two_to_four_marks_all_in_place_at_one_offset(self):
+        for words in ([(600, "hell"), (3000, "hell")], [(600, "hell"), (1500, "ass"), (4000, "shit"), (4500, "hell")]):
+            got = self.few(words, words)
+            self.assertEqual((got["placed"], got["marks"]), (len(words), len(words)))
+            self.assertTrue(got["offset_lo"] < 4.0 < got["offset_hi"], got)
+            self.assertLess(got["offset_hi"] - got["offset_lo"], slotfit.SLOT_S + 3)
+
+    def test_and_every_offset_they_allow_is_in_its_span(self):
+        """The black screens cover the whole of it (slot_window)."""
+        for off in (0.0, 1.3, 2.9, 4.4, 5.9):
+            got = self.few([(603, "hell"), (3603, "ass")], [(603, "hell"), (3603, "ass")], lambda t: off)
+            self.assertTrue(got["offset_lo"] <= off - 0.5 and off + 0.5 <= got["offset_hi"], (off, got))
+
+    def test_one_mark_or_none_says_nothing(self):
+        self.assertIsNone(self.few([(600, "hell")], [(600, "hell")]))
+        self.assertIsNone(self.few([(600, "hell")], []))
+        self.assertIsNone(slotfit.few(None, None))
+
+    def test_nor_do_two_offsets_that_would_both_do(self):
+        twice = [(600, "hell"), (640, "hell"), (3000, "ass"), (3040, "ass")]
+        self.assertIsNone(self.few(twice, twice[::2]))
+
+    def test_nor_a_stretch_so_long_that_the_offset_is_anybodys_guess(self):
+        """The same word again and again: every scene would be black for half a minute more."""
+        row = [(600 + 5 * i, "hell") for i in range(8)]
+        self.assertIsNone(self.few(row + [(3000 + 5 * i, "ass") for i in range(8)], [(615, "hell"), (3015, "ass")]))
+
+    def test_nor_words_said_so_often_that_luck_would_place_them(self):
+        """Two marks in a film that says both words every minute or so prove nothing; four do."""
+        often = lambda t, w: [(t + d, w) for d in (-290, -215, -130, 0, 95, 180, 260)]
+        heard = often(600, "hell") + [(t + 7, w) for t, w in often(3000, "ass")[:3]] + often(3000, "ass")[3:]
+        self.assertIsNone(self.few(heard, [(600, "hell"), (3000, "ass")]))
+        more = [(4000, "shit"), (5000, "bitch")]
+        self.assertEqual(self.few(heard + more, [(600, "hell"), (3000, "ass")] + more)["placed"], 4)
+
+    def test_nor_an_offset_no_cut_of_the_same_film_has(self):
+        self.assertIsNone(self.few([(700, "hell"), (3100, "ass")], [(600, "hell"), (3000, "ass")]))
+
+    def test_one_of_two_or_three_that_is_not_there_is_too_many(self):
+        words = [(600, "hell"), (1500, "ass"), (4000, "shit")]
+        self.assertIsNone(self.few(words[:1], words[:2]))
+        self.assertIsNone(self.few(words[:2], words))
+
+    def test_one_of_four_may_be_unheard(self):
+        words = [(600, "hell"), (1500, "ass"), (4000, "shit"), (4500, "hell")]
+        for gone in range(4):
+            got = self.few(words[:gone] + words[gone + 1:], words)
+            self.assertEqual((got["placed"], got["marks"]), (3, 4))
+
+    def test_but_not_one_that_is_heard_at_another_offset_behind_the_rest(self):
+        """That is what a scene added or taken out looks like. Between two that are in place it is not."""
+        words = [(600, "hell"), (1500, "ass"), (4000, "shit"), (4500, "hell")]
+        self.assertIsNone(self.few(words[:3] + [(4530, "hell")], words))
+        self.assertIsNone(self.few([(570, "hell")] + words[1:], words))
+        self.assertEqual(self.few(words[:2] + [(4030, "shit"), words[3]], words)["placed"], 3)
+
+    def test_a_word_only_read_has_its_lines_time_and_places_nothing(self):
+        words = [(600, "hell"), (3000, "ass")]
+        ev = [{"start": float(t), "end": t + 0.3, "base": w, "index": i, "text": w} for i, (t, w) in enumerate(words)]
+        tags = tags_for(ev, lambda t: 4.0)
+        self.assertIsNotNone(slotfit.few(tags, ev))
+        self.assertIsNone(slotfit.few(tags, [dict(ev[0], heard=False), ev[1]]))
+
     def test_a_handful_of_tags_that_all_land_is_enough(self):
         ev = film(n=6, seed=8)
         f = slotfit.fit(tags_for(ev, lambda t: 4.0), ev)

@@ -343,7 +343,14 @@ its whole slot range; a word is pinned to the heard word of its kind inside its 
 refused as the wrong version: 121 of the 3,463 films there is a list of. Seven such marks alone now place
 Pulp Fiction. A sentence about what is said has no vote. With fewer than `MIN_TAGS` words marked by name the
 answer is "too few to check", never "the wrong version"; a film whose filters were chosen from the list is
-still not made then (pass1, "could not be confirmed"): 201 of the 3,463.
+still not made then (pass1, "could not be confirmed").
+**Two to four such words confirm a file together with its length** (`slotfit.few`, `vidalign.few_marks`,
+2026-12-29; 201 of the 3,463 films have fewer than five). Every one of them in place at one offset within a
+minute, from four on all but one, AND the file within 2% of VidAngel's running time, which is what tells
+another cut. The one that is missing must be unheard: heard at another offset before or behind the rest it is
+what an added scene looks like. Words said so often there that luck would place them (`FEW_LUCK`) prove nothing.
+Every scene is black for the whole stretch of offsets they allow (7 s about, `FEW_WIDEST_S` at most). With one
+word or none, or at another length, the film is refused, and the reason says so.
 **A list fits only when it places 40% of its words** (`slotfit.MIN_SHARE`, 2026-12-29). The odds take
 swearing as spread evenly; it comes in rows, and a row on another film's row beat them in 8 of 1,800 wrong
 pairs. Those placed 25% at most, the right ones place 84% and more. A few marks that line up (5 of 5)

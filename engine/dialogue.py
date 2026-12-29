@@ -47,7 +47,7 @@ _DASH = re.compile(r"^\s*[-\u2013\u2014]\s*")
 # Who speaks, before a line: "JOHN:", "MAN 1:", "JOS\u00c9:". In capitals, or nobody's name.
 _LABEL = re.compile(r"^\s*([^\W\d_][^:\n]{1,30}?)\s*:(?!\d)\s*")
 _ANYBODY = re.compile(r"(?:man|woman|boy|girl|narrator|announcer)(?: ?#?\d+)?", re.I)
-_WORD = re.compile(r"[A-Za-z][A-Za-z']*")
+_WORD = re.compile(r"[A-Za-z][A-Za-z']*|\d[\d.,:]*")      # a sum, an age or a time is said too
 
 # Says the sound is sexual wherever it appears.
 SEXUAL_ALWAYS = ("moan", "orgasm", "climax", "sexual", "lovemaking", "making love",

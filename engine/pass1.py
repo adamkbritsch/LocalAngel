@@ -632,6 +632,8 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                                span_hi - float(fit.get("offset") or 0.0)), len(seeds)))
                 if sounds:
                     line += "; %d stretch(es) muted where only the sound is marked" % len(sounds)
+                if fit.get("few"):
+                    line += "; %s" % fit["reasons"][0]
                 line += vidalign.covered(va_stats)
             else:
                 line = ("%s (%s): too few marked words to prove this is VidAngel's version — full "

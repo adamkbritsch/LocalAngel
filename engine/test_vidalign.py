@@ -210,12 +210,55 @@ class OpenJoinTests(unittest.TestCase):
         self.assertTrue(all(r["local_start"] is None for r in sm["vidangel"]["timeline"]))
 
     def test_a_film_too_clean_to_check_is_unverified_not_rejected(self):
-        ev = _events(n=2)
+        ev = _events(n=1)
         j, sm = _join(_word_tags(ev, lambda t: 0.0) + [_tag(600, 630, "violence", 15)], ev)
         self.assertEqual(sm["vidangel"]["verdict"], "unverified")
         self.assertIsNone(vidalign.rejection(j))
         self.assertFalse(vidalign.lean(j))          # every local detector stays on
         self.assertEqual(len(sm["vidangel"]["zones"]), 1)
+
+    def test_a_few_marks_and_the_length_together_confirm_a_file(self):
+        """Two to four words by name were "too few to check" whatever they showed: 13 of the user's films."""
+        ev = _events(n=3, seed=4)
+        tags = _word_tags(ev, lambda t: 9.0) + [_tag(3000, 3006, "nudity", tag_id=5)]
+        j, sm = _join(tags, ev, duration=6100.0)
+        self.assertEqual(sm["vidangel"]["verdict"], "fits")
+        self.assertTrue(vidalign.lean(j))
+        self.assertIsNone(vidalign.rejection(j))
+        self.assertTrue(sm["vidangel"]["offset_lo"] < 9.0 < sm["vidangel"]["offset_hi"])
+        for said in ("all 3 words", "one offset", "100 min", "102 min"):
+            self.assertIn(said, sm["vidangel"]["reasons"][0])
+        span, = vidalign.visual_spans(j, 6000.0)
+        self.assertTrue(span["lo"] <= 3000 + sm["vidangel"]["offset_lo"], span)
+        self.assertTrue(span["hi"] >= 3012 + sm["vidangel"]["offset_hi"], span)
+
+    def test_but_not_at_another_length_or_at_none(self):
+        ev = _events(n=3, seed=4)
+        tags = _word_tags(ev, lambda t: 9.0)
+        for length in (6000 * 1.025, 6000 * 0.975, None, 0, "x"):
+            j, sm = _join(tags, ev, sm=_sm(length))
+            self.assertEqual(sm["vidangel"]["verdict"], "unverified", length)
+            self.assertIn("too few to check", sm["vidangel"]["reasons"][0])
+        j, sm = _join(tags, ev, duration=6000 * 1.1)
+        self.assertIn("110 min", sm["vidangel"]["reasons"][0])
+
+    def test_nor_without_a_transcript_or_with_words_elsewhere(self):
+        ev = _events(n=3, seed=4)
+        timeline = {"tags": _word_tags(ev, lambda t: 9.0), "work": {"runtime": 6000}}
+        fetch = lambda *a, **k: (dict(timeline), None)
+        self.assertEqual(vidalign.open_join(_sm(), DRIVE_PATH, ev, fetch=fetch, checkable=False)["fit"]["verdict"], "unverified")
+        moved = ev[:2] + [dict(ev[2], start=ev[2]["start"] + 40, end=ev[2]["end"] + 40)]
+        self.assertEqual(vidalign.open_join(_sm(), DRIVE_PATH, moved, fetch=fetch)["fit"]["verdict"], "unverified")
+
+    def test_five_of_five_that_luck_could_explain_need_the_length_too(self):
+        """Otherwise four would do where five do not."""
+        ev = _events(n=200, seed=8, bases=("fuck", "shit"))
+        tags = [t for i, t in enumerate(_word_tags(ev, lambda t: 4.0)) if i % 40 == 0]
+        self.assertEqual(slotfit.fit(tags, ev)["verdict"], "unverified")
+        j, sm = _join(tags, ev)
+        self.assertEqual((sm["vidangel"]["verdict"], sm["vidangel"]["n_anchors"]), ("fits", 5))
+        j, sm = _join(tags, ev, duration=6000 * 1.1)
+        self.assertEqual(sm["vidangel"]["verdict"], "unverified")
 
     def test_a_file_with_no_transcript_cannot_be_called_the_wrong_version(self):
         """A failed transcription leaves almost nothing to line up (a few subtitle words at
@@ -410,7 +453,7 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(vidalign.sound_seeds(j, "abc", 6000.0), [])
 
     def test_an_unverified_film_places_scenes_wide_and_says_so(self):
-        ev = _events(n=2)
+        ev = _events(n=1)
         j, _s = _join(_word_tags(ev, lambda t: 0.0) + [_tag(600, 612, "violence", 15)], ev)
         (sp,) = vidalign.visual_spans(j, 6000.0)
         self.assertLessEqual(sp["lo"], 600 - vidalign.UNVERIFIED_PAD_S + 0.01)
@@ -882,7 +925,7 @@ class LanguageJoinTests(unittest.TestCase):
         self.assertEqual(hears("damn"), {})
 
     def test_an_unverified_or_rejected_join_touches_nothing(self):
-        ev = _events(n=2)
+        ev = _events(n=1)
         j, _s = _join(_word_tags(ev, lambda t: 0.0), ev)
         cards = [_moment_for(e) for e in ev]
         new, st = vidalign.join_language(j, cards, RATE, LX, "PG")

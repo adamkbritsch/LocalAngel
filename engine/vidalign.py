@@ -280,13 +280,48 @@ def fetch_timeline(source, local_runtime, fetch=None, cache_dir=None, refresh=Fa
     return timeline, info
 
 
-def best_list(timeline, events, others, keep=(), words=None):
+def _length_of(timeline):
+    """VidAngel's running time of a list's recording, in seconds, as it says it."""
+    return ((timeline.get("work") or {}).get("runtime")
+            or timeline.get("episode_runtime")
+            or (timeline.get("preview") or {}).get("runtime"))
+
+
+def few_marks(f, tags, events, words, local_runtime, va_runtime):
+    """PURE. The fit `f` of a list with too few words to prove anything, confirmed where they are in place at one
+    offset (slotfit.few) AND the file is as long as VidAngel's copy, which is what tells another cut of the
+    same film. Any other fit as it is."""
+    if f["verdict"] != "unverified":
+        return f
+    try:
+        local, theirs = float(local_runtime), float(va_runtime)
+    except (TypeError, ValueError):
+        return f
+    got = slotfit.few(tags, events, words) if local > 0 and theirs > 0 else None
+    if not got:
+        return f
+    lengths = "%.0f min, VidAngel's copy %.0f min" % (local / 60.0, theirs / 60.0)
+    if runtime_warning(local, theirs):
+        return dict(f, reasons=["%s, and it is not as long as VidAngel's copy (%s)" % (f["reasons"][0], lengths)]
+                    + f["reasons"][1:])
+    every = "all %d" % got["marks"] if got["placed"] == got["marks"] else "%d of the %d" % (got["placed"], got["marks"])
+    lo, hi = got["offset_lo"], got["offset_hi"]
+    return dict(f, verdict="fits", scale=1.0, offset=round((lo + hi) / 2.0, 3), offset_lo=round(lo, 3),
+                offset_hi=round(hi, 3), exact=0, matched=got["placed"], few=True,
+                confidence=round(max(0.0, got["placed"] - f["chance"]) / f["typed"], 3),
+                reasons=["confirmed by few words and the length: %s words VidAngel marks by name in this title are in "
+                         "place at one offset, and the file is as long as VidAngel's copy (%s)" % (every, lengths)])
+
+
+def best_list(timeline, events, others, keep=(), words=None, runtime=None):
     """PURE. (timeline, fit, tried): the list of the title that is this file's. A title has a list a
     recording, and the one VidAngel answers with is only the first of them. Another is taken only
     when it FITS, and only when the first does not or finds fewer of its words in this file. And only
-    when it has every single entry he switched (`keep`): one it lacks would be left in unasked."""
+    when it has every single entry he switched (`keep`): one it lacks would be left in unasked.
+    `runtime`: the file's length in seconds, for a list of few words (few_marks)."""
     def fit(t):
-        return slotfit.fit([x for x in (t.get("tags") or []) if isinstance(x, dict)], events, words)
+        tags = [x for x in (t.get("tags") or []) if isinstance(x, dict)]
+        return few_marks(slotfit.fit(tags, events, words), tags, events, words, runtime, _length_of(t))
     rows = [(timeline, fit(timeline))]
     keep = {str(k) for k in keep or ()}
     for t in others:
@@ -326,15 +361,13 @@ def open_join(sm, source, events, fetch=None, cache_dir=None, refresh=False, fet
         def others(t):
             return vidangel.other_lists(t, **({"cache_dir": cache_dir} if cache_dir else {}))
     timeline, f, tried = best_list(timeline, events, others(timeline) if others and checkable else [],
-                                   keep, words)
+                                   keep, words, local_runtime if checkable else None)
     tags = [t for t in (timeline.get("tags") or []) if isinstance(t, dict)]
     if not checkable and slotfit.rejects(f):
         f = dict(f, verdict="unverified", scale=1.0, offset=0.0, confidence=0.0, sections=[],
                  reasons=["there is no transcript of this file to check VidAngel's timestamps "
                           "against"])
-    va_runtime = ((timeline.get("work") or {}).get("runtime")
-                  or timeline.get("episode_runtime")
-                  or (timeline.get("preview") or {}).get("runtime"))
+    va_runtime = _length_of(timeline)
     try:
         lr = float(local_runtime or 0.0)
     except (TypeError, ValueError):
