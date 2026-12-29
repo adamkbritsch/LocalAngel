@@ -566,7 +566,7 @@ span that says nothing new shows nothing (`describe.notes`, below). MEASURED on
 Drive: 127 spans, 111 to 114 shown a tier, the longest up 4.96 s. **Never a gate:** no model, no proxy or a
 dropped sentence leaves the reason alone and a line in the report.
 
-- **What a person at VidAngel wrote of the scene comes first** (`engine/told.py`, `WORDING` 18,
+- **What a person at VidAngel wrote of the scene comes first** (`engine/told.py`, `WORDING` 19,
   2026-12-29). Their sentence says WHAT happens ("A man drowns another man", where the model had seen somebody
   swim out to sea); the model adds only what it leaves out (who, where, how it ends), and where the
   two disagree VidAngel is right (`describe.notes(told=)`). No model is needed for theirs.
@@ -576,6 +576,13 @@ dropped sentence leaves the reason alone and a line in the report.
   - **A last check a level** (`_NEVER_SAID`), whatever the rules made of a sentence. Read off eight
     films, they let words through on two nobody had read. What a level's own words cannot say is said
     in the next level's, and an act none can say is still "A man hurts another man." (`_at_least`).
+  - **Read word by word** (`engine/whodoes.py`): "dead" and "bloody" are of the one they stand beside, a
+    threat or a joke is not told as done, and where a sentence does not say who, nobody is named. At G
+    what is done to somebody is always who hurts whom. `whodoes.mend` looks last: is it a sentence?
+  - **Below PG-13 a word nobody has read is not said** (`engine/levelwords.py`). A list of what may not
+    be said always missed the next word. A new one costs the end of a line, or the line. MEASURED on
+    300 unread lines a level: too much 3 at G and 3 at PG, false 1 and 2, no sentence 2 and 0; the
+    kinds found were then mended. Read a fresh sample after moving a rule, not the one it was made for.
   - **Never early**: VidAngel's times are six-second slots, so a line waits until its tag has
     certainly begun (`BEGUN_S`), or comes as late as it can still be read.
   - Before moving a rule: `told_score.py` in the hub's black-screen-text tools counts slips and lost acts

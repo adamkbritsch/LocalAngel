@@ -108,7 +108,10 @@ MANIFEST_SCHEMA = 1
 # 18: what happens is said by VidAngel's own sentence where it wrote one (told.py) and the model
 #     adds who comes, who goes, where it is and how it ends; how somebody is dressed while they
 #     sit or stand is not said; "sex" is said at PG-13.
-WORDING = 18
+# 19: a sentence of VidAngel's is read word by word (whodoes.py): "dead" and "bloody" are of the one
+#     they stand beside, and what is threatened or joked about is not told as done; at G what is done
+#     to somebody is who hurts whom; below PG-13 a word nobody has read is not said (levelwords.py).
+WORDING = 19
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the
