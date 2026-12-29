@@ -226,6 +226,58 @@ class LookedAfterTests(unittest.TestCase):
         self.assertEqual(told.line("Two women dance together sexually.", ["sexual content"], "G", listed)[0], "Two women dance together.")
 
 
+class ReadOverAThousandListsTests(unittest.TestCase):
+    """What was still false or no sentence on 60,000 descriptions (2026-12-29), in sentences of ours."""
+
+    def say(self, s, reasons=("graphic violence",)):
+        return tuple(" ".join(t for t, _ in (told.line(x, list(reasons), g) for x in told.sentences(s)) if t) for g in ("PG-13", "PG", "G"))
+
+    def test_nothing_is_said_that_did_not_happen(self):
+        for s, want in (
+                ("A severed muddy head is visible.", ("Someone has been killed.",) * 2 + ("Someone was hurt and did not get up again.",)),
+                ("A severed goat head is seen.", ("A goat has been killed.",) * 2 + ("A goat was hurt and did not get up again.",)),
+                ("Two men look at blood in the sink.", ("Two men look at blood in the sink.", "", "")),
+                ("A woman raises a man by his throat.", ("A woman raises a man by his throat.",) * 2 + ("A woman hurts a man.",)),
+                ("A man lifts a cat by the neck.", ("A man lifts a cat by the neck.",) * 2 + ("A man lifts a cat.",)),
+                ("Two men sit in a boat. One man chokes the other.", ("Two men sit in a boat. A man chokes another man.",) * 2
+                 + ("Two men sit in a boat. A man hurts another man.",)),
+                ("A woman kicks her leg up on a stage.", ("A woman kicks her leg up on a stage.", "A woman lifts her leg up on a stage.", "")),
+        ):
+            self.assertEqual(self.say(s), want, s)
+
+    def test_who_is_to_hurt_himself(self):
+        for s in ("A man orders a woman to commit suicide.", "A man convinces a woman to commit suicide."):
+            for line in self.say(s)[1:]:
+                self.assertEqual(line, "A man tells a woman to hurt herself.")
+        self.assertEqual(self.say("A man attempts to commit suicide.")[2], "A man wants to hurt himself.")
+
+    def test_blood_is_whose_the_sentence_before_says(self):
+        self.assertEqual(self.say("A teenage girl drops a glass. Blood is seen on her thumb and arm.")[0],
+                         "A teenage girl drops a glass. A teenage girl has blood on her arm.")
+        self.assertEqual(self.say("Her sleeves and dress are covered in blood.")[0], "A woman has blood on her clothes.")
+        self.assertNotIn("dre ", self.say("Blood is on the dress.")[0])
+
+    def test_the_number_goes_by_what_the_sentence_is_about(self):
+        for s, want in (("A man falls from a high ladder and is seen lying on the ground.", "A man falls from a high ladder and is lying on the ground."),
+                        ("Two men fall off a bridge and are shown falling through the air.", "Two men fall off a bridge and are falling through the air."),
+                        ("A truck with men and a woman is hit by a train.", "A truck with men and a woman is hit by a train."),
+                        ("A man collides with several bins but is unharmed.", "A man collides with several bins but is unharmed.")):
+            self.assertEqual(self.say(s)[0], want)
+        self.assertEqual(self.say("A truck with men and a woman is hit by a train.")[2], "People in a truck are hurt.")
+
+    def test_somebodys_own_head_or_hand_is_not_somebody_else(self):
+        for s, pg, g in (("A man pushes a woman and she hits her head on the wall.", "A man pushes a woman and she bangs her head on the wall.",
+                          "A man pushes a woman and she is hurt."),
+                         ("A woman begins to cut her hand.", "A woman begins to cut herself.", "A woman begins to hurt herself.")):
+            self.assertEqual(self.say(s)[1:], (pg, g))
+
+    def test_hit_with_a_gun_and_a_kiss(self):
+        self.assertEqual(self.say("A man pistol whips another man in the jaw.")[1:], ("A man hits another man with a gun.", "A man hurts another man."))
+        self.assertEqual(self.say("A man is pistol whipped.")[1:], ("A man is hit with a gun.", "A man is hurt."))
+        self.assertEqual(self.say("A man takes off a woman's coat and dress and they kiss.", ("nudity",))[2], "A man and a woman kiss.")
+        self.assertEqual(self.say("A woman packs a suitcase with her back to the camera.")[0], "A woman packs a suitcase.")
+
+
 class FilmsNobodyReadTests(unittest.TestCase):
     """The rules were read off eight films, and on two nobody had read a word came through and ten
     acts went unsaid (2026-12-29). What holds on a film nobody has read is a last check a level,

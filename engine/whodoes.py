@@ -495,6 +495,10 @@ def impaled(s):
     return None
 
 
+_LOOKS_AT = frozenset("look looks stare stares see sees watch watches find finds discover discovers notice notices examine examines "
+                      "inspect inspects step steps slip slips walk walks swim swims point points".split())
+
+
 def bleeder(s):
     """PURE. Whose the blood or the wound is: whoever the word stands beside, "Someone" where nobody is
     named, None where the sentence does not say or tells of something one does to another."""
@@ -511,6 +515,9 @@ def bleeder(s):
             x.w in _PARTS or x.w in _WORN or x.w in _WOUND for x in ws[first["end"]:first["end"] + 5]):
         return None         # blood on a girl's music box is not on the girl
     after = ws[first["end"]].w if first["end"] < len(ws) else ""
+    if first["start"] == 0 and len(ns) == 1 and after in _LOOKS_AT and not any(
+            x.w in ("his", "her", "their", "own", "from") or x.w.startswith("wound") for x in ws[first["end"]:]):
+        return None         # "Two cooks look at blood in the sink"
     if first["start"] == 0 and not first["own"] and after.endswith("s") and after not in _ONLY_IS and (
             len(ns) > 1 or any(x.w == "own" for x in ws)):
         return None
@@ -960,7 +967,11 @@ def mend(text):
         ns = named(ws)
         lead = together(ws, ns, 0, True)
         near = next((n for n in ns if n["end"] == k and not n["own"]), None)
-        if ws[k - 1].w in ("and", "or", "but", "other", "another", "one", "he", "she", "it", "they", "who", "that", "which", "there", "what", "this", "both"):
+        i = next((i for i in range(2, min(5, k)) if ws[i].w in ("with", "carrying", "containing")), None)
+        if i and ws[0].w in ("a", "an", "one", "another") and not ws[i - 1].w.endswith("s") and " of " not in " ".join(ts[:i]) and not any(
+                x.w in _BE or x.w in DOES or x.w in _ONE_DOES for x in ws[1:k]) and not any(x.w == "and" for x in ws[:i]):
+            ts[k] = are(" ".join(ts[:i]))
+        elif ws[k - 1].w in ("and", "or", "but", "other", "another", "one", "he", "she", "it", "they", "who", "that", "which", "there", "what", "this", "both"):
             pass
         elif near and not (lead and lead[1] == k):
             of = near["start"] > 1 and ws[near["start"] - 1].w == "of" and ws[near["start"] - 2].w not in _OF_FOLK
@@ -1195,7 +1206,8 @@ def himself(s, soft):
             continue
         # "makes a cook hit her head": it is her own.
         made = ws[k - 1].w == "by" or ws[k - 1].w == "to" and any(n["end"] == k - 1 for n in ns)
-        if not made and (any(lead[1] <= n["start"] < k for n in ns) or ws[k - 1].w == "to"):
+        begins = ws[k - 1].w == "to" and ws[k - 2].w in ("begins", "begin", "starts", "start", "tries", "try", "attempts", "attempt", "continues", "continue")
+        if not made and (any(lead[1] <= n["start"] < k for n in ns) or ws[k - 1].w == "to" and not begins):
             continue
         base = next((b for b in _HURTING if x.w in (b, form(b, "s"), form(b, "ing"))), "")
         i = k + 1
@@ -1700,6 +1712,9 @@ def whom_he_is(before, s):
     ws, was = words(s), words(before)
     ns = named(was)
     lead = together(was, ns, 0, True)
+    if ws and ws[0].w == "blood" and lead and are(lead[0]) == "is" and not named(ws) and (ns[0]["kind"] in YOUNG or "teenage" in lead[0]) and not ns[0]["own"]:
+        whose = {"girl": "her", "boy": "his"}.get(ns[0]["kind"], "(?:his|her)")
+        return re.sub(r"\b%s\b" % whose, low(lead[0]) + "'s", s, count=1)
     if not ws or not lead or not ns or ns[0]["own"] or ws[0].w not in ("he", "she", "it", "they"):
         return s
     who, kind = lead[0], ns[0]["kind"]
@@ -1716,7 +1731,7 @@ def whom_he_is(before, s):
     return " ".join([who] + rest)
 
 
-_NO_LONGER_ON = re.compile(r"\b(?:severed|decapitated|cut[- ]off|chopped[- ]off) heads?\b", re.I)
+_NO_LONGER_ON = re.compile(r"\b(?:severed|decapitated|cut[- ]off|chopped[- ]off)(?:,? (?!hands?\b|and\b)(\w+))? heads?\b", re.I)
 
 
 # --- who is looked after ----------------------------------------------------------------------------
@@ -1834,6 +1849,9 @@ def beheaded(s):
     else:
         end = len(words(s[:m.end()]))
         who = next((n for n in ns if n["start"] == end + 1 and ws[end].w == "of"), None)
+    if not who and m.group(1) and m.group(1).lower() in FOLK:
+        kind = m.group(1).lower()
+        return "Several " + _MORE.get(kind, kind + "s") if m.group(0).endswith("s") else ("An " if kind[0] in "aeiou" else "A ") + kind
     if not who or who["kind"] in ("body", "bodies"):
         return "Someone"
     return None if who["who"].split()[-1] in _NEEDS_MORE or who["who"].split()[-1] in _SMALL_BEASTS else who["who"]
@@ -1850,7 +1868,7 @@ def death(s):
         return None
     if not ns:
         if beheaded(s):
-            return None, "Someone", "been"
+            return None, beheaded(s), "been"
         k = next((k for k in range(1, len(ws)) if ws[k].w in _GOES_OFF and ws[k - 1].w in _HEAD), None)
         if k and _whose_head(ws, ns, k)[1] and not not_done(ws, k):
             return None, _whose_head(ws, ns, k)[1], "killed"

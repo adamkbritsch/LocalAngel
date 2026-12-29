@@ -117,7 +117,8 @@ MANIFEST_SCHEMA = 1
 # 22: gunned down, shot dead and burned alive are deaths (whodoes._shot_down); who is operated on or has a wound seen to
 #     is said (whodoes.tended); a line of the model's says where somebody is, never which way they go (stands).
 # 23: a line has to name somebody or something no line of its black screen had yet (all_known).
-WORDING = 23
+# 24: whose head, arm or blood it is; the number after "and is seen"; the other of two; held by the throat is hurt at G.
+WORDING = 24
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the
@@ -523,6 +524,7 @@ _LOOKS_OFF = re.compile(r"\b(look(?:s|ing)?|glanc(?:es|ing)|gaz(?:es|ing)|star(?
 # the viewer" three times, each thrown out as the question handed back).
 _AT_CAMERA = re.compile(r"\b(?:toward|towards|at|into|to)\s+the\s+(?:camera|viewer)\b",
                         re.IGNORECASE)
+_BACK_TO_CAMERA = re.compile(r",?\s+(?:with|and|keeping)\s+(?:his|her|their)\s+backs?\s+(?:is\s+|are\s+|turned\s+)*(?:to|toward|towards|facing)\s+the\s+(?:camera|viewer)\b", re.I)
 # FROM READING BOTH FILMS' LINES IN FILM ORDER (2026-12-28). Nobody in a film is "a character"
 # ("The character stands before a closed door."), and a cut is not something that happens
 # ("A man holds a weapon, then the scene cuts to a doorway.").
@@ -1237,6 +1239,43 @@ def _article(m):
         ("A " if m.group(1)[:1] == "A" else "a ")
 
 
+_HIS = {"he": "his", "man": "his", "boy": "his", "men": "their", "she": "her", "woman": "her", "girl": "her", "women": "their", "they": "their",
+        "people": "their", "boys": "their", "girls": "their"}
+_OWN_PART = re.compile(r"\b(hit|strike|cut|burn|break|injure|hurt|scratch|prick|kick|throw|bite)(s|) (his|her|their) (?:own )?(?:head|face|chest|neck|back|legs?|arms?|"
+                       r"hands?|fingers?|fingernails?|nails?|lips?|thumbs?|wrists?|foot|feet|knees?|elbows?|shoulders?|nose|chin|toes?|ankles?)\b(?! (?:off|with an?other))( (?:on|against)\b)?", re.I)
+
+
+def _their_own(line):
+    """PURE. Somebody's own head or hand is not somebody else: "she hits her head on a wall" is "bangs her head on a wall" and
+    "cuts her hand" is "cuts herself". Until 2026-12-29 the part was taken away and "she hits her" stayed. In doubt (two men
+    before "his") nothing is changed."""
+    for m in _OWN_PART.finditer(line):
+        before = re.findall(r"[a-z]+", line[:m.start()].lower())
+        folk = [w for w in before if w in _HIS]
+        if not folk or before[-1] not in ("and", "then") + tuple(_HIS):
+            continue
+        who = folk[-1] if before[-1] in _HIS else folk[0]
+        does, his = m.group(1).lower(), m.group(3).lower()
+        others = [w for w in folk if _HIS[w] == his and w not in ("he", "she", "they")]
+        if _HIS[who] != his or who not in ("he", "she", "they") and len(others) > 1:
+            continue
+        if does in ("hit", "strike"):
+            if not m.group(4):
+                continue
+            new = "bang%s %s head on" % (m.group(2), m.group(3)) if "head" in m.group(0) else "hurt%s %s on" % (m.group(2), _OWN[his])
+            return line[:m.start()] + new + line[m.end():]
+        if does in ("kick", "throw", "bite"):
+            up = {"kick": "lift", "throw": "raise"}.get(does)
+            if up and re.search(r"legs?|arms?|hands?|feet|foot", m.group(0)):
+                return line[:m.start()] + up + m.group(0)[len(does):] + line[m.end():]
+            if does == "bite" and re.search(r"fing|nail|thumb|hand|lip", m.group(0)):
+                return line[:m.start()] + "touch%s %s mouth" % ("es" if m.group(2) else "", m.group(3)) + line[m.end():]
+            continue
+        return line[:m.start()] + "%s%s %s%s" % (does if does in ("cut", "burn", "scratch") else "hurt", m.group(2), _OWN[his], m.group(4) or "") + line[m.end():]
+    return line
+
+
+_OWN = {"his": "himself", "her": "herself", "their": "themselves"}
 _PLAINER = (
     # where on the body: "shot in the head", "kicks him in the face", "stabs her through the neck"
     (re.compile(r"\b((?:%s|%s|%s)(?:\s+(?:him|her|them|a|an|the|another|his|their)?\s*\w*){0,2}?)"
@@ -1410,15 +1449,19 @@ def _tidy(line):
 def plainer(line):
     """PURE. `line` as a PG edition says it: the act stays; where on the body, how badly and
     the blood go."""
+    line = _their_own(line)
     for pattern, word in _PLAINER:
         line = pattern.sub(word, line)
     return _tidy(line)
 
 
+_BANGED = re.compile(r"\bbang(s|) (?:his|her|their) head on (?:the |an? |his |her |their |some )?\w+(?: \w+(?=[.,]|$))?", re.I)
+
+
 def soften(line):
     """PURE. `line` as a G edition says it: the acts it must not name, renamed. Sex becomes a
     kiss; a blow, a shot or a killing becomes someone hurt, and the weapon goes."""
-    line = plainer(line)
+    line = _BANGED.sub(lambda m: ("is" if m.group(1) else "are") + " hurt", plainer(line))
     for pattern, word in _SOFTER + _SOFTER_HURT:
         line = pattern.sub(word, line)
     return _tidy(line.replace("are kiss ", "kiss "))
@@ -1471,6 +1514,7 @@ def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
     for lead in (_MEDIUM, _STAGE, _FILLER):
         line = lead.sub("", line, 1).strip(" ,:;-")
     line = _LOOKS_OFF.sub(lambda m: m.group(1) + " away", _IN_FRAMES.sub("", line))
+    line = _BACK_TO_CAMERA.sub("", line)
     line = _AT_CAMERA.sub("ahead", re.sub(r"\s+(?=[,.;])", "", _OFF_CAMERA.sub("", line)))
     line = _MOMENT.sub("", _SCENE_CUTS.sub("", line))
     line = re.sub(r"\s{2,}", " ", line).strip(" ,;:-")
