@@ -585,6 +585,26 @@ def find_episode(detail, season, episode):
     return None
 
 
+def usual_runtime(detail, season):
+    """PURE. How long an episode of this season usually is, in VidAngel's seconds: the middle one.
+    None when it does not say."""
+    try:
+        seasons = [s for s in (detail or {}).get("seasons") or [] if int(s.get("number")) == int(season)]
+        long = sorted(float(e["runtime"]) for e in seasons[0].get("episodes") or [] if e.get("runtime"))
+        return long[len(long) // 2]
+    except (IndexError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def is_double(runtime, usual):
+    """PURE. Is VidAngel's own episode a double one? It lists Monk's and Star Trek's pilots as one
+    episode of 79 and 91 minutes, and Mad Men's "A Little Kiss" as two of 48. Not known is a no."""
+    try:
+        return float(runtime) >= 1.5 * float(usual) > 0
+    except (TypeError, ValueError):
+        return False
+
+
 def cache_path(cache_dir, key):
     """PURE. Where a fetched response is cached. Key-named so the same tag_set is fetched
     once however it was requested."""
@@ -1019,5 +1039,6 @@ def _episode_chain(local_title, local_year, season, episode, cache_dir, refresh,
         "episode_title": ep.get("title"),
         "episode_runtime": ep.get("runtime"),
         "offerings": ep.get("offerings"),
+        "usual_runtime": usual_runtime(detail, season),
     }
     return timeline, None

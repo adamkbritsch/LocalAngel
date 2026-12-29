@@ -548,11 +548,13 @@ def _with_files(t, files):
 
 
 def _seasons(w, t, queue, episodes):
-    """A show's seasons, each episode with its own mark and, when it is on the NAS, its file."""
-    files = {} if t["status"] == "away" else None
+    """A show's seasons, each episode with its own mark and, when it is on the NAS, its file. Two
+    episodes in one file are "shared": here, and not to be filtered (vidalign.SEVERAL_EPISODES)."""
+    files, shared = {} if t["status"] == "away" else None, {}
     if t["status"] == "here" and episodes:
         got = episodes(t["path"].rsplit("/", 1)[-1])
         files = None if got is None else {e.get("ep"): e.get("path") for e in got}
+        shared = {ep: e.get("path") for e in got or [] if len(e.get("holds") or []) > 1 for ep in e["holds"]}
     out = []
     for s in w.get("seasons") or []:
         rows = []
@@ -561,8 +563,12 @@ def _seasons(w, t, queue, episodes):
             if n is None:
                 continue
             season = _num(s.get("number")) if season is None else season
-            path = (files or {}).get("S%02dE%02d" % (season or 0, n))
+            ep = "S%02dE%02d" % (season or 0, n)
+            path = (files or {}).get(ep)
             status = ("queued" if path in queue else "here") if path else (None if files is None else "away")
+            if status in ("here", "away") and shared.get(ep) and path in (None, shared[ep]) and not (
+                    path and vidangel.is_double(e.get("runtime"), vidangel.usual_runtime(w, season))):
+                status, path = "shared", None
             if not _num(e.get("tag_count")):
                 status, path = "unmarked", None
             rows.append({"id": e.get("id"), "number": n, "title": e.get("title") or "Episode %d" % n,

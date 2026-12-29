@@ -21,7 +21,7 @@ export function lineOf(f) {
     case "waiting": return `Waiting ${duration(since(p.waiting.since))}: ${p.waiting.reason || ""}`;
     case "failed": return failure((p.error && p.error.message) || f.note || f.state_detail).said;
     case "checking": return f.unreached ? "VidAngel could not be reached; asking again" : "looking this title up on VidAngel";
-    case "unavailable": return "VidAngel has no filters for this title";
+    case "unavailable": return f.refused ? "more than one episode in this file" : "VidAngel has no filters for this title";
     case "ready": return f.plan ? "stopped; press Start to carry on" : "set the filters and press Start";
     case "queued": return "in line";
     default: return "filtered edition written";
@@ -177,6 +177,7 @@ function action(f, p, r) {
       out.push(wait(f.unreached || (r.v && r.v.unreachable) ? "VidAngel could not be reached. It is asked again by itself." : "Looking this title up on VidAngel."));
       break;
     case "unavailable":
+      if (f.refused) { out.push(h("p", null, `${f.refused[0].toUpperCase()}${f.refused.slice(1)}.`)); break; }
       out.push(h("p", null, "VidAngel has no filters for this title, so there is nothing to filter it with."));
       break;
     case "ready":

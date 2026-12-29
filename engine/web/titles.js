@@ -16,7 +16,7 @@ export const SITE = "https://www.vidangel.com";
 export const THEIRS = [["Watchlist", "/watchlist"], ["History", "/history"], ["Requests", "/requests"], ["Account", "/account"]];
 const KINDS = [["", "All"], ["movie", "Movies"], ["show", "TV Shows"]];
 
-const MARK = { queued: ["done", "In your films"], here: ["drive", "On the NAS"], away: ["away", "Not downloaded"], unmarked: ["none", "No filters yet"] };
+const MARK = { queued: ["done", "In your films"], here: ["drive", "On the NAS"], away: ["away", "Not downloaded"], shared: ["none", "Two episodes in one file"], unmarked: ["none", "No filters yet"] };
 const mark = (status) => MARK[status] && h("span", { class: "mark " + status }, icon(MARK[status][0]), MARK[status][1]);
 
 function tile(w) {

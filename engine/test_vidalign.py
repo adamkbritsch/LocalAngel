@@ -232,6 +232,21 @@ class OpenJoinTests(unittest.TestCase):
         self.assertEqual(vidalign.open_join(sm, DRIVE_PATH, [], fetch=fetch)["fit"]["verdict"],
                          "unverified")                              # nothing heard at all
 
+    def test_a_file_with_two_episodes_is_refused_unless_vidangels_own_is_a_double(self):
+        two = "/Media/TV-Shows/Mad Men (2007)/Season 05/Mad Men (2007) - S05E01-E02 - A Little Kiss.mkv"
+        one = "/Media/TV-Shows/Mad Men (2007)/Season 05/Mad Men (2007) - S05E03 - Tea Leaves.mkv"
+
+        def ask(path, **facts):
+            return vidalign.fetch_timeline(path, None, fetch_episode=lambda *a, **k: (dict({"tags": []}, **facts), None))
+        for facts in ({"episode_runtime": 2940, "usual_runtime": 2880}, {"episode_runtime": 5460}, {}):
+            got, info = ask(two, **facts)
+            self.assertIsNone(got)
+            self.assertEqual(info["refused"], vidalign.SEVERAL_EPISODES)
+            self.assertFalse(vidangel.unreachable(info["reason"]))
+        self.assertIsNotNone(ask(two, episode_runtime=5460, usual_runtime=2760)[0])
+        self.assertIsNotNone(ask(one, episode_runtime=2880, usual_runtime=2880)[0])
+        self.assertNotIn("refused", vidalign.fetch_timeline(two, None, fetch_episode=lambda *a, **k: (None, "no show"))[1])
+
     def test_tv_paths_route_to_the_episode_chain(self):
         seen = {}
 

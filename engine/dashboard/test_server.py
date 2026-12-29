@@ -1784,10 +1784,10 @@ class CatalogTests(unittest.TestCase):
     def test_the_backup_is_given_his_folders_and_says_how_far_it_is(self):
         films, shows = server._owned()
         self.assertTrue(films and all("key" in e for e in films + shows))
-        self.assertIsNone(server.build_state(full=False)["backup"])     # nothing keeps in a test
+        self.assertIsNone(server.build_state()["backup"])               # nothing keeps in a test
         it = server.vabackup.Backup(os.path.join(server.STATE_DIR, "vidangel-backup"))
         with mock.patch.dict(server._BACKUP, it=it):
-            self.assertEqual(server.build_state(full=False)["backup"],
+            self.assertEqual(server.build_state()["backup"],
                              {"films": 0, "of": None, "left": None, "looked": None, "refused": None})
 
     def test_a_film_in_the_queue_is_marked_as_one(self):
@@ -2138,6 +2138,17 @@ class DecideFirstTests(_Maps):
     @staticmethod
     def _unknown(path, runtime):
         return None, {"title": "A Film", "year": 2001, "reason": "no VidAngel match"}
+
+    def test_a_title_vidangel_has_but_not_for_this_file_says_so_until_it_has(self):
+        self._queue()
+        both = "this file holds more than one episode"
+        self.assertEqual(server.resolve_decide(self.PATH, fetch=lambda p, r: (
+            None, {"title": "A Film", "year": 2001, "reason": both, "refused": both})), "none")
+        row = server.build_state()["queue"][0]
+        self.assertEqual((row["unavailable"], row["refused"]), (True, both))
+        server.resolve_decide(self.PATH, fetch=self._unknown)
+        self.assertIsNone(server.build_state()["queue"][0]["refused"])
+        self.assertEqual(server.resolve_decide(self.PATH, fetch=self._carried), "needed")
 
     def test_the_choices_are_offered_before_the_film_is_downloaded(self):
         self._queue()

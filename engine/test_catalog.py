@@ -380,6 +380,20 @@ class TitlePageTests(_Fake):
         got = [(e["number"], e["status"], e["path"]) for e in p["title"]["seasons"][0]["episodes"]]
         self.assertEqual(got, [(1, "here", here), (2, "queued", queued), (3, "unmarked", None), (4, "away", None)])
 
+    def test_two_episodes_in_one_file_are_neither_missing_nor_offered(self):
+        def marks(first_runtime, queue=(), extra=()):
+            eps = [{"id": n, "episode_number": n, "season_number": 1, "tag_count": 4, "runtime": first_runtime if n == 1 else 2760} for n in (1, 2, 3, 4)]
+            self.answers["shows/?slug="] = {"results": [work("Silo", 2023, kind="show", seasons=[{"number": 1, "episodes": eps}])]}
+            p = catalog.title("show", "silo-2139f", shelf(shows=["Silo (2023)"]), list(queue), episodes=lambda show: [
+                {"ep": "S01E01", "path": "/a.mkv", "holds": ["S01E01", "S01E02"]}, {"ep": "S01E03", "path": "/c.mkv", "holds": ["S01E03"]}] + list(extra))
+            return [(e["status"], e["path"]) for e in p["title"]["seasons"][0]["episodes"]]
+        self.assertEqual(marks(2760), [("shared", None), ("shared", None), ("here", "/c.mkv"), ("away", None)])
+        # VidAngel's own first episode is the double one: its filters are for the whole file.
+        self.assertEqual(marks(5460)[0], ("here", "/a.mkv"))
+        self.assertEqual(marks(2760, queue=["/a.mkv"])[0], ("queued", "/a.mkv"))
+        # He has the second one in a file of its own as well.
+        self.assertEqual(marks(2760, extra=[{"ep": "S01E02", "path": "/b.mkv", "holds": ["S01E02"]}])[1], ("here", "/b.mkv"))
+
     def test_a_show_whose_folder_could_not_be_read_marks_nothing(self):
         self.answers["shows/?slug="] = {"results": [work("Silo", 2023, kind="show", seasons=[
             {"number": 1, "episodes": [{"id": 1, "episode_number": 1, "season_number": 1, "tag_count": 4}]}])]}

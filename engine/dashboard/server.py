@@ -661,6 +661,7 @@ def plan_view(remote_path, fetch=None, tier=None):
     out = {"ok": True, "matched": timeline is not None, "remote_path": remote_path,
            "title": info.get("title"), "year": info.get("year"), "tier": tier,
            "queued": bool(item), "plan": stored, "groups": [], "reason": info.get("reason"),
+           "refused": info.get("refused"),
            "unreachable": timeline is None and vidangel.unreachable(info.get("reason")),
            "work": _work_view(timeline)}
     if timeline is None:
@@ -702,7 +703,7 @@ def record_decide(remote_path, view):
         item = _queue_item(wl, remote_path)
         if item is None:
             return None
-        had = (item.get("decide"), bool(item.get("unreached")))
+        had = (item.get("decide"), bool(item.get("unreached")), item.get("refused"))
         if view.get("unreachable"):
             if item.get("decide") is None and item.get("plan") is None and _choices_open(item):
                 item["decide"] = "checking"
@@ -711,7 +712,10 @@ def record_decide(remote_path, view):
         else:
             item.pop("unreached", None)
             worklist.set_decide(wl, remote_path, "needed" if view.get("groups") else "none")
-        if (item.get("decide"), bool(item.get("unreached"))) != had:
+            item.pop("refused", None)
+            if view.get("refused"):                      # VidAngel has the title, and not for this file
+                item["refused"] = view["refused"]
+        if (item.get("decide"), bool(item.get("unreached")), item.get("refused")) != had:
             worklist.save(wl, path)
         return item.get("decide")
 
@@ -1175,6 +1179,7 @@ def build_state(selected=None, full=True):
         # VidAngel has no filters for it: not scanned, and the film's page says so.
         row["unavailable"] = bool(worklist.unavailable(item)
                                   and row.get("state") in worklist.PASS1_READY)
+        row["refused"] = item.get("refused") if row["unavailable"] else None
         # A SCAN THAT FAILED BEFORE A MAP EXISTED keeps its failure on the work-list item
         # (worklist.state_of). Drawn as `unscanned` it read as queued — and counted as waiting, so
         # the header said "Starting the next film." over a film that would never start (2026-10-06).

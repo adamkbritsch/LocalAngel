@@ -442,7 +442,8 @@ def episode(title, year, season, number, root):
         return None
     return dict(got, work=whole, work_id=work["id"], match_score=score, match_reason=reason,
                 show=whole.get("title"), season=season, episode=number, episode_id=ep.get("id"),
-                episode_title=ep.get("title"), episode_runtime=ep.get("runtime"))
+                episode_title=ep.get("title"), episode_runtime=ep.get("runtime"),
+                usual_runtime=vidangel.usual_runtime(whole, season))
 
 
 def lists(root, work_id, episode_id=None):

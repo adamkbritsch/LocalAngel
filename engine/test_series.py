@@ -96,6 +96,34 @@ class ParsePathTests(unittest.TestCase):
         self.assertEqual(p["season"], 1)
 
 
+class SeveralEpisodesTests(unittest.TestCase):
+    """Names off Adam's NAS. The second episode of such a file has a list of its own."""
+
+    def several(self, name):
+        got = series.parse_path("/Media/TV-Shows/X (2004)/Season 1/" + name)
+        return got["ep"], got["several"]
+
+    def test_a_file_that_holds_the_next_episode_too(self):
+        for name, ep in (("Mad Men (2007) - S05E01-E02 - A Little Kiss (1080p BluRay x265 Silence).mkv", "S05E01"),
+                         ("The.Last.Man.On.Earth.S01E01E02.Alive.in.Tucson.1080p.AMZN.WEB-DL.mkv", "S01E01"),
+                         ("The Fairly OddParents - S07E18-19 - Double Oh Schnozmo + Planet Poof - [WEBDL-480p x264].mkv", "S07E18"),
+                         ("Star Trek TNG S01E01E02 Encounter at Farpoint  (1080p x265 10bit Joy).mkv", "S01E01"),
+                         ("Show S01E01E02E03.mkv", "S01E01"), ("Show 1x01-02.mkv", "S01E01"), ("Show S01E01 & E02.mkv", "S01E01")):
+            self.assertEqual(self.several(name), (ep, True), name)
+
+    def test_which_episodes_a_file_holds(self):
+        for name, held in (("Lost (2004) - S06E17-E18 - The End.mkv", ["S06E17", "S06E18"]), ("Show S01E01E02E03.mkv", ["S01E01", "S01E02", "S01E03"]),
+                           ("Show S01E01-E03.mkv", ["S01E01", "S01E02", "S01E03"]), ("Show S01E04.mkv", ["S01E04"]), ("notes.mkv", []), (None, [])):
+            self.assertEqual(series.held_in(name), held, name)
+
+    def test_a_number_that_is_no_episode(self):
+        for name in ("Brooklyn Nine-Nine (2013) - S05E09 - 99 (1080p BluRay x265 Silence).mkv", "S05E09 99.mkv",
+                     "Danny Phantom - S01E14 - 13 - Upscale-2160p.mkv", "Loki.S02E03.1893.UHD.BluRay.2160p.mkv",
+                     "Futurama.S07E14.2-D.Blacktop.1080p.Blu-ray.mkv", "Psych (2006) - S01E05 - 9 Lives.mkv",
+                     "Show S01E05-10bit.mkv", "Show S01E01-720p.mkv", "Show S01E01_x264.mkv", "Show - S01E02.mkv"):
+            self.assertFalse(self.several(name)[1], name)
+
+
 class TvRootsTests(unittest.TestCase):
     def test_defaults_when_unconfigured(self):
         # Expurgate's repo ships no addresses; the defaults are the three NAS TV volumes.

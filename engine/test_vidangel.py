@@ -861,5 +861,19 @@ class GestureTests(unittest.TestCase):
         self.assertNotIn(vidangel.CONTENT_LABEL, vidangel.ROOT_MAP)
 
 
+class UsualRuntimeTests(unittest.TestCase):
+    def test_the_middle_episode_of_the_season(self):
+        d = {"seasons": [{"number": 1, "episodes": [{"runtime": 5460}, {"runtime": 2760}, {"runtime": None}, {"runtime": 2700}]},
+                         {"number": 2, "episodes": []}]}
+        self.assertEqual(vidangel.usual_runtime(d, 1), 2760)
+        for detail, season in ((d, 2), (d, 3), (d, None), (None, 1), ({"seasons": [{}]}, 1)):
+            self.assertIsNone(vidangel.usual_runtime(detail, season))
+
+    def test_an_episode_vidangel_lists_as_a_double_one(self):
+        self.assertTrue(vidangel.is_double(5460, 2760))
+        for runtime, usual in ((2940, 2880), (3600, 2760), (5460, None), (None, 2760), (None, None), (5460, 0)):
+            self.assertFalse(vidangel.is_double(runtime, usual), (runtime, usual))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -228,6 +228,13 @@ def runtime_warning(local_runtime, vidangel_runtime):
             % (pct, side, lr / 60.0, vr / 60.0))
 
 
+# A FILE WITH TWO EPISODES IN IT GOT THE FIRST ONE'S FILTERS, and the second would have been shipped
+# with nothing taken out: every word of the first finds its place, so the version check is content
+# (found 2026-12-28; 175 files of Adam's, Mad Men and Lost among them). VidAngel has a list an episode.
+SEVERAL_EPISODES = ("this file holds more than one episode and VidAngel's filters are for the first one "
+                    "only, so the rest would go through unfiltered")
+
+
 # ---- the join ----------------------------------------------------------------------------------------
 def fetch_timeline(source, local_runtime, fetch=None, cache_dir=None, refresh=False,
                    fetch_episode=None):
@@ -270,6 +277,10 @@ def fetch_timeline(source, local_runtime, fetch=None, cache_dir=None, refresh=Fa
         return None, info
     if not isinstance(timeline, dict):
         info["reason"] = why or "no timeline"
+        return None, info
+    if tv and tv.get("several") and not vidangel.is_double(
+            timeline.get("episode_runtime"), timeline.get("usual_runtime")):
+        info["reason"] = info["refused"] = SEVERAL_EPISODES
         return None, info
     return timeline, info
 
