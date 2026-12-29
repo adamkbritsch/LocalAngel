@@ -169,7 +169,7 @@ class ThePlainList(unittest.TestCase):
         for said, want in (("[Badass] car.", "Bodacious car."), ("He's a [badass].", "He's a big cheese."),
                            ("Don't [bullshit] me.", "Don't bamboozle me."),
                            ("I have to [shit].", "I have to go potty."),
-                           ("I almost [shit] my pants.", "I almost split my pants."),
+                           ("I almost [shit] my pants.", "I almost ripped my pants."),
                            ("He [pissed] his pants.", "He soaked his pants."),
                            ("Don't [piss] on my leg.", "Don't tinkle on my leg."),
                            ("She sucks [dick].", "She sucks lollipops."),
@@ -302,6 +302,67 @@ class BothLists(unittest.TestCase):
 
     def test_shouted_is_still_shouted(self):
         self.assertEqual(slot("SHUT THE [FUCK] UP!"), "SHUT THE HECK UP!")
+
+
+class NoneSoundsLikeTheRealOne(unittest.TestCase):
+    """Decided on 2026-12-29: a clean word is no rhyme of the one it stands for, not one sound away from it, and a compound does
+    not keep its first half before a second that sounds alike."""
+
+    # What `too_close` takes for close and may stay, with why.
+    USUAL = "the mild word everybody says for it"
+    HALF = "the half they share is a clean word, and the other half is another one"
+    ENDING = "only an ending without stress is the same"
+    MAY = {"fudge": USUAL, "fudges": USUAL, "fudged": USUAL, "fudging": USUAL, "fudgin'": USUAL, "fudge's": USUAL, "for fudge's sake": USUAL,
+           "Jiminy Fudging Cricket": USUAL, "freaking": USUAL, "freakin'": USUAL, "freaking A": USUAL, "no freaking kidding": USUAL, "heck": USUAL,
+           "hecks": USUAL, "shoot": USUAL, "gosh": USUAL, "darnedest": USUAL, "darnin'": USUAL, "peed": USUAL, "pees": USUAL, "peein'": USUAL,
+           "peeing": USUAL, "jerk": "the clean half of it alone", "jerks": "the clean half of it alone",
+           "chicken": "the clean half of it alone", "fatso": HALF, "funny-face": HALF, "chicken noodle": HALF, "half-baked": HALF, "boatload": HALF,
+           "smarty-pants": HALF, "smarty-pantses": HALF, "smart aleck": HALF, "tightwad": HALF, "wise guy": HALF, "hard case": HALF,
+           "hard cases": HALF, "mind game": HALF, "pancake houses": HALF, "roadhouses": HALF, "date for three": HALF,
+           "cabooses": ENDING, "softies": ENDING, "wild parties": ENDING, "snazziest": ENDING, "loveliest": ENDING, "level best": ENDING,
+           "dagnabbedest": ENDING, "pickles off": "an s against a k and an l", "pickling off": "an s against a k and an l"}
+
+    @staticmethod
+    def answers(v):
+        """Every word an entry can answer, asked between many neighbours."""
+        if not callable(v):
+            return {v} if isinstance(v, str) else set(v or ())
+        out = set()
+        for before in ("", "I am ", "to ", "his ", "that ", "a ", "so ", "got ", "He ", "mother ", "like a ", "eating a ", "don't ", "oh, "):
+            for after in ("", " it.", " you", " off", " up", " around", " on it", "!", " his pants", " him", " himself", " out", " about it"):
+                got = v(before, after)
+                out |= {got} if isinstance(got, str) else set(got or ())
+        return out
+
+    def test_no_pair_of_any_list(self):
+        used = set()
+        for name, t in (("silly", sillyword.SILLY), ("plain", plainword.TABLE), ("plain at G", plainword.MILD)):
+            for src in (t.words, dict((was, some) for _p, was, some in t.phrases), sillyword.PLAIN):
+                for was, some in src.items():
+                    for new in self.answers(some):
+                        new = t.mild(new, "", "") or new
+                        if sillyword.too_close(was, new):
+                            self.assertIn(new, self.MAY, (name, was, new))
+                            used.add(new)
+        self.assertEqual(set(self.MAY) - used, set(), "allowed for nothing")
+
+    def test_what_it_tells_apart(self):
+        for was, new in (("fucker", "clucker"), ("motherfucker", "mother-plucker"), ("bitch", "witch"), ("damn", "ding-dang"), ("prick", "prickly"),
+                         ("crap", "crab"), ("cocksucker", "corn-shucker"), ("twat", "twit"), ("shit", "split"), ("putz", "klutz")):
+            self.assertTrue(sillyword.too_close(was, new), (was, new))
+        for was, new in (("motherfucker", "marshmallow"), ("bitch", "biscuit"), ("ass", "caboose"), ("damn", "dagnab"), ("shit", "shrimp"),
+                         ("hell", "hiccup"), ("crap", "crumbs"), ("bastard", "buzzard"), ("son of a bitch", "son of a biscuit"), ("", ""), ("a", "a")):
+            self.assertFalse(sillyword.too_close(was, new), (was, new))
+
+    def test_the_words_that_came_instead(self):
+        for text, silly, plain in (
+                ("What a [motherfucker].", {"marshmallow", "muffinhead", "mothball", "meatloaf"}, {"creep", "punk", "rat"}),
+                ("What a [bitch].", {"biscuit"}, {"snake", "brat"}), ("What a [cocksucker].", {"clodhopper"}, {"creep"})):
+            for table, words in ((sillyword.SILLY, silly), (plainword.TABLE, plain)):
+                self.assertIn(slot(text, table)[7:-1], words, text)
+        for text, want in (("I [shit] my pants.", "I ripped my pants."), ("Don't [shit] your pants.", "Don't rip your pants."),
+                           ("He'll [shit] his pants.", "He'll rip his pants."), ("Go to [hell].", "Go to Hackensack.")):
+            self.assertEqual(slot(text, sillyword.SILLY), want)
 
 
 if __name__ == "__main__":

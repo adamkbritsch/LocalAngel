@@ -249,11 +249,11 @@ def _bitch(before, after):
         return ("gripe",)
     if _is(r"\b(?:eating|giving|give|gives|gave) (?:a|some) $", before):
         return ("girl",)
-    return ("witch",)
+    return ("snake", "brat")
 
 
 def _bitches(before, after):
-    return ("guns",) if _is(r"\bsons of $", before) else ("witches",)
+    return ("guns",) if _is(r"\bsons of $", before) else ("snakes", "brats")
 
 
 def _ass(before, after):
@@ -366,20 +366,21 @@ PHRASES = {
     "taking a piss": ("taking a leak",),
     "took a piss": ("took a leak",),
 }
+_MF, _MFS = ("creep", "punk", "rat"), ("creeps", "punks", "rats")
 WORDS = {
     "fuck": _fuck, "fucks": _fucks, "fuck's": ("heck's",), "fucked": _fucked,
     "fucking": _fucking,
     "fuckin": lambda b, a: tuple(w.replace("ing", "in'") for w in _fucking(b, a)),
-    "fucker": lambda b, a: ("hubbard",) if _is(r"\bmother $", b) else ("sucker",), "fuckers": ("suckers",),
+    "fucker": lambda b, a: ("hubbard",) if _is(r"\bmother $", b) else ("creep", "rat"), "fuckers": ("creeps", "rats"),
     "fuckhead": ("knucklehead",), "fuckheads": ("knuckleheads",), "fuckface": ("fathead",),
     "fuckwit": ("nitwit",), "fuckup": ("foul-up",), "fuckups": ("foul-ups",),
     "clusterfuck": ("train wreck",), "mindfuck": ("mind game",),
-    "motherfucker": ("sucker",), "motherfuckers": ("suckers",), "motherfucker's": ("sucker's",),
-    "mofo": ("sucker",), "mofos": ("suckers",),
+    "motherfucker": _MF, "motherfuckers": _MFS, "motherfucker's": ("creep's", "punk's", "rat's"),
+    "mofo": _MF, "mofos": _MFS,
     "motherfucking": ("freaking",), "motherfuckin": ("freakin'",), "motherfuck": ("forget",),
-    "motherfucka": ("sucker",), "motherfuckas": ("suckers",), "mothafucka": ("sucker",),
-    "mothafuckas": ("suckers",), "muthafucka": ("sucker",), "muthafuckas": ("suckers",),
-    "mothafucker": ("sucker",), "mothafuckers": ("suckers",),
+    "motherfucka": _MF, "motherfuckas": _MFS, "mothafucka": _MF,
+    "mothafuckas": _MFS, "muthafucka": _MF, "muthafuckas": _MFS,
+    "mothafucker": _MF, "mothafuckers": _MFS,
     "shit": _shit, "shits": ("hoots",), "shit's": ("stuff's",), "shitty": ("lousy",),
     "shitting": _shitting,
     "shittin": lambda b, a: tuple(w.replace("ing", "in'") for w in _shitting(b, a)),
@@ -395,7 +396,7 @@ WORDS = {
     "goddamnit": ("darn it",), "goddammit": ("darn it",), "goddamit": ("darn it",),
     "god": _god, "god's": ("goodness'",), "gods": ("heavens",),
     "jesus": sillyword._christ(("jeez",)), "christ": ("cripes",), "christ's": ("Pete's",),
-    "damn": ("darn",), "damned": ("darned",), "damning": ("damaging",),
+    "damn": ("darn",), "damned": ("darned",), "damning": ("harmful",),
     "damnedest": ("darnedest",), "damndest": ("darnedest",),
     "damnin": ("darnin'",),
     "dammit": ("darn it",), "damnit": ("darn it",),
@@ -431,7 +432,7 @@ WORDS = {
     "cocksuckers": ("creeps",), "cocksucking": ("crooked",), "cocksuckin": ("crooked",),
     "tits": sillyword._tits(("shoulders",)), "titties": ("shoulders",), "titty": ("dance",),
     "blowjob": ("kiss",), "blowjobs": ("kisses",), "handjob": ("kiss",), "handjobs": ("kisses",),
-    "twat": ("twit",), "twats": ("twits",), "wanker": ("twerp",), "wankers": ("twerps",),
+    "twat": ("goofball",), "twats": ("goofballs",), "wanker": ("twerp",), "wankers": ("twerps",),
     "wanking": ("slacking",), "wankin": ("slackin'",), "wanked": ("slacked",),
     "pussy": sillyword._pussy(("wimp",)), "pussies": ("wimps",), "cunt": ("creep",),
     "cunts": ("creeps",),
@@ -445,7 +446,7 @@ WORDS = {
 _TICK = {"piss": "tick", "pissed": "ticked", "pisses": "ticks", "pissing": "ticking"}
 TABLE = sillyword.Table(PHRASES, WORDS, "%s", _TICK, (
     ("fucking", "freaking"), ("fuck", "freak"), ("goddamn", "darn"), ("goddam", "darn"),
-    ("bitch", "witch"), ("asshole", "jerk"), ("whore", "floozy"), ("shit", "crud")))
+    ("bitch", "snake"), ("asshole", "jerk"), ("whore", "floozy"), ("shit", "crud")))
 
 # The same list for G: {what it says at PG: what it says there}.
 MILDER = {
@@ -456,7 +457,7 @@ MILDER = {
     "freaking": _doggone, "freakin'": _doggone, "no freaking kidding": "no doggone kidding", "freaking a": "you bet",
     "gosh": "goodness", "golly": "gum", "jeez": "goodness", "jeez louise": "good grief", "cripes": "goodness",
     "jerk": "clown", "jerks": "clowns", "sucker": "rascal", "suckers": "rascals", "sucker's": "rascal's",
-    "punk": "rascal", "punks": "rascals", "creep": "snake", "creeps": "snakes", "idiot": "oaf", "idiots": "oafs",
+    "punk": "rascal", "punks": "rascals", "punk's": "rascal's", "creep's": "snake's", "brat": "grouch", "brats": "grouches", "creep": "snake", "creeps": "snakes", "idiot": "oaf", "idiots": "oafs",
     "dimwit": "numbskull", "dimwits": "numbskulls", "knucklehead": "blockhead", "knuckleheads": "blockheads",
     "fathead": "blockhead", "dummy": "goof", "dummies": "goofs", "twit": "ninny", "twits": "ninnies",
     "twerp": "pipsqueak", "twerps": "pipsqueaks", "chump": "sap", "chumps": "saps", "wimp": "chicken",
@@ -476,4 +477,4 @@ MILD = sillyword.Table(PHRASES, dict(
     WORDS, bastard=lambda b, a: ("scoundrel",) if _bastard(b, a) == ("jerk",) else _bastard(b, a),
     bastards=("scoundrels",)), "%s", _TICK, (
     ("fucking", "flipping"), ("fuck", "goof"), ("goddamn", "doggone"), ("goddam", "doggone"),
-    ("bitch", "witch"), ("asshole", "clown"), ("whore", "troublemaker"), ("shit", "crud")), MILDER)
+    ("bitch", "snake"), ("asshole", "clown"), ("whore", "troublemaker"), ("shit", "crud")), MILDER)

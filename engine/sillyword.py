@@ -16,6 +16,9 @@ THE RULES OF THE LIST
     an edition mutes it, it is "the Lord", at every level (`in_earnest`).
   - A SLUR IS NOT A JOKE: it becomes a plain word, or goes where it only colours a noun.
   - A line about a sex act never gets one: lineword words that first (its `_EXPLICIT`).
+  - NEVER A WORD THAT SOUNDS LIKE THE ONE IT STANDS FOR (decided 2026-12-29, for every list): no rhyme, not one sound away, and
+    a compound does not keep its first half before a second that sounds alike. `too_close` asks it, and a test asks it of
+    every pair of every list. "Fudge" stays: it is the usual one.
   - Phrases before words, longest first.
   - Only the muted word changes, and "a" or "an" before it still fits: with the picture showing
     the rest of the line is the film's own sound (muteword.py).
@@ -24,6 +27,7 @@ THE RULES OF THE LIST
 
 `put` and `slots` are PURE. They are handed the line with each muted word between OPEN and CLOSE,
 and touch nothing else: a word this edition keeps (a reverent "God") is never replaced."""
+import difflib
 import re
 import zlib
 
@@ -56,7 +60,7 @@ PHRASES = {
     "give a shit": ("give a shrimp",),
     "give a damn": ("give a doughnut",),
     "give a god damn": ("give a googly doughnut",),
-    "go to hell": ("go to Helsinki",),
+    "go to hell": ("go to Hackensack",),
     "hell of a": ("humdinger of a",),
     "as hell": ("as pickles",),
     "hell no": ("noodles, no",),
@@ -143,12 +147,16 @@ _TO_DO = re.compile(r"(?:\b(?:to|gonna|gotta|wanna|will|would|could|might|can't|
 _ENDS = re.compile(r"\s*(?:$|[.!?,;:\u2026\u2014\"\u201d])")
 
 
+_NOT_PAST = re.compile(r"(?:^|\b(?:do|does|did|don['\u2019]?t|doesn['\u2019]?t|didn['\u2019]?t|not|never|let's|please) )$", re.I)
+
+
 def _shit(before, after):
     """The noun is funny as it is; what somebody does needs a word for doing it."""
+    base = _TO_DO.search(before) or _NOT_PAST.search(before)
     if re.match(_BODY + r" (?:\w+ )?(?:pants|trousers|shorts|britches|drawers)\b", after, re.I):
-        return ("split",)
+        return ("rip",) if base else ("ripped",)
     if re.match(_SELF, after, re.I):
-        return ("soak",) if _TO_DO.search(before) else ("soaked",)
+        return ("soak",) if base else ("soaked",)
     if _TO_DO.search(before) and _ENDS.match(after):
         return ("go potty",)
     return ("shrimp", "sherbet")
@@ -167,7 +175,7 @@ def _pissed(before, after):
     if re.match(r"\s+(?:on|in|all over)\b", after, re.I) \
             and not re.search(r"(?:\b(?:is|are|was|were|am|be|so|get|got)|['\u2019](?:s|re|m)) $", before, re.I):
         return ("tinkled",)
-    return ("prickly",)
+    return ("peppery",)
 
 
 def _tits(those):
@@ -205,31 +213,27 @@ def _pussy(insult):
     return choose
 
 
+_MF = ("marshmallow", "muffinhead", "mothball", "meatloaf")
+_MFS = ("marshmallows", "muffinheads", "mothballs", "meatloaves")
 WORDS = {
     "fuck": ("fudge",), "fucks": ("fudges",), "fuck's": ("fudge's",), "fucked": ("fudged",),
     "fucking": ("fudging", "flapping", "frizzling", "flipping"),
     "fuckin": ("fudgin'", "flappin'", "frizzlin'", "flippin'"),
     "fucker": ("flapjack",), "fuckers": ("flapjacks",),
-    "fuckhead": ("fiddlehead",), "fuckheads": ("fiddleheads",), "fuckup": ("fudge-up",),
-    "clusterfuck": ("cluster-fudge",),
-    "motherfucker": ("mother-clucker", "mother-plucker"), "mofo": ("mother-clucker",),
-    "mofos": ("mother-cluckers",),
-    "motherfuckers": ("mother-cluckers", "mother-pluckers"),
-    "motherfucker's": ("mother-clucker's",),
-    "motherfucking": ("mother-clucking",), "motherfuckin": ("mother-cluckin'",),
-    "motherfuck": ("mother-cluck",), "motherfucka": ("mother-clucka",),
-    "motherfuckas": ("mother-cluckas",), "mothafucka": ("mother-clucka",),
-    "mothafuckas": ("mother-cluckas",), "muthafucka": ("mother-clucka",),
-    "muthafuckas": ("mother-cluckas",), "mothafucker": ("mother-clucker",),
-    "mothafuckers": ("mother-cluckers",), "fuckface": ("fudge-face",), "fuckwit": ("flapdoodle",),
-    "mindfuck": ("mind-fudge",), "fuckups": ("fudge-ups",),
+    "fuckhead": ("fiddlehead",), "fuckheads": ("fiddleheads",), "fuckup": ("flop",),
+    "clusterfuck": ("hullabaloo",),
+    "motherfucker": _MF, "motherfuckers": _MFS, "motherfucker's": tuple(w + "'s" for w in _MF), "mofo": _MF, "mofos": _MFS,
+    "motherfucking": ("moth-eaten", "marshmallowy", "mushy"), "motherfuckin": ("moth-eaten", "marshmallowy", "mushy"),
+    "motherfuck": ("mothball",), "motherfucka": _MF, "motherfuckas": _MFS, "mothafucka": _MF, "mothafuckas": _MFS,
+    "muthafucka": _MF, "muthafuckas": _MFS, "mothafucker": _MF, "mothafuckers": _MFS,
+    "fuckface": ("funny-face",), "fuckwit": ("flapdoodle",), "mindfuck": ("mind-boggler",), "fuckups": ("flops",),
     "shit": _shit, "shits": ("shrimps",), "shit's": ("shrimp's",), "shitty": ("shrimpy",),
     "shitting": ("shrimping",), "shittin": ("shrimpin'",), "shithead": ("shrimphead",),
-    "shitless": ("silly",), "dipshit": ("dip-shrimp",), "shat": ("shrimped",),
+    "shitless": ("silly",), "dipshit": ("doodlebug",), "shat": ("shrimped",),
     "bullshit": _bullshit(("bullfrogs",), ("bamboozle",)), "horseshit": ("horsefeathers",),
     "bullshitting": ("bamboozling",), "bullshittin": ("bamboozlin'",),
-    "bullshitter": ("bamboozler",), "dipshits": ("dip-shrimps",), "shitheads": ("shrimpheads",),
-    "chickenshit": ("chicken-shrimp",), "batshit": _batshit, "apeshit": ("bananas",),
+    "bullshitter": ("bamboozler",), "dipshits": ("doodlebugs",), "shitheads": ("shrimpheads",),
+    "chickenshit": ("chicken noodle",), "batshit": _batshit, "apeshit": ("bananas",),
     "shithole": ("shrimp shack",), "shitholes": ("shrimp shacks",), "shitload": ("boatload",),
     "shitface": ("shrimp-face",), "shitfaced": ("sozzled",), "shite": ("shrimp",),
     "goddamn": ("googly",), "goddamned": ("googly",),
@@ -237,10 +241,10 @@ WORDS = {
     "goddam": ("googly",),
     "god": _god(("golly",)), "god's": ("golly's",), "gods": ("great goslings",),
     "jesus": _christ(("jinkies", "jeepers", "jiminy", "jellybeans")), "christ": ("crikey",),    # a list, decided 2026-12-29
-    "damn": ("ding-dang",), "damned": ("ding-danged",), "damning": ("ding-danging",),
-    "damnedest": ("ding-dangedest",), "damndest": ("ding-dangedest",),
-    "damnin": ("ding-dangin'",), "dammit": ("dagnab it",), "damnit": ("dagnab it",),
-    "damns": ("ding-dangs",), "hell": ("hiccup",), "hells": ("hiccups",), "hellhole": ("henhouse",),
+    "damn": ("dagnab",), "damned": ("dagnabbed",), "damning": ("dagnabbing",),
+    "damnedest": ("dagnabbedest",), "damndest": ("dagnabbedest",),
+    "damnin": ("dagnabbin'",), "dammit": ("dagnab it",), "damnit": ("dagnab it",),
+    "damns": ("dagnabs",), "hell": ("hiccup",), "hells": ("hiccups",), "hellhole": ("henhouse",),
     "hellholes": ("henhouses",),
     "bitch": ("biscuit",), "bitches": ("biscuits",), "bitch's": ("biscuit's",),
     "bitching": ("bickering",), "bitchin": ("bickerin'",), "bitchy": ("bickery",),
@@ -260,8 +264,8 @@ WORDS = {
     "tightasses": ("pickles",), "asskicker": ("rump-thumper",), "asskickers": ("rump-thumpers",),
     "asskicking": ("rump-thumping",), "asskickin": ("rump-thumpin'",), "assface": ("pancake-face",),
     "fine-ass": ("fancy-pants",), "smart-ass": ("smarty-pants",), "smartass": ("smarty-pants",),
-    "crap": ("crabcakes",), "crappy": ("crabby",), "crapped": ("crumpled",), "crapping": ("crumpling",),
-    "crappin": ("crumplin'",), "crapper": ("crab shack",),
+    "crap": ("crumbs",), "crappy": ("crumbly",), "crapped": ("crumpled",), "crapping": ("crumpling",),
+    "crappin": ("crumplin'",), "crapper": ("broom closet",),
     "piss": _piss, "pissed": _pissed, "pissing": ("tinkling",),
     "pissin": ("tinklin'",), "pisses": ("tinkles",), "pissant": ("pipsqueak",),
     "pissants": ("pipsqueaks",), "pisser": ("pickle",), "pissy": ("peppery",),
@@ -272,8 +276,8 @@ WORDS = {
     "dickhead": ("doorknob",), "dickheads": ("doorknobs",), "dickless": ("doughless",), "dickwad": ("doorknob",),
     "dickwads": ("doorknobs",), "dickish": ("doofusy",), "cock": _dick(("rooster",), ("thumb",), ("lollipops",), ("silly",)),
     "cocks": _dick(("roosters",), ("thumbs",), ("lollipops",), ("silly",)),
-    "cocksucker": ("corn-shucker",), "cocksuckers": ("corn-shuckers",),
-    "cocksucking": ("corn-shucking",), "cocksuckin": ("corn-shuckin'",),
+    "cocksucker": ("clodhopper",), "cocksuckers": ("clodhoppers",),
+    "cocksucking": ("cantankerous",), "cocksuckin": ("cantankerous",),
     "tits": _tits(("turnips",)), "titties": ("turnips",), "titty": ("turnip",),
     "blowjob": ("kiss",), "blowjobs": ("kisses",), "handjob": ("kiss",),
     "handjobs": ("kisses",), "twat": ("twit",), "twats": ("twits",),
@@ -389,7 +393,7 @@ OTHERS = {
     "molester": ("attacker",), "pedophile": ("bad man",), "pedophiles": ("bad men",),
     "jerkoff": ("jerk",), "jerkoffs": ("jerks",), "jackoff": ("jerk",), "jackoffs": ("jerks",), "douche": ("drip",),
     "douchebag": ("drip",), "douchebags": ("drips",), "scumbag": ("scoundrel",),
-    "scumbags": ("scoundrels",), "schmuck": ("chump",), "schmucks": ("chumps",), "putz": ("klutz",),
+    "scumbags": ("scoundrels",), "schmuck": ("chump",), "schmucks": ("chumps",), "putz": ("goof",),
     "fart": lambda b, a: ("geezer",) if re.search(r"\bold $", b, re.I) else ("toot",),
     "farts": lambda b, a: ("geezers",) if re.search(r"\bold $", b, re.I) else ("toots",),
     "farted": ("tooted",), "farting": ("tooting",), "turd": ("stinker",), "turds": ("stinkers",),
@@ -592,6 +596,51 @@ SILLY = Table(PHRASES, WORDS, "%s-pants", _PISSED, (
 def bare(text):
     """PURE. A line without any of this module's marks."""
     return re.sub("[%s%s%s%s]" % (OPEN, CLOSE, BEGIN, END), "", text)
+
+
+_SOUNDS = (("tch", "C"), ("ch", "C"), ("sh", "S"), ("ck", "k"), ("dge", "J"), ("ph", "f"), ("wh", "w"), ("qu", "kw"), ("igh", "I"), ("ee", "i"), ("ea", "i"),
+           ("oo", "U"), ("ou", "V"), ("ow", "V"), ("x", "ks"), ("c", "k"), ("ing", "in"), ("ng", "N"), ("mn", "m"), ("ed", "d"))
+_VOWELS = "aeiouyUIV"
+_WEAK_END = ("in", "er", "ers", "y", "d", "s", "an", "on", "is", "ys", "iis", "ier", "iest", "aly")
+
+
+def _sound(word):
+    """PURE. About how a word sounds: a letter a sound, no letter twice."""
+    word = re.sub(r"[^a-z]", "", word.lower())
+    for a, b in _SOUNDS:
+        word = word.replace(a, b)
+    return re.sub(r"e$", "", re.sub(r"([a-zA-Z])\1", r"\1", word))
+
+
+def _rhyme(sound):
+    """PURE. From the vowel of its last strong syllable on."""
+    at = [i for i, c in enumerate(sound) if c in _VOWELS]
+    weak = len(at) > 1 and (len(sound) - at[-1] < 3 or re.search(r"(?:in|er|ers|y|d|s)$", sound))
+    return sound[at[-2 if weak else -1]:] if at else sound
+
+
+def _one_off(a, b):
+    """PURE. Are two sounds the same but for one sound?"""
+    if len(a) > len(b):
+        a, b = b, a
+    i = next((i for i in range(len(a)) if a[i] != b[i]), len(a))
+    return a[i:] == b[i + 1:] or len(a) == len(b) and a[i + 1:] == b[i + 1:]
+
+
+def too_close(was, new):
+    """PURE. Does a clean word sound like the word it stands for: a rhyme, one sound away, much the same all through, or one
+    that begins with it ("prickly")? By the spelling, so roughly. What both have (a phrase's other words) is not asked."""
+    for a in was.lower().split():
+        for b in new.lower().split():
+            x, y = _sound(a), _sound(b)
+            if a == b or len(x) < 3 or len(y) < 3:
+                continue
+            end = _rhyme(x)
+            if len(end) > 1 and end not in _WEAK_END and y.endswith(end) or y.startswith(x) \
+                    or difflib.SequenceMatcher(None, x, y).ratio() >= 0.72 \
+                    or any(_one_off(x, _sound(part)) for part in b.split("-") if len(_sound(part)) > 2):
+                return True
+    return False
 
 
 def seed(line):

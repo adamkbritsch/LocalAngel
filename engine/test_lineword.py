@@ -351,7 +351,7 @@ class TheWordBehindTheDash(unittest.TestCase):
                 ("What the %s going on out here?" % D, ["fuck's"],
                  "What the heck's going on out here?"),
                 ("This %s trying to kill me." % D, ["motherfucker's"],
-                 "This sucker's trying to kill me."),
+                 "This punk's trying to kill me."),
                 ("Hold it right there, %s it." % D, ["goddamn"], "Hold it right there, darn it."),
                 ("Who gives a %s?" % D, ["fuck"], "Who gives a hoot?"),
                 ("Don't %s \"Jimmie\" me." % D, ["fucking"], "Don't freaking \"Jimmie\" me."),
@@ -407,7 +407,7 @@ class SillyAtG(unittest.TestCase):
                 ("Oh, my %s!" % D, ["God"], "Oh, my goose!"),
                 ("SHUT THE %s UP!" % D, ["FUCK"], "SHUT THE FUDGE UP!"),
                 ("You %s me off." % D, ["pissed"], "You pickled me off."),
-                ("Go to %s, you %s." % (D, D), ["hell", "bastard"], "Go to Helsinki, you buzzard.")):
+                ("Go to %s, you %s." % (D, D), ["hell", "bastard"], "Go to Hackensack, you buzzard.")):
             self.assertEqual(texts([told(0, said, *muted)], FIGHT, "G"), [want], said)
 
     def test_what_reading_both_films_found(self):
@@ -436,7 +436,7 @@ class SillyAtG(unittest.TestCase):
             self.assertEqual(texts([told(0, "Get the %s out of here." % D, "fuck")],
                                    FIGHT, tier), ["Get the heck out of here."])
             self.assertEqual(texts([told(0, "%s who thought so" % D, "Motherfuckers")],
-                                   FIGHT, tier), ["Suckers who thought so"])
+                                   FIGHT, tier), ["Punks who thought so"])
         rows = [told(0, "I said %s!" % D, "goddamn"), told(2, "%s." % D, "Goddamn"),
                 told(4, "%s." % D, "Goddamn")]
         self.assertEqual(texts(rows, FIGHT, "G"), ["I said googly!", "Googly.", "Googly."])
@@ -452,7 +452,8 @@ class SillyAtG(unittest.TestCase):
                 self.assertEqual(out, [lineword.sillyword.bare(lineword.slots(r, [], tier, silly))])
             return out
         for tier in TIERS:
-            for on, want in ((True, "What a biscuit!"), (False, "What a witch!")):
+            # G mutes "brat" as well, so its plain word is another one.
+            for on, want in ((True, "What a biscuit!"), (False, "What a grouch!" if tier == "G" else "What a brat!")):
                 self.assertEqual(said("What a %s!", "bitch", FIGHT, tier, on), [want], tier)
             self.assertEqual(said("What a %s!", "bitch", FIGHT, tier, None),
                              said("What a %s!", "bitch", FIGHT, tier, tier == "G"))
@@ -474,7 +475,7 @@ class SillyAtG(unittest.TestCase):
                 self.assertEqual(said(asked, SEX, tier, wording=nobody), said(asked, SEX, tier))
         self.assertNotEqual(said(asked, SEX, "G", wording="PG-13"), said(asked, SEX, "G"))
         for wording in TIERS:
-            for tier, want in (("G", "What a biscuit!"), ("PG", "What a witch!"), ("PG-13", "What a witch!")):
+            for tier, want in (("G", "What a biscuit!"), ("PG", "What a brat!"), ("PG-13", "What a brat!")):
                 r = told(0, "What a %s!" % D, "bitch")
                 self.assertEqual(said(r, FIGHT, tier, wording=wording), [want])
                 self.assertEqual(lineword.sillyword.bare(lineword.slots(r, [], tier, wording=wording)), want)
