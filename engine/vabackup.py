@@ -500,10 +500,13 @@ def _index(root):
     return _READ["index"]
 
 
-def rated(root, kind):
-    """Every title of a kind ("movie" or "show") the copy knows of: [{"title", "year", "rating"}]."""
-    return [{k: e.get(k) for k in ("title", "year", "rating")} for e in _index(root)["shows" if kind == "show" else "films"].values()
-            if isinstance(e.get("title"), str)]
+def known(root, kind):
+    """Every title of a kind ("movie" or "show") the copy knows of: [{"title", "year", "rating", "slug", "filters"}],
+    "filters" where there is a list of it here or VidAngel counts any."""
+    def marked(e):
+        return bool(e.get("lists") or e.get("tag_count") or any((p or {}).get("lists") for p in (e.get("episodes") or {}).values()))
+    return [dict({k: e.get(k) for k in ("title", "year", "rating", "slug")}, filters=marked(e))
+            for e in _index(root)["shows" if kind == "show" else "films"].values() if isinstance(e.get("title"), str)]
 
 
 def _list(store, tag_set_id, runtime=None):

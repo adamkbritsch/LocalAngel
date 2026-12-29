@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """engine/test_catalog.py — VidAngel's catalogue beside what is on the NAS. Nothing here asks
 VidAngel or the NAS: `catalog._get` and the listings are stood in for."""
+import json
 import os
 import shutil
 import tempfile
@@ -627,10 +628,53 @@ class FolderTests(unittest.TestCase):
         self.assertIs(catalog._find({"title": "Les Mis\u00e9rables", "year": 2012}, [e])[0], e)
 
 
+class OwnedTests(unittest.TestCase):
+    """Your Library (catalog.owned): all of the NAS, each title under one of four ratings."""
+    KNOWN = {"movie": [{"title": "Drive", "year": 2011, "rating": "R", "slug": "drive-6bfce", "filters": True},
+                       {"title": "Aladdin", "year": 1992, "rating": None, "slug": "aladdin-1", "filters": False}],
+             "show": [{"title": "Psych", "year": 2006, "rating": "TV-PG", "slug": "psych-1", "filters": True}]}
+    PLEX = {"movie": [{"title": "Drive", "year": 2011, "rating": "PG", "thumb": "/library/metadata/5/thumb/6", "edition": "Filtered G (Theatrical)"},
+                      {"title": "Drive", "year": 2011, "rating": "PG", "thumb": None, "edition": "Filtered PG"},
+                      {"title": "Drive", "year": 2011, "rating": "PG", "thumb": None, "edition": "Filtered PG-13 debug reel"},
+                      {"title": "Aladdin", "year": 1992, "rating": "G", "thumb": "/library/metadata/7/thumb/8", "edition": None},
+                      {"title": "Up", "year": 2009, "rating": "PG", "thumb": "https://elsewhere.example/x.jpg", "edition": None}],
+            "show": []}
+
+    def owned(self, films, shows=(), queue=()):
+        lib = {"movies": [catalog.entry("/Media/Movies/" + n) for n in films], "shows": [catalog.entry("/Media/TV-Shows/" + n) for n in shows]}
+        return catalog.owned(lib, queue, self.KNOWN, self.PLEX, {"movie": {"drive-6bfce": "https://pictures.example/d.jpg"}, "show": {}})
+
+    def test_the_filter_list_s_rating_and_poster_go_first_and_plex_s_count_where_it_has_none(self):
+        aladdin, drive, up = self.owned(["Up (2009)", "Drive (2011)", "Aladdin (1992)"])
+        self.assertEqual([(w["title"], w["group"], w["poster"], w["slug"], w["filters"]) for w in (aladdin, drive, up)],
+                         [("Aladdin", "G", "/api/poster?of=7-8", "aladdin-1", False), ("Drive", "R", "https://pictures.example/d.jpg", "drive-6bfce", True),
+                          ("Up", "PG", None, None, False)])
+        self.assertEqual(drive["levels"], ["G", "PG"], "a debug reel is no edition")
+
+    def test_every_rating_has_its_tab_and_none_is_with_r(self):
+        for rating, tab in (("G", "G"), ("TV-G", "G"), ("TV-Y", "G"), ("PG", "PG"), ("TV-PG", "PG"), ("TV-Y7", "PG"), ("TV-Y7-FV", "PG"), ("PG-13", "PG-13"),
+                            ("TV-14", "PG-13"), ("R", "R"), ("TV-MA", "R"), ("NC-17", "R"), ("NR", "R"), ("de/12", "R"), (None, "R"), ("", "R")):
+            self.assertEqual(catalog.group_of(rating), tab, rating)
+        self.assertEqual([(w["title"], w["group"]) for w in self.owned(["Nobody Knows This"])], [("Nobody Knows This", "R")])
+
+    def test_nothing_on_the_nas_is_left_out_and_the_same_title_twice_is_there_twice(self):
+        got = self.owned(["Drive (2011)", "Loose.mkv", "The Zoo (2001)"], ["Psych (2006)", "Unheard Of"]) + \
+            catalog.owned({"movies": [catalog.entry(v + "/Movies/Drive (2011)") for v in ("/Media", "/MediaVolume2")], "shows": []}, (), self.KNOWN, self.PLEX)
+        self.assertEqual([w["title"] for w in got], ["Drive", "Loose", "Psych", "The Zoo", "Unheard Of", "Drive", "Drive"])
+        self.assertEqual(len({w["path"] for w in got[-2:]}), 2)
+
+    def test_what_is_in_the_queue_is_told_by_the_name_the_queue_has_for_it(self):
+        queue = {"/Media/Movies/Drive (2011)/new.mkv": "/Media/Movies/Drive (2011)/old.mkv", "/Media/TV-Shows/Psych (2006)/S01/Psych S01E01.mkv": "a",
+                 "/Media/TV-Shows/Psych (2006)/S01/Psych S01E02.mkv": "b", "/Media/Movies/Drive (2011) Extras/x.mkv": "c"}
+        drive, psych = self.owned(["Drive (2011)"], ["Psych (2006)"], queue)
+        self.assertEqual((drive["queued"], psych["queued"]), (["/Media/Movies/Drive (2011)/old.mkv"], ["a", "b"]))
+
+
 class PlexTests(unittest.TestCase):
-    """Plex's ratings, read once a day (catalog.read_plex)."""
-    LIBS = '<M><Directory key="2" type="movie"/><Directory key="4" type="show"/><Directory key="7" type="artist"/></M>'
-    FILMS = '<M><Video title="Aladdin" year="1992" contentRating="G"/><Video title="Holiday" year="2020"/><Video title="Heat" contentRating="R"/></M>'
+    """What Plex has, read once an hour (catalog.read_plex)."""
+    LIBS = ('<M><Directory key="2" type="movie" agent="tv.plex.agents.movie"/><Directory key="4" type="show"/><Directory key="7" type="artist"/>'
+            '<Directory key="9" type="movie" agent="tv.plex.agents.none"/></M>')
+    FILMS = '<M><Video title="Aladdin" year="1992" contentRating="G"/><Video title="Holiday" year="2020"/><Video title="Heat" contentRating="R" thumb="/library/metadata/7/thumb/9" editionTitle="Filtered PG"/></M>'
     SHOWS = '<M><Directory title="Psych" year="2006" contentRating="TV-PG"/></M>'
 
     def setUp(self):
@@ -646,17 +690,26 @@ class PlexTests(unittest.TestCase):
             raise urllib.error.URLError("no route to host")
         return ET.fromstring(got)
 
-    def test_every_film_and_show_with_a_rating_is_kept_for_a_day(self):
+    def test_every_film_and_show_is_kept_for_an_hour(self):
         self.assertEqual(catalog.plex_rated(self.path), {"at": 0, "movie": [], "show": []})
-        self.assertEqual(catalog.read_plex(self.path, now=1e9, ask=self.ask), 86400)
-        self.assertEqual(len(self.asked), 3, "music is no title")
+        self.assertEqual(catalog.read_plex(self.path, now=1e9, ask=self.ask), 3600)
+        self.assertEqual(len(self.asked), 3, "neither music nor home videos are titles")
         d = catalog.plex_rated(self.path)
-        self.assertEqual(d["movie"], [{"title": "Aladdin", "year": 1992, "rating": "G"}, {"title": "Heat", "year": None, "rating": "R"}])
-        self.assertEqual(d["show"], [{"title": "Psych", "year": 2006, "rating": "TV-PG"}])
-        self.assertEqual(catalog.read_plex(self.path, now=1e9 + 86000, ask=self.ask), 400)
-        self.assertEqual(len(self.asked), 3, "nobody is asked twice a day, however often the engine starts")
-        catalog.read_plex(self.path, now=1e9 + 86401, ask=self.ask)
+        none = {"thumb": None, "edition": None}
+        self.assertEqual(d["movie"], [dict(none, title="Aladdin", year=1992, rating="G"), dict(none, title="Holiday", year=2020, rating=None),
+                                      {"title": "Heat", "year": None, "rating": "R", "thumb": "/library/metadata/7/thumb/9", "edition": "Filtered PG"}])
+        self.assertEqual(d["show"], [dict(none, title="Psych", year=2006, rating="TV-PG")])
+        self.assertEqual(catalog.read_plex(self.path, now=1e9 + 3200, ask=self.ask), 400)
+        self.assertEqual(len(self.asked), 3, "nobody is asked twice an hour, however often the engine starts")
+        catalog.read_plex(self.path, now=1e9 + 3601, ask=self.ask)
         self.assertEqual(len(self.asked), 6)
+
+    def test_an_answer_in_the_form_of_before_counts_and_is_asked_for_again_at_once(self):
+        with open(self.path, "w") as f:
+            json.dump({"at": 1e9, "movie": [{"title": "Heat", "year": 1995, "rating": "R"}], "show": []}, f)
+        self.assertEqual(catalog.plex_rated(self.path)["movie"][0]["rating"], "R")
+        catalog.read_plex(self.path, now=1e9 + 5, ask=self.ask)
+        self.assertEqual(len(self.asked), 3)
 
     def test_no_answer_leaves_the_last_one_standing(self):
         catalog.read_plex(self.path, now=1e9, ask=self.ask)

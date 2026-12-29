@@ -88,6 +88,7 @@ function children(a, b) {
 const ICONS = {
   films: "M5 7h14v13H5z M7 4h10",
   browse: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z",
+  library: "M5 4h4v16H5z M9 7h4v13H9z M14.3 6.2l3.7-1 3.7 13.6-3.7 1z",
   search: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13z M15.5 15.5 20 20",
   gear: "M4 7h9 M19 7h1 M16 4.5v5 M4 17h1 M11 17h9 M8 14.5v5",
   power: "M12 3v9 M7 6.5a7.5 7.5 0 1 0 10 0",
@@ -152,7 +153,42 @@ export const note = (text, busy, again) => h("div", { class: "note", role: "stat
 
 /// A picture that fades nothing and says nothing when it is missing: the box it stands in stays.
 export function picture(src, cls, { lazy = true, alt = "" } = {}) {
-  const ok = typeof src === "string" && src.startsWith("https://");
-  return h("div", { class: "pic " + cls }, icon("film"), ok && h("img", { key: src, src, alt, loading: lazy ? "lazy" : null, decoding: "async",
-    onerror: (e) => { e.target.hidden = true; } }));
+  const at = typeof src === "string" ? src : "", ours = at.startsWith("/api/poster?");
+  return h("div", { class: "pic " + cls, "data-wants": ours && !had.has(at) ? at : null }, icon("film"), (at.startsWith("https://") || had.has(at)) && image(at, alt, lazy));
+}
+const image = (src, alt, lazy) => h("img", { key: src, src, alt, loading: lazy ? "lazy" : null, decoding: "async", onerror: (e) => { e.target.hidden = true; } });
+
+// The engine makes the small posters it has not kept yet one by one, on the NAS that plays films: the page asks for
+// one at a time, and only for those whose place is in view just then.
+const had = new Set(), due = new Set();
+let asking = false;
+let inView = null;
+const watch = () => new IntersectionObserver((seen) => {
+  for (const s of seen) if (s.isIntersecting) due.add(s.target); else due.delete(s.target);
+  nextPicture();
+}, { rootMargin: "200px" });
+
+function nextPicture() {
+  if (asking) return;
+  for (const box of due) {
+    due.delete(box);
+    const src = box.isConnected && box.dataset.wants;
+    if (!src) continue;
+    const img = new Image();
+    asking = true;
+    img.onload = img.onerror = (e) => {
+      asking = false;
+      if (e.type === "load") {
+        had.add(src);
+        if (box.dataset.wants === src) { inView.unobserve(box); box.removeAttribute("data-wants"); box.append(image(src, "", false)); }
+      }
+      nextPicture();
+    };
+    img.src = src;
+    return;
+  }
+}
+/// After a draw: the places that wait for such a poster are watched.
+export function settlePictures() {
+  for (const box of document.querySelectorAll("[data-wants]")) if (!box._seen) { box._seen = true; (inView = inView || watch()).observe(box); }
 }

@@ -45,6 +45,7 @@ import xml.etree.ElementTree as ET
 
 import cast
 import plan
+import posters
 import render
 import slotfit
 import transfer
@@ -57,6 +58,8 @@ TITLE_S = 86400.0             # a title page: new episodes, filters added since
 LIBRARY_S = 120.0             # one listing of six folders, 0.2 s MEASURED on 786 films
 RETRY_S = 15.0                # and after a listing that failed: a sleeping NAS wakes in seconds
 RECORD_S = 30 * 86400.0       # a gathered film's record: its filters hardly ever change
+PLEX_S = 3600.0               # what Plex has: a film that came today has its rating and poster within the hour
+PLEX_FORM = 2                 # what `plex_titles` writes: 2 has posters and editions
 PLEX_RETRY_S = 900.0          # and after Plex did not answer
 TIMEOUT = 15
 
@@ -126,6 +129,11 @@ def unshown(rows, works, plex=()):
 
 def _rated(entries, works):
     """PURE. {(key, year): the ratings of the titles nearest to it}, for those of `entries` that any of `works` is."""
+    return {at: [w["rating"] for w in of] for at, of in _nearest(entries, works).items()}
+
+
+def _nearest(entries, works):
+    """PURE. {(key, year): the titles nearest to it}, for those of `entries` that any of `works` is."""
     by_key, by_year = {}, {}
     for (key, year), same in entries.items():
         by_key.setdefault(key, []).append(same[0])
@@ -137,8 +145,58 @@ def _rated(entries, works):
         for e in by_key.get(key) or ([] if w["year"] is None else by_year.get(w["year"]) or []):
             if _find(w, [e])[0]:
                 off = 1 if None in (w["year"], e["year"]) else abs(w["year"] - e["year"])
-                fits.setdefault((e["key"], e["year"]), []).append(((e["key"] != key, off), w["rating"]))
-    return {at: [rating for far, rating in of if far == min(f[0] for f in of)] for at, of in fits.items()}
+                fits.setdefault((e["key"], e["year"]), []).append(((e["key"] != key, off), w))
+    return {at: [w for far, w in of if far == min(f[0] for f in of)] for at, of in fits.items()}
+
+
+GROUPS = ("G", "PG", "PG-13", "R")
+_GROUP = {"TV-G": "G", "TV-Y": "G", "TV-PG": "PG", "TV-Y7": "PG", "TV-Y7-FV": "PG", "TV-14": "PG-13"}
+
+
+def group_of(rating):
+    """PURE. Under which of the four a title of this rating stands. None at all, and one nobody knows, is with R:
+    nothing on the NAS is missing there without a sign."""
+    r = str(rating or "").strip().upper()
+    r = _GROUP.get(r, r)
+    return r if r in GROUPS else "R"
+
+
+def owned(lib, queue, known, plex, looks=None):
+    """PURE. Your Library (decided 2026-12-29): every film and every show on the NAS by title, with filters or without:
+    [{"type", "title", "year", "path", "slug", "group", "poster", "levels", "filters", "queued"}].
+
+    `known` is {kind: what the copy knows of (vabackup.known)}, `plex` what Plex has (plex_rated), `looks` {kind:
+    {slug: a poster's address}}. The rating is the copy's, then Plex's; where several titles fit a folder equally
+    well, the strictest. `levels` are those of the editions Plex has of a film, `queued` its files (a show's episodes)
+    in the queue."""
+    out, files = [], sorted(p for p in queue if p)
+    for kind, folders in (("movie", lib["movies"]), ("show", lib["shows"])):
+        entries = {}
+        for e in folders:
+            entries.setdefault((e["key"], e["year"]), []).append(e)
+        ours, theirs = _nearest(entries, known[kind]), _nearest(entries, plex[kind])
+        for at, same in entries.items():
+            fit, has = ours.get(at) or [], sorted(theirs.get(at) or [], key=lambda w: not w["rating"])
+            said = [w["rating"] for w in fit if w["rating"]] or [w["rating"] for w in has if w["rating"]]
+            group = max((group_of(r) for r in said), key=GROUPS.index) if said else "R"
+            named = sorted((w for w in fit if w["slug"]), key=lambda w: not w["filters"])
+            slug = named[0]["slug"] if named else None
+            poster = ((looks or {}).get(kind) or {}).get(slug) or next(
+                (p for p in (posters.address(w.get("thumb")) for w in has) if p), None)
+            made = {x for w in has for x in _made_at(w.get("edition"))}
+            for e in same:
+                inside = e["path"].rstrip("/") + "/"
+                out.append({"type": kind, "title": _titled(e["name"]), "year": e["year"], "path": e["path"],
+                            "slug": slug, "group": group, "poster": poster, "levels": [x for x in _LEVELS if x in made],
+                            "filters": any(w["filters"] for w in fit),
+                            "queued": [_queued_as(queue, p) for p in files if p == e["path"] or p.startswith(inside)]})
+    return sorted(out, key=lambda r: (_alphabetical(r["title"]), r["year"] or 0))
+
+
+def _made_at(edition):
+    """PURE. [the level an edition of Plex's was made at], or [] of any other and of a debug reel."""
+    level = _LEVEL.match(edition or "")
+    return [level.group(1).upper()] if level and "debug reel" not in edition.lower() else []
 
 
 def usable(works):
@@ -152,12 +210,17 @@ def usable(works):
     return out
 
 
+def _titled(name):
+    """PURE. The title in a folder's or a loose film's name: what stands before its year."""
+    m = _NAMED.match(name)
+    return m.group(1) if m else os.path.splitext(name)[0] if name.lower().endswith(VIDEO) else name
+
+
 def entry(path):
     """PURE. A folder (or a film lying loose) on the NAS: its title and year as its name has them, read out of the
     form the NAS's names come in: "Les Mis\u00e9rables" stood here with two letters for one and was no film VidAngel knows."""
     name = transfer.display_name(path.rstrip("/").rsplit("/", 1)[-1])
-    m = _NAMED.match(name)
-    title = m.group(1) if m else os.path.splitext(name)[0] if name.lower().endswith(VIDEO) else name
+    title, m = _titled(name), _NAMED.match(name)
     return {"path": path, "name": name, "key": vidangel.match_key(title), "heads": vidangel.heads(title),
             "words": vidangel.normalize_title(title), "year": int(m.group(2)) if m else None}
 
@@ -368,9 +431,16 @@ def _gathered_films():
     try:
         with open(_gathered_path()) as f:
             d = json.load(f)
-        return d if isinstance(d.get("works"), list) else {"at": 0, "works": []}
+        if isinstance(d.get("works"), list):
+            return d if isinstance(d.get("posters"), dict) else dict(d, at=0, posters={})     # one from before 2026-12-29
     except (OSError, ValueError, AttributeError):
-        return {"at": 0, "works": []}
+        pass
+    return {"at": 0, "works": [], "posters": {}}
+
+
+def looks():
+    """{kind: {slug: address}}: the poster of every title in the lists, as of the last gathering."""
+    return _gathered_films()["posters"]
 
 
 def _unlisted(lib, queue, genre, ratings):
@@ -391,20 +461,33 @@ def gather(slugs=None):
     index = (slugs or (lambda: vidangel.sitemap_movie_slugs(refresh=vidangel.NO_STANDS_S)))()
     if not index:
         return False
-    listed, offset = set(), 0
-    try:
+    seen = {k: {} for k in KINDS}
+
+    def whole(kind):
+        """The addresses of all titles in the lists of a kind, their posters into `seen`. None: it gave its last page
+        once more, and what that leaves out is not known."""
+        listed, offset = set(), 0
         while True:
-            query = urllib.parse.urlencode(sorted({"limit": PAGE, "offset": offset, "order_by": "title", "type": "movie"}.items()))
+            query = urllib.parse.urlencode(sorted({"limit": PAGE, "offset": offset, "order_by": "title", "type": kind}.items()))
             got = _results(_get(vidangel.BASE + "content/v2/works/?" + query, "list-" + query, LIST_S))
             before = len(listed)
             listed.update(w.get("slug") for w in got if isinstance(w, dict))
+            seen[kind].update({t["slug"]: t["poster"] for t in map(tidy, got) if t and t["poster"]})
             offset += PAGE
             if len(got) < PAGE:
-                break
-            if len(listed) == before:       # its last page once more: what it leaves out is not known
-                return False
+                return listed
+            if len(listed) == before:
+                return None
+    try:
+        listed = whole("movie")
     except Exception:  # noqa: BLE001 — half a list would file the other half as in none
         return False
+    if listed is None:
+        return False
+    try:
+        whole("show")
+    except Exception:  # noqa: BLE001 — some shows without their poster until the next gathering
+        pass
 
     def one(slug):
         try:
@@ -414,11 +497,12 @@ def gather(slugs=None):
             return None
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         works = [w for w in pool.map(one, [s for s in index if s not in listed]) if w and w.get("tags")]
+    seen["movie"].update({w["slug"]: w["poster"] for w in works if w.get("poster")})
     path = _gathered_path()
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + ".part", "w") as f:
-            json.dump({"at": time.time(), "works": works}, f)
+            json.dump({"at": time.time(), "works": works, "posters": seen}, f)
         os.replace(path + ".part", path)
     except OSError:
         return False
@@ -444,10 +528,10 @@ def gather_soon():
     threading.Thread(target=run, name="catalog-gather", daemon=True).start()
 
 
-# ---- Plex's ratings, for what VidAngel does not know ----
+# ---- what Plex has, for what VidAngel does not know ----
 #
 # MEASURED 2026-12-29: of 786 film folders VidAngel rates 323 and Plex 783. Its lists of films and shows are 2.5 MB
-# and take Plex 0.6 s, so once a day is no load; no page asks for them or waits (server.start_reading_ratings).
+# and take Plex 0.6 to 2.6 s, so once an hour is no load; no page asks for them or waits (server.start_reading_ratings).
 
 def _ask_plex(base, token, path):
     # In a header: an address turns up in error messages.
@@ -456,15 +540,15 @@ def _ask_plex(base, token, path):
 
 
 def plex_titles(ask):
-    """{"movie": [{"title", "year", "rating"}], "show": [...]}: every title Plex has a rating for. `ask(path)` gives
-    the answer's XML; raises when one library does not answer, for half an answer would stand for a day."""
+    """{"movie": [{"title", "year", "rating", "thumb", "edition"}], "show": [...]}: every title Plex has. `ask(path)`
+    gives the answer's XML; raises when one library does not answer, for half an answer would stand for an hour."""
     out = {k: [] for k in KINDS}
     for lib in ask("/library/sections").iter("Directory"):
-        if lib.get("type") in KINDS:
+        if lib.get("type") in KINDS and not (lib.get("agent") or "").endswith(".none"):     # home videos and the like
             of = "/library/sections/%s/all?type=%d&excludeElements=Media,Genre,Director,Writer,Country,Role,Collection,Image,Guid,Rating&excludeFields=summary" % (
                 lib.get("key"), KINDS.index(lib.get("type")) + 1)
-            out[lib.get("type")] += [{"title": t.get("title"), "year": int(t.get("year")) if (t.get("year") or "").isdigit() else None, "rating": t.get("contentRating")}
-                                     for t in ask(of) if t.get("title") and t.get("contentRating")]
+            out[lib.get("type")] += [{"title": t.get("title"), "year": int(t.get("year")) if (t.get("year") or "").isdigit() else None, "rating": t.get("contentRating"),
+                                      "thumb": t.get("thumb"), "edition": t.get("editionTitle")} for t in ask(of) if t.get("title")]
     return out
 
 
@@ -481,12 +565,13 @@ def plex_rated(path):
 
 
 def read_plex(path, now=None, ask=None):
-    """Seconds until Plex is to be asked again. It is asked when the answer in `path` is a day old; no answer, or an
-    empty one, leaves the last standing."""
+    """Seconds until Plex is to be asked again. It is asked when the answer in `path` is an hour old or in the form of
+    before; no answer, or an empty one, leaves the last standing."""
     now = time.time() if now is None else now
-    old = now - plex_rated(path)["at"]
-    if 0 <= old < TITLE_S:
-        return TITLE_S - old
+    held = plex_rated(path)
+    old = now - held["at"]
+    if 0 <= old < PLEX_S and held.get("form") == PLEX_FORM:
+        return PLEX_S - old
     try:
         if ask is None:
             base, token = cast._config()
@@ -499,11 +584,11 @@ def read_plex(path, now=None, ask=None):
         if not any(got.values()):
             return PLEX_RETRY_S
         with open(path + ".part", "w") as f:
-            json.dump(dict(got, at=now), f)
+            json.dump(dict(got, at=now, form=PLEX_FORM), f)
         os.replace(path + ".part", path)
     except Exception:  # noqa: BLE001 - Plex away, or an answer that is none: nothing more is left out than before
         return PLEX_RETRY_S
-    return TITLE_S
+    return PLEX_S
 
 
 def titles(lib, queue, kind=None, genre=None, order=None, ratings=None, offset=0, want=PAGE):

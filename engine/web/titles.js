@@ -3,11 +3,11 @@
 // pages, in our own style, without its banners (decided 2026-12-28: catalog.py). Nothing here downloads, or offers to.
 
 import { h, icon, choice, button, note, picture, still } from "./dom.js";
-import { draw, catalogue, addFilm, forget, films } from "./store.js";
-import { filmKey, sentence, runtime, size, clock, duration, plural } from "./words.js";
+import { draw, catalogue, addFilm, forget, films, filmAt } from "./store.js";
+import { filmKey, sentence, runtime, size, clock, duration, plural, madeAt } from "./words.js";
 import { SLOT_S, covered } from "./picks.js";
 import { go, here, link } from "./places.js";
-import { hero } from "./films.js";
+import { hero, lineOf } from "./films.js";
 
 const KINDS = [["", "All"], ["movie", "Movies"], ["show", "TV Shows"]];
 
@@ -153,6 +153,41 @@ export function settleMore() {
 function picker(label, options, now, pick) {
   return h("label", { class: "picker" }, h("span", { class: "sr" }, label),
     h("select", { value: now, onchange: (e) => pick(e.target.value) }, options.map(([v, name]) => h("option", { value: v, selected: v === now }, name))), icon("down"));
+}
+
+// ---- Your Library ----
+
+const RATINGS = ["G", "PG", "PG-13", "R"], FIRST = "PG-13,R";
+
+/// What is said under a title that is on the NAS as they all are: how far it is, at which levels it was made, or
+/// that there is nothing to filter it with.
+function standing(w) {
+  if (w.queued.length && w.type === "show") return ["done", `${plural(w.queued.length, "episode")} in your films`];
+  const f = w.queued.length && filmAt(w.queued[0]);
+  if (w.queued.length) return ["done", f ? lineOf(f) : "In your films"];
+  if (w.levels.length) return ["done", madeAt(w.levels)];
+  return w.filters ? null : ["none", "No filters"];
+}
+
+function ownTile(w, says) {
+  const in_ = [picture(w.poster, "poster"), h("b", null, w.title), says && h("span", { class: "mark told" + (says[0] === "none" ? " unmarked" : "") }, icon(says[0]), h("span", null, says[1]))];
+  const cls = "title" + (w.filters || w.queued.length ? "" : " unfiltered");
+  return w.slug ? h("a", { class: cls, href: link("title", { kind: w.type, slug: w.slug }), key: w.path }, in_) : h("div", { class: cls, key: w.path }, in_);
+}
+
+/// Every film and every show on the NAS, by title. The ratings on top are switches, each for itself.
+export function libraryPage(q) {
+  const p = pageAt("library", {}, {});
+  ask(p, { page: "library" });
+  const on = RATINGS.filter((r) => (q.ratings || FIRST).split(",").includes(r));
+  const turn = (r) => go("library", { ratings: RATINGS.filter((x) => (x === r ? !on.includes(x) : on.includes(x))).join(",") || "none" }, true);
+  const works = p.got && p.got.ok ? p.got.works.filter((w) => on.includes(w.group)) : [];
+  const says = works.map(standing);
+  return h("div", { class: "page wide" }, h("h1", { class: "list-name" }, "Your Library"),
+    h("div", { class: "ratings", role: "group", "aria-label": "Ratings" }, RATINGS.map((r) => h("button", { type: "button", key: r, "aria-pressed": String(on.includes(r)), onclick: () => turn(r) }, r))),
+    nasNote(p.got),
+    !p.got ? note("Loading.", true) : !p.got.ok ? failed(p) : !works.length ? note(on.length ? "Nothing on the NAS has this rating." : "No rating is on.")
+      : still("own", [p.got, on.join(), says.map((s) => s && s[1]).join("|")], () => h("div", { class: "grid" }, works.map((w, i) => ownTile(w, says[i])))));
 }
 
 // ---- Search ----

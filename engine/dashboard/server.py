@@ -31,6 +31,7 @@ import diskroom  # noqa: E402
 import lexicon  # noqa: E402
 import nudity_labels  # noqa: E402
 import plan as plan_mod  # noqa: E402
+import posters  # noqa: E402
 import progress  # noqa: E402
 import renames  # noqa: E402
 import runners  # noqa: E402
@@ -190,7 +191,7 @@ def _ratings_loop():
 
 
 def start_reading_ratings():
-    """Plex's ratings, read once a day on a thread of their own: no page asks for them. Only the real server does it."""
+    """What Plex has, read once an hour on a thread of their own: no page asks for them. Only the real server does it."""
     threading.Thread(target=_ratings_loop, daemon=True, name="plex-ratings").start()
 
 
@@ -1373,6 +1374,22 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _poster(self):
+        """A small poster of something in the library, out of Plex by way of the engine (posters.py)."""
+        from urllib.parse import parse_qs, urlparse
+        of = (parse_qs(urlparse(self.path).query).get("of") or [""])[0]
+        got = posters.picture(of, os.path.join(STATE_DIR, "posters"), catalog.plex_rated(_ratings_path()))
+        if got is None:
+            self._json({"error": "no such picture"}, 404)
+            return
+        self.send_response(200)
+        self.send_header("Cache-Control", "private, max-age=2592000, immutable")      # its address changes with it
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Type", got[1])
+        self.send_header("Content-Length", str(len(got[0])))
+        self.end_headers()
+        self.wfile.write(got[0])
+
     def _json(self, payload, code=200):
         self.send_response(code)
         self.send_header("Cache-Control", "no-store")
@@ -1389,6 +1406,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path.startswith("/api/state"):
             self._json(state_answer())
+        elif self.path.startswith("/api/poster"):
+            self._poster()
         elif self.path.startswith("/api/settings"):
             self._json({"settings": settings_mod.get_settings(settings_path()),
                         "defaults": settings_mod.DEFAULT_SETTINGS})
@@ -1564,7 +1583,7 @@ def _told_mild(rows, kind):
     looks for it by name. The kept copy tells, and Plex's last answer for what VidAngel does not know, so nobody is
     asked; where neither can, nothing is left out."""
     try:
-        gone = catalog.unshown(rows, vabackup.rated(vabackup.beside(vidangel.DEFAULT_CACHE), kind), catalog.plex_rated(_ratings_path())[kind])
+        gone = catalog.unshown(rows, vabackup.known(vabackup.beside(vidangel.DEFAULT_CACHE), kind), catalog.plex_rated(_ratings_path())[kind])
     except Exception:  # noqa: BLE001
         return rows
     return [dict(r, mild=True) if r["path"] in gone else r for r in rows]
@@ -1645,7 +1664,7 @@ def catalog_get(q):
     """(payload, status) for GET /api/catalog. `page` is one of these."""
     import series
     page = q.get("page")
-    if page not in ("home", "titles", "search", "title", "related", "filters"):
+    if page not in ("home", "titles", "search", "title", "related", "filters", "library"):
         return {"ok": False, "reason": "no such page"}, 400
     if page == "filters":       # nothing in it is marked: the NAS is not asked
         return catalog.filters(q.get("id")), 200
@@ -1659,6 +1678,11 @@ def catalog_get(q):
     elif page == "titles":
         out = catalog.titles(lib, queue, kind=kind, genre=q.get("genre"), order=q.get("order"),
                              ratings=q.get("ratings"), offset=q.get("offset") or 0)
+    elif page == "library":
+        catalog.gather_soon()
+        copy = vabackup.beside(vidangel.DEFAULT_CACHE)
+        out = {"ok": True, "works": catalog.owned(lib, queue, {k: vabackup.known(copy, k) for k in catalog.KINDS},
+                                                  catalog.plex_rated(_ratings_path()), catalog.looks())}
     elif page == "search":
         out = catalog.search(q.get("q"), lib, queue)
     elif page == "related":

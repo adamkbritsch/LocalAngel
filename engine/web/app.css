@@ -66,7 +66,7 @@ main { min-width: 0; padding: 0 var(--side); }
 .page { display: grid; gap: 16px; padding-top: 16px; grid-template-columns: minmax(0, 1fr); }
 .page.startable { padding-bottom: 116px; }
 .back { display: inline-flex; align-items: center; gap: 4px; min-height: var(--press); margin: 4px 0 -12px -6px; padding-right: 12px; color: var(--soft); font-size: 15px; }
-.tabs { position: fixed; inset: auto 0 0; z-index: 3; display: grid; grid-template-columns: repeat(3, 1fr); background: var(--bg); border-top: 1px solid var(--line); padding: 0 var(--safe-r) var(--safe-b) var(--safe-l); }
+.tabs { position: fixed; inset: auto 0 0; z-index: 3; display: grid; grid-template-columns: repeat(4, 1fr); background: var(--bg); border-top: 1px solid var(--line); padding: 0 var(--safe-r) var(--safe-b) var(--safe-l); }
 .tabs a { display: grid; justify-items: center; align-content: center; gap: 2px; height: var(--tabs); font-size: 11px; color: var(--dim); }
 .tabs a[aria-current] { color: var(--lit); font-weight: 650; }
 .tabs .i { width: 23px; height: 23px; }
@@ -240,6 +240,15 @@ input[type="search"]::-webkit-search-decoration { display: none; }
 .picker { position: relative; display: inline-flex; align-items: center; min-width: 0; }
 .picker select { appearance: none; min-height: var(--press); max-width: 100%; padding: 0 38px 0 14px; background: var(--well); border: 1px solid var(--edge); border-radius: var(--r); font-size: 16px; text-overflow: ellipsis; }
 .picker > .i { position: absolute; right: 13px; width: 15px; height: 15px; pointer-events: none; color: var(--soft); }
+/* Your Library: four tabs side by side, each on or off by itself. */
+.ratings { display: grid; grid-template-columns: repeat(4, 1fr); max-width: 520px; border: 1px solid var(--edge); border-radius: 8px; overflow: hidden; }
+.ratings button { min-height: var(--press); text-align: center; font-size: 15px; font-weight: 600; color: var(--dim); }
+.ratings button + button { border-left: 1px solid var(--edge); }
+.ratings [aria-pressed="true"] { background: var(--lit); color: #000; }
+.ratings button:focus-visible { outline-offset: -3px; }
+.title .mark.told { white-space: normal; align-items: flex-start; }
+.title .mark.told .i { margin-top: 2px; }
+.title.unfiltered .pic, .title.unfiltered b { opacity: .55; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chips button { min-height: var(--press); padding: 0 14px; border: 1px solid var(--edge); border-radius: 22px; font-size: 14px; color: var(--soft); }
 .chips [aria-pressed="true"] { background: var(--lit); border-color: var(--lit); color: #000; font-weight: 600; }

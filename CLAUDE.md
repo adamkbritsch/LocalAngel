@@ -205,6 +205,13 @@ genres, orders and ratings, Search and a title's page are drawn from VidAngel's 
 `work-parameters` offers today (`catalog.offered`). Its front page, its banners and its picked
 shelves are never asked for.
 
+**Your Library** (decided 2026-12-29; `catalog.owned`) is every film and show folder of the NAS by title, with filters or
+without, and four tabs on top, each on or off by itself: PG-13 and R are on at first, G and PG off. TV ratings stand with
+theirs (`group_of`), what has no rating with R. The filter list's rating and poster go first, Plex's where it has none. The
+levels a film was made at come from Plex's names of its editions. Every other page goes on leaving G and PG out. Plex's
+posters go through `posters.py`: the page asks the engine by two numbers, one picture at a time and only in view; Plex's
+address and token never reach it, and only what Plex named in its last list can be asked for.
+
 **Nothing one can read or press in Expurgate names VidAngel or leads to its site** (decided 2026-12-29): not the
 page, not a sentence the engine sends (a reason, an error, an event, a step). Say "filters", "the filter list",
 "there are no filters for this title". Field names, picture addresses, comments and the code's own names keep it.

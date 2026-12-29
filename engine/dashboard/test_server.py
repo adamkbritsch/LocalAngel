@@ -807,6 +807,30 @@ class QueueComesFromTheWorklistTests(unittest.TestCase):
         self.assertEqual(server.build_state()["status"], "idle")
 
 
+class TestYourLibrary(unittest.TestCase):
+    def test_the_page_is_told_of_everything_on_the_nas_with_the_marks_of_the_queue(self):
+        lib = {"at": 1, "error": "the NAS is asleep", "movies": [server.catalog.entry("/M/Movies/Up (2009)")], "shows": []}
+        with mock.patch.object(server, "_library", return_value=lib), mock.patch.object(server.catalog, "gather_soon"), \
+                mock.patch.object(server.vabackup, "known", return_value=[]), \
+                mock.patch.object(server.catalog, "plex_rated", return_value={"at": 0, "movie": [], "show": []}), \
+                mock.patch.object(server.worklist, "load", return_value=({"items": [{"remote_path": "/M/Movies/Up (2009)/Up.mkv"}]}, None)):
+            got, code = server.catalog_get({"page": "library"})
+        self.assertEqual((code, got["ok"], got["library_error"]), (200, True, "the NAS is asleep"))
+        self.assertEqual([(w["title"], w["group"], w["queued"]) for w in got["works"]], [("Up", "R", ["/M/Movies/Up (2009)/Up.mkv"])])
+
+    def test_a_poster_goes_out_as_a_picture_and_what_is_none_as_not_found(self):
+        for got, code in (((b"\xff\xd8\xffpic", "image/jpeg"), 200), (None, 404)):
+            handler, out = mock.Mock(path="/api/poster?of=5-6"), []
+            handler.send_response.side_effect = out.append
+            handler._json.side_effect = lambda body, status: out.append(status)
+            with mock.patch.object(server.posters, "picture", return_value=got) as asked, mock.patch.object(server.catalog, "plex_rated", return_value={}):
+                server.Handler._poster(handler)
+            self.assertEqual((out, asked.call_args[0][0]), ([code], "5-6"))
+            if got:
+                handler.wfile.write.assert_called_once_with(got[0])
+                self.assertIn(mock.call("Content-Type", "image/jpeg"), handler.send_header.call_args_list)
+
+
 class TestUnnamed(unittest.TestCase):
     def test_every_answer_goes_out_without_the_name_and_no_sentence_of_the_log_has_it(self):
         sent = []
@@ -908,7 +932,7 @@ class TestTVLibraryBrowse(unittest.TestCase):
                  "show": [{"title": "Psych", "year": 2006, "rating": "TV-PG"}]}
 
         def browse(path, *names, **kw):
-            with mock.patch("transfer.connect"), mock.patch.object(server.vabackup, "rated", **(kw or {"side_effect": lambda root, kind: known[kind]})), \
+            with mock.patch("transfer.connect"), mock.patch.object(server.vabackup, "known", **(kw or {"side_effect": lambda root, kind: known[kind]})), \
                     mock.patch("transfer.ftp_listdir_typed", return_value=[(n, 5, not n.endswith(".mkv")) for n in names]):
                 body, _code = server._library_action({"path": path})
             self.assertIsNone(body["error"])
@@ -917,7 +941,7 @@ class TestTVLibraryBrowse(unittest.TestCase):
         self.assertEqual(browse("/Media/Movies", *root), {root[0]: None, root[1]: True, root[2]: None})
         self.assertEqual(browse("/Media/Movies/Paddington (2014)", "Paddington (2014) [2160p].mkv"), {"Paddington (2014) [2160p].mkv": None})
         self.assertEqual(browse("/Media/Movies", *root, side_effect=OSError("no copy")), dict.fromkeys(root), "nothing is known: all are shown")
-        with mock.patch("transfer.connect"), mock.patch.object(server.vabackup, "rated", side_effect=lambda root, kind: known[kind]), \
+        with mock.patch("transfer.connect"), mock.patch.object(server.vabackup, "known", side_effect=lambda root, kind: known[kind]), \
                 mock.patch("series.list_series", return_value=["Heroes (2006)", "Psych (2006)"]), mock.patch("series.show_path", side_effect=lambda n: "/Media/TV-Shows/" + n):
             body, _code = server._library_action({"mode": "tv"})
         self.assertEqual([r.get("mild") for r in body["rows"]], [None, True])
@@ -925,7 +949,7 @@ class TestTVLibraryBrowse(unittest.TestCase):
     def test_what_vidangel_does_not_know_goes_by_plexs_last_answer_and_nobody_is_asked(self):
         names = ["Aladdin (1992)", "WALL\xc2\xb7E (2008)", "Heat (1995)"]
         plex = {"at": 1, "show": [], "movie": [{"title": "Aladdin", "year": 1992, "rating": "G"}, {"title": "WALL\u00b7E", "year": 2008, "rating": "G"}]}
-        with mock.patch("transfer.connect"), mock.patch.object(server.vabackup, "rated", return_value=[]), \
+        with mock.patch("transfer.connect"), mock.patch.object(server.vabackup, "known", return_value=[]), \
                 mock.patch("transfer.ftp_listdir_typed", return_value=[(n, 5, True) for n in names]), \
                 mock.patch.object(server.catalog, "plex_rated", return_value=plex), mock.patch("urllib.request.urlopen") as web:
             body, _code = server._library_action({"path": "/Media/Movies"})
