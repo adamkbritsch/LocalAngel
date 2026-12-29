@@ -268,7 +268,8 @@ def summary(tags, tier, lx):
 
     `default` is where a switch starts: a word the film's tier mutes is on, a word it keeps is
     off, and a marked scene is on. `tags` is every single entry under the row, in film order,
-    as {id, start, end} (VidAngel's seconds: each is the start of a 6-second slot) so one of them
+    as {id, start, end, description} (VidAngel's seconds: each is the start of a 6-second slot;
+    `description` is what a person there wrote of it, "" when nothing) so one of them
     can be switched on its own. `locked` is always False now and is kept only so an older app
     still reads the row: every filter has a switch (user-dictated 2026-12-27), and the scan cards
     every listed word when the filters are chosen up front (card_tier)."""
@@ -290,7 +291,8 @@ def summary(tags, tier, lx):
         if g["kind"] == "scene":
             row["seconds"] += abs(b - a) + slotfit.SLOT_S
         if t.get("tag_id") is not None:
-            row["tags"].append({"id": str(t["tag_id"]), "start": min(a, b), "end": max(a, b)})
+            row["tags"].append({"id": str(t["tag_id"]), "start": min(a, b), "end": max(a, b),
+                                "description": t.get("description") or ""})
     out = []
     for key in order:
         g = groups[key]

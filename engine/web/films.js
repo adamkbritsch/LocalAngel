@@ -316,12 +316,16 @@ function kind(g, name, p, r) {
     open && still("e", [p.picks, r.editable, g.tags], () => entries(g, p, r)));
 }
 
-/// Every single one, each a switch of its own. VidAngel's free list gives an entry's time and no
-/// description, so the time is what is shown.
+/// Every single one, each a switch of its own: when it is, and what VidAngel's people wrote of it.
+/// A sentence gets a line to itself. A word stands beside its time, unless the whole row is that
+/// one word and the row has just said so.
 function entries(g, p, r) {
-  const scene = g.kind === "scene";
-  return h("div", { class: "entries" + (scene ? " scenes" : "") }, (g.tags || []).map((t) => {
-    const on = pick.isOn(p.picks, g, t), at = scene ? `${clock(t.start)} to ${clock(pick.endOf(t))}` : clock(t.start);
+  const scene = g.kind === "scene", all = g.tags || [], said = new Set(all.map((t) => t.description || ""));
+  const told = [...said].some((s) => s.length > 16), worded = !told && (scene ? !said.has("") : said.size > 1);
+  return h("div", { class: "entries" + (told ? " told" : scene ? " scenes" : worded ? " words" : "") }, all.map((t) => {
+    const on = pick.isOn(p.picks, g, t), time = scene ? `${clock(t.start)} to ${clock(pick.endOf(t))}` : clock(t.start);
+    const what = (told || worded) && t.description ? starred(t.description) : "";
+    const at = told ? [h("span", null, what || time), what && h("small", null, time)] : what ? `${time} ${what}` : time;
     return r.editable
       ? h("button", { key: t.id, type: "button", "aria-pressed": String(on), onclick: () => { p.picks = pick.setEntry(p.picks, g, t, !on); draw(); } }, at)
       : h("span", { key: t.id, class: on ? "on" : "" }, at);

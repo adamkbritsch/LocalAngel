@@ -843,6 +843,20 @@ class LanguageJoinTests(unittest.TestCase):
         self.assertFalse(any(c.get("vidangel") for c in cards))
         self.assertEqual(vidalign.join_language(None, None, RATE, LX, "PG")[0], [])
 
+    def test_what_a_person_wrote_of_an_entry_goes_onto_the_map(self):
+        """The text, the voices and the sound read it there: moment["vidangel"]["descriptions"]
+        and the timeline row's "description"."""
+        a = dict(_tag(600, 612, "nudity", 42, tag_id=901), description="A man kisses a woman.")
+        b = dict(_tag(612, 618, "nudity", 42, tag_id=902), description="A man kisses a woman.")
+        c = dict(_tag(618, 624, "nudity", 42, tag_id=903), description="He lifts her skirt.")
+        d = _tag(900, 906, "nudity", 42, tag_id=904)
+        j, _sm = _join(self.tags + [a, b, c, d], self.ev)
+        seeds = vidalign.visual_seeds(j, RATE, 6000.0)
+        self.assertEqual([s["vidangel"]["descriptions"] for s in seeds],
+                         [["A man kisses a woman.", "He lifts her skirt."], []])
+        rows = {r["tag_id"]: r["description"] for r in vidalign.timeline_rows(j, 6000.0)}
+        self.assertEqual([rows[i] for i in (901, 903, 904)], ["A man kisses a woman.", "He lifts her skirt.", ""])
+
     def test_timeline_rows_say_which_word_each_tag_is(self):
         j, sm = _join(self.tags + [_tag(600, 612, "nudity", 46), _tag(50, 60, "unmapped", 13)],
                       self.ev)

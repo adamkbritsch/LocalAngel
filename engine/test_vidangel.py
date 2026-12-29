@@ -6,6 +6,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 import vidangel
 
@@ -398,6 +399,60 @@ class FetchTests(unittest.TestCase):
                          "second call must be pure cache: %s" % self.fake.calls)
         self.assertGreater(n1, 0)
         self.assertEqual(tl1["tag_set_id"], tl2["tag_set_id"])
+
+    # -- what a person wrote of each entry (the hub, 2026-12-29) --
+    TAG_SET = {"id": 40613, "work_id": 1249, "tags": [
+        {"id": t["id"], "category_id": t.get("category_id"), "description": said}
+        for t, said in zip(PREVIEW["tags"], ("A man drowns  another\nman. ", "f-word", None))]}
+
+    def _said(self, tl):
+        return {t["tag_id"]: t["description"] for t in tl["tags"]}
+
+    def test_every_entry_says_what_a_person_wrote_of_it(self):
+        self._stub([("tag-sets/40613/", self.TAG_SET)] + self.routes())
+        tl, err = vidangel.timeline_for("Drive", 2011, 6034.5, cache_dir=self.dir)
+        self.assertIsNone(err)
+        ids = [t["id"] for t in PREVIEW["tags"]]
+        self.assertEqual(self._said(tl), {ids[0]: "A man drowns another man.", ids[1]: "f-word", ids[2]: ""})
+        self._stub([])
+        again, _ = vidangel.timeline_for("Drive", 2011, 6034.5, cache_dir=self.dir)
+        self.assertEqual((self._said(again), self.fake.calls), (self._said(tl), []))
+
+    def test_a_list_kept_from_before_gets_its_descriptions(self):
+        self._stub(self.routes())
+        with mock.patch.object(vidangel, "tag_descriptions", return_value={}):
+            vidangel.timeline_for("Drive", 2011, 6034.5, cache_dir=self.dir)
+        self._stub([("tag-sets/40613/", self.TAG_SET)])
+        tl, _ = vidangel.timeline_for("Drive", 2011, 6034.5, cache_dir=self.dir)
+        self.assertIn("f-word", self._said(tl).values())
+        self.assertEqual(len(self.fake.calls), 1, "only the descriptions were missing")
+
+    def test_no_descriptions_never_costs_the_list_and_is_not_waited_for_twice(self):
+        for route in ([], [("tag-sets/", "<html>not json")], [("tag-sets/", ["what"])]):
+            with mock.patch.dict(vidangel._undescribed, clear=True):
+                shutil.rmtree(self.dir, True)
+                self._stub(route + self.routes())
+                tl, err = vidangel.timeline_for("Drive", 2011, 6034.5, cache_dir=self.dir)
+                self.assertIsNone(err)
+                self.assertEqual(set(self._said(tl).values()), {""})
+                self.assertEqual(len(tl["tags"]), 3)
+                self._stub(route)
+                vidangel.timeline_for("Drive", 2011, 6034.5, cache_dir=self.dir)
+                self.assertEqual(self.fake.calls, [])
+
+    def test_descriptions_that_cannot_be_asked_again_stand_as_they_were(self):
+        self._stub([("tag-sets/40613/", self.TAG_SET)] + self.routes())
+        vidangel.timeline_for("Drive", 2011, 6034.5, cache_dir=self.dir)
+        self._stub(self.routes())
+        with mock.patch.dict(vidangel._undescribed, clear=True):
+            tl, _ = vidangel.timeline_for("Drive", 2011, 6034.5, cache_dir=self.dir, refresh=True)
+            self.assertIn("f-word", self._said(tl).values())
+
+    def test_what_is_no_tag_set_describes_nothing(self):
+        for bad in (None, [], "x", {}, {"tags": 3}, {"tags": [None, 4, {"id": 1, "description": 7}, {"description": "x"}]}):
+            self.assertEqual(vidangel.descriptions(bad), {})
+        long = {"tags": [{"id": 1, "description": "a" * 5000}]}
+        self.assertEqual(len(vidangel.descriptions(long)[1]), vidangel.DESCRIPTION_MAX)
 
     def test_timeline_corrupt_cache_recovers(self):
         self._stub(self.routes())

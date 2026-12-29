@@ -47,14 +47,20 @@ Chain, all plain GETs on `https://api.vidangel.com/api/`, curl `-sL -A 'Mozilla/
    `categories[]` with `child_ids`. Babe: 75 tags; BB S1E1: 133 tags. No rate limit observed
    (40 rapid GETs, all 200).
 
+4. `tag-sets/<tag_set_id>/` — the same tags by the same ids and times, each with a `description` a
+   person wrote ("A man drowns another man.", "sh*t") and a `ref_id`. No category names, so it comes
+   beside step 3. Found 2026-12-29 (the hub, looking through the Internet Archive); Drive 85 of 85,
+   Pulp Fiction 721 of 721. Not to be confused with `bff/tag-sets/`, which wants a login.
+
 TV: `content/v2/shows/<show_id>/` embeds `seasons[].episodes[]` (id, runtime, tag_count);
 same steps 2-3 per episode. BB S1E1: episode id 300933, runtime 2940 s, summary tag_set 48020
 (f_words 11, profanity 43, blasphemy 20, sex_nudity_minutes 3.58, extreme_violence_minutes 0.17).
 
 Known facts that shape the design:
 
-- **Tags carry NO word text** — only category and timing. VidAngel says when and how-bad, never
-  which word. Expurgate's ASR still supplies the words for the review UI.
+- **The preview's tags carry no word** — only category and timing. Step 4's descriptions do, starred
+  ("d*mn", "G*d"), as VidAngel's people typed them. They ride on every tag as `description`, on the
+  map's timeline rows as `description` and on a scene's moment as `vidangel.descriptions`.
 - All timings are `*_approx`, calibrated to VidAngel's **streaming master**, not the catalog
   runtime (Babe: preview 5564 s vs catalog 5520 s, ~0.8% drift). They are seeds, never exact.
 - The anonymous tree is **provably incomplete**: Babe's tags use category leaves 13 and 26 which

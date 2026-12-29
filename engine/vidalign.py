@@ -488,6 +488,17 @@ def _root_label(tags, fallback):
     return max(seen.items(), key=lambda kv: kv[1])[0] if seen else fallback
 
 
+def _described(tags):
+    """PURE. What VidAngel's people wrote of these tags (vidangel.extract_tags), in film order,
+    each sentence once. [] when nothing was written, or could not be fetched."""
+    out = []
+    for t in tags:
+        said = t.get("description")
+        if said and said not in out:
+            out.append(said)
+    return out
+
+
 def visual_seeds(join, rate, local_runtime):
     """PURE. One raw-shape CUT card per marked scene (visual_spans). Raw shape — no id, no
     assets — so pass1's loop shapes and photographs them exactly like detector moments."""
@@ -529,7 +540,8 @@ def visual_seeds(join, rate, local_runtime):
             "sources": ["vidangel"],
             "coarse_boxes": [],
             "suggested_decision": SUGGESTED.get(sp["category"], "review"),
-            "vidangel": {"tags": ids, "confirmed": confirmed, "heading": heading},
+            "vidangel": {"tags": ids, "confirmed": confirmed, "heading": heading,
+                         "descriptions": _described(sp["tags"])},
             "note": ("VidAngel: %s (%d tag%s)%s"
                      % (heading if not own else own.lower() if heading is None
                         else "%s, %s" % (heading, own.lower()),
@@ -577,7 +589,8 @@ def sound_seeds(join, rate, local_runtime):
             "suggested_decision": "mute",
             "text": "",
             "frames": [],
-            "vidangel": {"tags": ids, "confirmed": confirmed, "slot": True, "sound_only": True},
+            "vidangel": {"tags": ids, "confirmed": confirmed, "slot": True, "sound_only": True,
+                         "descriptions": _described(sp["tags"])},
             "note": ("VidAngel takes only the sound here: %s (%d tag%s). Every speaker is muted "
                      "for the stretch the timestamp can mean, and the picture stays."
                      % (label, len(ids), "" if len(ids) == 1 else "s")),
@@ -895,7 +908,8 @@ def join_language(join, moments, rate, lx, tier, rows=None, unheard=None, rehear
 def timeline_rows(join, local_runtime, rows=None):
     """PURE. One row per raw VidAngel tag — the timeline as DATA (the adjudication seam reads
     it off the map): tag_id, category (the mapped one, or "unmapped"), leaf (the root title),
-    va_start/va_end in VidAngel seconds, local_start/local_end on the local clock (the slot the
+    description (what a person at VidAngel wrote of it, "" when nothing), va_start/va_end in
+    VidAngel seconds, local_start/local_end on the local clock (the slot the
     tag can mean; None for an unmapped tag or a rejected fit), and for a word tag `word` and
     `pinned` once the language join has run (`rows` = slotfit.assign's output). TOTAL."""
     try:
@@ -920,6 +934,7 @@ def timeline_rows(join, local_runtime, rows=None):
         cat = t.get("mapped_to") or vidangel.UNMAPPED
         row = {"tag_id": t.get("tag_id"), "category": cat,
                "leaf": (t.get("leaf") or t.get("root") or "").strip() or None,
+               "description": t.get("description") or "",
                "va_start": round(a, 3), "va_end": round(b, 3),
                "local_start": None, "local_end": None}
         if cat != vidangel.UNMAPPED and fit_ok:

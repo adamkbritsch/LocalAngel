@@ -440,9 +440,27 @@ def apart(tag):
         return None
 
 
-def extract_tags(preview):
+DESCRIPTION_MAX = 300
+
+
+def descriptions(answer):
+    """PURE. A tag set (url_tag_set) -> {tag id: what a person wrote of it}, on one line and at
+    most DESCRIPTION_MAX characters. {} for anything that is not one."""
+    tags = answer.get("tags") if isinstance(answer, dict) else None
+    out = {}
+    for t in tags if isinstance(tags, list) else []:
+        said = t.get("description") if isinstance(t, dict) else None
+        said = " ".join(said.split())[:DESCRIPTION_MAX] if isinstance(said, str) else ""
+        if said and t.get("id") is not None:
+            out[t["id"]] = said
+    return out
+
+
+def extract_tags(preview, described=None):
     """PURE. Preview JSON -> normalized tag list, each
-    {start, end, tag_id, leaf_id, leaf, root, mapped_to, type}. `mapped_to` is the Expurgate
+    {start, end, tag_id, leaf_id, leaf, root, mapped_to, type, description}. `description` is
+    what a person at VidAngel wrote of that one entry (`described`, from descriptions()): "A man
+    drowns another man.", "sh*t"; "" when there is none. `mapped_to` is the Expurgate
     category via ROOT_MAP on the ROOT title, or 'unmapped' when the leaf resolves to no
     known root — V0 measured exactly that gap (Drive leaves 74 and 13). `type` is what VidAngel
     takes away there (TAG_TYPES): the tag's own, else its heading's default, else None.
@@ -472,6 +490,7 @@ def extract_tags(preview):
             "leaf": titles.get(t.get("category_id")) or "",
             "root": root_title,
             "mapped_to": ROOT_MAP.get(root_title, UNMAPPED),
+            "description": (described or {}).get(t.get("id")) or "",
         }
         if unnamed(row):
             # The engine's bucket for a scene that is not sex or nudity (NOT_VIOLENCE).
@@ -575,6 +594,13 @@ def url_summary(catalog_item_id):
 def url_preview(tag_set_id):
     """PURE. Step 4 of the chain."""
     return BASE + "bff/filter-preview/%s/" % urllib.parse.quote(str(tag_set_id))
+
+
+def url_tag_set(tag_set_id):
+    """PURE. The same tags as the preview's, by the same ids and at the same times, each with a
+    `description` a person wrote (found 2026-12-29; Drive 85 of 85, Pulp Fiction 721 of 721). It
+    names no category, so it comes beside the preview and never in its place."""
+    return BASE + "tag-sets/%s/" % urllib.parse.quote(str(tag_set_id))
 
 
 def url_show(show_id):
@@ -746,6 +772,35 @@ def filter_preview(tag_set_id, cache_dir=DEFAULT_CACHE, refresh=False, timeout=T
         return None
 
 
+# A tag set nobody answered for is left alone this long: the list is whole without it, and every
+# look at the film's page would wait for the same silence again.
+DESCRIBE_AGAIN_S = 600.0
+DESCRIBE_TIMEOUT = 10
+_undescribed = {}
+
+
+def tag_descriptions(tag_set_id, cache_dir=DEFAULT_CACHE, refresh=False, timeout=TIMEOUT):
+    """{tag id: description} for one list, cached beside its preview. TOTAL, and it reports
+    nothing: a description that cannot be had costs the description, never the list."""
+    key, at = "tagset-%s" % tag_set_id, (cache_dir, tag_set_id)
+    kept = _from_cache(cache_path(cache_dir, key), refresh) if cache_dir else False
+    if not kept and time.time() - _undescribed.get(at, -DESCRIBE_AGAIN_S) < DESCRIBE_AGAIN_S:
+        refresh = False
+        if not (cache_dir and os.path.exists(cache_path(cache_dir, key))):
+            return {}
+    for again in ((refresh, False) if refresh else (False,)):
+        try:
+            got = descriptions(get_json(url_tag_set(tag_set_id), cache_dir, key, again,
+                                        min(timeout, DESCRIBE_TIMEOUT)))
+            _undescribed.pop(at, None)
+            return got
+        except Exception:  # noqa: BLE001 — total
+            _undescribed[at] = time.time()
+            if not (cache_dir and os.path.exists(cache_path(cache_dir, key))):
+                break
+    return {}
+
+
 def show_detail(show_id, cache_dir=DEFAULT_CACHE, refresh=False, timeout=TIMEOUT,
                 trouble=None):
     """The show record (seasons[] -> episodes[]), cached like everything else. None when the
@@ -817,7 +872,7 @@ def _movie_chain(local_title, local_year, local_runtime_s, cache_dir, refresh, t
         "match_reason": reason,
         "summary": summary or {},
         "preview": preview,
-        "tags": extract_tags(preview),
+        "tags": extract_tags(preview, tag_descriptions(tag_set_id, cache_dir, refresh, timeout)),
     }, None
 
 
@@ -883,7 +938,7 @@ def _episode_chain(local_title, local_year, season, episode, cache_dir, refresh,
         "match_reason": reason,
         "summary": summary or {},
         "preview": preview,
-        "tags": extract_tags(preview),
+        "tags": extract_tags(preview, tag_descriptions(tag_set_id, cache_dir, refresh, timeout)),
         "show": show.get("title"),
         "season": season,
         "episode": episode,
