@@ -21,7 +21,7 @@ are both the rule: "make sure the summary doesn't detract from the main goal of 
 and an hour later, when the first screen had dropped every sentence with blood or a body in it,
 "while censored things shouldn't be gratified or 'smut described' in the explanations, the
 explanations should still convey what happened literally or for the plot"). So the line states
-the event the way a parents' guide does: "A man is shot in a car", "Two characters have sex",
+the event the way a parents' guide does: "A man is shot in a car", "Two people have sex",
 "A wounded man looks at himself in a mirror". It says WHAT HAPPENED, plainly, and never
 lingers: no anatomy, nothing a body is wearing or not wearing put as an attraction, no gore
 past the fact of the injury. A sentence that crosses that line is dropped and its span keeps
@@ -97,7 +97,10 @@ MANIFEST_SCHEMA = 1
 #     gag at every level; at G an attack is not named as where somebody was hurt, held at
 #     gunpoint is a threat, a mouth forced or a posture in a scene filtered for sex is not
 #     shown; a child is never in a sentence with a toilet or a bath.
-WORDING = 16
+# 17: nobody is "a character" and a cut is not something that happens; people who stay as
+#     they are are described once (same_picture); an assault is told as no love and in no
+#     posture at any level; at G a blade coming down on somebody is a threat.
+WORDING = 17
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the
@@ -503,6 +506,49 @@ _LOOKS_OFF = re.compile(r"\b(look(?:s|ing)?|glanc(?:es|ing)|gaz(?:es|ing)|star(?
 # the viewer" three times, each thrown out as the question handed back).
 _AT_CAMERA = re.compile(r"\b(?:toward|towards|at|into|to)\s+the\s+(?:camera|viewer)\b",
                         re.IGNORECASE)
+# FROM READING BOTH FILMS' LINES IN FILM ORDER (2026-12-28). Nobody in a film is "a character"
+# ("The character stands before a closed door."), and a cut is not something that happens
+# ("A man holds a weapon, then the scene cuts to a doorway.").
+_CHARACTER = (
+    (re.compile(r"\b(a|one|the|another|each) female (?:character|individual)\b", re.I), r"\1 woman"),
+    (re.compile(r"\b(a|one|the|another|each) male (?:character|individual)\b", re.I), r"\1 man"),
+    (re.compile(r"^the (?:character|individual)\b(?!')", re.I), "a person"),
+    (re.compile(r"^an individual\b", re.I), "a person"),
+    (re.compile(r"\b(a|one|the|another|each|other) (?:character|individual)\b", re.I), r"\1 person"),
+    (re.compile(r"\ban individual\b", re.I), "a person"),
+    (re.compile(r"\b(two|three|four|several|some|the|other|many) (?:characters|individuals)\b", re.I),
+     r"\1 people"),
+)
+_SCENE_CUTS = re.compile(
+    r"[,;]?\s+(?:and\s+|then\s+|before\s+|as\s+|while\s+)*the\s+(?:scene|shot|camera|view|image|"
+    r"picture)\s+(?:then\s+)?(?:cuts|shifts|changes|switches|moves|transitions|pans|zooms|fades|"
+    r"tilts|focuses)\b.*$", re.I)
+# "A man talks on a phone while another man talks on a phone." (Pulp Fiction, 2:01:12.)
+_BOTH = re.compile(r"^(?:a|one)\s+(man|woman|person)\s+(\w+s)\b(.*?),?\s+(?:while|as)\s+another"
+                   r"(?:\s+\1)?\s+\2\b\3$", re.I)
+_SEVERAL = {"man": "men", "woman": "women", "person": "people"}
+# "A man kisses a woman in a close, intimate moment.": a mood, and nothing that happens.
+_MOMENT = re.compile(r",?\s+in\s+an?\s+(?:\w+,?\s+(?:and\s+)?){1,3}moment\b", re.I)
+# How somebody lies, in a scene filtered for a body, below PG-13.
+_LYING = re.compile(r"\s+(?:who\s+(?:is\s+)?(?:lies|lying)\s+|(?:lying\s+)?)on\s+(?:his|her|their)\s+"
+                    r"(?:back|stomach|knees|side)s?\b", re.I)
+
+
+def _plural_verb(verb):
+    """A verb as two people do it: "talks" is "talk", "watches" is "watch"."""
+    v = verb.lower()
+    if v in ("is", "has", "does", "goes"):
+        return {"is": "are", "has": "have", "does": "do", "goes": "go"}[v]
+    if v.endswith("ies") and len(v) > 4:
+        return v[:-3] + "y"
+    return v[:-2] if re.search(r"(?:sh|ch|x|ss|zz)es$", v) else v[:-1]
+
+
+def _both(m):
+    return "Two %s each %s%s" % (_SEVERAL[m.group(1).lower()], _plural_verb(m.group(2)),
+                                 m.group(3))
+
+
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _WORD = re.compile(r"[a-z']+")
 
@@ -1213,6 +1259,13 @@ _SOFTER_HURT = (
     (re.compile(r"\bhold(\s+%s)\s+at\s+(?:gun|knife)point\b" % _SOMEBODY, re.I),
      r"threaten\1"),
     (re.compile(r"\s+at\s+(?:gun|knife)point\b", re.I), ""),
+    # a blade on its way to somebody is a threat to them ("as a blade descends toward him",
+    # 1:45:34)
+    (re.compile(r"\b(?:a|an|the)\s+(?:\w+\s+)?%s\s+(?:descends|comes down|falls|swings|flies|"
+                r"moves)\s+(?:down\s+)?(?:toward|towards|at|over|above|on|onto)\s+(him|her|them)\b"
+                % _WEAPON, re.I),
+     lambda m: {"him": "he is", "her": "she is", "them": "they are"}[m.group(1).lower()]
+     + " threatened"),
     # what somebody is restrained with ("restrains another with a leash", 1:41:48)
     (re.compile(r"\b(restrains?|restraining|binds?|binding|ties|tying)(\s+%s)\s+with\s+"
                 r"(?:a|an|the|his|her|their)\s+(?:\w+\s+)?\w+" % _SOMEBODY, re.I), r"\1\2"),
@@ -1390,7 +1443,11 @@ def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
         line = lead.sub("", line, 1).strip(" ,:;-")
     line = _LOOKS_OFF.sub(lambda m: m.group(1) + " away", _IN_FRAMES.sub("", line))
     line = _AT_CAMERA.sub("ahead", re.sub(r"\s+(?=[,.;])", "", _OFF_CAMERA.sub("", line)))
+    line = _MOMENT.sub("", _SCENE_CUTS.sub("", line))
     line = re.sub(r"\s{2,}", " ", line).strip(" ,;:-")
+    for pattern, word in _CHARACTER:
+        line = pattern.sub(word, line)
+    line = _BOTH.sub(_both, line.rstrip("."))
     for pattern, word in _GAG:
         line = pattern.sub(word, line)
     line = line[:1].upper() + line[1:]
@@ -1399,6 +1456,8 @@ def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
         line = soften(line)
     elif g == PLAIN:
         line = plainer(line)
+    if g != LITERAL and any(r in BODY_REASONS for r in reasons or ()):
+        line = _LYING.sub("", line)
     low = line.lower()
     words = _WORD.findall(low)
     if len(words) < MIN_WORDS:
@@ -1408,8 +1467,11 @@ def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
     # A sentence that hands the question back ("the viewer has chosen not to see this scene").
     if "the viewer" in low or "parents' guide" in low or "parental" in low or "filter" in low:
         return None, "repeats the question"
-    if any(r in ASKED_AS for r in reasons or ()) and any(w in LOVE_WORDS for w in words):
-        return None, "tells an assault as love"
+    if any(r in ASKED_AS for r in reasons or ()):
+        if any(w in LOVE_WORDS for w in words):
+            return None, "tells an assault as love"
+        if any(p.search(low) for p in _G_NEVER_BODY):
+            return None, "describes a body"
     if any(w in SMUT_WORDS for w in words):
         return None, "describes a body"
     if any(w in LURID_WORDS for w in words) or any(ph in low for ph in LURID_PHRASES):
@@ -1644,10 +1706,15 @@ def _stem(word):
     return w
 
 
+def _news_words(line):
+    """The words of a line that carry news, in order."""
+    said = _GUESS.sub("", (line or "").lower())
+    return [_SAME_WORD.get(w, w) for w in _WORD.findall(said) if w not in _NO_NEWS]
+
+
 def _news(line):
     """The words of a line that carry news, in order, as stems."""
-    said = _GUESS.sub("", (line or "").lower())
-    return [_stem(_SAME_WORD.get(w, w)) for w in _WORD.findall(said) if w not in _NO_NEWS]
+    return [_stem(w) for w in _news_words(line)]
 
 
 # How many words of the earlier line may stand between the words of the later one. One: "Three
@@ -1678,6 +1745,66 @@ def nothing_new(line, earlier):
             if i - at + 1 - len(want) <= _REPEAT_GAP:
                 return True
     return False
+
+
+# PEOPLE WHO STAY AS THEY ARE ARE DESCRIBED ONCE. MEASURED 2026-12-28 on Pulp Fiction: 1:58:21
+# to 1:59:59 said twenty times that men stand in a kitchen with mugs, each time with the same
+# words in another order ("Two men sip from mugs in a kitchen.", "A man holds a mug while
+# speaking."), over talk that is heard; 1:39 to 1:41 said ten times that two men are restrained.
+# nothing_new holds a line against ONE earlier line, in order, so each of them was news. A line
+# in which nobody does anything (they stand, hold, look, talk, kiss, or are held) is held against
+# ALL the lines read lately together: it is a repeat when every thing, place, kind of person and
+# number in it was in one of them, and so was the kiss, or that they are held.
+_STAYS = frozenset(_stem(w) for w in (
+    "stand sit hold look watch observe speak talk converse chat gesture smile drink sip wait "
+    "listen lean face remain stay nod pause").split())
+_HELD = {"restrained": "restrained", "bound": "restrained", "tied": "restrained",
+         "captive": "restrained", "gagged": "gagged"}
+_TOGETHER = frozenset(_stem(w) for w in "kiss embrace hug cuddle".split())
+# "Holds a blade toward a sheriff" is a threat.
+_HELD_AT = re.compile(r"\bhold(?:s|ing)?\b.*\b(?:toward|towards|at|to|against|over)\b", re.I)
+_SOMEONE = {"men": "man", "women": "woman", "people": "person", "others": "other"}
+_WHOSE = frozenset(_PEOPLE | frozenset(("other", "others", "another", "who")))
+# What a thing or a place stands after. A word that ends like a verb and stands after none of
+# these is something somebody does.
+_BEFORE_A_THING = frozenset(
+    "a an the his her their its in on at of to into onto from by near with toward towards behind "
+    "beside before inside outside two three four several some".split())
+
+
+def _held_picture(line):
+    """PURE. The things, places, people and numbers of a line in which nobody does anything
+    but stay as they are; None when somebody does something, or nobody is in it."""
+    if _HELD_AT.search(line or ""):
+        return None
+    toks = _WORD.findall(_GUESS.sub("", (line or "").lower()))
+    seen, stays, before = set(), False, ""
+    for w in toks:
+        stem = _stem(w)
+        if stem in _STAYS:
+            stays = True
+        elif stem in _TOGETHER or w in _HELD:
+            stays = True
+            seen.add(_stem(_HELD.get(w, w)))
+        elif w not in _NO_NEWS:
+            thing = before in _BEFORE_A_THING or _stem(before) in _STAYS
+            if not thing and w not in _WHOSE and (before in _WHOSE
+                                                  or re.search(r"(?:[^s]s|ing|ed)$", w)):
+                return None
+            seen.add(_stem(_SAME_WORD.get(w, _SOMEONE.get(w, w))))
+        before = w
+    return seen if stays and seen else None
+
+
+def same_picture(line, earlier):
+    """PURE. Does `line` only show people staying as the lines `earlier` already had them?"""
+    held = _held_picture(line)
+    if held is None:
+        return False
+    read = set()
+    for e in earlier or []:
+        read.update(_stem(_HELD.get(w, _SOMEONE.get(w, w))) for w in _news_words(e))
+    return held <= read
 
 
 # What a G edition cannot show of a plain answer and the gentle question was written to avoid:
@@ -1755,7 +1882,7 @@ def notes(spans, answers, banned=None, tier=None, rate=None):
                 drop("no time to read")
                 continue
             read = [r for r in read if start - r[0] < REPEAT_SECONDS * fps]
-        if any(nothing_new(shown, r[1]) for r in read):
+        if any(nothing_new(shown, r[1]) for r in read) or same_picture(shown, [r[1] for r in read]):
             drop("says nothing new")
             continue
         read.append((start, shown))

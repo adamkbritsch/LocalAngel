@@ -60,7 +60,33 @@ class SexualLines(unittest.TestCase):
                  "They were kissing."),
                 ("Take off your dress.", "Take off your dress.", None, None),
                 ("I'm going to come inside you.", None, None, None),
-                ("You make me so horny.", None, None, None)):
+                ("Did he go down on you?", "Did he make love to you?", "Did he kiss you?",
+                 "Did he kiss you?")):
+            for tier, want in zip(TIERS, (literal, plain, soft)):
+                self.assertEqual(texts([row(0, said)], SEX, tier), [want] if want else [],
+                                 (tier, said))
+
+    def test_a_line_that_carries_the_plot_is_reworded_not_dropped(self):
+        """The user's order (2026-12-28): the sound behind a black screen "should still stick
+        to the plot, that's the 2nd most important point, immediately behind censorship". A
+        line that names an act keeps what it does in the story in the level's own words."""
+        for said, literal, plain, soft in (
+                ("He raped her.", "He raped her.", "He attacked her.", "He hurt her."),
+                ("They were going to rape me!", "They were going to rape me!",
+                 "They were going to attack me!", "They were going to hurt me!"),
+                ("It was rape.", "It was rape.", "It was an attack.", "It was an attack."),
+                ("He's a rapist.", "He's a rapist.", "He's an attacker.", "He's an attacker."),
+                ("Did you get a blowjob?", "Did you get a kiss?", "Did you get a kiss?",
+                 "Did you get a kiss?"),
+                ("You make me so horny.", "You make me happy.", "You make me happy.",
+                 "You make me happy."),
+                ("I'm really horny.", "I'm in the mood.", "I'm in the mood.",
+                 "I'm in the mood."),
+                ("That turns me on.", "That turns me on.", "That makes me happy.",
+                 "That makes me happy."),
+                ("She was naked.", "She was naked.", "She was undressed.", None),
+                ("Do you have a condom?", "Do you have a condom?", "Do you have protection?",
+                 None)):
             for tier, want in zip(TIERS, (literal, plain, soft)):
                 self.assertEqual(texts([row(0, said)], SEX, tier), [want] if want else [],
                                  (tier, said))
@@ -71,11 +97,12 @@ class SexualLines(unittest.TestCase):
         self.assertEqual(texts(rows, SEX, "PG"), ["I have to tell you about the money."])
 
     def test_love_is_not_a_thing_that_hangs_on(self):
-        rows = [row(0, "You make me so horny."), row(3, "I love you.")]
+        rows = [row(0, "I'm going to come inside you."), row(3, "I love you.")]
         self.assertEqual(texts(rows, SEX, "G"), ["I love you."])
 
     def test_an_explicit_line_is_worded_whatever_the_scene_is_filed_under(self):
-        self.assertEqual(texts([row(0, "He wanted oral sex.")], FIGHT, "PG"), [])
+        self.assertEqual(texts([row(0, "He wanted oral sex.")], FIGHT, "PG"),
+                         ["He wanted a kiss."])
 
     def test_words_that_only_a_sex_scene_makes_sexual_are_left_alone_elsewhere(self):
         for said in ("Touch it and you die.", "Come on, we have to go!", "Let's do it."):
@@ -216,7 +243,7 @@ class Dashes(unittest.TestCase):
 
 class Rows(unittest.TestCase):
     def test_two_speakers_one_left(self):
-        self.assertEqual(texts([row(0, "- You make me so horny.\n- Paul is waiting for us.")],
+        self.assertEqual(texts([row(0, "- I'm going to come inside you.\n- Paul is waiting for us.")],
                                SEX, "PG"), ["Paul is waiting for us."])
 
     def test_a_reworded_line_is_still_two_lines_at_most(self):

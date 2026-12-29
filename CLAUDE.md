@@ -468,6 +468,18 @@ dropped sentence leaves the reason alone and a line in the report.
   up seven times in forty seconds, each with another reading of his face ("seemingly lost in
   thought"). A guess is still SHOWN the first time; it is only never why a line is said
   again. 3 more lines not shown there.
+  **People who stay as they are are described once** (`describe.same_picture`, 2026-12-28).
+  Pulp Fiction said twenty times in a hundred seconds that men stand in a kitchen with mugs,
+  and ten times that two men are restrained, each with the same words in another order, so
+  each was news to a rule that compares two lines. A line in which nobody does anything (they
+  stand, hold, look, talk, kiss, or are held) is held against ALL the lines of the last 30 s
+  together. Anything done, anybody new, another number or another thing is shown, and so is
+  something held TOWARD somebody. 48 fewer lines there at PG, 3 on Drive, every one read.
+- **Read as a viewer, both films, all three levels** (2026-12-28, `WORDING` 17): nobody is "a
+  character" (it reads "a person"), a cut or a camera move is not something that happens,
+  "in a private moment" is a mood and goes, how somebody lies in a sex scene is said only at
+  PG-13, a posture in an assault at no level, and at G a blade coming down on somebody is a
+  threat. No question changed, so no kept answer is asked again.
 - **At G a line names no drug and no drink** (`G_WORDS`, the G question; `WORDING` 10).
 - **The question asks for a complete sentence with its articles** (`describe.FULL_SENTENCE`,
   `WORDING` 13). MEASURED 2026-12-28: 56 of the 459 lines two editions showed opened like a
@@ -625,12 +637,12 @@ dropped sentence leaves the reason alone and a line in the report.
   through `lines_for(..., tier=)`): his words, applied to the line they were not said of, and
   to nothing else (nudity, a gesture and violence are named as they are). The summary model
   is still told the truth (`subject_of` without a tier): it has to know what to soften.
-- **A scene that is given another sound is not called muted** (2026-12-28). Its reason ends
-  "sound filtered" (`captions.FILTERED_TAIL`): the line is drawn before the sound is made, and
-  that what is heard there is not the film's own is all that is known by then.
-  `pass2.remade_frames` says which frames those are (none with the fill off or nothing to
-  listen with), and a scene at least half in them reads so. `describe.plan` is not told, so
-  switching the fill moves no span and asks the model nothing again.
+- **A scene that may be given another sound says nothing about its sound** (2026-12-28): "A
+  sex scene — picture blacked out". The line is drawn before the sound is made, and a scene
+  whose sound cannot be made falls back to silence, so neither "muted" nor anything else can
+  be promised there. `pass2.remade_frames` says which frames those are (none with the fill
+  off or nothing to listen with), and a scene at least half in them reads so. `describe.plan`
+  is not told, so switching the fill moves no span and asks the model nothing again.
 - **It is a switch: Settings, "AI summaries"** (user-dictated 2026-12-27: "make the ai summaries
   optional behind a swatch in settings"; `settings.ai_summaries`, on by default). The runner
   reads it as each render starts. Off, the model is never loaded. The switch is part of the
@@ -722,9 +734,13 @@ is).
   `pass2.spoken_for` does, 2026-12-28), so what is printed and what a voice may speak are the
   same rows. Until then Pulp Fiction's sexual lines and the shouts of its assault were
   printed word for word at PG. One function, `lineword.fit`, pure:
-  - A sexual line is reworded (PG-13 may say have sex or make love, PG make love, G kiss) or,
-    where nothing decent stands for it, left out; a line that only answers one left out goes
-    too, and the same reworded line twice running is shown once.
+  - A sexual line is reworded (PG-13 may say have sex or make love, PG make love, G kiss), and
+    left out only where it names a body or the act itself and tells the story nothing. **Plot
+    comes second only to censorship** (user, 2026-12-28: what is heard behind a black screen
+    "should still stick to the plot, that's the 2nd most important point, immediately behind
+    censorship"), so "He raped her." is "attacked" at PG and "hurt" at G, never gone. A line
+    that only answers one left out goes too, and the same reworded line twice running is
+    shown once.
   - Urging in a sexual scene is left out at every level. A "Yes." that answers a question
     stays, and so does a line that broke off ("It's...").
   - In an assault, shouts of four words or fewer are left out at every level and calm lines
@@ -734,8 +750,8 @@ is).
     and the lines over it are shown.
   - A muted word's dash is closed only where grammar alone does it ("Shut the — up"). No
     clean word is chosen for a swear word: which one stands for which is Adam's.
-  - MEASURED on Pulp Fiction's 76 lines: 67 stay at PG-13 and 66 at PG and G, 9 or 10 of them
-    reworded, every change read. Drive's silent black screens have nobody speaking.
+  - MEASURED on Pulp Fiction's 76 lines: 64 stay at PG-13, 63 at PG and 62 at G, 6 to 8 of them
+    reworded, every change read; what is gone is the assault's shouts and one line said twice. Drive's silent black screens have nobody speaking.
 - **Placement** (`captions.layout`): two lines at most, 4% of the picture's height, between
   82.5% and 96% of it, under the gate's lower samples at 80%. `GateTests` covers the band.
 - **The summary gives way to them.** They are read, not heard, so the sentence in the middle

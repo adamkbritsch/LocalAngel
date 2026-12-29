@@ -398,7 +398,7 @@ class SoftTests(unittest.TestCase):
 
     def test_they_had_sex_reads_they_kissed(self):
         for raw, want in (
-                ("Two characters have sex in a motel room.", "Two characters kiss in a motel room."),
+                ("Two characters have sex in a motel room.", "Two people kiss in a motel room."),
                 ("A man and a woman are having sex.", "A man and a woman kiss."),
                 ("A man has sex with a woman in a car.", "A man kisses a woman in a car."),
                 ("A couple is making love on a beach.", "A couple kiss on a beach."),
@@ -407,7 +407,7 @@ class SoftTests(unittest.TestCase):
             self.assertEqual(describe.clean(raw, ["a sex scene"], tier="G"), (want, ""), raw)
 
     def test_at_pg_the_same_sentence_is_left_as_it_was_said(self):
-        raw = "Two characters have sex in a motel room."
+        raw = "Two people have sex in a motel room."
         self.assertEqual(describe.clean(raw, ["a sex scene"], tier="PG"), (raw, ""))
 
     def test_what_cannot_be_reworded_is_not_shown_at_g(self):
@@ -447,10 +447,10 @@ class SoftTests(unittest.TestCase):
                                                          tier="G")["items"][0]["question"])
         answers = {describe.answer_key(sp[0], "G"): "Two characters have sex in a motel room."}
         got, dropped = describe.notes(sp, answers, tier="G")
-        self.assertEqual([n["text"] for n in got], ["Two characters kiss in a motel room."])
+        self.assertEqual([n["text"] for n in got], ["Two people kiss in a motel room."])
         # the same answer, as a PG edition shows it
         self.assertEqual([n["text"] for n in describe.notes(sp, answers, tier="PG")[0]],
-                         ["Two characters have sex in a motel room."])
+                         ["Two people have sex in a motel room."])
 
 
 class DrugTests(unittest.TestCase):
@@ -522,7 +522,7 @@ class CleanTests(unittest.TestCase):
         """User-dictated 2026-12-27: "the explanations should still convey what happened
         literally or for the plot". The first screen dropped all of these."""
         for raw, reasons in (
-                ("Two characters have sex in a motel room.", ["a sex scene"]),
+                ("Two people have sex in a motel room.", ["a sex scene"]),
                 ("A man and a woman are kissing on a sofa.", ["kissing"]),
                 ("A naked man runs down a hotel corridor.", ["nudity"]),
                 ("A man with blood on his face looks at himself in a mirror.", ["graphic violence"]),
@@ -1186,7 +1186,7 @@ class EnsureTests(unittest.TestCase):
                      "d0002": "A man leaves the house."}
         got, info = self.ensure(tier="G")
         self.assertEqual([n["text"] for n in got],
-                         ["Two characters kiss in a kitchen.", "A man leaves the house."])
+                         ["Two people kiss in a kitchen.", "A man leaves the house."])
         self.assertEqual((info["asked"], info["asked_gently"]), (2, 0))
         self.assertEqual(self.gently, [[False, False]])        # one ask, the plain question
         got_pg, info_pg = self.ensure(tier="PG")
@@ -1194,7 +1194,7 @@ class EnsureTests(unittest.TestCase):
         # the reason above it reads "A kissing scene" at G and "A sex scene" at PG, so the
         # line under it has a different number of words to be read in (words_for's lead).
         self.assertEqual(self.asked[-1], ["d0001"])
-        self.assertEqual(got_pg[0]["text"], "Two characters have sex in a kitchen.")
+        self.assertEqual(got_pg[0]["text"], "Two people have sex in a kitchen.")
 
     def test_the_gentle_question_is_asked_only_of_what_g_cannot_show(self):
         """MEASURED 2026-12-28 on Drive at G, 1:05:11: a hammer attack in a dressing room is
@@ -1894,7 +1894,7 @@ class ViolenceTests(unittest.TestCase):
                 ("A man presses a gun to another man's head.", "A man threatens another man."),
                 ("A man shoots another man, killing him.", "A man hurts another man."),
                 ("A woman is attacked by a man.", "A woman is hurt by a man."),
-                ("A character is attacked and injured.", "A character is hurt."),
+                ("A character is attacked and injured.", "A person is hurt."),
                 ("A man holds a blade toward a sheriff.", "A man threatens a sheriff."),
                 ("A man shoots a clerk in a store.", "A man hurts a clerk in a store.")):
             self.assertEqual(describe.clean(raw, self.V, tier="G"), (g, ""), raw)
@@ -2169,9 +2169,9 @@ class GToneTests(unittest.TestCase):
 
     def test_an_attack_is_not_named_as_where_somebody_was_hurt(self):
         self.assertEqual(self.g("A character lies injured after a violent attack."),
-                         ("A character lies hurt.", ""))
+                         ("A person lies hurt.", ""))
         self.assertEqual(self.g("A character is injured in a violent attack."),
-                         ("A character is hurt.", ""))
+                         ("A person is hurt.", ""))
 
     def test_held_at_gunpoint_is_a_threat(self):
         self.assertEqual(self.g("A man is held at gunpoint."), ("A man is threatened.", ""))
@@ -2237,6 +2237,140 @@ class GToneTests(unittest.TestCase):
                                  (None, "names a child"), (tier, raw))
         self.assertEqual(describe.clean("A boy reads a book in a kitchen.", ["graphic violence"],
                                         None, tier="G")[1], "")
+
+
+class ReadInFilmOrder(unittest.TestCase):
+    """What was found reading every line of Pulp Fiction and Drive in film order at G, PG and
+    PG-13, as somebody watching them would (2026-12-28)."""
+
+    def said(self, raw, reasons=("graphic violence",), tier="PG"):
+        return describe.clean(raw, list(reasons), None, tier=tier)
+
+    def shown(self, lines, secs=5, tier="PG"):
+        spans, at = [], 0
+        for i in range(len(lines)):
+            spans.append({"id": "d%04d" % i, "start_frame": at, "end_frame": at + secs * 24,
+                          "frames": [at + 1], "reasons": ["graphic violence"], "stretch": 0})
+            at += secs * 24
+        answers = dict((describe.answer_key(s, tier), t) for s, t in zip(spans, lines))
+        got, dropped = describe.notes(spans, answers, None, tier=tier, rate="24/1")
+        return [n["text"] for n in got], dropped
+
+    def test_nobody_in_a_film_is_a_character(self):
+        for raw, want in (
+                ("The character stands before a closed door.",
+                 "A person stands before a closed door."),
+                ("A character lies still on the ground.", "A person lies still on the ground."),
+                ("Two characters argue in a car.", "Two people argue in a car."),
+                ("A man looks at another character.", "A man looks at another person."),
+                ("A female character sits on a bed.", "A woman sits on a bed."),
+                ("A man attacks the other character.", "A man attacks the other person."),
+                ("A cartoon character is on a poster.", "A cartoon character is on a poster.")):
+            self.assertEqual(self.said(raw), (want, ""))
+
+    def test_a_cut_is_not_something_that_happens(self):
+        self.assertEqual(self.said("A man holds a gun, then the scene cuts to a doorway."),
+                         ("A man holds a gun.", ""))
+        self.assertEqual(self.said("A man walks into a bar and the camera pans to a woman."),
+                         ("A man walks into a bar.", ""))
+        self.assertEqual(self.said("A man arrives at the scene, then moves a body."),
+                         ("A man arrives at the scene, then moves a body.", ""))
+
+    def test_two_people_doing_one_thing_are_two_people(self):
+        self.assertEqual(self.said("A man talks on a phone while another man talks on a phone."),
+                         ("Two men each talk on a phone.", ""))
+        self.assertEqual(self.said("A woman watches TV while another watches TV."),
+                         ("Two women each watch TV.", ""))
+        self.assertEqual(self.said("A man holds a gun while another man holds a knife."),
+                         ("A man holds a gun while another man holds a knife.", ""))
+
+    def test_a_posture_in_an_assault_is_not_described_at_any_level(self):
+        raw = "A man in a mask watches another man bend over."
+        for tier in TIERS_ALL:
+            self.assertEqual(self.said(raw, ("a sexual assault",), tier)[0], None, tier)
+        self.assertEqual(self.said(raw, ("nudity",), "PG")[1], "")
+
+    def test_a_blade_coming_down_is_a_threat_at_g(self):
+        raw = "A man looks upward in shock as a blade descends toward him."
+        self.assertEqual(self.said(raw, tier="G"),
+                         ("A man looks upward in shock as he is threatened.", ""))
+        self.assertEqual(self.said(raw, tier="PG"), (raw, ""))
+        self.assertEqual(self.said("A knife falls on the floor of a room.", tier="G"),
+                         ("A knife falls on the floor of a room.", ""))
+
+    KITCHEN = ("Two men sip from mugs in a kitchen.", "Two men stand in a kitchen.",
+               "Two men stand in a kitchen holding mugs.", "A man holds a mug while speaking.",
+               "One man sips from a mug while another stands nearby.")
+
+    def test_people_who_stay_as_they_are_are_described_once(self):
+        """Pulp Fiction, 1:58:21 to 1:59:59: twenty lines of three men with mugs in a kitchen,
+        each the same picture with its words in another order, over talk that is heard."""
+        got, dropped = self.shown(self.KITCHEN)
+        self.assertEqual(got, [self.KITCHEN[0]])
+        self.assertEqual(dropped, {"says nothing new": 4})
+
+    def test_so_are_people_held_as_they_were(self):
+        """The basement, 1:39 to 1:41: ten times that two men are restrained and gagged."""
+        got, _d = self.shown(("Two men are restrained and gagged in a room.",
+                              "Two men are gagged and restrained.",
+                              "A man is restrained and gagged.",
+                              "A man restrains two men in a room."))
+        self.assertEqual(got, ["Two men are restrained and gagged in a room.",
+                               "A man restrains two men in a room."])
+
+    def test_that_they_are_held_is_news_the_first_time(self):
+        lines = ("Two men sit in a dimly lit room, heads bowed.", "Two men sit bound and gagged.")
+        self.assertEqual(self.shown(lines)[0], list(lines))
+
+    def test_something_held_toward_somebody_is_a_threat_not_a_posture(self):
+        lines = ("A man looks up as a blade descends toward him.", "A man is attacked by a sheriff.",
+                 "A man holds a blade toward a sheriff.")
+        self.assertEqual(self.shown(lines)[0], list(lines))
+
+    def test_a_kiss_is_said_once_whoever_is_named_first(self):
+        """1:18:36 to 1:19:59: a man kisses a woman, a man and woman kiss, seven times."""
+        self.assertEqual(self.shown(("A woman kisses a man.", "A man kisses a woman.",
+                                     "A man and woman kiss.", "A man sits on a bed."))[0],
+                         ["A woman kisses a man.", "A man sits on a bed."])
+        # and is news after they only stood there
+        lines = ("A man and a woman stand in a room.", "A man kisses a woman.")
+        self.assertEqual(self.shown(lines)[0], list(lines))
+
+    def test_the_mood_of_a_moment_is_not_said(self):
+        for raw in ("A man kisses a woman in a private moment.",
+                    "A man kisses a woman in a close, intimate moment."):
+            for tier in TIERS_ALL:
+                self.assertEqual(self.said(raw, ("a sex scene",), tier),
+                                 ("A man kisses a woman.", ""))
+
+    def test_how_somebody_lies_in_a_sex_scene_is_said_only_at_pg13(self):
+        raw = "A man kisses a woman who lies on her back."
+        for tier in ("G", "PG"):
+            self.assertEqual(self.said(raw, ("a sex scene",), tier), ("A man kisses a woman.", ""))
+        self.assertEqual(self.said(raw, ("a sex scene",), "PG-13"), (raw, ""))
+        hurt = "A man lies on his back in a street."
+        self.assertEqual(self.said(hurt, tier="PG"), (hurt, ""))
+
+    def test_anything_that_happens_is_still_said(self):
+        for then in ("A man puts a mug on a table.", "A man throws a mug.",
+                     "Two men leave a kitchen.", "A woman stands in a kitchen.",
+                     "Three men stand in a kitchen.", "Two men stand in a kitchen, one hurt.",
+                     "A man holds a gun in a kitchen."):
+            self.assertEqual(self.shown((self.KITCHEN[0], then))[0], [self.KITCHEN[0], then])
+        # who does what to whom, with no word in it that was not just read
+        lines = ("A man shoves a woman in a kitchen.", "A woman shoves a man in a kitchen.")
+        self.assertEqual(self.shown(lines)[0], list(lines))
+        lines = ("A man lies on a bed.", "A man holds a gun.", "A man runs in a hallway.",
+                 "Two men run.")
+        self.assertEqual(self.shown(lines)[0], list(lines))
+
+    def test_it_is_said_again_once_it_has_been_a_while(self):
+        n = int(describe.REPEAT_SECONDS // 5) + 1
+        got, _d = self.shown([self.KITCHEN[0]] + [self.KITCHEN[1]] * n)
+        self.assertEqual(got, [self.KITCHEN[0], self.KITCHEN[1]])
+
+
+TIERS_ALL = ("G", "PG", "PG-13")
 
 
 if __name__ == "__main__":

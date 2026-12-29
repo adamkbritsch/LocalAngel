@@ -74,6 +74,11 @@ _TOUCH = r"(?:kiss|lick|suck|taste|touch|stroke|rub)"
 
 # (pattern, {grade: replacement}). In order; each sees what the one before it left.
 # Sexual wherever it is said.
+# A line that names an act keeps what it does in the story (the user, 2026-12-28: the sound
+# behind a black screen "should still stick to the plot, that's the 2nd most important point,
+# immediately behind censorship"): it is reworded wherever plain words do that. What is left out
+# names a body or the act itself and tells the story nothing.
+_ALL = lambda to: _to(to, to, to)       # noqa: E731
 _EXPLICIT = [(re.compile(p, re.I), to) for p, to in (
     (r"\bgive %s (?:some |a little )?(?:oral(?: pleasure| sex)?|head|an? (?:blow|hand)[ -]?job)\b"
      % _WHO, _to(r"make love to \1", r"kiss \1", r"kiss \1")),
@@ -81,6 +86,28 @@ _EXPLICIT = [(re.compile(p, re.I), to) for p, to in (
      % _WHO, _to(r"making love to \1", r"kissing \1", r"kissing \1")),
     (r"\b(?:gave|given) %s (?:some |a little )?(?:oral(?: pleasure| sex)?|head|an? (?:blow|hand)[ -]?job)\b"
      % _WHO, _to(r"made love to \1", r"kissed \1", r"kissed \1")),
+    (r"\b(?:go) down on %s\b" % _WHO, _to(r"make love to \1", r"kiss \1", r"kiss \1")),
+    (r"\b(?:goes) down on %s\b" % _WHO, _to(r"makes love to \1", r"kisses \1", r"kisses \1")),
+    (r"\b(?:going) down on %s\b" % _WHO, _to(r"making love to \1", r"kissing \1", r"kissing \1")),
+    (r"\b(?:went|gone) down on %s\b" % _WHO, _to(r"made love to \1", r"kissed \1", r"kissed \1")),
+    (r"\b(?:an? |some )?(?:oral (?:sex|pleasure)|(?:blow|hand|rim)[ -]?jobs?)\b", _ALL("a kiss")),
+    (r"\brape (?=(?:%s|someone|somebody|anyone|anybody|people|women|girls)\b)" % _WHO.strip("()"),
+     _to(KEEP, "attack ", "hurt ")),
+    (r"\braped\b", _to(KEEP, "attacked", "hurt")),
+    (r"\braping\b", _to(KEEP, "attacking", "hurting")),
+    (r"\brapes (?=\w)", _to(KEEP, "attacks ", "hurts ")),
+    (r"\b(?:a |the )?rapes?\b", _to(KEEP, "an attack", "an attack")),
+    (r"\b(?:a )?rapist\b", _to(KEEP, "an attacker", "an attacker")),
+    (r"\brapists\b", _to(KEEP, "attackers", "attackers")),
+    (r"\b(mak(?:e|es|ing)|made) %s (?:so |really |very )?horny\b" % _WHO, _ALL(r"\1 \2 happy")),
+    (r"\b(?:so |really |very )?horny\b", _ALL("in the mood")),
+    (r"\bforeplay\b", _ALL("kissing")),
+    (r"\bturn %s on\b" % _WHO, _to(KEEP, r"make \1 happy", r"make \1 happy")),
+    (r"\bturns %s on\b" % _WHO, _to(KEEP, r"makes \1 happy", r"makes \1 happy")),
+    (r"\bturned %s on\b" % _WHO, _to(KEEP, r"made \1 happy", r"made \1 happy")),
+    (r"\bturning %s on\b" % _WHO, _to(KEEP, r"making \1 happy", r"making \1 happy")),
+    (r"\b(?:naked|nude)\b", _to(KEEP, "undressed", OUT)),
+    (r"\b(?:an? |any )?condoms?\b", _to(KEEP, "protection", OUT)),
     (r"\bhave sex with\b", _to(KEEP, "make love to", "kiss")),
     (r"\b(?:having|has) sex with\b", _to(KEEP, "making love to", "kissing")),
     (r"\bhad sex with\b", _to(KEEP, "made love to", "kissed")),
@@ -93,15 +120,12 @@ _EXPLICIT = [(re.compile(p, re.I), to) for p, to in (
     (r"\bmake love\b", _to(KEEP, KEEP, "kiss")),
     (r"\bmaking love\b", _to(KEEP, KEEP, "kissing")),
     (r"\bmade love\b", _to(KEEP, KEEP, "kissed")),
-    (r"\b(?:oral (?:sex|pleasure)|(?:blow|hand|rim)[ -]?jobs?|orgasms?|climax(?:ed|ing)?|horny"
-     r"|erections?|hard-on|boner|penis|vagina|clit(?:oris)?|genitals?|masturbat\w+|foreplay"
-     r"|threesome|semen|sperm|sodom\w+|rap(?:e|ed|es|ing|ist|ists))\b", _NEVER),
-    (r"\b(?:go|goes|going|went) down on %s\b" % _WHO, _NEVER),
+    (r"\b(?:orgasms?|climax(?:ed|ing)?|erections?|hard-on|boner|penis|vagina|clit(?:oris)?"
+     r"|genitals?|masturbat\w+|threesome|semen|sperm|sodom\w+)\b", _NEVER),
     (r"\b(?:come|coming|came|cum|cumming) (?:inside|in|on) %s\b" % _WHO, _NEVER),
     (r"\bspread (?:your|her|his) legs\b", _NEVER),
     (r"\btouch(?:ing)? (?:yourself|myself|himself|herself)\b", _NEVER),
-    (r"\b(?:turn(?:s|ed|ing)?) (?:me|you|him|her) on\b", _GROWN),
-    (r"\b(?:sexual|condoms?|breasts?|nipples?|naked|nude)\b", _GROWN),
+    (r"\b(?:sexual|breasts?|nipples?)\b", _GROWN),
 )]
 # Sexual because of the scene it is said in.
 _IN_THE_SCENE = [(re.compile(p, re.I), to) for p, to in (
