@@ -143,6 +143,49 @@ class CheckTests(unittest.TestCase):
         self.assertIn("frame 59", rep["wrong"][0])
         self.assertIn("inside a black range", rep["wrong"][0])
 
+    def test_a_check_that_is_cut_off_has_said_what_it_found(self):
+        """It takes a quarter of an hour and may be ended for a film (2026-12-29: ended past frame 360 of
+        496, it had said how many it had looked at and nothing of what it saw)."""
+        said, good = [], self._read(black=(30, 59))
+
+        def read(path, n):
+            if n >= 110:
+                raise KeyboardInterrupt
+            return good(path, n)
+        with self.assertRaises(KeyboardInterrupt):
+            editioncheck.check("/source.mkv", "/edition.mkv", [(30, 60)], [], [], RATE, 120, read=read,
+                               listen=self._listen(), say=said.append)
+        at = [i for i, s in enumerate(said) if "frame 59 (0:00:02): " in s]
+        self.assertEqual(len(at), 1, said)
+        counts = [i for i, s in enumerate(said) if s.startswith("  ...")]
+        self.assertEqual(len(counts), 2, said)
+        self.assertTrue(counts[0] < at[0] < counts[1], said)
+        self.assertIn("50 of 120", said[counts[0]])
+        self.assertIn("0 wrong", said[counts[0]])
+        self.assertIn("100 of 120", said[counts[1]])
+        self.assertIn("1 wrong", said[counts[1]])
+
+    def test_a_mute_that_can_be_heard_is_said_at_once(self):
+        said, quiet = [], self._listen(loud_at=1.2)
+
+        def listen(path, a, b):
+            if a > 60:
+                raise KeyboardInterrupt
+            return quiet(path, a, b)
+        with self.assertRaises(KeyboardInterrupt):
+            editioncheck.check("/source.mkv", "/edition.mkv", [], [(i + 1.0, i + 1.4) for i in range(70)], [],
+                               RATE, 120, read=self._read(black=(0, 0)), listen=listen, say=said.append)
+        self.assertEqual(sum("word mute 1.00-1.40 s: -20.0 dB" in s for s in said), 1, said)
+        self.assertIn("50 of 70 mutes", said[-1])
+        self.assertIn("1 too loud", said[-1])
+
+    def test_a_film_that_is_wrong_everywhere_does_not_fill_the_log(self):
+        said = []
+        _ok, rep = editioncheck.check("/source.mkv", "/edition.mkv", [(30, 60)], [], [], RATE, 120,
+                                      read=self._read(late=3), listen=self._listen(), say=said.append)
+        self.assertEqual(len(rep["wrong"]), 90)
+        self.assertEqual(sum("differs from" in s for s in said), editioncheck.NAMED)
+
     def test_a_mute_that_can_be_heard_is_wrong(self):
         ok, rep = editioncheck.check("/source.mkv", "/edition.mkv", [], [(1.0, 1.4)],
                                      [(2.0, 4.0)], RATE, 120, read=self._read(black=(0, 0)),

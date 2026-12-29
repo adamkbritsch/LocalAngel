@@ -1,10 +1,10 @@
 #!/bin/bash
 # Put the engine and worker code that is PUSHED on the machine the engine runs on.
 #
-# WHY THIS EXISTS (user-dictated 2026-12-27: "the entire backend should be on the ally, only a thin
-# front should be on the mac"). The app no longer carries an engine, so an engine edit reaches a film
-# only by getting to the backend, and for a day that was six commands typed by hand in the right
-# order. Twice that day the backend ran code five commits behind the repo without anything saying so.
+# WHY THIS EXISTS (decided 2026-12-27: the whole backend is on the Ally, and what is looked at is a page it
+# serves). So an edit reaches a film only by getting to the backend, and for a day that was six commands typed
+# by hand in the right order. Twice that day the backend ran code five commits behind the repo without
+# anything saying so.
 #
 #   bash deploy/backend.sh            suites here, send, suites there, swap it in, restart
 #   bash deploy/backend.sh --check    everything that happens here, then stop: nothing is sent

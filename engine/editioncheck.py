@@ -70,6 +70,11 @@ FLOOR_DB = -200.0
 PAD_S = 0.12            # inside each end of a mute: a ramp is not a leak
 TIMEOUT = 180
 
+# What is wrong is said the moment it is found, and how things stand after every fifty: a whole edition takes
+# a quarter of an hour and may be ended for a film (2026-12-29: one was, and had said nothing of what it saw).
+EVERY = 50
+NAMED = 25              # so many of a kind one by one; a film that is wrong everywhere is told by its count
+
 
 def covered(n, spans):
     """PURE. Whether frame `n` is inside a black range (half-open [start, end))."""
@@ -207,23 +212,27 @@ def check(source, edition, spans, word_spans, full_spans, rate, total, quick=Fal
         % (len(spans), sum(b - a for a, b in spans), len(todo)))
     rep = {"same": 0, "close": 0, "black": 0, "wrong": [], "loud": [], "unheard": 0}
     t0 = time.time()
+
+    def found(kind, line):
+        rep[kind].append(line)
+        if len(rep[kind]) <= NAMED:
+            say("   " + line)
     for i, n in enumerate(todo):
         e = read(edition, n)
         s = None if (not e or covered(n, spans)) else read(source, n)
         kind, why = judge(n, spans, e, s)
         if kind == "wrong":
-            rep["wrong"].append("frame %d (%s): %s" % (n, clock(n, rate), why))
+            found("wrong", "frame %d (%s): %s" % (n, clock(n, rate), why))
         else:
             rep[kind] += 1
-        if i and i % 60 == 0:
-            say("  ...%d of %d, %.0fs" % (i, len(todo), time.time() - t0))
+        if (i + 1) % EVERY == 0:
+            say("  ...%d of %d, %.0fs: %d identical, %d matching, %d black, %d wrong"
+                % (i + 1, len(todo), time.time() - t0, rep["same"], rep["close"], rep["black"], len(rep["wrong"])))
     rep["picture"] = ("PICTURE: %d identical to the source, %d re-encoded and matching, %d "
                       "black as planned, %d WRONG (%.0fs)"
                       % (rep["same"], rep["close"], rep["black"], len(rep["wrong"]),
                          time.time() - t0))
     say(rep["picture"])
-    for line in rep["wrong"][:25]:
-        say("   " + line)
 
     left = (lambda s: soundfill.left_silent(fills, s)) if fills and not fill_error else (lambda s: s or [])
     mutes = [("word", a, b) for a, b in left([s for i, s in enumerate(word_spans or []) if i not in carrying])] + \
@@ -232,8 +241,10 @@ def check(source, edition, spans, word_spans, full_spans, rate, total, quick=Fal
         mutes = mutes[::4]
     worst = None
     if fill_error:
-        rep["loud"].append(fill_error)
-    for kind, a, b in mutes:
+        found("loud", fill_error)
+    for i, (kind, a, b) in enumerate(mutes):
+        if i and i % EVERY == 0:
+            say("  ...%d of %d mutes: %d too loud" % (i, len(mutes), len(rep["loud"])))
         win = window(a, b)
         db = listen(edition, win[0], win[1]) if win else None
         if db is None:
@@ -241,7 +252,7 @@ def check(source, edition, spans, word_spans, full_spans, rate, total, quick=Fal
             continue
         worst = db if worst is None else max(worst, db)
         if db > SILENT_DB:
-            rep["loud"].append("%s mute %.2f-%.2f s: %.1f dB inside" % (kind, a, b, db))
+            found("loud", "%s mute %.2f-%.2f s: %.1f dB inside" % (kind, a, b, db))
     rep["word_mutes"] = sum(1 for m in mutes if m[0] == "word")
     rep["scene_mutes"] = sum(1 for m in mutes if m[0] == "scene")
     rep["filled"], held = len(carrying), ""
@@ -253,10 +264,10 @@ def check(source, edition, spans, word_spans, full_spans, rate, total, quick=Fal
             proof = lambda path, rec: muteqc.fill_proof(path, rec, ffmpeg=ffmpeg)  # noqa: E731
         heard, err = proof(edition, fills)
         if err:
-            rep["loud"].append("the filled words could not be checked: %s" % err)
+            found("loud", "the filled words could not be checked: %s" % err)
         else:
             for b in heard.get("bad") or []:
-                rep["loud"].append("%s at %.2f s %s" % (
+                found("loud", "%s at %.2f s %s" % (
                     "filled word" if b.get("scene") is None else "scene's background", b["at"], b["why"]))
             held = ("; %s held to its fill: %s wrong, %.1f dB clear of the fill at worst, the "
                     "film's own sound under %.1f dB"
@@ -273,8 +284,6 @@ def check(source, edition, spans, word_spans, full_spans, rate, total, quick=Fal
                        "; %d could not be listened to" % rep["unheard"] if rep["unheard"]
                        else "", held))
     say(rep["sound"])
-    for line in rep["loud"][:20]:
-        say("   " + line)
     return not (rep["wrong"] or rep["loud"] or rep["unheard"]), rep
 
 
