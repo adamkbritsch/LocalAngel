@@ -113,16 +113,20 @@ ROOT_MAP = {
 #   26  Pulp Fiction 0:30:47  a needle going into an arm, close
 # Scenes, all of them, and none that belongs in a G or a PG edition. VidAngel's own word for
 # the categories is behind its login, so the label is OURS and says only that the scene is
-# marked: a caption never says more than the filing proves. A tag of these leaves that
-# VidAngel only MUTES stays unmapped (one, Pulp Fiction 1:07:47): nothing says what it mutes.
+# marked: a caption never says more than the filing proves.
 # Leaf 74 is under no heading either and is NOT here: it sits among the word leaves (52 to
 # 153) and is the word on a wallet in Pulp Fiction (2:25:35), and a swear word never blacks
 # the picture (user-dictated 2026-12-28). A leaf nobody has looked at is never guessed at.
 UNNAMED_LEAVES = (13, 17, 26)
 UNNAMED_LABEL = "Marked scene"
-NOT_VIOLENCE = ("Medical & Body Process", "Drugs & Alcohol", UNNAMED_LABEL)
-UNMAPPED = "unmapped"  # leaves under no root at all: the anonymous-tree gap (Babe leaves 13, 26;
-#                      Drive leaves 74, 13). Generic label; the scan is the source of truth there.
+# WHERE TWO OF THEM TAKE ONLY THE SOUND (2026-12-29). What VidAngel's people wrote of these, on 986 films:
+# 13 (208 marks on 85) is violence nobody sees, a threat or a gunshot off screen; 26 (87 on 67) is talk of
+# suicide, abortion and what is crude. 17 has none. The headings are OURS: each is a row and a mute of its
+# own (`root` on the tag, so nothing merges the two and the sound that is muted has a name).
+HEARD_VIOLENCE, HEARD_TALK = "Violence, sound only", "Other marked talk"
+HEARD = {13: HEARD_VIOLENCE, 26: HEARD_TALK}
+NOT_VIOLENCE = ("Medical & Body Process", "Drugs & Alcohol", UNNAMED_LABEL, HEARD_TALK)
+UNMAPPED = "unmapped"  # leaves under no root at all that none of the tables above names, and the credits.
 
 
 # ---- PURE --------------------------------------------------------------------------------------------
@@ -516,6 +520,8 @@ def extract_tags(preview, described=None):
         if unnamed(row):
             # The engine's bucket for a scene that is not sex or nudity (NOT_VIOLENCE).
             row["mapped_to"] = "violence"
+        elif not root_title and kind == "audio" and row["leaf_id"] in HEARD:
+            row["mapped_to"], row["root"] = "violence", HEARD[row["leaf_id"]]
         out.append(row)
     out.sort(key=lambda x: x["start"])
     _mark_assaults(out)

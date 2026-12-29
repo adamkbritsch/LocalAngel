@@ -158,8 +158,11 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
   - **Leaf 74 stays without a switch.** It sits among the word leaves and is a word on a
     wallet in Pulp Fiction (2:25:35): a swear word never blacks the picture. On Drive
     (50:34) it is a man holding out his hand and nothing that can be named.
-  - A sound-only tag of an unnamed leaf (one, Pulp Fiction 1:07:47) stays unmapped: nothing
-    says what it mutes.
+  - **Where 13 and 26 take only the sound** (`vidangel.HEARD`, 295 marks on 986 films): a row each
+    under a heading of ours, "Violence, sound only" (threats, a gunshot off screen) and "Other marked
+    talk" (suicide, abortion, what is crude), muted for the slot like any sound-only tag. Off at PG
+    and PG-13; at G the first is on only where its sentence names killing (`plan._KILLING`), since
+    `levels.grade` judges what is seen. Leaf 17 has none and would stay unmapped.
 - **`vidangel.NOT_VIOLENCE`** (Drugs & Alcohol, Medical & Body Process, the unnamed scenes)
   ride in the engine's "violence" bucket, which only means "a scene that is not sex or
   nudity". They sit on the page's Other shelf (`plan.section_of`), and a film's rating says

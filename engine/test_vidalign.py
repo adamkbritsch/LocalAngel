@@ -377,6 +377,16 @@ class VisualTests(unittest.TestCase):
             606 + f["offset_hi"] + vidalign.PAD_S, RATE)))
         self.assertNotIn("id", m)
 
+    def test_what_is_only_heard_under_no_heading_is_muted_by_its_name(self):
+        tags = vidangel.extract_tags({"categories": [], "tags": [
+            {"id": i, "category_id": leaf, "type": "audio", "start_approx": 1000, "end_approx": 1000}
+            for i, leaf in ((1, 13), (2, 26))]})
+        join = {"tags": tags, "fit": {"verdict": "confident", "scale": 1.0, "offset": 0.0, "confidence": 0.9}}
+        self.assertEqual(vidalign.visual_seeds(join, "24/1", 6000.0), [])
+        got = vidalign.sound_seeds(join, "24/1", 6000.0)
+        self.assertEqual(sorted((m["label"], m["category"], m["vidangel"]["sound_only"], m["vidangel"]["tags"]) for m in got),
+                         [(vidangel.HEARD_TALK, "language", True, [2]), (vidangel.HEARD_VIOLENCE, "language", True, [1])])
+
     def test_sound_only_stretches_merge_under_one_heading_and_never_across(self):
         tags = [dict(_tag(600, 600, "nudity", 46, tag_id=1, root="Sex"), type="audio"),
                 dict(_tag(606, 606, "nudity", 46, tag_id=2, root="Sex"), type="audio"),

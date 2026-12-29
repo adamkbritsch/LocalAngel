@@ -278,8 +278,8 @@ class PureTests(unittest.TestCase):
 
     def test_only_what_takes_the_picture_and_only_the_leaves_that_were_looked_at(self):
         tags = {t["tag_id"]: t for t in vidangel.extract_tags(self._unnamed_preview())}
-        # one VidAngel only mutes: nothing says what it mutes, so it stays unmapped
-        self.assertEqual(tags[3]["mapped_to"], vidangel.UNMAPPED)
+        # one VidAngel only mutes is no scene: a mute of its own, under a heading of ours
+        self.assertEqual((tags[3]["mapped_to"], tags[3]["root"]), ("violence", vidangel.HEARD_TALK))
         # leaf 74 sits among the WORD leaves (52 to 153) and is a word on a wallet in Pulp
         # Fiction: a swear word never blacks the picture (user-dictated 2026-12-28)
         self.assertEqual(tags[4]["mapped_to"], vidangel.UNMAPPED)
@@ -288,6 +288,18 @@ class PureTests(unittest.TestCase):
         for tid in (3, 4, 5):
             self.assertFalse(vidangel.unnamed(tags[tid]))
             self.assertIsNone(vidangel.apart(tags[tid]))
+
+    def test_violence_that_is_only_heard_has_a_heading_of_ours(self):
+        def one(leaf, kind, cats=()):
+            t, = vidangel.extract_tags({"categories": list(cats), "tags": [
+                {"id": 1, "category_id": leaf, "type": kind, "start_approx": 60, "end_approx": 60}]})
+            return t["mapped_to"], t["root"]
+        self.assertEqual(one(13, "audio"), ("violence", vidangel.HEARD_VIOLENCE))
+        self.assertEqual(one(13, "audiovisual"), ("violence", ""), "a scene, as before")
+        self.assertEqual(one(17, "audio"), (vidangel.UNMAPPED, ""), "never seen, never guessed at")
+        gore = [{"id": 15, "display_title": "Graphic Violence", "child_ids": [13]}]
+        self.assertEqual(one(13, "audio", gore), ("violence", "Graphic Violence"), "VidAngel's own heading goes first")
+        self.assertIn(vidangel.HEARD_TALK, vidangel.NOT_VIOLENCE)
 
     def test_the_immodesty_leaf_is_not_nudity(self):
         """LOOKED AT 2026-12-28, all 10 of leaf 46's tags in Pulp Fiction: waitresses in

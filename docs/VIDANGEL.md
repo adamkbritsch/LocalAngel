@@ -91,7 +91,8 @@ Known facts that shape the design:
   - 17, under NO heading: Pulp Fiction 1:00:35 (a revival with blood and a needle), 1:42:59
     and 1:49:05 (bloodied men). Reads like bloody aftermath.
   - 26, under NO heading: Pulp Fiction 0:30:47 (a needle into an arm, close) and one
-    sound-only tag at 1:07:47.
+    sound-only tag at 1:07:47. Sound-only tags of 13 and 26 are `vidangel.HEARD`: threats and
+    violence off screen, and talk of suicide, abortion and the like.
   - 74, under NO heading, numbered among the word leaves: Pulp Fiction 2:25:35 (a wallet
     with a swear word on it), Drive 0:50:34 (a man holding out his hand). Left unmapped.
   - 16 is a heading of its own ("Gore", child of itself) on one of the four.

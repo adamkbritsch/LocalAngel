@@ -6,6 +6,7 @@ from unittest import mock
 import lexicon
 import plan
 import segmap
+import vidangel
 
 LX = lexicon.Lexicon()
 
@@ -431,6 +432,33 @@ class StartsTests(unittest.TestCase):
             m = _card(tags=[4], text=text)
             plan.decide([m], tags, p, LX, "PG")
             self.assertEqual(m["decision"], want, (text, p))
+
+
+class HeardTests(unittest.TestCase):
+    """Violence and talk that VidAngel only mutes, under none of its headings: a row each (2026-12-29)."""
+
+    def tag(self, root, description="", tag_id=1):
+        return dict(_tag(tag_id, "violence", 13, root), type="audio", description=description)
+
+    def test_a_row_each_and_each_on_its_shelf(self):
+        rows = plan.summary([self.tag(vidangel.HEARD_VIOLENCE), self.tag(vidangel.HEARD_TALK, tag_id=2)], "G", LX)
+        self.assertEqual([(g["title"], g["kind"], g["section"], g["root"], g["default"]) for g in rows],
+                         [("Violence, sound only", "sound", "Violence", "Violence, sound only", "mute"),
+                          ("Other marked talk", "sound", "Other", "Other marked talk", "mute")])
+        for g in rows:
+            self.assertEqual(plan._of_key(g["key"])["root"], g["root"], "a saved key finds its row")
+
+    def test_a_threat_is_on_at_g_alone_and_only_where_somebody_is_killed(self):
+        def at(root, said):
+            t = self.tag(root, said)
+            return "".join("k" if plan.starts(t, plan.group_of(t), LX, l) == "keep" else "F" for l in ("G", "PG", "PG-13"))
+        for said, want in (("One man says he will kill another.", "Fkk"), ("Somebody is shot out of sight.", "Fkk"),
+                           ("A witness speaks of a murder.", "Fkk"), ("She tells them to hang him.", "Fkk"),
+                           ("One boy threatens another.", "kkk"), ("A gun goes off somewhere.", "kkk"),
+                           ("Somebody shouts in the next room.", "kkk"), ("", "Fkk")):
+            self.assertEqual(at(vidangel.HEARD_VIOLENCE, said), want, said)
+        for said in ("Two people speak of a suicide.", "Somebody makes a joke about a toilet.", ""):
+            self.assertEqual(at(vidangel.HEARD_TALK, said), "Fkk", said)
 
 
 class CardingTests(unittest.TestCase):
