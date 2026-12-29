@@ -351,6 +351,28 @@ class StoppedLateTests(unittest.TestCase):
         self.assertIsNotNone(out, report.get("error"))
         self.finished(ran, "concat_segments", "sound_track", "mux", "maskqc", "edgeqc", "muteqc")
 
+    def test_a_proven_edition_of_other_choices_is_not_kept_beside_the_new_one(self):
+        """Its upload failed, and the film was started again at another level: another name, so
+        nothing writes over it, and nobody will ever send it. It is as big as the film."""
+        out, report, _ran = self.go()
+        self.assertIsNotNone(out, report.get("error"))
+        self.assertTrue(os.path.exists(out + pass2.VERIFIED_SUFFIX))
+        sm, _why = segmap.load(self.map)
+        sm["tier"] = "G"
+        segmap.save(sm, self.map, "2026-12-29T00:00:01Z")
+        new, report, _ran = self.go()
+        self.assertIsNotNone(new, report.get("error"))
+        self.assertNotEqual(new, out)
+        self.assertEqual(sorted(n for n in os.listdir(self.out) if ".mkv" in n),
+                         sorted([os.path.basename(new), os.path.basename(new) + pass2.VERIFIED_SUFFIX]))
+
+    def test_a_film_that_cannot_be_counted_is_not_called_another_file(self):
+        with mock.patch.object(probe, "packet_frame_count", return_value=0):
+            out, report, _ran = self.go()
+        self.assertIsNone(out)
+        self.assertIn("could not be read from end to end", report["error"])
+        self.assertNotIn("changed", report["error"])
+
     def test_an_edition_from_other_choices_is_not_the_one_carried_on(self):
         self.stopped(**self.stop_in("muteqc"))
         sm, _why = segmap.load(self.map)
@@ -486,6 +508,15 @@ class HeardWhileReadingTests(unittest.TestCase):
         out = os.path.join(self.d, "masked.hevc")
         self.abort.set()
         self.assertIsNone(pass2.concat_segments([part], out, abort=self.abort))
+        self.assertEqual(sorted(os.listdir(self.d)), ["ffprobe", "seg.hevc"])
+
+    def test_a_join_the_disk_has_no_room_for_leaves_nothing(self):
+        """What it has written by then can be as big as the film, on the very disk that is full."""
+        part, out = os.path.join(self.d, "seg.hevc"), os.path.join(self.d, "masked.hevc")
+        with open(part, "wb") as f:
+            f.write(b"x" * 1000)
+        with self.assertRaises(OSError):
+            pass2.concat_segments([part, os.path.join(self.d, "gone.hevc")], out, abort=self.abort)
         self.assertEqual(sorted(os.listdir(self.d)), ["ffprobe", "seg.hevc"])
 
     def test_the_mask_gate(self):

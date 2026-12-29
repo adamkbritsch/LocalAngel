@@ -425,6 +425,26 @@ class ClockTests(unittest.TestCase):
             self.assertIsNotNone(out, report.get("error"))
             self.assertEqual(self.brightest(out), theirs[-shown:])
 
+    def test_metadata_that_came_out_short_is_read_out_again(self):
+        """It was kept, and the film was refused at the same place at every further try."""
+        src = self.film(of=self.headless(vision=True), codec=("ac3",))
+        out, report = self.render(src, black=(100, 130), seg_seconds=3)
+        self.assertIsNotNone(out, report.get("error"))
+        rpu = os.path.join(os.path.dirname(out), "rpu.bin")
+        cut = os.path.join(self.d, "cut.json")
+        with open(cut, "w") as f:
+            json.dump({"remove": ["0-9"]}, f)
+        whole = render.rpu_frame_count(rpu)
+        dovi("editor", "-i", rpu, "-j", cut, "-o", rpu + "s")
+        os.replace(rpu + "s", rpu)
+        self.assertEqual(render.rpu_frame_count(rpu), whole - 10)
+        for name in os.listdir(os.path.dirname(out)):
+            if name.endswith(pass2.VERIFIED_SUFFIX):
+                os.unlink(os.path.join(os.path.dirname(out), name))
+        again, report = self.render(src, black=(100, 130), seg_seconds=3)
+        self.assertIsNotNone(again, report.get("error"))
+        self.assertEqual(render.rpu_frame_count(rpu), whole)
+
     def layered(self, dual=True):
         """A film off a disc: closed keyframes, and its Dolby Vision in two layers (Profile 7), or, not
         `dual`, its first layer alone with the disc's metadata as it was, which its file calls 8.6."""

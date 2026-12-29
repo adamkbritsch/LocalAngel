@@ -11,16 +11,14 @@ The shape of a run:
     approved moments -> tracks -> per-segment frame swap (framepipe) -> native-DV x265 -> concat
                                 -> E-AC3 audio with the approved mutes -> mkvmerge -> verify
 
-Three invariants do the load-bearing work, and all three are established before this module runs:
+Three things do the load-bearing work:
 
-  1. Every encode-segment boundary is a shot cut, and every moment lives inside one shot. So no
-     moment spans a segment boundary and each segment's sendcmd script is self-contained. The one
-     exception is a shot longer than the segment ceiling, which is split mid-shot — and that is
-     exactly what masks.carry_over exists for.
-  2. Masking does not change frame count, so the source's own RPU lines up one-to-one and never
-     needs regenerating. Discretion does no DV analysis at all.
-  3. Frame numbers, not seconds, everywhere. Seeks, sendcmd timestamps and mute spans all come off
-     the same rational rate through the same midpoint helper.
+  1. A covered frame is swapped by its number (framepipe.cover_runs), so a black screen may run over as
+     many pieces of the film as it likes.
+  2. Covering does not change the frame count, so the source's own RPU lines up one-to-one and never
+     needs regenerating. No Dolby Vision analysis is done at all.
+  3. Frame numbers, not seconds, everywhere. Seeks and mute spans all come off the same rational rate
+     through the same midpoint helper.
 
 Resume is identity-checked: the manifest records the fingerprint, the tier and a digest of every
 decision, and any mismatch WIPES the segment directory rather than mixing two renders. A segment
@@ -539,12 +537,13 @@ def piece_work(kind, a, b):
 
 
 def ensure_segdir(path, identity):
-    """(dir, reused). Identity-checked resume: a manifest mismatch WIPES rather than mixes.
+    """(dir, reused). Identity-checked resume: a manifest mismatch WIPES rather than mixes, and so
+    does none at all: a wipe that was cut off leaves pieces nobody can name.
 
     Visionary learnt this the expensive way — a stale segment directory produces a file that is
     correct for most of its runtime and wrong for the rest, which is far worse than starting over."""
     manifest = os.path.join(path, "manifest.json")
-    if os.path.isdir(path) and os.path.exists(manifest):
+    if os.path.isdir(path):
         try:
             with open(manifest) as f:
                 if json.load(f) == identity:
@@ -912,6 +911,7 @@ def copy_segment(source, a, b, out_hevc, rate, abort=None, one_layer=False):
             discard()
             return False, cancel.REASON
         if r.returncode != 0 or not os.path.exists(part):
+            discard()                        # on a disk that filled up, the room for the next try
             return False, "copy failed: %s" % (r.stderr or "").strip()[:300]
         n = render.hevc_frame_count(part)
         if n != b - a:
@@ -956,19 +956,25 @@ def copy_segment(source, a, b, out_hevc, rate, abort=None, one_layer=False):
 
 
 def concat_segments(paths, out_path, abort=None):
-    """Byte-concatenate the segments. None, with nothing written, when stopped (`abort`).
+    """Byte-concatenate the segments. None, with nothing written, when stopped (`abort`), and nothing
+    left either when it cannot be written: it is as big as the film, on the disk that filled up.
 
     Valid ONLY because `--repeat-headers` puts in-band VPS/SPS/PPS and an IDR at the start of every
     segment, so each one is independently decodable and a plain append is a conforming stream."""
     tmp = out_path + ".part"
-    with open(tmp, "wb") as dst:
-        for p in paths:
-            with open(p, "rb") as src:
-                while not cancel.stopped(abort):
-                    piece = src.read(8 * 1024 * 1024)
-                    if not piece:
-                        break
-                    dst.write(piece)
+    try:
+        with open(tmp, "wb") as dst:
+            for p in paths:
+                with open(p, "rb") as src:
+                    while not cancel.stopped(abort):
+                        piece = src.read(8 * 1024 * 1024)
+                        if not piece:
+                            break
+                        dst.write(piece)
+    except OSError:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
     if cancel.stopped(abort):
         os.unlink(tmp)
         return None
@@ -1031,6 +1037,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     actual = probe.packet_frame_count(source, abort=abort)
     if cancel.stopped(abort):
         return None, {"error": cancel.REASON, "cancelled": True}
+    if not actual:
+        return None, {"error": "the film could not be read from end to end, so nothing was made of it"}
     if actual != total_frames:
         return None, {"error": "source is %d frames but the map was built against %d — the file "
                                "changed under the review" % (actual, total_frames)}
@@ -1233,9 +1241,11 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                     have_meta = json.load(f)
             except (OSError, ValueError):
                 have_meta = None
-        if os.path.exists(rpu) and have_meta != want_meta:
+        if os.path.exists(rpu) and (have_meta != want_meta
+                                    or render.rpu_frame_count(rpu) != total_frames):
             # Belt and braces beside the per-fingerprint directory: an RPU is only reusable if it was
-            # extracted from THIS film at THIS mode, and nothing else may vouch for it.
+            # extracted from THIS film at THIS mode, and nothing else may vouch for it. One that is
+            # not whole refused the film at every further try (2026-12-29).
             os.unlink(rpu)
         if not os.path.exists(rpu):
             part = rpu + ".part"
@@ -1876,7 +1886,7 @@ def finish(out_path, source, sm, note, report, rate, total_frames, out_frames, c
 
     # --- reclaim the intermediates -------------------------------------------------------------
     # Only AFTER the gate. Until the output is verified these are the resumable work; once it is,
-    # they are two more copies of a 30 GB film on a laptop that holds one film at a time. The
+    # they are two more copies of a 30 GB film on the engine's disk. The
     # segments plus the concatenated elementary stream are about twice the source's size, so a
     # five-film batch that kept them would fill the disk on film three.
     freed = 0
@@ -2399,14 +2409,16 @@ def put_together(out_path, identity):
 
 
 def drop_unproven(out_dir, keep=None):
-    """An edition put together for other choices, stopped before it was proven, is never going to
-    be: it goes, or its 40 GB would sit there through the next render."""
+    """An edition put together for other choices is never going to be sent: it goes, or its 40 GB would
+    sit there through the next render. Stopped before it was proven, or proven and never uploaded
+    (run asks this only when it has none of these very choices to send)."""
     for name in os.listdir(out_dir):
-        path = os.path.join(out_dir, name[:-len(MADE_SUFFIX)])
-        if name.endswith(".mkv" + MADE_SUFFIX) and path != keep:
-            for p in (path, path + MADE_SUFFIX):
-                if os.path.exists(p):
-                    os.unlink(p)
+        for suffix in (MADE_SUFFIX, VERIFIED_SUFFIX):
+            path = os.path.join(out_dir, name[:-len(suffix)])
+            if name.endswith(".mkv" + suffix) and path != keep:
+                for p in (path, path + suffix):
+                    if os.path.exists(p):
+                        os.unlink(p)
 
 
 def _size(path):

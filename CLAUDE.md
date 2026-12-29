@@ -401,7 +401,10 @@ film's question. Before it believes a "no", the runner has the disk sync and rea
 note that it passed and its sound go once THIS render's upload is verified on the NAS
 (`runners.render_leftovers`, live-caught 2026-12-27 on the Ally: Drive's 37.6 GB edition
 stayed in scratch and the next film was refused for room on a disk with 142 GB free). A
-render that was not uploaded is the only copy and is never touched. So a debug reel is cut
+render that was not uploaded is the only copy and is not touched while its film is in the queue. A film
+taken off the queue in the middle of its render takes the big pieces with it (`runners._clear_renders`,
+2026-12-29; until then nothing ever did), and a proven edition of other choices goes when the film is
+made anew (`pass2.drop_unproven`). So a debug reel is cut
 from a copy fetched back from the NAS, not from scratch.
 
 **A download is kept unless there is a reason to let it go** (`runners`, 2026-12-29): a file that was

@@ -1093,8 +1093,64 @@ class UploadFailedTests(Pass2Tests):
             s.clear_stages()
         self.assertEqual([c.args[0] for c in gone.call_args_list], [self.FINAL])
 
+    BIG = ("segments/seg0000.hevc", "segments/manifest.json", "masked.hevc", "masked.hevc.made.json",
+           "a {edition-Filtered PG}.mkv", "a {edition-Filtered PG}.mkv.verified.json", "audio.eac3",
+           "fill/taken.f32", "fill/kept/one.npz")
+    SMALL = ("keyframes.json", "rpu.bin", "captions/spec.json", "describe/describe.json")
+
+    def _pieces(self, *films):
+        """What a render has made of each film by the time it is stopped; the pieces' folder."""
+        root = os.path.join(self.tmp, "scratch", "pass2")
+        for fp in films:
+            for name in self.BIG + self.SMALL:
+                path = os.path.join(root, fp, name)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as f:
+                    f.write("x" * 10)
+        return root
+
+    def _left(self, root, fp):
+        top = os.path.join(root, fp)
+        return sorted(os.path.relpath(os.path.join(d, n), top) for d, _s, names in os.walk(top) for n in names)
+
+    def test_a_film_that_left_the_queue_leaves_no_render_on_the_disk(self):
+        """Removed in the middle of its render: up to three times the film, which nothing would ever
+        have taken away. The small files a second render starts from stay, as they always do."""
+        root = self._pieces("f1", "gone")
+        self._map("f1", "ready_for_pass_2")
+        self._queue(("/Media/a.mkv", "f1", "PG"))
+        s = self._sup()
+        s.clear_stages()
+        self.assertEqual(self._left(root, "gone"), sorted(self.SMALL))
+        self.assertEqual(self._left(root, "f1"), sorted(self.BIG + self.SMALL))
+        self.assertEqual([d["freed_bytes"] for k, d in self.events if k == "cleanup"], [90])
+
+    def test_a_film_with_a_map_keeps_its_render(self):
+        root = self._pieces("mapped")
+        self._map("mapped", "failed")
+        self._queue()
+        self._sup().clear_stages()
+        self.assertEqual(self._left(root, "mapped"), sorted(self.BIG + self.SMALL))
+
+    def test_no_render_goes_while_a_map_cannot_be_read(self):
+        root = self._pieces("mapped")
+        self._map("mapped", "failed")
+        with open(os.path.join(self.tmp, "maps", "mapped.json"), "w") as f:
+            f.write("{")
+        self._queue()
+        self._sup().clear_stages()
+        self.assertEqual(self._left(root, "mapped"), sorted(self.BIG + self.SMALL))
+
+    def test_no_render_goes_while_a_queued_film_has_not_been_looked_at(self):
+        """It may be the very film: started again, it is known by its name alone until its scan."""
+        root = self._pieces("f1")
+        self._queue(("/Media/a.mkv", None, "PG"))
+        self._sup().clear_stages()
+        self.assertEqual(self._left(root, "f1"), sorted(self.BIG + self.SMALL))
+
     def test_a_queue_that_cannot_be_read_condemns_nothing(self):
         import transfer
+        root = self._pieces("gone")
         from unittest import mock
         s = self._sending()
         self._tick(s)
@@ -1103,6 +1159,7 @@ class UploadFailedTests(Pass2Tests):
         with mock.patch.object(transfer, "discard_stage", return_value=(True, "gone")) as gone:
             s.clear_stages()
         self.assertEqual(gone.call_count, 0)
+        self.assertEqual(self._left(root, "gone"), sorted(self.BIG + self.SMALL))
 
 
 class ReconcileTests(Harness):

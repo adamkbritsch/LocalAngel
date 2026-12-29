@@ -169,6 +169,19 @@ def render_leftovers(out, report):
             + soundfill.leftovers(os.path.dirname(out)))
 
 
+def render_pieces(folder):
+    """The big things a render keeps in `folder` to carry on from: its stretches, the joined picture, the
+    sound and what it was made from, and an edition put together. Not the small ones a second render
+    of the same file starts from (render_leftovers)."""
+    import pass2
+    import soundfill
+    names = [n for n in os.listdir(folder) if ".mkv" in n or n.startswith((pass2.JOINED_NAME, RENDER_SOUND))]
+    return ([os.path.join(folder, n) for n in names] + soundfill.leftovers(folder)
+            + [os.path.join(d, n) for top in (os.path.join(folder, "segments"),
+                                              os.path.join(folder, soundfill.DIR_NAME, soundfill.KEPT))
+               for d, _dirs, files in os.walk(top) for n in files])
+
+
 def film_dir(scratch, source):
     """PURE. One film's own scan folder: scratch/pass1/<file name without its extension>. Module
     level because the server needs the same answer to find the film's review proxy, and a second
@@ -712,9 +725,10 @@ class Supervisor(object):
             segmap.save(sm, path, self._now())
 
     def clear_stages(self):
-        """Take the part-sent editions of films that left the queue off the NAS (stages.py). Never
-        raises, and never reads a queue it could not load as an empty one: that would take away
-        what a queued film is going to continue from."""
+        """Take what was made of films that left the queue away: their part-sent editions off the NAS
+        (stages.py), and their renders' pieces off this disk. Never raises, and never reads a queue
+        it could not load as an empty one: that would take away what a queued film is going to
+        continue from."""
         try:
             wl, why = worklist.load(worklist.list_path(self.state_dir))
             if why != "loaded":
@@ -724,8 +738,27 @@ class Supervisor(object):
             for final, ok, said in stages.discard(where, stages.left(stages.load(where), films)):
                 self._on_event("stage_discarded" if ok else "stage_discard_failed",
                                {"path": final, "why": said})
+            self._clear_renders([i.get("fingerprint") for i in wl["items"]])
         except Exception as e:  # noqa: BLE001 — housekeeping must not fail a pass
             self._on_event("stage_discard_failed", {"path": None, "why": str(e)[:200]})
+
+    def _clear_renders(self, queued):
+        """The pieces of a film removed in the middle of its render: up to three times the film, and
+        nothing took them away (2026-12-29). `queued` is every queued film's fingerprint; one that
+        has none yet, or a map that cannot be read, may be the very film's: then it waits."""
+        root = os.path.join(self.scratch, "pass2")
+        maps, unread = self.load_maps_report()
+        if unread or not all(queued) or not os.path.isdir(root):
+            return
+        for fp in sorted(set(os.listdir(root)) - set(queued) - set(maps)):
+            folder, freed = os.path.join(root, fp), 0
+            for p in render_pieces(folder) if os.path.isdir(folder) else ():
+                if os.path.isfile(p):
+                    size = os.path.getsize(p)
+                    os.unlink(p)
+                    freed += size
+            if freed:
+                self._on_event("cleanup", {"path": folder, "freed_bytes": freed})
 
     # ---- one unit of work --------------------------------------------------------------------
 

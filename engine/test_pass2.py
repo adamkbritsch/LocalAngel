@@ -364,6 +364,18 @@ class SegdirTests(unittest.TestCase):
         _p, reused = pass2.ensure_segdir(d, {"a": 1})
         self.assertFalse(reused)
 
+    def test_pieces_nobody_can_name_are_not_taken_for_this_render_s(self):
+        """An engine ended while it threw a film's old pieces away can leave some of them without
+        their manifest, and a piece is known by its number and its count of frames alone."""
+        d = os.path.join(self.tmp, "segments")
+        pass2.ensure_segdir(d, {"decisions": "1111"})
+        with open(os.path.join(d, "seg0000.hevc"), "w") as f:
+            f.write("x")
+        os.unlink(os.path.join(d, "manifest.json"))
+        _p, reused = pass2.ensure_segdir(d, {"decisions": "2222"})
+        self.assertFalse(reused)
+        self.assertEqual(os.listdir(d), ["manifest.json"])
+
 
 class MasteringTests(unittest.TestCase):
     SD = {"side_data_type": "Mastering display metadata",
@@ -1117,6 +1129,18 @@ class CopyProofTests(unittest.TestCase):
         ok, why = self.run_with({first: "a" * 32}, count=979)
         self.assertFalse(ok)
         self.assertIn("copied 979 frames, expected 980", why)
+
+    def test_a_copy_that_failed_takes_its_half_file_away(self):
+        """On a disk that filled up, half a stretch is the room the next try needs."""
+        def full(cmd, abort=None):
+            with open(cmd[-1], "w") as f:
+                f.write("half")
+            return mock.Mock(returncode=1, stdout="", stderr="No space left on device", aborted=False)
+        with mock.patch.object(pass2.procs, "run_capture", side_effect=full):
+            ok, why = pass2.copy_segment("film.mkv", 0, 480, self.out, self.RATE)
+        self.assertFalse(ok)
+        self.assertIn("No space left on device", why)
+        self.assertEqual(os.listdir(self.tmp), [])
 
     def test_frame_zero_needs_no_seek_and_no_proof(self):
         ok, why = self.run_with({}, a=0, b=480)
