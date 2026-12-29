@@ -1,5 +1,8 @@
 """Tests for asr.py. The DTW guard tests encode a MEASURED silent failure."""
 import json
+import os
+import shutil
+import tempfile
 import unittest
 
 import asr
@@ -298,6 +301,43 @@ class InventedCreditTests(unittest.TestCase):
             for i, t in enumerate((" Transcription", " by", " CastingWords"))]}
         words, report = asr.repair_loops({"transcription": [seg]}, "x.wav", "x")
         self.assertEqual((words, report["words_after"]), ([], 0))
+
+
+class HearCutsTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.wav, self.prefix = os.path.join(self.dir, "a.wav"), os.path.join(self.dir, "short")
+        with open(self.wav, "wb") as f:
+            f.write(b"sound")
+        self.runs = []
+
+    def _listen(self, wav, prefix, only=None, abort=None):
+        self.runs.append(only)
+        return [{"text": "at%d" % a, "start_cs": a + 10.0, "end_cs": a + 30.0} for a, _b in only], "ok"
+
+    def test_each_cut_gets_its_own_words_and_no_two_of_one_run_overlap(self):
+        """Heard in one run, a line in two cuts is a line said twice, and the loop filter takes it out."""
+        cuts = [[500, 700], [100, 300], [150, 400], [300, 450]]
+        got, _why = asr.hear_cuts(self.wav, cuts, self.prefix, listen=self._listen)
+        self.assertEqual([[w["text"] for w in ws if w["text"] == "at%d" % a] for ws, (a, _b) in zip(got, cuts)],
+                         [["at500"], ["at100"], ["at150"], ["at300"]])
+        self.assertEqual(sorted(a for run in self.runs for a, _b in run), [100, 150, 300, 500])
+        for run in self.runs:
+            self.assertTrue(all(y[0] >= x[1] for x, y in zip(run, run[1:])), run)
+
+    def test_what_was_heard_once_is_not_heard_again(self):
+        first = asr.hear_cuts(self.wav, [[100, 300]], self.prefix, listen=self._listen)[0]
+        self.assertEqual((asr.hear_cuts(self.wav, [[100, 300]], self.prefix, listen=self._listen)[0], len(self.runs)),
+                         (first, 1))
+        asr.hear_cuts(self.wav, [[100, 310]], self.prefix, listen=self._listen)
+        self.assertEqual(len(self.runs), 2)
+
+    def test_a_listen_that_failed_is_not_silence(self):
+        got, why = asr.hear_cuts(self.wav, [[100, 300]], self.prefix, listen=lambda *a, **k: (None, "broken"))
+        self.assertEqual((got, why), (None, "broken"))
+        self.assertEqual(asr.hear_cuts(self.wav, [], self.prefix, listen=self._listen)[0], [])
+        self.assertEqual(self.runs, [])
 
 
 class LoopRepairTests(unittest.TestCase):

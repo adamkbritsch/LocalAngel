@@ -636,6 +636,51 @@ def transcribe(wav, out_prefix, model=DEFAULT_MODEL, whisper=WHISPER,
     return words_from_tokens(tokens), why
 
 
+def _apart(cuts):
+    """PURE. The cuts as runs in which none overlaps another: a line heard in two cuts of one run is taken
+    for a loop (drop_hallucinated_loops), and comes out."""
+    runs = []
+    for a, b in sorted(cuts):
+        run = next((r for r in runs if r[-1][1] <= a), None)
+        if run is None:
+            runs.append([[a, b]])
+        else:
+            run.append([a, b])
+    return runs
+
+
+def hear_cuts(wav, cuts, prefix, abort=None, listen=None):
+    """([the words that start in it] for each of `cuts`, why), or (None, why) when a listen failed.
+    They may overlap: every run of whisper takes the ones that do not (_apart). What was heard is kept at
+    `prefix`.json, and asked again for the same cuts of the same sound it is read."""
+    cuts = [[float(a), float(b)] for a, b in cuts]
+    if not cuts:
+        return [], "nothing to hear"
+    ident = {"rev": CUT_REV, "wav": _file_identity(wav), "model": _file_identity(DEFAULT_MODEL), "cuts": cuts}
+    try:
+        with open(prefix + ".json") as f:
+            kept = json.load(f)
+        if kept["ident"] == ident:
+            return kept["heard"], "heard before"
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    heard = {}
+    for n, run in enumerate(_apart(cuts)):
+        words, why = (listen or transcribe)(wav, "%s-%d" % (prefix, n), only=run, abort=abort)
+        if words is None:
+            return None, why
+        for a, b in run:
+            heard[(a, b)] = [w for w in words if a <= float(w["start_cs"]) < b]
+    out = [heard[(a, b)] for a, b in cuts]
+    try:
+        with open(prefix + ".json.part", "w") as f:
+            json.dump({"ident": ident, "heard": out}, f)
+        os.replace(prefix + ".json.part", prefix + ".json")
+    except OSError:
+        pass                            # heard again next time
+    return out, "%d cut(s)" % len(cuts)
+
+
 def legacy_words_from_doc(doc, max_repeats=MAX_SEGMENT_REPEATS):
     """(words, dropped) under the loop rule films were scanned with BEFORE 2026-10-07 — a line counted
     across the whole film, every copy dropped. Kept for exactly one reason: an innuendo mute stores the

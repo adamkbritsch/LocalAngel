@@ -250,6 +250,26 @@ class RefineTests(unittest.TestCase):
         st.refine(hits, "/a.wav", "/tmp/x", LX, lambda *a, **k: ([W("hell", 900, 1207)], "ok"))
         self.assertEqual((hits[0]["refined"], hits[0]["reheard"]), (False, True))
 
+    def test_a_line_that_comes_up_late_is_reached_back_from_where_nobody_is_heard(self):
+        """Pulp Fiction 0:55:29: the word was said 0.9 s before its line, and 0.3 s of it stayed audible."""
+        cue = {"start_cs": 1000, "end_cs": 1200, "text": "Damn you, Lance!"}
+
+        def heard(*rows):
+            return [{"text": t, "start_cs": float(a), "end_cs": float(b)} for t, a, b in rows]
+        far = heard(("Before.", 300, 340), ("After.", 1900, 1950))
+        self.assertEqual(st.reach(0, cue, {}, far), [1000 - st.FREE_EDGE_CS, 1250])
+        # Up to who is heard there, and never less than the line's own edge.
+        near = heard(("Before.", 850, 920), ("After.", 1280, 1350))
+        self.assertEqual(st.reach(0, cue, {}, near), [920, 1250])
+        close = heard(("Before.", 900, 980), ("After.", 1210, 1300))
+        self.assertEqual(st.reach(0, cue, {}, close), [950, 1250])
+        # A heard word of the line itself still says where the missing one cannot be.
+        you = heard(("you,", 1040, 1060))
+        self.assertEqual(st.reach(0, cue, {1: 0}, you), [1000 - st.FREE_EDGE_CS, 1060])
+        # And it is nobody else, however early the transcript has it.
+        early = heard(("Damn", 580, 760), ("you,", 930, 1075))
+        self.assertEqual(st.reach(0, cue, {1: 1}, early), [1000 - st.FREE_EDGE_CS, 1075])
+
     def test_a_word_shorter_than_any_word_is_a_guess_from_the_prompt(self):
         """Told the line, whisper writes its word whether or not it hears it: 0.06 s long, half a second late,
         and the mute stood on the word behind it."""
@@ -257,6 +277,69 @@ class RefineTests(unittest.TestCase):
         st.refine(hits, "/a.wav", "/tmp/x", LX, lambda *a, **k: ([W("hell", 1100, 1106), W("man", 1106, 1150)], "ok"))
         self.assertEqual((hits[0]["refined"], hits[0]["reheard"]), (False, True))
         self.assertTrue(st.flagged_with_sources([], {"read_only": hits}, LX, "G")[0][1]["within"])
+
+    def _short(self, line, answers, words=(), asked=None):
+        """The one word of `line` that is only read, after short cuts that heard `answers`, a list a shape."""
+        hits = st.cross_reference(list(words), [line], LX, lexicon, "G")["read_only"]
+
+        def cuts(them):
+            if asked is not None:
+                asked.extend(them)
+            return [list(a) for a in answers], "ok"
+        st.refine(hits, "/a.wav", "/tmp/x", LX, lambda *a, **k: ([], "ok"), hear_cuts=cuts, words=list(words))
+        return hits
+
+    def test_two_short_cuts_that_agree_place_a_word(self):
+        asked = []
+        h = self._short(cue(1000, 1200, "Oh hell no"), [[W("hell", 1040, 1080, .5)], [W("hell", 1052, 1090, .9)], []],
+                        asked=asked)[0]
+        self.assertEqual((h["refined"], h["start_cs"], h["end_cs"], h["prob"]), (True, 1040.0, 1090.0, .9))
+        self.assertEqual(asked, [[1000 - a, 1200 + b] for a, b in st.SHORT_CUTS])
+
+    def test_one_alone_or_two_that_differ_do_not(self):
+        line = cue(1000, 1200, "Oh hell no")
+        for answers in ([[W("hell", 1040, 1080)], [], []], [[W("hell", 1040, 1080)], [W("hell", 1120, 1160)], []],
+                        [[W("no", 1040, 1080)], [W("no", 1040, 1080)], []],
+                        [[W("hell", 1040, 1046)], [W("hell", 1040, 1046)], []]):
+            self.assertFalse(self._short(line, answers)[0]["refined"], answers)
+
+    def test_nor_do_they_outside_where_the_word_can_be(self):
+        line, far = cue(1000, 1200, "Oh hell no"), [W("hell", 1300, 1340)]
+        self.assertFalse(self._short(line, [far, far, far])[0]["refined"])
+
+    def test_a_place_that_is_taken_is_another_word(self):
+        """"I'm fucked. I'm fucked.", heard once: the short cuts hear both."""
+        line, words = cue(1000, 1300, "Oh hell. Oh hell."), [dict(W("hell", 1020, 1060), mark_cs=1060)]
+        first, second = W("hell", 1024, 1062), W("hell", 1190, 1230)
+        h = self._short(line, [[first, second], [first, second], [first]], words)
+        self.assertEqual([(x["refined"], x["start_cs"]) for x in h], [(True, 1190.0)])
+        h = self._short(line, [[first], [first], [first]], words)
+        self.assertEqual([x["refined"] for x in h], [False])
+        # The transcript may begin a word in the pause before it: it is still that word.
+
+    def test_words_are_compared_by_whispers_mark_not_by_where_they_start(self):
+        """Behind a pause a word's start takes in the pause, in a short cut too: 1.0 s before the word at
+        Drive 0:50:03. Its mark stayed the same to 0.19 s in 98 of 100."""
+        def said(s, mark):
+            return dict(W("hell", s, mark + 10), mark_cs=mark)
+        hit = {"base": "hell", "start_cs": 1100.0, "within": [950, 1250], "cue": cue(1000, 1300, "Hell. Oh hell.")}
+        at = st._agreed(hit, [[said(1000, 1150)], [said(1110, 1155)], []], LX, [])
+        self.assertEqual(at[:2], (1000.0, 1165.0), "the same word, begun early by one of them")
+        self.assertIsNone(st._agreed(hit, [[said(1000, 1150)]] * 3, LX, [1158.0]), "heard before")
+        self.assertIsNotNone(st._agreed(hit, [[said(1000, 1150)]] * 3, LX, [1010.0]), "another one")
+        self.assertIsNone(st._agreed(hit, [[said(1200, 1260)]] * 3, LX, []), "behind the range")
+        self.assertIsNone(st._agreed(hit, [[said(900, 940)]] * 3, LX, []), "before it")
+
+    def test_a_word_already_placed_is_not_asked_about(self):
+        hits = st.cross_reference([], [cue(1000, 1200, "Oh hell no")], LX, lexicon, "G")["read_only"]
+        st.refine(hits, "/a.wav", "/tmp/x", LX, lambda *a, **k: ([W("hell", 1061, 1098, .8)], "ok"),
+                  hear_cuts=lambda them: self.fail("asked"))
+        self.assertEqual((hits[0]["refined"], hits[0]["start_cs"]), (True, 1061.0))
+
+    def test_short_cuts_that_failed_leave_the_range(self):
+        hits = st.cross_reference([], [cue(1000, 1200, "Oh hell no")], LX, lexicon, "G")["read_only"]
+        st.refine(hits, "/a.wav", "/tmp/x", LX, lambda *a, **k: ([], "ok"), hear_cuts=lambda them: (None, "broken"))
+        self.assertFalse(hits[0]["refined"])
 
     def test_a_listen_that_never_ran_is_not_reported_as_one(self):
         hits = st.cross_reference([], [cue(1000, 1200, "hell")], LX, lexicon, "G")["read_only"]
@@ -336,7 +419,7 @@ class NobodyKnowsWhereTests(unittest.TestCase):
         lo, hi = self.mute([], cue(1000, 1310, "What the hell are you doing? Move!"))
         self.assertLessEqual(lo, 950)
         self.assertGreaterEqual(hi, 1360)
-        self.assertLess(hi - lo, 450, "the line, not the scene")
+        self.assertLess(hi - lo, 310 + st.FREE_EDGE_CS + 70, "the line and how late it can be, not the scene")
 
     def test_a_long_line_is_not_cut_to_a_words_length(self):
         lo, hi = self.mute([], cue(1000, 1460, "Hey, you, throw those bags! Hell yes! Move! Move!"))

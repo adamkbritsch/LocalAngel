@@ -29,6 +29,12 @@ END_BEFORE_MARK_CS = 40
 END_AFTER_MARK_CS = 70
 START_AFTER_MARK_CS = 10
 LONGEST_CS = 150
+# After a pause this long a word begins where its sound does (sound_begins), at most BACK_CS before the
+# edge that was found.
+PAUSE_CS = 50
+BACK_CS = 60
+AS_LOUD_DB = 15.0                       # a beginning is this much louder than what lies before it
+STEP_CS = 2
 TIMEOUT = 3600
 
 
@@ -76,6 +82,37 @@ def believe(word, got):
             or not mark - END_BEFORE_MARK_CS <= b <= mark + END_AFTER_MARK_CS:
         return None
     return round(a, 1), round(b, 1)
+
+
+def sound_begins(wav, start_cs, end_cs, before_cs):
+    """Where the sound of a word begins that was found at start_cs to end_cs, when that is earlier and the
+    word before it ended at `before_cs`, a pause away; else None. The aligner can miss the front of a
+    first word (Pulp Fiction 1:28:03, 0.46 s). Sound that is loud all the way back is something else's."""
+    if start_cs - before_cs < PAUSE_CS:
+        return None
+    import wave
+    import numpy as np
+    try:
+        lo = max(float(before_cs), float(start_cs) - BACK_CS, 0.0)
+        with wave.open(wav, "rb") as r:
+            rate, ch = r.getframerate(), r.getnchannels()
+            r.setpos(int(lo / 100.0 * rate))
+            x = np.frombuffer(r.readframes(int((end_cs - lo) / 100.0 * rate)), dtype="<i2").reshape(-1, ch)[:, 0]
+        step = int(rate * STEP_CS / 100.0)
+        x = x[:len(x) // step * step].astype("float64").reshape(-1, step)
+        loud = 20.0 * np.log10(np.sqrt((x ** 2).mean(axis=1)) + 1.0)
+    except (OSError, EOFError, ValueError, wave.Error):
+        return None
+    at = int((start_cs - lo) / STEP_CS)
+    if not 2 < at < len(loud):
+        return None
+    least, first = float(np.percentile(loud[at:], 80)) - AS_LOUD_DB, at
+    for n in range(at - 1, -1, -1):
+        if loud[n] >= least:
+            first = n
+        elif first - n >= 3:            # 0.06 s of quiet, not the gap inside a word
+            return round(lo + first * STEP_CS, 1) if first < at else None
+    return None
 
 
 def _asked(lines, folder, model, listen, abort, on_progress, **more):
@@ -127,6 +164,12 @@ def place(words, lx, wav, folder, model=MODEL_DIR, listen=None, abort=None, on_p
                 said["placed"] += 1
             elif at:
                 words[i]["exact_cs"] = list(at)
+    for i in (i for mine in which for _k, i in mine if words[i].get("placed")):
+        w, last = words[i], words[i - 1] if i else {}
+        before = (last.get("exact_cs") or [0, last.get("end_cs") or 0.0])[1]
+        at = sound_begins(wav, w["start_cs"], w["end_cs"], float(before))
+        if at is not None:
+            w["start_cs"] = at
     return said
 
 

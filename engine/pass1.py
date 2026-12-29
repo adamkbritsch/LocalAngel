@@ -456,7 +456,9 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         xref = subtitles.cross_reference(words, cues, lx, lexicon, lang_tier)
         if xref["read_only"]:
             subtitles.refine(xref["read_only"], wav, os.path.join(out_dir, "subs", "refine"), lx,
-                             hear, abort=abort,
+                             hear, abort=abort, words=words,
+                             hear_cuts=lambda cuts: asr.hear_cuts(
+                                 wav, cuts, os.path.join(out_dir, "subs", "short"), abort=abort),
                              on_progress=lambda d, t: progress.progress("subtitles", d, t,
                                                                          "subtitle lines heard again"))
         if cancel.stopped(abort):

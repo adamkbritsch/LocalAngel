@@ -6,6 +6,7 @@ import unittest
 
 import lexicon
 import slotfit
+import subtitles
 import segmap
 import timing
 import vidalign
@@ -997,7 +998,7 @@ class WrittenByVidAngelTests(unittest.TestCase):
         # Nothing of the line was heard: the line's own time, which is still not the slot.
         ((w,),) = vidalign.named(rows, unheard, [], cues).values()
         lo, hi = ((x - t0) / 100 for x in w["within"])
-        self.assertTrue(1.0 <= lo <= 2.1 and 4.0 <= hi <= 5.0, (lo, hi))
+        self.assertTrue(2.1 - subtitles.FREE_EDGE_CS / 100 - .01 <= lo <= 2.1 and 4.0 <= hi <= 5.0, (lo, hi))
         self.assertEqual(vidalign.named(rows, unheard, words, cues[:1]), {})
         for c in cues:                  # said in another slot
             c.update(start_cs=c["start_cs"] + 1500, end_cs=c["end_cs"] + 1500)

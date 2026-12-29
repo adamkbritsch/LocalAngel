@@ -1,10 +1,12 @@
 """Where a listed word is said, to a few hundredths (wordplace.py)."""
+import array
 import json
 import os
 import shutil
 import sys
 import tempfile
 import unittest
+import wave
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -52,6 +54,61 @@ class AskTests(unittest.TestCase):
         words = [dict(word("damn", 100), mark_cs=None)]
         del words[0]["mark_cs"]
         self.assertEqual(wordplace.ask(words, self.lx), ([], []))
+
+
+class SoundBeforeTests(unittest.TestCase):
+    """Pulp Fiction 1:28:03: the first word after four seconds without one, loud from 0.46 s before the
+    edge the aligner gave, and 0.26 s of it audible."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.wav = os.path.join(self.dir, "a.wav")
+
+    def _sound(self, loud, quiet=60, level=6000):
+        """Eight seconds at 16 kHz, `quiet` but for the stretches `loud` (seconds)."""
+        x = [quiet if n % 2 else -quiet for n in range(8 * 16000)]
+        for a, b in loud:
+            for n in range(int(a * 16000), int(b * 16000)):
+                x[n] = level if n % 2 else -level
+        with wave.open(self.wav, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(array.array("h", x).tobytes())
+
+    def test_after_a_pause_the_word_begins_where_its_sound_does(self):
+        self._sound([(3.0, 4.0)])
+        self.assertAlmostEqual(wordplace.sound_begins(self.wav, 340, 360, 100), 300, delta=3)
+
+    def test_sound_that_never_begins_says_nothing(self):
+        """The end of the word before it, or music."""
+        self._sound([(1.0, 4.0)])
+        self.assertIsNone(wordplace.sound_begins(self.wav, 340, 360, 100))
+
+    def test_quiet_before_it_leaves_it_where_it_is(self):
+        self._sound([(3.4, 4.0)])
+        self.assertIsNone(wordplace.sound_begins(self.wav, 340, 360, 100))
+
+    def test_a_word_right_behind_another_is_not_asked(self):
+        self._sound([(3.0, 4.0)])
+        self.assertIsNone(wordplace.sound_begins(self.wav, 340, 360, 305))
+
+    def test_the_film_is_placed_with_it(self):
+        self._sound([(3.0, 4.0)])
+        open(os.path.join(self.dir, wordplace.WEIGHTS), "w").close()
+
+        def listen(cmd, **_more):
+            with open(cmd[cmd.index("--out") + 1], "w") as f:
+                json.dump({"schema": 1, "lines": [[[1.0, 1.2, -.1], [3.4, 3.6, -.1], [3.7, 3.9, -.1]]]}, f)
+            return procs.Result(0, "", "")
+        words = [word("Bye.", 120), word("Shit,", 360), word("all", 390)]
+        wordplace.place(words, lexicon.load(None)[0], self.wav, self.dir, model=self.dir, listen=listen)
+        self.assertAlmostEqual(words[1]["start_cs"], 300, delta=3)
+        self.assertEqual((words[1]["end_cs"], words[1]["placed"]), (360.0, True))
+
+    def test_no_sound_file_no_answer(self):
+        self.assertIsNone(wordplace.sound_begins(os.path.join(self.dir, "none.wav"), 340, 360, 100))
 
 
 class MarkedWordTests(unittest.TestCase):

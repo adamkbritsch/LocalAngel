@@ -44,7 +44,8 @@ WINDOW_CS = 150
 EST_WORD_CS = 40
 # Hits on two tracks (plain and SDH) for the same word within this are one hit.
 DEDUPE_CS = 150
-LINE_EDGE_CS = 50          # a line is said this much before or after it is shown, at most
+LINE_EDGE_CS = 50          # a line is said this much before or after it is shown, nearly always
+FREE_EDGE_CS = 120         # one in a hundred comes up later: this much where nobody else is heard
 NEXT_WORD_CS = 15          # the shortest the heard word after a missing one can be
 
 
@@ -294,12 +295,24 @@ def _estimate_raw(k, cue, cue_toks, anchors, words):
     return s, min(float(cue["end_cs"]), s + max(EST_WORD_CS, span / n)), "position in the subtitle"
 
 
+def _begins(cue, anchors, words):
+    """PURE. The earliest a line can begin: LINE_EDGE_CS before it is shown, and back to FREE_EDGE_CS as far
+    as nobody ELSE is heard there (its own words are its `anchors`). It takes nobody's words, and a line
+    can come up a second late."""
+    lo, a = float(cue["start_cs"]) - LINE_EDGE_CS, float(cue["start_cs"]) - FREE_EDGE_CS
+    own = set(anchors.values())
+    for i, w in enumerate(words or []):
+        if i not in own and float(w["start_cs"]) < lo and float(w["end_cs"]) > a:
+            a = min(float(w["end_cs"]), lo)
+    return max(0.0, a)
+
+
 def reach(k, cue, anchors, words):
     """PURE. [lo_cs, hi_cs]: everywhere cue token k can be, when the transcript does not carry it.
-    Between the marks of the heard words either side of it, and never outside its line (LINE_EDGE_CS
-    of slack: 98 to 99 of 100 listed words heard on two films start and end inside that). Neighbours
-    with no room for a word between them say nothing, and neither does a line with none: the line."""
-    lo, hi = max(0.0, float(cue["start_cs"]) - LINE_EDGE_CS), float(cue["end_cs"]) + LINE_EDGE_CS
+    Between the marks of the heard words either side of it, and never outside its line (_begins).
+    Neighbours with no room for a word between them say nothing, and neither does a line with none:
+    the line."""
+    lo, hi = _begins(cue, anchors, words), float(cue["end_cs"]) + LINE_EDGE_CS
     before = [j for j in anchors if j < k]
     after = [j for j in anchors if j > k]
     a, b = lo, hi
@@ -449,13 +462,81 @@ WORD_LEAST_CS = 16         # asr's: told the line, whisper writes its word thoug
 REFINE_MAX = 400           # lines per film. It was 60, and Pulp Fiction had more (2026-12-28)
 
 
-def refine(read_only, wav, work_prefix, lx, transcribe, abort=None, limit=REFINE_MAX, on_progress=None):
+# A WORD THE TRANSCRIPT MISSED IS HEARD IN SHORT CUTS (2026-12-29). In a cut of 14 to 28 s whisper passes
+# over a word that it hears in one of a few seconds. MEASURED on Pulp Fiction and Drive, no line told:
+# of 19 such words whose place was known, two of these three found all 19, each at that place; of 25
+# nobody could place, 6. One alone is no evidence: three of four such finds are in no subtitle.
+SHORT_CUTS = ((150, 150), (200, 200), (100, 100))       # this much before the line and after it
+SHORT_AGREE = 2
+SAME_SPOT_CS = 35
+TAKEN_CS = 45
+
+
+def _mark(w):
+    return float(w["end_cs"] if w.get("mark_cs") is None else w["mark_cs"])
+
+
+def _agreed(h, heard, lx, taken):
+    """PURE. (start_cs, end_cs, prob, mark_cs): where at least SHORT_AGREE of the cuts in `heard` have this
+    word, inside its range and not at a mark of `taken` (the same word heard before), or None. The most
+    cuts win, then the one nearest to its estimate; the edges are the widest of those that agree. Places
+    are whisper's marks: behind a pause a word's START takes in the pause, 1 s of it at Drive 0:50:03."""
+    lo, hi = h.get("within") or (float(h["cue"]["start_cs"]) - LINE_EDGE_CS, float(h["cue"]["end_cs"]) + LINE_EDGE_CS)
+    found = sorted((_mark(w), float(w["start_cs"]), float(w["end_cs"]), float(w.get("prob") or 0.0), n)
+                   for n, words in enumerate(heard) for w in words or []
+                   if (lx.match_any(w.get("text")) or (None, None, None))[2] == h["base"]
+                   and lo < _mark(w) <= hi
+                   and WORD_LEAST_CS <= float(w["end_cs"]) - float(w["start_cs"]) <= ANCHOR_MAX_CS)
+    spots = []
+    for row in found:
+        if spots and row[0] - spots[-1][-1][0] < SAME_SPOT_CS:
+            spots[-1].append(row)
+        else:
+            spots.append([row])
+    spots = [s for s in spots if len(set(r[4] for r in s)) >= SHORT_AGREE
+             and not any(s[0][0] - TAKEN_CS < t < s[-1][0] + TAKEN_CS for t in taken)]
+    if not spots:
+        return None
+    best = min(spots, key=lambda s: (-len(set(r[4] for r in s)), abs(s[0][0] - float(h["start_cs"]))))
+    return min(r[1] for r in best), max(r[2] for r in best), max(r[3] for r in best), best[0][0]
+
+
+def _refine_in_short_cuts(read_only, lx, hear_cuts, words):
+    """The words `refine` could not place, by what short cuts round their lines agree on. Mutates them."""
+    left = sorted((h for h in read_only if not h.get("refined")), key=lambda h: h["start_cs"])
+    lines = sorted(set((h["cue"]["start_cs"], h["cue"]["end_cs"]) for h in left))
+    if not lines:
+        return
+    got, _why = hear_cuts([[max(0, a - u), b + v] for a, b in lines for u, v in SHORT_CUTS])
+    if got is None:
+        return
+    k = len(SHORT_CUTS)
+    by_line = {line: got[k * n:k * (n + 1)] for n, line in enumerate(lines)}
+    taken = {}
+    for w in words or []:
+        base = (lx.match_any(w.get("text")) or (None, None, None))[2]
+        if base is not None:
+            taken.setdefault(base, []).append(_mark(w))
+    for h in read_only:
+        if h.get("refined"):
+            taken.setdefault(h["base"], []).append(_mark(h))
+    for h in left:
+        at = _agreed(h, by_line[(h["cue"]["start_cs"], h["cue"]["end_cs"])], lx, taken.get(h["base"], ()))
+        if at is not None:
+            h["start_cs"], h["end_cs"], h["prob"] = round(at[0], 1), round(at[1], 1), at[2]
+            h["how"], h["refined"], h["reheard"] = "heard in short cuts round its line", True, True
+            taken.setdefault(h["base"], []).append(at[3])
+
+
+def refine(read_only, wav, work_prefix, lx, transcribe, abort=None, limit=REFINE_MAX, on_progress=None,
+           hear_cuts=None, words=None):
     """Pin down each word read but not heard by hearing its cue again — a few seconds of the film's
     WAV, primed with the cue's own text, with the decoder's context reset. When the re-hearing carries
     the same lexicon entry WITH A WORD'S TIMING, the hit takes it and is marked `refined`; otherwise its
     estimate stands. `reheard` records whether the re-hearing ran at all, so the card never claims a
-    second listen that did not happen. One window per cue, shared by every hit in it. Mutates and
-    returns `read_only`."""
+    second listen that did not happen. One window per cue, shared by every hit in it. What is left is
+    heard in short cuts (SHORT_CUTS) by `hear_cuts(cuts)` -> (words a cut, why); `words` is the transcript,
+    whose own words are no answer. Mutates and returns `read_only`."""
     by_cue = {}
     for h in read_only:
         if h.get("refined"):
@@ -490,6 +571,8 @@ def refine(read_only, wav, work_prefix, lx, transcribe, abort=None, limit=REFINE
                 h["prob"] = float(w.get("prob") or 0.0)
             else:
                 h["refined"] = False
+    if hear_cuts is not None and not (abort is not None and abort.is_set()):
+        _refine_in_short_cuts(read_only, lx, hear_cuts, words)
     return read_only
 
 

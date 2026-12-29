@@ -1407,6 +1407,9 @@ agrees; every other word keeps whisper's time, and with no weights on a machine 
 - The words beside a listed one get `exact_cs`, their measured edges, for whoever puts a clean word
   in between; their own `start_cs` and `end_cs` stay whisper's. `wordplace.times` measures every
   word and letter of a finished take.
+- After half a second without a word, a word begins where its sound does (`sound_begins`): the aligner can
+  miss the front of a first word (Pulp Fiction 1:28:03, 0.26 s of it audible). It moves 6 of that film's
+  349, by 0.9 s in all, and none of Drive's.
 - It never FINDS words: told to look for one nobody heard, it found 41% at 1% false.
 - **To check a film, listen to its MUTED sound from start to end** and look at every listed word
   heard. Whisper guesses a muted word from its sentence ("shut the ... up"), so one heard inside a
@@ -1524,8 +1527,16 @@ the row's `within`). Until 2026-12-28 it got half a second at a GUESS, and Pulp 
 - From the heard word before it to the one after it, else its whole line and 0.5 s either side
   (98 to 99 of 100 heard listed words lie inside that). Not where the transcript has a hole:
   whisper mostly wrote something ELSE there ("Shut up" for "Clean this shit up").
+- One line in a hundred comes up later than that, so its range begins up to 1.2 s before it, as far as
+  nobody else is heard there (`subtitles._begins`, 2026-12-29): twice on Pulp Fiction the first 0.16 and
+  0.34 s of the word were audible. It costs 4 s on that film, and nobody's words.
 - Every such line is listened to again first (`REFINE_MAX`, 60 until then: the last nine of
   Pulp Fiction's were never tried). Found there, it is a word's mute like any other.
+- **Then in short cuts** (`subtitles.SHORT_CUTS`, `asr.hear_cuts`, 2026-12-29), 1 to 2 s round the line and
+  no line told: in a cut of 14 to 28 s whisper passes over a word it hears in one of a few seconds. Two
+  of three must agree on whisper's MARK (a START takes in the pause before it), inside the range, where
+  the same word was not heard already. MEASURED on two films: of 18 words the told line had placed, 16 at
+  the same place; of 26 nobody could place, 6. A minute for Pulp Fiction's 24 lines.
 - "Goddamn" heard as "God damn" IS heard (`subtitles._joined`), and the other way round.
 - Left like that after all this: 20 words on Pulp Fiction (39 s) and 2 on Drive (5 s).
 - Told the line, whisper writes its word whether it hears it or not. One shorter than `WORD_LEAST_CS`
