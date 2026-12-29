@@ -91,6 +91,27 @@ class StepEtaTests(unittest.TestCase):
         pg.tick(p, "detect", 1000, 4000, 100.0)
         self.assertAlmostEqual(pg.running(p)["eta_seconds"], 300.0)
 
+    def test_what_an_earlier_run_had_done_is_not_this_runs_speed(self):
+        """Found 2026-12-29: a download that went on from its half said "9 s left" for its last three
+        minutes and more, since the half that was there counted as made in the seconds just gone."""
+        p = pg.new()
+        pg.begin(p, "fetch", 0.0)
+        pg.tick(p, "fetch", 20.0e9, 40e9, 0.5)
+        pg.tick(p, "fetch", 20.95e9, 40e9, 10.0)             # 100 MB/s
+        self.assertAlmostEqual(pg.running(p)["eta_seconds"], 190.5, delta=1.0)
+
+    def test_a_step_that_knows_its_work_is_timed_by_the_work(self):
+        """The render's pieces are not alike: a copied one takes seconds, an encoded one minutes. By
+        their number Pulp Fiction's picture had 43% of its real time left, at the median."""
+        p = pg.new()
+        pg.begin(p, "render", 0.0)
+        pg.tick(p, "render", 60, 65, 100.0, work=(1000.0, 50.0, 6000.0))
+        self.assertAlmostEqual(pg.running(p)["eta_seconds"], 300.0)
+        pg.tick(p, "render", 61, 65, 900.0, work=(0.0, 0.0, 6000.0))     # nothing made in this run yet
+        self.assertNotIn("eta_seconds", pg.running(p))
+        pg.tick(p, "render", 64, 65, 901.0, work=(1000.0, 50.0, 1.0))
+        self.assertAlmostEqual(pg.running(p)["eta_seconds"], eta.TAIL_MIN_SECS)
+
     def test_begin_starts_a_fresh_bank(self):
         """Samples from an earlier run of the same step must not price the new one."""
         p = pg.new()

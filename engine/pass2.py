@@ -53,6 +53,7 @@ import edgeqc
 import framepipe
 import lexicon
 import lineword
+import listened
 import maskqc
 import muteqc
 import muteword
@@ -365,10 +366,13 @@ def decisions_digest(sm):
     decision are all the geometry there is. The boxes, bodies, faces and hand-drawn keyframes
     this used to fold in (found 2026-09-23: a re-scan moved every box while the digest stood
     still, and old segments kept old masks) no longer reach a pixel, and keeping them here
-    would re-encode a film because a detector moved a rectangle nobody paints."""
-    parts = []
+    would re-encode a film because a detector moved a rectangle nobody paints.
+
+    A MUTED WORD IS NO PIXEL EITHER (2026-12-29): one more, found in the finished sound, was to
+    encode a whole film again."""
+    parts, sound = [], set(id(m) for m in word_mutes(sm))
     for m in sorted(sm.get("moments") or [], key=lambda x: str(x.get("id"))):
-        if m.get("decision", "pending") == "pending":
+        if m.get("decision", "pending") == "pending" or id(m) in sound:
             continue
         parts.append("%s|%s|%s|%d|%d" % (m.get("id"), m.get("category"), m.get("decision"),
                                          int(m["start_frame"]), int(m["end_frame"])))
@@ -518,6 +522,16 @@ def copy_frames_planned(plan):
 
 # ---- resumable segment directory ---------------------------------------------------------
 
+# What a copied frame costs against an encoded one (MEASURED 2026-12-29 on the Ally over the 533 pieces
+# of eleven renders: 1,307 frames a second copied, 22 encoded).
+COPIED_SHARE = 1 / 60.0
+
+
+def piece_work(kind, a, b):
+    """PURE. What the piece [a, b) costs to make, in encoded frames."""
+    return (b - a) * (COPIED_SHARE if kind == "copy" else 1.0)
+
+
 def ensure_segdir(path, identity):
     """(dir, reused). Identity-checked resume: a manifest mismatch WIPES rather than mixes.
 
@@ -628,9 +642,13 @@ STUCK = "the encoder stopped working in the middle of a stretch"
 
 
 def encode_segment(*args, **kw):
-    """_encode_segment, asked again when its encoder fell asleep (STUCK_SECONDS). (ok, reason)."""
+    """_encode_segment, asked again when its encoder fell asleep (STUCK_SECONDS), and as often as a
+    local AI session ends it for its memory (procs.KEEP_MIB: x265 holds the most of any step). The
+    stretch is made again from its first frame once the session is over. (ok, reason)."""
     for n in range(1, STUCK_TRIES + 1):
         ok, why = _encode_segment(*args, **kw)
+        while why == procs.GAVE_WAY:
+            ok, why = _encode_segment(*args, **kw)
         if ok or why != STUCK:
             return ok, why
         _say("  %s and was ended; this stretch is made again" % STUCK)
@@ -675,7 +693,7 @@ def _encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
         # mid-segment at all only because the encode writes `.part` and resume keys on the FINAL
         # name with a frame-count verify — so a half-written segment is invisible to the next
         # attempt.
-        stop = procs.watchdog([p2, p1], abort, stuck=STUCK_SECONDS)
+        stop = procs.watchdog([p2, p1], abort, stuck=STUCK_SECONDS, again=True)
         try:
             try:
                 frames, swapped = framepipe.switch(p1.stdout, p2.stdin, size, cover, rate=rate)
@@ -703,6 +721,12 @@ def _encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
         except OSError:
             pass
         return False, cancel.REASON
+    if procs.gave_way(p2) or procs.gave_way(p1):
+        try:
+            os.unlink(part)
+        except OSError:
+            pass
+        return False, procs.GAVE_WAY
     if procs.was_stuck(p2) or procs.was_stuck(p1):
         try:
             os.unlink(part)
@@ -964,6 +988,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     handed to every child, so a cancellation lands in under a second rather than at the end of a
     five-minute segment. A cancelled render reports `{"cancelled": True}` and leaves the segment
     directory exactly as resume expects to find it — no gate is bypassed and nothing is shipped."""
+    asked = dict(locals())                    # the very question, for a round more (listened.step)
     t_start = time.time()
     if cancel.stopped(abort):
         return None, {"error": cancel.REASON, "cancelled": True}
@@ -1098,6 +1123,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     if note:
         fills, _all_there = kept_fills(note.get("fills"))
         report["sound_fill"] = note.get("sound")
+        report["last_listen"] = note.get("last_listen")
         _say("carrying on with the checks: the edition was put together by an earlier run "
              "(passed: %s)" % (", ".join(sorted(note.get("passed") or {})) or "none"))
         progress.reused("render", "put together by an earlier run")
@@ -1281,9 +1307,13 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # AND SAID, each in the voice of who says it (the user's rule, 2026-12-28; voices.py). Before
     # the picture is made, because a line that is said is not printed: what could not be said well
     # enough stays a caption. Never a gate.
+    # What the finished sound was heard to say is one map's and one set of choices' (listened.py).
+    listened_as = made_of([render_digest(dict(sm, moments=[
+        m for m in sm.get("moments") or [] if m.get("decision_source") != listened.lastlisten.SOURCE]),
+        filled=filled_by, voiced=voiced_by), rate])
     said_rec, voice_info = voices_for(sm, heard, heard_info, track_list, rate, source, _aidx,
                                       _astreams, os.path.dirname(proxy or ""), out_dir, abort,
-                                      words=not is_cut)
+                                      words=not is_cut, refused=listened.refused(out_dir, sm, listened_as))
     if cancel.stopped(abort) or voice_info.get("why") == cancel.REASON:
         return None, {"error": cancel.REASON, "cancelled": True}
     report["voices"] = voice_info
@@ -1439,10 +1469,14 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     joined = None if is_cut else made(bl, made_of(manifest))
     if joined:
         _say("picture: joined by an earlier run")
+    # The time left, by the work left and not by the number of pieces: a copied one takes seconds and an
+    # encoded one minutes, and Pulp Fiction's row said 43% of the truth, at the median (2026-12-29).
+    done_work, spent, left = 0.0, 0.0, sum(piece_work(*piece) for piece in plan)
     for i, (kind, a, b) in enumerate([] if joined else plan):
         if cancel.stopped(abort):
             return None, {"error": cancel.REASON, "cancelled": True}
-        progress.progress("render", i, len(plan), "segments")
+        progress.progress("render", i, len(plan), "segments", work=(done_work, spent, left))
+        left -= piece_work(kind, a, b)
         seg_hevc = os.path.join(segdir, "seg%04d.hevc" % i)
         seg_paths.append(seg_hevc)
         if os.path.exists(seg_hevc):
@@ -1453,7 +1487,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             if n == b - a:
                 _say("  seg %d/%d %-6s [%d,%d) already done" % (i + 1, len(plan), kind, a, b))
                 continue
-        st = time.time()
+        st, held = time.time(), procs.held_seconds()
         if kind == "copy":
             ok, why = copy_segment(source, a, b, seg_hevc, rate, abort=abort,
                                    one_layer=bool(rpu_mode))
@@ -1463,6 +1497,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                 return None, {"error": "segment %d (copy): %s" % (i, why)}
             _say("  seg %d/%d copy   [%d,%d) %d frames untouched, %.1fs" %
                  (i + 1, len(plan), a, b, b - a, time.time() - st))
+            done_work += piece_work(kind, a, b)
+            spent += time.time() - st - (procs.held_seconds() - held)
             continue
         # No RPU on an HDR10 source: there is no payload to slice and x265 is not told about
         # Dolby Vision at all. seg_rpu stays None and build_x265_command omits both flags.
@@ -1484,6 +1520,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         _say("  seg %d/%d encode [%d,%d) %d frames, %d black, %.0fs" %
              (i + 1, len(plan), a, b, b - a, sum(hi - lo for lo, hi, _f in cover),
               time.time() - st))
+        done_work += piece_work(kind, a, b)
+        spent += time.time() - st - (procs.held_seconds() - held)
     report["stages"]["encode"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1), "segments": len(plan)}
 
     # THE COUNT IS COMPLETED AND WHAT FOLLOWS IS NAMED (live-caught 2026-12-28 on Drive). The
@@ -1629,6 +1667,25 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                 why_length = ("as long as the picture; %.1f s of sound after the last picture left "
                               "out" % over)
             _say("audio: " + why_length)
+            # THE FINISHED SOUND IS HEARD ONCE MORE, before the picture is joined to it (lastlisten.py).
+            # A word that is still in it is muted and this same render walked through again, where only
+            # the sound is made anew. The scan's words are what tells a real one from a guess: a render
+            # asked for without them (no `proxy`) says that it was not heard.
+            report["last_listen"] = "not heard once more: the scan is not at hand"
+            if proxy:
+                what, why, line = listened.step(
+                    sm, map_path, audio_path, out_dir, os.path.dirname(proxy), rate, picture_seconds,
+                    list(spans) + list(full), soundfill.spoken_lines(said_rec) if said_rec else [],
+                    listened_as, abort=abort)
+                if what == "cancelled":
+                    return None, {"error": cancel.REASON, "cancelled": True}
+                if what == "stop":
+                    return None, {"error": why}
+                _say("last listen: " + line)
+                if what == "again":
+                    out, after = run(**asked)
+                    return out, both(report, after, t_start)
+                report["last_listen"] = line
         report["stages"]["audio"] = {"load_start": _load0, "load_end": batch.load_average(), "seconds": round(time.time() - t0, 1),
                                      "mutes": len(spans),
                                      "full_mutes": len(full),
@@ -1674,13 +1731,25 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             "mastering": master_display is not None, "fills": (fills or {}).get("path"),
             "audio": len(_astreams) if (is_cut and audio_path) else (1 if audio_path else 0),
             "sound_s": sound_seconds,
-            "sound": report.get("sound_fill")}
+            "sound": report.get("sound_fill"), "last_listen": report.get("last_listen")}
     if not is_cut:
         # FROM HERE A STOP COSTS ONE CHECK, not the join, the sound and the mux (keep_made).
         keep_made(out_path, **note)
     return finish(out_path, source, sm, note, report, rate, total_frames, out_frames, colours,
                   track_list, active, listen_for=listen_for, fills=fills, is_cut=is_cut,
                   upload_to=upload_to, abort=abort, t_start=t_start, stages_file=stages_file)
+
+
+def both(first, after, t_start):
+    """PURE but for the clock. The report of a render that was walked through twice for its last listen:
+    the second's, with the time of both."""
+    for name, stage in (first.get("stages") or {}).items():
+        then = (after.get("stages") or {}).get(name)
+        if isinstance(then, dict) and "seconds" in stage and "seconds" in then:
+            then["seconds"] = round(then["seconds"] + stage["seconds"], 1)
+    if "total_seconds" in after:
+        after["total_seconds"] = round(time.time() - t_start, 1)
+    return after
 
 
 def finish(out_path, source, sm, note, report, rate, total_frames, out_frames, colours, track_list,
@@ -1934,7 +2003,7 @@ def voicing(sm):
 
 
 def voices_for(sm, heard, heard_info, track_list, rate, source, aidx, astreams, scan_dir, out_dir,
-               abort=None, words=True):
+               abort=None, words=True, refused=None):
     """(rec, info): voices.ensure for the lines `heard` (spoken_for's, worded for the level) and,
     with `words`, for a clean word in every mute (sentences_for).
     `rec` is what is said and where, for the sound step, or None: then every line stays a caption
@@ -1954,7 +2023,8 @@ def voices_for(sm, heard, heard_info, track_list, rate, source, aidx, astreams, 
             avoid=mute_spans(approved_visual(sm), rate), level=sm.get("tier"), abort=abort,
             on_progress=lambda n, total: progress.note("%s (%d of %d)" % (SAYING, n, total)),
             sentences=sentences_for(sm, track_list, rate, cues, transcript) if muted else [],
-            shots=sm.get("shots"), black=[(t["start_frame"], t["end_frame"]) for t in track_list or []])
+            shots=sm.get("shots"), black=[(t["start_frame"], t["end_frame"]) for t in track_list or []],
+            **({"refused": refused} if refused else {}))
     except Exception as e:  # noqa: BLE001 - a voice must never be what fails a render
         return None, dict(none, why="the voices could not be made: %s" % e)
 

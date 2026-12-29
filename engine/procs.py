@@ -41,6 +41,7 @@ _LIVE = []
 # 2026-12-27): a pass that is between two children when the pause lands has nothing to stop, and
 # the next ffmpeg it starts would run free against the chat it was supposed to yield to.
 _FROZEN = [False]
+_HELD = [0.0, None]         # seconds held so far, and since when it is held now
 
 
 # WHAT A PAUSED CHILD KEEPS (2026-12-28). A stopped process holds every byte it held, and the
@@ -50,6 +51,12 @@ _FROZEN = [False]
 # is ENDED by the pause. Its caller sees GAVE_WAY and asks again, for what is left, once the
 # session is over (card.take waits for that).
 GAVE_WAY = "gave the graphics card to a local AI session"
+# THE MACHINE'S OWN MEMORY IS SHORT TOO (2026-12-29). The AI's start asks for 9.5 GB of the Ally's 15
+# that are free, and it was refused twice for 1.4 and 1.7 GB, held by steps that stood still. So a
+# pause ends the heaviest children whose work can be asked again (watchdog(again=True), and every
+# captured command), until what the others hold together is this much. What is lost is the one
+# command: a minute of film, a check, a reading.
+KEEP_MIB = 200
 
 
 def gave_way(p):
@@ -58,10 +65,50 @@ def gave_way(p):
 
 
 def _let_go(p):
-    if p.poll() is not None:
-        return False
-    p.gave_way = True
-    return terminate(p)
+    return bool(_let_all_go([p]))
+
+
+def _let_all_go(kids, grace=GRACE_SECONDS):
+    """End them all, asked at the same moment: the session is waiting. How many there were."""
+    kids = [k for k in kids if k.poll() is None]
+    for k in kids:
+        k.gave_way = True
+        _ask_to_end(k)
+    until = time.monotonic() + grace
+    for k in kids:
+        _see_it_end(k, max(0.1, until - time.monotonic()), grace)
+    return len(kids)
+
+
+def memory_mib(pid):
+    """What a process holds of the machine's memory, in MiB: its share of what it has in common with
+    others where the system says so (Linux). 0 when nobody can say."""
+    try:
+        with open("/proc/%d/smaps_rollup" % pid) as f:
+            return [int(line.split()[1]) for line in f if line.startswith("Pss:")][0] / 1024.0
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        out = subprocess.run(["ps", "-o", "rss=", "-p", str(int(pid))], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, universal_newlines=True, timeout=10).stdout
+        return int(out.strip()) / 1024.0
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0.0
+
+
+def too_much(kids, held, keep):
+    """PURE. Which groups have to go, heaviest first, for the rest to hold `keep` or less together.
+    `kids` is [(child, its group)] and `held` {child: MiB}: a pair that works together goes together."""
+    each = {}
+    for k, group in kids:
+        each[group] = each.get(group, 0.0) + held.get(k, 0.0)
+    left, out = sum(each.values()), []
+    for group in sorted(each, key=lambda g: -each[g]):
+        if left <= keep:
+            break
+        out.append(group)
+        left -= each[group]
+    return out
 
 
 def frozen():
@@ -115,18 +162,33 @@ def _signal_live(sig):
     return moved
 
 
+def held_seconds():
+    """How long the children have been held in all, a pause that is on counted in: whoever times a
+    piece of work takes the difference off."""
+    with _LIVE_LOCK:
+        return _HELD[0] + (time.monotonic() - _HELD[1] if _HELD[1] is not None else 0.0)
+
+
 def freeze():
     """SIGSTOP every live child, freeing the GPU and CPU for whoever else wants them (an AI
     session on the same Ally, 2026-12-26), and hold every child started from now until
-    unfreeze(). A child that uses the graphics card is ended instead (GAVE_WAY). Returns how
-    many were stopped or ended. SIGKILL still works on a stopped child; a SIGTERM stays pending
-    until it is continued, which is why terminate() continues it first."""
+    unfreeze(). A child that uses the graphics card is ended instead (GAVE_WAY), and so are the
+    heaviest of the others (KEEP_MIB). Returns how many were stopped or ended. SIGKILL still
+    works on a stopped child; a SIGTERM stays pending until it is continued, which is why
+    terminate() continues it first."""
     if not hasattr(signal, "SIGSTOP"):  # Windows has no stop signal; pause degrades to no-op here
         return 0
     with _LIVE_LOCK:
         _FROZEN[0] = True
-        users = [k for k in _LIVE if getattr(k, "on_card", False)]
-    return sum([_let_go(k) for k in users]) + _signal_live(signal.SIGSTOP)
+        if _HELD[1] is None:
+            _HELD[1] = time.monotonic()
+        kids = [k for k in _LIVE if k.poll() is None]
+    moved = _signal_live(signal.SIGSTOP)          # first of all: none of them grows any more
+    go = [k for k in kids if getattr(k, "on_card", False)]
+    rest = [(k, getattr(k, "group", id(k))) for k in kids if getattr(k, "again", False) and k not in go]
+    heavy = too_much(rest, dict((k, memory_mib(k.pid)) for k, _g in rest), KEEP_MIB)
+    _let_all_go(go + [k for k, group in rest if group in heavy])
+    return moved
 
 
 def unfreeze():
@@ -134,6 +196,8 @@ def unfreeze():
     was ever frozen."""
     with _LIVE_LOCK:
         _FROZEN[0] = False
+        if _HELD[1] is not None:
+            _HELD[:] = [_HELD[0] + time.monotonic() - _HELD[1], None]
     if not hasattr(signal, "SIGCONT"):
         return 0
     return _signal_live(signal.SIGCONT)
@@ -153,8 +217,13 @@ class Result(object):
 
 def terminate(p, grace=GRACE_SECONDS):
     """SIGTERM, then SIGKILL if it is still there. Safe to call on an already-dead process."""
-    if p.poll() is not None:
+    if p.poll() is not None or not _ask_to_end(p):
         return False
+    _see_it_end(p, grace, grace)
+    return True
+
+
+def _ask_to_end(p):
     try:
         p.terminate()
         # A child held by freeze() cannot act on SIGTERM until it is continued; without this a
@@ -163,8 +232,12 @@ def terminate(p, grace=GRACE_SECONDS):
             os.kill(p.pid, signal.SIGCONT)
     except OSError:
         return False
+    return True
+
+
+def _see_it_end(p, patience, grace):
     try:
-        p.wait(timeout=grace)
+        p.wait(timeout=patience)
     except subprocess.TimeoutExpired:
         try:
             p.kill()
@@ -174,7 +247,6 @@ def terminate(p, grace=GRACE_SECONDS):
             p.wait(timeout=grace)
         except subprocess.TimeoutExpired:
             pass
-    return True
 
 
 class _Lines(object):
@@ -217,12 +289,15 @@ class _Lines(object):
         return "".join(self.out), "".join(self.err)
 
 
-def run_capture(cmd, timeout=None, abort=None, poll=POLL_SECONDS, grace=GRACE_SECONDS,
-                on_line=None, on_stdout=None, card=False):
+def run_capture(cmd, card=False, **kw):
     """subprocess.run(capture_output=True, text=True), but it watches `abort` while it waits.
 
     `card`: it holds a model in memory a local AI session needs, so a pause ends it instead of
     stopping it, and the Result says `gave_way`: ask again once the session is over.
+    Any other command a pause ended for its memory (KEEP_MIB) is run again here, from its
+    beginning, and stands still until the session is over like every child started meanwhile. So a
+    command given to this must be one that can be run twice: each writes its output anew.
+    `text=False` gives the bytes it wrote, for a picture.
 
     Raises subprocess.TimeoutExpired on timeout, exactly as subprocess.run does, so callers that
     catch SubprocessError keep working unchanged. On abort it returns a Result with aborted=True
@@ -234,13 +309,22 @@ def run_capture(cmd, timeout=None, abort=None, poll=POLL_SECONDS, grace=GRACE_SE
     `on_line` is handed each line of the child's stderr as it is written, `on_stdout` each line
     of its stdout (a step's progress, 2026-12-27); the whole of both still comes back in the
     Result."""
+    while True:
+        r = _run_once(cmd, card=card, **kw)
+        if card or r.aborted or not r.gave_way:
+            return r
+
+
+def _run_once(cmd, timeout=None, abort=None, poll=POLL_SECONDS, grace=GRACE_SECONDS,
+              on_line=None, on_stdout=None, card=False, text=True):
     listening = on_line is not None or on_stdout is not None
     try:
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=text,
                              bufsize=1 if listening else -1)
     except (OSError, ValueError) as e:
         raise subprocess.SubprocessError("could not start %r: %s" % (cmd[:1], e))
-    p.on_card = bool(card)
+    p.on_card, p.again = bool(card), True
+    nothing = "" if text else b""
     _register(p)
     lines = _Lines(p, on_line, on_stdout) if listening else None
     communicate = (lambda timeout=None: lines.communicate(p, timeout)) if lines else p.communicate
@@ -250,7 +334,7 @@ def run_capture(cmd, timeout=None, abort=None, poll=POLL_SECONDS, grace=GRACE_SE
         while True:
             try:
                 out, err = communicate(timeout=poll)
-                return Result(p.returncode, out or "", err or "", aborted=False,
+                return Result(p.returncode, out or nothing, err or nothing, aborted=False,
                               gave_way=gave_way(p) and p.returncode != 0)
             except subprocess.TimeoutExpired:
                 now = time.monotonic()
@@ -263,7 +347,7 @@ def run_capture(cmd, timeout=None, abort=None, poll=POLL_SECONDS, grace=GRACE_SE
                 if abort is not None and abort.is_set():
                     terminate(p, grace)
                     out, err = communicate()
-                    return Result(p.returncode, out or "", err or "", aborted=True)
+                    return Result(p.returncode, out or nothing, err or nothing, aborted=True)
                 if deadline is not None and time.monotonic() >= deadline:
                     terminate(p, grace)
                     communicate()
@@ -320,10 +404,11 @@ class _Idle(object):
         return t - self.since >= self.limit
 
 
-def watchdog(p, abort, poll=POLL_SECONDS, grace=GRACE_SECONDS, card=False, stuck=None):
+def watchdog(p, abort, poll=POLL_SECONDS, grace=GRACE_SECONDS, card=False, stuck=None, again=False):
     """Kill `p` when `abort` sets. Returns stop() — call it once the process is done.
 
     `card`: it uses the graphics card, so a pause ends it instead of stopping it (GAVE_WAY).
+    `again`: its caller asks for the work again when a pause ended it for its memory (gave_way).
 
     `stuck`: end them all once none has used any processor for that many seconds (was_stuck).
     For children that only compute. Live-caught 2026-12-29: x265 missed the signal that its input
@@ -357,7 +442,7 @@ def watchdog(p, abort, poll=POLL_SECONDS, grace=GRACE_SECONDS, card=False, stuck
     # used to come first, so a worker started with no flag was invisible to freeze() and ran
     # straight through an AI session. Only the watching thread is optional.
     for k in kids:
-        k.on_card = bool(card)
+        k.on_card, k.again, k.group = bool(card), bool(again), id(kids)
         _register(k)
     t = None
     if abort is not None or idle is not None:

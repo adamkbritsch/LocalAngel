@@ -163,11 +163,12 @@ def begin(p, key, now, total=None, unit=None):
     return p
 
 
-def tick(p, key, done, total, now, unit=None):
+def tick(p, key, done, total, now, unit=None, work=None):
     """Mutates. Progress inside `key` (begun if it was not), with a remaining-time estimate from
     the step's own rate bank (eta.py, Visionary's model, ported 2026-12-26). Until the bank has
     two minutes of moving evidence the naive `elapsed * left / done` stands in, so every step
-    shows an ETA from its first report and the model takes over when it means something."""
+    shows an ETA from its first report and the model takes over when it means something.
+    `work` is (made, seconds, left) from a step whose pieces are not alike: that decides alone."""
     s = _step(p, key)
     if s["status"] != "running":
         begin(p, key, now)
@@ -180,17 +181,21 @@ def tick(p, key, done, total, now, unit=None):
         s["eta_bank"] = bank
     eta.feed(bank, done, float(now))
     started = s["started"] if s.get("started") is not None else now
-    elapsed = max(0.0, float(now) - float(started))
-    model_eta = eta.eta_seconds(bank, done, total)
+    if work is not None:
+        left = eta.from_work(*work)
+    else:
+        left = eta.eta_seconds(bank, done, total)
+        if left is None:
+            left = eta.early(bank, done, total, now, started)
     if total and done >= total:
         # THE COUNT IS COMPLETE: nothing of it is left to time (live-caught 2026-12-28, Drive's
         # row said "about 20s left" for three and a half minutes after its last segment). The
         # step may still be running; what it is doing then is its note's to say.
         s.pop("eta_seconds", None)
-    elif model_eta is not None:
-        s["eta_seconds"] = round(model_eta, 1)
-    elif done and total and elapsed > 1.0:
-        s["eta_seconds"] = round(elapsed * (float(total) - float(done)) / float(done), 1)
+    elif left is not None:
+        s["eta_seconds"] = round(left, 1)
+    elif work is not None:
+        s.pop("eta_seconds", None)
     p["waiting"] = None
     p["updated"] = now
     return p
@@ -439,8 +444,8 @@ def step(key, total=None, unit=None):
     _apply(begin, key, total=total, unit=unit)
 
 
-def progress(key, done, total, unit=None):
-    _apply(tick, key, done, total, unit=unit)
+def progress(key, done, total, unit=None, work=None):
+    _apply(tick, key, done, total, unit=unit, work=work)
 
 
 def progress_running(done, total, unit=None):

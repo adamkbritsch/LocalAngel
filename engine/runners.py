@@ -1336,6 +1336,10 @@ class Supervisor(object):
             segmap.save(sm, mpath, self._now())
             beside = os.path.dirname(today)
             out, report = self._work(token, self._render, local or path, sm, beside)
+            # The render adds to the map: a word its last listen still heard (listened.py).
+            now, nwhy = segmap.load(mpath)
+            if now and nwhy == "loaded":
+                sm["moments"] = now.get("moments")
             if (report or {}).get("cancelled"):
                 # The map is left in pass2_running deliberately. Removal archived it, and an archived
                 # map is not listed; if it is ever restored, `reconcile` resets the running state on

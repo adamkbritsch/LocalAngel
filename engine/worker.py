@@ -4,6 +4,7 @@ The engine never imports the worker's dependencies — that quarantine is the wh
 only three markers: PROGRESS <done>/<total>, DETECTIONS <path>, ERR <reason>.
 """
 
+import functools
 import os
 import re
 import subprocess
@@ -101,6 +102,19 @@ def parse_marker(line):
     return (None, None)
 
 
+def _asked_again(run):
+    """A worker that holds much memory is ended when a local AI session starts (procs.KEEP_MIB) and
+    asked again here: it stands still until the session is over, then does its work anew."""
+    @functools.wraps(run)
+    def ask(*args, **kw):
+        while True:
+            ok, why = run(*args, **kw)
+            if ok or why != procs.GAVE_WAY:
+                return ok, why
+    return ask
+
+
+@_asked_again
 def run_detect(frames_dir, out_json, stride, size=None, cpu=False, on_progress=None, timeout=None,
                detail_dir=None, person_limit=None, abort=None, windows=None):
     """(ok, reason). Streams the worker's markers so the UI can show progress live.
@@ -120,7 +134,7 @@ def run_detect(frames_dir, out_json, stride, size=None, cpu=False, on_progress=N
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     except OSError as e:
         return False, "worker failed to start: %s" % e
-    stop = procs.watchdog(p, abort)
+    stop = procs.watchdog(p, abort, again=True)
     err = None
     try:
         for line in p.stdout:
@@ -134,6 +148,8 @@ def run_detect(frames_dir, out_json, stride, size=None, cpu=False, on_progress=N
         stop()
     if cancel.stopped(abort):
         return False, cancel.REASON
+    if p.returncode != 0 and procs.gave_way(p):
+        return False, procs.GAVE_WAY
     if err:
         return False, err
     if p.returncode != 0:
@@ -152,6 +168,7 @@ def build_embed_command(frames_dir, out_npz, revision=2, python=WORKER_PY, scrip
             "--revision", str(int(revision))]
 
 
+@_asked_again
 def run_embed(frames_dir, out_npz, revision=2, on_progress=None, timeout=None, abort=None):
     """(ok, reason). Runs the embedding worker as a subprocess, same seam as run_detect."""
     cmd = build_embed_command(frames_dir, out_npz, revision)
@@ -160,7 +177,7 @@ def run_embed(frames_dir, out_npz, revision=2, on_progress=None, timeout=None, a
                              bufsize=1)
     except OSError as e:
         return False, "could not start the embedding worker: %s" % e
-    stop = procs.watchdog(p, abort)
+    stop = procs.watchdog(p, abort, again=True)
     last_err, produced = None, None
     try:
         for line in p.stdout:
@@ -176,6 +193,8 @@ def run_embed(frames_dir, out_npz, revision=2, on_progress=None, timeout=None, a
         stop()
     if cancel.stopped(abort):
         return False, cancel.REASON
+    if p.returncode != 0 and procs.gave_way(p):
+        return False, procs.GAVE_WAY
     if p.returncode != 0 or not produced:
         return False, last_err or "embedding worker exited %s" % p.returncode
     return True, produced
@@ -192,6 +211,7 @@ def build_audio_command(wav, model, out_npz, window=2.0, hop=1.0, python=WORKER_
             "--window", str(window), "--hop", str(hop)]
 
 
+@_asked_again
 def run_audio(wav, model, out_npz, window=2.0, hop=1.0, on_progress=None, timeout=None,
               abort=None):
     """(ok, reason). Runs the audio event worker as a subprocess."""
@@ -201,7 +221,7 @@ def run_audio(wav, model, out_npz, window=2.0, hop=1.0, on_progress=None, timeou
                              bufsize=1)
     except OSError as e:
         return False, "could not start the audio worker: %s" % e
-    stop = procs.watchdog(p, abort)
+    stop = procs.watchdog(p, abort, again=True)
     last_err, produced = None, None
     try:
         for line in p.stdout:
@@ -217,6 +237,8 @@ def run_audio(wav, model, out_npz, window=2.0, hop=1.0, on_progress=None, timeou
         stop()
     if cancel.stopped(abort):
         return False, cancel.REASON
+    if p.returncode != 0 and procs.gave_way(p):
+        return False, procs.GAVE_WAY
     if p.returncode != 0 or not produced:
         return False, last_err or "audio worker exited %s" % p.returncode
     return True, produced
@@ -235,6 +257,7 @@ def build_faces_command(frames_dir, cast_json, model, out_json, only=None,
     return cmd
 
 
+@_asked_again
 def run_faces(frames_dir, cast_json, model, out_json, only=None, on_progress=None,
               timeout=None, abort=None):
     """(ok, reason)."""
@@ -244,7 +267,7 @@ def run_faces(frames_dir, cast_json, model, out_json, only=None, on_progress=Non
                              bufsize=1)
     except OSError as e:
         return False, "could not start the face worker: %s" % e
-    stop = procs.watchdog(p, abort)
+    stop = procs.watchdog(p, abort, again=True)
     last_err, produced = None, None
     try:
         for line in p.stdout:
@@ -260,6 +283,8 @@ def run_faces(frames_dir, cast_json, model, out_json, only=None, on_progress=Non
         stop()
     if cancel.stopped(abort):
         return False, cancel.REASON
+    if p.returncode != 0 and procs.gave_way(p):
+        return False, procs.GAVE_WAY
     if p.returncode != 0 or not produced:
         return False, last_err or "face worker exited %s" % p.returncode
     return True, produced
@@ -277,6 +302,7 @@ def build_ocr_command(manifests, out_json, custom_words=None, python=WORKER_PY, 
     return cmd
 
 
+@_asked_again
 def run_ocr(manifests, out_json, custom_words=None, on_progress=None, timeout=None, abort=None):
     """(ok, path or reason). Same seam as run_embed: stdout and stderr merged and read line by line
     (a worker that fills an unread stderr pipe deadlocks), watchdog on `abort`."""
@@ -286,7 +312,7 @@ def run_ocr(manifests, out_json, custom_words=None, on_progress=None, timeout=No
                              bufsize=1)
     except OSError as e:
         return False, "could not start the OCR worker: %s" % e
-    stop = procs.watchdog(p, abort)
+    stop = procs.watchdog(p, abort, again=True)
     last_err, produced = None, None
     try:
         for line in p.stdout:
@@ -302,6 +328,8 @@ def run_ocr(manifests, out_json, custom_words=None, on_progress=None, timeout=No
         stop()
     if cancel.stopped(abort):
         return False, cancel.REASON
+    if p.returncode != 0 and procs.gave_way(p):
+        return False, procs.GAVE_WAY
     if p.returncode != 0 or not produced:
         return False, last_err or "OCR worker exited %s" % p.returncode
     return True, produced
@@ -332,6 +360,7 @@ def build_caption_command(spec_json, out_json, python=WORKER_PY, script=RUN_CAPT
     return [python, script, "--spec", spec_json, "--out", out_json]
 
 
+@_asked_again
 def run_caption(spec_json, out_json, timeout=120, abort=None):
     """(ok, path or reason). Same seam as run_ocr. Seconds of work, so the timeout is short: a
     hung text renderer must not hold a film at the door of its render."""
@@ -341,7 +370,7 @@ def run_caption(spec_json, out_json, timeout=120, abort=None):
                              bufsize=1)
     except OSError as e:
         return False, "could not start the caption worker: %s" % e
-    stop = procs.watchdog(p, abort)
+    stop = procs.watchdog(p, abort, again=True)
     last_err, produced, tail = None, None, ""
     try:
         for line in p.stdout:
@@ -361,6 +390,8 @@ def run_caption(spec_json, out_json, timeout=120, abort=None):
         stop()
     if cancel.stopped(abort):
         return False, cancel.REASON
+    if p.returncode != 0 and procs.gave_way(p):
+        return False, procs.GAVE_WAY
     if p.returncode != 0 or not produced:
         return False, last_err or tail[:200] or "caption worker exited %s" % p.returncode
     return True, produced
@@ -438,7 +469,7 @@ def run_fill(spec_json, out_json, on_progress=None, timeout=FILL_TIMEOUT, abort=
                              bufsize=1)
     except OSError as e:
         return False, "could not start the fill worker: %s" % e
-    stop = procs.watchdog(p, abort, card=device != "cpu")
+    stop = procs.watchdog(p, abort, card=device != "cpu", again=True)
     last_err, produced, tail = None, None, ""
     try:
         for line in p.stdout:

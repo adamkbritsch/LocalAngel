@@ -81,7 +81,7 @@ class StoppedLateTests(unittest.TestCase):
                  decision="mute", start_frame=200, end_frame=212, peak_frame=200, text="damn")]
         self.map = os.path.join(self.d, "map.json")
         segmap.save(sm, self.map, "2026-12-28T00:00:00Z")
-        self.out = os.path.join(self.d, "out")
+        self.out, self.proxy = os.path.join(self.d, "out"), None
 
     def go(self, abort=None, **patched):
         """One render: (out, report, how often each stage ran). `patched` replaces a stage, or a
@@ -101,7 +101,7 @@ class StoppedLateTests(unittest.TestCase):
             watching.append(p)
         try:
             out, report = pass2.run(self.map, self.film, out_dir=self.out, summaries=False,
-                                    sound_fill=False, abort=abort)
+                                    sound_fill=False, abort=abort, proxy=self.proxy)
         finally:
             for p in watching:
                 p.stop()
@@ -130,6 +130,35 @@ class StoppedLateTests(unittest.TestCase):
             return self.real_concat(*a, **kw)
         self.real_concat = pass2.concat_segments
         return {stage: stopped}
+
+    def test_the_time_left_is_told_by_the_work_left_and_by_this_runs_speed(self):
+        """What the render says of itself, piece by piece: what it made in this run, the seconds that
+        took without a pause, and what is still to make. Pieces that were there count as neither."""
+        told, held, real = [], [0.0], pass2.encode_segment
+
+        def tell(key, done, total, unit=None, work=None):
+            told.append((done, total, work))
+
+        def paused(*a, **kw):
+            held[0] += 1000.0
+            return real(*a, **kw)
+        for p in (mock.patch.object(pass2.progress, "progress", tell),
+                  mock.patch.object(pass2.procs, "held_seconds", lambda: held[0])):
+            p.start()
+            self.addCleanup(p.stop)
+        self.stopped(encode_segment=paused, **self.stop_in("concat_segments"))
+        first = [w for _d, _t, w in told if w]
+        self.assertEqual(len(first), told[0][1])
+        self.assertEqual(first[0][:2], (0.0, 0.0))
+        for (m0, _s0, l0), (m1, _s1, l1) in zip(first, first[1:]):
+            self.assertGreater(m1, m0)
+            self.assertAlmostEqual(m1 + l1, m0 + l0)
+        self.assertLess(first[-1][1], 0)                  # the made-up pause is taken off
+        del told[:]
+        self.assertTrue(self.go()[0])
+        again = [w for _d, _t, w in told if w]
+        self.assertEqual([w[:2] for w in again], [(0.0, 0.0)] * len(first))
+        self.assertEqual([w[2] for w in again], [w[2] for w in first])
 
     def finished(self, ran, *again):
         """The second run made an edition, and only `again` was done again."""
@@ -169,6 +198,62 @@ class StoppedLateTests(unittest.TestCase):
         out, report, _ran = self.go()
         self.assertIsNone(out)
         self.assertIn("stopped working", report["error"])
+
+    def heard(self, *answers):
+        """The finished sound says these words, one list a hearing ("stop": switched off there)."""
+        scan, self.hearings = os.path.join(self.d, "scan"), 0
+        os.makedirs(scan, exist_ok=True)
+        with open(os.path.join(scan, "words.json"), "w") as f:
+            f.write("[]")
+        self.proxy = os.path.join(scan, "proxy.mp4")
+        answers = list(answers)
+
+        def hear(sound, folder, lx, **kw):
+            got, self.hearings = answers.pop(0), self.hearings + 1
+            if got == "stop":
+                self.abort.set()
+                return None, "cancelled"
+            return {"words": [{"text": t, "start_cs": a, "end_cs": b, "p": 0.9, "placed": True}
+                              for t, a, b in got], "cuts": [[0, 1400]]}, "heard"
+        patch = mock.patch.object(pass2.listened.lastlisten, "hear", hear)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_word_the_last_listen_finds_is_muted_and_costs_the_sound_alone(self):
+        """The picture of a whole film was to be encoded again for one more muted word: a word is
+        no pixel, and the pieces of the picture were kept by a list that held it."""
+        self.heard([("shit", 1100, 1140)], [])
+        out, report, ran = self.go()
+        self.assertIsNotNone(out, report.get("error"))
+        self.assertEqual((ran["encode_segment"], ran["concat_segments"], ran["sound_track"], ran["mux"]),
+                         (1, 1, 2, 1))
+        self.assertEqual(self.hearings, 2)
+        self.assertIn("1 more word(s) muted", report["last_listen"])
+        words = [m for m in segmap.load(self.map)[0]["moments"] if m["category"] == "language"]
+        self.assertEqual([m["text"] for m in words], ["damn", "shit"])
+        self.assertEqual(report["stages"]["audio"]["mutes"], 2)
+
+    def test_a_stop_in_the_last_listen_leaves_only_that(self):
+        self.abort = threading.Event()
+        self.heard("stop", [])
+        self.stopped()
+        out, report, ran = self.go()
+        self.assertIsNotNone(out, report.get("error"))
+        self.finished(ran, "mux", "maskqc", "edgeqc", "muteqc")
+
+    def test_a_word_that_cannot_be_got_rid_of_ships_nothing(self):
+        self.heard(*[[("shit", 1000 + 100 * n, 1040 + 100 * n)] for n in range(3)])
+        out, report, ran = self.go()
+        self.assertIsNone(out)
+        self.assertIn("0:00:12", report["error"])
+        self.assertEqual((ran["mux"], ran["encode_segment"]), (0, 1))
+
+    def test_what_the_last_listen_said_is_still_told_after_a_stop_in_a_check(self):
+        self.heard([])
+        self.stopped(**self.stop_in("muteqc"))
+        _out, report, _ran = self.go()
+        self.assertIn("no listed word left", report["last_listen"])
+        self.assertEqual(self.hearings, 1)
 
     def test_a_stop_in_the_last_check_leaves_only_that_check(self):
         self.stopped(**self.stop_in("muteqc"))

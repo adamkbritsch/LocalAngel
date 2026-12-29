@@ -23,8 +23,8 @@ Deliberately NOT ported, with reasons:
     learns a contention factor k; the Expurgate supervisor works one film, one step at a time,
     so nothing competes and there is no k to learn;
   - the R_MAX_FPS replay-burst cap: Visionary's resume re-fired one callback per completed
-    segment, so its frames could "run" thousands per second. Expurgate's resume.py marks steps
-    reused without reporting progress, so no unit can burst past a physical cap here;
+    segment, so its frames could "run" thousands per second. The one step here that walks over
+    finished pieces, the render, says its work itself (`from_work`), and those are in none of it;
   - TAIL_SECS_PER_KFRAME: x265's fixed per-k-frame finish cost has no analog in bytes or decoded
     frames; the floor alone carries the tail;
   - eta_model.py's on-disk persistence of k samples: there is no k, and a bank lives in the
@@ -46,7 +46,7 @@ TAIL_MIN_SECS = 20.0
 
 def new_bank():
     """PURE. An empty rate bank: no anchor yet, nothing banked."""
-    return {"done": None, "at": None, "work": 0.0, "seconds": 0.0}
+    return {"done": None, "at": None, "work": 0.0, "seconds": 0.0, "first": None}
 
 
 def accept_sample(df, dt):
@@ -69,6 +69,7 @@ def feed(bank, done, now):
     prev_done, prev_at = bank["done"], bank["at"]
     bank["done"], bank["at"] = done, now
     if prev_done is None:
+        bank["first"] = [done, now]
         return False  # first sight: an anchor, not a rate
     df = float(done) - float(prev_done)
     dt = float(now) - float(prev_at)
@@ -77,6 +78,30 @@ def feed(bank, done, now):
     bank["work"] += df
     bank["seconds"] += dt
     return True
+
+
+def early(bank, done, total, now, started):
+    """PURE. Seconds left before the bank knows its rate, or None: what came since the step's FIRST
+    report, over the time since. What an earlier run had done is in that first report, and counted as
+    done in this one it made a download that went on from its half say "9 s left" with three minutes
+    to go (2026-12-29). The first report itself has only the step's own start to be measured from."""
+    if not total or not done:
+        return None
+    then, at = bank.get("first") or (0, started)
+    if done <= then:
+        then, at = 0, started
+    seconds = float(now) - float(at)
+    if seconds <= 1.0:
+        return None
+    return seconds * (float(total) - float(done)) / (float(done) - float(then))
+
+
+def from_work(made, seconds, left):
+    """PURE. Seconds left of a step whose pieces are not alike and which knows their work: `left` of it
+    at the speed `made` of it took `seconds`. None while this run has made nothing."""
+    if made <= 0 or seconds <= 0 or left <= 0:
+        return None
+    return max(TAIL_MIN_SECS, float(left) * seconds / made)
 
 
 def rate(bank):

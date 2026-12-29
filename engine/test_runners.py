@@ -1385,6 +1385,27 @@ class StateAdvanceTests(Pass2Tests):
         # And the next tick finds nothing, rather than the same film again.
         self.assertIsNone(s.tick()[0])
 
+    def test_a_card_the_render_added_to_the_map_outlives_it(self):
+        """The last listen puts a word it still heard into the film's map (listened.py), and the
+        runner wrote the copy it had read before the render over it: a new render of the same map
+        said the word again."""
+        for out in ("/Media/Movies/out.mkv", None):
+            self._ready_map()
+            self._queue(("/Media/Movies/a.mkv", "f1", "PG"))
+            s = self._sup()
+
+            def adds(source, sm, remote_dir, abort=None):
+                path = segmap.map_path(self.maps_dir, "f1")
+                now, _why = segmap.load(path)
+                now["moments"].append(dict(now["moments"][0], id="m1", decision="mute", category="language"))
+                segmap.save(now, path)
+                return out, {} if out else {"error": "a gate refused it"}
+            s._render = adds
+            s.tick()
+            sm = s.load_maps()["f1"]
+            self.assertEqual((sm["state"], [m["id"] for m in sm["moments"]]),
+                             ("done" if out else "failed", ["m0", "m1"]))
+
     def test_pass2_running_is_persisted_so_a_killed_render_can_be_reconciled(self):
         """Nothing wrote it, which made reconcile() unreachable: the states it resets could not
         exist on disk."""

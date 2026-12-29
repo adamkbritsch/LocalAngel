@@ -402,6 +402,22 @@ small: every step fails cleanly and the next run carries on from it, but x265 wr
 says nothing and exits 0, so the reason read "90 of 1440 frames". So a failure asks the disk too. A
 mux that failed takes its half file away: it is as big as the film, on that very disk.
 
+## The last listen in a render (engine/listened.py, 2026-12-29)
+
+`pass2.run` has the finished sound heard before the picture is joined to it. Clean: on it goes. A find gets a
+card in the film's map (`add_cards`), a made voice that sounds like a listed word is refused
+(`listened.refused`), and `run` walks through once more, where only the sound is made anew.
+- **A muted word is no part of the picture's identity** (`pass2.decisions_digest`). It was, and one more
+  would have encoded the whole film again.
+- **Only what changed is heard again, and the files say what that is**: E-AC3 frames of a sound nobody
+  touched are the same bytes, so `listened.changed` compares the two block by block. A find, a voice said anew
+  and a scene filled anew because of them all show.
+- **Each round is on the disk before it is acted on** (`listened.json`). A stop costs the hearing it lands in.
+  The rounds hold for one set of choices and a map that has their cards.
+- After `lastlisten.ROUNDS` more tries the film fails with the word and its time. So does a hearing that did not
+  work, and a sound that came out the same: none of them is clean. Start again is a new set of tries.
+- The runner takes the map's moments from the disk after a render. It wrote its own older copy over them.
+
 ## Stopping is not failing: Deactivate, a restart, an AI session
 
 User, 2026-12-28: "it should continue where it left off when re-activated, not at the beginning of the step".
@@ -1283,6 +1299,13 @@ on the handheld's own graphics chip then; two minutes on the Mac) with the page 
 hands a child's stderr over a line at a time while it runs, still returning the whole of it.
 A new long step gets a readout the same way.
 
+**The time left is told by the work left and by what THIS run has done** (`eta.early`, `eta.from_work`,
+2026-12-29). A step that goes on where it was stopped counted the old work as just done, and said 9 s of a
+download that had 190 s to go. And a render's pieces are not alike: MEASURED on 533 pieces of eleven renders on
+the Ally, 1,307 pictures a second copied and 22 encoded, so a copied one counts as a sixtieth (`pass2.piece_work`).
+Told by the number of pieces the time was 43% of the truth at the median and 14% at worst; by the work, 97% and
+30%. An AI session's wait is taken off (`procs.held_seconds`), and until a run has made a piece nothing is said.
+
 ## How a film is listened to (asr.transcribe, rebuilt 2026-12-28)
 
 Adam, 2026-12-28: "try to get it to recognize more speech so more speech is able to be replaced".
@@ -1474,8 +1497,17 @@ waiting for.
   (`card.session_in_use`, the same reading Visionary's worker makes), which is there while it
   loads and while it queues for the lock. The port is still asked too.
 - **A child on the card is ENDED by the pause, not stopped** (`procs.watchdog(card=True)`,
-  `procs.GAVE_WAY`): the describing worker and the fill's. Everything else still freezes and
-  carries on where it stood. A new worker that uses the card is started the same way.
+  `procs.GAVE_WAY`): the describing worker and the fill's. A new worker that uses the card is
+  started the same way.
+- **So is whatever holds much of the machine's own memory** (`procs.KEEP_MIB`, 2026-12-29). The AI's start
+  asks for 9.5 GB of the handheld's 15 and was refused twice for 1.4 and 1.7 GB held by steps that stood still.
+  The pause stops every child first, then ends the heaviest until the rest hold 200 MiB together: small
+  ones count as a sum, and a pair on one pipe (decoder and x265) goes together. Each is asked again once the
+  session is over and loses the one piece it was on: a stretch of the picture, a check, a reading.
+  `procs.run_capture` asks again by itself, so a command given to it must be one that can be run twice; a worker
+  started by hand says `watchdog(again=True)` and its caller looks at `procs.gave_way`. One nobody asks again
+  is only stopped. The gates that read pictures (`maskqc`, `edgeqc`) and the readers of the raw picture
+  stream started their own children and no session had ever stopped those: every child goes through `procs`.
 - **whisper is ended too, and run again after the session** (`asr._listen`,
   `procs.run_capture(card=True)`; promised to the Ally's chat 2026-12-28). On the
   handheld's own chip it sits in the same 15 GB the chat's model answers from:
@@ -1680,8 +1712,8 @@ frames and 421 mutes in 32 minutes, nothing wrong.
 - **Never bundle model weights or ffmpeg.** ONE exception, user-dictated 2026-12-27: the
   describing model's folder (`worker/describer/`, Apache-2.0, a licence that allows it; its
   weights still stay out of git for their size). The fill's `worker/separator/` follows the
-  same shape (a pin and small config files in git, weights fetched). The repo is private today, but it must stay
-  publishable without a licence problem. nudenet is AGPL in substance (the
+  same shape (a pin and small config files in git, weights fetched). The repo is public (since 2026-12-29), so nothing
+  goes in that its licence does not allow. nudenet is AGPL in substance (the
   notice is inside the .onnx metadata) and the Homebrew ffmpeg is GPL. Both are installed/invoked on
   the user's machine, never vendored, never shipped.
 - **Never commit or print secrets.** `~/.expurgate/config.json` is chmod 600 and gitignored.

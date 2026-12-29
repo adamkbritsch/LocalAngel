@@ -271,6 +271,34 @@ def copied_structure(path, limit=STRUCTURE_SCAN_BYTES, chunk=16 * 1024 * 1024):
     return structure_verdict(kinds)
 
 
+def _kinds_of(cmd, limit, abort):
+    """The kinds of picture in the first `limit` bytes `cmd` writes, or None when it cannot start.
+    Read anew when a local AI session ended it (procs.KEEP_MIB)."""
+    while True:
+        try:
+            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            return None
+        stop = procs.watchdog(p, abort, again=True)
+        kinds, carry, done = [], b"", 0
+        try:
+            while done < limit and not (abort is not None and abort.is_set()):
+                piece = p.stdout.read(min(4 * 1024 * 1024, limit - done))
+                if not piece:
+                    break
+                done += len(piece)
+                data = carry + piece
+                kinds.extend(picture_nal_types(data))
+                carry = data[-5:]
+        finally:
+            p.kill()
+            p.stdout.close()
+            p.wait()
+            stop()
+        if not procs.gave_way(p) or done >= limit:
+            return kinds
+
+
 # How much of a film is read, at each place, to learn whether its keyframes are closed.
 JOIN_SCAN_BYTES = 64 * 1024 * 1024
 
@@ -290,25 +318,8 @@ def unjoinable(src, seconds=0.0, ffmpeg=None, abort=None, limit=JOIN_SCAN_BYTES,
         if at is not None:
             i = cmd.index("-i")
             cmd = cmd[:i] + ["-ss", "%.3f" % at] + cmd[i:]
-        try:
-            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        except OSError:
-            return None
-        kinds, carry, done = [], b"", 0
-        try:
-            while done < limit and not (abort is not None and abort.is_set()):
-                piece = p.stdout.read(min(4 * 1024 * 1024, limit - done))
-                if not piece:
-                    break
-                done += len(piece)
-                data = carry + piece
-                kinds.extend(picture_nal_types(data))
-                carry = data[-5:]
-        finally:
-            p.kill()
-            p.stdout.close()
-            p.wait()
-        if abort is not None and abort.is_set():
+        kinds = _kinds_of(cmd, limit, abort)
+        if kinds is None or (abort is not None and abort.is_set()):
             return None
         if at is None and opening:
             kinds = kinds[:1] + kinds[1 + opening:]
@@ -914,6 +925,7 @@ def source_frame_count(path, ffmpeg=None, abort=None, chunk=16 * 1024 * 1024):
                              stderr=subprocess.DEVNULL)
     except OSError:
         return None
+    stop = procs.watchdog(p, abort, again=True)
     stopped = [False]
 
     def pieces():
@@ -938,6 +950,9 @@ def source_frame_count(path, ffmpeg=None, abort=None, chunk=16 * 1024 * 1024):
             p.kill()
         p.stdout.close()
         code = p.wait()
+        stop()
+    if code != 0 and procs.gave_way(p) and not (abort is not None and abort.is_set()):
+        return source_frame_count(path, ffmpeg, abort, chunk)      # a session ended it: count anew
     if stopped[0] or n is None or code != 0 or n <= 0:
         return None
     return n

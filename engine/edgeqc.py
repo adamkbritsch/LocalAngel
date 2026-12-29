@@ -74,6 +74,7 @@ import subprocess
 
 import cancel
 import probe
+import procs
 import timing
 import versions
 
@@ -241,14 +242,13 @@ def inside(edge, edition, source, rate=None):
     return row
 
 
-def _read(path, frame, count, rate, ffmpeg, timeout):
+def _read(path, frame, count, rate, ffmpeg, timeout, abort=None):
     """Frames `frame` .. `frame+count-1` of `path`, as many as came. Tried twice."""
     cmd = build_read_command(ffmpeg, path,
                              timing.seek_seconds(int(frame), rate, late=probe.late_of(path)), count)
     for _try in (1, 2):
         try:
-            r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               timeout=timeout)
+            r = procs.run_capture(cmd, timeout=timeout, abort=abort, text=False)
         except (OSError, subprocess.SubprocessError):
             continue
         got = split_frames(r.stdout)
@@ -269,7 +269,7 @@ def check(edition, source, spans, rate, total, ffmpeg=FFMPEG, abort=None, read=N
     {ok, edges, same, unread, wrong, black, largest, failures: [message], rows,
     verdict | error}. `largest` is the biggest difference among the frames that passed;
     `black` counts the black frames that are."""
-    reader = read or (lambda p, f, c: _read(p, f, c, rate, ffmpeg, timeout))
+    reader = read or (lambda p, f, c: _read(p, f, c, rate, ffmpeg, timeout, abort))
     todo = edges(spans, total)
     rows = []
     for e in todo:
@@ -284,6 +284,8 @@ def check(edition, source, spans, rate, total, ffmpeg=FFMPEG, abort=None, read=N
         if source:
             for i, f in enumerate(reader(source, first, n + 1 - first + 1)):
                 src[first + i] = f
+        if cancel.stopped(abort):        # what was cut off is no picture, and proves nothing
+            return False, {"ok": False, "cancelled": True, "error": cancel.REASON}
         row = judge(e, got[n - lo] if len(got) > n - lo else None, src, rate, refuse)
         dark = inside(e, got[k - lo] if len(got) > k - lo else None, src, rate)
         row.update(inside=dark["inside"], black=dark["black"], dark=dark["verdict"])

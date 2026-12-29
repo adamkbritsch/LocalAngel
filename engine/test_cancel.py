@@ -1,3 +1,4 @@
+# PARTS 3
 """Cancellation: removing a film stops the pass that is working on it.
 
 (user-dictated 2026-09-24) "If I exit out of a file, then it should cancel any passes that are
@@ -93,6 +94,22 @@ class ProcsTests(unittest.TestCase):
         self.assertTrue(r.aborted)
         self.assertLess(elapsed, 5.0, "a cancelled child must not be waited out")
         self.assertNotEqual(r.returncode, 0)
+
+    def test_how_long_the_steps_were_held_is_known(self):
+        """A pause is no slow work: whoever times a piece takes it off."""
+        before = procs.held_seconds()
+        self.addCleanup(procs.unfreeze)
+        procs.freeze()
+        time.sleep(0.2)
+        self.assertGreaterEqual(procs.held_seconds() - before, 0.2)     # still held
+        procs.freeze()                                                   # asked twice, held once
+        time.sleep(0.1)
+        procs.unfreeze()
+        held = procs.held_seconds() - before
+        self.assertTrue(0.3 <= held < 5, held)
+        procs.unfreeze()
+        time.sleep(0.05)
+        self.assertAlmostEqual(procs.held_seconds() - before, held)
 
     def test_run_capture_still_raises_TimeoutExpired(self):
         """Callers catch subprocess.SubprocessError. Changing the exception would turn every
@@ -222,6 +239,116 @@ class ProcsTests(unittest.TestCase):
             finally:
                 procs.unfreeze()
                 t.join(10)
+
+    HOLD = "import time; held = bytearray(%d * 1048576); held[::4096] = b'x' * len(held[::4096]); "
+
+    def test_a_pause_leaves_little_memory_with_what_is_only_stopped(self):
+        """The local AI needs the machine's memory as much as the card's, and two chats were refused
+        for 1.4 and 1.7 GB of it, held by steps that stood still (2026-12-28). The heaviest are
+        ended until what is left is little; the small ones are only stopped."""
+        big, small = (subprocess.Popen([sys.executable, "-c", self.HOLD % n + "print(1, flush=True); time.sleep(30)"],
+                                       stdout=subprocess.PIPE) for n in (procs.KEEP_MIB + 100, 20))
+        stops = [procs.watchdog(big, None, again=True), procs.watchdog(small, None, again=True)]
+        try:
+            for k in (big, small):
+                k.stdout.readline()
+            self.assertGreater(procs.memory_mib(big.pid), procs.KEEP_MIB)
+            self.assertLess(procs.memory_mib(small.pid), procs.KEEP_MIB)
+            self.assertEqual(procs.freeze(), 2)
+            self.assertIsNotNone(big.poll())
+            self.assertTrue(procs.gave_way(big))
+            self.assertIsNone(small.poll())
+        finally:
+            procs.unfreeze()
+            for k in (big, small):
+                procs.terminate(k)
+                k.stdout.close()
+            for stop in stops:
+                stop()
+
+    def test_small_ones_count_together(self):
+        """The session sees the sum: four readers of 120 MB each are half a gigabyte."""
+        each = [(n, n) for n in range(4)]
+        self.assertEqual(procs.too_much(each, {0: 120, 1: 130, 2: 110, 3: 90}, 300), [1, 0])
+        self.assertEqual(procs.too_much(each, {0: 100, 1: 100}, 300), [])
+        self.assertEqual(procs.too_much([(0, "pair"), (1, "pair"), (2, 2)], {0: 250, 1: 100, 2: 290}, 300),
+                         ["pair"])
+
+    def test_one_that_nobody_would_ask_again_is_only_stopped(self):
+        p = subprocess.Popen([sys.executable, "-c", self.HOLD % (procs.KEEP_MIB + 100)
+                              + "print(1, flush=True); time.sleep(30)"], stdout=subprocess.PIPE)
+        stop = procs.watchdog(p, None)
+        try:
+            p.stdout.readline()
+            self.assertEqual(procs.freeze(), 1)
+            self.assertIsNone(p.poll())
+        finally:
+            procs.unfreeze()
+            procs.terminate(p)
+            p.stdout.close()
+            stop()
+
+    def test_a_pair_is_ended_together(self):
+        """x265 holds the memory, and the decoder that feeds it is nothing without it."""
+        big = subprocess.Popen([sys.executable, "-c", self.HOLD % (procs.KEEP_MIB + 100)
+                                + "print(1, flush=True); time.sleep(30)"], stdout=subprocess.PIPE)
+        small = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        stop = procs.watchdog([big, small], None, again=True)
+        try:
+            big.stdout.readline()
+            self.assertEqual(procs.freeze(), 2)
+            small.wait(5)
+            self.assertTrue(procs.gave_way(big) and procs.gave_way(small))
+        finally:
+            procs.unfreeze()
+            for k in (big, small):
+                procs.terminate(k)
+            big.stdout.close()
+            stop()
+
+    def test_a_command_that_was_ended_for_its_memory_is_run_again_by_itself(self):
+        """Nobody who asked for it need know: it stands still until the session is over, then runs
+        from its beginning, and its answer is the whole one."""
+        with tempfile.TemporaryDirectory() as tmp:
+            log = os.path.join(tmp, "log")
+            t, got = self._captured(
+                "import os, time\nopen(%r, 'a').write('x')\nn = os.path.getsize(%r)\n"
+                "held = bytearray(%d * 1048576) if n == 1 else b''\nheld[::4096]\n"
+                "if n == 1:\n    held[::4096] = b'x' * len(held[::4096])\n    open(%r, 'w').close()\n"
+                "    time.sleep(30)\nprint('whole')" % (log, log, procs.KEEP_MIB + 100, log + ".held"),
+                timeout=20)
+            until = time.monotonic() + 10
+            while not os.path.exists(log + ".held") and time.monotonic() < until:
+                time.sleep(0.01)
+            try:
+                self.assertEqual(procs.freeze(), 1)
+                t.join(1.5)
+                self.assertTrue(t.is_alive(), "it was not asked again, or it ran through the session")
+            finally:
+                procs.unfreeze()
+                t.join(15)
+            self.assertEqual((got[0].returncode, got[0].stdout.strip(), got[0].gave_way), (0, "whole", False))
+            self.assertEqual(os.path.getsize(log), 2)
+
+    def test_a_film_stopped_while_its_command_waits_to_run_again_stops(self):
+        ev = threading.Event()
+        t, got = self._captured(self.HOLD % (procs.KEEP_MIB + 100) + "time.sleep(30)", abort=ev)
+        until = time.monotonic() + 10
+        while time.monotonic() < until and not [p for p in procs._LIVE if procs.memory_mib(p.pid) > procs.KEEP_MIB]:
+            time.sleep(0.02)
+        try:
+            procs.freeze()
+            ev.set()
+            t.join(12)
+            self.assertFalse(t.is_alive())
+            self.assertTrue(got[0].aborted)
+        finally:
+            procs.unfreeze()
+
+    def test_a_picture_is_read_through_the_same_door(self):
+        r = procs.run_capture([sys.executable, "-c", "import sys; sys.stdout.buffer.write(bytes([0, 255, 10]))"],
+                              text=False)
+        self.assertEqual(r.stdout, b"\x00\xff\n")
 
     @staticmethod
     def _standing():
@@ -559,6 +686,138 @@ class FileIsOpenTests(unittest.TestCase):
     def test_no_lsof_means_keep_it(self):
         """Fails toward open: keeping a stray costs disk, unlinking one in use loses a file."""
         self.assertTrue(runners.file_is_open(self.path, lsof="/nonexistent/lsof"))
+
+
+class EveryStepGivesWayTests(unittest.TestCase):
+    """No step of a film may keep the machine's memory from a local AI session (2026-12-29)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import versions
+        cls.d = tempfile.mkdtemp()
+        cls.src = os.path.join(cls.d, "s.mkv")
+        subprocess.run([versions.FFMPEG, "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i",
+                        "testsrc2=s=320x180:r=25:d=2", "-c:v", "libx265", "-pix_fmt", "yuv420p10le",
+                        "-x265-params", "log-level=error", cls.src], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.d, ignore_errors=True)
+
+    def during(self, work):
+        """`work` started while a session is on: it must stand still, and be whole after it."""
+        got = []
+        t = threading.Thread(target=lambda: got.append(work()))
+        procs.freeze()
+        try:
+            t.start()
+            t.join(1.5)
+            self.assertTrue(t.is_alive(), "it ran through the session")
+        finally:
+            procs.unfreeze()
+            t.join(30)
+        return got[0]
+
+    def test_the_gates_that_look_at_the_picture_stand_still_too(self):
+        """They started their decoders themselves, so no session ever stopped them."""
+        import edgeqc
+        import maskqc
+        self.assertEqual(len(self.during(lambda: edgeqc._read(self.src, 5, 2, "25/1", edgeqc.FFMPEG, 60))), 2)
+        got = self.during(lambda: maskqc._read_frame(
+            maskqc.FFMPEG, self.src, [{"seconds": 0.4, "point": (0.5, 0.5)}], (320, 180, 0, 0), 320, 180, 10, 60))
+        self.assertEqual(len(got), 1)
+
+    def test_a_film_stopped_in_the_last_look_is_stopped_and_not_wrong(self):
+        """The reading that was cut off has no picture, and that is no proof against the edition."""
+        import edgeqc
+        ev = threading.Event()
+
+        def read(path, frame, count):
+            ev.set()
+            return []
+        ok, report = edgeqc.check(self.src, self.src, [(0, 20)], "25/1", 50, read=read, abort=ev)
+        self.assertFalse(ok)
+        self.assertTrue(report.get("cancelled"), report)
+
+    def test_and_so_do_the_readers_that_count_and_look_for_keyframes(self):
+        import render
+        self.assertEqual(self.during(lambda: render.source_frame_count(self.src)), 50)
+        self.during(lambda: render.unjoinable(self.src))
+
+    def ended_once(self, work, ready):
+        """`work` is running when a session starts, and every child it has is too much."""
+        got, keep = [], procs.KEEP_MIB
+        t = threading.Thread(target=lambda: got.append(work()))
+        procs.KEEP_MIB = 0
+        try:
+            t.start()
+            until = time.monotonic() + 10
+            while not ready() and time.monotonic() < until:
+                time.sleep(0.01)
+            kids = list(procs._LIVE)
+            procs.freeze()
+            self.assertTrue(kids and all(procs.gave_way(k) for k in kids), kids)
+            t.join(0.5)
+            self.assertTrue(t.is_alive(), "it gave up, or went on through the session")
+        finally:
+            procs.KEEP_MIB = keep
+            procs.unfreeze()
+            t.join(30)
+        return got[0]
+
+    def test_a_count_and_a_look_that_were_ended_are_made_anew(self):
+        """Half a stream has fewer pictures, and a film would be taken for that much shorter."""
+        import render
+        raw = os.path.join(self.d, "raw.hevc")
+        with open(raw, "wb") as f:
+            subprocess.run(render.build_es_command(render.FFMPEG, self.src), stdout=f, check=True)
+        for name, ask, want in (("count", lambda: render.source_frame_count(self.src), 50),
+                                ("look", lambda: len(render._kinds_of(["x"], 1 << 30, None)), 50)):
+            log = os.path.join(self.d, name)
+            code = ("import os, sys, time\nopen(%r, 'a').write('x')\nw = open(%r, 'rb').read()\n"
+                    "first = os.path.getsize(%r) == 1\nsys.stdout.buffer.write(w[:len(w) // 2] if first else w)\n"
+                    "sys.stdout.buffer.flush()\nif first: time.sleep(30)" % (log, raw, log))
+            argv, real = [sys.executable, "-c", code], subprocess.Popen
+            with mock.patch.object(render, "build_es_command", lambda *a: argv), \
+                    mock.patch.object(render.subprocess, "Popen",
+                                      lambda cmd, **kw: real(argv if cmd == ["x"] else cmd, **kw)):
+                self.assertEqual(self.ended_once(ask, lambda: os.path.exists(log)), want, name)
+            self.assertEqual(os.path.getsize(log), 2, name)
+
+    def test_a_stretch_whose_encoder_was_ended_is_encoded_again(self):
+        import pass2
+        import render
+        out = os.path.join(self.d, "seg.hevc")
+        ok, why = self.ended_once(
+            lambda: pass2.encode_segment(self.src, 0, 50, None, out, "25/1", [], (320, 180), None, None),
+            lambda: len(procs._LIVE) == 2)
+        self.assertTrue(ok, why)
+        self.assertEqual(render.hevc_frame_count(out), 50)
+        self.assertFalse(os.path.exists(out + ".part"))
+
+    def test_a_worker_that_was_ended_is_asked_again(self):
+        import worker
+        marks = {"run_ocr": "OCR", "run_detect": None, "run_embed": "EMBEDDINGS", "run_caption": "CAPTIONS",
+                 "run_faces": "FACES", "run_audio": "AUDIO_EVENTS"}
+        args = {"run_ocr": ([], "o"), "run_detect": ("f", "o", 1), "run_embed": ("f", "o"),
+                "run_caption": ("s", "o"), "run_faces": ("f", "c", "m", "o"), "run_audio": ("w", "m", "o")}
+        builders = {"run_ocr": "build_ocr_command", "run_detect": "build_detect_command",
+                    "run_embed": "build_embed_command", "run_caption": "build_caption_command",
+                    "run_faces": "build_faces_command", "run_audio": "build_audio_command"}
+        for name in sorted(marks):
+            log = os.path.join(self.d, name)
+            code = ("import os, time\nopen(%r, 'a').write('x')\n"
+                    "if os.path.getsize(%r) == 1: time.sleep(30)\nprint(%r)"
+                    % (log, log, "%s out" % marks[name] if marks[name] else ""))
+            was = getattr(worker, builders[name])
+            setattr(worker, builders[name], lambda *a, **k: [sys.executable, "-c", code])
+            try:
+                ok, why = self.ended_once(lambda: getattr(worker, name)(*args[name]),
+                                          lambda: os.path.exists(log))
+            finally:
+                setattr(worker, builders[name], was)
+            self.assertTrue(ok, "%s: %s" % (name, why))
+            self.assertEqual(os.path.getsize(log), 2, name)
 
 
 if __name__ == "__main__":

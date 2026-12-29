@@ -247,6 +247,15 @@ class DigestTests(unittest.TestCase):
                             _m("z", "nudity", "X", 90, 99, "pending")]}
         self.assertEqual(pass2.decisions_digest(base), pass2.decisions_digest(plus))
 
+    def test_a_muted_word_is_no_part_of_the_picture(self):
+        """One more, heard in the finished sound, must not encode the film again. A word that takes
+        the picture with it does."""
+        word = _m("w", "language", "profanity", 90, 99, "mute")
+        one = {"moments": self._sm()["moments"] + [word]}
+        self.assertEqual(pass2.decisions_digest(self._sm()), pass2.decisions_digest(one))
+        one["moments"][1] = dict(word, decision="cut")
+        self.assertNotEqual(pass2.decisions_digest(self._sm()), pass2.decisions_digest(one))
+
     def test_a_box_nobody_paints_does_not_change_the_digest(self):
         """A mask is the whole screen for its span: a detector moving a rectangle, or a face
         found somewhere else, reaches no pixel and must not throw away finished segments."""
