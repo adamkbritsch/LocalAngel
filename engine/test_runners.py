@@ -1890,6 +1890,36 @@ class AiPauseTests(Harness):
         self.assertFalse(ap.paused)
         self.assertEqual([k for k, _n in self.pause_events], ["pause", "resume"])
 
+    def test_a_film_that_stands_still_for_a_session_says_that_it_waits(self):
+        """The local AI keeps its model for ten minutes after its last answer, one where somebody is named. Only a
+        step that waited for the card said so: an encode stood still nine minutes longer than it had to (2026-12-29)."""
+        path, up, busy, t = os.path.join(self.tmp, "ally-bg.wanted"), [True], [True], [100.0]
+        ap = self._pause(lambda: up[0], wanted=path, busy=lambda: busy[0], now=lambda: t[0])
+        ap.check()
+        with open(path) as f:
+            self.assertEqual(f.read(), "Expurgate\n")
+        os.unlink(path)
+        t[0] += 50                              # a mark that is old says nothing: it is said again
+        ap.check()
+        self.assertTrue(os.path.exists(path))
+        up[0] = False
+        ap.check()
+        ap.check()
+        self.assertFalse(ap.paused)
+        self.assertFalse(os.path.exists(path), "nobody waits any more")
+
+    def test_an_engine_with_nothing_to_do_does_not_hurry_a_session(self):
+        path, up = os.path.join(self.tmp, "ally-bg.wanted"), [True]
+        ap = self._pause(lambda: up[0], wanted=path, busy=lambda: False)
+        self.assertTrue(ap.check())
+        self.assertFalse(os.path.exists(path))
+
+    def test_the_supervisor_is_busy_while_it_has_a_film_in_hand(self):
+        s = self._sup(ai_probe=lambda: False)
+        self.assertFalse(s._ai._busy())
+        s.current = ("pass2", "/Media/a.mkv")
+        self.assertTrue(s._ai._busy())
+
     def test_the_supervisor_stops_starting_work_while_a_session_is_awake(self):
         self._map("f1", "unscanned")
         self._map("f2", "unscanned")

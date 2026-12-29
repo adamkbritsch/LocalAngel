@@ -15,6 +15,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -332,6 +334,39 @@ class DeployTests(unittest.TestCase):
         self.unchanged()
         write(procs, "")
         self.assertEqual(self.deploy(), 0, self.said)
+
+    def test_its_suites_end_there_when_somebody_begins_to_talk_to_it_and_run_again_after(self):
+        """Waiting for its end before they begin is not enough: they hold up to 4.9 GB, so a chat opened while they
+        ran was refused, or its model was stopped in the middle of an answer (asked for by its chat, 2026-12-29)."""
+        self.session, self.wait = os.path.join(self.fake, "session"), "60"
+        ran = os.path.join(self.fake, "ran")
+        self.film("new", extra="    def test_long(self):\n"
+                               "        if 'CUDA_VISIBLE_DEVICES' in os.environ:\n"
+                               "            import time\n"
+                               "            first = not os.path.exists(%r)\n"
+                               "            open(%r, 'a').write('x')\n"
+                               "            if first:\n"
+                               "                open(%r, 'w').write('123')\n"
+                               "                time.sleep(60)\n"
+                               "                open(%r, 'a').write('NOT ENDED')\n" % (ran, ran, self.session, ran))
+        self.commit("a long one")
+        self.git("push", "-q", "origin", "vidangel-plan")
+        began, over = time.time(), []
+
+        def chat():
+            while not os.path.exists(self.session) and time.time() - began < 60:
+                time.sleep(0.1)
+            time.sleep(3)
+            over.append(read(ran))
+            os.unlink(self.session)
+        t = threading.Thread(target=chat)
+        t.start()
+        code = self.deploy()
+        t.join()
+        self.assertEqual(code, 0, self.said)
+        self.assertEqual((over, read(ran)), (["x"], "xx"), self.said)
+        self.assertLess(time.time() - began, 50)
+        self.assertIn("begin again", self.said)
 
     def test_a_film_running_there_stops_it(self):
         self.states("running")

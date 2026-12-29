@@ -135,7 +135,12 @@ def try_lock(path=None):
     return Hold(fd)
 
 
-class _Wanted(object):
+def wanted_path():
+    """Where the mark goes on this machine, or None where nobody would read it."""
+    return WANTED_PATH if os.path.exists(LOCK_PATH) else None
+
+
+class Wanted(object):
     """The mark that this engine waits for the card. `path` None: there is nobody to read one. A
     mark that cannot be written costs the wait nothing."""
 
@@ -157,6 +162,7 @@ class _Wanted(object):
     def take_back(self):
         if self._at is None:
             return
+        self._at = None
         try:
             with open(self._path) as f:
                 ours = f.readline().strip() == WANTED_NAME      # somebody else may wait by now
@@ -196,9 +202,9 @@ def take(need_mib, abort=None, patience=PATIENCE_SECONDS, say=None, sleep=None, 
     pause off turns this off too) and for anything else for `patience` seconds. `say(text)` is
     told what is being waited for, and "" when the wait is over (default: the film's page), and
     so is whoever has the card (`wanted`, the mark's path). A cancel is (None, cancel.REASON)."""
-    if wanted is None and lock is None and os.path.exists(LOCK_PATH):
-        wanted = WANTED_PATH
-    mark = _Wanted(wanted)
+    if wanted is None and lock is None:
+        wanted = wanted_path()
+    mark = Wanted(wanted)
     try:
         return _take(need_mib, abort, patience, say, sleep, now, in_session, lock, free, setting, mark)
     finally:

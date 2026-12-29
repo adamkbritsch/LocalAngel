@@ -243,6 +243,8 @@ be on the mac" (and earlier that day: "the backend of expurgate isn't even this 
   not come back gets its old code, and its old unit, back. Files are compared by content: a
   change of the same length made in the same second was skipped as "already there".
   A long job started over ssh needs `systemd-run --user`, or it dies with the connection.
+- **The suites there end when somebody talks to the local AI, and begin again after it** (2026-12-29): they
+  hold up to 4.9 GB of its memory, and waiting before they begin did not help a chat opened meanwhile.
 - **A film gives way to whatever Adam is doing there** (2026-12-28; the backend is a games
   console). The unit is `deploy/expurgate.service`, sent by the deploy when it differs, and
   runs at `CPUWeight=idle`: Steam's games are in the same slice, and equal weights gave a
@@ -1626,7 +1628,8 @@ waiting for.
   (every Mac): the card is simply taken.
 - **Whoever waits says so** (`card.WANTED_PATH`, `~/.local/state/ally-bg.wanted`, 2026-12-29): our name, again
   every 45 s, gone when the wait is over. The local AI keeps the card ten minutes after its last
-  answer, and one where somebody is named; a mark over 180 s old says nothing.
+  answer, and one where somebody is named; a mark over 180 s old says nothing. A film that stands still says it
+  too, whatever step it is in (`runners.AiSessionPause`); an engine with no film in hand does not.
 - MEASURED with a real session on the Ally, 2026-12-29: whisper was gone the moment the AI's process was
   there and heard on 2 s after it left; the describing model let go of 9 GB in the same second, went
   on at 73 of 140 and asked nothing twice.

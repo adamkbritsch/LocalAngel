@@ -144,20 +144,37 @@ for m in $NEW; do
 done
 
 # A chat with the local AI there comes first: the two share one memory, and the AI was stopped for lack
-# of it while a deploy's suites ran (2026-12-28). The file is the one engine/card.py reads.
+# of it while a deploy's suites ran (2026-12-28). So they wait for one to be over, they END when one
+# begins, and then they begin again (2026-12-29: they hold up to 4.9 GB, and a chat opened meanwhile was
+# refused). The file is the one engine/card.py reads. `set -m` gives the suites a process group of their
+# own, which is ended whole.
+# Off the graphics card: a test that runs a real model there would take it from the local AI session, or
+# the film, that has it. Gently: somebody may be playing on that machine.
 SESSION="${EXPURGATE_SESSION_PROCS:-/sys/fs/cgroup/user.slice/user-\$(id -u).slice/user@\$(id -u).service/app.slice/llama-server.service/cgroup.procs}"
-if ! "${SSH[@]}" "n=0; while [ -n \"\$(cat \"$SESSION\" 2>/dev/null)\" ]; do
-    [ \$n = 0 ] && echo '== waiting: the local AI there is in use'
-    [ \$n -ge ${EXPURGATE_SESSION_WAIT:-1800} ] && exit 1
-    sleep 1; n=\$((n + 1)); done"; then
+code=0
+"${SSH[@]}" "set -m; n=0
+  talked() { [ -n \"\$(cat \"$SESSION\" 2>/dev/null)\" ]; }
+  while :; do
+    talked && echo '== waiting: the local AI there is in use'
+    while talked; do
+      [ \$n -ge ${EXPURGATE_SESSION_WAIT:-1800} ] && exit 75
+      sleep 1; n=\$((n + 1)); done
+    echo '== suites there'
+    (export CUDA_VISIBLE_DEVICES= HOME=\"\$HOME/$NEXT\" JOBS=4; exec nice -n 15 bash \"\$HOME/discretion/deploy/suites.sh\") &
+    s=\$!
+    while kill -0 \$s 2>/dev/null; do
+      if talked; then
+        echo '== somebody talks to the local AI there: the suites end, and begin again after it'
+        kill -TERM -- -\$s 2>/dev/null; sleep 1; kill -KILL -- -\$s 2>/dev/null; wait \$s 2>/dev/null
+        continue 2
+      fi
+      sleep 1; done
+    wait \$s; exit \$?
+  done" || code=$?
+if [ "$code" = 75 ]; then
   echo "the local AI on $HOST is still in use. What it runs was not touched: deploy again later."
   exit 1
-fi
-
-echo "== suites there"
-# Off the graphics card: a test that runs a real model there would take it from the local AI
-# session, or the film, that has it. Gently: somebody may be playing on that machine.
-if ! "${SSH[@]}" "export CUDA_VISIBLE_DEVICES= HOME=\"\$HOME/$NEXT\" JOBS=4; exec nice -n 15 bash \$HOME/discretion/deploy/suites.sh"; then
+elif [ "$code" != 0 ]; then
   echo "a suite FAILS on $HOST. What it runs was not touched."
   exit 1
 fi

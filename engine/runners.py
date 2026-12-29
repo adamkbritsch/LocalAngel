@@ -374,8 +374,11 @@ class AiSessionPause(object):
     REASON = card.SESSION
 
     def __init__(self, probe=None, on_pause=None, on_resume=None, sleep=None,
-                 poll=AI_POLL_SECONDS, enabled=None):
+                 poll=AI_POLL_SECONDS, enabled=None, wanted=None, busy=None, now=None):
         self._probe = probe or _session_probe
+        # While a film stands still it says so where the AI looks (card.WANTED_PATH; `wanted` None: nobody does).
+        # An engine with nothing in hand (`busy`) waits for nothing, and the model may stay where it is.
+        self._mark, self._busy, self._now = card.Wanted(wanted), busy or (lambda: True), now or time.monotonic
         self._on_pause = on_pause or (lambda n: None)
         self._on_resume = on_resume or (lambda n: None)
         self._sleep = sleep or time.sleep
@@ -400,6 +403,7 @@ class AiSessionPause(object):
     def _resume(self):
         self._paused = False
         self._fails = 0
+        self._mark.take_back()
         self._on_resume(procs.unfreeze())
         progress.stop_waiting(self.REASON)
 
@@ -421,6 +425,8 @@ class AiSessionPause(object):
             self._paused = True
             self._on_pause(procs.freeze())
             progress.waiting(self.REASON)
+        if self._paused and self._busy():
+            self._mark.say(self._now())
         return self._paused
 
     def run(self, stop=None):
@@ -522,7 +528,9 @@ class Supervisor(object):
         # AI-SESSION PAUSE: the watcher thread, started idempotently with start(). Probe, cadence and
         # the Settings read are injectable so tests drive the state machine without a backend.
         self._ai = AiSessionPause(probe=ai_probe, sleep=ai_sleep, enabled=ai_enabled,
-                                  on_pause=self._ai_paused, on_resume=self._ai_resumed)
+                                  on_pause=self._ai_paused, on_resume=self._ai_resumed,
+                                  wanted=None if ai_probe else card.wanted_path(),
+                                  busy=lambda: self.current is not None)
         self._ai_thread = None
         self._reset_due = False             # re-armed: reconcile before the next film is taken
 
