@@ -801,6 +801,12 @@ dropped sentence leaves the reason alone and a line in the report.
     whether a nurse is a he ("their clothes"), a creature is an it. A carcass is a dead animal, stage blood is fake. Below
     PG-13 a needle or a syringe in somebody's chest is "is given a shot", a private dance "dances", a hand up a skirt nothing. What no rule can word but says
     who is shot or beaten in it still says that they are hurt (`told._somebody_is`).
+  - **Nobody is in pieces below PG-13** (WORDING 29, 2026-12-29, `told._in_pieces`). "Half of her face explodes", "burn to
+    ashes", "eaten alive", "with a leg missing" carry no word of blood, so no list had caught them: they are told as somebody
+    hurt or dead, and the one it was done to (`told._gone`), never the one who did it. Clothes torn off somebody are not told
+    at all. A robot, a doll, a puppet and an insect may lose what they like. "Falls down dead", "goes into shock and dies" and
+    "falls on a man and kills him" keep their death at G ("does not get up again"); an act that is only "shown" is told as the act;
+    a drug somebody only talks, jokes or sings about is not taken.
   - **Who is looked after is plot too** (`whodoes.tended`, 2026-12-29): surgery, stitches, a bullet taken out.
     PG "A man treats another man's wound.", G "A man helps another man, who is hurt."; at G nearly every such
     line had been nothing (Drive: 26 s with the reason alone). A knife pulled out of somebody says they are hurt.

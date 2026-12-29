@@ -124,7 +124,8 @@ MANIFEST_SCHEMA = 1
 # 27: a bloody knife hurts nobody; who does something goes before the blood on them; two with blood are both named; less of a
 #     dance, a hand up a skirt and a shot in the arm below PG-13.
 # 28: a syringe that stands in somebody's chest was given to them.
-WORDING = 28
+# 29: who falls down dead dies; an act that is only shown is told; a drug that is only talked about is not taken
+WORDING = 29
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the

@@ -335,10 +335,14 @@ def _drugs(s, g):
     drug = drug or (["drugs"] if re.search(r"\b(?:illegal|illicit|hard|recreational) drugs?\b", low) else [])
     if "unknowingly" in low and not drug[:1] == ["cocaine"]:
         return None                     # that somebody was given it is what happens
-    sings = re.match(r"^(.+?) (sings?|raps?|singing) about\b", s, re.I) if drug else None
+    sings = re.match(r"^(.+?) (sings?|raps?|singing)(?: an? (?:\w+ )?(?:song|tune|rap))? about\b", s, re.I) if drug else None
     if sings and _person(sings.group(1)) != "Someone":
         return "%s %s%s" % (_person(sings.group(1)), _verb(_person(sings.group(1)), "sings", "sing"),
                             "" if g == SOFT else " about " + (drug[0] if g == LITERAL and drug[0] in _DRUG_NAMES[:3] else "drugs"))
+    # Only spoken or joked about: nobody does it here.
+    other = None if drug else re.search(r"\b(crack|weed|a drug|a joint)\b", low)
+    if other and whodoes.talks(s):
+        return "" if g == SOFT else "%s %s about %s" % (whodoes.talks(s), _verb(whodoes.talks(s), "talks", "talk"), "crack" if g == LITERAL and other.group(1) == "crack" else "drugs")
     said = whodoes.talks(s) if drug else None
     if said is not None:
         return "" if g == SOFT or not said else "%s %s about %s" % (
@@ -1002,6 +1006,8 @@ _G_REST = _rules((
     (r",? and causes \w+ to explode\b.*$", ""),
     (r"\bheadbutts? one (\w+) and (?:hits|hurts|punches|kicks) another\b.*$", lambda m: "hurts two " + re.sub("an$", "en", m.group(1))),
     (r"\bknocks (him|her) down\b", r"hurts \1"),
+    # A death is said here too, whatever the sentence began with.
+    (r" by (?:an? |another |the )?\w+ and dies$", " and does not get up again"), (r"\band dies$", "and does not get up again"), (r"(?<!to fall )\band die$", "and do not get up again"),
     (r"\bdies(?: from his injuries)?$", "is badly hurt"),
     (r"\bdies(?= in a hospital)\b", "is very sick"),
     (r"\bwhile he is dying\b", ""),
@@ -1316,7 +1322,45 @@ def _written(sentence):
     s = re.sub(r"\b(an?|another) ((?:teenage |old )?\w+)'s (?:\w+ )?dead (?:body|corpse)(?='s |\W|$)", r"\1 dead \2's body", s, flags=re.I)
     s = s.replace(" hospital bed", " hospital") if re.search(r"\b(?:boy|girl|child|baby)\b", s) else s
     s = re.sub(r"\b(two|three|four|several|many) (zombie|creature|animal|robot|teenager)'s\b", r"\1 \2s'", s, flags=re.I)
-    return re.sub(r", (?:implying|suggesting|indicating)(?: that)? .*$", "", s)
+    return _what_is_done(re.sub(r", (?:implying|suggesting|indicating)(?: that)? .*$", "", s))
+
+
+_SEEING = r"(?:(?:is|are) (?:briefly |partially |clearly )?(?:seen|shown|visible|depicted|focused on)|can be seen)"
+_ACTING = (r"(?:attack|crash|fall|fight|shoot|stabb|punch|kick|beat|hitt|burn|drown|chok|strangl|explod|bit|eat|chas|dragg|throw|bleed|push|fir|slapp|"
+           r"struggl|hang|jump|collaps|dy|charg|whipp|smash|cut|hurt|kill)ing")
+_A_SUBJECT = r"(?:An?|The|Two|Three|Several|Some|Many|Multiple) (?:(?!who |that |which |and )[\w-]+ ){0,2}?(?!and )[\w-]+"
+_FALLS = {"fall": "fall", "drop": "fall", "collapse": "collapse", "topple": "fall", "slump": "fall", "keel": "fall", "crumple": "collapse"}
+
+
+def _what_is_done(s):
+    """PURE. A sentence that only shows an act, as the act: "a wolf attacking a man is visible". And who falls down dead dies:
+    that is no word for how they fall."""
+    def dies(m):
+        how, end, where = _FALLS[m.group(1).lower()], m.group(2), m.group(3)
+        where = where.replace(" on the floor", " to the floor").replace(" on the ground", " to the ground")
+        return "%s%s%s and die%s" % (how, end, where or (" down" if how == "fall" else ""), end)
+    s = re.sub(r"\b(fall|drop|collapse|topple|slump|keel|crumple)(s?) (?:(?:down|over|back|backwards?|forwards?) )?dead\b"
+               r"((?: (?:to|on|onto|from|off|in|into|at) (?:the|a|an|his|her|their) \w+)?)(?=$|[,.]| and | during | as | while | after | in front )", dies, s, flags=re.I)
+    s = re.sub(r"\band (?:falls? down|collapses?) and (dies?)$", r"and \1", s)
+    if _ON_A_SCREEN.search(s):
+        return s
+    # "... and dead bodies are visible": what was done before it is the sentence.
+    front = re.sub(r",? and (?:\w+ )?(?:dead bodies|dead people|dead m[ae]n|bodies|corpses|(?:some )?blood) %s$" % _SEEING, "", s)
+    if front != s and whodoes.named(whodoes.words(front)) and (describe._ACT.search(front) or _BLOW.search(front)):
+        return front
+    m = re.match(r"^(?:An? (?:close[- ]?up|glimpse|view) (?:of|shows) )?(%s) (%s\b[^.]*?),? %s(?: (?:from|in the) [\w ]+)?$" % (_A_SUBJECT, _ACTING, _SEEING), s, re.I)
+    if m:
+        who = m.group(1)[:1].upper() + m.group(1)[1:]
+        return "%s %s %s" % (who, _are(who), m.group(2))
+    m = re.match(r"^(An?|The|Two|Three|Several|Some|Many) (burning|drowning|bleeding|falling|exploding) ([\w-]+) %s(?: [\w ]+)?$" % _SEEING, s, re.I)
+    if m:
+        one = m.group(1).lower() in ("a", "an")
+        who = "%s %s" % (("An" if m.group(3)[0].lower() in "aeiou" else "A") if one else m.group(1), m.group(3))
+        return "%s %s %s" % (who, _are(who), m.group(2).lower())
+    m = re.match(r"^(%s) (?:who|that|which) ((?:\w+s|fall|crash|fight|die|jump|shoot)\b[^.]*?) %s$" % (_A_SUBJECT, _SEEING), s, re.I)
+    if m and (describe._ACT.search(m.group(2)) or _BLOW.search(m.group(2)) or re.match(r"(?:falls?|crash(?:es)?|explodes?|jumps?|dies?|cuts?|smokes?|drinks?|bleeds?|burns?)\b", m.group(2))):
+        return "%s %s" % (m.group(1), m.group(2))
+    return re.sub(r"^(?:An?|The|Several|Multiple|Many) (?:\w+ )?explosions? %s(?: in the (?:distance|background))?$" % _SEEING, "Something explodes", s, flags=re.I)
 
 
 _DONE_TO = r"(?:shot|stabbed|beaten|slapped|kicked|punched|slammed|strangled|choked|run over|thrown to the ground)"
@@ -1340,6 +1384,16 @@ def _somebody_is(s, g):
     return None
 
 
+def _and_kills_him(s):
+    """PURE. "A rock falls on a guard and kills him": (None, "A guard", "dies"), as whodoes.death says it, else None."""
+    m = re.search(r"\band kills (him|her|them)$", s)
+    ns = [n for n in whodoes.named(whodoes.words(s[:m.start()])) if not n["own"]] if m else []
+    if not ns or ns[-1]["start"] < 2:
+        return None
+    who = ns[-1]["who"]
+    return (None, who[:1].upper() + who[1:], "dies") if (whodoes.are(who) == "are") == (m.group(1) == "them") else None
+
+
 def line(sentence, reasons=None, tier=None, banned=None):
     """PURE. (text, why): one sentence of VidAngel's as this level's black screen says it, or
     (None, why it is not shown). `reasons`, `banned` and `tier` are describe.clean's.
@@ -1350,7 +1404,7 @@ def line(sentence, reasons=None, tier=None, banned=None):
     first = None
     plain = plainly(_written(sentence))
     # "A severed head comes into view" is all camera, and somebody is dead all the same.
-    fate = whodoes.death(plain or _written(sentence))
+    fate = whodoes.death(plain or _written(sentence)) or _and_kills_him(plain) or (_gone(plain) if g != LITERAL else None)
     for level in {LITERAL: ("PG-13", "PG", "G"), PLAIN: ("PG", "G"), SOFT: ("G",)}[g]:
         text, why = _worded(sentence, reasons, level, banned)
         text = _finished(text, g, reasons) if text else text
@@ -1358,6 +1412,11 @@ def line(sentence, reasons=None, tier=None, banned=None):
             why = why or "not for a %s edition" % level
         if text and level != tier:
             text, why = describe.clean(text, reasons, banned, tier=tier)
+        # A skeleton or a skull cannot be hurt any more.
+        if text and re.match(r"^(?:An?|The|Two|Three|Several|Many) (?:human|(?:\w+ )?skeletons?|(?:\w+ )?skulls?) (?:is|are) (?:badly )?hurt\.$", text) and re.search(r"\b(?:skeletons?|skulls?)\b", plain):
+            return None, "says only what can be seen"
+        if text and g != LITERAL and _CLOTHES_TORN.search(plain) and re.search(r" hurts? ", text) and not _HURTS_TOO.search(_CLOTHES_TORN.sub("", plain)):
+            return None, "says only what can be seen"
         if text:
             text = _other(text)
             break
@@ -1385,6 +1444,12 @@ def line(sentence, reasons=None, tier=None, banned=None):
     if not act and first != "names a child" and _WOUNDED.search(plain) and not _NOT_THEIRS.search(plain):
         who = whodoes.impaled(plain) or whodoes.bleeder(plain)
         act = "%s %s hurt" % (who, _are(who)) if who and who != "Someone" else None
+    if not act and g != LITERAL and first != "names a child":
+        # "A man is squished by a door": no level has the word, and he is hurt.
+        whole = _in_pieces(plain.rstrip(". ") + ".", g)
+        act = whole.rstrip(".") if whole and whole.rstrip(".") != plain.rstrip(". ") else None
+    if act and g != LITERAL and _CLOTHES_TORN.search(plain) and not _HURTS_TOO.search(_CLOTHES_TORN.sub("", plain)):
+        act = None                      # "Two men rip a man's shirt off": nobody is hurt, and it is not told
     if act and not whodoes.only_a_picture(plain.lower(), act.lower()):
         text, _why = describe.clean(act + ".", reasons, banned, tier=tier)
         if text and _finished(text, g, reasons) == text:
@@ -1421,7 +1486,118 @@ def _undresses(text):
     return bool(ws & _TAKES_OFF and ws & _CLOTHES_ON)
 
 
+# SOMEBODY IN PIECES, below PG-13 (decided 2026-12-29). No word of blood is in "half of her face explodes" or "burn to ashes",
+# so no list of words caught it. A robot, a doll, a puppet and an insect may lose what they like.
+_LOST_PART = (r"(?:arms?|legs?|hands?|foot|feet|fingers?|toes?|thumbs?|ears?|nose|eyes?|eyeballs?|eye sockets?|tongue|tooth|teeth|heads?|faces?|jaws?|skulls?|scalps?|limbs?|necks?|throats?|"
+         r"abdomens?|stomachs?|chests?|bod(?:y|ies)|skin|muscles?|half|halves|insides|stumps?)")
+_TAKEN_OFF = r"(?<!-)(?:cut|rip|tear|torn|tore|pull|bit|bitt|bite|knock|break|broke|chop|slic|hack|saw|yank|wrench|twist|blow|blown|shot|shoot)\w*"
+_IN_PIECES = re.compile(
+    r"\b(?:missing (?:\w+ )?%s|%s (?:is |are )?missing|(?:chunk|piece|part|half)s? (?:of [\w' ]+ )?missing|chunk missing|with (?:no|one) (?:arms?|legs?|head|hands?)"
+    r"|(?:lower|upper|bottom|top) (?:half|part|body)\b[^.]*?\b(?:missing|falls?|runs?|melts?|hangs?|crawls?|explodes?|severed|gone)|(?:his|her|their) (?:lower|bottom|upper|top) (?:half|body) missing|(?:half|parts?|pieces?) of (?:an?|the|another|his|her|its|their) (?:[\w-]+ )?(?:\w+'s )?(?:missing )?%s"
+    r"|insides|slimy inside|(?<!tree )stumps?(?! of (?:a|the) tree)|eaten alive|eats? \w+ alive|(?:in)?to ashes|(?:blown|torn|ripped|pulled) (?:apart|in half|in two|to (?:pieces|shreds))"
+    r"|(?:tears?|rips?|pulls?|blows?) (?:him|her|them|an? \w+|the \w+|another \w+) (?:apart|in half|to pieces)"
+    r"|%s (?:[\w'-]+ ){0,5}?%s (?:right |clean )?(?:off|out)(?! from under)|%s off (?:of )?(?:[\w'-]+ ){0,3}?%s|%s (?:is |are |being |is being |are being )?(?:torn|ripped|cut|bitten|blown|knocked|chopped|pulled) (?:off|out)"
+    r"|%s (?:[\w'-]+ ){0,3}?teeth (?:out|from)|teeth from|(?:face|head|skull|body|chest) explodes?|pierc\w* (?:[\w'-]+ ){0,4}?%s|punctur\w*(?! wound)|squish\w*|squash\w*|melts?(?= |$)|(?:ate|eats?) (?:a|an|the|his|her|another) (?:own )?(?:\w+ )?(?:m[ae]n|wom[ae]n|person|people|boy|girl|child|baby|hand|arm|leg|foot|finger)"
+    r"|(?:human|skeletal|burned|burnt|charred) remains|remains of|'s? (?:\w+ )?remains|burned skeletons?|his (?:own )?skin)\b"
+    % (_LOST_PART, _LOST_PART, _LOST_PART, _TAKEN_OFF, _LOST_PART, _TAKEN_OFF, _LOST_PART, _LOST_PART, _TAKEN_OFF, _LOST_PART), re.I)
+_MAY_LOSE_IT = re.compile(r"\b(?:robot\w*|androids?|cyborgs?|machines?|dolls?|puppets?|insects?|bugs?|spiders?|\w*fl(?:y|ies)|moths?|beetles?|caterpillars?|crickets?|grasshoppers?|mosquito\w*|bees?|wasps?|ants?|cockroach\w*|worms?|slugs?|snails?|stuffed|toys?|teddy|statues?|mannequins?|balloons?|"
+                          r"snowm[ae]n|mumm(?:y|ies)|scarecrows?|figurines?|sculptures?|food|fruit|sandwich\w*|cakes?|chicken wing|imaginary)\b", re.I)
+_DEAD_OF_IT = re.compile(r"\b(?:eaten alive|(?:in)?to ashes|(?:blown|torn|ripped) (?:apart|in half|in two|to pieces)|(?:tears?|rips?|blows?) (?:him|her|them|\w+ \w+) (?:apart|in half|to pieces)|"
+                         r"(?:half|part|top half) of (?:his|her|their|its) (?:head|body|face)|(?:lower|bottom|top|upper) (?:half|body)(?! of (?:[\w']+ ){1,3}?face)|(?:burn\w*|set) alive|head (?:is )?missing|head off|(?:face|head|body) explodes?|remains)\b", re.I)
+_CLOTHES_TORN = re.compile(r"(?<!low-)(?<!low )(?<!high-)\b(?:tear|rip|cut|tore|torn|yank)\w* (?:off |away )?(?:[\w'-]+ ){0,4}?(?:cloth(?:es|ing)|shirts?|dress|pants|blouse|top|skirt|underwear|bra)\b(?: off| away)?|"
+                           r"\b(?:restrain|hold|pin|tie)\w* [^.]*?\b(?:remov|tak|pull)\w* (?:off )?(?:her|his|their|the \w+'s) (?:cloth(?:es|ing)|shirt|dress|pants|blouse|top|skirt|underwear|bra)\b|"
+                           r"\b(?:cloth(?:es|ing)|shirts?|dress|pants|blouse|skirt) (?:is |are |being |are being |is being )?(?:torn|ripped|cut) off\b", re.I)
+
+
+_HURTS_TOO = re.compile(r"\b(?:attack|punch|kick|slap|hit|beat|stab|shoot|chok|strangl|slam|knock|bit|throw|assault|whip)\w*\b", re.I)
+
+
+def _gone(s):
+    """PURE. Who is dead of it in a sentence with somebody in pieces, as whodoes.death says it, else None."""
+    if not _DEAD_OF_IT.search(s) or not (_IN_PIECES.search(s) or re.search(r"\balive\b", s)) or _MAY_LOSE_IT.search(s) or whodoes.talks(s) or re.search(
+            r"\b(?:zombies?|says?|threatens?|tries|blood\w*|cover\w*|remains|magic|trick|as though|as if|pretends?|dreams?|imagines?|fake|costume|drawing|painting|video|cartoon)\b", s):
+        return None
+    ns = [n for n in whodoes.named(whodoes.words(s)) if not n["own"]]
+    owner = re.search(r"\b(?:half|part|top half|parts) of (an?|the|another) ((?:\w+ )??\w+)'s|\b(?:lower|bottom|top|upper) half of (an?|the|another) ((?:\w+ )??\w+)", s, re.I)
+    he = re.search(r"\b(?:and|then|as|while|until) (he|she|they|it) ", s)
+    torn = re.search(r"\b(?:tear|rip|blow|pull|cut|bite|chop|slice|split|saw)s? ((?:an?|the|another|two|three|several) (?:[\w-]+ )?\w+) (?:apart|in half|in two|to pieces|to shreds)\b", s, re.I)
+    done = re.search(r"\b(?:is|are|been) (?:being )?(?:cut|blown|torn|ripped|knocked|chopped|shot|taken|bitten|eaten|pulled|sliced|split|sawn)\b|\bha(?:s|ve) (?:his|her|their|its)\b", s)
+    if torn and whodoes.named(whodoes.words(torn.group(1))):
+        who = torn.group(1)
+    elif owner:
+        who = " ".join(x for x in owner.groups() if x)
+    elif he and len(ns) > 1 and _DEAD_OF_IT.search(s[he.start():]):
+        who = next((n["who"] for n in reversed(whodoes.named(whodoes.words(s[:he.start()]))) if not n["own"]), None)
+    elif len(whodoes.named(whodoes.words(s))) > 1 and not done and not re.search(r"\bmissing\b", s):
+        return None                     # one does it to the other: whodoes.death knows who is who
+    else:
+        if ns and ns[0]["start"] > 2 and not re.search(r"\b(?:shown|seen|visible)\b", s):
+            return None                 # somebody else stands first, whom the list of people does not know
+        who = ns[0]["who"] if ns else (whodoes.whose_body(s) or "").split(" is ")[0].split(" are ")[0]
+    who = who and re.sub(r"^(?:the|another) ", "a ", who, flags=re.I)
+    return (None, who[:1].upper() + who[1:], "dies") if who and whodoes.named(whodoes.words(who)) else None
+
+
+def _in_pieces(text, g):
+    """PURE. A finished line below PG-13 with somebody in pieces in it, as who is hurt or dead; the line as it is where nobody
+    is; None where nobody can be named. Clothes torn off somebody are never told."""
+    t = text.rstrip(". ")
+    if _CLOTHES_TORN.search(t) and not _MAY_LOSE_IT.search(t):
+        cut = re.sub(r",? (?:and|while|as) (?:(?:he|she|they|\w+ \w+(?: \w+)?) )?(?:tears?|rips?|cuts?|tearing|ripping|cutting|yanks?) (?:off |away )?(?:[\w'-]+ ){0,4}?(?:cloth(?:es|ing)|shirts?|dress|pants|blouse|top|skirt|underwear|bra)(?: off| away)?$", "", t)
+        t = cut if cut != t and not re.search(r"\b(?:restrain|hold|on top of|bed|table)\w*\b", cut) else ""
+        return t + "." if t and not _CLOTHES_TORN.search(t) else None
+    if g == SOFT:
+        # What is left of "pulls a robot's arm off" when no part of a body may be named.
+        t = re.sub(r"\b(?:pull|push|knock|rip|tear)(s?) ((?:an?|another|one|the) (?:\w+ )?robot(?: \w+)?) off$", r"break\1 \2", t)
+        text = t + "."
+    if not _IN_PIECES.search(t):
+        return text
+    ns = [n for n in whodoes.named(whodoes.words(t))]
+    said = whodoes.talks(t) or (ns[0]["who"] if ns and ns[0]["start"] == 0 and re.search(r"^(?:[\w-]+ ){1,3}?(?:says?|talks?|jokes?|mentions?|refers?|threatens?|tells?|asks?)\b", t, re.I) else None)
+    if said:
+        return "%s %s about someone who %s." % (said, _verb(said, "talks", "talk"), "was killed" if g == PLAIN and _DEAD_OF_IT.search(t) else "was hurt")
+    if _MAY_LOSE_IT.search(t):
+        # A robot that does it to somebody alive is no toy that breaks.
+        alive = [n for n in ns[1:] if not _MAY_LOSE_IT.search(n["who"])]
+        if not (alive and _MAY_LOSE_IT.search(ns[0]["who"]) and not re.search(r"\b(?:robot\w*|dolls?|puppets?|insects?|toys?) (?:\w+ )?(?:m[ae]n|wom[ae]n)", t, re.I)):
+            return text
+    remains = re.sub(r"\bthe (?:\w+ )?remains of (an?|the|another) ", r"\1 dead ", re.sub(r"\b(an?|the|another) ((?:\w+ )??\w+)'s (?:\w+ )?remains\b", r"\1 dead \2", t, flags=re.I), flags=re.I)
+    if re.search(r"\b(?:digs?|reach\w*) (?:in|inside|into)\b", t):
+        return None
+    if remains != t and g == PLAIN and not _IN_PIECES.search(remains):
+        return re.sub(r"\ba (?=[aeiou])", "an ", remains[:1].upper() + remains[1:]).replace("dead dead", "dead") + "."
+    if re.search(r"\bremains\b(?! (?:in|on|at|with|calm|still)\b)", t):
+        return None
+    m = re.match(r"^(.+?) (?:[^.]*? and )?(?:squish|squash|cut|rip|tear|pull|bite|knock|chop|slice)e?s (?:[\w'-]+ ){0,4}?(?:off (?:of )?|out of |from )?(an? |another |the |two |several )((?!(?:\w+ )?%s\b)(?:\w+ )??\w+)('s \w+(?: \w+)?)?" % _LOST_PART, t, re.I)
+    dead = _gone(t)
+    if dead:
+        by = re.search(r" by (an? (?:\w+ )?\w+)$", t)
+        if g == PLAIN and by and whodoes.named(whodoes.words(by.group(1))):
+            return "%s %s killed by %s." % (dead[1], _are(dead[1]), by.group(1))
+        if g == PLAIN and re.search(r"\bmissing\b", t):
+            return "%s %s dead." % (dead[1], _are(dead[1]))
+        return _end_of(dead, g, "hurt") + "."
+    if ns and ns[0]["start"] == 0 and re.match(r"^(?:is|are) (?:\w+ )?(?:squish|squash|pierc|punctur|crush)", " ".join(x.w for x in whodoes.words(t)[ns[0]["end"]:])):
+        return "%s %s %shurt." % (ns[0]["who"], _are(ns[0]["who"]), "badly " if g == PLAIN else "")
+    if m and whodoes.named(whodoes.words(m.group(2) + m.group(3))) and ns and ns[0]["start"] == 0 and m.group(3).split()[-1].lower() not in ("own",):
+        whom = whodoes.another(ns[0]["who"], (m.group(2) + m.group(3)).strip().lower())
+        return "%s %s %s." % (ns[0]["who"], _verb(ns[0]["who"], "hurts", "hurt"), whom)
+    if re.search(r"\b(?:squish|squash)e?s\b", t) and not whodoes.hurt(t):
+        return None
+    hurt = whodoes.hurt(t) or whodoes.whose_body(t) or ("%s %s hurt" % (ns[0]["who"], _are(ns[0]["who"])) if len(ns) == 1 and ns[0]["start"] < 6 else None)
+    return re.sub(r" (is|are) hurt\.$", r" \1 badly hurt.", hurt + ".") if hurt and g == PLAIN and not re.search(r"\b(?:tooth|teeth)\b", t) else hurt + "." if hurt else None
+
+
 def _finished(text, g, reasons=None):
+    """PURE. _finish, and nobody in pieces below PG-13 (_in_pieces)."""
+    done = _finish(text, g, reasons)
+    if done is None or g == LITERAL:
+        return done
+    whole = _in_pieces(done, g)
+    return done if whole == done else _finish(whole, g, reasons) if whole else None
+
+
+def _finish(text, g, reasons=None):
     """PURE. A line as it goes on the screen, read once more: a sentence, and nothing in it that this level
     does not say. None where it is not one, or nothing is left.
 

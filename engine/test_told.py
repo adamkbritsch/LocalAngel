@@ -767,6 +767,56 @@ class WhoIsHurtAndHowMuchIsTold(unittest.TestCase):
                 if w:
                     self.assertEqual(told.line(said, ["graphic violence"], tier)[0], w, (said, tier))
 
+    def test_who_falls_dead_is_dead(self):
+        for said, literal in (("A guard falls down dead.", "A guard falls down and dies."), ("A woman collapses dead.", "A woman collapses and dies."),
+                              ("Several geese fall dead from the sky.", "Several geese fall from the sky and die."), ("A woman drops dead on the floor.", "A woman falls to the floor and dies."),
+                              ("A man is shot in the chest and falls over dead.", "A man is shot in the chest and dies.")):
+            self.assertEqual(told.line(said, ["violence"], "PG-13")[0], literal)
+            self.assertRegex(told.line(said, ["violence"], "G")[0] or "", "not get up again")
+
+        # Knocked down is not killed.
+        self.assertEqual(told.line("A large rock falls on a man and kills him.", ["violence"], "G")[0], "A man is hurt and does not get up again.")
+        self.assertNotIn("again", told.line("A man punches another man and knocks him down.", ["violence"], "G")[0])
+
+    def test_an_act_that_is_only_shown_is_told(self):
+        for said, want in (("A close-up of a wolf attacking a man is visible.", "A wolf is attacking a man."), ("A truck crashing into a fence is shown.", "A truck is crashing into a fence."),
+                           ("A dog who falls from a roof is shown.", "A dog falls from a roof."), ("A burning man is seen.", "A man is burning."), ("An explosion is visible.", "An explosion occurs."),
+                           ("A man shoots a guard and dead bodies are visible.", "A man shoots a guard.")):
+            self.assertEqual(told.line(said, ["violence"], "PG-13")[0], want)
+        self.assertIsNone(told.line("A building is shown.", ["violence"], "PG-13")[0])
+        self.assertNotIn("is fighting", told.line("A painting of a man fighting a bear is visible.", ["violence"], "PG-13")[0] or "")
+
+    def test_a_drug_only_talked_about_is_not_taken(self):
+        for said in ("A man talks about smoking crack.", "A teenage girl jokes about smoking crack.", "A man makes a comment about a king smoking a drug."):
+            for tier in ("PG-13", "PG"):
+                self.assertRegex(told.line(said, ["drug use"], tier)[0] or "talks about", "talks about", said)
+        self.assertEqual(told.line("A man sings a song about taking drugs.", ["drug use"], "PG")[0], "A man sings about drugs.")
+        self.assertEqual(told.line("A man smokes crack.", ["drug use"], "PG-13")[0], "A man smokes crack.")
+
+    def test_nobody_is_in_pieces_below_pg13(self):
+        for said, plain, soft in (("A man is eaten alive by a wolf.", "A man is killed by a wolf.", "A man lies still and does not get up again."),
+                                  ("Two men burst into flames and burn to ashes.", "Two men die.", "Two men lie still and do not get up again."),
+                                  ("A man is seen with half of his head missing.", "A man is dead.", "A man lies still and does not get up again."),
+                                  ("A teenage girl hits a man with a pole and he explodes into ashes.", "A man dies.", "A man lies still and does not get up again."),
+                                  ("A man burns alive.", "A man dies.", "A man is hurt and does not get up again."),
+                                  ("A man is squished by a wolf's paw.", "A man is badly hurt.", "A man is hurt."),
+                                  ("Two wolves tear a woman in half.", "Two wolves kill a woman.", "A woman lies still and does not get up again."),
+                                  ("A woman is seen with a missing leg.", "A woman is badly hurt.", "A woman is hurt."),
+                                  ("A wolf squishes a man against a wall.", "A wolf hurts a man.", "A wolf hurts a man."),
+                                  ("A man cuts the ear off of another man.", "A man hurts another man.", "A man hurts another man."),
+                                  ("A woman talks about her insides coming out of her body.", "A woman talks about someone who was hurt.", "A woman talks about someone who was hurt."),
+                                  ("A wolf's remains are visible on a rock.", "A dead wolf is on a rock.", None)):
+            self.assertEqual(told.line(said, ["violence"], "PG")[0], plain, said)
+            self.assertIn(told.line(said, ["violence"], "G")[0], (soft, None) if soft is None else (soft,), said)
+        for said in ("A robot pulls a robot's arm off.", "A boy pulls the head off a doll.", "A man steps on an insect and squishes it.",
+                     "A truck falls off a pier with two men inside.", "A woman is wearing a low-cut dress.", "A man crashes his truck into a tree stump."):
+            self.assertEqual(told.line(said, ["violence"], "PG")[0], said)
+
+    def test_clothes_torn_off_somebody_are_not_told(self):
+        for said in ("Two women rip a man's shirt off during a dance.", "Two guards hold a woman on a table and tear off her clothes.", "A guard sits on top of her while he cuts off her shirt."):
+            for tier in ("PG", "G"):
+                self.assertNotRegex(told.line(said, ["violence"], tier)[0] or "", "clothes|shirt|table|on top|hurt", said)
+
     def test_a_syringe_in_a_chest_was_given_to_them(self):
         """What saves somebody is the plot of its scene. In an arm it is somebody's drug."""
         for tier, want in (("PG-13", "A guard has a syringe in their chest."), ("PG", "A guard is given a shot."), ("G", "A guard is given medicine.")):
