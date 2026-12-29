@@ -1283,7 +1283,9 @@ before and just after it carries through the gap. The word is exactly as gone as
   room for voice: on the first whole film seven stretches, one of 71 s, lay 20 to 28 dB under the film.
   On such a side the least is now the film's own quietest tenth near by, a pitch at a time, always
   measured outside every mute. A side with pauses goes by them as before, for a fill over the room is
-  noticed and one a little under it is not. A long fill still turns from one side's level into the
+  noticed and one a little under it is not. Over `LOUDEST_DB` it is no room and the fill stays under it, but for a gap
+  of up to `SHORT_S` beside something as steady as an engine (`STEADY_DB`): 10 dB under a hum, where the fill ended was
+  a step the listener took for a shot. A long fill still turns from one side's level into the
   other's evenly in dB: in amplitude it was 25 dB of hiss over a quiet office before a loud scene.
 - **A word that overlaps a muted scene is never filled as a word** (`soundfill.askable`), and
   the worker refuses it too: it belongs to the scene, which stays silent or is given a sound
@@ -1419,9 +1421,11 @@ what is worth keeping of the voices and the background is picked out, everything
   lift, a beating with no gun in it, reads Gunshot 0.27, and so does a real shot in Pulp Fiction. What
   VidAngel's people wrote of the scene settles it (`dialogue.gun_told`, the spec's `gun`): something
   must go off in a sentence, a gun somebody is hit with, a wound, an arrow and a drug are none. Where they
-  tell of one and the listener names none, the loudest jump of that stretch is it (2026-12-29: two of nine in
-  Pulp Fiction, one of them so loud and long that the listener called it music); with no jump at all it is
-  "lost" in the story. The listener's last window ends where the scene does (`scenebed.to_end`): a shot in the
+  tell of one and the listener names none, it is where he half hears one (`_half_heard`, 0.06), and there the jump in the
+  film's OWN sound without which that is gone (`_the_shot`): the splitter gave a shot on a television to the voices,
+  and they go for that moment only where it is still heard without the rest. Half heard nowhere, it is the loudest
+  jump of that stretch (2026-12-29: two of nine in Pulp Fiction, one of them so loud and long that the listener
+  called it music); with no jump at all it is "lost" in the story. The listener's last window ends where the scene does (`scenebed.to_end`): a shot in the
   last half second of a black screen was heard by nobody, and played. Blows closer than `SOFT_APART_S` are one,
   so a beating is a few soft blows, not thirty. A blow taken out never comes back under another name
   (a man thrown at a wall is a knock and a door to the listener). Wordless screams go. A

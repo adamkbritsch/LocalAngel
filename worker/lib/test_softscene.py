@@ -206,6 +206,49 @@ class ToldTests(unittest.TestCase):
         self.assertEqual(self.told(Film(shots=[6.0]), dull)[1], [(6.0, "thud", "softer")])
         self.assertEqual(self.told(Film(shots=[6.0]), dull, gun=True)[1], [(6.0, "shot", "softer")])
 
+    def swelling(self):
+        """A door at 5 s, and from 10 s on something like shots that no jump leads to, as on a television in the room."""
+        f = Film(doors=[5.0])
+        f.effects[2] += tone(5000, 0.004, 10 * SR, 13 * SR) * np.clip((np.arange(N) - 10 * SR) / (1.5 * SR), 0, 1)
+        f.x = f.music + f.speech + f.effects
+        return f, lambda mono, rate: hear(mono, rate) * np.where(np.arange(527) == SHOT, 0.13, 1.0)
+
+    def test_where_the_listener_half_hears_one_is_where_it_is(self):
+        """Pulp Fiction, 1:22:59: 0.12 in the film's last two seconds, and the loudest jump was a car five seconds before."""
+        f, faint = self.swelling()
+        for how in ({}, {"instead": [(3 * SR, 15 * SR, "thud")]}):
+            new, events = self.told(f, faint, gun=True, **how)
+            self.assertEqual([e[1:] for e in events], [("shot", "other" if how else "softer")], how)
+            self.assertTrue(9.0 < events[0][0] < 13.5, events)
+            self.assertLess(self.bang(new, 12.0), 0.0008)
+            self.assertTrue(np.array_equal(new[:, 5 * SR:6 * SR], f.x[:, 5 * SR:6 * SR]), "the door is the film's own")
+        self.assertEqual(self.told(f, faint)[1], [], "nobody tells of one")
+
+    def test_one_the_splitter_takes_for_a_voice_goes_all_the_same(self):
+        """Pulp Fiction, 1:22:59: shot on a television, 15 dB over the hum, and the splitter had it with the voices. Which
+        jump it is the listener says: the one without which he hears none. A word beside it is no louder and stays."""
+        f = Film(shots=[12.0], talk=[(10.3, 11.2)], doors=[5.0])
+        a, b = 12 * SR, int(12.5 * SR)
+        f.speech[:, a:b] += f.effects[:, a:b]
+        f.effects[:, a:b] = 0.0
+        faint = lambda mono, rate: hear(mono, rate) * np.where(np.arange(527) == SHOT, 0.13, 1.0)
+        for how in ({}, {"instead": [(3 * SR, 15 * SR, "thud")]}):
+            new, events = self.told(f, faint, gun=True, **how)
+            self.assertEqual([(round(at), name, now) for at, name, now in events], [(12, "shot", "other" if how else "softer")], how)
+            self.assertLess(self.bang(new, 12.0), 0.0008)
+            for p, q in ((5, 6), (10.3, 11.2)):
+                self.assertTrue(np.array_equal(new[:, int(p * SR):int(q * SR)], f.x[:, int(p * SR):int(q * SR)]), (p, how))
+            self.assertGreater(strength(new[2], 120, a, a + SR // 10), 0.001, "and what stands for it is to be heard")
+
+    def test_a_voice_over_a_shot_stays_where_the_shot_is_not_in_the_voices(self):
+        f = Film(shots=[12.0], talk=[(11.5, 13.0)])
+        faint = lambda mono, rate: hear(mono, rate) * np.where(np.arange(527) == SHOT, 0.08, 1.0)
+        new, events = self.told(f, faint, gun=True)
+        self.assertEqual([(round(at), name, now) for at, name, now in events], [(12, "shot", "softer")])
+        self.assertLess(self.bang(new, 12.0), 0.0008)
+        a = 12 * SR
+        self.assertAlmostEqual(strength(new[2], 700, a, a + SR // 4), strength(f.speech[2], 700, a, a + SR // 4), delta=0.002)
+
     def test_one_that_is_heard_is_enough(self):
         self.assertEqual(self.told(Film(shots=[6.0], doors=[11.0], ), gun=True)[1], [(6.0, "shot", "softer")])
 

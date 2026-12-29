@@ -80,9 +80,21 @@ class ToneTests(unittest.TestCase):
         self.assertAlmostEqual(roomtone.level_db(b[0][0]), -60.0, delta=2.0)
         self.assertAlmostEqual(roomtone.level_db(b[1][0]), -40.0, delta=2.0)
 
+    def test_a_short_one_beside_an_engine_joins_up_with_it(self):
+        """Pulp Fiction, 1:22:52: the centre speaker hums at -32 dB, the fill of 2.8 s had -43, and its end was a step the
+        listener took for a shot."""
+        x = room(30 * SR, -60.0)
+        x[:, 2] = room(30 * SR, -32.0, seed=8)[:, 2]
+        for seconds, level in ((2, -32.0), (6, roomtone.LOUDEST_DB)):
+            hole = (12 * SR, (12 + seconds) * SR)
+            for side in roomtone.beside(x, hole[0], hole[1], [hole], SR):
+                self.assertAlmostEqual(roomtone.level_db(side[2]), level, delta=2.0)
+                self.assertAlmostEqual(roomtone.level_db(side[0]), -60.0, delta=2.0)
+
     def test_a_voice_that_never_stops_is_no_ground(self):
         x, hole = room(20 * SR, -60.0), (8 * SR, 10 * SR)
-        x[:, 2] += (0.1 * np.random.default_rng(9).standard_normal(len(x))).astype("<f4")
+        syllables = 0.25 + 0.75 * np.abs(np.sin(2 * np.pi * 3 * np.arange(len(x)) / SR))
+        x[:, 2] += (0.1 * np.random.default_rng(9).standard_normal(len(x)) * syllables).astype("<f4")
         for side in roomtone.beside(x, hole[0], hole[1], [hole], SR):
             self.assertLessEqual(roomtone.level_db(side[2]), roomtone.LOUDEST_DB + 0.01)
             self.assertAlmostEqual(roomtone.level_db(side[0]), -60.0, delta=2.0)

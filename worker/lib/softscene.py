@@ -12,7 +12,8 @@ HOW, and why the listener is asked at every step:
      the effects and the music, so a part is never thrown away whole, only where something
      violent is HEARD in it (CED, AudioSet's 527 names, the model scenebed.py listens with);
   2. a hit is a jump in the effects' level that the listener calls violent, and where the film's list tells of a shot
-     and the listener names none (MEASURED: two of nine in Pulp Fiction) the loudest jump there is it. From where it
+     and the listener names none (MEASURED: two of nine in Pulp Fiction) it is where he half hears one in the film as
+     it is (_half_heard), else the loudest jump there. From where it
      starts to where the room is back, the effects are taken out and their own quiet texture
      from either side goes on (fillcore), under the music and the talk of that moment. What of
      the film's room is then missing, in any speaker, is put back as steady noise (_room_gone);
@@ -82,6 +83,7 @@ SHOUT_DOWN_DB = 10.0
 # Where no shot may be heard at all, what may be one at this is one: the same sound, listened to again in the finished
 # track, came out 0.05 higher (2026-12-29).
 MAY_BE_HEARD = 0.06
+ALONE_S, RINGS_S = 1.0, 0.2           # a shot nobody but the list is sure of is no longer than this; its end is found in these steps
 KINDS = ("thud", "shot", "boom", "glass")
 GUNS = ("shot", "boom")               # what another sound stands for where no shot may be heard
 INSTEAD = "thud"                      # this one where nobody says which: something drops
@@ -253,6 +255,49 @@ def _spans(rows, count, rate, lo, hi, hop=scenebed.HOP_S):
                             for k in rows if lo + int(k * hop * rate) < hi])
 
 
+def _half_heard(m, rate, lo, hi, where):
+    """PURE. (the window in which the listener is surest of a shot, [(start, end)] of all round it), in samples: `m` is
+    scenebed.attend's, asked are the windows whose middle is in `where`. (None, []) when all are under MAY_BE_HEARD."""
+    hop, width = scenebed.HOP_S / scenebed.STARTS * rate, scenebed.WINDOW_S * rate
+    begins = [int(min(lo + k * hop, max(lo, hi - width))) for k in range(len(m))]
+    sure = [float(m[k, list(BLASTS)].max()) if any(p <= a + width / 2 < q for p, q in where) else 0.0 for k, a in enumerate(begins)]
+    k = int(np.argmax(sure)) if sure else 0
+    if not sure or sure[k] < MAY_BE_HEARD:
+        return None, []
+    i, j = k, k
+    while i > 0 and sure[i - 1] >= MAY_BE_HEARD:
+        i -= 1
+    while j + 1 < len(sure) and sure[j + 1] >= MAY_BE_HEARD:
+        j += 1
+    end = lambda k: int(min(hi, begins[k] + width))
+    return (begins[k], end(k)), [(begins[i], end(j))]
+
+
+def _blast(tag, y, rate):
+    """How surely the listener hears a shot in this sound ([speakers, samples])."""
+    return float(np.asarray(tag(y.mean(axis=0), rate))[:, list(BLASTS)].max())
+
+
+def _the_shot(x, full, window, tag, rate):
+    """(start, end, loudest step) of the jump in the film's own sound without which the listener hears no shot in this
+    window, the loudest first, or None. A spoken word is as loud and changes nothing for him; and what is over a second
+    long is no shot, but all there is to hear. It rings on after its jump: its end is where he hears it no more."""
+    step, (p, q) = int(STEP_S * rate), window
+    e = level(x[full], rate)
+    for a, b, loudest in sorted(jumps(e, room(e)), key=lambda j: -e[j[2]]):
+        a, b = max(0, a * step - int(BEFORE_S * rate)), min(b * step, x.shape[1])
+        # In that window, and in the one it rings out in.
+        own = min(max(0, a - (q - p) // 4), x.shape[1] - (q - p))
+        while p <= loudest * step < q and b - a <= ALONE_S * rate:
+            left = x[full] * (1.0 - _ramp(x.shape[1], [(a, b)], rate))
+            if all(_blast(tag, left[:, s:s + q - p], rate) < MAY_BE_HEARD for s in (p, own)):
+                return a, b, loudest
+            if b >= x.shape[1]:
+                break
+            b = min(b + int(RINGS_S * rate), x.shape[1])
+    return None
+
+
 def still_violent(matrix, blasts=HEARD):
     """PURE. The windows in which what is made still sounds violent, or like a cry; like a shot from `blasts` on."""
     m = np.asarray(matrix, dtype=np.float64)
@@ -329,13 +374,33 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=(), 
         leaps.append((s_a, s_b, row, [i for i in blows(e, a, b) or [loudest] if s_a <= i * step < s_b]))
         if e[loudest] >= LEAST_DB and row[list(VIOLENT)].max() >= HEARD:
             hits.append(leaps[-1])
-    missed = None
+    missed, bare, struck = None, [], got["effects"]    # `struck`: what a soft sound is measured by, and set where
     if gun and not any(_kind(row, (b - a) / float(rate), True) in GUNS for a, b, row, _i in hits):
-        # The list tells of a shot and the listener of none: it is the loudest jump of where it is told.
+        # The list tells of a shot and the listener of none: it is the loudest jump of where it is told, there of where he
+        # half hears one; with no jump in that, all of it but the voices goes.
         where = [(max(lo, p), min(hi, q)) for p, q, _name in instead or [] if p < hi and lo < q] or [(lo, hi)]
+        surest, half = _half_heard(scenebed.attend(tag, x[full, lo:hi].mean(axis=0), rate), rate, lo, hi, where)
+        where = half or where
+        alone = _the_shot(x[:, :hi], full, surest, tag, rate) if half else None
         most = lambda h: max([e[i] for i in h[3] if any(p <= i * step < q for p, q in where)] or [-np.inf])
         shot = max(leaps, key=most, default=None)
-        if shot is None or most(shot) == -np.inf:
+        if alone:
+            # Whichever part the splitter gave it to: a shot on a television was a voice to it. The voices go for that
+            # moment only where it is still heard without the other two.
+            a, b, loudest = max(lo, alone[0]), min(hi, alone[1]), alone[2]
+            w, row, (p, q) = _ramp(n, [(a, b)], rate), np.zeros(527), surest
+            others = x[full, p:q] - ((got["effects"] + got["music"])[full] * w)[:, p:q]
+            its = ["music"] + (["speech"] if _blast(tag, others, rate) >= MAY_BE_HEARD else [])
+            struck = got["effects"] + sum(got[k] for k in its) * w
+            for k in its:
+                out[k].append((a, b))
+            e, row[GUNSHOT] = level(struck[full], rate), 1.0
+            hits = sorted([h for h in hits if not (h[0] < b and a < h[1])] + [(a, b, row, [loudest])], key=lambda h: h[0])
+        elif (shot is None or most(shot) == -np.inf) and half:
+            (a, b), row = half[0], np.zeros(527)
+            row[GUNSHOT], bare = 1.0, half
+            hits = sorted(hits + [(a, b, row, [int(a // step + np.argmax(e[a // step:max(a // step + 1, b // step)]))])], key=lambda h: h[0])
+        elif shot is None or most(shot) == -np.inf:
             missed = max((int(p // step + np.argmax(e[p // step:max(p // step + 1, q // step)])) for p, q in where), key=lambda i: e[i]) * step
         else:
             row = np.array(shot[2])
@@ -357,7 +422,7 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=(), 
         out[part], cried = out[part] + went, cried + went
     shouted = scenebed.merged(shouted)
 
-    unsafe, bare, silent = [], [], []
+    unsafe, silent = [], []
     for _try in range(3):
         gone = {k: scenebed.merged(v + (bare if k != "speech" else [])) for k, v in out.items()}
         gone = {k: [p for s in v for p in scenebed.without(s, words)] for k, v in gone.items()}
@@ -373,7 +438,7 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=(), 
         if not bad:
             break
         if _try == 0:
-            bare = bad
+            bare = scenebed.merged(bare + bad)
         elif _try == 1:
             unsafe = bad
         else:                              # in the room itself, or beside it: nothing is left to try
@@ -412,7 +477,7 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=(), 
         burst = [s for s in burst if s[1] >= top] + sorted([s for s in burst if s[1] < top], key=lambda s: -s[1])
         for at, db, kind in burst:
             if not any(a <= at < b for a, b in off):
-                stood = stand_in(new, got["effects"], full, at, min([hi] + [a for a, _b in off if a > at]), db,
+                stood = stand_in(new, struck, full, at, min([hi] + [a for a, _b in off if a > at]), db,
                                  named(instead, at), key, rate, tag, sounds, scene)
             if stood:
                 break
@@ -422,7 +487,7 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=(), 
     for at, end, db, kind in landed:
         takes = sounds.takes(kind, key + at)
         there = bool(takes) and not any(a <= at < b for a, b in off) and _land(
-            new, got["effects"], full, at, min([end] + [a for a, _b in off if a > at]), db, takes[0], rate)
+            new, struck, full, at, min([end] + [a for a, _b in off if a > at]), db, takes[0], rate)
         events.append({"at": int(at), "name": kind, "now": "softer" if there else "lost"})
     if missed is not None:
         events.append({"at": max(lo, int(missed)), "name": "shot", "now": "lost"})

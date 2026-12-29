@@ -28,6 +28,7 @@ FAR_S = 600.0                   # past ten minutes it is another place altogethe
 # or an engine, and minutes of hiss at that level would be worse than the mute.
 LOUDEST_DB = -42.0
 SHORT_S = 3.0                   # up to here it only has to join up, however loud that is
+STEADY_DB = 4.0                 # from its quietest tenth to its middle an engine or a hum has less than this, talk 6 and more
 TRIM_DB = fillcore.TRIM_DB
 # The ground beside a mute (`beside`): this near, and further only when less than BESIDE_LEAST frames
 # (2.5 s) of that are clear: in a second of talk there may be no quiet moment at all.
@@ -77,18 +78,22 @@ def beside(frames, lo, hi, muted, rate):
                                            reach=int(reach * rate), step=fillcore.N // 2)
             reach *= 2
         if len(starts) >= BESIDE_LEAST:
-            sides.append([_ground([np.array(frames[s:s + fillcore.N, c], dtype=np.float64) for s in starts])
+            sides.append([_ground([np.array(frames[s:s + fillcore.N, c], dtype=np.float64) for s in starts], hi - lo <= SHORT_S * rate)
                           for c in range(frames.shape[1])])
     return (np.array(sides[0]), np.array(sides[-1])) if sides else None
 
 
-def _ground(parts):
-    """PURE. The power at every pitch of one speaker's room, from these long frames of it."""
+def _ground(parts, short=False):
+    """PURE. The power at every pitch of one speaker's room, from these long frames of it. Never over LOUDEST_DB, but
+    for a `short` mute beside something as steady as an engine: that it has to join up with. MEASURED 2026-12-29 on 462
+    pretend holes in eleven loud scenes: 42 were 12 dB under what was there and are 6 under now, none is over it."""
     k = fillcore.DET * 2
     p = np.quantile([np.abs(np.fft.rfft(x * fillcore.WIN)) ** 2 for x in parts], TENTH, axis=0) / -np.log(1.0 - TENTH)
     levels = [(x[:len(x) // k * k].reshape(-1, k) ** 2).mean(axis=1) for x in parts]
-    least = 10 * np.log10(np.quantile(np.concatenate(levels), TENTH) + 1e-20)
-    return p * 10.0 ** (min(0.0, min(least, LOUDEST_DB) - level_db(p)) / 10.0)
+    least, usual = 10 * np.log10(np.quantile(np.concatenate(levels), (TENTH, 0.5)) + 1e-20)
+    if not (short and usual - least <= STEADY_DB):
+        least = min(least, LOUDEST_DB)
+    return p * 10.0 ** (min(0.0, least - level_db(p)) / 10.0)
 
 
 def tone(frames, names, lo, hi, muted, rate, seed):
