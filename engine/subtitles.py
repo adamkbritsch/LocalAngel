@@ -210,7 +210,8 @@ def _written(path):
 
 
 _ANNOT = re.compile(r"\[[^\]]*\]|\([^)]*\)")
-_SPEAKER = re.compile(r"^\s*[A-Z][A-Z0-9 .'\-]{1,30}:\s*")
+# A digit straight after the colon: a clock time ("MEET ME AT 5:30."), not a name.
+_SPEAKER = re.compile(r"^\s*[A-Z][A-Z0-9 .'\-]{1,30}:(?!\d)\s*")
 
 
 def clean(text):

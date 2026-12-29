@@ -112,6 +112,10 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(got, [{"start_cs": 6250, "end_cs": 6425, "text": "Hello there"},
                                {"start_cs": 6500, "end_cs": 6600, "text": "Second line"}])
 
+    def test_a_clock_time_in_capitals_is_no_speaker(self):
+        self.assertEqual(st.clean("MEET ME AT 5:30."), "MEET ME AT 5:30.")
+        self.assertEqual(st.clean("MAN: DAMN, IT IS 5:30."), "DAMN, IT IS 5:30.")
+
     def test_sdh_annotations_speakers_and_dashes_are_not_speech(self):
         self.assertEqual(st.clean("[DOOR SLAMS]\nDRIVER: - Get in.\n(laughs) Now"), "Get in. Now")
 
