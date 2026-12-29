@@ -1,0 +1,4 @@
+# The weights are fetched once a machine and checked against MODEL.json (worker/lib/fetch_voice.py).
+*
+!.gitignore
+!MODEL.json

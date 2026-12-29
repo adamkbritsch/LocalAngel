@@ -1,0 +1,43 @@
+{
+ "schema": 1,
+ "name": "F5TTS_v1_Base+ResNet34-LM",
+ "revision": "84e5a410d9cead4de2f847e7c9369a6440bdfaca",
+ "files": [
+  {
+   "name": "model.safetensors",
+   "bytes": 1348435761,
+   "sha256": "670900fd14e6c458b95da6e9ed317cdb20dbaf7a1c02ac06a05475a9d32b6a38",
+   "source": "SWivid/F5-TTS",
+   "revision": "84e5a410d9cead4de2f847e7c9369a6440bdfaca",
+   "path": "F5TTS_v1_Base/model_1250000.safetensors",
+   "license": "cc-by-nc-4.0"
+  },
+  {
+   "name": "vocab.txt",
+   "bytes": 13800,
+   "sha256": "2a05f992e00af9b0bd3800a8d23e78d520dbd705284ed2eedb5f4bd29398fa3c",
+   "source": "SWivid/F5-TTS",
+   "revision": "84e5a410d9cead4de2f847e7c9369a6440bdfaca",
+   "path": "F5TTS_v1_Base/vocab.txt",
+   "license": "cc-by-nc-4.0"
+  },
+  {
+   "name": "vocoder.bin",
+   "bytes": 54365991,
+   "sha256": "97ec976ad1fd67a33ab2682d29c0ac7df85234fae875aefcc5fb215681a91b2a",
+   "source": "charactr/vocos-mel-24khz",
+   "revision": "0feb3fdd929bcd6649e0e7c5a688cf7dd012ef21",
+   "path": "pytorch_model.bin",
+   "license": "mit"
+  },
+  {
+   "name": "speaker.onnx",
+   "bytes": 26530309,
+   "sha256": "7bb2f06e9df17cdf1ef14ee8a15ab08ed28e8d0ef5054ee135741560df2ec068",
+   "source": "Wespeaker/wespeaker-voxceleb-resnet34-LM",
+   "revision": "f0c48c298fd835726c27956a5d617bad7115627e",
+   "path": "voxceleb_resnet34_LM.onnx",
+   "license": "cc-by-4.0"
+  }
+ ]
+}
