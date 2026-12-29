@@ -280,6 +280,10 @@ class _Voice(object):
         self.left = samples(spec["talk"], cast.of, voice, near, spec.get("avoid"), spec["never"],
                             likeness)[:SAMPLES]
         self.ready = []
+        # As loud as they usually are, not as a sample is, which may be murmured.
+        lines = [spec["talk"][i] for i in cast.members[voice]]
+        self.loud = float(np.median([level(film.cut(t["a"], t["b"]), film.rate) for t in lines
+                                     if not _touches(t["a"], t["b"], spec["never"])] or [0.0]))
 
     def sample(self, n):
         """The n-th usable sample, or None. Usable: whisper hears the subtitle's words in it, or
@@ -290,7 +294,8 @@ class _Voice(object):
             at = edges(x, self.film.rate)
             if at is None:
                 continue
-            loud, x = level(x[at[0]:at[1]], self.film.rate), self.kit.lift(x[at[0]:at[1]])
+            loud = self.loud or level(x[at[0]:at[1]], self.film.rate)
+            x = self.kit.lift(x[at[0]:at[1]])
             y = resample(x, self.film.rate, voiceprint.RATE)
             heard = " ".join(str(self.kit.hear([y])[0]).split())
             if alike(s["text"], heard) < SPELLED or strained(self.kit.tag(y)):

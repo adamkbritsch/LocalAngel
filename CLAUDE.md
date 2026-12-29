@@ -791,8 +791,8 @@ is).
   82.5% and 96% of it, under the gate's lower samples at 80%. `GateTests` covers the band.
 - **The summary gives way to them.** They are read, not heard, so the sentence in the middle
   is asked for fewer words while they are up (`pass2.read_not_heard`, `describe.plan`'s
-  `busy`). A line that is SPOKEN is heard: it has to leave this list before that call, and the
-  sentence then has its room back.
+  `busy`). A line that is SPOKEN is heard: `voices.printed` takes it off this list before
+  that call, and the sentence has its room back.
 - **Never a gate.** No subtitles, no transcript or a line that cannot be drawn leaves the
   black screen as it was, with a line in the report (`captions.spoken`).
 - They are part of the picture's identity (`spoken.digest` in the segment manifest,
@@ -950,6 +950,56 @@ voices for those characters". `voices.py` makes them; `pass2.sound_track(voices=
   (`track`), and `info["voices"]` and the report say if one was lost all the same.
 - `best_lag` looks for where two sounds are most ALIKE, not loudest: beside a swell, a note
   agrees with itself more loudly one period off (a voice read 655 samples out, 2026-12-28).
+
+## How a line is said again in its own voice (engine/voices.py, worker/lib/run_voice.py)
+
+User, 2026-12-28, of the captions on a silent black screen: "everywhere subtitles appear without
+voices should now just be generated voices for those characters". Before that: "if a character says
+something during a sex scene that the ai deems important, re-say it in that character's voice at
+that time, but without the sexual undertones (hard breathing, etc)", "this should only happen if the
+screen is black". And of what is said there: it "should still stick to the plot, that's the 2nd most
+important point, immediately behind censorship".
+
+- **The lines are `pass2.spoken_for`'s rows**, already worded for the level by `lineword.fit`, and
+  nothing else is asked for or reworded here. `voices.utterances` makes sentences of them (one said
+  over two captions is one line; two people in one caption are two) and gives each the room up to
+  the next line. It runs before the picture (`pass2.voices_for`): a line that is said is not printed
+  (`voices.printed`), the summary has its room back, and the reason no longer says "no sound".
+- **NOTHING FROM THE TIME OF A SWEAR WORD IS USED** (user, standing). The film is decoded through
+  the word mutes first, so the worker never has those samples; no sample touches one; and a kept
+  take whose sample touches a word muted since is made again. The filtered scenes are the last
+  place a sample is looked for (`avoid`), for the breathing.
+- **Who says it** (`voiceprint.py`): a print of every line of the film, grouped into voices; a line
+  goes to the one it is most like over the whole film and in its own scene. All 52 lines of Pulp
+  Fiction that were labelled by hand go right but one, a "No." of a third of a second.
+  **A guess doesn't speak** (`voiceprint.sure`, MEASURED on 792 pieces of half a second to 1.4 s:
+  with no rule 2% are given to somebody else, with it none, and 83% still are given to somebody).
+  Silence where a word was cut out is nobody's voice and is left out of the print. A group that is
+  in many scenes and in none of them for long is everybody's whispers and shouts, not a person.
+- **How it is said** (`f5.py`: F5-TTS, code MIT, weights CC BY-NC 4.0, so for use at home only):
+  from 4 to 10 calm seconds of that person, near the line first. The text that goes with a sample is
+  what whisper hears in it, never the subtitle: a word too many there is said in the line.
+- **Every take is proven or not used**: whisper hears the line's words in it and no listed word
+  (`voices.settle`), it is like that person's other lines, nobody shouts, sobs, breathes or groans
+  in it (`STRAINED`), and it ends before the next line. Three takes a round, three rounds, the last
+  from another sample. What fails keeps its caption, with the reason in the report.
+- **Never a gate, and one line costs only itself**: no model, no card or a dead worker leaves the
+  captions. A line that breaks the model is that line's caption (`_try`). A worker that died has
+  made what it had answered, and the next render asks for the rest alone.
+- **What was made is kept** (docs/NEW-AUDIO.md): `voice/<level>/voices.f32` is the dry voice and
+  `voices.json` says for each line who, when (samples and frames), from which sample and with which
+  seed. A take that passed is used again sample for sample unless its words, its place, the model or
+  the mutes round its sample changed (`keepable`).
+- MEASURED on Pulp Fiction at PG (2026-12-29, on the Ally): of the 77 subtitles on its silent black
+  screens the wording rule leaves out 14 and rewords 7. 56 of the other 63 are said, by the right
+  one of two people, every one with its words heard right in the first round. 7 stay captions: four
+  of two people in the basement who say too little in the film to be known, a "No." and an "Okay."
+  that could be either's, and "It's...", too short to come out in anybody's voice. 7.2 s a line, with
+  the prints of the film's 1,888 lines (42 s, once). In a row they are heard back word for word.
+- **As loud as that person usually is** (`_Voice.loud`, the median of their lines), never as the
+  sample is: one of two people in a bed was 6 dB under the other for a sample that was murmured.
+- **The weights are out of git** (`worker/voice/`, pinned by `MODEL.json`, 1.4 GB):
+  `worker/lib/fetch_voice.py`, run with the worker's Python where films are rendered.
 
 ## Reading subtitles stored as pictures (worker/lib/run_ocr.py)
 

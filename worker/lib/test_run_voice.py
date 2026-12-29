@@ -214,6 +214,19 @@ class RunTests(unittest.TestCase):
             mid = part[len(part) // 4:len(part) * 3 // 4]
             self.assertAlmostEqual(float(np.sqrt((mid ** 2).mean())), .0707, places=2)
 
+    def test_a_line_is_as_loud_as_its_speaker_usually_is(self):
+        """Not as its sample is. Live-caught 2026-12-29: one of two people in a bed was 6 dB under the
+        other, for a sample that was murmured; over the film they are 3 dB apart."""
+        film = np.fromfile(self.spec["film"], "<i2")
+        for i in (10, 14):                                     # her lines nearest to it
+            film[int(5.0 * i * FILM):int(5.0 * i + 4.5) * FILM] //= 4
+        film.tofile(self.spec["film"])
+        got = self.run_it()["lines"][0]
+        self.assertIn(got["info"]["sample"][0] // 5.0, (10.0, 14.0))
+        x = np.fromfile(self.spec["sound"], "<f4")[got["offset"]:][:got["hi"] - got["lo"]]
+        mid = x[len(x) // 4:len(x) * 3 // 4]
+        self.assertAlmostEqual(float(np.sqrt((mid ** 2).mean())), .0707, places=2)
+
     def test_a_take_that_fills_its_time_is_not_a_hair_too_long(self):
         """The model makes sound in steps of 256 samples, to the nearest: a line asked for in all
         the time it has came back up to 5 ms over it, and was refused (2026-12-29)."""
