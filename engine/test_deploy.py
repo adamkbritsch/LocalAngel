@@ -182,6 +182,29 @@ class DeployTests(unittest.TestCase):
 
     # ---- what stops it ----
 
+    def test_every_file_of_a_model_is_there_for_the_suites_on_both_machines(self):
+        """Found 2026-12-28, before a deploy met it: only *.safetensors were linked into the copy
+        and only the models known by name on the backend. The voice model also has a .bin, an
+        .onnx and a word list, and its test opened a folder with a third of a model in it."""
+        write(os.path.join(self.tree, "worker", "voice", ".gitignore"),
+              "*\n!.gitignore\n!MODEL.json\n")
+        write(os.path.join(self.tree, "worker", "voice", "MODEL.json"), "{}")
+        write(os.path.join(self.tree, "worker", "lib", "test_voice.py"),
+              "import os, unittest\n"
+              "D = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'voice')\n"
+              "class T(unittest.TestCase):\n    def test_it(self):\n"
+              "        self.assertEqual(sorted(n for n in os.listdir(D) if n[0] != '.'),\n"
+              "                         ['MODEL.json', 'speaker.onnx', 'vocab.txt'])\n")
+        self.commit("a voice")
+        self.git("push", "-q", "origin", "vidangel-plan")
+        for root in (self.tree, self.live):
+            for name in ("MODEL.json", "speaker.onnx", "vocab.txt"):
+                write(os.path.join(root, "worker", "voice", name), "{}")
+        self.assertEqual(self.deploy(), 0, self.said)
+        for root in (self.tree, self.live):
+            self.assertEqual(read(os.path.join(root, "worker", "voice", "vocab.txt")), "{}",
+                             "the copy goes, never what its links lead to")
+
     def test_a_suite_that_fails_here_sends_nothing(self):
         self.film("new", extra="    def test_broken(self):\n        self.fail('BROKEN HERE')\n")
         self.commit("broken")

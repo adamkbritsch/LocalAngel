@@ -82,9 +82,14 @@ if [ -z "${EXPURGATE_COPY_OF:-}" ]; then
   link "$ROOT/engine-site" "$COPY/discretion/engine-site"
   link "$ROOT/worker/.venv" "$COPY/discretion/worker/.venv"
   link "$ROOT/worker/models" "$COPY/discretion/worker/models"
-  for w in "$ROOT"/worker/*/*.safetensors; do
-    d="$COPY/discretion/worker/$(basename "$(dirname "$w")")"
-    if [ -d "$d" ]; then link "$w" "$d/$(basename "$w")"; fi
+  # Every file of a pinned model, whatever it is called: a voice is also a .bin, an .onnx and a
+  # list of words (2026-12-28; only *.safetensors were linked, and its test found a third of it).
+  for pin in "$COPY"/discretion/worker/*/MODEL.json; do
+    [ -e "$pin" ] || continue
+    d="$(dirname "$pin")"
+    for w in "$ROOT/worker/$(basename "$d")"/*; do
+      if [ -f "$w" ] && [ ! -e "$d/$(basename "$w")" ]; then link "$w" "$d/$(basename "$w")"; fi
+    done
   done
   echo "== $COMMIT, as pushed${LEFT:+   (not in it: $LEFT)}"
   # A new home hides python's per-user packages (numpy): it is told where they are.
@@ -119,7 +124,7 @@ trap '"${SSH[@]}" "rm -rf $NEXT" || true' EXIT
 echo "== backend is $STATE; sending $COMMIT beside what it runs"
 "${SSH[@]}" "set -e; rm -rf $NEXT; mkdir -p $NEXT/discretion/worker
   ln -s \"\$HOME/discretion/worker/.venv\" $NEXT/discretion/worker/.venv
-  for d in describer separator models; do [ -e discretion/worker/\$d ] && ln -s \"\$HOME/discretion/worker/\$d\" $NEXT/discretion/worker/\$d; done
+  for d in discretion/worker/*/; do d=\$(basename \"\$d\"); [ \"\$d\" = lib ] || ln -s \"\$HOME/discretion/worker/\$d\" $NEXT/discretion/worker/\$d; done
   for d in .expurgate .linuxbrew .local expurgate-scratch; do [ -e \"\$HOME/\$d\" ] && ln -s \"\$HOME/\$d\" $NEXT/\$d; done
   true"
 # By content (-c): every file of the copy carries its commit's time, and a change of the same length
@@ -198,9 +203,9 @@ echo "deployed: $COMMIT on $HOST (engine is $STATE)"
 
 # The describing model is fetched once per machine and never sent (8.9 GB). When the pin in this
 # checkout is not the one the backend holds, its summaries come from another model than the repo
-# names, and only this line would say so. The same for the model the fill separates voices with
-# (worker/separator, 84 MB): without it there a muted word is plain silence and Setup says so.
-for m in describer separator; do
+# names, and only this line would say so. The same for every other pinned model (the fill's
+# separator, the voice): what needs it does without, and Setup says so.
+for m in $(cd "$ROOT/worker" && for p in */MODEL.json; do dirname "$p"; done); do
   HERE_PIN="$(shasum -a 256 "$ROOT/worker/$m/MODEL.json" 2>/dev/null | cut -d' ' -f1 || true)"
   THERE_PIN="$("${SSH[@]}" "sha256sum discretion/worker/$m/MODEL.json 2>/dev/null | cut -d' ' -f1" || true)"
   if [ -n "$HERE_PIN" ] && [ "$HERE_PIN" != "$THERE_PIN" ]; then
