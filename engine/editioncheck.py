@@ -193,8 +193,8 @@ def check(source, edition, spans, word_spans, full_spans, rate, total, quick=Fal
     `fills` is the film's fill record when its muted words were filled (soundfill; `--fill`).
     A filled word is not silent, so it is not listened to for silence: it is held to the
     mute gate's own question of it (`proof`, muteqc.fill_proof), all of them, quick or not.
-    So is a scene that was given its own background back; what of a scene was not is still
-    listened to for silence (soundfill.left_silent)."""
+    So is a scene that was given its own background back, and a generated voice in either; what
+    of a mute has none of these is still listened to for silence (soundfill.left_silent)."""
     read = read or (lambda path, n: _read(path, n, rate, ffmpeg))
     listen = listen or (lambda path, a, b: _listen(path, a, b, ffmpeg))
     carrying, fill_error = filled_spans(fills, word_spans)
@@ -222,9 +222,9 @@ def check(source, edition, spans, word_spans, full_spans, rate, total, quick=Fal
     for line in rep["wrong"][:25]:
         say("   " + line)
 
-    mutes = [("word", a, b) for i, (a, b) in enumerate(word_spans or []) if i not in carrying] + \
-            [("scene", a, b) for a, b in (soundfill.left_silent(fills, full_spans)
-                                          if fills and not fill_error else full_spans) or []]
+    left = (lambda s: soundfill.left_silent(fills, s)) if fills and not fill_error else (lambda s: s or [])
+    mutes = [("word", a, b) for a, b in left([s for i, s in enumerate(word_spans or []) if i not in carrying])] + \
+            [("scene", a, b) for a, b in left(full_spans)]
     if quick:
         mutes = mutes[::4]
     worst = None
@@ -244,7 +244,7 @@ def check(source, edition, spans, word_spans, full_spans, rate, total, quick=Fal
     rep["filled"], held = len(carrying), ""
     louder = len(rep["loud"])
     scenes = soundfill.scene_summary(fills, soundfill.SEX + soundfill.VIOLENT)["kept"] if fills else 0
-    if carrying or scenes:
+    if carrying or (not fill_error and soundfill.anything(fills)):
         if proof is None:
             import muteqc
             proof = lambda path, rec: muteqc.fill_proof(path, rec, ffmpeg=ffmpeg)  # noqa: E731

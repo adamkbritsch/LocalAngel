@@ -192,6 +192,19 @@ class CheckTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("could not be read back", rep["loud"][0])
 
+    def test_a_voice_in_a_mute_is_held_to_what_was_made_and_the_rest_is_silent(self):
+        """Since 2026-12-28 a clean word can be said in a mute, with nothing else under it."""
+        fills = {"rate": 48000, "scenes": [], "gaps": [{"span": [1.0, 2.0], "filled": False}],
+                 "beds": [{"scene": None, "voice": "v0", "at": [48000, 72000], "filled": True}]}
+        asked, heard, quiet = [], [], self._listen()
+        ok, rep = editioncheck.check(
+            "/source.mkv", "/edition.mkv", [], [(1.0, 2.0)], [], RATE, 120, read=self._read(black=(0, 0)),
+            listen=lambda p, a, b: (heard.append((a, b)), quiet(p, a, b))[1], say=lambda s: None,
+            fills=fills, proof=lambda p, r: (asked.append(p), ({}, None))[1])
+        self.assertTrue(ok, rep)
+        self.assertEqual((len(asked), len(heard)), (1, 1))
+        self.assertGreaterEqual(heard[0][0], 1.5)
+
     def test_a_fill_record_for_another_edition_is_refused(self):
         fills = {"gaps": [{"span": [9.0, 9.4], "filled": True}]}
         ok, rep = editioncheck.check("/source.mkv", "/edition.mkv", [], [(1.0, 1.4)], [], RATE, 120,

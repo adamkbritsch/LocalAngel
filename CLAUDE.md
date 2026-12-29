@@ -908,11 +908,17 @@ sounds selected, everything else thrown out and regenerated.
 User, 2026-12-28: "everywhere subtitles appear without voices should now just be generated
 voices for those characters". `voices.py` makes them; `pass2.sound_track(voices=)` mixes them.
 
-- A line is added to the centre speaker over whatever is there, silence or the scene's new
-  sound, and the gate holds the edition to the sum. It is said only where the film's own sound
-  is off, or where the film's own line was taken out for it (`"replaces"`, a shouted line in a
-  very violent scene said again calmly). Such a line and the film's own are never both heard
-  and never half of each (`unfill`).
+- **Every mute is covered** (user, the same day: "I want every mute covered with an audio thing"):
+  a clean word in the character's voice with the film's background under it (`"kind": "word"`,
+  inside the word's own mute, the picture showing or not), else the line said again, else the
+  background alone. `soundfill.mute_summary` counts them (voice, background, silent) in
+  `info["mutes"]` and the report names why a silent one is silent. The goal is none.
+- A line is added to the centre speaker over whatever is there, silence, a word's fill or the
+  scene's new sound, and the gate holds the edition to the sum. It is said only where the film's
+  own sound is off, or where the film's own line was taken out for it (`"replaces"`, a shouted
+  line in a very violent scene said again calmly; every line of such a scene that is muted, since
+  its new sound keeps the calm voices). Such a line and the film's own are never both heard and
+  never half of each (`unfill`), and no line is ever added to a sample of the film (`_put`).
 - **A SPOKEN LINE IS NOT PRINTED, so it must be heard whatever else fails**: the fill switched
   off, no model, a worker that died. The track is then made once more with the lines alone
   (`track`), and `info["voices"]` and the report say if one was lost all the same.

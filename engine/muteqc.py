@@ -178,11 +178,13 @@ def check(path, word_spans, full_spans, muted_channels, ffmpeg=FFMPEG, abort=Non
     asked to be: it is held to its fill (soundfill.listen), which is the stricter question,
     the film's own sound from that time under THIS gate's limit in what is not the fill.
     Every other span is heard as silence exactly as before, and so is every scene, but for
-    what of it was given a background of its own (the record's `beds`, 2026-12-28), which is
-    held to THAT sound the same way. Without the record a filled track is refused like any
+    what of it was given a sound of its own (the record's `beds`, 2026-12-28: a scene's new
+    background, a generated voice in a scene or in a word's mute), which is held to THAT sound
+    the same way. Without the record a filled track is refused like any
     track with sound in a mute."""
     carrying = soundfill.filled(fills) if fills else {}
-    word_w, word_short = windows([s for i, s in enumerate(word_spans or []) if i not in carrying])
+    word_w, word_short = windows(soundfill.left_silent(
+        fills, [s for i, s in enumerate(word_spans or []) if i not in carrying]))
     made = soundfill.anything(fills) if fills else False
     full_w, full_short = windows(soundfill.left_silent(fills, full_spans) if fills else full_spans)
     report = {"ok": True, "error": None, "limit_db": SILENT_DB,

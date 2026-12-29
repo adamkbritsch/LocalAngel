@@ -1744,6 +1744,44 @@ def spoken_for(sm, track_list, rate, scan_dir):
         return [], {"why": "the film's captions could not be read: %s" % e, "shown": 0}
 
 
+def voicing(sm):
+    """What the lines behind this film's silent black screens are said by: voices.identity() (the
+    model and the revision) where it has a scene with its sound off and the model is on this
+    machine, else None: they are printed. One of the things an edition depends on
+    (render_digest)."""
+    return voices.identity() if silent_frames(sm) and voices.model_ready()[0] else None
+
+
+def voices_for(sm, heard, heard_info, track_list, rate, source, aidx, astreams, scan_dir, out_dir,
+               abort=None):
+    """(rec, info): voices.ensure for the lines `heard` (spoken_for's, worded for the level).
+    `rec` is what is said and where, for the sound step, or None: then every line stays a caption
+    and info["why"] says why. Never raises."""
+    none = {"of": len(heard or []), "spoken": 0, "left": {}, "voices": 0, "why": ""}
+    if not heard:
+        return None, none
+    if aidx is None or aidx >= len(astreams or []):
+        return None, dict(none, why="the film has no sound to learn a voice from")
+    try:
+        cues, words, _why = spoken.load(scan_dir)
+        progress.note(SAYING)
+        return voices.ensure(
+            heard, spoken.where_silent(track_list, silent_frames(sm)), rate, source, aidx,
+            astreams[aidx], mute_spans(word_mutes(sm), rate), cues, words, heard_info.get("track"), out_dir,
+            avoid=mute_spans(approved_visual(sm), rate), level=sm.get("tier"), abort=abort,
+            on_progress=lambda n, total: progress.note("%s (%d of %d)" % (SAYING, n, total)))
+    except Exception as e:  # noqa: BLE001 - a voice must never be what fails a render
+        return None, dict(none, why="the voices could not be made: %s" % e)
+
+
+def voiced_frames(rec, rate):
+    """PURE. [(lo, hi)] frames in which a made voice says a line (captions.lines_for's
+    `voiced`)."""
+    fps = captions._fps(rate)
+    return [(int(l["lo"] * fps / voices.RATE), int(math.ceil(l["hi"] * fps / voices.RATE)))
+            for l in soundfill.spoken_lines(rec)]
+
+
 def read_not_heard(sm, heard):
     """f(lo, hi) -> how many characters of the film's own captions begin in those frames of a
     scene whose SOUND IS OFF. There they are read and not heard, so the sentence above them
@@ -1806,7 +1844,7 @@ def sound_track(source, aidx, astream, spans, full, rate, out_dir, audio_path, f
     `voices` is voices.ensure's record: the lines a character says where the film's sound is
     off. They are put in with the fill switched off too, and `info["voices"]` says how many
     are heard: a line that was to be spoken is not printed."""
-    info = {"off": True}
+    info = {"off": True, "mutes": soundfill.all_silent(spans, full, soundfill.SWITCHED_OFF)}
     lines = soundfill.spoken_lines(voices)
     if (fill and (spans or scenes)) or lines:
         doing = REMAKING if scenes or lines else FILLING
@@ -1820,6 +1858,7 @@ def sound_track(source, aidx, astream, spans, full, rate, out_dir, audio_path, f
             if fill:
                 info = {"filled": n, "of": of, "left": left,
                         "by": fills.get("identity"), "device": fills.get("device")}
+            info["mutes"] = soundfill.mute_summary(fills)
             if lines:
                 info["voices"] = soundfill.voice_summary(fills)
             if fill and scenes:
@@ -1828,7 +1867,7 @@ def sound_track(source, aidx, astream, spans, full, rate, out_dir, audio_path, f
             return None, fills, info
         if why == cancel.REASON or cancel.stopped(abort):
             return {"error": cancel.REASON, "cancelled": True}, None, info
-        info = {"fallback": why} if fill else info
+        info = dict({"fallback": why} if fill else info, mutes=soundfill.all_silent(spans, full, why))
         if lines:
             info["voices"] = {"spoken": 0, "of": len(lines), "left": {why: len(lines)}}
         progress.note(SOUNDING)
@@ -1843,13 +1882,17 @@ def sound_track(source, aidx, astream, spans, full, rate, out_dir, audio_path, f
 
 def fill_line(info):
     """PURE. What the report says of a film's muted words, its scenes and its generated lines."""
-    got = info.get("voices") or {}
-    if not got.get("of"):
-        return _fill_line(info)
-    left = ", ".join("%d %s" % (n, why) for why, n in sorted((got.get("left") or {}).items()))
-    return "%s; %d of %d generated line(s) heard%s" % (
-        _fill_line(info), got["spoken"], got["of"],
-        " (%s): what is missing is neither heard nor printed" % left if left else "")
+    line, got, mutes = _fill_line(info), info.get("voices") or {}, info.get("mutes")
+    reasons = lambda whys: ", ".join("%d %s" % (n, why) for why, n in sorted((whys or {}).items()))
+    if mutes:
+        line += "; mutes: %d with a voice, %d with background only, %d silent%s" % (
+            mutes["voice"], mutes["background"], mutes["silent"],
+            " (%s)" % reasons(mutes["why"]) if mutes.get("why") else "")
+    if got.get("of"):
+        line += "; %d of %d generated line(s) heard%s" % (
+            got["spoken"], got["of"], " (%s): what is missing is neither heard nor printed"
+            % reasons(got["left"]) if got.get("left") else "")
+    return line
 
 
 def _fill_line(info):

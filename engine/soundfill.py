@@ -131,6 +131,9 @@ WORK_FILES = ("taken.f32", "fills.f32", FILE_NAME, "spec.json", "said.json", "he
               "scenes.f32")
 UNPROVEN = "its fill could not be proven once encoded"
 UNDER_SCENE = "under a muted scene"
+SWITCHED_OFF = "the fill is switched off"
+STAYS_SILENT = "a scene of a kind that stays silent"
+SILENT_S = 0.25                # this much silence in a mute and it is not covered
 # Film either side of a scene, for the model to go by: the worker's own number
 # (scenebed.CONTEXT_S; test_scenesound holds the two together).
 SCENE_CONTEXT_S = 3.0
@@ -454,6 +457,7 @@ def record(spans, gaps, result, layout, names, fills_path, taken_path, ranges, i
                      "filled": bool(g.get("filled")), "why": why})
     return {"rev": FILL_REV, "identity": ident, "rate": RATE, "layout": layout,
             "channels": list(names), "fills": fills_path, "taken": taken_path,
+            "muted": [[int(m[0]), int(m[1])] for m in muted or []],
             "taken_ranges": [list(r) for r in ranges], "gaps": rows,
             "film": film, "film_ranges": [list(r) for r in film_ranges or []],
             "scenes": [dict(s) for s in (result or {}).get("scenes") or []],
@@ -515,6 +519,36 @@ def voice_summary(rec):
     return {"spoken": spoken, "of": len(lines), "left": left}
 
 
+def mute_summary(rec):
+    """PURE. {"voice", "background", "silent", "why"}: every mute of the film, a word's or a
+    scene's, by what covers it (user, 2026-12-28: "I want every mute covered with an audio
+    thing"). A mute with a voice in it counts as that; one with SILENT_S of nothing is silent,
+    and `why` counts the reasons."""
+    out, why, made = {"voice": 0, "background": 0, "silent": 0}, {}, _made(rec)
+    rate = float((rec or {}).get("rate") or RATE)
+    said = [(l["lo"], l["hi"]) for l in (rec or {}).get("lines") or [] if not l.get("why")]
+    rows = [(g["lo"], g["hi"], g.get("why")) for g in (rec or {}).get("gaps") or []]
+    rows = [r for r in rows if r[2] != UNDER_SCENE]
+    scenes = [(s["lo"], s["hi"], s.get("why")) for s in (rec or {}).get("scenes") or [] if not s.get("on")]
+    for lo, hi, reason in rows + scenes + [
+            (a, b, STAYS_SILENT) for a, b in (rec or {}).get("muted") or []
+            if not any(a < q and p < b for p, q, _w in scenes)]:
+        if any(a < hi and lo < b for a, b in said):
+            out["voice"] += 1
+        elif sum(b - a for a, b in _without((lo, hi), made)) < min(SILENT_S * rate, 0.5 * (hi - lo)):
+            out["background"] += 1
+        else:
+            out["silent"] += 1
+            why[reason or UNPROVEN] = why.get(reason or UNPROVEN, 0) + 1
+    return dict(out, why=why)
+
+
+def all_silent(spans, full, why):
+    """PURE. mute_summary's answer for a track with plain mutes."""
+    n = len(spans or []) + len(full or [])
+    return {"voice": 0, "background": 0, "silent": n, "why": {why: n} if n else {}}
+
+
 def filled(rec):
     """PURE. {index of a word span: its row} for the spans that carry a fill."""
     return dict((i, g) for i, g in enumerate((rec or {}).get("gaps") or []) if g.get("filled"))
@@ -566,7 +600,7 @@ def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progr
     lines = spoken_lines(voices)
     if not asked and not lines and not any(hi > lo for lo, hi in gaps):
         return None, "no muted word to fill"
-    ok, unasked = model_ready(model_dir) if ask is True else (False, ask or "the fill is switched off")
+    ok, unasked = model_ready(model_dir) if ask is True else (False, ask or SWITCHED_OFF)
     if not ok and not lines:
         return None, unasked
     work = os.path.join(out_dir, DIR_NAME)
@@ -605,7 +639,7 @@ def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progr
     if not size or size % (4 * len(names)):
         return None, "the decoded sound is not whole frames (%d bytes)" % size
     end = size // (4 * len(names))
-    todo = [(lo, min(hi, end), kind, on, said_again(lines, lo, min(hi, end)) if kind in VIOLENT else [])
+    todo = [(lo, min(hi, end), kind, on, said_again(lines, lo, min(hi, end), not on) if kind in VIOLENT else [])
             for lo, hi, kind, on in todo if lo < end]
     if ok:
         result, why = _ask(pcm, names, gaps, muted, fills, work, model_dir, seed, todo, film,
@@ -627,7 +661,7 @@ def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progr
             sum(b - a for a, b in lost) / float(RATE))
     if lines:
         try:
-            say(pcm, rec, voices, sample_spans(full))
+            say(pcm, rec, voices, sample_spans(full) + gaps)
         except (OSError, KeyError, TypeError, ValueError) as e:
             return None, "the voices could not be put into the sound: %s" % e
     if not anything(rec):
@@ -672,6 +706,7 @@ def _ask(pcm, names, gaps, muted, fills, work, model_dir, seed, todo, film, film
 
 UNHEARD = "the film's own sound is on there"
 NOT_WHOLE = "its sound is not all there"
+CUT_FADE = 144                 # samples (3 ms) a line fades over where a mute cuts it short
 AFTER_END = "the film's sound has ended there"
 
 
@@ -680,12 +715,13 @@ def spoken_lines(voices):
     return [l for l in (voices or {}).get("lines") or [] if l.get("ok") and l["hi"] > l["lo"]]
 
 
-def said_again(lines, lo, hi):
+def said_again(lines, lo, hi, muted=False):
     """PURE. [[a, b]]: what of the scene [lo, hi) the film's own lines are taken out of, because a
     generated one says them again ("replaces": where the film says it, in samples): from the
-    first of the two to the last."""
+    first of the two to the last. In a scene that is `muted` that is every line: its new sound
+    has the film's calm voices in it, and the words would be heard twice."""
     return [[max(lo, _over(l)[0]), min(hi, _over(l)[1])]
-            for l in lines if l.get("replaces") and l["lo"] < hi and lo < l["hi"]]
+            for l in lines if (muted or l.get("replaces")) and l["lo"] < hi and lo < l["hi"]]
 
 
 def _over(line):
@@ -704,12 +740,12 @@ def speaking(names):
     return dict((i, 0.7071) for i in pair) if len(pair) == 2 else {0: 1.0}
 
 
-def say(pcm_path, rec, voices, full):
-    """Say every line that has a place: added to what is in the file of samples there, silence
-    or a scene's new sound, and into the record. A line is said only where nothing of the film is
-    heard: inside a muted scene (`full`, in samples), or where the film's own line was taken out
-    for it. Each is in rec["lines"] with why not, if it was not."""
-    room = [(a - SLACK, b + SLACK) for a, b in full]
+def say(pcm_path, rec, voices, muted):
+    """Say every line that has a place: added to what is in the file of samples there, silence,
+    a word's fill or a scene's new sound, and into the record. A line is said only where nothing
+    of the film is heard: inside one mute (`muted`, in samples: a scene's or a word's), or where
+    the film's own line was taken out for it. Each is in rec["lines"] with why not, if it was not."""
+    room = [(a - SLACK, b + SLACK) for a, b in muted]
     made, parts = _made(rec), []
     end = os.path.getsize(pcm_path) // (4 * len(rec["channels"]))
     rec["lines"], rec["voices"] = [], voices.get("sound")
@@ -718,7 +754,7 @@ def say(pcm_path, rec, voices, full):
         whole = l.get("offset") is not None and 0 <= l["offset"] <= size - (l["hi"] - l["lo"])
         clear = any(a <= l["lo"] and l["hi"] <= b for a, b in room) and not l.get("replaces")
         if l.get("replaces"):
-            clear = all(b - a <= SLACK for a, b in _without(_over(l), made))
+            clear = all(b - a <= SLACK for a, b in _without(_over(l), made + room))
         row = {"id": l.get("id"), "lo": int(l["lo"]), "hi": int(l["hi"]), "offset": l.get("offset"),
                "over": list(_over(l)), "why": NOT_WHOLE if not whole else UNHEARD if not clear else
                AFTER_END if l["lo"] >= end else ""}
@@ -731,21 +767,39 @@ def say(pcm_path, rec, voices, full):
 def _put(pcm_path, rec, parts):
     """Add these parts [(line, a, b)] of the lines to the file of samples, keep what is there now
     (fills.f32) for every piece of made sound they fall on, and give what is left of them, where
-    there was silence, a row of its own. A row says what the edition must hold, voice and all."""
+    there was silence, a row of its own. A row says what the edition must hold, voice and all.
+    NEVER ONTO THE FILM: a mute begins and ends within a few milliseconds of its plan, and a
+    part that reaches past it (SLACK at most) is cut there."""
     import deps  # noqa: F401
     import numpy as np
     if not parts:
         return
     width = len(rec["channels"])
     frames = np.memmap(pcm_path, dtype="<f4", mode="r+").reshape(-1, width)
-    for l, a, b in parts:
-        y = _read(rec["voices"], 1, l["offset"] + a - l["lo"], b - a)[:, 0]
+    made, asked, parts = _made(rec), parts, []
+    for l, a, b in asked:
+        b = min(b, len(frames))
+        free = ~np.asarray(frames[a:b]).any(axis=1)
+        for p, q in made:
+            free[max(0, p - a):max(0, q - a)] = True
+        on = np.flatnonzero(free)
+        i, j = (int(on[0]), int(on[-1]) + 1) if len(on) else (0, 0)
+        if j - i < len(free) - 2 * SLACK or not free[i:j].all():
+            l["why"] = UNHEARD
+            continue
+        y = np.array(_read(rec["voices"], 1, l["offset"] + a - l["lo"], b - a)[i:j, 0], dtype=np.float64)
         if not np.isfinite(y).all():
             l["why"] = NOT_WHOLE
             continue
-        b = min(b, len(frames))
+        k = min(CUT_FADE, len(y) // 2)
+        if i and k:
+            y[:k] *= np.arange(k) / float(k)
+        if j < len(free) and k:
+            y[-k:] *= np.arange(k, 0, -1) / float(k)
+        a, b = a + i, a + j
         for col, gain in speaking(rec["channels"]).items():
-            frames[a:b, col] = np.clip(frames[a:b, col] + gain * y[:b - a], -1.0, 1.0)
+            frames[a:b, col] = np.clip(frames[a:b, col] + gain * y, -1.0, 1.0)
+        parts.append((l, a, b))
     with open(rec["fills"], "r+b" if os.path.exists(rec["fills"]) else "w+b") as f:
         for g in _rows(rec):
             if g.get("filled") and any(g["at"][0] < b and a < g["at"][1] for _l, a, b in parts):
@@ -753,7 +807,7 @@ def _put(pcm_path, rec, parts):
                 f.write(frames[g["at"][0]:g["at"][1]].tobytes())
         at = f.seek(0, os.SEEK_END) // (width * 4)
         for l, a, b in parts:
-            for p, q in _without((a, min(b, len(frames))), _made(rec)) if not l["why"] else []:
+            for p, q in _without((a, b), _made(rec)):
                 f.write(frames[p:q].tobytes())
                 rec["beds"].append({"scene": None, "voice": l["id"], "lo": p, "hi": q, "at": [p, q],
                                     "offset": at, "filled": True, "why": ""})

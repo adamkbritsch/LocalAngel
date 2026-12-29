@@ -1575,7 +1575,9 @@ class SoundTrackTests(unittest.TestCase):
 
     def test_switched_off_the_plain_mutes_are_made_and_no_fill_is_tried(self):
         err, fills, info = self.make(fill=None)
-        self.assertEqual((err, fills, info), (None, None, {"off": True}))
+        self.assertEqual((err, fills), (None, None))
+        self.assertEqual(info, {"off": True, "mutes": {"voice": 0, "background": 0, "silent": 3,
+                                                       "why": {"the fill is switched off": 3}}})
         self.assertEqual(self.asked, [])
         self.assertEqual(len(self.ran), 1)
         self.assertIn("eac3", self.ran[0])
@@ -1588,14 +1590,16 @@ class SoundTrackTests(unittest.TestCase):
         self.assertEqual((err, fills, self.asked, len(self.ran)), (None, None, [], 1))
 
     def test_a_filled_track_is_the_track_and_the_plain_one_is_not_made(self):
-        rec = {"gaps": [{"filled": True, "why": ""}, {"filled": False, "why": "under a muted scene"}],
+        rec = {"gaps": [{"lo": 0, "hi": 48000, "at": [0, 48000], "filled": True, "why": ""},
+                        {"lo": 9, "hi": 99, "filled": False, "why": "under a muted scene"}],
                "identity": "HTDemucs@abc/r1", "device": "cuda"}
         self.answer = (rec, "")
         err, fills, info = self.make()
         self.assertIsNone(err)
         self.assertIs(fills, rec)
         self.assertEqual(self.ran, [])
-        self.assertEqual(info, {"filled": 1, "of": 2, "left": {"under a muted scene": 1},
+        self.assertEqual(info, {"mutes": {"voice": 0, "background": 1, "silent": 0, "why": {}},
+                                "filled": 1, "of": 2, "left": {"under a muted scene": 1},
                                 "by": "HTDemucs@abc/r1", "device": "cuda"})
         a, k = self.asked[0]
         self.assertEqual(a[:7], ("/in/film.mkv", 1, self.STREAM, self.SPANS, self.FULL, "/w",
@@ -1606,7 +1610,9 @@ class SoundTrackTests(unittest.TestCase):
     def test_a_fill_that_cannot_be_made_is_the_plain_mutes_and_a_reason(self):
         err, fills, info = self.make()
         self.assertEqual((err, fills), (None, None))
-        self.assertEqual(info, {"fallback": "the track is 44100 Hz, and a fill is made at 48000"})
+        why = "the track is 44100 Hz, and a fill is made at 48000"
+        self.assertEqual(info, {"fallback": why, "mutes": {"voice": 0, "background": 0, "silent": 3,
+                                                           "why": {why: 3}}})
         self.assertEqual(len(self.ran), 1)
 
     def test_a_cancel_during_the_fill_is_a_cancel(self):
