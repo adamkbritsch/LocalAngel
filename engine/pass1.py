@@ -46,6 +46,7 @@ import subtitles
 import texttracks
 import timing
 import tracks
+import unmarked
 import versions
 import vidalign
 import vidangel
@@ -392,6 +393,9 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         return _cancelled()
     t0, _load0 = time.time(), batch.load_average()
     lx, lwhy = lexicon.load(os.path.expanduser("~/.expurgate/lexicon.json"))
+    nobodys, unread = unmarked.load(fp, lx)
+    if nobodys is None:
+        return None, {"error": "%s. Nothing was filtered." % unread}
     # Read every English subtitle the film has, while the source is still local.
     custom = os.path.join(out_dir, "subs", "custom_words.json")
     os.makedirs(os.path.dirname(custom), exist_ok=True)
@@ -452,6 +456,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             return _cancelled()
         _say("words placed: %d of %d listed words%s"
              % (placed["placed"], placed["asked"], " (%s)" % placed["why"] if placed["why"] else ""))
+        words = unmarked.put(words, nobodys, lx)        # after the placing: theirs are measured already
         xref = subtitles.cross_reference(words, cues, lx, lexicon, lang_tier)
         if xref["read_only"]:
             subtitles.refine(xref["read_only"], wav, os.path.join(out_dir, "subs", "refine"), lx,
@@ -490,8 +495,14 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         if stand_in:
             subtitles.save_json(os.path.join(out_dir, "words.json"), stand_in)
             sm["needs_transcript_review"] = True
+    if language["words"] is None and nobodys:
+        new_moments += moments_mod.language_moments(
+            subtitles.flagged_with_sources(unmarked.put([], nobodys, lx), None, lx, lang_tier), rate, [])
+    if nobodys:
+        _say("words nobody marked, kept for this film: %d" % len(nobodys))
     st = (language["xref"] or {}).get("stats") or {}
-    report["stages"]["subtitles"] = {"load_start": _load0, "load_end": batch.load_average(),
+    report["stages"]["subtitles"] = {"unmarked": len(nobodys),
+                                     "load_start": _load0, "load_end": batch.load_average(),
                                      "seconds": round(time.time() - t0, 1), "cues": len(cues),
                                      "tracks": sub_report.get("tracks"), "lexicon": lwhy,
                                      "repair": language["repair"], "placed": placed, "xref": st}

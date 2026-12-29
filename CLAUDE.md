@@ -1684,6 +1684,13 @@ word in the third stopped the film). Only the changed places are heard again. Wh
   "I said" by the first pass and muted half a second early, by its subtitle. Harmless mutes it adds: 1 on
   Drive at G (1 s; it was 6 before loops were listened to again) and 3 on Pulp Fiction at PG (2 s).
 
+**A word nobody marked is kept a film** (`engine/unmarked.py`, 2026-12-29): no list has it, no subtitle, and not
+every hearing. `~/.expurgate/unmarked/<fingerprint>.json` holds the word, its two edges and who heard it; every
+Start puts it into the transcript as a word measured in the sound, so level, clean word and last listen treat
+it like any other. A place somebody hears in a finished edition goes in there too (`python3 unmarked.py`). One
+word an entry, and a listed one. A file that cannot be read stops the film: as an empty one it would leave the
+word in. Never in the repository.
+
 **Whisper writes some swear words with stars** ("Oh, f***.", MEASURED 2026-12-29 on short stretches
 of Drive), and nothing after it knows that word. `lexicon.unstarred` reads it as the word it stands
 for, in `asr.words_from_tokens`, so everything downstream gets "fuck".
