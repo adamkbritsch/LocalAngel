@@ -803,8 +803,20 @@ class EveryStepGivesWayTests(unittest.TestCase):
         self.assertEqual(self.during(lambda: render.source_frame_count(self.src)), 50)
         self.during(lambda: render.unjoinable(self.src))
 
+    def begun(self, log):
+        """The first helper is at work: its "x" is IN the file. The file alone is there a moment earlier, and a helper
+        ended in that gap leaves none, so the second took itself for the first (seen on a busy Mac, 2026-12-29)."""
+        return lambda: os.path.exists(log) and os.path.getsize(log) > 0
+
     def ended_once(self, work, ready):
-        """`work` is running when a session starts, and every child it has is too much."""
+        """`work` is running when a session starts, and every child it has is too much. What is started anew has to stand
+        still until the session is over. The helpers written here wait for the file `go` before they answer: one that is
+        through before it can be stopped does no harm in the engine, and here it looked like one nobody stopped."""
+
+        def standing():
+            new = [p for p in list(procs._LIVE) if p not in kids]
+            return bool(new) and all(subprocess.run(["ps", "-o", "state=", "-p", str(p.pid)], stdout=subprocess.PIPE)
+                                     .stdout.strip().startswith(b"T") for p in new)
         got, keep = [], procs.KEEP_MIB
         t = threading.Thread(target=lambda: got.append(work()))
         procs.KEEP_MIB = 0
@@ -816,9 +828,12 @@ class EveryStepGivesWayTests(unittest.TestCase):
             kids = list(procs._LIVE)
             procs.freeze()
             self.assertTrue(kids and all(procs.gave_way(k) for k in kids), kids)
-            t.join(0.5)
-            self.assertTrue(t.is_alive(), "it gave up, or went on through the session")
+            until = time.monotonic() + 10
+            while t.is_alive() and not standing() and time.monotonic() < until:
+                time.sleep(0.02)
+            self.assertTrue(t.is_alive() and standing(), "it gave up, or went on through the session")
         finally:
+            open(os.path.join(self.d, "go"), "w").close()
             procs.KEEP_MIB = keep
             procs.unfreeze()
             t.join(30)
@@ -832,15 +847,18 @@ class EveryStepGivesWayTests(unittest.TestCase):
             subprocess.run(render.build_es_command(render.FFMPEG, self.src), stdout=f, check=True)
         for name, ask, want in (("count", lambda: render.source_frame_count(self.src), 50),
                                 ("look", lambda: len(render._kinds_of(["x"], 1 << 30, None)), 50)):
-            log = os.path.join(self.d, name)
+            log, go = os.path.join(self.d, name), os.path.join(self.d, "go")
+            if os.path.exists(go):
+                os.unlink(go)
             code = ("import os, sys, time\nopen(%r, 'a').write('x')\nw = open(%r, 'rb').read()\n"
                     "first = os.path.getsize(%r) == 1\nsys.stdout.buffer.write(w[:len(w) // 2] if first else w)\n"
-                    "sys.stdout.buffer.flush()\nif first: time.sleep(30)" % (log, raw, log))
+                    "sys.stdout.buffer.flush()\nif first: time.sleep(30)\n"
+                    "while not os.path.exists(%r): time.sleep(0.02)" % (log, raw, log, go))
             argv, real = [sys.executable, "-c", code], subprocess.Popen
             with mock.patch.object(render, "build_es_command", lambda *a: argv), \
                     mock.patch.object(render.subprocess, "Popen",
                                       lambda cmd, **kw: real(argv if cmd == ["x"] else cmd, **kw)):
-                self.assertEqual(self.ended_once(ask, lambda: os.path.exists(log)), want, name)
+                self.assertEqual(self.ended_once(ask, self.begun(log)), want, name)
             self.assertEqual(os.path.getsize(log), 2, name)
 
     def test_a_stretch_whose_encoder_was_ended_is_encoded_again(self):
@@ -864,15 +882,18 @@ class EveryStepGivesWayTests(unittest.TestCase):
                     "run_embed": "build_embed_command", "run_caption": "build_caption_command",
                     "run_faces": "build_faces_command", "run_audio": "build_audio_command"}
         for name in sorted(marks):
-            log = os.path.join(self.d, name)
+            log, go = os.path.join(self.d, name), os.path.join(self.d, "go")
+            if os.path.exists(go):
+                os.unlink(go)
             code = ("import os, time\nopen(%r, 'a').write('x')\n"
-                    "if os.path.getsize(%r) == 1: time.sleep(30)\nprint(%r)"
-                    % (log, log, "%s out" % marks[name] if marks[name] else ""))
+                    "if os.path.getsize(%r) == 1: time.sleep(30)\n"
+                    "while not os.path.exists(%r): time.sleep(0.02)\nprint(%r)"
+                    % (log, log, go, "%s out" % marks[name] if marks[name] else ""))
             was = getattr(worker, builders[name])
             setattr(worker, builders[name], lambda *a, **k: [sys.executable, "-c", code])
             try:
                 ok, why = self.ended_once(lambda: getattr(worker, name)(*args[name]),
-                                          lambda: os.path.exists(log))
+                                          self.begun(log))
             finally:
                 setattr(worker, builders[name], was)
             self.assertTrue(ok, "%s: %s" % (name, why))
