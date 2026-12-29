@@ -735,24 +735,38 @@ is).
   `pass2.spoken_for` does, 2026-12-28), so what is printed and what a voice may speak are the
   same rows. Until then Pulp Fiction's sexual lines and the shouts of its assault were
   printed word for word at PG. One function, `lineword.fit`, pure:
-  - A sexual line is reworded (PG-13 may say have sex or make love, PG make love, G kiss), and
-    left out only where it names a body or the act itself and tells the story nothing. **Plot
-    comes second only to censorship** (user, 2026-12-28: what is heard behind a black screen
-    "should still stick to the plot, that's the 2nd most important point, immediately behind
-    censorship"), so "He raped her." is "attacked" at PG and "hurt" at G, never gone. A line
-    that only answers one left out goes too, and the same reworded line twice running is
-    shown once.
-  - Urging in a sexual scene is left out at every level. A "Yes." that answers a question
-    stays, and so does a line that broke off ("It's...").
+  - **Plot comes second only to censorship** (user, 2026-12-28: what is heard behind a black
+    screen "should still stick to the plot, that's the 2nd most important point, immediately
+    behind censorship"). So a line loses the words its level can't have, never the whole of
+    what it says, and in doubt it stays, reworded. A sexual line goes down a ladder (PG-13 may
+    say have sex or make love, PG make love, G kiss); a body's part becomes the person ("He
+    touched me."); "He raped her." is "attacked" at PG and "hurt" at G. A refusal ("Stop.",
+    "No.") always stays. The same reworded sexual line twice running is shown once.
+  - Urging in a sexual scene is the scene's sound in words and is left out at every level, with
+    what only hangs on it ("Me too."). A "Yes." that answers a question stays, and so does a
+    line that broke off ("It's...").
   - In an assault, shouts of four words or fewer are left out at every level and calm lines
-    stay. At G a line about holding somebody down goes too.
+    stay. At G a line about holding somebody down goes too, and below PG-13 one about
+    undressing somebody.
   - A line under a stretch VidAngel takes for what it SAYS (a sound-only tag under Sex) is
     shown only if something in it was reworded. Under violence that kind of tag is a noise,
     and the lines over it are shown.
-  - A muted word's dash is closed only where grammar alone does it ("Shut the — up"). No
-    clean word is chosen for a swear word: which one stands for which is Adam's.
-  - MEASURED on Pulp Fiction's 76 lines: 64 stay at PG-13, 63 at PG and 62 at G, 6 to 8 of them
-    reworded, every change read; what is gone is the assault's shouts and one line said twice. Drive's silent black screens have nobody speaking.
+  - **Which word a dash stands for** comes with the row (`spoken.said`'s `words`, a row's
+    "muted"); `fit` reads it and takes it away, so the word itself goes no further. With it a
+    word that only strengthens the next one goes ("his short-ass life" is "his life"), and
+    grammar closes more gaps ("Who gives a —?" is "Who cares?", "What the —'s going on" is
+    "What's going on").
+  - **AT G A SWEAR WORD IS A SILLY WORD** (user, 2026-12-28: "on g tier have fun with the swear
+    word replacements, they should be silly words"): `engine/sillyword.py`, every form our list
+    mutes at G. The same kind of word, never a double meaning; a slur is not a joke and becomes
+    a plain word. It is put in LAST, after the rules above, so it never stands in for a
+    sexual word and never dresses up an assault's shout. At PG and PG-13 the dash stays where
+    grammar can't close it: which clean word stands for which there is Adam's.
+  - MEASURED on Pulp Fiction's 77 silent lines: 64 stay at PG-13, 63 at PG, 62 at G, 6 to 8 of
+    them reworded, every change read; what is gone is the assault's shouts and one line said
+    twice. Drive's silent black screens have nobody speaking. The rules were also run over
+    EVERY muted line of both films as if its screen were silent, and those read at G and PG:
+    no dash is left at G, 169 of 2,356 lines keep one at PG.
 - **Placement** (`captions.layout`): two lines at most, 4% of the picture's height, between
   82.5% and 96% of it, under the gate's lower samples at 80%. `GateTests` covers the band.
 - **The summary gives way to them.** They are read, not heard, so the sentence in the middle

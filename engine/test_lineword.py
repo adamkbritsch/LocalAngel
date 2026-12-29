@@ -58,8 +58,10 @@ class SexualLines(unittest.TestCase):
                 ("Make love to me.", "Make love to me.", "Make love to me.", "Kiss me."),
                 ("They were having sex.", "They were having sex.", "They were making love.",
                  "They were kissing."),
-                ("Take off your dress.", "Take off your dress.", None, None),
-                ("I'm going to come inside you.", None, None, None),
+                ("Take off your dress.", "Take off your dress.", "Get ready for bed.",
+                 "Get ready for bed."),
+                ("I'm going to come inside you.", "I'm going to make love to you.",
+                 "I'm going to make love to you.", "I'm going to kiss you."),
                 ("Did he go down on you?", "Did he make love to you?", "Did he kiss you?",
                  "Did he kiss you?")):
             for tier, want in zip(TIERS, (literal, plain, soft)):
@@ -84,20 +86,20 @@ class SexualLines(unittest.TestCase):
                  "I'm in the mood."),
                 ("That turns me on.", "That turns me on.", "That makes me happy.",
                  "That makes me happy."),
-                ("She was naked.", "She was naked.", "She was undressed.", None),
+                ("She was naked.", "She was naked.", "She was undressed.", "She was undressed."),
                 ("Do you have a condom?", "Do you have a condom?", "Do you have protection?",
-                 None)):
+                 "Do you have protection?")):
             for tier, want in zip(TIERS, (literal, plain, soft)):
                 self.assertEqual(texts([row(0, said)], SEX, tier), [want] if want else [],
                                  (tier, said))
 
     def test_what_hangs_on_a_line_left_out_goes_with_it(self):
-        rows = [row(0, "I'm going to come inside you."), row(3, "But not yet."),
+        rows = [row(0, "I'm gonna come!"), row(3, "Me too."),
                 row(6, "I have to tell you about the money.")]
         self.assertEqual(texts(rows, SEX, "PG"), ["I have to tell you about the money."])
 
     def test_love_is_not_a_thing_that_hangs_on(self):
-        rows = [row(0, "I'm going to come inside you."), row(3, "I love you.")]
+        rows = [row(0, "I'm gonna come!"), row(3, "I love you.")]
         self.assertEqual(texts(rows, SEX, "G"), ["I love you."])
 
     def test_an_explicit_line_is_worded_whatever_the_scene_is_filed_under(self):
@@ -155,6 +157,238 @@ class UrgingAndShouts(unittest.TestCase):
 
     def test_a_shout_in_a_fight_is_not_an_assaults(self):
         self.assertEqual(texts([row(0, "Get off me!")], FIGHT, "PG"), ["Get off me!"])
+
+
+def told(at, text, *muted, **more):
+    """A row as spoken.lines hands it over: a dash for each muted word, and what it stood for."""
+    return dict(row(at, text, more.get("secs", 2.0)), muted=list(muted))
+
+
+D = "\u2014"
+
+
+class NothingTheStoryNeedsIsDropped(unittest.TestCase):
+    """The user, 2026-12-28: the sound behind a black screen "should still stick to the plot,
+    that's the 2nd most important point, immediately behind censorship". So a line loses the
+    words its level can't have, never the whole of what it says."""
+
+    def test_a_refusal_always_stays(self):
+        for said in ("Stop.", "Please stop.", "Stop it.", "No.", "Not now.", "Stop!",
+                     "Don't.", "Wait."):
+            for tier in TIERS:
+                self.assertEqual(texts([row(0, said)], SEX, tier), [said], (tier, said))
+        self.assertEqual(texts([row(0, "Don't stop.")], SEX, "PG"), [])
+
+    def test_a_body_is_the_person(self):
+        for said, plain in (("He touched my breasts.", "He touched me."),
+                            ("Your nipples are cold.", "You are cold."),
+                            ("I saw her vagina.", "I saw her.")):
+            for tier in ("PG", "G"):
+                self.assertEqual(texts([row(0, said)], FIGHT, tier), [plain], (tier, said))
+
+    def test_an_explicit_word_costs_the_line_that_word_only(self):
+        for said, moments, tier, want in (
+                ("They found semen on the dress.", FIGHT, "PG", "They found traces on the dress."),
+                ("This is about sexual harassment.", FIGHT, "G", "This is about harassment."),
+                ("It was not a sexual thing.", FIGHT, "PG", "It was not a romantic thing."),
+                ("She has breast cancer.", FIGHT, "G", "She has breast cancer."),
+                ("Why are you naked?", SEX, "G", "Why are you undressed?"),
+                ("That is the naked truth.", FIGHT, "G", "That is the naked truth."),
+                ("Do you have a condom?", SEX, "G", "Do you have protection?"),
+                ("We had a threesome in Paris.", SEX, "PG", "We had a date for three in Paris."),
+                ("He came inside me and now I'm pregnant.", SEX, "PG",
+                 "He made love to me and now I'm pregnant."),
+                ("I want you inside me.", SEX, "G", "I want you with me."),
+                ("Take off your dress.", SEX, "PG", "Get ready for bed."),
+                ("Did you come?", SEX, "PG", "Did you like it?"),
+                ("I want him to do me.", SEX, "PG", "I want him to kiss me.")):
+            self.assertEqual([t.replace(" / ", " ") for t in texts([row(0, said)], moments, tier)],
+                             [want], (tier, said))
+
+    def test_plain_talk_is_not_mistaken_for_the_other_kind(self):
+        for said, moments in (
+                ("Spread your legs. Hands on the car.", FIGHT), ("Get your clothes.", SEX),
+                ("He was right behind me.", SEX), ("Don't touch my phone.", SEX),
+                ("Are they coming on Friday?", SEX), ("Come on, you two.", SEX),
+                ("They met on the Sunset Strip.", SEX), ("Then the rain came on us.", FIGHT),
+                ("Chicken breasts are on sale.", FIGHT)):
+            for tier in TIERS:
+                self.assertEqual(texts([row(0, said)], moments, tier), [said], (tier, said))
+
+    def test_undressing_somebody_in_an_assault_is_not_going_to_bed(self):
+        for tier in ("PG", "G"):
+            self.assertEqual(texts([row(0, "Take his pants off.")], ASSAULT, tier), [], tier)
+
+
+class TheWordBehindTheDash(unittest.TestCase):
+    """spoken.lines says which word each dash stood for (`muted`), so a dash that only makes a
+    sentence stronger closes up, and what a line is about is known."""
+
+    def test_a_word_that_only_strengthens_closes_up(self):
+        for said, word, want in (
+                ("the rest of his %s life in pain" % D, "short-ass", "the rest of his life in pain"),
+                ("That's a %s idiot." % D, "fucking", "That's an idiot."),
+                ("Where is my %s watch?" % D, "goddamn", "Where is my watch?")):
+            for tier in ("PG-13", "PG"):
+                self.assertEqual(texts([told(0, said, word)], FIGHT, tier), [want], (tier, said))
+        for said, muted, want in (
+                ("What the %s going on out here?" % D, ["fuck's"], "What's going on out here?"),
+                ("This %s trying to kill me." % D, ["motherfucker's"],
+                 "This %s is trying to kill me." % D),
+                ("That is the %s car." % D, ["bastard's"], "That is the %s's car." % D),
+                ("Hold it right there, %s it." % D, ["goddamn"], "Hold it right there."),
+                ("Who gives a %s?" % D, ["fuck"], "Who cares?"),
+                ("If all I gave a %s about was the watch," % D, ["fuck"],
+                 "If all I cared about was the watch,"),
+                ("Don't %s \"Jimmie\" me." % D, ["fucking"], "Don't \"Jimmie\" me."),
+                ("Giving a %s a massage." % D, ["bitch"], "Giving a %s a massage." % D)):
+            self.assertEqual([t.replace(" / ", " ") for t in texts([told(0, said, *muted)],
+                                                                   FIGHT, "PG")], [want], said)
+        self.assertEqual(texts([told(0, "%s you, too!" % D, "Fuck")], FIGHT, "PG"), [])
+        self.assertEqual(texts([told(0, "Stop %s with me." % D, "fucking")], FIGHT, "PG"),
+                         ["Stop %s with me." % D])
+        self.assertEqual(texts([told(0, "The %s hit the fan." % D, "shit")], FIGHT, "PG"),
+                         ["The %s hit the fan." % D])
+
+    def test_the_word_for_it_is_worded_for_the_level(self):
+        said = told(0, "You had %s with my wife." % D, "sex")
+        self.assertEqual(texts([said], FIGHT, "PG"), ["You made love to my wife."])
+        self.assertEqual(texts([said], FIGHT, "G"), ["You kissed my wife."])
+        # Muted at PG-13 by a switch: the word itself is never printed.
+        self.assertEqual(texts([said], FIGHT, "PG-13"), ["You made love to my wife."])
+        self.assertEqual(texts([told(0, "It's all about %s." % D, "sex")], FIGHT, "PG"),
+                         ["It's all about romance."])
+
+    def test_the_words_never_leave_this_module(self):
+        for tier in TIERS:
+            out, _i = lineword.fit([told(0, "This %s is mine." % D, "shit")], FIGHT, RATE, tier)
+            self.assertNotIn("muted", out[0])
+
+    def test_a_list_that_does_not_fit_the_dashes_is_not_trusted(self):
+        self.assertEqual(texts([told(0, "This %s is mine." % D, "shit", "hell")], FIGHT, "G"),
+                         ["This %s is mine." % D])
+
+
+class SillyAtG(unittest.TestCase):
+    """The user, 2026-12-28: "on g tier have fun with the swear word replacements, they should
+    be silly words"."""
+
+    def test_a_swear_word_is_a_silly_one(self):
+        for said, muted, want in (
+                ("This %s is between me, you," % D, ["shit"], "This shrimp is between me, you,"),
+                ("%s!" % D, ["Fuck"], "Fudge!"),
+                ("What the %s is that?" % D, ["hell"], "What the hiccup is that?"),
+                ("%s it, hold this." % D, ["Goddamn"], "Good gravy, hold this."),
+                ("I don't give a %s." % D, ["damn"], "I don't give a doughnut."),
+                ("You're an %s." % D, ["ass"], "You're a caboose."),
+                ("the rest of his %s life" % D, ["short-ass"], "the rest of his short-pants life"),
+                ("%s, that hurt." % D, ["Jesus Christ"], "Cheese and rice, that hurt."),
+                ("Oh, my %s!" % D, ["God"], "Oh, my goose!"),
+                ("SHUT THE %s UP!" % D, ["FUCK"], "SHUT THE FUDGE UP!"),
+                ("You %s me off." % D, ["pissed"], "You pickled me off."),
+                ("Go to %s, you %s." % (D, D), ["hell", "bastard"], "Go to Helsinki, you buzzard.")):
+            self.assertEqual(texts([told(0, said, *muted)], FIGHT, "G"), [want], said)
+
+    def test_what_reading_both_films_found(self):
+        """Every muted line of Pulp Fiction and Drive read as G words it, 2026-12-29."""
+        for said, muted, want in (
+                ("I got to %s." % D, ["piss"], "I got to tinkle."),
+                ("This %s %s is his wife." % (D, D), ["fucked-up", "bitch"],
+                 "This fudged-up biscuit is his wife."),
+                ("Is it as bad as eating her %s out?" % D, ["pussy"], "Is it as bad as kissing her?"),
+                ("Eating a %s out is not the same." % D, ["bitch"],
+                 "Kissing somebody is not the same.")):
+            self.assertEqual(texts([told(0, said, *muted)], FIGHT, "G"), [want], said)
+        for said, muted, want in (
+                ("I'm %s." % D, ["fucked"], "I'm fudged."),
+                ("Hey, %s him, Scotty." % D, ["fuck"], "Hey, fudge him, Scotty."),
+                ("Let's not start sucking each other's %s yet." % D, ["dicks"],
+                 "Let's not start kissing each other yet."),
+                ("One of these %s gonna make us." % D, ["gook fucker's"],
+                 "One of these flapjack's gonna make us."),
+                ("rapist here.", [], "attacker here."),
+                ("He's a rapist.", [], "He's an attacker.")):
+            self.assertEqual(texts([told(0, said, *muted)], FIGHT, "G"), [want], said)
+        for tier in ("PG", "PG-13"):
+            self.assertEqual(texts([told(0, "He overcharged the %s out of me." % D, "shit")],
+                                   FIGHT, tier), ["He overcharged me."])
+            self.assertEqual(texts([told(0, "Get the %s out of here." % D, "fuck")],
+                                   FIGHT, tier), ["Get out of here."])
+            self.assertEqual(texts([told(0, "%s who thought so" % D, "Motherfuckers")],
+                                   FIGHT, tier), ["%s who thought so" % D])
+        rows = [told(0, "I said %s!" % D, "goddamn"), told(2, "%s." % D, "Goddamn"),
+                told(4, "%s." % D, "Goddamn")]
+        self.assertEqual(texts(rows, FIGHT, "G"), ["I said googly!", "Googly.", "Googly."])
+        self.assertEqual(texts([told(0, "I don't give a %s what men find attractive." % D, "damn")],
+                               FIGHT, "PG"), ["I don't care what men find attractive."])
+
+    def test_only_at_g(self):
+        for tier in ("PG", "PG-13"):
+            self.assertEqual(texts([told(0, "This %s is mine." % D, "shit")], FIGHT, tier),
+                             ["This %s is mine." % D])
+            self.assertEqual(texts([told(0, "%s!" % D, "Fuck")], FIGHT, tier), [])
+
+    def test_a_slur_is_not_a_joke(self):
+        self.assertEqual(texts([told(0, "Who is that %s?" % D, "nigger")], FIGHT, "G"),
+                         ["Who is that fella?"])
+        self.assertEqual(texts([told(0, "I hate %s food." % D, "gook")], FIGHT, "G"),
+                         ["I hate food."])
+
+    def test_a_silly_word_never_stands_in_for_a_sexual_one(self):
+        self.assertEqual(texts([told(0, "I want to %s you." % D, "fuck")], SEX, "G"),
+                         ["I want to kiss you."])
+        self.assertEqual(texts([told(0, "I want to %s you." % D, "fuck")], SEX, "PG"),
+                         ["I want to make love to you."])
+        self.assertEqual(texts([told(0, "Suck my %s." % D, "dick")], SEX, "G"), ["Kiss me."])
+        self.assertEqual(texts([told(0, "Suck my %s." % D, "dick")], FIGHT, "G"), ["Get lost."])
+        self.assertEqual(texts([told(0, "He %s her." % D, "fucked")], FIGHT, "G"),
+                         ["He messed with her."])
+        for said, muted in (("%s!" % D, "Fuck"), ("Oh, %s." % D, "God"), ("%s me!" % D, "Fuck")):
+            self.assertEqual(texts([told(0, said, muted)], SEX, "G"), [], said)
+
+    def test_an_assaults_shouts_are_not_made_funny(self):
+        for said, muted in (("Come on, %s!" % D, "motherfucker"), ("%s!" % D, "Fuck")):
+            self.assertEqual(texts([told(0, said, muted)], ASSAULT, "G"), [], said)
+
+    def test_the_choices_are_taken_in_turn(self):
+        rows = [told(20 * i, "Where is the %s money %d?" % (D, i), "fucking") for i in range(3)]
+        said = texts(rows, [moment(0, 300, "Graphic Violence", category="violence")], "G")
+        self.assertEqual(len(set(t.split()[3] for t in said)), 3, said)
+
+    def test_every_word_our_list_mutes_at_g_has_one(self):
+        import lexicon
+        lx = lexicon.Lexicon()
+        for form in sorted(lx.index):
+            got = lineword.fit([told(0, "Look at that %s, Paul." % D, form)], FIGHT, RATE, "G")[0]
+            self.assertNotIn(D, got[0]["text"], form)
+            for w in lineword._words(got[0]["text"]):
+                self.assertIsNone(lx.match_any(w), (form, got[0]["text"]))
+
+
+class FromVidAngelsOwnTagToTheLine(unittest.TestCase):
+    """The assault's label is VidAngel's leaf 40 with violence marked inside it. The tests above
+    write the label themselves; this one starts where a film does (the hub, 2026-12-29)."""
+
+    def test_a_real_leaf_40_tag_words_the_line(self):
+        import vidalign
+        import vidangel
+        av = "audiovisual"
+        def tag(n, leaf, a, b, root):
+            return {"id": n, "tag_id": n, "leaf_id": leaf, "leaf": "", "root": root, "type": av,
+                    "start": float(a), "end": float(b), "mapped_to": "nudity"}
+        # Pulp Fiction's own, at VidAngel's times (preview 1033, 2026-12-28).
+        tags = [tag(5215693, 40, 6138, 6204, "Sex"),
+                dict(tag(5215340, 15, 6198, 6216, "Graphic Violence"), leaf="Graphic Violence",
+                     mapped_to="violence")]
+        vidangel._mark_assaults(tags)
+        join = {"tags": tags, "matched": True, "verdict": "fits",
+                "fit": {"offset": -0.675, "scale": 1.0, "confidence": 0.75, "reasons": []}}
+        cards = [dict(s, decision="blackout+mute")
+                 for s in vidalign.visual_seeds(join, RATE, 9260.0)]
+        self.assertIn(vidangel.ASSAULT_LABEL, [c["label"] for c in cards])
+        rows = [row(6145, "Hold his arm."), row(6160, "Yeah, go!")]
+        self.assertEqual(texts(rows, cards, "PG"), ["Hold his arm."])
+        self.assertEqual(texts(rows, cards, "G"), [])
 
 
 class WhatVidAngelMutesForWhatIsSaid(unittest.TestCase):
@@ -243,7 +477,7 @@ class Dashes(unittest.TestCase):
 
 class Rows(unittest.TestCase):
     def test_two_speakers_one_left(self):
-        self.assertEqual(texts([row(0, "- I'm going to come inside you.\n- Paul is waiting for us.")],
+        self.assertEqual(texts([row(0, "- I'm gonna come!\n- Paul is waiting for us.")],
                                SEX, "PG"), ["Paul is waiting for us."])
 
     def test_a_reworded_line_is_still_two_lines_at_most(self):

@@ -73,6 +73,15 @@ class SaidTests(unittest.TestCase):
         self.assertEqual(spoken.said("Darn!", hidden), [])
         self.assertEqual(spoken.said("Darn!\nGet out.", hidden), ["Get out."])
 
+    def test_what_each_dash_stands_for_is_told_when_it_is_asked_for(self):
+        """lineword words a line by the word behind the dash, so it is told which; and a line
+        that is nothing but one stays, for G has a silly word to put there."""
+        hidden = lambda w: w.lower().strip(".,!") in ("darn", "heck")  # noqa: E731
+        words = []
+        self.assertEqual(spoken.said("One darn heck car \u2014 no.\nDarn!", hidden, words),
+                         ["One \u2014 car \u2014 no.", "\u2014!"])
+        self.assertEqual(words, ["darn heck", "", "Darn"])
+
     def test_at_most_two_lines_of_about_a_subtitles_width(self):
         long = ("They said they were going to come after Benicio and Irene next "
                 "if I did not do what they asked me to do this week")
@@ -235,6 +244,11 @@ class LinesTests(unittest.TestCase):
                                   [], RATE, over)
         self.assertEqual(rows[0]["text"], "What the \u2014 is that?")
         self.assertEqual(info["masked"], 1)
+        self.assertEqual(rows[0]["muted"], ["frak"])
+
+    def test_a_line_with_no_muted_word_says_nothing_about_one(self):
+        rows, _i = spoken.lines([track(10, 20)], [cue(12, 14, "Who is that?")], [], RATE)
+        self.assertNotIn("muted", rows[0])
 
     def test_a_line_under_a_mute_that_names_no_word_is_not_shown(self):
         """Drive, 2026-12-27: a 7 s stretch muted for a word nobody could place held a word

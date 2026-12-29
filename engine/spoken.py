@@ -68,6 +68,9 @@ MAX_LINES = 4000                # a fence against a broken file, not a budget
 
 _WORDISH = re.compile(r"[A-Za-z][A-Za-z'\u2019*#@$%-]*")
 _DASH = re.compile(r"^\s*[-\u2013\u2014]\s*")
+_OPEN, _CLOSE = "\ue000", "\ue001"      # private characters, only inside said()
+_INSIDE = re.compile("%s([^%s]*)%s" % (_OPEN, _CLOSE, _CLOSE))
+_RUN = re.compile("(?:%s[^%s]*%s[ -]*)*%s[^%s]*%s" % (_OPEN, _CLOSE, _CLOSE, _OPEN, _CLOSE, _CLOSE))
 
 
 def _tokens(text):
@@ -161,10 +164,13 @@ def hush(moments, rate, lx=None):
     return over
 
 
-def said(text, hidden=None):
+def said(text, hidden=None, words=None):
     """PURE. One caption -> the lines of it that are shown ([] when nothing in it is said).
     Sounds, songs and speaker labels go (subtitles.clean, which also mends the OCR's capital
-    I); a line of noises goes; a hidden word becomes MASK. Two speakers keep their dashes."""
+    I); a line of noises goes; a hidden word becomes MASK. Two speakers keep their dashes.
+    `words`, a list, is given what each MASK of the answer stands for, in order ("" for a dash
+    of the film's own), and then a line that is nothing but a hidden word stays: lineword.fit
+    says what becomes of it. Those words are for lineword alone and are never shown."""
     out = []
     for raw in str(text or "").splitlines():
         if "\u266a" in raw or "\u266b" in raw:
@@ -173,10 +179,21 @@ def said(text, hidden=None):
         if not line or not dialogue._speech_words(line):
             continue
         if hidden:
-            line = _WORDISH.sub(lambda m: MASK if hidden(m.group(0)) else m.group(0), line)
-            line = re.sub("(?:%s[ -]*)+%s" % (MASK, MASK), MASK, line)   # a run of them is one
-            if not dialogue._speech_words(line.replace(MASK, " ")):
+            # Each hidden word between marks, so that a run of them, which is one MASK, is
+            # still known word by word.
+            line = line.replace(_OPEN, "").replace(_CLOSE, "").replace(MASK, _OPEN + _CLOSE)
+            line = _WORDISH.sub(lambda m: _OPEN + m.group(0) + _CLOSE if hidden(m.group(0))
+                                else m.group(0), line)
+            runs = []
+
+            def mask(m):
+                runs.append(" ".join(x for x in _INSIDE.findall(m.group(0)) if x))
+                return MASK
+            line = _RUN.sub(mask, line)
+            if words is None and not dialogue._speech_words(line.replace(MASK, " ")):
                 continue                               # nothing left but what was hidden
+            if words is not None:
+                words.extend(runs)
         out.append((bool(_DASH.match(raw)), line))
     if len(out) >= 2 and all(d for d, _l in out):
         rows = ["- " + l for _d, l in out]
@@ -293,7 +310,9 @@ def where_silent(tracks, silent):
 def lines(tracks, cues, words, rate, over=None, limit=MAX_LINES):
     """PURE. ([{"id", "start_frame", "end_frame", "text"}], info): what is said during the
     stretches in `tracks` (the render passes where_silent's: black with the sound off), each
-    line on the frames its caption is up for and never outside them. `text` is one or two lines joined by a line break. `over` is hush()'s answer (what
+    line on the frames its caption is up for and never outside them. `text` is one or two lines
+    joined by a line break; a row with a dash in it also carries "muted", the word each dash
+    stands for (said()), which lineword.fit reads and takes away. `over` is hush()'s answer (what
     the edition mutes for a word, by time); without it nothing is hidden. `info` says where
     the lines came from ("subtitles" and the track, or "transcript"), how many are shown, how
     many carry a hidden word and how many a mute with no word took whole."""
@@ -331,7 +350,7 @@ def lines(tracks, cues, words, rate, over=None, limit=MAX_LINES):
         if fa is None or fb is None or int(fb) <= int(fa):
             continue
         fa, fb = int(fa), int(fb)
-        shown = None
+        shown, behind = None, []
         hidden, unplaced = over(a, b) if over else (None, 0.0)
         for lo, hi in black:
             if fa >= hi or fb <= lo:
@@ -346,11 +365,13 @@ def lines(tracks, cues, words, rate, over=None, limit=MAX_LINES):
                     info["muted"] += 1 if said(c.get("text")) else 0
                     shown = []
                 else:
-                    shown = said(c.get("text"), hidden)
+                    shown = said(c.get("text"), hidden, behind)
                 if not shown:
                     break
             out.append({"id": "%s%04d" % (PREFIX, len(out) + 1), "start_frame": x,
                         "end_frame": y, "text": "\n".join(shown)})
+            if behind:
+                out[-1]["muted"] = list(behind)
             if MASK in "\n".join(shown):
                 info["masked"] += 1
             if len(out) >= limit:
