@@ -418,11 +418,12 @@ EVEN_MOST = 30.0
 SILENT_PEAK = 33
 # Bump when the cutting or the command changes: cuts heard under another revision are not kept.
 CUT_REV = 1
+APART_CS = 300                     # a second hearing's cuts are this far from the first one's
 
 
-def cut_spans(wav, until_cs=None):
+def cut_spans(wav, until_cs=None, apart=()):
     """[(start_cs, end_cs, loudest sample)] from the start of a 16-bit mono WAV to its end, or to
-    `until_cs`."""
+    `until_cs`. `apart` are places another hearing was cut at: this one is cut at others."""
     import wave
     import numpy as np
     with wave.open(wav, "rb") as r:
@@ -440,6 +441,8 @@ def cut_spans(wav, until_cs=None):
                       ], dtype=object)
     level = np.convolve(np.concatenate(list(level)).astype(np.float64),
                         np.ones(CUT_SMOOTH) / CUT_SMOOTH, "same")
+    for cs in apart or ():
+        level[max(0, int((cs - APART_CS) // CUT_HOP_CS)):int((cs + APART_CS) // CUT_HOP_CS) + 1] = np.inf
     lo, hi = CUT_MIN_CS // CUT_HOP_CS, CUT_MAX_CS // CUT_HOP_CS
     at = [0]
     while k - at[-1] > hi:
@@ -447,8 +450,26 @@ def cut_spans(wav, until_cs=None):
         at.append(a + lo + int(np.argmin(level[a + lo:a + hi])))
     points = [float(i * CUT_HOP_CS) for i in at] + [end]
     edges = [i * hop for i in at] + [len(x)]
-    loud = [int(max(-int(x[a:b].min()), int(x[a:b].max()))) for a, b in zip(edges, edges[1:])]
-    return list(zip(points, points[1:], loud))
+    return list(zip(points, points[1:], [_loudest(x[a:b]) for a, b in zip(edges, edges[1:])]))
+
+
+def _loudest(x):
+    return int(max(-int(x.min()), int(x.max()))) if len(x) else 0
+
+
+def _these_spans(wav, only):
+    """cut_spans' answer for the stretches `only`, [[start_cs, end_cs]]."""
+    import wave
+    import numpy as np
+    out = []
+    with wave.open(wav, "rb") as r:
+        rate, n, ch = r.getframerate(), r.getnframes(), r.getnchannels()
+        for lo, hi in only:
+            a, b = (min(n, max(0, int(float(cs) / 100.0 * rate))) for cs in (lo, hi))
+            r.setpos(a)
+            x = np.frombuffer(r.readframes(max(0, b - a)), dtype="<i2").reshape(-1, ch)[:, 0]
+            out.append((float(lo), float(hi), _loudest(x)))
+    return out
 
 
 def _cut_answer(path):
@@ -481,12 +502,13 @@ def _on_the_films_clock(seg, offset_cs):
 
 def transcribe(wav, out_prefix, model=DEFAULT_MODEL, whisper=WHISPER,
                language="en", threads=None, timeout=None, abort=None, on_progress=None,
-               until_cs=None):
+               until_cs=None, apart=(), only=None):
     """Hear a film's WAV in cuts (see CUT_MAX_CS). Returns (words, reason); words is None on failure.
     What whisper said is left at `out_prefix`.json, in whisper's own shape, on the film's clock.
 
     `until_cs` is where the picture ends: sound past it is not heard (Pulp Fiction's runs a quarter
-    of an hour on). `on_progress(percent)` is called as cuts are finished. Live-caught 2026-12-27:
+    of an hour on). `apart` are places not to cut at (cut_spans); `only`, [[start_cs, end_cs]], are
+    the cuts to hear in place of the whole film's (lastlisten.py). `on_progress(percent)` is called as cuts are finished. Live-caught 2026-12-27:
     on the Ally the model runs on the handheld's own graphics chip and a film took over a quarter
     of an hour with nothing on the page to say it was moving.
 
@@ -504,8 +526,14 @@ def transcribe(wav, out_prefix, model=DEFAULT_MODEL, whisper=WHISPER,
     folder = out_prefix + ".cuts"
     ident = {"rev": CUT_REV, "wav": _file_identity(wav), "until": until_cs, "language": language,
              "model": _file_identity(model), "whisper": _file_identity(whisper)}
+    if apart:
+        ident["apart"] = [round(float(cs), 1) for cs in apart]
+    if only is not None:
+        if not only:
+            return [], "nothing to hear"
+        ident["only"] = [[float(a), float(b)] for a, b in only]
     try:
-        spans = cut_spans(wav, until_cs)
+        spans = _these_spans(wav, only) if only is not None else cut_spans(wav, until_cs, apart)
         note = os.path.join(folder, "cuts.json")
         try:
             with open(note) as f:

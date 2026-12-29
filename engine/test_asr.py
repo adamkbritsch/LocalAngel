@@ -549,6 +549,29 @@ done
         t.start()
         self.addCleanup(t.join)
 
+    def test_a_second_hearing_is_cut_at_other_places(self):
+        """The last listen: what whisper misheard once for where the cut fell it must not mishear
+        again. The quietest places are taken, and the next quietest."""
+        wav = self._wav(70, quiet=(18, 22, 43, 47))
+        first = [a for a, _b, _l in asr.cut_spans(wav)][1:]
+        spans = asr.cut_spans(wav, apart=first)
+        self.assertTrue(first and len(spans) > 1)
+        for a, _b, _loud in spans[1:]:
+            self.assertGreaterEqual(min(abs(a - f) for f in first), asr.APART_CS)
+        self.assertEqual((spans[0][0], [b for _a, b, _l in spans[:-1]]), (0.0, [a for a, _b, _l in spans[1:]]))
+        self.assertTrue(all(b - a <= asr.CUT_MAX_CS for a, b, _l in spans))
+        self.assertEqual(asr.cut_spans(wav, apart=()), asr.cut_spans(wav))
+
+    def test_only_some_places_can_be_heard_again(self):
+        import json
+        wav = self._wav(70, quiet=(22, 47))
+        words, _why = self._hear(wav, only=[[2200, 4700]])
+        self.assertEqual([w["mark_cs"] for w in words], [2260])         # on the film's clock
+        self.assertEqual(len(self._lines("heard")), 1)
+        with open(self.d + "/out.json") as f:
+            self.assertEqual(json.load(f)["cuts"], [[2200, 4700]])
+        self.assertEqual(self._hear(wav, only=[])[0], [])
+
     def test_the_cuts_cover_the_film_and_fall_where_it_is_quiet(self):
         spans = asr.cut_spans(self._wav(70, quiet=(22, 47)))
         self.assertEqual(spans[0][0], 0.0)

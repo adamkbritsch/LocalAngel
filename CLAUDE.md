@@ -1236,6 +1236,24 @@ about sex."); read on eight films, 2,184 tags. Four rules came of it:
 MEASURED, whole stretches muted because a tag had no word, PG: Pulp Fiction 46 -> 36 (394 -> 280 s),
 Drive 1 -> 0. What is audible again, 59 s and 8 s, was read line by line: nothing marked is in it.
 
+**The finished sound is heard once more before it is sent** (`engine/lastlisten.py`, 2026-12-29). `muteqc`
+asks whether the mutes are silent; this asks whether a listed word still stands BESIDE one, or in a made
+voice. `hear` runs the same recogniser over the finished track, cut at other places than the first time
+(`asr.cut_spans(apart=)`, 3 s off every first cut), and `judge` answers with cards for the map
+(`decision_source` "last listen") and with the made lines to say again. `verdict`: clean, again, or, after
+the sound was made again twice, stop with the word's time. Only the changed places are heard again.
+- Any such word is muted, sound or unsure alike. The one thing that is not a word: whisper writes the
+  swear word that would go into a silence. MEASURED on 58 listed words it wrote over both films' muted
+  sound: every one that was really audible had 0.09 s or more of the film's own exact word (`placed`)
+  outside the mutes, every one it only thought of had none. So one silent word of the film explains ONE
+  word heard, if it is the same word or the mute covers it; the aligner, sure of a third of the real ones
+  and of no other, speaks first.
+- `last_listen.doubtful` on a card: the first pass and the caption both have another word there ("yet",
+  heard as "shit"). The mute is right, a clean word in it is not: background only.
+- It found a word every other check had passed: the "Goddamn it" of Pulp Fiction's 1:55:42, written down as
+  "I said" by the first pass and muted half a second early, by its subtitle. Harmless mutes it adds: about
+  5 a film, 6 s on Drive at G and 5 s on Pulp Fiction at PG.
+
 **Whisper writes some swear words with stars** ("Oh, f***.", MEASURED 2026-12-29 on short stretches
 of Drive), and nothing after it knows that word. `lexicon.unstarred` reads it as the word it stands
 for, in `asr.words_from_tokens`, so everything downstream gets "fuck".

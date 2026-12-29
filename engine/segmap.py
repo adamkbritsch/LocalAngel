@@ -115,7 +115,7 @@ def new_moment(mid, category, label, start_frame, end_frame, shot_id,
 # dropped here they would silently shrink every cover back to the detected part.
 # `vidangel` (2026-12-27): which VidAngel tags a moment answers and whether the placement is confirmed.
 MOMENT_EXTRA_KEYS = ("text", "also", "observations", "character", "shot_extended", "bodies", "faces", "subtitle", "unheard",
-                     "vidangel", "dialogue")
+                     "vidangel", "dialogue", "last_listen")
 
 
 def shape_moment(mid, m):
