@@ -273,6 +273,17 @@ def _half_heard(m, rate, lo, hi, where):
     return (begins[k], end(k)), [(begins[i], end(j))]
 
 
+def _in_one_second(tag, mono, rate):
+    """[(start, end)] of the single seconds of `mono` in which the listener hears a shot, four begun in each and the last
+    one at its end: what is over in a third of a second is lost to him in two. [] for one that cannot be asked so
+    (`tag.second`, run_fill's)."""
+    second, n = getattr(tag, "second", None), int(rate)
+    if second is None or len(mono) < n:
+        return []
+    begins = sorted(set(list(range(0, len(mono) - n + 1, n // 4)) + [len(mono) - n]))
+    return scenebed.merged([(a, a + n) for a in begins if _blast(second, mono[None, a:a + n], rate) >= HEARD])
+
+
 def _blast(tag, y, rate):
     """How surely the listener hears a shot in this sound ([speakers, samples])."""
     return float(np.asarray(tag(y.mean(axis=0), rate))[:, list(BLASTS)].max())
@@ -305,17 +316,21 @@ def still_violent(matrix, blasts=HEARD):
     return [int(k) for k in np.flatnonzero((m[:, list(NEVER)].max(axis=1) >= HEARD) | (m[:, list(BLASTS)].max(axis=1) >= blasts) | cry)]
 
 
-def _ramp(n, spans, rate):
-    """PURE. 1 inside the spans, 0 outside, turning over FADE_S inside them."""
+def _ramp(n, spans, rate, words=()):
+    """PURE. 1 inside the spans, 0 outside, turning over FADE_S inside them. Not where a span meets a muted word:
+    nothing goes on there to turn to, and what was taken out was let in again for 20 ms (a gunfight at -10 dB)."""
     w = np.zeros(n)
     f = max(1, int(FADE_S * rate))
     up = 0.5 - 0.5 * np.cos(np.pi * (np.arange(f) + 0.5) / f)
+    begins, ends = set(b for _a, b in words), set(a for a, _b in words)
     for a, b in spans:
         k = min(f, (b - a) // 2)
         w[a:b] = 1.0
-        if k:
-            w[a:a + k], w[b - k:b] = up[:k] if k == f else up[::max(1, f // k)][:k], \
-                (up[:k] if k == f else up[::max(1, f // k)][:k])[::-1]
+        turn = up[:k] if k == f else up[::max(1, f // max(1, k))][:k]
+        if k and a not in begins:
+            w[a:a + k] = turn
+        if k and b not in ends:
+            w[b - k:b] = turn[::-1]
     return w
 
 
@@ -435,6 +450,8 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=(), 
         # What only may be a shot takes the effects and the music with it, never the voices.
         least = MAY_BE_HEARD if instead is not None and not _try else HEARD
         bad = _spans(still_violent(last, least), len(last), rate, lo, hi, scenebed.HOP_S / scenebed.STARTS)
+        if instead is not None and not _try:
+            bad = scenebed.merged(bad + [(lo + a, lo + b) for a, b in _in_one_second(tag, new[full, lo:hi].mean(axis=0), rate)])
         if not bad:
             break
         if _try == 0:
@@ -514,16 +531,16 @@ def _mixed(x, rate, got, gone, shouted, words, full, bass, seed, key):
     changed = scenebed.merged([p for v in gone.values() for p in v] + list(shouted))
     if not changed:
         return np.array(x, dtype=np.float64)
-    speech = got["speech"] * (1.0 - _ramp(n, gone["speech"], rate))
+    speech = got["speech"] * (1.0 - _ramp(n, gone["speech"], rate, words))
     under = _without(got["music"], gone["music"], words, rate, seed, key) \
         + _without(got["effects"], gone["effects"], words, rate, seed + 1, key)
     down = 1.0 - (1.0 - 10.0 ** (-SHOUT_DOWN_DB / 20.0)) * _ramp(n, shouted, rate)
-    w = _ramp(n, changed, rate)
+    w = _ramp(n, changed, rate, words)
     new = np.array(x, dtype=np.float64)
     new[full] = x[full] * (1.0 - w) + ((speech + under) * down)[full] * w
     new[full] += (_room_gone(x, new, full, changed, words, rate, seed + 3, key) * w)[full]
     if bass:
-        new[bass] = x[bass] * (1.0 - _ramp(n, scenebed.merged(gone["effects"] + list(shouted)), rate))
+        new[bass] = x[bass] * (1.0 - _ramp(n, scenebed.merged(gone["effects"] + list(shouted)), rate, words))
     return new
 
 

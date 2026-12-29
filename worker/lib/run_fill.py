@@ -652,6 +652,8 @@ def main(argv=None):
 
             def listen(mono, rate):
                 return audio_events.tag(session, scenebed.for_listening(mono, rate))[0]
+
+            listen.second = lambda mono, rate: audio_events.tag(session, scenebed.for_listening(mono, rate), 1.0)[0]
         except Exception as e:  # noqa: BLE001 — with nobody to listen, no scene is made
             print("NOTE no scene is made again: %s" % str(e)[:200], flush=True)
 

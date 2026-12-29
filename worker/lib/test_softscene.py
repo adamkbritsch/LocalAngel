@@ -561,6 +561,27 @@ class NoShotTests(unittest.TestCase):
         self.assertLess(self.bang(self.told(f, tag=faint)[0], 6.0), 0.0008)
         self.assertGreater(self.bang(made(f, tag=faint)[0], 6.0), 0.02)
 
+    def test_a_shot_beside_a_muted_word_is_not_let_in_at_the_word(self):
+        """Pulp Fiction, 1:52:47.0: what was taken out faded back in just before the word, 20 ms of a gunfight at -10 dB."""
+        for a, b, at in ((6.1, 7.0, 6.1), (5.5, 6.03, 6.03)):
+            f = Film(shots=[6.0])
+            f.mute(int(a * SR), int(b * SR))
+            i, k = int(at * SR), int(0.015 * SR)
+            i = i - k if at == a else i
+            film = strength(f.x[2], 5000, i, i + k)
+            self.assertGreater(film, 0.03)
+            for kw in ({"instead": []}, {}):
+                self.assertLess(strength(made(f, **kw)[0][2], 5000, i, i + k), film / 20, (a, b, kw))
+
+    def test_a_bang_that_only_a_single_second_shows_goes_too(self):
+        """Pulp Fiction, 1:31:48: a clatter in the last moment of a scene, 0.07 in two seconds of sound and 0.29 in one."""
+        f = Film(shots=[14.6])
+        deaf = lambda mono, rate: hear(mono, rate) * np.where(np.arange(527) == SHOT, 0.0, 1.0)
+        self.assertGreater(self.bang(self.told(f, tag=deaf)[0], 14.6), 0.02)
+        deaf.second = lambda mono, rate: hear(mono, rate) * 0.5
+        self.assertLess(self.bang(self.told(f, tag=deaf)[0], 14.6), 0.0008)
+        self.assertGreater(self.bang(made(f, tag=deaf)[0], 14.6), 0.02, "where a shot may be heard nobody asks")
+
     def test_talk_does_not_go_for_what_may_be_a_shot(self):
         """MEASURED: 3 s of two men talking in a car (0.06 to 0.10) went with it."""
         def car(mono, rate):

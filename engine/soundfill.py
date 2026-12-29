@@ -92,7 +92,10 @@ import worker
 #    scene the film's room goes on in every speaker (2026-12-29).
 # 11: every violent scene behind a black screen has milder sounds, whatever its heading and the film's rating, and
 #    where no shot may be heard another sound stands for it (2026-12-29).
-FILL_REV = 11
+# 12: a shot the splitter took for a voice goes too, a short fill beside an engine joins up with it, and where no shot
+#    may be heard each single second is listened to as well; and what is taken out beside a muted word stays out up to
+#    the word (2026-12-29).
+FILL_REV = 12
 
 MODEL_DIR = os.path.expanduser("~/discretion/worker/separator")
 # What a very violent scene's new sound is made with (worker/lib/softscene.py): the film-sound

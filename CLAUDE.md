@@ -1455,7 +1455,9 @@ what is worth keeping of the voices and the background is picked out, everything
   names go with each row of `remade_scenes` to the worker (`instead` in the spec). There a burst (`BURST_S`) has one
   sound, at the first shot as loud as its loudest, and the rest of it is the room: several shots are not several bodies.
   Each is listened to where it lands, take by take, and one in which anything of `NEVER` is heard is not used
-  (`softscene.stand_in`). What may be a shot at 0.06 is one there (`MAY_BE_HEARD`; 0.10 elsewhere).
+  (`softscene.stand_in`). What may be a shot at 0.06 is one there (`MAY_BE_HEARD`; 0.10 elsewhere), and it is listened
+  to once more a second at a time (`_in_one_second`): a clatter was 0.07 in two seconds and 0.29 in one. At every
+  level what is taken out right beside a muted word stays out up to it (`_ramp`'s `words`): it faded back in for 20 ms.
   Blows, cries and glass are as at every level. MEASURED on eight split scenes: 43 windows with something violent in
   them, 0 after; with soft shots 13 and 7 on the four with a gun in them. In `soundfill.story` such a shot is
   `"now": "other"`, `"as"` the sound.

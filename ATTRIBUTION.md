@@ -32,7 +32,7 @@ The names of sounds in the code and the logs (`Gunshot`, `Screaming`, `Shatter` 
 
 ## The soft sounds in this repository
 
-The 29 short sounds in `worker/lib/softsounds/` (a distant shot, a thud, a door and so on) were made with Stable
+The 100 short sounds in `worker/lib/softsounds/` (a distant shot, a thud, a door and so on) were made with Stable
 Audio 3 Small SFX, once, and are what the model gave, not the model. It is licensed under the Stability AI
 Community License, Copyright (c) Stability AI Ltd. All Rights Reserved. Powered by Stability AI.
 
