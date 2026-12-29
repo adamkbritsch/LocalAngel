@@ -18,8 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// sidebar of films beside the selected film's timeline and review, and the review frame keeps
     /// its full pane width (ReviewScreen.bodyHeight). 800 tall leaves the folded timeline and the
     /// whole review above the fold, and still clears the 16" panel's usable height comfortably.
-    static let windowWidth: CGFloat = 1280
-    static let windowHeight: CGFloat = 800
+    static let windowWidth = AppWindow.width
+    static let windowHeight = AppWindow.height
 
     var window: NSWindow!
 

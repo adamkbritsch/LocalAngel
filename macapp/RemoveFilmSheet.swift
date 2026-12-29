@@ -42,12 +42,18 @@ struct RemoveFilmSheet: View {
 
             VStack(alignment: .leading, spacing: 7) {
                 row("tray", "It frees one of the five slots.")
-                row("internaldrive", hasWork
-                    ? "Its scan is archived, not deleted — the map moves aside, it does not go away."
-                    : "Nothing has been scanned yet, so there is nothing to keep.")
+                // The first question about a finished film is whether its edition goes with it.
+                if film.state == "done" {
+                    row("checkmark.circle", "Its filtered edition stays on the NAS.")
+                }
+                if hasWork {
+                    row("internaldrive", "Its scan is archived, not deleted.")
+                } else if film.state != "done" {
+                    row("internaldrive", "Nothing has been scanned yet, so there is nothing to keep.")
+                }
                 if film.plan != nil {
                     row("slider.horizontal.3",
-                        "The filter switches set for it are not kept. Adding it back starts them where its tier starts them.",
+                        "The filter switches set for it are not kept. Adding it back starts them from \(film.tier ?? "PG") again.",
                         tone: DS.text)
                 }
             }

@@ -11,8 +11,17 @@ import SwiftUI
 @MainActor
 final class AppStore: ObservableObject {
     @Published var state = StateDTO()
-    @Published var lastError: String?
-    @Published var reachable = false
+    /// How the last poll went. `refused`: an engine answered and would not take this Mac's
+    /// token. Its answer used to be read as a state with nothing in it, so a wrong token looked
+    /// like an engine that is there and has no films (2026-12-28). `unreadable`: it answered,
+    /// and not in a shape this build knows.
+    enum Link { case looking, up, offline, refused, unreadable }
+    @Published var link: Link = .looking
+    var reachable: Bool { link == .up }
+    /// Why the last press did nothing, for the line under the app's name. Every press is
+    /// answered by the engine with yes or a reason; until 2026-12-28 only Start's reason was
+    /// ever shown, and a refused add, level, Remove or setting looked exactly like success.
+    @Published var notice: String?
 
     @Published var addingFilm = false
     /// The film whose removal is waiting on a confirmation. Held here rather than in the page:
@@ -90,6 +99,21 @@ final class AppStore: ObservableObject {
         Task { await refresh() }
     }
 
+    /// What the line under the app's name says when the engine is not answering. Nil while it is.
+    var linkLine: String? {
+        switch link {
+        case .up:         return nil
+        case .looking:    return "Asking the engine."
+        // NO ADDRESS SAVED (2026-12-27): the app starts no engine, so "offline on :8766" would
+        // send people looking for one on this Mac that was never there.
+        case .offline:    return isRemoteEngine
+                              ? "Engine offline: the app cannot reach it at \(base)."
+                              : "No engine address saved: set it in Settings."
+        case .refused:    return "The engine at \(base) did not accept this Mac's token: check it in Settings."
+        case .unreadable: return "The engine at \(base) answered in a way this app cannot read. One of the two is out of date."
+        }
+    }
+
     private var polling = false
 
     func start() {
@@ -110,60 +134,68 @@ final class AppStore: ObservableObject {
         }
     }
 
+    /// Polls overlap: every press asks again at once. An answer that was asked for earlier than
+    /// the one on screen is dropped, or a switch just moved would jump back for a moment.
+    private var asked = 0
+    private var shown = 0
+
     func refresh() async {
-        guard let url = URL(string: base + "/api/state") else { return }
-        do {
-            let (data, _) = try await URLSession.shared.data(for: auth(URLRequest(url: url)))
-            state = try JSONDecoder().decode(StateDTO.self, from: data)
-            reachable = true
-            lastError = nil
-        } catch {
-            reachable = false
-            lastError = error.localizedDescription
+        guard let url = URL(string: base + "/api/state") else { link = .offline; return }
+        asked += 1
+        let mine = asked
+        var req = auth(URLRequest(url: url))
+        // The default is a minute: an engine that went away kept its last sentence on screen
+        // ("Rendering ...") all that time. The answer is a few KB and never waits for the NAS.
+        req.timeoutInterval = 10
+        let answer = try? await URLSession.shared.data(for: req)
+        guard mine > shown else { return }
+        shown = mine
+        guard let (data, resp) = answer else { link = .offline; return }
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 200
+        if code == 401 || code == 403 { link = .refused; return }
+        guard code == 200, let got = try? JSONDecoder().decode(StateDTO.self, from: data) else {
+            link = .unreadable
+            return
         }
+        state = got
+        link = .up
     }
 
     // MARK: - actions
 
-    @discardableResult
-    private func post(_ path: String, _ body: [String: Any]) async -> Bool {
-        guard let url = URL(string: base + path) else { return false }
+    /// One press, sent to the engine. nil = done; otherwise why it was not, in the engine's own
+    /// words where it gave any. A refusal must never look like a success.
+    private func act(_ path: String, _ body: [String: Any]) async -> String? {
+        guard let url = URL(string: base + path) else { return "the engine's address is not one" }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         req = auth(req)
         do {
-            _ = try await URLSession.shared.data(for: req)
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            if (resp as? HTTPURLResponse)?.statusCode == 403 {
+                await refresh()
+                return "the engine did not accept this Mac's token"
+            }
+            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
             await refresh()
-            return true
+            if (obj?["ok"] as? Bool) == true { return nil }
+            return (obj?["reason"] as? String) ?? (obj?["error"] as? String) ?? "the engine did not say why"
         } catch {
-            lastError = error.localizedDescription
-            return false
+            return "the engine could not be reached"
         }
     }
 
-    /// Like post(), but reads the engine's `ok` — a refusal must not look like a success.
-    private func postChecked(_ path: String, _ body: [String: Any]) async -> Bool {
-        guard let url = URL(string: base + path) else { return false }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        req = auth(req)
-        do {
-            let (data, _) = try await URLSession.shared.data(for: req)
-            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            // "reason" for the verdict-style refusals, "error" for the action endpoints (box, trim,
-            // moment) — both are the engine telling the reviewer why nothing happened (2026-12-26).
-            if (obj?["ok"] as? Bool) != true {
-                lastError = (obj?["reason"] as? String) ?? (obj?["error"] as? String) ?? "not recorded"
-            }
-            await refresh()
-            return (obj?["ok"] as? Bool) == true
-        } catch {
-            lastError = error.localizedDescription
-            return false
+    /// The same, for a press with nowhere of its own to say no: the reason goes on the line
+    /// under the app's name for a few seconds, after `what`.
+    private func press(_ what: String, _ path: String, _ body: [String: Any]) async {
+        guard let why = await act(path, body) else { notice = nil; return }
+        let said = "\(what): \(why)."
+        notice = said
+        Task {
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            if notice == said { notice = nil }
         }
     }
 
@@ -179,7 +211,6 @@ final class AppStore: ObservableObject {
             let (data, _) = try await URLSession.shared.data(for: req)
             return try JSONDecoder().decode(T.self, from: data)
         } catch {
-            lastError = error.localizedDescription
             return nil
         }
     }
@@ -211,11 +242,16 @@ final class AppStore: ObservableObject {
     /// unit of work it is on rather than being killed mid-render — the same courtesy Visionary's
     /// pause extends, and the reason this is a toggle rather than a stop button.
     func setAutomation(_ on: Bool) async {
-        await post("/api/automation", ["enabled": on])
+        await press(on ? "Not activated" : "Not deactivated", "/api/automation", ["enabled": on])
     }
 
-    func addFilm(path: String, tier: String) async {
-        await post("/api/queue", ["action": "add", "remote_path": path, "tier": tier])
+    /// nil = added, and the window is on it: "it opens on its filters and a Start button" is
+    /// what the empty queue promises, and the selection used to stay on the film before it.
+    /// Otherwise why not (it is in the queue already, the queue is full), for the add sheet.
+    func addFilm(path: String, tier: String) async -> String? {
+        let why = await act("/api/queue", ["action": "add", "remote_path": path, "tier": tier])
+        if why == nil { focusKey = path }
+        return why
     }
 
     /// BOTH identifiers, because the queue holds two kinds of row. A scanned film is identified by
@@ -230,7 +266,7 @@ final class AppStore: ObservableObject {
         // so the name is the only thing the engine can match against the pass it is running.
         if let sn = film.source_name { body["source_name"] = sn }
         guard body.count > 1 else { return }
-        await post("/api/queue", body)
+        await press("\(film.shortTitle) was not removed", "/api/queue", body)
     }
 
     func setTier(_ film: FilmDTO, _ tier: String) async {
@@ -238,7 +274,8 @@ final class AppStore: ObservableObject {
         // sending a bare file name against it was the same mismatch that made the x do nothing.
         // A map-derived row has no path and no work list entry to carry a tier, so it is left alone.
         guard let p = film.remote_path else { return }
-        await post("/api/queue", ["action": "tier", "remote_path": p, "tier": tier])
+        await press("The level was not changed", "/api/queue",
+                    ["action": "tier", "remote_path": p, "tier": tier])
     }
 
     // MARK: - settings
@@ -260,7 +297,7 @@ final class AppStore: ObservableObject {
     /// Write settings and re-read the state, as Visionary's saveSettings does: not optimistic, so a
     /// switch only ever shows what the engine actually saved.
     func saveSettings(_ body: [String: Any]) async {
-        await post("/api/settings", body)
+        await press("Not saved", "/api/settings", body)
     }
 
     private var preflightInFlight = false
@@ -270,10 +307,12 @@ final class AppStore: ObservableObject {
         preflightInFlight = true
         defer { preflightInFlight = false }
         do {
-            let (data, _) = try await URLSession.shared.data(for: auth(URLRequest(url: url)))
+            let (data, resp) = try await URLSession.shared.data(for: auth(URLRequest(url: url)))
+            // A refusal decodes as checks with nothing in them, which reads as "all is well".
+            guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return }
             preflight = try JSONDecoder().decode(PreflightDTO.self, from: data)
         } catch {
-            lastError = error.localizedDescription
+            return      // asked again from the poll (pollLoop) until it lands
         }
     }
 
@@ -302,17 +341,9 @@ final class AppStore: ObservableObject {
     /// `tier` is sent only for another edition of a finished film, at another level.
     func startFilm(path: String, groups: [String: String], tags: [String: String],
                    tier: String? = nil) async -> String? {
-        lastError = nil
         var body: [String: Any] = ["remote_path": path, "plan": ["groups": groups, "tags": tags]]
         if let tier { body["tier"] = tier }
-        let ok = await postChecked("/api/start", body)
-        return ok ? nil : (lastError ?? "the engine did not start it")
-    }
-
-    /// Scan a film again after a failure that happened before it had a map (worklist.retry).
-    func retry(_ film: FilmDTO) async {
-        guard let p = film.remote_path else { return }
-        await post("/api/queue", ["action": "retry", "remote_path": p])
+        return await act("/api/start", body).map { "It was not started: \($0)." }
     }
 
     // MARK: - derived

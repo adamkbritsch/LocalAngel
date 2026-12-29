@@ -9,6 +9,12 @@ import AppKit
 // covered still, decision keys, a player). It went when the app became VidAngel's experience:
 // the filters are chosen up front and the film runs straight through to its edition.
 
+/// The window's fixed size (main.swift has why), here so the off-screen drawing has it too.
+enum AppWindow {
+    static let width: CGFloat = 1280
+    static let height: CGFloat = 800
+}
+
 struct HeaderBar: View {
     @ObservedObject var store: AppStore
 
@@ -22,20 +28,16 @@ struct HeaderBar: View {
                     .foregroundStyle(DS.text)
                 // WHAT IT IS DOING, in a sentence (2026-10-06, "I want to see what's happening").
                 // The engine composes it, so it says the same thing the timeline does.
-                Text(store.reachable
-                     ? (store.state.status_line ?? "")
-                     // NAME WHERE IT TRIES TO GO (2026-12-26): a blank "engine offline" sends people
-                     // to check the engine on a Mac that was never the target — the address is the
-                     // first thing to check when a remote connection fails.
-                     // NO ADDRESS SAVED (2026-12-27): the app starts no engine, so "offline on
-                     // :8766" would send people looking for one on this Mac that was never there.
-                     : (store.isRemoteEngine
-                        ? "Engine offline: the app cannot reach it at \(store.engineBaseInUse)."
-                        : "No engine address saved: set it in Settings."))
+                // A press the engine refused says so here for a few seconds. When the engine
+                // is not answering this NAMES WHERE THE APP LOOKED (2026-12-26): a blank
+                // "engine offline" sends people to check a Mac that was never the target.
+                let line = store.linkLine ?? store.notice ?? store.state.status_line ?? ""
+                Text(line)
                     .font(.system(size: 11))
-                    .foregroundStyle(store.reachable ? DS.steel : DS.fault)
+                    .foregroundStyle((store.linkLine == nil && store.notice == nil)
+                                     || store.link == .looking ? DS.steel : DS.fault)
                     .lineLimit(1).truncationMode(.tail)
-                    .help(store.state.status_line ?? "")
+                    .help(line)
             }
             Spacer(minLength: 16)
             readout
@@ -61,15 +63,19 @@ struct HeaderBar: View {
             // on by itself (FilmPage); this is where it is switched OFF, which stops the work now
             // and hands the machine back to Visionary, and where it is switched back on to carry
             // on from where it stopped.
-            Button { Task { await store.setAutomation(!store.isArmed) } } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "power").font(.system(size: 11, weight: .bold))
-                    Text(store.isArmed ? "Activated" : (store.isRunning ? "Stopping" : "Activate"))
-                        .font(.system(size: 13, weight: .semibold))
+            // Gone while no engine answers: it would be lit "Activated" from the last answer, over
+            // an engine nobody can switch (2026-12-28).
+            if store.reachable {
+                Button { Task { await store.setAutomation(!store.isArmed) } } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "power").font(.system(size: 11, weight: .bold))
+                        Text(store.isArmed ? "Activated" : (store.isRunning ? "Stopping" : "Activate"))
+                            .font(.system(size: 13, weight: .semibold))
+                    }
                 }
+                .buttonStyle(SteelButtonStyle(lit: store.isArmed))
+                .help(activateHelp)
             }
-            .buttonStyle(SteelButtonStyle(lit: store.isArmed))
-            .help(activateHelp)
         }
         // Top tighter than bottom: the traffic lights overlay this bar (.fullSizeContentView) and
         // symmetric padding left them floating above the elements. Same numbers as Visionary.

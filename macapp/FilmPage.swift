@@ -109,9 +109,15 @@ struct FilmPage: View {
     private var current: Bool { store.isCurrent(film) }
     private var phase: FilmPhase {
         let p = FilmPhase.of(film, current: current, armed: store.isArmed)
-        // The engine has not said yet (an older engine, or the lookup switched off), but the
-        // page asked for the filters itself and there are none.
-        if p == .ready, film.plan == nil, !loading, let v = view, v.matched != true { return .unavailable }
+        guard let v = view else { return p }
+        // The page asked for the filters itself, and its answer is newer than the row's.
+        if p == .checking, v.matched == true { return .ready }
+        // No filters on the page: no Start either, whatever was saved before. It would send an
+        // empty set of switches over the ones the film was started with. NO ANSWER IS NOT "NO":
+        // a VidAngel that could not be reached is still being asked (2026-12-28).
+        if p == .ready, !loading, v.matched != true {
+            return v.unreachable == true ? .checking : .unavailable
+        }
         return p
     }
 
@@ -156,12 +162,19 @@ struct FilmPage: View {
         }
         // The tier is where the switches start, so a tier change asks again; so does the lookup
         // finishing, which is when the engine first has an answer for this title.
-        .task(id: "\(film.key)|\(film.tier ?? "")|\(film.decide ?? "")") { await load() }
+        .task(id: "\(film.key)|\(film.tier ?? "")|\(film.decide ?? "")") {
+            await load()
+            // ASKED AGAIN BY ITSELF while there is nothing to show: the engine did not answer,
+            // or VidAngel did not. It used to say so once and stay that way.
+            while seed == nil, view == nil || view?.unreachable == true, !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: view == nil ? 4_000_000_000 : 20_000_000_000)
+                if !Task.isCancelled { await load() }
+            }
+        }
         // THE ENGINE CAME BACK (a restart, a dropped link): its list may not be the one on the
-        // page any more, and a page that could not ask at all is still saying so. Asked again,
-        // unless switches have been moved and not yet started: those are not thrown away for it.
+        // page any more. Switches moved and not yet started are kept (load).
         .onChange(of: store.reachable) { _, up in
-            if up && !dirty { Task { await load() } }
+            if up { Task { await load() } }
         }
     }
 
@@ -180,7 +193,9 @@ struct FilmPage: View {
                     Spacer(minLength: 8)
                 }
                 HStack(spacing: 8) {
-                    Text(facts).font(.system(size: 12, weight: .medium)).foregroundStyle(DS.steel)
+                    if !facts.isEmpty {
+                        Text(facts).font(.system(size: 12, weight: .medium)).foregroundStyle(DS.steel)
+                    }
                     if let dv = film.dv_profile { Pill(systemImage: "sparkles.tv", text: "DV \(dv)") }
                 }
                 if let d = view?.work?.description, !d.isEmpty {
@@ -236,7 +251,9 @@ struct FilmPage: View {
     /// VidAngel gave none.
     private var facts: String {
         var bits: [String] = []
-        if let y = view?.work?.year ?? view?.year { bits.append(String(y)) }
+        // Without VidAngel's own title the heading is the folder's name, which has the year in it.
+        if let y = view?.work?.year ?? view?.year,
+           view?.work?.title != nil || !film.shortTitle.contains(String(y)) { bits.append(String(y)) }
         if let r = view?.work?.rating, !r.isEmpty { bits.append(r) }
         if let s = view?.work?.runtime ?? film.duration_s, s > 0 { bits.append(Self.length(s)) }
         return bits.joined(separator: "   ")
@@ -253,7 +270,9 @@ struct FilmPage: View {
         VStack(alignment: .leading, spacing: 8) {
             switch phase {
             case .checking:
-                note("Looking this title up on VidAngel.", spinner: true)
+                note(film.unreached == true || view?.unreachable == true
+                     ? "VidAngel could not be reached. It is asked again by itself."
+                     : "Looking this title up on VidAngel.", spinner: true)
             case .unavailable:
                 // The engine's own account of the lookup is a line of matching arithmetic: it is
                 // there on hover for whoever wants it, and not what the page says.
@@ -263,8 +282,8 @@ struct FilmPage: View {
                 if loading {
                     note("Getting this film's filters.", spinner: true)
                 } else if view == nil {
-                    Text("The engine could not be asked for this film's filters.")
-                        .font(.system(size: 12, weight: .medium)).foregroundStyle(DS.fault)
+                    note("The engine could not be asked for this film's filters. Asking again.",
+                         spinner: true)
                 } else {
                     HStack(spacing: 14) {
                         startButton(hasProgress ? "Continue" : "Start")
@@ -290,14 +309,23 @@ struct FilmPage: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .help(failure.detail ?? "")
-                if view?.matched == true { startButton("Start again") }
+                if view?.matched == true {
+                    startButton("Start again")
+                } else if view == nil || view?.unreachable == true {
+                    note("Getting this film's filters.", spinner: true)
+                }
             case .done:
+                let made = FilmMade.words(film.state_detail)
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 13))
-                    Text("The filtered edition is written.")
-                        .font(.system(size: 12, weight: .medium))
+                    Text(made.said).font(.system(size: 12, weight: .medium))
                 }
                 .foregroundStyle(DS.steelBright)
+                // The name it has on the NAS, for finding it there.
+                if let file = made.file {
+                    Text(file).font(.system(size: 11)).foregroundStyle(DS.steelDim)
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
                 if another {
                     HStack(spacing: 14) {
                         startButton("Start another edition")
@@ -639,20 +667,28 @@ struct FilmPage: View {
             loading = false
             return
         }
-        loading = true
+        loading = view == nil
         let got: PlanViewDTO?
         if let seed { got = seed } else { got = await store.loadChoices(path: path) }
+        guard !Task.isCancelled else { return }
+        loading = false
+        // Nobody answered: what is on the page stays there, switches and all.
+        guard let got else { return }
+        // SWITCHES MOVED AND NOT STARTED ARE KEPT when the page asks again (the lookup's answer
+        // reached the queue, the engine came back). Only another level starts them over.
+        let moved = view?.matched == true && got.matched == true && (dirty || again != nil)
+            && got.tier == view?.tier
         view = got
-        picks = FilterPicks(groups: got?.groups ?? [])
-        saved = picks
+        saved = FilterPicks(groups: got.groups ?? [])
+        if moved { return }
+        picks = saved
         again = seed != nil ? seedAgain : nil
         // A kind with entries switched against it opens by itself: "2 of 3" with the odd one
         // out of sight would be a setting nobody can see.
-        opened = Set((got?.groups ?? []).compactMap { g in
+        opened = Set((got.groups ?? []).compactMap { g in
             let on = picks.onCount(g)
             return (on > 0 && on < picks.total(g)) ? g.key : nil
         })
-        loading = false
     }
 
     /// A finished film's level menu was moved: show where THAT level starts every switch

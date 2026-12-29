@@ -26,18 +26,20 @@ VERSION="${DISCRETION_VERSION:-0.1}"
 # app ran it, so an engine edit needed a rebuild; now an engine edit needs a DEPLOY to the machine
 # the engine runs on, and this script builds the front alone.
 
+# From a copy, for the same reason as smoke.sh: another chat pulling in this tree rewrites the files.
+cp -R "$ROOT/macapp" "$TMP/src"
 swiftc \
-  "$ROOT/macapp/Models.swift" \
-  "$ROOT/macapp/TierGuide.swift" \
-  "$ROOT/macapp/Store.swift" \
-  "$ROOT/macapp/Design.swift" \
-  "$ROOT/macapp/RemoveFilmSheet.swift" \
-  "$ROOT/macapp/AddFilmSheet.swift" \
-  "$ROOT/macapp/FilmPage.swift" \
-  "$ROOT/macapp/Pipeline.swift" \
-  "$ROOT/macapp/Settings.swift" \
-  "$ROOT/macapp/Views.swift" \
-  "$ROOT/macapp/main.swift" \
+  "$TMP/src/Models.swift" \
+  "$TMP/src/TierGuide.swift" \
+  "$TMP/src/Store.swift" \
+  "$TMP/src/Design.swift" \
+  "$TMP/src/RemoveFilmSheet.swift" \
+  "$TMP/src/AddFilmSheet.swift" \
+  "$TMP/src/FilmPage.swift" \
+  "$TMP/src/Pipeline.swift" \
+  "$TMP/src/Settings.swift" \
+  "$TMP/src/Views.swift" \
+  "$TMP/src/main.swift" \
   -target "arm64-apple-macosx$MIN_MACOS" \
   -o "$BIN" -framework AppKit -framework SwiftUI
 

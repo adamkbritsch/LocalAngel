@@ -108,10 +108,35 @@ enum FilmFailure {
     static func words(_ message: String?) -> (said: String, detail: String?) {
         let m = (message ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !m.isEmpty else { return ("It failed.", nil) }
-        guard m.hasPrefix(refusedLead) else { return (m, nil) }
+        guard m.hasPrefix(refusedLead) else { return (sentence(m), nil) }
         let rest = m.dropFirst(refusedLead.count).trimmingCharacters(in: .whitespaces)
         return ("The edition was made, but it did not pass its checks and was not uploaded.",
                 rest.isEmpty ? nil : rest)
+    }
+
+    /// The engine's reasons are written to follow a colon; on the page they stand alone.
+    static func sentence(_ s: String) -> String {
+        guard let first = s.first else { return s }
+        let end = s.last.map { ".!?".contains($0) } ?? true
+        return first.uppercased() + s.dropFirst() + (end ? "" : ".")
+    }
+}
+
+/// What was made, from the engine's own note on a finished film ("rendered <file name>"). The
+/// level is read off the file and never off the film's row: the row's level can have been moved
+/// since, for another edition, and the page would then name one that does not exist.
+enum FilmMade {
+    static func words(_ detail: String?) -> (said: String, file: String?) {
+        let plain = "The filtered edition is written."
+        let lead = "rendered "
+        guard let d = detail, d.hasPrefix(lead) else { return (plain, nil) }
+        let file = String(d.dropFirst(lead.count)).trimmingCharacters(in: .whitespaces)
+        guard !file.isEmpty else { return (plain, nil) }
+        for level in ["PG-13", "PG", "G"] where
+            file.contains("{edition-Filtered \(level)}") || file.contains("{edition-Filtered \(level) ") {
+            return ("The \(level) edition is written.", file)
+        }
+        return (plain, file)
     }
 }
 
@@ -136,7 +161,8 @@ extension AppStore {
         case .failed:
             return FilmFailure.words(pipe?.error?.message ?? film.note ?? film.state_detail ?? "failed").said
         case .checking:
-            return "looking this title up on VidAngel"
+            return film.unreached == true ? "VidAngel could not be reached; asking again"
+                                          : "looking this title up on VidAngel"
         case .unavailable:
             return "VidAngel has no filters for this title"
         case .ready:
@@ -180,11 +206,6 @@ struct FilmsSidebar: View {
             }
             .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 10)
 
-            if films.isEmpty {
-                Text("No films yet. Add one: it opens on its filters and a Start button.")
-                    .font(.system(size: 11)).foregroundStyle(DS.steelDim)
-                    .padding(.horizontal, 16)
-            }
             ScrollView {
                 VStack(spacing: 2) {
                     ForEach(films, id: \.key) { film in
@@ -312,6 +333,14 @@ struct FilmDetail: View {
                 .padding(20)
             }
             .defaultScrollAnchor(.top)
+        } else if let line = store.linkLine {
+            // Nobody has said yet whether there are films: "No films yet" would be a guess.
+            VStack(spacing: 10) {
+                if store.link == .looking { ProgressView().controlSize(.small).tint(DS.steelDim) }
+                Text(line).font(.system(size: 12)).foregroundStyle(DS.steel)
+                    .multilineTextAlignment(.center).frame(maxWidth: 420)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: 10) {
                 Image(systemName: "film.stack").font(.system(size: 28)).foregroundStyle(DS.steelDim)
@@ -374,7 +403,7 @@ struct PipelineTimeline: View {
 
     var body: some View {
         Card(title: "Progress", systemImage: "arrow.triangle.branch",
-             hint: current ? "working" : nil,
+             hint: current ? (film.pipeline?.waiting != nil ? "waiting" : "working") : nil,
              accessory: AnyView(
                 Button { unfolded = folded } label: {
                     HStack(spacing: 4) {
@@ -387,15 +416,15 @@ struct PipelineTimeline: View {
                 }
                 .buttonStyle(.plain))) {
             VStack(alignment: .leading, spacing: 10) {
-                if current, let w = film.pipeline?.waiting {
-                    Banner(glyph: "hourglass",
-                           text: "Waiting: \(w.reason ?? "")",
-                           sinceEpoch: w.since, fault: false)
-                }
-                if let e = film.pipeline?.error {
-                    Banner(glyph: "exclamationmark.triangle.fill",
-                           text: "Failed at \(title(of: e.step)): \(e.message ?? "")",
-                           sinceEpoch: nil, fault: true)
+                // SAID ONCE. What a film waits for, and why it failed, are at the top of its page
+                // in full; here they were a second time in a box and a third on the step's row
+                // (seen 2026-12-28, the first time these states were drawn). What is left for
+                // this card is the one thing the top does not say: a refused edition's reading.
+                // (Being worked on again with an error still noted: the top shows the step it is
+                // on, so the reason is said here.)
+                if let e = film.pipeline?.error,
+                   let reading = FilmFailure.words(e.message).detail ?? (current ? e.message : nil) {
+                    Banner(text: "\(title(of: e.step)): \(reading)")
                 }
                 if folded {
                     HStack(spacing: 8) {
@@ -424,7 +453,7 @@ struct PipelineTimeline: View {
     }
 
     private func title(of key: String?) -> String {
-        (steps.first { $0.key == key }?.title ?? key ?? "a step").lowercased()
+        steps.first { $0.key == key }?.title ?? "Checks"
     }
 }
 
@@ -518,9 +547,9 @@ private struct StepRow: View {
                     } else if let d = step.detail {
                         Text(d)
                     }
-                    if live {
+                    if live, step.started != nil {
                         Text("\(Fmt.duration(Fmt.since(step.started, now: tl.date))) so far").monospacedDigit()
-                    } else {
+                    } else if !live {
                         Text("stopped part-way")
                     }
                 }
@@ -543,8 +572,9 @@ private struct StepRow: View {
             }
             .font(.system(size: 11)).foregroundStyle(DS.steelDim)
         case "failed":
-            Text(step.detail ?? "failed").font(.system(size: 11)).foregroundStyle(DS.fault)
-                .lineLimit(2).textSelection(.enabled)
+            // Why is at the top of the page (or in the box above, for a refused edition).
+            Text("failed").font(.system(size: 11)).foregroundStyle(DS.fault)
+                .help(step.detail ?? "")
         case "skipped":
             Text(step.detail ?? "skipped").font(.system(size: 11)).foregroundStyle(DS.steelDim)
         default:
@@ -563,33 +593,23 @@ private struct StepRow: View {
     }
 }
 
-/// A wait or a failure, said in full above the steps. A wait carries its own clock, because "how
-/// long has it been stuck" is the question a wait raises.
+/// Why an edition was refused, in the gate's own numbers, above the steps.
 private struct Banner: View {
-    let glyph: String
     let text: String
-    let sinceEpoch: Double?
-    let fault: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: glyph).font(.system(size: 11, weight: .semibold))
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11, weight: .semibold))
             Text(text).font(.system(size: 12, weight: .medium)).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            if let since = sinceEpoch {
-                TimelineView(.periodic(from: .now, by: 1)) { tl in
-                    Text("for \(Fmt.duration(Fmt.since(since, now: tl.date)))")
-                        .font(.system(size: 11)).monospacedDigit().foregroundStyle(DS.steelDim)
-                }
-            }
         }
-        .foregroundStyle(fault ? DS.fault : DS.steelBright)
+        .foregroundStyle(DS.fault)
         .padding(.horizontal, 10).padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: DS.radiusControl, style: .continuous).fill(DS.bg3))
         .overlay(RoundedRectangle(cornerRadius: DS.radiusControl, style: .continuous)
-            .strokeBorder(fault ? DS.fault.opacity(0.5) : DS.lineStrong, lineWidth: 1))
+            .strokeBorder(DS.fault.opacity(0.5), lineWidth: 1))
     }
 }
 
@@ -599,7 +619,13 @@ private struct Banner: View {
 /// is not enough, not the first thing to read.
 struct RunnerLog: View {
     let events: [EventDTO]
-    @State private var open = false
+    @State private var open: Bool
+
+    /// `open` is for the off-screen drawing alone, which has nobody to press "show".
+    init(events: [EventDTO], open: Bool = false) {
+        self.events = events
+        _open = State(initialValue: open)
+    }
 
     var body: some View {
         if !events.isEmpty {

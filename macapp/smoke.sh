@@ -12,11 +12,14 @@ trap 'rm -rf "$WORK"' EXIT
 
 # Every source the app is built from except its entry point: a file added to macapp/ is drawn
 # here even before it is added to build.sh's list.
+# A COPY, taken first (2026-12-28): several chats work in this tree, and one that pulls rewrites
+# every changed file for a moment. swiftc then stops with "modified during the build".
+cp -R "$ROOT/macapp" "$WORK/src"
 SOURCES=()
-for f in "$ROOT"/macapp/*.swift; do
+for f in "$WORK"/src/*.swift; do
   [ "$(basename "$f")" = "main.swift" ] || SOURCES+=("$f")
 done
-swiftc "${SOURCES[@]}" "$ROOT/macapp/smoke/main.swift" \
+swiftc "${SOURCES[@]}" "$WORK"/src/smoke/*.swift \
   -target "arm64-apple-macosx$MIN_MACOS" \
   -o "$WORK/smoke" -framework AppKit -framework SwiftUI 2>"$WORK/build.log" \
   || { cat "$WORK/build.log"; echo "page smoke FAILED: the harness did not compile"; exit 1; }

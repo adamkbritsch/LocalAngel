@@ -37,6 +37,8 @@ struct FilmDTO: Decodable, Identifiable {
     var plan: PlanDTO?
     /// VidAngel has no filters for this title, so there is nothing to switch and nothing to start.
     var unavailable: Bool?
+    /// VidAngel has not answered yet: still "checking", and the engine asks again by itself.
+    var unreached: Bool?
 
     var id: String { fingerprint ?? source_name ?? UUID().uuidString }
 
@@ -115,6 +117,8 @@ struct WorkDTO: Decodable {
 struct PlanViewDTO: Decodable {
     var ok: Bool?
     var matched: Bool?
+    /// VidAngel did not answer, so `matched` false says nothing about whether it has the title.
+    var unreachable: Bool?
     var remote_path: String?
     var title: String?
     var year: Int?

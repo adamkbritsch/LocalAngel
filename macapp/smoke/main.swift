@@ -77,6 +77,34 @@ func filmJSON(_ extra: String) -> String {
     """
 }
 
+/// VidAngel did not answer (engine: vidangel.unreachable).
+let unreachedPlanJSON = """
+{"ok": true, "matched": false, "unreachable": true, "title": "A Film", "year": 2001, "tier": "PG",
+ "remote_path": "/Media/Movies/A Film (2001)/A Film (2001).mkv", "queued": true, "plan": null, "groups": [],
+ "reason": "VidAngel could not be reached (URLError: no route to host)", "work": null}
+"""
+
+/// A film that is waiting, or that failed at a step, in the words the engine has for it.
+func pipelineJSON(waiting: String? = nil, step: String = "download", failed: String? = nil) -> String {
+    let w = waiting.map { #"{"reason": "\#($0)", "since": \#(Date().timeIntervalSince1970 - 252)}"# } ?? "null"
+    let e = failed.map { #"{"step": "\#(step)", "message": "\#($0)"}"# } ?? "null"
+    let order = [("download", "Download", 1), ("transcribe", "Transcribe", 1), ("vidangel", "Match VidAngel's list", 1),
+                 ("render", "Render", 2), ("upload", "Upload", 2)]
+    let at = order.firstIndex { $0.0 == step } ?? 0
+    let rows = order.enumerated().map { i, s in
+        let st = i < at ? "done" : (i > at ? "pending" : (failed == nil ? "running" : "failed"))
+        let more = i < at ? #", "seconds": 311"# : (i == at && failed != nil ? #", "detail": "\#(failed!)""# : "")
+        return #"{"key": "\#(s.0)", "title": "\#(s.1)", "pass": \#(s.2), "status": "\#(st)"\#(more)}"#
+    }
+    return #""pipeline": {"waiting": \#(w), "error": \#(e), "summary": "", "steps": [\#(rows.joined(separator: ", "))]}"#
+}
+
+let started = #""decide": "needed", "plan": {"groups": {}, "tags": {}}, "#
+/// The engine's own refusals (engine/slotfit.py, diskroom.py, runners.py), word for word.
+let wrongVersion = "VidAngel's filters could not be confirmed for this file: VidAngel's timestamps do not line up with this file at any offset: the best one places 9 of 214 marked words on a heard word, and 7 would land by chance. Nothing was filtered."
+let noRoom = "not enough room: this film is 43 GB and a render holds about 4 times that, so it still needs about 172 GB, and the disk Expurgate works on has 60 GB free."
+let notFound = "download failed 3 times: not found on the NAS (SIZE refused)."
+
 let steps = """
 "pipeline": {"waiting": null, "error": null, "summary": "downloading, 41%", "steps": [
   {"key": "decide", "title": "Filters", "pass": 0, "status": "done"},
@@ -87,12 +115,20 @@ let steps = """
 
 /// Each state a film goes through, as the engine would describe it.
 let states: [(name: String, film: String, running: Bool)] = [
+    ("checking", filmJSON(#""state": "unscanned", "decide": "checking", "plan": null, "needs_decision": true"#), false),
+    ("unreached", filmJSON(#""state": "unscanned", "decide": "checking", "unreached": true, "plan": null, "needs_decision": true"#), false),
+    ("queued", filmJSON(#""state": "unscanned", "decide": "needed", "plan": {"groups": {}, "tags": {}}"#), false),
+    ("stopped", filmJSON(#""state": "unscanned", "# + started + pipelineJSON(step: "transcribe")), false),
+    ("waiting", filmJSON(#""state": "unscanned", "# + started + pipelineJSON(waiting: "someone is streaming from Plex")), true),
+    ("wrong-version", filmJSON(#""state": "failed", "note": "\#(wrongVersion)", "# + started + pipelineJSON(step: "vidangel", failed: wrongVersion)), false),
+    ("no-room", filmJSON(#""state": "unscanned", "# + started + pipelineJSON(failed: noRoom)), false),
+    ("not-found", filmJSON(#""state": "unscanned", "# + started + pipelineJSON(failed: notFound)), false),
     ("ready", filmJSON(#""state": "unscanned", "decide": "needed", "plan": null, "needs_decision": true"#), false),
     ("working", filmJSON(#""state": "unscanned", "decide": "needed", "plan": {"groups": {"word:fuck": "mute"}, "tags": {"2": "keep"}}, "#
                          + steps), true),
     ("unavailable", filmJSON(#""state": "unscanned", "decide": "none", "plan": null, "unavailable": true"#), false),
     ("failed", filmJSON(#""state": "failed", "decide": "needed", "plan": {"groups": {}, "tags": {}}, "note": "VidAngel's filters could not be confirmed for this file: too few of the listed words were found. Nothing was filtered.""#), false),
-    ("done", filmJSON(#""state": "done", "decide": "needed", "plan": {"groups": {}, "tags": {}}"#), false),
+    ("done", filmJSON(#""state": "done", "state_detail": "rendered A Film (2001) {edition-Filtered PG} [2160p].mkv", "decide": "needed", "plan": {"groups": {}, "tags": {}}"#), false),
     // An edition a gate refused, in the engine's own words (the Ally, 2026-12-28).
     ("refused", filmJSON(#""state": "failed", "decide": "needed", "plan": {"groups": {}, "tags": {}}, "pipeline": {"waiting": null, "summary": "", "error": {"step": "qc", "message": "output rejected: mask QC failed: 1 of 216 probe(s) disagree with the approved mask across 1 of 8 moment(s) — mask QC: moment m0047 frame 94590 (before_start) probe centre at (0.5000, 0.5000) reads Y=70 Cb=511 Cr=512, which is black where nothing was approved — and the source reads Y=79 Cb=513 Cr=510 there, so this black is not the film's own: the black screen covers a frame outside its scene (shipped nothing)"}, "steps": [{"key": "decide", "title": "Filters", "pass": 0, "status": "done"}, {"key": "render", "title": "Render", "pass": 2, "status": "done"}, {"key": "qc", "title": "Checks", "pass": 2, "status": "failed", "detail": "output rejected: mask QC failed"}]}"#), false),
     // A finished film whose level menu has been moved: another edition is one press away.
@@ -127,8 +163,25 @@ func rowJSON(_ name: String, _ extra: String) -> String {
     """
 }
 
+let preflightJSON = """
+{"hard_ok": false, "failed": 1, "warned": 1, "checks": [
+ {"id": "tool:x265", "ok": true, "severity": "fail", "detail": "present", "fix": ""},
+ {"id": "disk", "ok": false, "severity": "fail", "detail": "60 GB free where the engine works", "fix": "a film needs about four times its own size"},
+ {"id": "model:describer", "ok": false, "severity": "warn", "detail": "the describing model is not there", "fix": "worker/lib/fetch_describer.py"}]}
+"""
+
+let libraryJSON = """
+{"path": "/Media/Movies", "error": null, "rows": [
+ {"name": "A Film (2001)", "dir": true, "path": "/Media/Movies/A Film (2001)"},
+ {"name": "Another Film (2011)", "dir": true, "path": "/Media/Movies/Another Film (2011)"},
+ {"name": "A Film (2001) [2160p UHD BluRay HDR10 DV HEVC 10bit TrueHD 7.1 Atmos].mkv", "dir": false, "size": 47400494055, "path": "/Media/Movies/x.mkv"}]}
+"""
+
 let sidebarJSON = """
-{"max_queue": 5,
+{"max_queue": 5, "status_line": "Preparing A Film (2001). Download 41%",
+ "events": [
+  {"kind": "pass1_start", "at": 1798403000.0, "text": "scan started: A Film (2001).mkv"},
+  {"kind": "download_parked", "at": 1798403765.0, "text": "set aside: Another Film (2011).mkv, not enough room"}],
  "automation": {"running": true, "enabled": true, "current": ["pass1", "/Media/Movies/A Film (2001)/A Film (2001).mkv"]},
  "queue": [
   \(rowJSON("A Film (2001)", #""state": "unscanned", "decide": "needed", "plan": {"groups": {}, "tags": {}}, "# + steps)),
@@ -139,12 +192,10 @@ let sidebarJSON = """
 
 @MainActor func run() {
     let out = CommandLine.arguments.count > 1 ? URL(fileURLWithPath: CommandLine.arguments[1]) : nil
-    let app = NSApplication.shared
-    app.setActivationPolicy(.prohibited)
-
     let decoder = JSONDecoder()
     guard let plan = try? decoder.decode(PlanViewDTO.self, from: Data(planJSON.utf8)),
-          let noPlan = try? decoder.decode(PlanViewDTO.self, from: Data(noPlanJSON.utf8)) else {
+          let noPlan = try? decoder.decode(PlanViewDTO.self, from: Data(noPlanJSON.utf8)),
+          let unreached = try? decoder.decode(PlanViewDTO.self, from: Data(unreachedPlanJSON.utf8)) else {
         say("page smoke FAILED: the engine's filter shape no longer decodes")
         exit(1)
     }
@@ -155,6 +206,9 @@ let sidebarJSON = """
             exit(1)
         }
         let store = AppStore()
+        if st.name == "queued", let s = try? decoder.decode(StateDTO.self, from: Data(#"{"automation": {"running": true, "enabled": true, "current": ["pass1", "/Media/Movies/Another.mkv"]}}"#.utf8)) {
+            store.state = s
+        }
         if st.running, let path = film.remote_path {
             // The runner is on this film: what the engine's state says while it works.
             let auto = #"{"automation": {"running": true, "enabled": true, "current": ["pass1", "\#(path)"]}}"#
@@ -162,7 +216,8 @@ let sidebarJSON = """
         }
         // ALWAYS seeded: a page with no seed asks the engine on this Mac, which asks VidAngel,
         // and a build must reach neither (the first draft of this did, for the unavailable state).
-        let page = FilmPage(store: store, film: film, seed: st.name == "unavailable" ? noPlan : plan,
+        let page = FilmPage(store: store, film: film,
+                            seed: ["unavailable": noPlan, "checking": noPlan, "unreached": unreached][st.name] ?? plan,
                             seedAgain: st.name == "another" ? "G" : nil)
             .padding(20).frame(width: 1020).background(DS.bg)
         let host = NSHostingView(rootView: AnyView(page))
@@ -207,6 +262,50 @@ let sidebarJSON = """
         window.orderBack(nil)
         hosts.append(("sidebar", host, window))
     }
+
+    // THE WINDOW, from the app's own RootView asking the paper engine as it asks the real one: a
+    // working queue, and the first time anybody opens it. Then the pieces a picture of the
+    // window cannot show: the bar when something is wrong, the sheets, the log.
+    func draw(_ name: String, _ view: some View, width: CGFloat, height: CGFloat? = nil) {
+        let host = NSHostingView(rootView: AnyView(view.frame(width: width).frame(height: height)
+            .background(DS.bg).environment(\.colorScheme, .dark)))
+        let window = NSWindow(contentRect: NSRect(x: -42000, y: -30000 - CGFloat(hosts.count) * 1300,
+                                                  width: width, height: height ?? 400),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        window.orderBack(nil)
+        hosts.append((name, host, window))
+    }
+    draw("window", RootView(), width: AppWindow.width, height: AppWindow.height)
+    do {
+        let store = AppStore()
+        store.link = .up
+        store.state = (try? decoder.decode(StateDTO.self, from: Data(#"{"status_line": "Off. No films yet.", "queue": [], "max_queue": 5}"#.utf8))) ?? StateDTO()
+        draw("window-empty", VStack(spacing: 0) {
+            HeaderBar(store: store)
+            HStack(spacing: 0) { FilmsSidebar(store: store); FilmDetail(store: store) }
+        }, width: AppWindow.width, height: AppWindow.height)
+    }
+    draw("window-refused", VStack(spacing: 0) {
+        let store = headerStore("refused", StateDTO())
+        HeaderBar(store: store)
+        HStack(spacing: 0) { FilmsSidebar(store: store); FilmDetail(store: store) }
+    }, width: AppWindow.width, height: 420)
+    draw("headers", VStack(spacing: 14) {
+        ForEach(["looking", "offline", "refused", "unreadable", "notice", "working"], id: \.self) { name in
+            HeaderBar(store: headerStore(name, listed))
+        }
+    }, width: AppWindow.width)
+    if let film = (listed.queue ?? []).first {
+        draw("remove", RemoveFilmSheet(film: film, onCancel: {}, onConfirm: {}), width: 430)
+    }
+    if let film = (listed.queue ?? []).first(where: { $0.state == "done" }) {
+        draw("remove-done", RemoveFilmSheet(film: film, onCancel: {}, onConfirm: {}), width: 430)
+    }
+    draw("add", AddFilmSheet(store: AppStore(), onClose: {}), width: 620)
+    draw("log", RunnerLog(events: listed.events ?? [], open: true), width: 980)
 
     // THE ENGINE'S REAL ANSWERS, when they are given (2026-12-28): after the folder, a file
     // holding GET /api/state and one file per film holding its GET /api/plan. Every film in
@@ -272,13 +371,16 @@ let sidebarJSON = """
         hosts.append(("live-sidebar", host, window))
     }
 
-    // Two turns of the run loop: the page's own load (a .task) lands on the first.
-    Timer.scheduledTimer(withTimeInterval: 1.0, repeats: false) { _ in
-        MainActor.assumeIsolated {
+    // Every view is laid out FIRST and the wait counted from there: laying them all out takes
+    // longer than the wait did, so whether a sheet's first listing was in the picture was luck.
+    Task { @MainActor in
+        for h in hosts { h.1.layoutSubtreeIfNeeded() }
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        do {
             for (name, host, window) in hosts {
                 host.layoutSubtreeIfNeeded()
                 let size = host.fittingSize
-                guard size.width > 100, size.height > 100 else {
+                guard size.width > 100, size.height > 40 else {
                     say("page smoke FAILED: the \(name) page drew nothing (\(Int(size.width)) x \(Int(size.height)))")
                     exit(1)
                 }
@@ -290,11 +392,46 @@ let sidebarJSON = """
                         .write(to: out.appendingPathComponent(name.hasPrefix("live-") ? "\(name).png" : "page-\(name).png"))
                 }
             }
-            print("page smoke: the film's page drawn in \(states.count) states, Settings in \(settingsStates.count), the sidebar in 1")
+            print("page smoke: the film's page drawn in \(states.count) states, Settings in \(settingsStates.count), "
+                  + "the window, its sheets and its bar; the app's answers to the engine checked")
             exit(0)
         }
     }
-    app.run()
 }
 
-MainActor.assumeIsolated { run() }
+/// The bar across the top with the engine in each state it can be in.
+@MainActor func headerStore(_ name: String, _ listed: StateDTO) -> AppStore {
+    let store = AppStore()
+    store.state = listed
+    store.state.status_line = "Rendering A Film (2001). Render 41%"
+    store.link = ["looking": .looking, "offline": .offline, "refused": .refused,
+                  "unreadable": .unreadable][name] ?? .up
+    if name == "notice" { store.notice = "The level was not changed: not queued." }
+    return store
+}
+
+MainActor.assumeIsolated {
+    // An engine on another machine, as Adam's is, for the sentences that name its address. In
+    // this process's memory only.
+    UserDefaults.standard.register(defaults: ["engineBase": "http://100.0.0.1:8766"])
+    URLProtocol.registerClass(PaperEngine.self)
+    NSApplication.shared.setActivationPolicy(.prohibited)
+    Task { @MainActor in
+        let wrong = await checks()
+        guard wrong.isEmpty else {
+            for w in wrong { say("page smoke FAILED: not true of the app: \(w)") }
+            exit(1)
+        }
+        PaperEngine.answers = { path, sent in
+            switch path {
+            case "/api/state": return .init(body: sidebarJSON)
+            case "/api/plan": return .init(body: planJSON)
+            case "/api/preflight": return .init(body: preflightJSON)
+            case "/api/library": return .init(body: libraryJSON)
+            default: return nil
+            }
+        }
+        run()
+    }
+    NSApplication.shared.run()
+}

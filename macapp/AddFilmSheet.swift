@@ -28,8 +28,9 @@ struct LibraryRowDTO: Decodable, Identifiable {
     var sizeLabel: String {
         let b = Double(size ?? 0)
         if b <= 0 { return "" }
-        if b >= 1_073_741_824 { return String(format: "%.1f GB", b / 1_073_741_824) }
-        return String(format: "%.0f MB", b / 1_048_576)
+        // The same GB as the film's progress ("19.4 of 47.4 GB") and as Finder.
+        if b >= 1_000_000_000 { return String(format: "%.1f GB", b / 1_000_000_000) }
+        return String(format: "%.0f MB", b / 1_000_000)
     }
 }
 
@@ -49,6 +50,9 @@ struct AddFilmSheet: View {
     @State private var busy = false
     @State private var filter = ""
     @State private var tier = "PG"
+    /// Which listing was asked for last. A folder on the NAS can take seconds, and a slower
+    /// answer to an earlier press (or to the other mode) must not replace the one on screen.
+    @State private var turn = 0
     // Visionary's split, on the same endpoint: Movies browses the directory tree; TV lists series
     // from the configured TV roots, then a show's episodes, and queues the exact file each row
     // carries (retrieval and send-back, no dir map). Chosen 2026-12-26.
@@ -95,15 +99,15 @@ struct AddFilmSheet: View {
             }
 
             HStack(spacing: 6) {
-                TextField("remote path", text: $path)
+                TextField("Folder on the NAS", text: $path)
                     .textFieldStyle(.roundedBorder).font(.system(size: 11))
                     .onSubmit { browse(path) }
                 Button { tv ? browseRoot() : browse(path) } label: {
-                    Text(busy ? "…" : "go").font(.system(size: 10))
+                    Text(tv ? "All shows" : "Open").font(.system(size: 10))
                 }
                 .buttonStyle(SteelButtonStyle(lit: true))
                 if !rows.isEmpty {
-                    TextField("filter", text: $filter)
+                    TextField("Find in this list", text: $filter)
                         .textFieldStyle(.roundedBorder).font(.system(size: 11))
                         .frame(width: 140)
                 }
@@ -125,6 +129,13 @@ struct AddFilmSheet: View {
                     if !tv && path != "/" {
                         row(name: "..", isDir: true, size: "", action: { browse(parent(path)) })
                     }
+                    if busy && rows.isEmpty {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small).tint(DS.steelDim)
+                            Text("Reading the NAS.").font(.system(size: 11)).foregroundStyle(DS.steelDim)
+                        }
+                        .padding(.vertical, 3).padding(.horizontal, 6)
+                    }
                     ForEach(shown) { r in
                         // TV rows show their episode key where the movie list shows a file size.
                         row(name: r.name ?? "", isDir: r.dir == true,
@@ -132,9 +143,14 @@ struct AddFilmSheet: View {
                             if r.dir == true {
                                 browse(r.path ?? path)
                             } else if let p = r.path {
+                                // Refused (it is in the queue already, the queue is full): the
+                                // sheet stays, and says why.
+                                guard !busy else { return }
+                                busy = true
                                 Task {
-                                    await store.addFilm(path: p, tier: tier)
-                                    onClose()
+                                    let why = await store.addFilm(path: p, tier: tier)
+                                    busy = false
+                                    if let why { error = "Not added: \(why)." } else { onClose() }
                                 }
                             }
                         }
@@ -183,17 +199,23 @@ struct AddFilmSheet: View {
     }
 
     private func browse(_ p: String) {
+        list(asked: p) { await store.browseLibrary(path: p, mode: tv ? "tv" : "movies") }
+    }
+
+    private func list(asked: String, _ ask: @escaping () async -> LibraryDTO?) {
+        turn += 1
+        let mine = turn
         busy = true
         error = nil
-        Task {
-            let got = await store.browseLibrary(path: p, mode: tv ? "tv" : "movies")
-            await MainActor.run {
-                busy = false
-                path = got?.path ?? p
-                rows = got?.rows ?? []
-                error = got?.error
-                filter = ""
-            }
+        Task { @MainActor in
+            let got = await ask()
+            guard mine == turn else { return }
+            busy = false
+            path = got?.path ?? asked
+            rows = got?.rows ?? []
+            // No listing at all is not an empty folder.
+            error = got?.error ?? (got?.rows == nil ? "The engine did not answer. Try it again." : nil)
+            filter = ""
         }
     }
 
@@ -202,17 +224,6 @@ struct AddFilmSheet: View {
     /// the text field shows. The engine decides the root, not this client, so the roots stay a
     /// settings matter and not something hardcoded in the sheet.
     private func browseRoot() {
-        busy = true
-        error = nil
-        Task {
-            let got = await store.browseLibrary(mode: "tv")
-            await MainActor.run {
-                busy = false
-                path = got?.path ?? ""
-                rows = got?.rows ?? []
-                error = got?.error
-                filter = ""
-            }
-        }
+        list(asked: "") { await store.browseLibrary(mode: "tv") }
     }
 }
