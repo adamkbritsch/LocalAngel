@@ -226,7 +226,7 @@ class PlotTests(unittest.TestCase):
         row = np.zeros(527)
         for c, v in heard.items():
             row[int(c[1:])] = v
-        return lambda seconds: softscene._kind(row, seconds)
+        return lambda seconds, armed=True: softscene._kind(row, seconds, armed)
 
     def test_what_stands_for_a_hit_is_of_its_own_kind(self):
         self.assertEqual(self.kind(c427=0.5, c426=0.4)(0.8), "shot")
@@ -236,6 +236,54 @@ class PlotTests(unittest.TestCase):
         self.assertEqual(self.kind(c443=0.5)(0.5), "glass")
         self.assertEqual(self.kind(c460=0.5)(0.3), "thud")
         self.assertEqual(self.kind(c467=0.5)(0.3), "thud")
+        # MEASURED on Drive's lift scene, where a man is beaten and nobody has a gun: Gunshot 0.27,
+        # and Breaking 0.34 with next to no Glass or Shatter.
+        self.assertEqual(self.kind(c427=0.27, c460=0.11)(0.3, armed=False), "thud")
+        self.assertEqual(self.kind(c470=0.34, c443=0.09)(0.3), "thud")
+
+    def faint(self, until=99.0):
+        """A listener that only half hears a gun, up to that second of the scene."""
+        def tag(mono, rate):
+            m = hear(mono, rate)
+            rows = np.arange(len(m)) + 2.0 <= until
+            m[rows, SHOT] *= 0.45
+            return m
+        return tag
+
+    def test_a_gun_nobody_is_sure_of_is_no_shot(self):
+        """Nothing is told that the film does not have: one sure shot in the scene is needed."""
+        f = Film(shots=[6.0, 11.0])
+        self.assertEqual([e["name"] for e in made(f, tag=self.faint())[2]["events"]], ["thud", "thud"])
+        self.assertEqual([e["name"] for e in made(f, tag=self.faint(6.0))[2]["events"]], ["shot", "shot"])
+
+    def test_a_beating_is_a_few_soft_blows(self):
+        f = Film(shots=[6.0, 6.3, 6.6, 6.9, 7.2])
+        self.assertEqual([round(e["at"] / SR, 1) for e in made(f, tag=self.faint())[2]["events"]], [6.0, 6.6, 7.2])
+        self.assertEqual(len(made(f)[2]["events"]), 5)                          # shots are counted by who hears them
+
+    def test_what_had_no_edge_is_told_as_well(self):
+        """Something violent that swells is no hit, and its whole stretch goes: one soft sound at
+        its loudest moment says that it was there."""
+        f = Film()
+        a, b = 8 * SR, 10 * SR
+        f.effects[2, a:b] += 0.05 * np.hanning(b - a) * np.sin(2 * np.pi * 5000 * np.arange(b - a) / SR)
+        f.x = f.music + f.speech + f.effects
+        new, _holes, info = made(f)
+        self.assertGreater(info["bare"], 0)
+        self.assertEqual([(e["name"], e["now"]) for e in info["events"]], [("shot", "softer")])
+        self.assertAlmostEqual(info["events"][0]["at"] / SR, 9.0, delta=0.3)
+        self.assertLess(strength(new[2], 5000, int(8.8 * SR), int(9.2 * SR)), 0.0008)
+
+    def test_a_hit_whose_stretch_went_as_well_is_told_once(self):
+        def bang(mono, rate):
+            m = hear(mono, rate)
+            m[:, 426], m[:, SHOT] = m[:, SHOT], 0.0             # Explosion: a long one would be a boom
+            return m
+        f = Film(shots=[6.0])
+        f.leak = 0.3
+        _new, _holes, info = made(f, tag=bang)
+        self.assertGreater(info["bare"], 0)
+        self.assertEqual([e["name"] for e in info["events"]], ["shot"])
 
     def test_every_blow_is_in_the_record_with_its_moment(self):
         _new, _holes, info = made(Film(shots=[6.0, 11.0], talk=[(5, 12)]))

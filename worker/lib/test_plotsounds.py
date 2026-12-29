@@ -12,6 +12,7 @@ N = 18 * SR
 SCENE = (3 * SR, 15 * SR)
 RING, KNOCK, MOAN, SHOT = 3100, 2700, 1900, 5000
 IDS = {RING: 390, KNOCK: 359, MOAN: 24, SHOT: 427}
+SHOT_ID = IDS[SHOT]
 
 
 def hear(mono, rate, say=0.6):
@@ -121,6 +122,24 @@ class BringBackTests(unittest.TestCase):
         a = int(8.02 * SR)
         got = 20 * np.log10(strength(new[2], SHOT, a, a + SR // 5) / 0.03)
         self.assertAlmostEqual(got, -softscene.SOFTER_DB, delta=1.5)
+
+    def test_a_gun_or_glass_nobody_is_sure_of_is_not_told_at_all(self):
+        """MEASURED: a beating with no gun in the film reads Gunshot 0.27 and Breaking 0.34."""
+        source = ring(room(), SHOT, 8.0, level=0.3)
+        never = scenebed.BODY + softscene.NEVER
+        faint = lambda mono, rate: hear(mono, rate, say=0.27)
+        self.assertEqual(told(room(4), source, never=never, violent=True, tag=faint), [])
+
+        def breaking(glass):
+            def tag(mono, rate):
+                m = hear(mono, rate)
+                m[:, 470], m[:, 443] = m[:, SHOT_ID], m[:, SHOT_ID] * glass
+                m[:, SHOT_ID] = 0.0
+                return m
+            return tag
+        self.assertEqual(told(room(4), source, never=never, violent=True, tag=breaking(0.0)), [])
+        self.assertEqual([e["name"] for e in told(room(4), source, never=never, violent=True,
+                                                  tag=breaking(0.5))], ["glass"])
 
     def test_nothing_is_put_where_silence_has_to_stay(self):
         source, new = ring(room(), RING, 8.0), room(4)

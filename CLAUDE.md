@@ -910,6 +910,11 @@ music, the room and the street go on, and the people are gone.
   scene's own room. A piece it cannot vouch for is not handed over. It works in pieces of 8 s
   at most, so one bad piece does not cost the scene. Knocking or thumping that goes on (4 windows
   of 8) is the bed against the wall and goes with the people (`scenebed.bed_spans`).
+- **The room is put back up** (`scenebed._room_lost`). The separator takes much of the room with the
+  voices: MEASURED on two scenes of Pulp Fiction, what it left lay 12 dB under the film's own
+  room, so the scene sounded switched off. What is missing comes back as steady noise in the
+  colour of the film's quietest seconds there, up to 3 dB under them; where the separator left
+  the room or the music alone nothing is added. Taken for somebody by the listener, it goes again.
 - **The story's sounds come back** (`worker/lib/plotsounds.py`; user, 2026-12-28: what is heard behind
   a black screen "should still stick to the plot, that's the 2nd most important point, immediately
   behind censorship"). Two whole seconds go where a body is heard, and a phone or a knock in them
@@ -952,7 +957,10 @@ sounds selected, everything else thrown out and regenerated.
   listener names violent; it is taken out and the room goes on. A muffled sound of ITS OWN KIND
   (shot, thud, boom, glass) from `worker/softsounds/` (made once with Stable Audio 3 Small SFX,
   Stability AI Community Licence) lands there instead, at least 14 dB under it, from the same
-  speakers: a shot that matters stays a shot, far off (the plot rule above). Wordless screams go. A
+  speakers: a shot that matters stays a shot, far off (the plot rule above). A gun or glass is told
+  only where the listener is sure of one (`GUN_SURE` 0.35, `GLASS_SURE`), else it is a thud: Drive's
+  lift, a beating with no gun in it, reads Gunshot 0.27. Blows closer than `SOFT_APART_S` are one,
+  so a beating is a few soft blows, not thirty. Wordless screams go. A
   shouted line is turned down and named in the worker's answer. Then what is left of the film is
   listened to without the soft sounds, and a stretch that still sounds violent loses all its
   effects, then becomes the room alone, and only then silence. What went that way is in

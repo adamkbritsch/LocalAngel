@@ -24,6 +24,7 @@ said is ever used.
 import numpy as np
 
 import fillcore
+import roomtone
 
 # AudioSet class ids, from mispeech/ced-base's own config.json (id2label), never guessed: every
 # sound of a voice, a mouth, breath or skin, and the ones a bed makes. NOT singing (27 to 37):
@@ -57,6 +58,13 @@ SHORTEST_S = 0.25                     # and nothing shorter than this is kept
 # Texture stands in for a moment, not for a scene: it is drawn from the three seconds either
 # side, and where the model failed for longer than this those hold what it failed on.
 LONGEST_FILL_S = 12.0
+
+# The model takes much of the room away with the people: MEASURED on two scenes of Pulp Fiction,
+# what it left lay 12 dB under the film's own room, and a scene then sounds switched off. What is
+# missing is put back as steady noise (_room_lost), up to ROOM_DB under the film's own, so where the
+# model left the room alone nothing is added; and never louder than ROOM_LOUDEST_DB a speaker.
+ROOM_DB, ROOM_LOUDEST_DB = -3.0, -45.0
+ROOM_EVERY_S, ROOM_REACH_S, ROOM_STEP_S = 5.0, 10.0, 0.25
 
 
 def _db(x):
@@ -222,6 +230,50 @@ def lift(x, rate, names, span, split, tag):
         "voice_db": round(_db(voice[full, lo:hi]), 1)}
 
 
+def _even(p):
+    """PURE. A spectrum without its peaks, which are a voice's pitches or a hum: the median of
+    what lies round each pitch."""
+    at = np.unique(np.round(np.geomspace(1, len(p) - 1, 160)).astype(int))
+    mid = [np.median(p[max(0, k - max(12, k // 8)):k + max(12, k // 8) + 1]) for k in at]
+    return np.exp(np.interp(np.arange(len(p)), at, np.log(np.maximum(mid, fillcore.FLOOR))))
+
+
+def _room_lost(x, bed, span, words, rate, seed, key):
+    """PURE. [C, T]: steady noise for what of the film's room (`x`) is missing from `bed` in the
+    scene `span`. A pitch at its quietest over some seconds is the room (roomtone.py); no wave of
+    the film is in it, and the time of a muted word is never measured."""
+    lo, hi = span
+    out, n = np.zeros(x.shape), fillcore.N
+    starts = [s for s in range(lo, hi - n + 1, int(ROOM_STEP_S * rate)) if not any(s < b and a < s + n for a, b in words)]
+    if len(starts) < roomtone.ENOUGH:
+        return out
+    mid = np.array(starts) + n // 2
+    at = np.arange(lo, hi + int(ROOM_EVERY_S * rate), int(ROOM_EVERY_S * rate))
+    near = [np.argsort(abs(mid - t), kind="stable")[:max(roomtone.ENOUGH, int((abs(mid - t) <= ROOM_REACH_S * rate).sum()))]
+            for t in at]
+    quiet = lambda p, rows: _even(np.quantile(p[rows], roomtone.QUIET, axis=0) / roomtone.UNDER_MEAN)
+    for c in range(len(x)):
+        film, kept = fillcore.power(x[c], starts), fillcore.power(bed[c], starts)
+        gains = []
+        for rows in near:
+            p = np.maximum(0.0, quiet(film, rows) * 10.0 ** (ROOM_DB / 10.0) - quiet(kept, rows))
+            over = roomtone.level_db(p) - ROOM_LOUDEST_DB
+            gains.append(np.sqrt(p / fillcore.WSUM) * 10.0 ** (-max(0.0, over) / 20.0))
+        if not np.any(gains):
+            continue
+        rng = np.random.default_rng([int(seed) & 0xFFFFFFFF, int(key), c, 11])
+        noise, h = rng.standard_normal(hi - lo + 2 * n), fillcore.H
+        y, norm = np.zeros(len(noise)), np.zeros(len(noise))
+        for s in range(0, len(noise) - n + 1, h):
+            u = min(max(0.0, (s - n // 2) / (ROOM_EVERY_S * rate)), len(gains) - 1.0)
+            k = min(int(u), len(gains) - 2)
+            g = gains[k] * (1.0 - (u - k)) + gains[k + 1] * (u - k)
+            y[s:s + n] += np.fft.irfft(np.fft.rfft(noise[s:s + n] * fillcore.WIN) * g, n) * fillcore.WIN
+            norm[s:s + n] += fillcore.WIN ** 2
+        out[c, lo:hi] = (y / np.maximum(norm, 1e-9))[n:n + hi - lo]
+    return out
+
+
 def make(x, rate, names, scene, split, tag, seed=0, key=0, body=BODY, bed=True):
     """(bed [C, T], voice [C, T], holes, info) for the scene [lo, hi) of the window `x`.
 
@@ -241,8 +293,8 @@ def make(x, rate, names, scene, split, tag, seed=0, key=0, body=BODY, bed=True):
         bed[:, a:b] = 0.0
     full = [i for i, name in enumerate(names) if name != "LFE"] or list(range(len(names)))
 
-    def heard():
-        m = tag(bed[full, lo:hi].mean(axis=0), rate)
+    def heard(also=0.0):
+        m = tag((bed + also)[full, lo:hi].mean(axis=0), rate)
         return [(lo + a, lo + b) for a, b in merged(body_spans(m, rate, hi - lo, body=body)
                                                     + (bed_spans(m, rate, hi - lo) if in_bed else []))]
     noisy = heard()
@@ -262,9 +314,16 @@ def make(x, rate, names, scene, split, tag, seed=0, key=0, body=BODY, bed=True):
             holes.append((a, b))
         else:
             bed[:, a:b] = fill
-    # Heard once more as it will play. What still sounds like somebody goes silent, no third
-    # try: the texture was made from the background round it, so that has it too.
-    holes += heard()
+    # Heard once more as it will play. Where the room put back is taken for somebody it is left
+    # out. What still sounds like somebody goes silent, no third try: the texture was made from
+    # the background round it, so that has it too.
+    back = _room_lost(x, bed, (lo, hi), words, rate, seed, key)
+    faded(back, merged(holes), rate)
+    still = heard(back)
+    if still and back.any():
+        still = heard(faded(back, still, rate))
+    bed = bed + back
+    holes += still
     faded(bed, merged(holes + [(0, lo), (hi, n)]), rate)
     inside = [(max(lo, a), min(hi, b)) for a, b in merged(holes) if b > lo and a < hi]
     return bed, voice, inside, {"seconds": round((hi - lo) / float(rate), 2),

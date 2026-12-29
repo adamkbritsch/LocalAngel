@@ -80,7 +80,9 @@ import worker
 # 3: a very violent scene has milder sounds (2026-12-28).
 # 4: no mute is left silent: room tone where nothing better can be made (2026-12-28).
 # 5: a scene's plot sounds are kept or made, and a whole line can be said again (2026-12-28).
-FILL_REV = 5
+# 6: the room the model takes away with the people is put back, a beating is a few soft blows,
+#    and a gun or glass is told only where one is surely heard (2026-12-28).
+FILL_REV = 6
 
 MODEL_DIR = os.path.expanduser("~/discretion/worker/separator")
 # What a very violent scene's new sound is made with (worker/lib/softscene.py): the film-sound

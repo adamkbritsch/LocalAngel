@@ -188,6 +188,67 @@ class MakeTests(unittest.TestCase):
         self.assertEqual(holes, [(20 * SR, int(20.6 * SR))])
         self.assertFalse(bed[:, 20 * SR:int(20.6 * SR)].any())
 
+    def eaten(self, takes, tag=nothing, words=(), seconds=60, loud=0.003):
+        """A model that takes that much of the room away with the voice."""
+        bg, v = room(seconds, loud), talk(seconds)
+        x = bg + v
+        for a, b in words:
+            x[:, int(a * SR):int(b * SR)] = 0
+        whole = Model(x, v)
+
+        def model(part, rate, pairs):
+            left, voice = whole(part, rate, pairs)
+            return left * (1.0 - takes), voice
+        return bg, x, scenebed.make(x, SR, NAMES, (3 * SR, (seconds - 3) * SR), model, tag)
+
+    def test_the_room_the_model_took_with_the_voice_is_put_back(self):
+        """MEASURED on two real scenes: what was kept lay 12 dB under the film's own room."""
+        bg, x, (bed, _v, holes, info) = self.eaten(0.9, words=[(20.0, 20.6)])
+        a, b = 25 * SR, 50 * SR
+        for c in range(6):
+            level = 10 * np.log10((bed[c, a:b] ** 2).mean() / (bg[c, a:b] ** 2).mean())
+            self.assertAlmostEqual(level, scenebed.ROOM_DB, delta=1.0)
+            self.assertLess(abs(np.corrcoef(bed[c, a:b], bg[c, a:b])[0, 1]), 0.3)     # noise, not the film
+        self.assertLess(tone(bed, a, b), 0.0005 * tone(x, a, b))                      # and no voice's pitch
+        self.assertEqual(holes, [(20 * SR, int(20.6 * SR))])
+        self.assertFalse(bed[:, 20 * SR:int(20.6 * SR)].any())
+        self.assertFalse(bed[:, :3 * SR].any() or bed[:, 57 * SR:].any())
+
+    def test_muted_words_are_neither_measured_nor_heard(self):
+        inside = []
+
+        def listen(mono, rate):                               # the scene begins at 3 s
+            inside.append(abs(mono[int(17.05 * rate):int(17.95 * rate)]).max())
+            return nothing(mono, rate)
+        words = [(5.0 + 1.5 * k, 6.0 + 1.5 * k) for k in range(33)]
+        bg, _x, (bed, _v, _h, _i) = self.eaten(0.9, tag=listen, words=words)
+        self.assertEqual(max(inside), 0.0)
+        a, b = int(21.05 * SR), int(21.45 * SR)               # between two of them
+        level = 10 * np.log10((bed[:, a:b] ** 2).mean() / (bg[:, a:b] ** 2).mean())
+        self.assertAlmostEqual(level, scenebed.ROOM_DB, delta=1.5)
+
+    def test_what_is_put_back_is_never_a_roar(self):
+        _bg, _x, (bed, _v, _h, _i) = self.eaten(0.999, loud=0.05)
+        self.assertAlmostEqual(10 * np.log10((bed[4, 10 * SR:50 * SR] ** 2).mean()), scenebed.ROOM_LOUDEST_DB, delta=1.0)
+
+    def test_a_room_that_is_nearly_all_there_gets_no_hiss(self):
+        bg, _x, (bed, _v, _h, _i) = self.eaten(0.25)
+        a, b = 10 * SR, 50 * SR
+        self.assertTrue(np.allclose(bed[4, a:b], 0.75 * bg[4, a:b], atol=1e-9))
+
+    def test_room_that_is_taken_for_somebody_is_left_out_and_costs_no_silence(self):
+        def breath(mono, rate):
+            m = nothing(mono, rate)
+            k = 20
+            if np.sqrt((mono[k * rate:(k + 2) * rate] ** 2).mean()) > 0.0004:
+                m[k, 41] = 0.5
+            return m
+        _bg, _x, (bed, _v, holes, _i) = self.eaten(0.9, tag=breath)
+        level = lambda a, b: np.sqrt((bed[4, int(a * SR):int(b * SR)] ** 2).mean())
+        self.assertEqual(holes, [])
+        self.assertAlmostEqual(level(23.2, 24.8), 0.0003, delta=0.0001)
+        self.assertGreater(level(30, 40), 0.0015)
+
     def test_a_scene_that_is_all_body_sound_is_all_hole(self):
         def everywhere(mono, rate):
             m = nothing(mono, rate)

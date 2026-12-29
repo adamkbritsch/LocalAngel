@@ -76,6 +76,11 @@ LOUDEST_DB = -30.0                    # and at its loudest, over 50 ms
 SHOUT_DOWN_DB = 10.0
 KINDS = ("thud", "shot", "boom", "glass")
 SHORTEST_SOFT_S = 0.08
+# A shot, and glass, are told only where the listener is this sure of one. MEASURED: real gunshots
+# 0.38 to 0.71 in four scenes; a beating in a lift, with no gun in the film, 0.27.
+GUN_SURE, GLASS_SURE, IS_GLASS = 0.35, 0.15, (441, 442, 443)
+# Blows closer together than this are one: twenty in a row are still a beating, however soft.
+SOFT_APART_S = {"thud": 0.6, "shot": 0.25, "boom": 1.0, "glass": 0.6}
 
 
 class Sounds(object):
@@ -173,14 +178,15 @@ def _windows(at, rows):
     return some or [rows - 1]
 
 
-def _kind(row, seconds):
+def _kind(row, seconds, armed):
     """PURE. Which soft sound stands for a hit the listener names like this. A gun close by is
     called an explosion as often as a gunshot, so an explosion is one that is long and in which
-    no gun is heard half as clearly."""
+    no gun is heard half as clearly. Unless a gun is sure to go off in the scene (`armed`), what
+    may be one is a thud: the story never gets a gun the film does not have."""
     best = max(VIOLENT, key=lambda c: row[c])
-    if best in GLASS:
+    if best in GLASS and max(row[c] for c in IS_GLASS) >= GLASS_SURE:
         return "glass"
-    if best not in BLASTS:
+    if best not in BLASTS or not armed:
         return "thud"
     gun = max(row[c] for c in BLASTS if c not in BOOMS)
     return "boom" if seconds > BOOM_S and max(row[c] for c in BOOMS) > 2 * gun else "shot"
@@ -255,7 +261,7 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=()):
     # What is violent in the effects, hit by hit.
     e = level(got["effects"][full], rate)
     out = {"speech": list(replaced), "music": [], "effects": []}
-    landed = []
+    hits = []
     for a, b, loudest in jumps(e, room(e)):
         s_a, s_b = max(lo, a * step - int(BEFORE_S * rate)), min(hi, b * step)
         at = loudest * step
@@ -266,10 +272,7 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=()):
         if row[list(VIOLENT)].max() < HEARD:
             continue
         out["effects"].append((s_a, s_b))
-        kind = _kind(row, (s_b - s_a) / float(rate))
-        for i in blows(e, a, b) or [loudest]:
-            if s_a <= i * step < s_b:
-                landed.append((i * step, s_b, float(e[i:min(b, i + 5)].max()), kind))
+        hits.append((s_a, s_b, row, [i for i in blows(e, a, b) or [loudest] if s_a <= i * step < s_b]))
 
     # Cries: out of whichever part they are in. With words in them they are lines, turned down.
     shouted, cries, cried = [], 0, []
@@ -307,6 +310,22 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=()):
             for a, b in silent:
                 new[:, a:b] = 0.0
     off = scenebed.merged(words + silent)
+    # Violent, but with no edge to know a hit by: its loudest moment stands for it.
+    for a, b in bare:
+        rows = [k for k in range(len(heard["effects"]))
+                if lo + (k + 1) * scenebed.HOP_S * rate > a and lo + k * scenebed.HOP_S * rate < b - rate]
+        row = heard["effects"][rows].max(axis=0) if rows else np.zeros(527)
+        i, j = -(-a // step), min(len(e), b // step)
+        if j > i and row[list(VIOLENT)].max() >= HEARD and not any(p < b and a < q for p, q, _r, _i in hits):
+            hits.append((a, b, row, [i + int(np.argmax(e[i:j]))]))
+    armed = any(row[list(BLASTS)].max() >= GUN_SURE for _a, _b, row, _i in hits)
+    landed, last = [], {}
+    for a, b, row, blown in sorted(hits, key=lambda h: h[0]):
+        kind = _kind(row, (b - a) / float(rate), armed)
+        for i in blown:
+            if i * step - last.get(kind, -b) >= int(SOFT_APART_S[kind] * rate):
+                last[kind] = i * step
+                landed.append((i * step, b, float(e[i:min(max(i + 1, b // step), i + 5)].max()), kind))
     events = []
     for at, end, db, kind in landed:
         there = not any(a <= at < b for a, b in off) and _land(

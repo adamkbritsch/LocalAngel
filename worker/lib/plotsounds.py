@@ -35,6 +35,8 @@ GROUPS = {
     "shot": softscene.BLASTS,
 }
 VIOLENT = ("glass", "shot")
+# Neither is told unless the listener is sure enough that it is one (softscene.py).
+KNOWN_BY = {"glass": (softscene.IS_GLASS, softscene.GLASS_SURE), "shot": (softscene.BLASTS, softscene.GUN_SURE)}
 
 HEARD = 0.15                                    # it may be there: looked into
 SURE = 0.30                                     # it is there: a made one may stand for it
@@ -97,6 +99,9 @@ def bring_back(new, source, rate, names, scene, holes, tag, sounds, never, bed=F
             continue
         was, now = before[:n, list(ids)].max(axis=1), after[:n, list(ids)].max(axis=1)
         for first, last in _runs(was, HEARD):
+            by, sure = KNOWN_BY.get(name, (ids, 0.0))
+            if before[first:last + 1][:, list(by)].max() < sure:
+                continue
             k = first + int(was[first:last + 1].argmax())
             a, b = (min(hi, lo + int(s * rate)) for s in where((first, last), k))
             at, end, db = moment(source[full], a, b, min(hi, b + int(scenebed.HOP_S * rate)), rate)
