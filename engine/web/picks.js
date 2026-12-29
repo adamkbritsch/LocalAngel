@@ -64,9 +64,9 @@ export function covered(spans) {
   return sum;
 }
 
-/// How many of a row's words are in the picture: all of them, and the ones that are on.
+/// How many of a row's words are in the picture: all of them, and the ones that are on. A flag is no word.
 export const seenIn = (p, g) => {
-  const seen = (g.tags || []).filter((t) => t.seen);
+  const seen = (g.tags || []).filter((t) => t.seen && !t.symbol);
   return { all: seen.length, on: seen.filter((t) => isOn(p, g, t)).length };
 };
 
@@ -81,6 +81,7 @@ export function outcome(p, groups) {
     else {
       // One that is in the picture is muted too only where it is also said.
       const silent = (g.tags || []).filter((t) => t.seen && !t.said && isOn(p, g, t)).length;
+      for (const t of g.tags || []) if (t.symbol && isOn(p, g, t)) spans.push([t.start || 0, endOf(t)]);
       seen += seenIn(p, g).on; words += onCount(p, g) - silent;
     }
   }

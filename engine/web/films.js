@@ -327,7 +327,7 @@ function entries(g, p, r) {
   return h("div", { class: "entries" + (told ? " told" : scene ? " scenes" : worded ? " words" : "") }, all.map((t) => {
     const on = pick.isOn(p.picks, g, t), time = scene ? `${clock(t.start)} to ${clock(pick.endOf(t))}` : clock(t.start);
     const what = (told || worded) && t.description ? starred(t.description) : "";
-    const where = t.seen && (t.said ? "also " : "") + (on ? "covered in the picture" : "in the picture");
+    const where = t.seen && (t.said ? "also " : "") + (!on ? "in the picture" : t.symbol ? "black screen" : "covered in the picture");
     const at = told ? [h("span", null, what || time), (what || where) && h("small", null, [what && time, where].filter(Boolean).join(", "))]
       : [time, what, where].filter(Boolean).join(" ");
     return r.editable

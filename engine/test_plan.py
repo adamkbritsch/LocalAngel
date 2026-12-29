@@ -516,6 +516,7 @@ class SeenTests(unittest.TestCase):
             self.assertEqual([t["tag_id"] for t in plan.filtered_tags([flag, sign], None, LX, level)], [sign["tag_id"]])
         his = {"groups": {}, "tags": {str(flag["tag_id"]): "mute"}, "rule": plan.RULE}
         self.assertEqual(len(plan.filtered_tags([flag, sign], his, LX, "PG")), 2)
+        self.assertEqual([t.get("symbol") for t in plan.summary([flag, sign], "PG", LX)[0]["tags"]], [True, None], "the page tells them apart")
 
     def test_only_the_ones_that_are_on_go_to_the_picture(self):
         """filtered_tags: what is covered is made from it, so one that is off must not be in it."""

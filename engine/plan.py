@@ -401,7 +401,8 @@ def summary(tags, tier, lx):
 
     `seen` is how many of a word row's `count` are in the picture.
     `tags` is every single entry under the row, in film order, as {id, start, end, description,
-    default, and "seen": True on such an entry, "said": True where it is in the sound too} (VidAngel's seconds: each is the start of a 6-second slot; `description` is what a person
+    default, and "seen": True on such an entry, "said": True where it is in the sound too, "symbol": True where it
+    is a flag or a costume and no word} (VidAngel's seconds: each is the start of a 6-second slot; `description` is what a person
     there wrote of it, "" when nothing; `default` is where this level starts it). The row's own
     `default` is on where any of its entries is. `locked` is always False now and is kept only so an older app
     still reads the row: every filter has a switch (user-dictated 2026-12-27), and the scan cards
@@ -428,7 +429,7 @@ def summary(tags, tier, lx):
             row["tags"].append({"id": str(t["tag_id"]), "start": min(a, b), "end": max(a, b),
                                 "description": t.get("description") or "",
                                 "default": starts(t, g, lx, tier)})
-            row["tags"][-1].update({k: True for k in ("seen", "said") if t.get(k)})
+            row["tags"][-1].update({k: True for k in ("seen", "said", "symbol") if t.get(k)})
     out = []
     for key in order:
         g = groups[key]

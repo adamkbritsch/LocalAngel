@@ -54,6 +54,13 @@ class PicksTests(unittest.TestCase):
         self.assertEqual(got["both"], [2, 1], "one that is said as well is muted and covered")
         self.assertEqual(got["s"], [{"all": 2, "on": 1}, {"all": 0, "on": 0}])
 
+    def test_a_flag_somebody_switches_on_is_a_black_screen_and_no_word(self):
+        """Nothing is looked for in the picture then (written.symbol): the whole screen is black for its time."""
+        got = run(GROUPS + """G[0].tags[1].seen = G[0].tags[1].symbol = true; const on = pick.setEntry(none, G[0], G[0].tags[1], true);
+          out.o = [none, on].map((p) => pick.outcome(p, G)); out.s = pick.seenIn(on, G[0]);""")
+        self.assertEqual(got["o"], [{"black": 18, "words": 2, "seen": 0, "sounds": 0}, {"black": 24, "words": 2, "seen": 0, "sounds": 0}])
+        self.assertEqual(got["s"], {"all": 0, "on": 0})
+
     def test_only_what_he_switched_is_kept_and_a_level_moves_the_rest(self):
         got = run(GROUPS + """const g = G[0], p = pick.setEntry(none, g, g.tags[1], true), up = {...g, tags: g.tags.map((t) => ({...t, default: "keep"}))};
           out.p = p; out.now = pick.onCount(p, g); out.then = pick.onCount(p, up);
