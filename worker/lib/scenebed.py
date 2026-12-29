@@ -44,6 +44,10 @@ CREATURE_HEARD = 0.15
 # Low on purpose: what it costs to be wrong is two seconds of texture in place of the real room.
 HEARD = 0.10
 WINDOW_S, HOP_S = 2.0, 1.0            # audio_events' own, the shortest whose scores hold up
+# How often in HOP_S the listener begins anew (`attend`). What it names hangs on where a window begins:
+# MEASURED on 82 s of Pulp Fiction, made with windows on whole seconds and heard on those: nobody left;
+# heard from other beginnings: whispering at 0.32 and talk at 0.29.
+STARTS = 4
 LISTEN_RATE = 16000
 
 # Speech, a man's, a woman's, a child's, Conversation, Narration: with this much of it left in a
@@ -146,13 +150,25 @@ def for_listening(mono, rate):
     return out[half:half + len(mono)][::step].astype(np.float32)
 
 
-def body_spans(matrix, rate, n, heard=HEARD, body=BODY):
-    """PURE. Where in `n` samples a body sound was named, from CED's [windows, 527]."""
+def attend(tag, mono, rate):
+    """[windows, 527], one every HOP_S / STARTS from the start of `mono`: `tag`'s answers from STARTS
+    beginnings, in order."""
+    parts = [np.asarray(tag(mono, rate))]
+    for k in range(1, STARTS):
+        rest = mono[int(k * HOP_S * rate / STARTS):]
+        if len(rest) >= WINDOW_S * rate:
+            parts.append(np.asarray(tag(rest, rate)))
+    return np.stack([parts[k][w] for w, k in sorted((w, k) for k, p in enumerate(parts) for w in range(len(p)))])
+
+
+def body_spans(matrix, rate, n, heard=HEARD, body=BODY, hop=HOP_S):
+    """PURE. Where in `n` samples a body sound was named, from CED's [windows, 527], `hop` seconds
+    apart. The last one speaks for what comes after it too: nobody listens to that."""
     m = np.asarray(matrix, dtype=np.float64)
     if m.ndim != 2 or not len(m):
         return []
     hit = m[:, list(body)].max(axis=1) >= heard
-    return merged([(int(k * HOP_S * rate), min(n, int((k * HOP_S + WINDOW_S) * rate)))
+    return merged([(int(k * hop * rate), n if k == len(m) - 1 else min(n, int((k * hop + WINDOW_S) * rate)))
                    for k in np.flatnonzero(hit)])
 
 
@@ -190,6 +206,13 @@ def split_long(x, rate, pairs, split):
         weight[w_lo:w_hi] += env
     weight[weight == 0] = 1.0
     return bed / weight, voice / weight
+
+
+def _ground_db(x, rate):
+    """PURE. How loud [C, T] is between its sounds: the quietest fifth of its 20 ms steps."""
+    n = int(0.02 * rate)
+    p = (x[:, :x.shape[1] // n * n] ** 2).mean(axis=0).reshape(-1, n).mean(axis=1)
+    return 10 * np.log10(float(np.quantile(p, roomtone.QUIET)) + 1e-20) if len(p) else -200.0
 
 
 def faded(x, spans, rate):
@@ -231,7 +254,7 @@ def lift(x, rate, names, span, split, tag):
     for a, b in words:
         bed[:, a:b] = new[:, a:b] = 0.0
     reach = int(WINDOW_S * rate / 2)
-    heard = np.asarray(tag(bed[full, max(0, lo - reach):hi + reach].mean(axis=0), rate))
+    heard = attend(tag, bed[full, max(0, lo - reach):hi + reach].mean(axis=0), rate)
     if heard[:, list(TALK)].max() >= TALK_HEARD:
         raise ValueError(STILL_TALKING)
     return new, [(max(lo, a), min(hi, b)) for a, b in words if b > lo and a < hi], {
@@ -346,13 +369,14 @@ def make(x, rate, names, scene, split, tag, seed=0, key=0, body=BODY, bed=True):
     strange = []
 
     def heard(also=0.0):
-        m = tag((bed + also)[full, lo:hi].mean(axis=0), rate)
-        if not strange and len(m) and np.asarray(m)[:, list(CREATURES)].max() >= CREATURE_HEARD:
-            film = np.asarray(tag(x[full, lo:hi].mean(axis=0), rate))
+        m, step = attend(tag, (bed + also)[full, lo:hi].mean(axis=0), rate), HOP_S / STARTS
+        if not strange and len(m) and m[:, list(CREATURES)].max() >= CREATURE_HEARD:
+            film = attend(tag, x[full, lo:hi].mean(axis=0), rate)
             strange.append([c for c in CREATURES if film[:, c].max() < CREATURE_HEARD])
-        theirs = body_spans(m, rate, hi - lo, CREATURE_HEARD, strange[0]) if strange and strange[0] else []
-        return [(lo + a, lo + b) for a, b in merged(body_spans(m, rate, hi - lo, body=body) + theirs
-                                                    + (bed_spans(m, rate, hi - lo) if in_bed else []))]
+        theirs = body_spans(m, rate, hi - lo, CREATURE_HEARD, strange[0], step) if strange and strange[0] else []
+        return [(lo + a, lo + b) for a, b in merged(
+            body_spans(m, rate, hi - lo, body=body, hop=step) + theirs
+            + (bed_spans(m[::STARTS], rate, hi - lo) if in_bed else []))]
     noisy = heard()
     for a, b in pieces((lo, hi), words, int(WINDOW_S * rate), 1):
         still = _db(left[full, a:b])
@@ -370,14 +394,26 @@ def make(x, rate, names, scene, split, tag, seed=0, key=0, body=BODY, bed=True):
             holes.append((a, b))
         else:
             bed[:, a:b] = fill
-    # Heard once more as it will play. Where the room put back is taken for somebody it is left
-    # out. What still sounds like somebody goes silent, no third try: the texture was made from
-    # the background round it, so that has it too.
+    # Heard once more as it will play. Where somebody is heard in the room put back and what the
+    # model left together, the emptier of the two between its sounds is not the background, and
+    # goes. If that does not help, the room is left out. What still sounds like somebody goes
+    # silent, no further try: the texture was made from the background round it, so that has it too.
     back = _room_lost(x, bed, (lo, hi), words, rate, seed, key)
     faded(back, merged(holes), rate)
     still = heard(back)
     if still and back.any():
-        still = heard(faded(back, still, rate))
+        k = int(fillcore.FADE_S * rate) + 1
+        thin = [(a, b) for a, b in still if _ground_db(bed[full, a:b], rate) < _ground_db(back[full, a:b], rate)]
+        if thin:
+            had = [(max(0, a - k), bed[:, max(0, a - k):b + k].copy()) for a, b in thin]
+            faded(bed, thin, rate)
+            again = heard(back)
+            for (a, b), (at, was) in zip(thin, had):
+                if any(p < b and a < q for p, q in again):
+                    bed[:, at:at + was.shape[1]] = was
+                else:
+                    still.remove((a, b))
+        still = heard(faded(back, still, rate)) if still else []
     bed = bed + back
     holes += still
     faded(bed, merged(holes + [(0, lo), (hi, n)]), rate)

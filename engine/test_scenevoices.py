@@ -385,9 +385,8 @@ class SentenceTests(Voiced):
 
 
 class SaidAgainTests(Voiced):
-    """A whole line said again in a scene nothing is wrong with, for the word muted in it (user,
-    2026-12-28: "I want every mute covered with an audio thing"): the film's own words before and
-    after the mute go with it, the room stays, and the picture is showing."""
+    """A whole line said again in a scene nothing is wrong with, for the word muted in it
+    (every mute has some sound in it): the film's own words before and after the mute go with it, the room stays, and the picture is showing."""
 
     SCENES, FULL = [], []
     WORDS = [(2.0, 3.0), (6.5, 6.8)]

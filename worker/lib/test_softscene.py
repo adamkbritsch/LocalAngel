@@ -197,7 +197,7 @@ class RuleTests(unittest.TestCase):
         a = int(6 * SR)
         self.assertLess(strength(new[2], 5000, a, a + int(0.4 * SR)), 0.0008)
         self.assertGreater(info["unsafe"], 0)
-        self.assertEqual(holes, [])                          # "I want every mute covered"
+        self.assertEqual(holes, [])                          # every mute has some sound in it
         self.assertGreater(db(new[4, a:a + SR]), db(f.effects[4]) - 6)
         self.assertGreater(strength(new[2], 120, a, a + SR // 10), 0.002)     # and the shot is still told
         self.assertGreater(strength(new[2], 700, int(10 * SR), int(11 * SR)), 0.04)
@@ -264,6 +264,24 @@ class PlotTests(unittest.TestCase):
         f = Film(shots=[6.0, 6.3, 6.6, 6.9, 7.2])
         self.assertEqual([round(e["at"] / SR, 1) for e in made(f, tag=self.faint())[2]["events"]], [6.0, 6.6, 7.2])
         self.assertEqual(len(made(f)[2]["events"]), 5)                          # shots are counted by who hears them
+
+    def test_what_is_left_between_two_whole_seconds_is_heard(self):
+        """MEASURED on Drive: "Explosion" 0.40 in a scene that had none in windows on whole seconds."""
+        def early(mono, rate):                                 # hears a shot in a window's first half second alone
+            n = max(1, int(len(mono) / rate) - 1)
+            m = np.zeros((n, 527))
+            for k in range(n):
+                a = int(k * rate)
+                if a + rate // 2 <= len(mono) and strength(mono, 5000, a, a + rate // 2) > 0.001:
+                    m[k, SHOT] = 0.6
+            return m
+        f = Film()
+        a, b = int(8.6 * SR), int(8.9 * SR)                    # no jump: it swells, in the music
+        f.music[2, a:b] += 0.05 * np.hanning(b - a) * np.sin(2 * np.pi * 5000 * np.arange(b - a) / SR)
+        f.x = f.music + f.speech + f.effects
+        new, _holes, _info = made(f, tag=early)
+        self.assertGreater(strength(f.x[2], 5000, a, b), 0.02)
+        self.assertLess(strength(new[2], 5000, a, b), 0.001)
 
     def test_what_had_no_edge_is_told_as_well(self):
         """Something violent that swells is no hit, and its whole stretch goes: one soft sound at

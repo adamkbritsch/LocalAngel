@@ -995,6 +995,13 @@ before and just after it carries through the gap. The word is exactly as gone as
   sound either side with the voices taken out by a small separation model
   (`worker/lib/separator.py`, HTDemucs). ffmpeg encodes the float file; with nothing filled
   the track is byte for byte the plain one.
+- **A fill is never emptier than the film beside it** (`roomtone.beside`, 2026-12-29). Where nobody
+  pauses within 3 s of a mute, the fill had only what the model leaves to go by, and the model takes the
+  room for voice: on the first whole film seven stretches, one of 71 s, lay 20 to 28 dB under the film.
+  On such a side the least is now the film's own quietest tenth near by, a pitch at a time, always
+  measured outside every mute. A side with pauses goes by them as before, for a fill over the room is
+  noticed and one a little under it is not. A long fill still turns from one side's level into the
+  other's evenly in dB: in amplitude it was 25 dB of hiss over a quiet office before a loud scene.
 - **A word that overlaps a muted scene is never filled as a word** (`soundfill.askable`), and
   the worker refuses it too: it belongs to the scene, which stays silent or is given a sound
   of its own (next section). A fill reaches at most 20 ms (`SLACK`) outside its plan, inside
@@ -1061,14 +1068,18 @@ of dead silence: the music, the room and the street go on, and the people are go
 - **What it makes** (`scenebed.py`): the voices are taken out by the separator, what is left
   is listened to by the sound-event model (CED-Base, the one that finds unscripted moans),
   whatever still sounds like a body or a voice is dropped, and the holes are filled with the
-  scene's own room. A piece it cannot vouch for is not handed over. It works in pieces of 8 s
+  scene's own room. It listens from four beginnings a second (`scenebed.attend`): what the model names
+  hangs on where its two-second window begins, and a scene made on whole seconds and checked on the
+  same ones hid whispering at 0.32 and talk at 0.29 (MEASURED on 82 s of Pulp Fiction). A piece it cannot vouch for is not handed over. It works in pieces of 8 s
   at most, so one bad piece does not cost the scene. Knocking or thumping that goes on (4 windows
   of 8) is the bed against the wall and goes with the people (`scenebed.bed_spans`).
 - **The room is put back up** (`scenebed._room_lost`). The separator takes much of the room with the
   voices: MEASURED on two scenes of Pulp Fiction, what it left lay 12 dB under the film's own
   room, so the scene sounded switched off. What is missing comes back as steady noise in the
   colour of the film's quietest seconds there, up to 3 dB under them; where the separator left
-  the room or the music alone nothing is added. Taken for somebody by the listener, it goes again.
+  the room or the music alone nothing is added. Where somebody is heard in that and the leftover together,
+  the emptier of the two between its sounds goes: a last "chewing" under a quiet room was heard more
+  surely the less room there was, and leaving the room out for it was a hole of 6 s (2026-12-29).
 - **The last of a voice goes too** (`scenebed._gated`). The separator leaves a voice's own pitch
   some 22 dB under it: a moan was a tone 25 dB over the room, and the listener has no such body, it
   said owl and pigeon. What is left at a pitch and a moment where the voice taken out was 12 dB

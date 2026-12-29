@@ -111,6 +111,31 @@ class FillTests(unittest.TestCase):
         self.assertEqual(parts["pause_frames"], [0, 0])
         self.assertAlmostEqual(db(fill[0, SR // 10:-SR // 10]), -50.0 + fc.TRIM_DB, delta=2.0)
 
+    def test_the_films_own_room_is_the_least_a_fill_has(self):
+        """Talk without a pause, and a model that took the room for voice: the room is then what
+        the film gets down to near by, a pitch at a time. Where the fill has more, it stays."""
+        mix, bg, voice, lo, hi, muted = scene(stolen_db=-30.0, chans=2)
+        voice[:] = noise(voice.shape[1], -20.0, 8)                # it never stops
+        level = lambda db_: np.full(fc.N // 2 + 1, 10 ** (db_ / 10.0) * fc.WSUM)
+        room = np.array([[level(-50.0), level(-90.0)]] * 2)
+        bare, _ = fc.fill_gap(mix, bg, voice, lo, hi, muted, SR, 1)
+        fill, _ = fc.fill_gap(mix, bg, voice, lo, hi, muted, SR, 1, room=room)
+        self.assertLess(db(bare[0]), -75.0)
+        self.assertAlmostEqual(db(fill[0, SR // 10:-SR // 10]), -50.0 + fc.TRIM_DB, delta=1.0)
+        self.assertAlmostEqual(db(fill[1]), db(bare[1]), delta=0.5)
+
+    def test_a_side_with_pauses_goes_by_them_and_not_by_the_room(self):
+        mix, bg, voice, lo, hi, muted = scene()
+        loud = np.full((2, 1, fc.N // 2 + 1), 10 ** (-20.0 / 10.0) * fc.WSUM)
+        bare, parts = fc.fill_gap(mix, bg, voice, lo, hi, muted, SR, 1)
+        fill, _ = fc.fill_gap(mix, bg, voice, lo, hi, muted, SR, 1, room=loud)
+        self.assertGreaterEqual(min(parts["pause_frames"]), fc.PAUSE_MIN_FRAMES)
+        self.assertTrue(np.array_equal(bare, fill))
+        voice[:, hi:] = noise(voice.shape[1] - hi, -20.0, 8)      # after it, nobody pauses
+        fill, _ = fc.fill_gap(mix, bg, voice, lo, hi, muted, SR, 1, room=loud)
+        self.assertAlmostEqual(db(fill[0, SR // 20:SR // 10]), -50.0, delta=5.0)
+        self.assertGreater(db(fill[0, -SR // 8:-SR // 20]), -26.0)
+
     def test_the_fill_has_the_colour_of_the_sound_beside_it(self):
         n = 9 * SR
         lo, hi = 4 * SR, 5 * SR

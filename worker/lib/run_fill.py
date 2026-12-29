@@ -109,14 +109,14 @@ def locate(frames, gaps, muted, slack):
     return found, sorted(set(clear))
 
 
-def fill_window(x, names, gaps, muted, rate, seed, split, origin=0, heard=None):
+def fill_window(x, names, gaps, muted, rate, seed, split, origin=0, heard=None, rooms=None):
     """PURE given `split`. [(fill [C, n] or None, parts)] for each gap of one window.
 
     `x` is [C, T], the window's sound with every muted span silent; `gaps` and `muted` are
     in the window's own samples; `split(x, rate, pairs)` gives (background, voice). What the
     model says of a muted span is thrown away before anything is measured: it was shown
     silence there, and whatever it makes of silence is not the film. `heard(voice)` is shown
-    the voices, for Sentences."""
+    the voices, for Sentences. `rooms`: roomtone.beside of each gap."""
     pairs, _alone, front = fillcore.pairing(names)
     bg, voice = split(x, rate, pairs)
     bg, voice = np.array(bg, dtype=np.float64), np.array(voice, dtype=np.float64)
@@ -126,9 +126,9 @@ def fill_window(x, names, gaps, muted, rate, seed, split, origin=0, heard=None):
         bg[:, a:b] = 0.0
         voice[:, a:b] = 0.0
     out = []
-    for lo, hi in gaps:
+    for (lo, hi), room in zip(gaps, rooms or [None] * len(gaps)):
         out.append(fillcore.fill_gap(x, bg, voice[front], lo, hi, muted, rate, seed,
-                                     key=origin + lo))
+                                     key=origin + lo, room=room))
     return out
 
 
@@ -241,7 +241,8 @@ def windows_fills(frames, names, w_lo, w_hi, group, clear, rate, seed, split, li
     edge, sound = int(0.5 * rate), np.array(frames[w_lo:w_hi])
     here, off = [(a - w_lo, b - w_lo) for a, b in group], spans_in(clear, w_lo, w_hi)
     which = lifted.inside(w_lo + edge, w_hi - edge)
-    name = store.name("words", [sound], [names, rate, seed, w_lo, here, off, lifted.asks(which, w_lo)])
+    rooms = [roomtone.beside(frames, a, b, clear, rate) for a, b in group]
+    name = store.name("words", [sound] + [np.array(r) for r in rooms if r], [names, rate, seed, w_lo, here, off, lifted.asks(which, w_lo)])
     old = store.get(name)
     if old:
         doc, arrays = old
@@ -249,7 +250,7 @@ def windows_fills(frames, names, w_lo, w_hi, group, clear, rate, seed, split, li
         return [(a if there else None, parts) for (there, parts), a in zip(doc, arrays)]
     said = []
     fills = fill_window(sound.astype(np.float64).T, names, here, off, rate, seed, split, origin=w_lo,
-                        heard=lambda voice: said.extend(lifted.take(voice, w_lo, which)))
+                        heard=lambda voice: said.extend(lifted.take(voice, w_lo, which)), rooms=rooms)
     if len(said) == len(which) and all(f is None or np.isfinite(f).all() for f, _p in fills):
         store.put(name, [[f is not None, parts] for f, parts in fills],
                   [np.zeros((0, 0), "<f4") if f is None else f.astype("<f4") for f, _p in fills] + said)

@@ -100,6 +100,16 @@ class PureTests(unittest.TestCase):
         m[7, 137] = 0.9                                       # music
         self.assertEqual(scenebed.body_spans(m, 100, 1050), [(300, 600)])
         self.assertEqual(scenebed.body_spans(np.zeros((0, 527)), 100, 100), [])
+        self.assertEqual(scenebed.body_spans(m, 100, 1050, hop=0.25), [(75, 300)])
+        m[9, 41] = 0.11                                       # after the last window nobody listens
+        self.assertEqual(scenebed.body_spans(m, 100, 1130), [(300, 600), (900, 1130)])
+
+    def test_the_listener_begins_anew_four_times_a_second(self):
+        def tag(mono, rate):                                  # each window says where it begins
+            return np.array([[mono[int(k * rate)]] for k in range(max(1, int(len(mono) / rate) - 1))])
+        for seconds, windows in ((10.0, 33), (3.1, 5), (2.3, 2), (2.0, 1), (0.5, 1)):
+            begins = scenebed.attend(tag, np.arange(int(seconds * 1000)) / 1000.0, 1000)[:, 0]
+            self.assertTrue(np.allclose(begins, 0.25 * np.arange(windows)), (seconds, begins))
 
 
 class BedTests(unittest.TestCase):
@@ -169,6 +179,25 @@ class MakeTests(unittest.TestCase):
         info = scenebed.make(x, SR, NAMES, (3 * SR, 57 * SR), model, knocks, bed=False)[3]
         self.assertEqual(info["replaced"], 0)                 # nobody is in a bed in a drug scene
 
+    def test_a_gasp_between_two_whole_seconds_is_heard(self):
+        """MEASURED on Pulp Fiction: windows that began on whole seconds of the scene heard nobody in
+        it any more; a quarter of a second to three quarters later there was talk at 0.29."""
+        def near_the_start(mono, rate):
+            m = nothing(mono, rate)
+            for k in range(len(m)):
+                if strength(mono[int(k * rate):int((k + 0.5) * rate)], 3000.0) > 0.003:
+                    m[k, 44] = 0.3
+            return m
+        bg, v = room(60), talk(60)
+        a = int(20.6 * SR)
+        bg[2, a:a + 14400] += 0.05 * np.sin(2 * np.pi * 3000.0 * np.arange(14400) / SR)
+        gasp = lambda x: strength(x[2, a:a + 14400], 3000.0)
+        bed, _v, holes, info = scenebed.make(bg + v, SR, NAMES, (3 * SR, 57 * SR), Model(bg + v, v), near_the_start)
+        self.assertGreater(gasp(bg), 0.045)
+        self.assertLess(gasp(bed), 0.002)
+        self.assertEqual(holes, [])
+        self.assertTrue(2.0 <= info["replaced"] <= 3.0, info)
+
     def owl(self, pause=False, mistaken=0.0):
         """A moan's last tone at 23 to 25 s, which the model leaves; and with `pause`, one more at
         41 s, where nobody talks, so that the film itself is heard to have it. `mistaken`: how much
@@ -223,7 +252,8 @@ class MakeTests(unittest.TestCase):
     def test_what_still_sounds_like_somebody_goes_silent(self):
         def always(mono, rate):
             m = nothing(mono, rate)
-            m[20, 41] = 0.5
+            if len(mono) == 54 * rate:                        # from the scene's own beginning
+                m[20, 41] = 0.5
             return m
         _bg, _x, _m, (bed, _v, holes, info) = self.scene(tag=always)
         a, b = (3 + 20) * SR, (3 + 22) * SR
@@ -307,8 +337,9 @@ class MakeTests(unittest.TestCase):
     def test_muted_words_are_neither_measured_nor_heard(self):
         inside = []
 
-        def listen(mono, rate):                               # the scene begins at 3 s
-            inside.append(abs(mono[int(17.05 * rate):int(17.95 * rate)]).max())
+        def listen(mono, rate):                               # the scene is 3 to 57 s, heard from several places
+            late = 54 * rate - len(mono)
+            inside.append(abs(mono[int(17.05 * rate) - late:int(17.95 * rate) - late]).max())
             return nothing(mono, rate)
         words = [(5.0 + 1.5 * k, 6.0 + 1.5 * k) for k in range(33)]
         bg, _x, (bed, _v, _h, _i) = self.eaten(0.9, tag=listen, words=words)
@@ -338,6 +369,56 @@ class MakeTests(unittest.TestCase):
         self.assertEqual(holes, [])
         self.assertAlmostEqual(level(23.2, 24.8), 0.0003, delta=0.0001)
         self.assertGreater(level(30, 40), 0.0015)
+
+    def test_a_leftover_that_is_heard_under_the_room_goes_and_the_room_stays(self):
+        """MEASURED 2026-12-29 (Bad Thoughts, 795 s): "Chewing" 0.19 with the room put back, 0.27 with
+        less of it, 0.01 in the room alone. The room was left out for it: a hole of 6 s, 20 dB deep."""
+        def chewing(mono, rate):                              # heard only where there is a room round it
+            m = nothing(mono, rate)
+            for k in range(len(m)):
+                two = mono[int(k * rate):int((k + 2) * rate)]
+                if strength(two, 3000.0) > 0.00003 and np.sqrt((two ** 2).mean()) > 0.0004:
+                    m[k, 54] = 0.3
+            return m
+        bg, v, a = room(60, 0.003), talk(60), int(23.6 * SR)
+        bg[2, a:a + 9600] += 0.004 * np.sin(2 * np.pi * 3000.0 * np.arange(9600) / SR)
+        whole = Model(bg + v, v)
+
+        def model(part, rate, pairs):                         # takes the room for voice, and leaves the crumb
+            left, voice = whole(part, rate, pairs)
+            p = np.fft.rfft(left, axis=1)
+            p[:, abs(np.fft.rfftfreq(left.shape[1], 1.0 / SR) - 3000.0) > 20.0] *= 0.05
+            return np.fft.irfft(p, left.shape[1], axis=1), voice
+        bed, _v, holes, _i = scenebed.make(bg + v, SR, NAMES, (3 * SR, 57 * SR), model, chewing)
+        level = lambda c, p, q: np.sqrt((bed[c, int(p * SR):int(q * SR)] ** 2).mean())
+        self.assertEqual(holes, [])
+        self.assertGreater(strength(bg[2, a:a + 9600], 3000.0), 0.003)
+        self.assertLess(strength(bed[2, a:a + 9600], 3000.0), 0.0005)
+        for c in (2, 4):
+            self.assertGreater(level(c, 23.0, 24.4), 0.0015)
+        self.assertGreater(level(4, 30, 40), 0.0015)
+
+    def test_music_that_is_heard_as_somebody_with_the_room_stays_and_the_room_goes(self):
+        def both(mono, rate):                                 # the music and the room together, never one alone
+            m, two = nothing(mono, rate), mono[20 * rate:22 * rate]
+            if strength(two, 500.0) > 0.002 and np.sqrt((np.diff(two, 2) ** 2).mean()) > 0.0005:
+                m[20, 41] = 0.5
+            return m
+        bg, v = room(60, 0.003), talk(60)
+        bg[0] += 0.02 * np.sin(2 * np.pi * 500.0 * np.arange(60 * SR) / SR)
+        whole = Model(bg + v, v)
+
+        def model(part, rate, pairs):
+            left, voice = whole(part, rate, pairs)
+            p = np.fft.rfft(left, axis=1)
+            p[:, abs(np.fft.rfftfreq(left.shape[1], 1.0 / SR) - 500.0) > 20.0] *= 0.05
+            return np.fft.irfft(p, left.shape[1], axis=1), voice
+        bed, _v, holes, _i = scenebed.make(bg + v, SR, NAMES, (3 * SR, 57 * SR), model, both)
+        self.assertEqual(holes, [])
+        for t in (23.2, 24.0, 40.0):
+            self.assertGreater(strength(bed[0, int(t * SR):int((t + 0.5) * SR)], 500.0), 0.018)
+        self.assertLess(np.sqrt((bed[4, int(23.5 * SR):int(24.5 * SR)] ** 2).mean()), 0.0005)
+        self.assertGreater(np.sqrt((bed[4, 40 * SR:41 * SR] ** 2).mean()), 0.0015)
 
     def test_a_scene_that_is_all_body_sound_is_all_hole(self):
         def everywhere(mono, rate):
@@ -385,6 +466,15 @@ class LiftTests(unittest.TestCase):
         def talks(mono, rate):
             m = nothing(mono, rate)
             m[1, 0] = 0.6
+            return m
+        with self.assertRaisesRegex(ValueError, "still heard"):
+            self.lift(tag=talks)
+
+    def test_one_that_is_only_heard_between_two_whole_seconds_refuses_it_too(self):
+        def talks(mono, rate):                                # 5 s of sound: the line and a second either side
+            m = nothing(mono, rate)
+            if len(mono) == int(4.5 * rate):
+                m[1, 0] = 0.6
             return m
         with self.assertRaisesRegex(ValueError, "still heard"):
             self.lift(tag=talks)

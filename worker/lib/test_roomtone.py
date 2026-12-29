@@ -4,6 +4,7 @@ import unittest
 
 import numpy as np
 
+import fillcore
 import run_fill
 import roomtone
 from test_run_fill import NAMES, SR, Job, room
@@ -51,6 +52,53 @@ class ToneTests(unittest.TestCase):
         x = room(30 * SR, -12.0)
         y, _far = roomtone.tone(x, NAMES, 10 * SR, 20 * SR, [(10 * SR, 20 * SR)], SR, 1)
         self.assertLess(max(db(y[:, c]) for c in range(6)), roomtone.LOUDEST_DB + 1.0)
+
+    def chatter(self, seconds, room_db=-60.0):
+        """Somebody who hardly stops: 0.85 s of voice, 0.15 of room, at every pitch."""
+        x = room(seconds * SR, room_db)
+        t = np.arange(len(x))
+        x[:, 2] += (0.1 * np.random.default_rng(9).standard_normal(len(x)) * ((t % SR) < 0.85 * SR)).astype("<f4")
+        return x
+
+    def test_the_ground_beside_a_mute_is_the_films_quiet_moments(self):
+        """MEASURED 2026-12-29 (Bad Thoughts): the fill of a 71 s mute lay 26 dB under the room."""
+        x, hole = self.chatter(30), (12 * SR, 15 * SR)
+        x[hole[0]:hole[1]] = 0.0
+        before, after = roomtone.beside(x, hole[0], hole[1], [hole], SR)
+        for side in (before, after):
+            self.assertEqual(side.shape, (6, fillcore.N // 2 + 1))
+            for c in (0, 2, 3):
+                self.assertAlmostEqual(roomtone.level_db(side[c]), -60.0, delta=2.0)
+
+    def test_the_ground_is_never_measured_in_a_mute_and_is_looked_for_past_one(self):
+        x, hole, other = self.chatter(40), (12 * SR, 15 * SR), (int(15.2 * SR), 27 * SR)
+        x[other[1]:] *= 10.0                                  # another place, 20 dB louder
+        a = roomtone.beside(x, hole[0], hole[1], [hole, other], SR)
+        x[hole[0]:hole[1]] = x[other[0]:other[1]] = np.nan
+        b = roomtone.beside(x, hole[0], hole[1], [hole, other], SR)
+        self.assertTrue(np.array_equal(a, b))
+        self.assertAlmostEqual(roomtone.level_db(b[0][0]), -60.0, delta=2.0)
+        self.assertAlmostEqual(roomtone.level_db(b[1][0]), -40.0, delta=2.0)
+
+    def test_a_voice_that_never_stops_is_no_ground(self):
+        x, hole = room(20 * SR, -60.0), (8 * SR, 10 * SR)
+        x[:, 2] += (0.1 * np.random.default_rng(9).standard_normal(len(x))).astype("<f4")
+        for side in roomtone.beside(x, hole[0], hole[1], [hole], SR):
+            self.assertLessEqual(roomtone.level_db(side[2]), roomtone.LOUDEST_DB + 0.01)
+            self.assertAlmostEqual(roomtone.level_db(side[0]), -60.0, delta=2.0)
+
+    def test_a_second_of_talk_is_too_little_to_find_the_ground_in(self):
+        x, hole, other = self.chatter(40), (12 * SR, 15 * SR), (int(15.84 * SR), 27 * SR)
+        x[15 * SR:other[0]] *= 0.05                          # talk alone, at -46 dB and so under LOUDEST_DB
+        x[other[1]:] = room(len(x) - other[1], -60.0, seed=5)
+        x[hole[0]:hole[1]] = x[other[0]:other[1]] = 0.0
+        self.assertAlmostEqual(roomtone.level_db(roomtone.beside(x, hole[0], hole[1], [hole, other], SR)[1][2]), -60.0, delta=2.5)
+
+    def test_one_side_speaks_for_both_and_a_film_that_is_all_mute_has_none(self):
+        x = self.chatter(20)
+        before, after = roomtone.beside(x, 15 * SR, 20 * SR, [(15 * SR, 20 * SR)], SR)
+        self.assertTrue(np.array_equal(before, after))
+        self.assertIsNone(roomtone.beside(x, 5 * SR, 6 * SR, [(0, 20 * SR)], SR))
 
     def test_a_film_that_is_silent_there_gives_silence(self):
         x = np.zeros((20 * SR, 6), dtype="<f4")

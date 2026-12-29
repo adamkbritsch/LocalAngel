@@ -82,7 +82,9 @@ import worker
 #    and a gun or glass is told only where one is surely heard (2026-12-28).
 # 7: an animal the film does not have is the last of a voice and goes, and VidAngel's own words
 #    say whether a gun is fired (2026-12-29).
-FILL_REV = 7
+# 8: a made scene is listened to from four beginnings a second, not one, and a word's fill has at
+#    least the film's own room where nobody pauses beside it (2026-12-29).
+FILL_REV = 8
 
 MODEL_DIR = os.path.expanduser("~/discretion/worker/separator")
 # What a very violent scene's new sound is made with (worker/lib/softscene.py): the film-sound

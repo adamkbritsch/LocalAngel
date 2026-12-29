@@ -17,7 +17,7 @@ SHOT_ID = IDS[SHOT]
 
 def hear(mono, rate, say=0.6):
     """Names what it hears by pitch, in windows of two seconds, one a second."""
-    n = max(1, int(np.ceil(len(mono) / float(rate))) - 1)
+    n = max(1, int(len(mono) / float(rate)) - 1)
     m = np.zeros((n, 527))
     for k in range(n):
         for i in range(8):

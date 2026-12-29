@@ -53,7 +53,7 @@ TRIM_DB = -1.5
 FLOOR = 1e-14
 
 
-def valid_starts(side, edge, muted, n_total, want=REF_FRAMES, reach=3 * 48000):
+def valid_starts(side, edge, muted, n_total, want=REF_FRAMES, reach=3 * 48000, step=H):
     """PURE. Starts of the long frames nearest `edge` on one side that lie wholly outside
     every muted span. side -1: frames ending at or before the edge; +1: starting at or
     after it. Nearest first."""
@@ -62,7 +62,7 @@ def valid_starts(side, edge, muted, n_total, want=REF_FRAMES, reach=3 * 48000):
     while len(out) < want and (s >= lim if side < 0 else s + N <= lim):
         if not any(s < hi and s + N > lo for lo, hi in muted):
             out.append(s)
-        s += -H if side < 0 else H
+        s += -step if side < 0 else step
     return out
 
 
@@ -158,7 +158,7 @@ def fade(n, sr):
     return env
 
 
-def fill_gap(mix, bg, voice, lo, hi, muted, sr, seed, trim_db=TRIM_DB, key=None):
+def fill_gap(mix, bg, voice, lo, hi, muted, sr, seed, trim_db=TRIM_DB, key=None, room=None):
     """PURE. ([C, hi-lo] or None, parts). The fill for the gap [lo, hi) of a window.
 
     `mix` and `bg` are [C, T]: the film's sound and what the model leaves of it, both
@@ -167,7 +167,10 @@ def fill_gap(mix, bg, voice, lo, hi, muted, sr, seed, trim_db=TRIM_DB, key=None)
     inside a muted span is ever read: every frame used lies wholly outside all of them.
     None when neither side of the gap has a frame to go by. `parts` says what it went by.
     `key` is where the gap is in the film (its first sample): with `seed` it names the noise,
-    so the same gap is filled with the same samples however the film was cut into windows."""
+    so the same gap is filled with the same samples however the film was cut into windows.
+    `room`: the film's own ground before and after it (roomtone.beside), [C, pitches] each, and
+    the least the fill has on a side where nobody pauses: there is then only what the model leaves
+    to go by, and it takes the room for voice (MEASURED 2026-12-29: 10 to 26 dB under the film)."""
     c_n, t_n = mix.shape
     before, after = valid_starts(-1, lo, muted, t_n), valid_starts(+1, hi, muted, t_n)
     pauses = pause_mask(voice_level(voice), muted)
@@ -183,6 +186,10 @@ def fill_gap(mix, bg, voice, lo, hi, muted, sr, seed, trim_db=TRIM_DB, key=None)
         pa = pb if pa is None else pa
         if pb is None:
             continue
+        if room is not None and len(qb) < PAUSE_MIN_FRAMES:
+            pb = np.maximum(pb, room[0][c])
+        if room is not None and len(qa) < PAUSE_MIN_FRAMES:
+            pa = np.maximum(pa, room[1][c])
         rng = np.random.default_rng([int(seed) & 0xFFFFFFFF, int(lo if key is None else key), c])
         out[c] = shaped_noise(pb, pa, hi - lo, rng) * env
     return out, parts

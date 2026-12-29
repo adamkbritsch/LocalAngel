@@ -71,6 +71,23 @@ class RunTests(Job):
         kept = np.fromfile(self.fills, dtype="<f4").reshape(-1, len(NAMES))
         self.assertTrue(np.array_equal(kept, inside))
 
+    def test_a_fill_is_never_emptier_than_the_film_beside_it(self):
+        """MEASURED 2026-12-29 on the first whole film made: beside talk without a pause the model
+        files the room under the voice, and seven of 46 fills lay 20 dB and more under the film."""
+        def all_voice(x, rate, pairs):                        # and hears no pause in it
+            return x * 0.001, 0.1 * np.random.default_rng(8).standard_normal(x.shape)
+        gap, other = (8 * SR, 11 * SR), (int(11.4 * SR), 18 * SR)
+        x = self.film(28, [gap], seed=4)
+        t = np.arange(len(x))
+        x[:, 2] += (0.1 * np.random.default_rng(9).standard_normal(len(x)) * ((t % SR) < 0.85 * SR)).astype("<f4")
+        x[gap[0]:gap[1]] = x[other[0]:other[1]] = 0.0        # another mute beside it is no room
+        x.tofile(self.pcm)
+        got, _s, _b = run_fill.run(self.spec([gap, other]), all_voice)
+        self.assertTrue(got[0]["filled"])
+        inside = self.after()[gap[0] + SR // 10:gap[1] - SR // 10].astype(np.float64)
+        for c in (0, 2, 4):
+            self.assertAlmostEqual(10 * np.log10((inside[:, c] ** 2).mean()), -45.0 + fillcore.TRIM_DB, delta=2.5)
+
     def test_it_never_writes_where_the_sound_is_not_off(self):
         """A mute the decode did not make (a filter that was dropped) must stay what the
         mute gate hears as a word: the fill never covers it."""

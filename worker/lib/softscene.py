@@ -191,11 +191,10 @@ def _kind(row, seconds, armed):
     return "boom" if seconds > BOOM_S and max(row[c] for c in BOOMS) > 2 * gun else "shot"
 
 
-def _spans(rows, rate, lo, hi):
-    """PURE. Samples of the scene [lo, hi) that the listener's windows `rows` cover."""
-    return scenebed.merged([(lo + int(k * scenebed.HOP_S * rate),
-                             min(hi, lo + int((k * scenebed.HOP_S + scenebed.WINDOW_S) * rate)))
-                            for k in rows if lo + int(k * scenebed.HOP_S * rate) < hi])
+def _spans(rows, rate, lo, hi, hop=scenebed.HOP_S):
+    """PURE. Samples of the scene [lo, hi) that the listener's windows `rows`, `hop` seconds apart, cover."""
+    return scenebed.merged([(lo + int(k * hop * rate), min(hi, lo + int((k * hop + scenebed.WINDOW_S) * rate)))
+                            for k in rows if lo + int(k * hop * rate) < hi])
 
 
 def still_violent(matrix):
@@ -297,7 +296,8 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=(), 
         for a, b in words + silent:
             new[:, a:b] = 0.0
         new[:, :lo], new[:, hi:] = 0.0, 0.0
-        bad = _spans(still_violent(tag(new[full, lo:hi].mean(axis=0), rate)), rate, lo, hi)
+        bad = _spans(still_violent(scenebed.attend(tag, new[full, lo:hi].mean(axis=0), rate)), rate, lo, hi,
+                     scenebed.HOP_S / scenebed.STARTS)
         if not bad:
             break
         if _try == 0:
