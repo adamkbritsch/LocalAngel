@@ -2142,7 +2142,7 @@ class RoomForTheFilmTests(Harness):
         self.assertIn("this film is 50 GB", detail)
         self.assertIn("196 GB free", detail)
         self.assertEqual(self.downloads, [], "not one byte was asked for")
-        self.assertIn("not enough room", s.parked()[self.PATH])
+        self.assertIn("more room on the Ally", s.parked()[self.PATH])
         self.assertIn("Activate to try again", s.pipeline_for(self.PATH)["error"]["message"])
         self.assertEqual([d["path"] for k, d in self.events if k == "download_parked"], [self.PATH])
 

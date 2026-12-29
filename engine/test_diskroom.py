@@ -30,15 +30,14 @@ class VerdictTests(unittest.TestCase):
     def test_a_film_that_does_not_fit_is_told_both_numbers(self):
         ok, why = diskroom.verdict(196.4, 50 * GIB)
         self.assertFalse(ok)
-        self.assertEqual(why, "not enough room: this film is 50 GB and a render holds about 4 "
-                              "times that, so it still needs about 201 GB, and the disk "
-                              "Expurgate works on has 196 GB free")
+        self.assertEqual(why, "needs 4 GB more room on the Ally: this film is 50 GB and a render holds "
+                              "about 4 times that, with 196 GB free")
 
     def test_what_the_film_already_holds_counts_toward_it(self):
         self.assertEqual(diskroom.verdict(80.0, 50 * GIB, held=130.0), (True, ""))
         ok, why = diskroom.verdict(60.0, 50 * GIB, held=130.0)
         self.assertFalse(ok)
-        self.assertIn("still needs about 71 GB", why)
+        self.assertIn("needs 10 GB more room", why)
 
     def test_a_disk_that_was_not_read_is_not_a_refusal(self):
         self.assertEqual(diskroom.verdict(None, 50 * GIB), (True, ""))

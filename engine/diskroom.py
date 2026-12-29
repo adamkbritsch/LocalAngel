@@ -11,6 +11,7 @@ whether a given film fits (2026-12-27: 196 GB free there, enough for a 49 GB fil
 
 PURE apart from `free_gb` (one statvfs), `held_gb` (file sizes) and `settle` (one sync).
 """
+import math
 import os
 
 GIB = 1024.0 ** 3
@@ -95,9 +96,9 @@ def verdict(free, size_bytes, held=0.0):
     more = need - max(0.0, held or 0.0)
     if free >= more:
         return True, ""
-    return False, ("not enough room: this film is %d GB and a render holds about %d times that, "
-                   "so it still needs about %d GB, and the disk Expurgate works on has %d GB free"
-                   % (round(size_bytes / GIB), COPIES, int(more) + 1, int(free)))
+    # What is missing comes first: a phone shows only the start of the line.
+    return False, ("needs %d GB more room on the Ally: this film is %d GB and a render holds about %d times "
+                   "that, with %d GB free" % (math.ceil(more - free), round(size_bytes / GIB), COPIES, int(free)))
 
 
 def full(why, free):
