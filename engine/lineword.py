@@ -31,8 +31,9 @@ THE RULE.
   - A LINE VIDANGEL MUTES FOR WHAT IS SAID (a sound-only tag under Sex) is shown only where
     something in it was reworded: which of its words VidAngel means, nobody can tell.
   - A MUTED WORD. spoken.lines says which word each dash stands for (a row's "muted"). After the
-    rules above, so that none stands in for a sexual word, it becomes a clean one: a silly word at
-    G (sillyword.py), a plain one at PG and PG-13 (plainword.py; both user-dictated 2026-12-28).
+    rules above, so that none stands in for a sexual word, it becomes a clean one: a silly word
+    where the switch "Silly words" is on (sillyword.py), else a plain one (plainword.py). Nobody
+    moved the switch: silly at G, plain at PG and PG-13 (user-dictated 2026-12-28 and 12-29).
     The same line gets the same words every time. Of a word neither list knows, a gap grammar can
     close is closed ("Shut the \u2014 up!"), and any other dash stays.
   - WHAT THE WORD LIST DOES NOT KNOW ("knocked up", "a hooker", "busting my balls") is worded by
@@ -90,8 +91,16 @@ _BELOW = lambda to: _to(KEEP, to, to)   # noqa: E731  a PG-13 film says it; lowe
 _TOUCH = r"(?:kiss|lick|suck|taste|touch|stroke|rub)"
 # A muted word's place: a bare dash, or (inside this module) the word itself between marks.
 OPEN, CLOSE = sillyword.OPEN, sillyword.CLOSE
-# {grade: the list a muted word's clean one comes from}.
-_LISTS = {LITERAL: plainword.TABLE, PLAIN: plainword.TABLE, SOFT: sillyword.SILLY}
+
+def _list(grade, silly):
+    """PURE. The list a muted word's clean one comes from. HOW MILD a line is goes by the level; WHICH WORD stands in a
+    muted word's place goes by the switch "Silly words" (plan.silly): True, False, or anything else for the level's
+    own, which is on at G alone."""
+    if silly is True or grade == SOFT and silly is not False:
+        return sillyword.SILLY
+    return plainword.MILD if grade == SOFT else plainword.TABLE
+
+
 _M = "(?:%s|%s[^%s]*%s)" % (MASK, OPEN, CLOSE, CLOSE)
 
 _PART = r"(?:penis(?:es)?|vaginas?|clit(?:oris)?|genitals?|testicles?|scrotum)"
@@ -669,13 +678,13 @@ def _act(sentence, kinds, grade, slot=False):
     return _ACT.sub(put, sentence)
 
 
-def _close(sentence, grade, turns):
+def _close(sentence, grade, turns, silly=None):
     """PURE but for `turns` (sillyword.slots' `uses`). (text, whys): a sentence with its muted
-    words dealt with: each its level's clean word; of one no list knows, a gap is closed where
+    words dealt with: each its clean word (_list); of one no list knows, a gap is closed where
     grammar does it."""
     whys = set()
     if OPEN in sentence:
-        new = sillyword.put(sentence, turns, _LISTS[grade])
+        new = sillyword.put(sentence, turns, _list(grade, silly))
         if new != sentence:
             whys.add("clean")
             sentence = new
@@ -837,7 +846,7 @@ def _capital(text):
     return text if not m or m.group(0) == MASK else text[:m.start()] + text[m.start()].upper() + text[m.start() + 1:]
 
 
-def word_turn(turn, kinds, grade, answers=False, muted=None, turns=None):
+def word_turn(turn, kinds, grade, answers=False, muted=None, turns=None, silly=None):
     """PURE but for `turns` (sillyword.slots' `uses`, of the whole caption). (text, whys). What
     one person says in one caption. `muted` is the words its dashes stand for. `whys` is the set of
     what was done to it (word_sentence, "mended" and "clean")."""
@@ -854,7 +863,7 @@ def word_turn(turn, kinds, grade, answers=False, muted=None, turns=None):
         if why:
             whys.add(why)
         if text:
-            text, more = _close(text, grade, {"": sillyword.seed(flat)} if turns is None else turns)
+            text, more = _close(text, grade, {"": sillyword.seed(flat)} if turns is None else turns, silly)
             whys |= more
         if text and _words(text):
             out.append(_capital(text) if out or opened else text)
@@ -873,10 +882,10 @@ def seed(text, muted=None):
     return sillyword.seed(_mark(str(text or ""), muted))
 
 
-def slots(row, moments, tier):
+def slots(row, moments, tier, silly=None):
     """PURE. One row of spoken.said's (its "text" and "muted", on frames) with a clean word for
     each muted one and NOTHING else changed: the text, each new word marked as sillyword.slots
-    marks it. A muted word no list knows keeps its marks. For muteword.py."""
+    marks it. A muted word no list knows keeps its marks. `silly`: _list's. For muteword.py."""
     kinds = kinds_at([m for m in moments or [] if isinstance(m, dict)
                       and m.get("category") == "language"],
                      int(row["start_frame"]), int(row["end_frame"]))
@@ -894,7 +903,7 @@ def slots(row, moments, tier):
     for turn in lines if len(lines) > 1 and all(_TURN.match(x) for x in lines) else [text]:
         for s in _SENTENCE.split(" ".join(_TURN.sub("", turn).split())):
             s = _BROKEN_OFF.sub("...", s)
-            out.append(sillyword.slots(_act(s, kinds, grade, slot=True), uses, _LISTS[grade]))
+            out.append(sillyword.slots(_act(s, kinds, grade, slot=True), uses, _list(grade, silly)))
     return " ".join(out)
 
 
@@ -920,14 +929,14 @@ def _cleared(rows, moments, tier, fps, kinds):
     return dict((r["id"], turns) for r, turns in zip(todo, done) if r["under"])
 
 
-def fit(rows, moments, rate, tier, heard=False):
+def fit(rows, moments, rate, tier, heard=False, silly=None):
     """PURE. ([row], info): spoken.lines' rows as an edition at `tier` words them, in film
     order. A row keeps its id and its frames; one whose words are not the film's own carries
     "reworded": True, one that still has a muted word's dash in it "masked": True. A row's
     "muted" (the words its dashes stand for) is read here and goes no further. The rows
     handed in are not changed. `heard`: the film's own sound plays round these lines (muteword.py),
     so none is left out for being the sound of a scene. A row with "under" (or one under a tag on what
-    is said) shows only what cleartalk.py leaves of it. `info` counts what was "reworded", "masked",
+    is said) shows only what cleartalk.py leaves of it. `silly`: _list's. `info` counts what was "reworded", "masked",
     "left_out", and left out for being "muted" for what it says."""
     info = {"reworded": 0, "masked": 0, "left_out": 0, "muted": 0}
     grade = describe.grade(tier)
@@ -958,7 +967,7 @@ def fit(rows, moments, rate, tier, heard=False):
         uses = {"": seed(text, muted)}
         at = 0
         for turn, was in zip(cleared.get(r.get("id")) or (), turns):
-            said, why = _close(turn, grade, uses)
+            said, why = _close(turn, grade, uses, silly)
             if said and _words(said):
                 spoken.append(_capital(said) if _TURN.sub("", was)[:1].isupper() else said)
             if turn != " ".join(_mark(_TURN.sub("", was), None).split()):
@@ -966,7 +975,7 @@ def fit(rows, moments, rate, tier, heard=False):
         for turn in turns if r.get("id") not in cleared else ():
             n = turn.count(MASK)
             said, why = word_turn(_TURN.sub("", turn), kinds, level, answers,
-                                  None if muted is None else muted[at:at + n], uses)
+                                  None if muted is None else muted[at:at + n], uses, silly)
             at += n
             whys |= why
             if said:

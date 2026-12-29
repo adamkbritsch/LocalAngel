@@ -94,6 +94,8 @@ class WhatStays(unittest.TestCase):
             got = [r["text"] for r in lineword.fit(rows, [mark(0, 4)], RATE, tier, heard=True)[0]]
             self.assertTrue(re.match(r"What the \w+ is going on\?$", got[1]), got)
             self.assertNotIn("hell", got[1])
+        for on, tier, want in ((True, "G", "hiccup"), (True, "PG-13", "hiccup"), (False, "PG", "heck"), (False, "G", "blazes")):
+            self.assertEqual(lineword.fit(rows, [mark(0, 4)], RATE, tier, heard=True, silly=on)[0][1]["text"], "What the %s is going on?" % want)
 
     def test_a_line_that_is_under_no_mark_is_the_films_own(self):
         rows = [row(0, "I'll give you a blow job.", under=True), row(30, "They have a lamb in the shed.")]

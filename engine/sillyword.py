@@ -1,8 +1,9 @@
 #!/usr/bin/python3
-"""What a muted swear word becomes at G: a silly word.
+"""What a muted swear word becomes where the switch "Silly words" is on: a silly word.
 
 The user, 2026-12-28: "on g tier have fun with the swear word replacements, they should be
-silly words". G only: PG and PG-13 have plain words (plainword.py), put in by the same code.
+silly words". Since 2026-12-29 that is a switch on the film's page, which picking G turns on and which works at every
+level (plan.silly); off, a word becomes a plain one (plainword.py), put in by the same code.
 
 THE RULES OF THE LIST
   - The same kind of word as the one it replaces, so the sentence still means what it meant;
@@ -559,9 +560,12 @@ class Table(object):
     """One list of clean words. `phrases` {what was said: (choices)}, `words` the same, or a
     function of the text before and after that answers the choices; `any_ass` what "crazy-ass"
     becomes; `pissed` the four forms of "... somebody off"; `roots` [(root, what it becomes)] for a
-    word nobody listed that has one inside it ("un...believable": lexicon's _ROOTS)."""
+    word nobody listed that has one inside it ("un...believable": lexicon's _ROOTS); `milder` {a clean word:
+    what this list says for it, or a function of the text before and after}: G mutes "jerk" too, so a list for
+    G never puts one in."""
 
-    def __init__(self, phrases, words, any_ass, pissed, roots):
+    def __init__(self, phrases, words, any_ass, pissed, roots, milder=None):
+        self.milder = milder or {}
         self.roots, phrases = roots, dict(OTHER_PHRASES, **phrases)
         self.phrases = [(_phrase(p), p, phrases[p])
                         for p in sorted(phrases, key=lambda p: (-len(p), p))]
@@ -570,10 +574,19 @@ class Table(object):
     def has(self, word):
         return word in self.words or word in PLAIN
 
+    def mild(self, new, before, after):
+        """PURE. `new`, a clean word between these two texts, as this list says it."""
+        to = self.milder.get(new.lower())
+        return new if to is None else to(before, after) if callable(to) else to
 
+
+# What the lists share is said at PG too. "Golly" and "crikey" stay: they are the joke.
 SILLY = Table(PHRASES, WORDS, "%s-pants", _PISSED, (
     ("fucking", "fudging"), ("fuck", "fudge"), ("goddamn", "googly"), ("goddam", "googly"),
-    ("bitch", "biscuit"), ("asshole", "acorn"), ("whore", "hooligan"), ("shit", "shrimp")))
+    ("bitch", "biscuit"), ("asshole", "acorn"), ("whore", "hooligan"), ("shit", "shrimp")), {
+        "sleep with": "kiss", "slept with": "kissed", "sleeping with": "kissing", "jerk": "joker", "jerks": "jokers",
+        "fool": "goof", "fools": "goofs", "dummy": "goof", "dummies": "goofs", "twit": "ninny", "twits": "ninnies",
+        "chump": "goose", "chumps": "geese", "idiot": "oaf", "idiots": "oafs", "floozy": "hooligan", "floozies": "hooligans", "gay": "different"})
 
 
 def bare(text):
@@ -650,9 +663,9 @@ def slots(text, uses=None, table=None, whole=False):
             old = [(bool(w.group(1)), w.group(2).lower().replace("\u2019", "'"),
                     m.start() + w.start(), m.start() + w.end())
                    for w in _ONE_WORD.finditer(m.group(0))]
-            if callable(choices):
-                choices = choices(bare(text[:m.start()]), bare(text[m.end():]))
-            new = pick(key, choices, text[:m.start()]).split(" ")
+            left, right = bare(text[:m.start()]), bare(text[m.end():])
+            some = choices(left, right) if callable(choices) else choices
+            new = table.mild(pick(key, some, text[:m.start()]), left, right).split(" ")
             i = j = 0
             while i < min(len(old), len(new)) and not old[i][0] and old[i][1] == new[i].lower():
                 i += 1
@@ -689,7 +702,8 @@ def slots(text, uses=None, table=None, whole=False):
             got = table.words.get(w)
             got = got(left, right) if callable(got) else got
             plain = PLAIN.get(w)
-            return pick(w, got, left) if got else plain(left, right) if callable(plain) else plain
+            new = pick(w, got, left) if got else plain(left, right) if callable(plain) else plain
+            return new and table.mild(new if whole else _fits(new, left), left, right)
         new = None
         if word in _NAME and re.search(r"[a-z],? $", before) and m.group(1)[1:].islower() \
                 and m.group(1)[:1].isupper():

@@ -1,10 +1,11 @@
 #!/usr/bin/python3
-"""What a muted swear word becomes at PG and PG-13: the word a person would say instead.
+"""What a muted swear word becomes where the switch "Silly words" is off: the word a person would say instead.
 
 The user, 2026-12-28: "I want every mute covered with an audio thing". So each muted word needs a
-clean one in its place, with the picture showing as well (muteword.py). At G it is a silly one
+clean one in its place, with the picture showing as well (muteword.py). With "Silly words" on it is a silly one
 (sillyword.py); here it is a plain, natural one, chosen by us: he can change any of them. PG-13 only
-mutes fewer words, so it has the same list.
+mutes fewer words, so it has the same list. G mutes "jerk", "darn" and "butt" as well, so there the same list says
+something milder (MILD): never a word that G itself takes out.
 
 THE RULES OF THE LIST
   - The most natural word first. The same first sound and about the same length only decide between
@@ -301,6 +302,40 @@ def _sex(before, after):
     return ("romance",)
 
 
+def _heck(before, after):
+    """At G, for "heck"."""
+    if re.match(r"\s+of an?\b", after, re.I):
+        return "whale"                  # "one ... of a night"
+    if _is(r"\bholy $", before):
+        return "smokes"
+    if re.match(r"\s+out(?:ta| of)\b", after, re.I) and _is(
+            r"\b(?:scar|beat|bor|kick|knock|annoy|shock|surpris|bother|irritat|freak|confus)\w* the (?:living )?$", before):
+        return "daylights"              # "scared the ... out of me", but "get her the ... out of here"
+    if _is(r"\b(?:raise|raises|raised|raising) $", before):
+        return "a ruckus"
+    if re.match(r"\s+with\b", after, re.I) or _is(
+            r"\b(?:the|in|like|as|what|who|where|how|why|when|to|from|bloody|blooming|doggone) $", before):
+        return "blazes"
+    if re.match(r"\s+(?:is|was|has|had|on|for|to|in)\b", after, re.I):
+        return "trouble"
+    if _starts(before) or _is(r"\b(?:oh|aw|ah|well|so) $", before) or re.match(r"\s+(?:yes|yeah|no)\b", after, re.I):
+        return "goodness"
+    return "trouble"                    # "It was ...", "go through ..."
+
+
+def _doggone(before, after):
+    """At G, for "freaking" and "darn": twice in a row it is another word."""
+    twice = _is(r"\bdoggone $", before) or re.match(r"\s+doggone\b", after, re.I)
+    return "rotten" if twice and re.match(r"\s+\w", after) else "doggone"
+
+
+def _darn(before, after):
+    if _is(r"\b(?:a|one|two|single) $", before) and (re.match(_NOBODY, after) or re.match(
+            r"\s+(?:about|what|who|if|how|whether|where|why|for|either|when)\b", after, re.I)):
+        return "hoot"
+    return _doggone(before, after)
+
+
 def _hell(before, after):
     return ("blazes",) if _is(r"\b(?:to|in|from) $", before) and re.match(_NOBODY, after) else ("heck",)
 
@@ -407,7 +442,37 @@ WORDS = {
     "sexy": ("lovely",), "sex": _sex, "sexual": ("romantic",), "sexually": ("romantically",),
     "sexier": ("lovelier",), "sexiest": ("loveliest",),
 }
-TABLE = sillyword.Table(PHRASES, WORDS, "%s", {
-    "piss": "tick", "pissed": "ticked", "pisses": "ticks", "pissing": "ticking"}, (
+_TICK = {"piss": "tick", "pissed": "ticked", "pisses": "ticks", "pissing": "ticking"}
+TABLE = sillyword.Table(PHRASES, WORDS, "%s", _TICK, (
     ("fucking", "freaking"), ("fuck", "freak"), ("goddamn", "darn"), ("goddam", "darn"),
     ("bitch", "witch"), ("asshole", "jerk"), ("whore", "floozy"), ("shit", "crud")))
+
+# The same list for G: {what it says at PG: what it says there}.
+MILDER = {
+    "heck": _heck, "heck's": lambda b, a: "blazes is" if _is(r"\bthe $", b) else "Pete's", "hecks": "blazes", "darn": _darn, "darns": "hoots", "darn it": "doggone it",
+    "darned": lambda b, a: "doggoned" if _is(
+        r"(?:\b(?:be|is|are|was|were|am)|['\u2019](?:s|re|m)) $", b) and re.match(_NOBODY, a) else _doggone(b, a),
+    "darnedest": lambda b, a: "strangest" if _is(r"\bthe $", b) else "level best", "darnin'": "doggone",
+    "freaking": _doggone, "freakin'": _doggone, "no freaking kidding": "no doggone kidding", "freaking a": "you bet",
+    "gosh": "goodness", "golly": "gum", "jeez": "goodness", "jeez louise": "good grief", "cripes": "goodness",
+    "jerk": "clown", "jerks": "clowns", "sucker": "rascal", "suckers": "rascals", "sucker's": "rascal's",
+    "punk": "rascal", "punks": "rascals", "creep": "snake", "creeps": "snakes", "idiot": "oaf", "idiots": "oafs",
+    "dimwit": "numbskull", "dimwits": "numbskulls", "knucklehead": "blockhead", "knuckleheads": "blockheads",
+    "fathead": "blockhead", "dummy": "goof", "dummies": "goofs", "twit": "ninny", "twits": "ninnies",
+    "twerp": "pipsqueak", "twerps": "pipsqueaks", "chump": "sap", "chumps": "saps", "wimp": "chicken",
+    "wimps": "chickens", "fatso": "slowpoke",
+    "fool": lambda b, a: "fella" if _is(r"\b(?:poor|old|lucky) $", b) else "goof", "fools": "goofs",
+    "floozy": "troublemaker", "floozies": "troublemakers", "trashy": "tacky", "gay": "different",
+    "butt": "behind", "butts": "behinds", "pee": "tinkle", "pees": "tinkles", "peed": "tinkled", "peeing": "tinkling",
+    "peein'": "tinklin'", "take a leak": "take a break", "taking a leak": "taking a break", "took a leak": "took a break",
+    "mad": lambda b, a: "cross" if _is(r"\ba $", b) else "angry",
+    "junk": lambda b, a: "wreck" if re.match(r"\s+of an? ", a, re.I) else "garbage",
+    "stuffed": "lost", "stuff yourself": "chase yourself",
+    "stuff": lambda b, a: "chase" if re.match(r"\s+\w+sel(?:f|ves)\b", a, re.I) else "stuff",
+    "fling": "date", "sleep with": "kiss", "slept with": "kissed", "sleeping with": "kissing",
+}
+MILD = sillyword.Table(PHRASES, dict(
+    WORDS, bastard=lambda b, a: ("scoundrel",) if _bastard(b, a) == ("jerk",) else _bastard(b, a),
+    bastards=("scoundrels",)), "%s", _TICK, (
+    ("fucking", "flipping"), ("fuck", "goof"), ("goddamn", "doggone"), ("goddam", "doggone"),
+    ("bitch", "witch"), ("asshole", "clown"), ("whore", "troublemaker"), ("shit", "crud")), MILDER)

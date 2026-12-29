@@ -441,6 +441,25 @@ class SillyAtG(unittest.TestCase):
         self.assertEqual(texts([told(0, "I don't give a %s what men find attractive." % D, "damn")],
                                FIGHT, "PG"), ["I don't give a darn what / men find attractive."])
 
+    def test_the_switch_picks_the_word_and_the_level_how_mild_the_line_is(self):
+        """"Silly words" (plan.silly): on or off at any level, and the level's own where nobody moved it."""
+        def said(text, muted, moments, tier, silly):
+            r = told(0, text % D, muted)
+            out = [x["text"].replace("\n", " ") for x in lineword.fit([r], moments, RATE, tier, silly=silly)[0]]
+            if moments is FIGHT:                # a word alone, with the picture showing, is the same one
+                self.assertEqual(out, [lineword.sillyword.bare(lineword.slots(r, [], tier, silly))])
+            return out
+        for tier in TIERS:
+            for on, want in ((True, "What a biscuit!"), (False, "What a witch!")):
+                self.assertEqual(said("What a %s!", "bitch", FIGHT, tier, on), [want], tier)
+            self.assertEqual(said("What a %s!", "bitch", FIGHT, tier, None),
+                             said("What a %s!", "bitch", FIGHT, tier, tier == "G"))
+            for junk in ("yes", 1, 0, "", []):          # nothing but True and False is a switch somebody moved
+                self.assertEqual(said("What a %s!", "bitch", FIGHT, tier, junk), said("What a %s!", "bitch", FIGHT, tier, None))
+            for on in (True, False):                    # an act is worded by the level alone
+                self.assertEqual(said("I want to %s you.", "fuck", SEX, tier, on), said("I want to %s you.", "fuck", SEX, tier, None))
+        self.assertEqual([said("You %s!", "asshole", FIGHT, t, False)[0] for t in ("PG", "G")], ["You idiot!", "You oaf!"])
+
     def test_only_at_g(self):
         """Below G the words are plain ones (plainword.py, and test_plainword.py)."""
         for tier in ("PG", "PG-13"):

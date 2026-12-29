@@ -1091,14 +1091,20 @@ keeps its sound carries none, because the line is heard. They are burned into th
     "muted"); `fit` reads it and takes it away, so the word itself goes no further.
   - **EVERY SWEAR WORD HAS A CLEAN ONE, AT EVERY LEVEL** (user, 2026-12-28: "on g tier have fun
     with the swear word replacements, they should be silly words", and "I want every mute covered
-    with an audio thing"). G: `engine/sillyword.py`. PG and PG-13: `engine/plainword.py`, plain
-    words people really say there. The engine that puts them in is sillyword's (`Table`, `slots`,
-    `put`), one for both lists. The best word comes first, the funniest at G and the most natural
-    below it; how it sits on the lips only decides between two that are equally good. Never a
+    with an audio thing"). Silly ones: `engine/sillyword.py`. Plain ones, words people really say there:
+    `engine/plainword.py`. The engine that puts them in is sillyword's (`Table`, `slots`,
+    `put`), one for all lists. The best word comes first, the funniest or the most natural;
+    how it sits on the lips only decides between two that are equally good. Never a
     double meaning, never a word our list mutes at any level, and never one that SOUNDS like what
     it stands for: they are spoken ("shiitake" and "shipload" are out for that). A slur is not a
     joke and becomes a plain word. A word nobody listed with a listed root inside
     (`lexicon._ROOTS`) gets its clean word from the root.
+  - **WHICH WORD GOES BY THE SWITCH "SILLY WORDS", HOW MILD THE LINE IS BY THE LEVEL** (2026-12-29). The switch
+    is `plan.silly`, on at G where nobody moved it. `fit`, `slots` and `word_turn` take `silly=None` (True, False,
+    anything else is the level's own) and `lineword._list` is the one place that turns it into a list. G mutes
+    "jerk", "darn", "butt" and "idiot" too, so with the switch off there the plain list says something milder
+    (`plainword.MILDER`, `Table.mild`): no list for G puts in a word that G takes out
+    (`test_plainword.ThePlainWordsOfG`). A new plain word that G mutes needs its line in `MILDER`.
   - **A phrase the word list does not know** ("knocked up", "a hooker", "busting my balls", "he's
     — my wife") is worded by `lineword._EXPLICIT` and `_act` wherever it is said, from the level
     that cannot have it down. A muted word only VidAngel knows has its clean one in

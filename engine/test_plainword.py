@@ -1,13 +1,14 @@
 #!/usr/bin/python3
-"""The clean words themselves: sillyword.py's engine with both its lists (G, and PG with PG-13)."""
+"""The clean words themselves: sillyword.py's engine with its lists (silly, plain, and plain for G)."""
 import re
 import unittest
 
 import lexicon
 import plainword
 import sillyword
+import slotfit
 
-LISTS = (("G", sillyword.SILLY), ("PG", plainword.TABLE))
+LISTS = (("silly", sillyword.SILLY), ("plain", plainword.TABLE), ("plain at G", plainword.MILD))
 
 
 def marked(text):
@@ -171,7 +172,44 @@ class ThePlainList(unittest.TestCase):
     def test_a_slur_is_one_plain_word_on_both_lists(self):
         for _name, table in LISTS:
             self.assertEqual(slot("Who is that [nigger]?", table), "Who is that fella?")
-            self.assertEqual(slot("Don't call me [retard].", table), "Don't call me dummy.")
+            self.assertEqual(slot("Don't call me [retard].", table),
+                             "Don't call me dummy." if table is plainword.TABLE else "Don't call me goof.")
+
+
+class ThePlainWordsOfG(unittest.TestCase):
+    """The switch "Silly words" off at G. G mutes "jerk", "darn" and "butt" too: they stand for nothing there."""
+
+    def test_no_list_for_g_says_a_word_g_takes_out(self):
+        everyday = slotfit._forms()
+        lx = lexicon.Lexicon()
+        frames = ("%s", "%s!", "You %s.", "You %s him.", "%s you", "He is a %s.", "He is an %s.", "I'm %s.", "a piece of %s", "What the %s is it?",
+                  "the %s car", "my %s", "Oh, %s", "holy %s", "poor %s", "go %s yourself", "by %s", "It was a %s of a night.",
+                  "He's a little %s of a man.", "I want to %s his wife.", "Not worth a %s.", "It scared the %s out of me.", "I'll be %s.", "%s, no.")
+        for name, table, joke in (("silly", sillyword.SILLY, {"golly", "crikey"}), ("plain at G", plainword.MILD, set())):
+            for form in sorted(set(lx.index) | set(table.words) | set(sillyword.PLAIN)) + [p for _r, p, _c in table.phrases]:
+                for frame in frames:
+                    got = sillyword.slots(marked(frame % ("[%s]" % form)), None, table)
+                    for new in sillyword._PIECE.findall(got):
+                        for w in re.findall(r"[a-z'-]+", new.lower()):
+                            if w in ("lord", "sleep") or w in joke:      # prayed to: the same word at every level
+                                continue
+                            self.assertFalse(w in everyday or lx.match_any(w), (name, form, frame, got))
+
+    def test_the_plain_words_of_g_fit_where_they_stand(self):
+        for said, want in (
+                ("What the [hell] is that?", "What the blazes is that?"), ("What the [fuck's] going on?", "What the blazes is going on?"),
+                ("Get the [hell] out of here.", "Get the blazes out of here."), ("Get her the [hell] out of here.", "Get her the blazes out of here."),
+                ("You scared the [hell] out of me.", "You scared the daylights out of me."), ("One [hell] of a night.", "One whale of a night."),
+                ("It was [hell].", "It was trouble."), ("[Hell], I don't know.", "Goodness, I don't know."), ("To [hell] with it.", "To blazes with it."),
+                ("[Damn] it!", "Doggone it!"), ("[Dammit]!", "Doggone it!"), ("I don't give a [damn].", "I don't give a hoot."),
+                ("That's a [damn] shame.", "That's a doggone shame."), ("I'll be [damned].", "I'll be doggoned."),
+                ("that [goddamn] [fucking] car", "that doggone rotten car"), ("I'm [fucking] going.", "I'm doggone going."),
+                ("Oh, my [God]!", "Oh, my goodness!"), ("[Jesus] [Christ]!", "Good grief!"), ("Good [God].", "Good grief."),
+                ("Kick his [ass].", "Kick his behind."), ("You're an [ass].", "You're an oaf."), ("He's a [dick].", "He's a clown."),
+                ("You [bastard]!", "You scoundrel!"), ("Poor [bastard].", "Poor guy."), ("He's really [pissed].", "He's really angry."),
+                ("a [pissed] cop", "a cross cop"), ("I have to [piss].", "I have to tinkle."), ("this little [shit] of a car", "this little wreck of a car"),
+                ("Go [fuck] yourself.", "Go chase yourself."), ("I want to [screw] his wife.", "I want to kiss his wife.")):
+            self.assertEqual(slot(said, plainword.MILD), want)
 
 
 class BesideTheWord(unittest.TestCase):
@@ -184,7 +222,7 @@ class BesideTheWord(unittest.TestCase):
         for line in ("What's a %s doing in a bakery?", "The %s sitting here", "a %s named Otto", "Did the %s pay?", "Is that %s leaving?",
                      "I met a %s yesterday", "the %s next door"):
             for word in ("jew", "spic", "gook", "queer"):
-                for table in (sillyword.SILLY, plainword.TABLE):
+                for _name, table in LISTS:
                     got = sillyword.put(line % (sillyword.OPEN + word + sillyword.CLOSE), None, table)
                     self.assertIn("fella", got)
         for line in ("that %s lawyer", "the %s guy", "a %s king"):
@@ -192,7 +230,7 @@ class BesideTheWord(unittest.TestCase):
             self.assertEqual(got, (line % "").replace("  ", " "))
 
     def test_every_clean_word_fits_the_article_the_film_says(self):
-        for table in (sillyword.SILLY, plainword.TABLE):
+        for _name, table in LISTS:
             for word in sorted((set(table.words) | set(sillyword.PLAIN)) - self.NEVER):
                 article = "an" if word[0] in "aeio" else "a"
                 for line in ("He is %s %s.", "What's %s %s doing here?", "He is %s %s lawyer."):
