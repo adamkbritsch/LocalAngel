@@ -120,12 +120,12 @@ def _publish(part, path):
 def fetch(name, models_dir=MODELS_DIR, on_progress=None, timeout=3600):
     """Download `name` if it is not already verified. Returns (ok, reason).
 
-    Tries each source in order and verifies after each attempt, so a mirror that serves the wrong
-    bytes is rejected rather than cached."""
+    Tries each source in order and verifies each answer before it is put in place, so a mirror that
+    serves the wrong bytes is rejected rather than cached."""
     entry = REGISTRY.get(name)
     if not entry:
         return False, "unknown model %r" % name
-    filename, want_size, _sha, sources = entry
+    filename, want_size, want_sha, sources = entry
     os.makedirs(models_dir, exist_ok=True)
     path = os.path.join(models_dir, filename)
 
@@ -161,18 +161,27 @@ def fetch(name, models_dir=MODELS_DIR, on_progress=None, timeout=3600):
                                     "wrong body)" % (got, want_size))
                     os.remove(part)
                     continue
+                if sha256_file(part) != want_sha:
+                    # Asked before it is put in place: the quick look (deep=False) goes by the size.
+                    problems.append("url: the right size and the wrong sha256")
+                    os.remove(part)
+                    continue
                 _publish(part, path)
             ok, why = verify(name, models_dir)
             if ok:
                 return True, why
             problems.append("%s: %s" % (src[0], why))
+            if os.path.exists(path):
+                os.remove(path)
         except (subprocess.SubprocessError, OSError) as e:
             problems.append("%s: %s" % (src[0], e))
-    if os.path.exists(part):
-        try:
+    # What broke off stays, and the next try goes on from there (`-C -`). A part as long as the file or
+    # longer cannot be gone on from.
+    try:
+        if os.path.getsize(part) >= want_size:
             os.remove(part)
-        except OSError:
-            pass
+    except OSError:
+        pass
     return False, "all sources failed — " + "; ".join(problems)
 
 

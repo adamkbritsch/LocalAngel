@@ -37,6 +37,13 @@ _VOICES = re.compile(r"^VOICES (.+)$")
 _ERR = re.compile(r"^ERR (.+)$")
 
 
+# A worker that has used no processor for this long, while no AI session holds it, has hung and is ended.
+# The `timeout`s below are only for one that has said its last and does not go: each is read line by line
+# until then, and one that hung held the film for good (bug read 2026-12-29).
+STILL_SECONDS = 300.0
+STILL = "the worker stopped working and was ended"
+
+
 def build_detect_command(frames_dir, out_json, stride, size=None, cpu=False,
                          python=WORKER_PY, script=RUN_DETECT, detail_dir=None,
                          person_limit=None, windows=None):
@@ -131,11 +138,12 @@ def run_detect(frames_dir, out_json, stride, size=None, cpu=False, on_progress=N
                               detail_dir=detail_dir, person_limit=person_limit,
                               windows=windows)
     try:
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             errors="replace", bufsize=1)
     except OSError as e:
         return False, "worker failed to start: %s" % e
-    stop = procs.watchdog(p, abort, again=True)
-    err = None
+    stop = procs.watchdog(p, abort, stuck=STILL_SECONDS, again=True)
+    err, tail = None, []
     try:
         for line in p.stdout:
             kind, value = parse_marker(line)
@@ -143,18 +151,21 @@ def run_detect(frames_dir, out_json, stride, size=None, cpu=False, on_progress=N
                 on_progress(value[0], value[1])
             elif kind == "error":
                 err = value
+            elif kind is None and line.strip():
+                tail = tail[-3:] + [line.rstrip()]
         p.wait(timeout=timeout)
     finally:
         stop()
     if cancel.stopped(abort):
         return False, cancel.REASON
+    if procs.was_stuck(p):
+        return False, STILL
     if p.returncode != 0 and procs.gave_way(p):
         return False, procs.GAVE_WAY
     if err:
         return False, err
     if p.returncode != 0:
-        tail = "\n".join((p.stderr.read() or "").splitlines()[-4:])
-        return False, "worker exited %d: %s" % (p.returncode, tail)
+        return False, "worker exited %d: %s" % (p.returncode, "\n".join(tail))
     return True, "detections written"
 
 
@@ -174,10 +185,10 @@ def run_embed(frames_dir, out_npz, revision=2, on_progress=None, timeout=None, a
     cmd = build_embed_command(frames_dir, out_npz, revision)
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                             bufsize=1)
+                             errors="replace", bufsize=1)
     except OSError as e:
         return False, "could not start the embedding worker: %s" % e
-    stop = procs.watchdog(p, abort, again=True)
+    stop = procs.watchdog(p, abort, stuck=STILL_SECONDS, again=True)
     last_err, produced = None, None
     try:
         for line in p.stdout:
@@ -193,6 +204,8 @@ def run_embed(frames_dir, out_npz, revision=2, on_progress=None, timeout=None, a
         stop()
     if cancel.stopped(abort):
         return False, cancel.REASON
+    if procs.was_stuck(p):
+        return False, STILL
     if p.returncode != 0 and procs.gave_way(p):
         return False, procs.GAVE_WAY
     if p.returncode != 0 or not produced:
@@ -218,10 +231,10 @@ def run_audio(wav, model, out_npz, window=2.0, hop=1.0, on_progress=None, timeou
     try:
         p = subprocess.Popen(build_audio_command(wav, model, out_npz, window, hop),
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                             bufsize=1)
+                             errors="replace", bufsize=1)
     except OSError as e:
         return False, "could not start the audio worker: %s" % e
-    stop = procs.watchdog(p, abort, again=True)
+    stop = procs.watchdog(p, abort, stuck=STILL_SECONDS, again=True)
     last_err, produced = None, None
     try:
         for line in p.stdout:
@@ -237,6 +250,8 @@ def run_audio(wav, model, out_npz, window=2.0, hop=1.0, on_progress=None, timeou
         stop()
     if cancel.stopped(abort):
         return False, cancel.REASON
+    if procs.was_stuck(p):
+        return False, STILL
     if p.returncode != 0 and procs.gave_way(p):
         return False, procs.GAVE_WAY
     if p.returncode != 0 or not produced:
@@ -264,10 +279,10 @@ def run_faces(frames_dir, cast_json, model, out_json, only=None, on_progress=Non
     try:
         p = subprocess.Popen(build_faces_command(frames_dir, cast_json, model, out_json, only),
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                             bufsize=1)
+                             errors="replace", bufsize=1)
     except OSError as e:
         return False, "could not start the face worker: %s" % e
-    stop = procs.watchdog(p, abort, again=True)
+    stop = procs.watchdog(p, abort, stuck=STILL_SECONDS, again=True)
     last_err, produced = None, None
     try:
         for line in p.stdout:
@@ -283,6 +298,8 @@ def run_faces(frames_dir, cast_json, model, out_json, only=None, on_progress=Non
         stop()
     if cancel.stopped(abort):
         return False, cancel.REASON
+    if procs.was_stuck(p):
+        return False, STILL
     if p.returncode != 0 and procs.gave_way(p):
         return False, procs.GAVE_WAY
     if p.returncode != 0 or not produced:
@@ -309,10 +326,10 @@ def run_ocr(manifests, out_json, custom_words=None, on_progress=None, timeout=No
     cmd = build_ocr_command(manifests, out_json, custom_words)
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                             bufsize=1)
+                             errors="replace", bufsize=1)
     except OSError as e:
         return False, "could not start the OCR worker: %s" % e
-    stop = procs.watchdog(p, abort, again=True)
+    stop = procs.watchdog(p, abort, stuck=STILL_SECONDS, again=True)
     last_err, produced = None, None
     try:
         for line in p.stdout:
@@ -328,6 +345,8 @@ def run_ocr(manifests, out_json, custom_words=None, on_progress=None, timeout=No
         stop()
     if cancel.stopped(abort):
         return False, cancel.REASON
+    if procs.was_stuck(p):
+        return False, STILL
     if p.returncode != 0 and procs.gave_way(p):
         return False, procs.GAVE_WAY
     if p.returncode != 0 or not produced:
@@ -362,15 +381,14 @@ def build_caption_command(spec_json, out_json, python=WORKER_PY, script=RUN_CAPT
 
 @_asked_again
 def run_caption(spec_json, out_json, timeout=120, abort=None):
-    """(ok, path or reason). Same seam as run_ocr. Seconds of work, so the timeout is short: a
-    hung text renderer must not hold a film at the door of its render."""
+    """(ok, path or reason). Same seam as run_ocr. Seconds of work."""
     cmd = build_caption_command(spec_json, out_json)
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                             bufsize=1)
+                             errors="replace", bufsize=1)
     except OSError as e:
         return False, "could not start the caption worker: %s" % e
-    stop = procs.watchdog(p, abort, again=True)
+    stop = procs.watchdog(p, abort, stuck=STILL_SECONDS, again=True)
     last_err, produced, tail = None, None, ""
     try:
         for line in p.stdout:
@@ -390,6 +408,8 @@ def run_caption(spec_json, out_json, timeout=120, abort=None):
         stop()
     if cancel.stopped(abort):
         return False, cancel.REASON
+    if procs.was_stuck(p):
+        return False, STILL
     if p.returncode != 0 and procs.gave_way(p):
         return False, procs.GAVE_WAY
     if p.returncode != 0 or not produced:
@@ -404,7 +424,7 @@ def build_describe_command(spec_json, out_json, python=WORKER_PY, script=RUN_DES
 
 
 # Loading the model is half a minute on a cold disk and each span about a second on a graphics
-# chip; a film is a few hundred spans. Past this the worker is stuck, not slow.
+# chip; a film is a few hundred spans.
 DESCRIBE_TIMEOUT = 3600
 
 
@@ -415,10 +435,10 @@ def run_describe(spec_json, out_json, on_progress=None, timeout=DESCRIBE_TIMEOUT
     cmd = build_describe_command(spec_json, out_json)
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                             bufsize=1)
+                             errors="replace", bufsize=1)
     except OSError as e:
         return False, "could not start the describing worker: %s" % e
-    stop = procs.watchdog(p, abort, card=True)
+    stop = procs.watchdog(p, abort, stuck=STILL_SECONDS, card=True)
     last_err, produced, tail = None, None, ""
     try:
         for line in p.stdout:
@@ -440,6 +460,8 @@ def run_describe(spec_json, out_json, on_progress=None, timeout=DESCRIBE_TIMEOUT
         stop()
     if cancel.stopped(abort):
         return False, cancel.REASON
+    if procs.was_stuck(p):
+        return False, STILL
     if p.returncode != 0 or not produced:
         if procs.gave_way(p):
             return False, procs.GAVE_WAY
@@ -456,7 +478,7 @@ def build_fill_command(spec_json, out_json, python=WORKER_PY, script=RUN_FILL, d
 
 
 # The model loads in seconds and a window of sound is separated in about one on a graphics
-# chip; a film with five hundred muted words is some minutes. Past this it is stuck.
+# chip; a film with five hundred muted words is some minutes.
 FILL_TIMEOUT = 3600
 
 
@@ -466,10 +488,10 @@ def run_fill(spec_json, out_json, on_progress=None, timeout=FILL_TIMEOUT, abort=
     cmd = build_fill_command(spec_json, out_json, device=device)
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                             bufsize=1)
+                             errors="replace", bufsize=1)
     except OSError as e:
         return False, "could not start the fill worker: %s" % e
-    stop = procs.watchdog(p, abort, card=device != "cpu", again=True)
+    stop = procs.watchdog(p, abort, stuck=STILL_SECONDS, card=device != "cpu", again=True)
     last_err, produced, tail = None, None, ""
     try:
         for line in p.stdout:
@@ -491,6 +513,8 @@ def run_fill(spec_json, out_json, on_progress=None, timeout=FILL_TIMEOUT, abort=
         stop()
     if cancel.stopped(abort):
         return False, cancel.REASON
+    if procs.was_stuck(p):
+        return False, STILL
     if p.returncode != 0 or not produced:
         if procs.gave_way(p):
             return False, procs.GAVE_WAY
@@ -510,7 +534,7 @@ def build_voice_command(spec_json, out_json, python=WORKER_PY, script=RUN_VOICE)
     return [python, script, "--spec", spec_json, "--out", out_json]
 
 
-# Some seconds a line on a graphics chip, and a film has under a hundred. Past this it is stuck.
+# Some seconds a line on a graphics chip, and a long film has some hundred.
 VOICE_TIMEOUT = 7200
 
 
@@ -520,10 +544,10 @@ def run_voice(spec_json, out_json, on_progress=None, timeout=VOICE_TIMEOUT, abor
     cmd = build_voice_command(spec_json, out_json)
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                             bufsize=1)
+                             errors="replace", bufsize=1)
     except OSError as e:
         return False, "could not start the voice worker: %s" % e
-    stop = procs.watchdog(p, abort, card=True)
+    stop = procs.watchdog(p, abort, stuck=STILL_SECONDS, card=True)
     last_err, produced, tail = None, None, ""
     try:
         for line in p.stdout:
@@ -546,6 +570,8 @@ def run_voice(spec_json, out_json, on_progress=None, timeout=VOICE_TIMEOUT, abor
         p.stdout.close()
     if cancel.stopped(abort):
         return False, cancel.REASON
+    if procs.was_stuck(p):
+        return False, STILL
     if p.returncode != 0 or not produced:
         if procs.gave_way(p):
             return False, procs.GAVE_WAY

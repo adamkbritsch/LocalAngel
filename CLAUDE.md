@@ -319,6 +319,8 @@ Tailscale, written with a phone in mind. There is no Mac app any more.
   running, and only then is the code swapped and the engine restarted. An engine that does
   not come back gets its old code, and its old unit, back. Files are compared by content: a
   change of the same length made in the same second was skipped as "already there".
+  What runs is saved whole before any of it is replaced (a disk that filled up half way had half an engine
+  "put back"), and an engine that is there and does not answer stops a deploy: it may be making a film.
   A long job started over ssh needs `systemd-run --user`, or it dies with the connection.
 - **The suites there end when somebody talks to the local AI, and begin again after it** (2026-12-29): they
   hold up to 4.9 GB of its memory, and waiting before they begin did not help a chat opened meanwhile.
@@ -464,7 +466,9 @@ is set aside", 2026-12-29). Every part-sent edition is written down before its f
 **A NAS that does not answer is waited for, with no limit, and the page says so** (`transfer.NasAway`,
 2026-12-29). It counted as the film's own failure, three tries in a minute and a half, so a NAS restarted
 at night switched the pipeline off. Only what the NAS itself answers is a try: no such file, a wrong
-size, wrong bytes, a refused password. A new exchange with it goes through `transfer._short`.
+size, wrong bytes, a refused password. A new exchange with it goes through `transfer._short`. It also answers
+before its disks are up, and then has no film at all: a file is missing only where its volume's own folder
+is there and holds something (`transfer._volume_up`).
 
 Measured on this Mac: ~160-190 MB/s on the 2.5 GbE cable when the NAS is idle. Most of the speed
 gap is NAS contention (Visionary's own transfers), not block size.
@@ -502,7 +506,8 @@ from a copy fetched back from the NAS, not from scratch.
 
 **A download is kept unless there is a reason to let it go** (`runners`, 2026-12-29): a file that was
 refused, a scan nothing follows, a finished render. It was the other way round, each failure saying
-"keep" for itself, and a scan that raised said nothing: up to 46 GB sent for again.
+"keep" for itself, and a scan that raised said nothing: up to 46 GB sent for again. A scan's folder goes by
+the film's name, so one that was another file's of that name is emptied first (`resume.of_another_file`).
 
 **A disk that fills up is named, whatever the tool said** (`diskroom.full`, 2026-12-29). MEASURED on a disk too
 small: every step fails cleanly and the next run carries on from it, but x265 writes half a file,
@@ -549,6 +554,9 @@ User, 2026-12-28: "it should continue where it left off when re-activated, not a
 - **x265 can sleep for good**: it missed the end of its input, or printed why it will not open and
   stayed. An encoder that uses no processor for three minutes, while no AI session holds it, is ended
   and its piece made again, three times at most; what it printed itself is the reason given.
+- **So can a worker** (`worker.STILL_SECONDS`, 2026-12-29): one that uses no processor for five minutes, while
+  no AI session holds it, is ended, and its step says so. Its time limit alone never fired: nobody looks at
+  the clock while a pipe is silent.
 
 **Nothing about one machine is a setting (user, 2026-12-27: "the backend of expurgate isn't
 even this mac").** The engine is as often the Ally as this Mac. Visionary's "Required adapter"
@@ -646,7 +654,8 @@ edition each counted from another moment.
   `probe.lead_of` knows how many; they are in no count, and their metadata and packets are left out.
 - **A film may misname its rate** (8 of the 790: 500/21, 42 whole milliseconds a frame, for one that runs
   at 24000/1001). `probe.true_rate` reads every packet's time and answers with the true rate only
-  when every single frame sits where that rate puts it; else the film is declined. Everything after
+  when every single frame sits where that rate puts it; else the film is declined. So is one with pictures
+  missing (`probe.uneven`), here and not after its whole decode. Everything after
   the scan reads the rate from the map (`media.rate`), and the encoder is told it in the pipe's own
   header (`framepipe.switch(rate=)`): the decoder passes on what the container says.
 - **To try a kind of film, make a small one and put it through `pass2.run`** with a real encoder and

@@ -141,13 +141,15 @@ class NasBusy(ftplib.error_temp):
 
 
 AWAY = "the NAS does not answer; waiting for it"
+DISKS = "the NAS answers and its disks are not up yet; waiting for them"
 
 
 class NasAway(ftplib.error_temp):
-    """Nobody answered at any of the NAS's addresses: switched off, starting again, or no way there."""
+    """Nobody answered at any of the NAS's addresses: switched off, starting again, or no way there. Or it
+    answers and has no disks yet (`_volume_up`)."""
 
-    def __init__(self, why=""):
-        super().__init__(AWAY)
+    def __init__(self, why="", said=AWAY):
+        super().__init__(said)
         self.why = why
 
 
@@ -539,6 +541,24 @@ def _size_strict(ftp, path):
         return ftp.size(path)
     except ftplib.error_perm:
         return None
+
+
+def _volume_up(ftp, path):
+    """NasAway when the volume `path` is on is not there. A NAS that has started again lets people in before its
+    disks are up, and then says "no such file" of every film, which counted as the film's own failure
+    (2026-12-29). Asked only where something was missing: the first two folders of the path (a volume's
+    Movies) are there and hold something on a NAS that is up."""
+    top = "/" + "/".join(path.strip("/").split("/")[:-1][:2])
+    if not ftp_listdir(ftp, top):
+        raise NasAway("%s is missing or empty" % top, DISKS)
+
+
+def _film_size(ftp, path):
+    """_size_strict of a file that is expected to be there."""
+    n = _size_strict(ftp, path)
+    if n is None:
+        _volume_up(ftp, path)
+    return n
 
 
 def ftp_listdir(ftp, path):
@@ -956,7 +976,7 @@ def size(remote_path, abort=None, on_wait=None):
     exchange, waiting for the NAS like every other. For asking how much room a film needs before its
     first byte (diskroom.py): None there means "do not refuse", never zero."""
     try:
-        return _short(lambda ftp: _size_strict(ftp, remote_path), abort, on_wait=on_wait)
+        return _short(lambda ftp: _film_size(ftp, remote_path), abort, on_wait=on_wait)
     except Exception:  # noqa: BLE001 — every failure is the same answer here: unknown
         return None
 
@@ -975,13 +995,21 @@ def _retrying(fn, abort=None, waits=(5, 20)):
 
 
 def _short(fn, abort=None, retry=True, on_wait=None):
-    """One short exchange on its own connection, closed after."""
+    """One short exchange on its own connection, closed after. A NAS whose disks are not up is waited for like
+    one that does not answer."""
     def once():
-        ftp = _connect_waiting(60, abort, on_wait)
-        try:
-            return fn(ftp)
-        finally:
-            _close(ftp)
+        told = False
+        while True:
+            ftp = _connect_waiting(60, abort, on_wait)
+            try:
+                return fn(ftp)
+            except NasAway as e:
+                if on_wait and not told:
+                    on_wait(str(e))
+                    told = True
+            finally:
+                _close(ftp)
+            _pause(abort, NOLINK_POLL_SECS)
     return _retrying(once, abort) if retry else once()
 
 
@@ -1103,7 +1131,7 @@ def download(remote_path, local_dir, timeout=None, on_progress=None, abort=None,
     download, the scan folder and everything else found by that name still belong to it."""
     os.makedirs(local_dir, exist_ok=True)
     local = os.path.join(local_dir, local_name or os.path.basename(remote_path))
-    size_of = lambda: _short(lambda ftp: _size_strict(ftp, remote_path), abort, on_wait=on_wait)
+    size_of = lambda: _short(lambda ftp: _film_size(ftp, remote_path), abort, on_wait=on_wait)
     try:
         total = size_of()
     except Stopped:
@@ -1149,7 +1177,11 @@ def download(remote_path, local_dir, timeout=None, on_progress=None, abort=None,
         try:
             relink = _relinker(ftp)
             ftp.voidcmd("TYPE I")
-            conn = ftp.transfercmd("RETR " + remote_path, rest=start or None)
+            try:
+                conn = ftp.transfercmd("RETR " + remote_path, rest=start or None)
+            except ftplib.error_perm:
+                _volume_up(ftp, remote_path)
+                raise
             # A SHORT SOCKET TIMEOUT, so a stalled read hands control back every poll and a stop is
             # heard within LIMIT_POLL_SECONDS rather than after TRANSFER_TIMEOUT. A recv that times
             # out has consumed nothing, so nothing is lost; TRANSFER_TIMEOUT of silence still fails.
@@ -1370,7 +1402,11 @@ def upload(local_file, remote_dir, timeout=None, on_progress=None, make_dirs=Fal
             except ftplib.error_perm:
                 pass
             ftp.voidcmd("TYPE I")
-            conn = ftp.transfercmd("STOR " + stage, rest=start or None)
+            try:
+                conn = ftp.transfercmd("STOR " + stage, rest=start or None)
+            except ftplib.error_perm:
+                _volume_up(ftp, final)
+                raise
             sent = [start]
             tick = (lambda: on_progress(sent[0], lsz)) if on_progress else None
 

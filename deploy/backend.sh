@@ -40,18 +40,29 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 HOST="${EXPURGATE_BACKEND:?set EXPURGATE_BACKEND=user@host (the machine the engine runs on), here or in .env}"
 SSH=(ssh -o ConnectTimeout=15 "$HOST")
 
-# What the engine there says it is doing, asked on its own loopback (trusted, no token needed).
+# What the engine there says it is doing, asked on its own loopback (trusted, no token needed): running,
+# idle, down (nothing listens there) or silent (something does and gives no answer, or the machine itself
+# gives none). Silent may be a film the engine is too busy with to answer, so it stops a deploy.
 backend_state() {
-  "${SSH[@]}" 'python3 - 2>/dev/null' <<'PY' || echo "down"
+  "${SSH[@]}" 'python3 - 2>/dev/null' <<'PY' || echo "silent"
 import json, urllib.request
 try:
     s = json.load(urllib.request.urlopen("http://127.0.0.1:8766/api/state", timeout=10))
-except Exception:
-    print("down")
+except Exception as e:
+    print("down" if isinstance(getattr(e, "reason", e), ConnectionRefusedError) else "silent")
 else:
     a = s.get("automation") or {}
     print("running" if a.get("running") else "idle")
 PY
+}
+
+# Nothing is changed there while a film may be running. $1: what was left as it was.
+refuse_a_busy_one() {
+  case "$STATE" in
+    running) echo "refusing: a film is running on $HOST. $1 Deploy when it has finished."; exit 1;;
+    silent) echo "refusing: the engine on $HOST does not answer, so it may be making a film. $1"
+            echo "If it hangs, stop it there (systemctl --user stop expurgate.service) and deploy again."; exit 1;;
+  esac
 }
 
 if [ -z "${EXPURGATE_COPY_OF:-}" ]; then
@@ -109,10 +120,7 @@ bash "$ROOT/deploy/suites.sh" || { echo "a suite fails here: not deploying"; exi
 # ssh and rsync from here on, as the person who owns the keys.
 export HOME="$EXPURGATE_REAL_HOME"
 STATE="$(backend_state)"
-if [ "$STATE" = "running" ]; then
-  echo "refusing: a film is running on $HOST. Deploy when it has finished."
-  exit 1
-fi
+refuse_a_busy_one "Nothing was sent."
 if [ "$MODE" = "--check" ]; then
   echo "checked: $COMMIT passes here and $HOST is $STATE. Nothing was sent."
   exit 0
@@ -180,10 +188,7 @@ elif [ "$code" != 0 ]; then
 fi
 
 STATE="$(backend_state)"
-if [ "$STATE" = "running" ]; then
-  echo "refusing: a film was started on $HOST while its suites ran. What it runs was not touched."
-  exit 1
-fi
+refuse_a_busy_one "What it runs was not touched."
 
 # Exactly: with --delete, so a file that is gone from the code goes there too.
 PUT_IN='put_in() {
@@ -196,14 +201,23 @@ PUT_IN='put_in() {
 UNIT=.config/systemd/user/expurgate.service
 rsync -ac "$ROOT/deploy/expurgate.service" "$HOST:$NEXT/expurgate.service"
 
+# Saved WHOLE before anything is replaced, as a step of its own (2026-12-29): the disk there full half
+# way through the copy ended in "putting back" the half there was, over the engine that ran.
 echo "== saving what it runs now, putting $COMMIT in its place, restarting the engine"
+if ! "${SSH[@]}" "set -e; was=discretion-backups/was-$STAMP
+  mkdir -p \$was/worker
+  cp -Rp discretion/engine discretion/docs discretion/config.example.json \$was/
+  cp -Rp discretion/worker/lib \$was/worker/
+  [ ! -f discretion/worker/requirements.txt ] || cp -p discretion/worker/requirements.txt \$was/worker/
+  [ ! -f discretion/DEPLOYED ] || cp -p discretion/DEPLOYED \$was/DEPLOYED
+  tar czf discretion-backups/deploy-$STAMP.tgz -C \$was engine worker/lib docs config.example.json"
+then
+  "${SSH[@]}" "rm -rf discretion-backups/was-$STAMP discretion-backups/deploy-$STAMP.tgz" || true
+  echo "what $HOST runs could not be saved (is its disk full?). It was not touched: nothing was deployed."
+  exit 1
+fi
 if ! "${SSH[@]}" "set -e; $PUT_IN
-  mkdir -p discretion-backups/was-$STAMP/worker .config/systemd/user
-  cp -Rp discretion/engine discretion/docs discretion/config.example.json discretion-backups/was-$STAMP/
-  cp -Rp discretion/worker/lib discretion-backups/was-$STAMP/worker/
-  cp -p discretion/worker/requirements.txt discretion-backups/was-$STAMP/worker/ 2>/dev/null || true
-  cp -p discretion/DEPLOYED discretion-backups/was-$STAMP/DEPLOYED 2>/dev/null || true
-  tar czf discretion-backups/deploy-$STAMP.tgz -C discretion-backups/was-$STAMP engine worker/lib docs config.example.json
+  mkdir -p .config/systemd/user
   if ! cmp -s $NEXT/expurgate.service $UNIT; then
     echo '== the service file differs: replacing it'
     [ ! -f $UNIT ] || cp -p $UNIT discretion-backups/was-$STAMP/expurgate.service
@@ -219,21 +233,25 @@ then STATE=down
 else
   for _ in $(seq 1 "${EXPURGATE_DEPLOY_WAIT:-30}"); do
     STATE="$(backend_state)"
-    [ "$STATE" != "down" ] && break
+    case "$STATE" in idle|running) break;; esac
     sleep 1
   done
 fi
-if [ "$STATE" = "down" ]; then
+if [ "$STATE" = "down" ] || [ "$STATE" = "silent" ]; then
   echo "the engine did not come back on $HOST with $COMMIT. Its last words:"
   "${SSH[@]}" "journalctl --user -u expurgate.service -n 15 --no-pager 2>/dev/null" || true
   echo "== putting back what it ran before"
-  "${SSH[@]}" "set -e; $PUT_IN
+  if ! "${SSH[@]}" "set -e; $PUT_IN
     was=discretion-backups/was-$STAMP
     put_in \$was
     [ ! -f \$was/DEPLOYED ] || cp -p \$was/DEPLOYED discretion/DEPLOYED
     if [ -f \$was/expurgate.service ]; then cp -p \$was/expurgate.service $UNIT; systemctl --user daemon-reload; fi
     rm -rf \$was
     systemctl --user restart expurgate.service"
+  then
+    echo "THE OLD CODE COULD NOT BE PUT BACK on $HOST. It is there, whole: discretion-backups/was-$STAMP"
+    exit 1
+  fi
   echo "the backend is on its old code, restarted."
   exit 1
 fi

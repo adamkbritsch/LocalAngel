@@ -73,8 +73,8 @@ def ass_timestamp(frame, rate):
     """PURE. ASS `H:MM:SS.cc` for the instant that lands inside `frame`.
 
     MIDPOINT, not floor: any time in (pts(frame-1), pts(frame)] selects this frame, and the midpoint
-    is the only choice that stays inside that interval after rounding to the 10 ms quantum. Floor
-    rounding drifts onto the previous frame roughly every 240 frames at 23.976."""
+    is the only choice that stays inside that interval whichever way it is rounded to the 10 ms quantum
+    (the count is at the top of this file)."""
     r = timing.parse_rate(rate)
     if r is None:
         return "0:00:00.00"

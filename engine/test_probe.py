@@ -1,5 +1,7 @@
 """Tests for probe.py. Pure parsers and argv builders only — no subprocess, no network."""
+import tempfile
 import unittest
+from unittest import mock
 
 import probe
 import versions
@@ -248,6 +250,17 @@ class LeadTests(unittest.TestCase):
     def test_nothing_is_taken_off_a_film_nobody_could_decode(self):
         self.assertEqual(probe.leading([0.083, 0.042, 0.0], None), 0)
         self.assertEqual(probe.lead_of("/not/there.mkv"), 0)
+
+    def test_an_ffprobe_that_gave_nothing_is_asked_again(self):
+        """It was kept as "none" for as long as the engine ran, and the film refused for a wrong count at
+        every Start (2026-12-29)."""
+        with tempfile.NamedTemporaryFile(suffix=".mkv") as f, \
+                mock.patch.object(probe.subprocess, "run") as run:
+            run.return_value = mock.Mock(stdout="", stderr="", returncode=-9)
+            self.assertEqual(probe.lead_of(f.name), 0)
+            run.side_effect = [mock.Mock(stdout="0.083\n0.042\n0.0\n0.292\n"),
+                               mock.Mock(stderr="n:0 pts:83 pts_time:0.083 ")]
+            self.assertEqual(probe.lead_of(f.name), 2)
 
 
 class RequireLocalTests(unittest.TestCase):

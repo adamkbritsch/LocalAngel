@@ -70,16 +70,9 @@ def load_manifest(model_dir=MODEL_DIR):
 
 
 def missing(manifest, model_dir=MODEL_DIR):
-    """PURE but for a stat. The manifest's files that are not there at their size."""
-    out = []
-    for f in manifest.get("files") or []:
-        p = os.path.join(model_dir, f["name"])
-        try:
-            if os.path.getsize(p) != int(f["bytes"]):
-                out.append(f["name"])
-        except OSError:
-            out.append(f["name"])
-    return out
+    """The manifest's files that have to be fetched. By their bytes: one of the right size with the wrong
+    ones was named at every run and never mended (2026-12-29)."""
+    return [name for name, _why in verify(manifest, model_dir)]
 
 
 def verify(manifest, model_dir=MODEL_DIR, on_progress=None):

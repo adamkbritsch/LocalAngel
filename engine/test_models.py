@@ -4,6 +4,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 import models
 
@@ -76,6 +77,54 @@ class TestVerify(unittest.TestCase):
 
     def test_unknown_model(self):
         self.assertFalse(models.verify("nope", self.d)[0])
+
+
+class TestFetch(unittest.TestCase):
+    """curl itself, from a file on this machine."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.data = bytes(range(256)) * 40
+        self.models = os.path.join(self.d, "models")
+        os.makedirs(self.models)
+
+    def _fetch(self, *served):
+        sources = []
+        for k, data in enumerate(served):
+            path = os.path.join(self.d, "source%d" % k)
+            if data is not None:
+                with open(path, "wb") as f:
+                    f.write(data)
+            sources.append(("url", "file://" + path))
+        entry = {"m": ("m.bin", len(self.data), hashlib.sha256(self.data).hexdigest(), sources)}
+        with mock.patch.object(models, "REGISTRY", entry):
+            return models.fetch("m", self.models), models.verify("m", self.models, deep=False)
+
+    def test_the_right_size_and_the_wrong_bytes_are_never_put_in_place(self):
+        """The quick look every render takes goes by the size: it took that file for the model
+        (bug read 2026-12-29)."""
+        (ok, why), quick = self._fetch(b"x" * len(self.data))
+        self.assertFalse(ok)
+        self.assertIn("sha256", why)
+        self.assertEqual(quick, (False, "not downloaded"))
+        self.assertEqual(os.listdir(self.models), [])
+        self.assertTrue(self._fetch(b"x" * len(self.data), self.data)[0][0], "the next source is asked")
+
+    def test_a_download_that_broke_off_goes_on_from_there(self):
+        """It said so, and threw the part away whenever no source got to the end."""
+        part = os.path.join(self.models, "m.bin.part")
+        with open(part, "wb") as f:
+            f.write(self.data[:4000])
+        self.assertFalse(self._fetch(None)[0][0])
+        self.assertEqual(os.path.getsize(part), 4000)
+        self.assertTrue(self._fetch(self.data)[0][0])
+
+    def test_a_part_that_cannot_be_gone_on_from_is_let_go(self):
+        with open(os.path.join(self.models, "m.bin.part"), "wb") as f:
+            f.write(self.data + b"more")
+        self._fetch(None)
+        self.assertEqual(os.listdir(self.models), [])
 
 
 class TestRealModelsOnDisk(unittest.TestCase):

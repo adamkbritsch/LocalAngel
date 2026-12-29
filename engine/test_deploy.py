@@ -12,6 +12,7 @@ The backend has no deploy/ folder, so there this file has nothing to test.
 
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -38,7 +39,13 @@ cd "$FAKE/backend" && HOME="$FAKE/backend" exec bash -c "$*"
 RSYNC = r'''#!/bin/bash
 a=(); for x in "$@"; do case "$x" in boss@backend:*) x="$FAKE/backend/${x#*:}";; esac; a+=("$x"); done
 [ -f "$FAKE/no-room" ] && case "$*" in *discretion-next*) echo "no space left" >&2; exit 11;; esac
+[ -f "$FAKE/no-way-back" ] && case "$*" in *discretion-backups/was-*) echo "no space left" >&2; exit 11;; esac
 exec /usr/bin/rsync "${a[@]}"
+'''
+CP = r'''#!/bin/bash
+if [ -f "$FAKE/no-room-for-the-old" ]; then case "$*" in *discretion-backups/was-*)
+  for to; do :; done; /bin/mkdir -p "$to/engine"; echo "half" > "$to/engine/half.py"; echo "no space left" >&2; exit 1;; esac; fi
+exec /bin/cp "$@"
 '''
 SYSTEMCTL = '#!/bin/bash\necho "$*" >> "$FAKE/systemctl.log"\n'
 
@@ -72,7 +79,7 @@ class DeployTests(unittest.TestCase):
     def setUp(self):
         self.fake = tempfile.mkdtemp(prefix="expurgate-deploy-test-")
         self.addCleanup(shutil.rmtree, self.fake, ignore_errors=True)
-        for name, text in (("ssh", SSH), ("rsync", RSYNC), ("systemctl", SYSTEMCTL)):
+        for name, text in (("ssh", SSH), ("rsync", RSYNC), ("systemctl", SYSTEMCTL), ("cp", CP)):
             write(os.path.join(self.fake, "bin", name), text, 0o755)
         self.states("idle")
         self.session, self.wait = os.path.join(self.fake, "no-session"), "1"
@@ -402,6 +409,48 @@ class DeployTests(unittest.TestCase):
         self.assertNotEqual(self.deploy(), 0)
         self.unchanged()
         self.assertEqual(self.restarts(), 2)
+
+    def test_what_runs_there_is_saved_whole_before_any_of_it_is_replaced(self):
+        """The disk there filled up while the old code was being saved: the half that was saved was "put
+        back", and what it lacked was deleted from the engine that was running (bug read 2026-12-29)."""
+        write(os.path.join(self.fake, "no-room-for-the-old"), "")
+        self.assertNotEqual(self.deploy(), 0)
+        self.unchanged()
+        self.assertFalse(os.path.exists(os.path.join(self.live, "engine", "half.py")))
+        self.assertEqual(self.restarts(), 0, "nothing was changed, so there is nothing to restart")
+        self.assertIn("could not be saved", self.said)
+        self.assertEqual(os.listdir(os.path.join(self.fake, "backend", "discretion-backups")), [])
+
+    def test_old_code_that_cannot_be_put_back_is_said(self):
+        """It ended there without a word, on code that had not started."""
+        write(os.path.join(self.fake, "no-way-back"), "")
+        self.states("idle", "idle", "down")
+        self.assertNotEqual(self.deploy(), 0)
+        self.assertIn("COULD NOT BE PUT BACK", self.said)
+        kept = os.listdir(os.path.join(self.fake, "backend", "discretion-backups"))
+        self.assertTrue([k for k in kept if k.startswith("was-") and k in self.said], (kept, self.said))
+
+    def test_an_engine_that_does_not_answer_may_be_making_a_film(self):
+        """Ten seconds without an answer counted as "no engine there", and the restart that followed would
+        have ended the film it was too busy with to answer."""
+        for states in (["silent"], ["idle", "silent"]):
+            self.states(*states)
+            self.assertNotEqual(self.deploy(), 0, states)
+            self.unchanged()
+            self.assertEqual(self.restarts(), 0)
+            self.assertIn("does not answer", self.said)
+
+    def test_no_engine_and_one_that_does_not_answer_are_told_apart(self):
+        ask = read(SCRIPT).split("<<'PY'", 1)[1].split("\n", 1)[1].split("\nPY\n", 1)[0]
+        with socket.socket() as busy, socket.socket() as gone:
+            for s in (busy, gone):
+                s.bind(("127.0.0.1", 0))
+            busy.listen(1)
+            ports = busy.getsockname()[1], gone.getsockname()[1]
+            gone.close()
+            for port, want in zip(ports, ("silent", "down")):
+                code = ask.replace(":8766/", ":%d/" % port).replace("timeout=10", "timeout=1")
+                self.assertEqual(subprocess.check_output([sys.executable, "-c", code]).decode().strip(), want)
 
     def test_check_does_everything_here_and_nothing_there(self):
         self.assertEqual(self.deploy("--check"), 0, self.said)

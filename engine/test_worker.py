@@ -1,5 +1,9 @@
 """Tests for worker.py — the engine side of the process boundary."""
+import sys
+import threading
+import time
 import unittest
+from unittest import mock
 
 import worker
 
@@ -39,6 +43,66 @@ class TestMarkers(unittest.TestCase):
         warning into a fake progress event."""
         for line in ("", "   ", "E5RT encountered an STL exception", "PROGRESS", "random"):
             self.assertEqual(worker.parse_marker(line), (None, None))
+
+
+class HungWorkerTests(unittest.TestCase):
+    """The engine reads a worker line by line, so its time limits were only looked at once the worker had
+    closed its output: one that hung held the film for good (bug read 2026-12-29)."""
+
+    RUNS = {"detect": lambda o, on: worker.run_detect("f", o, 12, on_progress=on),
+            "embed": lambda o, on: worker.run_embed("f", o, on_progress=on),
+            "audio": lambda o, on: worker.run_audio("w", "m", o, on_progress=on),
+            "faces": lambda o, on: worker.run_faces("f", "c", "m", o, on_progress=on),
+            "ocr": lambda o, on: worker.run_ocr(["m"], o, on_progress=on),
+            "caption": lambda o, on: worker.run_caption("s", o),
+            "describe": lambda o, on: worker.run_describe("s", o, on_progress=on),
+            "fill": lambda o, on: worker.run_fill("s", o, on_progress=on),
+            "voice": lambda o, on: worker.run_voice("s", o, on_progress=on)}
+    MARKS = {"detect": "DETECTIONS", "embed": "EMBEDDINGS", "audio": "AUDIO_EVENTS", "faces": "FACES",
+             "ocr": "OCR", "caption": "CAPTIONS", "describe": "DESCRIPTIONS", "fill": "FILLS", "voice": "VOICES"}
+
+    def _run(self, kind, code, seconds):
+        """What run_<kind> answers of a worker that is this code."""
+        got, kids, popen = [], [], worker.subprocess.Popen
+
+        def start(*a, **k):
+            kids.append(popen(*a, **k))
+            return kids[-1]
+        with mock.patch.object(worker, "build_%s_command" % kind,
+                               lambda *a, **k: [sys.executable, "-c", code]), \
+                mock.patch.object(worker.subprocess, "Popen", start):
+            t = threading.Thread(target=lambda: got.append(self.RUNS[kind]("/o", None)), daemon=True)
+            t.start()
+            t.join(seconds)
+            for p in kids:
+                if p.poll() is None:
+                    p.kill()
+            t.join(5)
+            for p in kids:
+                p.stdout.close()
+        return got[0] if got else (None, "still waiting")
+
+    def test_a_worker_that_stands_still_is_ended(self):
+        with mock.patch.object(worker, "STILL_SECONDS", 1.0, create=True):
+            for kind in sorted(self.RUNS):
+                t0 = time.time()
+                ok, why = self._run(kind, "import time; time.sleep(60)", 15)
+                self.assertLess(time.time() - t0, 12, kind)
+                self.assertFalse(ok)
+                self.assertIn("stopped working", why, kind)
+
+    def test_what_a_worker_says_to_nobody_does_not_stop_it(self):
+        """run_detect read one of its two outputs: a full pipe on the other and both wait for ever."""
+        for kind in sorted(self.RUNS):
+            ok, why = self._run(kind, "import sys; sys.stderr.write('chatter\\n' * 40000); "
+                                      "print('%s /o', flush=True)" % self.MARKS[kind], 15)
+            self.assertTrue(ok, (kind, why))
+
+    def test_a_line_that_is_no_text_is_chatter_too(self):
+        for kind in sorted(self.RUNS):
+            ok, why = self._run(kind, "import sys; sys.stdout.buffer.write(b'caf\\xe9\\n'); "
+                                      "print('%s /o', flush=True)" % self.MARKS[kind], 15)
+            self.assertTrue(ok, (kind, why))
 
 
 class OcrSeamTests(unittest.TestCase):

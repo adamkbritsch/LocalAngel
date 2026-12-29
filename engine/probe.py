@@ -601,14 +601,16 @@ def lead_of(path, ffprobe=FFPROBE):
             out = subprocess.run(build_opening_command(ffprobe, path), capture_output=True, text=True,
                                  timeout=60).stdout
             times = parse_times(out)
-            if not times or times[0] is None or all(t is not None and t >= times[0] for t in times):
+            if not times:
+                return None
+            if times[0] is None or all(t is not None and t >= times[0] for t in times):
                 return 0                             # it opens with the picture shown first
             err = subprocess.run(build_first_picture_command(versions.FFMPEG, path), capture_output=True,
                                  text=True, timeout=120).stderr
         except (subprocess.SubprocessError, OSError):
             return None
         first = re.search(r"pts_time:\s*(-?[\d.]+)", err or "")
-        return leading(times, float(first.group(1)) if first else None)
+        return leading(times, float(first.group(1))) if first else None
     return _once(_LEAD, path, ask) or 0
 
 

@@ -118,6 +118,14 @@ class FetchTests(Harness):
             ("org/Test-VL-1B", "abcdef0123456789", "model-00002-of-00002.safetensors")])
         self.assertIn("OK Test-VL-1B at abcdef012345: 4 files", out)
 
+    def test_a_file_of_the_right_size_with_the_wrong_bytes_is_fetched_again(self):
+        """It was named at every run and never mended: what was missing went by the size alone."""
+        self.pin()
+        with open(os.path.join(self.dir, "model-00001-of-00002.safetensors"), "wb") as f:
+            f.write(b"weights-ONE")
+        code, out = self.run_main()
+        self.assertEqual((code, [f[2] for f in self.fetched]), (0, ["model-00001-of-00002.safetensors"]), out)
+
     def test_a_whole_model_fetches_nothing(self):
         self.pin()
         code, _out = self.run_main()

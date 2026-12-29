@@ -366,6 +366,9 @@ class DownloadResumeTests(_Harness):
                     raise ftplib.error_perm("550 no")
                 return len(data)
 
+            def mlsd(self, path):
+                return [("another film", {})]
+
             def transfercmd(self, cmd, rest=None):
                 rests.append(rest)
                 return _Conn(data, rest, drops.pop(0) if drops else None)
@@ -849,6 +852,123 @@ class BreakerTests(unittest.TestCase):
                                  checking=True)
         transfer._observe(0.4)
         self.assertIsNone(transfer.nas_busy())
+
+
+class DisksNotUpTests(_Harness):
+    """A NAS that has started again lets people in before its disks are up, and says "no such file" of
+    every film on them. It counted as the film's own failure (2026-12-29)."""
+    FILM = "/MediaVolume3/Movies/Drive (2011)/Drive (2011).mkv"
+
+    def _nas(self, files, plan):
+        """`plan`: True or False for each connection in turn, whether its disks are up; the last stands."""
+        plan, self.looks = list(plan), []
+        keep = []
+        self.addCleanup(lambda: [x.close() for pair in keep for x in pair])
+
+        class _F(object):
+            def __init__(me):
+                me.up = plan.pop(0) if len(plan) > 1 else plan[0]
+
+            def voidcmd(me, cmd):
+                return "200"
+
+            def size(me, path):
+                if not me.up or path not in files:
+                    raise ftplib.error_perm("550 no such file")
+                return len(files[path])
+
+            def mlsd(me, path):
+                self.looks.append(path)
+                if not me.up:
+                    raise ftplib.error_perm("550 no such folder")
+                return [("Drive (2011)", {}), ("Heat (1995)", {})]
+
+            def nlst(me, path):
+                raise ftplib.error_perm("550 no such folder")
+
+            def mkd(me, path):
+                if not me.up:
+                    raise ftplib.error_perm("550 no")
+
+            rmd = mkd
+
+            def transfercmd(me, cmd, rest=None):
+                if not me.up:
+                    raise ftplib.error_perm("550 no such file")
+                word, path = cmd.split(" ", 1)
+                if word == "RETR":
+                    return _Conn(files[path], rest, 100)
+                files[path] = files.get(path, b"")[:rest or 0]
+
+                def sink(b):
+                    files[path] += b
+                return _Conn(b"", 0, sink=sink)
+
+            def voidresp(me):
+                return "226"
+
+            @property
+            def sock(me):
+                a, b = socket.socketpair()
+                b.send(b"2")
+                keep.append((a, b))
+                return a
+
+            def rename(me, a, b):
+                files[b] = files.pop(a)
+
+            def quit(me):
+                pass
+
+            close = quit
+        transfer.connect = lambda timeout=None, lan_only=False, abort=None: _F()
+
+    def test_a_film_is_not_missing_while_its_volume_is(self):
+        self._nas({self.FILM: b"x" * 50}, [False] * 30 + [True])
+        waits = []
+        ok, _path, why = transfer.download(self.FILM, self.d, on_wait=waits.append)
+        self.assertTrue(ok, why)
+        self.assertEqual(waits, [transfer.DISKS])                       # said once, not every poll
+        self.assertEqual(set(self.looks), {"/MediaVolume3/Movies"})
+
+    def test_a_restart_in_the_middle_of_a_film_costs_no_try(self):
+        data = bytes(range(256))
+        self._nas({self.FILM: data}, [True] * 3 + [False] * 30 + [True])
+        ok, path, why = transfer.download(self.FILM, self.d)
+        self.assertTrue(ok, why)
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), data)
+
+    def test_an_edition_waits_for_the_disks_too(self):
+        files = {}
+        self._nas(files, [True] * 3 + [False] * 30 + [True])
+        local = os.path.join(self.d, "Drive {edition-Filtered PG}.mkv")
+        with open(local, "wb") as f:
+            f.write(b"q" * 300)
+        waits = []
+        ok, final, why = transfer.upload(local, "/MediaVolume3/Movies/Drive (2011)", on_wait=waits.append)
+        self.assertTrue(ok, why)
+        self.assertEqual(files, {final: b"q" * 300})
+        self.assertIn(transfer.DISKS, waits)
+
+    def test_the_question_about_room_waits_for_them(self):
+        self._nas({self.FILM: b"x" * 50}, [False, False, True])
+        self.assertEqual(transfer.size(self.FILM), 50)
+
+    def test_a_film_that_is_really_gone_is_said_at_once(self):
+        self._nas({}, [True])
+        waits = []
+        ok, _path, why = transfer.download(self.FILM, self.d, on_wait=waits.append)
+        self.assertFalse(ok)
+        self.assertIn("not found on the NAS", why)
+        self.assertEqual((waits, self.looks), ([], ["/MediaVolume3/Movies"]))
+
+    def test_deactivate_is_heard_while_the_disks_come_up(self):
+        stop = threading.Event()
+        self._nas({}, [False])
+        ok, _path, why = transfer.download(self.FILM, self.d, abort=stop, on_wait=lambda _why: stop.set())
+        self.assertFalse(ok)
+        self.assertIn("aborted", why)
 
 
 class ReviewFixTests(unittest.TestCase):

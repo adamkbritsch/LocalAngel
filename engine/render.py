@@ -1163,7 +1163,7 @@ def verify_output(out_path, source_frames, rpu_frames, ffprobe=FFPROBE, expect_d
         return False, "no video stream in the output"
     n = probe.packet_frame_count(out_path, ffprobe, abort=abort)
     if n != source_frames:
-        return False, ("frame count changed: output %d != source %d — the mask filter must not "
+        return False, ("frame count changed: output %d != source %d — an edition must not "
                        "add or drop a frame" % (n, source_frames))
     if rpu_frames and n != rpu_frames:
         return False, ("RPU/output frame mismatch: rpu %d != output %d — the RPU donor is not "
