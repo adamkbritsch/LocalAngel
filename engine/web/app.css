@@ -131,6 +131,8 @@ input[type="search"]::-webkit-search-decoration { display: none; }
 .facts i { font-style: normal; color: var(--dim); }
 .text { color: var(--soft); max-width: 66ch; }
 .cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+/* The dots are put behind a line that is centred without them: half of them stands out of it. */
+.hero .cut { padding: 0 .6em; }
 .more { min-height: 36px; padding: 0 12px; margin: -8px 0; font-weight: 600; font-size: 15px; }
 .extra { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; text-align: left; font-size: 14px; color: var(--soft); max-width: 66ch; }
 .extra dt { color: var(--dim); }

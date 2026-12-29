@@ -59,8 +59,13 @@ function page(at) {
 
 const BACK = { film: ["films", "Films"], list: ["browse", "Browse"], title: ["browse", "Back"] };
 
+// Where there are real keys, Search is typed into at once. On a phone the keyboard would jump up.
+const keys = matchMedia("(hover: hover) and (pointer: fine)");
+let shown = null;
+
 function paint() {
-  const at = here(), b = BACK[at.name];
+  const at = here(), b = BACK[at.name], came = at.name !== shown;
+  shown = at.name;
   if (["browse", "search", "list"].includes(at.name)) from = rootOf(at.name);
   morph(document.getElementById("app"), h("div", { id: "app" }, header(),
     h("div", { class: "frame" }, wide.matches && side(at),
@@ -68,6 +73,7 @@ function paint() {
         b && !(wide.matches && at.name === "film") && h("button", { type: "button", class: "back", key: "back", onclick: () => back(b[0]) }, icon("left"), b[1]), page(at))),
     !wide.matches && tabs(at), dialog()));
   settlePanel(); settleRows(); settleMore(); settle();
+  if (came && at.name === "search" && keys.matches) document.querySelector(".ask input").focus({ preventScroll: true });
 }
 
 onDraw(paint);

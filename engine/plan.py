@@ -116,13 +116,12 @@ def _above(tag, tier):
 
 @functools.lru_cache(maxsize=4096)
 def _spelled(description):
-    """PURE. (the listed words a description spells, whether each of its words is one)."""
+    """PURE. (the words with a level that a description spells, whether each of its words is one)."""
     what, said = slotfit.meaning(description)
     if what != "word":
         return (), False
-    each = [slotfit._written_kinds((w,)) for w in said]
-    found = {k for kinds in each for k in kinds or ()}
-    return tuple(sorted({"goddamn"} if {"god", "damn"} <= found else found)), all(each)
+    found, whole = slotfit.spelled(said)
+    return tuple(sorted(found)), whole
 
 
 def starts(tag, group, lx, tier):

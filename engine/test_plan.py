@@ -461,6 +461,20 @@ class HeardTests(unittest.TestCase):
             self.assertEqual(at(vidangel.HEARD_TALK, said), "Fkk", said)
 
 
+class SpelledTests(unittest.TestCase):
+    """A word our lists do not mute by themselves, spelled by a mark: it starts at its own level."""
+
+    def test_it_starts_by_the_word_and_not_by_the_heading(self):
+        for wrote, root, at in (("scr*w", "Profanity", "mute keep keep"), ("bl**dy", "Profanity", "mute keep keep"),
+                                ("l*rd", "Blasphemy", "mute mute keep"), ("n*ppl*s", "Childish Language", "mute mute keep"),
+                                ("sh*t *p", "Childish Language", "mute keep keep"),
+                                ("redneck", "Childish Language", "mute mute mute"),
+                                ("***", "Profanity", "mute mute mute")):
+            t = dict(_tag(1, "language", 999, root), description=wrote)
+            g = plan.group_of(t)
+            self.assertEqual(" ".join(plan.starts(t, g, LX, l) for l in ("G", "PG", "PG-13")), at, (wrote, g["key"]))
+
+
 class CardingTests(unittest.TestCase):
     def test_chosen_filters_card_every_listed_word_and_no_plan_cards_the_tier(self):
         self.assertEqual(plan.card_tier(plan.normalize({}), "PG"), lexicon.EVERY)
