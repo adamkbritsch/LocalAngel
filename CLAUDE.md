@@ -209,7 +209,8 @@ shelves are never asked for.
 without, and four tabs on top, each on or off by itself: PG-13 and R are on at first, G and PG off. TV ratings stand with
 theirs (`group_of`), what has no rating with R. The filter list's rating and poster go first, Plex's where it has none. The
 levels a film was made at come from Plex's names of its editions. **Browse and its lists have the same tabs** (decided the
-same day; `ratingTabs`, `catalog.switched`), each page with its own in its address. Plex's
+same day; `ratingTabs`, `catalog.switched`), each page with its own in its address, and they look like the pill of
+Movies and TV Shows (`.choice.pill`): one style for both. Plex's
 posters go through `posters.py`: the page asks the engine by two numbers, one picture at a time and only in view; Plex's
 address and token never reach it, and only what Plex named in its last list can be asked for.
 

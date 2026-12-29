@@ -55,14 +55,16 @@ function ratingsOn(q) {
   return on.length || q.ratings === "none" ? on : FIRST;
 }
 
-/// The tabs on top of Browse, of its lists and of Your Library: each is a switch for itself.
+/// The tabs on top of Browse, of its lists and of Your Library: each is a switch for itself. They look like the pill
+/// of kinds beside them (`choice`), of which one is on.
 function ratingTabs(name, q) {
   const on = ratingsOn(q);
   const turn = (r) => {
     const next = RATINGS.filter((x) => (x === r ? !on.includes(x) : on.includes(x))).join();
     go(name, { ...q, ratings: next === FIRST.join() ? null : next || "none" }, true);
   };
-  return h("div", { class: "ratings", role: "group", "aria-label": "Ratings" }, RATINGS.map((r) => h("button", { type: "button", key: r, "aria-pressed": String(on.includes(r)), onclick: () => turn(r) }, r)));
+  return h("div", { class: "bar-top" }, h("div", { class: "choice pill", role: "group", "aria-label": "Ratings" },
+    RATINGS.map((r) => h("button", { type: "button", key: r, "aria-pressed": String(on.includes(r)), onclick: () => turn(r) }, r))));
 }
 const NONE_ON = "No rating is on.";
 
