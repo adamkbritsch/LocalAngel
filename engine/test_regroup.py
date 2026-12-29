@@ -174,6 +174,21 @@ class CliTests(unittest.TestCase):
         sm, _ = segmap.load(self.map)
         self.assertEqual([m for m in sm["moments"] if m["category"] != "language"], [])
 
+    def test_a_film_filtered_by_vidangels_list_is_never_re_derived(self):
+        """Its scenes and whole-slot mutes are in no detection and no transcript: a map written
+        from those alone would play them."""
+        with open(self.map) as f:
+            sm = json.load(f)
+        sm["moments"].append({"id": "m0999", "category": "language", "start_frame": 10, "end_frame": 190,
+                              "decision": "mute", "vidangel": {"tags": [7], "slot": True}})
+        before = json.dumps(sm)
+        with open(self.map, "w") as f:
+            f.write(before)
+        rc = regroup.main([self.map, "--work-dir", self.work, "--state-dir", self.d, "--relang",
+                           "--write", "--max-dropped", "99"])
+        with open(self.map) as f:
+            self.assertEqual((rc, f.read()), (1, before))
+
     def test_an_unscanned_film_exits_nonzero(self):
         self.assertEqual(regroup.main([self.map, "--work-dir", self.d,
                                        "--state-dir", self.d]), 1)
