@@ -1,3 +1,4 @@
+# PARTS 3
 """A render that is stopped late carries on from there (pass2.keep_made, made, prove).
 
 User-dictated 2026-10-07: "it should continue where it left off when re-activated, not at the
@@ -30,6 +31,14 @@ W, H, RATE = 320, 180, "24000/1001"
 X265 = ("keyint=24:min-keyint=24:open-gop=0:log-level=error:colorprim=bt2020:transfer=smpte2084:"
         "colormatrix=bt2020nc")
 STAGES = ("encode_segment", "copy_segment", "concat_segments", "sound_track")
+
+
+def setUpModule():
+    """No render here says anything: the real voice model started for every small film, ten seconds
+    each, on whatever machine the suites run on (2026-12-29). test_voices.py is where it is tested."""
+    p = mock.patch.object(pass2.voices, "model_ready", return_value=(False, "no voices in a test"))
+    p.start()
+    unittest.addModuleCleanup(p.stop)
 
 
 def have(*tools):
@@ -183,6 +192,16 @@ class StoppedLateTests(unittest.TestCase):
         out, report, ran = self.go()
         self.assertIsNotNone(out, report.get("error"))
         self.finished(ran, "mux", "maskqc", "edgeqc", "muteqc")
+
+    def test_a_mux_that_failed_leaves_no_half_file_and_says_why(self):
+        """2026-12-29, on a full disk: the half stayed, as big as the film, on that very disk; and the
+        reason was the three lines mkvmerge greets with."""
+        half = ("printf \"mkvmerge v99.0 ('Buka') 64-bit\\n'x': Using the demultiplexer for HEVC.\\n"
+                "Progress: 1%%\\rError: Could not write: No space left on device\\n\"; echo half > \"$0\"; exit 2")
+        out, rep, _ran = self.go(mux=lambda _m, _v, _a, out, **_k: ["/bin/sh", "-c", half, out])
+        self.assertIsNone(out)
+        self.assertEqual(rep["error"], "mux failed: Error: Could not write: No space left on device")
+        self.assertEqual([n for n in os.listdir(self.out) if n.endswith(".mkv")], [])
 
     def test_a_stop_while_the_sound_is_made_keeps_the_picture(self):
         self.stopped(**self.stop_in("sound_track"))

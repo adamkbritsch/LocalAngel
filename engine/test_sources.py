@@ -1,3 +1,4 @@
+# PARTS 3
 """Films that are not Dolby Vision, all the way through the renderer.
 
 On 2026-12-28 Adam's library held 1,021 film files: 619 Dolby Vision, 137 HDR10 and 265 plain
@@ -12,6 +13,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import pass2
 import probe
@@ -25,6 +27,14 @@ PQ = ("colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:hdr10=1:"
       "max-cll=1000,400")
 RATE = "24000/1001"
 W, H = 640, 360
+
+
+def setUpModule():
+    """No render here says anything: the real voice model started for every small film, ten seconds
+    each, on whatever machine the suites run on (2026-12-29). test_voices.py is where it is tested."""
+    p = mock.patch.object(pass2.voices, "model_ready", return_value=(False, "no voices in a test"))
+    p.start()
+    unittest.addModuleCleanup(p.stop)
 
 
 def stream(**kw):

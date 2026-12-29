@@ -32,23 +32,34 @@ class TestSummarize(unittest.TestCase):
         self.assertEqual(preflight.summarize([]), (True, 0, 0))
 
 
+_ROWS = []
+
+
+def rows():
+    """This machine's real answer, asked for once: it takes ten seconds and more, and the tests that
+    call this only read its rows."""
+    if not _ROWS:
+        _ROWS.extend(preflight.run_all())
+    return [dict(c) for c in _ROWS]
+
+
 class TestCheckShape(unittest.TestCase):
     def test_every_check_carries_the_full_contract(self):
         """The in-app Setup section and the CLI both read these keys; a missing one shows a blank
         row with no fix string, which is worse than a failure."""
-        for chk in preflight.run_all():
+        for chk in rows():
             for key in ("id", "ok", "severity", "detail", "fix"):
                 self.assertIn(key, chk, chk.get("id"))
             self.assertIn(chk["severity"], ("fail", "warn"), chk["id"])
             self.assertIsInstance(chk["ok"], bool)
 
     def test_ids_are_unique(self):
-        ids = [chk["id"] for chk in preflight.run_all()]
+        ids = [chk["id"] for chk in rows()]
         self.assertEqual(len(ids), len(set(ids)), "duplicate check ids collapse rows in the UI")
 
     def test_every_failable_check_offers_a_fix(self):
         """A failing check with no fix string is a dead end for the user and for an agent."""
-        for chk in preflight.run_all():
+        for chk in rows():
             if chk["severity"] == "fail":
                 self.assertTrue(chk["fix"], "%s has no fix string" % chk["id"])
 
@@ -615,4 +626,4 @@ class CalibrationEvidenceTests(unittest.TestCase):
     def test_it_is_wired_into_the_arm_gate(self):
         """A check nothing calls is a comment. run_all is what preflight.main and the app's Setup
         section both read."""
-        self.assertIn("calibration:evidence", [c["id"] for c in preflight.run_all()])
+        self.assertIn("calibration:evidence", [c["id"] for c in rows()])

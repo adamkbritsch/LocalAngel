@@ -355,6 +355,10 @@ every NAS access for a film goes through the queue module's `nas_path(item)`, no
 server's `_LOCK` also is: a followed rename is applied exactly once, so a write that lost a
 race would be lost for good.
 
+**An upload is tried again like a download, and goes on from what is on the NAS** ("Tries before a film
+is set aside", 2026-12-29). Every part-sent edition is written down before its first byte
+(`engine/stages.py`), and taken away when its film leaves the queue or is made as another edition.
+
 Measured on this Mac: ~160-190 MB/s on the 2.5 GbE cable when the NAS is idle. Most of the speed
 gap is NAS contention (Visionary's own transfers), not block size.
 
@@ -385,6 +389,36 @@ note that it passed and its sound go once THIS render's upload is verified on th
 stayed in scratch and the next film was refused for room on a disk with 142 GB free). A
 render that was not uploaded is the only copy and is never touched. So a debug reel is cut
 from a copy fetched back from the NAS, not from scratch.
+
+**A download is kept unless there is a reason to let it go** (`runners`, 2026-12-29): a file that was
+refused, a scan nothing follows, a finished render. It was the other way round, each failure saying
+"keep" for itself, and a scan that raised said nothing: up to 46 GB sent for again.
+
+**A disk that fills up is named, whatever the tool said** (`diskroom.full`, 2026-12-29). MEASURED on a disk too
+small: every step fails cleanly and the next run carries on from it, but x265 writes half a file,
+says nothing and exits 0, so the reason read "90 of 1440 frames". So a failure asks the disk too. A
+mux that failed takes its half file away: it is as big as the film, on that very disk.
+
+## Stopping is not failing: Deactivate, a restart, an AI session
+
+User, 2026-12-28: "it should continue where it left off when re-activated, not at the beginning of the step".
+- **A film that is re-encoded is made in pieces of a minute like any other**, joined at shot cuts. It was
+  one piece, and a Deactivate lost the whole encode.
+- **What a render has finished has a note beside it naming what it was made from** (`pass2.made`,
+  `keep_made`): the joined picture, the sound, the file put together, and on the edition's own which
+  checks it has passed. The next run begins at the one that was stopped. The checks and everything
+  after them are one function (`pass2.finish`) for a fresh render and a carried-on one. A check that
+  says no leaves neither the file nor its notes.
+- **A stage that was stopped is a pause whatever it calls itself**, and its film is in line again at
+  once, also when the engine comes up after being cut off (its map no longer says "rendering").
+  Continue with nothing changed goes on with the render; other switches send it through its scan.
+- **Anything that reads a film from end to end takes `abort`** and waits an AI session out.
+- **A step of the scan that failed says nothing about the file** (2026-12-29): a transcript that could not
+  be made, or a VidAngel that did not answer, fails the scan with that reason. Both were called
+  "not the version VidAngel's times are for", and a good file was let go as a wrong one.
+- **x265 can sleep for good**: it missed the end of its input, or printed why it will not open and
+  stayed. An encoder that uses no processor for three minutes, while no AI session holds it, is ended
+  and its piece made again, three times at most; what it printed itself is the reason given.
 
 **Nothing about one machine is a setting (user, 2026-12-27: "the backend of expurgate isn't
 even this mac").** The engine is as often the Ally as this Mac. Visionary's "Required adapter"
@@ -442,8 +476,49 @@ had passing tests and no test had put such a film through `pass2.run`
   home-made rips are). Such a film used to be given up on at its first copied stretch.
 - Its name says so: "x264" becomes "HEVC 10bit" (`render._repictured`), brackets only, like
   the sound tag.
-- Still refused, 11 files that day, each with its reason: Dolby Vision 8.6 (6), 5 (1) and an
+- Still refused, 5 files that day, each with its reason: Dolby Vision 5 (1) and an
   8.1 on a bt709 base (1), and full-range pictures (3: the renderer's black is limited range).
+- **A disc's own Dolby Vision, in two layers (Profile 7) or one its file calls 8.6** (4 and 6 films: Venom: The Last
+  Dance, Back to the Future; 2026-12-29). The metadata of the encoded stretches was converted to 8.1 and
+  the copied ones kept the disc's, second layer and all, so every such film was refused after its whole
+  encode. A copied stretch is converted too (`pass2.copy_segment(one_layer=)`, `dovi_tool -m 2 convert
+  --discard`). 8.6 is the same picture: accepted where the file itself says its curve is PQ.
+- **HDR10+** (84 films by their names, nearly all with Dolby Vision too): made, every gate passed, but only
+  copied stretches keep it. An encoded one has none, and a screen that uses it falls back to HDR10 there.
+  x265 as built here cannot write it; `hdr10plus_tool` could put it in after, and is not installed.
+- **Dolby Vision without a mastering display** (6 of the 619, The Sword in the Stone): x265 will not
+  open for it, so the pictures are encoded without the metadata and dovi_tool puts it in after
+  (`render.build_rpu_inject_command`). No mastering display is made up.
+- **A transport stream or an AVI is declined before its scan**: no seek in either is exact. None of
+  the library's films is one.
+
+## One clock: everything counts from the film's first picture
+
+Read off the library's own headers, 2026-12-29: of 790 films 110 have sound that does not begin at 0 and
+were refused; in 214 it ends more than 50 ms off the picture, refused only after the whole encode; in
+36 the picture itself begins late (two of them by 1.9 s), and there the scan, the subtitles and the
+edition each counted from another moment.
+- **What is heard, read, sampled or drawn is timed from the first picture**, never from the file or
+  from the sound's own start. `render.on_picture_clock` puts every decode of a track there (late sound
+  gets silence before it, early sound is cut) and rides on the track's own description
+  (`stream["clock"]`): the plain command, the fill and the voices are all given it, and a new decode
+  of the film's sound has to use it. Shifted by its stamps: `aresample`'s `first_pts` counts in the
+  input's rate, and 1.9 s became 0.63.
+- **A seek counts from the file, a frame number from the picture** (`probe.late_of`, `picture_late`):
+  a seek adds the difference, in both gates' readers too.
+- A track that ends before the picture passes only where the film's own sound ends there
+  (`render.sound_length_verdict`).
+- **A film may open with pictures nothing can decode** (about 8 of the 790: Shrek 2, Baby Driver): it
+  begins at an open keyframe, and the pictures shown before that lean on ones that are gone.
+  `probe.lead_of` knows how many; they are in no count, and their metadata and packets are left out.
+- **A film may misname its rate** (8 of the 790: 500/21, 42 whole milliseconds a frame, for one that runs
+  at 24000/1001). `probe.true_rate` reads every packet's time and answers with the true rate only
+  when every single frame sits where that rate puts it; else the film is declined. Everything after
+  the scan reads the rate from the map (`media.rate`), and the encoder is told it in the pipe's own
+  header (`framepipe.switch(rate=)`): the decoder passes on what the container says.
+- **To try a kind of film, make a small one and put it through `pass2.run`** with a real encoder and
+  every gate (`test_sources`, `test_soundclock`, `test_carryon`). About seventy kinds have been: every
+  one that failed had passing tests for each of its pieces.
 
 ## What is going on behind a black screen: AI summaries (engine/describe.py)
 
@@ -1344,6 +1419,12 @@ waiting for.
   other program for an hour (ten minutes for the fill, which then runs on the processor). The
   lock is never held while waiting for room. No lock file, no such unit, no `nvidia-smi`
   (every Mac): the card is simply taken.
+- **Whoever waits says so** (`card.WANTED_PATH`, `~/.local/state/ally-bg.wanted`, 2026-12-29): our name, again
+  every 45 s, gone when the wait is over. The local AI keeps the card ten minutes after its last
+  answer, and one where somebody is named; a mark over 180 s old says nothing.
+- MEASURED with a real session on the Ally, 2026-12-29: whisper was gone the moment the AI's process was
+  there and heard on 2 s after it left; the describing model let go of 9 GB in the same second, went
+  on at 73 of 140 and asked nothing twice.
 - **The describing worker writes every answer as it gets it**, and the engine keeps what is
   there however the worker ended: a session, a card that filled up, Deactivate ("it should
   continue where it left off"). Until then one failure lost every answer of the film.
@@ -1566,9 +1647,10 @@ frames and 421 mutes in 32 minutes, nothing wrong.
   3.12, which cannot catch a 3.9 incompatibility — so the 3.9 rule above is only enforced by the
   production interpreter.
 - Three separate suites, all green before any deploy. `bash deploy/suites.sh` runs all three at
-  once, one process a test file, in about 45 s (two minutes one after another), and refuses to
-  call it a pass unless every file was started. Each by itself (the engine discovery does NOT
-  reach the other two):
+  once, one process a test file, and refuses to call it a pass unless every file was started. A
+  long file with `# PARTS 4` near its top is shared out over four. A test that renders a small film
+  stands in for the voice model (`voices.model_ready`), or every one of them starts it for real, ten
+  seconds each. Each suite by itself (the engine discovery does NOT reach the other two):
   - Engine: `cd engine && /usr/bin/python3 -m unittest discover -p 'test_*.py'`
   - Dashboard: `cd engine/dashboard && /usr/bin/python3 -m unittest test_server`
   - Worker: `cd worker/lib && ../.venv/bin/python -m unittest discover -p 'test_*.py'`

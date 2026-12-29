@@ -1,3 +1,4 @@
+# PARTS 3
 """deploy/backend.sh, run for real against a backend that is a folder.
 
 WHY (2026-12-28): six chats edit one tree. The script refused to send anything while any file of
@@ -254,6 +255,35 @@ class DeployTests(unittest.TestCase):
         self.git("push", "-q", "origin", "vidangel-plan")
         self.assertNotEqual(self.deploy(), 0)
         self.unchanged()
+
+    def suites(self):
+        r = subprocess.run(["/bin/bash", os.path.join(self.tree, "deploy", "suites.sh")],
+                           env=dict(os.environ, FAKE=self.fake), stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=60)
+        self.said = r.stdout.decode()
+        return r.returncode
+
+    def test_a_long_test_file_is_shared_out_and_every_test_of_it_runs_once(self):
+        """Two files of whole small renders took four minutes, one test after another, when all the
+        others had long finished (2026-12-29)."""
+        many = "".join("    def test_%d(self):\n        open(os.environ['FAKE'] + '/ran', 'a').write("
+                       "'%d %%d\\n' %% os.getpid())\n" % (n, n) for n in range(7))
+        path = os.path.join(self.tree, "engine", "test_long.py")
+        write(path, "# PARTS 3\nimport os, unittest\nclass T(unittest.TestCase):\n" + many)
+        self.assertEqual(self.suites(), 0, self.said)
+        self.assertIn("suites: 10 tests in 4 files, all pass", self.said)
+        ran = [x.split() for x in read(os.path.join(self.fake, "ran")).splitlines()]
+        self.assertEqual(sorted(n for n, _pid in ran), list("0123456"))
+        self.assertEqual(len({pid for _n, pid in ran}), 3)
+        write(path, read(path) + "    def test_9(self):\n        self.fail('IN A PART')\n")
+        self.assertNotEqual(self.suites(), 0)
+        self.assertIn("IN A PART", self.said)
+        self.assertIn("-- FAILS: test_long", self.said)
+
+    def test_a_long_test_file_that_does_not_import_is_a_failure_too(self):
+        write(os.path.join(self.tree, "engine", "test_long.py"), "# PARTS 3\nimport nothing_like_it\n")
+        self.assertNotEqual(self.suites(), 0)
+        self.assertIn("nothing_like_it", self.said)
 
     def test_suites_that_never_started_are_not_a_pass(self):
         # The first version of suites.sh: xargs refused the lines, two tests ran, "all pass".
