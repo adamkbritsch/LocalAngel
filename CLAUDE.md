@@ -1161,7 +1161,8 @@ voices for those characters". `voices.py` makes them; `pass2.sound_track(voices=
   mutes, `soundfill.identity` and the text of every module that makes the sound (`kept.CODE`: add a
   new one there, the test follows the imports). Nothing is ever compared or migrated: anything else
   has another name. The result is byte for byte what an unbroken run makes. The folder goes when the
-  track is finished or refused (`soundfill.forget`), never on a cancel. Only the made sound is kept:
+  last listen has nothing more to say (`soundfill.forget`; until 2026-12-29 as soon as the track was done, and
+  one voice said anew cost all of the film's sound again) or the track is refused, never on a cancel. Only the made sound is kept:
   the track is decoded again, and what no model is needed for (room tone) is made again.
 - **The whole sentence is kept beside the dry voices** (`soundfill.keep_sentences`, for the later video
   step of docs/NEW-AUDIO.md): `sentences.f32` and `sentences.json`, voice only, the film's own words
@@ -1532,6 +1533,10 @@ waiting for.
   started by hand says `watchdog(again=True)` and its caller looks at `procs.gave_way`. One nobody asks again
   is only stopped. The gates that read pictures (`maskqc`, `edgeqc`) and the readers of the raw picture
   stream started their own children and no session had ever stopped those: every child goes through `procs`.
+- **What the engine holds ITSELF nothing can end**, so it stays small (MEASURED 2026-12-29 in the first whole
+  run). All the black pictures of a stretch were made before it began, one a line of writing: 832 MB in a
+  minute of 4K, 218 now that each is made at its turn (`framepipe.switch` takes what makes one). A new step
+  reads a film's sound or pictures a piece at a time, or in a child.
 - **whisper is ended too, and run again after the session** (`asr._listen`,
   `procs.run_capture(card=True)`; promised to the Ally's chat 2026-12-28). On the
   handheld's own chip it sits in the same 15 GB the chat's model answers from:

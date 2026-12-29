@@ -31,6 +31,7 @@ is correct for 90 minutes and wrong for ten.
 from __future__ import print_function
 
 import argparse
+import functools
 import hashlib
 import json
 import math
@@ -852,8 +853,9 @@ class BlackFrames(object):
         return data
 
     def cover(self, a, b, tracks):
-        """framepipe's [(lo, hi, frame)] for the segment [a, b)."""
-        return [(lo, hi, self.frame(ids))
+        """framepipe's [(lo, hi, frame)] for the segment [a, b), each frame made when its turn
+        comes: all of a stretch's at once were 750 MB at 4K, in the engine itself (2026-12-29)."""
+        return [(lo, hi, functools.partial(self.frame, ids))
                 for lo, hi, ids in framepipe.cover_runs(a, b, tracks, self.notes + self.spoken)]
 
 

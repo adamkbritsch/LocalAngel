@@ -198,6 +198,30 @@ class SwitchTests(unittest.TestCase):
         with self.assertRaises(framepipe.PipeError):
             self._run([_frame(self.W, self.H, 0)], [(0, 1, b"\x00" * 10)])
 
+    def test_a_replacement_is_made_when_its_turn_comes_and_let_go_after_it(self):
+        """A stretch of a 4K film has thirty of them, 25 MB each, and nothing can take the engine's own
+        memory back while an AI session needs it (2026-12-29)."""
+        frames, there, most = [_frame(self.W, self.H, i) for i in range(8)], [], []
+
+        class Frame(bytes):
+            def __del__(self):
+                there.pop()
+
+        def make():
+            there.append(1)
+            most.append(len(there))
+            return Frame(framepipe.compose(self.W, self.H))
+        runs = [(i, i + 2, make) for i in (0, 2, 5)]
+        got, out = self._run(frames, runs)
+        self.assertEqual(got, (8, 6))
+        self.assertEqual(most, [1, 1, 1])
+        black = framepipe.compose(self.W, self.H)
+        self.assertEqual(out, _stream(self.W, self.H, [black] * 4 + [frames[4]] + [black] * 2 + [frames[7]]))
+
+    def test_one_made_late_of_the_wrong_size_is_refused_too(self):
+        with self.assertRaises(framepipe.PipeError):
+            self._run([_frame(self.W, self.H, 0)], [(0, 1, lambda: b"\x00" * 10)])
+
     def test_a_pipe_that_returns_short_reads_still_yields_whole_frames(self):
         class Dribble(io.BytesIO):
             def readinto(self, b):

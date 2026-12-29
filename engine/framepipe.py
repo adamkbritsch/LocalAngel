@@ -203,7 +203,8 @@ def switch(src, dst, size, runs, rate=None):
 
     `size` is the (w, h) the renderer expects; `runs` is [(lo, hi, payload)], frame indexes
     relative to the stream's first frame, ascending and not overlapping, `payload` a whole frame
-    from compose(). Raises PipeError when the stream is not the one asked for. A write that fails
+    from compose(), or what makes one: it is asked when its frames come and let go after them.
+    Raises PipeError when the stream is not the one asked for. A write that fails
     because the encoder has gone raises the OSError it failed with; the caller knows which
     process to ask why.
 
@@ -217,10 +218,15 @@ def switch(src, dst, size, runs, rate=None):
         raise PipeError("the decoder sent %dx%d frames, expected %dx%d"
                         % (info["w"], info["h"], int(size[0]), int(size[1])))
     nbytes = frame_size(info["w"], info["h"], info["chroma"])
-    for _lo, _hi, payload in runs or ():
+
+    def whole(payload):
         if len(payload) != nbytes:
             raise PipeError("a replacement frame is %d bytes, the stream's are %d"
                             % (len(payload), nbytes))
+        return payload
+    for _lo, _hi, payload in runs or ():
+        if not callable(payload):
+            whole(payload)
     if rate:
         r = Fraction(str(rate))
         head = re.sub(rb" F\d+:\d+", b" F%d:%d" % (r.numerator, r.denominator), head, count=1)
@@ -228,6 +234,7 @@ def switch(src, dst, size, runs, rate=None):
     buf = bytearray(nbytes)
     view = memoryview(buf)
     n = replaced = k = 0
+    held = None                                  # the frame of run k, once it has been asked for
     runs = list(runs or ())
     while True:
         line = src.readline()
@@ -239,10 +246,12 @@ def switch(src, dst, size, runs, rate=None):
         if got != nbytes:
             raise PipeError("frame %d is cut short (%d of %d bytes)" % (n, got, nbytes))
         while k < len(runs) and n >= runs[k][1]:
-            k += 1
+            k, held = k + 1, None
         dst.write(line)
         if k < len(runs) and runs[k][0] <= n:
-            dst.write(runs[k][2])
+            if held is None:
+                held = whole(runs[k][2]()) if callable(runs[k][2]) else runs[k][2]
+            dst.write(held)
             replaced += 1
         else:
             dst.write(view)

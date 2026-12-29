@@ -2158,11 +2158,20 @@ class BlackFrameTests(unittest.TestCase):
         cover = b.cover(0, 40, self.TRACKS)
         self.assertEqual([(lo, hi) for lo, hi, _f in cover],
                          [(10, 12), (12, 15), (15, 18), (18, 20), (20, 30)])
-        self.assertNotEqual(cover[0][2], cover[1][2])
-        self.assertEqual(cover[0][2], cover[3][2])
+        self.assertNotEqual(cover[0][2](), cover[1][2]())
+        self.assertEqual(cover[0][2](), cover[3][2]())
         self.assertEqual([t for t, _x, _y in b.placed(("a", "say0001"))], ["One", "Run."])
         ys = dict((t, y) for t, _x, y in b.placed(("a", "say0001")))
         self.assertGreater(ys["Run."], ys["One"])            # at the bottom, under the reason
+
+    def test_a_stretch_with_thirty_lines_holds_no_picture_before_its_turn(self):
+        drawn = dict(("t%d" % i, (4, 2, b"\xff" * 8, 54)) for i in range(30))
+        said = [{"id": "s%d" % i, "start_frame": 10 * i, "end_frame": 10 * i + 10, "text": "t%d" % i} for i in range(30)]
+        b = pass2.BlackFrames((64, 48), (64, 48, 0, 0), dict((s["id"], s["text"]) for s in said), drawn, 573, spoken=said)
+        with mock.patch.object(pass2.framepipe, "compose", wraps=pass2.framepipe.compose) as compose:
+            cover = b.cover(0, 300, [{"id": "a", "start_frame": 0, "end_frame": 300}])
+            self.assertEqual((len(cover), compose.call_count), (30, 0))
+            self.assertEqual(cover[7][2](), b.frame(("a", "s7")))
 
     def _black(self, drawn=None, texts=None):
         return pass2.BlackFrames((64, 48), (64, 48, 0, 0), texts or {}, drawn or {}, 573)
@@ -2171,19 +2180,19 @@ class BlackFrameTests(unittest.TestCase):
         cover = self._black().cover(0, 40, self.TRACKS)
         self.assertEqual([(lo, hi) for lo, hi, _f in cover], [(10, 15), (15, 20), (20, 30)])
         for _lo, _hi, frame in cover:
-            self.assertEqual(len(frame), pass2.framepipe.frame_size(64, 48))
+            self.assertEqual(len(frame()), pass2.framepipe.frame_size(64, 48))
 
     def test_with_no_captions_every_black_frame_is_the_same_object(self):
         cover = self._black().cover(0, 40, self.TRACKS)
-        self.assertIs(cover[0][2], cover[1][2])
+        self.assertIs(cover[0][2](), cover[1][2]())
 
     def test_a_caption_is_laid_into_its_own_moments_frames_only(self):
         drawn = {"One": (4, 2, b"\xff" * 8, 54)}
         cover = self._black(drawn, {"a": "One"}).cover(0, 40, self.TRACKS)
         plain = pass2.framepipe.compose(64, 48)
-        self.assertNotEqual(cover[0][2], plain)        # a
-        self.assertNotEqual(cover[1][2], plain)        # a and b
-        self.assertEqual(cover[2][2], plain)           # b alone has nothing to say
+        self.assertNotEqual(cover[0][2](), plain)      # a
+        self.assertNotEqual(cover[1][2](), plain)      # a and b
+        self.assertEqual(cover[2][2](), plain)         # b alone has nothing to say
 
     def test_a_description_changes_the_frame_only_inside_its_own_span(self):
         """The line under the reason (engine/describe.py): it splits a black stretch where the
@@ -2197,11 +2206,11 @@ class BlackFrameTests(unittest.TestCase):
         cover = b.cover(0, 40, self.TRACKS)
         self.assertEqual([(lo, hi) for lo, hi, _f in cover],
                          [(10, 12), (12, 15), (15, 18), (18, 20), (20, 30)])
-        self.assertNotEqual(cover[0][2], cover[1][2])      # the sentence arrives at frame 12
-        self.assertEqual(cover[0][2], cover[3][2])         # and is gone at 18: the reason alone
+        self.assertNotEqual(cover[0][2](), cover[1][2]())  # the sentence arrives at frame 12
+        self.assertEqual(cover[0][2](), cover[3][2]())     # and is gone at 18: the reason alone
         plain = pass2.framepipe.compose(64, 48)
         for _lo, _hi, frame in cover:
-            self.assertEqual(len(frame), len(plain))
+            self.assertEqual(len(frame()), len(plain))
         self.assertEqual(max(hi for _lo, hi, _f in cover), 30)   # the note at 32-38 covers nothing
 
     def test_only_a_few_frames_are_kept(self):
