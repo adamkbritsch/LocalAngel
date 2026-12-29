@@ -46,6 +46,7 @@ import captions
 import channels
 import cutlist
 import describe
+import dialogue
 import edgeqc
 import framepipe
 import lexicon
@@ -123,6 +124,42 @@ def approved_mutes(sm):
                   key=lambda m: int(m["start_frame"]))
 
 
+def _sound_only(m):
+    return isinstance(m.get("vidangel"), dict) and bool(m["vidangel"].get("sound_only"))
+
+
+def word_mutes(sm):
+    """PURE. The approved mutes that are WORDS. A stretch whose sound alone VidAngel takes
+    under a scene heading rides in the same lane (vidalign.sound_seeds) and is a scene
+    (sound_off): as a word it would be filled like one, and be held to that by the gate."""
+    return [m for m in approved_mutes(sm) if not _sound_only(m)]
+
+
+def sound_off(sm):
+    """PURE. The moments themselves that full_mute_moments makes spans of."""
+    full = [m for m in approved_visual(sm) if m.get("decision") in FULL_MUTE_DECISIONS]
+    full += [m for m in approved_mutes(sm) if _sound_only(m)]
+    return sorted(full, key=lambda m: int(m["start_frame"]))
+
+
+# A scrap of a scene between two that stay silent is no scene: it is left to them.
+SHORTEST_SCENE_S = 1.0
+
+
+def remade_scenes(sm, rate):
+    """PURE. [(start_s, end_s, kind)]: the parts of this film's muted scenes that are given a
+    sound of their own (dialogue.remade says which scenes and what). Where one overlaps a
+    scene that stays silent, silence wins: nothing says which of the two a sound belongs to."""
+    off = [(m, dialogue.remade(m)) for m in sound_off(sm)]
+    silent = mute_spans([m for m, kind in off if kind is None], rate)
+    out = []
+    for kind in sorted(set(k for _m, k in off if k)):
+        spans = mute_spans([m for m, k in off if k == kind], rate)
+        out += [(a, b, kind) for a, b in soundfill.silent_spans(spans, silent)
+                if b - a >= SHORTEST_SCENE_S]
+    return sorted(out)
+
+
 def full_mute_moments(sm):
     """PURE. The picture moments decided "black screen AND muted", in frame order.
 
@@ -138,14 +175,10 @@ def full_mute_moments(sm):
     under a SCENE heading (vidalign.sound_seeds — a moan off screen, a scream), the moment is in
     the mute lane with nothing to black out, and it is every speaker for the same reason: the
     sound is the content, and it is not a word sitting in the dialogue speaker."""
-    full = [m for m in approved_visual(sm) if m.get("decision") in FULL_MUTE_DECISIONS]
-    full += [m for m in approved_mutes(sm)
-             if isinstance(m.get("vidangel"), dict) and m["vidangel"].get("sound_only")]
-    full.sort(key=lambda m: int(m["start_frame"]))
     return [{"category": "language", "label": "blackout", "decision": "mute",
              "start_frame": int(m["start_frame"]), "end_frame": int(m["end_frame"]),
              "paired_with": m.get("id")}
-            for m in full]
+            for m in sound_off(sm)]
 
 
 def mute_spans(moments, rate):
@@ -1115,8 +1148,12 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                  % (len(heard), heard_info.get("source") or "nothing",
                     ", %d with a muted word hidden" % heard_info["masked"]
                     if heard_info.get("masked") else "",
-                    ", %d left out under a mute that names no word" % heard_info["muted"]
-                    if heard_info.get("muted") else ""))
+                    (", %d left out under a mute that names no word" % heard_info["muted"]
+                     if heard_info.get("muted") else "")
+                    + (", %d reworded" % heard_info["reworded"]
+                       if heard_info.get("reworded") else "")
+                    + (", %d left out at this level" % heard_info["left_out"]
+                       if heard_info.get("left_out") else "")))
         if said_info.get("off"):
             _say("described: nothing, AI summaries are switched off in Settings")
         else:
@@ -1271,7 +1308,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # command below is given, so the two can never disagree about what was decided.
     listen_for, fills = None, None
     if aidx is not None:
-        # TWO KINDS OF MUTE, BOTH ON EVERY SPEAKER: a word where it is said (approved_mutes),
+        # TWO KINDS OF MUTE, BOTH ON EVERY SPEAKER: a word where it is said (word_mutes),
         # and a picture moment decided "black screen and muted" for its whole span
         # (full_mute_moments). Nothing else mutes.
         full = mute_spans(full_mute_moments(sm), rate)
@@ -1305,7 +1342,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                 versions.FFMPEG, source, list(range(len(_astreams))), kept, rate, spans,
                 audio_path), abort=abort)
         else:
-            spans = mute_spans(approved_mutes(sm), rate)
+            spans = mute_spans(word_mutes(sm), rate)
             # A MUTED WORD TAKES EVERY SPEAKER (user-dictated 2026-12-27, of Drive's edition:
             # "I can still hear the swear word, even though it was 'cut', it is quieter but I
             # can still hear it. All audio tracks should mute when something bad is said", and
@@ -1328,7 +1365,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             # whenever a fill cannot be made, this is the plain command it always was.
             failed, fills, fill_info = sound_track(source, aidx, astream, spans, full, rate,
                                                    out_dir, audio_path, fill=filled_by,
-                                                   abort=abort)
+                                                   abort=abort, scenes=remade_scenes(sm, rate))
             if failed:
                 return None, failed
             report["sound_fill"] = fill_info
@@ -1610,27 +1647,35 @@ def listening(key, count):
 FILLING = "filling the muted words"
 
 
+REMAKING = "making the sound of the muted words and scenes"
+
+
 def sound_track(source, aidx, astream, spans, full, rate, out_dir, audio_path, fill=None,
-                abort=None):
+                abort=None, scenes=None):
     """(failed, fills, info). The edition's one track at `audio_path`.
 
-    With the fill on (`fill` is filling()'s answer) and a word to fill, the track is made
-    with its muted words filled from the sound round them and PROVEN as it is encoded
+    With the fill on (`fill` is filling()'s answer) and a word to fill or a scene to give its
+    background back (`scenes`, remade_scenes), the track is made with its muted words filled
+    from the sound round them, those scenes carrying their own room, and PROVEN as it is encoded
     (soundfill.track, muteqc.fill_proof); `fills` is then the record the mute gate holds
     the finished edition to. Off, or whenever that cannot be made, it is the plain command
     it always was (render.build_audio_command), `fills` is None and `info` says why. NEVER
     A GATE: the only failures are the plain command's own and a cancel."""
     info = {"off": True}
-    if fill and spans:
-        progress.note(FILLING)
+    if fill and (spans or scenes):
+        doing = REMAKING if scenes else FILLING
+        progress.note(doing)
         fills, why = soundfill.track(
             source, aidx, astream, spans, full, out_dir, audio_path, abort=abort,
-            on_progress=checking(FILLING),
+            on_progress=checking(doing), scenes=scenes,
             prove=lambda path, rec: muteqc.fill_proof(path, rec, abort=abort))
         if fills is not None:
             n, of, left = soundfill.summary(fills)
-            return None, fills, {"filled": n, "of": of, "left": left,
-                                 "by": fills.get("identity"), "device": fills.get("device")}
+            info = {"filled": n, "of": of, "left": left,
+                    "by": fills.get("identity"), "device": fills.get("device")}
+            if scenes:
+                info["scenes"] = soundfill.scene_summary(fills)
+            return None, fills, info
         if why == cancel.REASON or cancel.stopped(abort):
             return {"error": cancel.REASON, "cancelled": True}, None, info
         info = {"fallback": why}
@@ -1652,13 +1697,20 @@ def fill_line(info):
         return "muted words are plain silence, the fill is switched off in Settings"
     if "fallback" in info:
         return "muted words are plain silence, the fill could not be made: %s" % info["fallback"]
-    left = info.get("left") or {}
+    left, scenes = info.get("left") or {}, info.get("scenes")
     line = "%d of %d muted word(s) filled from the sound round them by %s" % (
         info.get("filled") or 0, info.get("of") or 0, info.get("by"))
     if left:
         line += "; %d left silent (%s)" % (sum(left.values()), ", ".join(
             "%d %s" % (n, why) for why, n in sorted(left.items())))
-    return line
+    if not scenes:
+        return line
+    rest = ["%.1fs of them silent" % scenes["silent_s"]] if scenes.get("silent_s") else []
+    rest += ["%d %s" % (n, why) for why, n in sorted((scenes.get("left") or {}).items())]
+    said = "%d of %d muted scene(s) keep their background" % (scenes["kept"], scenes["of"])
+    tail = " (%s)" % "; ".join(rest) if rest else ""
+    return "%s; %s%s" % (line, said, tail) if info.get("of") else "%s, by %s%s" % (
+        said, info.get("by"), tail)
 
 
 def summaries_for(sm, track_list, rate, proxy, out_dir, summaries=True, abort=None, busy=None):

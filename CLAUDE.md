@@ -14,7 +14,8 @@ mute when something bad is said"; muting the centre channel alone left it audibl
 others); a scene is a whole black screen for its length. Whether its sound goes too is
 decided by what the scene IS first (user-dictated 2026-12-27: "sex scenes should have sound muted, and graphic violence
 that's pg-13 level violence and below should not be muted"; `engine/dialogue.py`): a sex scene
-is always muted; violence at PG-13 level or below (the film is rated PG-13 or lower, or
+is always muted, and since 2026-12-28 is given its own background back without the people in it
+("What a muted scene leaves behind", below); violence at PG-13 level or below (the film is rated PG-13 or lower, or
 VidAngel files it as Non-graphic Violence) always keeps its sound; anything else keeps its
 sound while someone speaks and is muted otherwise. The film's own rating rides on the map from
 VidAngel's record (`sm["vidangel"]["rating"]`).
@@ -714,11 +715,10 @@ through the gap. The word is exactly as gone as it was.
   sound either side with the voices taken out by a small separation model
   (`worker/lib/separator.py`, HTDemucs). ffmpeg encodes the float file; with nothing filled
   the track is byte for byte the plain one.
-- **Only WORD mutes are filled.** A muted scene stays silent (a sex scene's sound always
-  goes), and a word that overlaps a muted scene is never asked for (`soundfill.askable`) and
-  refused by the worker too: a fill there would put sound into the scene's silence and the
-  mute gate would refuse the film. A fill reaches at most 20 ms (`SLACK`) outside its plan,
-  inside the gate's own guards.
+- **A word that overlaps a muted scene is never filled as a word** (`soundfill.askable`), and
+  the worker refuses it too: it belongs to the scene, which stays silent or is given a sound
+  of its own (next section). A fill reaches at most 20 ms (`SLACK`) outside its plan, inside
+  the gate's own guards.
 - **The mute gate proves it, speaker by speaker** (`muteqc.check(fills=)`, `soundfill.listen`).
   A filled gap leaves the plain-silence question and is held to a stricter one: what is in
   the gap must BE its fill (what is not the fill at least 20 dB under it), and the film's own
@@ -756,6 +756,44 @@ through the gap. The word is exactly as gone as it was.
 - The fill's working files leave with the edition (`runners.render_leftovers`,
   `soundfill.leftovers`). `editioncheck.py --fill <fill.json>` holds filled words to the same
   proof while those files are still there.
+
+## What a muted scene leaves behind: its own background (engine/soundfill.py, worker/lib/scenebed.py)
+
+User, 2026-12-28: "with sex scene sounds try to isolate the sex noises and remove them while
+keeping the background noises", and of how: "they should be recreated from 'scratch', voices
+selected, and selectively redone, and background sounds selected, and everything else thrown
+out and regenerated". His rule for words holds in here too: "don't use any audio that happens at the same
+time as the swear word". So a muted sex scene is no longer a stretch of dead silence: the
+music, the room and the street go on, and the people are gone.
+
+- **Which scenes** (`pass2.remade_scenes`, `dialogue.remade`): a full mute filed under
+  nudity or sexual content, and a sound-only tag under Sex. Every other muted scene stays
+  silent. Where the two overlap, silence wins; a scrap under a second is left silent.
+- **A sound-only tag of a scene is not a word** (`pass2.word_mutes` against `sound_off`). It
+  rides in the word lane of the map, and read as a word it would be filled like one. The
+  render, the mute gate and `editioncheck` all ask `word_mutes`.
+- **What the worker is given.** The same one decode writes `fill/scenes.f32`: the film's own
+  sound of the remade scenes and 3 s either side, THROUGH every word mute and every scene
+  that stays silent. A swear word inside a sex scene is therefore zeros before the worker
+  reads anything, as everywhere else.
+- **What it makes** (`scenebed.py`): the voices are taken out by the separator, what is left
+  is listened to by the sound-event model (CED-Base, the one that finds unscripted moans),
+  whatever still sounds like a body or a voice is dropped, and the holes are filled with the
+  scene's own room. A piece it cannot vouch for is not handed over. It works in pieces of 8 s
+  at most, so one bad piece does not cost the scene.
+- **The gate holds it to two questions** (`soundfill.listen`), a second at a time and speaker
+  by speaker: what is there must BE the new sound (the rest 20 dB under it), and what was
+  taken out, the film less the new sound (`soundfill.removed`), must be under -60 dB. Plain
+  silence is asked only of what was left silent (`soundfill.left_silent`).
+- **Never a gate, ever a fallback**, like a word's fill: a piece that cannot be made or
+  proven goes back to silence on its own and the track is encoded again. Without the listener
+  model no scene is given a sound at all (`listener_ready`): nobody would have checked it.
+- The report says "N of M muted scene(s) keep their background". The switch is the fill's own
+  (`settings.sound_fill`). `FILL_REV` is 2 and the listener is in the fill's identity
+  (`soundfill.identity`), so a finished file whose sound was made the old way is never reused
+  as this one.
+- MEASURED on Pulp Fiction's 16 kHz mono sound, seconds in which the listener hears a human
+  sound over 0.10, before and after: 193 to 7 of 216, 16 to 0 of 18, 82 to 8 of 192.
 
 ## Reading subtitles stored as pictures (worker/lib/run_ocr.py)
 

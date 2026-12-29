@@ -43,6 +43,7 @@ import sys
 import time
 
 import edgeqc
+import soundfill
 import timing
 import versions
 
@@ -191,7 +192,9 @@ def check(source, edition, spans, word_spans, full_spans, rate, total, quick=Fal
 
     `fills` is the film's fill record when its muted words were filled (soundfill; `--fill`).
     A filled word is not silent, so it is not listened to for silence: it is held to the
-    mute gate's own question of it (`proof`, muteqc.fill_proof), all of them, quick or not."""
+    mute gate's own question of it (`proof`, muteqc.fill_proof), all of them, quick or not.
+    So is a scene that was given its own background back; what of a scene was not is still
+    listened to for silence (soundfill.left_silent)."""
     read = read or (lambda path, n: _read(path, n, rate, ffmpeg))
     listen = listen or (lambda path, a, b: _listen(path, a, b, ffmpeg))
     carrying, fill_error = filled_spans(fills, word_spans)
@@ -220,7 +223,8 @@ def check(source, edition, spans, word_spans, full_spans, rate, total, quick=Fal
         say("   " + line)
 
     mutes = [("word", a, b) for i, (a, b) in enumerate(word_spans or []) if i not in carrying] + \
-            [("scene", a, b) for a, b in full_spans or []]
+            [("scene", a, b) for a, b in (soundfill.left_silent(fills, full_spans)
+                                          if fills and not fill_error else full_spans) or []]
     if quick:
         mutes = mutes[::4]
     worst = None
@@ -239,7 +243,8 @@ def check(source, edition, spans, word_spans, full_spans, rate, total, quick=Fal
     rep["scene_mutes"] = sum(1 for m in mutes if m[0] == "scene")
     rep["filled"], held = len(carrying), ""
     louder = len(rep["loud"])
-    if carrying:
+    scenes = soundfill.scene_summary(fills)["kept"] if fills else 0
+    if carrying or scenes:
         if proof is None:
             import muteqc
             proof = lambda path, rec: muteqc.fill_proof(path, rec, ffmpeg=ffmpeg)  # noqa: E731
@@ -248,10 +253,13 @@ def check(source, edition, spans, word_spans, full_spans, rate, total, quick=Fal
             rep["loud"].append("the filled words could not be checked: %s" % err)
         else:
             for b in heard.get("bad") or []:
-                rep["loud"].append("filled word at %.2f s %s" % (b["at"], b["why"]))
+                rep["loud"].append("%s at %.2f s %s" % (
+                    "filled word" if b.get("scene") is None else "scene's background", b["at"], b["why"]))
             held = ("; %s held to its fill: %s wrong, %.1f dB clear of the fill at worst, the "
                     "film's own sound under %.1f dB"
-                    % (_count(len(carrying), "filled word"), heard.get("bad_count") or 0,
+                    % (_count(len(carrying), "filled word") + (
+                        " and %s with a background" % _count(scenes, "scene") if scenes else ""),
+                       heard.get("bad_count") or 0,
                        heard.get("worst_residual_db") or 0.0, heard.get("worst_leak_db") or 0.0))
     rep["sound"] = ("SOUND: %s and %s listened to on every speaker; loudest inside any of "
                     "them %s; %d louder than %d dB%s%s"
@@ -278,7 +286,7 @@ def from_map(map_path):
     rate = sm["media"]["rate"]
     stride = int((sm.get("extraction") or {}).get("stride") or 1)
     spans = pass2.mask_spans(pass2.build_tracks(sm, stride))
-    return (spans, pass2.mute_spans(pass2.approved_mutes(sm), rate),
+    return (spans, pass2.mute_spans(pass2.word_mutes(sm), rate),
             pass2.mute_spans(pass2.full_mute_moments(sm), rate), rate,
             int(sm["media"]["total_frames"])), ""
 
@@ -298,7 +306,6 @@ def main(argv=None):
         return 1
     fills = None
     if a.fill:
-        import soundfill
         fills = soundfill.load(a.fill)
         if fills is None:
             print("edition check failed: no fill record this version reads at %s" % a.fill)

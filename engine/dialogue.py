@@ -174,6 +174,23 @@ def sex_scene(moment):
                                          or moment.get("label") in SEX_LABELS)
 
 
+def remade(moment):
+    """PURE. What a scene whose sound is OFF is given back, or None for a scene that stays
+    silent. "sex": its own background with the people taken out of it (user-dictated
+    2026-12-28: "with sex scene sounds try to isolate the sex noises and remove them while
+    keeping the background noises"; soundfill.py, worker/lib/scenebed.py). Anything of nudity
+    or sex that is muted is muted for that sound, whatever its heading, and so is a stretch
+    whose sound alone VidAngel takes under one."""
+    if not isinstance(moment, dict):
+        return None
+    if moment.get("category") in SEX_CATEGORIES:
+        return "sex"
+    tag = moment.get("vidangel")
+    if isinstance(tag, dict) and tag.get("sound_only") and moment.get("label") in SEX_LABELS:
+        return "sex"
+    return None
+
+
 def mild_violence(moment, rating=None):
     """PURE. Is this violence at PG-13 level or below? `rating` is the film's own."""
     if not isinstance(moment, dict) or moment.get("category") != "violence":

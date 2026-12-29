@@ -177,11 +177,14 @@ def check(path, word_spans, full_spans, muted_channels, ffmpeg=FFMPEG, abort=Non
     from the sound round them. A word span that carries a fill is not silent and is not
     asked to be: it is held to its fill (soundfill.listen), which is the stricter question,
     the film's own sound from that time under THIS gate's limit in what is not the fill.
-    Every other span, and every scene, is heard as silence exactly as before. Without the
-    record a filled track is refused like any track with sound in a mute."""
+    Every other span is heard as silence exactly as before, and so is every scene, but for
+    what of it was given a background of its own (the record's `beds`, 2026-12-28), which is
+    held to THAT sound the same way. Without the record a filled track is refused like any
+    track with sound in a mute."""
     carrying = soundfill.filled(fills) if fills else {}
     word_w, word_short = windows([s for i, s in enumerate(word_spans or []) if i not in carrying])
-    full_w, full_short = windows(full_spans)
+    made = soundfill.anything(fills) if fills else False
+    full_w, full_short = windows(soundfill.left_silent(fills, full_spans) if fills else full_spans)
     report = {"ok": True, "error": None, "limit_db": SILENT_DB,
               "channels": list(muted_channels or []),
               "words": dict(judge([], []), too_short=word_short),
@@ -195,7 +198,7 @@ def check(path, word_spans, full_spans, muted_channels, ffmpeg=FFMPEG, abort=Non
     if fills and len(fills.get("gaps") or []) != len(word_spans or []):
         return fail("mute QC: the fill record is not this edition's (%d row(s) for %d muted "
                     "word span(s))" % (len(fills.get("gaps") or []), len(word_spans or [])))
-    if not word_w and not full_w and not carrying:
+    if not word_w and not full_w and not made:
         short = word_short + full_short
         report["verdict"] = ("mute QC: nothing was muted — there is nothing to listen for"
                              if not short else
@@ -226,9 +229,9 @@ def check(path, word_spans, full_spans, muted_channels, ffmpeg=FFMPEG, abort=Non
             return fail("mute QC: %s" % err)
         report[key].update(verdict)
 
-    if carrying:
+    if made:
         if on_stage:
-            on_stage("fills", len(carrying))
+            on_stage("fills", sum(1 for g in soundfill._rows(fills) if g.get("filled")))
         heard, err = soundfill.listen(
             path, fills, SILENT_DB, START_GUARD_S, END_GUARD_S, MIN_WINDOW_S,
             work_dir or os.path.dirname(str(fills.get("fills") or "")) or os.path.dirname(path),
@@ -259,8 +262,9 @@ def check(path, word_spans, full_spans, muted_channels, ffmpeg=FFMPEG, abort=Non
     g = report["fills"]
     if g and g.get("bad"):
         worst = g["bad"][0]
-        return fail("mute QC: the sound at %s where a muted word was filled %s%s"
-                    % (clock(worst["at"]), worst["why"],
+        return fail("mute QC: the sound at %s where a muted %s %s%s"
+                    % (clock(worst["at"]), "word was filled" if worst.get("scene") is None
+                       else "scene was given its background", worst["why"],
                        " and %d more" % (g["bad_count"] - 1) if g["bad_count"] > 1 else ""))
     peaks = [p for p in (w["peak_db"], f["peak_db"]) if p is not None]
     short = word_short + full_short + (g["too_short"] if g else 0)

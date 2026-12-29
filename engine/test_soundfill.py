@@ -693,7 +693,7 @@ class ModelTests(unittest.TestCase):
         with open(os.path.join(d, "x.safetensors"), "wb") as f:
             f.write(b"abcd")
         self.assertEqual(soundfill.model_ready(d), (True, ""))
-        self.assertEqual(soundfill.identity(d), "HTDemucs@cccccccccccc/r%d" % soundfill.FILL_REV)
+        self.assertEqual(soundfill.identity(d, listener=None), "HTDemucs@cccccccccccc/r%d" % soundfill.FILL_REV)
 
 
 if __name__ == "__main__":
