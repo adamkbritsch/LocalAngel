@@ -21,6 +21,9 @@ WORKER_PY="$ROOT/worker/.venv/bin/python"
 if [ "$(uname)" = "Darwin" ]; then ENGINE_PY=/usr/bin/python3; else ENGINE_PY="$WORKER_PY"; fi
 LOGS="$(mktemp -d "${TMPDIR:-/tmp}/expurgate-suites.XXXXXX")"
 trap 'rm -rf "$LOGS"' EXIT
+# What a test makes and forgets goes with the logs: on the backend /tmp is memory, and 2,807 such
+# folders held 1.25 GB of it (2026-12-28).
+mkdir "$LOGS/tmp"; export TMPDIR="$LOGS/tmp"
 
 # One line a test file: its folder, the python that runs it, its module, and which part of how many.
 line() {

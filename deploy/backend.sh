@@ -30,7 +30,7 @@
 #   - touch the worker's venv, the models' weights or anything under ~/.expurgate.
 #
 # It sends engine/, worker/lib/, docs/ and config.example.json: the code, and the two things its
-# suites read from beside it.
+# suites read from beside it; and worker/requirements.txt, which says what the venv there must hold.
 set -euo pipefail
 BRANCH=vidangel-plan
 MODE="${1:-}"
@@ -134,6 +134,7 @@ rsync -ac --exclude '__pycache__' --exclude '*.pyc' --exclude '.DS_Store' \
 rsync -ac --exclude '__pycache__' --exclude '*.pyc' --exclude '.DS_Store' \
   "$ROOT/worker/lib" "$HOST:$NEXT/discretion/worker/"
 rsync -ac "$ROOT/deploy/suites.sh" "$HOST:$NEXT/discretion/deploy/"
+[ ! -f "$ROOT/worker/requirements.txt" ] || rsync -ac "$ROOT/worker/requirements.txt" "$HOST:$NEXT/discretion/worker/"
 # A model the backend has never had: what git holds of it (its pin and small files), never what is
 # linked into the copy, its weights. One that is there keeps the pin its weights were fetched by.
 PINNED="$(cd "$ROOT/worker" && for p in */MODEL.json; do [ ! -e "$p" ] || dirname "$p"; done | tr '\n' ' ')"
@@ -141,6 +142,17 @@ NEW="$("${SSH[@]}" "for m in $PINNED; do [ -d discretion/worker/\$m ] || echo \$
 for m in $NEW; do
   rsync -ac --no-links "$ROOT/worker/$m" "$HOST:$NEXT/discretion/worker/"
 done
+
+# A chat with the local AI there comes first: the two share one memory, and the AI was stopped for lack
+# of it while a deploy's suites ran (2026-12-28). The file is the one engine/card.py reads.
+SESSION="${EXPURGATE_SESSION_PROCS:-/sys/fs/cgroup/user.slice/user-\$(id -u).slice/user@\$(id -u).service/app.slice/llama-server.service/cgroup.procs}"
+if ! "${SSH[@]}" "n=0; while [ -n \"\$(cat \"$SESSION\" 2>/dev/null)\" ]; do
+    [ \$n = 0 ] && echo '== waiting: the local AI there is in use'
+    [ \$n -ge ${EXPURGATE_SESSION_WAIT:-1800} ] && exit 1
+    sleep 1; n=\$((n + 1)); done"; then
+  echo "the local AI on $HOST is still in use. What it runs was not touched: deploy again later."
+  exit 1
+fi
 
 echo "== suites there"
 # Off the graphics card: a test that runs a real model there would take it from the local AI
@@ -161,7 +173,8 @@ PUT_IN='put_in() {
   rsync -ac --delete --exclude __pycache__ "$1/engine/" discretion/engine/ &&
   rsync -ac --delete --exclude __pycache__ "$1/worker/lib/" discretion/worker/lib/ &&
   rsync -ac --delete "$1/docs/" discretion/docs/ &&
-  cp -p "$1/config.example.json" discretion/config.example.json
+  cp -p "$1/config.example.json" discretion/config.example.json &&
+  { [ ! -f "$1/worker/requirements.txt" ] || cp -p "$1/worker/requirements.txt" discretion/worker/; }
 }'
 UNIT=.config/systemd/user/expurgate.service
 rsync -ac "$ROOT/deploy/expurgate.service" "$HOST:$NEXT/expurgate.service"
@@ -171,6 +184,7 @@ if ! "${SSH[@]}" "set -e; $PUT_IN
   mkdir -p discretion-backups/was-$STAMP/worker .config/systemd/user
   cp -Rp discretion/engine discretion/docs discretion/config.example.json discretion-backups/was-$STAMP/
   cp -Rp discretion/worker/lib discretion-backups/was-$STAMP/worker/
+  cp -p discretion/worker/requirements.txt discretion-backups/was-$STAMP/worker/ 2>/dev/null || true
   cp -p discretion/DEPLOYED discretion-backups/was-$STAMP/DEPLOYED 2>/dev/null || true
   tar czf discretion-backups/deploy-$STAMP.tgz -C discretion-backups/was-$STAMP engine worker/lib docs config.example.json
   if ! cmp -s $NEXT/expurgate.service $UNIT; then

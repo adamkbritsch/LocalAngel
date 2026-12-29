@@ -73,6 +73,7 @@ class DeployTests(unittest.TestCase):
         for name, text in (("ssh", SSH), ("rsync", RSYNC), ("systemctl", SYSTEMCTL)):
             write(os.path.join(self.fake, "bin", name), text, 0o755)
         self.states("idle")
+        self.session, self.wait = os.path.join(self.fake, "no-session"), "1"
         self.tree = os.path.join(self.fake, "home", "discretion")
         self.live = os.path.join(self.fake, "backend", "discretion")
         self.origin = os.path.join(self.fake, "origin.git")
@@ -128,7 +129,8 @@ class DeployTests(unittest.TestCase):
         env = {"PATH": os.path.join(self.fake, "bin") + ":" + os.environ.get("PATH", ""),
                "HOME": os.path.join(self.fake, "home"), "FAKE": self.fake,
                "TMPDIR": os.path.join(self.fake, "tmp"), "EXPURGATE_DEPLOY_WAIT": "1",
-               "PYTHONUSERBASE": os.environ.get("PYTHONUSERBASE", "")}
+               "PYTHONUSERBASE": os.environ.get("PYTHONUSERBASE", ""),
+               "EXPURGATE_SESSION_PROCS": self.session, "EXPURGATE_SESSION_WAIT": self.wait}
         os.makedirs(env["TMPDIR"], exist_ok=True)
         r = subprocess.run(["/bin/bash", os.path.join(self.tree, "deploy", "backend.sh")]
                            + list(args), env=env, stdout=subprocess.PIPE,
@@ -280,6 +282,16 @@ class DeployTests(unittest.TestCase):
         self.assertIn("IN A PART", self.said)
         self.assertIn("-- FAILS: test_long", self.said)
 
+    def test_what_a_test_leaves_behind_goes_with_the_suites(self):
+        """/tmp is memory on the backend: 2,807 forgotten folders held 1.25 GB of it, and the local
+        AI that lives in the same memory was stopped for lack of it (2026-12-28)."""
+        write(os.path.join(self.tree, "engine", "test_messy.py"),
+              "import os, tempfile, unittest\nclass T(unittest.TestCase):\n    def test_it(self):\n"
+              "        open(os.environ['FAKE'] + '/left', 'w').write(tempfile.mkdtemp())\n")
+        self.assertEqual(self.suites(), 0, self.said)
+        left = read(os.path.join(self.fake, "left"))
+        self.assertFalse(os.path.exists(left), left)
+
     def test_a_long_test_file_that_does_not_import_is_a_failure_too(self):
         write(os.path.join(self.tree, "engine", "test_long.py"), "# PARTS 3\nimport nothing_like_it\n")
         self.assertNotEqual(self.suites(), 0)
@@ -291,6 +303,35 @@ class DeployTests(unittest.TestCase):
         self.assertNotEqual(self.deploy(), 0)
         self.assertIn("were started", self.said)
         self.unchanged()
+
+    def test_the_list_of_packages_goes_too(self):
+        """It said what the worker needs on a machine that had never been told (2026-12-29)."""
+        write(os.path.join(self.tree, "worker", "requirements.txt"), "demucs==4.1.0\n")
+        write(os.path.join(self.live, "worker", "requirements.txt"), "old\n")
+        self.commit("a package")
+        self.git("push", "-q", "origin", "vidangel-plan")
+        self.assertEqual(self.deploy(), 0, self.said)
+        self.assertEqual(read(os.path.join(self.live, "worker", "requirements.txt")), "demucs==4.1.0\n")
+
+    def test_an_engine_that_does_not_come_back_gets_its_old_list_back(self):
+        write(os.path.join(self.tree, "worker", "requirements.txt"), "demucs==4.1.0\n")
+        write(os.path.join(self.live, "worker", "requirements.txt"), "old\n")
+        self.commit("a package")
+        self.git("push", "-q", "origin", "vidangel-plan")
+        self.states("idle", "idle", "down")
+        self.assertNotEqual(self.deploy(), 0)
+        self.assertEqual(read(os.path.join(self.live, "worker", "requirements.txt")), "old\n")
+
+    def test_its_suites_wait_there_while_somebody_talks_to_the_local_ai(self):
+        """They ran beside it in the same memory, and it was stopped for lack of that (2026-12-28)."""
+        procs = os.path.join(self.fake, "session")
+        write(procs, "123\n")
+        self.session, self.wait = procs, "2"
+        self.assertNotEqual(self.deploy(), 0)
+        self.assertIn("local AI", self.said)
+        self.unchanged()
+        write(procs, "")
+        self.assertEqual(self.deploy(), 0, self.said)
 
     def test_a_film_running_there_stops_it(self):
         self.states("running")
