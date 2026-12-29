@@ -30,6 +30,12 @@ The names of sounds in the code and the logs (`Gunshot`, `Screaming`, `Shatter` 
 > AudioSet ontology, Google LLC, licensed under Creative Commons Attribution-ShareAlike 4.0
 > International. https://research.google.com/audioset/ontology/index.html
 
+## The soft sounds in this repository
+
+The 29 short sounds in `worker/lib/softsounds/` (a distant shot, a thud, a door and so on) were made with Stable
+Audio 3 Small SFX, once, and are what the model gave, not the model. It is licensed under the Stability AI
+Community License, Copyright (c) Stability AI Ltd. All Rights Reserved. Powered by Stability AI.
+
 ## Programs called, never linked or shipped
 
 ffmpeg, x265, dovi_tool, mkvtoolnix and whisper.cpp are run as the user's own installed programs. Subtitles
