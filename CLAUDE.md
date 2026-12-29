@@ -194,11 +194,22 @@ be on the mac" (and earlier that day: "the backend of expurgate isn't even this 
   and `~/discretion/worker` there, no git; linger is on, so it runs without a login). It
   listens on 8766 on every interface. A caller from another machine presents the token in
   the engine's `~/.expurgate/remote_token` as `X-Expurgate-Token`; loopback is trusted.
-- **An engine or worker edit does nothing until it is deployed.** All three suites green
-  here; a backup tgz of the Ally's copy; `rsync -a --delete` of `engine/` and `worker/lib/`
-  (never the venv, never the model's weights); the suites again THERE; then `systemctl
-  --user restart expurgate.service`. Never while a film is running there. A long job started
-  over ssh needs `systemd-run --user`, or it dies with the connection.
+- **An engine or worker edit does nothing until it is deployed, and what is deployed is what is
+  PUSHED** (`deploy/backend.sh`, 2026-12-28). Several chats edit this one tree, so it nearly
+  always holds a half-made edit; the script used to refuse over one, and sending the folder
+  would have sent it. It exports `origin/vidangel-plan` into a throwaway folder that stands in
+  for the home folder (the engine finds its worker at `~/discretion/worker`, so a copy tested
+  under the real home tests THIS tree's worker), runs the pushed script and all three suites
+  from there, and never sends the venv or a model's weights. `--check` does everything that
+  happens here and sends nothing.
+- **It is tried beside what runs there and swapped in last** (same day). It used to be sent
+  straight into the folder films are made from and tested there for minutes with the engine
+  up: a Start pressed meanwhile ran a film on untried code, and the restart killed it. The
+  suites run in `~/discretion-next` there, the engine is asked again whether a film is
+  running, and only then is the code swapped and the engine restarted. An engine that does
+  not come back gets its old code, and its old unit, back. Files are compared by content: a
+  change of the same length made in the same second was skipped as "already there".
+  A long job started over ssh needs `systemd-run --user`, or it dies with the connection.
 - **A film gives way to whatever Adam is doing there** (2026-12-28; the backend is a games
   console). The unit is `deploy/expurgate.service`, sent by the deploy when it differs, and
   runs at `CPUWeight=idle`: Steam's games are in the same slice, and equal weights gave a
@@ -1100,8 +1111,10 @@ frames and 421 mutes in 32 minutes, nothing wrong.
   with `/usr/bin/python3`, which is CLT Python 3.9.6; bare `python3` on this machine is miniconda
   3.12, which cannot catch a 3.9 incompatibility — so the 3.9 rule above is only enforced by the
   production interpreter.
-- Three separate suites, all green before any deploy. The engine discovery does NOT reach the
-  other two:
+- Three separate suites, all green before any deploy. `bash deploy/suites.sh` runs all three at
+  once, one process a test file, in about 45 s (two minutes one after another), and refuses to
+  call it a pass unless every file was started. Each by itself (the engine discovery does NOT
+  reach the other two):
   - Engine: `cd engine && /usr/bin/python3 -m unittest discover -p 'test_*.py'`
   - Dashboard: `cd engine/dashboard && /usr/bin/python3 -m unittest test_server`
   - Worker: `cd worker/lib && ../.venv/bin/python -m unittest discover -p 'test_*.py'`

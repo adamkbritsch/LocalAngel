@@ -1,0 +1,259 @@
+"""deploy/backend.sh, run for real against a backend that is a folder.
+
+WHY (2026-12-28): six chats edit one tree. The script refused to send anything while any file of
+the engine had an unfinished edit, which with six of them is always; and what it had already sent
+was tested in the folder films are made from. Every case here runs the script itself, with an
+`ssh` that runs the command in a folder of this machine and an `rsync` that copies into it, so
+nothing leaves this machine and no engine is touched.
+
+The backend has no deploy/ folder, so there this file has nothing to test.
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPT = os.path.join(HERE, "deploy", "backend.sh")
+
+SSH = r'''#!/bin/bash
+# ssh [-o X]... host command...: the command, run in the folder that stands for the backend.
+while [ "$1" = "-o" ]; do shift 2; done
+shift
+echo "$*" >> "$FAKE/ssh.log"
+case "$*" in
+  *"python3 - "*) cat >/dev/null                      # the engine, asked what it is doing
+     s="$(head -1 "$FAKE/states")"
+     [ "$(wc -l < "$FAKE/states")" -gt 1 ] && sed -i.bak 1d "$FAKE/states"
+     echo "$s"; exit 0 ;;
+esac
+cd "$FAKE/backend" && HOME="$FAKE/backend" exec bash -c "$*"
+'''
+RSYNC = r'''#!/bin/bash
+a=(); for x in "$@"; do case "$x" in boss@backend:*) x="$FAKE/backend/${x#*:}";; esac; a+=("$x"); done
+[ -f "$FAKE/no-room" ] && case "$*" in *discretion-next*) echo "no space left" >&2; exit 11;; esac
+exec /usr/bin/rsync "${a[@]}"
+'''
+SYSTEMCTL = '#!/bin/bash\necho "$*" >> "$FAKE/systemctl.log"\n'
+
+ENGINE_TEST = '''import os, unittest
+class T(unittest.TestCase):
+    def test_it(self):
+        import film
+        self.assertEqual(film.NAME, %r)
+%s
+'''
+PLAIN_TEST = "import unittest\nclass T(unittest.TestCase):\n    def test_it(self):\n        pass\n"
+
+
+def write(path, text, mode=None):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+    if mode:
+        os.chmod(path, mode)
+
+
+def read(path):
+    with open(path) as f:
+        return f.read()
+
+
+@unittest.skipUnless(os.path.exists(SCRIPT) and shutil.which("git") and
+                     os.path.exists("/usr/bin/rsync"),
+                     "no deploy/ here (the backend), or no git or rsync")
+class DeployTests(unittest.TestCase):
+    def setUp(self):
+        self.fake = tempfile.mkdtemp(prefix="expurgate-deploy-test-")
+        self.addCleanup(shutil.rmtree, self.fake, ignore_errors=True)
+        for name, text in (("ssh", SSH), ("rsync", RSYNC), ("systemctl", SYSTEMCTL)):
+            write(os.path.join(self.fake, "bin", name), text, 0o755)
+        self.states("idle")
+        self.tree = os.path.join(self.fake, "home", "discretion")
+        self.live = os.path.join(self.fake, "backend", "discretion")
+        self.origin = os.path.join(self.fake, "origin.git")
+        subprocess.check_call(["git", "init", "-q", "--bare", self.origin])
+        subprocess.check_call(["git", "init", "-q", self.tree])
+        self.git("checkout", "-q", "-b", "vidangel-plan")
+        self.git("remote", "add", "origin", self.origin)
+        for name in ("backend.sh", "suites.sh", "expurgate.service"):
+            src = os.path.join(HERE, "deploy", name)
+            if os.path.exists(src):
+                write(os.path.join(self.tree, "deploy", name), read(src))
+        write(os.path.join(self.tree, ".gitignore"), ".env\n.venv/\nmodels\n__pycache__/\n")
+        write(os.path.join(self.tree, ".env"), "EXPURGATE_BACKEND=boss@backend\n")
+        write(os.path.join(self.tree, "engine", "dashboard", "test_server.py"), PLAIN_TEST)
+        write(os.path.join(self.tree, "worker", "lib", "test_worker.py"), PLAIN_TEST)
+        write(os.path.join(self.tree, "worker", "describer", "MODEL.json"), "{}")
+        write(os.path.join(self.tree, "docs", "x.md"), "x")
+        write(os.path.join(self.tree, "config.example.json"), "{}")
+        self.film("new")
+        # What a machine holds and git does not.
+        for root in (self.tree, self.live):
+            os.makedirs(os.path.join(root, "worker", ".venv", "bin"))
+            os.symlink(sys.executable, os.path.join(root, "worker", ".venv", "bin", "python"))
+            os.makedirs(os.path.join(root, "worker", "models"))
+        # What the backend runs before.
+        write(os.path.join(self.live, "engine", "film.py"), "NAME = 'old'\n")
+        write(os.path.join(self.live, "engine", "gone.py"), "")
+        write(os.path.join(self.live, "worker", "lib", "w.py"), "")
+        write(os.path.join(self.live, "docs", "x.md"), "old")
+        write(os.path.join(self.live, "config.example.json"), "{}")
+        write(os.path.join(self.live, "DEPLOYED"), "before\n")
+        self.commit("the first")
+        self.git("push", "-q", "origin", "vidangel-plan")
+
+    def git(self, *args):
+        return subprocess.check_output(
+            ["git", "-C", self.tree, "-c", "user.name=t", "-c", "user.email=t@t",
+             "-c", "commit.gpgsign=false"] + list(args), stderr=subprocess.STDOUT).decode().strip()
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "--short", "HEAD")
+
+    def film(self, name, extra=""):
+        write(os.path.join(self.tree, "engine", "film.py"), "NAME = %r\n" % name)
+        write(os.path.join(self.tree, "engine", "test_film.py"), ENGINE_TEST % (name, extra))
+
+    def states(self, *answers):
+        write(os.path.join(self.fake, "states"), "\n".join(answers) + "\n")
+
+    def deploy(self, *args):
+        env = {"PATH": os.path.join(self.fake, "bin") + ":" + os.environ.get("PATH", ""),
+               "HOME": os.path.join(self.fake, "home"), "FAKE": self.fake,
+               "TMPDIR": os.path.join(self.fake, "tmp"), "EXPURGATE_DEPLOY_WAIT": "1",
+               "PYTHONUSERBASE": os.environ.get("PYTHONUSERBASE", "")}
+        os.makedirs(env["TMPDIR"], exist_ok=True)
+        r = subprocess.run(["/bin/bash", os.path.join(self.tree, "deploy", "backend.sh")]
+                           + list(args), env=env, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=120)
+        self.said = r.stdout.decode()
+        self.assertEqual(os.listdir(env["TMPDIR"]), [], "it left its copy behind:\n" + self.said)
+        return r.returncode
+
+    def runs(self):
+        return read(os.path.join(self.live, "engine", "film.py"))
+
+    def restarts(self):
+        try:
+            log = read(os.path.join(self.fake, "systemctl.log"))
+        except IOError:
+            return 0
+        return sum(1 for line in log.splitlines() if "restart" in line or " start " in line)
+
+    def unchanged(self):
+        self.assertIn("old", self.runs(), self.said)
+        self.assertTrue(os.path.exists(os.path.join(self.live, "engine", "gone.py")))
+        self.assertEqual(read(os.path.join(self.live, "DEPLOYED")), "before\n")
+        self.assertFalse(os.path.exists(os.path.join(self.fake, "backend", "discretion-next")))
+
+    # ---- what goes ----
+
+    def test_what_is_pushed_goes_and_nobody_elses_edits_do(self):
+        pushed = self.git("rev-parse", "--short", "HEAD")
+        self.film("committed here, not pushed")
+        self.commit("not pushed")
+        self.film("half-written", extra="    def test_not_finished(self):\n        self.fail()\n")
+        write(os.path.join(self.tree, "engine", "test_new.py"), "this is not python yet (")
+        self.assertEqual(self.deploy(), 0, self.said)
+        self.assertIn("new", self.runs())
+        self.assertFalse(os.path.exists(os.path.join(self.live, "engine", "test_new.py")))
+        self.assertFalse(os.path.exists(os.path.join(self.live, "engine", "gone.py")))
+        self.assertTrue(read(os.path.join(self.live, "DEPLOYED")).startswith(pushed + " "))
+        self.assertEqual(self.restarts(), 1)
+        # Every test file of the three suites ran, here and there.
+        self.assertEqual(self.said.count("suites: 3 tests in 3 files, all pass"), 2, self.said)
+        # The shared tree is as it was, and what stayed behind is said.
+        self.assertIn("half-written", read(os.path.join(self.tree, "engine", "film.py")))
+        self.assertIn("not in it", self.said)
+
+    def test_the_machines_own_things_are_left_alone(self):
+        self.assertEqual(self.deploy(), 0, self.said)
+        self.assertTrue(os.path.exists(os.path.join(self.live, "worker", ".venv", "bin", "python")))
+        self.assertTrue(os.path.isdir(os.path.join(self.live, "worker", "models")))
+        self.assertFalse(os.path.exists(os.path.join(self.fake, "backend", "discretion-next")))
+        backups = os.listdir(os.path.join(self.fake, "backend", "discretion-backups"))
+        self.assertTrue([b for b in backups if b.startswith("deploy-")], backups)
+
+    # ---- what stops it ----
+
+    def test_a_suite_that_fails_here_sends_nothing(self):
+        self.film("new", extra="    def test_broken(self):\n        self.fail('BROKEN HERE')\n")
+        self.commit("broken")
+        self.git("push", "-q", "origin", "vidangel-plan")
+        self.assertNotEqual(self.deploy(), 0)
+        self.assertIn("BROKEN HERE", self.said)
+        self.unchanged()
+
+    def test_a_test_file_that_does_not_import_is_a_failure(self):
+        write(os.path.join(self.tree, "worker", "lib", "test_other.py"), "import nothing_like_it\n")
+        self.commit("broken")
+        self.git("push", "-q", "origin", "vidangel-plan")
+        self.assertNotEqual(self.deploy(), 0)
+        self.unchanged()
+
+    def test_suites_that_never_started_are_not_a_pass(self):
+        # The first version of suites.sh: xargs refused the lines, two tests ran, "all pass".
+        write(os.path.join(self.fake, "bin", "xargs"), "#!/bin/bash\ncat >/dev/null\n", 0o755)
+        self.assertNotEqual(self.deploy(), 0)
+        self.assertIn("were started", self.said)
+        self.unchanged()
+
+    def test_a_film_running_there_stops_it(self):
+        self.states("running")
+        self.assertNotEqual(self.deploy(), 0)
+        self.assertIn("film is running", self.said)
+        self.unchanged()
+
+    def test_a_suite_that_fails_there_leaves_what_runs_there_untouched(self):
+        self.film("new", extra="    def test_only_there(self):\n"
+                               "        self.assertNotIn('CUDA_VISIBLE_DEVICES', os.environ, 'ONLY THERE')\n")
+        self.commit("fails on the backend")
+        self.git("push", "-q", "origin", "vidangel-plan")
+        self.assertNotEqual(self.deploy(), 0)
+        self.assertIn("ONLY THERE", self.said)
+        self.unchanged()
+        self.assertEqual(self.restarts(), 0)
+
+    def test_a_film_started_while_its_suites_ran_there_stops_it(self):
+        self.states("idle", "running")
+        self.assertNotEqual(self.deploy(), 0)
+        self.assertIn("film", self.said)
+        self.unchanged()
+        self.assertEqual(self.restarts(), 0)
+
+    def test_what_could_not_be_sent_changes_nothing(self):
+        write(os.path.join(self.fake, "no-room"), "")
+        self.assertNotEqual(self.deploy(), 0)
+        self.unchanged()
+        self.assertEqual(self.restarts(), 0)
+
+    def test_an_engine_that_does_not_come_back_gets_its_old_code_back(self):
+        self.states("idle", "idle", "down")
+        self.assertNotEqual(self.deploy(), 0)
+        self.unchanged()
+        self.assertEqual(self.restarts(), 2)
+
+    def test_check_does_everything_here_and_nothing_there(self):
+        self.assertEqual(self.deploy("--check"), 0, self.said)
+        self.unchanged()
+        self.assertEqual(self.restarts(), 0)
+
+    def test_a_word_it_does_not_know_deploys_nothing(self):
+        self.assertNotEqual(self.deploy("--chekc"), 0)
+        self.unchanged()
+
+    def test_status_says_what_runs_there_and_what_is_pushed(self):
+        self.assertEqual(self.deploy("--status"), 0, self.said)
+        self.assertIn("before", self.said)
+        self.assertIn(self.git("rev-parse", "--short", "HEAD"), self.said)
+        self.unchanged()
+
+
+if __name__ == "__main__":
+    unittest.main()

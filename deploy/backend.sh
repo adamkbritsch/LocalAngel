@@ -1,34 +1,44 @@
 #!/bin/bash
-# Put this checkout's engine and worker code on the machine the engine runs on.
+# Put the engine and worker code that is PUSHED on the machine the engine runs on.
 #
 # WHY THIS EXISTS (user-dictated 2026-12-27: "the entire backend should be on the ally, only a thin
 # front should be on the mac"). The app no longer carries an engine, so an engine edit reaches a film
 # only by getting to the backend, and for a day that was six commands typed by hand in the right
 # order. Twice that day the backend ran code five commits behind the repo without anything saying so.
 #
-#   bash deploy/backend.sh            suites here, then deploy, suites there, restart
+#   bash deploy/backend.sh            suites here, send, suites there, swap it in, restart
+#   bash deploy/backend.sh --check    everything that happens here, then stop: nothing is sent
 #   bash deploy/backend.sh --status   say what the backend is doing and which commit it runs
 #
 # The backend's ssh name comes from EXPURGATE_BACKEND (user@host), in the environment or in .env
 # (which is never committed): no machine's address belongs in the repo.
 #
+# WHAT GOES IS A CLEAN COPY OF origin/vidangel-plan, never this folder (2026-12-28). Several chats
+# edit this one tree, so it nearly always holds somebody's half-made edit: refusing to deploy over
+# one meant never deploying, and sending the folder would send it. The copy is made in a folder that
+# stands in for the home folder, because the engine finds its worker at ~/discretion/worker: with
+# the real home, the suites of the copy would have tested the worker of this tree. This script too is
+# the pushed one, run from that copy, so an edit to it cannot change a deploy half way.
+#
+# IT IS TRIED BESIDE WHAT RUNS THERE, AND SWAPPED IN LAST (same day). It used to be sent straight into
+# the folder films are made from and tested there for minutes, with the engine up: a Start pressed
+# meanwhile ran a film on untried code, and the restart then killed that film.
+#
 # What it will not do:
-#   - deploy while a film is running there (the worker is run by path, so a half-synced folder is
-#     what the next step of that film would run);
-#   - leave the backend on code its own suites fail: the copy made just before is put back;
-#   - touch the worker's venv, the model's weights or anything under ~/.expurgate.
+#   - deploy while a film is running there, asked before anything is sent and again before the swap;
+#   - leave the backend on code its own suites fail, or on code its engine does not start with;
+#   - touch the worker's venv, the models' weights or anything under ~/.expurgate.
 #
 # It sends engine/, worker/lib/, docs/ and config.example.json: the code, and the two things its
 # suites read from beside it.
 set -euo pipefail
+BRANCH=vidangel-plan
+MODE="${1:-}"
+case "$MODE" in ""|--check|--status) ;; *) echo "usage: backend.sh [--check | --status]   (nothing was done)" >&2; exit 2;; esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ -f "$ROOT/.env" ] && . "$ROOT/.env"
 HOST="${EXPURGATE_BACKEND:?set EXPURGATE_BACKEND=user@host (the machine the engine runs on), here or in .env}"
 SSH=(ssh -o ConnectTimeout=15 "$HOST")
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-COMMIT="$(git -C "$ROOT" rev-parse --short HEAD)"
-dirty() { git -C "$ROOT" status --porcelain -- engine worker/lib docs deploy config.example.json | head -1; }
-DIRTY="$(dirty)"
 
 # What the engine there says it is doing, asked on its own loopback (trusted, no token needed).
 backend_state() {
@@ -44,116 +54,157 @@ else:
 PY
 }
 
-if [ "${1:-}" = "--status" ]; then
-  echo "backend: $HOST is $(backend_state)"
-  echo "it runs: $("${SSH[@]}" 'cat discretion/DEPLOYED 2>/dev/null || echo "an undated copy (deployed by hand)"')"
-  echo "this checkout: $COMMIT${DIRTY:+ plus uncommitted changes}"
+if [ -z "${EXPURGATE_COPY_OF:-}" ]; then
+  # ---- in the shared tree: find out what is pushed, copy it out, run the copy's own script ----
+  git -C "$ROOT" fetch -q origin "$BRANCH" || { echo "GitHub could not be asked what is pushed: nothing was done"; exit 1; }
+  COMMIT="$(git -C "$ROOT" rev-parse --short "origin/$BRANCH")"
+  AHEAD="$(git -C "$ROOT" rev-list --count "origin/$BRANCH..HEAD")"
+  EDITS="$(git -C "$ROOT" status --porcelain -- engine worker/lib docs deploy config.example.json | wc -l | tr -d ' ')"
+  LEFT=""
+  [ "$AHEAD" = 0 ] || LEFT="$AHEAD commit(s) that are not pushed"
+  [ "$EDITS" = 0 ] || LEFT="${LEFT:+$LEFT and }$EDITS file(s) with unfinished edits"
+
+  if [ "$MODE" = "--status" ]; then
+    echo "backend: $HOST is $(backend_state)"
+    echo "it runs: $("${SSH[@]}" 'cat discretion/DEPLOYED 2>/dev/null || echo "an undated copy (deployed by hand)"')"
+    echo "pushed:  $COMMIT${LEFT:+   (here besides: $LEFT)}"
+    exit 0
+  fi
+
+  COPY="$(mktemp -d "${TMPDIR:-/tmp}/expurgate-deploy.XXXXXX")"
+  trap 'rm -rf "$COPY"' EXIT          # links in it are removed, never what they lead to
+  mkdir "$COPY/discretion"
+  git -C "$ROOT" archive "$COMMIT" | tar -x -C "$COPY/discretion"
+  # What a machine holds and git does not. .expurgate: the suites check THIS machine's setup.
+  link() { if [ -e "$1" ]; then ln -s "$1" "$2"; fi; }
+  link "$HOME/.expurgate" "$COPY/.expurgate"
+  link "$HOME/expurgate-scratch" "$COPY/expurgate-scratch"
+  link "$ROOT/engine-site" "$COPY/discretion/engine-site"
+  link "$ROOT/worker/.venv" "$COPY/discretion/worker/.venv"
+  link "$ROOT/worker/models" "$COPY/discretion/worker/models"
+  for w in "$ROOT"/worker/*/*.safetensors; do
+    d="$COPY/discretion/worker/$(basename "$(dirname "$w")")"
+    if [ -d "$d" ]; then link "$w" "$d/$(basename "$w")"; fi
+  done
+  echo "== $COMMIT, as pushed${LEFT:+   (not in it: $LEFT)}"
+  # A new home hides python's per-user packages (numpy): it is told where they are.
+  PYTHONUSERBASE="${PYTHONUSERBASE:-$(/usr/bin/python3 -m site --user-base)}" \
+    HOME="$COPY" EXPURGATE_BACKEND="$HOST" EXPURGATE_COPY_OF="$COMMIT" EXPURGATE_REAL_HOME="$HOME" \
+    bash "$COPY/discretion/deploy/backend.sh" ${MODE:+"$MODE"}
   exit 0
 fi
 
-if [ -n "$DIRTY" ]; then
-  echo "refusing: what goes to the backend (engine/, worker/lib/, docs/, config.example.json) has"
-  echo "uncommitted changes (or deploy/ does). What runs films must be a commit."
-  exit 1
-fi
+# ---- in the copy ----
+COMMIT="$EXPURGATE_COPY_OF"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 
 echo "== suites here"
-( cd "$ROOT/engine" && /usr/bin/python3 -m unittest discover -p 'test_*.py' >/dev/null 2>&1 ) \
-  || { echo "engine suite fails here: not deploying"; exit 1; }
-( cd "$ROOT/engine/dashboard" && /usr/bin/python3 -m unittest test_server >/dev/null 2>&1 ) \
-  || { echo "dashboard suite fails here: not deploying"; exit 1; }
-( cd "$ROOT/worker/lib" && ../.venv/bin/python -m unittest discover -p 'test_*.py' >/dev/null 2>&1 ) \
-  || { echo "worker suite fails here: not deploying"; exit 1; }
+bash "$ROOT/deploy/suites.sh" || { echo "a suite fails here: not deploying"; exit 1; }
 
-# Asked again: the suites take minutes, and an edit made meanwhile would have been sent under the
-# name of a commit it is not in.
-if [ -n "$(dirty)" ] || [ "$(git -C "$ROOT" rev-parse --short HEAD)" != "$COMMIT" ]; then
-  echo "refusing: the code changed while its suites ran. Commit, then run this again."
-  exit 1
-fi
-
+# ssh and rsync from here on, as the person who owns the keys.
+export HOME="$EXPURGATE_REAL_HOME"
 STATE="$(backend_state)"
 if [ "$STATE" = "running" ]; then
   echo "refusing: a film is running on $HOST. Deploy when it has finished."
   exit 1
 fi
-echo "== backend is $STATE; saving what it runs now"
-"${SSH[@]}" "mkdir -p discretion-backups && tar czf discretion-backups/deploy-$STAMP.tgz -C discretion engine worker/lib docs config.example.json"
+if [ "$MODE" = "--check" ]; then
+  echo "checked: $COMMIT passes here and $HOST is $STATE. Nothing was sent."
+  exit 0
+fi
 
-RS=(rsync -a --delete --exclude '__pycache__' --exclude '*.pyc' --exclude '.DS_Store')
-echo "== sending $COMMIT"
-"${RS[@]}" "$ROOT/engine/" "$HOST:discretion/engine/"
-"${RS[@]}" "$ROOT/worker/lib/" "$HOST:discretion/worker/lib/"
-# The suites read these beside engine/ (the briefing, every config key the engine reads): left
-# behind, a new key here fails a test THERE and the deploy puts the old code back for nothing.
-"${RS[@]}" "$ROOT/docs/" "$HOST:discretion/docs/"
-rsync -a "$ROOT/config.example.json" "$HOST:discretion/config.example.json"
+# discretion-next stands in for the home folder there, as the copy does here.
+NEXT=discretion-next
+trap '"${SSH[@]}" "rm -rf $NEXT" || true' EXIT
+echo "== backend is $STATE; sending $COMMIT beside what it runs"
+"${SSH[@]}" "set -e; rm -rf $NEXT; mkdir -p $NEXT/discretion/worker
+  ln -s \"\$HOME/discretion/worker/.venv\" $NEXT/discretion/worker/.venv
+  for d in describer separator models; do [ -e discretion/worker/\$d ] && ln -s \"\$HOME/discretion/worker/\$d\" $NEXT/discretion/worker/\$d; done
+  for d in .expurgate .linuxbrew .local expurgate-scratch; do [ -e \"\$HOME/\$d\" ] && ln -s \"\$HOME/\$d\" $NEXT/\$d; done
+  true"
+# By content (-c): every file of the copy carries its commit's time, and a change of the same length
+# made in the same second would have been taken for the file already there.
+rsync -ac --exclude '__pycache__' --exclude '*.pyc' --exclude '.DS_Store' \
+  "$ROOT/engine" "$ROOT/docs" "$ROOT/config.example.json" "$HOST:$NEXT/discretion/"
+rsync -ac --exclude '__pycache__' --exclude '*.pyc' --exclude '.DS_Store' \
+  "$ROOT/worker/lib" "$HOST:$NEXT/discretion/worker/"
+rsync -ac "$ROOT/deploy/suites.sh" "$HOST:$NEXT/discretion/deploy/"
 
 echo "== suites there"
 # Off the graphics card: a test that runs a real model there would take it from the local AI
-# session, or the film, that has it.
-if ! "${SSH[@]}" 'set -e
-    export CUDA_VISIBLE_DEVICES=
-    rm -f /tmp/expurgate-deploy-engine.log /tmp/expurgate-deploy-dash.log /tmp/expurgate-deploy-worker.log
-    cd ~/discretion/engine && ../worker/.venv/bin/python -m unittest discover -p "test_*.py" >/tmp/expurgate-deploy-engine.log 2>&1
-    cd ~/discretion/engine/dashboard && ../../worker/.venv/bin/python -m unittest test_server >/tmp/expurgate-deploy-dash.log 2>&1
-    cd ~/discretion/worker/lib && ../.venv/bin/python -m unittest discover -p "test_*.py" >/tmp/expurgate-deploy-worker.log 2>&1'
-then
-  echo "a suite FAILS on $HOST. Putting back what it ran before (deploy-$STAMP.tgz)."
-  # The failures themselves, not the log's tail: the suites print pages after their last line.
-  "${SSH[@]}" 'for f in engine dash worker; do
-      l=/tmp/expurgate-deploy-$f.log; [ -f "$l" ] || continue
-      echo "-- $f: $(grep -E "^Ran |^OK|^FAILED" "$l" | tr "\n" " ")"
-      grep -E -A14 "^(FAIL|ERROR):" "$l" | head -80
-    done' || true
-  # Put back EXACTLY: unpack beside, then sync with --delete, so a file this deploy added goes too.
-  "${SSH[@]}" "set -e; rm -rf discretion-backups/restore-$STAMP; mkdir -p discretion-backups/restore-$STAMP
-    tar xzf discretion-backups/deploy-$STAMP.tgz -C discretion-backups/restore-$STAMP
-    rsync -a --delete --exclude '__pycache__' discretion-backups/restore-$STAMP/engine/ discretion/engine/
-    rsync -a --delete --exclude '__pycache__' discretion-backups/restore-$STAMP/worker/lib/ discretion/worker/lib/
-    rsync -a --delete discretion-backups/restore-$STAMP/docs/ discretion/docs/
-    cp -p discretion-backups/restore-$STAMP/config.example.json discretion/config.example.json
-    rm -rf discretion-backups/restore-$STAMP"
-  echo "the backend is on its old code and was not restarted."
+# session, or the film, that has it. Gently: somebody may be playing on that machine.
+if ! "${SSH[@]}" "export CUDA_VISIBLE_DEVICES= HOME=\"\$HOME/$NEXT\" JOBS=4; exec nice -n 15 bash \$HOME/discretion/deploy/suites.sh"; then
+  echo "a suite FAILS on $HOST. What it runs was not touched."
   exit 1
 fi
 
-# The unit file too: until 2026-12-28 it existed on the backend alone.
-UNIT=.config/systemd/user/expurgate.service
-if ! "${SSH[@]}" "cat $UNIT 2>/dev/null" | cmp -s - "$ROOT/deploy/expurgate.service"; then
-  echo "== the service file differs: replacing it"
-  "${SSH[@]}" "mkdir -p discretion-backups .config/systemd/user; [ -f $UNIT ] && cp -p $UNIT discretion-backups/expurgate.service-$STAMP; true"
-  rsync -a "$ROOT/deploy/expurgate.service" "$HOST:$UNIT"
-  "${SSH[@]}" "systemctl --user daemon-reload"
-fi
-
-echo "== restarting the engine"
-"${SSH[@]}" "echo '$COMMIT deployed $STAMP' > discretion/DEPLOYED && systemctl --user restart expurgate.service"
-for _ in $(seq 1 30); do
-  [ "$(backend_state)" != "down" ] && break
-  sleep 1
-done
 STATE="$(backend_state)"
-if [ "$STATE" = "down" ]; then
-  echo "the engine did not come back on $HOST. Its log: journalctl --user -u expurgate.service -n 40"
+if [ "$STATE" = "running" ]; then
+  echo "refusing: a film was started on $HOST while its suites ran. What it runs was not touched."
   exit 1
 fi
+
+# Exactly: with --delete, so a file that is gone from the code goes there too.
+PUT_IN='put_in() {
+  rsync -ac --delete --exclude __pycache__ "$1/engine/" discretion/engine/ &&
+  rsync -ac --delete --exclude __pycache__ "$1/worker/lib/" discretion/worker/lib/ &&
+  rsync -ac --delete "$1/docs/" discretion/docs/ &&
+  cp -p "$1/config.example.json" discretion/config.example.json
+}'
+UNIT=.config/systemd/user/expurgate.service
+rsync -ac "$ROOT/deploy/expurgate.service" "$HOST:$NEXT/expurgate.service"
+
+echo "== saving what it runs now, putting $COMMIT in its place, restarting the engine"
+if ! "${SSH[@]}" "set -e; $PUT_IN
+  mkdir -p discretion-backups/was-$STAMP/worker .config/systemd/user
+  cp -Rp discretion/engine discretion/docs discretion/config.example.json discretion-backups/was-$STAMP/
+  cp -Rp discretion/worker/lib discretion-backups/was-$STAMP/worker/
+  cp -p discretion/DEPLOYED discretion-backups/was-$STAMP/DEPLOYED 2>/dev/null || true
+  tar czf discretion-backups/deploy-$STAMP.tgz -C discretion-backups/was-$STAMP engine worker/lib docs config.example.json
+  if ! cmp -s $NEXT/expurgate.service $UNIT; then
+    echo '== the service file differs: replacing it'
+    [ ! -f $UNIT ] || cp -p $UNIT discretion-backups/was-$STAMP/expurgate.service
+    [ ! -f $UNIT ] || cp -p $UNIT discretion-backups/expurgate.service-$STAMP
+    cp $NEXT/expurgate.service $UNIT
+    systemctl --user daemon-reload
+  fi
+  put_in $NEXT/discretion
+  echo '$COMMIT deployed $STAMP' > discretion/DEPLOYED
+  systemctl --user restart expurgate.service"
+then STATE=down
+else
+  for _ in $(seq 1 "${EXPURGATE_DEPLOY_WAIT:-30}"); do
+    STATE="$(backend_state)"
+    [ "$STATE" != "down" ] && break
+    sleep 1
+  done
+fi
+if [ "$STATE" = "down" ]; then
+  echo "the engine did not come back on $HOST with $COMMIT. Its last words:"
+  "${SSH[@]}" "journalctl --user -u expurgate.service -n 15 --no-pager 2>/dev/null" || true
+  echo "== putting back what it ran before"
+  "${SSH[@]}" "set -e; $PUT_IN
+    was=discretion-backups/was-$STAMP
+    put_in \$was
+    [ ! -f \$was/DEPLOYED ] || cp -p \$was/DEPLOYED discretion/DEPLOYED
+    if [ -f \$was/expurgate.service ]; then cp -p \$was/expurgate.service $UNIT; systemctl --user daemon-reload; fi
+    rm -rf \$was
+    systemctl --user restart expurgate.service"
+  echo "the backend is on its old code, restarted."
+  exit 1
+fi
+"${SSH[@]}" "rm -rf discretion-backups/was-$STAMP"
 echo "deployed: $COMMIT on $HOST (engine is $STATE)"
 
 # The describing model is fetched once per machine and never sent (8.9 GB). When the pin in this
 # checkout is not the one the backend holds, its summaries come from another model than the repo
-# names, and only this line would say so.
-HERE_PIN="$(shasum -a 256 "$ROOT/worker/describer/MODEL.json" 2>/dev/null | cut -d' ' -f1)"
-THERE_PIN="$("${SSH[@]}" 'sha256sum discretion/worker/describer/MODEL.json 2>/dev/null | cut -d" " -f1' || true)"
-if [ -n "$HERE_PIN" ] && [ "$HERE_PIN" != "$THERE_PIN" ]; then
-  echo "note: the describing model pinned here is not the one on $HOST. Copy worker/describer's"
-  echo "      small files there and run worker/lib/fetch_describer.py on it."
-fi
-# The same for the model the fill separates voices with (worker/separator, 84 MB, never sent).
-# Without it there a muted word is plain silence and Setup says so; this says it at deploy.
-HERE_PIN="$(shasum -a 256 "$ROOT/worker/separator/MODEL.json" 2>/dev/null | cut -d' ' -f1)"
-THERE_PIN="$("${SSH[@]}" 'sha256sum discretion/worker/separator/MODEL.json 2>/dev/null | cut -d" " -f1' || true)"
-if [ -n "$HERE_PIN" ] && [ "$HERE_PIN" != "$THERE_PIN" ]; then
-  echo "note: the separation model pinned here is not the one on $HOST. Copy worker/separator's"
-  echo "      small files there and run worker/lib/fetch_separator.py on it."
-fi
+# names, and only this line would say so. The same for the model the fill separates voices with
+# (worker/separator, 84 MB): without it there a muted word is plain silence and Setup says so.
+for m in describer separator; do
+  HERE_PIN="$(shasum -a 256 "$ROOT/worker/$m/MODEL.json" 2>/dev/null | cut -d' ' -f1 || true)"
+  THERE_PIN="$("${SSH[@]}" "sha256sum discretion/worker/$m/MODEL.json 2>/dev/null | cut -d' ' -f1" || true)"
+  if [ -n "$HERE_PIN" ] && [ "$HERE_PIN" != "$THERE_PIN" ]; then
+    echo "note: the model pinned in worker/$m here is not the one on $HOST. Copy that folder's"
+    echo "      small files there and run worker/lib/fetch_$m.py on it."
+  fi
+done
