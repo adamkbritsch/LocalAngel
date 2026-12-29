@@ -296,6 +296,17 @@ class TakenBackTests(unittest.TestCase):
         self.assertEqual(soundfill.voice_summary(rec)["spoken"], 0)
         self.assertEqual([b["filled"] for b in rec["beds"]], [False, False])
 
+    def test_a_line_where_the_films_own_sound_is_on_touches_nothing(self):
+        """Not left to the gate: what it takes back is silence, and here the film is playing."""
+        rec = self.rec()
+        self.write("pcm.f32", np.full((9000, 1), 0.1))
+        soundfill.say(self.pcm, rec, {"sound": self.path("v.f32"), "lines": [
+            {"id": "a", "lo": 100, "hi": 1900, "offset": 0, "ok": True},
+            {"id": "b", "lo": 1900, "hi": 2900, "offset": 0, "ok": True}]}, [(0, 1900)])
+        self.assertTrue(np.allclose(self.now(), 0.1))
+        self.assertEqual((rec["beds"], [l["why"] for l in rec["lines"]]),
+                         ([], [soundfill.NOT_WHOLE, soundfill.UNHEARD]))
+
     def test_a_line_past_the_end_of_the_track_is_left_out_alone(self):
         rec = self.rec(beds=[(0, 1000)])
         self.write("v.f32", np.full((5000, 1), 0.5))
