@@ -1,6 +1,5 @@
-"""The generated voices, mixed into the scenes whose own sound is off (user, 2026-12-28:
-"everywhere subtitles appear without voices should now just be generated voices for those
-characters"). voices.py makes them before the picture; this is their place in the sound, and
+"""The generated voices, mixed into the scenes whose own sound is off (decided 2026-12-28:
+a caption nobody is heard to say is said, in that character's voice). voices.py makes them before the picture; this is their place in the sound, and
 that they are heard whatever else of a scene's sound could or could not be made: a line that is
 spoken is no longer printed."""
 import json
@@ -183,7 +182,7 @@ class RealFfmpeg(Voiced):
         self.assertLess(abs(self.heard(5.0, 6.0, 1)), 0.2)
 
     def test_a_clean_word_is_heard_in_a_mute_with_the_picture_showing(self):
-        """User, 2026-12-28: "I want every mute covered with an audio thing": the word in the
+        """Every mute has some sound in it: the word in the
         character's voice, the film's own background under it."""
         for ask in (True, False):
             rec, why = self.track((2.0, 3.0), kind="word", ask=ask)
@@ -570,7 +569,7 @@ class TrackTests(unittest.TestCase):
                       "is neither heard nor printed", pass2.fill_line(info))
 
     def test_the_report_says_what_covers_every_mute(self):
-        """User, 2026-12-28: "I want every mute covered with an audio thing". Silent ones are
+        """Every mute has some sound in it. Silent ones are
         named with why, whatever way the track was made."""
         import pass2
         (_e, _f, info), _asked, _ran = self.make((dict(self.REC, muted=[[0, 48000]]), ""), None)

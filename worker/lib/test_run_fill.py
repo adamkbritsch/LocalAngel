@@ -1,3 +1,4 @@
+# PARTS 3
 """The fill worker, with the model stood in for: what it writes, and above all where it
 will not."""
 import json
@@ -266,8 +267,7 @@ class Stopped(Exception):
 
 
 class CarryOnTests(Job):
-    """User, 2026-12-28: "it should continue where it left off when re-activated, not at the
-    beginning of the step". A stop is the process gone, at any moment."""
+    """Activated again, a film goes on inside the step it was stopped in. A stop is the process gone, at any moment."""
 
     WORDS = [(5 * SR, 6 * SR), (30 * SR, 31 * SR), (55 * SR, 56 * SR)]
     SAID = [(4 * SR, 7 * SR), (20 * SR, 40 * SR), (54 * SR, 57 * SR)]
@@ -330,7 +330,7 @@ class CarryOnTests(Job):
         self.assertEqual((len(made), first[1:]), (1, again[1:]))
         self.assertTrue(np.array_equal(first[0][:, 500:1500].astype("<f4"), again[0][:, 500:1500].astype("<f4")))
         for n, other in enumerate(({"kind": "sex"}, {"replaced": []}, {"sounds": None}, {"here": (500, 1400)},
-                                   {"w_lo": 91}, {"seed": 1}, {"sound": sound * 0.9})):
+                                   {"w_lo": 91}, {"seed": 1}, {"sound": sound * 0.9}, {"gun": True})):
             run_fill.kept_scene_part(store, **dict(usual, **other))
             self.assertEqual(len(made), n + 2, other)
 
@@ -479,8 +479,7 @@ class SceneTests(Job):
         self.assertEqual((beds, scenes[0]["why"]), ([], "the scene's own sound was not kept"))
 
     def test_a_phone_that_went_with_somebodys_window_rings_again_and_is_in_the_record(self):
-        """User, 2026-12-28: "should still stick to the plot, that's the 2nd most important point,
-        immediately behind censorship". And everything said of it is in the film's own samples."""
+        """The plot comes right after the censorship. And everything said of it is in the film's own samples."""
         import test_plotsounds as tp
         self.film_with_a_scene()
         film = np.fromfile(self.pcm + ".scenes", dtype="<f4").reshape(-1, len(NAMES))
@@ -642,6 +641,14 @@ class ViolentSceneTests(Job):
         self.assertFalse(np.array_equal(after[a:a + 10], self.film_[a:a + 10]))
         kept = np.fromfile(self.fills, dtype="<f4").reshape(-1, len(NAMES))
         self.assertTrue(np.array_equal(kept[:b - a], after[a:b]))
+
+    def test_the_gun_the_engine_tells_of_reaches_the_scene(self):
+        self.film_with_a_shot()
+        half = lambda mono, rate: self.hear(mono, rate) * np.where(np.arange(527) == 0, 1.0, 0.45)
+        names = lambda **over: [e["name"] for e in self.run_it(self.job(**over), listen=half)[1][0]["info"][0]["events"]]
+        self.assertEqual(names(gun=True), ["shot"])
+        self.film_with_a_shot()
+        self.assertEqual(names(), ["thud"])
 
     def test_a_muted_scene_is_all_new_sound(self):
         """Its calm stretches are the film's own too, and the gate holds a muted scene to

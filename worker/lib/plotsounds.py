@@ -1,7 +1,7 @@
 """The sounds a story needs, brought back into a scene whose sound was made again.
 
-WHY (user-dictated 2026-12-28: what is heard behind a black screen "should still stick to the plot,
-that's the 2nd most important point, immediately behind censorship"). scenebed.py throws away
+WHY (decided 2026-12-28: what is heard behind a black screen keeps to the plot, which comes right
+after the censorship). scenebed.py throws away
 two whole seconds when it hears a body in them, and softscene.py a stretch no step could clean.
 A phone, a knock or a door in those seconds went too, and somebody the story needs then arrived
 from nowhere.

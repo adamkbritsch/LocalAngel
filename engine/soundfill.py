@@ -1,13 +1,12 @@
 """THE FILL: what a muted word leaves is filled with the film's own background, and the
 finished edition is held to that fill.
 
-WHY (user, 2026-12-28: "is there an ai in it yet that fills in the sound that's muted from
-swear words"; 2026-12-27, of muting every speaker: "you can use audio outside of that block
-to fill it in with ai, but don't use any audio that happens at the same time as the swear
-word"). A muted word was plain silence on every speaker, so the room, the traffic and the
-score dropped out with it for a second. Now the gap carries a steady texture with the colour
-of the film's background just before the word, turning into its colour just after
-(worker/lib/fillcore.py). The word is as gone as it was.
+WHY (decided 2026-12-27, of muting every speaker: the gap is filled in from the sound round it,
+and nothing that plays at the time of the swear word is ever used). A muted word was plain
+silence on every speaker, so the room, the traffic and the score dropped out with it for a
+second. Now the gap carries a steady texture with the colour of the film's background just
+before the word, turning into its colour just after (worker/lib/fillcore.py). The word is as
+gone as it was.
 
 HOW THE RULE IS KEPT: BY WHAT EACH PART IS GIVEN.
   1. ffmpeg decodes the sound track THROUGH THE MUTES into a file of samples
@@ -20,8 +19,7 @@ HOW THE RULE IS KEPT: BY WHAT EACH PART IS GIVEN.
      (the Mac) and 9.0.2 (the Ally): with no fill written, this track is BYTE FOR BYTE the
      track the plain command makes.
 
-A SCENE KEEPS ITS OWN BACKGROUND (user-dictated 2026-12-28: "with sex scene sounds try to
-isolate the sex noises and remove them while keeping the background noises"). Until then every
+A SCENE KEEPS ITS OWN BACKGROUND (decided 2026-12-28: the people go, the rest stays). Until then every
 scene whose sound goes was plain silence. For the scenes pass2.remade_scenes names, and for
 those alone, the same decode writes a third file: the film's own sound of the scene and three
 seconds either side, THROUGH THE WORD MUTES, so a swear word said in it is silence there too.
@@ -30,8 +28,8 @@ scene's silence; what it cannot clear stays silent. A scene that is not asked fo
 be made or proven, is silent as before, and a word that overlaps one is left to that silence
 (askable).
 
-A VERY VIOLENT SCENE IS MADE MILDER the same way (user-dictated 2026-12-28: "redo the sound of
-the very violent scenes to reflect the same vibe but less violent"; worker/lib/softscene.py).
+A VERY VIOLENT SCENE IS MADE MILDER the same way (decided 2026-12-28: the same mood, less violence;
+worker/lib/softscene.py).
 Most of them PLAY today. Such a scene ("on") is silent only in the worker's file: what need not
 change comes back to the sample, and so does all of it when it cannot be made (without_sound).
 
@@ -82,7 +80,9 @@ import worker
 # 5: a scene's plot sounds are kept or made, and a whole line can be said again (2026-12-28).
 # 6: the room the model takes away with the people is put back, a beating is a few soft blows,
 #    and a gun or glass is told only where one is surely heard (2026-12-28).
-FILL_REV = 6
+# 7: an animal the film does not have is the last of a voice and goes, and VidAngel's own words
+#    say whether a gun is fired (2026-12-29).
+FILL_REV = 7
 
 MODEL_DIR = os.path.expanduser("~/discretion/worker/separator")
 # What a very violent scene's new sound is made with (worker/lib/softscene.py): the film-sound
@@ -512,8 +512,8 @@ def build_hear_command(ffmpeg, path, audio_index, ranges, out_path):
 def worker_spec(pcm_path, names, gaps, muted, fills_path, model_dir=MODEL_DIR, seed=0,
                 rate=RATE, scenes=None, film=None, film_ranges=None, listener=None, sentences=None, kept=None):
     """PURE. What the fill worker is asked. No path to the film is in it. `muted` is what stays
-    silent whatever the worker makes; `scenes` ([(lo, hi, kind, plays today, lines said again)]
-    in samples) is what it is to make again, from `film` (build_decode_command's third file).
+    silent whatever the worker makes; `scenes` ([(lo, hi, kind, plays today, lines said again,
+    a gun is in it)] in samples) is what it is to make again, from `film` (build_decode_command's third file).
     With no `model_dir` it is asked for room tone alone; "cover" asks for that wherever nothing
     better comes of a mute (worker/lib/roomtone.py)."""
     ask = askable(gaps, muted)
@@ -530,7 +530,8 @@ def worker_spec(pcm_path, names, gaps, muted, fills_path, model_dir=MODEL_DIR, s
         spec["scenes"] = {"pcm": film, "ranges": [[a * FRAME, b * FRAME] for a, b in film_ranges or []],
                           "spans": [dict({"lo": s[0], "hi": s[1], "kind": s[2]},
                                          **dict(([("on", True)] if s[3:] and s[3] else [])
-                                                + ([("replaced", s[4])] if s[4:] and s[4] else [])))
+                                                + ([("replaced", s[4])] if s[4:] and s[4] else [])
+                                                + ([("gun", True)] if s[5:] and s[5] else [])))
                                     for s in scenes],
                           "listener": listener}
         if any(s[2] in VIOLENT for s in scenes):
@@ -643,8 +644,7 @@ def voice_summary(rec):
 
 def mute_summary(rec):
     """PURE. {"voice", "background", "silent", "why"}: every mute of the film, a word's or a
-    scene's, by what covers it (user, 2026-12-28: "I want every mute covered with an audio
-    thing"). A mute with a voice in it counts as that; one with SILENT_S of nothing is silent,
+    scene's, by what covers it (decided 2026-12-28: every mute has some sound in it). A mute with a voice in it counts as that; one with SILENT_S of nothing is silent,
     and `why` counts the reasons."""
     out, why, made = {"voice": 0, "background": 0, "silent": 0}, {}, _made(rec)
     rate = float((rec or {}).get("rate") or RATE)
@@ -719,7 +719,7 @@ def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progr
     gaps = sample_spans(spans)
     scenes, lines = [s for s in scenes or [] if s[1] > s[0]], spoken_lines(voices)
     scenes += line_scenes(lines, scenes, full)
-    asked = [(lo, hi, s[2], on) for s, on, (lo, hi) in
+    asked = [(lo, hi, s[2], on, bool(s[3:] and s[3])) for s, on, (lo, hi) in
              zip(scenes, played(scenes, full), sample_spans([s[:2] for s in scenes]))]
     if not asked and not lines and not full and not any(hi > lo for lo, hi in gaps):
         return None, "no muted word to fill"
@@ -766,8 +766,8 @@ def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progr
     if not size or size % (4 * len(names)):
         return None, "the decoded sound is not whole frames (%d bytes)" % size
     end = size // (4 * len(names))
-    todo = [(lo, min(hi, end), kind, on, said_again(lines, lo, min(hi, end), not on) if kind in VIOLENT else [])
-            for lo, hi, kind, on in todo if lo < end]
+    todo = [(lo, min(hi, end), kind, on, said_again(lines, lo, min(hi, end), not on) if kind in VIOLENT else [], gun)
+            for lo, hi, kind, on, gun in todo if lo < end]
     if ok or room:
         result, why = _ask(pcm, names, gaps, muted, fills, work, model_dir if ok else None, seed, todo, film,
                            film_ranges, listener, abort, on_progress, sentence_spans(lines))
@@ -778,7 +778,7 @@ def make(source, audio_index, stream, spans, full, out_dir, abort=None, on_progr
         result = {"gaps": [{"lo": lo, "hi": hi, "why": unasked} for lo, hi in gaps]}
     result = dict(result, scenes=list(result.get("scenes") or []) + [
         {"lo": lo, "hi": hi, "kind": kind, "on": on, "why": cannot[kind], "info": [], "back": []}
-        for lo, hi, kind, on in asked if cannot[kind]])
+        for lo, hi, kind, on, _gun in asked if cannot[kind]])
     rec = record(spans, gaps, result, layout, names, fills, taken, ranges,
                  identity(model_dir, listener or listener_ready()[0]), muted=muted, film=film,
                  film_ranges=film_ranges)

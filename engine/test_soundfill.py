@@ -1,6 +1,6 @@
 """The fill, engine side: what each part is given, the commands on real ffmpeg, and the
-gate's arithmetic (user, 2026-12-27: "you can use audio outside of that block to fill it in
-with ai, but don't use any audio that happens at the same time as the swear word")."""
+gate's arithmetic (decided 2026-12-27: filled in from the sound round it, never from the time of
+the word)."""
 import json
 import os
 import shutil
@@ -638,7 +638,7 @@ class RealFfmpeg(unittest.TestCase):
         self.assertEqual(soundfill.summary(rec)[:2], (3, 3))
 
     def test_what_was_finished_is_still_there_after_a_stop_and_gone_once_the_track_is_made(self):
-        """User, 2026-12-28: "it should continue where it left off when re-activated"."""
+        """Activated again, a film goes on inside the step it was stopped in."""
         whole, seen, ends = fake_fill_worker(), [], []
 
         def run(spec_json, out_json, **kw):

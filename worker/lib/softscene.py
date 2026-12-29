@@ -1,9 +1,9 @@
 """A very violent scene's sound, made milder: the same scene, without its shots, blows and screams.
 
-WHY (user-dictated 2026-12-28: "redo the sound of the very violent scenes to reflect the same
-vibe but less violent"; "voices selected, and selectively redone, and background sounds
-selected, and everything else thrown out and regenerated"). Until then such a scene was dead
-silence, or, when somebody spoke during it, every gunshot at full strength under a black screen.
+WHY (decided 2026-12-28: such a scene keeps its mood and loses its violence; what is worth
+keeping of the voices and the background is picked out, and everything else is thrown out and
+made anew). Until then such a scene was dead silence, or, when somebody spoke during it, every
+gunshot at full strength under a black screen.
 
 HOW, and why the listener is asked at every step:
   1. the splitter (splitter.py, Bandit v2, made for film sound) gives the scene's speech, its
@@ -24,12 +24,11 @@ HOW, and why the listener is asked at every step:
      stands for, never over LOUDEST_DB, and from the same speakers.
 Where nothing violent is heard the film's own sound is untouched, to the sample.
 
-THE PLOT COMES RIGHT AFTER THE CENSORSHIP (user-dictated 2026-12-28: it "should still stick to the
-plot, that's the 2nd most important point, immediately behind censorship"). So a shot is still
-known for a shot, far off, and a fall for a fall: they land wherever the film's own is out, and the
-listener is not asked to find nothing in them (it was, for a day: every one it could name was
-dropped, and a man was shot in silence). Every blow and cry is in the answer's "events" with its
-moment and what became of it, and so is talk that went ("unheard"), for the text on the screen.
+THE PLOT COMES RIGHT AFTER THE CENSORSHIP (decided 2026-12-28). So a shot is still known for a
+shot, far off, and a fall for a fall: they land wherever the film's own is out, and the listener
+is not asked to find nothing in them (it was, for a day: every one it could name was dropped,
+and a man was shot in silence). Every blow and cry is in the answer's "events" with its moment
+and what became of it, and so is talk that went ("unheard"), for the text on the screen.
 
 A swear word inside the scene is silence in what this is given (scenebed.py says how), so
 nothing that plays while one is said is ever used.
@@ -240,12 +239,13 @@ def _without(part, spans, words, rate, seed, key):
     return out
 
 
-def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=()):
+def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=(), gun=False):
     """(new [C, T], holes, info) for the scene [lo, hi) of the window `x`: what plays there
     instead, silent outside it. `x` is the film's sound with its muted words silent;
     `parts(x, rate, full)` the splitter's {"speech", "music", "effects"}, each like `x` with
     only the speakers `full` in it; `tag(mono, rate)` the listener's [windows, 527];
-    `replaced` where a line of the film's goes because a generated one says it. `holes` must
+    `replaced` where a line of the film's goes because a generated one says it; `gun`: the list
+    tells of one in it. `holes` must
     stay silent: the muted words, and what no step could make safe. `info` has "events", [{"at",
     "name", "now": "softer" or "lost"}], "unheard", the talk that went with a stretch no step could
     clean, and "out", the hits and the cries taken out; all in samples of the window."""
@@ -318,7 +318,7 @@ def make(x, rate, names, scene, parts, tag, sounds, seed=0, key=0, replaced=()):
         i, j = -(-a // step), min(len(e), b // step)
         if j > i and row[list(VIOLENT)].max() >= HEARD and not any(p < b and a < q for p, q, _r, _i in hits):
             hits.append((a, b, row, [i + int(np.argmax(e[i:j]))]))
-    armed = any(row[list(BLASTS)].max() >= GUN_SURE for _a, _b, row, _i in hits)
+    armed = gun or any(row[list(BLASTS)].max() >= GUN_SURE for _a, _b, row, _i in hits)
     landed, last = [], {}
     for a, b, row, blown in sorted(hits, key=lambda h: h[0]):
         kind = _kind(row, (b - a) / float(rate), armed)

@@ -1,12 +1,9 @@
 #!/usr/bin/python3
 """Black screen with the sound on, or with the sound off? Read off what is SAID.
 
-User-dictated 2026-12-27, three messages: "screen must either be fully blacked out or skipped,
-the decision between fully blacked out and skipped depends on the subtitle transcripts attached
-to the moments for those decisions"; "if the subtitle says 'moans' as an infer that they are
-moaning or doing something sexual then it should skip it"; and then "actually nothing should be
-all out skipped, it should just be muted fully and blacked out, or just blacked out. that'll
-make the dolby vision re-application step easier."
+Decided 2026-12-27: the screen goes fully black, never partly, and nothing is skipped: a moment is black
+and muted, or just black. Which of the two is read off the film's own subtitles there; a caption that says
+a sound is sexual takes the sound too. (Nothing skipped also keeps the Dolby Vision data in step.)
 
 So there is no partial cover (no tracked box) and nothing is ever removed from the film: the
 edition has the source's exact frame count. A picture moment gets one of two treatments, and
@@ -18,8 +15,8 @@ which one is not a setting. It is read, per moment, from the film's own subtitle
                                                        stay — muting would lose dialogue
     nobody speaks                                   -> BLACK + MUTED  nothing said is lost
 
-WHAT THE SCENE IS COMES FIRST (user-dictated later the same day: "sex scenes should have sound
-muted, and graphic violence that's pg-13 level violence and below should not be muted"):
+WHAT THE SCENE IS COMES FIRST (decided later the same day: a sex scene's sound is muted, violence at
+PG-13 level or below keeps its own):
 
     a sex scene                                     -> BLACK + MUTED  always, whoever speaks
     violence at PG-13 level or below                -> BLACK          always: its sound is not
@@ -180,13 +177,11 @@ def remade(moment, rating=None):
     """PURE. What sound a scene is given in place of its own, or None for one that keeps what
     it has (its own sound, or silence). `rating` is the film's.
     "sex", when its sound is off: its own background with the people taken out of it
-    (user-dictated 2026-12-28: "with sex scene sounds try to isolate the sex noises and remove
-    them while keeping the background noises"; soundfill.py, worker/lib/scenebed.py). Anything
+    (decided 2026-12-28; soundfill.py, worker/lib/scenebed.py). Anything
     of nudity or sex that is muted is muted for that sound, whatever its heading, and so is a
     stretch whose sound alone VidAngel takes under one.
     "violent", sound on or off: violence above PG-13 level, with its shots, blows and screams
-    exchanged for soft ones (user-dictated the same day: "redo the sound of the very violent
-    scenes to reflect the same vibe but less violent"; worker/lib/softscene.py). Violence at
+    exchanged for soft ones (decided the same day; worker/lib/softscene.py). Violence at
     that level or below keeps its own (mild_violence)."""
     if not isinstance(moment, dict):
         return None
@@ -211,6 +206,26 @@ def mild_violence(moment, rating=None):
         return False
     return moment.get("label") in MILD_VIOLENCE_LABELS \
         or str(rating or "").strip().upper() in [r.upper() for r in MILD_RATINGS]
+
+
+# What VidAngel's people write where something goes off. READ on 46 films' lists: a gun that is only
+# named is mostly one that somebody is hit with, and a shot is a gun's unless an arrow or a bow is named.
+_GOES_OFF = re.compile(r"\b(?:\w*gun ?(?:fire|fights?|shots?(?! wounds?))|gun(?:s|ned) (?:\w+ ){0,3}down|shoot\w*|"
+                       r"(?<!gun )shots?|firefights?|explo\w+|bombs?|blow(?:s|n) up|detonat\w*|artillery|"
+                       r"opens? fire|fir(?:e|es|ed|ing) (?:\w+ ){0,4}(?:\w*guns?|rifles?|pistols?|revolvers?|weapons?|"
+                       r"rockets?|cannons?))\b", re.I)
+_ARROW = re.compile(r"\b(?:arrows?|(?:cross)?bows?|darts?|taser)\b", re.I)
+
+
+def gun_told(moment):
+    """PURE. Does the list say that something is fired or explodes in this violent moment? False is
+    no "no": most lists tell it, an old map tells nothing."""
+    if not isinstance(moment, dict) or moment.get("category") != "violence" \
+            or moment.get("label") in vidangel.NOT_VIOLENCE:
+        return False
+    said = [s for text in (moment.get("vidangel") or {}).get("descriptions") or [] if isinstance(text, str)
+            for s in re.split(r"(?<=[.!?])\s+", text)]
+    return any(_GOES_OFF.search(s) and not _ARROW.search(s) for s in said)
 
 
 def method(read, moment=None, rating=None):

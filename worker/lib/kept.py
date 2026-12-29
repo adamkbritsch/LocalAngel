@@ -1,7 +1,7 @@
 """What a stopped fill had finished, so the next run goes on from there.
 
-WHY (user, 2026-12-28: "it should continue where it left off when re-activated, not at the
-beginning of the step"). A fill is about 5 s a word on 421 words, and Deactivate, a deploy or a
+WHY (decided 2026-12-28: activated again, a film goes on inside the step it was stopped in, not at the
+beginning of it). A fill is about 5 s a word on 421 words, and Deactivate, a deploy or a
 local AI session ends this process at any moment.
 
 A finished word, sentence or stretch of a scene is a file of its own, NAMED BY A CHECKSUM OF ALL

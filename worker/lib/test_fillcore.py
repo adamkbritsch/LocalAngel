@@ -1,6 +1,5 @@
-"""The numbers of a fill, held to the rule it was built for (user, 2026-12-27: "you can use
-audio outside of that block to fill it in with ai, but don't use any audio that happens at
-the same time as the swear word")."""
+"""The numbers of a fill, held to the rule it was built for (decided 2026-12-27: filled in from
+the sound round it, never from the time of the word)."""
 import unittest
 
 import numpy as np

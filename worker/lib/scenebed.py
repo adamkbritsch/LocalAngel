@@ -1,8 +1,7 @@
 """A muted sex scene's own background: everything in its sound but the people.
 
-WHY (user-dictated 2026-12-28: "with sex scene sounds try to isolate the sex noises and remove
-them while keeping the background noises"). Until then such a scene was plain silence from end
-to end, the score and the room with it.
+WHY (decided 2026-12-28: of such a scene's sound the people go, and the background stays). Until
+then such a scene was plain silence from end to end, the score and the room with it.
 
 THREE STEPS, and the third is why the first two can be believed:
   1. the separation model takes the voices out (separator.py): speech, and with it breathing
@@ -36,6 +35,12 @@ BODY = tuple(range(0, 27)) + tuple(range(38, 51)) + (54, 55, 56, 79, 361, 446, 4
 # it is the bed against the wall.
 BED, BED_HEARD = (354, 358, 359, 460, 461), 0.15
 BED_TIMES, BED_WITHIN = 4, 8          # this many windows of so many in a row
+# Animals with a voice (Dog to Whimper, Cat to Meow, Caterwaul, Moo, Pig to Quack, Roar, Bird to
+# Hoot). Not Hiss, which is a radiator, and no insect. One the film itself is never as surely heard to
+# have in the scene is the last of a person's voice: MEASURED on Pulp Fiction, an owl at 0.23 and a
+# bird at 0.24, where the film's own sound, all of it people, read "Bird" 0.10 at the most.
+CREATURES = (74, 75, 76, 77, 78, 80, 81, 82, 83, 85, 91) + tuple(range(93, 106)) + (109, 110) + tuple(range(111, 121))
+CREATURE_HEARD = 0.15
 # Low on purpose: what it costs to be wrong is two seconds of texture in place of the real room.
 HEARD = 0.10
 WINDOW_S, HOP_S = 2.0, 1.0            # audio_events' own, the shortest whose scores hold up
@@ -338,9 +343,15 @@ def make(x, rate, names, scene, split, tag, seed=0, key=0, body=BODY, bed=True):
         bed[:, a:b] = 0.0
     full = [i for i, name in enumerate(names) if name != "LFE"] or list(range(len(names)))
 
+    strange = []
+
     def heard(also=0.0):
         m = tag((bed + also)[full, lo:hi].mean(axis=0), rate)
-        return [(lo + a, lo + b) for a, b in merged(body_spans(m, rate, hi - lo, body=body)
+        if not strange and len(m) and np.asarray(m)[:, list(CREATURES)].max() >= CREATURE_HEARD:
+            film = np.asarray(tag(x[full, lo:hi].mean(axis=0), rate))
+            strange.append([c for c in CREATURES if film[:, c].max() < CREATURE_HEARD])
+        theirs = body_spans(m, rate, hi - lo, CREATURE_HEARD, strange[0]) if strange and strange[0] else []
+        return [(lo + a, lo + b) for a, b in merged(body_spans(m, rate, hi - lo, body=body) + theirs
                                                     + (bed_spans(m, rate, hi - lo) if in_bed else []))]
     noisy = heard()
     for a, b in pieces((lo, hi), words, int(WINDOW_S * rate), 1):

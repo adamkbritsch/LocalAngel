@@ -1,5 +1,4 @@
-"""Every mute has something in it (user, 2026-12-28: "I want every mute covered with an audio
-thing"): the ways a fill can fail, through the real commands, the real worker and the gate."""
+"""Every mute has some sound in it (decided 2026-12-28): the ways a fill can fail, through the real commands, the real worker and the gate."""
 import os
 import shutil
 import subprocess

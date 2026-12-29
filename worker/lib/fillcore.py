@@ -2,10 +2,8 @@
 from the word's own time.
 
 WHY THIS EXISTS. A muted word is plain silence on every speaker, and the room, the traffic
-and the score drop out with it for a second (user, 2026-12-27: "you can use audio outside of
-that block to fill it in with ai, but don't use any audio that happens at the same time as
-the swear word"; 2026-12-28: "is there an ai in it yet that fills in the sound that's muted
-from swear words"). This module is the numbers of that fill; `run_fill.py` holds the model
+and the score drop out with it for a second (decided 2026-12-27: it is filled
+in from the sound round it, and nothing that plays at the time of the word is ever used). This module is the numbers of that fill; `run_fill.py` holds the model
 and the file.
 
 WHAT A FILL IS. A steady texture with the colour of the film's background just before the

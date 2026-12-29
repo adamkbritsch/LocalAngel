@@ -58,8 +58,7 @@ def told(new, source, **kw):
 
 
 class BringBackTests(unittest.TestCase):
-    """User, 2026-12-28: what is heard behind a black screen "should still stick to the plot,
-    that's the 2nd most important point, immediately behind censorship"."""
+    """What is heard behind a black screen keeps to the plot, which comes right after the censorship."""
 
     def test_a_phone_that_went_with_its_window_is_the_films_own_again(self):
         source, new = ring(room(), RING, 8.0), room(4)

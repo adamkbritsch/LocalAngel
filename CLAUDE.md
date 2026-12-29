@@ -979,11 +979,10 @@ As text, on the first picture's clock, named English:
 
 ## What a muted word leaves behind: the fill (engine/soundfill.py)
 
-User, 2026-12-27, of "All audio tracks should mute when something bad is said": "you can use
-audio outside of that block to fill it in with ai, but don't use any audio that happens at
-the same time as the swear word". A muted word used to be a hole of pure silence in the room,
-the traffic or the music. Now the background from just before and just after it carries
-through the gap. The word is exactly as gone as it was.
+Decided 2026-12-27: every speaker is muted while something bad is said, the gap is filled in from
+the sound round it, and nothing that plays at the time of the word is ever used. A muted word used
+to be a hole of pure silence in the room, the traffic or the music. Now the background from just
+before and just after it carries through the gap. The word is exactly as gone as it was.
 
 - **How his rule is kept.** ffmpeg decodes the track THROUGH the mutes to a float file, so
   the word's own samples are zeros before anything else reads them. The worker
@@ -1036,12 +1035,10 @@ through the gap. The word is exactly as gone as it was.
 
 ## What a muted scene leaves behind: its own background (engine/soundfill.py, worker/lib/scenebed.py)
 
-User, 2026-12-28: "with sex scene sounds try to isolate the sex noises and remove them while
-keeping the background noises", and of how: "they should be recreated from 'scratch', voices
-selected, and selectively redone, and background sounds selected, and everything else thrown
-out and regenerated". His rule for words holds in here too: "don't use any audio that happens at the same
-time as the swear word". So a muted sex scene is no longer a stretch of dead silence: the
-music, the room and the street go on, and the people are gone.
+Decided 2026-12-28: of a sex scene's sound the people go and the background stays; what is worth
+keeping is picked out, and everything else is thrown out and made anew. The rule for words holds in
+here too: nothing that plays at the time of one is used. So a muted sex scene is no longer a stretch
+of dead silence: the music, the room and the street go on, and the people are gone.
 
 - **Which scenes** (`pass2.remade_scenes`, `dialogue.remade`): a full mute filed under
   nudity or sexual content, and a sound-only tag under Sex. Since the same evening any OTHER
@@ -1065,21 +1062,22 @@ music, the room and the street go on, and the people are gone.
   room, so the scene sounded switched off. What is missing comes back as steady noise in the
   colour of the film's quietest seconds there, up to 3 dB under them; where the separator left
   the room or the music alone nothing is added. Taken for somebody by the listener, it goes again.
-- **The last of a voice goes too** (`scenebed._gated`). The separator leaves a voice's own pitch some
-  22 dB under it: a moan was a tone 25 dB over the room, and the listener has no such body, it
+- **The last of a voice goes too** (`scenebed._gated`). The separator leaves a voice's own pitch
+  some 22 dB under it: a moan was a tone 25 dB over the room, and the listener has no such body, it
   said owl and pigeon. What is left at a pitch and a moment where the voice taken out was 12 dB
-  louder is brought down to the room there. When a made scene has an animal in it that the film has
-  not, look for the rest of a voice.
-- **The story's sounds come back** (`worker/lib/plotsounds.py`; user, 2026-12-28: what is heard behind
-  a black screen "should still stick to the plot, that's the 2nd most important point, immediately
-  behind censorship"). Two whole seconds go where a body is heard, and a phone or a knock in them
-  went too. So the film without its voices is asked what it has (phone, bell, knock, door,
-  steps, car; glass and shots in a scene filtered for violence as well), and what is missing is put
-  back: the film's own if nothing filtered is heard with it, else a made one of the same kind
-  at the same moment, else it is named as lost. A made one needs the listener to be SURE (0.30):
-  nothing is added that the film does not have. `soundfill.story(rec)` lists every one with its
-  second and "own", "made", "softer" or "lost" (`info["story"]`; the report names the lost ones),
-  a scene that could not be made as "everything", so the writing on the screen can carry it.
+  louder is brought down to the room there. What still sounds like an animal with a voice
+  (`CREATURES`) that the film itself is never as surely heard to have in that scene counts as
+  somebody, and is replaced by the room.
+- **The story's sounds come back** (`worker/lib/plotsounds.py`; decided 2026-12-28: what is heard
+  behind a black screen keeps to the plot, which comes right after the censorship). Two whole
+  seconds go where a body is heard, and a phone or a knock in them went too. So the film without its
+  voices is asked what it has (phone, bell, knock, door, steps, car; glass and shots in a scene
+  filtered for violence as well), and what is missing is put back: the film's own if nothing
+  filtered is heard with it, else a made one of the same kind at the same moment, else it is named
+  as lost. A made one needs the listener to be SURE (0.30): nothing is added that the film does not
+  have. `soundfill.story(rec)` lists every one with its second and "own", "made", "softer" or "lost"
+  (`info["story"]`; the report names the lost ones), a scene that could not be made as "everything",
+  so the writing on the screen can carry it.
 - **The gate holds it to two questions** (`soundfill.listen`), a second at a time and speaker
   by speaker: what is there must BE the new sound (the rest 20 dB under it), and what was
   taken out, the film less the new sound (`soundfill.removed`), must be under -60 dB. Plain
@@ -1096,9 +1094,8 @@ music, the room and the street go on, and the people are gone.
 
 ## A very violent scene keeps its vibe, milder (worker/lib/softscene.py, splitter.py)
 
-User, 2026-12-28: "redo the sound of the very violent scenes to reflect the same vibe but less
-violent", made as the quote above says: voices selected and selectively redone, background
-sounds selected, everything else thrown out and regenerated.
+Decided 2026-12-28: a very violent scene keeps its mood and loses its violence, made the same way:
+what is worth keeping of the voices and the background is picked out, everything else is made anew.
 
 - **Which scenes** (`dialogue.remade`, `pass2.remade_scenes`): violence over the PG-13 line
   (`mild_violence` says what is not), muted or PLAYING today. At that line and below the film's
@@ -1114,7 +1111,9 @@ sounds selected, everything else thrown out and regenerated.
   Stability AI Community Licence) lands there instead, at least 14 dB under it, from the same
   speakers: a shot that matters stays a shot, far off (the plot rule above). A gun or glass is told
   only where the listener is sure of one (`GUN_SURE` 0.35, `GLASS_SURE`), else it is a thud: Drive's
-  lift, a beating with no gun in it, reads Gunshot 0.27. Blows closer than `SOFT_APART_S` are one,
+  lift, a beating with no gun in it, reads Gunshot 0.27, and so does a real shot in Pulp Fiction. What
+  VidAngel's people wrote of the scene settles it (`dialogue.gun_told`, the spec's `gun`): something
+  must go off in a sentence, a gun somebody is hit with, a wound, an arrow and a drug are none. Blows closer than `SOFT_APART_S` are one,
   so a beating is a few soft blows, not thirty. A blow taken out never comes back under another name
   (a man thrown at a wall is a knock and a door to the listener). Wordless screams go. A
   shouted line is turned down and named in the worker's answer. Then what is left of the film is
@@ -1156,14 +1155,14 @@ voices for those characters". `voices.py` makes them; `pass2.sound_track(voices=
   (`scenebed.lift`). If anybody is still heard talking in what is left, the film's own line plays
   with its mute covered by the background, and the new one is dropped with that reason. It is no
   scene: no count of scenes has it.
-- **A STOPPED FILL GOES ON WHERE IT WAS** (user, 2026-12-28: "it should continue where it left off when
-  re-activated, not at the beginning of the step"). `worker/lib/kept.py`: each finished word, sentence
-  and stretch of a scene is a file in `fill/kept/`, NAMED BY A CHECKSUM of the sound it was made from, its
-  mutes, `soundfill.identity` and the text of every module that makes the sound (`kept.CODE`: add a new
-  one there, the test follows the imports). Nothing is ever compared or migrated: anything else has
-  another name. The result is byte for byte what an unbroken run makes. The folder goes when the track
-  is finished or refused (`soundfill.forget`), never on a cancel. Only the made sound is kept: the
-  track is decoded again, and what no model is needed for (room tone) is made again.
+- **A STOPPED FILL GOES ON WHERE IT WAS** (decided 2026-12-28: activated again, a film goes on
+  inside the step it was stopped in). `worker/lib/kept.py`: each finished word, sentence and stretch
+  of a scene is a file in `fill/kept/`, NAMED BY A CHECKSUM of the sound it was made from, its
+  mutes, `soundfill.identity` and the text of every module that makes the sound (`kept.CODE`: add a
+  new one there, the test follows the imports). Nothing is ever compared or migrated: anything else
+  has another name. The result is byte for byte what an unbroken run makes. The folder goes when the
+  track is finished or refused (`soundfill.forget`), never on a cancel. Only the made sound is kept:
+  the track is decoded again, and what no model is needed for (room tone) is made again.
 - **The whole sentence is kept beside the dry voices** (`soundfill.keep_sentences`, for the later video
   step of docs/NEW-AUDIO.md): `sentences.f32` and `sentences.json`, voice only, the film's own words
   round a mute lifted off the background and the new word in its place. The separation is the one

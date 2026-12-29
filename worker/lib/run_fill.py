@@ -3,9 +3,8 @@
 Same seam as the other workers: files on disk plus line markers on stdout.
 Markers: PROGRESS <n>/<total>, FILLS <path>, NOTE <text>, ERR <reason>.
 
-WHY (user, 2026-12-28: "is there an ai in it yet that fills in the sound that's muted from
-swear words"; 2026-12-27: "you can use audio outside of that block to fill it in with ai,
-but don't use any audio that happens at the same time as the swear word").
+WHY (decided 2026-12-27: a muted word is filled in from the sound round it, and nothing that plays
+at the time of the word is ever used).
 
 THE RULE IS KEPT BY WHAT THIS WORKER IS GIVEN, not by its good behaviour. It never opens the
 film. The engine decodes the sound track THROUGH THE MUTES into a file of samples (--spec
@@ -22,9 +21,8 @@ as the silence it was, and says why. With --spec "cover" every silence still lef
 the end, a word's or a scene's, is given room tone (roomtone.py); that needs no model, so with
 "model" null it is the whole job.
 
-A SCENE WHOSE SOUND IS MADE AGAIN is the second job (user-dictated 2026-12-28: "with sex scene
-sounds try to isolate the sex noises and remove them while keeping the background noises";
-scenebed.py). For those stretches alone the engine hands over the film's own sound, in a file
+A SCENE WHOSE SOUND IS MADE AGAIN is the second job (scenebed.py: the people go, the background
+stays). For those stretches alone the engine hands over the film's own sound, in a file
 of its own (--spec "scenes"), cut to them and decoded through the WORD mutes: a swear word
 said in such a scene is silence there too. What is made of it goes into the silence the scene
 has in the first file, before the words are filled, so a word inside a scene is filled from
@@ -270,7 +268,7 @@ def silent_part(frames, lo, hi, slack):
     return (a, b) if b > a else None
 
 
-def scene_part(x, here, w_lo, kind, replaced, names, rate, seed, split, listen, parts, sounds):
+def scene_part(x, here, w_lo, kind, replaced, names, rate, seed, split, listen, parts, sounds, gun=False):
     """(sound, holes, info) for one stretch of a scene, [C, T] and in samples of its window; the
     times in `info` are the film's."""
     if kind == "violent":
@@ -280,7 +278,7 @@ def scene_part(x, here, w_lo, kind, replaced, names, rate, seed, split, listen, 
             three.update(parts(*asked))
             return three
         bed, holes, info = softscene.make(x, rate, names, here, stems, listen, sounds,
-                                          seed=seed, key=w_lo, replaced=replaced)
+                                          seed=seed, key=w_lo, replaced=replaced, gun=gun)
         for key in ("shouted", "unheard"):
             info[key] = [[w_lo + a, w_lo + b] for a, b in info[key]]
         # Its blows are told by now. What else the story needs is asked after only where more
@@ -310,16 +308,17 @@ def scene_part(x, here, w_lo, kind, replaced, names, rate, seed, split, listen, 
     return bed, holes, info
 
 
-def kept_scene_part(store, sound, here, w_lo, kind, replaced, names, rate, seed, split, listen, parts, sounds):
+def kept_scene_part(store, sound, here, w_lo, kind, replaced, names, rate, seed, split, listen, parts, sounds,
+                    gun=False):
     """scene_part for `sound` ([T, C]), from where a stopped run kept it, else made and kept."""
-    name = store.name("scene", [sound], [names, rate, seed, w_lo, here, kind, replaced, sounds is not None])
+    name = store.name("scene", [sound], [names, rate, seed, w_lo, here, kind, replaced, sounds is not None, gun])
     old = store.get(name)
     if old:
         bed = np.zeros((sound.shape[1], sound.shape[0]))
         bed[:, here[0]:here[1]] = old[1][0]
         return bed, [tuple(h) for h in old[0]["holes"]], old[0]["info"]
     bed, holes, info = scene_part(sound.astype(np.float64).T, here, w_lo, kind, replaced, names, rate, seed,
-                                  split, listen, parts, sounds)
+                                  split, listen, parts, sounds, gun)
     store.put(name, {"holes": holes, "info": info}, [bed[:, here[0]:here[1]].astype("<f4")])
     return bed, holes, info
 
@@ -356,7 +355,8 @@ def make_scenes(frames, spec, names, rate, split, listen, keep, on_done=None, pa
                 bed, holes, info = kept_scene_part(
                     store, np.array(film[w_lo + shift:w_hi + shift]), here, w_lo, row["kind"],
                     [(max(0, a - w_lo), min(w_hi, b) - w_lo) for a, b in s.get("replaced") or []
-                     if a < w_hi and w_lo < b], names, rate, int(spec.get("seed") or 0), split, listen, parts, sounds)
+                     if a < w_hi and w_lo < b], names, rate, int(spec.get("seed") or 0), split, listen, parts, sounds,
+                    bool(s.get("gun")))
                 row["info"].append(info)
                 row["holes"] += [[w_lo + a, w_lo + b] for a, b in holes]
                 rows = scenebed.pieces(here, holes, int(scenebed.PIECE_S * rate),
@@ -451,8 +451,8 @@ def owned(a, b, scenes, gaps, slack, longest):
 
 def cover(frames, spec, names, rate, found, scenes, muted, keep, written, slack):
     """[bed]: room tone (roomtone.py) in every silence that is still in a mute when all else was
-    tried, so that no mute is dead (user, 2026-12-28: "I want every mute covered with an audio
-    thing"). A word's whole silence is that word's fill; any other is a row of beds, in pieces.
+    tried, so that no mute is dead (decided 2026-12-28: every mute has some sound in it).
+    A word's whole silence is that word's fill; any other is a row of beds, in pieces.
     Each says in "cover" why it is only that. What is not silent is not touched, and a word
     whose mute only half happened gets nothing: the gate has to hear that."""
     seed, beds = int(spec.get("seed") or 0), []

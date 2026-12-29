@@ -39,14 +39,13 @@ class ReadingTests(unittest.TestCase):
         self.assertIn("Black screen", dialogue.why(r))
 
     def test_nobody_speaking_means_the_sound_goes_too(self):
-        """Nothing is ever skipped (Adam: "it should just be muted fully and blacked out, or just
-        blacked out"): where no line would be lost, the black screen is also silent."""
+        """Nothing is ever skipped, a moment is black and muted or just black: where no line would be lost, the black screen is also silent."""
         r = dialogue.reading(100, 130, "violence", [_cue(105, 108, "[gunshot]\n(screaming)")], [])
         self.assertEqual(dialogue.method(r), "blackout+mute")
         self.assertIn("nobody speaks", dialogue.why(r))
 
     def test_a_moans_caption_mutes_even_when_someone_also_speaks(self):
-        """Adam: "if the subtitle says 'moans' ..." — the sound is the content, so it goes."""
+        """A caption that says a sound is sexual: the sound is the content, so it goes."""
         r = dialogue.reading(100, 130, "nudity",
                              [_cue(104, 106, "[both moaning]"),
                               _cue(110, 114, "I love you. I always have, you know that.")], [])
@@ -190,6 +189,40 @@ class SceneKindTests(unittest.TestCase):
         self.assertEqual(dialogue.method(self.SPEECH), "blackout")
         self.assertEqual(dialogue.method(self.SILENT), "blackout+mute")
         self.assertEqual(dialogue.method(None), "blackout+mute")
+
+
+class GunTests(unittest.TestCase):
+    """What a person wrote of a violent moment says whether anything goes off in it."""
+
+    def told(self, *said, **over):
+        return dialogue.gun_told(dict({"category": "violence", "vidangel": {"descriptions": list(said)}}, **over))
+
+    def test_guns_and_explosions_are_told(self):
+        for said in ("Somebody shoots at a car.", "Gunfire is heard.", "A guard is shot.", "A bomb goes off.",
+                     "Two people fire rifles.", "The house explodes.", "A guard fires his old gun.", "Guards open fire.",
+                     "A crowd is gunned down.", "Machine gun fire is heard.",
+                     "A guard fires a machinegun into the air.", "Machinegun fire is heard."):
+            self.assertTrue(self.told("Two people argue.", said), said)
+
+    def test_a_gun_that_is_not_fired_makes_no_shot(self):
+        """READ: 28 of 625 such sentences name a gun and no shot, most of them because it is hit with."""
+        for said in ("A guard is hit in the face with a gun.", "Somebody points a rifle at a guard.",
+                     "A bullet wound is seen.", "A gunshot wound is cleaned.", "A guard uses a stun gun."):
+            self.assertFalse(self.told(said), said)
+
+    def test_a_shot_in_a_glass_or_an_arm_is_none(self):
+        """Drugs and medicine ride in the violence bucket."""
+        for label in vidangel.NOT_VIOLENCE:
+            self.assertFalse(self.told("She takes a shot.", label=label), label)
+
+    def test_a_fight_an_arrow_and_a_silent_list_tell_nothing(self):
+        for said in ("Somebody is beaten with a rod.", "A guard is shot with an arrow.", "A knife is thrown.", ""):
+            self.assertFalse(self.told(said), said)
+        self.assertTrue(self.told("A guard is shot with an arrow. Another fires a gun."))
+        for moment in (None, {}, {"category": "violence"}, {"category": "violence", "vidangel": {}},
+                       {"category": "violence", "vidangel": {"descriptions": [None, 4]}}):
+            self.assertFalse(dialogue.gun_told(moment))
+        self.assertFalse(self.told("She takes a shot.", category="language"))
 
 
 class AnnotateTests(unittest.TestCase):

@@ -1,5 +1,5 @@
-"""A muted scene's own background, engine side (user-dictated 2026-12-28: "with sex scene
-sounds try to isolate the sex noises and remove them while keeping the background noises").
+# PARTS 3
+"""A muted scene's own background, engine side (the people go, the rest stays).
 What the worker is given and never given, what is kept of its answer, and the mute gate's
 question of a scene that is no longer silent. The worker's own tests are test_scenebed and
 test_run_fill."""
@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import deps  # noqa: F401 — the engine's own site-packages, as the app runs it
 import numpy as np
@@ -506,6 +507,12 @@ class ViolentRealFfmpeg(test_soundfill.RealFfmpeg):
         self.assertEqual(soundfill.scene_summary(rec, soundfill.VIOLENT)["kept"], 1)
         self.assertEqual(soundfill.scene_summary(rec)["of"], 0)
 
+    def test_a_gun_in_the_scene_is_told_to_the_worker(self):
+        self.track(scenes=[(8.0, 13.0, "violent", True)])
+        with open(os.path.join(self.d, "fill", "spec.json")) as f:
+            self.assertEqual(json.load(f)["scenes"]["spans"],
+                             [{"lo": 384000, "hi": 624000, "kind": "violent", "on": True, "gun": True}])
+
     def test_what_cannot_be_proven_has_the_films_own_sound_again(self):
         self.refused_twice()
         worker.run_fill = fake_violent_worker(loud=True)
@@ -662,7 +669,7 @@ class WhichScenesTests(unittest.TestCase):
         self.assertEqual([m["id"] for m in pass2.approved_mutes(sm)], ["a", "w"])
 
     def test_any_other_muted_scene_has_its_background_too(self):
-        """User, 2026-12-28: "I want every mute covered with an audio thing". A drug scene in which
+        """Every mute has some sound in it. A drug scene in which
         nobody speaks is muted: the people go, and whatever is violent, and the room stays."""
         self.assertEqual(self.scenes(
             _m("a", "violence", "Drugs & Alcohol", 240, 480, "blackout+mute"),
@@ -687,8 +694,7 @@ class WhichScenesTests(unittest.TestCase):
                                    "24/1")
 
     def test_a_very_violent_scene_is_muted_or_not(self):
-        """Adam, 2026-12-28: "redo the sound of the very violent scenes to reflect the same vibe
-        but less violent". Most of them play, because somebody speaks."""
+        """The same mood, less violence. Most of them play, because somebody speaks."""
         on = _m("a", "violence", "Graphic Violence", 240, 480, "blackout")
         off = _m("b", "violence", "Graphic Violence", 960, 1200, "blackout+mute")
         self.assertEqual(self.violent(on, off), [(10.0, 20.0, "violent"), (40.0, 50.0, "violent")])
@@ -713,6 +719,29 @@ class WhichScenesTests(unittest.TestCase):
             played, _m("d", "violence", "Graphic Violence", 480, 720, "blackout+mute")),
             [(10.0, 20.0, "violent"), (20.0, 30.0, "violent"), (30.0, 50.0, "violent")])
 
+    def test_a_scene_with_a_gun_in_it_says_so(self):
+        """Read off what VidAngel's people wrote of any moment in it: the listener is not always sure."""
+        import pass2
+        gun = _m("a", "violence", "Graphic Violence", 240, 480, "blackout")
+        gun["vidangel"] = {"descriptions": ["Somebody fires a gun."]}
+        fight = _m("b", "violence", "Graphic Violence", 960, 1200, "blackout+mute")
+        fight["vidangel"] = {"descriptions": ["Two people fight."]}
+        self.assertEqual(self.violent(gun, fight), [(10.0, 20.0, "violent", True), (40.0, 50.0, "violent")])
+        inside = dict(gun, start_frame=1100, end_frame=1150, label="Non-graphic Violence")
+        self.assertEqual(self.violent(fight, inside), [(40.0, 50.0, "violent", True)])
+        sex = _m("c", "nudity", "Sex", 240, 480, "blackout+mute")
+        self.assertEqual(self.violent(gun, sex), [(10.0, 20.0, "sex+violent")])     # nothing is shot in there
+        with mock.patch.object(soundfill, "unmakeable", return_value=""):
+            sm = {"moments": [gun, fight], "vidangel": {"rating": "R"}}
+            self.assertEqual(pass2.remade_frames(sm, "24/1", "m"), [(240, 480), (960, 1200)])
+
+    def test_the_worker_is_told_of_the_gun(self):
+        spec = lambda *more: soundfill.worker_spec("/p", ["FC"], [], [], "/f", film="/s", film_ranges=[(0, 1)], listener="/c",
+                                                   scenes=[(0, 9, "violent", True, []) + more])["scenes"]["spans"]
+        self.assertEqual(spec(True), [{"lo": 0, "hi": 9, "kind": "violent", "on": True, "gun": True}])
+        self.assertEqual(spec(False), spec())
+        self.assertNotIn("gun", spec()[0])
+
     def test_the_render_asks_for_them(self):
         import inspect
         import pass2
@@ -725,7 +754,6 @@ class TrackTests(unittest.TestCase):
     """What pass2.sound_track asks and says when a film has scenes to make again."""
 
     def make(self, spans=(), scenes=((8.0, 13.0, "sex"),), answer=None):
-        from unittest import mock
         import pass2
         asked, ran = [], []
         with mock.patch.object(pass2.soundfill, "track",

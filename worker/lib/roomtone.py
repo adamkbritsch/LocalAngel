@@ -1,6 +1,6 @@
 """Room tone: what covers a mute when nothing better can be made for it.
 
-WHY (user, 2026-12-28: "I want every mute covered with an audio thing"). A word's fill needs
+WHY (decided 2026-12-28: every mute has some sound in it). A word's fill needs
 clear film within three seconds of it, a scene's new sound needs the film's own sound cleaned
 and vouched for, and either can fail; until that day the mute was then dead silence. This is
 the last resort, and it can hardly fail: a steady hiss in the colour and at the level of the

@@ -163,7 +163,8 @@ def remade_scenes(sm, rate):
     sex scene ("sex+violent" where another lies over it), then any OTHER scene that is muted (a
     drug scene nobody speaks in: its people go, and what is violent, and its room stays; user,
     2026-12-28: "I want every mute covered with an audio thing"), then a very violent scene that
-    is muted, then one that plays. Under SHORTEST_SCENE_S it is left to room tone (soundfill)."""
+    is muted, then one that plays. Under SHORTEST_SCENE_S it is left to room tone (soundfill).
+    A violent one in which the list tells of a gun (dialogue.gun_told) has True after its kind."""
     rating = (sm.get("vidangel") or {}).get("rating")
     off = [(m, dialogue.remade(m, rating)) for m in sound_off(sm)]
     played = mute_spans([m for m in approved_visual(sm) if m.get("decision") == dialogue.SOUND_ON
@@ -178,7 +179,9 @@ def remade_scenes(sm, rate):
             if b - a >= SHORTEST_SCENE_S:
                 out.append((a, b, "sex+violent" if both else kind))
         taken = taken + spans
-    return sorted(out)
+    guns = mute_spans([m for m in sm.get("moments") or [] if dialogue.gun_told(m)], rate)
+    return sorted(s + (True,) if s[2] == "violent" and any(p < s[1] and s[0] < q for p, q in guns) else s
+                  for s in out)
 
 
 def remade_frames(sm, rate, filled_by):
@@ -188,7 +191,7 @@ def remade_frames(sm, rate, filled_by):
     if not filled_by:
         return []
     fps = captions._fps(rate)
-    return [(int(round(a * fps)), int(round(b * fps))) for a, b, kind in remade_scenes(sm, rate)
+    return [(int(round(a * fps)), int(round(b * fps))) for a, b, kind, *_gun in remade_scenes(sm, rate)
             if not soundfill.unmakeable(kind)]
 
 

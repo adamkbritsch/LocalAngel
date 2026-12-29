@@ -1,4 +1,6 @@
+# PARTS 3
 """A sex scene's sound without its people, with the models stood in for."""
+import functools
 import unittest
 
 import numpy as np
@@ -18,6 +20,16 @@ def talk(seconds, level=0.2):
     v = np.zeros((6, int(seconds * SR)))
     v[2] = level * np.sin(2 * np.pi * TALK * np.arange(v.shape[1]) / SR)
     return v
+
+
+@functools.lru_cache(None)
+def turning(f, n):
+    return np.exp(-2j * np.pi * f * np.arange(n) / SR)
+
+
+def strength(w, f):
+    """How strong the tone `f` is in `w`."""
+    return 2.0 / len(w) * abs(np.dot(w, turning(f, len(w))))
 
 
 class Model(object):
@@ -156,6 +168,57 @@ class MakeTests(unittest.TestCase):
         del heard[:]
         info = scenebed.make(x, SR, NAMES, (3 * SR, 57 * SR), model, knocks, bed=False)[3]
         self.assertEqual(info["replaced"], 0)                 # nobody is in a bed in a drug scene
+
+    def owl(self, pause=False, mistaken=0.0):
+        """A moan's last tone at 23 to 25 s, which the model leaves; and with `pause`, one more at
+        41 s, where nobody talks, so that the film itself is heard to have it. `mistaken`: how much
+        of an owl the listener takes the talk itself for."""
+        def hears(mono, rate):
+            m = nothing(mono, rate)
+            for k in range(len(m)):
+                w = mono[int(k * rate):int((k + 2) * rate)]
+                has = lambda f: strength(w, f)
+                if has(TALK) > 0.002:
+                    m[k, 0] = 0.7                                    # talk drowns everything else
+                    m[k, 119] = mistaken
+                elif has(1350.0) > 0.0002:
+                    m[k, 119] = 0.22
+            return m
+        bg, v = room(60), talk(60)
+        t = np.arange(bg.shape[1]) / SR
+        call = 0.004 * np.sin(2 * np.pi * 1350.0 * t) * ((t >= 23) & (t < 25))
+        if pause:
+            v[:, 39 * SR:45 * SR] = 0.0
+            call += 0.004 * np.sin(2 * np.pi * 1350.0 * t) * ((t >= 41) & (t < 43))
+        bg[2] += call
+        x = bg + v
+        return bg, scenebed.make(x, SR, NAMES, (3 * SR, 57 * SR), Model(x, v), hears)
+
+    def call(self, x, at):
+        return strength(x[2, at * SR:(at + 2) * SR], 1350.0)
+
+    def test_an_animal_the_film_does_not_have_is_the_last_of_a_voice(self):
+        """MEASURED on Pulp Fiction: faint tones of a moan were an owl and a bird."""
+        bg, (bed, _v, holes, info) = self.owl()
+        self.assertGreater(self.call(bg, 23), 0.0035)
+        self.assertLess(self.call(bed, 23), 0.0003)
+        self.assertEqual(holes, [])
+        self.assertTrue(2.0 <= info["replaced"] <= 5.0, info)
+        self.assertTrue(np.allclose(bed[0, 30 * SR:50 * SR], bg[0, 30 * SR:50 * SR], atol=1e-6))
+
+    def test_a_voice_half_taken_for_the_animal_does_not_vouch_for_it(self):
+        """MEASURED on Pulp Fiction: "Bird" 0.10 somewhere in the film's own sound, all of it people,
+        let one of 0.24 stand. The film has to be as sure of it as we are."""
+        _bg, (bed, _v, holes, _info) = self.owl(mistaken=0.12)
+        self.assertLess(self.call(bed, 23), 0.0003)
+        self.assertEqual(holes, [])
+
+    def test_an_animal_of_the_films_own_stays(self):
+        bg, (bed, _v, holes, info) = self.owl(pause=True)
+        self.assertEqual((info["replaced"], holes), (0, []))
+        self.assertTrue(np.allclose(bed[0, 20 * SR:50 * SR], bg[0, 20 * SR:50 * SR], atol=1e-6))
+        for at in (23, 41):
+            self.assertGreater(self.call(bed, at), 0.0035)
 
     def test_what_still_sounds_like_somebody_goes_silent(self):
         def always(mono, rate):

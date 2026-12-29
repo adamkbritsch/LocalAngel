@@ -204,8 +204,7 @@ class RuleTests(unittest.TestCase):
         self.assertTrue(any(p <= a < q for p, q in info["unheard"]), info["unheard"])   # the talk is not
 
     def test_a_shot_is_still_known_for_one_and_that_costs_the_scene_nothing(self):
-        """User, 2026-12-28: "should still stick to the plot, that's the 2nd most important point,
-        immediately behind censorship". What must be clean of violence is what is left of the
+        """The plot comes right after the censorship. What must be clean of violence is what is left of the
         FILM; the soft sound was listened to when it was chosen, and is held to its level."""
         f = Film(shots=[6.0], talk=[(5, 12)])
         k = int(0.4 * SR)
@@ -255,6 +254,11 @@ class PlotTests(unittest.TestCase):
         f = Film(shots=[6.0, 11.0])
         self.assertEqual([e["name"] for e in made(f, tag=self.faint())[2]["events"]], ["thud", "thud"])
         self.assertEqual([e["name"] for e in made(f, tag=self.faint(6.0))[2]["events"]], ["shot", "shot"])
+
+    def test_a_gun_the_list_tells_of_needs_no_sure_listener(self):
+        """MEASURED on Pulp Fiction: a real shot was Gunshot 0.27, as sure as a beating with no gun in it."""
+        f = Film(shots=[6.0, 11.0])
+        self.assertEqual([e["name"] for e in made(f, tag=self.faint(), gun=True)[2]["events"]], ["shot", "shot"])
 
     def test_a_beating_is_a_few_soft_blows(self):
         f = Film(shots=[6.0, 6.3, 6.6, 6.9, 7.2])
