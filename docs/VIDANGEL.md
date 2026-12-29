@@ -448,18 +448,26 @@ already trusts, the whole update shrinks to "language seeds + violence proposer"
 What the site's own pages are made of, read off its script and asked for with plain GETs and no
 sign-in. `engine/catalog.py` is the only caller. All under `https://api.vidangel.com/api/`.
 
-- `categories-v2/?browse_session_token=<any uuid>` (`&media_type=movies` or `shows`): the rows of
-  its Browse, Movies and Shows pages, about 20 rows of up to 28 titles. A title there has `name`,
-  `poster`, `rating`, `tag_count` and NO YEAR; everywhere else it is `title`, `poster_url`,
-  `mpaa_rating`, `year`.
+- `categories-v2/` and the hero banners are its front page of the day. Not asked for (Adam, the same
+  day: "get rid of any banners or things that are 'current' to vidangel, and make the contents of it
+  linked to what's able to be retrieved via the api").
 - `content/v2/works/?limit=100&offset=N`: the title list. `type` (`movie`, `show`), `genre` (a
   slug), `category` (a row's slug), `maturities` (ids, comma separated), `order_by`
   (`-popularity`, `-published_at`, `title`, `-title`). `count` only repeats the page's size: a
-  short page is the last one. Unsorted, an offset past the end answers the last page again.
-- `content/v2/work-parameters/`: the genres, orders and rating ids the search page offers.
+  short page is the last one, in the two orders by name. **In every other order it goes no
+  further than offset 2,500** and answers any later one with that same page, as full as ever
+  (MEASURED: 200,000 titles deep and still going). Only `previous`, the link to the page before,
+  says where an answer really stands. By name it does end: nothing at all is answered at offset 90,000.
+- `content/v2/work-parameters/`: the kinds, genres, orders and rating ids a list can be asked for.
+  What the page offers is read off it, never written down here.
+- `filtering/filter-summary/?catalog_item_id=` then `bff/filter-preview/<tag_set_id>/`: a film's or
+  an episode's marks, their headings and the headings' icons (black PNGs).
+- `content/recommends/public/<id>/`: the titles beside a title.
 - `content/v2/works/?query=`: its search. The index leaves titles out that have a page and
   filters (Drive, 2011), so the site map is asked as well.
 - `content/v2/movies/?slug=` and `content/v2/shows/?slug=`: one title. A show's `tag_count` is
   always 0 or absent; its `seasons[].episodes[]` each have their own.
 - `content/v2/watchlists/` and everything about an account answers 401 without a sign-in. The
-  engine never asks for those: the app shows VidAngel's own pages for them.
+  engine never asks for those: the page links to VidAngel's own site for them.
+- A poster's address can carry a stamp of what is new (`….new-episodes.jpg`); the plain picture is
+  the same address without it (`catalog.tidy`).

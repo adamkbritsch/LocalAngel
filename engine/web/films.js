@@ -32,6 +32,7 @@ const runningStep = (f) => ((f.pipeline || {}).steps || []).find((s) => s.status
 const fraction = (s) => (s && s.total > 0 ? Math.min(1, Math.max(0, (s.done || 0) / s.total)) : null);
 
 export function filmList(selected) {
+  prune();
   const all = films(), cap = store.state.max_queue || 5;
   return h("section", { class: "films", "aria-label": "Films" },
     h("div", { class: "films-head" }, h("h2", null, "Films"), store.link === "up" && h("span", null, `${all.length} of ${cap}`),
@@ -43,7 +44,7 @@ export function filmList(selected) {
           h("span", { class: "sign" }, ph === "working" ? pulse() : icon(GLYPH[ph])),
           h("span", { class: "what" }, h("b", null, shortTitle(f)), h("span", null, lineOf(f)), cur && at != null && bar(at))),
         // Hidden while it is worked on: removing a film in the middle of a pass orphans the work.
-        !cur && !["pass1_running", "pass2_running"].includes(f.state) &&
+        store.link === "up" && !cur && !["pass1_running", "pass2_running"].includes(f.state) &&
           h("button", { type: "button", class: "x", "aria-label": `Remove ${shortTitle(f)}`, onclick: () => openRemove(f) }, icon("close")));
     }));
 }
@@ -67,6 +68,12 @@ function pageOf(f) {
       opened: new Set(), unfolded: null, steps: null, more: false, busy: false, refused: null, asked: null, timer: null });
   }
   return pages.get(key);
+}
+/// A film that was removed takes its page with it: added again it starts from its level.
+function prune() {
+  if (store.link !== "up") return;
+  const here = new Set(films().map(filmKey));
+  for (const [key, p] of pages) if (!here.has(key)) { clearTimeout(p.timer); pages.delete(key); }
 }
 /// Switches moved and not started, on any film: a new version of the page waits for them.
 export const unsaved = () => [...pages.values()].some((p) => p.view && p.view.matched && !pick.equal(p.picks, p.saved));
@@ -121,6 +128,7 @@ function reading(f, p) {
 }
 
 export function filmPage(key) {
+  prune();
   const f = films().find((x) => filmKey(x) === key);
   if (!f) {
     const why = linkLine();
@@ -135,7 +143,7 @@ export function filmPage(key) {
   const r = reading(f, p), w = (r.v && r.v.work) || {};
   const year = w.year || (r.v && r.v.year), name = w.title || shortTitle(f);
   const facts = [year && (w.title || !name.includes(year)) ? year : null, w.rating, (w.runtime || f.duration_s) > 0 && runtime(w.runtime || f.duration_s), f.dv_profile && `Dolby Vision ${f.dv_profile}`];
-  const startable = (r.ph === "ready" && r.v && !p.loading) || (r.ph === "queued" && r.dirty && r.editable) || (r.ph === "failed" && r.v && r.v.matched) || r.another;
+  const startable = store.link === "up" && ((r.ph === "ready" && r.v && !p.loading) || (r.ph === "queued" && r.dirty && r.editable) || (r.ph === "failed" && r.v && r.v.matched) || r.another);
   return h("div", { key, class: "page" + (startable ? " startable" : "") },
     hero({ poster: w.poster_url, backdrop: w.backdrop_url, name, facts, text: w.description, more: p.more, onMore: () => { p.more = !p.more; draw(); } }, action(f, p, r)),
     r.steps.length > 0 && (r.ph !== "ready" || r.begun) && !["checking", "unavailable"].includes(r.ph) && progress(f, p, r),
@@ -160,7 +168,8 @@ export function hero({ poster, backdrop, logo, name, facts, text, more, onMore, 
 
 function action(f, p, r) {
   const start = (name) => button(p.busy ? "Starting" : name, () => begin(f, p, r), { lit: true, glyph: "ready", busy: p.busy, cls: "start" });
-  const withLine = (name) => h("div", { class: "startbar" }, start(name), h("p", null, outcomeLine(p, r)));
+  // Gone while no engine answers, like everything else that needs one; the switches stay as set.
+  const withLine = (name) => store.link === "up" && h("div", { class: "startbar" }, start(name), h("p", null, outcomeLine(p, r)));
   const wait = (text) => h("p", { class: "wait" }, spinner(), text);
   const out = [];
   switch (r.ph) {

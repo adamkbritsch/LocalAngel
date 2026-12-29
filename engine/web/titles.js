@@ -94,7 +94,15 @@ export function settleRows() {
 export function listPage(q) {
   const p = pageAt("list", q, { works: [], next: 0, more: false, stopped: false });
   const query = { page: "titles", kind: q.kind, genre: q.genre, order: q.order, ratings: q.ratings };
-  if (!p.loadingMore) ask(p, query, (got) => { p.got = got; if (got.ok) { p.works = got.works; p.next = got.next; p.more = got.more; p.stopped = got.stopped; } });
+  if (!p.loadingMore) ask(p, query, (got) => {
+    p.got = got;
+    if (!got.ok) return;
+    if (p.works.length > got.works.length) {
+      // Asked again far down the list: the first page's marks are new, the rest stays where it was.
+      const now = new Map(got.works.map((w) => [w.type + w.slug, w]));
+      p.works = p.works.map((w) => now.get(w.type + w.slug) || w);
+    } else { p.works = got.works; p.next = got.next; p.more = got.more; p.stopped = got.stopped; }
+  });
   const o = (p.got && p.got.offers) || offers;
   if (p.got && p.got.offers) offers = p.got.offers;
   const set = (more) => go("list", { ...q, ...more }, true);
@@ -145,11 +153,13 @@ function picker(label, options, now, pick) {
 
 // ---- Search ----
 
-const search = { q: "", got: null, turn: 0, timer: null, busy: false };
+const search = { q: "", got: null, at: 0, turn: 0, timer: null, busy: false };
 
 export function searchPage(q) {
   const s = search;
-  if ((q.q || "") !== s.q && !s.timer) { s.q = q.q || ""; seek(); }
+  // The address holds the words without the space he may just have typed.
+  if ((q.q || "") !== s.q.trim() && !s.timer) { s.q = q.q || ""; seek(); }
+  else if (s.got && s.at < stale && !s.busy) seek();
   if (!offers && !s.offers) { s.offers = true; catalogue({ page: "home" }).then((got) => { if (got.offers) offers = got.offers; draw(); }); }
   return h("div", { class: "page wide search" }, h("h1", null, "Is it on VidAngel?"),
     h("div", { class: "ask" },
@@ -168,7 +178,7 @@ function seek() {
   const s = search, words = s.q.trim(), mine = ++s.turn;
   if (!words) { s.got = null; s.busy = false; draw(); return; }
   s.busy = true; draw();
-  catalogue({ page: "search", q: words }).then((got) => { if (mine !== s.turn) return; s.busy = false; s.got = got; draw(); });
+  catalogue({ page: "search", q: words }).then((got) => { if (mine !== s.turn) return; s.busy = false; s.got = got; s.at = Date.now(); draw(); });
 }
 
 // ---- a title's page ----

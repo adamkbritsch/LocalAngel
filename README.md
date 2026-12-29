@@ -1,6 +1,7 @@
 # Discretion
 
-A macOS app that makes a film watchable with the family, without skipping any of it.
+Makes a film watchable with the family, without skipping any of it. It is a web page served by its own
+engine, on a phone as much as on a computer.
 
 It scans a movie from a Plex library, finds nudity, violence, sexual content and flagged language,
 lets you approve or reject each finding, and renders a filtered copy: offending regions covered by
@@ -125,29 +126,23 @@ chmod 600 ~/.expurgate/config.json     # it holds your NAS password and Plex tok
 
 Fill in `ftp_hosts` (tried in order), `ftp_user`, `ftp_pass` (and `ftp_port` if it is not 21) for the
 NAS that holds the library, and `plex_url` / `plex_token` for cast names on the review cards (optional:
-without them captions stay generic). Setup in the app's Settings, and `python3 engine/preflight.py`,
+without them captions stay generic). Setup in the page's Settings, and `python3 engine/preflight.py`,
 say what is missing.
 
+The engine serves the page itself:
+
 ```
-bash macapp/build.sh          # prints: built: .../Expurgate.app
-open Expurgate.app
+/usr/bin/python3 engine/dashboard/server.py     # then http://localhost:8766/
+tailscale serve --bg 8766                       # and for your own devices, https://<machine>.<tailnet>.ts.net/
 ```
 
-Add a film with **add a film**, pick its tier (G, PG or PG-13), and arm the runner. Pass 1 scans and
-uploads the review assets, then deletes its local copy — the laptop holds one film at a time,
-because a 33 GB source cannot sit waiting for a human decision. Review happens with nothing local.
-Submitting a review starts Pass 2 on that film while you review the next one.
+Only the Tailscale login that machine belongs to is let in through the relay (`engine/webfront.py`).
+
+Choose a title under **Browse** or **Search**, or add a film from the NAS. Its page opens with
+VidAngel's filters for it, every one with a switch, starting from G, PG or PG-13. **Start** downloads
+the film, scans it, makes the filtered edition, checks it and uploads it, with no stop in the middle.
 
 The queue is five films. That is a constant, not a setting.
-
-### The review screen
-
-- **Bulk bar** above the grid. An empty predicate selects nothing; a preview names what it refuses
-  before anything is written; undo restores the exact prior decision and source.
-- **Moment grid** in the middle. One key per decision.
-- **Coverage strip** pinned to the bottom. It is the only surface that shows where the detector
-  found *nothing*, which is the only way a missed region is ever caught — so empty stretches are
-  drawn as holes in a solid line, and option-clicking one adds a moment by hand.
 
 ### Letting an AI work the queue
 
