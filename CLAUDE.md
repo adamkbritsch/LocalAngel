@@ -892,6 +892,8 @@ keeps its sound carries none, because the line is heard. They are burned into th
   one). A film with no subtitles is read from its transcript (`words.json`).
 - **Only what is said.** A described sound ("[moans]", "(gunshot)"), anything sung and a line
   that is only noises are left out: on a black screen they describe exactly what was filtered.
+  Also where a sound or a song runs over two rows, and so is the name of whoever speaks ("- WOMAN:",
+  "MAN 1:"): until 2026-12-29 those were printed, and a made voice said them (`dialogue.rows`, `unnamed`).
 - **A word the edition mutes is never printed** (`spoken.hush`): the words of the mutes over
   that caption become a dash, and so does any listed word unless a `doesnt_count` moment
   shows this edition   this edition keeps that very utterance. A line under a mute that names no word (a
@@ -1321,6 +1323,10 @@ swear word was: no mute is to be left empty, whether the picture shows or not.
     MEASURED on Pulp Fiction: of 59 lines 5 had half a second to be known by and 41 have with it; the print is
     sure of 14 (2 without), every one the right person. Most of the rest are shouted, unlike their speaker.
     13 of the 14 are said, the words heard right; for the last there is no time.
+- **A film whose own sound is in another language gets no voice** (its track's tag says so): an English word in a
+  Korean sentence is nobody's. The captions stay, the mutes have the background, the report says why.
+- **Captions all in capitals are said in sentences** (`voices.in_sentences`, 2026-12-29; older discs have them):
+  the voice model spells capitals out, a letter at a time. What is printed stays as the film has it.
 - **"Fill muted words" switched off** is plain silence in every mute: no clean word, no line of a long one
   (`pass2.mutes_are_said`). The lines behind a silent black screen are said all the same.
 - **Each row also keeps** `times` (of its words, wordplace.py), `shots`, `sha256` and `who` (a voice's number,

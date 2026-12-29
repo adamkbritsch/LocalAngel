@@ -38,9 +38,15 @@ import re
 
 import vidangel
 
-# A caption's description of a sound: "[gunshot]", "(Distant police sirens)", and anything sung.
+# A caption's description of a sound: "[gunshot]", "(Distant police sirens)", which may run over two rows.
 _BRACKET = re.compile(r"\[([^\]]*)\]|\(([^)]*)\)")
-_MUSIC = re.compile(r"[\u266a\u266b#]+[^\u266a\u266b#]*[\u266a\u266b#]+|[\u266a\u266b]+")
+# Where a song begins or ends. A # standing alone is a note too, and so is one round a whole caption.
+_NOTE = re.compile(r"[\u266a\u266b]+|(?<!\S)#+(?!\S)")
+_HASHED = re.compile(r"^\s*#([^\W\d#][^#]*)#\s*$")
+_DASH = re.compile(r"^\s*[-\u2013\u2014]\s*")
+# Who speaks, before a line: "JOHN:", "MAN 1:", "JOS\u00c9:". In capitals, or nobody's name.
+_LABEL = re.compile(r"^\s*([^\W\d_][^:\n]{1,30}?)\s*:(?!\d)\s*")
+_ANYBODY = re.compile(r"(?:man|woman|boy|girl|narrator|announcer)(?: ?#?\d+)?", re.I)
 _WORD = re.compile(r"[A-Za-z][A-Za-z']*")
 
 # Says the sound is sexual wherever it appears.
@@ -55,9 +61,43 @@ SEX_CATEGORIES = ("nudity", "sexual")
 # whose only "lines" are these has nothing to lose by being muted.
 NOISES = frozenset("oh ah uh um mm mmm mmmm hmm hm ooh oooh aah aaah ahh ow ha hah huh ugh oof "
                    "eh er whoa wow yeah yes ooh-ooh uh-huh mm-hmm".split())
+# And the same drawn out, as every subtitler spells it differently: "Aaaargh", "Ungh", "Ooooh", "Grrr".
+_NOISE = re.compile(r"[aeou]+[rwn]*g*h+|n+g+h+|o{3,}|a{3,}|h*m{2,}|h+m+|gr{2,}|(?:h[aeo]+){2,}h?", re.I)
 MIN_SPEECH_WORDS = 3      # fewer than this is a stray word (or one the transcriber imagined)
 MIN_WORD_PROB = 0.35      # a transcript word below this was more guessed than heard
 MAX_LINES = 3             # how many of the moment's lines ride onto its card
+
+
+def rows(text):
+    """PURE. The rows of one caption without the sounds it describes and without what is sung: between
+    two notes, after one nobody closed (up to the next speaker), and before one nobody opened."""
+    text, out, sung = _BRACKET.sub(" ", str(text or "")), [], False
+    for row in _HASHED.sub("\u266a\\1\u266a", text).splitlines():
+        dash = _DASH.match(row)
+        parts = _NOTE.split(row[dash.end():] if dash else row)
+        if dash or (len(parts) > 1 and not parts[0].strip() and "".join(parts).strip()):
+            sung = False                                # somebody else, or a row with its own note
+        if len(parts) > 1 and not sung and len(parts) % 2 == 0 and not parts[-1].strip():
+            while out and not _DASH.match(out[-1]):     # the end of a song that began before
+                out.pop()
+            continue
+        kept = []
+        for i, part in enumerate(parts):
+            sung = sung if i == 0 else not sung
+            kept += [] if sung else [part]
+        if "".join(kept).strip():
+            out.append((dash.group() if dash else "") + " ".join(kept))
+    return out
+
+
+def unnamed(row):
+    """PURE. A row of a caption without its dash and without the name of who speaks."""
+    row = _DASH.sub("", row).lstrip(" :")               # "[man]: line"
+    m = _LABEL.match(row)
+    name = re.sub(r"\bMa?c(?=[A-Z])", "", m.group(1)) if m else ""
+    if sum(c.isalpha() for c in name) > 1 and (name == name.upper() or _ANYBODY.fullmatch(name)):
+        return row[m.end():]
+    return row
 
 
 def split_cue(text):
@@ -65,14 +105,11 @@ def split_cue(text):
     speaker label and a line; "[woman moaning]" is a sound and no line; "♪ la la ♪" is neither."""
     text = str(text or "")
     sounds = [(a or b).strip().lower() for a, b in _BRACKET.findall(text)]
-    spoken = _MUSIC.sub(" ", _BRACKET.sub(" ", text))
-    spoken = re.sub(r"(?m)^\s*-\s*", " ", spoken)                    # "- line" of a two-person cue
-    spoken = re.sub(r"(?m)^\s*[A-Z][A-Z .']{1,24}:\s*", " ", spoken)  # "JOHN: line"
-    return " ".join(spoken.split()), [s for s in sounds if s]
+    return " ".join(" ".join(unnamed(r) for r in rows(text)).split()), [s for s in sounds if s]
 
 
 def _speech_words(text):
-    return [w for w in _WORD.findall(str(text or "")) if w.lower() not in NOISES]
+    return [w for w in _WORD.findall(str(text or "")) if w.lower() not in NOISES and not _NOISE.fullmatch(w)]
 
 
 def sexual_sound(description, category):

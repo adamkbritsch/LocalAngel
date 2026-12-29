@@ -17,6 +17,14 @@ def _w(t, text, prob=0.9):
 
 
 class SplitCueTests(unittest.TestCase):
+    def test_a_song_nobody_closed_and_a_name_with_a_number_are_not_speech(self):
+        """Three words of either kept the sound of a scene on that nobody speaks in."""
+        for text in ("\u266a I drove all night\nTo get to you", "\u266a I drove\n\u266a All night", "To get to you \u266a"):
+            self.assertEqual(dialogue.split_cue(text), ("", []), text)
+        self.assertEqual(dialogue.split_cue("- MAN 1: Sit down.\n- JOS\u00c9: No."), ("Sit down. No.", []))
+        self.assertEqual(dialogue.split_cue("\u266a I drove \u266a\n- Who is there?"), ("Who is there?", []))
+        self.assertEqual(dialogue.split_cue("We live at #5, they at #6."), ("We live at #5, they at #6.", []))
+
     def test_a_speaker_label_is_not_a_sound_and_the_line_is_speech(self):
         self.assertEqual(dialogue.split_cue("[man] You're not dead\n- Who's that?"),
                          ("You're not dead Who's that?", ["man"]))

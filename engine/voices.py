@@ -25,10 +25,12 @@ as before.
 
 WHAT IT LEAVES, for the sound step: <edition>/voice/<level>/voices.f32, mono 48 kHz 32-bit float, the
 lines one after another at the level of the dialogue speaker, and voices.json:
-    {"rev", "identity", "key", "level", "rate": 48000, "lines": [{"id", "captions", "start_frame",
-     "end_frame", "lo", "hi", "frames", "offset", "text", "who", "ok", "why", "take"}]}
+    {"rev", "identity", "key", "base", "level", "rate": 48000, "samples", "lines": [{"id", "kind", "captions",
+     "start_frame", "end_frame", "lo", "hi", "frames", "offset", "text", "who", "ok", "why", "take", "sha256",
+     "times", "shots"}]}
 `lo`/`hi` are samples of the film at 48 kHz and `frames` the frames they touch, `offset` the first
-sample in voices.f32 (hi - lo of them), `take` how it was made (sample, seed, what is heard in it).
+sample in voices.f32 (hi - lo of them), `take` how it was made (sample, seed, what is heard in it),
+`kind` a line, a word in its mute or a line of a long mute (LINE, WORD, LONG).
 Only lines with "ok" are heard.
 
 IT IS KEPT (docs/NEW-AUDIO.md: a picture may be made to fit it later). One folder a level, and a take that passed is used again as
@@ -48,6 +50,7 @@ import captions
 import card
 import channels
 import describe
+import dialogue
 import lexicon
 import models
 import procs
@@ -115,6 +118,34 @@ def speakable(text):
                   lambda m: "..." if m.group(1) in ",.;:" else m.group(1), text)
     text = text.strip()
     return text if re.search(r"[A-Za-z0-9]", text) else ""
+
+
+def _shouts(text):
+    """PURE. Are the words of this caption all in capitals, and more than one?"""
+    words = re.findall(r"[^\W\d_]{2,}", " ".join(dialogue.rows(text)))
+    return len(words) > 1 and all(w == w.upper() for w in words)
+
+
+def in_sentences(rows, film):
+    """PURE. The captions `rows` with those written all in capitals written as sentences: the voice model
+    spells capitals out, a letter at a time. `film` is every caption there is: where most are in
+    capitals a "NO!" is too. A word without a vowel ("TV") stays."""
+    said = [c.get("text") for c in film or [] if isinstance(c, dict)]
+    said = [t for t in said if len(re.findall(r"[^\W\d_]{2,}", " ".join(dialogue.rows(t)))) > 1]
+    loud = 2 * sum(_shouts(t) for t in said) > len(said)
+    out = []
+    for r in rows or []:
+        text = str(r.get("text") or "") if isinstance(r, dict) else ""
+        if text != text.upper() or not (loud or _shouts(text)):
+            out.append(r)
+            continue
+        lines = [(m.group() if m else "", dialogue.unnamed(l)) for l in dialogue.rows(text) for m in [_TWO.match(l)]]
+        text = "\n".join(dash + re.sub(
+            r"[^\W\d_]+", lambda m: m.group() if len(m.group()) > 1 and not re.search(
+                r"[AEIOUY\u00c0-\u00de]", m.group()) else m.group().lower(), l.strip()) for dash, l in lines)
+        text = re.sub(r"(^|[.!?\u2026][\"'\u201d]?\s+|\n-\s+|^-\s+|[\"\u201c])([^\W\d_])", lambda m: m.group(1) + m.group(2).upper(), text)
+        out.append(dict(r, text=re.sub(r"\bi\b", "I", text)))
+    return out
 
 
 def _people(text):
@@ -215,9 +246,10 @@ def _near_a_mute(a, b, never):
 
 def talk(cues, words, track, never):
     """PURE. [{"a", "b", "text"}] in seconds: everything the film says, by who can be a sample of
-    whose voice. The captions of the track the lines came from (spoken.lines' info), or the
-    transcript as captions for a film without subtitles. NOTHING within KEEP_OFF_S of a time in
+    whose voice. The captions of the track the lines came from (spoken.lines' info; the one that says
+    the most where there were none), or the transcript as captions for a film without subtitles. NOTHING within KEEP_OFF_S of a time in
     `never` (the muted words) is in it."""
+    track = track or spoken.pick_track(cues, [(0, FOR_EVER_S * 100)])
     if track in (None, "transcript"):
         rows = spoken.from_words(words)
     else:
@@ -537,7 +569,8 @@ def _start_with(takes, was, key, sound, said, no=None):
             with open(was, "rb") as g:
                 g.seek(4 * r["offset"])
                 y = g.read(4 * (r["hi"] - r["lo"]))
-            if len(y) != 4 * (r["hi"] - r["lo"]):
+            # A run that was stopped between the two files left the next one's sound beside this list.
+            if hashlib.sha256(y).hexdigest() != r.get("sha256"):
                 continue
             f.write(y)
             rows.append({"id": u["id"], "ok": True, "why": "", "who": r.get("who"), "lo": r["lo"],
@@ -553,6 +586,14 @@ def _fingerprint(path, offset, samples):
     with open(path, "rb") as f:
         f.seek(4 * offset)
         return hashlib.sha256(f.read(4 * samples)).hexdigest()
+
+
+def _is_whole(doc, sound):
+    """Is this voices.json the last word on its question? Not with a line that only broke, and not beside
+    another sound than the one it was written for."""
+    lines = doc.get("lines") or []
+    return _samples(sound) == doc.get("samples") and not any((r.get("why") or "").startswith(BROKE) for r in lines) \
+        and all(_fingerprint(sound, r["offset"], r["hi"] - r["lo"]) == r.get("sha256") for r in lines if r.get("ok"))
 
 
 def when_said(rows, sound, folder, abort=None):
@@ -635,7 +676,7 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
 
     kept = _load(path)
     kept = kept if isinstance(kept, dict) else {}
-    if kept.get("key") == key and _samples(sound) == kept.get("samples"):
+    if kept.get("key") == key and _is_whole(kept, sound):
         return ready(kept, True)
     film, spec_path, said, who, prints = (os.path.join(work, n) for n in (
         FILM_NAME, "spec.json", "said.json", WHO_NAME, "prints.npz"))
@@ -687,6 +728,8 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
                 r["sha256"] = _fingerprint(sound, r["offset"], r["hi"] - r["lo"])
                 r["times"] = times.get(r["sha256"])
         when_said(doc["lines"], sound, os.path.join(work, "times"), abort)
+        if cancel.stopped(abort):                             # said.json has it all: the next run measures
+            return None, dict(info, why=cancel.REASON)
         _drop(said, prints)
         return ready(doc, False)
     except (subprocess.SubprocessError, OSError, KeyError, TypeError, ValueError) as e:

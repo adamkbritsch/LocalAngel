@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import wave
 from fractions import Fraction
@@ -88,6 +89,25 @@ class WordingTests(unittest.TestCase):
         self.assertEqual(voices.speakable("\u2014"), "")
 
 
+class CapitalsTests(unittest.TestCase):
+    """The voice model spells capitals out, a letter at a time, and some discs write every caption in them."""
+    LOUD = [{"text": t} for t in ("WHERE HAVE YOU BEEN?", "I TOLD YOU TO WAIT.", "NO!", "[DOOR SLAMS]")]
+
+    def test_a_film_written_in_capitals_is_said_in_sentences(self):
+        got = [voices.in_sentences([{"id": 7, "text": t}], self.LOUD)[0] for t in (
+            "WHERE WERE YOU? I'M HERE.", "NO!", "- JOHN: SIT DOWN.\n- WHY SHOULD I?", "TURN THE TV OFF\u2026 REN\u00c9.",
+            "[MOANS]")]
+        self.assertEqual([g["text"] for g in got], [
+            "Where were you? I'm here.", "No!", "- Sit down.\n- Why should I?", "Turn the TV off\u2026 Ren\u00e9.", ""])
+        self.assertEqual(got[0]["id"], 7)
+
+    def test_in_any_other_film_only_a_line_that_shouts_is(self):
+        film = [{"text": t} for t in ("Where have you been?", "I told you to wait.", "GET OUT OF HERE!")]
+        got = voices.in_sentences([{"text": t} for t in ("GET OUT OF HERE!", "FBI!", "Turn on the TV.", "JOHN: Sit down.")], film)
+        self.assertEqual([g["text"] for g in got], ["Get out of here!", "FBI!", "Turn on the TV.", "JOHN: Sit down."])
+        self.assertEqual(voices.in_sentences([], None), [])
+
+
 class TalkTests(unittest.TestCase):
     """What of the film may be a sample of somebody's voice."""
     CUES = [{"track": "s3", "start_cs": 100, "end_cs": 300, "text": "I will be home by six."},
@@ -109,6 +129,15 @@ class TalkTests(unittest.TestCase):
         # Nor the breath either side of it: a mute ends a little before a word's last sound can.
         got = voices.talk(self.CUES, [], "s3", [(12.1, 12.4)])
         self.assertNotIn("Take the car.", [t["text"] for t in got])
+
+    def test_a_film_with_subtitles_goes_by_them_with_no_line_behind_a_black_screen_too(self):
+        """Then nobody had picked a track, and two people without a pause between them were one."""
+        cues = [{"track": t, "start_cs": a, "end_cs": b, "text": text} for t, a, b, text in (
+            ("s1", 1000, 1200, "Come in.\nIt is open."), ("s1", 1300, 1400, "Thank you."),
+            ("s2", 1000, 1200, "[knocking]"), ("s2", 1300, 1400, "Thank you."))]
+        words = [{"start_cs": 1000 + 40 * i, "end_cs": 1040 + 40 * i, "text": w, "prob": .9}
+                 for i, w in enumerate("Come in. It is open. Thank you.".split())]
+        self.assertEqual([t["text"] for t in voices.talk(cues, words, None, [])], ["Come in. It is open.", "Thank you."])
 
     def test_a_film_with_no_subtitles_goes_by_its_transcript(self):
         words = [{"text": w, "start_cs": 100 + 30 * i, "end_cs": 125 + 30 * i, "prob": .9}
@@ -404,6 +433,20 @@ class EnsureTests(unittest.TestCase):
             self.assertEqual((info["spoken"], info["why"]), (2, ""))
             self.assertEqual([l["times"] for l in rec["lines"]], [None, None])
 
+    def test_a_stop_while_it_is_measured_is_no_answer_yet(self):
+        """The lines were written down as done, without their times, and nobody measured them again."""
+        abort, real = threading.Event(), self.times.side_effect
+
+        def stopped(takes, folder, **k):
+            abort.set()
+            return [None] * len(takes), cancel.REASON
+        self.times.side_effect = stopped
+        self.assertEqual(self.ensure(abort=abort)[1]["why"], cancel.REASON)
+        self.times.side_effect = real
+        rec, info = self.ensure()
+        self.assertEqual((info["spoken"], len(self.asked)), (2, 1))                # and nothing is said twice
+        self.assertEqual([len(l["times"]) for l in rec["lines"]], [2, 2])
+
     def test_what_a_picture_would_need_to_follow_it_is_kept(self):
         rec, _info = self.ensure(shots=[[0, 30], [30, 500]], black=[(0, 30)])
         a = rec["lines"][0]
@@ -686,6 +729,54 @@ class EnsureTests(unittest.TestCase):
         rec, info = self.ensure()
         self.assertEqual((info["spoken"], info["kept"]), (2, False))
         self.assertEqual(self.began[-1], ["Good evening."])
+
+    def test_a_line_that_only_broke_is_asked_for_again(self):
+        """A full disk or a listener that died says nothing about the line, and the answer it stood in was
+        taken for the last word on it."""
+        real = self.work.side_effect
+
+        def breaks(why):
+            def work(spec_path, out, **k):
+                got = real(spec_path, out, **k)
+                with open(out) as f:
+                    doc = json.load(f)
+                for l in doc["lines"]:
+                    if not l["ok"]:
+                        l["why"] = why
+                with open(out, "w") as f:
+                    json.dump(doc, f)
+                return got
+            return work
+        self.bad, self.work.side_effect = ("v0002",), breaks(voices.BROKE + ": no space left")
+        rec, info = self.ensure()
+        self.assertEqual((info["spoken"], rec["lines"][1]["ok"]), (1, False))
+        self.bad, self.work.side_effect = (), real
+        rec, info = self.ensure()
+        self.assertEqual((info["spoken"], info["kept"]), (2, False))
+        self.assertEqual(self.began[-1], ["Good evening."])                  # the good one is not made anew
+        # And what the worker could not say well enough is the answer.
+        self.setUp()
+        self.bad = ("v0002",)
+        self.ensure()
+        self.assertTrue(self.ensure()[1]["kept"])
+
+    def test_a_take_is_the_sound_that_was_written_down_or_none(self):
+        """A stop between the two files: the sound is already the next one's, and voices.json still says where
+        each line was in the old. Another line stood in that place."""
+        rec, _info = self.ensure()
+        was = [l["sha256"] for l in rec["lines"]]
+        with open(rec["sound"], "rb") as f:
+            y = f.read()
+        half = len(y) // 2
+        for rows, spoken_, anew in ((None, 2, 2), ([row(1, 24, 72, "Good evening."), row(2, 96, 144, "Was it?")], 2, 2)):
+            with open(rec["path"], "w") as f:
+                json.dump({k: v for k, v in rec.items() if k not in ("path", "sound")}, f)
+            with open(rec["sound"], "wb") as f:
+                f.write(y[half:] + y[:half])
+            made = self.made[0]
+            got, info = self.ensure(rows)
+            self.assertEqual((info["spoken"], info["kept"], self.made[0] - made), (spoken_, False, anew))
+            self.assertNotIn(got["lines"][0]["sha256"], was)
 
     def test_a_worker_that_dies_before_its_first_line_leaves_the_captions(self):
         self.work.side_effect = lambda *a, **k: (False, "it broke")

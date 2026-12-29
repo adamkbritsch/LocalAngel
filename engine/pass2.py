@@ -2027,7 +2027,8 @@ def voicing(sm):
 def voices_for(sm, heard, heard_info, track_list, rate, source, aidx, astreams, scan_dir, out_dir,
                abort=None, words=True, refused=None):
     """(rec, info): voices.ensure for the lines `heard` (spoken_for's, worded for the level) and,
-    with `words`, for a clean word in every mute and the lines of a long one (said_in_mutes).
+    with `words`, for a clean word in every mute and the lines of a long one (said_in_mutes). None in a film
+    whose own sound is in another language: an English word in a Korean sentence is nobody's.
     `rec` is what is said and where, for the sound step, or None: then every line stays a caption
     and info["why"] says why. Never raises."""
     none = {"of": len(heard or []), "spoken": 0, "left": {}, "voices": 0, "why": ""}
@@ -2036,14 +2037,17 @@ def voices_for(sm, heard, heard_info, track_list, rate, source, aidx, astreams, 
         return None, none
     if aidx is None or aidx >= len(astreams or []):
         return None, dict(none, why="the film has no sound to learn a voice from")
+    if (probe.audio_language(astreams, aidx) or "").split("-")[0] not in subtitles.ENGLISH + texttracks.NOT_NAMED:
+        return None, dict(none, why="the film's own sound is not in English")
     try:
         cues, transcript, _why = spoken.load(scan_dir)
+        heard, cues = voices.in_sentences(heard, cues), voices.in_sentences(cues, cues)
         progress.note(SAYING)
         sentences, longer, listen = said_in_mutes(sm, track_list, rate, cues, transcript) if muted else ([], [], [])
         return voices.ensure(
             heard, spoken.where_silent(track_list, silent_frames(sm)), rate, source, aidx,
             astreams[aidx], mute_spans(word_mutes(sm), rate), cues, transcript, heard_info.get("track"), out_dir,
-            avoid=mute_spans(approved_visual(sm), rate), level=sm.get("tier"), abort=abort,
+            avoid=mute_spans(approved_visual(sm) + sound_off(sm), rate), level=sm.get("tier"), abort=abort,
             on_progress=lambda n, total: progress.note("%s (%d of %d)" % (SAYING, n, total)),
             sentences=sentences, longer=longer, listen=listen,
             shots=sm.get("shots"), black=[(t["start_frame"], t["end_frame"]) for t in track_list or []],

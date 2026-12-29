@@ -48,15 +48,45 @@ class SaidTests(unittest.TestCase):
         self.assertEqual(spoken.said("(gunshot)"), [])
         self.assertEqual(spoken.said("[sighs] Come here."), ["Come here."])
 
+    def test_a_described_sound_over_two_rows_is_not_shown_either(self):
+        """It was read out as a line, and printed: the very sound that was taken away."""
+        self.assertEqual(spoken.said("[woman moaning\nsoftly]"), [])
+        self.assertEqual(spoken.said("- (man sighing\nin his sleep)\n- Come here."), ["Come here."])
+
     def test_a_song_is_not_shown(self):
         self.assertEqual(spoken.said("\u266a I drove all night \u266a"), [])
 
     def test_a_line_of_noises_is_not_shown(self):
         self.assertEqual(spoken.said("Oh! Oh!"), [])
         self.assertEqual(spoken.said("Mmm."), [])
+        for noise in ("Aaaargh!", "Ungh!", "Uuugh...", "Arrgh!", "Ooooh!", "Hmmm.", "Grrr!", "Nnngh!", "Hahaha!"):
+            self.assertEqual(spoken.said(noise), [], noise)
+        for word in ("Ow, my arm!", "A gun!", "Among us.", "High.", "Hang on!", "No!"):
+            self.assertEqual(spoken.said(word), [word])
 
     def test_a_speaker_label_goes_and_the_line_stays(self):
         self.assertEqual(spoken.said("IRENE: Who were they?"), ["Who were they?"])
+
+    def test_the_name_of_who_speaks_is_never_a_word_of_the_line(self):
+        """A made voice said "Woman" before what the woman said."""
+        for text, lines in (("- MAN 1: Sit down.\n- WOMAN: Why should I?", ["- Sit down.", "- Why should I?"]),
+                            ("JOS\u00c9: Come in.", ["Come in."]), ("MAN #2: Come in.", ["Come in."]),
+                            ("McCOY: Come in.", ["Come in."]), ("Woman: Come in.", ["Come in."]),
+                            ("[man]: Come in.", ["Come in."]), ("MAN (ON PHONE): Come in.", ["Come in."]),
+                            ("- (JOHN) Come in.", ["Come in."])):
+            self.assertEqual(spoken.said(text), lines, text)
+        for text in ("Listen: I was wrong.", "He said: come in."):
+            self.assertEqual(spoken.said(text), [text])
+
+    def test_a_song_over_two_rows_is_a_song_in_both(self):
+        for text in ("\u266a I drove all night\nTo get to you", "I drove all night\nTo get to you \u266a",
+                     "\u266a I drove all night\n\u266a To get to you", "# I drove all night\nTo get to you #",
+                     "\u266a\u266a I drove all night"):
+            self.assertEqual(spoken.said(text), [], text)
+        self.assertEqual(spoken.said("\u266a I drove all night\n- Who is there?"), ["Who is there?"])
+        self.assertEqual(spoken.said("- Who is there?\n- \u266a I drove all night"), ["Who is there?"])
+        self.assertEqual(spoken.said("\u266a I drove \u266a Who is there?"), ["Who is there?"])
+        self.assertEqual(spoken.said("We live at #5.\nThey live at #6."), ["We live at 5.", "They live at 6."])
 
     def test_two_speakers_keep_their_dashes(self):
         self.assertEqual(spoken.said("- You want a glass of water?\n- OK."),

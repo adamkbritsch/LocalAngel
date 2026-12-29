@@ -39,7 +39,7 @@ def _remarks(moments):
     out = []
     for m in moments or []:
         by = m.get("vidangel") if isinstance(m.get("vidangel"), dict) else {}
-        if m.get("category") == "language" and m.get("decision") == "mute" and (
+        if m.get("category") == "language" and m.get("decision") in ("mute", "bleep") and (
                 by.get("remark") or by.get("slot") and not str(m.get("text") or "").strip()):
             out.append((int(m["start_frame"]), int(m["end_frame"])))
     return out
@@ -200,7 +200,7 @@ def _listed(moments, cues, words, rate, lx):
         by = m.get("vidangel") if isinstance(m.get("vidangel"), dict) else {}
         if m.get("category") == "language" and not by.get("slot"):
             put.append([cleanword._seconds(m[k], rate) for k in ("start_frame", "end_frame")]
-                       + [_bases(m.get("text"), lx) if m.get("decision") == "mute" else set()])
+                       + [_bases(m.get("text"), lx) if m.get("decision") in ("mute", "bleep") else set()])
     left = list(put)
     for w in words or []:
         base = _bases(w.get("text"), lx)

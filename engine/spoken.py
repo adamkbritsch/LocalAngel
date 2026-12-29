@@ -186,16 +186,14 @@ def hush(moments, rate, lx=None):
 
 def said(text, hidden=None, words=None):
     """PURE. One caption -> the lines of it that are shown ([] when nothing in it is said).
-    Sounds, songs and speaker labels go (subtitles.clean, which also mends the OCR's capital
-    I); a line of noises goes; a hidden word becomes MASK. Two speakers keep their dashes.
+    Sounds, songs and speaker labels go (dialogue.rows and unnamed; subtitles.clean mends the OCR's
+    capital I); a line of noises goes; a hidden word becomes MASK. Two speakers keep their dashes.
     `words`, a list, is given what each MASK of the answer stands for, in order ("" for a dash
     of the film's own), and then a line that is nothing but a hidden word stays: lineword.fit
     says what becomes of it. Those words are for lineword alone and are never shown."""
     out = []
-    for raw in str(text or "").splitlines():
-        if "\u266a" in raw or "\u266b" in raw:
-            continue                                   # sung
-        line = subtitles.clean(raw)
+    for raw in dialogue.rows(text):
+        line = subtitles.clean(dialogue.unnamed(raw))
         if not line or not dialogue._speech_words(line):
             continue
         if hidden:

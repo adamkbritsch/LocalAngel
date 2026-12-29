@@ -560,6 +560,10 @@ def _row(b):
     return row, y
 
 
+# How whisper says that the card has no room for it, by the library it uses.
+_FULL = re.compile(r"out ?of ?(?:device|host)? ?memory|memory allocation .*failed|failed to allocate", re.I)
+
+
 def _try(batch, make):
     """make(batch), where a line that breaks something costs itself: the rest of its batch is made
     without it, and it keeps what it had. A full card is nobody's fault, and is the engine's to ask again."""
@@ -929,8 +933,9 @@ class Kit(object):
         _out, err = self.child.communicate()
         code, self.child = self.child.returncode, None
         if code != 0:
-            raise RuntimeError("whisper could not hear the lines (%s)" % (
-                err.decode("utf-8", "replace").strip()[-200:] or code))
+            err = err.decode("utf-8", "replace").strip()
+            raise RuntimeError("whisper could not hear the lines (%s%s)" % (
+                "out of memory: " if _FULL.search(err) else "", err[-200:] or code))
         out = []
         for p in paths:
             with open(p + ".json", encoding="utf-8", errors="replace") as f:

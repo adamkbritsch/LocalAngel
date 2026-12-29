@@ -603,6 +603,19 @@ printf '{"transcription": [{"text": "card %%s"}]}' "$GGML_VK_VISIBLE_DEVICES" > 
         with open(os.path.join(self.d, "asked")) as f:
             self.assertEqual(f.read(), "asked\n")
 
+    def test_a_listener_without_room_on_the_card_is_the_engines_to_ask_again(self):
+        """It says so in the middle of a page of other things, and every line was given up for it."""
+        for says, full in (("ggml_vulkan: Device memory allocation of size 99 failed.", True),
+                           ("vk::Device::allocateMemory: ErrorOutOfDeviceMemory", True),
+                           ("CUDA out of memory", True), ("failed to read the file", False)):
+            kit = self.kit()
+            with open(os.path.join(self.d, "whisper"), "w") as f:
+                f.write("#!/bin/sh\necho '%s' >&2\nfor i in 1 2 3 4 5 6 7 8 9; do echo 'and then a line about "
+                        "something else entirely' >&2; done\nexit 3\n" % says)
+            with self.assertRaises(RuntimeError) as e:
+                kit.hear([np.ones(1600)])
+            self.assertEqual("out of memory" in str(e.exception), full, says)
+
     def test_and_as_ever_where_it_cannot_be_told(self):
         with mock.patch.dict(os.environ):
             os.environ.pop("GGML_VK_VISIBLE_DEVICES", None)

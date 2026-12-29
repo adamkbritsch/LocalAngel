@@ -199,7 +199,7 @@ def _stretches(moments, quiet):
     for m in moments or []:
         try:
             lo, hi = int(m["start_frame"]), int(m["end_frame"])
-            muted = m.get("category") == "language" and m.get("decision") == "mute" and hi > lo
+            muted = m.get("category") == "language" and m.get("decision") in ("mute", "bleep") and hi > lo
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
         if muted and any(a <= lo and hi <= b for a, b in quiet):

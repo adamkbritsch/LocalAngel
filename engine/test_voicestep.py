@@ -42,6 +42,45 @@ class StepTests(unittest.TestCase):
         self.assertEqual(k["level"], "PG")
         self.assertEqual(k["black"], [(240, 480), (960, 1200)])
 
+    def test_no_voice_is_learned_from_a_sound_that_is_taken_away(self):
+        """A scream whose picture stays is a stretch of its own, no black screen and no word."""
+        sm = dict(self.SM, moments=self.SM["moments"] + [
+            {"id": "q1", "category": "language", "label": "Graphic Violence", "decision": "mute", "start_frame": 720,
+             "end_frame": 864, "vidangel": {"sound_only": True}}])
+        with mock.patch.object(pass2.spoken, "load", return_value=([], [], "")), \
+                mock.patch.object(pass2.voices, "ensure", return_value=("rec", {"of": 2})) as ensure:
+            pass2.voices_for(sm, self.HEARD, {}, self.TRACKS, self.RATE, "/f.mkv", 0, [{}], "/scan", "/out")
+        self.assertEqual(ensure.call_args[1]["avoid"], [(10.0, 20.0), (30.0, 36.0), (40.0, 50.0)])
+        self.assertEqual(ensure.call_args[0][6], [(25.0, 25.5)])               # it is no muted word
+
+    def test_a_film_written_in_capitals_is_asked_for_in_sentences(self):
+        cues = [{"track": "s1", "start_cs": 2300, "end_cs": 2700, "text": "GIVE ME THE DAMN THING, WILL YOU?"},
+                {"track": "s1", "start_cs": 3000, "end_cs": 3200, "text": "NO!"}]
+        heard = [row(1, 288, 336, "WE SHOULD NOT BE HERE.")]
+        with mock.patch.object(pass2.spoken, "load", return_value=(cues, [], "")), \
+                mock.patch.object(pass2.voices, "ensure", return_value=("rec", {"of": 1})) as ensure:
+            pass2.voices_for(self.SM, heard, {}, self.TRACKS, self.RATE, "/f.mkv", 0, [{}], "/scan", "/out")
+        a, k = ensure.call_args
+        self.assertEqual((a[0][0]["text"], a[0][0]["id"]), ("We should not be here.", "say0001"))
+        self.assertEqual(heard[0]["text"], "WE SHOULD NOT BE HERE.")              # what is printed stays as it is
+        self.assertTrue(k["sentences"][0]["line"].startswith("Give me the "))
+        self.assertEqual(k["sentences"][0]["line"][1:], k["sentences"][0]["line"][1:].lower())
+        self.assertEqual([c["text"] for c in a[7]][1], "No!")
+
+    def test_a_film_in_another_language_is_not_given_english_words(self):
+        """One English word in a Korean sentence, or an English line learned from it. A track that does not
+        say its language is asked like any other."""
+        with mock.patch.object(pass2.spoken, "load", return_value=([], [], "")), \
+                mock.patch.object(pass2.voices, "ensure", return_value=("rec", {"of": 2})) as ensure:
+            def of(tags):
+                return pass2.voices_for(self.SM, self.HEARD, {}, self.TRACKS, self.RATE, "/f.mkv", 0,
+                                        [{"tags": tags}], "/scan", "/out")
+            rec, info = of({"language": "kor"})
+            self.assertEqual((rec, info["of"], ensure.call_count), (None, 2, 0))
+            self.assertIn("not in English", info["why"])
+            for tags in ({"language": "eng"}, {"language": "en-US"}, {"language": "en-CA"}, {"language": "und"}, {"language": "mul"}, {}, None):
+                self.assertEqual(of(tags)[0], "rec", tags)
+
     def test_every_muted_word_is_asked_for_with_its_sentence(self):
         """No mute is to be left empty (the user's rule, 2026-12-28)."""
         cues = [{"track": "s1", "start_cs": 2300, "end_cs": 2700, "text": "Give me the damn thing, will you?"}]
@@ -55,6 +94,19 @@ class StepTests(unittest.TestCase):
         self.assertIn(s["gaps"][0]["word"], s["line"])
         self.assertNotIn("damn", s["line"])
         self.assertEqual(ensure.call_args[1]["sentences"], [])
+
+    def test_a_bleep_is_a_mute_like_any_other(self):
+        """It is made as silence (pass2.MUTE_DECISIONS), and nobody asked for a word in it."""
+        cues = [{"track": "s1", "start_cs": 2300, "end_cs": 2700, "text": "Give me the damn thing, will you?"},
+                {"track": "s1", "start_cs": 3000, "end_cs": 3200, "text": "It was never yours."}]
+
+        def said(decision):
+            sm = {"tier": "PG", "moments": [dict(self.SM["moments"][2], decision=decision), {
+                "id": "w3", "category": "language", "text": "damn", "decision": decision, "start_frame": 700,
+                "end_frame": 840, "vidangel": {"slot": True}}]}
+            return pass2.said_in_mutes(sm, [], self.RATE, cues, [])
+        self.assertEqual([len(x) for x in said("mute")][:2], [1, 1])
+        self.assertEqual(said("bleep"), said("mute"))
 
     def test_the_lines_of_a_long_mute_are_asked_for_too(self):
         """One clean word is no answer to ten seconds of talk that are silent."""
