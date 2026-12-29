@@ -1008,8 +1008,10 @@ class CatalogTests(unittest.TestCase):
         self.soon.assert_called_once_with()
         self.assertEqual((code, page["rows"][0]["works"][0]["status"]), (200, "here"))
         self.assertIsNone(page["library_error"])
-        page, _ = server.catalog_get({"page": "titles", "genre": "crime", "ratings": "17,18"})
+        page, _ = server.catalog_get({"page": "titles", "genre": "crime", "ratings": "R"})
         self.assertEqual(page["works"][0]["path"], "/Media/Movies/Drive (2011)")
+        self.assertEqual(server.catalog_get({"page": "titles", "ratings": "none"})[0]["works"], [])
+        self.assertEqual(server.catalog_get({"page": "home", "ratings": "none"})[0]["rows"], [], "Browse's tabs reach its shelves")
         with mock.patch.object(server.vidangel, "sitemap_movie_slugs", return_value=[]):
             page, _ = server.catalog_get({"page": "search", "q": "drive"})
         self.assertEqual(len(page["works"]), 1)

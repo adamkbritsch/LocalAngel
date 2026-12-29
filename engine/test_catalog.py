@@ -160,15 +160,14 @@ class PagesTests(_Fake):
     def test_what_a_list_can_be_narrowed_by_is_the_apis_to_say(self):
         o = catalog.offered()
         self.assertEqual(o["genres"], [{"name": "Crime", "value": "crime"}, {"name": "Drama", "value": "drama"}])
-        self.assertEqual(o["ratings"], [{"name": "PG-13/TV-14", "value": "13,14"}, {"name": "R/TV-MA", "value": "17,18"}],
-                         "PG/TV-PG would show nothing")
+        self.assertEqual(o["ratings"], [{"name": "PG/TV-PG", "value": "9"}, {"name": "PG-13/TV-14", "value": "13,14"}, {"name": "R/TV-MA", "value": "17,18"}])
         self.assertEqual(o["kinds"], [{"name": "All", "value": None}, {"name": "Movies", "value": "movie"}])
         self.assertEqual([x["value"] for x in o["orders"]], ["-popularity", "title", "-title"],
                          "a shuffled list has no second page: it is dealt again")
 
     def test_a_list_is_asked_for_the_way_vidangels_page_asks(self):
         self.answers["works/"] = {"results": [work("Drive", 2011)] + [work("T%03d" % i, 1990) for i in range(100)]}
-        page = catalog.titles(self.LIB, [], kind="movie", genre="crime", order="title", ratings="9,13,17", offset=100)
+        page = catalog.titles(self.LIB, [], kind="movie", genre="crime", order="title", ratings="PG-13,R", offset=100)
         asked = self.asked[-1]
         for part in ("type=movie", "genre=crime", "order_by=title", "maturities=13%2C14%2C17%2C18&", "offset=100"):
             self.assertIn(part, asked)
@@ -180,8 +179,9 @@ class PagesTests(_Fake):
         self.answers["works/"] = {"results": []}
         catalog.titles(self.LIB, [], kind="junk", genre="../x", order="; drop", ratings="8,x", offset="-5")
         asked = self.asked[-1]
-        for part in ("type=", "genre=", "maturities="):
+        for part in ("type=", "genre="):
             self.assertNotIn(part, asked)
+        self.assertIn("maturities=13%2C14%2C17%2C18&", asked, "an old address with the API's numbers opens as a first visit does")
         self.assertIn("order_by=-popularity", asked)
         self.assertIn("offset=0", asked)
 
@@ -249,7 +249,8 @@ class PagesTests(_Fake):
         self.assertFalse([u for u in self.asked if "slug=heat" in u], "a title in the lists is not asked for again")
         self.assertEqual(self.names(), ["Heat", "Drive", "The Walk", "The Grinch"], "what is on the NAS first, then the newest")
         self.assertEqual(self.names(genre="drama"), ["Heat", "Drive", "The Walk"])
-        self.assertEqual(self.names(ratings="13"), ["Heat", "The Walk", "The Grinch"])
+        self.assertEqual(self.names(ratings="PG-13"), ["The Walk", "The Grinch"])
+        self.assertEqual(self.names(ratings="R"), ["Heat", "Drive"], "Heat has no rating")
         self.assertEqual(self.names(kind="show"), ["Heat"], "they are films")
         self.assertEqual([r["name"] for r in catalog.home("movie", self.LIB, [])["rows"]], ["Crime", "Drama"])
 
@@ -283,37 +284,60 @@ class PagesTests(_Fake):
         self.assertEqual([p["stopped"] for p in pages], [False, False, False, True])
         self.assertEqual(catalog.titles(self.LIB, [], offset=5000)["works"], [])
 
-    # ---- a title that is G or PG itself is on no page ----
+    # ---- a tab for each rating ----
 
     def rated(self, rows):
-        """VidAngel's list is `rows`, asked for by offset and limit."""
+        """VidAngel's list is `rows`, asked for by offset, limit and rating: then what has none is left out."""
+        ids = {"PG": 9, "TV-PG": 9, "PG-13": 13, "TV-14": 14, "R": 17, "TV-MA": 18}
+
         def answer(url):
             q = dict(x.split("=") for x in url.split("?")[1].split("&"))
-            got = rows[::-1] if q["order_by"] == "-title" else rows
+            of = q.get("maturities", "").split("%2C")
+            got = [w for w in rows if of == [""] or str(ids.get(w["mpaa_rating"])) in of]
+            got = got[::-1] if q["order_by"] == "-title" else got
             return {"results": got[int(q["offset"]):int(q["offset"]) + int(q["limit"])]}
         self.answers["works/"] = answer
         return rows
 
-    def test_a_title_that_is_g_or_pg_itself_is_on_no_page(self):
-        of = {"A": "G", "B": "PG", "C": "TV-G", "D": "TV-PG", "E": "TV-Y", "F": "TV-Y7", "I": "PG-13", "J": "R", "K": "NR", "L": None, "M": "TV-14", "N": "TV-MA"}
-        self.rated([work(n, 1990, slug="%s-aaaaa" % n.lower(), mpaa_rating=r) for n, r in of.items()])
-        stay = ["I", "J", "K", "L", "M", "N"]
-        self.assertEqual(self.names(), stay, "one with no rating stays: nobody says it is mild")
-        self.assertEqual(self.names(ratings="9"), stay, "an old address with a rating that is offered no more")
-        page = catalog.home(None, self.LIB, [])
-        self.assertEqual([[w["title"] for w in r["works"]] for r in page["rows"]], [stay, stay])
+    def test_the_tabs_hold_for_the_lists_and_for_browse_s_shelves(self):
+        of = {"A": "G", "B": "PG", "C": "TV-G", "D": "TV-PG", "I": "PG-13", "J": "R", "K": "NR", "L": None, "M": "TV-14", "N": "TV-MA"}
+        rows = self.rated([dict(work(n, 1990, slug="%s-aaaaa" % n.lower(), mpaa_rating=r), genres=["Crime", "Drama"]) for n, r in of.items()])
+        with mock.patch.object(catalog.vabackup, "unrated", side_effect=lambda root, kind, ratings: [w for w in rows if w["mpaa_rating"] not in ratings and kind == "movie"]):
+            for ratings, want in ((None, "IJMNKL"), ("PG-13,R", "IJMNKL"), ("9", "IJMNKL"), ("R", "JNKL"), ("PG", "BD"), ("PG,PG-13", "BDIM"),
+                                  ("G,PG,PG-13,R", "".join(of)), ("none", "")):
+                self.assertEqual("".join(self.names(ratings=ratings)), want, ratings)
+                shelves = catalog.home(None, self.LIB, [], ratings=ratings)["rows"]
+                self.assertEqual(["".join(w["title"] for w in r["works"]) for r in shelves], [want, want] if want else [], ratings)
+            self.assertEqual("".join(self.names(ratings="R", order="title")), "JKLN", "by name each is in its place")
         self.rated([work("A", 1990, mpaa_rating="PG")])
         self.assertEqual(catalog.home(None, self.LIB, [])["rows"], [], "a shelf with none left is none")
-        queued = catalog.titles(shelf("A (1990)"), ["/Media/Movies/A (1990)/A.mkv"])
-        self.assertEqual(queued["works"], [], "his films are where one of these is shown")
 
-    def test_a_film_in_no_list_goes_by_the_same_rule(self):
+    def test_all_four_ask_for_no_rating_and_none_asks_for_nothing(self):
+        self.rated([work("A", 1990, mpaa_rating="PG")])
+        catalog.titles(self.LIB, [], ratings="G,PG,PG-13,R")
+        self.assertNotIn("maturities", self.asked[-1])
+        del self.asked[:]
+        self.assertEqual(self.names(ratings="none"), [])
+        self.assertFalse([u for u in self.asked if "/works/" in u])
+
+    def test_an_answer_of_two_groups_shows_the_one_that_is_on(self):
+        """VidAngel's "TV-Y/TV-Y7" is one to ask for: the first stands with G, the second with PG."""
+        both = [work("Y", 1990, slug="y-aaaaa", mpaa_rating="TV-Y"), work("Z", 1990, slug="z-aaaaa", mpaa_rating="TV-Y7")]
+        self.answers["work-parameters"] = dict(OFFERS, maturity_ratings={"options": [{"ids": [1, 7], "title": "TV-Y/TV-Y7"}, {"ids": [17], "title": "R/TV-MA"}]})
+        self.answers["works/"] = {"results": both}
+        self.assertEqual(self.names(ratings="G"), ["Y"])
+        self.assertIn("maturities=1%2C7&", self.asked[-1])
+        self.assertEqual(self.names(ratings="PG"), ["Z"])
+
+    def test_a_film_in_no_list_goes_by_the_same_tabs(self):
         self.answers["movies/?slug=paddington-1aaaa"] = {"results": [work("Paddington", 2014, slug="paddington-1aaaa", mpaa_rating=None, rating="PG", genres=["Drama"])]}
-        self.rated([work("Heat", 1995, slug="heat-11111")])
+        self.rated([work("Heat", 1995, slug="heat-11111", mpaa_rating="R")])
         self.assertTrue(catalog.gather(slugs=lambda: ["paddington-1aaaa"]))
         self.assertEqual([w["title"] for w in catalog._gathered_films()["works"]], ["Paddington"], "gathered like any other")
         self.assertEqual(self.names(), ["Heat"])
         self.assertEqual(self.names(genre="drama", order="title"), ["Heat"])
+        self.assertEqual(self.names(genre="drama", ratings="PG"), ["Paddington"])
+        self.assertEqual(self.names(genre="drama", order="title", ratings="PG,R"), ["Heat", "Paddington"])
 
     def test_a_page_is_filled_and_none_is_missed_or_there_twice(self):
         rows = self.rated([work("T%04d" % i, 1990, slug="t%04d-aaaaa" % i, mpaa_rating="R" if i % 5 == 0 else "PG") for i in range(1230)])
@@ -327,7 +351,7 @@ class PagesTests(_Fake):
             self.assertEqual([w["title"] for p in pages for w in p["works"]], want[::-1] if order == "-title" else want, order)
         del self.asked[:]
         catalog.titles(self.LIB, [], want=catalog.SHELF)
-        self.assertEqual(len([u for u in self.asked if "works/" in u]), 2, "a shelf asks for no more than it shows")
+        self.assertEqual(len([u for u in self.asked if "works/" in u]), 1, "asked by rating, one answer fills a shelf")
 
     def test_a_list_with_nothing_to_show_ends(self):
         self.rated([work("T%04d" % i, 1990, slug="t%04d-aaaaa" % i, mpaa_rating="PG") for i in range(450)])

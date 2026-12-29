@@ -510,7 +510,7 @@ def _index(root):
         return Store(root).index()
     now = (root, st.st_ino, st.st_size, st.st_mtime_ns)
     if _READ.get("of") != now:
-        _READ.update(index=Store(root).index(), of=now, slugs={}, dropped={})
+        _READ.update(index=Store(root).index(), of=now, slugs={}, records={})
     return _READ["index"]
 
 
@@ -578,14 +578,24 @@ def work(root, kind, slug):
     return _whole(root, kind, wid) if slug and wid in titles else None
 
 
+def _records(what, root, kind, which):
+    """The records of the titles `which` says yes to, read once for each index and kept as `what`."""
+    titles, kept = _titles(root, kind), _READ.setdefault("records", {})
+    got = kept.get((what, kind))
+    if got is None:
+        got = kept[(what, kind)] = [_whole(root, kind, wid) for wid, e in titles.items()
+                                    if e.get("slug") and isinstance(e.get("title"), str) and which(e)]
+    return got
+
+
 def dropped(root, kind):
     """The records of the titles that are in none of VidAngel's lists any more, or count nothing there, and have a list here."""
-    titles = _titles(root, kind)
-    if kind not in _READ.setdefault("dropped", {}):
-        _READ["dropped"][kind] = [_whole(root, kind, wid) for wid, e in titles.items()
-                                  if _listed(e) and e.get("slug") and isinstance(e.get("title"), str)
-                                  and (e.get("gone") or kind == "movie" and not e.get("tag_count"))]
-    return _READ["dropped"][kind]
+    return _records("dropped", root, kind, lambda e: _listed(e) and (e.get("gone") or kind == "movie" and not e.get("tag_count")))
+
+
+def unrated(root, kind, ratings):
+    """The records of the titles with filters whose rating is none of `ratings` ("NR", or none at all)."""
+    return _records(ratings, root, kind, lambda e: (_listed(e) or e.get("tag_count")) and e.get("rating") not in ratings)
 
 
 def list_of(root, number):

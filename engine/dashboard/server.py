@@ -1674,7 +1674,7 @@ def catalog_get(q):
     kind = q.get("kind") or None
     if page == "home":
         catalog.gather_soon()
-        out = catalog.home(kind, lib, queue)
+        out = catalog.home(kind, lib, queue, ratings=q.get("ratings"))
     elif page == "titles":
         out = catalog.titles(lib, queue, kind=kind, genre=q.get("genre"), order=q.get("order"),
                              ratings=q.get("ratings"), offset=q.get("offset") or 0)

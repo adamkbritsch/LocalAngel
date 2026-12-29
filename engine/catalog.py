@@ -27,9 +27,9 @@ put into the lists here (`gather`; 2026-12-28: Drive, Venom and Paddington were 
 A title VidAngel has not marked cannot be processed, so the lists leave it out. A SHOW's own count
 is always 0 there: its episodes are what is marked, and its page says so for each.
 
-A TITLE THAT IS G OR PG ITSELF IS ON NO PAGE (decided 2026-12-29; `shown`): not in Browse, a list, "more
-like this" or the "Add from the NAS" panel. It is found by searching, there too, and its page and its filtering
-are like any other's. Its own rating as VidAngel has it, on television too, and never a filter level; one
+A TITLE THAT IS G OR PG ITSELF (decided 2026-12-29): Browse and its lists have a tab for each rating, as Your Library
+has, and begin with PG-13 and R (`switched`). "More like this" and the "Add from the NAS" panel leave it out (`shown`).
+It is found by searching, there too, and its page and its filtering are like any other's. Its own rating as VidAngel has it, on television too, and never a filter level; one
 that has none stays. The panel lists films VidAngel has never heard of as well: for those Plex's rating counts.
 """
 import concurrent.futures
@@ -112,7 +112,7 @@ def mild(rating):
 
 
 def shown(works):
-    """PURE. Those of these titles the pages show: search and a title's own page do not ask."""
+    """PURE. Those of these titles that "more like this" shows."""
     return [w for w in works if not mild(w.get("rating"))]
 
 
@@ -161,6 +161,17 @@ def group_of(rating):
     r = str(rating or "").strip().upper()
     r = _GROUP.get(r, r)
     return r if r in GROUPS else "R"
+
+
+FIRST = ("PG-13", "R")
+RATED = GROUPS + tuple(_GROUP) + ("TV-MA",)
+
+
+def switched(ratings):
+    """PURE. The ratings that are on, out of an address: those it names, and none for "none". For anything else, an old
+    address with the API's own numbers too, those a first visit begins with."""
+    on = [g for g in GROUPS if g in str(ratings or "").split(",")]
+    return on if on or ratings == "none" else list(FIRST)
 
 
 def owned(lib, queue, known, plex, looks=None):
@@ -410,8 +421,7 @@ def _marked(works, lib, queue):
 
 def offered():
     """What VidAngel's lists can be narrowed and ordered by, as its API has it: {"genres", "ratings",
-    "kinds", "orders"}, each [{"name", "value"}]. A rating that would show nothing is not offered (`mild`).
-    Raises when nobody ever answered."""
+    "kinds", "orders"}, each [{"name", "value"}]. Raises when nobody ever answered."""
     d = _get(vidangel.BASE + "content/v2/work-parameters/", "work-parameters", TITLE_S)
 
     def options(name):
@@ -421,22 +431,21 @@ def offered():
     def row(o, value):
         return {"name": o["title"], "value": value}
     return {"genres": [row(o, o["slug"]) for o in options("categories") if o.get("is_genre") and _SLUG.match(o.get("slug") or "")],
-            "ratings": [row(o, ",".join(str(i) for i in o["ids"])) for o in options("maturity_ratings")
-                        if o.get("ids") and not all(mild(r) for r in o["title"].split("/"))],
+            "ratings": [row(o, ",".join(str(i) for i in o["ids"])) for o in options("maturity_ratings") if o.get("ids")],
             "kinds": [row(o, o.get("value")) for o in options("types") if o.get("value") in (None,) + KINDS],
             # A shuffled list is dealt again for every page of it, so it has no second page.
             "orders": [row(o, o["value"]) for o in options("orders_by") if o.get("value") not in (None, "shuffle")]}
 
 
-def home(kind, lib, queue):
-    """Browse: a row for each genre VidAngel's API has, with its first titles. `missing` = genres
-    that did not come this time."""
+def home(kind, lib, queue, ratings=None):
+    """Browse: a row for each genre VidAngel's API has, with its first titles of the `ratings` that are on
+    (`switched`). `missing` = genres that did not come this time."""
     try:
         offers = offered()
     except Exception as exc:  # noqa: BLE001 — a page that says why, never a traceback
         return _failed(exc)
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-        pages = list(pool.map(lambda g: titles(lib, queue, kind=kind, genre=g["value"], want=SHELF), offers["genres"]))
+        pages = list(pool.map(lambda g: titles(lib, queue, kind=kind, genre=g["value"], ratings=ratings, want=SHELF), offers["genres"]))
     came = [p for p in pages if p["ok"]]
     if pages and not came:
         return pages[0]
@@ -471,18 +480,20 @@ def looks():
     return _gathered_films()["posters"]
 
 
-def _unlisted(lib, queue, kind, genre, ratings):
-    """The gathered films and what VidAngel dropped, of a kind (None = both), of a genre (its name) and of some ratings
-    (VidAngel's names for them: "R/TV-MA" is two), marked. Nothing says how popular one is, so what can be
-    processed now comes first and then the newest."""
-    of = {r for name in ratings for r in name.split("/")}
+def _unlisted(lib, queue, kind, genre, on, unrated):
+    """The gathered films and what VidAngel dropped, of a kind (None = both), of a genre (its name) and of the ratings
+    that are `on`, marked; with `unrated`, what has no rating as well. Nothing says how popular one is, so what can
+    be processed now comes first and then the newest."""
     all_ = [] if kind == "show" else list(_gathered_films()["works"])
     had = {(w["type"], w["slug"]) for w in all_}
     for k in KINDS:
         if kind not in KINDS or kind == k:
-            all_ += [dict(t, genres=_genres(w)) for w in vabackup.dropped(_copy(), k) for t in usable([w]) if (k, t["slug"]) not in had]
-    works = [w for w in shown(all_)
-             if (genre is None or genre in (w.get("genres") or ())) and (not of or w["rating"] in of)]
+            for w in vabackup.dropped(_copy(), k) + (vabackup.unrated(_copy(), k, RATED) if unrated else []):
+                for t in usable([w]):
+                    if (k, t["slug"]) not in had:
+                        had.add((k, t["slug"]))
+                        all_.append(dict(t, genres=_genres(w)))
+    works = [w for w in all_ if group_of(w["rating"]) in on and (genre is None or genre in (w.get("genres") or ()))]
     return sorted(_marked(works, lib, queue),
                   key=lambda w: (w["status"] not in ("queued", "here"), -(w["year"] or 0), w["title"].lower()))
 
@@ -625,12 +636,14 @@ def read_plex(path, now=None, ask=None):
 
 
 def titles(lib, queue, kind=None, genre=None, order=None, ratings=None, offset=0, want=PAGE):
-    """One page of VidAngel's title list, `ratings` as `offered` gives their values. Anything its API
-    does not offer is left out of the question.
+    """One page of VidAngel's title list, of the `ratings` that are on (`switched`). Anything its API does not offer
+    is left out of the question.
 
-    VidAngel is asked on until there are `want` titles to show (`shown`): a page of a genre like Family would be
-    nearly empty else. It cannot be asked for all ratings but these: that leaves out what has none. `next` is
-    the place in ITS list where the next page begins, so nothing is missed and nothing comes twice."""
+    VidAngel is asked for those ratings alone, so a page is full with any of them, and asked on until there are `want`
+    titles to show: its "TV-Y/TV-Y7" is two of our groups. Asked by rating it leaves out what has none (MEASURED
+    2026-12-29: 60 of the 183 titles with "NR" or nothing): those come from our copy and stand with R. `next` is the
+    place in ITS list where the next page begins, so nothing is missed."""
+    on = switched(ratings)
     try:
         offset = max(0, int(offset))
     except (TypeError, ValueError):
@@ -645,12 +658,13 @@ def titles(lib, queue, kind=None, genre=None, order=None, ratings=None, offset=0
         genre = next((g for g in offers["genres"] if g["value"] == genre), None)
         if genre:
             q["genre"] = genre["value"]
-        asked = set((ratings or "").split(","))
-        chosen = [r for r in offers["ratings"] if asked & set(r["value"].split(","))]
-        if chosen:
-            q["maturities"] = ",".join(r["value"] for r in chosen)
+        chosen = [r["value"] for r in offers["ratings"] if {group_of(n) for n in r["name"].split("/")} & set(on)]
+        if chosen and len(on) < len(GROUPS):
+            q["maturities"] = ",".join(chosen)
     except Exception as exc:  # noqa: BLE001
         return _failed(exc)
+    if not on:
+        return {"ok": True, "works": [], "more": False, "next": offset, "stopped": False, "offers": offers}
     at, came, works, first, after, more, stopped = offset, [], [], None, None, True, False
     while more and len(works) < want:
         query = urllib.parse.urlencode(sorted(dict(q, offset=at).items()))
@@ -672,11 +686,11 @@ def titles(lib, queue, kind=None, genre=None, order=None, ratings=None, offset=0
             more = False
             break
         more, stopped, after = len(got) > PAGE, begun < at, got[PAGE]["title"] if len(got) > PAGE else None
-        works = shown(usable(came))
+        works = [w for w in usable(came) if group_of(w["rating"]) in on]
         at += PAGE
     page = _marked(works, lib, queue)
     here = {(w["type"], w["slug"]) for w in page}
-    rest = [w for w in _unlisted(lib, queue, kind, genre["name"] if genre else None, [r["name"] for r in chosen]) if (w["type"], w["slug"]) not in here]
+    rest = [w for w in _unlisted(lib, queue, kind, genre["name"] if genre else None, on, "maturities" in q) if (w["type"], w["slug"]) not in here]
     if order in ("title", "-title"):
         page = _woven(page, rest, first, after if more else None, order == "-title")
     elif not more:

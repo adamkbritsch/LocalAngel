@@ -45,15 +45,36 @@ const again = (p) => () => { p.asked = 0; p.got = null; draw(); };
 const nasNote = (got) => got && got.library_error && h("p", { class: "nas" }, icon("fault"), "The NAS did not answer, so what is on it is not known for certain.");
 const failed = (p) => note(sentence(p.got.reason || "There is nothing here"), false, again(p));
 
+// ---- the ratings ----
+
+const RATINGS = ["G", "PG", "PG-13", "R"], FIRST = ["PG-13", "R"];
+
+/// Which are on, out of a page's address. One that names none of them, as an old one does, is like a first visit.
+function ratingsOn(q) {
+  const said = (q.ratings || "").split(","), on = RATINGS.filter((r) => said.includes(r));
+  return on.length || q.ratings === "none" ? on : FIRST;
+}
+
+/// The tabs on top of Browse, of its lists and of Your Library: each is a switch for itself.
+function ratingTabs(name, q) {
+  const on = ratingsOn(q);
+  const turn = (r) => {
+    const next = RATINGS.filter((x) => (x === r ? !on.includes(x) : on.includes(x))).join();
+    go(name, { ...q, ratings: next === FIRST.join() ? null : next || "none" }, true);
+  };
+  return h("div", { class: "ratings", role: "group", "aria-label": "Ratings" }, RATINGS.map((r) => h("button", { type: "button", key: r, "aria-pressed": String(on.includes(r)), onclick: () => turn(r) }, r)));
+}
+const NONE_ON = "No rating is on.";
+
 // ---- Browse ----
 
 export function browsePage(q) {
   const p = pageAt("browse", q, { at: {}, ends: {} });
-  ask(p, { page: "home", kind: q.kind });
+  ask(p, { page: "home", kind: q.kind, ratings: q.ratings });
   shownRows = p;
-  return h("div", { class: "page wide" },
-    h("div", { class: "bar-top" }, choice("Show", KINDS, q.kind || "", (kind) => go("browse", { kind }, true), "pill")), nasNote(p.got),
-    !p.got ? note("Loading.", true) : !p.got.ok ? failed(p) : p.got.rows.map((r) => {
+  return h("div", { class: "page wide" }, ratingTabs("browse", q),
+    h("div", { class: "bar-top" }, choice("Show", KINDS, q.kind || "", (kind) => go("browse", { ...q, kind }, true), "pill")), nasNote(p.got),
+    !p.got ? note("Loading.", true) : !p.got.ok ? failed(p) : !p.got.rows.length ? note(ratingsOn(q).length ? "Nothing here has this rating." : NONE_ON) : p.got.rows.map((r) => {
       const ends = p.ends[r.slug] || "start";
       return still(r.slug, [r.works, ends], () => row(p, q, r, ends));
     }));
@@ -68,7 +89,7 @@ function row(p, q, r, ends) {
     if (now !== (p.ends[r.slug] || "start")) { p.ends[r.slug] = now; draw(); }
   };
   return h("section", { class: "row-of", "aria-label": r.name },
-    h("h2", null, h("a", { href: link("list", { genre: r.slug, kind: q.kind }) }, r.name, icon("right"))),
+    h("h2", null, h("a", { href: link("list", { genre: r.slug, kind: q.kind, ratings: q.ratings }) }, r.name, icon("right"))),
     h("div", { class: "strip-box" },
       h("div", { class: "strip", "data-row": r.slug, onscroll: moved }, r.works.map(tile)),
       ends !== "start" && h("button", { type: "button", class: "edge left", key: "l", "aria-label": `Earlier in ${r.name}`, onclick: step(-1) }, icon("left")),
@@ -99,21 +120,13 @@ export function listPage(q) {
   const o = (p.got && p.got.offers) || offers;
   if (p.got && p.got.offers) offers = p.got.offers;
   const set = (more) => go("list", { ...q, ...more }, true);
-  const chosen = new Set((q.ratings || "").split(",").filter(Boolean));
   const genre = o && o.genres.find((g) => g.value === q.genre);
-  return h("div", { class: "page wide" }, h("h1", { class: "list-name" }, genre ? genre.name : "All titles"),
+  return h("div", { class: "page wide" }, h("h1", { class: "list-name" }, genre ? genre.name : "All titles"), ratingTabs("list", q),
     h("div", { class: "bar-top" }, choice("Show", KINDS, q.kind || "", (kind) => set({ kind }), "pill"),
       o && picker("Genre", [["", "Every genre"], ...o.genres.map((g) => [g.value, g.name])], q.genre || "", (genre) => set({ genre })),
       o && picker("Order", o.orders.map((x) => [x.value, x.name]), q.order || "-popularity", (order) => set({ order }))),
-    o && h("div", { class: "chips", role: "group", "aria-label": "Ratings" }, o.ratings.map((r) => {
-      const ids = r.value.split(","), on = ids.every((x) => chosen.has(x));
-      return h("button", { type: "button", "aria-pressed": String(on), onclick: () => {
-        for (const x of ids) if (on) chosen.delete(x); else chosen.add(x);
-        set({ ratings: [...chosen].join(",") });
-      } }, r.name);
-    })),
     nasNote(p.got),
-    !p.got ? note("Loading.", true) : !p.got.ok ? failed(p) : !p.works.length ? note("Nothing here is all of these at once.") : grid(p.works),
+    !p.got ? note("Loading.", true) : !p.got.ok ? failed(p) : !p.works.length ? note(ratingsOn(q).length ? "Nothing here is all of these at once." : NONE_ON) : grid(p.works),
     p.got && p.more && h("div", { class: "row center" }, h("button", { type: "button", class: "btn", "data-more": "1", "aria-busy": p.loadingMore ? "true" : null, onclick: () => further(p, query) }, p.loadingMore ? "Getting more" : "More"), p.noMore && h("p", { class: "dim" }, p.noMore)),
     // VidAngel goes 2,600 titles deep in every order but by name.
     p.got && p.stopped && h("div", { class: "row center" }, h("p", { class: "dim" }, "The list goes no further in this order."), button("See them all by name", () => set({ order: "title" }))));
@@ -157,8 +170,6 @@ function picker(label, options, now, pick) {
 
 // ---- Your Library ----
 
-const RATINGS = ["G", "PG", "PG-13", "R"], FIRST = "PG-13,R";
-
 /// What is said under a title that is on the NAS as they all are: how far it is, at which levels it was made, or
 /// that there is nothing to filter it with.
 function standing(w) {
@@ -175,18 +186,16 @@ function ownTile(w, says) {
   return w.slug ? h("a", { class: cls, href: link("title", { kind: w.type, slug: w.slug }), key: w.path }, in_) : h("div", { class: cls, key: w.path }, in_);
 }
 
-/// Every film and every show on the NAS, by title. The ratings on top are switches, each for itself.
+/// Every film and every show on the NAS, by title.
 export function libraryPage(q) {
   const p = pageAt("library", {}, {});
   ask(p, { page: "library" });
-  const on = RATINGS.filter((r) => (q.ratings || FIRST).split(",").includes(r));
-  const turn = (r) => go("library", { ratings: RATINGS.filter((x) => (x === r ? !on.includes(x) : on.includes(x))).join(",") || "none" }, true);
+  const on = ratingsOn(q);
   const works = p.got && p.got.ok ? p.got.works.filter((w) => on.includes(w.group)) : [];
   const says = works.map(standing);
-  return h("div", { class: "page wide" }, h("h1", { class: "list-name" }, "Your Library"),
-    h("div", { class: "ratings", role: "group", "aria-label": "Ratings" }, RATINGS.map((r) => h("button", { type: "button", key: r, "aria-pressed": String(on.includes(r)), onclick: () => turn(r) }, r))),
+  return h("div", { class: "page wide" }, h("h1", { class: "list-name" }, "Your Library"), ratingTabs("library", q),
     nasNote(p.got),
-    !p.got ? note("Loading.", true) : !p.got.ok ? failed(p) : !works.length ? note(on.length ? "Nothing on the NAS has this rating." : "No rating is on.")
+    !p.got ? note("Loading.", true) : !p.got.ok ? failed(p) : !works.length ? note(on.length ? "Nothing on the NAS has this rating." : NONE_ON)
       : still("own", [p.got, on.join(), says.map((s) => s && s[1]).join("|")], () => h("div", { class: "grid" }, works.map((w, i) => ownTile(w, says[i])))));
 }
 

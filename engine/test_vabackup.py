@@ -597,6 +597,15 @@ class DroppedTests(Base):
         self.b._mark_gone("films", {"alpha-1a2b3": "1"})
         self.assertFalse(any(e.get("gone") for e in films.values()))
 
+    def test_what_has_no_rating_is_known_here(self):
+        """VidAngel's lists leave it out as soon as they are asked by rating (catalog.titles)."""
+        self.assertEqual([w["title"] for w in vabackup.unrated(self.root, "movie", catalog.RATED)], ["Alpha"])
+        self.assertEqual(vabackup.unrated(self.root, "show", catalog.RATED), [], "Delta has no filters")
+        a, b, c = self.pages()
+        with a, b, c, mock.patch.dict(self.offers, ratings=[{"name": "R/TV-MA", "value": "17,18"}]):
+            self.assertEqual([w["title"] for w in catalog.titles(self.LIB, {}, ratings="R")["works"]], ["Alpha"])
+            self.assertEqual(catalog.titles(self.LIB, {}, ratings="PG")["works"], [])
+
     def test_one_dropped_before_its_year_was_noted_is_known_by_its_name(self):
         gone = {"type": "movie", "title": "Unheard", "year": None, "gone": True}
         self.assertEqual(catalog.mark(gone, {"at": 1, "movies": [catalog.entry("/M/Movies/Unheard (2019)")], "shows": []}, {})["status"], "here")

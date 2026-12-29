@@ -208,7 +208,8 @@ shelves are never asked for.
 **Your Library** (decided 2026-12-29; `catalog.owned`) is every film and show folder of the NAS by title, with filters or
 without, and four tabs on top, each on or off by itself: PG-13 and R are on at first, G and PG off. TV ratings stand with
 theirs (`group_of`), what has no rating with R. The filter list's rating and poster go first, Plex's where it has none. The
-levels a film was made at come from Plex's names of its editions. Every other page goes on leaving G and PG out. Plex's
+levels a film was made at come from Plex's names of its editions. **Browse and its lists have the same tabs** (decided the
+same day; `ratingTabs`, `catalog.switched`), each page with its own in its address. Plex's
 posters go through `posters.py`: the page asks the engine by two numbers, one picture at a time and only in view; Plex's
 address and token never reach it, and only what Plex named in its last list can be asked for.
 
@@ -226,15 +227,15 @@ without from the start (test_webfront.UnnamedTests, test_server.TestUnnamed).
 - **Every title says where it stands** (`catalog.mark`): in the films, on the NAS, still to be
   downloaded, or no filters yet. **Not known is not "not downloaded"**: a NAS that did not answer
   marks nothing and the page says why. A remake is another film: the years may differ by one.
-- **A title that is G or PG itself is on no page** (decided 2026-12-29; `catalog.shown`, `MILD`: its own rating as
-  VidAngel has it, TV-G, TV-PG, TV-Y and TV-Y7 too, never a filter level). Not in Browse, a list, "more like this" or
-  the "Add from the NAS" panel, and its rating is no chip. SEARCH finds it as before, the panel's "Find in this
-  list" too (the server marks such a row `mild`, by the kept copy: `catalog.unshown`), and its page, its filtering
+- **A title that is G or PG itself** (decided 2026-12-29; its own rating as VidAngel has it, never a filter level) is in
+  Browse and its lists when its tab is on, and at first it is off. "More like this" and the "Add from the NAS" panel
+  leave it out (`catalog.shown`, `MILD`). SEARCH finds it as before, the panel's "Find in this list" too (the server marks such a row `mild`, by the kept copy: `catalog.unshown`), and its page, its filtering
   and the Films list are like any other's. NR or no rating at all stays: unknown is not a no. **The panel lists
   films VidAngel has never heard of**, so there Plex's `contentRating` counts where VidAngel has none
-  (`catalog.read_plex`: all titles in 0.6 s, once a day on a thread of its own, kept in `plex-ratings.json` beside
+  (`catalog.read_plex`: all titles in 0.6 s, once an hour on a thread of its own, kept in `plex-ratings.json` beside
   the state; no answer leaves the last one standing). `catalog.titles`
-  asks VidAngel on until a page is full, so a page holds 100 to 199 and `next` is a place in VidAngel's list.
+  asks VidAngel for the ratings that are on, and on until a page is full; `next` is a place in VidAngel's list. Asked by
+  rating it leaves out what has none, and those come from our copy, with R.
 - **Nothing there downloads or offers to.** The mark is the whole of it; "Choose filters" appears
   only for a file that is on the NAS, and adds it at PG like the add sheet does.
 - **VidAngel's lists leave out what no streaming service has today**, because there it plays the
