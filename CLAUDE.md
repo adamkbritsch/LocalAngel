@@ -2156,7 +2156,11 @@ nobody says it, and the word itself stayed on the screen, at G too.
 - **In place of that black screen stands a black box that goes with the word, wherever one can be proven**
   (`engine/wordbox.py`, decided 2026-12-29; the moment's decision is "box"). It is the one cover here that is not the
   whole screen, and only for a word that is SEEN. A box is never a guess: where one of these has no answer it is black.
-  **It is switched off** (`wordbox.SWITCHED_ON`) until twelve real pieces have shown no frame open; so long it is black.
+  MEASURED before it was switched on (`wordbox.SWITCHED_ON`; off, it is black), on twelve pieces of 40 s of his films with their own
+  marks and the model's own looks: the word on none of 4,146 open frames, 1,624 of them with a box, all read by another reader (the
+  Mac's) and looked at in steps of a few frames. Ten films have their box, nine of them without a black frame; 744 frames are
+  black (a picture full of letters, a word that could not be read again, one that was not found). What does show, for a tenth of a
+  second, is the beginning of a word somebody is typing. The model's looks take 8 to 19 minutes a piece on the Mac.
   - *Where it is*: the model's look at a whole picture is up to 40 % off, so a closer one says it, twice a second, and
     `worker/lib/run_follow.py` (`followcore.py`, OpenCV on the processor, no model) carries that place over every
     frame of the shot. Forwards and backwards have to agree, and letters that are out of sight for half a second nobody follows.

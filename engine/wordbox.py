@@ -26,7 +26,7 @@ import timing
 import versions
 import views
 
-SWITCHED_ON = False             # until it is proven on twelve real pieces (CLAUDE.md): so long the whole screen is black instead
+SWITCHED_ON = True              # proven on twelve real pieces, no frame open (CLAUDE.md); off, the whole screen is black instead
 ON_BLACK = 0.8                  # so much of a line lies on black: the model points at the box it was asked about
 CLOSE_S = 0.5                   # so often a word is looked at from near by, and its box; the whole picture half as often
 THE_SAME = 0.3                  # so much of a place that was read lies under a box that goes with it: rough, but the same word

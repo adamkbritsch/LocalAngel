@@ -590,11 +590,6 @@ class FromTheListToTheFilmTests(test_seen.WholeFilm, unittest.TestCase):
                 "[p][w]overlay=shortest=1:x='60+4*(n-%d)':y='100+(n-%d)/2':enable='between(n,%d,%d)'"
                 % (cls.SECONDS, cls.CUT, os.path.join(cls.dir, "word.pgm"), a, a, a, b))
 
-    def setUp(self):
-        on = mock.patch.object(wordbox, "SWITCHED_ON", True)
-        on.start()
-        self.addCleanup(on.stop)
-
     def model(self, spec_path, said_path, abort=None, on_progress=None):
         return look_at_what_is_bright(spec_path, said_path, [])
 
