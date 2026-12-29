@@ -388,7 +388,18 @@ def by_hand(plan, lx, tier):
         g = _of_key(key)
         if g is None or action != default_for(g, lx, tier):
             rows[key] = action
-    return {"groups": rows, "tags": dict(plan.get("tags") or {}), "rule": RULE}
+    out = {"groups": rows, "tags": dict(plan.get("tags") or {}), "rule": RULE}
+    if isinstance(plan.get("silly"), bool):
+        out["silly"] = plan["silly"]
+    return out
+
+
+def silly(plan, tier):
+    """PURE. Does a silly word stand in a muted word's place (True), or a plain one? The switch "Silly words" under
+    the level (user-dictated 2026-12-29): where somebody moved it, plan["silly"]; else the level's own, on at G alone.
+    THE ONE PLACE THAT KNOWS THIS. Which word it is, never how mild a line is worded: that stays the level's."""
+    own = plan.get("silly") if isinstance(plan, dict) else None
+    return own if isinstance(own, bool) else tier == "G"
 
 
 def summary(tags, tier, lx):
@@ -480,8 +491,8 @@ def custom(tags, plan, lx, tier):
 
 
 def normalize(raw):
-    """PURE. A plan as stored: {"groups": {key: action}, "tags": {tag_id: action}}, and "rule" where
-    they are only what he switched himself (by_hand), with anything that is not a known action dropped. None when `raw` is not a plan at all — "no
+    """PURE. A plan as stored: {"groups": {key: action}, "tags": {tag_id: action}}, "rule" where
+    they are only what he switched himself (by_hand), "silly" where the switch of that name was moved (silly), with anything that is not a known action dropped. None when `raw` is not a plan at all — "no
     plan" and "an empty plan" are different: the first is a film nobody has chosen for yet, the
     second means "every default". NOTHING IS LEFT OUT FOR BEING TOO MUCH: only the first 400 switches were kept
     until 2026-12-29, without a word, and Pulp Fiction's list alone has 721 entries."""
@@ -497,6 +508,8 @@ def normalize(raw):
                 out[field][str(k)[:120]] = v
     if isinstance(raw.get("rule"), int) and raw["rule"] > 0:
         out["rule"] = raw["rule"]
+    if isinstance(raw.get("silly"), bool):
+        out["silly"] = raw["silly"]
     return out
 
 

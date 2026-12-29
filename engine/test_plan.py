@@ -619,6 +619,32 @@ class CardingTests(unittest.TestCase):
         self.assertIn(11, [t["tag_id"] for t in plan.filtered_tags(TAGS, p, LX, "G")])
 
 
+
+class SillyWordsTests(unittest.TestCase):
+    """The switch under the level (2026-12-29): which word stands in a muted word's place, a silly one or a plain one."""
+
+    def test_nobody_touched_it_and_the_level_says(self):
+        for nothing in (None, {}, {"groups": {}, "tags": {}}, "not a plan", {"silly": None}, {"silly": "yes"}, {"silly": 1}):
+            self.assertEqual([plan.silly(nothing, t) for t in ("G", "PG", "PG-13")], [True, False, False], nothing)
+        self.assertEqual([plan.silly(None, t) for t in (None, "", "R")], [False] * 3)
+
+    def test_what_somebody_switched_counts_at_every_level(self):
+        for own in (True, False):
+            self.assertEqual([plan.silly({"silly": own}, t) for t in ("G", "PG", "PG-13")], [own] * 3)
+
+    def test_a_stored_plan_keeps_it_and_nothing_else_in_its_place(self):
+        self.assertIs(plan.normalize({"silly": False})["silly"], False)
+        self.assertIs(plan.normalize({"silly": True, "rule": 2})["silly"], True)
+        for no in (None, 1, 0, "on", []):
+            self.assertNotIn("silly", plan.normalize({"silly": no}))
+        self.assertNotIn("silly", plan.normalize({}))
+
+    def test_it_survives_the_reading_of_an_older_plan(self):
+        for raw in ({"groups": {}, "tags": {}, "silly": True}, {"groups": {}, "tags": {}, "silly": True, "rule": 2}):
+            self.assertIs(plan.by_hand(raw, LX, "PG")["silly"], True)
+        self.assertNotIn("silly", plan.by_hand({"groups": {}, "tags": {}}, LX, "PG"))
+
+
 class NormalizeTests(unittest.TestCase):
     def test_which_rule_a_plan_was_saved_under_is_kept(self):
         self.assertEqual(plan.normalize({"rule": 2})["rule"], 2)
