@@ -246,6 +246,24 @@ class RunTests(unittest.TestCase):
         self.assertEqual([l["ok"] for l in got], [False, True])
         self.assertEqual(got[0]["why"], rv.NOBODY)
 
+    def test_a_line_that_breaks_the_model_costs_that_line_alone(self):
+        real = self.kit.say
+
+        def breaks(sample, sample_text, text, seconds, seeds):
+            if text == GOOD:
+                raise RuntimeError("it broke")
+            return real(sample, sample_text, text, seconds, seeds)
+        with mock.patch.object(self.kit, "say", side_effect=breaks):
+            got = self.run_it()["lines"]
+        self.assertEqual([l["ok"] for l in got], [False, True])
+        self.assertIn("it broke", got[0]["why"])
+
+    def test_a_card_with_no_room_left_is_not_a_lines_fault(self):
+        """The engine asks again, and what was made by then is kept."""
+        with mock.patch.object(self.kit, "say", side_effect=RuntimeError("CUDA out of memory.")):
+            with self.assertRaises(RuntimeError):
+                self.run_it()
+
     def test_no_sample_touches_a_swear_word_or_the_filtered_scene(self):
         self.run_it()
         for (x, text) in self.kit.samples:
@@ -280,6 +298,20 @@ class RunTests(unittest.TestCase):
         got = dict((l["id"], l) for l in self.run_it()["lines"])
         self.assertEqual((got["v0001"]["ok"], got["v0002"]["ok"]), (False, True))
         self.assertIn("who", got["v0001"]["why"])
+
+    def test_a_guess_at_who_says_a_line_does_not_speak(self):
+        """Live-caught 2026-12-29: one word of a woman's was said by the man she was talking to."""
+        real = rv.voiceprint.Cast.whose
+        for like, by, sure in ((.9, .05, False), (.2, .2, False), (.9, .3, True)):
+            def whose(cast, v, a, b, **k):
+                got = real(cast, v, a, b, **k)
+                return (got[0], like, by) if a == 60.0 else got
+            with mock.patch.object(rv.voiceprint.Cast, "whose", whose):
+                got = self.run_it()["lines"][0]
+            self.assertEqual((got["ok"], got["why"]), (sure, "" if sure else rv.NOBODY))
+            self.assertEqual(got["info"]["who"], [like, by])        # what it was, for reading
+            os.remove(self.spec["out"])
+            os.remove(self.spec["sound"])
 
     def test_a_run_that_was_stopped_goes_on_from_there(self):
         whole = self.run_it()

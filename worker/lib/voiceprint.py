@@ -37,6 +37,10 @@ LIKE = 0.30
 # film alone, 42 with the scene, the closest call won by .09; at 120 s for the 60, 41.
 HERE_S, HERE_SAYS_S, ELSEWHERE = 60.0, 6.0, 0.10
 HERE_LIKE = 0.15                # and this will do for somebody who talks in this very scene
+# Who says a line is known when it is this much like them and this far ahead of the next. MEASURED
+# there on 792 pieces of .5 to 1.4 s, each held against the voices made without it: 83% are, and none
+# wrongly. With no such rule 2% were somebody else's, a sixth of those under .25.
+SURE_LIKE, SURE_BY = 0.25, 0.10
 # The whispers and the shouts of everybody make a group too. It is in this many stretches of
 # PLACE_S with less than HERE_SAYS_S in each. MEASURED there: one, 141 s in 40 stretches, 3.5 s in each;
 # the next least is 5.6 s in 3.
@@ -128,6 +132,11 @@ def group(E, weight, alike=ALIKE):
             best[k], arg[k] = S[k].max(), S[k].argmax()
         up = alive & (s > best)
         best[up], arg[up] = s[up], i
+
+
+def sure(whose):
+    """PURE. Is Cast.whose's answer an answer, and not a guess? A guess doesn't speak."""
+    return bool(whose) and whose[1] >= SURE_LIKE and whose[2] >= SURE_BY
 
 
 class Cast(object):

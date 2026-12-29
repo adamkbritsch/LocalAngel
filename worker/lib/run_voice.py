@@ -402,11 +402,12 @@ def run(spec, kit, on_progress=None):
         for lo in range(0, len(scene), AT_ONCE):
             batch = []
             for u, w in list(zip(scene, whose))[lo:lo + AT_ONCE]:
-                if w and w[0] not in people:
+                sure = voiceprint.sure(w)
+                if sure and w[0] not in people:
                     people[w[0]] = _Voice(film, kit, cast, spec, w[0], near)
-                batch.append({"u": u, "w": w, "voice": people.get(w[0]) if w else None,
-                              "best": None, "why": "" if w else NOBODY})
-            _say(batch, kit, cast)
+                batch.append({"u": u, "w": w, "voice": people[w[0]] if sure else None,
+                              "best": None, "why": "" if sure else NOBODY})
+            _try(batch, kit, cast)
             answer([_row(b) for b in batch])
     return doc
 
@@ -422,6 +423,23 @@ def _row(b):
     y = b["best"][0]
     row["hi"] = u["lo"] + len(y)
     return row, y
+
+
+def _try(batch, kit, cast):
+    """_say, where a line that breaks something costs itself: the rest of its batch is said without
+    it. A full card is nobody's fault, and is the engine's to ask again."""
+    try:
+        return _say(batch, kit, cast)
+    except Exception as e:
+        if "out of memory" in str(e).lower():
+            raise
+        for b in batch:
+            b["best"] = None
+        if len(batch) == 1:
+            batch[0]["why"] = "it could not be made: %s" % (str(e)[:120] or type(e).__name__)
+            return
+    for b in batch:
+        _try([b], kit, cast)
 
 
 def _say(batch, kit, cast):

@@ -395,6 +395,34 @@ class EnsureTests(unittest.TestCase):
         self.assertEqual(self.ensure()[1]["spoken"], 2)
         self.assertEqual(self.began[-1], ["Good evening."])
 
+    def test_a_worker_that_dies_costs_the_lines_it_had_not_made(self):
+        """2026-12-29: 59 good lines of 66 were thrown away with the one it died on. The lines that
+        are missing are asked for again by the next render, and those alone."""
+        real = self.work.side_effect
+
+        def dies(spec_path, out, **k):
+            real(spec_path, out, **k)
+            with open(out) as f:
+                doc = json.load(f)
+            with open(out, "w") as f:
+                json.dump(dict(doc, lines=doc["lines"][:1]), f)
+            return False, "it broke"
+        self.work.side_effect = dies
+        rec, info = self.ensure()
+        self.assertEqual((info["why"], info["spoken"], info["of"]), ("", 1, 2))
+        self.assertEqual(list(info["left"].values()), [1])
+        self.assertIn("it broke", list(info["left"])[0])
+        self.assertEqual([l["ok"] for l in rec["lines"]], [True, False])
+        self.work.side_effect = real
+        rec, info = self.ensure()
+        self.assertEqual((info["spoken"], info["kept"]), (2, False))
+        self.assertEqual(self.began[-1], ["Good evening."])
+
+    def test_a_worker_that_dies_before_its_first_line_leaves_the_captions(self):
+        self.work.side_effect = lambda *a, **k: (False, "it broke")
+        rec, info = self.ensure()
+        self.assertEqual((rec, info["why"]), (None, "it broke"))
+
     def test_what_a_later_picture_needs_of_a_line_is_written_down(self):
         rec, _info = self.ensure()
         l = rec["lines"][0]

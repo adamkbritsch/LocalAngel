@@ -85,6 +85,7 @@ KEEP_OFF_S = 0.25
 # What the voice model wants free on the graphics card.
 CARD_MIB = 5000
 TRIES = 3
+NOTHING = "nothing came back for it"
 
 _ENDS = re.compile(r"[.!?\u2026\u2014-][\"'\u201d\u2019)]*\s*$")
 _TWO = re.compile(r"(?m)^\s*-\s+")
@@ -297,7 +298,7 @@ def settle(lines, answer, size, lx=None):
         if ok and _slip(u["text"], (g.get("info") or {}).get("heard"), lx):
             ok, why = False, "it could be heard as a word this edition mutes"
         if not ok:
-            lo, hi, at, why = u["lo"], u["hi"], None, why or "nothing came back for it"
+            lo, hi, at, why = u["lo"], u["hi"], None, why or NOTHING
         out.append(dict(row, lo=lo, hi=hi, offset=at, who=g.get("who"), ok=ok,
                         why="" if ok else why, take=(g.get("info") or {}) if ok else {}))
     while True:
@@ -458,12 +459,16 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
                               whisper_model=models.model_path("whisper-large-v3-turbo"),
                               sound=sound, work=work))
         why = _ask(spec_path, said, abort, on_progress)
-        if why:
+        if why and (why == cancel.REASON or not (_load(said) or {}).get("lines")):
             return None, dict(info, why=why)
+        # A worker that died has made what it had answered. The next render asks for the rest, so
+        # this is not the answer to the question (`key`).
         size = _samples(sound)
-        doc = {"rev": VOICE_REV, "identity": ident, "key": key, "level": level, "rate": RATE,
-               "samples": size, "lines": settle(lines, _load(said), size, lexicon.load(LEXICON)[0])}
+        doc = {"rev": VOICE_REV, "identity": ident, "key": None if why else key, "level": level,
+               "rate": RATE, "samples": size, "lines": settle(lines, _load(said), size, lexicon.load(LEXICON)[0])}
         for r in doc["lines"]:
+            if why and r["why"] == NOTHING:
+                r["why"] = "the voices stopped: %s" % why
             r["frames"] = [int(r["lo"] * Fraction(rate) // RATE), -int(-r["hi"] * Fraction(rate) // RATE)]
         _save(path, doc)
         _drop(said)

@@ -129,5 +129,13 @@ class CastTests(unittest.TestCase):
         self.assertEqual(len(cast.members), 1)
 
 
+class SureTests(unittest.TestCase):
+    def test_a_guess_is_not_an_answer(self):
+        self.assertTrue(voiceprint.sure((0, voiceprint.SURE_LIKE, voiceprint.SURE_BY)))
+        self.assertFalse(voiceprint.sure((0, voiceprint.SURE_LIKE - .01, .5)))
+        self.assertFalse(voiceprint.sure((0, .9, voiceprint.SURE_BY - .01)))
+        self.assertFalse(voiceprint.sure(None))
+
+
 if __name__ == "__main__":
     unittest.main()
