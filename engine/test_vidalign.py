@@ -203,7 +203,7 @@ class OpenJoinTests(unittest.TestCase):
         j, sm = _join(_word_tags(ev, lambda t: 2.0 if t < 2000 else 20.0), ev)
         self.assertEqual(sm["vidangel"]["verdict"], "different_cut")
         msg = vidalign.rejection(j)
-        self.assertTrue(msg.startswith("Wrong version for VidAngel"))
+        self.assertTrue(msg.startswith("Wrong version for the filters: "))
         self.assertIn("different cut", msg)
         self.assertIn("Drive (2011)", msg)
         self.assertFalse(vidalign.lean(j))

@@ -687,7 +687,7 @@ def title(kind, slug, lib, queue, episodes=None, files=None):
         return _failed(exc)
     t = tidy(w) if w else None
     if not t:
-        return {"ok": False, "reason": "VidAngel has no such title"}
+        return {"ok": False, "reason": "There is no such title"}
     cast = [c for c in w.get("cast") or [] if isinstance(c, dict) and isinstance(c.get("actor"), str)]
     score = ((w.get("scores") or {}).get("tmdb") or {}).get("percent_human")
     t.update(mark(t, lib, queue), description=w.get("description") or "", backdrop=_web(w.get("backdrop_url")),

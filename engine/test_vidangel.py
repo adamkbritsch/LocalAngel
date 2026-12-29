@@ -575,7 +575,7 @@ class FetchTests(unittest.TestCase):
             for year in (1963, 2023):
                 timeline, why = vidangel.timeline_for_episode("Doctor Who", year, 1, "S01E01", cache)
                 self.assertIsNone(timeline)
-                self.assertIn("no VidAngel show matched", why)
+                self.assertIn("no show with filters matched", why)
             asked.assert_not_called()
             for year in (None, 2005, 2006):
                 vidangel.timeline_for_episode("Doctor Who", year, 1, "S01E01", cache)

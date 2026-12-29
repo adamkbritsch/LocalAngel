@@ -153,7 +153,7 @@ class MootStepTests(unittest.TestCase):
         pg.finish(p, "download", 1.0)
         pg.skip(p, "detect", 2.0, detail="not needed: the decisions were made before the scan, "
                                          "and a black screen covers the whole picture")
-        pg.skip(p, "checks", 3.0, detail="not needed: VidAngel's list already marks these scenes")
+        pg.skip(p, "checks", 3.0, detail="not needed: the filter list already marks these scenes")
         pg.skip(p, "subtitles", 4.0, detail="no English subtitles to read")
         pg.skip(p, "transcribe", 5.0, detail="transcription failed: out of memory")
         return dict((s["key"], s) for s in pg.view(p)["steps"])
@@ -354,7 +354,7 @@ class DetailLengthTests(unittest.TestCase):
     """A step's line is never cut in the middle of a word (live-caught 2026-12-28: Pulp
     Fiction's VidAngel step ended "...; 57 marked word(")."""
 
-    LINE = ("Pulp Fiction (1994): this file matches VidAngel's version (540 of 589 marked words "
+    LINE = ("Pulp Fiction (1994): this file is the version the filters were made for (540 of 589 marked words "
             "found, -0.7 s, within 0.3 s). 70 scene(s) placed; 3 stretch(es) muted where only "
             "the sound is marked; 57 marked word(s) not heard, covered as 6-second stretches")
 

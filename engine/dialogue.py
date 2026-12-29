@@ -300,7 +300,7 @@ def why(read, moment=None, rating=None):
         return "Black screen, muted: a sex scene's sound always goes."
     if mild_violence(moment, rating):
         if moment.get("label") in MILD_VIOLENCE_LABELS:
-            return "Black screen, sound kept: VidAngel files this as non-graphic violence."
+            return "Black screen, sound kept: this is marked as non-graphic violence."
         return ("Black screen, sound kept: the film is rated %s, so its violence is at PG-13 "
                 "level or below." % str(rating).strip())
     if not isinstance(read, dict):

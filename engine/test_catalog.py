@@ -526,7 +526,7 @@ class TitlePageTests(_Fake):
     def test_a_title_vidangel_does_not_have(self):
         self.answers["movies/?slug="] = {"results": []}
         p = catalog.title("movie", "nope", shelf(), [])
-        self.assertEqual((p["ok"], p["reason"]), (False, "VidAngel has no such title"))
+        self.assertEqual((p["ok"], p["reason"]), (False, "There is no such title"))
 
 
 class FiltersTests(_Fake):

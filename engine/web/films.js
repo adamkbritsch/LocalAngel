@@ -5,7 +5,7 @@ import { h, icon, pulse, spinner, bar, toggleMany, choice, button, note, picture
 import { store, draw, films, auto, isCurrent, isArmed, phase, since, act, press, choices, forget, linkLine, onBack, settings } from "./store.js";
 import { filmKey, shortTitle, failure, made, madeAt, duration, clock, runtime, amount, plural, timeOfDay, GLYPH, LEVELS, SETTING_SAYS, sillySays, SHOTS, shotsSay, WORDINGS, EVERY_LEVEL, starred, starredTag } from "./words.js";
 import * as pick from "./picks.js";
-import { go, link, REQUESTS } from "./places.js";
+import { go, link } from "./places.js";
 import { openAdd, openRemove } from "./panels.js";
 
 const SHELVES = ["Language", "Sex & Nudity", "Violence", "Other"];
@@ -23,8 +23,8 @@ export function lineOf(f) {
     case "working": return p.summary || "Starting";
     case "waiting": return `Waiting ${duration(since(p.waiting.since))}: ${p.waiting.reason || ""}`;
     case "failed": return failure((p.error && p.error.message) || f.note || f.state_detail).said;
-    case "checking": return f.unreached ? "VidAngel could not be reached; asking again" : "Looking this title up on VidAngel";
-    case "unavailable": return f.refused ? "More than one episode in this file" : "VidAngel has no filters for this title";
+    case "checking": return f.unreached ? "The filter list could not be reached; asking again" : "Looking this title up";
+    case "unavailable": return f.refused ? "More than one episode in this file" : "There are no filters for this title";
     case "ready": return f.plan ? `Stopped; press ${goes(f)} to carry on` : `Set the filters and press ${goes(f)}`;
     case "queued": return "In line";
     default: return madeAt(f.editions);
@@ -57,7 +57,7 @@ export function filmsPage() {
   if (why && !films().length) return note(why, store.link === "looking");
   if (films().length) return h("div", { class: "page narrow" }, filmList());
   return h("div", { class: "empty" }, icon("films"), h("h1", null, "No films yet"),
-    h("p", null, "Choose one from VidAngel’s titles, or add one from the NAS. It opens on its filters and a Start button."),
+    h("p", null, "Choose a title in Browse, or add one from the NAS. It opens on its filters and a Start button."),
     h("div", { class: "row" }, button("Browse", () => go("browse"), { lit: true }), button("Add from the NAS", openAdd)));
 }
 
@@ -188,12 +188,11 @@ function action(f, p, r) {
   const out = [];
   switch (r.ph) {
     case "checking":
-      out.push(wait(f.unreached || (r.v && r.v.unreachable) ? "VidAngel could not be reached. It is asked again by itself." : "Looking this title up on VidAngel."));
+      out.push(wait(f.unreached || (r.v && r.v.unreachable) ? "The filter list could not be reached. It is asked again by itself." : "Looking this title up."));
       break;
     case "unavailable":
       if (f.refused) { out.push(h("p", null, `${f.refused[0].toUpperCase()}${f.refused.slice(1)}.`)); break; }
-      out.push(h("p", null, "VidAngel has no filters for this title, so there is nothing to filter it with. Expurgate asks VidAngel again every day."),
-        h("p", { class: "ask-them" }, h("a", { href: REQUESTS, target: "_blank", rel: "noreferrer" }, "Request it on VidAngel")));
+      out.push(h("p", null, "There are no filters for this title, so there is nothing to filter it with. Expurgate looks again every day."));
       break;
     case "ready":
       if (p.loading) out.push(wait("Getting this film’s filters."));

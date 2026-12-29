@@ -62,9 +62,9 @@ function settingsPanel() {
 }
 
 /// VidAngel's lists are kept by the engine too (engine/vabackup.py): how many, and when it last looked.
-const savedLists = (b) => b && h("div", { class: "setting" }, h("div", null, h("b", null, "VidAngel's lists"), h("p", null,
+const savedLists = (b) => b && h("div", { class: "setting" }, h("div", null, h("b", null, "Filter lists"), h("p", null,
   `${plural(b.films, "movie")}${b.shows ? ` and ${plural(b.shows, "show")}` : ""} saved here${b.left ? `, ${b.left.toLocaleString("en-US")} still to ask about` : ""}. `
-  + (b.refused ? `VidAngel refused to hand over more ${duration(since(b.refused))} ago.` : b.looked ? `Last looked ${duration(since(b.looked))} ago.` : "Not looked yet."))));
+  + (b.refused ? `Refused when it last asked, ${duration(since(b.refused))} ago.` : b.looked ? `Last looked ${duration(since(b.looked))} ago.` : "Not looked yet."))));
 
 const fold = (name, isOpen, says, press, cls) => h("button", { type: "button", class: "fold" + (cls ? " " + cls : ""), "aria-expanded": String(isOpen), onclick: press }, icon(isOpen ? "down" : "right"), h("b", null, name), says && h("span", null, says));
 

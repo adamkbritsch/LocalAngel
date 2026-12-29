@@ -270,7 +270,7 @@ class Backup:
                 return raw, said
             except urllib.error.HTTPError as exc:
                 if exc.code in (401, 403):
-                    raise Refused("VidAngel answered %d" % exc.code)
+                    raise Refused("the answer was %d" % exc.code)
                 if exc.code in (400, 404, 410):
                     self._quiet = 0
                     raise Gone(url)
@@ -413,7 +413,7 @@ class Backup:
                 missed += 1
                 self._quiet += 1
                 if self._quiet >= IN_A_ROW:
-                    raise Away("VidAngel does not answer")
+                    raise Away("no answer")
             self._save()
         self._left = None
         self.index["round"].update(ended=self.clock(), missed=missed)

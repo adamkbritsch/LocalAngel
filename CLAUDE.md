@@ -203,8 +203,13 @@ API can answer, no banner or anything else that is only on show there today. So 
 genres, orders and ratings, Search and a title's page are drawn from VidAngel's public API
 (`GET /api/catalog`; docs/VIDANGEL.md "The catalogue"), and what can be chosen in them is what
 `work-parameters` offers today (`catalog.offered`). Its front page, its banners and its picked
-shelves are never asked for. Watchlist, History, Requests and Account need his sign-in there, so
-they are links to VidAngel's own site.
+shelves are never asked for.
+
+**Nothing one can read or press in Expurgate names VidAngel or leads to its site** (decided 2026-12-29): not the
+page, not a sentence the engine sends (a reason, an error, an event, a step). Say "filters", "the filter list",
+"there are no filters for this title". Field names, picture addresses, comments and the code's own names keep it.
+Every answer passes `webfront.plainly`, which takes it out of what films kept from before; a new sentence does
+without from the start (test_webfront.UnnamedTests, test_server.TestUnnamed).
 
 - **Every title says where it stands** (`catalog.mark`): in the films, on the NAS, still to be
   downloaded, or no filters yet. **Not known is not "not downloaded"**: a NAS that did not answer

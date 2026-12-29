@@ -89,8 +89,8 @@ CARD_ROOM_MIB = 1300    # besides what describing needs: these pictures are five
 
 NOT_READ = "it was looked for and could not be read"
 NOT_SURE = "what was taken for the word could not be read again from near by"
-NO_WORD = "VidAngel says that something is written there and not what, so there is no word to look for"
-OF_THEIR_COPY = "a subtitle of the copy VidAngel plays: here it is in the subtitles, not in the picture"
+NO_WORD = "the filter list says that something is written there and not what, so there is no word to look for"
+OF_THEIR_COPY = "a subtitle of the copy the filters were made for: here it is in the subtitles, not in the picture"
 
 
 # --- what is looked for -----------------------------------------------------------------------
@@ -431,7 +431,7 @@ def cards(marks, shots, tags, rate):
                          "shot_id": shots_mod.shot_index_for_frame(shots, a), "severity": 1, "confidence": 1.0,
                          "bucket": "review", "sources": ["vidangel"], "coarse_boxes": [], "suggested_decision": "blackout",
                          "vidangel": {"tags": ids, "confirmed": True, "heading": roots.get(ids[0])},
-                         "note": "VidAngel: a word that is written in the picture"}, **more))
+                         "note": "Marked: a word that is written in the picture"}, **more))
     for a, b in _merged([s for m in marks for s in m["black"]], _frames_in(SCRAP_S, rate)):
         card(a, b, [t for m in marks if any(x < b and y > a for x, y in m["black"]) for t in m["tags"]])
     for m in marks:

@@ -171,7 +171,7 @@ class LabelTests(unittest.TestCase):
                          'muted "h**l,": read in the subtitles, not heard, at 0:04:59 in the '
                          'film (m0001)')
         got = debugreel.describe(word("m6", 0, text=None, unheard=1, vidangel={"slot": True}), RATE)
-        self.assertTrue(got.startswith("muted stretch: VidAngel marks a word here"), got)
+        self.assertTrue(got.startswith("muted stretch: the filter list marks a word here"), got)
 
     def test_chapters_start_on_the_card_where_it_was_measured(self):
         """Measured in the joined reel, not summed: the first reel's sums drifted a frame a
@@ -244,7 +244,7 @@ class SoundTests(unittest.TestCase):
                          "Sex: black screen, the people taken out of its sound, for 10 s at 0:00:10 in the film (s)")
         m = dict(word("w", 240, text="hell"), reel_sound='a made voice says "heck"')
         self.assertEqual(debugreel.describe(m, RATE),
-                         'muted "h**l" (a made voice says "heck"): heard; not on VidAngel\'s list, at 0:00:10 in the '
+                         'muted "h**l" (a made voice says "heck"): heard; not on the filter list, at 0:00:10 in the '
                          'film (w)')
 
     def test_nothing_is_known_without_the_render_s_notes(self):

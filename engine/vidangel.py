@@ -44,7 +44,7 @@ NO_STANDS_S = 86400.0
 
 # How every reason starts when nothing ANSWERED (unreachable() below). A film's page must never
 # say "no filters for this title" because the network was down for a second.
-UNREACHABLE = "VidAngel could not be reached"
+UNREACHABLE = "The filter list could not be reached"
 
 # Matcher floor. Below this, VidAngel does not have the film.
 MIN_SCORE = 0.60
@@ -748,7 +748,7 @@ def unreachable(reason):
     """PURE. Does this reason (timeline_for's, vidalign's info) say that VidAngel did not ANSWER,
     rather than that it does not carry the title? An answer that broke the reader ("vidangel
     fetch failed", vidalign.fetch_timeline) is not a no either."""
-    return isinstance(reason, str) and reason.startswith((UNREACHABLE, "vidangel fetch failed"))
+    return isinstance(reason, str) and reason.startswith((UNREACHABLE, "VidAngel could not be reached", "vidangel fetch failed"))    # the second: as films kept it before 2026-12-29
 
 
 def _no_answer(exc):
@@ -1008,7 +1008,7 @@ def _movie_chain(local_title, local_year, local_runtime_s, cache_dir, refresh, t
                 candidates.append(w)
         work, score, reason = pick_work(candidates, local_title, local_year, local_runtime_s)
     if work is None:
-        return None, _verdict(missed, "no VidAngel work matched %r (%s, best score %.2f)" % (
+        return None, _verdict(missed, "no title with filters matched %r (%s, best score %.2f)" % (
             local_title, reason, score))
     missed = []                    # the title is found: only what is asked from here on counts
     work_id = work.get("id")
@@ -1107,7 +1107,7 @@ def _episode_chain(local_title, local_year, season, episode, cache_dir, refresh,
     candidates = [w for w in search_works(local_title, cache_dir, refresh, timeout, missed)
                   if isinstance(w, dict) and w.get("season_count")]
     if not candidates:
-        return None, _verdict(missed, "no VidAngel show matched %r (search returned no show)"
+        return None, _verdict(missed, "no show with filters matched %r (search returned no show)"
                               % local_title)
     show, score, reason = pick_work(candidates, local_title, local_year, None)
     if show is None:
@@ -1117,7 +1117,7 @@ def _episode_chain(local_title, local_year, season, episode, cache_dir, refresh,
         show, score, reason = pick_work([w for w in candidates if same_year(w.get("year"), local_year)],
                                         local_title, None, None, min_score=SHOW_MIN_SCORE)
     if show is None:
-        return None, "no VidAngel show matched %r (%s, best score %.2f)" % (
+        return None, "no show with filters matched %r (%s, best score %.2f)" % (
             local_title, reason, score)
     show_id = show.get("id")
     detail = show_detail(show_id, cache_dir, refresh, timeout, missed)

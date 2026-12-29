@@ -6,11 +6,9 @@ import { h, icon, choice, button, note, picture, still } from "./dom.js";
 import { draw, catalogue, addFilm, forget, films } from "./store.js";
 import { filmKey, sentence, runtime, size, clock, duration, plural } from "./words.js";
 import { SLOT_S, covered } from "./picks.js";
-import { go, here, link, SITE, REQUESTS } from "./places.js";
+import { go, here, link } from "./places.js";
 import { hero } from "./films.js";
 
-/// VidAngel's own pages about its account. They need his sign-in there, so they are its site.
-export const THEIRS = [["Watchlist", "/watchlist"], ["History", "/history"], ["Requests", "/requests"], ["Account", "/account"]];
 const KINDS = [["", "All"], ["movie", "Movies"], ["show", "TV Shows"]];
 
 const MARK = { queued: ["done", "In your films"], here: ["drive", "On the NAS"], away: ["away", "Not downloaded"], shared: ["none", "Two episodes in one file"], unmarked: ["none", "No filters yet"] };
@@ -45,7 +43,7 @@ function ask(p, query, take) {
 }
 const again = (p) => () => { p.asked = 0; p.got = null; draw(); };
 const nasNote = (got) => got && got.library_error && h("p", { class: "nas" }, icon("fault"), "The NAS did not answer, so what is on it is not known for certain.");
-const failed = (p) => note(sentence(p.got.reason || "VidAngel lists nothing here"), false, again(p));
+const failed = (p) => note(sentence(p.got.reason || "There is nothing here"), false, again(p));
 
 // ---- Browse ----
 
@@ -55,7 +53,7 @@ export function browsePage(q) {
   shownRows = p;
   return h("div", { class: "page wide" },
     h("div", { class: "bar-top" }, choice("Show", KINDS, q.kind || "", (kind) => go("browse", { kind }, true), "pill")), nasNote(p.got),
-    !p.got ? note("Asking VidAngel.", true) : !p.got.ok ? failed(p) : p.got.rows.map((r) => {
+    !p.got ? note("Loading.", true) : !p.got.ok ? failed(p) : p.got.rows.map((r) => {
       const ends = p.ends[r.slug] || "start";
       return still(r.slug, [r.works, ends], () => row(p, q, r, ends));
     }));
@@ -115,10 +113,10 @@ export function listPage(q) {
       } }, r.name);
     })),
     nasNote(p.got),
-    !p.got ? note("Asking VidAngel.", true) : !p.got.ok ? failed(p) : !p.works.length ? note("Nothing here is all of these at once.") : grid(p.works),
+    !p.got ? note("Loading.", true) : !p.got.ok ? failed(p) : !p.works.length ? note("Nothing here is all of these at once.") : grid(p.works),
     p.got && p.more && h("div", { class: "row center" }, h("button", { type: "button", class: "btn", "data-more": "1", "aria-busy": p.loadingMore ? "true" : null, onclick: () => further(p, query) }, p.loadingMore ? "Getting more" : "More"), p.noMore && h("p", { class: "dim" }, p.noMore)),
     // VidAngel goes 2,600 titles deep in every order but by name.
-    p.got && p.stopped && h("div", { class: "row center" }, h("p", { class: "dim" }, "VidAngel’s list goes no further in this order."), button("See them all by name", () => set({ order: "title" }))));
+    p.got && p.stopped && h("div", { class: "row center" }, h("p", { class: "dim" }, "The list goes no further in this order."), button("See them all by name", () => set({ order: "title" }))));
 }
 let offers = null;
 
@@ -167,17 +165,16 @@ export function searchPage(q) {
   if ((q.q || "") !== s.q.trim() && !s.timer) { s.q = q.q || ""; seek(); }
   else if (s.got && s.at < stale && !s.busy) seek();
   if (!offers && !s.offers) { s.offers = true; catalogue({ page: "home" }).then((got) => { if (got.offers) offers = got.offers; draw(); }); }
-  return h("div", { class: "page wide search" }, h("h1", null, "Is it on VidAngel?"),
+  return h("div", { class: "page wide search" }, h("h1", null, "Find a title"),
     h("div", { class: "ask" },
       h("div", { class: "ask-line" }, icon("search"),
-        h("input", { type: "search", value: s.q, placeholder: "Every title VidAngel can filter", "aria-label": "Search VidAngel’s titles", autocapitalize: "off", autocomplete: "off", spellcheck: "false", enterkeyhint: "search",
+        h("input", { type: "search", value: s.q, placeholder: "Every title there are filters for", "aria-label": "Search titles", autocapitalize: "off", autocomplete: "off", spellcheck: "false", enterkeyhint: "search",
           oninput: (e) => { s.q = e.target.value; clearTimeout(s.timer); s.timer = setTimeout(() => { s.timer = null; if (here().name !== "search") return; go("search", { q: s.q.trim() }, true); seek(); }, 350); },
           onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); } })),
       !s.q && offers && h("div", { class: "genres" }, offers.genres.map((g) => h("a", { href: link("list", { genre: g.value }) }, g.name)))),
     nasNote(s.got),
-    s.q.trim() && (s.busy && !s.got ? note("Asking VidAngel.", true) : s.got && !s.got.ok ? note(sentence(s.got.reason), false, seek)
-      : s.got && (s.got.works.length ? grid(s.got.works) : note("VidAngel has no filters for a title called that."))),
-    s.got && s.got.ok && s.q.trim() && h("p", { class: "ask-them" }, "Don’t see what you’re looking for? ", h("a", { href: REQUESTS, target: "_blank", rel: "noreferrer" }, "Request it on VidAngel")));
+    s.q.trim() && (s.busy && !s.got ? note("Loading.", true) : s.got && !s.got.ok ? note(sentence(s.got.reason), false, seek)
+      : s.got && (s.got.works.length ? grid(s.got.works) : note("There are no filters for a title called that."))));
 }
 
 function seek() {
@@ -192,7 +189,7 @@ function seek() {
 export function titlePage(q) {
   const p = pageAt("title", q, { more: false, busy: false, refused: null, season: null, episode: null, filters: {}, on: {}, related: null, adding: null });
   ask(p, { page: "title", kind: q.kind, slug: q.slug });
-  if (!p.got) return note("Asking VidAngel.", true);
+  if (!p.got) return note("Loading.", true);
   if (!p.got.ok) return failed(p);
   const t = p.got.title, show = t.type === "show";
   if (!p.related || p.relatedAt <= stale) {
@@ -223,7 +220,7 @@ function titleAction(p, t, show) {
   else if (t.status === "here") out.push(copies(p, t));
   else if (t.status === "away") out.push(h("p", { class: "missing" }, icon("away"), h("b", null, show ? "This show still has to be downloaded" : "This movie still has to be downloaded")),
     h("p", null, show ? "Once an episode is on the NAS, its filters can be chosen here." : "Once it is on the NAS, its filters can be chosen here."));
-  else if (t.status === "unmarked") out.push(mark("unmarked"), h("p", null, "VidAngel lists this title and has no filters for it yet."));
+  else if (t.status === "unmarked") out.push(mark("unmarked"), h("p", null, "There are no filters for this title yet."));
   else out.push(unread(p));
   if (p.refused) out.push(h("p", { class: "bad", role: "alert" }, p.refused));
   return h("div", { class: "action" }, out);
@@ -272,9 +269,9 @@ function seasons(p, t) {
 function available(p, id, what) {
   if (!p.filters[id]) { p.filters[id] = { busy: true }; catalogue({ page: "filters", id }).then((got) => { p.filters[id] = got; draw(); }); }
   const f = p.filters[id];
-  if (f.busy) return note("Asking VidAngel.", true);
+  if (f.busy) return note("Loading.", true);
   if (!f.ok) return note(sentence(f.reason), false, () => { p.filters[id] = null; draw(); });
-  if (!f.tiles.length) return h("p", null, `VidAngel marks nothing in ${what}.`);
+  if (!f.tiles.length) return h("p", null, `Nothing is marked in ${what}.`);
   const on = p.on[id] || (p.on[id] = new Set()), lit = f.tiles.filter((t) => on.has(t.name));
   const black = lit.flatMap((t) => t.black), mute = lit.flatMap((t) => t.mute);
   const end = f.runtime || Math.max(...f.tiles.flatMap((t) => [...t.mute, ...t.black.map((b) => b[1])]));
@@ -291,9 +288,4 @@ function available(p, id, what) {
       t.icon && h("img", { src: t.icon, alt: "", loading: "lazy" }), h("b", null, t.count), h("span", null, t.name))))];
 }
 
-export function vidangelPage() {
-  return h("div", { class: "page narrow" }, h("h1", { class: "list-name" }, "On VidAngel’s site"),
-    h("p", { class: "tell left" }, "These are about your VidAngel account, so they open on its own site with your sign-in there."),
-    h("div", { class: "links" }, THEIRS.map(([name, at]) => h("a", { href: SITE + at, target: "_blank", rel: "noreferrer" }, name, icon("out")))));
-}
 export { SLOT_S };

@@ -14,6 +14,35 @@ ME = {"login": "me@example.com", "name": "box.tail1.ts.net"}
 RELAY = {"Host": "box.tail1.ts.net", "X-Forwarded-For": "100.1.2.3", "X-Forwarded-Host": "box.tail1.ts.net"}
 
 
+class UnnamedTests(unittest.TestCase):
+    """Nothing one can read or press names where the filters come from (decided 2026-12-29)."""
+
+    def test_the_page_has_no_such_word_and_no_link_to_another_site(self):
+        for name in sorted(os.listdir(webfront.WEB)):
+            if name.endswith(".png"):
+                continue
+            with open(os.path.join(webfront.WEB, name), encoding="utf-8") as f:
+                lines = [x for x in f.read().split("\n") if not x.strip().startswith(("//", "/*"))]
+            for x in lines:
+                self.assertNotIn("vidangel", x.split(" // ")[0].lower(), name)
+                self.assertNotIn("_blank", x, name)
+                self.assertNotIn('href: "http', x, name)
+
+    def test_what_a_film_kept_from_before_is_said_without_it(self):
+        said = webfront.plainly({
+            "queue": [{"note": "VidAngel has no filters for this title, so there is nothing to filter it with",
+                       "steps": [{"key": "vidangel", "title": "VidAngel version check", "detail": "Up (2009): this file matches VidAngel's version (5 of 5)"}],
+                       "error": {"message": "Wrong version for VidAngel: it is longer. VidAngel says so."}, "remote_path": "/Media/Movies/VidAngel (2020)/a.mkv"}],
+            "events": [{"text": "VidAngel could not be reached."}], "poster": "https://x.vidangel.com/a.jpg", "n": 3, "none": None})
+        film = said["queue"][0]
+        self.assertEqual(film["note"], "There are no filters for this title, so there is nothing to filter it with")
+        self.assertEqual(film["steps"][0], {"key": "vidangel", "title": "Version check", "detail": "Up (2009): this file matches the version the filters were made for (5 of 5)"})
+        self.assertEqual(film["error"]["message"], "Wrong version for the filter list: it is longer. The filter list says so.")
+        self.assertEqual(said["events"][0]["text"], "The filter list could not be reached.")
+        self.assertEqual((film["remote_path"], said["poster"], said["n"], said["none"]), ("/Media/Movies/VidAngel (2020)/a.mkv", "https://x.vidangel.com/a.jpg", 3, None),
+                         "a path and an address are not sentences")
+
+
 class WhoTests(unittest.TestCase):
     def test_a_relayed_request_is_never_this_machine(self):
         """tailscale serve hands every request over from 127.0.0.1."""

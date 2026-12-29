@@ -287,7 +287,7 @@ def main(argv=None):
         print(why)
         return 1
     if any(isinstance(m, dict) and m.get("vidangel") for m in sm.get("moments") or []):
-        print("this film is filtered by VidAngel's list, which is in neither the detections nor the "
+        print("this film is filtered by its filter list, which is in neither the detections nor the "
               "transcript: start it again instead")
         return 1
     doc, dwhy = cached_detections(a.work_dir)

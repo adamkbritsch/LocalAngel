@@ -3,10 +3,10 @@
 
 import { h, morph, icon, button } from "./dom.js";
 import { store, start, onDraw, draw, films, isArmed, isRunning, activate, linkLine, protectionOff, visionaryPaused, auto } from "./store.js";
-import { here, link, follow, settle, steady, back, SITE } from "./places.js";
+import { here, link, follow, settle, steady, back } from "./places.js";
 import { filmKey } from "./words.js";
 import { filmList, filmPage, filmsPage, unsaved } from "./films.js";
-import { browsePage, listPage, searchPage, titlePage, vidangelPage, settleRows, settleMore, THEIRS } from "./titles.js";
+import { browsePage, listPage, searchPage, titlePage, settleRows, settleMore } from "./titles.js";
 import { openSettings, dialog, settlePanel, close } from "./panels.js";
 
 const wide = matchMedia("(min-width: 900px)");
@@ -35,14 +35,12 @@ function side(at) {
   const on = PLACES.some(([n]) => n === rootOf(at.name)) ? null : at.name === "film" ? at.q.path : films()[0] && filmKey(films()[0]);
   return h("nav", { class: "side", "aria-label": "Pages" },
     h("ul", null, PLACES.map(([name, says, glyph]) => h("li", null, h("a", { href: link(name), "aria-current": at.name === name ? "page" : null }, icon(glyph), says)))),
-    h("h2", null, "On VidAngel’s site"),
-    h("ul", null, THEIRS.map(([name, path]) => h("li", null, h("a", { href: SITE + path, target: "_blank", rel: "noreferrer" }, icon("out"), name)))),
-    filmList(at.name === "vidangel" ? null : on));
+    filmList(on));
 }
 
 function tabs(at) {
   const root = at.name === "title" ? from : rootOf(at.name);
-  return h("nav", { class: "tabs", "aria-label": "Pages" }, [["films", "Films", "films"], ...PLACES, ["vidangel", "VidAngel", "out"]].map(([name, says, glyph]) =>
+  return h("nav", { class: "tabs", "aria-label": "Pages" }, [["films", "Films", "films"], ...PLACES].map(([name, says, glyph]) =>
     h("a", { href: link(name), "aria-current": root === name ? "page" : null }, icon(glyph), says)));
 }
 
@@ -53,7 +51,6 @@ function page(at) {
     case "list": return listPage(at.q);
     case "search": return searchPage(at.q);
     case "title": return titlePage(at.q);
-    case "vidangel": return vidangelPage();
     // With the list beside it, "Films" is the first film's page.
     default: return wide.matches && films().length ? filmPage(filmKey(films()[0])) : filmsPage();
   }

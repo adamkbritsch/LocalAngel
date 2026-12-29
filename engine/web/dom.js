@@ -89,7 +89,6 @@ const ICONS = {
   films: "M5 7h14v13H5z M7 4h10",
   browse: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z",
   search: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13z M15.5 15.5 20 20",
-  out: "M9 5H5v14h14v-4 M13 4h7v7 M20 4l-9 9",
   gear: "M4 7h9 M19 7h1 M16 4.5v5 M4 17h1 M11 17h9 M8 14.5v5",
   power: "M12 3v9 M7 6.5a7.5 7.5 0 1 0 10 0",
   plus: "M12 5v14 M5 12h14",

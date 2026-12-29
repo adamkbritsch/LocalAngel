@@ -35,7 +35,7 @@ STEPS = (
     # after it where to look.
     ("transcribe", "Transcribe", 1),
     ("subtitles", "Subtitles and word check", 1),
-    ("vidangel", "VidAngel version check", 1),
+    ("vidangel", "Version check", 1),
     ("extract", "Extract frames", 1),
     ("structure", "Shots and framing", 1),
     ("detect", "Detect nudity", 1),
@@ -301,7 +301,7 @@ def decide_step(plan, decide=None, started=False, scanned=False):
                 "detail": ("%d choice%s made" % (n, "" if n == 1 else "s")) if n
                 else "every default kept"}
     if decide == "checking":
-        return {"status": "running", "detail": "looking this title up on VidAngel"}
+        return {"status": "running", "detail": "looking this title up"}
     if decide == "needed" and not scanned:
         # Whatever the rest of the record says. The rule that HOLDS the film (worklist.
         # needs_decision, for a film not yet scanned) looks only at these facts, and a step that
@@ -316,7 +316,7 @@ def decide_step(plan, decide=None, started=False, scanned=False):
                 "detail": "not used: this film stops for review (the choices can still be made)"}
     if decide == "none":
         return {"status": "skipped",
-                "detail": "VidAngel has no filters for this title, so there is nothing to filter it with"}
+                "detail": "there are no filters for this title, so there is nothing to filter it with"}
     return {"status": "skipped" if started else "pending",
             "detail": "nothing was decided up front: this film stops for review" if started else None}
 

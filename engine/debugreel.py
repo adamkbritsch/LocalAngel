@@ -95,12 +95,12 @@ CARD_LETTER = 0.5      # a letter's width in heights (MEASURED 0.41, and room at
 KINDS = ("stretch", "read", "second listen", "listed", "heard")
 
 WHY = {
-    "stretch": "VidAngel marks a word here that was neither heard nor read, so the whole "
+    "stretch": "the filter list marks a word here that was neither heard nor read, so the whole "
                "stretch is muted",
     "read": "read in the subtitles, not heard",
     "second listen": "found on a second listen",
-    "listed": "heard, and on VidAngel's list",
-    "heard": "heard; not on VidAngel's list",
+    "listed": "heard, and on the filter list",
+    "heard": "heard; not on the filter list",
 }
 
 

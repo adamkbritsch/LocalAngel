@@ -218,7 +218,7 @@ def runtime_warning(local_runtime, vidangel_runtime):
     if pct <= RUNTIME_DRIFT_PCT:
         return None
     side = "longer" if lr > vr else "shorter"
-    return ("local file is %.0f%% %s than VidAngel's copy (%.0f min vs %.0f min) — "
+    return ("local file is %.0f%% %s than the copy the filters were made for (%.0f min vs %.0f min) — "
             "possibly a different cut (theatrical against director's cut)"
             % (pct, side, lr / 60.0, vr / 60.0))
 
@@ -226,7 +226,7 @@ def runtime_warning(local_runtime, vidangel_runtime):
 # A FILE WITH TWO EPISODES IN IT GOT THE FIRST ONE'S FILTERS, and the second would have been shipped
 # with nothing taken out: every word of the first finds its place, so the version check is content
 # (found 2026-12-28; 175 files of Adam's, Mad Men and Lost among them). VidAngel has a list an episode.
-SEVERAL_EPISODES = ("this file holds more than one episode and VidAngel's filters are for the first one "
+SEVERAL_EPISODES = ("this file holds more than one episode and the filters are for the first one "
                     "only, so the rest would go through unfiltered")
 
 
@@ -300,17 +300,17 @@ def few_marks(f, tags, events, words, local_runtime, va_runtime):
     got = slotfit.few(tags, events, words) if local > 0 and theirs > 0 else None
     if not got:
         return f
-    lengths = "%.0f min, VidAngel's copy %.0f min" % (local / 60.0, theirs / 60.0)
+    lengths = "%.0f min, the filters' copy %.0f min" % (local / 60.0, theirs / 60.0)
     if runtime_warning(local, theirs):
-        return dict(f, reasons=["%s, and it is not as long as VidAngel's copy (%s)" % (f["reasons"][0], lengths)]
+        return dict(f, reasons=["%s, and it is not as long as the copy the filters were made for (%s)" % (f["reasons"][0], lengths)]
                     + f["reasons"][1:])
     every = "all %d" % got["marks"] if got["placed"] == got["marks"] else "%d of the %d" % (got["placed"], got["marks"])
     lo, hi = got["offset_lo"], got["offset_hi"]
     return dict(f, verdict="fits", scale=1.0, offset=round((lo + hi) / 2.0, 3), offset_lo=round(lo, 3),
                 offset_hi=round(hi, 3), exact=0, matched=got["placed"], few=True,
                 confidence=round(max(0.0, got["placed"] - f["chance"]) / f["typed"], 3),
-                reasons=["confirmed by few words and the length: %s words VidAngel marks by name in this title are in "
-                         "place at one offset, and the file is as long as VidAngel's copy (%s)" % (every, lengths)])
+                reasons=["confirmed by few words and the length: %s words marked by name in this title are in "
+                         "place at one offset, and the file is as long as the copy the filters were made for (%s)" % (every, lengths)])
 
 
 def best_list(timeline, events, others, keep=(), words=None, runtime=None):
@@ -365,7 +365,7 @@ def open_join(sm, source, events, fetch=None, cache_dir=None, refresh=False, fet
     tags = [t for t in (timeline.get("tags") or []) if isinstance(t, dict)]
     if not checkable and slotfit.rejects(f):
         f = dict(f, verdict="unverified", scale=1.0, offset=0.0, confidence=0.0, sections=[],
-                 reasons=["there is no transcript of this file to check VidAngel's timestamps "
+                 reasons=["there is no transcript of this file to check the filters' timestamps "
                           "against"])
     va_runtime = _length_of(timeline)
     try:
@@ -421,8 +421,8 @@ def rejection(join):
         return None
     info = join.get("info") or {}
     reasons = (join.get("fit") or {}).get("reasons") or ["it does not line up with this file"]
-    return ("Wrong version for VidAngel: %s. Expurgate needs the same cut VidAngel filtered "
-            "(%s, usually the theatrical release) so its timestamps land on the right scenes."
+    return ("Wrong version for the filters: %s. Expurgate needs the same cut they were made for "
+            "(%s, usually the theatrical release) so they land on the right scenes."
             % (reasons[0][0].upper() + reasons[0][1:],
                "%s (%s)" % (info.get("title") or "this title", info.get("year") or "?")))
 
@@ -610,7 +610,7 @@ def visual_seeds(join, rate, local_runtime):
             "suggested_decision": SUGGESTED.get(sp["category"], "review"),
             "vidangel": {"tags": ids, "confirmed": confirmed, "heading": heading,
                          "descriptions": _described(sp["tags"])},
-            "note": ("VidAngel: %s (%d tag%s)%s"
+            "note": ("Marked: %s (%d tag%s)%s"
                      % (heading if not own else own.lower() if heading is None
                         else "%s, %s" % (heading, own.lower()),
                         len(ids), "" if len(ids) == 1 else "s",
@@ -659,7 +659,7 @@ def sound_seeds(join, rate, local_runtime):
             "frames": [],
             "vidangel": {"tags": ids, "confirmed": confirmed, "slot": True, "sound_only": True,
                          "descriptions": _described(sp["tags"])},
-            "note": ("VidAngel takes only the sound here: %s (%d tag%s). Every speaker is muted "
+            "note": ("Only the sound is taken here: %s (%d tag%s). Every speaker is muted "
                      "for the stretch the timestamp can mean, and the picture stays."
                      % (label, len(ids), "" if len(ids) == 1 else "s")),
         })
@@ -1062,7 +1062,7 @@ def join_language(join, moments, rate, lx, tier, rows=None, unheard=None, rehear
                 for m in moments_mod.language_moments([(None, w, w["category"], w["severity"])], rate, []):
                     m["sources"] = ["asr", "vidangel"]
                     m["vidangel"] = {"tags": [r["tag_id"]], "confirmed": True, "reheard": True}
-                    m["note"] = "heard inside the slot VidAngel marks"
+                    m["note"] = "heard inside the marked slot"
                     out.append(m)
                     words.append((float(w["start_cs"]) / 100.0, w.get("base"), r.get("written"), m))
                     made += 1
@@ -1076,7 +1076,7 @@ def join_language(join, moments, rate, lx, tier, rows=None, unheard=None, rehear
             stats["remarks"] += 1
             a, b = (timing.seconds_to_frames(got[k] / 100.0, rate) for k in ("start_cs", "end_cs"))
             out.append(_stretch_card(a, b, (r.get("family") or ("language",))[0], 3, "", [r["tag_id"]],
-                                     "VidAngel: %s The card covers the line it means." % r["remark"],
+                                     "Marked: %s The card covers the line it means." % r["remark"],
                                      confirmed=True, remark=r["remark"], lines=got["lines"]))
             continue
         waiting.append(r)
@@ -1105,7 +1105,7 @@ def join_language(join, moments, rate, lx, tier, rows=None, unheard=None, rehear
         stats["unheard"] += len(group)
         out.append(dict(_stretch_card(
             fa, fb, label, sev, text, [r["tag_id"] for r in group],
-            "VidAngel marks %s here%s. It was not heard in this file%s, so the card "
+            "Marked here: %s%s. It was not heard in this file%s, so the card "
             "covers the whole 6-second slot the timestamp can mean."
             % (("the word " + text) if text and not unknown else "a word",
                "" if len(group) == 1 else " (%d tags)" % len(group),

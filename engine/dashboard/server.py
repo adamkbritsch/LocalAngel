@@ -225,14 +225,14 @@ EVENT_WORDS = {
     "rename_refresh_failed": "Could not find out where %(film)s was moved to%(why)s",
     "rename_record_failed": "Magnet's record of renamed files could not be read%(why)s",
     "rename_record_stuck": "Magnet's record of renamed files could not be read%(why)s",
-    "ask_again_failed": "VidAngel could not be asked again about films it had no filters for%(why)s",
+    "ask_again_failed": "Could not ask again about films there were no filters for%(why)s",
     "activated": "Activated%(why)s",
     "auto_deactivated": "Switched itself off: nothing left that it can do on its own",
     "ai_paused": "Paused for a local AI chat",
     "ai_resumed": "The local AI chat ended; carrying on",
-    "backup_adopted": "Took in VidAngel's lists from another archive",
-    "backup_failed": "Saving VidAngel's lists failed%(why)s",
-    "backup_refused": "VidAngel refused to be asked for its lists, so nothing asks any more%(why)s",
+    "backup_adopted": "Took in the filter lists from another archive",
+    "backup_failed": "Saving the filter lists failed%(why)s",
+    "backup_refused": "Refused when asking for filter lists, so nothing asks any more%(why)s",
 }
 
 
@@ -622,7 +622,7 @@ def record_decide(remote_path, view):
     the film waits for its filters and Start) or "none" (it has none, and the page says so).
 
     NO ANSWER IS NOT "NO" (2026-12-28). A lookup that failed was recorded as "none", so a film
-    added while the network was down read "VidAngel has no filters for this title" and could not
+    added while the network was down read "there are no filters for this title" and could not
     be started. It is recorded as `unreached` now: a film still being asked about stays so, the
     page says why, and ask_until_answered asks again. An answer already given stands."""
     path = worklist.list_path(STATE_DIR)
@@ -838,9 +838,9 @@ def save_plan(remote_path, raw, restart=False, tier=None):
         plan = dict(plan_mod.by_hand(plan, lx, tier if tier in segmap.TIERS else item.get("tier") or "PG"),
                     rule=plan_mod.RULE)
         if restart and item.get("plan") is None and item.get("decide") in ("none", "checking"):
-            return False, ("still looking this title up on VidAngel"
+            return False, ("still looking this title up"
                            if item.get("decide") == "checking"
-                           else item.get("refused") or "VidAngel has no filters for this title")
+                           else item.get("refused") or "there are no filters for this title")
         fp = item.get("fingerprint")
         moved = item.get("plan") is not None and tier in segmap.TIERS and tier != item.get("tier")
         if moved and _working_on(remote_path):
@@ -1099,17 +1099,18 @@ def _films_by_need(rows):
 
 
 def _need_words(need):
-    """PURE. What is left for a person, as one phrase; "" when nothing is."""
+    """PURE. What is left for a person, as the words of one sentence; "" when nothing is."""
     bits = []
     for key, one, many in (
             ("start", "1 film is waiting for you to press Start", "%d films are waiting for you to press Start"),
-            ("lookup", "1 film is being looked up on VidAngel", "%d films are being looked up on VidAngel"),
+            ("lookup", "1 film is being looked up", "%d films are being looked up"),
             ("failed", "1 film failed", "%d films failed"),
-            ("none", "VidAngel has no filters for 1 film", "VidAngel has no filters for %d films")):
+            ("none", "there are no filters for 1 film", "there are no filters for %d films")):
         n = need[key]
         if n:
             bits.append(one if n == 1 else many % n)
-    return ", ".join(bits)
+    said = ", ".join(bits)
+    return said[:1].upper() + said[1:]
 
 
 def at_work(automation, rows):
@@ -1375,7 +1376,7 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, payload, code=200):
         self.send_response(code)
         self.send_header("Cache-Control", "no-store")
-        self._body(json.dumps(payload).encode(), "application/json")
+        self._body(json.dumps(webfront.plainly(payload)).encode(), "application/json")
 
     def do_GET(self):
         why = self._why_not()

@@ -25,6 +25,7 @@ import html
 import ipaddress
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -52,6 +53,30 @@ PAGE_HEADERS = (
     ("X-Content-Type-Options", "nosniff"),
     ("Cross-Origin-Opener-Policy", "same-origin"),
 )
+
+# NOTHING ONE CAN READ NAMES WHERE THE FILTERS COME FROM (decided 2026-12-29), and no link goes there. The sentences
+# themselves do without; this is for what was kept before: a film's reasons and steps stand in its map for good.
+_SAID = [(re.compile(a), b) for a, b in (
+    (r"VidAngel has no filters\b", "there are no filters"), (r"VidAngel's version\b", "the version the filters were made for"),
+    (r"VidAngel's copy\b", "the copy the filters were made for"), (r"VidAngel's filters\b", "the filters"), (r"VidAngel's list\b", "the filter list"),
+    (r"VidAngel version check\b", "Version check"), (r"\blooking this title up on VidAngel\b", "looking this title up"), (r"\bon VidAngel\b", "in the filter list"),
+    (r"\b(no|this|that|the) VidAngel\b", r"\1 filter"), (r"(?i)vidangel's\b", "the filter list's"), (r"(?i)vidangel\b", "the filter list"))]
+_NOT_TEXT = ("remote_path", "path", "source_name", "slug")
+
+
+def plainly(x):
+    """PURE. An answer of the engine's with that name out of every sentence in it. Addresses, paths and the names
+    of fields stay: a picture's address and a step's key are not read."""
+    if isinstance(x, dict):
+        return {k: v if k in _NOT_TEXT else plainly(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [plainly(v) for v in x]
+    if not isinstance(x, str) or "vidangel" not in x.lower() or x == "vidangel" or x.startswith(("/", "https://")):
+        return x
+    for name, plain in _SAID:
+        x = name.sub(plain, x)
+    return re.sub(r"(^|[.!?] )(the|there) ", lambda m: m.group(1) + m.group(2).capitalize() + " ", x)
+
 
 REFUSED = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Expurgate</title><body style="background:#0a0a0a;color:#f5f5f5;font:16px system-ui;padding:32px">

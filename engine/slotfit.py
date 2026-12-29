@@ -707,13 +707,13 @@ def fit(tags, events, words=None):
            "reasons": []}
     if n < MIN_TAGS:
         out["reasons"].append(
-            "VidAngel marks only %d spoken word%s in this title, too few to check that this file "
+            "only %d spoken word%s of this title are marked, too few to check that this file "
             "is the same cut" % (n, "" if n == 1 else "s"))
         if n == 0 or not by:
             return out
     if not by and not any(t.get("times") for t in wtags):
         out["reasons"].append("no listed words were heard in this file, so the version could not "
-                              "be checked against VidAngel's")
+                              "be checked")
         return out
 
     best = None
@@ -769,8 +769,8 @@ def fit(tags, events, words=None):
         out["verdict"] = "different_cut"
         first = own[0]
         out["reasons"].append(
-            "this file is a different cut from the one VidAngel's timestamps were made for: "
-            "most of the film lines up %+.1f s from VidAngel, but from about %s it lines up "
+            "this file is a different cut from the one the filters were made for: "
+            "most of the film lines up %+.1f s from the filters, but from about %s it lines up "
             "%+.1f s away (%d of %d words there), which is what added or removed footage does"
             % (offset, _clock(first["va_from"]), first["best_offset"], first["best"],
                first["tags"]))
@@ -779,16 +779,16 @@ def fit(tags, events, words=None):
                                   % len(own))
     elif not significant and named < MIN_TAGS:
         # What nobody named cannot be missing.
-        out["reasons"].append("VidAngel marks only %d word%s by name in this title, too few to check that this "
+        out["reasons"].append("only %d word%s of this title are marked by name, too few to check that this "
                               "file is the same cut" % (named, "" if named == 1 else "s"))
     elif not significant and count >= MIN_SHARE * n:
         # Five of five is what the right list looks like, and a wrong one can come to it by luck.
-        out["reasons"].append("%d of the %d words VidAngel marks in this title line up, too few to be sure that "
+        out["reasons"].append("%d of the %d words marked in this title line up, too few to be sure that "
                               "this file is the same cut" % (count, n))
     elif not significant or count < MIN_SHARE * n:
         out["verdict"] = "no_match"
         out["reasons"].append(
-            "VidAngel's timestamps do not line up with this file at any offset: the best one "
+            "the filters' timestamps do not line up with this file at any offset: the best one "
             "places %d of %d marked words on a heard word, and %d would land by chance"
             % (count, n, int(round(mean))))
     else:

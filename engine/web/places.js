@@ -3,10 +3,6 @@
 
 import { draw } from "./store.js";
 
-export const SITE = "https://www.vidangel.com";
-/// Where a title VidAngel has no filters for is asked for: on its own site, with his sign-in there.
-export const REQUESTS = SITE + "/requests";
-
 export function link(name, q) {
   const s = new URLSearchParams(Object.entries(q || {}).filter(([, v]) => v != null && v !== "")).toString();
   return "#/" + name + (s ? "?" + s : "");

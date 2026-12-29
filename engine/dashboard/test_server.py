@@ -448,7 +448,7 @@ class StatusLineTests(unittest.TestCase):
     def test_a_film_still_being_looked_up_does_not_wait_for_a_person(self):
         """It has no Start button yet; the header used to send you to press it."""
         rows = [self.row(decide="checking", needs_decision=True)]
-        self.assertEqual(server.status_line(self.OFF, rows), "Off. 1 film is being looked up on VidAngel.")
+        self.assertEqual(server.status_line(self.OFF, rows), "Off. 1 film is being looked up.")
 
     def test_each_reason_is_counted_once(self):
         rows = [self.row(state="failed", plan={}), self.row(unavailable=True, decide="none"),
@@ -456,7 +456,8 @@ class StatusLineTests(unittest.TestCase):
                 self.row(plan={}, pipeline={"error": {"step": "download", "message": "no room"}})]
         self.assertEqual(server.status_line(self.OFF, rows),
                          "Off. 2 films are waiting for you to press Start, 2 films failed, "
-                         "VidAngel has no filters for 1 film.")
+                         "there are no filters for 1 film.")
+        self.assertEqual(server.status_line(self.OFF, rows[1:2]), "Off. There are no filters for 1 film.")
 
     def test_the_words_of_the_review_that_is_gone_are_never_said(self):
         for state in ("awaiting_review", "awaiting_mask_qc"):
@@ -804,6 +805,19 @@ class QueueComesFromTheWorklistTests(unittest.TestCase):
 
     def test_an_empty_queue_and_no_maps_reports_idle(self):
         self.assertEqual(server.build_state()["status"], "idle")
+
+
+class TestUnnamed(unittest.TestCase):
+    def test_every_answer_goes_out_without_the_name_and_no_sentence_of_the_log_has_it(self):
+        sent = []
+        handler = mock.Mock(_body=lambda body, kind: sent.append(json.loads(body)))
+        server.Handler._json(handler, {"error": "VidAngel could not be reached (timed out)", "path": "/M/VidAngel.mkv"})
+        self.assertEqual(sent, [{"error": "The filter list could not be reached (timed out)", "path": "/M/VidAngel.mkv"}])
+        for kind in server.EVENT_WORDS:
+            self.assertNotIn("vidangel", server.event_text(kind, {"path": "/M/Up (2009).mkv", "why": "x"}).lower())
+        for key in ("start", "lookup", "failed", "none"):
+            for n in (1, 2):
+                self.assertNotIn("vidangel", server._need_words(dict({"start": 0, "lookup": 0, "failed": 0, "none": 0, "line": 0}, **{key: n})).lower())
 
 
 class TestTVLibraryBrowse(unittest.TestCase):
@@ -1390,7 +1404,7 @@ class DecideFirstTests(_Maps):
         self.assertEqual(self._item()["decide"], "none")
 
     # NO ANSWER IS NOT "NO" (2026-12-28). A lookup that failed used to be recorded as "none": the
-    # page said "VidAngel has no filters for this title" and Start was refused, for a film
+    # page said "there are no filters for this title" and Start was refused, for a film
     # VidAngel has, until somebody happened to open its page again. That was written when a film
     # without a list was scanned in full and reviewed; since Start came, "none" is a dead end.
 

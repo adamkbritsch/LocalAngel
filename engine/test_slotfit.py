@@ -163,7 +163,7 @@ class FitTests(unittest.TestCase):
         self.assertFalse(slotfit.rejects(f))
         f = slotfit.fit([dict(t, description="") for t in tags], ev, [])        # not even a sentence
         self.assertEqual((f["verdict"], f["typed"]), ("unverified", 9))
-        self.assertIn("only 0 words by name", f["reasons"][0])
+        self.assertIn("only 0 words of this title are marked by name", f["reasons"][0])
 
     def test_too_few_word_tags_is_unverified_not_a_rejection(self):
         ev = film(n=3, seed=6)

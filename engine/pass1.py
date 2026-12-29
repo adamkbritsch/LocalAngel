@@ -571,7 +571,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             why = (va.get("reason") if join is None
                    else ((join.get("fit") or {}).get("reasons") or [None])[0]) or \
                 "too little was heard in this file to check it against the list"
-            reject = ("VidAngel's filters could not be confirmed for this file: %s. Nothing was "
+            reject = ("The filters could not be confirmed for this file: %s. Nothing was "
                       "filtered." % why)
             _say("vidangel: NOT CONFIRMED — %s" % reject)
             report = {"error": reject, "rejected": "vidangel",
@@ -582,7 +582,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             return None, report
         if join is None:
             _say("vidangel: no list (%s) — full local scan" % (va.get("reason") or "no timeline"))
-            progress.done("vidangel", "no VidAngel list for this title (%s) — full local scan"
+            progress.done("vidangel", "no filters for this title (%s) — full local scan"
                           % (va.get("reason") or "no timeline"))
         else:
             va_stats = None
@@ -637,7 +637,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                                             "language": va_stats}
             if vidalign.lean(join):
                 span_lo, span_hi = slotfit.offset_span(fit)
-                line = ("%s (%s): this file matches VidAngel's version (%d of %d marked words found, "
+                line = ("%s (%s): this file is the version the filters were made for (%d of %d marked words found, "
                         "%+.1f s, within %.1f s). %d scene(s) placed"
                         % (va.get("title") or "?", va.get("year") or "?", int(fit.get("matched") or 0),
                            int(fit.get("typed") or 0), float(fit.get("offset") or 0.0),
@@ -649,13 +649,13 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                     line += "; %s" % fit["reasons"][0]
                 line += vidalign.covered(va_stats)
             else:
-                line = ("%s (%s): too few marked words to prove this is VidAngel's version — full "
+                line = ("%s (%s): too few marked words to prove this is the version the filters were made for — full "
                         "local scan, %d scene(s) placed loosely for review"
                         % (va.get("title") or "?", va.get("year") or "?", len(seeds)))
             _say("vidangel: %s" % line)
             progress.done("vidangel", line + ((" — " + drift) if drift else ""))
     else:
-        progress.skipped("vidangel", "VidAngel off for this scan")
+        progress.skipped("vidangel", "filters off for this scan")
 
     # --- one picture decode: the proxy, the shots, the framing, the frames ---------------------
     # WHERE TO LOOK (2026-12-27). On a confirmed fit VidAngel's list says where the nudity is, so
@@ -681,7 +681,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
             detect_why = ("not needed: the decisions were made before the scan, and a black "
                           "screen covers the whole picture")
         elif not detect_windows:
-            detect_why = "not needed: VidAngel marks no nudity in this film"
+            detect_why = "not needed: no nudity is marked in this film"
     want_detect = not skip_detect and detect_why is None
     detail_windows = None
     if lean_scan:
@@ -1013,7 +1013,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         # false cards a film. VidAngel's list already marks those scenes, by hand.
         skip_probe = True
         _say("checks: skipped — VidAngel's list already marks this film's violence and sexual content")
-        progress.skipped("checks", "not needed: VidAngel's list already marks these scenes")
+        progress.skipped("checks", "not needed: the filter list already marks these scenes")
     audio_matrix = None
     if not skip_probe and aidx is not None and os.path.exists(wav):
         ok, cwhy = models.verify("ced-base")
@@ -1199,7 +1199,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     report["dialogue"] = dict(dstats, rating=film_rating)
     if dstats["blackout"] or dstats["blackout+mute"]:
         _say("picture moments: %d keep their sound, %d are muted too (the film is rated %s)"
-             % (dstats["blackout"], dstats["blackout+mute"], film_rating or "nothing VidAngel names"))
+             % (dstats["blackout"], dstats["blackout+mute"], film_rating or "nothing the filter list names"))
     # After the sound of the others was settled: a written word makes none, so its black screen keeps the film's.
     raws = sorted(raws + written_cards, key=lambda x: x["start_frame"])
     built = []
@@ -1248,7 +1248,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                                    "was filtered." % rwhy, "plan": pstats}
         segmap.set_state(sm, "ready_for_pass_2", "decided before the scan")
     elif plan_n is not None:
-        plan_line = ("the choices made before the scan could not be applied: VidAngel's list was "
+        plan_line = ("the choices made before the scan could not be applied: the filter list was "
                      "not confirmed for this file, so the film stops for review")
         sm["plan_result"] = {"unused": plan_line}
         _say("plan: %s" % plan_line)
