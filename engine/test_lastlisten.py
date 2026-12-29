@@ -236,6 +236,38 @@ class HearTests(unittest.TestCase):
         got, _why = self.hear(only=[])
         self.assertEqual(got, {"words": [], "cuts": []})
 
+    def test_what_is_said_under_a_looped_line_is_heard(self):
+        """Drive 0:43:37, 2026-12-29: whisper wrote one line sixteen times over a talk between two men.
+        Eleven copies were thrown away and five muted, and nobody had heard what was said there."""
+        def row(n):
+            at = 1000 + 100 * n
+            return {"text": " what a hell", "offsets": {"from": at * 10, "to": at * 10 + 900}, "tokens": [
+                {"text": t, "t_dtw": at + 20 * (k + 1), "p": 0.9,
+                 "offsets": {"from": at * 10 + 200 * k, "to": at * 10 + 200 * k + 200}}
+                for k, t in enumerate((" what", " a", " hell"))]}
+
+        def listen(wav, prefix, **_k):
+            with open(prefix + ".json", "w") as f:
+                json.dump({"cuts": self.cuts, "transcription": [row(n) for n in range(6)]}, f)
+            return [], "ok"
+
+        def again(wav, a, b, prefix, **k):
+            self.asked.append((a <= 1000, b >= 1500, k["max_context"]))
+            return ([word("nice", 12, 12.3), word("shit", 12.4, 12.8)], "ok") if self.answers else (None, "nothing")
+
+        def pull(_sound, wav, _index, abort=None):
+            open(wav, "w").close()
+            return True, ""
+        cues = [{"start_cs": 1000, "end_cs": 1600, "text": "What a hell. What a hell."}]
+        for self.answers in (True, False):
+            self.asked = []
+            got, why = lastlisten.hear("/x/audio.eac3", self.d, LX, pull=pull, listen=listen, again=again,
+                                       cues=cues, place=lambda *_a, **_k: None)
+            self.assertEqual(self.asked, [(True, True, 0)], why)
+            said = [w["text"] for w in got["words"]]
+            self.assertEqual(("shit" in said, "hell" in said), (self.answers, not self.answers), said)
+            self.assertEqual(os.listdir(self.d), [])
+
     def test_a_listen_that_failed_is_never_a_clean_one(self):
         for what in ("pull", "listen"):
             got, why = self.hear(fail=what)

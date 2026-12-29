@@ -1218,7 +1218,7 @@ they are the film's own captions on a black screen.
 ## Every long step says how far it is
 
 Live-caught 2026-12-27 on the Ally: Transcribe ran a quarter of an hour (the speech model runs
-on the handheld's own graphics chip there; two minutes on the Mac) with the page reading
+on the handheld's own graphics chip then; two minutes on the Mac) with the page reading
 "Transcribe" and nothing else. whisper.cpp is run with `-pp` and `procs.run_capture(on_line=)`
 hands a child's stderr over a line at a time while it runs, still returning the whole of it.
 A new long step gets a readout the same way.
@@ -1334,7 +1334,8 @@ asks whether the mutes are silent; this asks whether a listed word still stands 
 voice. `hear` runs the same recogniser over the finished track, cut at other places than the first time
 (`asr.cut_spans(apart=)`, 3 s off every first cut), and `judge` answers with cards for the map
 (`decision_source` "last listen") and with the made lines to say again. `verdict`: clean, again, or, after
-the sound was made again twice, stop with the word's time. Only the changed places are heard again.
+the sound was made again twice, stop with the word's time. Only the changed places are heard again. What
+lies under a line whisper looped over is heard again by itself, as in the first pass.
 - Any such word is muted, sound or unsure alike. The one thing that is not a word: whisper writes the
   swear word that would go into a silence. MEASURED on 58 listed words it wrote over both films' muted
   sound: every one that was really audible had 0.09 s or more of the film's own exact word (`placed`)
@@ -1416,11 +1417,19 @@ waiting for.
   `procs.GAVE_WAY`): the describing worker and the fill's. Everything else still freezes and
   carries on where it stood. A new worker that uses the card is started the same way.
 - **whisper is ended too, and run again after the session** (`asr._listen`,
-  `procs.run_capture(card=True)`; promised to the Ally's chat 2026-12-28). It runs on the
-  handheld's own chip, not on the card, but in the same 15 GB the chat's model answers from:
+  `procs.run_capture(card=True)`; promised to the Ally's chat 2026-12-28). On the
+  handheld's own chip it sits in the same 15 GB the chat's model answers from:
   frozen it still held 1.9 GB and the chat stopped mid-answer. whisper.cpp writes its answer
   once, at the end, so an ended listen starts over. It asks `card.take` for the wait alone and
   gives the lock straight back.
+- **whisper listens on the NVIDIA card where it can** (`engine/whispercard.py`, 2026-12-29). Homebrew's
+  whisper saw only the handheld's own chip: it brings copies of the system's libraries, and NVIDIA's
+  driver will not start among those. Started by the system's own loader without them, the same program finds
+  the card. MEASURED on 60 cuts of Drive: 19 to 35 times as fast as the film plays against 11, 868 against
+  869 of 1,009 subtitle words heard, the same word at the same instant to 0.02 s, 3.3 GB. One at a time:
+  the same work shared by two took longer (43 s for 37), by three longer still. The card is held while it
+  listens and never waited for: no card, somebody else on it or a run that failed there, and it is the
+  handheld's chip as before.
 - **The card is taken before it is used** (`card.take`): the Ally's shared background lock
   (`~/.local/state/ally-bg.lock`; the AI's start waits on it for 30 s, Visionary's worker and
   the karaoke worker hold it for each piece of work) and enough free memory for the model

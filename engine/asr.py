@@ -24,6 +24,7 @@ import lexicon
 import procs
 import timing
 import versions
+import whispercard
 
 WHISPER = versions.WHISPER_CLI
 DEFAULT_MODEL = os.path.expanduser("~/discretion/worker/models/ggml-large-v3-turbo.bin")
@@ -383,19 +384,38 @@ def _listen(cmd, timeout=None, abort=None, on_line=None, on_stdout=None):
     chat). whisper keeps the speech model in the same 15 GB the chat's model answers from:
     frozen by the pause it still held 1.9 GB, and the chat stopped mid-answer. Nothing of an
     ended run is kept (whisper.cpp writes its answer once, at the end), so it starts over.
-    card.take is asked for the wait alone: on the Ally whisper runs on the handheld's own chip,
-    not on the card the lock is for. `cmd` may be a function that says what is left to run."""
+    `cmd` may be a function that says what is left to run.
+
+    ON THE NVIDIA CARD WHERE IT CAN BE (whispercard.py), held for as long as it listens. A card
+    somebody else has is not waited for, and what failed on it is done on the machine's own chip,
+    for which card.take is asked for the session's sake alone."""
     more = {"on_stdout": on_stdout} if on_stdout is not None else {}
+    own = False                     # the machine's own chip, whatever card there is
     while True:
-        hold, why = card.take(0, abort=abort, patience=0, free=lambda: None)
-        if hold is not None:
-            hold.release()
-        elif why == cancel.REASON:
+        argv = cmd() if callable(cmd) else cmd
+        fast = None if own or not whispercard.ready(argv) else whispercard.command(argv)
+        hold = None
+        if fast:
+            hold, why = card.take(whispercard.CARD_MIB, abort=abort, patience=0)
+            if hold is None and why != cancel.REASON:
+                fast = None
+        if not fast:
+            hold, why = card.take(0, abort=abort, patience=0, free=lambda: None)
+            if hold is not None:
+                hold.release()
+        if hold is None and why == cancel.REASON:
             return procs.Result(None, "", "", aborted=True)
-        r = procs.run_capture(cmd() if callable(cmd) else cmd, timeout=timeout, abort=abort,
-                              on_line=on_line, card=True, **more)
-        if not r.gave_way:
+        try:
+            r = procs.run_capture(fast or argv, timeout=timeout, abort=abort, on_line=on_line,
+                                  card=True, **more)
+        finally:
+            if fast and hold is not None:
+                hold.release()
+        if r.gave_way:
+            continue
+        if not fast or r.aborted or r.returncode == 0:
             return r
+        own = True
 
 
 # THE FILM IS HEARD IN CUTS, EACH ON ITS OWN (2026-12-28). In one run whisper feeds what it wrote

@@ -49,14 +49,15 @@ PLACE_CS = 100              # a changed place, heard again with this much round 
 
 
 def hear(sound, folder, lx, audio_index=0, until_s=None, first_cuts=(), only=None, cues=(),
-         abort=None, on_progress=None, pull=None, listen=None, place=None):
+         abort=None, on_progress=None, pull=None, listen=None, again=None, place=None):
     """({"words", "cuts"}, why): what is said in a finished sound file (or an edition), or None with
     the reason; a listen that failed is never a clean one.
 
     `first_cuts` is the "cuts" of the first pass's transcript.json: this hearing is cut elsewhere.
     `only` (places) hears those stretches alone. `cues`, the film's subtitles, tell a line that is
-    really said four times from one whisper repeats, as in the first pass. The sound is counted from
-    the first picture, as an edition's is. Heavy: half a minute to minutes of whisper."""
+    really said four times from one whisper repeats, and a stretch under such a line is heard again by
+    itself, as in the first pass: what was said there was never heard. The sound is counted from the
+    first picture, as an edition's is. Heavy: half a minute to minutes of whisper."""
     if only is not None and not only:
         return {"words": [], "cuts": []}, "nothing changed"
     wav, prefix = os.path.join(folder, "last.wav"), os.path.join(folder, "last")
@@ -72,7 +73,11 @@ def hear(sound, folder, lx, audio_index=0, until_s=None, first_cuts=(), only=Non
             return None, why
         with open(prefix + ".json") as f:
             doc = json.load(f)
-        words, _dropped = asr.words_from_doc(doc, subtitles.make_keep(cues, lexicon) if cues else None)
+        words, loops = asr.repair_loops(doc, wav, os.path.join(folder, "last.again"), abort=abort,
+                                        keep=subtitles.make_keep(cues, lexicon) if cues else None,
+                                        transcribe=again)
+        if loops["regions"]:
+            why = "%s; %d looped stretch(es), %d heard again" % (why, loops["regions"], loops["reheard"])
         (place or wordplace.place)(words, lx, wav, os.path.join(folder, "last.place"), abort=abort)
         return ((None, cancel.REASON) if cancel.stopped(abort) else
                 ({"words": words, "cuts": doc.get("cuts") or []}, why))
@@ -80,9 +85,9 @@ def hear(sound, folder, lx, audio_index=0, until_s=None, first_cuts=(), only=Non
         return None, "the finished sound could not be heard: %s" % e
     finally:
         shutil.rmtree(os.path.join(folder, "last.place"), ignore_errors=True)
-        for path in (wav, prefix + ".json"):
-            if os.path.exists(path):
-                os.remove(path)
+        for name in os.listdir(folder) if os.path.isdir(folder) else ():
+            if name in ("last.wav", "last.json") or name.startswith("last.again."):
+                os.remove(os.path.join(folder, name))
 
 
 def _timed(words):
