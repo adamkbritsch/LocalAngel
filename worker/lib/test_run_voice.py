@@ -34,6 +34,22 @@ class WordTests(unittest.TestCase):
              ("I was botching it.", "I was bitching it."), ("She is wearing it.", "She is whoring it."),
              ("I want it.", "I won't it."), ("It's your one.", "Is your one."), ("I'm going to it.", "I'm going it."))
 
+    def test_a_listener_leaves_out_an_uh(self):
+        """whisper writes hardly any, and the voice says it: the letter aligner told 95 of 96 takes
+        made with one from every one of 96 made without."""
+        for line, heard in (("You had two, uh...", "You had two."), ("Ahh. Come here, little one.", "Come here, little one."),
+                            ("Right. Uh, Cyrus is on it.", "Right, Cyrus is on it."), ("Um, I think so.", "I think so."),
+                            ("Uhh, Cyrus is on it.", "Uh, Cyrus is on it."), ("Uh, Fabienne is here.", "Fabian is here.")):
+            self.assertEqual(rv.misheard(line, heard), "", line)
+
+    def test_but_nothing_else_may_be_missing_and_none_be_added(self):
+        for line, heard in (("Um, I think so.", "I think."), ("Uh, he did not.", "He did."), ("I think so.", "Um, I think so."),
+                            ("Uh-huh, I did.", "Huh, I did."), ("Uh-oh, he is back.", "Oh, he is back."),
+                            ("Uh-uh, I will go.", "I will go."), ("Uhuh, I will go.", "I will go."), ("Oh, I think so.", "I think so.")):
+            self.assertEqual(rv.misheard(line, heard), "other words are heard in it", line)
+        self.assertEqual(rv.misheard("Uh...", "You."), "other words are heard in it")
+        self.assertEqual(rv.misheard("Uh...", ""), "no words are heard in it")
+
     def test_the_same_words_however_they_are_spelled(self):
         for line, heard in self.RIGHT:
             self.assertEqual(rv.misheard(line, heard), "", (line, heard))

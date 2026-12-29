@@ -1291,7 +1291,8 @@ swear word was: no mute is to be left empty, whether the picture shows or not.
   person's word at the mute's edge is the film's (`Own.others`); any other word there refuses the take.
 - **What counts as the same word** is `spelling.py`, for lines and words: a name spelled another way and what
   nobody can tell apart by ear ("to", "too"). NEVER one vowel: "what" was taken for "that", and "where"
-  is one vowel from a word that is muted.
+  is one vowel from a word that is muted. An "uh", "um" or "ah" that was to be said may be missing in what whisper
+  wrote (it wrote 32 of 96 that were there), never "uh-huh" or "uh-oh": the first real film lost three lines to it.
 - **Listening is what it costs** (whisper is half of the time), so one take is made and heard before two
   more, then three of the word with only as much beside it as there is time to say, and two of the word
   alone at the very last. Whisper takes the
