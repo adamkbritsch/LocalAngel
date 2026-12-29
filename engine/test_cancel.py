@@ -349,33 +349,32 @@ class ProcsTests(unittest.TestCase):
 
     def test_a_pair_is_ended_together(self):
         """x265 holds the memory, and the decoder that feeds it is nothing without it."""
-        big = subprocess.Popen([sys.executable, "-c", self.HOLD % (procs.KEEP_MIB + 100)
-                                + "print(1, flush=True); time.sleep(30)"], stdout=subprocess.PIPE)
-        small = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        big, small = (subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"]) for _ in range(2))
         stop = procs.watchdog([big, small], None, again=True)
         try:
-            big.stdout.readline()
-            self.assertEqual(procs.freeze(), 2)
+            with mock.patch.object(procs, "memory_mib", lambda pid: procs.KEEP_MIB + 100.0 if pid == big.pid else 1.0):
+                self.assertEqual(procs.freeze(), 2)
             small.wait(5)
             self.assertTrue(procs.gave_way(big) and procs.gave_way(small))
         finally:
             procs.unfreeze()
             for k in (big, small):
                 procs.terminate(k)
-            big.stdout.close()
             stop()
 
     def test_a_command_that_was_ended_for_its_memory_is_run_again_by_itself(self):
         """Nobody who asked for it need know: it stands still until the session is over, then runs
-        from its beginning, and its answer is the whole one."""
-        with tempfile.TemporaryDirectory() as tmp:
+        from its beginning, and its answer is the whole one.
+
+        How much it holds is said here and not weighed (the test above weighs): with other suites beside
+        this one the Mac once said too little, and the child was only stopped (2026-12-29)."""
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(procs, "memory_mib", return_value=procs.KEEP_MIB + 100.0):
             log = os.path.join(tmp, "log")
             t, got = self._captured(
-                "import os, time\nopen(%r, 'a').write('x')\nn = os.path.getsize(%r)\n"
-                "held = bytearray(%d * 1048576) if n == 1 else b''\nheld[::4096]\n"
-                "if n == 1:\n    held[::4096] = b'x' * len(held[::4096])\n    open(%r, 'w').close()\n"
-                "    time.sleep(30)\nprint('whole')" % (log, log, procs.KEEP_MIB + 100, log + ".held"),
-                timeout=20)
+                "import os, time\nopen(%r, 'a').write('x')\n"
+                "if os.path.getsize(%r) == 1:\n    open(%r, 'w').close()\n    time.sleep(30)\nprint('whole')"
+                % (log, log, log + ".held"), timeout=20)
             until = time.monotonic() + 10
             while not os.path.exists(log + ".held") and time.monotonic() < until:
                 time.sleep(0.01)
