@@ -428,6 +428,10 @@ User, 2026-12-28: "it should continue where it left off when re-activated, not a
   checks it has passed. The next run begins at the one that was stopped. The checks and everything
   after them are one function (`pass2.finish`) for a fresh render and a carried-on one. A check that
   says no leaves neither the file nor its notes.
+- **So is the scan's picture decode, five minutes of film at a time** (`frames.extract_in_pieces`, 2026-12-29):
+  it was one ffmpeg of up to 22 minutes on the Ally. A piece counts only when the times of the pictures it saw
+  are exactly its own, and put together the pieces are byte for byte what one run makes, the cut at a join too
+  (each starts a little early for the cut detector). A film a seek does not land in is decoded in one run.
 - **A stage that was stopped is a pause whatever it calls itself**, and its film is in line again at
   once, also when the engine comes up after being cut off (its map no longer says "rendering").
   Continue with nothing changed goes on with the render; other switches send it through its scan.

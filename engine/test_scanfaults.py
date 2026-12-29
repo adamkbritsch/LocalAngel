@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -58,6 +59,34 @@ class ScanFaultTests(unittest.TestCase):
         sm, report, _asked = self.scan(([], "heard"), {"reason": "no match on VidAngel"})
         self.assertIsNone(sm)
         self.assertEqual(report["rejected"], "vidangel")
+
+    def test_a_scan_stopped_in_its_picture_goes_on_where_it_was(self):
+        """Deactivated, or ended for an AI session, in the longest step it has: what was decoded is kept."""
+        out, abort, asked = tempfile.mkdtemp(dir=self.d), threading.Event(), []
+        decode = pass1.frames_mod._decode
+
+        def one(cmd, *a, **kw):
+            asked.append(cmd)
+            if len(asked) == 3:
+                abort.set()
+            return decode(cmd, *a, **kw)
+
+        def scan(abort=None):
+            with mock.patch.object(pass1.frames_mod, "_decode", side_effect=one), \
+                    mock.patch.object(pass1.frames_mod, "PIECE_SECONDS", 1):
+                return pass1.run(self.src, out_dir=out, skip_asr=True, skip_detect=True, skip_faces=True,
+                                 use_vidangel=False, abort=abort)
+        sm, report = scan(abort)
+        self.assertIsNone(sm)
+        self.assertTrue(report.get("cancelled"), report)
+        first = len(asked)
+        sm, report = scan()
+        self.assertIsNotNone(sm, report)
+        self.assertEqual(report["stages"]["extract"]["frames"], 8)
+        films = [c for c in asked if self.src in c]
+        self.assertLess(len(films) - first, 3, "it began again")
+        self.assertEqual(len({next(x for x in c if x.endswith("%d.jpg")) for c in films}), 4)
+        self.assertEqual(report["stages"]["structure"]["scored_frames"], 95)
 
 
 if __name__ == "__main__":

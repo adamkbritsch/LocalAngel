@@ -5,10 +5,16 @@ Several tests encode MEASURED facts (docs/MEASUREMENTS.md). Those exist to stop 
 """
 import os
 import shutil
+import subprocess
 import tempfile
+import threading
 import unittest
+from unittest import mock
 
 import frames
+import probe
+import shots
+import versions
 
 
 class TestHdrDetection(unittest.TestCase):
@@ -524,6 +530,157 @@ class TestWindowedExtraction(unittest.TestCase):
             self.assertEqual(len(many_f), frames.expected_samples_in(120, 12, many))
         finally:
             shutil.rmtree(d, ignore_errors=True)
+
+
+class PiecesTests(unittest.TestCase):
+    """The decode of the whole picture is the longest single thing in a scan (22 minutes on the Ally),
+    and it was one ffmpeg: a Deactivate or an AI session threw all of it away."""
+
+    RATE = "24000/1001"
+    LATE = "0.500"
+
+    def test_the_pieces_cover_the_film_and_begin_where_every_sample_falls(self):
+        for total, rate, stride in ((144000, "24000/1001", 12), (18523 * 30, "60/1", 30), (7301, "25/1", 12)):
+            spans = frames.piece_spans(total, rate, stride)
+            self.assertEqual((spans[0][0], spans[-1][1]), (0, total))
+            self.assertEqual([b for _a, b in spans[:-1]], [a for a, _b in spans[1:]])
+            for a, _b in spans:
+                self.assertEqual((a % stride, a % (frames.PROXY_FRAME_DIVISOR * frames.CROP_SAMPLE_DIVISOR)), (0, 0))
+            self.assertGreater(spans[-1][1] - spans[-1][0], (spans[0][1] - spans[0][0]) // 2 - 1)
+        self.assertEqual(frames.piece_spans(100, "24/1", 12), [(0, 100)])
+        self.assertEqual(frames.piece_spans(0, "24/1", 12), [])
+
+    @classmethod
+    def setUpClass(cls):
+        cls.d = tempfile.mkdtemp()
+        cls.src = os.path.join(cls.d, "film.mkv")
+        wav = os.path.join(cls.d, "a.wav")
+        # Nine seconds, cuts at 40, 96 (where a piece begins) and 150, bars above and below, and a
+        # picture that starts half a second into its file.
+        draw = ",".join("drawbox=y=40:h=280:c=%s:t=fill:enable='between(n,%d,%d)'" % c for c in
+                        (("red", 40, 95), ("white", 96, 149), ("blue", 150, 300)))
+        subprocess.check_call([frames.FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
+                               "testsrc2=size=640x360:rate=%s:duration=9" % cls.RATE, "-f", "lavfi", "-i",
+                               "sine=d=9.5", "-vf", "drawbox=h=40:c=black:t=fill,drawbox=y=320:h=40:c=black:"
+                               "t=fill," + draw, "-c:v", "libx264", "-preset", "ultrafast", "-g", "50",
+                               "-pix_fmt", "yuv420p", "-c:a", "flac", os.path.join(cls.d, "0.mkv")])
+        subprocess.check_call([frames.FFMPEG, "-v", "error", "-y", "-itsoffset", cls.LATE, "-i",
+                               os.path.join(cls.d, "0.mkv"), "-i", os.path.join(cls.d, "0.mkv"), "-map", "0:v",
+                               "-map", "1:a", "-c", "copy", "-avoid_negative_ts", "disabled", cls.src])
+        subprocess.check_call([frames.FFMPEG, "-v", "error", "-y", "-i", cls.src, "-ac", "1", "-ar", "16000", wav])
+        cls.vs = probe.video_stream(probe.probe(cls.src))
+        cls.total = probe.packet_frame_count(cls.src)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.d, ignore_errors=True)
+
+    def paths(self, name):
+        out = os.path.join(self.d, name)
+        os.makedirs(out, exist_ok=True)
+        shutil.copy(os.path.join(self.d, "a.wav"), out)
+        return out
+
+    def run_it(self, out, pieces=True, abort=None, on_frames=None, made_from=("film", 1)):
+        kw = dict(total_frames=self.total, time_base=self.vs["time_base"], late=self.LATE,
+                  pieces_dir=os.path.join(out, "pieces"), made_from=made_from) if pieces else {}
+        with mock.patch.object(frames, "PIECE_SECONDS", 2):
+            return frames.extract(
+                self.src, os.path.join(out, "frames"), os.path.join(out, "proxy.mp4"), os.path.join(out, "a.wav"),
+                self.RATE, False, stride=12, hwaccel=False, cuts_file=os.path.join(out, "cuts.txt"),
+                crop_file=os.path.join(out, "crop.txt"), pix_fmt="yuv420p", detail_dir=os.path.join(out, "detail"),
+                detail_windows=[(36, 60), (150, 180)], asr_audio=False, picture_start=self.vs["start_time"],
+                abort=abort, on_frames=on_frames, **kw)
+
+    def made(self, out):
+        have = {}
+        for sub in ("frames", "detail"):
+            for n in os.listdir(os.path.join(out, sub)):
+                with open(os.path.join(out, sub, n), "rb") as f:
+                    have[sub + "/" + n] = f.read()
+        with open(os.path.join(out, "cuts.txt")) as f:
+            cuts = shots.parse_cuts(f.read(), self.RATE, self.vs["time_base"], self.vs["start_time"])
+        with open(os.path.join(out, "crop.txt")) as f:
+            crop = frames.accumulate_crop_metadata(f.read(), 640, 360, 854, 480)
+        said = subprocess.run([versions.FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries",
+                               "packet=pts_time", "-of", "csv=p=0", os.path.join(out, "proxy.mp4")],
+                              capture_output=True, text=True).stdout
+        times = sorted(float(x.strip(",")) for x in said.split())
+        return have, cuts, crop, times
+
+    def asked(self, seen):
+        real = frames.procs.run_capture
+
+        def run(cmd, **kw):
+            seen.append(cmd)
+            return real(cmd, **kw)
+        return mock.patch.object(frames.procs, "run_capture", side_effect=run)
+
+    def test_made_in_pieces_it_is_what_one_run_makes(self):
+        whole, parts, seen, said = self.paths("whole"), self.paths("parts"), [], []
+        self.assertEqual(self.run_it(whole, pieces=False), (True, "extracted"))
+        with self.asked(seen):
+            self.assertEqual(self.run_it(parts, on_frames=said.append), (True, "extracted"))
+        self.assertEqual(len([c for c in seen if self.src in c]), 4)
+        a, b = self.made(whole), self.made(parts)
+        self.assertEqual(sorted(a[0]), sorted(b[0]))
+        self.assertEqual(a[0], b[0])                                  # every picture, byte for byte
+        self.assertEqual(a[1], b[1])                                  # every frame's score, the cut at a join too
+        self.assertEqual([f for f, s in b[1] if s > 5], [40, 96, 150])
+        self.assertEqual(a[2], b[2])
+        self.assertEqual(len(a[3]), len(b[3]))
+        self.assertLess(max(abs(x - y) for x, y in zip(a[3], b[3])), 0.003)
+        self.assertEqual(frames.cuts_frame_count(os.path.join(parts, "cuts.txt")), self.total)
+        self.assertEqual(said, sorted(said))
+        self.assertEqual(said[-1], frames.expected_samples(self.total, 12))
+        self.assertFalse(os.path.exists(os.path.join(parts, "pieces")))
+        self.assertEqual([s["codec_type"] for s in probe.probe(os.path.join(parts, "proxy.mp4"))["streams"]],
+                         ["video", "audio"])
+
+    def test_a_decode_that_was_stopped_goes_on_with_the_piece_it_was_in(self):
+        out, abort, seen, said = self.paths("stopped"), threading.Event(), [], []
+        real = frames.procs.run_capture
+
+        def late(cmd, **kw):                # the third takes its time, and is stopped in it
+            seen.append(cmd)
+            if len(seen) == 3:
+                threading.Timer(0.3, abort.set).start()
+                cmd = cmd[:cmd.index("-i")] + ["-re"] + cmd[cmd.index("-i"):]
+            return real(cmd, **kw)
+        with mock.patch.object(frames.procs, "run_capture", side_effect=late):
+            self.assertEqual(self.run_it(out, abort=abort), (False, frames.cancel.REASON))
+        self.assertEqual(len(seen), 3)
+        del seen[:]
+        with self.asked(seen):
+            self.assertEqual(self.run_it(out, on_frames=said.append), (True, "extracted"))
+        self.assertEqual(len([c for c in seen if self.src in c]), 2)
+        self.assertGreaterEqual(said[0], 8)                          # what was there is counted from the start
+        whole = self.paths("whole2")
+        self.run_it(whole, pieces=False)
+        self.assertEqual(self.made(whole)[:3], self.made(out)[:3])
+
+    def test_pieces_made_from_something_else_are_not_used(self):
+        out, abort, seen = self.paths("other"), threading.Event(), []
+        with self.asked(seen):
+            self.assertEqual(self.run_it(out, abort=abort, on_frames=lambda n: abort.set()),
+                             (False, frames.cancel.REASON))
+        self.assertLess(len(seen), 4)
+        del seen[:]
+        with self.asked(seen):
+            self.assertEqual(self.run_it(out, made_from=("film", 2)), (True, "extracted"))
+        self.assertEqual(len([c for c in seen if self.src in c]), 4)
+
+    def test_a_film_a_seek_does_not_land_in_is_decoded_in_one_run(self):
+        """Two pictures off in one piece: every count is right, and every picture in it is another."""
+        out, seen, real = self.paths("odd"), [], frames.timing.seek_seconds
+        with self.asked(seen), mock.patch.object(frames.timing, "seek_seconds", lambda f, r, late=0: real(
+                f + 2 if f == 24 else f, r, late)):
+            self.assertEqual(self.run_it(out), (True, "extracted"))
+        self.assertNotIn("-ss", [c for c in seen if self.src in c][-1])
+        whole = self.paths("whole3")
+        self.run_it(whole, pieces=False)
+        self.assertEqual(self.made(whole)[:3], self.made(out)[:3])
+        self.assertFalse(os.path.exists(os.path.join(out, "pieces")))
 
 
 if __name__ == "__main__":

@@ -17,10 +17,14 @@ Every choice below was MEASURED on this machine on 2026-09-22 against a real 21-
   - The whole measured chain ran the film at 12.16x realtime.
 """
 
+import json
+import math
 import os
 import re
+import shutil
 import subprocess
 import sys
+from fractions import Fraction
 
 import cancel
 import ffexpr
@@ -55,6 +59,10 @@ PROXY_CRF = 23
 ASR_RATE = 16000
 TARGET_SAMPLE_FPS = 2.0
 NOMINAL_PEAK_NITS = 100       # npl for the linear-light stage
+
+# How much film one piece of the decode is. MEASURED on the Ally: a whole film took 22 minutes, so this
+# is about a minute of work, and a stop throws away no more than that.
+PIECE_SECONDS = 300
 
 _FRAME_FILE_RE = re.compile(r"(\d+)\.jpe?g$", re.IGNORECASE)
 
@@ -136,8 +144,12 @@ def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,
                          proxy_h=PROXY_HEIGHT, hwaccel=DEFAULT_HWACCEL, proxy_div=PROXY_FRAME_DIVISOR,
                          cuts_file=None, crop_file=None, crop_div=CROP_SAMPLE_DIVISOR,
                          pix_fmt="yuv420p10le", detail=False, detail_h=DETAIL_HEIGHT,
-                         windows=None, detail_windows=None):
+                         windows=None, detail_windows=None, lead=0):
     """PURE. ONE decode feeding everything Pass 1 needs.
+
+    `lead` is for a piece of the film (extract_in_pieces): that many pictures at its start are only
+    there for the cut detector, which scores a picture against the two before it. Every other branch
+    begins after them, and its `n` with it.
 
     `windows` / `detail_windows` (2026-12-27, the lean scan): when VidAngel's map fits the file,
     sampled frames are only wanted inside its marked scenes, and full-resolution detail frames
@@ -163,6 +175,7 @@ def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,
         proxy_div = 1
     inner = stride // proxy_div
 
+    skip = "trim=start_frame=%d," % lead if lead else ""
     chains = []
     src_label = "[0:v:0]"
     if detail:
@@ -172,7 +185,7 @@ def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,
         # branch does, and at stride 1 it is the same either way.
         chains.append("[0:v:0]split=2[dsrc][vmain]")
         src_label = "[vmain]"
-        dchain = "[dsrc]"
+        dchain = "[dsrc]" + skip
         dwin = window_expr(detail_windows if detail_windows is not None else windows)
         if stride > 1 or dwin:
             dchain += "select='not(mod(n,%d))%s'," % (max(1, stride), ("*(%s)" % dwin) if dwin else "")
@@ -199,7 +212,7 @@ def build_filter_complex(stride, hdr, infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT,
         chains.append(head + "[tm]")
         tm_in = "[tm]"
 
-    tm = tm_in
+    tm = tm_in + skip
     if proxy_div > 1:
         tm += "select='not(mod(n,%d))'," % proxy_div
     else:
@@ -242,8 +255,11 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
                           infer_w=INFER_WIDTH, infer_h=INFER_HEIGHT, proxy_h=PROXY_HEIGHT,
                           cuts_file=None, crop_file=None, pix_fmt="yuv420p10le",
                           detail_dir=None, detail_h=DETAIL_HEIGHT, windows=None,
-                          detail_windows=None, asr_audio=True, progress=False, picture_start=0):
+                          detail_windows=None, asr_audio=True, progress=False, picture_start=0,
+                          seek=None, length=None, lead=0):
     """PURE. The single-decode command: inference JPEGs + review proxy + ASR audio in one pass.
+
+    `seek`, `length` (seconds) and `lead` (pictures) make it one piece of the film: piece_command.
 
     `progress=True` has ffmpeg say how far it is on STDOUT (PROGRESS_ARGS), which this command
     writes nothing else to; its errors stay alone on stderr, where the failure's reason is read.
@@ -275,12 +291,16 @@ def build_extract_command(ffmpeg, src, frames_dir, proxy_path, audio_path,
         cmd += PROGRESS_ARGS
     if hwaccel:
         cmd += ["-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"]
+    if seek is not None:
+        cmd += ["-ss", "%.6f" % seek]
+    if length is not None:
+        cmd += ["-t", "%.6f" % length]
     cmd += ["-copyts", "-i", src,
             "-filter_complex", build_filter_complex(stride, hdr, infer_w, infer_h, proxy_h, hwaccel,
                                                     cuts_file=cuts_file, crop_file=crop_file,
                                                     pix_fmt=pix_fmt, detail=bool(detail_dir),
                                                     detail_h=detail_h, windows=windows,
-                                                    detail_windows=detail_windows)]
+                                                    detail_windows=detail_windows, lead=lead)]
     # inference frames
     cmd += ["-map", "[infer]", "-fps_mode", "passthrough", "-frame_pts", "1", "-q:v", "3",
             os.path.join(frames_dir, "%d.jpg")]
@@ -570,8 +590,11 @@ def extract(src, frames_dir, proxy_path, audio_path, rate, hdr, stride=None,
             audio_index=0, hwaccel=DEFAULT_HWACCEL, with_audio=True, ffmpeg=FFMPEG, timeout=None,
             cuts_file=None, crop_file=None, pix_fmt="yuv420p10le", detail_dir=None,
             abort=None, windows=None, detail_windows=None, asr_audio=True, on_frames=None,
-            picture_start=0):
+            picture_start=0, total_frames=None, time_base=None, late=0, pieces_dir=None, made_from=None):
     """Run the single decode. Returns (ok, reason).
+
+    With `pieces_dir` it is made there piece by piece (extract_in_pieces) and goes on where it was
+    stopped, as long as `made_from` says the same.
 
     `on_frames(n)` is called with the number of sampled frames written so far (live-caught
     2026-12-27 on the Ally: twenty-two minutes of "Extract frames" and nothing else).
@@ -584,6 +607,13 @@ def extract(src, frames_dir, proxy_path, audio_path, rate, hdr, stride=None,
         stride = timing.sample_stride(rate, TARGET_SAMPLE_FPS)
     if not stride:
         return False, "unusable frame rate — refusing to sample"
+    if pieces_dir and total_frames and cuts_file and not windows and not (with_audio and asr_audio):
+        got = extract_in_pieces(src, frames_dir, proxy_path, audio_path if with_audio else None, rate, hdr,
+                                stride, total_frames, time_base, picture_start, late, pieces_dir, made_from,
+                                hwaccel, ffmpeg, timeout, cuts_file, crop_file, pix_fmt, detail_dir,
+                                detail_windows, abort, on_frames)
+        if got is not None:
+            return got
     os.makedirs(frames_dir, exist_ok=True)
     if detail_dir:
         os.makedirs(detail_dir, exist_ok=True)
@@ -594,12 +624,17 @@ def extract(src, frames_dir, proxy_path, audio_path, rate, hdr, stride=None,
                                 detail_windows=detail_windows, asr_audio=asr_audio,
                                 picture_start=picture_start,
                                 progress=on_frames is not None)
+    return _decode(cmd, timeout, abort, on_frames)
+
+
+def _decode(cmd, timeout=None, abort=None, on_frames=None, before=0):
+    """(ok, reason) of one run of it. `before` sampled frames were there already."""
     heard = None
     if on_frames is not None:
         def heard(line):
             n = progress_frames(line)
             if n is not None:
-                on_frames(n)
+                on_frames(before + n)
     try:
         r = procs.run_capture(cmd, timeout=timeout, abort=abort, on_stdout=heard)
     except (subprocess.SubprocessError, OSError) as e:
@@ -609,4 +644,163 @@ def extract(src, frames_dir, proxy_path, audio_path, rate, hdr, stride=None,
     if r.returncode != 0:
         tail = "\n".join((r.stderr or "").splitlines()[-6:])
         return False, "extract failed: %s" % tail
+    return True, "extracted"
+
+
+def piece_unit(stride):
+    """PURE. The pictures after which every branch of the graph samples the same way again."""
+    every = PROXY_FRAME_DIVISOR * CROP_SAMPLE_DIVISOR
+    return stride * every // math.gcd(stride, every)
+
+
+def piece_spans(total_frames, rate, stride, seconds=None):
+    """PURE. [(first, past the last)] of each piece, in the film's frames. Each begins where every
+    branch samples, so the pieces together have exactly the pictures of one run. A short end goes
+    with the piece before it."""
+    total, unit = int(total_frames or 0), piece_unit(stride)
+    if total <= 0:
+        return []
+    size = max(1, int(round(float(timing.parse_rate(rate)) * (seconds or PIECE_SECONDS) / unit))) * unit
+    starts = list(range(0, total, size))
+    if len(starts) > 1 and total - starts[-1] <= size // 2:
+        starts.pop()
+    return list(zip(starts, starts[1:] + [total]))
+
+
+def _records(text, lead=0):
+    """PURE. The filters' own record of a run, a picture each ("frame:..." and the lines under it),
+    without the first `lead`."""
+    return re.split(r"(?m)^(?=frame:)", text or "")[1:][lead:]
+
+
+def piece_verdict(cuts, span, lead, rate, time_base, picture_start):
+    """PURE. (ok, why). Did this run see exactly the pictures of its piece? The cut detector writes
+    down the time of every one. A seek that lands beside its frame, or a decode that ended early,
+    shows here and nowhere later."""
+    seen = []
+    for rec in _records(cuts):
+        m = re.search(r"\bpts:(\d+)", rec)
+        seen.append(timing.pts_to_frame(int(m.group(1)), rate, time_base, picture_start) if m else None)
+    if seen != list(range(span[0] - lead, span[1])):
+        return False, "it saw %d pictures from %s to %s, not %d from %d" % (
+            len(seen), seen[0] if seen else "none", seen[-1] if seen else "none",
+            span[1] - span[0] + lead, span[0] - lead)
+    return True, "every picture"
+
+
+def build_proxy_join_command(ffmpeg, listing, sound, out):
+    """PURE. The pieces' small copies as one, with the scan's own sound of the film (it begins at the
+    first picture too)."""
+    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", listing]
+    if sound:
+        cmd += ["-i", sound, "-map", "0:v:0", "-map", "1:a:0", "-ac", "2", "-c:a", "aac", "-b:a", "128k"]
+    return cmd + ["-c:v", "copy", "-movflags", "+faststart", "-f", "mp4", out]
+
+
+def extract_in_pieces(src, frames_dir, proxy_path, sound, rate, hdr, stride, total_frames, time_base,
+                      picture_start, late, work, made_from, hwaccel, ffmpeg, timeout, cuts_file, crop_file,
+                      pix_fmt, detail_dir, detail_windows, abort, on_frames):
+    """(ok, reason) of the same decode made PIECE_SECONDS of film at a time, or None where this film
+    has to be decoded in one run.
+
+    WHY: a film's picture is 22 minutes of one ffmpeg on the Ally, and a Deactivate, a restart or an AI
+    session in the last of them threw away all of it (2026-12-29). A finished piece is a folder of its
+    own in `work`, named only once it is whole and proven to hold exactly its pictures, and what the
+    scan reads afterwards is put together from them when the last one is there. The pieces hold for
+    one `made_from`; anything else begins anew. A seek that does not land on its frame is no error
+    here: such a film is decoded in one run, as every film was."""
+    spans = piece_spans(total_frames, rate, stride)
+    if len(spans) < 2:
+        return None
+    note = json.loads(json.dumps({"made_from": made_from, "spans": spans, "stride": stride, "hdr": bool(hdr),
+                                  "windows": detail_windows, "detail": bool(detail_dir)}))
+    saying = os.path.join(work, "pieces.json")
+    try:
+        with open(saying) as f:
+            kept = json.load(f) == note
+    except (OSError, ValueError):
+        kept = False
+    if not kept:
+        shutil.rmtree(work, ignore_errors=True)
+        os.makedirs(work)
+        with open(saying + ".part", "w") as f:
+            json.dump(note, f)
+        os.replace(saying + ".part", saying)
+    unit, r, folders = piece_unit(stride), timing.parse_rate(rate), []
+    for i, (a, b) in enumerate(spans):
+        folder = os.path.join(work, "%04d" % i)
+        folders.append(folder)
+        before = expected_samples(a, stride)
+        if os.path.isdir(folder):
+            continue
+        if cancel.stopped(abort):
+            return False, cancel.REASON
+        half = folder + ".part"
+        shutil.rmtree(half, ignore_errors=True)
+        if on_frames is not None:
+            on_frames(before)       # what is there already is where the time left counts from
+        lead = min(a, unit)
+        wins = None if detail_windows is None else [
+            (max(lo, a) - a, min(hi, b - 1) - a) for lo, hi in detail_windows if lo < b and hi >= a]
+        # No window in this piece is no detail picture of it; an empty list would mean every one.
+        detail = os.path.join(half, "detail") if detail_dir and wins != [] else None
+        for d in (half, os.path.join(half, "frames"), detail):
+            if d:
+                os.makedirs(d)
+        cuts, crop = os.path.join(half, "cuts.txt"), os.path.join(half, "crop.txt")
+        cmd = build_extract_command(
+            ffmpeg, src, os.path.join(half, "frames"), os.path.join(half, "proxy.mp4"), None, stride, hdr,
+            hwaccel=hwaccel, with_audio=False, cuts_file=cuts, crop_file=crop if crop_file else None,
+            pix_fmt=pix_fmt, detail_dir=detail, detail_windows=wins, progress=on_frames is not None,
+            seek=timing.seek_seconds(a - lead, rate, late), lead=lead,
+            length=None if b == total_frames else float((b - a + lead - Fraction(1, 2)) / r))
+        ok, why = _decode(cmd, timeout, abort, on_frames, before)
+        if not ok:
+            return False, why
+        with open(cuts) as f:
+            ok, why = piece_verdict(f.read(), (a, b), lead, rate, time_base, picture_start)
+        if ok and len(os.listdir(os.path.join(half, "frames"))) != expected_samples(b, stride) - before:
+            ok, why = False, "it has %d sampled pictures" % len(os.listdir(os.path.join(half, "frames")))
+        if not ok:
+            sys.stderr.write("frames: decoding in one run, piece %d of %d is not its own: %s\n"
+                             % (i + 1, len(spans), why))
+            shutil.rmtree(work, ignore_errors=True)
+            return None
+        os.rename(half, folder)
+    return _join_pieces(folders, spans, r, unit, work, frames_dir, proxy_path, sound, cuts_file, crop_file,
+                        detail_dir, ffmpeg, timeout, abort)
+
+
+def _join_pieces(folders, spans, rate, unit, work, frames_dir, proxy_path, sound, cuts_file, crop_file,
+                 detail_dir, ffmpeg, timeout, abort):
+    """(ok, reason). What one run would have left, out of the finished pieces. They go only once all of
+    it is in place, so a stop in here costs seconds."""
+    listing, whole = os.path.join(work, "proxy.txt"), os.path.join(work, "proxy.mp4")
+    with open(listing, "w") as f:
+        f.write("ffconcat version 1.0\n")
+        for folder, (a, b) in zip(folders, spans):
+            # How long each piece IS, to the microsecond: read off the file, thirty joins drift.
+            f.write("file %s/proxy.mp4\nduration %.6f\n" % (os.path.basename(folder), float((b - a) / rate)))
+    ok, why = _decode(build_proxy_join_command(ffmpeg, listing, sound, whole), timeout, abort)
+    if not ok:
+        return False, why
+    for name, out in (("cuts.txt", cuts_file), ("crop.txt", crop_file)):
+        if not out:
+            continue
+        with open(out + ".part", "w") as f:
+            for folder, (a, _b) in zip(folders, spans):
+                with open(os.path.join(folder, name)) as g:
+                    f.write("".join(_records(g.read(), min(a, unit) if name == "cuts.txt" else 0)))
+        os.replace(out + ".part", out)
+    for name, out in (("frames", frames_dir), ("detail", detail_dir)):
+        if not out:
+            continue
+        shutil.rmtree(out, ignore_errors=True)
+        os.makedirs(out)
+        for folder in folders:
+            here = os.path.join(folder, name)
+            for n in os.listdir(here) if os.path.isdir(here) else []:
+                os.link(os.path.join(here, n), os.path.join(out, n))
+    os.replace(whole, proxy_path)
+    shutil.rmtree(work, ignore_errors=True)
     return True, "extracted"

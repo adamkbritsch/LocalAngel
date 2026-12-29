@@ -697,6 +697,10 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
                                      pix_fmt=vs.get("pix_fmt"), detail_dir=ddir, abort=abort,
                                      detail_windows=detail_windows, asr_audio=False,
                                      picture_start=vs.get("start_time"),
+                                     # Made a piece at a time: one stopped goes on where it was.
+                                     total_frames=total_frames, time_base=tb, late=probe.picture_late(j),
+                                     pieces_dir=os.path.join(out_dir, "pieces"),
+                                     made_from=[fp, params_x],
                                      on_frames=lambda n: progress.progress(
                                          "extract", n, expected_x, "frames"))
         if cancel.stopped(abort):
