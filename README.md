@@ -6,7 +6,8 @@ picture quality. The original is never touched, and nothing is cut.
 
 It is a web page served by its own engine, made for a phone as much as for a computer.
 
-> This is a personal project and it is still being built. It is not connected with VidAngel or Plex.
+> This is a personal project and it is still being built. It is not connected with Plex, or with the
+> service its filter lists come from.
 
 ## What it does to a film
 
@@ -24,8 +25,8 @@ and shots in place of the hard ones.
 
 ## Where the filters come from
 
-People at VidAngel have marked thousands of films moment by moment. Expurgate reads the list for your title
-and lays it out as switches: language, sex and nudity, violence, and other things such as drugs. Each
+People at a filtering service have marked thousands of films moment by moment. Expurgate reads the list for
+your title and lays it out as switches: language, sex and nudity, violence, and other things such as drugs. Each
 heading opens down to its single moments.
 
 Those marks are only good to about six seconds, and they belong to one cut of the film. So Expurgate
@@ -92,7 +93,7 @@ The code expects to live in `~/discretion`, from the project's first name.
 | `engine/web/` | the page |
 | `worker/` | everything that runs a model, in its own process |
 | `deploy/` | the tests, and sending the code to the machine that makes the films |
-| `docs/` | how VidAngel's lists are read, how new sound is recorded, measurements |
+| `docs/` | how the filter lists are read, how new sound is recorded, measurements |
 
 [CLAUDE.md](CLAUDE.md) is the working notebook: what was measured, what went wrong, and why things are the way
 they are.
