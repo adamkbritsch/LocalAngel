@@ -103,6 +103,7 @@ NOTHING = "nothing came back for it"
 STOPPED, BROKE = "the voices stopped", "it could not be made"           # run_voice._try says the second
 LIKE_A_LISTED_WORD = "it sounds like a muted word in the finished film"
 LEARNED_FROM_A_SWEAR_WORD = "a swear word that is not muted is heard in what its voice was learned from"
+YOUNG = "somebody young is in it"
 
 _ENDS = re.compile(r"[.!?\u2026\u2014-][\"'\u201d\u2019)]*\s*$")
 _TWO = re.compile(r"(?m)^\s*-\s+")
@@ -245,8 +246,8 @@ def word_lines(sentences):
             for s in sentences or [] for g in s["gaps"]]
 
 
-def _near_a_mute(a, b, never):
-    return any(a < q + KEEP_OFF_S and b > p - KEEP_OFF_S for p, q in never or [])
+def _near_a_mute(a, b, never, off=KEEP_OFF_S):
+    return any(a < q + off and b > p - off for p, q in never or [])
 
 
 def talk(cues, words, track, never):
@@ -654,9 +655,20 @@ def when_said(rows, sound, folder, abort=None):
         r["times"] = got[i] if i < len(got) else None
 
 
+def _both(spans, more):
+    """PURE. Two lists of [a, b] as one, in order, with what touches put together."""
+    out = []
+    for a, b in sorted(list(spans) + list(more)):
+        if out and a <= out[-1][1]:
+            out[-1] = [out[-1][0], max(out[-1][1], b)]
+        else:
+            out.append([a, b])
+    return out
+
+
 def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, words, track, out_dir,
            avoid=None, level=None, abort=None, on_progress=None, model_dir=None, ffmpeg=None,
-           sentences=None, shots=None, black=None, refused=None, longer=None, listen=None):
+           sentences=None, shots=None, black=None, refused=None, longer=None, listen=None, young=None):
     """(rec, info). Have the captions `rows` said, and the clean words of `sentences`
     (cleanword.sentences) in their mutes, and the lines `longer` (longmute.lines) in theirs, whose
     speaker the voiceprint alone may listen for in the spans `listen` (longmute.listen), and leave
@@ -667,7 +679,10 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
     is another. `shots` and `black` ([(start, end)] frames) are written down with each take (shots_of).
     `refused` is every take the last listen turned down so far, [{"sha256", "text", "lo", "drop"}] from
     its row here: that line is made with other seeds, or with "drop" left out, and all the other
-    takes stay as they are. Never raises; a cancel is info["why"] == cancel.REASON."""
+    takes stay as they are. `young` are the seconds of the scenes of a body with somebody young in them
+    (pass2.young_scenes): NOBODY IS GIVEN A VOICE THERE, at any level. No line and no word in one is asked for,
+    and the worker's copy of the film is silent there, so nothing of its sound reaches a model for anything
+    else either. Never raises; a cancel is info["why"] == cancel.REASON."""
     model_dir = model_dir or MODEL_DIR
     lines, sentences = utterances(rows, quiet, rate), list(sentences or [])
     longer = list(longer or [])
@@ -681,8 +696,16 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
     if not ok:
         return None, dict(info, why=why)
     work = os.path.join(out_dir, DIR_NAME, level or "")
-    never = [[round(float(a), 3), round(float(b), 3)] for a, b in word_spans or [] if b > a]
-    asked = {"lines": lines, "sentences": sentences, "talk": talk(cues, words, track, never), "never": never,
+    mutes = [[round(float(a), 3), round(float(b), 3)] for a, b in word_spans or [] if b > a]
+    young = [[round(float(a), 3), round(float(b), 3)] for a, b in young or [] if b > a]
+    never = _both(mutes, young) if young else mutes
+    left_out = set(u["id"] for u in lines if any(_near_a_mute(a, b, young, 0) for a, b in (
+        (u["lo"] / float(RATE), u["hi"] / float(RATE)), u.get("said") or (0, 0))))
+    left_out |= set(g["id"] for s in sentences if _near_a_mute(s["a"], s["b"], young, 0) for g in s["gaps"])
+    listen = [(a, b) for a, b in listen or [] if not _near_a_mute(a, b, young, 0)]
+    asked = {"lines": [u for u in lines if u["id"] not in left_out],
+             "sentences": [s for s in sentences if not any(g["id"] in left_out for g in s["gaps"])],
+             "talk": talk(cues, words, track, never), "never": never,
              "avoid": [[round(float(a), 3), round(float(b), 3)] for a, b in avoid or [] if b > a]}
     if longer and listen:
         asked["listen"] = [[round(float(a), 3), round(float(b), 3)] for a, b in listen]
@@ -691,7 +714,7 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
 
     def digest(*question):
         return hashlib.sha256(json.dumps(question, sort_keys=True).encode("utf-8")).hexdigest()[:24]
-    base = digest(ident, listener(), asked, SETTLED)
+    base = digest(ident, listener(), asked, SETTLED, *([sorted(left_out)] if left_out else []))
     anew, dropped = turned_down(lines, refused)
     no_more = set(r.get("sha256") for r in refused or [])
     key = digest(base, anew, sorted(dropped), sorted(map(str, no_more))) if refused else base
@@ -717,6 +740,7 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
         if (_load(said) or {}).get("key") != key:            # else a run of this very question stopped
             old = kept if os.path.exists(sound) else {}
             no = standing(lines, old, ident, old.get("base") == base, dropped)
+            no.update((i, {"why": YOUNG}) for i in left_out)
             _start_with([(u, r) for u, r in keepable(lines, old, ident, never)
                          if u["id"] not in no and r.get("sha256") not in no_more], sound, key, sound, said, no)
         _drop(path)
@@ -751,7 +775,7 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
         lx = lexicon.load(LEXICON)[0]
         doc = {"rev": VOICE_REV, "settled": SETTLED, "identity": ident, "key": None if why else key, "base": None if why else base,
                "level": level, "rate": RATE, "samples": size,
-               "lines": settle(lines, got, size, lx, level, hidden(words, never, lx))}
+               "lines": settle(lines, got, size, lx, level, hidden(words, mutes, lx))}
         times = dict((r.get("sha256"), r.get("times")) for r in kept.get("lines") or [])
         for r in doc["lines"]:
             if why and r["why"] == NOTHING:

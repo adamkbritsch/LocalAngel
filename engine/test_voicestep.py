@@ -1,6 +1,7 @@
 """The generated voices' step in the render (pass2): after a silent scene's lines are worded for the
 level, before its picture is made."""
 import inspect
+import tempfile
 import unittest
 from unittest import mock
 
@@ -160,6 +161,83 @@ class StepTests(unittest.TestCase):
                 mock.patch.object(pass2.voices, "ensure", return_value=("rec", {"of": 2})) as ensure:
             pass2.voices_for(self.SM, self.HEARD, {}, self.TRACKS, self.RATE, "/f.mkv", 0, [{}], "/scan", "/out")
         self.assertEqual(ensure.call_args[1]["sentences"], [])
+
+    def test_somebody_young_is_asked_after_once_a_black_screen_with_all_that_lies_in_it(self):
+        """Who is in it may be said in one sentence, and what happens in the next one's."""
+        def m(i, a, b, category="nudity", decision="blackout+mute", **k):
+            return dict({"id": i, "category": category, "label": "Sex", "decision": decision, "start_frame": a,
+                         "end_frame": b}, **k)
+        sm = {"tier": "PG", "vidangel": {"timeline": ["every entry"]}, "moments": [
+            m("a", 240, 480), m("b", 480, 600, "violence", "blackout"), m("left in", 300, 320, decision="keep"),
+            m("word", 590, 610, "language", "mute"), m("c", 960, 1200),
+            m("heard", 1440, 1680, "language", "mute", vidangel={"sound_only": True}), m("remark", 1920, 2040, "language", "mute")]}
+        asked = []
+
+        def young(moments, rows):
+            self.assertEqual(rows, ["every entry"])            # who is in it may stand in the entry beside it
+            asked.append([x["id"] for x in moments])
+            if "heard" in asked[-1]:
+                raise ValueError("nobody can say")             # then nobody speaks there, and only there
+            return "b" in asked[-1]
+        with mock.patch.object(pass2.told, "young", side_effect=young, create=True):
+            got = pass2.young_scenes(sm, self.RATE)
+        self.assertEqual(asked, [["a", "b", "left in", "word"], ["c"], ["heard"], ["remark"]])
+        self.assertEqual(got, [(10.0, 25.0), (60.0, 70.0)])
+
+    def test_a_scene_with_a_teenage_girl_in_it_has_no_job_and_the_same_with_grown_people_has(self):
+        cues = [{"track": "s1", "start_cs": 1200, "end_cs": 1400, "text": "We should not be here."},
+                {"track": "s1", "start_cs": 1600, "end_cs": 1800, "text": "Give me the damn thing."}]
+
+        def asked(who, *split, **k):
+            text = ["A man and %s lie together. The man unbuttons her shirt." % who]
+            if split:
+                text = ["A man and %s lie together." % who, "The man unbuttons her shirt."]
+            scene = [dict(self.SM["moments"][0], vidangel={"heading": "Sex", "descriptions": text}, **k)]
+            sm = {"tier": "G", "moments": scene + [dict(self.SM["moments"][2], start_frame=400, end_frame=412)]}
+            tracks = self.TRACKS[:1] if k.get("category") != "language" else []
+            with mock.patch.object(pass2.spoken, "load", return_value=(cues, [], "")), \
+                    mock.patch.object(pass2.voices, "model_ready", return_value=(True, "")), \
+                    mock.patch.object(pass2.voices, "_ask", return_value="nobody works here") as work, \
+                    mock.patch.object(pass2.voices.procs, "run_capture", return_value=mock.Mock(aborted=False, returncode=0)), \
+                    mock.patch.object(pass2.voices, "_save", wraps=pass2.voices._save) as save, \
+                    tempfile.TemporaryDirectory() as d:
+                _rec, info = pass2.voices_for(sm, self.HEARD if tracks else [], {}, tracks, self.RATE, "/f.mkv", 0, [{}], "/scan", d)
+            specs = [c[0][1] for c in save.call_args_list if str(c[0][0]).endswith("spec.json")]
+            return work.call_count, [len(x["lines"]) + len(x["sentences"]) for x in specs], info["left"]
+        for split in ((), (True,)):
+            calls, jobs, _left = asked("a woman", *split)
+            self.assertTrue(calls == 1 and jobs[0] >= 2, (calls, jobs))
+            self.assertEqual(asked("a teenage girl", *split), (0, [], {pass2.voices.YOUNG: 2}))
+        heard = {"category": "language", "decision": "mute"}
+        calls, jobs, _left = asked("a woman", **heard)
+        self.assertEqual(asked("a teenage girl", **heard)[:2], (0, []))
+
+    def test_a_film_made_before_nobody_spoke_there_is_not_the_answer(self):
+        """And every other film keeps the edition it has. Nor does a film fail over the question."""
+        with mock.patch.object(pass2.voices, "model_ready", return_value=(True, "")):
+            def of(**k):
+                with mock.patch.object(pass2, "young_scenes", **k):
+                    return pass2.voicing(dict(self.SM, media={"rate": self.RATE}))
+            self.assertEqual(of(return_value=[]), pass2.voices.identity())
+            got = [of(return_value=[(10.0, 20.0)]), of(return_value=[(10.0, 21.0)]), of(side_effect=ValueError("no")),
+                   pass2.voices.identity()]
+            self.assertEqual(len(set(got)), 4)
+
+    def test_the_voices_are_told_where_somebody_young_is(self):
+        with mock.patch.object(pass2.spoken, "load", return_value=([], [], "")), \
+                mock.patch.object(pass2, "young_scenes", return_value=[(10.0, 20.0)]) as young, \
+                mock.patch.object(pass2.voices, "ensure", return_value=("rec", {"of": 2})) as ensure:
+            pass2.voices_for(self.SM, self.HEARD, {}, self.TRACKS, self.RATE, "/f.mkv", 0, [{}], "/scan", "/out")
+        young.assert_called_once_with(self.SM, self.RATE)
+        self.assertEqual(ensure.call_args[1]["young"], [(10.0, 20.0)])
+
+    def test_when_nobody_can_say_who_is_in_a_scene_nobody_speaks(self):
+        with mock.patch.object(pass2.spoken, "load", return_value=([], [], "")), \
+                mock.patch.object(pass2, "young_scenes", side_effect=ValueError("no")), \
+                mock.patch.object(pass2.voices, "ensure", return_value=("rec", {"of": 2})) as ensure:
+            rec, info = pass2.voices_for(self.SM, self.HEARD, {}, self.TRACKS, self.RATE, "/f.mkv", 0, [{}], "/scan", "/out")
+        self.assertEqual((rec, ensure.call_count), (None, 0))
+        self.assertIn("could not be made", info["why"])
 
     def test_no_line_is_no_question(self):
         with mock.patch.object(pass2.voices, "ensure") as ensure:

@@ -1386,6 +1386,13 @@ is black. And what is said there stays with the story: that comes second, right 
   the word mutes first, so the worker never has those samples; no sample touches one; and a kept
   take whose sample touches a word muted since is made again. The filtered scenes are the last
   place a sample is looked for (`avoid`), for the breathing.
+- **NOBODY IS GIVEN A VOICE WHERE SOMEBODY YOUNG IS IN IT** (decided 2026-12-29; it comes before the plot and
+  holds at every level): a scene of a body with somebody young in it, by what VidAngel's people wrote of ANY
+  part of that black screen. `told.young` is the one place that says so; `pass2.young_scenes` asks it once a black
+  screen, once a stretch whose sound alone goes, and of a remark. There no line is said again and no mute gets a
+  clean word, captions stay, and the worker's copy of the film is SILENT there, so no model learns a voice
+  from it or hears who speaks (`voices.ensure(young=)`). Where the question breaks, the answer is yes.
+  A film with such a scene has another identity (`pass2.voicing`), so one made before is not the answer.
 - **Who says it** (`voiceprint.py`): a print of every line of the film, grouped into voices; a line
   goes to the one it is most like over the whole film and in its own scene. All 52 lines of Pulp
   Fiction that were labelled by hand go right but one, a "No." of a third of a second.

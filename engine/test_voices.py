@@ -464,6 +464,45 @@ class EnsureTests(unittest.TestCase):
                              self.STREAM,
                              list(spans), [], k.pop("film", []), None, self.d, **k)
 
+    def test_nobody_is_given_a_voice_where_somebody_young_is_in_it(self):
+        """A line there stays a caption, a mute keeps the background, and no model gets any of its sound: not
+        to say something, not to learn a voice from, not to tell who speaks."""
+        more = [{"id": "m0001", "kind": voices.LONG, "captions": [], "start_frame": 240, "end_frame": 288,
+                 "lo": 480000, "hi": 576000, "said": [10.0, 12.0], "text": "Stop right there."}]
+        film = [{"start_cs": a, "end_cs": a + 300, "text": t, "track": "s1"} for a, t in (
+            (1100, "I was never here."), (2000, "Nobody else was."), (3000, "Close the window."))]
+        rec, info = self.ensure(rows=[row(1, 24, 72, "Good evening."), row(2, 96, 144, "Is it so?")], film=film,
+                                longer=more, sentences=[SENTENCE], listen=[[10.0, 12.0], [20.0, 21.0]],
+                                young=[(4.0, 15.0), (30.5, 31.0)])
+        spec = self.asked[0]
+        self.assertEqual([u["text"] for u in spec["lines"]], ["Good evening."])
+        self.assertEqual((spec["sentences"], spec["listen"]), ([], [[20.0, 21.0]]))
+        self.assertEqual([t["text"] for t in spec["talk"]], ["Nobody else was."])
+        self.assertEqual(spec["never"], [[4.0, 15.0], [30.5, 31.0]])              # the worker's copy is silent there
+        self.assertEqual([(l["text"], l["ok"], l["why"]) for l in rec["lines"]], [
+            ("Good evening.", True, ""), ("Is it so?", False, voices.YOUNG), ("Stop right there.", False, voices.YOUNG)] + [
+            (g["word"], False, voices.YOUNG) for g in SENTENCE["gaps"]])
+        self.assertEqual([r["id"] for r in voices.printed([row(1, 24, 72, ""), row(2, 96, 144, "")], rec["lines"])], ["say0002"])
+        self.assertIn("somebody young is in it", voices.line(info))
+
+    def test_with_somebody_young_in_all_of_it_no_model_is_asked(self):
+        rec, info = self.ensure(young=[(0.0, 60.0)])
+        self.assertEqual((self.asked, self.decoded, info["spoken"]), ([], [], 0))
+        self.assertEqual([l["why"] for l in rec["lines"]], [voices.YOUNG] * 2)
+
+    def test_a_voice_made_before_that_was_known_is_not_kept(self):
+        self.ensure()
+        rec, _info = self.ensure(young=[(0.0, 3.5)])
+        self.assertEqual([(l["ok"], l["why"]) for l in rec["lines"]], [(False, voices.YOUNG), (True, "")])
+        self.ensure(young=[(0.0, 3.5), (61.0, 62.0)])                             # the other was learned at 60 to 65 s
+        self.assertEqual(self.began[-1], [])
+        self.assertTrue(self.ensure()[1]["spoken"] == 2 and self.ensure(young=[])[1]["kept"])
+
+    def test_a_mute_and_not_a_scene_with_somebody_young_explains_a_word_that_was_heard(self):
+        with mock.patch.object(voices, "hidden", return_value=[]) as hidden:
+            self.ensure(young=[(4.0, 9.0)])
+        self.assertEqual(hidden.call_args[0][1], [[5.0, 6.0]])
+
     def test_what_the_voiceprint_listens_to_is_kept_nowhere(self):
         more = [{"id": "m0001", "kind": voices.LONG, "captions": [], "start_frame": 240, "end_frame": 288,
                  "lo": 480000, "hi": 576000, "said": [10.0, 12.0], "text": "Stop right there."}]

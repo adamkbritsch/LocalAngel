@@ -2023,7 +2023,42 @@ def voicing(sm):
     model and the revision) where it has a scene with its sound off and the model is on this
     machine, else None: they are printed. One of the things an edition depends on
     (render_digest)."""
-    return voices.identity() if (silent_frames(sm) or word_mutes(sm)) and voices.model_ready()[0] else None
+    if not (silent_frames(sm) or word_mutes(sm)) or not voices.model_ready()[0]:
+        return None
+    # An edition made before nobody spoke in such a scene is not the answer; a film without one keeps its own.
+    try:
+        nobody = young_scenes(sm, (sm.get("media") or {}).get("rate"))
+    except Exception:  # noqa: BLE001 - then nobody speaks in it at all (voices_for)
+        nobody = "in all of it"
+    return voices.identity() + ("/nobody speaks %s" % (nobody,) if nobody else "")
+
+
+def young_scenes(sm, rate):
+    """PURE. [(start_s, end_s)] in which nobody is given a voice, at any level (voices.ensure's `young`; decided
+    2026-12-29, before the plot): a black screen, or a stretch whose sound alone goes, that is a scene of a body
+    with somebody young in it. told.young says so, asked once for each with every moment of the map that
+    lies in it: one sentence may name who is there and another what happens. A mute that is in none, a
+    remark, is asked about by itself. Where it breaks nobody can say, and nobody speaks."""
+    rows = (sm.get("vidangel") or {}).get("timeline")
+
+    def young(moments):
+        try:
+            return told.young(moments, rows)
+        except Exception:  # noqa: BLE001 - in doubt the child is safe and the scene has no voice
+            return True
+
+    def within(m, some):
+        return any(int(m["start_frame"]) < int(o["end_frame"]) and int(m["end_frame"]) > int(o["start_frame"]) for o in some)
+    scenes = []
+    for m in sorted(approved_visual(sm) + [m for m in approved_mutes(sm) if _sound_only(m)],
+                    key=lambda m: int(m["start_frame"])):
+        if scenes and int(m["start_frame"]) <= max(int(o["end_frame"]) for o in scenes[-1]):
+            scenes[-1].append(m)
+        else:
+            scenes.append([m])
+    scenes += [[m] for m in word_mutes(sm) if not any(within(m, some) for some in scenes)]
+    return mute_spans([m for some in scenes if young(
+        [m for m in sm.get("moments") or [] if within(m, some)]) for m in some], rate)
 
 
 def voices_for(sm, heard, heard_info, track_list, rate, source, aidx, astreams, scan_dir, out_dir,
@@ -2042,6 +2077,7 @@ def voices_for(sm, heard, heard_info, track_list, rate, source, aidx, astreams, 
     if (probe.audio_language(astreams, aidx) or "").split("-")[0] not in subtitles.ENGLISH + texttracks.NOT_NAMED:
         return None, dict(none, why="the film's own sound is not in English")
     try:
+        young = young_scenes(sm, rate)
         cues, transcript, _why = spoken.load(scan_dir)
         heard, cues = voices.in_sentences(heard, cues), voices.in_sentences(cues, cues)
         progress.note(SAYING)
@@ -2051,7 +2087,7 @@ def voices_for(sm, heard, heard_info, track_list, rate, source, aidx, astreams, 
             astreams[aidx], mute_spans(word_mutes(sm), rate), cues, transcript, heard_info.get("track"), out_dir,
             avoid=mute_spans(approved_visual(sm) + sound_off(sm), rate), level=sm.get("tier"), abort=abort,
             on_progress=lambda n, total: progress.note("%s (%d of %d)" % (SAYING, n, total)),
-            sentences=sentences, longer=longer, listen=listen,
+            sentences=sentences, longer=longer, listen=listen, young=young,
             shots=sm.get("shots"), black=[(t["start_frame"], t["end_frame"]) for t in track_list or []],
             **({"refused": refused} if refused else {}))
     except Exception as e:  # noqa: BLE001 - a voice must never be what fails a render
