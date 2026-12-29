@@ -436,7 +436,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     # exists for it. `tier` itself is still the film's tier: it is what an unswitched filter
     # defaults to, and what the map records.
     plan_n = plan_mod.normalize(plan)
-    sm["silly"] = plan_mod.silly(plan_n, sm["tier"])
+    sm["silly"], sm["wording"] = plan_mod.silly(plan_n, sm["tier"]), plan_mod.wording(plan_n, sm["tier"])
     lang_tier = plan_mod.card_tier(plan_n, tier)
     if raw_doc is not None:
         # Loops: drop the copies, KEEP a copy the subtitles carry at that moment, and hear every looped

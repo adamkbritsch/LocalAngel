@@ -498,6 +498,9 @@ class EditionTagTests(unittest.TestCase):
         self.assertEqual(render.edition_title("PG"), "Filtered PG")
         self.assertEqual(render.edition_title("PG", {"also": ["hell", "ass"], "keeps": []}),
                          "Filtered PG, also hell, ass")
+        self.assertEqual(render.edition_title("PG", {"also": ["kissing"], "keeps": [], "told": ["silly words", "gentle wording"]}),
+                         "Filtered PG, also kissing, silly words, gentle wording")
+        self.assertEqual(render.edition_title("G", {"also": [], "keeps": ["God's name"], "told": ["plain words"]}, detail="count"), "Filtered G, 2 custom filters")
         self.assertEqual(render.edition_title("PG", {"also": [], "keeps": ["Kissing"]}),
                          "Filtered PG, keeps Kissing")
         self.assertEqual(

@@ -168,6 +168,103 @@ def default_for(group, lx, tier):
     return "mute" if group["kind"] == "sound" else "filter"
 
 
+# WHAT A LEVEL CHANGES IS A SETTING (user-dictated 2026-12-29): each stands under the level on the film's page, a level
+# moves them all, and each can be moved alone. Counted over 4,220 lists: every entry the three levels do not treat alike
+# falls under one of the ten filters below, by its heading and by the levels it is on at. {key: (on at, name)}.
+# A heading that gets a new step (levels.py) needs a line here and one in _SETTING_OF; until then its entries follow
+# the level alone and `unnamed` finds them. For others: silly, wording, setting, setting_of; which words are muted is asked of plan.decide.
+SETTINGS = {
+    "strong": (("G", "PG"), "Strong swear words"),
+    "mild": (("G",), "Mild swear words"),
+    "god": (("G", "PG"), "God's name"),
+    "childish": (("G",), "Childish words"),
+    "kissing": (("G",), "Kissing"),
+    "clothes": (("G", "PG"), "Revealing clothes"),
+    "violence": (("G", "PG"), "Milder violence"),
+    "heard_violence": (("G",), "Violence only heard or talked about"),
+    "crude_talk": (("G", "PG"), "Crude talk"),
+    "talk": (("G",), "Talk about hard subjects"),
+    "silly": (("G",), "Silly words"),
+}
+WORDING = "wording"                       # the twelfth: a level instead of on and off
+# These reach the words that are heard and that nobody marked, too: they mean something in a film whose list has none.
+OF_WORDS_HEARD = ("strong", "mild", "god")
+_THREE = levels.LEVELS[:3]
+_SETTING_OF = {("Kissing", ("G",)): "kissing", ("Nudity & Immodesty", ("G", "PG")): "clothes",
+               ("Non-graphic Violence", ("G", "PG")): "violence", (vidangel.HEARD_VIOLENCE, ("G",)): "heard_violence",
+               (vidangel.HEARD_TALK, ("G", "PG")): "crude_talk", (vidangel.HEARD_TALK, ("G",)): "talk"}
+_TOLD_AS = {"G": "gentle wording", "PG": "plain wording", "PG-13": "exact wording"}
+
+
+def _moved(plan):
+    """PURE. What he moved among the settings himself, by key."""
+    own = plan.get("set") if isinstance(plan, dict) else None
+    return own if isinstance(own, dict) else {}
+
+
+def setting(plan, tier, key):
+    """PURE. Where one setting stands: where he moved it (plan["set"]), else where the level has it. THE ONE PLACE THAT
+    KNOWS. True or False; for WORDING the level whose wording counts."""
+    own = _moved(plan).get(key)
+    if key == WORDING:
+        return own if own in _THREE else tier
+    return own if isinstance(own, bool) else tier in SETTINGS[key][0]
+
+
+def silly(plan, tier):
+    """PURE. Does a silly word stand in a muted word's place (True), or a plain one? Which word it is, never how mild a
+    line is worded: that is `wording`."""
+    return setting(plan, tier, "silly")
+
+
+def wording(plan, tier):
+    """PURE. The level whose wording a line gets: how plainly it says what happened. It opens no filter."""
+    return setting(plan, tier, WORDING)
+
+
+def _named(kind, root, on):
+    """PURE. The setting of what is `on` at these levels, under this heading; None where nobody named one."""
+    if kind != "word":
+        return _SETTING_OF.get((root, on))
+    if on == ("G", "PG"):
+        return "god" if root == "Blasphemy" else "strong"
+    return ("childish" if root == "Childish Language" else "mild") if on == ("G",) else None
+
+
+@functools.lru_cache(maxsize=1)
+def _word_list():
+    return lexicon.Lexicon()
+
+
+def _on_at(tag, group, lx):
+    return tuple(l for l in _THREE if starts(tag, group, lx, l) != "keep")
+
+
+def setting_of(tag, lx=None):
+    """PURE. The key of the setting an entry stands under. None where the three levels treat it alike."""
+    group = group_of(tag)
+    return None if group is None else _named(group["kind"], group.get("root"), _on_at(tag, group, lx or _word_list()))
+
+
+def unnamed(tag, lx=None):
+    """PURE. (heading, levels it is on at) of an entry the levels treat differently and no setting stands for, else
+    None. There must be none: test_plan asks it, and it was asked of all 4,220 lists."""
+    group = group_of(tag)
+    on = () if group is None else _on_at(tag, group, lx or _word_list())
+    return (group["root"], on) if 0 < len(on) < 3 and _named(group["kind"], group.get("root"), on) is None else None
+
+
+def stands(plan, tag, group, lx, tier):
+    """PURE. What is done with ONE entry he did not switch himself: what its setting says where he moved that, else
+    what the level does."""
+    moved = _moved(plan)
+    if moved:
+        own = moved.get(setting_of(tag, lx))
+        if isinstance(own, bool):
+            return ("filter" if group["kind"] == "scene" else "mute") if own else "keep"
+    return starts(tag, group, lx, tier)
+
+
 def filtered_tags(tags, plan, lx, tier):
     """PURE. `tags` without the tags of the PICTURE the plan keeps: scenes, and words that are seen. The
     tags of words that are said all stay: a kept word still has to be pinned, so its card can be marked
@@ -389,23 +486,15 @@ def by_hand(plan, lx, tier):
         if g is None or action != default_for(g, lx, tier):
             rows[key] = action
     out = {"groups": rows, "tags": dict(plan.get("tags") or {}), "rule": RULE}
-    if isinstance(plan.get("silly"), bool):
-        out["silly"] = plan["silly"]
+    if _moved(plan):
+        out["set"] = dict(plan["set"])
     return out
 
 
-def silly(plan, tier):
-    """PURE. Does a silly word stand in a muted word's place (True), or a plain one? The switch "Silly words" under
-    the level (user-dictated 2026-12-29): where somebody moved it, plan["silly"]; else the level's own, on at G alone.
-    THE ONE PLACE THAT KNOWS THIS. Which word it is, never how mild a line is worded: that stays the level's."""
-    own = plan.get("silly") if isinstance(plan, dict) else None
-    return own if isinstance(own, bool) else tier == "G"
-
-
 def leveled(plan):
-    """PURE. `plan` once a level is picked for it: the silly words stand where that level has them, moved by hand or
-    not (decided 2026-12-29). The rows and the single entries he switched stay switched."""
-    return {k: v for k, v in plan.items() if k != "silly"} if isinstance(plan, dict) else plan
+    """PURE. `plan` once a level is picked for it: every setting stands where that level has it, moved by hand or not
+    (decided 2026-12-29). The rows and the single entries he switched stay switched."""
+    return {k: v for k, v in plan.items() if k != "set"} if isinstance(plan, dict) else plan
 
 
 def summary(tags, tier, lx):
@@ -415,7 +504,7 @@ def summary(tags, tier, lx):
 
     `seen` is how many of a word row's `count` are in the picture.
     `tags` is every single entry under the row, in film order, as {id, start, end, description,
-    default, and "seen": True on such an entry, "said": True where it is in the sound too, "symbol": True where it
+    default, "set": the setting it stands under (setting_of), and "seen": True on such an entry, "said": True where it is in the sound too, "symbol": True where it
     is a flag or a costume and no word} (VidAngel's seconds: each is the start of a 6-second slot; `description` is what a person
     there wrote of it, "" when nothing; `default` is where this level starts it). The row's own
     `default` is on where any of its entries is. `locked` is always False now and is kept only so an older app
@@ -442,7 +531,7 @@ def summary(tags, tier, lx):
         if t.get("tag_id") is not None:
             row["tags"].append({"id": str(t["tag_id"]), "start": min(a, b), "end": max(a, b),
                                 "description": t.get("description") or "",
-                                "default": starts(t, g, lx, tier)})
+                                "default": starts(t, g, lx, tier), "set": setting_of(t, lx)})
             row["tags"][-1].update({k: True for k in ("seen", "said", "symbol") if t.get(k)})
     out = []
     for key in order:
@@ -475,8 +564,9 @@ def custom(tags, plan, lx, tier):
     """PURE. The CUSTOM filters: how the chosen switches differ from where this film's tier
     starts them, as {"also": [name], "keeps": [name]} in the filter screen's order. `also` is
     filtered although the tier would leave it; `keeps` is left in although the tier would
-    filter it. Counted entry by entry (`starts`): the whole row by its name, fewer as
-    "2 of Kissing".
+    filter it. A setting he moved is said once, by its own name, and only where the film has something under it; what
+    he switched in the list differs from that, counted entry by entry (`stands`): the whole row by its name, fewer
+    as "2 of Kissing". "told", there only where he moved one of the two: which words and which wording.
 
     Decided 2026-12-27, on the first edition to reach Plex: the edition's name says the level and then
     whatever was switched by hand. The tier alone told two editions of
@@ -485,10 +575,22 @@ def custom(tags, plan, lx, tier):
 
     Total: no plan, or one that is not a plan, is "every default" and gives two empty lists."""
     p = by_hand(normalize(plan), lx, tier) or {"groups": {}, "tags": {}}
-    out = {"also": [], "keeps": []}
-    for g in summary(tags, tier, lx):
-        name = _name_in_a_title(g)
-        moved = [a for a, t in ((chosen(p, g, t["id"]) or t["default"], t) for t in g["tags"]) if a != t["default"]]
+    out, rows = {"also": [], "keeps": []}, summary(tags, tier, lx)
+    under = {t["set"] for g in rows for t in g["tags"]} | set(OF_WORDS_HEARD)
+    for key, (_on, name) in SETTINGS.items():
+        now = setting(p, tier, key)
+        if key != "silly" and key in under and now != setting(None, tier, key):
+            out["also" if now else "keeps"].append(name if key == "god" else name[0].lower() + name[1:])
+    told = [] if silly(p, tier) == silly(None, tier) else ["silly words" if silly(p, tier) else "plain words"]
+    told += [] if wording(p, tier) == tier else [_TOLD_AS[wording(p, tier)]]
+    if told:
+        out["told"] = told
+    for g in rows:
+        name, base = _name_in_a_title(g), {}
+        for t in g["tags"]:
+            own = _moved(p).get(t["set"])
+            base[t["id"]] = t["default"] if not isinstance(own, bool) else g["actions"][0 if own else 1]
+        moved = [a for a, was in ((chosen(p, g, t["id"]) or base[t["id"]], base[t["id"]]) for t in g["tags"]) if a != was]
         off = moved.count("keep")
         for n, where in ((len(moved) - off, "also"), (off, "keeps")):
             if n:
@@ -498,7 +600,7 @@ def custom(tags, plan, lx, tier):
 
 def normalize(raw):
     """PURE. A plan as stored: {"groups": {key: action}, "tags": {tag_id: action}}, "rule" where
-    they are only what he switched himself (by_hand), "silly" where the switch of that name was moved (silly), with anything that is not a known action dropped. None when `raw` is not a plan at all — "no
+    they are only what he switched himself (by_hand), "set" where he moved settings (setting), with anything that is not a known action dropped. None when `raw` is not a plan at all — "no
     plan" and "an empty plan" are different: the first is a film nobody has chosen for yet, the
     second means "every default". NOTHING IS LEFT OUT FOR BEING TOO MUCH: only the first 400 switches were kept
     until 2026-12-29, without a word, and Pulp Fiction's list alone has 721 entries."""
@@ -514,8 +616,9 @@ def normalize(raw):
                 out[field][str(k)[:120]] = v
     if isinstance(raw.get("rule"), int) and raw["rule"] > 0:
         out["rule"] = raw["rule"]
-    if isinstance(raw.get("silly"), bool):
-        out["silly"] = raw["silly"]
+    own = {k: v for k, v in _moved(raw).items() if (v in _THREE if k == WORDING else k in SETTINGS and isinstance(v, bool))}
+    if own:
+        out["set"] = own
     return out
 
 
@@ -533,27 +636,40 @@ def chosen(plan, group, tag_id=None):
 
 
 def action_for(plan, tag, lx, tier):
-    """PURE. What the plan does with ONE VidAngel tag: what he set for it himself, else where this
-    film's level starts it. None for a tag with no filter."""
+    """PURE. What the plan does with ONE VidAngel tag: what he set for it himself, else what its setting says, else
+    where this film's level starts it. None for a tag with no filter."""
     g = group_of(tag)
     if g is None:
         return None
-    return chosen(by_hand(plan, lx, tier) or {}, g, tag.get("tag_id")) or starts(tag, g, lx, tier)
+    plan = by_hand(plan, lx, tier) or {}
+    return chosen(plan, g, tag.get("tag_id")) or stands(plan, tag, g, lx, tier)
 
 
-def _by_its_word(m, groups, lx, tier):
-    """PURE. What becomes of the listed words in a card's own text, the strongest of them: his choice for
-    the word's row, else the word's own level. None when no word of it is listed."""
+def _of_a_word(plan, base, category, lx, tier, under=()):
+    """PURE. "mute" or "keep" for one listed word: his choice for its row, else its setting, else the level. `under`:
+    the settings of the entries it stands on. The word VidAngel files as childish goes with that entry, though a word
+    list knows no such heading."""
+    groups = plan.get("groups") or {}
+    for key, _title, kinds in FAMILIES.values():
+        if base in kinds and groups.get(key) in WORD_ACTIONS:
+            return groups[key]
+    if _moved(plan):
+        key = _named("word", "Blasphemy" if category == "deity" else "", tuple(l for l in _THREE if vidalign._would_mute((base,), lx, l)))
+        if key:
+            its = [k for k in under if k and SETTINGS[k][0] == SETTINGS[key][0]] or [key]
+            return "mute" if any(setting(plan, tier, k) for k in its) else "keep"
+    return "mute" if vidalign._would_mute((base,), lx, tier) else "keep"
+
+
+def _by_its_word(m, plan, lx, tier, under=()):
+    """PURE. What becomes of the listed words in a card's own text, the strongest of them (_of_a_word). None when no
+    word of it is listed."""
     best = None
     for w in str(m.get("text") or "").replace("/", " ").split():
         hit = lx.match(w) if lx is not None else None
         if not hit:
             continue
-        a = "mute" if vidalign._would_mute((hit[2],), lx, tier) else "keep"
-        for key, _title, kinds in FAMILIES.values():
-            if hit[2] in kinds and groups.get(key) in WORD_ACTIONS:
-                a = groups[key]
-                break
+        a = _of_a_word(plan, hit[2], hit[0], lx, tier, under)
         if best is None or _STRENGTH[a] > _STRENGTH[best]:
             best = a
     return best
@@ -562,19 +678,24 @@ def _by_its_word(m, groups, lx, tier):
 def _heard_only_action(m, plan, lx, tier):
     """A word the scan heard that VidAngel has no tag for. It follows the choice made for ITS
     word ("shit: keep" keeps every one of them, tagged or not); a word with no choice follows
-    the film's tier, exactly as a tagged one does (the scan cards every listed word now, so
+    its setting, and where nobody moved that the film's tier, exactly as a tagged one does (the scan cards every listed word now, so
     "it is a card" no longer means "the tier mutes it")."""
-    best = _by_its_word(m, (by_hand(plan, lx, tier) or {}).get("groups") or {}, lx, tier)
+    plan = by_hand(plan, lx, tier) or {}
+    best = _by_its_word(m, plan, lx, tier)
     if best is not None:
         return best
     # Nothing in the card's text is a listed word (a slot-wide card, an older map): the card's
     # own category and severity against the tier, and muted when even that cannot be read.
-    floor = (lexicon.TIERS.get(tier) or lexicon.TIERS["PG"]).get(m.get("label"))
     try:
         sev = int(m.get("severity") or 0)
     except (TypeError, ValueError):
         sev = 0
-    return "keep" if (floor is not None and sev and sev < floor) else "mute"
+
+    def gone(at):
+        floor = (lexicon.TIERS.get(at) or lexicon.TIERS["PG"]).get(m.get("label"))
+        return not (floor is not None and sev and sev < floor)
+    own = _moved(plan).get(_named("word", "Blasphemy" if m.get("label") == "deity" else "", tuple(l for l in _THREE if gone(l))))
+    return "mute" if (own if isinstance(own, bool) else gone(tier)) else "keep"
 
 
 def decide(moments, tags, plan, lx, tier):
@@ -604,16 +725,17 @@ def decide(moments, tags, plan, lx, tier):
         if not isinstance(m, dict):
             continue
         va = m.get("vidangel") if isinstance(m.get("vidangel"), dict) else {}
-        acts, his = [], False
+        acts, his, under = [], False, []
         for tid in va.get("tags") or []:
             t = by_id.get(str(tid))
             a = action_for(plan, t, lx, tier) if t else None
             if a is not None:
                 acts.append(a)
                 his = his or chosen(plan, group_of(t), tid) is not None
+                under += [setting_of(t, lx)] if _moved(plan) else []
         language = m.get("category") == "language"
         if language and acts and not his:
-            acts.append(_by_its_word(m, plan.get("groups") or {}, lx, tier) or "keep")
+            acts.append(_by_its_word(m, plan, lx, tier, under) or "keep")
         action = None
         if acts:
             action = max(acts, key=lambda a: _STRENGTH[a])

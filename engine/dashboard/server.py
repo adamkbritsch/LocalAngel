@@ -369,7 +369,7 @@ def _retier_map(fingerprint, tier, plan=None):
         # What the scan was made at, for save_plan: a finished scan at another level is not one
         # a render can carry on from.
         sm["scanned_tier"] = sm.get("scanned_tier") or sm.get("tier")
-    sm["tier"], sm["silly"] = tier, plan_mod.silly(plan, tier)
+    sm["tier"], sm["silly"], sm["wording"] = tier, plan_mod.silly(plan, tier), plan_mod.wording(plan, tier)
     changed = 0
     for m in sm.get("moments") or []:
         if (m.get("decision") or "pending") != "pending":

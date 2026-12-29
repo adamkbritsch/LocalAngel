@@ -619,17 +619,18 @@ def edition_title(tier, custom=None, of=None, detail="full"):
 
     `custom` is plan.custom's {"also": [...], "keeps": [...]}: what is filtered although the
     tier would leave it, and what is left in although the tier would filter it. "also" reads on
-    from "Filtered". `of` is the edition the source file already named. `detail` is "full",
+    from "Filtered". "told" is there where he moved how it is told ("silly words", "gentle wording"). `of` is the edition the source file already named. `detail` is "full",
     "count" (the custom filters as a number) or "tier" (none of them)."""
-    also, keeps = _listed(custom, "also"), _listed(custom, "keeps")
+    also, keeps, told = _listed(custom, "also"), _listed(custom, "keeps"), _listed(custom, "told")
     parts = ["Filtered %s" % (_in_a_name(tier) or "PG")]
     if detail == "full":
         if also:
             parts.append("also " + ", ".join(also))
         if keeps:
             parts.append("keeps " + ", ".join(keeps))
-    elif detail == "count" and (also or keeps):
-        n = len(also) + len(keeps)
+        parts += told
+    elif detail == "count" and (also or keeps or told):
+        n = len(also) + len(keeps) + len(told)
         parts.append("%d custom filter%s" % (n, "" if n == 1 else "s"))
     title = ", ".join(parts)
     of = _in_a_name(of)

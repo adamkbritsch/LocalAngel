@@ -120,6 +120,19 @@ pg, and pg-13 levels"). The level is only where the switches START; the page sho
   every row, so an old plan's row that stands where the old rule put it was never touched and follows the
   new one; everything else in it he moved, and it is kept (`plan.by_hand`; every function converts by itself).
   A level moves only what he did not switch.
+- **What a level changes is a list of settings, and each can be moved alone** (user-dictated 2026-12-29;
+  `plan.SETTINGS`): ten filters (strong, mild and childish swear words, God's name, kissing, revealing clothes,
+  milder violence, violence only heard, crude talk, talk about hard subjects), "Silly words", and the wording,
+  which is a level of its own (`plan.wording`: how plainly a line says what happened; it opens no filter).
+  - A plan keeps the moved ones in `set`, and `plan.setting` is the one place that knows. Strongest first: the single
+    entry, its row, the setting, the level. A picked level takes them all back (`plan.leveled`).
+  - `plan.setting_of` tells an entry's setting from its heading and the levels it is on at, so an entry all three
+    levels treat alike has none. **A heading that gets a new step in `levels.py` needs a line in `_SETTING_OF`**:
+    without one its entries follow the level alone and `plan.unnamed` names them.
+  - One level with every setting moved to where another has it decides everything as that one does. MEASURED
+    on all 4,220 lists (745,414 entries, all six pairs, nothing unnamed); `test_plan.SettingsTests` keeps it.
+  - "Is this word muted?" is asked of `plan.decide`, never of `lexicon.TIERS`: heard words follow the settings too.
+  - The map carries what a render needs: `tier`, `silly`, `wording`.
 - MEASURED on 357 films' lists: PG leaves in 1,009 word entries more (nearly all of them a plain damn) and
   takes 64; PG-13 leaves in 4,975 (God, damn, bastard) and takes 64; 756 scenes go black at PG-13 that it used to leave in, and 30 at PG.
   Read both films' rows after a change to either table or to `levels.py`.
@@ -605,7 +618,8 @@ end when it had none.
   two items, and an 86-character title with commas and brackets came back whole.
 - The custom filters are `plan.custom`: every entry that is not where the film's tier starts
   it. "also X" is filtered though the tier would leave it; "keeps X" is left in though the
-  tier would filter it; a single entry switched against its row is "2 of X". Pass 1 puts them
+  tier would filter it; a single entry switched against its row is "2 of X". A moved setting is said once, by
+  its own name ("Filtered PG, also kissing, silly words, gentle wording"). Pass 1 puts them
   on the map (`plan_custom`); the render has no VidAngel list to work them out from.
 - The name is built from the file's name on the NAS TODAY (`nas_name`, set by the runner as the
   render starts), not the name it was queued under: Magnet renames library files.

@@ -619,36 +619,135 @@ class CardingTests(unittest.TestCase):
         self.assertIn(11, [t["tag_id"] for t in plan.filtered_tags(TAGS, p, LX, "G")])
 
 
+LEVELS = ("G", "PG", "PG-13")
 
-class SillyWordsTests(unittest.TestCase):
-    """The switch under the level (2026-12-29): which word stands in a muted word's place, a silly one or a plain one."""
 
-    def test_nobody_touched_it_and_the_level_says(self):
-        for nothing in (None, {}, {"groups": {}, "tags": {}}, "not a plan", {"silly": None}, {"silly": "yes"}, {"silly": 1}):
-            self.assertEqual([plan.silly(nothing, t) for t in ("G", "PG", "PG-13")], [True, False, False], nothing)
-        self.assertEqual([plan.silly(None, t) for t in (None, "", "R")], [False] * 3)
+def _as(level):
+    """A plan in which every setting was moved by hand to where `level` has it."""
+    return {"groups": {}, "tags": {}, "rule": plan.RULE,
+            "set": dict({k: level in on for k, (on, _name) in plan.SETTINGS.items()}, wording=level)}
 
-    def test_what_somebody_switched_counts_at_every_level(self):
+
+def _heard(tag_id, root, said):
+    return dict(_said(_tag(tag_id, "violence", 13, root), said), type="audio")
+
+
+# One entry or more under every setting, and some that no level treats differently. Our own sentences.
+MARKED = [_said(_tag(n, *row[:3]), row[3]) for n, row in enumerate((
+    ("language", 60, "Profanity", "d*mn"), ("language", 81, "Blasphemy", "G*d"), ("language", 60, "Profanity", "g*dd*mn"),
+    ("language", 62, "Profanity", "th* h*ll"), ("language", 999, "Childish Language", "d*rk"), ("language", 999, "Childish Language", ""),
+    ("language", 999, "Profanity", "b*st*rd"), ("language", 999, "Sexual Reference", ""), ("language", 61, "Profanity", ""),
+    ("nudity", 13, "Kissing", ""), ("nudity", 13, "Kissing", "Two naked people kiss."), ("nudity", 46, "Nudity & Immodesty", "A woman wears a low-cut dress."),
+    ("nudity", 42, "Nudity & Immodesty", "A nude woman walks through a garden."), ("violence", 14, "Non-graphic Violence", "A man punches a guard."),
+    ("violence", 15, "Graphic Violence", ""), ("nudity", 46, "Sex", "")), 100)] + [
+    _heard(200, vidangel.HEARD_VIOLENCE, "One man says he will kill another."), _heard(201, vidangel.HEARD_VIOLENCE, "A gun goes off somewhere."),
+    _heard(202, vidangel.HEARD_TALK, "Somebody mentions condoms."), _heard(203, vidangel.HEARD_TALK, "Two people speak of a suicide.")]
+
+
+class SettingsTests(unittest.TestCase):
+    """Everything a level changes is a setting under it (user-dictated 2026-12-29)."""
+
+    def done(self, p, level):
+        """What is decided for every entry above, for every listed word nobody marked, and for one that stands on an entry."""
+        cards = [_card(text=w) for w in sorted(LX.index)] + [_card(text="", label=c, severity=n) for c in lexicon.TIERS["G"] for n in range(6)] \
+            + [_card(tags=[t["tag_id"]], text=w) for t in MARKED if t["mapped_to"] == "language" for w in ("", "damn", "god", "ass", "goddamn", "shit", "bastard")]
+        plan.decide(cards, MARKED, p, LX, level)
+        return [plan.action_for(p, t, LX, level) for t in MARKED], [c["decision"] for c in cards]
+
+    def test_a_level_is_nothing_but_its_settings(self):
+        """One level with every setting moved to where another has it decides everything as that one does."""
+        own = {l: self.done(None, l) for l in LEVELS}
+        self.assertEqual(len({str(v) for v in own.values()}), 3)
+        for a in LEVELS:
+            for b in LEVELS:
+                self.assertEqual(self.done(_as(b), a), own[b], "%s set as %s" % (a, b))
+
+    def test_every_entry_the_levels_treat_differently_has_a_setting(self):
+        """plan.unnamed over what each heading can be graded as is asked of VidAngel's own lists, which are not here."""
+        keys = [plan.setting_of(t, LX) for t in MARKED]
+        self.assertEqual(set(keys) - {None}, set(plan.SETTINGS) - {"silly"})
+        for t, key in zip(MARKED, keys):
+            at = {plan.action_for(None, t, LX, l) for l in LEVELS}
+            self.assertEqual(key is None, len(at) == 1, t)
+            self.assertIsNone(plan.unnamed(t, LX))
+        with mock.patch.object(plan, "_graded", return_value="PG"):
+            self.assertEqual(plan.unnamed(_tag(1, "violence", 20, "Drugs & Alcohol"), LX), ("Drugs & Alcohol", ("G",)))
+        self.assertIsNone(plan.setting_of({"mapped_to": "unmapped", "root": "Credits & Extras"}))
+
+    def test_a_setting_moves_its_own_entries_and_no_others(self):
+        for level in LEVELS:
+            before = [plan.action_for(None, t, LX, level) for t in MARKED]
+            for key in plan.SETTINGS:
+                for own in (True, False):
+                    after = [plan.action_for({"set": {key: own}, "rule": 2}, t, LX, level) for t in MARKED]
+                    for t, was, now in zip(MARKED, before, after):
+                        self.assertEqual(now != "keep", own if plan.setting_of(t, LX) == key else was != "keep", (level, key, own, t))
+
+    def test_what_he_switched_in_the_list_is_stronger_than_a_setting(self):
+        kiss, word = MARKED[9], MARKED[0]
+        off, on = {"kissing": False, "mild": False}, {"kissing": True, "mild": True}
+        for p, want in (({"set": on}, ("filter", "mute")), ({"set": off}, ("keep", "keep")),
+                        ({"set": on, "groups": {"scene:Kissing": "keep", "word:damn": "keep"}}, ("keep", "keep")),
+                        ({"set": off, "groups": {"scene:Kissing": "filter", "word:damn": "mute"}}, ("filter", "mute")),
+                        ({"set": on, "groups": {"scene:Kissing": "filter"}, "tags": {"109": "keep", "100": "keep"}}, ("keep", "keep"))):
+            for level in LEVELS:
+                self.assertEqual(tuple(plan.action_for(dict(p, rule=2), t, LX, level) for t in (kiss, word)), want, (p, level))
+
+    def test_a_word_nobody_marked_goes_by_its_setting_and_its_row_is_stronger(self):
+        def does(p, level):
+            cards = [_card(text=w) for w in ("damn", "god", "goddamn", "shit")]
+            plan.decide(cards, [], p, LX, level)
+            return "".join(c["decision"][0] for c in cards).replace("d", "k")
+        self.assertEqual([does(None, l) for l in LEVELS], ["mmmm", "kmmm", "kkmk"])
+        self.assertEqual(does({"set": {"mild": True}, "rule": 2}, "PG"), "mmmm")
+        self.assertEqual(does({"set": {"god": False}, "rule": 2}, "PG"), "kkmm")
+        self.assertEqual(does({"set": {"god": False, "strong": False, "mild": False}, "rule": 2}, "G"), "kkmk", "what goes at every level is in none of them")
+        self.assertEqual(does({"groups": {"word:shit": "keep"}, "set": {"mild": True}, "rule": 2}, "PG"), "mmmk")
+
+    def test_a_childish_word_goes_with_the_entry_it_stands_on(self):
+        """A word list has no such heading: heard under one of its entries the word is that one's."""
+        for own, level, want in (({"childish": False}, "G", "doesnt_count"), ({"childish": True}, "PG", "mute"),
+                                 ({"mild": True}, "PG", "doesnt_count"), ({"mild": False}, "G", "mute")):
+            m = _card(tags=[104], text="ass")
+            plan.decide([m], MARKED, {"set": own, "rule": 2}, LX, level)
+            self.assertEqual(m["decision"], want, (own, level))
+
+    def test_silly_words_and_the_wording_stand_where_the_level_has_them(self):
+        for nothing in (None, {}, "not a plan", {"set": None}, {"set": {}}, {"set": {"silly": "yes", "wording": "R"}}):
+            self.assertEqual([(plan.silly(nothing, l), plan.wording(nothing, l)) for l in LEVELS], [(True, "G"), (False, "PG"), (False, "PG-13")], nothing)
         for own in (True, False):
-            self.assertEqual([plan.silly({"silly": own}, t) for t in ("G", "PG", "PG-13")], [own] * 3)
+            self.assertEqual([plan.silly({"set": {"silly": own}}, l) for l in LEVELS], [own] * 3)
+        self.assertEqual([plan.wording({"set": {"wording": "PG"}}, l) for l in LEVELS], ["PG"] * 3)
 
-    def test_a_stored_plan_keeps_it_and_nothing_else_in_its_place(self):
-        self.assertIs(plan.normalize({"silly": False})["silly"], False)
-        self.assertIs(plan.normalize({"silly": True, "rule": 2})["silly"], True)
-        for no in (None, 1, 0, "on", []):
-            self.assertNotIn("silly", plan.normalize({"silly": no}))
-        self.assertNotIn("silly", plan.normalize({}))
+    def test_a_stored_plan_keeps_settings_and_nothing_else_in_their_place(self):
+        kept = {"kissing": True, "silly": False, "wording": "PG-13"}
+        self.assertEqual(plan.normalize({"set": dict(kept, kisses=True, god="on", mild=1, talk=None)})["set"], kept)
+        for no in (None, 1, [], {}, {"wording": True}, {"wording": "R"}, {"silly": "G"}):
+            self.assertNotIn("set", plan.normalize({"set": no}))
+        for raw in ({"groups": {}, "tags": {}, "set": kept}, {"groups": {}, "tags": {}, "set": kept, "rule": 2}):
+            self.assertEqual(plan.by_hand(raw, LX, "PG")["set"], kept, "an older plan too")
 
-    def test_a_picked_level_takes_it_back_and_nothing_else(self):
+    def test_a_picked_level_takes_the_settings_back_and_nothing_else(self):
         kept = {"groups": {"word:hell": "keep"}, "tags": {"3": "mute"}, "rule": 2}
-        for own in (True, False):
-            self.assertEqual(plan.leveled(dict(kept, silly=own)), kept)
+        self.assertEqual(plan.leveled(dict(kept, set={"mild": True, "silly": True, "wording": "G"})), kept)
         self.assertEqual((plan.leveled(kept), plan.leveled(None)), (kept, None))
 
-    def test_it_survives_the_reading_of_an_older_plan(self):
-        for raw in ({"groups": {}, "tags": {}, "silly": True}, {"groups": {}, "tags": {}, "silly": True, "rule": 2}):
-            self.assertIs(plan.by_hand(raw, LX, "PG")["silly"], True)
-        self.assertNotIn("silly", plan.by_hand({"groups": {}, "tags": {}}, LX, "PG"))
+    def test_the_page_is_told_which_setting_an_entry_stands_under(self):
+        rows = {t["id"]: (t["set"], t["default"]) for g in plan.summary(MARKED, "PG", LX) for t in g["tags"]}
+        self.assertEqual((rows["109"], rows["110"]), (("kissing", "keep"), (None, "filter")))
+
+    def test_the_name_says_each_moved_setting_once(self):
+        def name(own, level="PG", **more):
+            return plan.custom(MARKED, dict({"set": own, "rule": 2}, **more), LX, level)
+        self.assertEqual(name({"kissing": True, "silly": True, "wording": "G"}),
+                         {"also": ["kissing"], "keeps": [], "told": ["silly words", "gentle wording"]})
+        self.assertEqual(name({"mild": False, "god": False, "silly": False}, "G"),
+                         {"also": [], "keeps": ["mild swear words", "God's name"], "told": ["plain words"]})
+        self.assertEqual(name({"kissing": False, "strong": True, "silly": False, "wording": "PG"}), {"also": [], "keeps": []}, "where the level has it")
+        self.assertEqual(name({"kissing": True}, tags={"109": "keep"}), {"also": ["kissing"], "keeps": ["1 of Kissing"]})
+        self.assertEqual(name({"kissing": True}, groups={"scene:Kissing": "filter"}), {"also": ["kissing"], "keeps": []})
+        self.assertEqual(plan.custom([], {"set": {"kissing": True, "mild": True}, "rule": 2}, LX, "PG"), {"also": ["mild swear words"], "keeps": []},
+                         "a film without a kiss has nothing under it; a swear word can be heard in any")
 
 
 class NormalizeTests(unittest.TestCase):

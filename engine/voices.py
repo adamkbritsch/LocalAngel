@@ -724,7 +724,7 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
     def digest(*question):
         return hashlib.sha256(json.dumps(question, sort_keys=True).encode("utf-8")).hexdigest()[:24]
     lx = lexicon.load(LEXICON)[0]
-    moved = {"silly": plan_mod.silly({"silly": silly}, level), "wording": wording or level,
+    moved = {"silly": plan_mod.silly({"set": {"silly": silly}}, level), "wording": wording or level,
              "words": sorted(w for w in lx.index if _mutes(w, lx, level, plan) != _mutes(w, lx, level))}
     own = {"silly": plan_mod.silly(None, level), "wording": level, "words": []}
     base = digest(ident, listener(), asked, SETTLED, *([sorted(left_out)] if left_out else []) + (

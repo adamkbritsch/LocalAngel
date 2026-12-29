@@ -337,7 +337,7 @@ def main(argv=None):
     sm["moments"] = new
     if a.tier:
         import plan
-        sm["tier"], sm["silly"] = a.tier, plan.silly(sm.get("plan"), a.tier)
+        sm["tier"], sm["silly"], sm["wording"] = a.tier, plan.silly(sm.get("plan"), a.tier), plan.wording(sm.get("plan"), a.tier)
     segmap.save(sm, a.map)
     print("\nwrote %s" % a.map)
     return 0
