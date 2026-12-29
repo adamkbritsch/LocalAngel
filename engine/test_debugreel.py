@@ -406,6 +406,14 @@ class CommandTests(unittest.TestCase):
     CARD = {"path": "/c.yuv", "frames": 84}
     SOUND = {"layout": "5.1", "rate": 48000}
 
+    def test_the_backend_s_graphics_card_can_encode_it(self):
+        """Three reels of forty minutes each: the processor there needs about as long as they last."""
+        self.assertIn("hevc_nvenc", self.carded(encoder="hevc_nvenc"))
+        args = " ".join(debugreel.video_args("hevc_nvenc", True))
+        for want in ("-c:v hevc_nvenc", "-profile:v main10", "-pix_fmt p010le", "-color_trc smpte2084"):
+            self.assertIn(want, args)
+        self.assertNotIn("smpte2084", " ".join(debugreel.video_args("hevc_nvenc", False)))
+
     def carded(self, encoder="libx265", **kw):
         args = dict(ffmpeg="ffmpeg", size=(1920, 800), card=self.CARD, sound=self.SOUND,
                     sound_out="/o.wav")

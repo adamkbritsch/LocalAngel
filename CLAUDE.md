@@ -1670,7 +1670,8 @@ several films in one, or only some scenes of one (`only`, `words`): the same rat
 picture, another shape fitted and never stretched. Given the render's `fill.json` and `voices.json`
 (link the first before the upload, it leaves with the edition) a label says what the sound of a place IS
 now: a made voice and its word, the background, milder, silent and why. `<reel>.times.txt` lists
-every moment by the reel's own clock.
+every moment by the reel's own clock. On the Ally `--encoder hevc_nvenc` makes it on the graphics card (the card's
+turn first, like everything there); an edition is never made that way.
 **Every clip opens with a card on the picture** saying it is a reel, how much unchanged film
 was left out and what the clip shows (user, 2026-12-27, of the first reel: "it looks like it is
 skipping things"; the edition had every frame, the reel jumped unannounced). Chapter and label

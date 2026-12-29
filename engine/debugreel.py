@@ -72,6 +72,8 @@ import versions
 FFMPEG = versions.FFMPEG
 FFPROBE = versions.FFPROBE
 MKVMERGE = versions.MKVMERGE
+# `hevc_nvenc` is the Ally's graphics card, for the reel alone: an edition is always made with x265.
+ENCODERS = ("hevc_videotoolbox", "libx265", "hevc_nvenc")
 
 SCENE_DECISIONS = ("blackout", "blackout+mute")
 SCENE_BEFORE_S = 30.0  # what leads up to a black screen, and how the film goes on after it
@@ -477,6 +479,9 @@ def video_args(encoder, pq):
     if encoder == "hevc_videotoolbox":
         return ["-c:v", encoder, "-profile:v", "main10", "-pix_fmt", "p010le", "-b:v",
                 "12M"] + colour
+    if encoder == "hevc_nvenc":
+        return ["-c:v", encoder, "-preset", "p5", "-tune", "hq", "-profile:v", "main10", "-pix_fmt", "p010le",
+                "-rc", "vbr", "-cq", "20", "-b:v", "0", "-g", "48"] + colour
     x265 = "repeat-headers=1" + (":colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:hdr10=1"
                                  if pq else "")
     return ["-c:v", "libx265", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p10le",
@@ -890,7 +895,7 @@ def main(argv=None):
         ap.add_argument("--" + name)
     ap.add_argument("--out", required=True)
     ap.add_argument("--work")
-    ap.add_argument("--encoder", choices=("hevc_videotoolbox", "libx265"))
+    ap.add_argument("--encoder", choices=ENCODERS)
     a = ap.parse_args(argv)
     if not a.films and not (a.map and a.edition):
         ap.error("--films, or --map and --edition")
