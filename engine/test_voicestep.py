@@ -82,6 +82,12 @@ class StepTests(unittest.TestCase):
             pass2.voices_for(sm, self.HEARD, {}, self.TRACKS, self.RATE, "/f.mkv", 0, [{}], "/scan", "/out")
         self.assertEqual(ensure.call_args[1]["sentences"], [])
 
+    def test_a_long_mutes_lines_are_told_from_the_captions_beside_them(self):
+        cues = [{"track": "s1", "start_cs": 2300, "end_cs": 2700, "text": "Give me the damn thing, will you?"}]
+        with mock.patch.object(pass2.longmute, "lines", return_value=[]) as lines:
+            pass2.said_in_mutes(self.SM, self.TRACKS, self.RATE, cues, [])
+        self.assertIs(lines.call_args[0][5], cues)
+
     def test_with_the_fill_switched_off_a_mute_is_plain_silence(self):
         """What Settings says of it. The lines of a silent black screen are said all the same."""
         self.assertIs(pass2.mutes_are_said(False, "fill/r3"), True)

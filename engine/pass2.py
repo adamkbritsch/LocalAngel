@@ -2059,7 +2059,7 @@ def said_in_mutes(sm, track_list, rate, cues, transcript):
         rows, _info = muteword.cover(sm.get("moments"), cues, transcript, rate, lx, sm.get("tier") or "PG", quiet)
         never = mute_spans(word_mutes(sm), rate)
         return (cleanword.sentences(rows, cues, transcript, rate, never),
-                longmute.lines(rows, sm.get("moments"), transcript, rate, never),
+                longmute.lines(rows, sm.get("moments"), transcript, rate, never, cues),
                 longmute.listen(rows, sm.get("moments"), cues, transcript, rate, never, lx))
     except Exception as e:  # noqa: BLE001 - a word must never be what fails a render
         print("[pass2] no clean words for the mutes: %s" % e, flush=True)

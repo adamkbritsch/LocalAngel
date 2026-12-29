@@ -31,10 +31,10 @@ def spread(text, a, b):
 
 
 class Case(unittest.TestCase):
-    def made(self, rows, words=(), moments=(), never=None):
+    def made(self, rows, words=(), moments=(), never=None, cues=None):
         if never is None:
             never = [[r["start_frame"] / 24.0, r["end_frame"] / 24.0] for r in rows]
-        return longmute.lines(rows, moments, list(words), RATE, never)
+        return longmute.lines(rows, moments, list(words), RATE, never, cues)
 
 
 class LongMuteTests(Case):
@@ -90,8 +90,8 @@ class LongMuteTests(Case):
 class EdgeTests(Case):
     """What the film itself still says of a line is not said twice."""
 
-    def text(self, row, words):
-        return [u["text"] for u in self.made([row], words)]
+    def text(self, row, words, cues=None):
+        return [u["text"] for u in self.made([row], words, cues=cues)]
 
     def test_the_words_before_the_mute_stay_the_films(self):
         row = mute(12, 20, line(10, 13, "I specifically reminded you\nnot to forget the flipping watch!"))
@@ -127,6 +127,37 @@ class EdgeTests(Case):
         # Only the line's own word, and only right there.
         self.assertEqual(self.text(front, [word("Fine", 9.4, 9.9)]), ["I miss you, Sunshine."])
         self.assertEqual(self.text(front, [word("I", 8.4, 8.9)]), ["I miss you, Sunshine."])
+
+    def test_the_whole_run_tells_where_the_film_begins_again_and_not_one_word(self):
+        """By one word, an "a" that stands twice in the line, most of the line was left to the film, which
+        is muted there. The next caption's first words are heard in this one's time."""
+        row = mute(5, 12, line(10, 13, "She was keeping a hundred clocks in a warehouse"))
+        heard = [word("a", 12, 12.1), word("ware", 12.1, 12.3), word("house.", 12.3, 12.6), word("She", 12.6, 12.8),
+                 word("was", 12.8, 13)]
+        u, = self.made([row], heard)
+        self.assertEqual((u["text"], u["late"]), ("She was keeping a hundred clocks in", True))
+        self.assertEqual(self.text(row, heard[:3]), ["She was keeping a hundred clocks in"])
+
+    def test_a_sentence_the_film_began_before_its_caption_is_not_begun_again(self):
+        row = mute(12, 20, line(11.9, 13.5, "Can I bring you a cup of tea?"))
+        self.assertEqual(self.text(row, [word("I", 10.95, 11.1), word("bring", 11.1, 11.95)]), ["you a cup of tea?"])
+
+    def test_what_is_another_captions_is_no_beginning_of_this_one(self):
+        """Said twice is better than never."""
+        row = mute(12, 20, line(11.9, 13.5, "Hold on, sailor, I am coming."))
+        self.assertEqual(self.text(row, spread("Hold on", 11, 11.6), [
+            {"track": "s1", "start_cs": 1000, "end_cs": 1150, "text": "Hold on."},
+            {"track": "s1", "start_cs": 1190, "end_cs": 1350, "text": "Hold on, sailor, I am coming."}]),
+            ["Hold on, sailor, I am coming."])
+        # And heard in this one's time already, it is no word this line should have had.
+        row = mute(5, 10, line(8, 10.5, "I guess it's over."))
+        after = {"track": "s1", "start_cs": 1050, "end_cs": 1200, "text": "Fine, let us go."}
+        self.assertEqual(self.text(row, [word("Fine,", 10.2, 10.45)], [after]), ["I guess it's over."])
+        self.assertEqual(self.text(row, [word("Fine,", 10.2, 10.45)]), [])
+
+    def test_a_word_said_twice_running_is_counted_twice(self):
+        row = mute(12, 20, line(10, 14, "No, no, not the blue one, please."))
+        self.assertEqual(self.text(row, spread("No, no,", 10.5, 11.9)), ["not the blue one, please."])
 
     def test_a_line_the_film_says_to_the_end_is_not_said(self):
         row = mute(12.9, 20, line(10, 13, "One in my left eyebrow."))
@@ -188,6 +219,46 @@ class ListenTests(unittest.TestCase):
         row = mute(10, 20, line(11, 13, "They kissed."))
         self.assertEqual(self.spans([row], [self.cue(11, 13, "They slept together.")]), [])
         self.assertEqual(self.spans([row], []), [])
+
+    DAMN = [cue.__func__(14, 18, "It's a damn shame to go home.")]
+    HOME = mute(10, 20, line(14, 18, "It's a darn shame to go home."))
+
+    @staticmethod
+    def on(text, a, b, **by):
+        return {"category": "language", "decision": "mute", "start_frame": int(a * 24), "end_frame": int(b * 24),
+                "text": text, "vidangel": by}
+
+    def test_the_rest_of_a_line_whose_listed_word_has_its_place(self):
+        """Its place is a mute put on it, or its edges in the sound (wordplace.py), and the rest of the line
+        is nobody's swear word."""
+        self.assertEqual(self.spans([self.HOME], self.DAMN), [])
+        self.assertEqual(self.spans([self.HOME], self.DAMN, moments=[self.on("damn", 15, 15.5)]), [[14, 14.75], [15.75, 18]])
+        here = word("damn", 15, 15.25)
+        self.assertEqual(self.spans([self.HOME], self.DAMN, [dict(here, placed=True)]), [[14, 14.75], [15.5, 18]])
+        self.assertEqual(self.spans([self.HOME], self.DAMN, [here]), [])                      # whisper's own time will not do
+        self.assertEqual(self.spans([self.HOME], self.DAMN, [here], [self.on("damn", 14.5, 15.5)]), [[14, 14.25], [15.75, 18]])
+        self.assertEqual(self.spans([self.HOME], self.DAMN, moments=[self.on("damn", 15, 15.5, slot=True)]), [])
+
+    def test_every_listed_word_needs_its_own_place(self):
+        cues = [self.cue(14, 18, "It's a damn shame, damn it all.")]
+        row = mute(10, 20, line(14, 18, "It's a darn shame, darn it all."))
+        first, second = self.on("damn", 15, 15.5), self.on("damn", 16.5, 17)
+        self.assertEqual(self.spans([row], cues, moments=[first]), [])
+        self.assertEqual(self.spans([row], cues, moments=[first, second]), [[14, 14.75], [15.75, 16.25], [17.25, 18]])
+        # One said once and known twice, by its mute and by its sound, is one.
+        self.assertEqual(self.spans([row], cues, [dict(word("damn", 15.1, 15.3), placed=True)], [first]), [])
+        self.assertEqual(self.spans([self.HOME], self.DAMN, moments=[self.on("shit", 15, 15.5)]), [])  # another word
+
+    def test_a_listed_word_only_another_track_has_needs_its_place_too(self):
+        cues = self.DAMN + [self.cue(14, 18, "It's a damn shame to go home, bitch.", "s2")]
+        self.assertEqual(self.spans([self.HOME], cues, moments=[self.on("damn", 15, 15.5)]), [])
+        self.assertEqual(self.spans([self.HOME], cues, moments=[self.on("damn", 15, 15.5), self.on("bitch", 17, 17.5)]),
+                         [[14, 14.75], [15.75, 16.75], [17.75, 18]])
+
+    def test_a_line_worded_anew_for_more_than_its_listed_words_is_left_alone(self):
+        row = mute(10, 20, line(14, 18, "They darn well kissed at home."))
+        cues = [self.cue(14, 18, "They damn well slept together at home.")]
+        self.assertEqual(self.spans([row], cues, moments=[self.on("damn", 15, 15.5)]), [])
 
     def test_only_inside_the_mute_and_only_a_long_one(self):
         """What is outside is heard anyway, and a mute of one word has its word there."""

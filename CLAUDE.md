@@ -1257,17 +1257,20 @@ swear word was: no mute is to be left empty, whether the picture shows or not.
   in its speaker's voice in its own time, like the lines behind a silent black screen. Until then nobody
   used `muteword.cover`'s `lines`, and a man talked into a phone for 71 seconds without a sound.
   - What the film still says of a line is not said twice: only the words inside the mute are, by what the
-    first pass heard outside it. A line the film goes on with ends exactly there (`"late"`).
+    first pass heard outside it, the whole run held against the line letter by letter (by one word, an "a" that
+    stands twice, half a line was lost), up to a second beside its caption, less what another caption has. In
+    doubt a word is rather said twice than lost. A line the film goes on with ends exactly there (`"late"`).
   - **Where the talk itself is what VidAngel takes away nothing is said**: a remark, or a mark that names no
     word (Drive's one long mute is such a one, and its line would have come back in a clean voice). Only
     a row that says `"cleared"`, whose lines were made for that, is said there.
   - **Who says a line wholly inside a mute is told by the voiceprint alone** (decided 2026-12-29;
-    `longmute.listen`, the worker's `whose16`). It may listen there to a line in which no subtitle, no mute put
-    on a word and no word of the first pass has a listed one, 0.25 s away from any that has. That sound is a file
+    `longmute.listen`, the worker's `whose16`). It may listen there to a line, 0.25 s away from every listed
+    word a subtitle or the first pass has, and only where each of them has its place: the mute put on it, or its
+    edges in the sound. One without leaves the line alone; whisper's own time will not do. That sound is a file
     of its own, silent everywhere else, gone when the step ends; no sample, no listener and no voice
     model gets any of it (`test_run_voice` looks through all they are given). Not sure: nobody speaks.
-    MEASURED on Pulp Fiction: of 59 lines 5 had half a second to be known by and 28 have with it; the print is
-    sure of 12 (2 without), every one the right person. The rest stand by a swear word or are shouted.
+    MEASURED on Pulp Fiction: of 59 lines 5 had half a second to be known by and 41 have with it; the print is
+    sure of 14 (2 without), every one the right person. Most of the rest are shouted, unlike their speaker.
 - **"Fill muted words" switched off** is plain silence in every mute: no clean word, no line of a long one
   (`pass2.mutes_are_said`). The lines behind a silent black screen are said all the same.
 - **Each row also keeps** `times` (of its words, wordplace.py), `shots`, `sha256` and `who` (a voice's number,
