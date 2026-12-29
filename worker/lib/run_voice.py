@@ -442,7 +442,10 @@ def _row(b):
     if b["best"] is None:
         return row, None
     y = b["best"][0]
-    row["hi"] = u["lo"] + len(y)
+    if u.get("late"):                           # the film goes on with the line where its time ends
+        row["lo"] = u["hi"] - len(y)
+    else:
+        row["hi"] = u["lo"] + len(y)
     return row, y
 
 
@@ -501,10 +504,14 @@ def _say(batch, kit, cast):
             y, why, good = judge(x, b["u"], text, kit, cast, b["w"][0], sample)
             if y is None:
                 b["why"] = why
+                if b["best"] is None:
+                    tried = b.setdefault("info", {}).setdefault("tried", [])
+                    if text not in tried:
+                        tried.append(text)
             elif b["best"] is None or good > b["best"][1]:
                 b["best"] = (y, good)
                 b["info"] = {"heard": text, "like": round(good, 3), "seed": seed, "round": turn,
-                             "sample": [round(sample["a"], 2), round(sample["b"], 2)]}
+                             "sample": [round(sample["a"], 2), round(sample["b"], 2)], "learned": [sample["text"]]}
 
 
 # --- a clean word in its mute (gapword.py) ------------------------------------------------
@@ -542,7 +549,7 @@ def _fill(batch, film, kit):
         for p, q in b["gaps"]:                  # what a lift smears into the silence is not the film's
             x[p:q] = 0
         b["x"], b["at"], b["heard"], b["fill"] = x, {}, [""] * (len(b["gaps"]) + 1), list(b["gaps"])
-        b["others"] = [("", "")] * len(b["gaps"])
+        b["others"], b["learned"] = [("", "")] * len(b["gaps"]), []
         ends = [0] + [t for gap in b["gaps"] for t in gap] + [len(x)]
         for n in range(len(b["gaps"]) + 1):
             p, q = ends[2 * n], ends[2 * n + 1]
@@ -556,6 +563,7 @@ def _fill(batch, film, kit):
         # A listener makes words of music and of a scream. What the line does not have is looked at,
         # but where a subtitle is up somebody talks, and where the first pass heard a word. Of a
         # third of a second a listener hears nothing: then it is what the first pass heard there.
+        b["learned"].append(text)
         first = _first_pass(b, n)
         if len(spelling.words(first)) > len(spelling.words(text)):
             text = first
@@ -704,7 +712,7 @@ def _hear(b, seed, turn, cuts, text, good, again):
             continue
         why, there = gapword.wrong(b["said"], 2 * i + 1, text, b["others"][i])
         info = {"heard": there, "said": b["said"][2 * i + 1], "sentence": text,
-                "seed": seed, "round": turn, "sample": [b["s"]["a"], b["s"]["b"]],
+                "seed": seed, "round": turn, "sample": [b["s"]["a"], b["s"]["b"]], "learned": b["learned"],
                 "around": [2 * (lo + min(p for p, _q in ends)), 2 * (lo + max(q for _p, q in ends))]}
         if why or edges(y, RATE) is None:
             if edges(y, RATE) is not None:

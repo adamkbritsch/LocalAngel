@@ -55,6 +55,7 @@ import framepipe
 import lexicon
 import lineword
 import listened
+import longmute
 import maskqc
 import muteqc
 import muteword
@@ -1323,7 +1324,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     if cancel.stopped(abort) or voice_info.get("why") == cancel.REASON:
         return None, {"error": cancel.REASON, "cancelled": True}
     report["voices"] = voice_info
-    if voice_info["of"] or (voice_info.get("words") or {}).get("of"):
+    if voice_info["of"] or any((voice_info.get(k) or {}).get("of") for k in ("words", "long")):
         _say("voices: " + voices.line(voice_info))
     if said_rec:
         heard = voices.printed(heard, said_rec["lines"])
@@ -2013,7 +2014,7 @@ def voicing(sm):
 def voices_for(sm, heard, heard_info, track_list, rate, source, aidx, astreams, scan_dir, out_dir,
                abort=None, words=True, refused=None):
     """(rec, info): voices.ensure for the lines `heard` (spoken_for's, worded for the level) and,
-    with `words`, for a clean word in every mute (sentences_for).
+    with `words`, for a clean word in every mute and the lines of a long one (said_in_mutes).
     `rec` is what is said and where, for the sound step, or None: then every line stays a caption
     and info["why"] says why. Never raises."""
     none = {"of": len(heard or []), "spoken": 0, "left": {}, "voices": 0, "why": ""}
@@ -2025,31 +2026,34 @@ def voices_for(sm, heard, heard_info, track_list, rate, source, aidx, astreams, 
     try:
         cues, transcript, _why = spoken.load(scan_dir)
         progress.note(SAYING)
+        sentences, longer = said_in_mutes(sm, track_list, rate, cues, transcript) if muted else ([], [])
         return voices.ensure(
             heard, spoken.where_silent(track_list, silent_frames(sm)), rate, source, aidx,
             astreams[aidx], mute_spans(word_mutes(sm), rate), cues, transcript, heard_info.get("track"), out_dir,
             avoid=mute_spans(approved_visual(sm), rate), level=sm.get("tier"), abort=abort,
             on_progress=lambda n, total: progress.note("%s (%d of %d)" % (SAYING, n, total)),
-            sentences=sentences_for(sm, track_list, rate, cues, transcript) if muted else [],
+            sentences=sentences, longer=longer,
             shots=sm.get("shots"), black=[(t["start_frame"], t["end_frame"]) for t in track_list or []],
             **({"refused": refused} if refused else {}))
     except Exception as e:  # noqa: BLE001 - a voice must never be what fails a render
         return None, dict(none, why="the voices could not be made: %s" % e)
 
 
-def sentences_for(sm, track_list, rate, cues, transcript):
-    """The sentences a clean word is said in for every muted word: no mute is to be left empty
-    (muteword.py says which word, cleanword.py in what). A mute
-    behind a silent black screen is not one: its whole line is said there. [] when that cannot be
-    told, and the lines are said without them."""
+def said_in_mutes(sm, track_list, rate, cues, transcript):
+    """(sentences, lines): what a clean word is said in for every muted word (muteword.py says which
+    word, cleanword.py in what), and the lines of a mute far longer than its word (longmute.py): no mute
+    is to be left empty. A mute behind a silent black screen is not one: its whole line is said there.
+    Nothing when that cannot be told, and the captions are said without them."""
     try:
         quiet = [(q["start_frame"], q["end_frame"]) for q in spoken.where_silent(track_list, silent_frames(sm))]
         rows, _info = muteword.cover(sm.get("moments"), cues, transcript, rate, lexicon.load(voices.LEXICON)[0],
                                      sm.get("tier") or "PG", quiet)
-        return cleanword.sentences(rows, cues, transcript, rate, mute_spans(word_mutes(sm), rate))
+        never = mute_spans(word_mutes(sm), rate)
+        return (cleanword.sentences(rows, cues, transcript, rate, never),
+                longmute.lines(rows, sm.get("moments"), transcript, rate, never))
     except Exception as e:  # noqa: BLE001 - a word must never be what fails a render
         print("[pass2] no clean words for the mutes: %s" % e, flush=True)
-        return []
+        return [], []
 
 
 def voiced_frames(rec, rate):

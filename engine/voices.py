@@ -72,9 +72,9 @@ SCHEMA = 1                      # of the worker's answer (run_voice.SCHEMA)
 RATE = 48000                    # of the lines and of every sample number here
 SAMPLE_RATE = 24000             # of the film as the worker hears it: what the voice model speaks at
 
-# What a row of voices.json is: a line said behind a silent black screen, or a clean word that stands
-# in its mute and fills it (cleanword.py).
-LINE, WORD = "line", "word"
+# What a row of voices.json is: a line said behind a silent black screen, a clean word that stands
+# in its mute and fills it (cleanword.py), or a line of a mute far longer than its word (longmute.py).
+LINE, WORD, LONG = "line", "word", "long"
 
 # A sentence that goes on in the next caption is said once through: the caption does not end it
 # and the next is up within this long.
@@ -92,6 +92,7 @@ TRIES = 3
 NOTHING = "nothing came back for it"
 STOPPED, BROKE = "the voices stopped", "it could not be made"           # run_voice._try says the second
 LIKE_A_LISTED_WORD = "it sounds like a muted word in the finished film"
+LEARNED_FROM_A_SWEAR_WORD = "a swear word that is not muted is heard in what its voice was learned from"
 
 _ENDS = re.compile(r"[.!?\u2026\u2014-][\"'\u201d\u2019)]*\s*$")
 _TWO = re.compile(r"(?m)^\s*-\s+")
@@ -157,29 +158,45 @@ def utterances(rows, quiet, rate):
         if where is None or not any(speakable(p) for p in parts):
             continue
         a, b = seconds(r["start_frame"]), seconds(r["end_frame"])
-        last = out[-1] if out else None
-        if (len(parts) == 1 and last and last["alone"] and last["where"] == where
-                and not _ENDS.search(last["raw"]) and a - last["said"][1] <= GOES_ON_S
-                and len(last["raw"]) + len(parts[0]) < JOINED_CHARS):
-            last["raw"] += " " + parts[0]
-            last["said"][1], last["end_frame"] = b, r["end_frame"]
-            last["captions"].append(r["id"])
-            continue
         for x, y, part in _shares(a, b, parts):
-            if speakable(part):
-                out.append({"captions": [r["id"]], "raw": part, "said": [x, y], "where": where,
-                            "alone": len(parts) == 1, "start_frame": r["start_frame"],
-                            "end_frame": r["end_frame"]})
+            join(out, {"captions": [r["id"]], "raw": part, "said": [x, y], "from": x, "where": where,
+                       "until": seconds(where[1]), "alone": len(parts) == 1, "start_frame": r["start_frame"],
+                       "end_frame": r["end_frame"]})
+    return with_room(out, "v")
+
+
+def join(parts, new):
+    """Add what one person says in one caption to `parts`: to the last of them where that is a sentence
+    which goes on in it, else as a line of its own. `where` is the silence they are in, `from` and
+    `until` the seconds a line may begin and has to end, `alone` that the caption is one person's."""
+    last = parts[-1] if parts else None
+    if (new["alone"] and last and last["alone"] and last["where"] == new["where"]
+            and not _ENDS.search(last["raw"]) and new["said"][0] - last["said"][1] <= GOES_ON_S
+            and len(last["raw"]) + len(new["raw"]) < JOINED_CHARS):
+        last["raw"] += " " + new["raw"]
+        last["said"][1], last["end_frame"] = new["said"][1], new["end_frame"]
+        last["captions"] += new["captions"]
+        last["late"] = new.get("late")
+    elif speakable(new["raw"]):
+        parts.append(new)
+
+
+def with_room(parts, name):
+    """PURE. The lines of `join`'s parts, each with the time it may take: up to the next one or to the end
+    of the silence, whichever is first. A part that is "late" is the first half of what the film says
+    on from there, and ends where the silence does."""
     lines = []
-    for i, u in enumerate(out):
-        end = seconds(u["where"][1])
-        if i + 1 < len(out) and out[i + 1]["where"] == u["where"]:
-            end = min(end, out[i + 1]["said"][0] - BETWEEN_S)
-        lines.append({"id": "v%04d" % (i + 1), "captions": u["captions"],
+    for i, u in enumerate(parts):
+        end = u["until"]
+        if i + 1 < len(parts) and parts[i + 1]["where"] == u["where"]:
+            end = min(end, parts[i + 1]["from"] - BETWEEN_S)
+        lines.append({"id": "%s%04d" % (name, i + 1), "captions": u["captions"],
                       "start_frame": u["start_frame"], "end_frame": u["end_frame"],
-                      "lo": int(round(u["said"][0] * RATE)), "hi": int(round(end * RATE)),
+                      "lo": int(round(u["from"] * RATE)), "hi": int(round(end * RATE)),
                       "said": [round(u["said"][0], 3), round(u["said"][1], 3)],
                       "text": speakable(u["raw"])})
+        if u.get("late") and end == u["until"]:
+            lines[-1]["late"] = True
     return lines
 
 
@@ -286,10 +303,21 @@ def _slip(text, heard, lx):
                if w and w not in mine)
 
 
-def settle(lines, answer, size, lx=None):
+def _sworn(info, lx, level):
+    """PURE. Does the worker hear a word this level mutes in the sound a voice was learned from: a line's
+    sample, or the sentence round a word's mute? A mute there would have been silence, so nobody
+    knows of it: the subtitles, VidAngel and the first pass may all miss one (Pulp Fiction, 2:18:44)."""
+    if lx is None:
+        return False
+    heard = [{"text": w} for t in info.get("learned") or [] for w in str(t).split()]
+    return any(not (len(r) > 4 and r[4]) for r in lx.flagged(heard, level or "PG"))
+
+
+def settle(lines, answer, size, lx=None, level=None):
     """PURE. The rows of voices.json: each line with what the worker made of it. `size` is how
     many samples voices.f32 holds. A line is spoken only when it is all there and inside its room,
-    and when nothing in it was heard as a word of the list `lx` that is not in its text.
+    and when nothing in it was heard as a word of the list `lx` that is not in its text, nor a word that
+    `level` mutes in what its voice was learned from.
     A caption is heard whole or read whole: where one of its lines cannot be said, the others that
     share it are not said either."""
     got = dict((g.get("id"), g) for g in (answer or {}).get("lines") or [] if isinstance(g, dict))
@@ -298,6 +326,8 @@ def settle(lines, answer, size, lx=None):
         g = got.get(u["id"]) or {}
         row = dict((k, u[k]) for k in ("id", "captions", "start_frame", "end_frame", "text"))
         row["kind"] = u.get("kind") or LINE
+        if u.get("late"):
+            row["late"] = True
         info = g.get("info") or {}
         ok, why = bool(g.get("ok")), str(g.get("why") or "")
         lo, hi, at = u["lo"], u["hi"], None
@@ -313,10 +343,14 @@ def settle(lines, answer, size, lx=None):
             ok, why = False, "its sound is not all there"
         if ok and _slip(info.get("said") or u["text"], info.get("heard"), lx):
             ok, why = False, "it could be heard as a word this edition mutes"
+        if ok and _sworn(info, lx, level):
+            ok, why = False, LEARNED_FROM_A_SWEAR_WORD
         if not ok:
             lo, hi, at, why = u["lo"], u["hi"], None, why or NOTHING
         row.update(lo=lo, hi=hi, offset=at, who=g.get("who"), ok=ok, why="" if ok else why,
                    take=info if ok else {})
+        if not ok:                              # what its takes were heard as, to see why
+            row["failed"] = info
         if row["kind"] == WORD:                 # and where the whole sentence it stands in is
             row.update(of=u["of"], around=info.get("around") if ok else None)
         out.append(row)
@@ -343,6 +377,12 @@ def turned_down(lines, refused):
     return dict((i, len(t)) for i, t in takes.items() if i not in dropped), dropped
 
 
+def _known_by(r):
+    """What a line is found again by: its words, its sentence, and where it begins, or for one that
+    ends with its time ("late") where that is."""
+    return r.get("text"), r.get("hi" if r.get("late") else "lo"), bool(r.get("late")), r.get("of")
+
+
 def standing(lines, old, ident, same, dropped=()):
     """PURE. {line id: why} of the lines that need no asking since the answer is no: the `dropped`, and
     what an earlier voices.json could not have said. All of those when it answers this `same`
@@ -350,9 +390,9 @@ def standing(lines, old, ident, same, dropped=()):
     only broke, or was never reached, is asked again."""
     out = {}
     if (old or {}).get("identity") == ident:
-        had = dict(((r.get("text"), r.get("lo"), r.get("of")), r) for r in old.get("lines") or [] if not r.get("ok"))
+        had = dict((_known_by(r), r) for r in old.get("lines") or [] if not r.get("ok"))
         for u in lines:
-            why = (had.get((u["text"], u["lo"], u.get("of"))) or {}).get("why")
+            why = (had.get(_known_by(u)) or {}).get("why")
             if why and (same or u.get("of")) and not why.startswith((NOTHING, STOPPED, BROKE)):
                 out[u["id"]] = why
     out.update((i, LIKE_A_LISTED_WORD) for i in dropped)
@@ -366,12 +406,12 @@ def keepable(lines, old, ident, never):
     that has to be the same one, mutes and all ("of")."""
     if (old or {}).get("identity") != ident:
         return []
-    had = dict(((r.get("text"), r.get("lo"), r.get("of")), r) for r in old.get("lines") or [] if r.get("ok"))
+    had = dict((_known_by(r), r) for r in old.get("lines") or [] if r.get("ok"))
     out = []
     for u in lines:
-        r = had.get((u["text"], u["lo"], u.get("of")))
+        r = had.get(_known_by(u))
         at = ((r or {}).get("take") or {}).get("sample")
-        if at and r["hi"] <= u["hi"] and (u.get("of") or not _near_a_mute(at[0], at[1], never)):
+        if at and u["lo"] <= r["lo"] and r["hi"] <= u["hi"] and (u.get("of") or not _near_a_mute(at[0], at[1], never)):
             out.append((u, r))
     return out
 
@@ -384,16 +424,17 @@ def printed(rows, lines):
 
 def summary(lines):
     """PURE. {"of", "spoken", "left": {why: count}, "voices"} of the lines, and the first three of
-    the clean words in "words"."""
+    the clean words in "words" and of the lines of long mutes in "long"."""
     def count(rows):
         left = {}
         for r in rows:
             if not r["ok"]:
                 left[r["why"]] = left.get(r["why"], 0) + 1
         return {"of": len(rows), "spoken": sum(1 for r in rows if r["ok"]), "left": left}
-    mine = [r for r in lines if r["kind"] != WORD]
+    mine = [r for r in lines if r["kind"] not in (WORD, LONG)]
     return dict(count(mine), voices=len(set(r["who"] for r in mine if r["ok"])),
-                words=count([r for r in lines if r["kind"] == WORD]))
+                words=count([r for r in lines if r["kind"] == WORD]),
+                long=count([r for r in lines if r["kind"] == LONG]))
 
 
 def shots_of(lo, hi, shots, black):
@@ -421,7 +462,7 @@ def _left(info, rest):
 
 def line(info):
     """PURE. The report's line."""
-    words, out = info.get("words") or {"of": 0}, []
+    words, long, out = info.get("words") or {"of": 0}, info.get("long") or {"of": 0}, []
     if info["of"] and info.get("why"):
         out.append("%d line(s) behind silent black screens are captions: %s" % (info["of"], info["why"]))
     elif info["of"]:
@@ -432,6 +473,11 @@ def line(info):
     elif words["of"]:
         out.append("%d of %d muted word(s) have a clean one in the same voice%s" % (
             words["spoken"], words["of"], _left(words, "left to the background")))
+    if long["of"] and info.get("why"):
+        out.append("%d line(s) of long mutes are left to the background: %s" % (long["of"], info["why"]))
+    elif long["of"]:
+        out.append("%d of %d line(s) of long mutes are said again%s" % (
+            long["spoken"], long["of"], _left(long, "left to the background")))
     return ". ".join(out)
 
 
@@ -522,10 +568,10 @@ def when_said(rows, sound, folder, abort=None):
 
 def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, words, track, out_dir,
            avoid=None, level=None, abort=None, on_progress=None, model_dir=None, ffmpeg=None,
-           sentences=None, shots=None, black=None, refused=None):
+           sentences=None, shots=None, black=None, refused=None, longer=None):
     """(rec, info). Have the captions `rows` said, and the clean words of `sentences`
-    (cleanword.sentences) in their mutes, and leave voices.f32 and voices.json in
-    <out_dir>/voice/<level>. `rec` is voices.json with "sound" and "path" (the two files), or None when the
+    (cleanword.sentences) in their mutes, and the lines `longer` (longmute.lines) in theirs, and leave
+    voices.f32 and voices.json in <out_dir>/voice/<level>. `rec` is voices.json with "sound" and "path" (the two files), or None when the
     captions stay as they are; `info` is `summary`'s with "why" (what stood in the way, "") and
     "kept" (an earlier run of this edition had made them). `word_spans` are the seconds muted for a
     word, `avoid` the seconds of the scenes that are filtered: no sample is taken there while there
@@ -535,8 +581,11 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
     takes stay as they are. Never raises; a cancel is info["why"] == cancel.REASON."""
     model_dir = model_dir or MODEL_DIR
     lines, sentences = utterances(rows, quiet, rate), list(sentences or [])
+    longer = list(longer or [])
     info = {"of": len(lines), "spoken": 0, "left": {}, "voices": 0, "why": "", "kept": False,
-            "words": {"of": sum(len(s["gaps"]) for s in sentences), "spoken": 0, "left": {}}}
+            "words": {"of": sum(len(s["gaps"]) for s in sentences), "spoken": 0, "left": {}},
+            "long": {"of": len(longer), "spoken": 0, "left": {}}}
+    lines += longer
     if not lines and not sentences:
         return None, info
     ok, why = model_ready(model_dir)
@@ -608,7 +657,7 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
                 g.update(ok=False, why=LIKE_A_LISTED_WORD)
         doc = {"rev": VOICE_REV, "identity": ident, "key": None if why else key, "base": None if why else base,
                "level": level, "rate": RATE, "samples": size,
-               "lines": settle(lines, got, size, lexicon.load(LEXICON)[0])}
+               "lines": settle(lines, got, size, lexicon.load(LEXICON)[0], level)}
         times = dict((r.get("sha256"), r.get("times")) for r in kept.get("lines") or [])
         for r in doc["lines"]:
             if why and r["why"] == NOTHING:

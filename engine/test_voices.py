@@ -249,6 +249,28 @@ class RecordTests(unittest.TestCase):
         got["lines"][2]["info"] = {"heard": "Oh, hell."}
         self.assertTrue(voices.settle(us, got, 10 ** 6, lx)[2]["ok"])
 
+    def test_what_a_refused_line_was_heard_as_is_kept(self):
+        """What came of the takes nobody hears is the only way to see why (the first film rendered)."""
+        got = answer(self.us)
+        got["lines"][2].update(ok=False, why="other words are heard in it", info={"tried": ["Food."]})
+        one, two = voices.settle(self.us, got, 10 ** 6)[1:3]
+        self.assertEqual((two["take"], two["failed"]), ({}, {"tried": ["Food."]}))
+        self.assertNotIn("failed", one)
+
+    def test_a_voice_learned_from_a_swear_word_nobody_muted_is_not_used(self):
+        """Pulp Fiction, 2026-12-29: one had no subtitle, no tag and no place in the transcript. What the
+        worker hears in a sample is the last to say so."""
+        lx = lexicon.Lexicon()
+
+        def ok(text, level):
+            got = answer(self.us)
+            got["lines"][2]["info"]["learned"] = [text]
+            return voices.settle(self.us, got, 10 ** 6, lx, level)[2]
+        self.assertEqual(ok("Oh, shit, man, what happened?", "PG")["why"], voices.LEARNED_FROM_A_SWEAR_WORD)
+        self.assertTrue(ok("Oh, man, what happened?", "PG")["ok"])
+        self.assertTrue(ok("What the hell happened?", "PG-13")["ok"])            # this level leaves it in the film
+        self.assertFalse(ok("What the hell happened?", "G")["ok"])
+
     def test_a_line_nobody_answered_for_keeps_its_caption(self):
         got = answer(self.us)
         del got["lines"][2]
@@ -687,6 +709,37 @@ class WordRowTests(unittest.TestCase):
         got = spoken_words(heard="the flipping")
         got["lines"][0]["info"]["said"] = "the flipping"
         self.assertTrue(self.settled(got)[0]["ok"])
+
+    def test_a_word_learned_beside_a_swear_word_nobody_muted_is_not_used(self):
+        got = spoken_words()
+        got["lines"][0]["info"]["learned"] = ["Look at that.", "Oh, shit, man!"]
+        self.assertEqual([(l["ok"], l["why"]) for l in self.settled(got)],
+                         [(False, voices.LEARNED_FROM_A_SWEAR_WORD), (True, "")])
+
+    def test_the_lines_of_long_mutes_are_counted_by_themselves(self):
+        us = [dict(u, kind=voices.LONG, captions=[]) for u in said([row(1, 0, 48, "Good."), row(2, 96, 144, "Bad.")])]
+        got = answer(us)
+        got["lines"][1].update(ok=False, why="it is not certain who says it")
+        lines = voices.settle(us, got, 10 ** 6)
+        info = voices.summary(lines)
+        self.assertEqual([l["kind"] for l in lines], ["long", "long"])
+        self.assertEqual((info["of"], info["words"]["of"]), (0, 0))
+        self.assertEqual(info["long"], {"of": 2, "spoken": 1, "left": {"it is not certain who says it": 1}})
+        self.assertIn("1 of 2 line(s) of long mutes are said again; 1 left to the background (1 it is not certain who "
+                      "says it)", voices.line(info))
+
+    def test_a_line_that_ends_at_its_seam_is_kept_too(self):
+        """The film goes on with it, so it is known by where it ends and not by where it begins."""
+        u, = said([row(1, 0, 48, "Good.")])
+        u.update(kind=voices.LONG, captions=[], late=True)
+        got = answer([u])
+        got["lines"][0].update(lo=u["hi"] - 24000, hi=u["hi"])
+        r, = voices.settle([u], got, 10 ** 6)
+        self.assertEqual((r["ok"], r["hi"], r["late"]), (True, u["hi"], True))
+        old = {"identity": "i", "lines": [r]}
+        self.assertEqual(voices.keepable([u], old, "i", []), [(u, r)])
+        self.assertEqual(voices.keepable([dict(u, hi=u["hi"] - 1)], old, "i", []), [])
+        self.assertEqual(voices.keepable([dict(u, lo=u["hi"] - 1)], old, "i", []), [])
 
     def test_words_are_counted_by_themselves(self):
         got = spoken_words()

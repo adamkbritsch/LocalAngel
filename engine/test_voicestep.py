@@ -56,6 +56,21 @@ class StepTests(unittest.TestCase):
         self.assertNotIn("damn", s["line"])
         self.assertEqual(ensure.call_args[1]["sentences"], [])
 
+    def test_the_lines_of_a_long_mute_are_asked_for_too(self):
+        """One clean word is no answer to ten seconds of talk that are silent."""
+        sm = dict(self.SM, moments=self.SM["moments"][:2] + [
+            {"id": "w3", "category": "language", "text": "damn", "decision": "mute", "start_frame": 600,
+             "end_frame": 840, "vidangel": {"slot": True}}])
+        cues = [{"track": "s1", "start_cs": 2600, "end_cs": 2800, "text": "Give me the damn thing."},
+                {"track": "s1", "start_cs": 3000, "end_cs": 3200, "text": "It was never yours."}]
+        with mock.patch.object(pass2.spoken, "load", return_value=(cues, [], "")), \
+                mock.patch.object(pass2.voices, "ensure", return_value=("rec", {"of": 0})) as ensure:
+            pass2.voices_for(sm, [], {}, self.TRACKS, self.RATE, "/f.mkv", 0, [{}], "/scan", "/out")
+        k = ensure.call_args[1]
+        self.assertEqual(k["sentences"], [])
+        self.assertEqual([(u["kind"], u["lo"]) for u in k["longer"]], [("long", 26 * 48000), ("long", 30 * 48000)])
+        self.assertNotIn("damn", k["longer"][0]["text"])
+
     def test_a_word_behind_a_silent_black_screen_is_its_lines(self):
         """Its line is said again there, all of it."""
         sm = dict(self.SM, moments=self.SM["moments"][:2] + [

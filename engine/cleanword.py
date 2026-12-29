@@ -8,7 +8,7 @@ voice to learn (SPEECH_S), or the next line with a muted word where those are to
 across a mute that nothing is said in: that is silence in the only sound the worker has.
 
 A mute wider than its word has the rest of its line said in it too, by the same way, up to
-LONG_MUTE_S. A longer one is several lines, maybe of several people, and none of this.
+LONG_MUTE_S. A longer one is several lines, maybe of several people: longmute.py has those.
 
 WHO SPEAKS is never asked here, only where somebody else may begin to: a line break in "line", and
 when, in "turns". The worker says nothing in a mute that has taken all of what one person said."""
@@ -115,6 +115,11 @@ def _grown(g, film, never):
             b - a - sum(q - p for p, q in mine))
 
 
+def one_word(row, seconds):
+    """PURE. Is a mute this long covered by its clean word (`sentences`), and not by lines (longmute.py)?"""
+    return bool(row.get("word")) and not (row.get("wide") and (seconds > LONG_MUTE_S or not row.get("lines")))
+
+
 def sentences(rows, cues, words, rate, never):
     """PURE. [{"id", "a", "b", "line", "turns", "heard", "of", "gaps": [{"id", "lo", "hi", "word",
     "start_frame", "end_frame"}]}]. `rows` are muteword.cover's, `never` the seconds of every mute. `a`..`b` is what
@@ -125,7 +130,7 @@ def sentences(rows, cues, words, rate, never):
     todo = []
     for r in rows or []:
         a, b = _seconds(r["start_frame"], rate), _seconds(r["end_frame"], rate)
-        if not r.get("word") or (r.get("wide") and (b - a > LONG_MUTE_S or not r.get("lines"))):
+        if not one_word(r, b - a):
             continue
         said = [(_seconds(l["start_frame"], rate), _seconds(l["end_frame"], rate),
                  " ".join(l["text"].split())) for l in r.get("lines") or []]

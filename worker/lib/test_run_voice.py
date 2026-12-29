@@ -212,6 +212,18 @@ class RunTests(unittest.TestCase):
                          [("ann", GOOD), ("bob", NIGHT)])
         self.assertNotEqual(got["lines"][0]["who"], got["lines"][1]["who"])
 
+    def test_what_is_heard_in_the_sample_is_told(self):
+        """The engine looks for a swear word nobody muted in it (voices.settle)."""
+        got = self.run_it()["lines"][0]
+        self.assertEqual(got["info"]["learned"], [self.kit.samples[0][1]])
+
+    def test_what_a_refused_line_was_heard_as_is_told(self):
+        """Each thing once: the first film rendered had three such lines, and nothing said why."""
+        self.kit.garbled[NIGHT] = "And a good fight."
+        got = self.run_it()["lines"]
+        self.assertEqual((got[1]["ok"], got[1]["info"]["tried"]), (False, ["And a good fight."]))
+        self.assertNotIn("tried", got[0]["info"])
+
     def test_a_refused_line_is_made_with_other_seeds(self):
         """The same ones give the same take (engine/voices.py's `refused`)."""
         self.spec["anew"] = {"v0002": 1}
@@ -231,6 +243,13 @@ class RunTests(unittest.TestCase):
             # As loud as that voice is in the film (.1 of a sine is .07 rms).
             mid = part[len(part) // 4:len(part) * 3 // 4]
             self.assertAlmostEqual(float(np.sqrt((mid ** 2).mean())), .0707, places=2)
+
+    def test_a_line_the_film_goes_on_from_ends_there(self):
+        """The first half of a sentence, and the film has the other: no gap between them."""
+        self.lines[0]["late"] = True
+        a, b = self.run_it()["lines"]
+        self.assertEqual((a["hi"], b["lo"]), (65 * OUT, 65 * OUT))
+        self.assertGreater(a["lo"], 60 * OUT)
 
     def test_a_line_is_as_loud_as_its_speaker_usually_is(self):
         """Not as its sample is. Live-caught 2026-12-29: one of two people in a bed was 6 dB under the

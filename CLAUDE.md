@@ -1236,7 +1236,7 @@ swear word was: no mute is to be left empty, whether the picture shows or not.
 
 - **Which word**: `muteword.cover`'s, so `lineword.py`'s at every level (at G the silly ones). **In what**:
   `cleanword.sentences` gives the worker the line the word stands in, with the lines beside it where one
-  alone is too little of a voice, never across a mute nothing is said in. It is what `pass2.sentences_for`
+  alone is too little of a voice, never across a mute nothing is said in. It is what `pass2.said_in_mutes`
   asks for, and the answers are rows of `voices.json` with `"kind": "word"`, a mute each.
 - **In whose voice**: the model (`f5.Speaker.fill`) is given the sentence with the mute empty and its text,
   and says what is missing, so nobody has to know who speaks. MEASURED on Drive at G: a new word is as like
@@ -1250,10 +1250,19 @@ swear word was: no mute is to be left empty, whether the picture shows or not.
 - **A mute up to `LONG_MUTE_S`** (VidAngel's slots): over `LONG_S` the word is said at the pace of talk in a
   part of it, right beside its speaker's own voice, and the rest stays quiet. With no line for it nobody
   knows where in it the word was (`TOO_LONG`), and it is left to the film's background.
+- **A longer one is several lines, and they are said** (`engine/longmute.py`, 2026-12-29; `"kind": "long"`), each
+  in its speaker's voice in its own time, like the lines behind a silent black screen. Until then nobody
+  used `muteword.cover`'s `lines`, and a man talked into a phone for 71 seconds without a sound.
+  - What the film still says of a line is not said twice: only the words inside the mute are, by what the
+    first pass heard outside it. A line the film goes on with ends exactly there (`"late"`).
+  - **Where the talk itself is what VidAngel takes away nothing is said**: a remark, or a mark that names no
+    word (Drive's one long mute is such a one, and its line would have come back in a clean voice). Only
+    a row that says `"cleared"`, whose lines were made for that, is said there.
+  - A line wholly inside a mute has nobody to be known by, and is left to the background.
 - **Each row also keeps** `times` (of its words, wordplace.py), `shots`, `sha256` and `who` (a voice's number,
   only where the prints are sure): docs/NEW-AUDIO.md. None of them can fail a word.
 - **MEASURED 2026-12-29 on the Ally, 16 kHz sound:** Drive at G 40 of 49 words in under three minutes with
-  loading; Pulp Fiction at PG 279 of 378 in 19.5 minutes (3.1 s a word), before `"heard"` was handed over. Most
+  loading; Pulp Fiction at PG 312 of 378 in 19 minutes (3 s a word; 279 before `"heard"` was handed over). Most
   of what is left is a line wholly inside its mute, so nobody can tell whose it is. A few words come out
   unlike their speaker (one of Drive's 40 is as near to strangers): likeness ranks, and refuses nothing yet.
 - **Nothing from a mute reaches a model** (user, standing): the worker blanks every mute to the sample
@@ -1283,6 +1292,9 @@ swear word was: no mute is to be left empty, whether the picture shows or not.
   With `drop` the line is left out. Every other take stays to the sample, and what could not be said for
   the same question is not tried again (`voices.standing`): a round costs the refused voices only. So a change
   to HOW words are said needs a new `VOICE_REV`, or the old refusals stand too.
+- **Nothing is learned from a swear word nobody muted either** (2026-12-29): the worker tells what it heard in
+  the sound each voice came from (`"learned"`), and `voices.settle` refuses the take where the level mutes a word
+  of it. MEASURED on Pulp Fiction at PG: 6 of 312 words, some of them only a listener's guess into a silence.
 - A mute no word can be made for keeps the film's background (soundfill), with the reason in the report:
   nobody heard near it, too short, or no take that says it.
 

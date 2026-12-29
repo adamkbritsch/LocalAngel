@@ -205,6 +205,12 @@ class WordsTests(unittest.TestCase):
     HEARD = [["Put", 10.0, 10.5], ["out", 10.5, 11.0], ["the", 11.0, 11.5], ["cigarette", 12.0, 12.5], ["I'm", 12.5, 13.0],
              ["eating.", 13.0, 13.5]]
 
+    def test_what_is_heard_of_the_sentence_is_told(self):
+        """All the sound a word was learned from, for the engine to look for a swear word nobody muted
+        (voices.settle)."""
+        got, = self.run_it()
+        self.assertEqual((got["ok"], got["info"]["learned"]), (True, ["put out the", "cigarette im eating"]))
+
     def test_a_refused_word_is_made_with_other_seeds(self):
         """The same ones give the same take (engine/voices.py's `refused`)."""
         self.run_it()
