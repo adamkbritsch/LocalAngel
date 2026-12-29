@@ -929,6 +929,22 @@ class RemoteRoutingTests(unittest.TestCase):
         self.assertNotIn(token, json.dumps(server.build_state()))
 
 
+class WhereItListensTests(unittest.TestCase):
+    def test_nobody_reaches_the_engine_but_through_this_machine(self):
+        """The relay and every tool ask on 127.0.0.1. On every address, the whole home network could talk to
+        it, over plain http, where a token that is sent can be read."""
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(server, "MAPS_DIR", d), \
+                mock.patch.dict(server.DECIDE_LOOKUPS), mock.patch.object(server, "Listener") as listener:
+            for start in ("ensure_remote_token", "recheck_decides", "start_asking_the_noes",
+                          "start_following_renames", "start_backup", "supervisor"):
+                p = mock.patch.object(server, start)
+                p.start()
+                self.addCleanup(p.stop)
+            server.main()
+        self.assertEqual(listener.call_args[0][0], ("127.0.0.1", 8766))
+        listener.return_value.serve_forever.assert_called_once_with()
+
+
 class WebPageTests(unittest.TestCase):
     """The page and who gets it, over a real connection. The rules themselves are in test_webfront."""
 

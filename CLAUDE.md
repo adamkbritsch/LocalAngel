@@ -286,7 +286,8 @@ Tailscale, written with a phone in mind. There is no Mac app any more.
 
 - **The engine is the Ally's systemd USER unit `expurgate.service`** (`~/discretion/engine`
   and `~/discretion/worker` there, no git; linger is on, so it runs without a login). It
-  listens on 8766 on every interface and hands out the page itself (`engine/web/`).
+  listens on 8766 on the Ally alone (127.0.0.1, since 2026-12-29: on every interface the home network reached
+  it in plain http) and hands out the page itself (`engine/web/`). From elsewhere: the relay, or ssh.
 - **The page is at the Ally's own `https://<name>.<tailnet>.ts.net/`**, relayed by `tailscale serve --bg
   8766` on the Ally: https, on his own tailnet only (never `tailscale funnel`, which is the whole
   internet). On an iPhone: Share, Add to Home Screen.

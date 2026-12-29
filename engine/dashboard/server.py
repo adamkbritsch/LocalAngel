@@ -3,8 +3,8 @@ out by webfront.py) and the API under /api that the page polls and posts to.
 
 Port 8766, not 8765: Visionary owns 8765 and both are expected to run at once.
 
-This machine's own programs are trusted; the owner comes in through Tailscale's relay (webfront.py);
-anything else needs the token in ~/.expurgate/remote_token. Everything here must be POLL-SAFE — no NAS or FTP I/O on the
+It listens on this machine alone. Its own programs are trusted; the owner comes in through Tailscale's relay
+(webfront.py); anything else needs the token in ~/.expurgate/remote_token. Everything here must be POLL-SAFE — no NAS or FTP I/O on the
 /api/state path, because a cold cache during an outage would hang every poll for the duration of
 the outage (Visionary live-caught exactly that).
 """
@@ -1625,7 +1625,9 @@ def main():
     start_following_renames()
     start_backup()
     supervisor().reset_running()   # no pass can be going on yet: what says so was cut off
-    srv = Listener(("0.0.0.0", versions.DISCRETION_PORT), Handler)
+    # This machine alone (2026-12-29). The relay asks on 127.0.0.1 and nothing else calls from outside since the
+    # Mac app went; on every address the home network reached the port, in plain http.
+    srv = Listener(("127.0.0.1", versions.DISCRETION_PORT), Handler)
     srv.serve_forever()
 
 
