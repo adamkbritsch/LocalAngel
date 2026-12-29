@@ -261,10 +261,16 @@ def default_work_functions(state_dir=STATE_DIR, scratch=SCRATCH):
         none), and never during a stream with the Plex throttle up: kilobytes, but the rule is every
         precaution. A look nobody could make is a failed try of the download, not "there are none": the
         film is on this disk by then, so the next try is this look alone (2026-12-29)."""
+        import probe
         import progress
+        import resume
         import subtitles
         import transfer
         film_dir = _film_dir(local)
+        # THE FOLDER IS FOUND BY THE FILE'S NAME ALONE. What another file of that name left there is not
+        # this film's: its subtitle files were read for it, and its pictures could be taken for its own.
+        if resume.of_another_file(film_dir, probe.fingerprint(local)):
+            shutil.rmtree(film_dir, ignore_errors=True)
         if os.path.exists(os.path.join(film_dir, subtitles.FILE_NAME)):
             return True, "sidecars: already read"
         if not quiet():

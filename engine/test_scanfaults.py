@@ -88,6 +88,45 @@ class ScanFaultTests(unittest.TestCase):
         self.assertEqual(len({next(x for x in c if x.endswith("%d.jpg")) for c in films}), 4)
         self.assertEqual(report["stages"]["structure"]["scored_frames"], 95)
 
+    def test_a_finished_decode_with_a_file_gone_is_made_again(self):
+        """Noted as finished, it was never looked at: without its pictures the film failed at every
+        further Start, and without its cuts it was one shot from end to end (bug read 2026-12-29)."""
+        out = tempfile.mkdtemp(dir=self.d)
+
+        def scan():
+            return pass1.run(self.src, out_dir=out, skip_asr=True, skip_detect=True, skip_faces=True,
+                             use_vidangel=False)
+        self.assertIsNotNone(scan()[0])
+        frames = os.path.join(out, "frames")
+        for gone in (os.path.join(frames, sorted(os.listdir(frames))[3]), os.path.join(out, "cuts.txt"),
+                     os.path.join(out, "crop.txt"), os.path.join(out, "proxy.mp4")):
+            os.unlink(gone)
+            sm, report = scan()
+            self.assertIsNotNone(sm, report)
+            self.assertFalse(report["stages"]["extract"]["reused"], gone)
+            self.assertTrue(os.path.exists(gone))
+        self.assertTrue(scan()[1]["stages"]["extract"]["reused"])
+
+    def test_a_film_whose_pictures_are_uneven_is_refused_before_its_decode(self):
+        """Every black screen and mute is placed by counting pictures. It took the whole decode to learn
+        it, 22 minutes of a film, and the reason was "first pts [0, 12, 24, 36] with stride 12"."""
+        whole = os.path.join(self.d, "Whole (2012).mkv")
+        subprocess.run([versions.FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=24:d=15",
+                        "-c:v", "libx265", "-preset", "ultrafast", "-pix_fmt", "yuv420p10le", "-x265-params",
+                        "log-level=error", whole], check=True)
+        for lost, early in (("lt(t,8)+gte(t,9)", True), ("not(eq(n,180))", False)):
+            path = os.path.join(self.d, "Uneven (2012).mkv")
+            subprocess.run([versions.FFMPEG, "-v", "error", "-y", "-i", whole, "-vf", "select='%s'" % lost,
+                            "-fps_mode", "passthrough", "-c:v", "libx265", "-preset", "ultrafast",
+                            "-pix_fmt", "yuv420p10le", "-x265-params", "log-level=error", path], check=True)
+            with mock.patch.object(pass1.frames_mod, "extract",
+                                   side_effect=pass1.frames_mod.extract) as decode:
+                sm, report = pass1.run(path, out_dir=tempfile.mkdtemp(dir=self.d), skip_asr=True,
+                                       skip_detect=True, skip_faces=True, use_vidangel=False)
+            self.assertIsNone(sm)
+            self.assertIn("not evenly spaced", report["error"])
+            self.assertEqual(decode.call_count, 0 if early else 1, "after the decode")
+
     def test_the_join_is_told_which_slots_were_heard_again(self):
         """Without it no word marked twice is ever answered (vidalign.join_language)."""
         class Joined(Exception):

@@ -473,6 +473,16 @@ class MasteringMetadataTests(unittest.TestCase):
         self.assertTrue(why)
         self.assertIn("refusing to guess", why)
 
+    def test_a_probe_that_ran_and_failed_is_not_an_absence_either(self):
+        """ffprobe answers "{}" and exit 1 of a file it cannot open: read as "carries none" (2026-12-29)."""
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "junk.mkv")
+            with open(path, "wb") as f:
+                f.write(b"no film at all" * 9000)
+            md, cll, why = render.source_mastering(path)
+        self.assertEqual((md, cll), (None, None))
+        self.assertIn("refusing to guess", why)
+
     def test_and_pass2_fails_the_stage_on_it_rather_than_rendering(self):
         """A degraded success is the one thing this pipeline does not have. `dvcap.py`'s contract applied
         to colour metadata instead of to the RPU."""

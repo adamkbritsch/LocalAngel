@@ -570,6 +570,7 @@ def sample_consistency(frames_dir, stride, rate=None, time_base=None, start_time
     as_index = all(pts == k * stride for k, pts in enumerate(names))
     if as_index:
         return True, "pts is the frame index"
+    converted = []
     if rate and time_base:
         converted = [timing.pts_to_frame(p, rate, time_base) for p in names]
         if all(c == k * stride for k, c in enumerate(converted)):
@@ -589,8 +590,9 @@ def sample_consistency(frames_dir, stride, rate=None, time_base=None, start_time
         if off > 0 and all(pts - off == k * stride for k, pts in enumerate(names)):
             return True, ("pts is the frame index counted from the video stream's start "
                           "(%d frame(s) in)" % off)
-    return False, ("sampled frame numbering is inconsistent: first pts %s with stride %d"
-                   % (names[:4], stride))
+    right = max(next((k for k, n in enumerate(nums) if n != k * stride), len(nums))
+                for nums in (names, converted))
+    return False, "by its own time the picture counted as number %d is another one" % (right * stride)
 
 
 def extract(src, frames_dir, proxy_path, audio_path, rate, hdr, stride=None,

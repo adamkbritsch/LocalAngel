@@ -1,8 +1,9 @@
-"""Pass 2's masked render: the same pixels back out, with black rectangles and the source's own RPU.
+"""Pass 2's commands and gates: the film's own pictures back out, black ones where a scene is filtered,
+and the source's own RPU.
 
-This is Visionary's proven dvcap/remux path with a mask filter inserted into the decode. Nothing
-about the Dolby Vision handling is new, deliberately — it is the part that has already been made
-to work, and the four frame-count gates below are the ones that make it safe.
+This is Visionary's proven dvcap/remux path; the black pictures are swapped in behind the decoder
+(framepipe.py). Nothing about the Dolby Vision handling is new, deliberately — it is the part that has
+already been made to work, and the four frame-count gates below are the ones that make it safe.
 
 THE TWO SILENT KILLERS, measured 2026-09-23:
 
@@ -16,10 +17,11 @@ THE TWO SILENT KILLERS, measured 2026-09-23:
 Neither can happen here, by construction: ffmpeg's libx265 wrapper is never used. Decoded frames go
 to the standalone x265 binary as y4m, and x265 interleaves the RPU itself from a slice cut for that
 exact segment. That is Visionary's key insight — a segment is then byte-for-byte the same kind of
-encode as the proven whole-file path, with no post-hoc inject and no RPU-order guessing.
+encode as the proven whole-file path, with no RPU-order guessing. (A film without a mastering display is
+the exception: x265 will not open for it, and dovi_tool puts the slice in after, build_rpu_inject_command.)
 
-Masking does not change frame count, so the source's RPU lines up one-to-one. If it ever does not,
-the gates fail the stage and ship nothing.
+A black picture stands where a picture stood, so the frame count does not change and the source's RPU
+lines up one-to-one. If it ever does not, the gates fail the stage and ship nothing.
 """
 
 import json
@@ -833,6 +835,8 @@ def source_mastering(path, ffprobe=FFPROBE):
     try:
         r = subprocess.run(build_mastering_probe_command(ffprobe, path),
                            capture_output=True, text=True, timeout=120)
+        if r.returncode != 0:            # it answers "{}" of a file it cannot read
+            raise ValueError((r.stderr or "").strip()[-200:] or "ffprobe exited %d" % r.returncode)
         doc = json.loads(r.stdout or "{}")
     except (subprocess.SubprocessError, OSError, ValueError) as e:
         return None, None, ("could not read the mastering metadata of %s (%s: %s) — refusing to guess "

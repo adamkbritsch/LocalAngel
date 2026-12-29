@@ -422,6 +422,21 @@ def keeps_rate(times, rate, frames):
     return all(round((t - times[0]) * r) == n for n, t in enumerate(times))
 
 
+UNEVEN = ("the film's pictures are not evenly spaced, and every black screen and every mute is placed by "
+          "counting them. Nothing was filtered")
+
+
+def uneven(times, rate, frames):
+    """PURE. True when a film's pictures (`times`, seconds) are two or more away from where counting puts
+    them, a second before its end: pictures are missing, or it changes its pace. False in any doubt."""
+    r = timing.parse_rate(rate)
+    if r is None or None in times or len(times) < frames:
+        return False
+    r, at = float(r), frames - 2 - int(r)
+    shown = sorted(times)[len(times) - frames:]      # without the opening ones nothing can decode (lead_of)
+    return at > 0 and abs(round((shown[at] - shown[0]) * r) - at) >= RATE_LIE_FRAMES
+
+
 # ---- runners ----------------------------------------------------------------------------
 
 def build_times_command(ffprobe, path):
@@ -441,16 +456,23 @@ def true_rate(path, declared, frames, ffprobe=FFPROBE, abort=None):
 
     8 of 790 films say 500/21, 42 whole milliseconds a frame, and run at 24000/1001 (2026-12-28).
     Every frame number comes from the rate, so such a film was declined. It is worked at the rate
-    it runs at when each of its frames proves it, which costs one more read of the file."""
-    lie = rate_verdict(declared, frames, video_span(path, ffprobe))
-    if not lie:
+    it runs at when each of its frames proves it, which costs one more read of the file.
+    So does a film with more or fewer pictures than its length has room for (`uneven`)."""
+    span = video_span(path, ffprobe)
+    lie, d = rate_verdict(declared, frames, span), timing.parse_rate(declared)
+    if not lie and (d is None or not span or span < RATE_MIN_SPAN_SECS
+                    or abs(float(d) * span - frames) < RATE_LIE_FRAMES):
         return declared, ""
+    times = []
     try:
         r = procs.run_capture(build_times_command(ffprobe, path), timeout=1800, abort=abort)
-        if not r.aborted and keeps_rate(parse_times(r.stdout), lie[1], frames):
-            return lie[1], ""
+        times = [] if r.aborted else parse_times(r.stdout)
     except (subprocess.SubprocessError, OSError):
         pass
+    if not lie:
+        return (None, UNEVEN) if uneven(times, declared, frames) else (declared, "")
+    if keeps_rate(times, lie[1], frames):
+        return lie[1], ""
     return None, ("container declares %s but the frames run at %s, and not every one of them: "
                   "refusing to scan until the rate is corrected" % lie)
 

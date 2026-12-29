@@ -67,6 +67,12 @@ def reusable(out_dir, fingerprint, stage, params):
     return bool(rec) and rec.get("params") == _plain(params)
 
 
+def of_another_file(out_dir, fingerprint):
+    """True when the folder holds the scan of a file that is not this one. What cannot be told is not."""
+    was = load(out_dir).get("fingerprint")
+    return bool(was and fingerprint and was != fingerprint)
+
+
 def done(out_dir, fingerprint, stage, params, adopted=False):
     """Record `stage` as finished for this fingerprint and these parameters."""
     doc = load(out_dir)

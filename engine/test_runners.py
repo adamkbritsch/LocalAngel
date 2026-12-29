@@ -1359,6 +1359,27 @@ class WiringTests(Harness):
         (ok, _local, why), _look, _gate = self._downloaded(([], "0 sidecar subtitle file(s)"))
         self.assertTrue(ok, why)
 
+    def test_a_scan_folder_of_another_file_with_this_name_is_emptied(self):
+        """A folder is found by the file's name alone: "S01E01.mkv" of the next show, or the same film in
+        another copy, was read with the first one's subtitle files, and could be given its pictures
+        (bug read 2026-12-29)."""
+        import probe
+        import resume
+        here, folder = os.path.join(self.tmp, "in", "a.mkv"), runners.film_dir(self.tmp, "/x/a.mkv")
+        os.makedirs(os.path.dirname(here))
+        with open(here, "wb") as f:
+            f.write(b"film")
+        for ident, looks in (("another file", 1), (probe.fingerprint(here), 0)):
+            os.makedirs(os.path.join(folder, "subs", "sidecar"), exist_ok=True)
+            for name in ("subtitles.json", "proxy.mp4", "subs/sidecar/a.en.srt"):
+                open(os.path.join(folder, name), "w").close()
+            resume.done(folder, ident, "extract", {})
+            (ok, _local, _why), look, _gate = self._downloaded(([], "none"))
+            self.assertTrue(ok)
+            self.assertEqual(look.call_count, looks)
+            self.assertEqual(os.path.exists(os.path.join(folder, "proxy.mp4")), not looks)
+            self.assertEqual(os.path.exists(os.path.join(folder, "subs", "sidecar", "a.en.srt")), not looks)
+
     def test_a_stream_is_waited_out_before_the_look(self):
         """Known to be on, it was the reason never to look."""
         (ok, _local, _why), look, gate = self._downloaded(([], "none"))

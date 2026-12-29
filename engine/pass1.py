@@ -674,7 +674,11 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     params_x.update(clock)
     detail_expected = (frames_mod.expected_samples_in(total_frames, stride, detail_windows)
                        if detail_windows else None)
-    reuse_x = resume.reusable(out_dir, fp, "extract", params_x)
+    # Noted as finished AND still there: a folder somebody emptied in part is decoded again.
+    reuse_x = (resume.reusable(out_dir, fp, "extract", params_x)
+               and all(os.path.exists(p) for p in (cuts_file, crop_file, proxy))
+               and len(frames_mod.sampled_frames(fdir, stride))
+               == frames_mod.expected_samples(total_frames, stride))
     if not reuse_x and not clock:
         okx, whyx = _extract_on_disk(fdir, ddir, proxy, wav, cuts_file, crop_file, stride, rate, tb,
                                      vs, total_frames, False, j,
@@ -717,7 +721,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     consistent, cwhy = frames_mod.sample_consistency(fdir, stride, rate, tb,
                                                      start_time=vs.get("start_time"))
     if not consistent:
-        return None, {"error": "sampled frame numbering is untrustworthy: %s" % cwhy}
+        return None, {"error": "%s (%s)" % (probe.UNEVEN, cwhy)}
     sampled = frames_mod.sampled_frames(fdir, stride)
     # COVERAGE, not just consistency. A decode that dies partway through and still exits 0 leaves a
     # correct PREFIX — every sampled name is exactly k*stride, so the consistency check passes — and
