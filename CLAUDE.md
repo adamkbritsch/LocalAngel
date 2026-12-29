@@ -263,8 +263,9 @@ its whole slot range; a word is pinned to the heard word of its kind inside its 
 **A mark whose word is on no list is checked by that very word in the transcript** (`slotfit._written_times`,
 2026-12-29). It used to look for any listed word, so a film with hardly a listed one among its marks was
 refused as the wrong version: 121 of the 3,463 films there is a list of. Seven such marks alone now place
-Pulp Fiction. A sentence about what is said has no vote, and marks nobody named refuse no file (too few to
-check, which is what is said). `join["events"]` stays the listed words alone: an unlisted one in it would
+Pulp Fiction. A sentence about what is said has no vote. With fewer than `MIN_TAGS` words marked by name the
+answer is "too few to check", never "the wrong version"; a film whose filters were chosen from the list is
+still not made then (pass1, "could not be confirmed"): 201 of the 3,463. `join["events"]` stays the listed words alone: an unlisted one in it would
 count as pinned and be muted nowhere.
 
 **The offset is known to a span, and a scene is covered across all of it** (live-caught
