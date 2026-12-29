@@ -639,6 +639,12 @@ class SillyWordsTests(unittest.TestCase):
             self.assertNotIn("silly", plan.normalize({"silly": no}))
         self.assertNotIn("silly", plan.normalize({}))
 
+    def test_a_picked_level_takes_it_back_and_nothing_else(self):
+        kept = {"groups": {"word:hell": "keep"}, "tags": {"3": "mute"}, "rule": 2}
+        for own in (True, False):
+            self.assertEqual(plan.leveled(dict(kept, silly=own)), kept)
+        self.assertEqual((plan.leveled(kept), plan.leveled(None)), (kept, None))
+
     def test_it_survives_the_reading_of_an_older_plan(self):
         for raw in ({"groups": {}, "tags": {}, "silly": True}, {"groups": {}, "tags": {}, "silly": True, "rule": 2}):
             self.assertIs(plan.by_hand(raw, LX, "PG")["silly"], True)

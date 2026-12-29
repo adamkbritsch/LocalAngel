@@ -402,6 +402,12 @@ def silly(plan, tier):
     return own if isinstance(own, bool) else tier == "G"
 
 
+def leveled(plan):
+    """PURE. `plan` once a level is picked for it: the silly words stand where that level has them, moved by hand or
+    not (decided 2026-12-29). The rows and the single entries he switched stay switched."""
+    return {k: v for k, v in plan.items() if k != "silly"} if isinstance(plan, dict) else plan
+
+
 def summary(tags, tier, lx):
     """PURE. What VidAngel marks in a film, as the filters to switch: [{key, kind, category,
     section, root, title, count, seconds, actions, default, locked, tags}], language first,

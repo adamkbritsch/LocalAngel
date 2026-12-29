@@ -1742,6 +1742,27 @@ class DecideFirstTests(_Maps):
         self.assertIn("already done", why)
         self.assertEqual(segmap.load(segmap.map_path(self.d, "fp1"))[0]["tier"], "PG")
 
+    def test_silly_words_go_with_start(self):
+        self._finished()
+        self.assertTrue(server.start_film(self.PATH, {"groups": {}, "silly": False}, tier="G", arm=lambda: None)[0])
+        self.assertEqual((self._item()["tier"], self._item()["plan"]["silly"]), ("G", False))
+        self.assertIs(server.build_state()["queue"][0]["plan"]["silly"], False)
+
+    def test_silly_words_moved_send_a_paused_film_through_its_scan_again(self):
+        plan = {"groups": {}, "tags": {}, "rule": server.plan_mod.RULE}
+        self._paused("pass2_queued", plan)
+        self.assertTrue(server.start_film(self.PATH, dict(plan, silly=True), arm=lambda: None)[0])
+        self.assertEqual(self._state(), "pass1_queued")
+
+    def test_a_level_picked_in_the_queue_moves_silly_words_in_the_map_too(self):
+        for put, tier, says in ((False, "G", True), (True, "PG-13", False), (None, "PG", False)):
+            plan = {"groups": {"word:hell": "keep"}, "tags": {}, "rule": server.plan_mod.RULE}
+            self._paused("pass2_queued", plan if put is None else dict(plan, silly=put))
+            wl, _why = worklist.load(worklist.list_path(self.d))
+            self.assertTrue(server.set_level(wl, self.PATH, tier)[0])
+            self.assertEqual(wl["items"][0]["plan"], plan, "what he switched in the list stays")
+            self.assertIs(segmap.load(segmap.map_path(self.d, "fp1"))[0]["silly"], says, tier)
+
     def test_a_level_sent_with_start_is_for_another_edition_only(self):
         """Before the first Start the level is the queue's own (the page's menu sets it at
         once); a film that failed is started again as it was."""

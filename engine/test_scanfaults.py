@@ -107,6 +107,14 @@ class ScanFaultTests(unittest.TestCase):
             self.assertTrue(os.path.exists(gone))
         self.assertTrue(scan()[1]["stages"]["extract"]["reused"])
 
+    def test_the_map_says_which_word_stands_in_a_muted_words_place(self):
+        """plan.silly: the switch, or the level's own where nobody moved it."""
+        out = tempfile.mkdtemp(dir=self.d)
+        for tier, plan, silly in (("G", None, True), ("G", {"silly": False}, False), ("PG", None, False), ("PG", {"silly": True}, True)):
+            sm, report = pass1.run(self.src, out_dir=out, tier=tier, plan=plan, skip_asr=True, skip_detect=True, skip_faces=True, use_vidangel=False)
+            self.assertIsNotNone(sm, report)
+            self.assertEqual((sm["tier"], sm["silly"]), (tier, silly), plan)
+
     def test_a_film_whose_pictures_are_uneven_is_refused_before_its_decode(self):
         """Every black screen and mute is placed by counting pictures. It took the whole decode to learn
         it, 22 minutes of a film, and the reason was "first pts [0, 12, 24, 36] with stride 12"."""

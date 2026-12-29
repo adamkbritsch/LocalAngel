@@ -348,7 +348,7 @@ def _suggested_under_tier(m, tier, cal):
     return None
 
 
-def _retier_map(fingerprint, tier):
+def _retier_map(fingerprint, tier, plan=None):
     """Mutates the film's segment map in place: set its tier and re-derive every PENDING moment's
     suggestion under it. (ok, reason). Decided moments keep their decisions — a preset changes
     what the cards open showing, not what Adam already answered.
@@ -369,7 +369,7 @@ def _retier_map(fingerprint, tier):
         # What the scan was made at, for save_plan: a finished scan at another level is not one
         # a render can carry on from.
         sm["scanned_tier"] = sm.get("scanned_tier") or sm.get("tier")
-    sm["tier"] = tier
+    sm["tier"], sm["silly"] = tier, plan_mod.silly(plan, tier)
     changed = 0
     for m in sm.get("moments") or []:
         if (m.get("decision") or "pending") != "pending":
@@ -770,7 +770,9 @@ def set_level(wl, remote_path, tier):
     if ok:
         # 2026-12-27: the map follows the queue item (_retier_map). A film not scanned yet has none,
         # which is no error: the work-list tier is what the scan reads when it runs.
-        why = "%s; %s" % (why, _retier_map(fp, tier)[1])
+        if item.get("plan") is not None:
+            item["plan"] = plan_mod.leveled(item["plan"])
+        why = "%s; %s" % (why, _retier_map(fp, tier, item.get("plan"))[1])
     return ok, why
 
 
