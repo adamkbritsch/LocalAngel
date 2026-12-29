@@ -55,7 +55,8 @@ _LIKE = {DROPS: ("chair", "clatter", "boxes"),
          DOOR: ("door_shut", "clank"),
          GLASS: ("bottle", "buzz", "clatter", "dishes", "clank"),
          CAR: ("car_off", "engine", "door_shut"),
-         RUNS: ("birds", "dog", "bushes", "whoosh")}
+         RUNS: ("birds", "dog", "bushes", "whoosh"),
+         "birds": ("bushes", "whoosh", "dog")}
 _BLAST = ("boxes", "alarm", "clatter", "whoosh", "runs")
 _IS_BLAST = re.compile(r"explo(?:d|si)|blast|bomb|grenade|dynamite|rocket|missile|detonat|blow")
 _NEAR = {w: names for names, words in (
@@ -72,7 +73,8 @@ _THINGS = {DOOR: "door doors lock locks padlock padlocks doorknob gate gates lat
            GLASS: "window windows mirror mirrors bottle bottles windshield windscreen vase light lights lamp lamps bulb bulbs "
                   "lightbulb chandelier television tv",
            CAR: "car cars truck trucks van vans vehicle vehicles suv bus jeep limousine taxi cab motorcycle motorcycles tire "
-                "tires tyre tyres"}
+                "tires tyre tyres",
+           "birds": "bird birds"}
 _THING = {w: name for name, words in _THINGS.items() for w in words.split()}
 _ARMS = re.compile(r"(?:\w*guns?|\w*rifles?|pistols?|revolvers?|weapons?|lasers?|shots?|rounds?|bullets?|rockets?|missiles?|cannons?|flares?|beams?|"
                    r"rpgs?|\w*grenades?|launchers?)$")
@@ -108,6 +110,9 @@ def _of(sentence):
     s = _OFTEN.sub(",", sentence.lower())
     hit = _IS_SHOT.search(s)
     if hit:
+        aimed = _named(s[hit.end():])                      # "lasers are shot at a bird"
+        if aimed and aimed[0][0] == "at" and aimed[0][1] in _THING:
+            return _THING[aimed[0][1]]
         who = _named(re.split(r"\b(?:as|while|when|after|before|until|and)\b|[,;]", hit.group(1))[-1])
         return _THING.get(who[0][1], DROPS) if who else DROPS
     if _UP.search(re.sub(r" ,(?= )", "", s)) or _NOBODY.search(s):

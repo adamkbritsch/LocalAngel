@@ -119,6 +119,13 @@ class AnswersTests(unittest.TestCase):
         self.assertIn("machine", among("A cook is shot beside a machine."))
         self.assertEqual(among("A sailor shoots several wooden spears at a cook, all of which miss.")[0], shotsound.RUNS)
 
+    def test_where_a_bird_is_shot_the_birds_fly_up(self):
+        for said in ("A cook shoots a bird.", "Two sailors are shooting at three grey birds.", "A bird is shot by a cook.",
+                     "Several lasers are shot at two birds."):
+            self.assertEqual(shotsound.stands_for(self.moment(said)), "birds", said)
+        for said in ("A cook shoots at a clay pigeon.", "A sailor shoots a cook beside a bird.", "A cook feeds a bird and is shot."):
+            self.assertEqual(shotsound.stands_for(self.moment(said)), shotsound.DROPS, said)
+
     def test_who_falls_into_water_is_heard_to(self):
         for said in ("A sailor shoots a cook, and he falls into the water.", "A cook staggers and falls into a river after he has been shot."):
             self.assertEqual(shotsound.stands_for(self.moment(said)), "splash", said)

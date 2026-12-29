@@ -1462,7 +1462,8 @@ what is worth keeping of the voices and the background is picked out, everything
   - THE SOUNDS are kinds of `worker/lib/softsounds/` (Stable Audio 3 Small SFX, like the soft shots): 28 names in
     `shotsound.SAYS`, each said as a whole short sentence and with at least two takes the listener knows for what they are
     and hears nothing violent in (but that glass breaks). The rule reads the verb (`NAMES`, five of them) and then the
-    place: in the street it drops on the ground, who falls into water is a splash. A new name needs its takes; a test asks.
+    place: in the street it drops on the ground, who falls into water is a splash, a shot at birds is birds. A new name
+    needs its takes; a test asks.
   - THE CHOOSER may name a better one: `pass2.shot_questions(sm)` says for each black screen what is told and which 3 to 8
     sounds may stand there (`shotsound.answers`: the rule's own first, then what the sentence names beside it, no two
     nearly the same, `ALIKE`: the model weighs one against the other), and its answers are read from the map,
