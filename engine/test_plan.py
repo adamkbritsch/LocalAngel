@@ -552,6 +552,19 @@ class SpelledTests(unittest.TestCase):
             g = plan.group_of(t)
             self.assertEqual(" ".join(plan.starts(t, g, LX, l) for l in ("G", "PG", "PG-13")), at, (wrote, g["key"]))
 
+    def test_a_marked_slur_that_is_read_as_a_milder_word_stays_muted(self):
+        """Read as a body word it would be kept at PG-13. The film goes by the same answer as the page
+        (vidalign.unheard_rows)."""
+        for wrote, root, at in (("n*ppl*", "Racial & Bigoted Slurs", "mute mute mute"),
+                                ("n*ppl*", "Childish Language", "mute mute keep"),
+                                ("redneck", "Racial & Bigoted Slurs", "mute mute mute")):
+            t = dict(_tag(1, "language", 999, root), description=wrote)
+            g = plan.group_of(t)
+            row = {"kinds": None, "family": slotfit.FAMILIES.get(root), "written": slotfit.meaning(wrote)[1]}
+            self.assertEqual(" ".join(plan.starts(t, g, LX, l) for l in ("G", "PG", "PG-13")), at, (wrote, root))
+            self.assertEqual(" ".join("mute" if plan.vidalign._would_mute(plan.vidalign._means(row, LX), LX, l) else "keep"
+                                      for l in ("G", "PG", "PG-13")), at, ("the film", wrote, root))
+
 
 class CardingTests(unittest.TestCase):
     def test_chosen_filters_card_every_listed_word_and_no_plan_cards_the_tier(self):

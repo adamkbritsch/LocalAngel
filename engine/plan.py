@@ -134,8 +134,10 @@ def starts(tag, group, lx, tier):
         if words and vidalign._would_mute(words, lx, tier):
             return "mute"
         # A word the level keeps, beside one no list has ("*h m* g*d"): the leaf says whether it is one
-        # of its own family. Where the row names no word either, the row's own rule holds.
-        if words and (whole or group.get("kinds") is not None):
+        # of its own family. Where the row names no word either, the row's own rule holds. So it does for a
+        # slur that is read as a milder word.
+        if words and (whole or group.get("kinds") is not None) \
+                and not vidalign.misread(words, slotfit.FAMILIES.get(group.get("root")), lx):
             return "keep"
         if slotfit.meaning(tag.get("description"))[0] == "word":
             return default_for(group, lx, tier)

@@ -724,16 +724,24 @@ def unheard_rows(join, lx, tier):
     # were black screens with the sound off and were left out here ("the same silence twice").
     # They are words now (scene_category), so one nobody heard is listened for again and, if
     # it stays unheard, muted as a stretch like any other marked word.
-    return rows, [i for i, r in enumerate(rows) if not r["events"] and _would_mute(_means(r), lx, tier)]
+    return rows, [i for i, r in enumerate(rows) if not r["events"] and _would_mute(_means(r, lx), lx, tier)]
 
 
-def _means(row):
+def misread(bases, family, lx):
+    """PURE. Is a tag of the slurs read as words that are none ("n*pp*" as a body word)? Then its description
+    was not understood and says nothing of how strong the word is."""
+    if "slur" not in (family or ()):
+        return False
+    return not any((lx.index.get(b) or slotfit.SPELLED.get(b) or ("",))[0] == "slur" for b in bases or ())
+
+
+def _means(row, lx):
     """PURE. The base words a tag can mean, for _would_mute, or None: its own, or for a word on no list
-    the ones its description spells (slotfit.spelled)."""
+    the ones its description spells (slotfit.spelled), unless they are misread."""
     if row["kinds"] is not None or not row.get("written"):
         return row["kinds"]
     bases, whole = slotfit.spelled(row["written"])
-    return bases if whole else None
+    return bases if whole and not misread(bases, row.get("family"), lx) else None
 
 
 def _unlisted(row):
