@@ -432,6 +432,38 @@ def _index(events):
     return by
 
 
+def _written_times(wtags, words):
+    """Mutates `wtags`: what a tag whose word is on no list can be checked by, the times that very word is
+    said (`times`) and those of them with a word's own timing (`exact`). Until 2026-12-29 such a tag looked
+    for any listed word, and a film with hardly another mark was refused as the wrong version: 121 of the
+    3,463 films VidAngel has a list of."""
+    import lexicon
+    forms, texts = {}, []
+    for w in words or []:
+        try:
+            a, b = float(w["start_cs"]) / 100.0, float(w["end_cs"]) / 100.0
+        except (TypeError, ValueError, KeyError):
+            continue
+        said, sources = lexicon.normalize(w.get("text")), w.get("sources")
+        row = (a, b - a <= EXACT_WORD_S and (not isinstance(sources, (list, tuple)) or not sources or "asr" in sources))
+        forms.setdefault(said, []).append(row)
+        texts.append((said, row))
+    texts.sort(key=lambda t: t[1][0])
+    known = {}
+    for t in wtags:
+        if t["kinds"] is not None or not t["written"]:
+            continue
+        key = (t["written"], t["family"])
+        if key not in known:
+            if len(t["written"]) == 1:
+                each = sorted(forms)
+                got = [r for a, _b in marked_phrases(each, t["family"], t["written"]) for r in forms[each[a]]]
+            else:
+                got = [texts[a][1] for a, _b in marked_phrases([s for s, _r in texts], t["family"], t["written"])]
+            known[key] = sorted(a for a, _e in got), sorted(a for a, e in got if e)
+        t["times"], t["exact"] = known[key]
+
+
 def _times(by, kinds):
     if kinds is None:
         return by.get(None) or []
@@ -458,7 +490,7 @@ def _histogram(wtags, by, scale):
     n = _nbins()
     diff = [0] * (n + 1)
     for t in wtags:
-        times = _times(by, t["kinds"])
+        times = t["times"] if "times" in t else _times(by, t["kinds"])
         if not times:
             continue
         a = t["a"] * scale
@@ -558,12 +590,11 @@ def _refine(wtags, events, scale, coarse):
     reach = REFINE_RANGE_S + 4.0 * WORD_SIGMA_S
     voters = []
     for t in wtags:
-        if t["kinds"] is None or (t["b"] - t["a"]) > SLOT_S:
+        if (t["kinds"] is None and "exact" not in t) or (t["b"] - t["a"]) > SLOT_S:
             continue
         a = t["a"] * scale
         ds = []
-        for kind in t["kinds"]:
-            times = by.get(kind) or []
+        for times in [t["exact"]] if "exact" in t else [by.get(kind) or [] for kind in t["kinds"]]:
             i = bisect.bisect_left(times, a + coarse - reach)
             while i < len(times) and times[i] <= a + coarse + SLOT_S + reach:
                 ds.append(times[i] - a)
@@ -632,8 +663,9 @@ def _clock(seconds):
     return "%d:%02d:%02d" % (s // 3600, (s % 3600) // 60, s % 60)
 
 
-def fit(tags, events):
-    """PURE and TOTAL. Fit a VidAngel timeline's language tags onto the words heard locally.
+def fit(tags, events, words=None):
+    """PURE and TOTAL. Fit a VidAngel timeline's language tags onto the words heard locally: the listed ones
+    (`events`), and in the film's `words` those a tag spells and no list has (_written_times).
 
     Returns {verdict, scale, offset, typed, matched, chance, confidence, sections, reasons}:
       verdict     'fits' | 'different_cut' | 'no_match' | 'unverified' (see the module docstring)
@@ -647,9 +679,12 @@ def fit(tags, events):
       confidence  0..1, the share of tags pinned beyond chance
       sections    [{va_from, va_to, tags, matched, best, best_offset, own_offset}] in film order
       reasons     plain sentences for the review card and the failure message"""
-    wtags = word_tags(tags)
+    wtags = [t for t in word_tags(tags) if not t["remark"]]     # a sentence about what is said is no word
     by = _index(events)
+    if words is not None:
+        _written_times(wtags, words)
     n = len(wtags)
+    named = sum(1 for t in wtags if t["kinds"] is not None or t["written"])
     out = {"verdict": "unverified", "scale": 1.0, "offset": 0.0, "offset_lo": 0.0, "offset_hi": 0.0,
            "exact": 0, "typed": n, "matched": 0, "chance": 0.0, "confidence": 0.0, "sections": [],
            "reasons": []}
@@ -659,7 +694,7 @@ def fit(tags, events):
             "is the same cut" % (n, "" if n == 1 else "s"))
         if n == 0 or not by:
             return out
-    if not by:
+    if not by and not any(t.get("times") for t in wtags):
         out["reasons"].append("no listed words were heard in this file, so the version could not "
                               "be checked against VidAngel's")
         return out
@@ -725,6 +760,10 @@ def fit(tags, events):
         if len(own) > 1:
             out["reasons"].append("%d stretches of the film sit at their own offset"
                                   % len(own))
+    elif not significant and named < MIN_TAGS:
+        # What nobody named cannot be missing.
+        out["reasons"].append("VidAngel marks only %d word%s by name in this title, too few to check that this "
+                              "file is the same cut" % (named, "" if named == 1 else "s"))
     elif not significant:
         out["verdict"] = "no_match"
         out["reasons"].append(
@@ -771,7 +810,7 @@ def slot_window(f, a, b, pad=TOL_S):
     last — at the earliest offset the fit allows for the one and the latest for the other."""
     scale = float((f or {}).get("scale") or 1.0)
     lo, hi = offset_span(f)
-    return float(a) * scale + lo - pad, float(b) * scale + hi + SLOT_S + pad
+    return float(a) * scale + lo - pad, float(b) * scale + hi + SLOT_S * max(scale, 1.0) + pad
 
 
 def answers(row, event):

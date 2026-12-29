@@ -115,6 +115,14 @@ class ReadingTests(unittest.TestCase):
     def test_sdh_annotations_speakers_and_dashes_are_not_speech(self):
         self.assertEqual(st.clean("[DOOR SLAMS]\nDRIVER: - Get in.\n(laughs) Now"), "Get in. Now")
 
+    def test_god_damn_is_read_as_the_one_word_it_is(self):
+        self.assertEqual(st.clean("God damn it! Oh, god\ndamned."), "Goddamn it! Oh, goddamned.")
+        for fine in ("God, damn it", "God bless", "Damn God", "a demigod damn it"):
+            self.assertEqual(st.clean(fine), fine)
+        for words in ([], [W("God", 1000, 1020), W("damn", 1025, 1060)], [W("Goddamn", 1000, 1060)]):
+            x = st.cross_reference(words, [cue(990, 1200, "God damn")], LX, lexicon, "PG-13")
+            self.assertEqual(len(x["read_only"]) + len(x["corroborated"]), 1, words)
+
     def test_sung_words_are_kept(self):
         self.assertEqual(st.clean("♪ Into the night ♪"), "Into the night")
 
@@ -195,6 +203,19 @@ class CrossReferenceTests(unittest.TestCase):
         words = [W("get", 1000, 1040), W("out", 1160, 1200)]
         h = st.cross_reference(words, [cue(950, 1250, "get hell out")], LX, lexicon, "G")["read_only"][0]
         self.assertEqual((h["start_cs"], h["end_cs"]), (1040.0, 1160.0))
+
+    def test_a_line_that_ends_before_it_begins_is_muted_like_any_other(self):
+        """Its range ran backwards and the mute was one frame long: the word could be heard."""
+        for end in (900, 1000, None):
+            x = st.cross_reference([], [cue(1000, end, "Oh hell")], LX, lexicon, "G")
+            (m,) = moments.language_moments(st.flagged_with_sources([], x, LX, "G"), 25, [])
+            self.assertTrue(m["start_frame"] <= 250 and m["end_frame"] >= 300, (end, m))
+
+    def test_a_word_two_tracks_show_at_other_times_is_muted_in_both(self):
+        """One hit stands for both, and only the first one's time was muted."""
+        cues = [cue(1000, 1100, "Oh hell", "s6_full"), cue(1060, 1300, "Oh, hell!", "s7_sdh", "sdh")]
+        (h,) = st.cross_reference([], cues, LX, lexicon, "G")["read_only"]
+        self.assertTrue(h["within"][0] <= 1000 and h["within"][1] >= 1300, h)
 
     def test_a_reverent_line_read_but_not_heard_opens_as_not_counting(self):
         x = st.cross_reference([], [cue(1000, 1200, "God bless you")], LX, lexicon, "G")
@@ -524,6 +545,37 @@ class ReadAllTests(unittest.TestCase):
                                 tracks=[{"index": 3, "codec": "subrip", "kind": "text", "role": "forced"}])
         self.assertEqual((asked, [c["track"] for c in cues]), ([["0:3"]], ["s3_forced"]))
 
+    def test_the_last_picture_of_a_track_needs_no_end(self):
+        """A Blu-ray's last line ends with the picture after it, and there may be none. In a film whose
+        picture begins late that stopped the whole scan with a TypeError."""
+        import test_pgs
+        streams = [{"index": 6, "codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle",
+                    "tags": {"language": "eng"}, "disposition": {}}]
+
+        def run(argv, abort):
+            with open(argv[-1], "wb") as f:
+                f.write(test_pgs.CueTests()._one_cue([test_pgs.ods(1, 4, 2, test_pgs.RLE)]))
+            return self._R()
+
+        def ocr(manifests, out, custom, cb, abort):
+            with open(out, "w") as f:
+                json.dump({"results": [{"track": "s6_full", "cue": 0, "start_cs": 1000, "end_cs": None,
+                                        "text": "Go to hell", "confidence": 1.0}]}, f)
+            return True, out
+        for late in (0, 0.5):
+            (c,), _rep = st.read_all("/film.mkv", streams, self.d, "ffmpeg", ocr=ocr, run=run, picture_start=late)
+            self.assertEqual((c["start_cs"], c["end_cs"]), (1000 - 100 * late, 1300 - 100 * late))
+
+    def test_a_subtitle_file_in_utf_16_is_read(self):
+        """Windows writes such files. Read as UTF-8 one had no line at all, and nothing said so."""
+        side = os.path.join(self.d, "subs", "sidecar")
+        os.makedirs(side)
+        for how in ("utf-16", "utf-8-sig", "utf-8", "cp1252"):
+            with open(os.path.join(side, "Film.en.srt"), "wb") as f:
+                f.write(u"1\n00:00:20,000 --> 00:00:21,000\nDamn caf\u00e9\n".encode(how))
+            cues, _rep = st.read_all("/film.mkv", [], self.d, "ffmpeg", ocr=None)
+            self.assertEqual([c["text"] for c in cues], [u"Damn caf\u00e9"], how)
+
     def test_text_tracks_sidecars_and_a_failing_track(self):
         streams = [{"index": 3, "codec_type": "subtitle", "codec_name": "subrip",
                     "tags": {"language": "eng", "title": "English"}, "disposition": {}},
@@ -748,6 +800,11 @@ class ReaderTests(unittest.TestCase):
         self.assertTrue(st.was_read({"tracks": [], "cues": 0}))        # a film with none
         self.assertTrue(st.was_read({"tracks": [{"skipped": "codec dvd_subtitle cannot be read"}]}))
         self.assertTrue(st.was_read(None))
+
+    def test_a_track_that_could_not_be_copied_out_is_tried_again_at_the_next_start(self):
+        """A full disk, or a film that went away while it was read: the step was finished without the
+        film's subtitles, for every later Start too."""
+        self.assertFalse(st.was_read({"tracks": [{"cues": 9}, {"skipped": "extraction failed: No space left"}]}))
 
     def test_the_steps_line_says_a_failed_read_is_not_an_empty_film(self):
         self.assertEqual(st.summary({"cues": 692}, 692), "692 subtitle line(s)")

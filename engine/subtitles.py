@@ -28,6 +28,8 @@ import os
 import re
 import sys
 
+import lexicon
+
 TEXT_CODECS = ("subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text")
 IMAGE_CODECS = {"hdmv_pgs_subtitle": "pgs", "dvd_subtitle": "vobsub"}
 FILE_OF = {"text": ".srt", "pgs": ".sup", "vobsub": ".mks"}
@@ -47,6 +49,7 @@ DEDUPE_CS = 150
 LINE_EDGE_CS = 50          # a line is said this much before or after it is shown, nearly always
 FREE_EDGE_CS = 120         # one in a hundred comes up later: this much where nobody else is heard
 NEXT_WORD_CS = 15          # the shortest the heard word after a missing one can be
+NO_END_CS = 300            # a line that says no end, or one before its beginning, is up this long
 
 
 # ---- which tracks ---------------------------------------------------------------------------------
@@ -185,6 +188,27 @@ def parse_srt(text):
     return out
 
 
+def _ended(cue):
+    """PURE. The cue with an end after its beginning: a Blu-ray's last picture has none, and a file made by
+    hand can say anything."""
+    if cue.get("end_cs") is None or cue["end_cs"] <= cue["start_cs"]:
+        return dict(cue, end_cs=cue["start_cs"] + NO_END_CS)
+    return cue
+
+
+def _written(path):
+    """The text of a subtitle file, whatever it was written in: a file from a Windows program can be UTF-16
+    or its own old alphabet."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16", "replace")
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", "replace")
+
+
 _ANNOT = re.compile(r"\[[^\]]*\]|\([^)]*\)")
 _SPEAKER = re.compile(r"^\s*[A-Z][A-Z0-9 .'\-]{1,30}:\s*")
 
@@ -206,7 +230,7 @@ def clean(text):
         # No English word begins with an l and one of these: "lf", "ls", "lt's", "lrish".
         line = re.sub(r"(?<![\w'\u2019])l(?=[cdfgkmnprstvz][a-z]*\b)(?!(?:td|t\.))", "I", line)
         out.append(line)
-    return " ".join(" ".join(out).split())
+    return lexicon.god_damn(" ".join(" ".join(out).split()))
 
 
 _TOKEN = re.compile(r"[A-Za-z0-9*#@$%]+(?:(?:['\u2019]|-+|\u2014+)[A-Za-z0-9*#@$%]+)*(?:-{2,}|\u2014+)?")
@@ -371,8 +395,7 @@ def cross_reference(words, cues, lx, lexicon_mod, tier="PG"):
     words = words or []
     claimed = {}                                    # track -> transcript indices already answering
     for cue in sorted(cues or [], key=lambda c: c["start_cs"]):
-        if cue.get("end_cs") is None:
-            cue = dict(cue, end_cs=cue["start_cs"] + 300)
+        cue = _ended(cue)
         toks = tokens(clean(cue.get("text")))
         if not toks:
             continue
@@ -450,6 +473,9 @@ def cross_reference(words, cues, lx, lexicon_mod, tier="PG"):
                      and abs(h["start_cs"] - p["start_cs"]) <= DEDUPE_CS), None)
         if mate is not None:
             paired.add(mate)
+            p = kept[mate]
+            if p.get("within") and h.get("within"):         # it can be wherever either track shows it
+                p["within"] = [min(p["within"][0], h["within"][0]), max(p["within"][1], h["within"][1])]
             continue
         kept.append(h)
     return {"corroborated": corroborated, "read_only": kept,
@@ -716,8 +742,7 @@ def _worth_reading(named, source, sdir, ffmpeg, ocr, run, abort):
     for (name, t), out in zip(named, outs):
         try:
             if t["kind"] == "text":
-                with open(out, encoding="utf-8", errors="replace") as f:
-                    said[name] = parse_srt(f.read())
+                said[name] = parse_srt(_written(out))
             else:
                 m = pgs.write_pngs(_pictures(t, out, run, abort)[:SAMPLE_LINES], os.path.join(folder, name), name)
                 manifests.append(save_json(os.path.join(folder, name + ".manifest.json"), m))
@@ -731,6 +756,9 @@ def _worth_reading(named, source, sdir, ffmpeg, ocr, run, abort):
                     said.setdefault(c["track"], []).append(c)
     return [n for n, _t in named if in_english(said.get(n) or [])] \
         or [n for n, _t in named if not said.get(n)]
+
+
+NOT_COPIED = "extraction failed"
 
 
 def read_all(source, streams, work_dir, ffmpeg, ocr, custom_words=None, run=None, abort=None,
@@ -773,12 +801,11 @@ def read_all(source, streams, work_dir, ffmpeg, ocr, custom_words=None, run=None
         if getattr(r, "aborted", False):
             break
         if r.returncode != 0 or not os.path.exists(out):
-            entry["skipped"] = "extraction failed: %s" % ((r.stderr or "").strip().splitlines()[-1:] or ["?"])[0][:200]
+            entry["skipped"] = NOT_COPIED + ": %s" % ((r.stderr or "").strip().splitlines()[-1:] or ["?"])[0][:200]
             continue
         if t["kind"] == "text":
             try:
-                with open(out, encoding="utf-8", errors="replace") as f:
-                    got = parse_srt(f.read())
+                got = parse_srt(_written(out))
             except Exception as e:  # noqa: BLE001
                 entry["skipped"] = "unreadable: %s" % e
                 continue
@@ -824,13 +851,13 @@ def read_all(source, streams, work_dir, ffmpeg, ocr, custom_words=None, run=None
     if os.path.isdir(side):
         for n in sorted(os.listdir(side)):
             if n.lower().endswith(".srt"):
-                with open(os.path.join(side, n), encoding="utf-8", errors="replace") as f:
-                    got = parse_srt(f.read())
+                got = parse_srt(_written(os.path.join(side, n)))
                 role = "sdh" if re.search(r"\.(sdh|cc|hi)\.srt$", n, re.I) else "full"
                 for c in got:
                     c.update(track="sidecar:" + n, role=role)
                 cues += got
                 report["sidecars"] += 1
+    cues = [_ended(c) for c in cues]
     late = float(probe.start_of({"start_time": picture_start})) * 100.0
     if late:
         for c in cues:
@@ -880,10 +907,12 @@ def stage_params(streams, reader=None):
 
 
 def was_read(report):
-    """PURE. False when the reader itself failed. Such a step is not finished and its (empty)
-    result is never reused: the film has subtitles, this run could not read them. A track that
-    could not be extracted, or a film with no subtitles, is a result like any other."""
-    return not (report or {}).get("ocr_error")
+    """PURE. False when the reader itself failed, or a track could not be copied out of the film (a full
+    disk, a film that went away). Such a step is not finished and its result is never reused: the film
+    has subtitles, this run could not read them. A film with none is a result like any other."""
+    report = report or {}
+    return not (report.get("ocr_error") or any(str(t.get("skipped") or "").startswith(NOT_COPIED)
+                                               for t in report.get("tracks") or []))
 
 
 def summary(report, n_cues):

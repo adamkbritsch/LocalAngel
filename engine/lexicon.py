@@ -69,7 +69,7 @@ DEFAULT_ENTRIES = [
     ("paki",        "slur",      5, ["pakis"]),
     ("coon",        "slur",      5, ["coons"]),
     ("darkie",      "slur",      5, ["darkies", "darky"]),
-    ("faggot",      "slur",      5, ["faggots", "fag", "fags", "faggy"]),
+    ("faggot",      "slur",      5, ["faggots", "fag", "fags", "faggy", "faggotry"]),
     ("dyke",        "slur",      5, ["dykes"]),
     ("tranny",      "slur",      5, ["trannies"]),
     ("retard",      "slur",      5, ["retards", "retarded"]),
@@ -94,11 +94,11 @@ DEFAULT_ENTRIES = [
     ("yid",         "slur",      5, ["yids"]),
     ("heeb",        "slur",      5, ["heebs"]),
     ("damn",        "profanity", 1, ["dammit", "damnit", "damned", "damning", "damnedest",
-                                     "damndest"]),
+                                     "damndest", "damns"]),
     ("goddamn",     "deity",     3, ["goddammit", "goddamnit", "god-damn", "goddamned", "goddam",
                                      "goddamit"]),
-    ("hell",        "profanity", 1, []),
-    ("crap",        "crude",     1, ["crappy"]),
+    ("hell",        "profanity", 1, ["hells", "hellhole", "hellholes"]),
+    ("crap",        "crude",     1, ["crappy", "crapped", "crapping", "crapper"]),
     ("god",         "deity",     1, ["gods"]),
     ("jesus",       "deity",     2, []),
     ("christ",      "deity",     2, []),
@@ -119,12 +119,13 @@ DEFAULT_ENTRIES = [
                                      "shitload", "shitface", "shitfaced", "bullshitting",
                                      "bullshitter", "shite", "shat"]),
     ("dick",        "sexual",    3, ["dicks", "dickhead", "dickheads", "dickless", "dickwad",
-                                     "dickwads", "dickish"]),
+                                     "dickwads", "dickish", "dicked", "dicking"]),
     # "pricks" was missing (review 2026-12-27, Pulp Fiction: "any of you fucking pricks move" —
     # VidAngel tags it, the transcript had it, and the list only knew the singular).
     ("prick",       "sexual",    3, ["pricks"]),
-    ("sex",         "sexual",    2, ["sexy", "sexual"]),
-    ("whore",       "sexual",    3, ["whores", "whoring", "whorehouse", "whorehouses"]),
+    ("sex",         "sexual",    2, ["sexy", "sexual", "sexier", "sexiest", "sexually"]),
+    ("whore",       "sexual",    3, ["whores", "whoring", "whorehouse", "whorehouses", "whored",
+                                     "whorish"]),
     # MEASURED on Drive 2026-12-27: VidAngel takes this word twice and the list did not know
     # it, so the scan could not place either one (a 7 s stretch was muted for one of them) and
     # a black screen's caption printed it (spoken.py).
@@ -146,12 +147,12 @@ DEFAULT_ENTRIES = [
     ("tits",        "sexual",    3, ["titties", "titty"]),
     ("blowjob",     "sexual",    3, ["blowjobs", "handjob", "handjobs"]),
     ("twat",        "sexual",    3, ["twats"]),
-    ("wanker",      "crude",     3, ["wankers", "wanking", "wank", "wanks"]),
-    ("arse",        "crude",     2, ["arses", "arsehole", "arseholes"]),
+    ("wanker",      "crude",     3, ["wankers", "wanking", "wank", "wanks", "wanked"]),
+    ("arse",        "crude",     2, ["arses", "arsed", "arsehole", "arseholes"]),
     # Asked of the list and missing, 2026-12-29: words neither of the first two films says. Words with an innocent use ("cum laude",
     # "homo sapiens", "the boob tube") are muted only where a tag means them: slotfit.ONLY_WHERE_*.
     ("boner",       "sexual",    3, ["boners", "hard-on", "hard-ons"]),
-    ("jizz",        "sexual",    3, []),
+    ("jizz",        "sexual",    3, ["jizzed", "jizzing"]),
     ("jerkoff",     "sexual",    3, ["jerkoffs", "jackoff", "jackoffs"]),
     ("schlong",     "sexual",    3, ["schlongs"]),
     ("dildo",       "sexual",    3, ["dildos"]),
@@ -312,6 +313,16 @@ def normalize(word):
     if s.endswith("'s"):
         s = s[:-2]
     return s.strip()
+
+
+_GOD_DAMN = re.compile(r"\b(god)\s+(dam(?:n(?:ed|it|s)?|mit)?)\b", re.I)
+
+
+def god_damn(text):
+    """PURE. The text with "God damn" as the one word it is ("God damn it!" -> "Goddamn it!"). Written apart
+    it is two mild words, and what is muted would hang on how somebody spelled it."""
+    return _GOD_DAMN.sub(lambda m: m.group(1) + (m.group(2) if m.group(1).isupper() else m.group(2).lower()),
+                         str(text or ""))
 
 
 def _expand(word, variants):
@@ -525,6 +536,6 @@ def load(path=None, entries=None):
             with open(path) as f:
                 doc = json.load(f)
             return Lexicon(doc.get("entries"), doc.get("allow")), "loaded %s" % path
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, TypeError, AttributeError) as e:
             return Lexicon(), "lexicon at %s unreadable (%s) — using defaults" % (path, e)
     return Lexicon(), "built-in defaults"

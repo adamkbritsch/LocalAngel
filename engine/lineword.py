@@ -603,8 +603,10 @@ def _words(text):
 
 
 def _mark(text, muted):
-    """PURE. The row's text with each dash turned into the word it stands for, between marks. A
-    list that does not fit the dashes is not trusted, and the dashes stay dashes."""
+    """PURE. The row's text with each dash turned into the word it stands for, between marks, and with
+    the apostrophe the rules here are written with. A list that does not fit the dashes is not trusted,
+    and the dashes stay dashes."""
+    text = text.replace("\u2019", "'")
     if not isinstance(muted, (list, tuple)) or len(muted) != text.count(MASK):
         return text
     words = iter(muted)
@@ -839,7 +841,7 @@ def word_turn(turn, kinds, grade, answers=False, muted=None, turns=None):
     """PURE but for `turns` (sillyword.slots' `uses`, of the whole caption). (text, whys). What
     one person says in one caption. `muted` is the words its dashes stand for. `whys` is the set of
     what was done to it (word_sentence, "mended" and "clean")."""
-    was = " ".join(turn.split())
+    was = " ".join(turn.replace("\u2019", "'").split())
     flat = _mark(was, muted)
     if muted and grade == LITERAL and any(
             p.search(str(w or "")) for w in muted for p, _to_ in _EXPLICIT):
@@ -879,7 +881,7 @@ def slots(row, moments, tier):
                       and m.get("category") == "language"],
                      int(row["start_frame"]), int(row["end_frame"]))
     grade = describe.grade(tier)
-    text, muted = str(row.get("text") or ""), row.get("muted")
+    text, muted = str(row.get("text") or "").replace("\u2019", "'"), row.get("muted")
     if not isinstance(muted, (list, tuple)) or len(muted) != text.count(MASK):
         return text
     uses, words, out = {"": seed(text, muted)}, iter(muted), []

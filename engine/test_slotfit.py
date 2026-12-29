@@ -105,6 +105,43 @@ class FitTests(unittest.TestCase):
                 {"tag_id": 3, "leaf_id": 74, "mapped_to": "language", "start": 72, "end": 72, "seen": True, "said": True}]
         self.assertEqual([t["tag_id"] for t in slotfit.word_tags(tags)], [1, 3])
 
+    def mild(self, offset, seed=4, said=("stupid", "geez", "butt", "stupid's")):
+        """A family film: 24 marks of words no list of ours has, spelled by their descriptions, and its words."""
+        rnd = random.Random(seed)
+        words, tags = [], []
+        for i in range(24):
+            t, w = 60.0 + 230.0 * i + rnd.uniform(0, 90), said[i % len(said)]
+            words += [{"text": x, "start_cs": (t + k) * 100, "end_cs": (t + k) * 100 + 30}
+                      for k, x in enumerate(("you", w + ",", "come", "here"))]
+            slot = int((t + 1 - offset) // 6) * 6
+            tags.append({"tag_id": i, "leaf_id": 999, "mapped_to": "language", "root": "Profanity",
+                         "description": (w[:2] + "*" + w[3:]).replace("'s", ""), "start": slot, "end": slot})
+        return words, tags
+
+    def test_a_film_whose_marked_words_are_on_no_list_is_checked_by_them(self):
+        """It was refused as the wrong version: a word no list has could only be found as a listed one."""
+        words, tags = self.mild(8.0)
+        events = slotfit.word_events(words, lexicon.Lexicon())
+        self.assertEqual(events, [])
+        f = slotfit.fit(tags, events, words)
+        self.assertEqual((f["verdict"], f["scale"], f["matched"]), ("fits", 1.0, 24))
+        self.assertAlmostEqual(f["offset"], 8.0, delta=1.0)
+        self.assertGreaterEqual(f["exact"], 20)
+        other = self.mild(8.0, seed=9)[0]
+        self.assertFalse(slotfit.usable(slotfit.fit(tags, slotfit.word_events(other, lexicon.Lexicon()), other)))
+
+    def test_marks_that_name_no_word_prove_no_wrong_version(self):
+        """Nine sentences about what is said and one word: nothing of them can be looked for."""
+        ev = film()
+        tags = [dict(t, leaf_id=999, description="Somebody talks about a lady.") for t in tags_for(film(n=9, seed=8), lambda t: 0.0)]
+        f = slotfit.fit(tags + tags_for(ev[:1], lambda t: 0.0), ev, [])
+        self.assertEqual((f["verdict"], f["typed"]), ("unverified", 1))
+        self.assertIn("only 1 spoken word ", f["reasons"][0])
+        self.assertFalse(slotfit.rejects(f))
+        f = slotfit.fit([dict(t, description="") for t in tags], ev, [])        # not even a sentence
+        self.assertEqual((f["verdict"], f["typed"]), ("unverified", 9))
+        self.assertIn("only 0 words by name", f["reasons"][0])
+
     def test_too_few_word_tags_is_unverified_not_a_rejection(self):
         ev = film(n=3, seed=6)
         f = slotfit.fit(tags_for(ev, lambda t: 4.0), ev)
@@ -283,6 +320,11 @@ class AssignTests(unittest.TestCase):
     def test_a_slot_window_runs_to_the_end_of_the_last_slot(self):
         f = {"scale": 1.0, "offset": 10.0}
         self.assertEqual(slotfit.slot_window(f, 600, 612, pad=0.0), (610.0, 628.0))
+
+
+    def test_a_slot_is_longer_in_a_film_that_runs_slower(self):
+        f = {"scale": 25.0 / 24.0, "offset": 0.0}
+        self.assertEqual(slotfit.slot_window(f, 600, 600, pad=0.0), (625.0, 631.25))
 
 
 class OffsetTests(unittest.TestCase):

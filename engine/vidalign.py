@@ -195,11 +195,9 @@ def residual_frames(sampled, windows):
     return out
 
 
-# The runtime-drift check (2026-12-26, Adam importing Saw): a file labeled "Director's Cut" must be
-# checked against the length of the VidAngel copy the fit scales it onto, because a different cut
-# makes every timestamp land on the wrong scene even when the fit is "confident". The 2% boundary
-# is score_work's (runtime within 2% earns the full +0.25 there): inside it, drift is ordinary
-# re-encode noise the fit absorbs; beyond it, expect theatrical-vs-director's and say so.
+# The runtime check (2026-12-26, a director's cut): a file much longer or shorter than VidAngel's copy is
+# probably another cut. It only says so beside the version check, which goes by the words heard
+# (slotfit.fit) and is what refuses a file. The 2% boundary is score_work's.
 RUNTIME_DRIFT_PCT = 2.0
 
 
@@ -221,8 +219,7 @@ def runtime_warning(local_runtime, vidangel_runtime):
         return None
     side = "longer" if lr > vr else "shorter"
     return ("local file is %.0f%% %s than VidAngel's copy (%.0f min vs %.0f min) — "
-            "possibly a different cut (e.g. theatrical vs director's cut); timestamps will be "
-            "scaled onto a runtime that is not the one on disk"
+            "possibly a different cut (theatrical against director's cut)"
             % (pct, side, lr / 60.0, vr / 60.0))
 
 
@@ -283,13 +280,13 @@ def fetch_timeline(source, local_runtime, fetch=None, cache_dir=None, refresh=Fa
     return timeline, info
 
 
-def best_list(timeline, events, others, keep=()):
+def best_list(timeline, events, others, keep=(), words=None):
     """PURE. (timeline, fit, tried): the list of the title that is this file's. A title has a list a
     recording, and the one VidAngel answers with is only the first of them. Another is taken only
     when it FITS, and only when the first does not or finds fewer of its words in this file. And only
     when it has every single entry he switched (`keep`): one it lacks would be left in unasked."""
     def fit(t):
-        return slotfit.fit([x for x in (t.get("tags") or []) if isinstance(x, dict)], events)
+        return slotfit.fit([x for x in (t.get("tags") or []) if isinstance(x, dict)], events, words)
     rows = [(timeline, fit(timeline))]
     keep = {str(k) for k in keep or ()}
     for t in others:
@@ -303,9 +300,10 @@ def best_list(timeline, events, others, keep=()):
 
 
 def open_join(sm, source, events, fetch=None, cache_dir=None, refresh=False, fetch_episode=None,
-              checkable=True, others=None, keep=()):
+              checkable=True, others=None, keep=(), words=None):
     """NOT pure (network), total. Fetch the film's VidAngel timeline and check it against the
-    words heard locally (`events`: slotfit.word_events of the transcript). Stores the whole
+    words heard locally (`events`: slotfit.word_events of the transcript; `words`: all of it, for the
+    marks of words no list has). Stores the whole
     picture on sm["vidangel"] for the review card and returns the JOIN — a dict every later step
     reads: {tags, fit, events, info} — or None when there is no timeline to join.
 
@@ -328,7 +326,7 @@ def open_join(sm, source, events, fetch=None, cache_dir=None, refresh=False, fet
         def others(t):
             return vidangel.other_lists(t, **({"cache_dir": cache_dir} if cache_dir else {}))
     timeline, f, tried = best_list(timeline, events, others(timeline) if others and checkable else [],
-                                   keep)
+                                   keep, words)
     tags = [t for t in (timeline.get("tags") or []) if isinstance(t, dict)]
     if not checkable and slotfit.rejects(f):
         f = dict(f, verdict="unverified", scale=1.0, offset=0.0, confidence=0.0, sections=[],

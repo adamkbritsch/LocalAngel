@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+import wave
 
 import cancel
 import card
@@ -330,6 +331,11 @@ def words_from_tokens(tokens):
                  "end_cs": max(0.0, float(start), float(end)), "prob": rows[0][4]}
             if last is not None and k not in lost:
                 w["mark_cs"] = float(last)      # where its sound ends, without the tail
+            both = "%s %s" % (out[-1]["text"], text) if out else ""
+            if lexicon.god_damn(both) != both and w["end_cs"] - out[-1]["start_cs"] <= MAX_WORD_CS:
+                w.update(text=lexicon.god_damn(both), start_cs=out[-1]["start_cs"],
+                         prob=min(out[-1]["prob"] or 0.0, w["prob"] or 0.0))
+                out.pop()
             out.append(w)
     return out
 
@@ -444,7 +450,6 @@ APART_CS = 300                     # a second hearing's cuts are this far from t
 def cut_spans(wav, until_cs=None, apart=()):
     """[(start_cs, end_cs, loudest sample)] from the start of a 16-bit mono WAV to its end, or to
     `until_cs`. `apart` are places another hearing was cut at: this one is cut at others."""
-    import wave
     import numpy as np
     with wave.open(wav, "rb") as r:
         rate, n = r.getframerate(), r.getnframes()
@@ -479,7 +484,6 @@ def _loudest(x):
 
 def _these_spans(wav, only):
     """cut_spans' answer for the stretches `only`, [[start_cs, end_cs]]."""
-    import wave
     import numpy as np
     out = []
     with wave.open(wav, "rb") as r:
@@ -572,7 +576,7 @@ def transcribe(wav, out_prefix, model=DEFAULT_MODEL, whisper=WHISPER,
             if loud < SILENT_PEAK:
                 with open(path + ".json", "w") as f:
                     json.dump({"transcription": []}, f)
-    except (OSError, EOFError, ValueError) as e:
+    except (OSError, EOFError, ValueError, wave.Error) as e:
         return None, "could not cut the sound: %s" % e
 
     def left():
@@ -590,6 +594,8 @@ def transcribe(wav, out_prefix, model=DEFAULT_MODEL, whisper=WHISPER,
         # without the marks, so its words take their offsets, and the rest goes on.
         before = left()
         ask = (lambda: left()) if marks else (lambda: left()[:1])
+        if not marks:
+            open(before[0] + ".plain", "w").close()
         try:
             r = _listen(lambda: build_transcribe_command(whisper, model, ask(), None, language,
                                                          dtw_preset=marks, threads=threads,
@@ -624,9 +630,17 @@ def transcribe(wav, out_prefix, model=DEFAULT_MODEL, whisper=WHISPER,
     # subtitles are known, so a copy the subtitles corroborate is kept.)
     doc, dropped, phrases = drop_hallucinated_loops(doc)
     tokens = parse_tokens(doc)
-    ok, why = require_dtw(tokens)
-    if not ok:
-        return None, why
+    # Asked of the cuts that were heard with the marks. No word at all is no transcript of a film, but a
+    # few places where nobody speaks are an answer: the last listen hears a cut again whose one word it
+    # had muted, and that stopped the film (found 2026-12-29).
+    marked = parse_tokens({"transcription": [seg for (got, _at), (path, _off) in zip(answers, cuts)
+                                             if not os.path.exists(path + ".plain")
+                                             for seg in got["transcription"]]})
+    why = "%d tokens" % len(tokens)
+    if marked or (only is None and not tokens):
+        ok, why = require_dtw(marked)
+        if not ok:
+            return None, why
     shutil.rmtree(folder, ignore_errors=True)
     if on_progress is not None:
         on_progress(100)
@@ -820,11 +834,10 @@ def repair_loops(doc, wav, work_prefix, keep=None, transcribe=None, abort=None, 
 def cut_wav(src, dst, start_cs, end_cs, even=False):
     """Copy [start_cs, end_cs) of a 16-bit PCM WAV to `dst` (standard library `wave`). Returns the
     true start in cs (clamped at 0) — the offset to add back to every word time read from the cut.
-    `even` brings the cut to the same loudness as any other (EVEN_PEAK)."""
-    import wave
+    `even` brings the cut to the same loudness as any other (EVEN_PEAK). Past the sound's end it is empty."""
     with wave.open(src, "rb") as r:
         rate, n = r.getframerate(), r.getnframes()
-        a = max(0, int(float(start_cs) / 100.0 * rate))
+        a = min(n, max(0, int(float(start_cs) / 100.0 * rate)))
         b = min(n, max(a + 1, int(float(end_cs) / 100.0 * rate)))
         r.setpos(a)
         data = r.readframes(b - a)
@@ -945,7 +958,14 @@ def transcribe_window(wav, start_cs, end_cs, work_prefix, prompt=None, model=DEF
         cut = work_prefix + ".wav"
         try:
             offset = cut_wav(wav, cut, start_cs, end_cs, even=True)
-        except (OSError, EOFError) as e:
+            with wave.open(cut, "rb") as f:
+                if not f.getnframes():
+                    return [], "the sound has ended there"
+            # whisper leaves no answer to a sound it cannot read, and ends well: what an earlier run left
+            # under this name is another stretch's.
+            if os.path.exists(work_prefix + ".json"):
+                os.remove(work_prefix + ".json")
+        except (OSError, EOFError, wave.Error) as e:
             return None, "could not cut the window: %s" % e
         cmd = build_transcribe_command(whisper, model, cut, work_prefix, prompt=prompt,
                                        max_context=max_context)

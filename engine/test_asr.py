@@ -636,6 +636,64 @@ done
             self.assertEqual(json.load(f)["cuts"], [[2200, 4700]])
         self.assertEqual(self._hear(wav, only=[])[0], [])
 
+    def _answers(self, doc):
+        """whisper says `doc` of every cut."""
+        with open(self.whisper) as f:
+            body = f.read()
+        head, tail = body.split("<<'J'\n")[0], body.split("\nJ\n")[1]
+        with open(self.whisper, "w") as f:
+            f.write(head + "<<'J'\n" + doc + "\nJ\n" + tail)
+
+    def test_places_where_nobody_speaks_are_heard_and_not_failed(self):
+        """The last listen hears a cut again whose one word it had muted: nothing said there is the
+        answer it hopes for, and it stopped the film."""
+        self._answers('{"transcription": []}')
+        wav = self._wav(70, quiet=(22, 47))
+        words, why = self._hear(wav, only=[[2200, 4700]])
+        self.assertEqual(words, [], why)
+        self.assertTrue(os.path.exists(self.d + "/out.json"))
+        self.assertFalse(os.path.exists(self.d + "/out.cuts"))
+        self.assertIsNone(self._hear(wav)[0], "a whole film with no word in it is still no transcript")
+
+    def test_places_heard_without_the_marks_are_words_all_the_same(self):
+        """One cut that breaks whisper's DTW filter, heard alone, has no marks at all: that says
+        nothing about how whisper was run."""
+        with open(self.whisper) as f:
+            body = f.read()
+        with open(self.whisper, "w") as f:
+            f.write(body.replace("while [ $# -gt 0 ]", 'case " $* " in *" -dtw "*) exit 134;; esac\n'
+                                                       "while [ $# -gt 0 ]", 1).replace('"t_dtw": 60', '"t_dtw": -1'))
+        words, why = self._hear(self._wav(70, quiet=(22, 47)), only=[[2200, 4700]])
+        self.assertEqual([(w["text"], w["start_cs"]) for w in words or []], [("hello", 2200.0)], why)
+
+    def test_marks_that_were_asked_for_and_are_missing_still_fail(self):
+        with open(self.whisper) as f:
+            body = f.read()
+        with open(self.whisper, "w") as f:
+            f.write(body.replace('"t_dtw": 60', '"t_dtw": -1'))
+        words, why = self._hear(self._wav(70, quiet=(22, 47)), only=[[2200, 4700]])
+        self.assertIsNone(words)
+        self.assertIn("t_dtw", why)
+
+    def test_a_place_after_the_end_of_the_sound_is_silent(self):
+        """A subtitle can stand after the sound has ended (one film's sound stops 51 s before its
+        picture): the scan stopped there with a wave.Error."""
+        wav = self._wav(20)
+        self.assertEqual(self._hear(wav, only=[[2500, 2700]])[0], [])
+        words, _why = asr.transcribe_window(wav, 2500, 2700, self.d + "/w", model=self.model,
+                                            whisper=self.whisper)
+        self.assertEqual(words, [])
+
+    def test_a_sound_file_that_is_none_is_said_and_not_raised(self):
+        wav = self._wav(20)
+        with open(wav, "wb") as f:
+            f.write(b"RIFFnothing of the sort, but long enough to be read")
+        for words, why in (self._hear(wav), self._hear(wav, only=[[100, 300]]),
+                           asr.transcribe_window(wav, 100, 300, self.d + "/w", model=self.model,
+                                                 whisper=self.whisper)):
+            self.assertIsNone(words)
+            self.assertIn("could not cut", why)
+
     def test_the_cuts_cover_the_film_and_fall_where_it_is_quiet(self):
         spans = asr.cut_spans(self._wav(70, quiet=(22, 47)))
         self.assertEqual(spans[0][0], 0.0)
@@ -873,6 +931,24 @@ class WindowMemoryTests(unittest.TestCase):
         self.assertNotIn("on_stdout", got[0])
         self.assertIn("on_stdout", got[1])
 
+    def test_god_damn_is_one_word_however_it_is_written(self):
+        """whisper writes it apart now and then (8 times in Pulp Fiction). Apart it is two mild words: PG
+        muted the first half, PG-13 nothing, and "Goddamn" is muted at both."""
+        def said(*texts):
+            rows = [(t, 100 + 30 * i, 300 * i, 300 * i + 200, 0.9 - 0.1 * i) for i, t in enumerate(texts)]
+            return asr.words_from_tokens(rows)
+        lx = asr.lexicon.load(None)[0]
+        for texts, whole in (((" God", " damn", " it"), "Goddamn"), ((" god", " dam", "mit."), "goddammit."),
+                             ((" God", " damned"), "Goddamned")):
+            words = said(*texts)
+            self.assertEqual(words[0]["text"], whole)
+            self.assertEqual([r[2:4] for r in lx.flagged(words, "PG-13")], [("deity", 3)])
+        whole, apart = said(" God", " damn", " it")[0], said(" God", " dear", " it")
+        self.assertEqual((whole["start_cs"], whole["end_cs"], whole["mark_cs"], whole["prob"]),
+                         (apart[0]["start_cs"], apart[1]["end_cs"], apart[1]["mark_cs"], apart[1]["prob"]))
+        for texts in ((" God,", " damn", " it"), (" God", " bless"), (" Oh", " damn"), (" God.", " Damn.")):
+            self.assertEqual([w["text"] for w in said(*texts)], [t.strip() for t in texts])
+
     def test_a_stretch_heard_once_is_not_heard_again(self):
         m = self.memory()
         first, _why = self.hear(m)
@@ -918,6 +994,16 @@ class WindowMemoryTests(unittest.TestCase):
             w.writeframes(b"\x00\x00" * 16000 * 31)
         self.hear(self.memory())
         self.assertEqual(len(self.runs), 3, "a different sound file")
+
+    def test_the_answer_of_an_earlier_run_is_never_taken_for_this_one(self):
+        """whisper says nothing of a sound it cannot read, and ends well: what lay there from the
+        run before (another line's words) was read as the answer."""
+        import json
+        with open(self.d + "/w.json", "w") as f:
+            json.dump({"transcription": [{"text": "old", "offsets": {"from": 0, "to": 800}, "tokens": [
+                {"text": " old", "t_dtw": 20, "p": 0.9, "offsets": {"from": 0, "to": 800}}]}]}, f)
+        asr.procs.run_capture = lambda cmd, **_k: asr.procs.Result(0, "", "")
+        self.assertIsNone(self.hear(None)[0])
 
     def test_a_failure_is_never_remembered(self):
         m = self.memory()

@@ -531,7 +531,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
         # "wrong version" for a film whose only fault is a failed transcription.
         checkable = len(language["words"] or []) >= MIN_WORDS_TO_CHECK
         join = vidalign.open_join(sm, source, slotfit.word_events(heard, lx), checkable=checkable,
-                                  keep=(plan_n or {}).get("tags"))
+                                  keep=(plan_n or {}).get("tags"), words=heard)
         va = sm.get("vidangel") or {}
         reject = vidalign.rejection(join)
         if reject:

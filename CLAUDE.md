@@ -260,6 +260,13 @@ VidAngel's free timeline gives every time FLOORED to a six-second slot, so a tag
 slot, not which second, and the file sits one constant offset from it. A scene is black for
 its whole slot range; a word is pinned to the heard word of its kind inside its slot.
 
+**A mark whose word is on no list is checked by that very word in the transcript** (`slotfit._written_times`,
+2026-12-29). It used to look for any listed word, so a film with hardly a listed one among its marks was
+refused as the wrong version: 121 of the 3,463 films there is a list of. Seven such marks alone now place
+Pulp Fiction. A sentence about what is said has no vote, and marks nobody named refuse no file (too few to
+check, which is what is said). `join["events"]` stays the listed words alone: an unlisted one in it would
+count as pinned and be muted nowhere.
+
 **The offset is known to a span, and a scene is covered across all of it** (live-caught
 2026-12-27 on Drive: this Mac fitted +9.25 s and the Ally +10.375 s for the same file, so
 every black screen sat 27 frames apart on the two and one could show the end of a scene).
@@ -939,6 +946,8 @@ keeps its sound carries none, because the line is heard. They are burned into th
     `sillyword.OTHERS`. Both learn from whole films and a list of common idioms (2026-12-29), never
     from a film kept back for the score. What must stay as it is ("Play ball!", "He banged her
     head.") is in `test_lineword.py`: a rule that reaches too far changes what somebody said.
+  - **The rules are written with the straight apostrophe** and every line is given it first
+    (`lineword._mark`). With a film's curly one "I'm coming!" stood on a black, silent screen at G.
   - **The same line has the same word every time** (`lineword.seed`: the line's own letters choose
     between two words), so a caption and a voice agree, and a take that was good stays good when
     another filter is switched. Never a counter that runs through the film.
@@ -1378,7 +1387,10 @@ they are the film's own captions on a black screen.
   is never recorded as done or reused, and the step's line says "the subtitles could not be
   read (...)" where it used to say "0 subtitle line(s)", exactly like a film with none. The
   reader is named in the step's parameters when it is not Vision, which is also what throws
-  away the Ally's scans from before it had one.
+  away the Ally's scans from before it had one. The same for a track that could not be copied out of
+  the film (`subtitles.NOT_COPIED`): the next Start reads it again.
+- **A line with no end, or one before its beginning, is up for 3 s** (`subtitles.NO_END_CS`); without
+  one its words were muted nowhere. A word two tracks show at different times is muted in both.
 - The setup check starts the reader for real on Linux (`preflight.check_subtitle_reader`, a
   warning: the film is still filtered from its transcript and VidAngel's map).
 
@@ -1467,7 +1479,10 @@ an innocent use ("homo sapiens", "the boob tube", a tosser of pancakes): `slotfi
 film says; the rarer of them (`lexicon._SELDOM`) are never what a word with stars is read as while
 anything else fits ("b****"). A word added there
 needs its clean word in `sillyword.py` and in `plainword.py`: `test_plainword.py` asks for
-every one in both.
+every one in both. Look too at what the tags' starred words are read as then: with "pissy" on the list
+"p*ssy" was two words.
+**"God damn" is one word** (`lexicon.god_damn`, in the transcript and in the subtitles): whisper writes it
+apart 8 times in Pulp Fiction, and apart PG-13 muted nothing of it and PG the "God" alone.
 **No list has every word built on one**, so six roots that no ordinary English word has inside it
 match anywhere ("dumbfuck", "shitstorm"; `lexicon._ROOTS`, held against the Mac's dictionary by
 `test_lexicon.py`). Such a form gets its clean word from the root (`sillyword.Table.roots`). Found the same

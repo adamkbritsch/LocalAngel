@@ -110,6 +110,7 @@ class RuntimeWarningTests(unittest.TestCase):
 
     def test_a_different_cut_warns_and_names_the_side(self):
         w = vidalign.runtime_warning(5860.0, 6172.0)  # local 5% shorter than VA
+        self.assertNotIn("scaled", w)       # no timestamp is, since 2026-12-27
         self.assertIn("shorter", w)
         self.assertIn("5%", w)
         self.assertIn("different cut", w)
@@ -269,6 +270,16 @@ class OpenJoinTests(unittest.TestCase):
         self.assertEqual(j["fit"]["verdict"], "unverified")
         self.assertEqual(vidalign.visual_spans(j, "abc"), [])
         self.assertEqual(vidalign.timeline_rows(None, None), [])
+
+
+    def test_the_words_on_no_list_take_part_in_the_check(self):
+        words = [{"text": w, "start_cs": 20000 * i + 100, "end_cs": 20000 * i + 130}
+                 for i, w in enumerate(["stupid", "geez", "butt"] * 8)]
+        tags = [dict(_tag(200 * i, 200 * i, leaf_id=999, tag_id=i), description=w["text"]) for i, w in enumerate(words)]
+        timeline = {"tags": tags, "work": {"runtime": 6000}, "work_id": 7}
+        join = vidalign.open_join(_sm(), DRIVE_PATH, [], fetch=lambda *a, **k: (timeline, None), words=words)
+        self.assertEqual(join["fit"]["verdict"], "fits")
+        self.assertEqual(join["events"], [])            # the listed ones alone: nothing is pinned to another
 
 
 class VisualTests(unittest.TestCase):

@@ -658,6 +658,22 @@ class Rows(unittest.TestCase):
         self.assertEqual((out[0]["id"], out[0]["start_frame"], out[0]["end_frame"]),
                          (before["id"], before["start_frame"], before["end_frame"]))
 
+    def test_a_curly_apostrophe_is_an_apostrophe(self):
+        """Films' subtitles have either. With the curly one "I'm coming!" stood on a black, silent screen."""
+        for said, muted in (("I'm coming!", None), ("I'm cumming.", None), ("They're \u2014.", ["fucking"]),
+                            ("You don't suck each other's \u2014.", ["cock"]), ("Let's hook up.", None), ("Isn't he here?", None)):
+            for moments in (SEX, []):
+                for tier in TIERS:
+                    want = texts([dict(row(0, said), muted=muted)], moments, tier)
+                    got = texts([dict(row(0, said.replace("'", "\u2019")), muted=muted)], moments, tier)
+                    self.assertEqual([t.replace("\u2019", "'") for t in got], want, said)
+        for said, word in (("They're \u2014.", "fucking"), ("What the \u2014's he doing?", "hell")):
+            one, other = (lineword.slots(dict(row(0, s), muted=[word]), [], "G") for s in (said, said.replace("'", "\u2019")))
+            self.assertEqual(one, other)
+
+    def test_a_line_left_alone_keeps_its_own_apostrophe(self):
+        self.assertEqual(texts([row(0, "It\u2019s late.")], SEX, "G"), ["It\u2019s late."])
+
     def test_nothing_in_nothing_out(self):
         self.assertEqual(lineword.fit([], SEX, RATE, "G")[0], [])
         self.assertEqual(lineword.fit(None, None, RATE, None)[0], [])

@@ -72,10 +72,11 @@ def decode_rle(data, width, height):
 
     Codes: a non-zero byte is one pixel of that colour; 0x00 then 0x00 ends the line; otherwise the
     two high bits of the next byte say whether the run length is 6 or 14 bits and whether a colour
-    byte follows (colour 0 when it does not)."""
+    byte follows (colour 0 when it does not). One that breaks off is shown as far as it goes."""
     out = bytearray(width * height)
     x = y = 0
     i, n = 0, len(data)
+    data = bytes(data) + b"\0\0"
     while i < n and y < height:
         b = data[i]
         i += 1

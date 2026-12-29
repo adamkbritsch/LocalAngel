@@ -56,6 +56,12 @@ class DecodeTests(unittest.TestCase):
         data = bytes([0x00, 0x83, 2, 0x00, 0x40, 0x05, 0x00, 0x00])
         self.assertEqual(list(pgs.decode_rle(data, 8, 1)), [2, 2, 2, 0, 0, 0, 0, 0])
 
+    def test_a_picture_that_breaks_off_is_shown_as_far_as_it_goes(self):
+        """One damaged picture made the whole track unreadable, every other line with it."""
+        for cut in (bytes([1, 1, 0x00, 0xC0]), bytes([1, 1, 0x00, 0x81]), bytes([1, 1, 0x00, 0xC0, 9]),
+                    bytes([1, 1, 0x00, 0x40]), bytes([1, 1, 0x00])):
+            self.assertEqual(list(pgs.decode_rle(cut, 4, 2))[:2], [1, 1], cut)
+
     def test_text_comes_out_dark_on_white(self):
         gray = pgs.to_gray(bytearray([0, 1]), {1: (235, 255)})
         self.assertEqual(gray[0], 255)          # transparent background -> white

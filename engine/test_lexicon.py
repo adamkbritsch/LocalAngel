@@ -165,6 +165,19 @@ class TestLoad(unittest.TestCase):
             os.unlink(p)
 
 
+    def test_a_file_of_another_shape_falls_back_too(self):
+        """Readable JSON that is no list of words stopped the scan with a TypeError."""
+        import json, tempfile
+        for doc in ([], "x", {"entries": 5}, {"entries": [["x", "crude", "3", []], ["x", "crude", 2, []]]},
+                    {"entries": [["x", "crude"]]}, {"allow": 3}):
+            with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+                json.dump(doc, f)
+                f.flush()
+                lx, why = lexicon.load(f.name)
+            self.assertIn("unreadable", why, doc)
+            self.assertIsNotNone(lx.match("fuck"))
+
+
 class CensoredFormTests(unittest.TestCase):
     """Subtitles censor (2026-10-07), and whisper does now and then (2026-12-29)."""
 
@@ -273,6 +286,19 @@ class MissingWordTests(unittest.TestCase):
             for w in words.split():
                 self.assertEqual((self.lx.match(w) or ())[:2], self.lx.match(like)[:2], w)
         self.assertEqual(self.lx.match("boobs")[:2], ("sexual", 2))     # a PG-13 film says it
+
+    def test_the_endings_of_words_it_has(self):
+        """The same words with another ending, asked of the list 2026-12-29: heard at every level."""
+        for like, words in (
+                ("damn", "damns"), ("hell", "hells hellhole hellholes"), ("crap", "crapped crapping crapper"),
+                ("dick", "dicked dicking"), ("sexy", "sexier sexiest sexually"),
+                ("whore", "whored whorish"), ("faggot", "faggotry"), ("wank", "wanked"), ("arse", "arsed"),
+                ("jizz", "jizzed jizzing")):
+            for w in words.split():
+                self.assertEqual((self.lx.match(w) or ())[:2], self.lx.match(like)[:2], w)
+        for w in ("craps", "goddess", "godly", "dicky", "shell", "hello", "Middlesex", "Pissarro"):
+            self.assertIsNone(self.lx.match(w), w)          # "the craps table"
+        self.assertEqual(slotfit._written_kinds(("p*ssy",)), {"pussy"})     # so "pissy" stays with VidAngel
 
     def test_a_word_with_an_innocent_use_is_left_to_vidangel(self):
         """cum laude, homo sapiens, doo-wop, the boob tube: muted only where a tag says so."""
