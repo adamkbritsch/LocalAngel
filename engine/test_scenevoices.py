@@ -149,6 +149,8 @@ class RealFfmpeg(Voiced):
         self.assertEqual((why, soundfill.voice_summary(rec)["spoken"]), ("", 1))
 
     def test_a_background_that_cannot_be_proven_goes_and_the_line_over_it_stays(self):
+        self.addCleanup(setattr, soundfill, "soften", soundfill.soften)
+        soundfill.soften = lambda pcm, rec, indexes: list(indexes)          # made softer it is refused too
         whole = test_scenesound.fake_scene_worker(piece_s=5.0)
 
         def run(spec_json, out_json, **kw):
@@ -202,7 +204,8 @@ class RealFfmpeg(Voiced):
     def test_the_mutes_are_counted_by_what_covers_them(self):
         rec, why = self.track((2.0, 3.0), (15.5, 16.5), kind="word")
         self.assertEqual(why, "")
-        self.assertEqual(soundfill.mute_summary(rec), {"voice": 2, "background": 2, "silent": 0, "why": {}})
+        got = soundfill.mute_summary(rec)                       # of the last scene the line covers a half
+        self.assertEqual((got["voice"], got["background"], got["silent"]), (1, 2, 1))
         rec, why = self.track((2.0, 3.0), kind="word", ask=False)
         got = soundfill.mute_summary(rec)
         self.assertEqual((got["voice"], got["background"], got["silent"]), (1, 0, 2))    # the scenes
@@ -506,6 +509,16 @@ class TakenBackTests(unittest.TestCase):
         self.assertFalse(self.now().any())
         self.assertEqual((soundfill.voice_summary(rec)["spoken"], soundfill.mute_summary(rec)["voice"],
                           soundfill.mute_summary(rec)["silent"]), (0, 0, 1))
+
+    def test_a_mute_with_seconds_of_nothing_round_its_line_is_said_to_be_silent(self):
+        rec = self.rec(gaps=[(0, 7 * 48000), (8 * 48000, 9 * 48000)])
+        rec.update(scenes=[], rate=48000, lines=[{"lo": 48000, "hi": 3 * 48000, "why": ""},
+                                                 {"lo": 8 * 48000, "hi": 9 * 48000 - 4800, "why": ""}])
+        for g in rec["gaps"]:
+            g["filled"], g["why"] = False, soundfill.UNPROVEN
+        rec["beds"] = [{"scene": None, "at": [l["lo"], l["hi"]], "filled": True, "why": ""} for l in rec["lines"]]
+        self.assertEqual(soundfill.mute_summary(rec),
+                         {"voice": 1, "background": 0, "silent": 1, "why": {soundfill.UNPROVEN: 1}})
 
     def test_a_line_where_the_films_own_sound_is_on_touches_nothing(self):
         """Not left to the gate: what it takes back is silence, and here the film is playing."""

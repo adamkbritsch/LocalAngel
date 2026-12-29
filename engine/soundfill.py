@@ -87,7 +87,9 @@ import worker
 #    least the film's own room where nobody pauses beside it (2026-12-29).
 # 9: what is left over after a scene's last whole second goes by its last window, and what is
 #    heard only once a leftover is out is acted on (2026-12-29).
-FILL_REV = 9
+# 10: a mute whose sound the gate refuses is made softer round a line said in it too, instead of
+#    dead silence before and after the line (2026-12-29).
+FILL_REV = 10
 
 MODEL_DIR = os.path.expanduser("~/discretion/worker/separator")
 # What a very violent scene's new sound is made with (worker/lib/softscene.py): the film-sound
@@ -649,8 +651,9 @@ def voice_summary(rec):
 
 def mute_summary(rec):
     """PURE. {"voice", "background", "silent", "why"}: every mute of the film, a word's or a
-    scene's, by what covers it (decided 2026-12-28: every mute has some sound in it). A mute with a voice in it counts as that; one with SILENT_S of nothing is silent,
-    and `why` counts the reasons."""
+    scene's, by what covers it (decided 2026-12-28: every mute has some sound in it). One with SILENT_S of
+    nothing is silent, whoever speaks in the rest of it, and `why` counts the reasons; else one with a
+    voice in it counts as that."""
     out, why, made = {"voice": 0, "background": 0, "silent": 0}, {}, _made(rec)
     rate = float((rec or {}).get("rate") or RATE)
     said = [(l["lo"], l["hi"]) for l in (rec or {}).get("lines") or [] if not l.get("why")]
@@ -660,13 +663,13 @@ def mute_summary(rec):
     for lo, hi, reason in rows + scenes + [
             (a, b, STAYS_SILENT) for a, b in (rec or {}).get("muted") or []
             if not any(a < q and p < b for p, q, _w in scenes)]:
-        if any(a < hi and lo < b for a, b in said):
-            out["voice"] += 1
-        elif sum(b - a for a, b in _without((lo, hi), made)) < min(SILENT_S * rate, 0.5 * (hi - lo)):
-            out["background"] += 1
-        else:
+        if sum(b - a for a, b in _without((lo, hi), made)) >= min(SILENT_S * rate, 0.5 * (hi - lo)):
             out["silent"] += 1
             why[reason or UNPROVEN] = why.get(reason or UNPROVEN, 0) + 1
+        elif any(a < hi and lo < b for a, b in said):
+            out["voice"] += 1
+        else:
+            out["background"] += 1
     return dict(out, why=why)
 
 
@@ -841,10 +844,11 @@ def soften(pcm_path, rec, indexes):
     """Make these rows' sound again in a form the codec cannot fail to hold, and return the
     indexes of those it is not done for. What the gate refused is replaced by steady noise of its
     own colour, a little quieter and with nothing over SOFTER_HZ: no wave of the film in it, and
-    no edges. Once a row: refused again, it goes (unfill). Not a voice, nor sound a line is said
-    over: there the line is what covers the mute."""
-    rows, left, done = _rows(rec), [], {}
-    said = [(l["lo"], l["hi"]) for l in rec.get("lines") or [] if not l.get("why")]
+    no edges. Once a row: refused again, it goes (unfill). Where a line is said over a part of it the
+    colour is that of the longest part without one, and the line is said over the new sound again.
+    Not a voice, nor sound a line is said over from end to end: there the line covers the mute."""
+    rows, left, done, again = _rows(rec), [], {}, []
+    lines = [l for l in rec.get("lines") or [] if not l.get("why")]
     c_n = len(rec["channels"])
     for i in indexes:
         g = rows[i]
@@ -852,11 +856,13 @@ def soften(pcm_path, rec, indexes):
         if (a, b) in done:
             g["softer"] = True
             continue
-        if not g.get("filled") or g.get("softer") or g.get("voice") or b - a < 2 * SOFTER_N \
-                or any(p < b and a < q for p, q in said):
+        over = [(l, max(l["lo"], a), min(l["hi"], b)) for l in lines if l["lo"] < b and a < l["hi"]]
+        p, q = max(_without((a, b), [(m, n) for _l, m, n in over]) or [(a, a)], key=lambda s: s[1] - s[0])
+        if not g.get("filled") or g.get("softer") or g.get("voice") or q - p < 2 * SOFTER_N:
             left.append(i)
             continue
-        new = steady(_read(rec["fills"], c_n, int(g["offset"]), b - a), a)
+        new = steady(_read(rec["fills"], c_n, int(g["offset"]) + p - a, q - p), a, b - a)
+        again += over
         for path, at in ((pcm_path, a), (rec["fills"], int(g["offset"]))):
             with open(path, "r+b") as f:
                 f.seek(at * c_n * 4)
@@ -866,34 +872,35 @@ def soften(pcm_path, rec, indexes):
     for g in rows:
         if g.get("at") and tuple(g["at"]) in done:
             g["softer"] = True
+    _put(pcm_path, rec, again)
     return left
 
 
 SOFTER_N, SOFTER_HZ, SOFTER_DB = 2048, 6000.0, -3.0
 
 
-def steady(x, seed):
-    """PURE. Noise as long as `x` ([T, C]), steady from end to end, with each speaker's usual
+def steady(x, seed, length=None):
+    """PURE. Noise as long as `x` ([T, C]), or `length`, steady from end to end, with each speaker's usual
     spectrum (the median over time, brought to a mean: noise is spread as an exponential)."""
     import numpy as np
-    n, hop = SOFTER_N, SOFTER_N // 2
+    n, hop, size = SOFTER_N, SOFTER_N // 2, length or len(x)
     win = np.hanning(n + 1)[:-1]
     starts = range(0, len(x) - n + 1, hop)
     roll = np.clip(2.0 - np.fft.rfftfreq(n, 1.0 / RATE) / SOFTER_HZ, 0.0, 1.0)
-    fade = min(720, len(x) // 4)
-    env = np.ones(len(x))
+    fade = min(720, size // 4)
+    env = np.ones(size)
     env[:fade] = 0.5 - 0.5 * np.cos(np.pi * (np.arange(fade) + 0.5) / fade)
     env[-fade:] = env[:fade][::-1]
-    out = np.zeros(x.shape, dtype="<f4")
+    out = np.zeros((size, x.shape[1]), dtype="<f4")
     for c in range(x.shape[1]):
         p = np.median([np.abs(np.fft.rfft(x[s:s + n, c] * win)) ** 2 for s in starts], axis=0) / np.log(2.0)
         shape = np.sqrt(p / (win ** 2).sum()) * roll
-        noise = np.random.default_rng([int(seed), c, 11]).standard_normal(len(x) + 2 * n)
+        noise = np.random.default_rng([int(seed), c, 11]).standard_normal(size + 2 * n)
         y, norm = np.zeros(len(noise)), np.zeros(len(noise))
         for s in range(0, len(noise) - n + 1, hop):
             y[s:s + n] += np.fft.irfft(np.fft.rfft(noise[s:s + n] * win) * shape, n) * win
             norm[s:s + n] += win ** 2
-        out[:, c] = (y / np.maximum(norm, 1e-9))[n:n + len(x)] * env * 10.0 ** (SOFTER_DB / 20.0)
+        out[:, c] = (y / np.maximum(norm, 1e-9))[n:n + size] * env * 10.0 ** (SOFTER_DB / 20.0)
     return out
 
 
