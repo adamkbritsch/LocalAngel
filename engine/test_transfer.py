@@ -204,17 +204,17 @@ class ConnectErrorTests(unittest.TestCase):
 
     def test_every_hosts_reason_is_named(self):
         import socket
-        e = self._connect_with({"192.168.1.195": socket.timeout("timed out"),
+        e = self._connect_with({"192.168.1.10": socket.timeout("timed out"),
                                 "nas.local": socket.gaierror(8, "nodename nor servname provided")})
         # The class is spelled "timeout" on Python 3.9 and "TimeoutError" from 3.10 (the Ally
         # runs 3.13): the same exception, named by whichever interpreter raised it.
-        self.assertIn("192.168.1.195: %s: timed out" % socket.timeout.__name__, str(e))
+        self.assertIn("192.168.1.10: %s: timed out" % socket.timeout.__name__, str(e))
         self.assertIn("nas.local: gaierror", str(e))
         self.assertIsInstance(e, ftplib.Error)
 
     def test_one_host_keeps_its_own_exception(self):
         import socket
-        e = self._connect_with({"192.168.1.195": socket.timeout("timed out")})
+        e = self._connect_with({"192.168.1.10": socket.timeout("timed out")})
         self.assertIsInstance(e, socket.timeout)
 
 
@@ -679,15 +679,15 @@ class RouteTests(unittest.TestCase):
 
     def test_a_proven_lan_route_goes_first_bound_to_its_link(self):
         import naslink
-        naslink.lan_route = lambda hosts, wait=True: ("192.168.1.195", "192.168.1.20")
+        naslink.lan_route = lambda hosts, wait=True: ("192.168.1.10", "192.168.1.20")
         transfer._config = lambda: {}
         order = transfer._route_order(["100.101.1.2", "nas.local"])
-        self.assertEqual(order[0], ("192.168.1.195", "192.168.1.20"))
+        self.assertEqual(order[0], ("192.168.1.10", "192.168.1.20"))
         self.assertEqual(order[1:], [("100.101.1.2", None), ("nas.local", None)])
 
     def test_a_forced_host_is_left_alone(self):
         import naslink
-        naslink.lan_route = lambda hosts, wait=True: ("192.168.1.195", "192.168.1.20")
+        naslink.lan_route = lambda hosts, wait=True: ("192.168.1.10", "192.168.1.20")
         transfer._config = lambda: {"ftp_host": "forced"}
         self.assertEqual(transfer._route_order(["forced"]), [("forced", None)])
 
@@ -696,7 +696,7 @@ class NotTheNasTests(unittest.TestCase):
     """Live-caught 2026-12-27: on another network numbered like home, the engine went to the
     device holding the NAS's address before any other host, ready to log in."""
 
-    HOSTS = ["192.168.1.195", "100.101.1.2", "nas.local"]
+    HOSTS = ["192.168.1.10", "100.101.1.2", "nas.local"]
 
     def setUp(self):
         import naslink
@@ -707,7 +707,7 @@ class NotTheNasTests(unittest.TestCase):
         transfer.ftp_settings = lambda: {"port": 21, "user": "u", "passwd": "p"}
         transfer._ensure_recovery = lambda: False
         naslink.lan_route = lambda hosts, wait=True: None
-        naslink.literal_refuted = lambda h, wait=True: h == "192.168.1.195"
+        naslink.literal_refuted = lambda h, wait=True: h == "192.168.1.10"
         self.learned = []
         naslink.learn = self.learned.append
         self.tried = tried = []
@@ -757,9 +757,9 @@ class NotTheNasTests(unittest.TestCase):
         # the NAS's card was changed: its name proves the address, the stale record refuses the
         # bare literal, and the bound route is what is used
         import naslink
-        naslink.lan_route = lambda hosts, wait=True: ("192.168.1.195", "192.168.1.20")
+        naslink.lan_route = lambda hosts, wait=True: ("192.168.1.10", "192.168.1.20")
         self.assertEqual(transfer._route_order(self.HOSTS),
-                         [("192.168.1.195", "192.168.1.20"), ("100.101.1.2", None), ("nas.local", None)])
+                         [("192.168.1.10", "192.168.1.20"), ("100.101.1.2", None), ("nas.local", None)])
 
     def test_a_check_that_breaks_never_keeps_a_film_off_the_nas(self):
         import naslink
@@ -770,8 +770,8 @@ class NotTheNasTests(unittest.TestCase):
         self.assertEqual(transfer._route_order(self.HOSTS), [(h, None) for h in self.HOSTS])
 
     def test_a_forced_host_is_still_his_call(self):
-        transfer._config = lambda: {"ftp_host": "192.168.1.195"}
-        self.assertEqual(transfer._route_order(["192.168.1.195"]), [("192.168.1.195", None)])
+        transfer._config = lambda: {"ftp_host": "192.168.1.10"}
+        self.assertEqual(transfer._route_order(["192.168.1.10"]), [("192.168.1.10", None)])
 
     def test_nothing_connects_or_logs_in_there(self):
         transfer.nas_hosts = lambda: list(self.HOSTS)
@@ -781,7 +781,7 @@ class NotTheNasTests(unittest.TestCase):
         self.assertEqual(ftp.expurgate_route, "tailscale")
 
     def test_with_no_other_address_it_fails_with_the_reason_and_sends_nothing(self):
-        transfer.nas_hosts = lambda: ["192.168.1.195"]
+        transfer.nas_hosts = lambda: ["192.168.1.10"]
         with self.assertRaises(ftplib.error_temp) as cm:
             transfer.connect()
         self.assertIn("another device answers at the NAS's address", str(cm.exception))
@@ -789,11 +789,11 @@ class NotTheNasTests(unittest.TestCase):
 
     def test_a_bound_login_refreshes_the_record_too(self):
         import naslink
-        naslink.lan_route = lambda hosts, wait=True: ("192.168.1.195", "192.168.1.20")
+        naslink.lan_route = lambda hosts, wait=True: ("192.168.1.10", "192.168.1.20")
         transfer.nas_hosts = lambda: list(self.HOSTS)
         ftp = transfer.connect()
-        self.assertEqual(self.tried, [("192.168.1.195", ("192.168.1.20", 0))])
-        self.assertEqual(self.learned, ["192.168.1.195"])
+        self.assertEqual(self.tried, [("192.168.1.10", ("192.168.1.20", 0))])
+        self.assertEqual(self.learned, ["192.168.1.10"])
         self.assertEqual(ftp.expurgate_route, "lan")
 
 

@@ -1,6 +1,6 @@
 """The remaining-time model behind every running step's ETA — Visionary's, ported 2026-12-26.
 
-Visionary (/Users/Owner/topaz-overnight-pipeline/engine/eta.py) earned its rules on a 67k-frame
+Visionary (its engine/eta.py) earned its rules on a 67k-frame
 overnight encode: the naive `elapsed * left / done` extrapolation Expurgate used until now reads
 any pause as slow work (a Plex stream holding a download for twenty minutes makes the ETA
 twenty minutes longer forever) and any replay burst as fast work, and it shows a confident number

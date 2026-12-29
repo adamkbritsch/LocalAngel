@@ -673,7 +673,7 @@ def _ts_sample(cli, ts_ip, ifaces):
 
 def tailscale_lan_ip(ts_ip, wait=True):
     """The NAS's LAN address as Tailscale proves it, or None. "pong from nas (100.x) via
-    192.168.1.195:41691" is the NAS itself answering from that address on a network this Mac reaches
+    192.168.1.10:41691" is the NAS itself answering from that address on a network this Mac reaches
     directly — as strong as a fresh mDNS answer, and it still works when the NAS's mDNS responder has
     died (Visionary, live 2026-10-06: every transfer of a day over Tailscale at ~7 MB/s). Re-sampled
     every CACHE_SECS OFF the caller's thread; the one blocking sample is a cold one, and only when
@@ -718,7 +718,7 @@ def tailscale_lan_ip(ts_ip, wait=True):
 #
 # The rule: a configured private literal is proven when the device answering at it has the SAME
 # hardware address that answered there when a login with the NAS's credentials last SUCCEEDED
-# (learn(), called by transfer after every login). A cafe's 192.168.1.195 is a different box with a
+# (learn(), called by transfer after every login). A cafe's 192.168.1.10 is a different box with a
 # different address, so the binding never follows the literal onto someone else's network — which is
 # the whole of Visionary's objection to literals. Learning costs nothing new: the plain host order
 # already logs in to the literal; this only remembers who answered.

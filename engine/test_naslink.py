@@ -73,21 +73,21 @@ class ChooseTests(unittest.TestCase):
         self.o = naslink.parse_service_order(ORDER)
 
     def test_ethernet_first_binds_the_cable_not_the_air_nor_the_phone(self):
-        self.assertEqual(naslink.choose("192.168.1.195", self.i, self.p, self.o, "ethernet"),
+        self.assertEqual(naslink.choose("192.168.1.10", self.i, self.p, self.o, "ethernet"),
                          ("en12", False))
 
     def test_wifi_first_binds_the_air(self):
-        self.assertEqual(naslink.choose("192.168.1.195", self.i, self.p, self.o, "wifi"),
+        self.assertEqual(naslink.choose("192.168.1.10", self.i, self.p, self.o, "wifi"),
                          ("en0", False))
 
     def test_ethernet_only_without_a_cable_is_unavailable_never_wifi(self):
         del self.i["en12"]
-        self.assertEqual(naslink.choose("192.168.1.195", self.i, self.p, self.o, "ethernet_only"),
+        self.assertEqual(naslink.choose("192.168.1.10", self.i, self.p, self.o, "ethernet_only"),
                          (None, True))
 
     def test_ethernet_first_falls_back_to_wifi_when_unplugged(self):
         self.i["en12"]["active"] = False
-        self.assertEqual(naslink.choose("192.168.1.195", self.i, self.p, self.o, "ethernet"),
+        self.assertEqual(naslink.choose("192.168.1.10", self.i, self.p, self.o, "ethernet"),
                          ("en0", False))
 
     def test_an_unknown_setting_is_ethernet_first(self):
@@ -96,18 +96,18 @@ class ChooseTests(unittest.TestCase):
 
 class ProofTests(unittest.TestCase):
     def test_a_direct_pong_proves_the_lan_address(self):
-        out = "pong from nas (100.101.182.68) via 192.168.1.195:41691 in 2ms"
-        self.assertEqual(naslink.parse_pong(out, "100.101.182.68"), "192.168.1.195")
+        out = "pong from nas (100.64.0.9) via 192.168.1.10:41691 in 2ms"
+        self.assertEqual(naslink.parse_pong(out, "100.64.0.9"), "192.168.1.10")
 
     def test_a_relayed_or_public_pong_proves_nothing(self):
-        self.assertIsNone(naslink.parse_pong("pong from nas (100.101.182.68) via DERP(sea) in 40ms",
-                                             "100.101.182.68"))
-        self.assertIsNone(naslink.parse_pong("pong from nas (100.101.182.68) via 8.8.8.8:41641",
-                                             "100.101.182.68"))
+        self.assertIsNone(naslink.parse_pong("pong from nas (100.64.0.9) via DERP(sea) in 40ms",
+                                             "100.64.0.9"))
+        self.assertIsNone(naslink.parse_pong("pong from nas (100.64.0.9) via 8.8.8.8:41641",
+                                             "100.64.0.9"))
 
     def test_a_bare_literal_is_never_its_own_proof(self):
         """Visionary's review 2026-09-30: a 192.168.1.x matches half the networks in the world."""
-        self.assertIsNone(naslink.lan_link(["192.168.1.195"]))
+        self.assertIsNone(naslink.lan_link(["192.168.1.10"]))
 
 
 class DescribeTests(unittest.TestCase):
@@ -131,32 +131,32 @@ class HardwareProofTests(unittest.TestCase):
     literal is proven by the hardware address that answered at the last good login."""
 
     def test_arp_lines_are_read_for_that_address_only(self):
-        out = ("? (192.168.1.195) at 6c:1f:f7:a:b:c on en0 ifscope [ethernet]\n"
-               "? (192.168.1.195) at 6c:1f:f7:0a:0b:0c on en12 ifscope [ethernet]\n"
+        out = ("? (192.168.1.10) at 02:00:00:a:b:c on en0 ifscope [ethernet]\n"
+               "? (192.168.1.10) at 02:00:00:0a:0b:0c on en12 ifscope [ethernet]\n"
                "? (192.168.1.1) at 11:22:33:44:55:66 on en12 ifscope [ethernet]\n")
-        self.assertEqual(naslink.parse_arp(out, "192.168.1.195"), {"6c:1f:f7:0a:0b:0c"})
+        self.assertEqual(naslink.parse_arp(out, "192.168.1.10"), {"02:00:00:0a:0b:0c"})
 
     def test_a_proof_on_one_link_does_not_count_for_another(self):
-        out = ("? (192.168.1.195) at 6c:1f:f7:0a:0b:0c on en0 ifscope [ethernet]\n"
-               "? (192.168.1.195) at aa:bb:cc:dd:ee:ff on en12 ifscope [ethernet]\n")
-        self.assertEqual(naslink.parse_arp(out, "192.168.1.195", iface="en12"), {"aa:bb:cc:dd:ee:ff"})
-        self.assertEqual(naslink.parse_arp(out, "192.168.1.195", iface="en7"), set())
+        out = ("? (192.168.1.10) at 02:00:00:0a:0b:0c on en0 ifscope [ethernet]\n"
+               "? (192.168.1.10) at aa:bb:cc:dd:ee:ff on en12 ifscope [ethernet]\n")
+        self.assertEqual(naslink.parse_arp(out, "192.168.1.10", iface="en12"), {"aa:bb:cc:dd:ee:ff"})
+        self.assertEqual(naslink.parse_arp(out, "192.168.1.10", iface="en7"), set())
 
     def test_a_tailscale_or_public_literal_is_never_a_candidate(self):
         self.assertFalse(naslink._private_literal("100.101.1.2"))
         self.assertFalse(naslink._private_literal("8.8.8.8"))
-        self.assertTrue(naslink._private_literal("192.168.1.195"))
+        self.assertTrue(naslink._private_literal("192.168.1.10"))
 
     def test_nothing_is_learned_or_proven_from_a_test(self):
-        naslink.learn("192.168.1.195")
-        self.assertFalse(naslink.literal_proven("192.168.1.195"))
+        naslink.learn("192.168.1.10")
+        self.assertFalse(naslink.literal_proven("192.168.1.10"))
 
 
 class NotTheNasTests(unittest.TestCase):
     """Live-caught 2026-12-27: away from home, on a network numbered like home, another device
     held the NAS's address and the engine went there first with the NAS's password ready."""
 
-    NAS = "192.168.1.195"
+    NAS = "192.168.1.10"
     HOME = {"en0": {"inet": "192.168.1.66", "mask": 24, "active": True, "media": ""}}
 
     def setUp(self):
@@ -168,7 +168,7 @@ class NotTheNasTests(unittest.TestCase):
         naslink._known_macs, naslink._ifaces_now, naslink._arp_macs = self.saved
         naslink._mac_cache.clear()
 
-    def world(self, known="6c:1f:f7:2a:16:d5", answering=("c8:d9:d2:82:1b:82",), ifaces=None):
+    def world(self, known="02:00:00:00:00:0a", answering=("02:00:00:00:00:0b",), ifaces=None):
         naslink._known_macs = lambda: ({self.NAS: known} if known else {})
         naslink._ifaces_now = lambda: (self.HOME if ifaces is None else ifaces)
 
@@ -190,7 +190,7 @@ class NotTheNasTests(unittest.TestCase):
         self.assertTrue(naslink.literal_refuted(self.NAS))
 
     def test_the_nas_itself_is_not(self):
-        self.world(answering=("6c:1f:f7:2a:16:d5",))
+        self.world(answering=("02:00:00:00:00:0a",))
         self.assertFalse(naslink.literal_refuted(self.NAS))
 
     def test_an_address_never_logged_in_to_is_not(self):
@@ -223,7 +223,7 @@ class NotTheNasTests(unittest.TestCase):
         self.assertTrue(naslink.literal_refuted(self.NAS))
         self.assertEqual(len(self.asked), 1)
         # back home (another attachment) it is asked again
-        self.world(answering=("6c:1f:f7:2a:16:d5",),
+        self.world(answering=("02:00:00:00:00:0a",),
                    ifaces={"en12": {"inet": "192.168.1.20", "mask": 24, "active": True, "media": ""}})
         self.assertFalse(naslink.literal_refuted(self.NAS))
 
@@ -250,7 +250,7 @@ IP_ADDR = json.dumps([
      "operstate": "UP", "link_type": "ether",
      "addr_info": [{"family": "inet", "local": "172.18.0.1", "prefixlen": 16, "scope": "global"}]},
 ])
-NAS = "192.168.1.195"
+NAS = "192.168.1.10"
 
 
 def fake_sys_net(root):
@@ -390,12 +390,12 @@ class LinuxTests(unittest.TestCase):
     # -- who answers at an address -------------------------------------------------------------
 
     def test_the_neighbour_table_gives_the_hardware_address(self):
-        out = json.dumps([{"dst": NAS, "dev": "enp11s0f3u1u2", "lladdr": "6c:1f:f7:a:b:c",
+        out = json.dumps([{"dst": NAS, "dev": "enp11s0f3u1u2", "lladdr": "02:00:00:a:b:c",
                            "state": ["STALE"]},
                           {"dst": "192.168.1.1", "dev": "enp11s0f3u1u2",
                            "lladdr": "11:22:33:44:55:66", "state": ["REACHABLE"]}])
-        self.assertEqual(naslink.parse_neigh(out, NAS), {"6c:1f:f7:0a:0b:0c"})
-        self.assertEqual(naslink.parse_neigh(out, NAS, iface="enp11s0f3u1u2"), {"6c:1f:f7:0a:0b:0c"})
+        self.assertEqual(naslink.parse_neigh(out, NAS), {"02:00:00:0a:0b:0c"})
+        self.assertEqual(naslink.parse_neigh(out, NAS, iface="enp11s0f3u1u2"), {"02:00:00:0a:0b:0c"})
         self.assertEqual(naslink.parse_neigh(out, NAS, iface="wlp6s0"), set())
 
     def test_nobody_answering_is_no_address(self):
@@ -403,7 +403,7 @@ class LinuxTests(unittest.TestCase):
         nothing to refute the NAS with either."""
         for rows in ([], [{"dst": NAS, "dev": "eth0", "state": ["FAILED"]}],
                      [{"dst": NAS, "dev": "eth0", "state": ["INCOMPLETE"]}],
-                     [{"dst": NAS, "dev": "eth0", "lladdr": "6c:1f:f7:0a:0b:0c", "state": ["FAILED"]}],
+                     [{"dst": NAS, "dev": "eth0", "lladdr": "02:00:00:0a:0b:0c", "state": ["FAILED"]}],
                      [{"dst": NAS, "dev": "eth0", "lladdr": "not-an-address", "state": ["STALE"]}]):
             self.assertEqual(naslink.parse_neigh(json.dumps(rows), NAS), set(), rows)
         for junk in (None, "", "garbage", "{}", "[null, 3]"):
@@ -412,7 +412,7 @@ class LinuxTests(unittest.TestCase):
     def test_a_different_device_at_the_address_refutes_it_on_linux_too(self):
         out = json.dumps([{"dst": NAS, "dev": "enp11s0f3u1u2", "lladdr": "aa:bb:cc:dd:ee:ff",
                            "state": ["REACHABLE"]}])
-        self.assertTrue(naslink.refuted("6c:1f:f7:0a:0b:0c", naslink.parse_neigh(out, NAS)))
+        self.assertTrue(naslink.refuted("02:00:00:0a:0b:0c", naslink.parse_neigh(out, NAS)))
 
     # -- the commands ----------------------------------------------------------------------------
 
@@ -435,7 +435,7 @@ class LinuxTests(unittest.TestCase):
 
     def test_the_route_names_its_device_in_both_dialects(self):
         self.assertEqual(naslink.parse_route_dev(
-            "   route to: 192.168.1.195\n  interface: en12\n      flags: <UP>\n"), "en12")
+            "   route to: 192.168.1.10\n  interface: en12\n      flags: <UP>\n"), "en12")
         self.assertEqual(naslink.parse_route_dev(json.dumps(
             [{"dst": NAS, "dev": "enp11s0f3u1u2", "prefsrc": "192.168.1.133", "flags": []}])),
             "enp11s0f3u1u2")
