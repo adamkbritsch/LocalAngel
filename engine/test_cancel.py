@@ -149,6 +149,20 @@ class ProcsTests(unittest.TestCase):
                               on_stdout=heard.append, on_line=errs.append)
         self.assertEqual((heard[-1], errs), ("a", ["b"]))
 
+    def test_what_is_only_heard_is_not_kept(self):
+        heard = []
+        r = procs.run_capture(["/bin/sh", "-c", "echo a; echo b; echo c 1>&2"], on_stdout=heard.append, keep_stdout=False)
+        self.assertEqual((heard, r.returncode, r.stdout, r.stderr), (["a", "b"], 0, "", "c\n"))
+
+    def test_a_byte_that_is_no_text_neither_hangs_the_child_nor_raises(self):
+        """A film's own title can hold one, and ffmpeg prints it. Its reader stopped there, and the child
+        then waited for good on a pipe nobody emptied."""
+        cmd = ["/bin/sh", "-c", "printf 'Am\\351lie\\n' 1>&2; i=0; while [ $i -lt 3000 ]; do "
+               "echo 0123456789012345678901234567890123456789012345678901234567890123456789 1>&2; i=$((i+1)); done"]
+        for kw in ({}, {"on_line": lambda line: None}):
+            r = procs.run_capture(cmd, timeout=20, **kw)
+            self.assertEqual((r.returncode, r.stderr[:3], r.stderr.count("\n")), (0, "Am\ufffd"[:3], 3001))
+
     def test_a_listener_that_raises_never_stops_the_child_being_read(self):
         def boom(line):
             raise RuntimeError("readout")

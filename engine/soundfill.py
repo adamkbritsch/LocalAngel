@@ -1402,8 +1402,6 @@ def windows(rec, start_guard, end_guard, min_s):
         if hi - lo < min_s * rate:
             short += 1
             continue
-        n = max(1, int(-(-(hi - lo) // int(JUDGED_S * rate))))
-        cuts = [lo + (hi - lo) * k // n for k in range(n + 1)]
         out += [{"index": i, "lo": p, "hi": q, "at": list(b["at"]), "offset": int(b["offset"]),
                  "scene": b.get("scene")} for p, q in _by_the_second(lo, hi, rate)]
     return out, short, uncovered

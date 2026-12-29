@@ -111,6 +111,19 @@ def parse_peaks(text):
     return out
 
 
+def reader(peaks):
+    """What hears build_listen_command's print-out a line at a time and puts parse_peaks' answer into
+    `peaks`. Its first frame is the beginning: an AI session ends the listening and it starts over."""
+    before_it = [""]
+
+    def heard(line):
+        if line.startswith("frame:0 "):
+            del peaks[:]
+        peaks.extend(parse_peaks(before_it[0] + "\n" + line))
+        before_it[0] = line
+    return heard
+
+
 def judge(peaks, wins, limit=SILENT_DB):
     """PURE. {"ok", "windows", "unheard", "peak_db", "loud"} for one lane.
 
@@ -146,9 +159,10 @@ def _listen(path, wins, channel_indexes, ffmpeg, abort, audio_index=0):
     """One lane, run. (verdict, error): the judge's verdict, or None and why it could not listen."""
     if not wins:
         return judge([], []), None
+    peaks = []
     try:
-        r = procs.run_capture(build_listen_command(ffmpeg, path, wins, channel_indexes,
-                                                   audio_index), abort=abort)
+        r = procs.run_capture(build_listen_command(ffmpeg, path, wins, channel_indexes, audio_index),
+                              abort=abort, on_stdout=reader(peaks), keep_stdout=False)
     except (subprocess.SubprocessError, OSError) as e:
         return None, "could not listen to the edition: %s" % e
     if r.aborted:
@@ -156,7 +170,7 @@ def _listen(path, wins, channel_indexes, ffmpeg, abort, audio_index=0):
     if r.returncode != 0:
         return None, ("could not listen to the edition: %s"
                       % ((r.stderr or "").strip()[-200:] or "ffmpeg failed"))
-    return judge(parse_peaks(r.stdout), wins), None
+    return judge(peaks, wins), None
 
 
 def fill_proof(path, fills, ffmpeg=FFMPEG, abort=None, audio_index=0, work_dir=None):

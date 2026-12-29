@@ -256,10 +256,11 @@ class _Lines(object):
 
     DRAIN_SECONDS = 2.0
 
-    def __init__(self, p, on_line, on_stdout=None):
+    def __init__(self, p, on_line, on_stdout=None, keep_stdout=True):
         self.out, self.err = [], []
         self._threads = [
-            threading.Thread(target=self._drain, args=(p.stdout, self.out, on_stdout), daemon=True),
+            threading.Thread(target=self._drain, args=(p.stdout, self.out if keep_stdout else None, on_stdout),
+                             daemon=True),
             threading.Thread(target=self._drain, args=(p.stderr, self.err, on_line), daemon=True)]
         for t in self._threads:
             t.start()
@@ -268,7 +269,8 @@ class _Lines(object):
     def _drain(stream, sink, heard):
         try:
             for line in stream:
-                sink.append(line)
+                if sink is not None:
+                    sink.append(line)
                 if heard is not None:
                     try:
                         heard(line.rstrip("\r\n"))
@@ -308,7 +310,9 @@ def run_capture(cmd, card=False, **kw):
 
     `on_line` is handed each line of the child's stderr as it is written, `on_stdout` each line
     of its stdout (a step's progress, 2026-12-27); the whole of both still comes back in the
-    Result."""
+    Result, unless `keep_stdout` is False: forty minutes of readings were 1.2 GB in the engine
+    (2026-12-29). Heard from its beginning again where a pause ended it. A byte that is no text (a
+    film's own title can hold one) is read as a sign for one, never a reason to fail."""
     while True:
         r = _run_once(cmd, card=card, **kw)
         if card or r.aborted or not r.gave_way:
@@ -316,17 +320,17 @@ def run_capture(cmd, card=False, **kw):
 
 
 def _run_once(cmd, timeout=None, abort=None, poll=POLL_SECONDS, grace=GRACE_SECONDS,
-              on_line=None, on_stdout=None, card=False, text=True):
+              on_line=None, on_stdout=None, card=False, text=True, keep_stdout=True):
     listening = on_line is not None or on_stdout is not None
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=text,
-                             bufsize=1 if listening else -1)
+                             errors="replace" if text else None, bufsize=1 if listening else -1)
     except (OSError, ValueError) as e:
         raise subprocess.SubprocessError("could not start %r: %s" % (cmd[:1], e))
     p.on_card, p.again = bool(card), True
     nothing = "" if text else b""
     _register(p)
-    lines = _Lines(p, on_line, on_stdout) if listening else None
+    lines = _Lines(p, on_line, on_stdout, keep_stdout) if listening else None
     communicate = (lambda timeout=None: lines.communicate(p, timeout)) if lines else p.communicate
     deadline = None if timeout is None else time.monotonic() + timeout
     last = time.monotonic()

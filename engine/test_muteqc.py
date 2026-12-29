@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import channels
 import muteqc
@@ -102,6 +103,36 @@ class ParseTests(unittest.TestCase):
         v = muteqc.judge([(10.01, float("-inf"))], [(10.0, 10.5), (50.0, 51.0)])
         self.assertFalse(v["ok"])
         self.assertEqual(v["unheard"], 1)
+
+
+class ReadingTests(unittest.TestCase):
+    """Forty muted scenes are 233,000 readings: kept as text they were 1.2 GB in the engine, which no AI
+    session can take back (2026-12-29)."""
+
+    def listen(self, *runs):
+        def run(cmd, abort=None, on_stdout=None, keep_stdout=True, **kw):
+            self.assertFalse(keep_stdout)
+            for text in runs:
+                for line in text.splitlines():
+                    on_stdout(line)
+            return mock.Mock(aborted=False, returncode=0, stdout="", stderr="")
+        with mock.patch.object(muteqc.procs, "run_capture", run):
+            return muteqc._listen("/e.mkv", [(10.0, 10.5), (20.0, 20.5)], None, "ffmpeg", None)
+
+    @staticmethod
+    def printed(*rows):
+        return "".join("frame:%d    pts:1 pts_time:%s\nlavfi.astats.Overall.Peak_level=%s\n" % (i, t, v)
+                       for i, (t, v) in enumerate(rows))
+
+    def test_what_is_printed_is_judged_line_by_line(self):
+        v, err = self.listen(self.printed((10.1, "-inf"), (10.2, -80.0), (20.1, -12.5)))
+        self.assertIsNone(err)
+        self.assertEqual((v["ok"], v["unheard"], v["loud_count"], v["loud"][0]["at"]), (False, 0, 1, 20.1))
+
+    def test_a_listen_begun_again_forgets_what_the_ended_one_heard(self):
+        """An AI session ends it halfway and it is run again from its beginning (procs.run_capture)."""
+        v, _err = self.listen(self.printed((10.1, -80.0), (20.1, -80.0)), self.printed((10.1, -80.0)))
+        self.assertEqual((v["ok"], v["unheard"]), (False, 1))
 
 
 class RealTrackTests(unittest.TestCase):
