@@ -300,19 +300,22 @@ class MissingWordTests(unittest.TestCase):
 
     def test_the_whole_dictionary_reads_as_before(self):
         """The roots may take no word of the machine's own dictionary along that is not one of them.
-        Words of letters only: the Ally's also has "hell-cat" and "land-damn" (2026-12-29)."""
+        Words of letters only: the Ally's also has "hell-cat" and "land-damn" (2026-12-29). It is twice as
+        long as the Mac's, and what it has more of the word is written down here."""
         path = "/usr/share/dict/words"
         if not os.path.exists(path):
             self.skipTest("no dictionary on this machine")
         with open(path) as f:
             words = [w.strip() for w in f if w.strip().isalpha()]
         new = {w.lower() for w in words if self.lx.match(w) and lexicon.normalize(w) not in self.lx.index}
-        self.assertEqual({w for w in new if not w.startswith(("whore", "goddam", "bitch"))}, set())
+        self.assertEqual({w for w in new if not w.startswith(("whore", "goddam", "bitch"))}
+                         - {"shitted", "shitten", "shittier", "shittiest", "shittiness", "shitheel", "bullshits",
+                            "bullshitted", "outbitch"}, set())
 
     def test_innocent_neighbours_are_left_alone(self):
         for w in ("cumin", "cummings", "accumulate", "Saturday", "cucumber", "yiddish", "shatter",
                   "peacock", "cocktail", "cockpit", "Hancock", "tit", "title", "class", "assist", "Arsenal",
-                  "Washita", "shiitake", "shittim", "mackintoshite", "Yoshito", "niggardly", "niggle",
+                  "Washita", "shiitake", "shittim", "shittle", "Bereshit", "barashit", "mackintoshite", "Yoshito", "niggardly", "niggle",
                   "doo-wop", "pisces", "Dickens", "shiitake", "bass", "harass", "Montenegro"):
             self.assertIsNone(self.lx.match(w), w)
 

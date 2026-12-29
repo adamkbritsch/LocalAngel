@@ -206,7 +206,7 @@ _CRIES = frozenset("oh my good holy".split())         # "Oh God will you stop"
 _ROOTS = tuple((re.compile(rx), base) for rx, base in (
     (r"fuck", "fuck"), (r"goddam", "goddamn"), (r"bitch", "bitch"), (r"asshole", "ass"),
     (r"^whore", "whore"),
-    (r"^shit(?!a|e|her|tah|tim)|(?<!mi)shit(?:s|ted|ting|tin|ter|ters|ty)?$", "shit")))
+    (r"^shit(?!a|e|her|tah|tim|tle)|(?<!mi)(?<!ere)(?<!ara)shit(?:s|ted|ting|tin|ter|ters|ty)?$", "shit")))
 
 # A word that breaks off, and the beginnings that can be of no other word: "mother--" and "bull--" are
 # ordinary ones. Pulp Fiction has a "fu--" that whisper hears as "f-" (2026-12-29).
