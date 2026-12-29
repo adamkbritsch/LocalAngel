@@ -222,11 +222,6 @@ def head_key(slug):
     return vidangel.match_key(re.sub(r"-[0-9a-f]{4,7}$", "", slug).replace("-", " "))
 
 
-def same_year(a, b):
-    """PURE. A year apart is a release date, further apart a remake (catalog._find). Not known is not a no."""
-    return a is None or b is None or abs(int(a) - int(b)) <= 1
-
-
 def due(slugs, kept, empty):
     """PURE. The slugs to ask for: those not kept, and those the site map says changed since."""
     known = {e.get("slug"): e.get("lastmod") for e in kept.values()}
@@ -536,7 +531,7 @@ def certain(work, title, year):
     the year known to agree. VidAngel's own search answers with a film AND its remake and the better
     one wins; a copy still being filled may hold only the wrong one, and a title and a length alone
     are enough for the score."""
-    return year is not None and same_year(work.get("year"), year) \
+    return year is not None and vidangel.same_year(work.get("year"), year) \
         and vidangel.match_key(work.get("title")) == vidangel.match_key(title)
 
 
@@ -568,7 +563,8 @@ def episode(title, year, season, number, root, sure=False):
              if e.get("episodes") and (not sure or certain(e, title, year))]
     work, score, reason = vidangel.pick_work(works, title, year, None)
     if work is None:
-        work, score, reason = vidangel.pick_work(works, title, None, None, min_score=vidangel.SHOW_MIN_SCORE)
+        work, score, reason = vidangel.pick_work([w for w in works if vidangel.same_year(w.get("year"), year)],
+                                                 title, None, None, min_score=vidangel.SHOW_MIN_SCORE)
     if work is None:
         return None
     whole = record(store.read("show", work["id"])) or {}

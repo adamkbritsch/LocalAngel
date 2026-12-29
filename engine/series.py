@@ -26,7 +26,9 @@ _VID = (".mp4", ".mkv", ".mov", ".m4v", ".ts", ".m2ts", ".mts", ".avi", ".wmv",
 # SxxExx first, then the '9x01' convention ("The Office - 9x01 - New Guys.mkv"). The 9x01
 # pattern is word-bounded on BOTH numbers so resolution tokens (1920x1080) can never match,
 # and it is checked AFTER SxxExx so "S09E01" is never re-read as 09x01 (Visionary's order).
-_EP = re.compile(r"[sS](\d{1,2})[eE](\d{1,3})")
+# "S02 E06" and "S01.E03" are how seven shows of the library are named (2026-12-29: 414 files the list left
+# out; over all 11,175 names no other answer changed).
+_EP = re.compile(r"[sS](\d{1,2})[ ._-]{0,3}[eE](\d{1,3})")
 _EPX = re.compile(r"\b(\d{1,2})x(\d{2,3})\b")
 # What follows an episode's number when the file holds the next one too: "S05E01-E02", "S01E01E02",
 # "S07E18-19", "1x01-02". A title's own number is not one ("S05E09 - 99", "S01E14 - 13"). MEASURED
@@ -189,30 +191,34 @@ def parse_path(path):
 # wrong root permanently — the walk found nothing and every listing said "no episodes" until a
 # restart (live-caught 2026-08-01 on Lost (2004), after it moved to MediaVolume3).
 _SERIES_ROOTS = {}
+# The TV roots that did not answer the last time they were listed. Their shows are not gone.
+UNREAD = []
 
 
 def list_series(*, timeout=20):
     """Series dir names across EVERY TV root, de-duplicated; [] if unreachable. Records each
     show's volume in _SERIES_ROOTS (first root wins a name collision)."""
+    global _SERIES_ROOTS, UNREAD
     try:
         ftp = transfer.connect(timeout=timeout)
     except ftplib.all_errors:
+        UNREAD = tv_roots()
         return []
-    global _SERIES_ROOTS
     try:
-        fresh, any_root_failed = {}, False
+        fresh, unread = {}, []
         for root in tv_roots():
             try:
                 for name, _size, is_dir in transfer.ftp_listdir_typed(ftp, root):
                     if not name.startswith("."):
                         fresh.setdefault(name, root)
             except ftplib.all_errors:
-                any_root_failed = True   # keep what we knew for THAT volume
+                unread.append(root)      # keep what we knew for THAT volume
                 continue
+        UNREAD = unread
         if fresh:
             # A root that failed to list keeps its old entries only when SOME root answered;
             # this pass always wins over stale data.
-            merged = dict(_SERIES_ROOTS) if any_root_failed else {}
+            merged = dict(_SERIES_ROOTS) if unread else {}
             merged.update(fresh)
             _SERIES_ROOTS = merged
         return sorted(_SERIES_ROOTS)
@@ -290,6 +296,8 @@ def list_episode_files(series, *, timeout=40):
     renders an empty show during the exact moments FTP is least likely to answer (a just-woken
     machine, a VPN rekeying)."""
     root = series_root(series)      # resolve the volume first (may re-list on its own connection)
+    if series not in _SERIES_ROOTS and UNREAD:
+        return None                 # it may be on the volume that did not answer
     try:
         ftp = transfer.connect(timeout=timeout)
     except ftplib.all_errors:

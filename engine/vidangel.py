@@ -14,12 +14,11 @@ The chain (all plain GETs, no auth anywhere, verified 2026-12-25 — docs/VIDANG
 The bff/ endpoints are undocumented internal API: they can change or start requiring auth
 without notice, which is why everything fetched lands in the on-disk cache
 (~/.expurgate/vidangel/, .part + os.replace like the rest of the repo). A film whose chain
-fails just falls back to a full Expurgate scan — VidAngel is an accelerator, never a
-dependency (docs/VIDANGEL.md "Hard-rule collisions").
+fails is not made: without VidAngel's list there is nothing to filter by.
 
-Tags carry NO word text — only category and timing. The match is by title+year+runtime and
-nothing stronger exists (the search index has no IMDB/TMDB ids), so the matcher scores a
-confidence and review must show it, not hide it.
+The preview's tags carry only category and timing; what a person wrote of each comes from a second
+address (url_tag_set). The match is by title+year+runtime and nothing stronger exists (the search
+index has no IMDB/TMDB ids), so the scan holds the list against the file's own words (slotfit).
 """
 import json
 import os
@@ -47,7 +46,7 @@ NO_STANDS_S = 86400.0
 # say "no filters for this title" because the network was down for a second.
 UNREACHABLE = "VidAngel could not be reached"
 
-# Matcher floor. Below this, the film gets a full scan and no seeds.
+# Matcher floor. Below this, VidAngel does not have the film.
 MIN_SCORE = 0.60
 
 # Shows get a lower floor, and only as a second pass (2026-12-26): a show's year on VidAngel is
@@ -174,6 +173,27 @@ def match_key(title):
     return "".join(words)
 
 
+def heads(title):
+    """PURE. The match_keys a title has up to each colon or dash in it: {"glassonion"} for "Glass Onion:
+    A Knives Out Mystery". A folder's name often leaves the rest away, or has a "- The Movie" too many."""
+    t = str(title or "")
+    return {match_key(t[:m.start()]) for m in re.finditer(r":|\s[-\u2013\u2014]\s", t)} - {""}
+
+
+def holds(a, b):
+    """PURE. Do all the words of one normalized title stand in the other, side by side? By words: "It" is
+    in "City" by its letters."""
+    return bool(a and b) and (" %s " % a in " %s " % b or " %s " % b in " %s " % a)
+
+
+def same_year(a, b):
+    """PURE. A year apart is a release date, further apart a remake (catalog._find). Not known is not a no."""
+    try:
+        return a is None or b is None or abs(int(a) - int(b)) <= 1
+    except (TypeError, ValueError):
+        return True
+
+
 def slugify(title):
     """PURE. Normalized title -> the slug head VidAngel uses (space -> dash, alnum only)."""
     return re.sub(r"[^a-z0-9]+", "-", normalize_title(title)).strip("-")
@@ -184,7 +204,14 @@ def score_work(local_title, local_year, local_runtime_s, work):
 
     Weights: title exact 0.50 / partial 0.30, year exact 0.25 / +-1 0.10, runtime within 2%
     0.25 / within 10% 0.10, runtime outside 10% SUBTRACTS 0.30 (docs/VIDANGEL.md Risks 3:
-    theatrical-vs-extended mismatch is minutes off and no affine map fixes it)."""
+    theatrical-vs-extended mismatch is minutes off and no affine map fixes it).
+
+    ANOTHER YEAR IS ANOTHER FILM, AND PART OF A NAME IS NEXT TO NOTHING (2026-12-29). MEASURED on 786 film
+    folders against 3,463 films: "It" would have been taken for another film of 2017 with "City" in its name, "Home" for
+    "Daddy's Home", and three cartoons for films with actors that share their name and nearly their
+    length. The scan refuses such a file, an hour later, and its page shows the wrong film until then.
+    So a year known to be further off than one takes the title's points away, and a partial title counts
+    where one is the other up to a colon or a dash (heads), else only with the same year AND length."""
     reasons = []
     if not isinstance(work, dict):
         return 0.0, ["no work record"]
@@ -193,11 +220,16 @@ def score_work(local_title, local_year, local_runtime_s, work):
     if not lt or not wt:
         return 0.0, ["missing title"]
     score = 0.0
-    if match_key(local_title) == match_key(work.get("title")):
+    lk, wk = match_key(local_title), match_key(work.get("title"))
+    partly = False
+    if lk == wk:
         score += 0.50
         reasons.append("title exact")
-    elif lt in wt or wt in lt:
+    elif lk in heads(work.get("title")) or wk in heads(local_title):
         score += 0.30
+        reasons.append("title partial (%r vs %r)" % (lt, wt))
+    elif holds(lt, wt):
+        partly = True                 # worth its points only with the year and the length, below
         reasons.append("title partial (%r vs %r)" % (lt, wt))
     else:
         reasons.append("title mismatch (%r vs %r)" % (lt, wt))
@@ -219,6 +251,7 @@ def score_work(local_title, local_year, local_runtime_s, work):
             score += 0.10
             reasons.append("year off by one")
         else:
+            score -= 0.50
             reasons.append("year mismatch (%s vs %s)" % (wy, ly))
     try:
         lr = float(local_runtime_s)
@@ -227,6 +260,8 @@ def score_work(local_title, local_year, local_runtime_s, work):
             rel = abs(wr - lr) / lr
             if rel <= 0.02:
                 score += 0.25
+                if partly and "year exact" in reasons:
+                    score += 0.30
                 reasons.append("runtime within 2%")
             elif rel <= 0.10:
                 score += 0.10
@@ -931,8 +966,7 @@ def _copy_first(kept, chain, cache_dir, refresh):
 
 def timeline_for(local_title, local_year, local_runtime_s, cache_dir=DEFAULT_CACHE,
                  refresh=False, timeout=TIMEOUT):
-    """(timeline, None) or (None, reason). NEVER raises: a dead chain means scan-only, not a
-    failed film. timeline = {work, work_id, tag_set_id, summary, preview, tags} with tags
+    """(timeline, None) or (None, reason). NEVER raises: a dead chain is a reason. timeline = {work, work_id, tag_set_id, summary, preview, tags} with tags
     from extract_tags (normalized, mapped_to per ROOT_MAP). A reason that VidAngel did not
     ANSWER is told apart from its not carrying the title: unreachable().
 
@@ -1066,9 +1100,10 @@ def _episode_chain(local_title, local_year, season, episode, cache_dir, refresh,
     show, score, reason = pick_work(candidates, local_title, local_year, None)
     if show is None:
         # Yearless local show: only an exact title can clear the lower floor (a partial title
-        # scores 0.30 < 0.50 even with year None).
-        show, score, reason = pick_work(candidates, local_title, None, None,
-                                        min_score=SHOW_MIN_SCORE)
+        # scores 0.30 < 0.50 even with year None). Never one whose year is known to be another: the
+        # Doctor Who of 1963 is not the one of 2005.
+        show, score, reason = pick_work([w for w in candidates if same_year(w.get("year"), local_year)],
+                                        local_title, None, None, min_score=SHOW_MIN_SCORE)
     if show is None:
         return None, "no VidAngel show matched %r (%s, best score %.2f)" % (
             local_title, reason, score)

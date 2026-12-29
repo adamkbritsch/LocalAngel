@@ -68,6 +68,21 @@ class MarkTests(unittest.TestCase):
         for t, y in (("Ocean’s Eleven", 2001), ("50/50", 2011), ("Amélie", 2001)):
             self.assertEqual(self.mark(work(t, y), lib)[0], "here", t)
 
+    def test_a_film_here_under_a_shorter_name_is_here(self):
+        """His folder says "Glass Onion": VidAngel's title has a subtitle, and read "Not downloaded"."""
+        lib = shelf("Glass Onion (2022)", "F1 - The Movie (2025)", "Mission - Impossible (1996)")
+        self.assertEqual(self.mark(work("Glass Onion: A Knives Out Mystery", 2022), lib), ("here", "/Media/Movies/Glass Onion (2022)"))
+        self.assertEqual(self.mark(work("F1", 2025), lib)[0], "here")
+        self.assertEqual(self.mark(work("Mission: Impossible - Dead Reckoning Part One", 2023), lib)[0], "away")
+
+    def test_a_name_that_may_be_one_that_is_here_is_not_guessed(self):
+        """E.T. is his "E.T. the Extra-Terrestrial"; Home is not his "Daddy's Home". Names cannot tell."""
+        lib = shelf("E.T. (1982)", "Home (2015)", "It (2017)")
+        for t, y in (("E.T. the Extra-Terrestrial", 1982), ("Daddy's Home", 2015)):
+            self.assertEqual(self.mark(work(t, y), lib), (None, None), t)
+        for t, y in (("Daddy's Home 2", 2017), ("The City of Planets", 2017)):
+            self.assertEqual(self.mark(work(t, y), lib), ("away", None), t)
+
     def test_a_show_is_looked_for_among_the_shows(self):
         lib = shelf("Silo (2023)", shows=["Breaking Bad", "Lost (2004)"])
         self.assertEqual(self.mark(work("Silo", 2023, kind="show"), lib)[0], "away")

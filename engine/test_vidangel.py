@@ -556,6 +556,22 @@ class FetchTests(unittest.TestCase):
         self.assertTrue(any("content/v2/shows/655396/" in u for u in fake.calls))
         self.assertTrue(any("catalog_item_id=300933" in u for u in fake.calls))
 
+    def test_a_show_of_that_name_from_another_year_is_another_show(self):
+        """The first Doctor Who had the filters of the one of 2005: a year that was known and did not agree
+        was dropped on the second look."""
+        cache = tempfile.mkdtemp()
+        show = {"id": 7, "title": "Doctor Who", "year": 2005, "season_count": 2}
+        with mock.patch.object(vidangel, "search_works", return_value=[show]), \
+                mock.patch.object(vidangel, "show_detail", return_value={"seasons": []}) as asked:
+            for year in (1963, 2023):
+                timeline, why = vidangel.timeline_for_episode("Doctor Who", year, 1, "S01E01", cache)
+                self.assertIsNone(timeline)
+                self.assertIn("no VidAngel show matched", why)
+            asked.assert_not_called()
+            for year in (None, 2005, 2006):
+                vidangel.timeline_for_episode("Doctor Who", year, 1, "S01E01", cache)
+            self.assertTrue(asked.called)
+
     def test_timeline_for_episode_yearless_retry(self):
         # Year None: title exact alone is 0.50, under MIN_SCORE — the SHOW_MIN_SCORE retry
         # is what carries it.
@@ -680,6 +696,37 @@ class SameTitleTests(unittest.TestCase):
             score, reasons = vidangel.score_work(a, 2001, None, {"title": b, "year": 2001})
             self.assertIn("title exact", reasons, (a, b))
             self.assertGreaterEqual(score, vidangel.MIN_SCORE)
+
+    def picked(self, title, year, length, *works):
+        got = vidangel.pick_work([{"title": t, "year": y, "runtime": r} for t, y, r in works], title, year, length)[0]
+        return got and got["title"]
+
+    def test_letters_inside_a_word_are_no_title(self):
+        """"It" stands in "City": the same year and as long, and its page showed the other film's filters."""
+        for title, year, length, other in (("It", 2017, 8100, ("The City of Planets", 2017, 8160)),
+                                           ("Her", 2013, 7560, ("Jack Reacher", 2013, 7560)),
+                                           ("Saw", 2004, 6180, ("Sawdust", 2004, 6180))):
+            self.assertIsNone(self.picked(title, year, length, other), title)
+
+    def test_a_word_of_a_title_counts_with_the_year_and_the_length(self):
+        self.assertIsNone(self.picked("Home", 2015, 5635, ("Daddy's Home", 2015, 5760)), "2.2% apart")
+        self.assertIsNone(self.picked("Frozen", 2013, 6120, ("The Frozen Ground", 2013, 6300)))
+        self.assertIsNone(self.picked("Saw", 2004, 5600, ("Saw II", 2005, 5580)), "a sequel is a year later")
+        for title, year, length, whole in (("E.T.", 1982, 6890, ("E.T. the Extra-Terrestrial", 1982, 6900)),
+                                           ("National Lampoon's Animal House", 1978, 6530, ("Animal House", 1978, 6540))):
+            self.assertEqual(self.picked(title, year, length, whole), whole[0])
+
+    def test_a_title_without_its_subtitle_is_the_same_film(self):
+        for title, year, length, whole in (("Glass Onion", 2022, 8350, ("Glass Onion: A Knives Out Mystery", 2022, 8400)),
+                                           ("F1 - The Movie", 2025, 9330, ("F1", 2025, 9720))):
+            self.assertEqual(self.picked(title, year, length, whole), whole[0])
+
+    def test_a_film_of_that_name_from_another_year_is_another_film(self):
+        """The name and a length within a tenth were enough: a cartoon had the filters of a film with actors."""
+        self.assertIsNone(self.picked("Hercules", 1997, 5580, ("Hercules", 2014, 5880)))
+        self.assertIsNone(self.picked("Hercules", 1997, 5880, ("Hercules", 2014, 5880)), "as long to the second")
+        self.assertEqual(self.picked("Hercules", None, 5880, ("Hercules", 2014, 5880)), "Hercules", "not known is not a no")
+        self.assertEqual(self.picked("Hercules", 2013, 5880, ("Hercules", 2014, 5880)), "Hercules")
 
     def test_a_sequel_named_by_a_year_is_another_film(self):
         score, reasons = vidangel.score_work("Blade Runner 2049", None, None,

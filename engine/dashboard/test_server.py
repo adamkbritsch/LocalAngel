@@ -765,6 +765,20 @@ class TestTVLibraryBrowse(unittest.TestCase):
         # connection check is what lets the app tell the two apart.
         connect.assert_called_once()
 
+    def test_a_volume_that_did_not_answer_is_named_beside_the_shows_that_are_there(self):
+        import series
+        with mock.patch("transfer.connect"), mock.patch("series.list_series", return_value=["Show A (2010)"]), \
+                mock.patch("series.show_path", side_effect=lambda n: "/Media/TV-Shows/" + n), mock.patch.object(series, "UNREAD", ["/MediaVolume2/TV-Shows"]):
+            body, _code = server._library_action({"mode": "tv"})
+        self.assertEqual([r["name"] for r in body["rows"]], ["Show A (2010)"])
+        self.assertIn("/MediaVolume2/TV-Shows did not answer", body["error"])
+
+    def test_a_film_folder_that_did_not_answer_is_no_empty_folder(self):
+        with mock.patch("transfer.connect") as connect:
+            connect.return_value.mlsd.side_effect = connect.return_value.nlst.side_effect = TimeoutError("timed out")
+            body, _code = server._library_action({"path": "/Media/Movies"})
+        self.assertIn("could not be read", body["error"])
+
     def test_an_unreachable_nas_reports_an_error_not_an_empty_root(self):
         with mock.patch("transfer.connect", side_effect=OSError("ftp down")):
             body, code = server._library_action({"mode": "tv"})

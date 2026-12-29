@@ -325,9 +325,9 @@ def load(path):
     try:
         with open(path) as f:
             doc = json.load(f)
-    except OSError as e:
+    except FileNotFoundError as e:
         return new_list(), "starting empty: %s" % e
-    except ValueError as e:
+    except (OSError, ValueError) as e:
         return new_list(), "starting empty: %s%s" % (e, _keep(path))
     if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
         return new_list(), "not a work list%s" % _keep(path)

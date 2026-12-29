@@ -269,6 +269,8 @@ class RoundTests(Base):
         self.assertEqual({t["root"] for t in theirs}, {"Language"}, "the headings are there")
         self.assertEqual([r[0] for r in vabackup.lists(self.root, 50, 5021)], [50211, 50210])
         self.assertIsNone(vabackup.episode("Mine", 2010, 3, 1, self.root))
+        self.assertIsNotNone(vabackup.episode("Mine", None, 2, 1, self.root))
+        self.assertIsNone(vabackup.episode("Mine", 1963, 2, 1, self.root), "another show of that name")
 
     def test_a_leaf_no_heading_is_known_of_is_asked_about_and_never_guessed(self):
         """Read as a scene of no heading it would be left in the film without a word."""

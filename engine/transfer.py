@@ -577,8 +577,9 @@ def ftp_listdir_typed(ftp, path):
     by guessing at its size or its extension gets both wrong (a directory named "Movie.mkv" exists
     on somebody's disk, and an extensionless file is not a folder).
 
-    Falls back to a plain NLST with is_dir unknown-as-False, the same shape ftp_listdir_sized falls
-    back to, because a server without MLSD should still list."""
+    Falls back to a plain NLST with is_dir unknown-as-False, because a server without MLSD should still
+    list. A folder neither can read RAISES: every caller tells "could not be read" from "empty", and until
+    2026-12-29 it was handed an empty one (a volume that timed out had no films on it)."""
     try:
         out = []
         for name, facts in ftp.mlsd(path):
@@ -592,7 +593,7 @@ def ftp_listdir_typed(ftp, path):
             out.append((name, size, kind == "dir"))
         return out
     except ftplib.all_errors:
-        return [(n, 0, False) for n in ftp_listdir(ftp, path)]
+        return [(p.rsplit("/", 1)[-1], 0, False) for p in ftp.nlst(path)]
 
 
 SIDECAR_MAX_BYTES = 5000000      # a subtitle file is kilobytes; anything this big is not one

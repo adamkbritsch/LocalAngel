@@ -229,6 +229,21 @@ class ConnectErrorTests(unittest.TestCase):
         self.assertIsInstance(e, socket.timeout)
 
 
+class ListingTests(unittest.TestCase):
+    """A folder that could not be read is never an empty one: browsing said "nothing to filter" of it, and
+    VidAngel's pages marked every film of a volume that had timed out as still to be downloaded."""
+
+    def test_a_folder_that_does_not_answer_raises(self):
+        for exc in (TimeoutError("timed out"), ftplib.error_perm("550 No such directory")):
+            ftp = mock.Mock(**{"mlsd.side_effect": exc, "nlst.side_effect": exc})
+            with self.assertRaises(type(exc)):
+                transfer.ftp_listdir_typed(ftp, "/MediaVolume2/Movies")
+
+    def test_a_server_without_mlsd_still_lists(self):
+        ftp = mock.Mock(**{"mlsd.side_effect": ftplib.error_perm("500 unknown command"), "nlst.return_value": ["/m/One", "/m/Two.mkv"]})
+        self.assertEqual(transfer.ftp_listdir_typed(ftp, "/m"), [("One", 0, False), ("Two.mkv", 0, False)])
+
+
 class SidecarFetchTests(unittest.TestCase):
     def test_matching_files_are_fetched_over_one_connection(self):
         import subtitles

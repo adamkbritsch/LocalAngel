@@ -58,7 +58,7 @@ VIDEO = (".mkv", ".mp4", ".m4v", ".ts", ".mov")
 
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,119}$")
 _NAMED = re.compile(r"^(.+?)\s*\((\d{4})\)")
-_EPISODE = re.compile(r"[sS]\d{1,2}[eE]\d{1,3}|\b\d{1,2}x\d{2,3}\b")
+_EPISODE = re.compile(r"[sS]\d{1,2}[ ._-]{0,3}[eE]\d{1,3}|\b\d{1,2}x\d{2,3}\b")
 # "…/show-82596_2026.new-episodes.jpg" is the poster with a ribbon across it, and the same address
 # without the word is the poster (2026-12-28: all 47 of the 4,212 listed that had one).
 _STAMP = re.compile(r"\.new-[a-z]+(?=\.\w+$)")
@@ -106,18 +106,22 @@ def entry(path):
     name = path.rstrip("/").rsplit("/", 1)[-1]
     m = _NAMED.match(name)
     title = m.group(1) if m else name
-    return {"path": path, "name": name, "key": vidangel.match_key(title),
-            "year": int(m.group(2)) if m else None}
+    return {"path": path, "name": name, "key": vidangel.match_key(title), "heads": vidangel.heads(title),
+            "words": vidangel.normalize_title(title), "year": int(m.group(2)) if m else None}
 
 
 def _find(work, entries):
     """PURE. (the entry that is this title or None, is that certain). A year apart is a release
     date; further apart is a remake. Without a year on VidAngel's side a namesake that has one is
-    a maybe."""
+    a maybe. So is one of the same year whose name is a part of this one ("E.T."), unless the rest is
+    a subtitle, when it is the title (vidangel.score_work goes by the same)."""
     key = vidangel.match_key(work["title"])
     same = [e for e in entries if e["key"] == key] if key else []
     if not same:
-        return None, True
+        near = [e for e in entries if e["year"] is not None and e["year"] == work["year"]] if key else []
+        heads, words = vidangel.heads(work["title"]), vidangel.normalize_title(work["title"])
+        cut = [e for e in near if key in e["heads"] or e["key"] in heads]
+        return (cut[0], True) if cut else (None, not any(vidangel.holds(e["words"], words) for e in near))
     if work["year"] is None:
         plain = [e for e in same if e["year"] is None]
         return (plain[0], True) if plain else (None, False)

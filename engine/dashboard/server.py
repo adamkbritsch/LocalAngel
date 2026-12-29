@@ -1469,8 +1469,9 @@ def _library_action(body):
     try:
         out = _folder_rows(path)
     except Exception as e:
-        _LIBRARY.update({"path": path, "rows": [], "error": str(e)[:300]})
-        return {"path": path, "rows": [], "error": str(e)[:300]}, 200
+        why = "That folder could not be read (%s). Try it again." % (str(e)[:240] or type(e).__name__)
+        _LIBRARY.update({"path": path, "rows": [], "error": why})
+        return {"path": path, "rows": [], "error": why}, 200
     _LIBRARY.update({"path": path, "rows": out, "error": None})
     return {"path": path, "rows": out, "error": None}, 200
 
@@ -1592,7 +1593,7 @@ def _library_tv(body):
     Rows keep the movie shape (name/size/dir/path) so the app's row DTO decodes unchanged; the
     extra "ep" key is optional on the Swift side. Poll-safety is untouched: this whole branch
     runs only on an explicit browse, never from /api/state."""
-    path = (body.get("path") or "").strip()
+    path, away = (body.get("path") or "").strip(), None
     try:
         import series
         import transfer
@@ -1607,6 +1608,8 @@ def _library_tv(body):
             rows = [{"name": n, "size": 0, "dir": True,
                      "path": series.show_path(n)} for n in names]
             out_path = roots[0] if roots else None
+            if series.UNREAD:
+                away = "%s did not answer, so shows may be missing here. Try it again." % " and ".join(series.UNREAD)
         else:
             show = path.rstrip("/").rsplit("/", 1)[-1]
             eps = series.list_episodes(show)
@@ -1620,8 +1623,8 @@ def _library_tv(body):
     except Exception as e:
         _LIBRARY.update({"path": path or None, "rows": [], "error": str(e)[:300]})
         return {"path": path, "rows": [], "error": str(e)[:300]}, 200
-    _LIBRARY.update({"path": out_path, "rows": rows, "error": None})
-    return {"path": out_path, "rows": rows, "error": None}, 200
+    _LIBRARY.update({"path": out_path, "rows": rows, "error": away})
+    return {"path": out_path, "rows": rows, "error": away}, 200
 
 
 _BACKUP = {"it": None}

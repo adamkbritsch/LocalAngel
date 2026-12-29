@@ -298,6 +298,18 @@ class UnreadableListTests(unittest.TestCase):
                     self.assertEqual(f.read(), text)
                 self.assertEqual(worklist.load(path)[1], "loaded")
 
+    def test_a_list_the_disk_will_not_give_is_kept_too(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "queue.json")
+            worklist.save({"items": [worklist.new_item("/m/Drive (2011).mkv")]}, path)
+            os.chmod(path, 0)
+            wl, why = worklist.load(path)
+            self.assertIn("kept as", why)
+            worklist.save(wl, path)
+            kept = [n for n in os.listdir(d) if n != "queue.json"]
+            os.chmod(os.path.join(d, kept[0]), 0o600)
+            self.assertEqual(len(worklist.load(os.path.join(d, kept[0]))[0]["items"]), 1)
+
     def test_no_list_yet_leaves_nothing_behind(self):
         with tempfile.TemporaryDirectory() as d:
             worklist.load(os.path.join(d, "queue.json"))
