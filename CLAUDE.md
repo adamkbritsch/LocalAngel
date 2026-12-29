@@ -1460,8 +1460,15 @@ Not a feature and not called by the app (user, 2026-12-27: "it's just for me and
 test expurgate"). `/usr/bin/python3 engine/debugreel.py --map <map> --edition <edition.mkv>
 --out <reel.mkv>` cuts a FINISHED edition down to every black screen, whole, plus three muted
 words of each kind (heard, on VidAngel's list, found on a second listen, read in the
-subtitles, muted as a stretch), each with a few seconds either side, at 1080p HDR10. Each clip
+subtitles, muted as a stretch), each with film either side, at 1080p HDR10. Each clip
 is a chapter and carries a subtitle label saying what it is and where it sits in the film.
+**One reel a level, G, PG and PG-13, with more film round what is black** (user, 2026-12-29): 30 s before a
+black screen and 20 s after, beginning at a shot, never inside a line (`--scan`). `--films <json>` puts
+several films in one, or only some scenes of one (`only`, `words`): the same rate, level and kind of
+picture, another shape fitted and never stretched. Given the render's `fill.json` and `voices.json`
+(link the first before the upload, it leaves with the edition) a label says what the sound of a place IS
+now: a made voice and its word, the background, milder, silent and why. `<reel>.times.txt` lists
+every moment by the reel's own clock.
 **Every clip opens with a card on the picture** saying it is a reel, how much unchanged film
 was left out and what the clip shows (user, 2026-12-27, of the first reel: "it looks like it is
 skipping things"; the edition had every frame, the reel jumped unannounced). Chapter and label

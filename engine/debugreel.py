@@ -46,7 +46,16 @@ listen, one only read in the subtitles, one muted as a six-second stretch becaus
 place it. Each kind is a different path through the engine, and a sample that happened to hold
 one kind would check one path.
 
+THREE REELS, ONE A LEVEL (user, 2026-12-29: "have 3 debug reels, g, pg, and pg-13", "and have them
+include more context footage around the blacked out parts"). So a reel can hold more than one film,
+or only some scenes of one (`only`), a black screen has 30 s before it and 20 s after, beginning at
+a shot, and no clip begins or ends inside a line. With the render's own notes (`fill`, `voices`) a
+label says what the sound of a place IS now. <reel>.times.txt lists where everything is in the reel.
+
     /usr/bin/python3 debugreel.py --map <map.json> --edition <edition.mkv> --out <reel.mkv>
+        [--scan <the film's scan folder>] [--fill <fill.json>] [--voices <voices.json>]
+    /usr/bin/python3 debugreel.py --films <films.json> --out <reel.mkv>
+        films.json: [{"map", "edition", "scan", "fill", "voices", "only": [ids], "words": 3}, ...]
 
 The planning below is PURE; the encoding at the bottom is the only part that runs anything."""
 import argparse
@@ -65,7 +74,9 @@ FFPROBE = versions.FFPROBE
 MKVMERGE = versions.MKVMERGE
 
 SCENE_DECISIONS = ("blackout", "blackout+mute")
-SCENE_PAD_S = 5.0      # long enough to see the picture before it goes and after it returns
+SCENE_BEFORE_S = 30.0  # what leads up to a black screen, and how the film goes on after it
+SCENE_AFTER_S = 20.0
+REACH_S = 10.0         # how far from there a clip looks for a shot to begin at
 WORD_PAD_S = 4.0       # a line of dialogue either side of the word
 PER_KIND = 3           # first, middle and last of each kind of mute
 LABEL_S = 4.0          # how long a clip's label stays up; never past the clip's lead-in
@@ -141,7 +152,7 @@ def pick_words(moments, per_kind=PER_KIND):
     out = []
     for kind in KINDS:
         row = sorted(by.get(kind, []), key=_at)
-        n = len(row)
+        n = len(row) if per_kind > 0 else 0
         if n <= per_kind:
             idx = range(n)
         else:
@@ -151,22 +162,68 @@ def pick_words(moments, per_kind=PER_KIND):
     return sorted(out, key=_at)
 
 
-def clips(moments, rate, total_frames=None, scene_pad_s=SCENE_PAD_S, word_pad_s=WORD_PAD_S,
-          per_kind=PER_KIND):
+def line_frames(cues, words, rate):
+    """PURE. [(a, b)] in frames: every line somebody says, from the subtitle track that says the
+    most (a described sound is no line), or from the transcript of a film with none."""
+    import spoken
+    num, den = _rate(rate)
+    track = spoken.pick_track(cues, [(float("-inf"), float("inf"))])
+    rows = [c for c in cues or [] if c.get("track") == track and spoken.said(c.get("text"))] \
+        if track is not None else spoken.from_words(words)
+    out = []
+    for c in rows:
+        try:
+            a = float(c["start_cs"])
+            b = float(c["end_cs"] if c.get("end_cs") is not None else a + 300)
+        except (KeyError, TypeError, ValueError):
+            continue
+        out.append((int(a * num // (100 * den)), int(-(-b * num // (100 * den)))))
+    return sorted(out)
+
+
+def out_of_lines(frame, lines, later):
+    """PURE. `frame`, or where the line it falls inside begins (`later`: ends). Lines that overlap
+    are left one after another."""
+    inside = [l for l in lines or [] if l[0] < frame < l[1]]
+    while inside:
+        frame = max(l[1] for l in inside) if later else min(l[0] for l in inside)
+        inside = [l for l in lines if l[0] < frame < l[1]]
+    return frame
+
+
+def begins_at(frame, shots, lines, reach):
+    """PURE. Where a clip asked to begin at `frame` does: at the shot nearest to it, `reach` frames
+    away at most, that begins inside no line; else there, out of any line."""
+    if frame <= 0:
+        return 0
+    near = [int(s[0]) for s in shots or [] if abs(int(s[0]) - frame) <= reach]
+    near = [a for a in near if out_of_lines(a, lines, False) == a]
+    return min(near, key=lambda a: (abs(a - frame), a)) if near else out_of_lines(frame, lines, False)
+
+
+def clips(moments, rate, total_frames=None, per_kind=PER_KIND, shots=(), lines=(), only=None):
     """PURE. The reel as [{start_frame, end_frame, members}], in film order, where `members`
-    are the moments each clip was made for. A clip is a moment with its padding; clips that
-    touch or overlap are one clip, so a second of film is never in the reel twice."""
+    are the moments each clip was made for. A clip is a moment with film round it; clips that
+    touch, overlap or lie closer than the card between them would last are one clip, so a second
+    of film is never in the reel twice. `only`: the ids of the black screens wanted."""
     num, den = _rate(rate)
     fps = num / float(den)
-    rows = []
-    for m in scenes(moments):
-        rows.append((m, int(round(scene_pad_s * fps))))
-    for m in pick_words(moments, per_kind):
-        rows.append((m, int(round(word_pad_s * fps))))
+    black = scenes(moments)
+    if only is not None:
+        unknown = set(only) - set(m.get("id") for m in black)
+        if unknown:
+            raise ValueError("no black screen is called %s" % ", ".join(sorted(map(str, unknown))))
+        black = [m for m in black if m.get("id") in set(only)]
     padded = []
-    for m, pad in rows:
+    for m in black + pick_words(moments, per_kind):
         a, b = _at(m)
-        lo, hi = max(0, a - pad), b + pad
+        if m.get("decision") in SCENE_DECISIONS:
+            lo = begins_at(a - int(round(SCENE_BEFORE_S * fps)), shots, lines, int(REACH_S * fps))
+            hi = b + int(round(SCENE_AFTER_S * fps))
+        else:
+            lo = begins_at(a - int(round(WORD_PAD_S * fps)), (), lines, 0)
+            hi = b + int(round(WORD_PAD_S * fps))
+        hi = out_of_lines(hi, lines, True)
         if total_frames:
             hi = min(int(total_frames), hi)
         if hi > lo:
@@ -174,7 +231,7 @@ def clips(moments, rate, total_frames=None, scene_pad_s=SCENE_PAD_S, word_pad_s=
     padded.sort(key=lambda r: (r[0], r[1]))
     out = []
     for lo, hi, m in padded:
-        if out and lo <= out[-1]["end_frame"]:
+        if out and lo <= out[-1]["end_frame"] + int(CARD_S * fps):
             out[-1]["end_frame"] = max(out[-1]["end_frame"], hi)
             out[-1]["members"].append(m)
         else:
@@ -182,6 +239,61 @@ def clips(moments, rate, total_frames=None, scene_pad_s=SCENE_PAD_S, word_pad_s=
     for c in out:
         c["members"].sort(key=_at)
     return out
+
+
+# ---- pure: what the sound of a place is now -----------------------------------------------------
+
+def sounds(moments, rate, fill, voices):
+    """PURE. {moment id: words}: what the render put where each muted or black moment is, from its
+    own notes (`fill`: soundfill's fill.json, `voices`: voices.json). {} without them. A moment
+    they say nothing of is left out, or "silent" if it is a word."""
+    if not fill:
+        return {}
+    import soundfill
+    num, den = _rate(rate)
+    hz = float(fill.get("rate") or soundfill.RATE)
+    text = dict((l.get("id"), " ".join(str(l.get("text") or "").split())) for l in (voices or {}).get("lines") or [])
+    out = {}
+    for m in moments or []:
+        if not (isinstance(m, dict) and _span(m)):
+            continue
+        a, b = [f * den * hz / num for f in _span(m)]
+        over = lambda r: min(b, r["hi"]) - max(a, r["lo"]) > 0.5 * min(b - a, r["hi"] - r["lo"])
+        said = [l for l in fill.get("lines") or [] if not l.get("why") and over(l)]
+        if m.get("decision") in SCENE_DECISIONS:
+            words = _scene_sound(fill, over, soundfill)
+            if words and said:
+                words += ", %d line(s) said by made voices" % len(said)
+        elif m.get("decision") == "mute":
+            gaps = [g for g in fill.get("gaps") or [] if over(g)]
+            if said:
+                words = 'a made voice says "%s"' % " / ".join(text.get(l.get("id")) or "?" for l in said)
+            elif any(g.get("filled") for g in gaps):
+                words = "the background goes on"
+            else:
+                words = ": ".join(["silent"] + sorted(set(g["why"] for g in gaps if g.get("why"))))
+        else:
+            continue
+        if words:
+            out[m.get("id")] = words
+    return out
+
+
+def _scene_sound(fill, over, soundfill):
+    """PURE. The same for one black screen: the first of the scenes made again that it is. None when
+    it is none of them."""
+    for i, s in enumerate(fill.get("scenes") or []):
+        if not over(s):
+            continue
+        made = any(b.get("filled") for b in fill.get("beds") or [] if b.get("scene") == i)
+        if s.get("on") and not made:
+            return "sound kept" + (" (not made milder: %s)" % s["why"] if s.get("why") else "")
+        if s.get("why") or not made:
+            return ": ".join(["silent"] + [s["why"]] * bool(s.get("why")))
+        if s.get("kind") in soundfill.VIOLENT:
+            return "its sound made milder"
+        return "only its background is heard" if s.get("kind") == "other" else "the people taken out of its sound"
+    return None
 
 
 # ---- pure: what each clip is called -----------------------------------------------------------
@@ -205,13 +317,15 @@ def describe(m, rate):
     a, b = _at(m)
     at = clock(a * den / float(num))
     if m.get("decision") in SCENE_DECISIONS:
-        sound = "sound off" if m.get("decision") == "blackout+mute" else "sound kept"
+        sound = m.get("reel_sound") or ("sound off" if m.get("decision") == "blackout+mute" else "sound kept")
         return "%s: black screen, %s, for %d s at %s in the film (%s)" % (
             m.get("label") or m.get("category") or "Scene", sound,
             int(round((b - a) * den / float(num))), at, m.get("id"))
     kind = mute_kind(m)
     text = starred.starred(" ".join(str(m.get("text") or "").split()))     # Plex shows these
     what = "muted stretch" if kind == "stretch" else 'muted "%s"' % (text or m.get("label") or "?")
+    if m.get("reel_sound"):
+        what += " (%s)" % m["reel_sound"]                # a made voice says clean words only
     return "%s: %s, at %s in the film (%s)" % (what, WHY[kind], at, m.get("id"))
 
 
@@ -245,6 +359,20 @@ def srt_text(reel_clips, reel_marks, rate, label_s=LABEL_S):
     return "\n".join(out)
 
 
+def times_text(reel_clips, reel_marks, rate):
+    """PURE. The times to look and listen at: every moment by the REEL's clock, a film at a time."""
+    num, den = _rate(rate)
+    out, title = [], None
+    for c, m in zip(reel_clips, reel_marks):
+        if c.get("title") != title:
+            title = c.get("title")
+            out.append(title)
+        for x in c["members"]:
+            at = m[1] + (_at(x)[0] - c["start_frame"]) * den / float(num)
+            out.append("  %s  %s" % (clock(at), describe(x, rate)))
+    return "\n".join(out) + "\n"
+
+
 # ---- pure: the card before each clip ---------------------------------------------------------
 
 def reel_size(width, height):
@@ -270,14 +398,15 @@ def card_lines(i, reel_clips, rate):
     num, den = _rate(rate)
     c = reel_clips[i]
     at = clock(c["start_frame"] * den / float(num))
-    lines = ["Debug reel, not the edition  \u2014  clip %d of %d" % (i + 1, len(reel_clips)),
-             "Only the changed moments are in this reel. The edition plays every frame of the film."]
-    if i == 0:
-        lines.append("This clip starts at %s in the film" % at)
+    level = " at %s" % c["tier"] if c.get("tier") else ""
+    lines = ["Debug reel%s, not the edition  \u2014  clip %d of %d" % (level, i + 1, len(reel_clips)),
+             "Only changed moments are in this reel. The edition plays every frame of the film."]
+    if i == 0 or reel_clips[i - 1].get("title") != c.get("title"):
+        where = "This clip starts at %s in the film" % at
     else:
         skipped = (c["start_frame"] - reel_clips[i - 1]["end_frame"]) * den / float(num)
-        lines.append("The reel now leaves out %s of unchanged film and resumes at %s"
-                     % (gap_words(skipped), at))
+        where = "The reel now leaves out %s of the film and resumes at %s" % (gap_words(skipped), at)
+    lines.append("%s: %s%s" % (c["title"], where[0].lower(), where[1:]) if c.get("title") else where)
     members = c.get("members") or []
     lines += [describe(m, rate) for m in members[:CARD_MEMBERS]]
     if len(members) > CARD_MEMBERS:
@@ -376,7 +505,7 @@ PQ_PARAMS = "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2
 PART_SOUND = ["-c:a", "pcm_s24le", "-rf64", "auto"]
 
 
-def clip_filter(size, clip_frames, card_frames=0, sound=None, rate=None, pq=False, lead=0.0):
+def clip_filter(size, clip_frames, card_frames=0, sound=None, rate=None, pq=False, lead=0.0, fit=False):
     """PURE. The filter graph for one part: the card held for `card_frames`, then the clip, as
     ONE stream with exact frame counts. Inputs: 0 the card (one raw frame), 1 the edition,
     2 silence. `sound` is {"layout", "rate"} or None for an edition with no sound. `pq` marks
@@ -386,13 +515,15 @@ def clip_filter(size, clip_frames, card_frames=0, sound=None, rate=None, pq=Fals
     edition runs out: the parts' sound is joined sample for sample, and one that is a sample
     short would move every part after it. `lead` is how long before the clip's first frame
     the read begins (a seek aims half a frame early so the right frame is the first one
-    decoded; the sound starts AT the seek), and that much sound is dropped."""
+    decoded; the sound starts AT the seek), and that much sound is dropped. `fit`: the film has
+    another shape than the reel, so it is put inside it with black beside it, never stretched."""
     w, h = size
     num, den = _rate(rate)
     v = ("[0:v]loop=loop=-1:size=1:start=0,trim=end_frame=%d,setpts=PTS-STARTPTS[kv];"
-         "[1:v:0]scale=%d:%d:flags=bicubic,format=yuv420p10le,trim=end_frame=%d,"
+         "[1:v:0]scale=%d:%d:flags=bicubic%s,format=yuv420p10le,trim=end_frame=%d,"
          "setpts=PTS-STARTPTS[cv];[kv][cv]concat=n=2:v=1:a=0%s[v]"
-         % (card_frames, w, h, clip_frames, ("," + PQ_PARAMS) if pq else ""))
+         % (card_frames, w, h, ":force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2"
+            % (w, h) if fit else "", clip_frames, ("," + PQ_PARAMS) if pq else ""))
     if not sound:
         return v
     hz = int(sound["rate"])
@@ -413,7 +544,7 @@ def part_samples(clip_frames, card_frames, sound, rate):
 
 
 def build_clip_command(edition, clip, rate, out, encoder, pq, ffmpeg=None, size=None, card=None,
-                       sound=None, sound_out=None):
+                       sound=None, sound_out=None, fit=False):
     """PURE. One part of the reel: its card, then its clip of the edition, re-encoded so it
     starts and ends on the exact frame. TWO FILES: `out` is the picture as a bare HEVC stream,
     `sound_out` the sound as PCM. Neither is a film on its own; see the module's note on why
@@ -440,7 +571,7 @@ def build_clip_command(edition, clip, rate, out, encoder, pq, ffmpeg=None, size=
     if sound:
         cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=%s:sample_rate=%d"
                 % (sound["layout"], int(sound["rate"]))]
-    cmd += ["-filter_complex", clip_filter((w, h), b - a, card["frames"], sound, rate, pq, lead),
+    cmd += ["-filter_complex", clip_filter((w, h), b - a, card["frames"], sound, rate, pq, lead, fit),
             "-map", "[v]", "-sn", "-map_chapters", "-1", "-map_metadata", "-1"]
     cmd += video_args(encoder, pq) + ["-f", "hevc", out]
     if sound:
@@ -608,28 +739,69 @@ def make_cards(plan, rate, size, transfer, work, say=print):
     return out
 
 
-def build(map_path, edition, out, work=None, encoder=None, say=print):
-    """Encode the reel. Returns (ok, why). Writes `out` only when every clip encoded and every
-    part holds exactly the frames planned for it."""
-    with open(map_path) as f:
-        sm = json.load(f)
+def together(films):
+    """PURE. None when these films ({"rate", "pq", "tier"}) can be one reel, else why not."""
+    for key, what in (("rate", "frame rate"), ("pq", "kind of picture (HDR or not)"), ("tier", "level")):
+        if len(set(f[key] for f in films)) > 1:
+            return "the films do not have the same %s: %s" % (what, ", ".join(str(f[key]) for f in films))
+    return None
+
+
+def _json(path):
+    if not path:
+        return None
+    with open(path) as f:
+        return json.load(f)
+
+
+def read_film(film):
+    """One film of the reel, read: {"rate", "pq", "tier", "transfer", "size", "sound", "language",
+    "clips"}. `film` is what --films lists, "map" and "edition" at least."""
+    import spoken
+    import vidalign
+    sm = _json(film["map"])
     rate = sm["media"]["rate"]
-    plan = clips(sm.get("moments"), rate, sm["media"].get("total_frames"))
+    cues, words, _why = spoken.load(film.get("scan"))
+    said = sounds(sm.get("moments"), rate, _json(film.get("fill")), _json(film.get("voices")))
+    moments = [dict(m, reel_sound=said.get(m.get("id"))) for m in sm.get("moments") or [] if isinstance(m, dict)]
+    title, year = vidalign.title_year_from_path(sm.get("source_name"))
+    named = dict(title="%s (%d)" % (title, year) if title else None, tier=sm.get("tier"),
+                 edition=film["edition"])
+    v = (_probe(film["edition"], "stream=color_transfer,width,height", "v:0").get("streams") or [{}])[0]
+    a = (_probe(film["edition"], "stream=channels,channel_layout,sample_rate:stream_tags=language",
+                "a:0").get("streams") or [None])[0]
+    return {"rate": rate, "tier": sm.get("tier"), "transfer": v.get("color_transfer"),
+            "pq": v.get("color_transfer") == "smpte2084", "size": reel_size(v.get("width"), v.get("height")),
+            "language": ((a or {}).get("tags") or {}).get("language"),
+            "sound": {"layout": sound_layout(a.get("channels"), a.get("channel_layout")),
+                      "rate": int(a.get("sample_rate") or 48000)} if a else None,
+            "clips": [dict(c, **named) for c in clips(
+                moments, rate, sm["media"].get("total_frames"), per_kind=film.get("words", PER_KIND),
+                shots=sm.get("shots") or (), lines=line_frames(cues, words, rate), only=film.get("only"))]}
+
+
+def build(films, out, work=None, encoder=None, say=print):
+    """Encode the reel of these films, one after another. Returns (ok, why). Writes `out` only when
+    every clip encoded and every part holds exactly the frames planned for it."""
+    read = [read_film(f) for f in films]
+    bad = together(read)
+    if bad:
+        return False, bad
+    plan = [c for f in read for c in f["clips"]]
     if not plan:
         return False, "this map has no black screen and no muted word: there is nothing to show"
-    v = (_probe(edition, "stream=color_transfer,width,height", "v:0").get("streams") or [{}])[0]
-    pq = v.get("color_transfer") == "smpte2084"
-    size = reel_size(v.get("width"), v.get("height"))
-    a = (_probe(edition, "stream=channels,channel_layout,sample_rate:stream_tags=language",
-                "a:0").get("streams") or [None])[0]
-    language = ((a or {}).get("tags") or {}).get("language")
-    sound = ({"layout": sound_layout(a.get("channels"), a.get("channel_layout")),
-              "rate": int(a.get("sample_rate") or 48000)} if a else None)
+    # The first film's shape, and the first sound there is: the others are fitted to them.
+    rate, pq, size = read[0]["rate"], read[0]["pq"], read[0]["size"]
+    odd = set(films[i]["edition"] for i, f in enumerate(read) if f["size"] != size)
+    sound = next((f["sound"] for f in read if f["sound"]), None)
+    if sound and not all(f["sound"] for f in read):
+        return False, "one of the films has no sound and another does"
+    language = read[0]["language"]
     encoder = encoder or ("hevc_videotoolbox" if sys.platform == "darwin" else "libx265")
     work = work or tempfile.mkdtemp(prefix="debugreel-")
     os.makedirs(work, exist_ok=True)
     say("debug reel: %s" % summary(plan, rate))
-    cards = make_cards(plan, rate, size, v.get("color_transfer"), work, say)
+    cards = make_cards(plan, rate, size, read[0]["transfer"], work, say)
     import pass2
     import render
     num, den = _rate(rate)
@@ -639,8 +811,9 @@ def build(map_path, edition, out, work=None, encoder=None, say=print):
         wav = os.path.join(work, "clip%03d.wav" % i) if sound else None
         frames = c["end_frame"] - c["start_frame"]
         want = card["frames"] + frames
-        r = subprocess.run(build_clip_command(edition, c, rate, part, encoder, pq, size=size,
-                                              card=card, sound=sound, sound_out=wav),
+        r = subprocess.run(build_clip_command(c["edition"], c, rate, part, encoder, pq, size=size,
+                                              card=card, sound=sound, sound_out=wav,
+                                              fit=c["edition"] in odd),
                            capture_output=True, text=True)
         if r.returncode != 0 or not os.path.isfile(part):
             return False, "clip %d did not encode: %s" % (i, (r.stderr or "").strip()[-300:])
@@ -705,18 +878,25 @@ def build(map_path, edition, out, work=None, encoder=None, say=print):
             pass
         return False, bad
     os.replace(out + ".part", out)
+    with open(os.path.splitext(out)[0] + ".times.txt", "w") as f:
+        f.write(times_text(plan, where, rate))
     return True, summary(plan, rate)
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Cut a finished edition down to what was changed.")
-    ap.add_argument("--map", required=True)
-    ap.add_argument("--edition", required=True)
+    ap.add_argument("--films", help="a JSON list of films, for a reel of more than one")
+    for name in ("map", "edition", "scan", "fill", "voices"):
+        ap.add_argument("--" + name)
     ap.add_argument("--out", required=True)
     ap.add_argument("--work")
     ap.add_argument("--encoder", choices=("hevc_videotoolbox", "libx265"))
     a = ap.parse_args(argv)
-    ok, why = build(a.map, a.edition, a.out, a.work, a.encoder)
+    if not a.films and not (a.map and a.edition):
+        ap.error("--films, or --map and --edition")
+    films = _json(a.films) if a.films else [
+        dict((k, getattr(a, k)) for k in ("map", "edition", "scan", "fill", "voices"))]
+    ok, why = build(films, a.out, a.work, a.encoder)
     print(("debug reel written: %s" if ok else "debug reel failed: %s") % why)
     return 0 if ok else 1
 

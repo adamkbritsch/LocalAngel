@@ -61,7 +61,52 @@ class ClipTests(unittest.TestCase):
     def test_every_black_screen_is_in_it_whole_with_room_either_side(self):
         got = debugreel.clips([scene("a", 1000, 1240), scene("b", 9000, 9100, "blackout+mute")], RATE)
         self.assertEqual([(c["start_frame"], c["end_frame"]) for c in got],
-                         [(1000 - 120, 1240 + 120), (9000 - 120, 9100 + 120)])
+                         [(1000 - 720, 1240 + 480), (9000 - 720, 9100 + 480)])
+
+    def test_a_black_screen_has_more_film_round_it_than_a_word(self):
+        """User, 2026-12-29: "have them include more context footage around the blacked out parts"."""
+        self.assertGreaterEqual(debugreel.SCENE_BEFORE_S, 30)
+        self.assertGreaterEqual(debugreel.SCENE_AFTER_S, 20)
+
+    def test_a_black_screen_s_clip_starts_at_a_shot_near_by(self):
+        ms, shots = [scene("a", 10000, 10240)], [[0, 9100], [9100, 9200], [9200, 9500], [9500, 20000]]
+        self.assertEqual(debugreel.clips(ms, RATE, shots=shots)[0]["start_frame"], 9200)   # 9280 was asked
+        self.assertEqual(debugreel.clips(ms, RATE, shots=[[0, 5000], [5000, 20000]])[0]["start_frame"], 9280)
+        self.assertEqual(debugreel.clips([scene("a", 300, 400)], RATE, shots=shots)[0]["start_frame"], 0)
+
+    def test_no_clip_begins_or_ends_inside_a_line(self):
+        ms, shots = [scene("a", 10000, 10240)], [[0, 9100], [9100, 9200], [9200, 20000]]
+        got = debugreel.clips(ms, RATE, shots=shots, lines=[(9180, 9230), (10700, 10750), (10740, 10790)])
+        self.assertEqual((got[0]["start_frame"], got[0]["end_frame"]), (9100, 10790))
+        got = debugreel.clips(ms, RATE, lines=[(9250, 9300), (9300, 9350), (10650, 10720)])
+        self.assertEqual((got[0]["start_frame"], got[0]["end_frame"]), (9250, 10720))   # between lines is not inside one
+        got = debugreel.clips([word("w", 5000, 5012)], RATE, shots=[[0, 4900], [4900, 9000]],
+                              lines=[(4890, 4950), (5100, 5130)])
+        self.assertEqual((got[0]["start_frame"], got[0]["end_frame"]), (4890, 5130))
+
+    def test_a_jump_shorter_than_its_card_is_not_made(self):
+        ms = [scene("a", 10000, 10240), scene("b", 10240 + 480 + 720 + 60, 13000)]
+        self.assertEqual(len(debugreel.clips(ms, RATE)), 1)
+        ms[1]["start_frame"] += 60
+        self.assertEqual(len(debugreel.clips(ms, RATE)), 2)
+
+    def test_a_film_can_give_only_the_scenes_named(self):
+        ms = [scene("a", 10000, 10240), scene("b", 20000, 20100), word("w", 30000)]
+        got = debugreel.clips(ms, RATE, only=["b"], per_kind=0)
+        self.assertEqual([[m["id"] for m in c["members"]] for c in got], [["b"]])
+        with self.assertRaises(ValueError):
+            debugreel.clips(ms, RATE, only=["b", "nobody"])
+
+    def test_the_lines_people_say_are_the_film_s_fullest_track_or_its_transcript(self):
+        cues = [{"track": 1, "role": "dialogue", "start_cs": 100 * k, "end_cs": 100 * k + 80, "text": "Come here."}
+                for k in range(1, 4)] + [{"track": 2, "role": "dialogue", "start_cs": 5000, "end_cs": 5100, "text": "EXIT"},
+                                         {"track": 1, "start_cs": 900, "end_cs": 950, "text": "[door slams]"}]
+        self.assertEqual(debugreel.line_frames(cues, [], RATE), [(24, 44), (48, 68), (72, 92)])
+        words = [{"start_cs": 100, "end_cs": 150, "text": "hello"}, {"start_cs": 160, "end_cs": 200, "text": "there"}]
+        (a, b), = debugreel.line_frames([], words, RATE)
+        self.assertLessEqual(a, 24)
+        self.assertGreaterEqual(b, 48)
+        self.assertEqual(debugreel.line_frames([], [], RATE), [])
 
     def test_a_word_gets_a_line_of_dialogue_either_side(self):
         got = debugreel.clips([word("w", 5000, 5012)], RATE)
@@ -73,7 +118,7 @@ class ClipTests(unittest.TestCase):
               word("w", 1100), scene("c", 1500, 1600)]
         got = debugreel.clips(ms, RATE)
         self.assertEqual(len(got), 1)
-        self.assertEqual((got[0]["start_frame"], got[0]["end_frame"]), (880, 1720))
+        self.assertEqual((got[0]["start_frame"], got[0]["end_frame"]), (280, 2080))
         self.assertEqual([m["id"] for m in got[0]["members"]], ["a", "b", "w", "c"])
 
     def test_a_clip_never_runs_off_either_end_of_the_film(self):
@@ -84,7 +129,7 @@ class ClipTests(unittest.TestCase):
     def test_the_summary_counts_what_is_in_it(self):
         got = debugreel.clips([scene("a", 1000, 1240), word("w", 9000, 9024)], RATE)
         self.assertEqual(debugreel.summary(got, RATE),
-                         "2 clip(s): 1 black screen(s) and 1 muted word(s), 0:00:36 long with "
+                         "2 clip(s): 1 black screen(s) and 1 muted word(s), 0:01:16 long with "
                          "its cards")
 
 
@@ -121,7 +166,7 @@ class LabelTests(unittest.TestCase):
         srt = debugreel.srt_text(got, [(0.0, 3.5, 23.5), (23.5, 27.0, 41.0)], RATE)
         self.assertIn("1\n00:00:03,500 --> 00:00:07,500\n1 of 2\nGraphic Violence", srt)
         self.assertIn("2\n00:00:27,000 --> 00:00:31,000\n2 of 2\n", srt)
-        self.assertLessEqual(debugreel.LABEL_S, debugreel.SCENE_PAD_S)
+        self.assertLessEqual(debugreel.LABEL_S, debugreel.SCENE_BEFORE_S)
         self.assertLessEqual(debugreel.LABEL_S, debugreel.WORD_PAD_S)
 
     def test_every_moment_in_a_clip_is_on_its_label(self):
@@ -129,6 +174,95 @@ class LabelTests(unittest.TestCase):
         srt = debugreel.srt_text(got, [(0.0, 4.5, 26.5)], RATE)
         self.assertIn("black screen", srt)
         self.assertIn('muted "h**l"', srt)
+
+
+class SoundTests(unittest.TestCase):
+    """What a label says of the sound is what the render put there, not that it was switched off."""
+    SEC = 48000
+
+    def said(self, m, gaps=(), scenes=(), beds=(), lines=(), voices=()):
+        fill = {"rate": self.SEC, "gaps": list(gaps), "scenes": list(scenes), "beds": list(beds), "lines": list(lines)}
+        return debugreel.sounds([m], RATE, fill, {"lines": list(voices)}).get(m["id"])
+
+    def span(self, a, b, **kw):
+        return dict({"lo": int(a * self.SEC), "hi": int(b * self.SEC)}, **kw)
+
+    def test_a_word_is_said_anew_or_has_its_background_or_is_silent(self):
+        m = word("w", 240, 264)
+        gap = self.span(10, 11, filled=True, why="")
+        self.assertEqual(self.said(m, [gap], lines=[self.span(10.2, 10.6, id="v1", why="")],
+                                   voices=[{"id": "v1", "text": "heck"}]), 'a made voice says "heck"')
+        self.assertEqual(self.said(m, [gap], lines=[self.span(10.2, 10.6, id="v1", why="no room")],
+                                   voices=[{"id": "v1", "text": "heck"}]), "the background goes on")
+        self.assertEqual(self.said(m, [self.span(10, 11, filled=False, why="too short")]), "silent: too short")
+        self.assertEqual(self.said(m, [self.span(20, 21, filled=True, why="")]), "silent")
+
+    def test_a_scene_says_what_became_of_its_sound(self):
+        m = scene("s", 240, 480, "blackout+mute", "Sex")
+        s = self.span(10, 20, kind="sex", on=False, why="")
+        bed = {"scene": 0, "filled": True, "at": [10 * self.SEC, 20 * self.SEC]}
+        self.assertEqual(self.said(m, scenes=[s], beds=[bed]), "the people taken out of its sound")
+        self.assertEqual(self.said(m, scenes=[s], beds=[bed], lines=[self.span(12, 13, id="v", why="")] * 2,
+                                   voices=[{"id": "v", "text": "x"}]),
+                         "the people taken out of its sound, 2 line(s) said by made voices")
+        self.assertEqual(self.said(m, scenes=[dict(s, why="no model")]), "silent: no model")
+        v = scene("v", 240, 480, "blackout")
+        self.assertEqual(self.said(v, scenes=[dict(s, kind="violent", on=True)], beds=[bed]), "its sound made milder")
+        self.assertEqual(self.said(v, scenes=[dict(s, kind="violent", on=True)]), "sound kept")
+        self.assertIsNone(self.said(v))
+        self.assertIsNone(self.said(m))
+
+    def test_the_label_carries_it(self):
+        m = dict(scene("s", 240, 480, "blackout+mute", "Sex"), reel_sound="the people taken out of its sound")
+        self.assertEqual(debugreel.describe(m, RATE),
+                         "Sex: black screen, the people taken out of its sound, for 10 s at 0:00:10 in the film (s)")
+        m = dict(word("w", 240, text="hell"), reel_sound='a made voice says "heck"')
+        self.assertEqual(debugreel.describe(m, RATE),
+                         'muted "h**l" (a made voice says "heck"): heard; not on VidAngel\'s list, at 0:00:10 in the '
+                         'film (w)')
+
+    def test_nothing_is_known_without_the_render_s_notes(self):
+        self.assertEqual(debugreel.sounds([word("w", 240)], RATE, None, None), {})
+
+
+class SeveralFilmsTests(unittest.TestCase):
+    """One reel a level, G, PG and PG-13, with both films in it (user, 2026-12-29)."""
+
+    def reel(self):
+        a = debugreel.clips([scene("a", 24 * 600, 24 * 640)], RATE)
+        b = debugreel.clips([scene("b", 24 * 1400, 24 * 1410), scene("c", 24 * 2400, 24 * 2410)], RATE)
+        return [dict(c, title="Drive (2011)", tier="G") for c in a] + [
+            dict(c, title="Pulp Fiction (1994)", tier="G") for c in b]
+
+    def test_a_card_says_the_level_and_which_film_a_clip_is_from(self):
+        got = self.reel()
+        lines = [debugreel.card_lines(i, got, RATE) for i in range(3)]
+        self.assertEqual(lines[0][0], "Debug reel at G, not the edition  \u2014  clip 1 of 3")
+        self.assertEqual(lines[0][2], "Drive (2011): this clip starts at 0:09:30 in the film")
+        self.assertEqual(lines[1][2], "Pulp Fiction (1994): this clip starts at 0:22:50 in the film")
+        self.assertEqual(lines[2][2], "Pulp Fiction (1994): the reel now leaves out 15 min 40 s of the film "
+                                      "and resumes at 0:39:30")
+
+    def test_films_that_cannot_share_a_reel_are_refused(self):
+        a = {"rate": "24000/1001", "pq": True, "tier": "G"}
+        self.assertIsNone(debugreel.together([a, dict(a)]))
+        self.assertIn("frame rate", debugreel.together([a, dict(a, rate="25/1")]))
+        self.assertIn("HDR", debugreel.together([a, dict(a, pq=False)]))
+        self.assertIn("level", debugreel.together([a, dict(a, tier="PG")]))
+
+    def test_a_film_of_another_shape_is_fitted_and_never_stretched(self):
+        graph = debugreel.clip_filter((1920, 800), 240, 84, None, RATE, fit=True)
+        self.assertIn("scale=1920:800:flags=bicubic:force_original_aspect_ratio=decrease,"
+                      "pad=1920:800:(ow-iw)/2:(oh-ih)/2,format=yuv420p10le,trim=end_frame=240", graph)
+
+    def test_the_times_to_look_and_listen_at_are_the_reel_s_own(self):
+        got = self.reel()
+        marks = [(0.0, 3.5, 93.5), (93.5, 97.0, 157.0), (157.0, 160.5, 220.5)]
+        text = debugreel.times_text(got, marks, RATE)
+        self.assertEqual(text.splitlines()[:3],
+                         ["Drive (2011)", "  0:00:33  Graphic Violence: black screen, sound kept, for 40 s at 0:10:00 "
+                                          "in the film (a)", "Pulp Fiction (1994)"])
+        self.assertIn("  0:02:07  ", text)
 
 
 class CardTests(unittest.TestCase):
@@ -148,12 +282,12 @@ class CardTests(unittest.TestCase):
 
     def test_the_first_card_says_where_the_reel_starts(self):
         self.assertEqual(debugreel.card_lines(0, self.reel(), RATE)[2],
-                         "This clip starts at 0:09:55 in the film")
+                         "This clip starts at 0:09:30 in the film")
 
     def test_a_later_card_says_how_much_film_the_reel_left_out(self):
         self.assertEqual(debugreel.card_lines(1, self.reel(), RATE)[2],
-                         "The reel now leaves out 12 min 30 s of unchanged film and resumes "
-                         "at 0:23:15")
+                         "The reel now leaves out 11 min 50 s of the film and resumes "
+                         "at 0:22:50")
 
     def test_a_card_names_what_its_clip_shows(self):
         lines = debugreel.card_lines(0, self.reel(), RATE)
