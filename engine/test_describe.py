@@ -1223,6 +1223,52 @@ class EnsureTests(unittest.TestCase):
         self.assertEqual(len(got), 1)                          # the one it did say is shown
         self.assertIn("boom", info["why"])
 
+    def test_a_scene_the_model_fails_on_costs_only_itself(self):
+        """Until 2026-12-29 it stood first in the next try and ended that one too: every scene behind it stayed without a line."""
+        self.moments, self.tracks = [moment("m1", "Graphic Violence")], [track("m1", 0, 720)]
+        asked = []
+        SAID = ["", "", "A man paints a house.", "Two women carry a ladder.", "A dog barks at a car.", "A boy climbs a tree.", "A guard reads a letter.",
+                "Several men push a boat.", "A cook drops a pan.", "A horse jumps over a fence."]
+
+        def run(spec_json, out_json, **kw):
+            with open(spec_json) as f:
+                ids = [i["id"] for i in json.load(f)["items"]]
+            asked.append(ids)
+            said = ids[:ids.index("d0001")] if "d0001" in ids else ids
+            with open(out_json, "w") as f:
+                json.dump({"schema": 1, "results": [{"id": i, "text": SAID[int(i[-1])]} for i in said]}, f)
+            return (False, "the describing model failed on d0001: boom") if "d0001" in ids else (True, out_json)
+        describe.worker.run_describe = run
+        got, info = self.ensure()
+        self.assertEqual(asked[0][0], "d0001")
+        self.assertEqual(asked[1:], [asked[0][1:] + ["d0001"]])
+        self.assertEqual(len(got), len(asked[0]) - 1)
+        self.assertIn("boom", info["why"])                     # and the report says so
+        self.assertNotIn("left_out", info)
+
+    def test_a_thing_is_not_hurt(self):
+        """2026-12-29: at G "The power is cut." read "The power is hurt."."""
+        for before in ("The power", "A cake", "A tree", "A man's sword", "A car with a person inside", "A box in the house", "Two men stand as the rope"):
+            self.assertTrue(describe.a_thing(before, "is cut"), before)
+        for before in ("A man", "A guard", "A man in a car", "A dog", "A man's arm", "A man falls and", "Another man who", "As a car burns, a woman",
+                       "A group of men", "His hand", "Jules", "Several men", "A guard and a driver", "The driver", "Two men stand as he"):
+            self.assertFalse(describe.a_thing(before, "is cut"), before)
+        self.assertFalse(describe.a_thing("The ogress", "is stabbed"))
+        for said, g in (("The power is cut in the building.", "The power is cut in the building."), ("A door is kicked in by two men.",) * 2,
+                        ("A man's sword is bloody.", "A man's sword is stained."), ("A guard is cut by a man.", "A guard is hurt by a man."),
+                        ("A man shoots pool in a bar.", "A man plays pool in a bar."), ("A woman shoots a basketball.", "A woman throws a basketball."),
+                        ("A guard kills the lights.", "A guard turns off the lights.")):
+            self.assertEqual(describe.clean(said, ["graphic violence"], tier="G")[0], g)
+
+    def test_only_an_answer_that_has_none_says_nothing(self):
+        for said in ("A man is unable to breathe.", "A man says that he feels nothing.", "A man filters coffee in a kitchen."):
+            self.assertEqual(describe.clean(said, ["graphic violence"], tier="PG")[0], said)
+        for said in ("It is unclear what happens.", "The scene cannot be described.", "Nothing happens in the room.", "I can't tell what this is.",
+                     "Unable to see what is going on.", "There is nothing to see here."):
+            self.assertEqual(describe.clean(said, ["graphic violence"], tier="PG"), (None, "says nothing"), said)
+        for said in ("The scene is filtered for violence.", "The filter hides a man."):
+            self.assertEqual(describe.clean(said, ["graphic violence"], tier="PG"), (None, "repeats the question"), said)
+
     def test_a_cancelled_film_keeps_what_was_said(self):
         """User, of Deactivate: "it should continue where it left off when re-activated, not
         at the beginning of the step"."""
@@ -1355,7 +1401,7 @@ class EnsureTests(unittest.TestCase):
 
         def flaky(spec_json, out_json, **kw):
             calls.append(1)
-            if len(calls) == 2:
+            if len(calls) in (2, 3):
                 return False, "the describing worker did not finish in 5s"
             return real(spec_json, out_json, **kw)
         describe.worker.run_describe = flaky

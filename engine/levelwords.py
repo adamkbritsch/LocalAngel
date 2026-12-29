@@ -303,6 +303,94 @@ work worker workers works worm would wound wounded wounds wrap wrapped wraps wre
 wrestling wrist wrists write writer writes writhe written yank yanked yanks yard year yell yellow yells yelps
 yesterday yo-yo yoga young younger your youtube zaps zip zipper zipping zips zombie zombies
 """.split())
+# Plain ones no list had (2026-12-29): animals, people by what they do, places, things and harmless doings. One "soldier" or
+# "submarine" nobody had read cost its whole line below PG-13. Read one by one; what has a second meaning is not in it.
+READ |= frozenset("""
+accordion acorn acrobat acrobats actor actors actress admiral airfield airship alley alleys alligator alligators
+alpaca ambulances ambush ambushed ambushes android androids angel angels ant anteater antelope antler antlers ants ape
+apes apologize apologizes applaud applauds apples aquarium arguing armadillo armchair armored armoured asteroid
+asteroids astronaut astronauts athlete athletes automated baboon bacon badger baker baking balconies banjo barber
+barge barges bark barking barks barns barracks barrels baskets battleship battleships beaches beards bears beasts bee
+bees beetle beetles beg belts benches bicycles biplane bishop bison blacksmith blimp blizzard boar boars bodyguard
+bodyguards bog boiler bolted bounty bowing bows bracelet bracelets bridges bronze brooms buckets buckled buckles
+buffalo bull bulldozer bulldozers bulls bunkers burger burgers burglars burying butterflies butterfly bystander
+bystanders cabbage cages cakes calf camcorder camels cameras camper campground campsite canoes canyon capes capsize
+capsized captains captives capturing cards carnival carousel carpenter carpenters carpet carriages cash casino cast
+castles catamaran caterpillar cathedral cavern caves ceilings cellar cello centaur centipede chalk chalkboard
+chameleon chapel chariots checkers cheering cheers cheetah chefs chess chicken chickens chimneys chimpanzee chisel
+chopper choppers circuit circuits circus clam clams clap clapping claps cliffs climbed cling cloaks clocks clone
+clones closets clowns clutch clutching cobra cockroach cockroaches coffins cog cogs collapsed collided colonel comet
+command commanding commands compass confess confesses convertible convict convicts cookie copper cornfield corporal
+corridor corridors cosmonaut cottage couches counters courtyard cow cowboy cowboys cows coyote coyotes crab crabs
+cranes crank crawled crayon crickets crocodile crocodiles crosswalk crow crowbars crowns crows crumbled crumbling
+crutches crying cupboard cupcake cupcakes cure cured cures cyborg cyborgs cyclist cyclone cyclops cymbals dancer
+demand demanding demands demon demons descend descending descends desert deserts desks destroyer detectives diamond
+diamonds diary dice dinghy dinosaur dishwasher docks dodge dodged dodging dolphin dolphins donkeys donuts doorways
+dozen dragonfly drawers dresser driveway drum drums duchess ducking ducks ducts duke dumpsters dune dunes dungeon
+dwarf dwarves eagle eagles earring earrings earthquake earthquakes easel eel eels electrician elephant elephants elf
+elk elves emerald emperor empress engineer engineers envelope envelopes erupting escalators escaped escapes evade
+evades evading excavator exoskeleton factories fairground fairies falcon falcons farmers farmhouse fastened faucet
+fences fern ferret ferries ferry fields fighter fin fins firefighter firefighters fireman firemen firetruck fisherman
+fishermen fishes fixes flamingo flashlights flea fleas fled flee fleeing flees fling flinging flood flooding floods
+flute footpath forests forklifts forks fort fortress fountains fox foxes freeway freezing freighter fries frigate frog
+frogs frown frowns fur furnaces galleon gallery gallop galloping gallops gangsters gardener gardens gargoyle gargoyles
+gates gauze gazelle gears gecko geese generator generators genie giantess giggle giggles giraffe giraffes glacier
+gladiator gladiators gliders gnome gnomes goat goats goblin goblins goggles gold golem goose gorilla gorillas grapes
+grasp grasping grasps grasshopper grates graveyard griffin grille grimace grimaces gripping grips growling guest
+guests guitars gutter gutters hail hailstorm hairdresser ham hamburger hammering hangar harbour hare harmonica harness
+harnesses harp hatch haul hauling hauls hawk hawks haystack hearth hedgehog hedges heels helmets hen henchman henchmen
+hens hero heroes heroine highway highways hills hillside hippo hippopotamus hiss hisses hissing hog hogs hoist hoists
+hologram holograms holographic hooded hoof hooves hop hopping hornet hornets hostages hovercraft howl howling hundred
+hundreds hunter hunters hurl hurling hurricane hurricanes hut huts hyena hyenas iceberg igloo ignite ignited ignites
+igniting iguana inmate inmates inn inspector islands jack jaguar janitor jeeps jellyfish jetski jewel jewels journal
+journalist juggler jungle jungles juror kangaroo kayaks ketchup kettle kidnapper kidnappers kings kite kites knit
+knits knitting koala labs ladders ladle ladybug lakes lamb lambs lamps landslide lanterns laptops latch latches lathe
+laughing lawnmower leap leaped leaping lemonade lemons lenses leopard leopards lettuce levers librarian lieutenant
+lifeboat lifeboats lifting lightbulb lighthouse limo limousine lion lions lizard lizards llama lobster lobsters
+locking locks locomotive locomotives locust locusts lodge logs loosen loosening loosens lowers lumberjack magician
+magicians major mallets mammoth mane manhole mansion map maps marina marsh marshal masked mausoleum meadow mechanics
+medal medals mermaid mermaids mesh meteors mice microchips microphone microphones microscopes microwave mill miner
+miners minivan minotaur mirrors mitten mittens moat mobster mole monastery monitors monkey monkeys monks monorail
+monsters moose mops mosque mosquito mosquitoes moss moth moths motorbikes mountains mower mudslide mugs mule mules
+mumble mumbles mummies musicians mustard mutant mutants necklaces nets netting newspapers ninja ninjas nod nodding
+nods noodles notebook nuns nurse nurses oars observatory oceans octopus ogres onion onions opossum oranges orca
+orchard ordering ostrich otter overpass owl owls ox oxen paddles pail paintbrush painting paintings palaces pancake
+pancakes panther pantry paramedic paramedics parrot parrots pasta pastor paths patio paw peacock peanuts peasant
+peasants pedestrian pedestrians penguin penguins pens phantom photographer piers pies pig pigeon pigeons pigs pilots
+pineapple pinecone pipeline piston pistons planks plead pleading pleads plough plumber plummeting plummets plunge
+plunged plunges plywood polish polishes ponies pony pope porcupine porpoise portrait possum potatoes pouch prairie
+preacher pretzel priests princes princesses principal prisoner prisoners professor projectors propellers pterodactyl
+pulley pulleys pumpkin pumpkins pursue pursues pursuing puzzle pyramid pyramids python quarantine quarantined quarter
+queens rabbi rabbit rabbits raccoon raccoons racquet radar radios raft rafts railroad railway rakes rancher ranger
+rangers raptor raptors rats rattlesnake raven ravens referee refinery refuse refuses reindeer releasing repair
+repairing repairs reporter reporters rescuing rhino rhinoceros ribbons rice rickshaw rings rivers rivet roar roaring
+rockslide rooftops rooster root roots roses roundabout rowboat ruby rug rugs runway sacks sailboat sailboats sailors
+salamander salute salutes samurai sandal sandals sandbox sandstorm sandwich sandwiches satchel satellites saucer
+sausage saved sawdust saws saxophone scale scales scarves scepter schooner scientist scientists scooters scorpion
+scorpions screwdrivers scrolls scrub scrubbing seagull seagulls seal sealing seals seas sedan seesaw sentries sentry
+sergeant serpent serpents servant servants sewers shark sharks shattered shed sheds shepherd shipyard shoreline
+shouted shouting shrimp shrine shrub sidewalks silo singers skateboards skid skunk sleds slid sling slingshot slipper
+slippers slipping sloth smashing smiling smuggler smugglers snail snails snarl snarling snatching sneak sneaker
+sneakers sneaking snowboard sob sobbing sobs soldier soldiers sonar sorcerer sorceress spaghetti speedboat speedboats
+spiders spigot spill spilled spirit splint splinters spoons sprinkler sprinklers sprint sprinting sprints spy squid
+squire squirrel squirrels stable stables stadium stagger staggering starship statue statues steak steamboat
+stethoscope stingray stirs storms straps streams stretchers student stumbled stumbling submarines suitcases sunk
+superhero superheroes surfboard surfing surrender surrendering surrenders surrounding swamp swamps swan swans sway
+swaying sways sweaters sweeping swerved swerving swinging synagogue syrup tailor tails tambourine tangle tanker
+teachers teepee telescope telescopes temples tents terrarium thaw thousand thousands thread threads thug thugs
+thunderstorm tiara tick ticks tiger tigers tighten tightening tiller timber tin tiptoe tiptoes toad toads tomb tombs
+tongs toolbox topple toppled topples toppling tornadoes tortoise tourist tourists tow towers towing tows tractors
+trailers tram trams transmitter trapper trapping trawler trays treehouse trench trenches tribesman tribesmen tricycle
+troll trolley trolls trombone trophies trot trumpet tsunami tuba tug tugboat tugging tumbled turbines turkey turkeys
+turtle turtles tusk tusks tuxedo tweezers twine typing tyrannosaurus underpass unicorn unicycle uniforms unlock
+unlocked unlocking unlocks untie untied untying unwrap valve valves vampire vampires vases veer veers veranda vests
+veterinarian viking vikings villager villagers villain villains vineyard violin viper visor volcanoes vulture vultures
+waffles wagons waiters waitresses walrus warden wardrobe warehouses warlock warn warning warns warrior warriors
+warship warships wasp waterfalls watermelon watermelons waving weasel weeping weld welding welds werewolf werewolves
+whale whales wharf wheelchairs whispering wildfire wildfires wince winces winch wincing windmill windowsill wizards
+wolves workbench worms wrapping wrenches wrestler wrestlers writing yacht yachts yanking yelling yeti zebra zebras
+zeppelin
+""".split())
 
 # Read, and too much for PG (and so for G): where it is shown, what it is called, or how it is done.
 NOT_AT_PG = frozenset("""

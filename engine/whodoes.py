@@ -107,6 +107,9 @@ def are(who):
     ws = [x.w for x in words(who)]
     if ws[-1:] == ["and"]:
         ws.pop()
+    first = ws[1:2] if ws[:1] == ["the"] else ws[:1]
+    if first and first[0] in ("two", "three", "four", "five", "several"):
+        return "are"
     name = []
     for w in ws:
         if name and w in _NAME_ENDS:
@@ -421,6 +424,8 @@ def _does(ws, ns, lead, k):
     if i + 2 < len(ws) and ws[i].w in ("the", "both", "one") and ws[i + 2].w == "of":
         i += 3
     to = together(ws, ns, i)
+    if any(n["start"] == i and "dead" in n["how"] for n in ns):
+        return None         # past being hurt
     if to and ws[to[1] - 1].own and to[1] < len(ws) and not any(
             x.w in _PARTS or x.w in _WORN or x.w in _PRIVATE for x in ws[to[1]:to[1] + 4]):
         return None         # "swallows a man's ring", "hits a man's gate"
@@ -538,6 +543,26 @@ def bleeder(s):
                 "on", "over", "from", "down", "covers", "cover", "covering", "across", "around", "of", "in"):
             return n["who"]
     return ns[0]["who"] if len(ns) == 1 and not (ns[0]["start"] and ws[ns[0]["start"] - 1].w == "by") else None
+
+
+def bleeders(s):
+    """PURE. bleeder's answer, and both where two are named and the blood is on both: "a cook's face and a guard's hands",
+    "the faces of a cook and a guard". Only what is somebody's, an "and" and "on" may stand between the two."""
+    ws, who = words(s), bleeder(s)
+    ns = named(ws)
+    if who is None or who == "Someone" or len(ns) != 2 or any(are(n["who"]) == "are" for n in ns):
+        return who
+    a, b = ns
+    if b["who"] == who and a["how"] & _BLOODY:
+        return who
+    between = [x.w for x in ws[a["end"]:b["start"]] if not (x.w in _PARTS or x.w in _WORN or x.w in ("on", "the", "his", "her"))]
+    if between != ["and"] or a["start"] and ws[a["start"] - 1].w == "by" or b["how"] & _BLOODY and not a["how"] & _BLOODY and not b["own"]:
+        return who
+    after = ws[b["end"]].w if b["end"] < len(ws) else ""
+    if not b["own"] and after.endswith("s") and after not in _SMALL and after not in _PARTS and after not in _WORN:
+        return who          # "a cook's face and a guard screams"
+    pair = words("%s and %s" % (a["who"], low(b["who"])))
+    return (together(pair, named(pair), 0, True) or (who,))[0]
 
 
 def on_a_thing(s):
@@ -745,7 +770,7 @@ def _has_a_verb(ws, start, be):
     """PURE. Does anybody do anything from this word on: "on a sledge runs into a fence"?"""
     for i in range(start, len(ws)):
         w = ws[i].w
-        if w in _BE | {"has", "have"} or be == "are" and w in DO | _DO_TOO | _MANY_DO:
+        if w in _BE | {"has", "have"} or be == "are" and (w in DO | _DO_TOO | _MANY_DO or w == "fight" and ws[i - 1].w not in _HOW_MANY | _SMALL):
             return True
         if w.endswith("s") and not ws[i].own and i > start and w not in _SMALL and ws[i - 1].w not in _HOW_MANY | _SMALL | {
                 "metal", "wooden", "black", "white", "red", "large", "small"} and not w.endswith("ss"):
@@ -805,7 +830,21 @@ def mend(text):
             ts[i + 1] = "lie"
     # "holds a dead man, hurt," and "a man drop hurts another": what a word taken out left standing.
     ts = [t for i, t in enumerate(ts) if not (i and _plain(t) == "hurt" and ts[i - 1].endswith(",") and _plain(ts[i - 1]) not in ("is", "are"))
-          and not (i + 1 < len(ts) and _plain(t) in ("drop", "body", "head", "karate", "roundhouse", "pistol") and _plain(ts[i + 1]) in _HURT_WORDS)]
+          and not (i + 1 < len(ts) and _plain(t) in ("drop", "body", "head", "karate", "roundhouse", "pistol") and not t.endswith(",")
+                   and _plain(ts[i + 1]) in _HURT_WORDS)]
+    # "is hurt's windshield", "causes him to is hurt", "with an and a rake"
+    k = next((i for i, t in enumerate(ts) if i and t.lower() == "hurt's"), None)
+    if k:
+        ts[k:_clauses_end(ts, k + 1)] = ["hurt"]
+    k = next((i for i in range(2, len(ts) - 1) if _plain(ts[i]) == "to" and _plain(ts[i + 1]) in ("is", "are")), None)
+    if k:
+        k = max([i for i in range(k) if _plain(ts[i]) in ("and", "as", "while") or ts[i].endswith(",") and i] or [0])
+        if not k:
+            return None
+        ts = ts[:k + 1] if ts[k].endswith(",") else ts[:k]
+    k = next((i for i in range(1, len(ts) - 1) if _plain(ts[i]) in ("a", "an") and _plain(ts[i + 1]) == "and"), None)
+    if k:
+        del ts[k:k + 2 if k + 2 < len(ts) and _plain(ts[k + 2]) in ("a", "an") else k + 1]
     # "punches the cook and face", of "the cook's ear and face".
     low_ = [_plain(t) for t in ts]
     k = next((i for i in range(2, len(ts) - 1) if low_[i] == "and" and low_[i + 1] in _PARTS and (low_[i - 1] in FOLK or low_[i - 1] in ("him", "her", "them"))
@@ -1030,7 +1069,7 @@ def mend(text):
     if low_[-1] == "broken" and "has" in low_[:-1]:
         return None
     # What a line without its last words cannot say.
-    if low_[-1] == "hurt" and low_[-2] not in _BE | {"be", "badly", "lies", "lie", "not", "himself", "themselves", "seriously"}:
+    if low_[-1] == "hurt" and low_[-2] not in _BE | {"be", "both", "all", "lying", "badly", "lies", "lie", "not", "himself", "themselves", "seriously"}:
         return None
     if low_[-1] in ("either", "focused") or low_[-2:-1] == ["either"] or "focused" in low_ and "on" not in low_[low_.index("focused"):][1:2]:
         return None
@@ -1071,6 +1110,8 @@ def mend(text):
         ts, low_ = ts[:-2], low_[:-2]
     if any(ws[i].own and ws[i + 1].w == "hurt" for i in range(len(ws) - 1)):
         return None
+    if lead and low_[lead[1]:] and low_[lead[1]] == "wearing" and lead[1] + 3 > len(low_):
+        return None         # "Several women wearing tops"
     for a, b in zip(low_, low_[1:] + [""]):
         # A thing that was done, turned into a word that is only felt: "mentions hurt", "a reference to hurt".
         if a in ("mentions", "mention", "to", "about", "of", "a", "the") and b == "hurt" and (
@@ -1266,7 +1307,7 @@ def blows(s):
 
 _SAID = frozenset("""speaks speak speaking talk talks talking say says saying joke jokes joking mention mentions mentioning refer refers referring
 reference references discuss discusses discussing suggest suggests suggesting describe describes describing tell tells
-telling ask asks asking comment comments remark remarks makes""".split())
+telling ask asks asking comment comments remark remarks makes declares declare admits admit claims brags boasts""".split())
 
 
 def talks(s):
@@ -1332,7 +1373,7 @@ _NOT_A_WOUND = frozenset("mouth mouths hand hands hair ear ears lip lips finger 
 _PICTURES = ("photo", "photos", "photograph", "photographs", "picture", "pictures", "poster", "posters", "painting", "paintings",
              "drawing", "drawings", "cover", "depicts", "depict", "depicted", "depicting", "statue", "statues", "mannequin",
              "mannequins", "doll", "dolls", "dummy", "image", "images", "artwork", "sculpture", "figurine", "figurines", "tattoo",
-             "tattoos", "illustration", "illustrations", "sketch", "sketches", "portrait", "portraits", "mural", "murals", "cartoon", "comic", "decoy", "puppet", "puppets", "sign", "signs", "carving", "carvings", "effigy", "toy", "toys", "simulated", "replica", "costume")
+             "tattoos", "illustration", "illustrations", "sketch", "sketches", "portrait", "portraits", "mural", "murals", "cartoon", "comic", "decoy", "puppet", "puppets", "filter", "filters", "sign", "signs", "carving", "carvings", "effigy", "toy", "toys", "simulated", "simulation", "replica", "costume")
 
 
 def only_a_picture(written, told):
@@ -1349,6 +1390,26 @@ _INTO_A_BODY = frozenset("""cuts cut cutting stabs stab stabbing removes remove 
 slice slits slit pokes poke gouges gouge shoves shove pushes push drills drill burns burn bites bite snaps snap breaks break digs
 kicks kick chops chop dig digging cutting claws claw scratches scratch pulls pull peels peel twists twist crushes crush""".split())
 _SORE = frozenset("eye eyes skin stomach stomachs throat throats neck necks head heads face faces chest chests tongue tongues tooth teeth".split())
+
+
+def aside(text, too_much):
+    """PURE. "A man infected with nanomachines slides to the floor" without what stands between him and what he does,
+    where that is what the level does not say; else the line as it is."""
+    ts = text.rstrip(".!? ").split()
+    ws = words(text)
+    lead = together(ws, named(ws), 0, True) if len(ws) == len(ts) else None
+    if not lead or lead[1] >= len(ws) or ws[lead[1] - 1].own:
+        return text
+    a = lead[1]
+    if not (ws[a].w in ("in", "with", "on") or ws[a].w.endswith(("ed", "ing")) and ws[a].w not in _HURT_WORDS) or ws[a].w in _ONE_DOES:
+        return text
+    fits = (lambda w: w in DO | _DO_TOO | _MANY_DO or w == "are") if are(lead[0]) == "are" else (
+        lambda w: w in _ONE_DOES or w == "is" or any(w == form(d, "s") for d in _MANY_DO))
+    b = next((k for k in range(a + 2, len(ws)) if fits(ws[k].w) and ws[k - 1].w not in _SMALL and ws[k - 1].w not in _HOW_MANY), None)
+    bad = [k for k, x in enumerate(ws) if too_much(x.w)]
+    if b is None or not bad or bad[-1] >= b or bad[0] < a or any(x.w in _PICTURES or x.w in ("film", "movie", "video", "game", "dream") for x in ws[a:b]):
+        return text
+    return " ".join(ts[:a] + ts[b:])
 
 
 def a_noose(s):
@@ -1470,7 +1531,7 @@ def runs_into(s):
             continue
         for j in range(i + 1, min(i + 4, len(ws))):
             if ws[j].w in ("into", "through") or ws[j].w in ("in", "inside") and any(
-                    y.w in ("has", "have", "with", "puts", "sticks", "leaves", "impales", "drives", "thrusts", "plunges", "pushes", "shoves", "jams", "buries") for y in ws[max(0, i - 4):i]):
+                    y.w in ("has", "have", "with", "holds", "holding", "hold", "puts", "sticks", "leaves", "impales", "drives", "thrusts", "plunges", "pushes", "shoves", "jams", "buries") for y in ws[max(0, i - 4):i]):
                 if not any(y.w in _PARTS and y.w not in _NOT_A_WOUND and (ws[j + k].own or ws[j + k].w in (
                         "his", "her", "their", "its", "teenage", "the")) for k, y in enumerate(ws[j + 1:j + 7])):
                     continue
@@ -1727,7 +1788,12 @@ def whom_he_is(before, s):
     ws, was = words(s), words(before)
     ns = named(was)
     lead = together(was, ns, 0, True)
-    if ws and ws[0].w == "blood" and lead and are(lead[0]) == "is" and not named(ws) and (ns[0]["kind"] in YOUNG or "teenage" in lead[0]) and not ns[0]["own"]:
+    one = ns[0] if ns and all(n["who"] == ns[0]["who"] for n in ns) and are(ns[0]["who"]) == "is" else None
+    if one and ws and ws[0].w in ("his", "her", "he", "she") and (one["kind"] in YOUNG or "teenage" in one["who"]) and (
+            one["own"] or ws[0].w in ("his", "her")) and (ws[0].w in ("his", "he")) == (one["kind"] not in ("girl", "woman")):
+        return " ".join([one["who"] + ("'s" if ws[0].w in ("his", "her") else "")] + s.split()[1:])
+    if ws and ws[0].w == "blood" and lead and are(lead[0]) == "is" and not named(ws) and (ns[0]["kind"] in YOUNG or "teenage" in lead[0]) and (
+            not ns[0]["own"] or one):
         whose = {"girl": "her", "boy": "his"}.get(ns[0]["kind"], "(?:his|her)")
         return re.sub(r"\b%s\b" % whose, low(lead[0]) + "'s", s, count=1)
     if not ws or not lead or not ns or ns[0]["own"] or ws[0].w not in ("he", "she", "it", "they"):

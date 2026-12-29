@@ -61,6 +61,7 @@ import card
 import procs
 import timing
 import versions
+import whodoes
 import worker
 
 SCHEMA = 1
@@ -120,7 +121,9 @@ MANIFEST_SCHEMA = 1
 # 24: whose head, arm or blood it is; the number after "and is seen"; the other of two; held by the throat is hurt at G.
 # 25: "two boys' heads" and "one cook's hand" at the end of a list are people too (and no longer go round for good).
 # 26: with somebody young anywhere in a scene of a body nothing is said of it, by VidAngel or by the model (told.young).
-WORDING = 26
+# 27: a bloody knife hurts nobody; who does something goes before the blood on them; two with blood are both named; less of a
+#     dance, a hand up a skirt and a shot in the arm below PG-13.
+WORDING = 27
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the
@@ -670,9 +673,17 @@ def reason_level(tier, banned=None):
 
 # Answers that describe nothing.
 EMPTY_ANSWERS = ("a movie scene", "a film scene", "a scene from a movie", "a scene from a film",
-                 "a black screen", "a dark screen", "a blank screen", "nothing", "unclear",
-                 "not clear", "cannot", "can't", "unable to", "i'm sorry", "i am sorry",
+                 "a black screen", "a dark screen", "a blank screen", "i'm sorry", "i am sorry",
                  "as an ai")
+# Only of the model itself or of the picture (2026-12-29): "A man is unable to breathe." and "he says that he feels
+# nothing" were taken for an answer that has none.
+_NO_ANSWER = re.compile(
+    r"^(?:nothing|unclear|not clear|cannot|can't|unable to|(?:there is|there's|i see) nothing)\b|"
+    r"\b(?:i|it|we|(?:the|this|these) (?:image|images|scene|frame|frames|picture|pictures|photo|video|footage|action|content|context))"
+    r"(?: \w+){0,2} (?:nothing|unclear|not clear|cannot|can't|unable to)\b|\bcannot be (?:seen|determined|identified|made out)\b", re.I)
+# The question handed back. "Filter" alone is what a coffee runs through.
+_ASKS_BACK = re.compile(r"\bthe viewer\b|\bparents' guide\b|\bparental\b|\b(?:the|a|this|content) filter\b(?! (?:paper|coffee))|"
+                        r"\b(?:is|are|was|were|been|being) filtered\b|\bfiltered (?:for|because|out|content|scene)\b", re.I)
 
 # Words a sentence cannot end on. A line cut for length ends at a clause when it can, and
 # otherwise sheds these: "...looking at another man who is." is not a sentence.
@@ -1277,6 +1288,48 @@ _HURTABLE = (r"(?:man|men|woman|women|person|people|guy|guys|boy|girl|child|driv
              r"guard|soldier|victim|stranger|figure|body|bodies|%s)" % _BODY_PART)
 
 
+# Who can be hurt, beside whodoes.FOLK: whoever stands for somebody, and people by what they do.
+_PEOPLE_TOO = frozenset("""he she they who him them ones both others other another everyone everybody somebody someone anyone nobody several
+many person group crowd pair couple family team patient patients figure figures bodies victim victims driver drivers passenger passengers
+pilot singer actor actress boxer fighter player worker workers customer guest stranger strangers opponent attacker intruder thief thieves
+robber robbers king queen prince princess priest teacher student students bride groom twin twins guard guards officer officers cop cops
+policeman policemen policewoman detective agent agents sailor sailors farmer farmers cook cooks chef waiter waitress bartender clerk
+butcher barber cowboy cowboys hunter hunters fisherman swimmer surfer diver skier climber runner cyclist biker bikers rider riders
+wrestler wrestlers gunman gunmen sniper assassin killer murderer kidnapper hostage hostages prisoner prisoners inmate inmates convict
+slave slaves servant maid butler knight knights warrior warriors samurai ninja pirate pirates viking emperor pharaoh wizard witch witches
+monk nun pope judge lawyer senator president mayor scientist astronaut astronauts mechanic janitor fireman firemen firefighter paramedic
+surgeon dentist reporter journalist photographer clown magician musician drummer ballerina coach referee athlete quarterback goalie
+husband wife father mother dad mom son sons daughter daughters brother brothers sister sisters uncle aunt cousin grandfather grandmother
+friend friends lover lovers boyfriend girlfriend neighbor roommate boss employee infant toddler teen teens kid kids youth guy guys lady
+ladies crew gang gangster gangsters mobster dealer addict spectator spectators audience hiker hikers camper campers tourist tourists
+villager villagers native natives rebel rebels leader suspect suspects witness owner beast beasts whale dolphin seal eagle hawk crow duck
+goose turkey frog lizard crocodile alligator mammoth panther leopard cheetah gorilla""".split())
+_IN_A_PLACE = frozenset("with in on at from near inside behind under by over beside between outside next around against".split())
+# Done to nobody but people and animals, so a name nobody has listed is somebody's.
+_ONLY_TO_SOMEBODY = re.compile(r"\b(?:stab|strangl|murder|tortur|kill|chok|suffocat|execut|assault|attack|behead|punch|slap)", re.I)
+
+
+def a_thing(before, done=""):
+    """PURE. Is what stands before "is cut" no person and no animal: "The power", "A man's sword", "A car with a man inside"?
+    `done` is the word itself: an "ogress" nobody listed can be cut like a cake, and stabbed only as somebody."""
+    clause = re.split(r"[,;.]|\b(?:as|while|when|until|before|after|because|then|where|if)\b", before.lower())
+    ws = re.findall(r"[a-z'-]+", next((c for c in reversed(clause) if c.strip()), ""))
+    if len(ws) < 2:
+        return False                    # "and is cut": whoever did the last thing; or a name alone
+    for i, w in enumerate(ws):
+        own = w.endswith(("'s", "s'"))
+        w = w[:-2] if w.endswith("'s") else w.strip("'")
+        if own and i + 1 < len(ws) or w in ("his", "her", "their") and i + 1 < len(ws):
+            rest = ws[i + 1:]           # whose it is does not say what it is
+            return not re.search(r"\b%s\b" % _BODY_PART, " ".join(rest)) and not any(x in whodoes.FOLK or x in _PEOPLE_TOO for x in rest)
+        if w in whodoes.FOLK or w in _PEOPLE_TOO:
+            return False
+        if w in _IN_A_PLACE and i > 1 and not re.search(r"\b%s\b" % _BODY_PART, " ".join(ws[:i])):
+            # What comes first is it, whoever is in it. "A wizard in a car" is somebody all the same where it is only done to one.
+            return not _ONLY_TO_SOMEBODY.search(done)
+    return not re.search(r"\b%s\b" % _BODY_PART, " ".join(ws)) and not _ONLY_TO_SOMEBODY.search(done)
+
+
 def _article(m):
     """PURE. "a" or "an" for the word that now follows it, in the case it was written in."""
     word = m.group(2).lower()
@@ -1354,9 +1407,15 @@ _PLAINER = (
      "injured"),
     (re.compile(r"\b(an?)\s+(?:bloodied|bloody|blood-?stained)\s+(?=(\w+))", re.I), _article),
     (re.compile(r"\b(?:bloodied|bloody|blood-?stained)\s+(?=\w)", re.I), ""),
-    (re.compile(r"\b(?:bloodied|bloody|blood-?stained)\b", re.I), "injured"),
+    (re.compile(r"\b(?:bloodied|bloody|blood-?stained)\b", re.I),
+     lambda m: "stained" if a_thing(re.sub(r"\s+(?:is|are|looks?|gets?|being|been)\s*$", "", m.string[:m.start()], flags=re.I)) else "injured"),
 )
 _SOFTER_HURT = (
+    # Not done to anybody at all.
+    (re.compile(r"\bshoot(s|ing)? (?:pool|billiards|snooker)\b", re.I), r"play\1 pool"),
+    (re.compile(r"\bshoot(s|ing)? (?:hoops|baskets|some hoops)\b", re.I), r"play\1 basketball"),
+    (re.compile(r"\bshoot(s|ing)? ((?:a|an|the|his|her|their) (?:basketball|ball|puck|marble))\b", re.I), r"throw\1 \2"),
+    (re.compile(r"\bkill(s|ing)? (the|his|her|their) (engines?|lights?|motor|power|headlights|music|ignition)\b", re.I), r"turn\1 off \2 \3"),
     # FROM READING ALL 334 LINES OF PULP FICTION'S G EDITION (2026-12-28). An attack named as
     # where or when somebody was hurt ("lies injured after a violent attack") is still the
     # attack named: G says who is hurt. A fight is G's own word and stays.
@@ -1387,8 +1446,9 @@ _SOFTER_HURT = (
                 r"(?:bullets?|rounds?|ammunition|ammo|shells?|cartridges?|magazine|clip)"
                 r"\s+into\b", re.I), r"\1"),
     # The whole word: "is cutting" and "is hitting" read "is hurtting" until 2026-12-29.
+    # Somebody: "The power is cut." read "The power is hurt.".
     (re.compile(r"\b(is|are|gets|get|being|been)\s+%s\b(?:\s+(?:dead|down)\b)?" % _HURT_DONE, re.I),
-     r"\1 hurt"),
+     lambda m: m.group(0) if a_thing(m.string[:m.start()], m.group(0)) else m.group(1) + " hurt"),
     # THE REST OF THIS TABLE DOWN TO THE THREATS IS FROM THE MODEL'S OWN ANSWERS TO THE PLAIN
     # QUESTION (2026-12-28, when a G edition began to ask it: _violence_question). All 649
     # distinct answers of Drive and Pulp Fiction went through soften(); every line that
@@ -1627,10 +1687,10 @@ def clean(raw, reasons=None, banned=None, limit=MAX_CHARS, tier=None):
     words = _WORD.findall(low)
     if len(words) < MIN_WORDS:
         return None, "says nothing"
-    if any(e in low for e in EMPTY_ANSWERS):
+    if any(e in low for e in EMPTY_ANSWERS) or _NO_ANSWER.search(low):
         return None, "says nothing"
     # A sentence that hands the question back ("the viewer has chosen not to see this scene").
-    if "the viewer" in low or "parents' guide" in low or "parental" in low or "filter" in low:
+    if _ASKS_BACK.search(low):
         return None, "repeats the question"
     if any(r in ASKED_AS for r in reasons or ()):
         if any(w in LOVE_WORDS for w in words):
@@ -2460,6 +2520,15 @@ def read_frames(spans, rate, proxy, work_dir, ffmpeg, abort=None, on_frames=None
 TOO_SLOW = "that took too long to word"
 
 
+def answered(path):
+    """The ids the worker's file has an answer for; none where there is no file to read."""
+    try:
+        with open(path) as f:
+            return set(r["id"] for r in json.load(f).get("results") or [])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return set()
+
+
 def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=None,
            on_progress=None, model_dir=MODEL_DIR, ffmpeg=None, tier=None, busy=None,
            on_frames=None, told=None, too_slow=None, young=None):
@@ -2518,12 +2587,16 @@ def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=Non
         total = len(worker_spec(todo, images, model_dir, tier, gentle=gentle)["items"])
         info["asked_gently" if gentle else "asked"] = total
         spec_path, said_path = (os.path.join(work_dir, n) for n in ("spec.json", "said.json"))
-        tries = 0
+        tries, stumbled, idle = 0, {}, 0
         while True:
-            left = [s for s in todo if answer_key(s, tier, gentle=gentle) not in answers]
+            # A span the worker ended on goes to the end of the line, and after a second time is left out: until 2026-12-29 it
+            # stood first in the next try, ended that too, and every span behind it stayed without a line.
+            left = sorted((s for s in todo if answer_key(s, tier, gentle=gentle) not in answers and stumbled.get(s["id"], 0) < 2),
+                          key=lambda s: stumbled.get(s["id"], 0))
             spec = worker_spec(left, images, model_dir, tier, gentle=gentle)
             if not spec["items"]:
-                return "", False
+                info["left_out"] = max(list(stumbled.values()) or [0]) >= 2
+                return got if info["left_out"] else "", False
             with open(spec_path + ".part", "w") as f:
                 json.dump(spec, f)
             os.replace(spec_path + ".part", spec_path)
@@ -2553,7 +2626,10 @@ def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=Non
             if got == procs.GAVE_WAY:
                 continue                       # the session is waited out by card.take
             tries += 1
-            if got == cancel.REASON or not new or tries >= ASK_TRIES:
+            on = next((i["id"] for i in spec["items"] if i["id"] not in answered(said_path)), None)
+            stumbled[on] = stumbled.get(on, 0) + 1
+            idle = 0 if new else idle + 1       # twice running with nothing said: it is not the span
+            if got == cancel.REASON or idle >= 2 or tries >= ASK_TRIES:
                 return str(got), False
 
     slow = set()
@@ -2570,7 +2646,8 @@ def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=Non
         if stopped:
             return [], info
     read = usable(False)
-    if soft(tier) and not info["why"]:
+    # One scene the model fails on costs only itself: the rest are still asked.
+    if soft(tier) and (info.pop("left_out", False) or not info["why"]):
         again = [s for s in spans
                  if answer_key(s, tier, gentle=True) not in answers
                  and wants_gentle(s, read.get(answer_key(s, tier)), banned, tier)]
@@ -2578,6 +2655,7 @@ def ensure(tracks, moments, shots, rate, proxy, work_dir, banned=None, abort=Non
             info["why"], stopped = ask(again, True)
             if stopped:
                 return [], info
+    info.pop("left_out", None)
     if soft(tier):
         read = usable(True)
     out, dropped = notes(spans, read, banned, tier, rate, told)

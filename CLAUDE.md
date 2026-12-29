@@ -787,6 +787,11 @@ dropped sentence leaves the reason alone and a line in the report.
     pattern of eleven files for a group one text can be split in two ways by, and times it. And each line is worded once
     in a process of its own first (`engine/linetime.py`): what takes over a second there, or breaks, is left out and
     counted in the report. Nothing inside the engine can stop a pattern at work. The lines of the captions are not asked.
+  - **A thing hurts nobody, and an act goes before the blood** (WORDING 27, 2026-12-29). "A bloody hammer" had made its holder
+    hurt; a sentence with an act and some blood tells the act; two people with blood on them are both named. Nobody knows
+    whether a nurse is a he ("their clothes"), a creature is an it. A carcass is a dead animal, stage blood is fake. Below
+    PG-13 a needle is "is given a shot", a private dance "dances", a hand up a skirt nothing. What no rule can word but says
+    who is shot or beaten in it still says that they are hurt (`told._somebody_is`).
   - **Who is looked after is plot too** (`whodoes.tended`, 2026-12-29): surgery, stitches, a bullet taken out.
     PG "A man treats another man's wound.", G "A man helps another man, who is hurt."; at G nearly every such
     line had been nothing (Drive: 26 s with the reason alone). A knife pulled out of somebody says they are hurt.
@@ -1165,7 +1170,10 @@ keeps its sound carries none, because the line is heard. They are burned into th
     between two words), so a caption and a voice agree, and a take that was good stays good when
     another filter is switched. Never a counter that runs through the film.
   - "God" spoken of in earnest ("God came down from heaven", which Pulp Fiction's plot turns on)
-    is "the Lord" at G and PG: neither a joke nor "gosh".
+    is "the Lord" at G and PG: neither a joke nor "gosh". Since 2026-12-29 that is the rule for every holy name, and only one
+    that is called out ("Oh, ...!", alone, behind a mark) gets another word (`sillyword.in_earnest`, `_called_out`).
+  - **A clean word never sounds like the one it stands for** (`sillyword.too_close`, 2026-12-29): the voice says it, and the
+    listening afterwards must not hear the old one. Asked by spelling of every pair in every list; a new word has to pass.
   - **What stands beside a muted word is the film's own, and is heard.** So a word for a person goes only
     where the next word surely names somebody or something ("that ... lawyer", `sillyword._NOUNS`); in doubt
     it is "fella" ("What's a ... doing here?" came out as "What's a old doing here?"). And behind the film's

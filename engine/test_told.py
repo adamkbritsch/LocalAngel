@@ -424,8 +424,8 @@ class FilmsNobodyReadTests(unittest.TestCase):
                 ("An unconscious boy is shown from being struck with a rock.", "A boy lies unconscious.",
                  "A boy lies unconscious."),
                 ("Some photos show bloody dead men and more dead men hanging from a tree.", "Photos of dead men are shown.", None),
-                ("A severed foot is seen lying on a beach.", "Someone is badly hurt.", "Someone is badly hurt."),
-                ("Blood is seen across her face.", "A woman has blood on her face.", None),
+                ("A severed foot is seen lying on a beach.", "Someone is badly hurt.", "Someone is hurt."),
+                ("Blood is seen across her face.", "A woman has blood on her face.", "A woman is hurt."),
                 ("A man is writing on a mirror with blood from a cut on his palm.", "A man is hurt.", "A man is hurt."),
                 ("Blood is seen on the stairs.", None, None)):
             self.assertEqual([told.line(raw, self.V, t)[0] for t in ("PG-13", "G")], [pg13, g], raw)
@@ -446,7 +446,7 @@ class FilmsNobodyReadTests(unittest.TestCase):
         self.assertEqual(told.line("Many men are impaled by spears.", self.V, "PG")[0], "Many men are hurt.")
         self.assertEqual(told.line("A man drowns.", self.V, "G")[0], "A man lies still and does not get up again.")
         self.assertEqual(told.line("A man grabs a woman, binds her, undresses her, and sexually assaults her.",
-                                   ["a sexual assault"], "G")[0], "A man hurts a woman.")
+                                   ["a sexual assault"], "G")[0], "A man grabs a woman and hurts her.")
 
     def test_the_last_check_holds_whatever_a_rule_leaves(self):
         """Every sentence here is one no rule was written for."""
@@ -674,6 +674,104 @@ class BesideTheModelTests(unittest.TestCase):
         self.assertEqual([n["text"] for n in out], ["A man drowns another man."])
         self.assertTrue(info["why"])
         self.assertEqual((info["kept"], info["told"]), (1, 1))
+
+
+class WhoIsHurtAndHowMuchIsTold(unittest.TestCase):
+    """WORDING 27: a thing with blood on it hurts nobody, what one does to another goes before the blood on his hands, two with
+    blood are both named, and a hand up a skirt is not told below PG-13. Made-up sentences: V violence, S a scene of a body."""
+
+    def test_what_is_said_at_each_level(self):
+        for kind, said, *want in (
+                ("V", "A woman's chin is covered in blood as a man slaps her.",
+                 "A man slaps a woman.", "A man slaps a woman.", "A man hurts a woman."),
+                ("V", "The two can be seen kicking each other.",
+                 "The two are kicking each other.", "The two are kicking each other.", "The two are hurting each other."),
+                ("V", "A woman waves a bloody hammer.",
+                 "A woman waves a bloody hammer.", "A woman waves a hammer.", "A woman waves a hammer."),
+                ("V", "A bloody scalpel lies on a tray.",
+                 None, None, None),
+                ("V", "A bloody arrow protrudes from a man's thigh.",
+                 "A man has blood on him.", "A man is hurt.", "A man is hurt."),
+                ("V", "A bloody spear is pulled from a woman's side.",
+                 "A bloody spear is pulled from a woman's side.", "A spear is pulled from a woman's side.", "A spear is pulled from a woman's side."),
+                ("V", "Blood is seen on a man's elbow and a girl's chin.",
+                 "A man and a girl have blood on them.", "A man and a girl are hurt.", "A man and a girl are hurt."),
+                ("V", "A boy and a woman have blood on their hands.",
+                 "A boy and a woman have blood on their hands.", "A boy and a woman are hurt.", "A boy and a woman are hurt."),
+                ("V", "A man and a teenage girl are smeared with blood.",
+                 "A man and a teenage girl have blood on them.", "A man and a teenage girl are hurt.", "A man and a teenage girl are hurt."),
+                ("V", "A bloody severed toe is found in a drawer.",
+                 "Someone is badly hurt.", "Someone is badly hurt.", "Someone is hurt."),
+                ("V", "A severed robot hand crawls over a desk.",
+                 None, None, None),
+                ("V", "A man feeds a human arm into a wood chipper.",
+                 "Someone is badly hurt.", "Someone is badly hurt.", "Someone is hurt."),
+                ("V", "A deer carcass hangs in a barn.",
+                 "A deer lies dead.", "A deer lies dead.", "A deer lies still."),
+                ("V", "Dogs are seen eating a bloody carcass.",
+                 None, None, None),
+                ("V", "A man drags the carcass of a goat.",
+                 "A goat lies dead.", "A goat lies dead.", "A goat lies still."),
+                ("V", "A man walks away, leaving a trail of blood.",
+                 "A man walks away.", "A man walks away.", "A man walks away."),
+                ("V", "A man snaps another man's wrist.",
+                 "A man snaps another man's wrist.", "A man badly hurts another man.", "A man hurts another man."),
+                ("V", "A man crushes a woman's foot in a torture device.",
+                 "A man crushes a woman's foot in a torture device.", "A man badly hurts a woman.", "A man hurts a woman."),
+                ("V", "A woman puts a needle into another woman's neck.",
+                 "A woman puts a needle into another woman's neck.", "A woman is given a shot.", "A woman is given medicine."),
+                ("V", "A man hangs himself to commit suicide.",
+                 "A man hangs himself to commit suicide.", "A man hurts himself.", "A man hurts himself."),
+                ("V", "A bruised and bloody man sits on a chair.",
+                 "A man has blood on him.", "A man is hurt.", "A man is hurt."),
+                ("V", "A man mentions buying marijauna.",
+                 "A man talks about marijuana.", "A man talks about drugs.", None),
+                ("V", "A teenage girl is stabbed in the arm. A man bandages her arm.",
+                 "A teenage girl is stabbed in the arm. / A man bandages her arm.", "A teenage girl is stabbed. / A man bandages her arm.", "A teenage girl is hurt. / A man helps a teenage girl, who is hurt."),
+                ("V", "A woman is tied to a tree. A man hits her.",
+                 "A woman is tied to a tree. / A man hits her.", "A woman is tied to a tree. / A man hits her.", "A woman is tied to a tree. / A man hurts her."),
+                ("S", "A woman walks around in a bra and a skirt.",
+                 "A woman walks.", "A woman walks.", "A woman walks."),
+                ("S", "A man and a woman french kiss on a sofa.",
+                 "A man and a woman french kiss on a sofa.", "A man and a woman kiss on a sofa.", "A man and a woman kiss on a sofa."),
+                ("S", "A man slides his hand up a woman's skirt.",
+                 "A man slides his hand up a woman's skirt.", None, None),
+                ("S", "A dancer performs a private dance for a man in a private room.",
+                 "A dancer performs a private dance for a man in a private room.", "A dancer dances for a man.", "A dancer dances."),
+                ("S", "A woman dances exotically for a crowd.",
+                 "A woman dances exotically for a crowd.", "A woman dances for a crowd.", "A woman dances for a crowd."),
+                ("S", "Women dance slowly in lingerie and grind on a sailor.",
+                 "Several women dance with a sailor.", "Several women dance with a sailor.", "Several women dance with a sailor."),
+                ("S", "A woman walks a man on a leash.",
+                 "A woman walks a man on a leash.", "A woman walks a man on a leash.", None),
+                ("S", "A woman is seen handcuffed to a bed.",
+                 "A woman is seen handcuffed to a bed.", "A woman is seen handcuffed to a bed.", None),
+                ("S", "A sign for exotic massage is seen on a door.",
+                 "A sign for exotic massage is on a door.", None, None),
+                ("S", "A man grabs his private parts.",
+                 "A man grabs his private parts.", "A man makes a rude gesture.", "A man makes a rude gesture."),
+                ("S", "A man points at a woman's private parts.",
+                 "A man points at a woman's private parts.", None, None),
+                ):
+            why = ["graphic violence"] if kind == "V" else ["nudity"]
+            got = [" / ".join(t or "None" for t, _w in told.lines(said, why, tier)) for tier in ("PG-13", "PG", "G")]
+            self.assertEqual(got, [str(w) for w in want], said)
+
+    def test_an_act_no_rule_could_word_is_somebody_hurt(self):
+        for said, *want in (
+                ("Blood sprays over the canvas as a woman behind it is shot with a rifle.", "A woman is shot.", "A woman is shot.", "A woman is hurt."),
+                ("A crowd of people are being shot over and over.", None, None, "A crowd of people are being hurt."),
+                ("A man kicks and shoves another man to the floor.", None, None, "A man hurts another man."),
+                ("A woman is thrown on a bed, slapped, and forced to eat soap.", None, None, "A woman is hurt.")):
+            for tier, w in zip(("PG-13", "PG", "G"), want):
+                if w:
+                    self.assertEqual(told.line(said, ["graphic violence"], tier)[0], w, (said, tier))
+
+    def test_a_drivers_and_a_creatures_blood(self):
+        """Nobody knows whether a driver is a he, and a creature is an it."""
+        for said, want in (("Blood is on a lizard creature's face.", "A creature has blood on its face."),
+                           ("A girl's face is bloody.", "A girl has blood on her face.")):
+            self.assertEqual(told.line(said, ["graphic violence"], "PG-13")[0], want)
 
 
 class WhichEditionTests(unittest.TestCase):
