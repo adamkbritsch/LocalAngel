@@ -165,6 +165,23 @@ class DecodeTests(unittest.TestCase):
         self.assertGreater(np.abs(x[int(.5 * r):int(.9 * r)]).max(), 1000)
         self.assertEqual(np.abs(x[int(1.02 * r):int(1.98 * r)]).max(), 0)
 
+    @unittest.skipUnless(os.path.exists(versions.FFMPEG), "needs ffmpeg")
+    def test_what_only_the_voiceprint_hears_is_a_file_of_its_own_with_nothing_else_in_it(self):
+        """The film the voices are learned from stays silent there."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        src, out, who = os.path.join(d, "s.wav"), os.path.join(d, "o.s16"), os.path.join(d, "w.s16")
+        subprocess.run([versions.FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
+                        "sine=f=300:r=48000:d=6,aformat=channel_layouts=mono", src], check=True)
+        subprocess.run(voices.build_decode_command(versions.FFMPEG, src, 0, "mono", 1, [(1.0, 5.0)], out,
+                                                   listen=([[2.0, 3.0], [3.5, 4.0]], who)), check=True)
+        film, heard, r = np.fromfile(out, "<i2").astype(float), np.fromfile(who, "<i2").astype(float), voices.SAMPLE_RATE
+        self.assertEqual(np.abs(film[int(1.02 * r):int(4.98 * r)]).max(), 0)
+        self.assertEqual(len(film), len(heard))
+        for a, b, there in ((0, 1.98, 0), (2.02, 2.98, 1), (3.02, 3.48, 0), (3.52, 3.98, 1), (4.02, 6, 0)):
+            loudest = np.abs(heard[int(a * r):int(b * r)]).max()
+            self.assertTrue(loudest > 1000 if there else loudest == 0, (a, b, loudest))
+
 
 def answer(us, bad=(), offset=0):
     """A worker's answer: every line said for half a second, but those in `bad`."""
@@ -311,18 +328,20 @@ class EnsureTests(unittest.TestCase):
         hold.start()
         self.addCleanup(hold.stop)
 
-        self.decoded = []
+        self.decoded, self.there = [], []
 
         def decode(cmd, abort=None, **_k):
             self.decoded.append(cmd)
-            with open(cmd[-1], "wb") as f:
-                f.write(b"\1\0" * 1000)
+            for path in [c for c in cmd if c.endswith(".s16")]:
+                with open(path, "wb") as f:
+                    f.write(b"\1\0" * 1000)
             return voices.procs.Result(0, "", "")
 
         def work(spec_path, out, **_k):
             with open(spec_path) as f:
                 spec = json.load(f)
             self.asked.append(spec)
+            self.there.append(os.path.exists(spec.get("listen_to") or ""))
             self.assertTrue(os.path.exists(spec["film"]))
             # What the worker does (run_voice._begin): it goes on from an answer to this very
             # question, and adds its sound after what is there.
@@ -401,6 +420,22 @@ class EnsureTests(unittest.TestCase):
         return voices.ensure(self.rows if rows is None else rows, QUIET, RATE, "film.mkv", 0,
                              self.STREAM,
                              list(spans), [], [], None, self.d, **k)
+
+    def test_what_the_voiceprint_listens_to_is_kept_nowhere(self):
+        more = [{"id": "m0001", "kind": voices.LONG, "captions": [], "start_frame": 240, "end_frame": 288,
+                 "lo": 480000, "hi": 576000, "said": [10.0, 12.0], "text": "Stop right there."}]
+        self.bad = ("m0001",)
+        self.ensure(longer=more)
+        self.assertNotIn("listen", self.asked[0])
+        self.bad = ()
+        rec, _info = self.ensure(longer=more, listen=[[10.0, 12.0]])
+        cmd, spec = self.decoded[1], self.asked[1]
+        self.assertEqual(spec["listen"], [[10.0, 12.0]])
+        self.assertIn(spec["listen_to"], cmd)
+        self.assertNotEqual(spec["listen_to"], spec["film"])
+        self.assertTrue(self.there[1])
+        self.assertFalse(os.path.exists(spec["listen_to"]))
+        self.assertEqual(self.ensure(longer=more, listen=[[10.0, 12.0]])[1]["kept"], True)
 
     def test_the_lines_are_made_and_written_where_the_sound_step_looks(self):
         rec, info = self.ensure()

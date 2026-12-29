@@ -68,6 +68,7 @@ class StepTests(unittest.TestCase):
             pass2.voices_for(sm, [], {}, self.TRACKS, self.RATE, "/f.mkv", 0, [{}], "/scan", "/out")
         k = ensure.call_args[1]
         self.assertEqual(k["sentences"], [])
+        self.assertEqual(k["listen"], [[30.0, 32.0]])                 # not to the line with the word
         self.assertEqual([(u["kind"], u["lo"]) for u in k["longer"]], [("long", 26 * 48000), ("long", 30 * 48000)])
         self.assertNotIn("damn", k["longer"][0]["text"])
 
@@ -80,6 +81,20 @@ class StepTests(unittest.TestCase):
                 mock.patch.object(pass2.voices, "ensure", return_value=("rec", {"of": 0})) as ensure:
             pass2.voices_for(sm, self.HEARD, {}, self.TRACKS, self.RATE, "/f.mkv", 0, [{}], "/scan", "/out")
         self.assertEqual(ensure.call_args[1]["sentences"], [])
+
+    def test_with_the_fill_switched_off_a_mute_is_plain_silence(self):
+        """What Settings says of it. The lines of a silent black screen are said all the same."""
+        self.assertIs(pass2.mutes_are_said(False, "fill/r3"), True)
+        self.assertIs(pass2.mutes_are_said(False, None), False)
+        self.assertIs(pass2.mutes_are_said(True, "fill/r3"), False)            # cut: the times are others
+        self.assertIn("words=mutes_are_said(is_cut, filled_by)", inspect.getsource(pass2.run))
+        cues = [{"track": "s1", "start_cs": 2300, "end_cs": 2700, "text": "Give me the damn thing, will you?"}]
+        for filled_by, words in (("fill/r3", 1), (None, 0)):
+            with mock.patch.object(pass2.spoken, "load", return_value=(cues, [], "")), \
+                    mock.patch.object(pass2.voices, "ensure", return_value=("rec", {"of": 2})) as ensure:
+                pass2.voices_for(self.SM, self.HEARD, {}, self.TRACKS, self.RATE, "/f.mkv", 0, [{}], "/scan", "/out",
+                                 words=pass2.mutes_are_said(False, filled_by))
+            self.assertEqual((len(ensure.call_args[0][0]), len(ensure.call_args[1]["sentences"])), (2, words))
 
     def test_words_that_cannot_be_read_do_not_cost_the_lines(self):
         with mock.patch.object(pass2.spoken, "load", return_value=([], [], "")), \

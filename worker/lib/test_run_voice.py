@@ -251,6 +251,55 @@ class RunTests(unittest.TestCase):
         self.assertEqual((a["hi"], b["lo"]), (65 * OUT, 65 * OUT))
         self.assertGreater(a["lo"], 60 * OUT)
 
+    def long_mute(self, tone, listen=True, kind="long"):
+        """Line 13 (bob's) wholly inside a mute, and what the voiceprint may listen to there: a tone that
+        is nowhere else. What every other model is given is looked through for it."""
+        self.never.append([64.8, 70.0])
+        film = np.fromfile(self.spec["film"], "<i2")
+        film[int(64.8 * FILM):70 * FILM] = 0
+        film.tofile(self.spec["film"])
+        who = np.zeros(len(film), np.float32)
+        who[:] = .1 * np.sin(2 * np.pi * 300 * np.arange(len(film)) / FILM)    # what the worker must not use
+        a, b = int(65.2 * FILM), int(68 * FILM)
+        who[a:b] = .1 * np.sin(2 * np.pi * tone * np.arange(b - a) / FILM) if tone else 0
+        path = os.path.join(self.d, "who.s16")
+        (who * 32767).astype("<i2").tofile(path)
+        self.lines[1]["kind"] = kind
+        self.spec["talk"] = [t for t in self.spec["talk"] if t["a"] != 65.0]
+        if listen:
+            self.spec.update(listen=[[65.2, 68.0]], listen_to=path)
+        given = []
+        for name in ("hear", "tag", "lift", "say"):
+            def call(first, *more, fn=getattr(self.kit, name), rate=16000 if name in ("hear", "tag") else FILM):
+                given.extend((x, rate) for x in (first if isinstance(first, list) else [first]))
+                return fn(first, *more)
+            setattr(self.kit, name, call)
+        got = self.run_it()["lines"][1]
+        self.assertTrue(given)
+        self.assertEqual([1 for x, rate in given if self.kit.pitch_of(x, rate) in (tone, 300)], [])
+        return got
+
+    def test_who_speaks_inside_a_long_mute_is_told_by_the_voiceprint(self):
+        got = self.long_mute(333)
+        self.assertEqual((got["ok"], self.kit.asked[-1][0], self.kit.asked[-1][1]), (True, "bob", NIGHT))
+        a, b = got["info"]["sample"]
+        self.assertFalse(any(a < q and b > p for p, q in self.never))
+
+    def test_without_it_nobody_is_known_there(self):
+        self.assertEqual(self.long_mute(333, listen=False)["why"], rv.NOBODY)
+
+    def test_where_nothing_is_heard_there_nobody_speaks(self):
+        self.assertEqual(self.long_mute(0)["why"], rv.NOBODY)
+
+    def test_where_the_voiceprint_is_not_sure_nobody_speaks(self):
+        was = self.kit.prints
+        self.kit.prints = lambda sounds: [np.array([.6, .6, .5, .2]) if self.kit.pitch_of(x, 16000) == 333 else p
+                                          for x, p in zip(sounds, was(sounds))]
+        self.assertEqual(self.long_mute(333)["why"], rv.NOBODY)
+
+    def test_a_line_of_a_black_screen_is_not_listened_to_there(self):
+        self.assertEqual(self.long_mute(333, kind=None)["why"], rv.NOBODY)
+
     def test_a_line_is_as_loud_as_its_speaker_usually_is(self):
         """Not as its sample is. Live-caught 2026-12-29: one of two people in a bed was 6 dB under the
         other, for a sample that was murmured; over the film they are 3 dB apart."""

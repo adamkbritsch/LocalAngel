@@ -2,8 +2,10 @@
 import unittest
 from fractions import Fraction
 
+import lexicon
 import longmute
 
+LX = lexicon.Lexicon()
 RATE = Fraction(24, 1)
 
 
@@ -113,9 +115,18 @@ class EdgeTests(Case):
         self.assertEqual(self.text(row, []), ["Then listen."])          # two seconds of it, and nobody heard a word
 
     def test_a_caption_that_is_up_a_little_early_is_said_whole(self):
-        row = mute(10, 20, line(9.8, 12, "I love you, Pumpkin."))
+        row = mute(10, 20, line(9.8, 12, "I miss you, Sunshine."))
         u, = self.made([row])
-        self.assertEqual((u["text"], u["lo"]), ("I love you, Pumpkin.", 10 * 48000))
+        self.assertEqual((u["text"], u["lo"]), ("I miss you, Sunshine.", 10 * 48000))
+
+    def test_the_films_word_at_the_edge_may_lie_beside_the_captions_time(self):
+        """A caption comes up late or goes early by a word, and it would have been heard twice."""
+        front, back = mute(10, 20, line(9.8, 12, "I miss you, Sunshine.")), mute(5, 10, line(8, 10.2, "I guess it's over."))
+        self.assertEqual(self.text(front, [word("I", 9.4, 9.9)]), ["miss you, Sunshine."])
+        self.assertEqual(self.text(back, [word("over", 9.95, 10.6)]), ["I guess it's"])
+        # Only the line's own word, and only right there.
+        self.assertEqual(self.text(front, [word("Fine", 9.4, 9.9)]), ["I miss you, Sunshine."])
+        self.assertEqual(self.text(front, [word("I", 8.4, 8.9)]), ["I miss you, Sunshine."])
 
     def test_a_line_the_film_says_to_the_end_is_not_said(self):
         row = mute(12.9, 20, line(10, 13, "One in my left eyebrow."))
@@ -133,6 +144,61 @@ class EdgeTests(Case):
         row = mute(10, 20, line(11, 13, "Stop right there."))
         u, = self.made([row], never=[[10, 12], [12.1, 20]])
         self.assertGreaterEqual(u["lo"], int(12.1 * 48000))
+
+
+class ListenTests(unittest.TestCase):
+    """Where the voiceprint may listen inside a long mute, to tell who is speaking and for nothing else."""
+
+    def spans(self, rows, cues=None, words=(), moments=(), never=None):
+        if cues is None:
+            cues = [dict(self.cue(l["start_frame"] / 24.0, l["end_frame"] / 24.0, l["text"])) for r in rows for l in r["lines"]]
+        if never is None:
+            never = [[r["start_frame"] / 24.0, r["end_frame"] / 24.0] for r in rows]
+        return longmute.listen(rows, moments, cues, list(words), RATE, never, LX)
+
+    @staticmethod
+    def cue(a, b, text, track="s1"):
+        return {"track": track, "start_cs": a * 100, "end_cs": b * 100, "text": text}
+
+    ROW = mute(10, 20, line(11, 13, "Stop right there."), line(14, 16, "It's a darn shame."))
+    CUES = [cue.__func__(11, 13, "Stop right there."), cue.__func__(14, 16, "It's a damn shame.")]
+
+    def test_only_a_line_without_a_listed_word_is_listened_to(self):
+        self.assertEqual(self.spans([self.ROW], self.CUES), [[11, 13]])
+
+    def test_a_quarter_of_a_second_from_any_that_has_one(self):
+        row = mute(10, 20, line(11, 14, "Stop right there."), line(14, 16, "It's a darn shame."))
+        cues = [self.cue(11, 14, "Stop right there."), self.cue(14, 16, "It's a damn shame.")]
+        self.assertEqual(self.spans([row], cues), [[11, 13.75]])
+
+    def test_nor_where_the_first_pass_heard_one(self):
+        self.assertEqual(self.spans([self.ROW], self.CUES, [word("shit", 12, 12.2)]), [])
+        self.assertEqual(self.spans([self.ROW], self.CUES, [word("shit", 10.7, 10.9)]), [[11.15, 13]])
+        self.assertEqual(self.spans([self.ROW], self.CUES, [word("stop", 12, 12.2)]), [[11, 13]])
+
+    def test_nor_where_another_subtitle_has_one(self):
+        self.assertEqual(self.spans([self.ROW], self.CUES + [self.cue(11, 13, "Stop right there, bitch.", "s2")]), [])
+
+    def test_nor_where_a_word_is_muted_that_nobody_wrote_down(self):
+        placed = {"category": "language", "decision": "mute", "start_frame": 12 * 24, "end_frame": 13 * 24, "text": "damn"}
+        self.assertEqual(self.spans([self.ROW], self.CUES, moments=[placed]), [[11, 11.75]])
+
+    def test_a_line_that_had_to_be_worded_anew_is_not_listened_to(self):
+        """Something in it is not for this level, whatever our list says of its words."""
+        row = mute(10, 20, line(11, 13, "They kissed."))
+        self.assertEqual(self.spans([row], [self.cue(11, 13, "They slept together.")]), [])
+        self.assertEqual(self.spans([row], []), [])
+
+    def test_only_inside_the_mute_and_only_a_long_one(self):
+        """What is outside is heard anyway, and a mute of one word has its word there."""
+        row = mute(12, 20, line(11, 14, "Stop right there."))
+        self.assertEqual(self.spans([row]), [[12, 14]])
+        self.assertEqual(self.spans([dict(row, wide=False, word="darn")]), [])
+
+    def test_never_where_the_talk_itself_is_taken_away(self):
+        said = {"category": "language", "decision": "mute", "start_frame": 240, "end_frame": 480, "text": "",
+                "vidangel": {"slot": True, "remark": "Somebody talks of it."}}
+        self.assertEqual(self.spans([self.ROW], self.CUES, moments=[said]), [])
 
 
 if __name__ == "__main__":

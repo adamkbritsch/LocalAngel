@@ -24,13 +24,15 @@ there. It is as long as its mute, to the sample.
 
 NOTHING FROM THE TIME OF A SWEAR WORD (user, 2026-12-27). It is silence in the only sound this
 process can read: the engine decoded it through the mutes, and _Film blanks the times in "never" to
-the sample. The lines said over one are not in "talk", and no sample is taken across one.
+the sample. The lines said over one are not in "talk", and no sample is taken across one. "listen_to" is
+the one exception to what is muted, and never to that rule: a few clean lines inside a long mute
+(engine/longmute.py), silent everywhere else, that only the voiceprint gets, to tell who is speaking.
 
 Input (--spec): engine/voices.py writes it: {"key", "film": 16-bit mono samples at "film_rate",
 "rate", "lines": [{"id", "text", "said": [a, b], "lo", "hi"}], "talk": [{"a", "b", "text"}],
 "sentences": [{"id", "a", "b", "line", "turns", "heard", "gaps": [{"id", "lo", "hi", "word"}]}]
 (engine/cleanword.py), "never", "avoid": [[a, b]], "anew": {id: how many of its takes were refused
-so far}, "model", "separator", "listener", "whisper", "whisper_model", "sound", "work"}. Times in seconds, "lo"/"hi" in samples at "rate".
+so far}, "listen": [[a, b]] and "listen_to": such a file, or neither, "model", "separator", "listener", "whisper", "whisper_model", "sound", "work"}. Times in seconds, "lo"/"hi" in samples at "rate".
 Output (--out): {"schema", "key", "lines": [{"id", "ok", "why", "who", "lo", "hi", "offset",
 "info"}]}, the lines and then every gap by its own id, and "sound": those that are ok, one after
 another, 32-bit float. Both are written as each few lines are done, so a run that is stopped goes on
@@ -101,6 +103,7 @@ BEFORE_S, AFTER_S = 0.03, 0.10
 HEARD = 0.003                   # a film's dialogue under -50 dB is its silence
 
 NOBODY = "it is not certain who says it"
+LONG = "long"                   # engine/voices.py's: a line of a mute far longer than its word
 NO_SAMPLE = "there is nothing calm enough of that voice to go by"
 NO_ROOM = "it takes longer to say than there is"
 WHOSE = "nobody can tell whose voice it is: all of the line is muted"
@@ -366,6 +369,19 @@ def run(spec, kit, on_progress=None):
     if on_progress:
         on_progress(len(done), total)
     film = _Film(spec["film"], spec["film_rate"], spec["never"])
+    # WHO SPEAKS IN A LONG MUTE, and nothing else: this sound is for `whose16` alone. No sample, no
+    # listener and no voice model ever gets any of it.
+    spans = spec.get("listen") or []
+    inside = _Film(spec["listen_to"], spec["film_rate"]) if spans else None
+
+    def whose16(u):
+        """What tells who says this line: what is heard of it, and of a long mute's line also where
+        it may be listened to inside."""
+        a, b = u["said"]
+        more = [inside.cut(max(a, p), min(b, q)) for p, q in spans if p < b and a < q] if u.get("kind") == LONG else []
+        if not more:
+            return at16(a, b)
+        return np.concatenate([at16(a, b), resample(np.concatenate(more), film.rate, voiceprint.RATE)])
 
     def at16(a, b):
         # What a swear word left of it: the silence in its place is nobody's voice.
@@ -405,7 +421,7 @@ def run(spec, kit, on_progress=None):
         near = (scene[0]["said"][0] + scene[-1]["said"][1]) / 2.0
         people = {}
         whose = []
-        for u, v in zip(scene, kit.prints([at16(*u["said"]) for u in scene])):
+        for u, v in zip(scene, kit.prints([whose16(u) for u in scene])):
             whose.append(cast.whose(v, *u["said"]))
         cast.here = set(w[0] for w in whose if w)
         for lo in range(0, len(scene), AT_ONCE):

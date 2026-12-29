@@ -1320,7 +1320,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         filled=filled_by, voiced=voiced_by), rate])
     said_rec, voice_info = voices_for(sm, heard, heard_info, track_list, rate, source, _aidx,
                                       _astreams, os.path.dirname(proxy or ""), out_dir, abort,
-                                      words=not is_cut, refused=listened.refused(out_dir, sm, listened_as))
+                                      words=mutes_are_said(is_cut, filled_by),
+                                      refused=listened.refused(out_dir, sm, listened_as))
     if cancel.stopped(abort) or voice_info.get("why") == cancel.REASON:
         return None, {"error": cancel.REASON, "cancelled": True}
     report["voices"] = voice_info
@@ -2026,34 +2027,43 @@ def voices_for(sm, heard, heard_info, track_list, rate, source, aidx, astreams, 
     try:
         cues, transcript, _why = spoken.load(scan_dir)
         progress.note(SAYING)
-        sentences, longer = said_in_mutes(sm, track_list, rate, cues, transcript) if muted else ([], [])
+        sentences, longer, listen = said_in_mutes(sm, track_list, rate, cues, transcript) if muted else ([], [], [])
         return voices.ensure(
             heard, spoken.where_silent(track_list, silent_frames(sm)), rate, source, aidx,
             astreams[aidx], mute_spans(word_mutes(sm), rate), cues, transcript, heard_info.get("track"), out_dir,
             avoid=mute_spans(approved_visual(sm), rate), level=sm.get("tier"), abort=abort,
             on_progress=lambda n, total: progress.note("%s (%d of %d)" % (SAYING, n, total)),
-            sentences=sentences, longer=longer,
+            sentences=sentences, longer=longer, listen=listen,
             shots=sm.get("shots"), black=[(t["start_frame"], t["end_frame"]) for t in track_list or []],
             **({"refused": refused} if refused else {}))
     except Exception as e:  # noqa: BLE001 - a voice must never be what fails a render
         return None, dict(none, why="the voices could not be made: %s" % e)
 
 
+def mutes_are_said(is_cut, filled_by):
+    """PURE. Is there a clean word in a mute, and the lines of a long one? Not with "Fill muted words"
+    switched off (filling's None): a mute is plain silence then. The lines behind a silent black screen
+    are said all the same. Nor in cut mode, where the times would be others."""
+    return bool(filled_by) and not is_cut
+
+
 def said_in_mutes(sm, track_list, rate, cues, transcript):
-    """(sentences, lines): what a clean word is said in for every muted word (muteword.py says which
-    word, cleanword.py in what), and the lines of a mute far longer than its word (longmute.py): no mute
-    is to be left empty. A mute behind a silent black screen is not one: its whole line is said there.
-    Nothing when that cannot be told, and the captions are said without them."""
+    """(sentences, lines, spans): what a clean word is said in for every muted word (muteword.py says
+    which word, cleanword.py in what), the lines of a mute far longer than its word, and where in it the
+    voiceprint may listen for who says them (longmute.py). No mute is to be left empty. A mute
+    behind a silent black screen is not one: its whole line is said there. Nothing when that cannot
+    be told, and the captions are said without them."""
     try:
         quiet = [(q["start_frame"], q["end_frame"]) for q in spoken.where_silent(track_list, silent_frames(sm))]
-        rows, _info = muteword.cover(sm.get("moments"), cues, transcript, rate, lexicon.load(voices.LEXICON)[0],
-                                     sm.get("tier") or "PG", quiet)
+        lx = lexicon.load(voices.LEXICON)[0]
+        rows, _info = muteword.cover(sm.get("moments"), cues, transcript, rate, lx, sm.get("tier") or "PG", quiet)
         never = mute_spans(word_mutes(sm), rate)
         return (cleanword.sentences(rows, cues, transcript, rate, never),
-                longmute.lines(rows, sm.get("moments"), transcript, rate, never))
+                longmute.lines(rows, sm.get("moments"), transcript, rate, never),
+                longmute.listen(rows, sm.get("moments"), cues, transcript, rate, never, lx))
     except Exception as e:  # noqa: BLE001 - a word must never be what fails a render
         print("[pass2] no clean words for the mutes: %s" % e, flush=True)
-        return [], []
+        return [], [], []
 
 
 def voiced_frames(rec, rate):

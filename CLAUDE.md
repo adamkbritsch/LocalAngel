@@ -1261,7 +1261,14 @@ swear word was: no mute is to be left empty, whether the picture shows or not.
   - **Where the talk itself is what VidAngel takes away nothing is said**: a remark, or a mark that names no
     word (Drive's one long mute is such a one, and its line would have come back in a clean voice). Only
     a row that says `"cleared"`, whose lines were made for that, is said there.
-  - A line wholly inside a mute has nobody to be known by, and is left to the background.
+  - **Who says a line wholly inside a mute is told by the voiceprint alone** (decided 2026-12-29;
+    `longmute.listen`, the worker's `whose16`). It may listen there to a line in which no subtitle, no mute put
+    on a word and no word of the first pass has a listed one, 0.25 s away from any that has. That sound is a file
+    of its own, silent everywhere else, gone when the step ends; no sample, no listener and no voice
+    model gets any of it (`test_run_voice` looks through all they are given). Not sure: nobody speaks.
+    MEASURED on Pulp Fiction at PG: 5 of 59 lines had half a second to be known by, 28 have with it.
+- **"Fill muted words" switched off** is plain silence in every mute: no clean word, no line of a long one
+  (`pass2.mutes_are_said`). The lines behind a silent black screen are said all the same.
 - **Each row also keeps** `times` (of its words, wordplace.py), `shots`, `sha256` and `who` (a voice's number,
   only where the prints are sure): docs/NEW-AUDIO.md. None of them can fail a word.
 - **MEASURED 2026-12-29 on the Ally, 16 kHz sound:** Drive at G 40 of 49 words in under three minutes with

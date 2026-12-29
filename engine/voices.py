@@ -67,6 +67,8 @@ FETCH_HINT = "cd ~/discretion/worker/lib && ../.venv/bin/python fetch_voice.py"
 LEXICON = os.path.expanduser("~/.expurgate/lexicon.json")
 DIR_NAME, FILE_NAME, SOUND_NAME = "voice", "voices.json", "voices.f32"
 FILM_NAME = "film.s16"
+WHO_NAME = "who.s16"            # what the voiceprint alone may hear; gone with the film's when the step ends
+FOR_EVER_S = 1e6
 
 SCHEMA = 1                      # of the worker's answer (run_voice.SCHEMA)
 RATE = 48000                    # of the lines and of every sample number here
@@ -238,22 +240,35 @@ def talk(cues, words, track, never):
 # --- the film's dialogue, for the worker --------------------------------------------------
 
 def build_decode_command(ffmpeg, src, audio_index, layout, n_channels, word_spans, out_path,
-                         clock=None):
+                         clock=None, listen=None):
     """PURE. The track's dialogue speaker (all of it folded to one where it has none), through the
     word mutes, as 16-bit mono at SAMPLE_RATE. The mutes come BEFORE the change of rate and on the
     edition's own regrouped frames (channels.gate), so what is silent in the edition is silent
-    here. `clock` (the track's own, pass2.run) puts it all on the picture's clock."""
+    here. `clock` (the track's own, pass2.run) puts it all on the picture's clock. `listen`, (spans,
+    path), is a second file from the same reading, silent everywhere but in those spans: what the
+    voiceprint alone may hear of a long mute (longmute.listen)."""
     names = channels.channel_names(layout, n_channels)
-    chain = [clock, channels.REGROUP, channels.gate(word_spans)]
-    if channels.CENTRE in (names or ()) and len(names) > 1:
-        chain.append("pan=mono|c0=%s" % channels.CENTRE)
-    else:
-        chain.append("aformat=channel_layouts=mono")
-    chain.append("aresample=%d" % SAMPLE_RATE)
+    centre = channels.CENTRE in (names or ()) and len(names) > 1
+
+    def heard_through(mutes, path):
+        chain = [clock, channels.REGROUP, channels.gate(mutes),
+                 "pan=mono|c0=%s" % channels.CENTRE if centre else "aformat=channel_layouts=mono",
+                 "aresample=%d" % SAMPLE_RATE]
+        return ["-map", "0:a:%d" % int(audio_index or 0), "-vn", "-sn", "-dn",
+                "-af", ",".join(c for c in chain if c), "-c:a", "pcm_s16le", "-f", "s16le", path]
     return [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y"] + (
-        ["-copyts"] if clock else []) + ["-i", src,
-            "-map", "0:a:%d" % int(audio_index or 0), "-vn", "-sn", "-dn",
-            "-af", ",".join(c for c in chain if c), "-c:a", "pcm_s16le", "-f", "s16le", out_path]
+        ["-copyts"] if clock else []) + ["-i", src] + (
+            heard_through(all_but(listen[0]), listen[1]) if listen else []) + heard_through(word_spans, out_path)
+
+
+def all_but(spans):
+    """PURE. [(start, end)] seconds: everything but `spans`, to the end of any film."""
+    out, at = [], 0.0
+    for a, b in sorted((float(a), float(b)) for a, b in spans):
+        if a > at:
+            out.append((at, a))
+        at = max(at, b)
+    return out + [(at, FOR_EVER_S)]
 
 
 # --- the model on this machine ------------------------------------------------------------
@@ -568,9 +583,10 @@ def when_said(rows, sound, folder, abort=None):
 
 def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, words, track, out_dir,
            avoid=None, level=None, abort=None, on_progress=None, model_dir=None, ffmpeg=None,
-           sentences=None, shots=None, black=None, refused=None, longer=None):
+           sentences=None, shots=None, black=None, refused=None, longer=None, listen=None):
     """(rec, info). Have the captions `rows` said, and the clean words of `sentences`
-    (cleanword.sentences) in their mutes, and the lines `longer` (longmute.lines) in theirs, and leave
+    (cleanword.sentences) in their mutes, and the lines `longer` (longmute.lines) in theirs, whose
+    speaker the voiceprint alone may listen for in the spans `listen` (longmute.listen), and leave
     voices.f32 and voices.json in <out_dir>/voice/<level>. `rec` is voices.json with "sound" and "path" (the two files), or None when the
     captions stay as they are; `info` is `summary`'s with "why" (what stood in the way, "") and
     "kept" (an earlier run of this edition had made them). `word_spans` are the seconds muted for a
@@ -595,6 +611,8 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
     never = [[round(float(a), 3), round(float(b), 3)] for a, b in word_spans or [] if b > a]
     asked = {"lines": lines, "sentences": sentences, "talk": talk(cues, words, track, never), "never": never,
              "avoid": [[round(float(a), 3), round(float(b), 3)] for a, b in avoid or [] if b > a]}
+    if longer and listen:
+        asked["listen"] = [[round(float(a), 3), round(float(b), 3)] for a, b in listen]
     lines = lines + word_lines(sentences)
     ident = identity(model_dir)
 
@@ -619,7 +637,7 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
     kept = kept if isinstance(kept, dict) else {}
     if kept.get("key") == key and _samples(sound) == kept.get("samples"):
         return ready(kept, True)
-    film, spec_path, said = (os.path.join(work, n) for n in (FILM_NAME, "spec.json", "said.json"))
+    film, spec_path, said, who = (os.path.join(work, n) for n in (FILM_NAME, "spec.json", "said.json", WHO_NAME))
     try:
         os.makedirs(work, exist_ok=True)
         if (_load(said) or {}).get("key") != key:            # else a run of this very question stopped
@@ -633,7 +651,8 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
         if any(u["id"] not in answered for u in lines):
             r = procs.run_capture(build_decode_command(
                 ffmpeg or versions.FFMPEG, source, audio_index, (stream or {}).get("channel_layout"),
-                (stream or {}).get("channels"), never, film, clock=(stream or {}).get("clock")),
+                (stream or {}).get("channels"), never, film, clock=(stream or {}).get("clock"),
+                listen=(asked["listen"], who) if asked.get("listen") else None),
                 abort=abort)
             if r.aborted:
                 return None, dict(info, why=cancel.REASON)
@@ -645,7 +664,7 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
                                   separator=soundfill.MODEL_DIR if soundfill.model_ready()[0] else None,
                                   whisper=versions.WHISPER_CLI,
                                   whisper_model=models.model_path("whisper-large-v3-turbo"),
-                                  sound=sound, work=work))
+                                  sound=sound, work=work, **({"listen_to": who} if asked.get("listen") else {})))
             why = _ask(spec_path, said, abort, on_progress)
             if why and (why == cancel.REASON or not (_load(said) or {}).get("lines")):
                 return None, dict(info, why=why)
@@ -672,7 +691,7 @@ def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, wor
     except (subprocess.SubprocessError, OSError, KeyError, TypeError, ValueError) as e:
         return None, dict(info, why="the voices could not be made: %s" % e)
     finally:
-        _drop(film, spec_path)
+        _drop(film, who, spec_path)
 
 
 def _ask(spec_path, said, abort, on_progress):
