@@ -1267,7 +1267,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             build_tracks(sm, int((sm.get("extraction") or {}).get("stride") or 1)),
             tuple(sm["media"].get("active_area") or
                   (sm["media"]["width"], sm["media"]["height"], 0, 0)),
-            listen_for=((mute_spans(word_mutes(sm), rate),
+            listen_for=((voices.made_with(mute_spans(word_mutes(sm), rate), fills),
                          mute_spans(full_mute_moments(sm), rate), []) if note["audio"] else None),
             fills=fills, upload_to=upload_to, abort=abort, t_start=t_start,
             stages_file=stages_file))
@@ -1752,7 +1752,6 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             report["audio_channels"] = {"layout": layout, "muted": [], "isolated": False,
                                         "note": "every speaker is silent for a muted word"}
             _say("audio: %d muted word span(s), every speaker silent for each" % len(spans))
-            listen_for = (list(spans), list(full), list(targets or ()))
             audio_path = os.path.join(out_dir, "audio.eac3")
             # THE WORD IS AS GONE AS IT WAS; what its silence took with it comes back (user,
             # 2026-12-27: "you can use audio outside of that block to fill it in with ai, but
@@ -1781,6 +1780,9 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                     # kept: the next run may have the card, or the model, that this one lacked.
                     keep_made(audio_path, sound_id, info=fill_info,
                               fills=(fills or {}).get("path"))
+            # As it was made and not as it was asked for: a word said to its end makes its mute longer.
+            spans = voices.made_with(spans, fills)
+            listen_for = (list(spans), list(full), list(targets or ()))
             report["sound_fill"] = fill_info
             _say("audio: " + fill_line(fill_info))
             r = None
@@ -2189,8 +2191,8 @@ def texts_for(sm, source, j, vs, rate, total_frames, aidx, proxy, out_dir, abort
 
 
 def voicing(sm):
-    """What the lines behind this film's silent black screens are said by: voices.identity() (the
-    model and the revision) where it has a scene with its sound off and the model is on this
+    """What the lines behind this film's silent black screens are said by: voices.made_by() (the
+    model, the revision and the rules) where it has a scene with its sound off and the model is on this
     machine, else None: they are printed. One of the things an edition depends on
     (render_digest)."""
     if not (silent_frames(sm) or word_mutes(sm)) or not voices.model_ready()[0]:
@@ -2200,7 +2202,7 @@ def voicing(sm):
         nobody = young_scenes(sm, (sm.get("media") or {}).get("rate"))
     except Exception:  # noqa: BLE001 - then nobody speaks in it at all (voices_for)
         nobody = "in all of it"
-    return voices.identity() + ("/nobody speaks %s" % (nobody,) if nobody else "")
+    return voices.made_by() + ("/nobody speaks %s" % (nobody,) if nobody else "")
 
 
 def young_scenes(sm, rate):
@@ -2347,6 +2349,18 @@ def plain_sound(source, aidx, astream, spans, full, rate, audio_path):
         clock=(astream or {}).get("clock"))
 
 
+def as_long_as_their_words(spans, full, said, make):
+    """`make(spans, said)`, (fills, why), with the word mutes as long as the words of `said` that go on beyond them
+    (voices.widened). A word that could not be proven in the track is left out and the track made once more without
+    it: the film's half of the word beside it is to be heard again."""
+    while True:
+        fills, why = make(voices.widened(spans, said, full), said)
+        less = voices.only_spoken(said, fills)
+        if less is said:
+            return fills, why
+        said = less
+
+
 def sound_track(source, aidx, astream, spans, full, rate, out_dir, audio_path, fill=None,
                 abort=None, scenes=None, voices=None):
     """(failed, fills, info). The edition's one track at `audio_path`.
@@ -2372,10 +2386,10 @@ def sound_track(source, aidx, astream, spans, full, rate, out_dir, audio_path, f
     if (fill and (spans or scenes)) or lines:
         doing = REMAKING if scenes or lines else FILLING
         progress.note(doing)
-        fills, why = soundfill.track(
+        fills, why = as_long_as_their_words(spans, full, voices, lambda spans, voices: soundfill.track(
             source, aidx, astream, spans, full, out_dir, audio_path, abort=abort,
             on_progress=checking(doing), scenes=scenes, voices=voices, ask=bool(fill), keep=True,
-            prove=lambda path, rec: muteqc.fill_proof(path, rec, abort=abort))
+            prove=lambda path, rec: muteqc.fill_proof(path, rec, abort=abort)))
         if fills is not None:
             n, of, left = soundfill.summary(fills)
             if fill:

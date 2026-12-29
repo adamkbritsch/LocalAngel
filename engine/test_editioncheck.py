@@ -250,6 +250,21 @@ class CheckTests(unittest.TestCase):
                                      listen=self._listen(loud_at=1.2), say=lambda s: None)
         self.assertFalse(ok)
 
+    def test_a_mute_is_longer_than_the_maps_only_for_a_word_that_is_said_in_it(self):
+        """A clean word goes on to the end of one the mute cut in half (voices.widened)."""
+        def of(b, *lines):
+            at = [48000, int(b * 48000)]
+            fills = {"rate": 48000, "gaps": [{"span": [1.0, b], "at": at, "filled": True}],
+                     "lines": [{"id": "w", "lo": 48000, "hi": int(q * 48000), "why": why} for q, why in lines]}
+            return editioncheck.check("/source.mkv", "/edition.mkv", [], [(1.0, 1.4)], [], RATE, 120,
+                                      read=self._read(black=(0, 0)), listen=self._listen(), say=lambda s: None, fills=fills,
+                                      proof=lambda p, r: ({"gaps": 1, "bad": [], "bad_count": 0, "worst_residual_db": -41.0,
+                                                           "worst_leak_db": -90.0}, None))
+        self.assertTrue(of(1.6, (1.6, ""))[0])
+        for bad in (of(1.6), of(1.6, (1.6, "not proven")), of(1.6, (1.5, "")), of(1.8, (1.8, "")), of(1.3, (1.3, ""))):
+            self.assertFalse(bad[0])
+            self.assertIn("the fill record is not this edition's", bad[1]["loud"])
+
     def test_a_filled_word_with_the_film_in_it_is_wrong(self):
         fills = {"gaps": [{"span": [1.0, 1.4], "filled": True}]}
         bad = {"gaps": 1, "bad_count": 1, "worst_residual_db": -3.0, "worst_leak_db": -31.0,

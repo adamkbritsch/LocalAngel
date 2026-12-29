@@ -7,6 +7,7 @@ reading, 2026-12-28): Deactivate during the checks deleted the finished edition,
 the sound, the mux or a check had the picture joined, the sound made (about five seconds a
 muted word with the fill, and Pulp Fiction has 421 mutes) and the file put together again."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -249,6 +250,40 @@ class StoppedLateTests(unittest.TestCase):
         self.assertIsNotNone(out, report.get("error"))
         self.assertEqual(there, [False, True])
         self.assertFalse(os.path.exists(folder))
+
+    def test_a_stopped_film_is_checked_for_the_mutes_its_sound_was_made_with(self):
+        """A clean word can make its mute longer than the map's (voices.widened). The record of the sound says so, in
+        the run that made it and in the one after a stop; an old one, or none, means the map's."""
+        a, b = 200 * 1001 / 24000.0, 212 * 1001 / 24000.0
+        real, path = pass2.sound_track, os.path.join(self.d, "fill.json")
+        at = lambda *t: [int(round(x * 48000)) for x in t]
+
+        def sound(longer):
+            def made(*k, **kw):
+                failed, _fills, info = real(*k, **kw)
+                rec = {"rev": pass2.soundfill.FILL_REV, "rate": 48000, "path": path, "scenes": [], "beds": [],
+                       "gaps": [{"span": [a, b + longer], "at": at(a, b + longer), "filled": True, "why": ""}],
+                       "lines": [dict(zip(("lo", "hi"), at(a, b + longer)), id="w", why="")]}
+                with open(path, "w") as f:
+                    json.dump(rec, f)
+                return failed, rec, info
+            return made
+        for longer in (0.2, 0.0):
+            heard = []
+
+            def gate(path, words, full, *k, **kw):
+                heard.append(words)
+                return (False, {"error": "cancelled", "cancelled": True}) if len(heard) == 1 else (True, {"verdict": "ok"})
+            self.setUp()
+            self.stop_in("muteqc")
+            with mock.patch.object(pass2.soundfill, "load", side_effect=lambda p: json.load(open(p))):
+                self.stopped(sound_track=sound(longer), muteqc=gate)
+                out, report, ran = self.go(muteqc=gate)
+            self.assertIsNotNone(out, report.get("error"))
+            self.assertEqual((ran["sound_track"], len(heard)), (0, 2))
+            for words in heard:
+                self.assertEqual([(round(p, 3), round(q, 3)) for p, q in words], [(round(a, 3), round(b + longer, 3))])
+                self.assertIsInstance(words[0], tuple)
 
     def test_a_stop_in_the_last_listen_leaves_only_that(self):
         self.abort = threading.Event()

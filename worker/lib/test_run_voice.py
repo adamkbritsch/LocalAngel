@@ -447,6 +447,44 @@ class RunTests(unittest.TestCase):
         self.assertEqual((got["v0001"]["ok"], got["v0002"]["ok"]), (False, True))
         self.assertIn("who", got["v0001"]["why"])
 
+    def test_the_talk_round_a_line_may_tell_who_says_it(self):
+        """What is heard of it is not enough for the voiceprint alone: the talk is asked with it (whosays.py)."""
+        asked, real = [], rv.voiceprint.Cast.whose
+
+        def whose(cast, v, a, b, **k):
+            got = real(cast, v, a, b, **k)
+            return (got[0], .9, .05) if a == 60.0 else got
+
+        def who(talk, a, b, piece=None):
+            asked.append((a, b, None if piece is None else round(piece[1], 2), len(talk.turns)))
+            return self.chance and (1, self.chance)
+        self.spec["turns"] = [dict(t, begin=t["a"], end=t["b"], cap=n, of=1, dash=False, near=False)
+                              for n, t in enumerate(self.talk)]
+        for self.chance, ok in ((.95, True), (.85, False), (None, False)):
+            with mock.patch.object(rv.voiceprint.Cast, "whose", whose), mock.patch.object(rv.whosays.Talk, "who", who):
+                got = self.run_it()["lines"][0]
+            self.assertEqual((got["ok"], got["why"], got["info"]["who"]), (ok, "" if ok else rv.NOBODY, [0.0, 0.0, .95] if ok else [.9, .05]))
+            os.remove(self.spec["out"])
+            os.remove(self.spec["sound"])
+        self.assertEqual(asked[0], (60.0, 64.5, 4.5, 24))
+
+    def test_the_talk_is_listened_to_outside_its_mutes_and_nothing_twice(self):
+        given, real, prints = [], rv.voiceprint.Cast.whose, self.kit.prints
+
+        def whose(cast, v, a, b, **k):
+            got = real(cast, v, a, b, **k)
+            return (got[0], .9, .05) if a == 60.0 else got
+
+        def heard(sounds):
+            given.append([round(len(x) / 16000.0, 1) for x in sounds])
+            return prints(sounds)
+        self.kit.prints = heard
+        self.spec["turns"] = [dict(t, begin=t["a"], end=t["b"], cap=n, of=1, dash=False, near=n == 8)
+                              for n, t in enumerate(self.talk)]
+        with mock.patch.object(rv.voiceprint.Cast, "whose", whose):
+            self.run_it()
+        self.assertEqual((len(given[0]), given[1], given[2]), (23, [4.5, 4.5], [3.5]))    # the talk, the two lines, line 8
+
     def test_a_guess_at_who_says_a_line_does_not_speak(self):
         """Live-caught 2026-12-29: one word of a woman's was said by the man she was talking to."""
         real = rv.voiceprint.Cast.whose

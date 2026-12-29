@@ -226,9 +226,9 @@ class StepTests(unittest.TestCase):
             def of(**k):
                 with mock.patch.object(pass2, "young_scenes", **k):
                     return pass2.voicing(dict(self.SM, media={"rate": self.RATE}))
-            self.assertEqual(of(return_value=[]), pass2.voices.identity())
+            self.assertEqual(of(return_value=[]), pass2.voices.made_by())
             got = [of(return_value=[(10.0, 20.0)]), of(return_value=[(10.0, 21.0)]), of(side_effect=ValueError("no")),
-                   pass2.voices.identity()]
+                   pass2.voices.made_by()]
             self.assertEqual(len(set(got)), 4)
 
     def test_the_voices_are_told_where_somebody_young_is(self):
@@ -285,11 +285,18 @@ class StepTests(unittest.TestCase):
     def test_only_a_film_with_something_muted_is_made_with_voices(self):
         """So that an edition nothing is said in anew is not made again for the voices' sake."""
         with mock.patch.object(pass2.voices, "model_ready", return_value=(True, "")):
-            self.assertEqual(pass2.voicing(self.SM), pass2.voices.identity())
+            self.assertEqual(pass2.voicing(self.SM), pass2.voices.made_by())
             self.assertIsNone(pass2.voicing({"tier": "PG", "moments": self.SM["moments"][1:2]}))
-            self.assertEqual(pass2.voicing({"tier": "PG", "moments": self.SM["moments"][2:]}), pass2.voices.identity())
+            self.assertEqual(pass2.voicing({"tier": "PG", "moments": self.SM["moments"][2:]}), pass2.voices.made_by())
         with mock.patch.object(pass2.voices, "model_ready", return_value=(False, "absent")):
             self.assertIsNone(pass2.voicing(self.SM))
+
+    def test_an_edition_made_by_other_rules_is_not_the_answer(self):
+        """What is asked again of the voices is asked again of the film."""
+        with mock.patch.object(pass2.voices, "model_ready", return_value=(True, "")):
+            now = pass2.voicing(self.SM)
+            with mock.patch.object(pass2.voices, "SETTLED", pass2.voices.SETTLED + 1):
+                self.assertNotEqual(pass2.voicing(self.SM), now)
 
     def test_the_render_has_them_said_before_it_draws_and_puts_them_in_the_sound(self):
         src = inspect.getsource(pass2.run)
@@ -299,6 +306,67 @@ class StepTests(unittest.TestCase):
         self.assertEqual(at, sorted(at))
         self.assertIn("voices=said_rec", src)
         self.assertEqual(src.count("render_digest(sm, described, filled_by, voiced_by"), 4)
+
+
+class LongerMuteTests(unittest.TestCase):
+    """A clean word that goes on to the end of one the mute cut in half (voices.widened): the film's half is silent
+    where the word is really said, and nowhere else."""
+
+    SPANS, FULL, RATE = [(12.0, 12.5), (13.5, 14.0), (20.0, 21.0)], [(30.0, 40.0)], 48000
+    LONGER = [(12.0, 12.7), (13.5, 14.1), (20.0, 21.0)]
+
+    def rec(self):
+        return {"sound": "/v.f32", "lines": [
+            {"id": "w%d" % i, "kind": "word", "ok": True, "lo": int(a * 48000), "hi": int(round(b * 48000)), "offset": 0,
+             "mute": [int(a * 48000), int(m * 48000)]} for i, ((a, m), (_a, b)) in enumerate(zip(self.SPANS[:2], self.LONGER))]}
+
+    def track(self, *a, **k):
+        """soundfill.track, whose proof never passes the words `lost`."""
+        spans, said = a[3], [l for l in k["voices"]["lines"] if l["ok"]]
+        self.asked.append((list(spans), [l["id"] for l in said]))
+        if self.lost is None:
+            return None, "no room on the disk"
+        at = lambda s: [int(round(t * 48000)) for t in s]
+        return {"rate": 48000, "identity": "M/r3", "scenes": [], "beds": [],
+                "gaps": [{"span": list(s), "lo": at(s)[0], "hi": at(s)[1], "at": at(s), "filled": True, "why": ""} for s in spans],
+                "lines": [{"id": l["id"], "lo": l["lo"], "hi": l["hi"], "why": "not proven" if l["id"] in self.lost else ""}
+                          for l in said]}, ""
+
+    def make(self, lost):
+        self.asked, self.lost, ran = [], lost, []
+        with mock.patch.object(pass2.soundfill, "track", side_effect=self.track), \
+                mock.patch.object(pass2.procs, "run_capture", side_effect=lambda cmd, **k: (
+                    ran.append(cmd), mock.Mock(aborted=False, returncode=0, stderr=""))[1]), \
+                mock.patch.object(pass2.progress, "note"):
+            stream = {"channel_layout": "5.1", "channels": 6}
+            failed, fills, _info = pass2.sound_track("/f.mkv", 0, stream, self.SPANS, self.FULL, "24/1", "/w", "/w/a.eac3",
+                                                     fill="M/r3", voices=self.rec())
+            self.assertIsNone(failed)
+            plain = pass2.plain_sound("/f.mkv", 0, stream, self.SPANS, self.FULL, "24/1", "/w/a.eac3")
+        return fills, ran, plain
+
+    def test_the_track_is_made_with_the_mutes_as_long_as_their_words(self):
+        fills, ran, _plain = self.make(())
+        self.assertEqual((self.asked, ran), ([(self.LONGER, ["w0", "w1"])], []))
+        self.assertEqual(pass2.voices.made_with(self.SPANS, fills), self.LONGER)
+
+    def test_without_a_track_the_plain_mutes_are_the_maps(self):
+        fills, ran, plain = self.make(None)
+        self.assertEqual((fills, ran), (None, [plain]))
+        self.assertEqual(pass2.voices.made_with(self.SPANS, fills), self.SPANS)
+
+    def test_a_word_that_is_taken_back_gives_the_film_its_half_back(self):
+        """And only that one: the track is made once more without it."""
+        fills, ran, _plain = self.make(("w1",))
+        now = self.LONGER[:1] + self.SPANS[1:]
+        self.assertEqual((self.asked, ran), ([(self.LONGER, ["w0", "w1"]), (now, ["w0"])], []))
+        self.assertEqual(pass2.voices.made_with(self.SPANS, fills), now)
+
+    def test_the_gate_and_the_last_listen_go_by_the_mutes_it_was_made_with(self):
+        src = inspect.getsource(pass2.run)
+        at = [src.index(s) for s in ("spans = mute_spans(word_mutes(sm), rate)", "sound_track(source, aidx, astream, spans",
+                                     "spans = voices.made_with(spans, fills)", "listen_for = (list(spans)", "listened.step(")]
+        self.assertEqual(at, sorted(at))
 
 
 if __name__ == "__main__":

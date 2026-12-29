@@ -51,6 +51,7 @@ import edgeqc
 import soundfill
 import timing
 import versions
+import voices
 
 FFMPEG = versions.FFMPEG
 W, H = edgeqc.W, edgeqc.H
@@ -209,6 +210,8 @@ def check(source, edition, spans, word_spans, full_spans, rate, total, quick=Fal
     `boxes` is {frame: [(x0, y0, x1, y1)]} of a film `size` large (pass2.boxes_by_frame)."""
     read = read or (lambda path, n: _read(path, n, rate, ffmpeg))
     listen = listen or (lambda path, a, b: _listen(path, a, b, ffmpeg))
+    # A word that is said in its mute may have made it longer (voices.widened): the record says which.
+    word_spans = voices.made_with(word_spans or [], fills)
     carrying, fill_error = filled_spans(fills, word_spans)
     spans = [(int(a), int(b)) for a, b in spans or []]
     todo = points(spans + boxqc.runs(boxes, spans), total, quick)
@@ -323,7 +326,6 @@ def texts(map_path, edition, spans, say=print):
     import lexicon
     import segmap
     import texttracks
-    import voices
     sm, _why = segmap.load(map_path)
     try:
         wrong, n = texttracks.check(edition, sm, sm["media"]["rate"], spans, lexicon.load(voices.LEXICON)[0], FFMPEG, versions.FFPROBE)

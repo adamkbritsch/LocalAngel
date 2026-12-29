@@ -1652,6 +1652,17 @@ swear word was: no mute is to be left empty, whether the picture shows or not.
     MEASURED on Pulp Fiction: of 59 lines 5 had half a second to be known by and 41 have with it; the print is
     sure of 14 (2 without), every one the right person. Most of the rest are shouted, unlike their speaker.
     13 of the 14 are said, the words heard right; for the last there is no time.
+- **Where the print is not sure, or nothing of a line can be heard, the TALK round it tells who says it**
+  (`worker/lib/whosays.py`, 2026-12-29): the people of that scene take turns, most of the turns are heard, and how one
+  follows another is counted (a sentence that goes on, a dash, a question and its "Yes."). The engine hands over
+  every turn of the film (`voices.everybody`). Said from a chance of `SURE` on. MEASURED on lines whose speaker is known, each held
+  out and the weights learned on the other film: nothing heard, right 97 and 94 times in 100, for 1 line in 5 and 1
+  in 3; heard but unsure, 96, if what is heard is most like that person too. TRIED AND LEFT OUT: the pitch of what is
+  heard (a man's shout was 1.7 octaves over his own calm voice, right among a woman's), and a person's three nearest
+  lines in place of their middle (covers 12 in 100 at 90 right, the middle 43).
+- **A mute with nothing of its own line beside it is said from elsewhere** (`run_voice.from_elsewhere`): a line that is wholly
+  muted, or beside which a swear word nobody muted is heard (`voices.ensure` asks a second time, `"elsewhere"`). It is
+  a line like those behind a black screen then: a calm sample of that person, only where print or talk tell who it is.
 - **A film whose own sound is in another language gets no voice** (its track's tag says so): an English word in a
   Korean sentence is nobody's. The captions stay, the mutes have the background, the report says why.
 - **Captions all in capitals are said in sentences** (`voices.in_sentences`, 2026-12-29; older discs have them):
@@ -1675,7 +1686,14 @@ swear word was: no mute is to be left empty, whether the picture shows or not.
   for with a word already said beside it. MEASURED beside mutes of our own on 357 lines of Drive and Pulp Fiction whose
   words are known: of the words that are all there the letters find 99 in 100 and whisper 88, of those that are
   mostly there 93 and 70, and of those that are not they claim 6 and whisper 9; the two together are worse than
-  the letters alone. `A_LETTER` is what speaks for a
+  the letters alone. A WORD THE MUTE CUT IN HALF, where the voice does not finish it either (its letters in the finished
+  sentence, `_still_cut`), is said whole: the sentence is made once more with the film's half silent too, up to `OVER_S`,
+  where the word begins right at the edge and ends within that, and the take whose least sure word is surer is kept
+  (`_whole_words`; of 21 places the whole word was clearer in 5 and less clear in 3). So a word mute can be LONGER
+  IN THE SOUND THAN IN THE MAP, and only where that word is really said: `voices.widened` before the track is made,
+  `voices.made_with` after it, by the fill record, and render, mute gate, last listen and `editioncheck` go by that. A
+  word that cannot be proven gives the film its half back (`pass2.as_long_as_their_words`); no mute grows up to
+  another; the map, the picture and what an edition is known by do not change. `A_LETTER` is what speaks for a
   word before any sound does, set so that a word cut in half falls to either side. Between two words that are
   found the LINE says what is said; what the subtitle leaves out is whisper's, if its letters are there (`_found`).
   Without the aligner's weights all is as before, by ear: `"heard"`, what the first pass heard outside the mutes.
@@ -1687,7 +1705,10 @@ swear word was: no mute is to be left empty, whether the picture shows or not.
 - **Proven like a line**: whisper hears the whole sentence with the word in its place, and in the mute there
   must be exactly what was to be said. And by letters: every word said in the mute, in the finished sentence. Under
   `CLEAR` it is refused (one in ten of the actors' own words is that hard to read), under `WELL` other seeds are
-  tried and the surest take is kept. `info["letters"]` has them; a kept word without them is made again, once. Refused for a word beside it, the mute is heard ALONE and has to be
+  tried and the surest take is kept. A word of up to three letters beside the clean one may go down to `SMALL`, if
+  whisper wrote down all of it as asked: 98 in 100 of the actors' own are above that and 92 above `CLEAR`, but so is
+  every second wrong word, so never by letters alone and never a word that turns what is meant (`TURNS_IT`).
+  `info["letters"]` has them; a kept word without them, or without `"whole"`, is made again, once. Refused for a word beside it, the mute is heard ALONE and has to be
   right by itself (`gapword.alone`): subtitles leave out what the film says next to it. Exactly the next
   person's word at the mute's edge is the film's (`Own.others`); any other word there refuses the take.
 - **What counts as the same word** is `spelling.py`, for lines and words: a name spelled another way and what
