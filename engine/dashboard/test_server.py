@@ -1798,7 +1798,7 @@ class CatalogTests(unittest.TestCase):
         it = server.vabackup.Backup(os.path.join(server.STATE_DIR, "vidangel-backup"))
         with mock.patch.dict(server._BACKUP, it=it):
             self.assertEqual(server.build_state()["backup"],
-                             {"films": 0, "of": None, "left": None, "looked": None, "refused": None})
+                             {"films": 0, "of": None, "shows": 0, "left": None, "looked": None, "refused": None})
 
     def test_a_film_in_the_queue_is_marked_as_one(self):
         p = "/Media/Movies/Drive (2011)/Drive (2011).mkv"

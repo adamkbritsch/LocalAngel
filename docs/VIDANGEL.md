@@ -466,17 +466,26 @@ and for what is not kept.
   less certain is asked of VidAngel, and only then of the copy again, by the usual score; a kept title
   whose year nobody wrote down (ten that VidAngel dropped) by its exact name and its list's length.
 - **Search, pictures and browsing stay live**, so a dropped title is not in them: it is added from the NAS.
-- **What:** every movie of the site map with every list it has, and the shows in his library, as the
-  raw answers, gzipped, in `~/.expurgate/vidangel-backup/` (`movie`, `summary`, `preview`, `tagset`,
+- **What:** every movie and every show of the site map with every list they have, as the raw
+  answers, gzipped, in `~/.expurgate/vidangel-backup/` (`movie`, `summary`, `preview`, `tagset`,
   `show`, one file an id) with `index.json` to find them. The same answer is the same file to the byte, so a
   backup of the folder grows only by what changed. **None of it ever goes into this repo**: it is
   VidAngel's work.
 - **The first fill is not the engine's to start.** With no index it waits; a folder filled elsewhere is
   put in its place, `index.json` last, and the engine goes on from there, running or not.
-- **How it asks:** the engine's own thread, one question at a time, one a second, his films first.
-  429 and 5xx are waited out, longer each time; 401 or 403 ends it for good and Settings says so
-  (`vabackup.py --again` once a person has looked why). A round cut off goes on where it stood.
-  MEASURED 2026-12-29: 5 questions and 25 KB a film, so about five hours and 80 MB for the lot.
+- **How it asks:** the engine's own thread, one question at a time, one a second: his films, his
+  shows, the other movies, the other shows. 429 and 5xx are waited out, longer each time; 401 or 403
+  ends it for good and Settings says so (`vabackup.py --again` once a person has looked why). A round cut off goes on where it stood.
+  MEASURED 2026-12-29: 5 questions and 25 KB a film, so about five hours and 80 MB for the movies.
+- **An episode is one question** (there are about 40,000 with a list): its tag set. The show's record names it,
+  and has the length. What the preview adds is the headings, the same for every title: `tree/categories`
+  holds those of every preview kept, and `vabackup.as_preview` puts one together. MEASURED the same
+  day on 316 lists: read by the engine, not one of their entries differs. An entry under a leaf no
+  preview ever had is never guessed at: that list's preview is asked for after all.
+- **The summary is asked where it can tell something.** It names a list the record does not offer, made for a
+  newer copy, for 65 of 219 movies, and for all of one show's episodes out of 13 shows tried (Monk). So: every
+  movie, every episode of a show in the library, elsewhere the first episode of a season, and the rest of
+  a show as soon as one such list turns up. With several offered and no summary, the newest is first.
 - **Then once a day:** the site map, and only what is new or whose `lastmod` moved (hundreds a day);
   the lists themselves again only when the number of tags did. A list with fewer tags never replaces
   one with more, and one VidAngel no longer names is kept.

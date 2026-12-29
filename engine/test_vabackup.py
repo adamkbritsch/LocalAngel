@@ -12,8 +12,8 @@ import vabackup
 import vidalign
 import vidangel
 
-CATS = [{"id": 90, "display_title": "Language", "parent_id": None, "default_type": "audio"},
-        {"id": 60, "display_title": "", "parent_id": 90, "default_type": "audio"}]
+CATS = [{"id": 90, "display_title": "Language", "child_ids": [60], "default_type": "audio", "count": 3},
+        {"id": 60, "display_title": "", "default_type": "audio", "count": 3}]
 
 
 def preview(tid, n=3, shift=0):
@@ -105,6 +105,7 @@ class PureTests(unittest.TestCase):
         self.assertEqual(vabackup.lists_of(o, {"tag_set_id": 5})[0]["recording_id"], 6)
         self.assertEqual([r["tag_set_id"] for r in vabackup.lists_of([], {"tag_set_id": 9})], [9])
         self.assertEqual(vabackup.lists_of(None, None), [])
+        self.assertEqual([r["tag_set_id"] for r in vabackup.lists_of(o)], [7, 5], "the newest first, as summaries have it")
 
     def test_a_list_vidangel_no_longer_names_is_kept(self):
         had = [{"tag_set_id": 1, "at": 5}, {"tag_set_id": 2, "at": 6}]
@@ -211,23 +212,87 @@ class RoundTests(Base):
         self.backup().round()
         self.assertEqual(self.va.urls(), [])
 
-    def test_only_the_shows_he_has_and_not_a_namesake(self):
-        for sid, slug, title, year in ((50, "mine-1a2b3", "Mine", 2010), (51, "mine-9f9f9", "Mine", 1980), (52, "other-1a2b3", "Other", 2010)):
-            ep = dict(work(sid * 10, "Pilot", year, [sid * 10 + 1]), season_number=1, episode_number=1)
-            self.va.show({"id": sid, "slug": slug, "title": title, "year": year, "seasons": [
-                {"number": 1, "episodes": [ep, {"id": 7, "tag_count": 0}]}]})
-            self.va.pages[vidangel.url_summary(sid * 10)] = {"tag_set_id": sid * 10 + 1}
-            self.va.pages[vidangel.url_preview(sid * 10 + 1)] = preview(sid * 10 + 1)
-            self.va.pages[vidangel.url_tag_set(sid * 10 + 1)] = tagset(sid * 10 + 1)
-        b = self.backup(shows=[{"key": "mine", "year": 2011}])
+    def shows(self):
+        """Three shows of two episodes. "Mine" is his. "Told"'s summaries name a list its record does not
+        offer; "Plain"'s name what it offers."""
+        for sid, name, unoffered in ((50, "Mine", 1), (60, "Told", 1), (70, "Plain", 0)):
+            seasons = []
+            for season in (1, 2):
+                eps = []
+                for number in (1, 2):
+                    eid = sid * 100 + season * 10 + number
+                    eps.append(dict(work(eid, "E%d" % number, 2010, [eid * 10]), episode_number=number))
+                    self.va.pages[vidangel.url_summary(eid)] = {"tag_set_id": eid * 10 + unoffered}
+                    for tid in (eid * 10, eid * 10 + 1):
+                        self.va.pages[vidangel.url_tag_set(tid)] = {"id": tid, "tags": [
+                            dict(t, **u) for t, u in zip(preview(tid)["tags"], tagset(tid)["tags"])]}
+                        self.va.pages[vidangel.url_preview(tid)] = preview(tid)
+                seasons.append({"number": season, "episodes": eps + [{"id": sid * 100 + 99, "tag_count": 0}]})
+            self.va.show({"id": sid, "slug": name.lower() + "-1a2b3", "title": name, "year": 2010, "seasons": seasons})
+
+    def asked_of(self, kind, sid):
+        made = {"summary": vidangel.url_summary, "preview": vidangel.url_preview, "tagset": vidangel.url_tag_set}[kind]
+        tens = 1 if kind == "summary" else 10
+        ids = [(sid * 100 + s * 10 + n) * tens + x for s in (1, 2) for n in (1, 2) for x in range(tens)]
+        return [i for i in ids if made(i) in self.va.urls()]
+
+    def test_every_show_is_kept_his_first(self):
+        self.shows()
+        b = self.backup(films=[{"key": "beta", "year": 2002}], shows=[{"key": "mine", "year": 2010}])
         b.round()
-        self.assertEqual(sorted(b.index["shows"]), ["50"])
-        self.assertEqual(sorted(b.index["shows"]["50"]["episodes"]), ["500"])
-        self.assertFalse([u for u in self.va.urls() if "other" in u])
-        got = vabackup.episode("Mine", 2010, 1, 1, self.root)
-        self.assertEqual((got["tag_set_id"], got["episode_id"], len(got["tags"])), (501, 500, 3))
-        self.assertEqual([r[0] for r in vabackup.lists(self.root, 50, 500)], [501])
-        self.assertIsNone(vabackup.episode("Mine", 2010, 1, 2, self.root))
+        self.assertEqual(sorted(b.index["shows"]), ["50", "60", "70"])
+        slugs = [u.rsplit("=", 1)[-1] for u in self.va.urls() if "slug=" in u]
+        self.assertEqual(slugs, ["the-beta-1a2b3", "mine-1a2b3", "alpha-1a2b3", "told-1a2b3", "plain-1a2b3"])
+        self.assertEqual(b.status()["shows"], 3)
+        self.assertEqual(sorted(b.index["shows"]["50"]["episodes"]), ["5011", "5012", "5021", "5022"])
+
+    def test_an_episode_costs_one_question_and_its_summary_only_where_it_tells_something(self):
+        """MEASURED 2026-12-29: a tag set holds all a preview has but the headings and the length. But on
+        one show in thirteen (Monk) the summary names a list the show's record does not offer."""
+        self.shows()
+        self.backup(films=[{"key": "alpha", "year": 2001}], shows=[{"key": "mine", "year": 2010}]).round()
+        for sid in (50, 60, 70):
+            self.assertEqual(self.asked_of("preview", sid), [])
+        self.assertEqual(self.asked_of("summary", 50), [5011, 5012, 5021, 5022], "his: every one")
+        self.assertEqual(self.asked_of("summary", 60), [6011, 6012, 6021, 6022], "the first told of another list")
+        self.assertEqual(self.asked_of("summary", 70), [7011, 7021], "one a season")
+        self.assertEqual(self.asked_of("tagset", 70), [70110, 70120, 70210, 70220])
+        self.assertEqual(len(self.asked_of("tagset", 60)), 8)
+
+    def test_an_episode_kept_without_its_preview_reads_like_vidangels_answer(self):
+        self.shows()
+        self.backup(shows=[{"key": "mine", "year": 2010}]).round()
+        got = vabackup.episode("Mine", 2010, 2, 1, self.root)
+        self.assertEqual((got["tag_set_id"], got["episode_id"], got["preview"]["runtime"]), (50211, 5021, 6000))
+        theirs = vidangel.extract_tags(preview(50211), vidangel.descriptions(tagset(50211)))
+        self.assertEqual(got["tags"], theirs)
+        self.assertEqual({t["root"] for t in theirs}, {"Language"}, "the headings are there")
+        self.assertEqual([r[0] for r in vabackup.lists(self.root, 50, 5021)], [50211, 50210])
+        self.assertIsNone(vabackup.episode("Mine", 2010, 3, 1, self.root))
+
+    def test_a_leaf_no_heading_is_known_of_is_asked_about_and_never_guessed(self):
+        """Read as a scene of no heading it would be left in the film without a word."""
+        self.shows()
+        cats = CATS + [{"id": 91, "display_title": "Violence", "child_ids": [55], "default_type": "audiovisual"}]
+        for tid in (70110, 70120):
+            self.va.pages[vidangel.url_tag_set(tid)]["tags"][0]["category_id"] = 55
+            self.va.pages[vidangel.url_preview(tid)] = dict(preview(tid), categories=cats)
+            self.va.pages[vidangel.url_preview(tid)]["tags"][0]["category_id"] = 55
+        b = self.backup()
+        b.round()
+        self.assertEqual(self.asked_of("preview", 70), [70110], "once: then the heading is known")
+        self.assertEqual([t["root"] for t in vabackup.episode("Plain", 2010, 1, 2, self.root)["tags"]][:1], ["Violence"])
+        b.store.write("tree", "categories", b"{\"categories\": [], \"loose\": []}")
+        self.assertIsNone(vabackup.episode("Plain", 2010, 1, 2, self.root))
+
+    def test_the_headings_are_read_off_the_previews_of_a_folder_that_has_none_yet(self):
+        b = self.backup()
+        b.round()
+        os.remove(b.store.path("tree", "categories"))
+        self.shows()
+        self.backup().round()
+        self.assertEqual([c["id"] for c in b.store.read("tree", "categories")["categories"]], [60, 90])
+        self.assertIsNotNone(vabackup.episode("Plain", 2010, 1, 1, self.root))
 
 
 class RunTests(Base):
@@ -375,8 +440,9 @@ class ReadingTests(Base):
                 self.assertEqual(vidangel.timeline_for(title, 2001, 6000, cache_dir=self.cache)[0]["work_id"], 1)
 
     def test_a_file_that_is_not_whole_is_no_list(self):
-        with open(vabackup.Store(self.root).path("preview", 11), "wb") as f:
-            f.write(gzip.compress(b'{"tags": [')[:-4])
+        for kind in ("preview", "tagset"):
+            with open(vabackup.Store(self.root).path(kind, 11), "wb") as f:
+                f.write(gzip.compress(b'{"tags": [')[:-4])
         self.assertIsNone(vabackup.film("Alpha", 2001, 6000, self.root))
 
     def test_every_other_list_comes_with_the_first_ones_numbers(self):

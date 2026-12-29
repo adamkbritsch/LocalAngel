@@ -4,8 +4,8 @@
   for a day it was the other way round). VidAngel is asked only for what the copy does not have, and
   once a day for what is new or changed there. So no film waits for VidAngel, and a title it dropped
   is as ready to be made as any other.
-- Kept: every film on its site map with every list it has, and the shows in the library. Not kept, asked
-  for live as before: other shows, pictures, search, the pages.
+- Kept: every film and every show on its site map with every list it has. Not kept, asked for live as
+  before: pictures, search, the pages.
 - The lists are VidAngel's work: the folder lies outside this repo and none of it may ever go in here.
 
 HOW IT ASKS. One question at a time and at most one a second, what he owns first. A busy or silent
@@ -15,9 +15,16 @@ that was cut off goes on where it stood. After the first round it looks once a d
 what the site map says is new or changed. THE FIRST FILL IS NEVER THE ENGINE'S OWN: with nothing here
 it waits until a filled folder is put in its place, index.json last, and goes on from there.
 
+AN EPISODE IS ASKED FOR ONCE, a film four times: there are forty thousand episodes. Its tag set holds all
+the preview has but the length, which is in the show's record, and the headings, which are the same
+for every title (MEASURED 2026-12-29 on 316 lists: not one entry read differently): `tree` keeps them.
+What a summary alone can tell is a list the record does not offer, for a newer copy of the title. So
+it is asked for every episode in the library, and elsewhere once a season (Backup.show).
+
 ON DISK, in ~/.expurgate/vidangel-backup/: one folder a kind (movie, summary, preview, tagset, show),
-one answer a file, as it came, gzipped, named by VidAngel's own id; and index.json, which finds a
-title by name, year and length. Ids stay the same; the slug in a title's address does not."""
+one answer a file, as it came, gzipped, named by VidAngel's own id; tree/categories, the headings of
+every preview together; and index.json, which finds a title by name, year and length. Ids stay the
+same; the slug in a title's address does not."""
 from __future__ import annotations
 
 import gzip
@@ -37,7 +44,6 @@ import vidangel
 
 FOLDER = "vidangel-backup"
 INCOMING = "incoming"
-KINDS = ("movie", "summary", "preview", "tagset", "show")
 GAP_S = 1.0                      # between two questions
 WAITS = (30.0, 60.0, 120.0)      # before one question is put again
 AWAY_S = 3600.0                  # when nobody answers at all
@@ -76,6 +82,13 @@ class Store:
 
     def path(self, kind, key):
         return os.path.join(self.root, kind, re.sub(r"[^0-9A-Za-z_-]", "_", str(key)) + ".json.gz")
+
+    def kept(self, kind):
+        """The ids there is an answer of."""
+        try:
+            return sorted(f[:-8] for f in os.listdir(os.path.join(self.root, kind)) if f.endswith(".json.gz"))
+        except OSError:
+            return []
 
     def has(self, kind, key):
         return os.path.exists(self.path(kind, key))
@@ -138,10 +151,13 @@ def record(answer):
 def lists_of(offerings, summary=None):
     """PURE. Every list a title has, each once: the one VidAngel's summary names first, then one a
     recording. A film has several when services stream different cuts (Terminator 2: two), and Drive
-    has no offering at all, only the summary's."""
+    has no offering at all, only the summary's. With no summary the newest comes first: that is the one
+    a summary names (MEASURED 2026-12-29: 55 of 61 titles with several)."""
     out, seen = [], set()
-    rows = [dict(summary or {}, recording_id=None, catalog_id=None)] + \
-        [o for o in offerings or [] if isinstance(o, dict)]
+    offered = [o for o in offerings or [] if isinstance(o, dict)]
+    if not (summary or {}).get("tag_set_id"):
+        offered.sort(key=lambda o: -(o.get("tag_set_id") or 0))
+    rows = [dict(summary or {}, recording_id=None, catalog_id=None)] + offered
     for o in rows:
         tid = o.get("tag_set_id")
         if tid and tid not in seen:
@@ -161,6 +177,34 @@ def merged(had, now):
     kept = {r["tag_set_id"]: r for r in had or []}
     return [dict(kept.get(r["tag_set_id"]) or {}, **r) for r in now] + \
         [r for r in had or [] if r["tag_set_id"] not in today]
+
+
+def grown(tree, preview):
+    """PURE. The headings known so far with what this preview adds: {"categories": as in a preview, less
+    the counts; "loose": the leaves a preview had entries of and no heading for}."""
+    cats = {c["id"]: dict(c, child_ids=set(c["child_ids"])) for c in (tree or {}).get("categories") or []}
+    for c in preview.get("categories") or []:
+        if isinstance(c, dict) and c.get("id") is not None:
+            had = cats.setdefault(c["id"], dict({k: v for k, v in c.items() if k != "count"}, child_ids=set()))
+            had["child_ids"] |= set(c.get("child_ids") or [])
+    leaves = {t.get("category_id") for t in preview.get("tags") or [] if isinstance(t, dict)}
+    out = {"categories": [dict(c, child_ids=sorted(c["child_ids"])) for _id, c in sorted(cats.items())]}
+    out["loose"] = sorted((set((tree or {}).get("loose") or []) | leaves) - _placed(out) - {None})
+    return out
+
+
+def _placed(tree):
+    cats = (tree or {}).get("categories") or []
+    return {c["id"] for c in cats} | {x for c in cats for x in c.get("child_ids") or []}
+
+
+def as_preview(tree, said, runtime=None):
+    """PURE. The preview of a list, made of its tag set and the headings known. None when an entry sits
+    under a leaf no preview ever had: nothing may guess what it marks."""
+    tags = [t for t in (said or {}).get("tags") or [] if isinstance(t, dict)]
+    if not tree or not tags or {t.get("category_id") for t in tags} - _placed(tree) - set(tree.get("loose") or []):
+        return None
+    return {"runtime": runtime, "categories": tree["categories"], "tags": tags}
 
 
 def site_map(xml):
@@ -211,7 +255,7 @@ class Backup:
         self.wait = wait or self.stopping.wait
         self.index = self.store.index()
         self._asked, self._saved, self._quiet = None, clock(), 0
-        self._left = None
+        self._left = self._tree = None
 
     # -- one question --
 
@@ -259,21 +303,50 @@ class Backup:
             if not n or n < len((self.store.read(kind, key) or {}).get("tags") or []):
                 return None
         self.store.write(kind, key, raw)
+        if kind == "preview":
+            self._learn(said)
         return said
 
-    def _lists(self, work, had):
-        """The lists of a film or an episode, each fetched once and again when VidAngel counts
-        another number of tags. What it no longer names is kept and not asked for."""
+    def _learn(self, preview):
+        tree = grown(self.tree(), preview)
+        if tree != self._tree:
+            self._tree = tree
+            self.store.write("tree", "categories", json.dumps(tree).encode())
+
+    def tree(self):
+        """The headings of every preview kept. Read off them all once, in a folder filled before
+        2026-12-29."""
+        if self._tree is None:
+            self._tree = self.store.read("tree", "categories")
+        if self._tree is None:
+            self._tree = {"categories": [], "loose": []}
+            for tid in self.store.kept("preview"):
+                self._tree = grown(self._tree, self.store.read("preview", tid) or {})
+            self.store.write("tree", "categories", json.dumps(self._tree).encode())
+        return self._tree
+
+    def _named(self, work):
         eid = str(work["id"])
-        named = lists_of(work.get("offerings"), self._keep("summary", eid, vidangel.url_summary(eid)))
+        return lists_of(work.get("offerings"), self._keep("summary", eid, vidangel.url_summary(eid)))
+
+    def _lists(self, work, had, named=None):
+        """The lists of a film or an episode, each fetched once and again when VidAngel counts
+        another number of tags. What it no longer names is kept and not asked for. With `named` given
+        (an episode's) the tag set alone is asked for, unless a leaf in it is new to us."""
+        kinds = ("preview", "tagset") if named is None else ("tagset",)
+        named = self._named(work) if named is None else named
         anew = bool(had) and had.get("tag_count") != work.get("tag_count")
         rows = merged(had.get("lists"), named)
+        ask = {"preview": vidangel.url_preview, "tagset": vidangel.url_tag_set}
         for row in rows[:len(named)]:
             tid = row["tag_set_id"]
-            for kind, url in (("preview", vidangel.url_preview(tid)), ("tagset", vidangel.url_tag_set(tid))):
-                if (anew or not self.store.has(kind, tid)) and self._keep(kind, tid, url):
+            for kind in kinds:
+                if (anew or not self.store.has(kind, tid)) and self._keep(kind, tid, ask[kind](tid)):
                     row.update({"from": "vidangel", "at": self.clock()})
-        return [r for r in rows if self.store.has("preview", r["tag_set_id"])]
+            if "preview" not in kinds and not self.store.has("preview", tid) \
+                    and self.store.has("tagset", tid) and not as_preview(self.tree(), self.store.read("tagset", tid)):
+                self._keep("preview", tid, vidangel.url_preview(tid))
+        return [r for r in rows if self.store.has("preview", r["tag_set_id"]) or self.store.has("tagset", r["tag_set_id"])]
 
     # -- one title --
 
@@ -288,22 +361,32 @@ class Backup:
         rows = self._lists(work, self.index["films"].get(wid) or {})
         self.index["films"][wid] = dict(_facts(work), slug=slug, lastmod=lastmod, lists=rows, at=self.clock())
 
-    def show(self, slug, lastmod, year_ok):
+    def show(self, slug, lastmod, whole=False):
+        """`whole`: every episode's summary is asked for, not the first of a season alone. So is the rest
+        of a show once one of them names a list its record does not offer."""
         raw, said = self.ask(vidangel.BASE + "content/v2/shows/?slug=" + slug)
         work = record(said)
-        if work is None or not year_ok(work.get("year")):
+        if work is None:
             self.index["empty"][slug] = lastmod
             return
         sid = str(work["id"])
         self.store.write("show", sid, raw)
         had = (self.index["shows"].get(sid) or {}).get("episodes") or {}
         episodes = dict(had)
-        for ep in [e for s in work.get("seasons") or [] for e in (s or {}).get("episodes") or [] if isinstance(e, dict)]:
-            if not ep.get("tag_count") or ep.get("id") is None:
-                continue
-            old = had.get(str(ep["id"])) or {}
-            if not old.get("lists") or old.get("tag_count") != ep["tag_count"]:
-                episodes[str(ep["id"])] = {"tag_count": ep["tag_count"], "lists": self._lists(ep, old)}
+        for season in work.get("seasons") or []:
+            sampled = False
+            for ep in (season or {}).get("episodes") or []:
+                if not isinstance(ep, dict) or not ep.get("tag_count") or ep.get("id") is None:
+                    continue
+                old = had.get(str(ep["id"])) or {}
+                if old.get("lists") and old.get("tag_count") == ep["tag_count"]:
+                    continue
+                named = offered = lists_of(ep.get("offerings"))
+                if whole or not sampled or not offered:
+                    named = self._named(ep)
+                    sampled = sampled or bool(offered)
+                    whole = whole or bool(offered) and len(named) > len(offered)
+                episodes[str(ep["id"])] = {"tag_count": ep["tag_count"], "lists": self._lists(ep, old, named)}
         self.index["shows"][sid] = dict(_facts(work), slug=slug, lastmod=lastmod, episodes=episodes, at=self.clock())
 
     # -- one round --
@@ -315,16 +398,10 @@ class Backup:
         films, shows = site_map(xml.decode("utf-8", "replace"))
         if not films:
             raise Away("the site map names no film")
-        my_films, my_shows = self.owned()
-        mine = {e["key"] for e in my_films}
-        wanted = {}
-        for e in my_shows:
-            wanted.setdefault(e["key"], []).append(e["year"])
-        todo = [("film", s) for s in due(films, self.index["films"], self.index["empty"])]
-        todo.sort(key=lambda t: head_key(t[1]) not in mine)          # stable: the site map's order
-        first = [t for t in todo if head_key(t[1]) in mine]
-        todo = first + [("show", s) for s in due(shows, self.index["shows"], self.index["empty"])
-                        if head_key(s) in wanted] + todo[len(first):]
+        mine = {kind: {e["key"] for e in had} for kind, had in zip(("film", "show"), self.owned())}
+        todo = [("film", s) for s in due(films, self.index["films"], self.index["empty"])] + \
+            [("show", s) for s in due(shows, self.index["shows"], self.index["empty"])]
+        todo.sort(key=lambda t: head_key(t[1]) not in mine[t[0]])    # stable: his films, his shows, films, shows
         self.index["round"].update(began=self.clock(), ended=None, films=len(films))
         missed = 0
         for n, (kind, slug) in enumerate(todo):
@@ -334,8 +411,7 @@ class Backup:
                 if kind == "film":
                     self.film(slug, films[slug])
                 else:
-                    years = wanted[head_key(slug)]
-                    self.show(slug, shows[slug], lambda y: any(same_year(y, w) for w in years))
+                    self.show(slug, shows[slug], head_key(slug) in mine["show"])
             except Gone:
                 self.index["empty"][slug] = (films if kind == "film" else shows)[slug]
             except NoAnswer:
@@ -400,9 +476,10 @@ class Backup:
                     pass
 
     def status(self):
-        """For the page: {films, of, left, looked, refused}. `left` is None between rounds."""
+        """For the page: {films, of, shows, left, looked, refused}. `left` is None between rounds."""
         r, films = self.index["round"], self.index["films"]
-        return {"films": sum(1 for e in list(films.values()) if e.get("lists")), "of": r.get("films"),
+        shows = [e for e in list(self.index["shows"].values()) if any(p.get("lists") for p in (e.get("episodes") or {}).values())]
+        return {"films": sum(1 for e in list(films.values()) if e.get("lists")), "of": r.get("films"), "shows": len(shows),
                 "left": self._left, "looked": r.get("looked"), "refused": (self.index.get("refused") or {}).get("at")}
 
 
@@ -412,19 +489,43 @@ def _facts(work):
 
 # ---- reading the copy ---------------------------------------------------------------------------
 
-def _timeline(store, tag_set_id):
+_READ = {}
+
+
+def _index(root):
+    """The index, for reading only: with every show in it, it is 6 MB, and a title asks for it four
+    times. Parsed again when its file is another one."""
+    try:
+        st = os.stat(os.path.join(root, "index.json"))
+    except OSError:
+        return Store(root).index()
+    now = (root, st.st_ino, st.st_size, st.st_mtime_ns)
+    if _READ.get("of") != now:
+        _READ.update(index=Store(root).index(), of=now)
+    return _READ["index"]
+
+
+def _list(store, tag_set_id, runtime=None):
+    """(preview, tag set) of a kept list, or None when there is no such list."""
+    preview, said = store.read("preview", tag_set_id), store.read("tagset", tag_set_id)
+    if not isinstance(preview, dict) or not preview.get("tags"):
+        preview = as_preview(store.read("tree", "categories"), said if isinstance(said, dict) else None, runtime)
+    return (preview, said) if preview else None
+
+
+def _timeline(store, tag_set_id, runtime=None):
     """What the chain at VidAngel answers of one list (vidangel._movie_chain), read here. None when
     there is no such list."""
-    preview = store.read("preview", tag_set_id)
-    if not isinstance(preview, dict) or not preview.get("tags"):
+    got = _list(store, tag_set_id, runtime)
+    if got is None:
         return None
-    return {"tag_set_id": tag_set_id, "summary": {}, "preview": preview,
-            "tags": vidangel.extract_tags(preview, vidangel.descriptions(store.read("tagset", tag_set_id)))}
+    return {"tag_set_id": tag_set_id, "summary": {}, "preview": got[0],
+            "tags": vidangel.extract_tags(got[0], vidangel.descriptions(got[1]))}
 
 
-def _first(store, rows):
+def _first(store, rows, runtime=None):
     for row in rows or []:
-        got = _timeline(store, row["tag_set_id"])
+        got = _timeline(store, row["tag_set_id"], runtime)
         if got:
             return dict(got, kept=row.get("at") or True)
     return None
@@ -435,15 +536,15 @@ def certain(work, title, year):
     the year known to agree. VidAngel's own search answers with a film AND its remake and the better
     one wins; a copy still being filled may hold only the wrong one, and a title and a length alone
     are enough for the score."""
-    return year is not None and vidangel.match_key(work.get("title")) == vidangel.match_key(title) \
-        and same_year(work.get("year"), year)
+    return year is not None and same_year(work.get("year"), year) \
+        and vidangel.match_key(work.get("title")) == vidangel.match_key(title)
 
 
 def film(title, year, runtime, root, sure=False):
     """The kept timeline of a film, or None. Chosen by the same rule as VidAngel's own answers, `sure`
     only among those that are `certain`."""
     store = Store(root)
-    works = [dict(e, id=int(k)) for k, e in store.index()["films"].items()
+    works = [dict(e, id=int(k)) for k, e in _index(root)["films"].items()
              if e.get("lists") and (not sure or certain(e, title, year))]
     work, score, reason = vidangel.pick_work(works, title, year, runtime)
     if work is None and not sure:
@@ -453,7 +554,7 @@ def film(title, year, runtime, root, sure=False):
         work, score, reason = vidangel.pick_work(unknown, title, None, runtime, min_score=vidangel.SHOW_MIN_SCORE)
     if work is None:
         return None
-    got = _first(store, work["lists"])
+    got = _first(store, work["lists"], work.get("runtime"))
     if got is None:
         return None
     whole = record(store.read("movie", work["id"])) or work
@@ -463,7 +564,7 @@ def film(title, year, runtime, root, sure=False):
 def episode(title, year, season, number, root, sure=False):
     """The kept timeline of an episode, or None. `sure` as for a film."""
     store = Store(root)
-    works = [dict(e, id=int(k)) for k, e in store.index()["shows"].items()
+    works = [dict(e, id=int(k)) for k, e in _index(root)["shows"].items()
              if e.get("episodes") and (not sure or certain(e, title, year))]
     work, score, reason = vidangel.pick_work(works, title, year, None)
     if work is None:
@@ -472,7 +573,7 @@ def episode(title, year, season, number, root, sure=False):
         return None
     whole = record(store.read("show", work["id"])) or {}
     ep = vidangel.find_episode(whole, season, number) or {}
-    got = _first(store, (work["episodes"].get(str(ep.get("id"))) or {}).get("lists"))
+    got = _first(store, (work["episodes"].get(str(ep.get("id"))) or {}).get("lists"), ep.get("runtime"))
     if got is None:
         return None
     return dict(got, work=whole, work_id=work["id"], match_score=score, match_reason=reason,
@@ -484,13 +585,11 @@ def episode(title, year, season, number, root, sure=False):
 def lists(root, work_id, episode_id=None):
     """Every kept list of a film, or of an episode of a show: [(tag set id, preview, tag set)], the
     ones VidAngel no longer names among them."""
-    store = Store(root)
-    index = store.index()
+    store, index = Store(root), _index(root)
     of = index["films"].get(str(work_id)) if episode_id is None else \
         ((index["shows"].get(str(work_id)) or {}).get("episodes") or {}).get(str(episode_id))
-    rows = [(r["tag_set_id"], store.read("preview", r["tag_set_id"]), store.read("tagset", r["tag_set_id"]))
-            for r in (of or {}).get("lists") or []]
-    return [r for r in rows if isinstance(r[1], dict) and r[1].get("tags")]
+    rows = [(r["tag_set_id"], _list(store, r["tag_set_id"])) for r in (of or {}).get("lists") or []]
+    return [(tid,) + got for tid, got in rows if got]
 
 
 # ---- what somebody else kept --------------------------------------------------------------------
