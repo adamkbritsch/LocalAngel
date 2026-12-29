@@ -802,7 +802,7 @@ def count_pictures(pieces):
     return n
 
 
-def hevc_frame_count(path, ffprobe=None, chunk=16 * 1024 * 1024):
+def hevc_frame_count(path, ffprobe=None, chunk=16 * 1024 * 1024, abort=None):
     """Frame count of a raw HEVC ES: its PICTURES, counted at each one's first slice
     (picture_nal_types), read a piece at a time. A parse of the bytes, not a decode.
 
@@ -815,14 +815,17 @@ def hevc_frame_count(path, ffprobe=None, chunk=16 * 1024 * 1024):
     keyframe early (timing.FFMPEG_SEEK_BACKOFF) and so stopped short of the film's true end.
     MEASURED on that stretch: 8,183 pictures in 0.47 s, against 8,184 packets in 0.82 s.
 
-    `ffprobe` is unused and kept for callers that still pass it."""
+    `ffprobe` is unused and kept for callers that still pass it. 0 when stopped (`abort`), as for
+    a file that is not there: ask the flag before believing a 0."""
     if not (path and os.path.exists(path)):
         return 0
     try:
         with open(path, "rb") as f:
-            return count_pictures(iter(lambda: f.read(chunk), b""))
+            n = count_pictures(iter(
+                lambda: b"" if abort is not None and abort.is_set() else f.read(chunk), b""))
     except OSError:
         return 0
+    return 0 if abort is not None and abort.is_set() else n
 
 
 def build_es_command(ffmpeg, src):
@@ -1032,7 +1035,7 @@ def picture_length_verdict(span_s, frames, rate, tolerance_frames=PICTURE_TOLERA
 
 
 def verify_output(out_path, source_frames, rpu_frames, ffprobe=FFPROBE, expect_dv=True,
-                  expect_mastering=None, rate=None, expect_colours=None):
+                  expect_mastering=None, rate=None, expect_colours=None, abort=None):
     """(ok, reason). The ship gate. Inherited verbatim in spirit from Visionary's contract: there is
     NO degraded success. Any mismatch fails the stage and ships nothing, because a misaligned file
     IS the broken file.
@@ -1048,7 +1051,7 @@ def verify_output(out_path, source_frames, rpu_frames, ffprobe=FFPROBE, expect_d
     vs = probe.video_stream(j)
     if not vs:
         return False, "no video stream in the output"
-    n = probe.packet_frame_count(out_path, ffprobe)
+    n = probe.packet_frame_count(out_path, ffprobe, abort=abort)
     if n != source_frames:
         return False, ("frame count changed: output %d != source %d — the mask filter must not "
                        "add or drop a frame" % (n, source_frames))

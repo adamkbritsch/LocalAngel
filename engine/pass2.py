@@ -840,8 +840,8 @@ def copy_segment(source, a, b, out_hevc, rate, abort=None):
     return True, "%d frames copied" % (b - a)
 
 
-def concat_segments(paths, out_path):
-    """Byte-concatenate the segments.
+def concat_segments(paths, out_path, abort=None):
+    """Byte-concatenate the segments. None, with nothing written, when stopped (`abort`).
 
     Valid ONLY because `--repeat-headers` puts in-band VPS/SPS/PPS and an IDR at the start of every
     segment, so each one is independently decodable and a plain append is a conforming stream."""
@@ -849,7 +849,14 @@ def concat_segments(paths, out_path):
     with open(tmp, "wb") as dst:
         for p in paths:
             with open(p, "rb") as src:
-                shutil.copyfileobj(src, dst, 1024 * 1024)
+                while not cancel.stopped(abort):
+                    piece = src.read(8 * 1024 * 1024)
+                    if not piece:
+                        break
+                    dst.write(piece)
+    if cancel.stopped(abort):
+        os.unlink(tmp)
+        return None
     os.replace(tmp, out_path)
     return out_path
 
@@ -905,7 +912,9 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         return None, {"error": "no video stream in %s" % source}
     rate = sm["media"]["rate"]
     total_frames = int(sm["media"].get("total_frames") or 0)
-    actual = probe.packet_frame_count(source)
+    actual = probe.packet_frame_count(source, abort=abort)
+    if cancel.stopped(abort):
+        return None, {"error": cancel.REASON, "cancelled": True}
     if actual != total_frames:
         return None, {"error": "source is %d frames but the map was built against %d — the file "
                                "changed under the review" % (actual, total_frames)}
@@ -986,6 +995,25 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                 return None, failed
         report["total_seconds"] = round(time.time() - t_start, 1)
         return _done_path, report
+
+    # PUT TOGETHER AND NOT YET PROVEN: a pass stopped while the finished file was being checked.
+    # It goes on with the checks, from the one it was in (finish).
+    note = None if is_cut else put_together(_done_path, render_digest(sm, described, filled_by))
+    drop_unproven(out_dir, keep=_done_path if note else None)
+    if note:
+        fills, _all_there = kept_fills(note.get("fills"))
+        report["sound_fill"] = note.get("sound")
+        _say("carrying on with the checks: the edition was put together by an earlier run "
+             "(passed: %s)" % (", ".join(sorted(note.get("passed") or {})) or "none"))
+        progress.reused("render", "put together by an earlier run")
+        return finish(
+            _done_path, source, sm, note, report, rate, total_frames, out_frames, colours,
+            build_tracks(sm, int((sm.get("extraction") or {}).get("stride") or 1)),
+            tuple(sm["media"].get("active_area") or
+                  (sm["media"]["width"], sm["media"]["height"], 0, 0)),
+            listen_for=((mute_spans(word_mutes(sm), rate),
+                         mute_spans(full_mute_moments(sm), rate), []) if note["audio"] else None),
+            fills=fills, upload_to=upload_to, abort=abort, t_start=t_start)
 
     # AUDIO PRECONDITIONS, BEFORE ANY ENCODE. These used to sit next to the audio stage, which is
     # after the RPU extract, the keyframe scan and every segment — so a film that could never be
@@ -1214,7 +1242,10 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         kf = (load_keyframes(kf_path, kf_id) if allow_copy else None) or []
         kf_kept = bool(kf)
         if allow_copy and not kf:
-            kf = probe.keyframes(source, rate, kf_id["time_base"], vs.get("start_time") or 0)
+            kf = probe.keyframes(source, rate, kf_id["time_base"], vs.get("start_time") or 0,
+                                 abort=abort)
+            if cancel.stopped(abort):
+                return None, {"error": cancel.REASON, "cancelled": True}
             save_keyframes(kf_path, kf_id, kf)
         plan = plan_render(spans, kf, cut_frames, total_frames, rate, seg_seconds, allow_copy)
         copied = copy_frames_planned(plan)
@@ -1228,8 +1259,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                # WHICH frames say what: the digest above knows the sentences, not their spans.
                "describe": describe.digest(said),
                "spoken": spoken.digest(heard)}
-    segdir, reused = ensure_segdir(os.path.join(out_dir, "segments"),
-                                   manifest_identity(sm, total_frames, rpu_frames, plan, picture))
+    manifest = manifest_identity(sm, total_frames, rpu_frames, plan, picture)
+    segdir, reused = ensure_segdir(os.path.join(out_dir, "segments"), manifest)
     # A PROBE FAILURE IS A STAGE FAILURE, not a fallback. It used to substitute a fabricated 1000-nit
     # BT.2020 mastering display, so a film graded at 4000 nits whose probe timed out shipped telling
     # every display to tone-map a grade it had never been given — a degraded success, which this
@@ -1258,15 +1289,26 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     t0, _load0 = time.time(), batch.load_average()
     seg_paths = []
     progress.step("render", total=len(plan), unit="segments")
-    for i, (kind, a, b) in enumerate(plan):
+    # The whole picture, joined and counted by a pass that was stopped after it (keep_made):
+    # its pieces are not read again.
+    bl = os.path.join(out_dir, JOINED_NAME)
+    joined = None if is_cut else made(bl, made_of(manifest))
+    if joined:
+        _say("picture: joined by an earlier run")
+    for i, (kind, a, b) in enumerate([] if joined else plan):
         if cancel.stopped(abort):
             return None, {"error": cancel.REASON, "cancelled": True}
         progress.progress("render", i, len(plan), "segments")
         seg_hevc = os.path.join(segdir, "seg%04d.hevc" % i)
         seg_paths.append(seg_hevc)
-        if os.path.exists(seg_hevc) and render.hevc_frame_count(seg_hevc) == b - a:
-            _say("  seg %d/%d %-6s [%d,%d) already done" % (i + 1, len(plan), kind, a, b))
-            continue
+        if os.path.exists(seg_hevc):
+            n = render.hevc_frame_count(seg_hevc, abort=abort)
+            if cancel.stopped(abort):
+                # A count that was stopped is no count: this piece is as finished as it was.
+                return None, {"error": cancel.REASON, "cancelled": True}
+            if n == b - a:
+                _say("  seg %d/%d %-6s [%d,%d) already done" % (i + 1, len(plan), kind, a, b))
+                continue
         st = time.time()
         if kind == "copy":
             ok, why = copy_segment(source, a, b, seg_hevc, rate, abort=abort)
@@ -1305,13 +1347,20 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # with the film.
     progress.progress("render", len(plan), len(plan), "segments")
     progress.note(JOINING)
-    bl = concat_segments(seg_paths, os.path.join(out_dir, "masked.hevc"))
-    n = render.hevc_frame_count(bl)
-    if n != out_frames:
-        # out_frames == total_frames when nothing is decided to cut, so this gate is
-        # unconditional — a cut render is expected to be SHORTER than its source.
-        return None, {"error": "concatenated stream is %d frames, expected %d"
-                               % (n, out_frames)}
+    if not joined:
+        forget_made(bl)
+        if concat_segments(seg_paths, bl, abort=abort) is None:
+            return None, {"error": cancel.REASON, "cancelled": True}
+        n = render.hevc_frame_count(bl, abort=abort)
+        if cancel.stopped(abort):
+            return None, {"error": cancel.REASON, "cancelled": True}
+        if n != out_frames:
+            # out_frames == total_frames when nothing is decided to cut, so this gate is
+            # unconditional — a cut render is expected to be SHORTER than its source.
+            return None, {"error": "concatenated stream is %d frames, expected %d"
+                                   % (n, out_frames)}
+        if not is_cut:
+            keep_made(bl, made_of(manifest))
 
     # --- audio -------------------------------------------------------------------------------
     t0, _load0 = time.time(), batch.load_average()
@@ -1377,11 +1426,27 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
             # 2026-12-27: "you can use audio outside of that block to fill it in with ai, but
             # don't use any audio that happens at the same time as the swear word"). Off, or
             # whenever a fill cannot be made, this is the plain command it always was.
-            failed, fills, fill_info = sound_track(source, aidx, astream, spans, full, rate,
-                                                   out_dir, audio_path, fill=filled_by,
-                                                   abort=abort, scenes=remade_scenes(sm, rate))
-            if failed:
-                return None, failed
+            # Made by a pass that was stopped after it (keep_made): about five seconds a word.
+            sound_id = made_of([plain_sound(source, aidx, astream, spans, full, rate, audio_path),
+                                filled_by, remade_scenes(sm, rate)])
+            kept = made(audio_path, sound_id)
+            fills, all_there = kept_fills((kept or {}).get("fills"))
+            if kept and all_there:
+                fill_info = kept.get("info") or {}
+                _say("audio: made by an earlier run")
+            else:
+                forget_made(audio_path)
+                failed, fills, fill_info = sound_track(source, aidx, astream, spans, full, rate,
+                                                       out_dir, audio_path, fill=filled_by,
+                                                       abort=abort,
+                                                       scenes=remade_scenes(sm, rate))
+                if failed:
+                    return None, failed
+                if "fallback" not in fill_info:
+                    # Plain silence only because the fill could not be made THIS time is not
+                    # kept: the next run may have the card, or the model, that this one lacked.
+                    keep_made(audio_path, sound_id, info=fill_info,
+                              fills=(fills or {}).get("path"))
             report["sound_fill"] = fill_info
             _say("audio: " + fill_line(fill_info))
             r = None
@@ -1425,6 +1490,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     out_path = os.path.join(out_dir, out_name)
     if os.path.exists(out_path + VERIFIED_SUFFIX):
         os.unlink(out_path + VERIFIED_SUFFIX)
+    forget_made(out_path)
     # THE RATE IS GIVEN (fps=rate), never left to the stream: mkvmerge otherwise stamps each
     # stretch of a spliced stream from that stretch's own timing headers, and the source's
     # packets and x265's need not agree (render.picture_length_verdict; it was None until
@@ -1435,6 +1501,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
                                                    if aidx is not None else None))
     r = procs.run_capture(cmd, abort=abort)
     if r.aborted:
+        if os.path.exists(out_path):
+            os.unlink(out_path)                     # half a file, and as big as the film
         return None, {"error": cancel.REASON, "cancelled": True}
     if r.returncode not in (0, 1) or not os.path.exists(out_path):
         return None, {"error": "mux failed: %s" % (r.stdout or r.stderr or "").strip()[:300]}
@@ -1443,24 +1511,61 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         # text is recorded either way rather than swallowed.
         report["mux_warnings"] = (r.stdout or "").strip()[-500:]
 
+    note = {"identity": render_digest(sm, described, filled_by), "has_dv": has_dv,
+            "mastering": master_display is not None, "fills": (fills or {}).get("path"),
+            "audio": len(_astreams) if (is_cut and audio_path) else (1 if audio_path else 0),
+            "sound": report.get("sound_fill")}
+    if not is_cut:
+        # FROM HERE A STOP COSTS ONE CHECK, not the join, the sound and the mux (keep_made).
+        keep_made(out_path, **note)
+    return finish(out_path, source, sm, note, report, rate, total_frames, out_frames, colours,
+                  track_list, active, listen_for=listen_for, fills=fills, is_cut=is_cut,
+                  upload_to=upload_to, abort=abort, t_start=t_start)
+
+
+def finish(out_path, source, sm, note, report, rate, total_frames, out_frames, colours, track_list,
+           active, listen_for=None, fills=None, is_cut=False, upload_to=None, abort=None,
+           t_start=0.0):
+    """(out_path, report), or (None, the failure): from the edition put together to the edition
+    on the NAS. Every check, then the intermediates go, the sidecars are written and it is sent.
+
+    A STOP IS NOT A REFUSAL (2026-12-28). Deactivate in the last check used to delete the file
+    the check was reading, and Activate joined the picture, made the sound and put the file
+    together again. The file stays, `note` (keep_made) says which checks have passed on exactly
+    these bytes, and the next run begins at the one that was stopped. A check that says NO
+    leaves neither the file nor what it was put together from: only the encoded pieces."""
+    out_dir = os.path.dirname(out_path)
+    bl, segdir = os.path.join(out_dir, JOINED_NAME), os.path.join(out_dir, "segments")
+    passed = dict(note.get("passed") or {})
+
+    def passes(check, verdict):
+        passed[check] = verdict
+        if not is_cut:
+            keep_made(out_path, **dict(note, passed=passed))
+
+    def refuse(why, said=None):
+        if cancel.stopped(abort) or (said or {}).get("cancelled"):
+            return None, {"error": cancel.REASON, "cancelled": True}
+        os.unlink(out_path)
+        forget_made(out_path, bl, os.path.join(out_dir, SOUND_NAME))
+        return None, {"error": "output rejected: %s (shipped nothing)" % why}
+
     # The gates compare the SHIPPED file: in cut mode that is the KEPT frames, so the expectation
     # is out_frames on both sides, not the source length (out_frames == total_frames when not
     # cut — kept_ranges([], total) is the whole film). rpu_frames from the source no longer
     # describes the output; the concat gate above already proved the segment arithmetic.
-    ok, why = render.verify_output(out_path, out_frames, out_frames, expect_dv=has_dv,
-                                   expect_mastering=master_display is not None, rate=rate,
-                                   expect_colours=colours)
-    if not ok:
-        os.unlink(out_path)
-        return None, {"error": "output rejected: %s (shipped nothing)" % why}
-    # Cut mode ships EVERY track in a container; copy mode ships the single filtered E-AC3.
-    aok, awhy = render.verify_audio(
-        out_path, timing.frames_to_seconds(out_frames, rate) or 0.0,
-        len(_astreams) if (is_cut and audio_path) else (1 if audio_path else 0))
-    if not aok:
-        os.unlink(out_path)
-        return None, {"error": "output rejected: %s (shipped nothing)" % awhy}
-    why = why + "; " + awhy
+    if "counts" not in passed:
+        ok, why = render.verify_output(out_path, out_frames, out_frames, expect_dv=note["has_dv"],
+                                       expect_mastering=note["mastering"], rate=rate,
+                                       expect_colours=colours, abort=abort)
+        if not ok:
+            return refuse(why)
+        # Cut mode ships EVERY track in a container; copy mode ships the single filtered E-AC3.
+        aok, awhy = render.verify_audio(
+            out_path, timing.frames_to_seconds(out_frames, rate) or 0.0, note["audio"])
+        if not aok:
+            return refuse(awhy)
+        passes("counts", why + "; " + awhy)
 
     # THE MASK GATE. Every gate above this one counts things: frames, RPUs, audio seconds. All three
     # pass perfectly on a file where the black rectangles landed in the wrong place, or where the
@@ -1473,15 +1578,14 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # whole frame cannot pass by covering everything, and it fails on an unreadable probe rather
     # than skipping it. Like every other gate here it ships nothing on failure.
     progress.step("qc")
-    mok, mreport = maskqc.check(out_path, sm, tracks=track_list, source=source,
-                                on_progress=checking("checking the black screens"))
-    report["mask_qc"] = mreport
-    if not mok:
-        os.unlink(out_path)
-        return None, {"error": "output rejected: %s (shipped nothing)"
-                               % (mreport.get("error") or mreport.get("verdict")
-                                  or "mask QC failed")}
-    why = why + "; " + (mreport.get("verdict") or "mask QC passed")
+    if "mask" not in passed:
+        mok, mreport = maskqc.check(out_path, sm, tracks=track_list, source=source, abort=abort,
+                                    on_progress=checking("checking the black screens"))
+        report["mask_qc"] = mreport
+        if not mok:
+            return refuse(mreport.get("error") or mreport.get("verdict") or "mask QC failed",
+                          mreport)
+        passes("mask", mreport.get("verdict") or "mask QC passed")
 
     # THE EDGE GATE. The mask gate asks whether the frame beside a black screen is NOT black,
     # and a frame of the hidden scene is not black: twice (2026-12-27, a copy that began a
@@ -1492,43 +1596,37 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # frame next to each to black: the mask gate above reads the ends of eight black screens
     # at most. A source that cannot be read refuses nothing and is said in the report. Not
     # in cut mode: there the edition's frame numbers are not the source's.
-    if not is_cut:
+    if not is_cut and "edges" not in passed:
         beside = checking("checking the frame either side of each black screen")
         eok, ereport = edgeqc.check(out_path, source, mask_spans(track_list), rate, total_frames,
                                     abort=abort, on_progress=beside)
         report["edge_qc"] = ereport
         if not eok:
-            os.unlink(out_path)
-            if ereport.get("cancelled"):
-                return None, {"error": cancel.REASON, "cancelled": True}
-            return None, {"error": "output rejected: %s (shipped nothing)"
-                                   % (ereport.get("error") or "edge QC failed")}
+            return refuse(ereport.get("error") or "edge QC failed", ereport)
         _say(ereport["verdict"])
-        why = why + "; " + ereport["verdict"]
+        passes("edges", ereport["verdict"])
 
     # THE MUTE GATE. The same question for the sound, and it had never been asked: the audio
     # gates above count one track of the right length, and both numbers are unchanged on an
     # edition whose mutes never happened. This one LISTENS to every muted span, on the speakers
     # it was muted on, and ships nothing if a word or a muted stretch can be heard (muteqc;
     # added 2026-12-27 after a synthetic track showed ffmpeg refusing a film-sized mute list).
-    if listen_for is not None:
+    if listen_for is not None and "mutes" not in passed:
         # A filled word is held to its fill, the stricter question (muteqc.check, `fills`):
         # the film's own sound from that time under the same limit a silent mute is held to.
         qok, qreport = muteqc.check(out_path, listen_for[0], listen_for[1], listen_for[2],
                                     abort=abort, on_stage=listening, fills=fills)
         report["mute_qc"] = qreport
         if not qok:
-            os.unlink(out_path)
-            if qreport.get("cancelled"):
-                return None, {"error": cancel.REASON, "cancelled": True}
-            return None, {"error": "output rejected: %s (shipped nothing)"
-                                   % (qreport.get("error") or "mute QC failed")}
+            return refuse(qreport.get("error") or "mute QC failed", qreport)
         _say(qreport["verdict"])
-        why = why + "; " + qreport["verdict"]
+        passes("mutes", qreport["verdict"])
 
+    why = "; ".join(passed[k] for k in ("counts", "mask", "edges", "mutes") if k in passed)
     report["output"] = out_path
     report["verify"] = why
-    mark_verified(out_path, fp, render_digest(sm, described, filled_by), why)
+    mark_verified(out_path, sm["fingerprint"], note["identity"], why)
+    forget_made(out_path, bl, os.path.join(out_dir, SOUND_NAME))
     _say("verified: %s" % why)
     # The step keeps what it found. It used to be closed only by the upload beginning, which
     # keeps no line: a finished film's page read "Quality check 6m 39s" and nothing else,
@@ -1672,6 +1770,15 @@ FILLING = "filling the muted words"
 REMAKING = "making the sound of the muted words and scenes"
 
 
+def plain_sound(source, aidx, astream, spans, full, rate, audio_path):
+    """PURE. The command that makes the edition's track with its mutes as plain silence. Also
+    what a finished track is known by (run): every span of every mute is in it."""
+    return render.build_audio_command(
+        versions.FFMPEG, source, aidx, spans, audio_path, rate,
+        layout=(astream or {}).get("channel_layout"), channel_mutes=None,
+        source_channels=(astream or {}).get("channels"), full_mutes=full)
+
+
 def sound_track(source, aidx, astream, spans, full, rate, out_dir, audio_path, fill=None,
                 abort=None, scenes=None):
     """(failed, fills, info). The edition's one track at `audio_path`.
@@ -1702,10 +1809,8 @@ def sound_track(source, aidx, astream, spans, full, rate, out_dir, audio_path, f
             return {"error": cancel.REASON, "cancelled": True}, None, info
         info = {"fallback": why}
         progress.note(SOUNDING)
-    r = procs.run_capture(render.build_audio_command(
-        versions.FFMPEG, source, aidx, spans, audio_path, rate,
-        layout=(astream or {}).get("channel_layout"), channel_mutes=None,
-        source_channels=(astream or {}).get("channels"), full_mutes=full), abort=abort)
+    r = procs.run_capture(plain_sound(source, aidx, astream, spans, full, rate, audio_path),
+                          abort=abort)
     if r.aborted:
         return {"error": cancel.REASON, "cancelled": True}, None, info
     if r.returncode != 0:
@@ -1832,6 +1937,76 @@ def verified_output(out_path, fingerprint, digest):
     if rec.get("fingerprint") != fingerprint or rec.get("digest") != digest or rec.get("size") != size:
         return None
     return rec
+
+
+# WHAT A STOPPED RENDER HAS FINISHED (user-dictated 2026-10-07: "it should continue where it
+# left off when re-activated, not at the beginning of the step"). The encoded pieces were always
+# kept; the joined picture, the sound and the file put together of them were made again, and a
+# stop during the checks deleted that file (found 2026-12-28). Each has a note beside it now,
+# written once it is whole, naming what it was made from.
+MADE_SUFFIX = ".made.json"
+JOINED_NAME, SOUND_NAME = "masked.hevc", "audio.eac3"
+
+
+def made_of(what):
+    """PURE. One short name for everything a file was made from."""
+    return hashlib.sha1(json.dumps(what, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
+def keep_made(path, identity, **more):
+    """Atomic. `path` is finished, from what `identity` names; `more` is told back by made()."""
+    tmp = path + MADE_SUFFIX + ".part"
+    with open(tmp, "w") as f:
+        json.dump(dict(more, identity=identity, size=os.path.getsize(path)), f)
+    os.replace(tmp, path + MADE_SUFFIX)
+
+
+def made(path, identity):
+    """The note of `path` when it is the very file that was finished, from the same things."""
+    try:
+        with open(path + MADE_SUFFIX) as f:
+            note = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(note, dict) or note.pop("size", None) != _size(path) or _size(path) is None:
+        return None
+    return note if note.get("identity") == identity else None
+
+
+def forget_made(*paths):
+    """`paths` are about to be made again, or were refused, or are no longer needed."""
+    for p in paths:
+        try:
+            os.unlink(p + MADE_SUFFIX)
+        except OSError:
+            pass
+
+
+def kept_fills(path):
+    """(the fill record at `path`, True), (None, True) when the sound had none, or (_, False) when
+    what the mute gate holds a filled word to is not all there: that sound cannot be proven."""
+    if not path:
+        return None, True
+    rec = soundfill.load(path)
+    return rec, rec is not None and all(os.path.isfile(rec[k]) for k in ("fills", "taken", "film")
+                                        if rec.get(k))
+
+
+def put_together(out_path, identity):
+    """The note of an edition that was put together and not yet proven, or None."""
+    note = made(out_path, identity)
+    return note if note and kept_fills(note.get("fills"))[1] else None
+
+
+def drop_unproven(out_dir, keep=None):
+    """An edition put together for other choices, stopped before it was proven, is never going to
+    be: it goes, or its 40 GB would sit there through the next render."""
+    for name in os.listdir(out_dir):
+        path = os.path.join(out_dir, name[:-len(MADE_SUFFIX)])
+        if name.endswith(".mkv" + MADE_SUFFIX) and path != keep:
+            for p in (path, path + MADE_SUFFIX):
+                if os.path.exists(p):
+                    os.unlink(p)
 
 
 def _size(path):

@@ -76,6 +76,7 @@ import random
 import subprocess
 
 import bodymask
+import cancel
 import cutlist
 import edgeqc
 import masks
@@ -1101,7 +1102,7 @@ def build_frame_read_command(ffmpeg, path, seconds, depth=10):
 
 
 def read_probes(path, probes, active, width, height, ffmpeg=FFMPEG, depth=10, timeout=120,
-                on_frame=None):
+                on_frame=None, abort=None):
     """{probe_key: (y, cb, cr)} for every probe that could be read. Absent means unread.
 
     `on_frame(n, total)` is called after each frame's decode, read or not: one decode of a 4K
@@ -1124,6 +1125,8 @@ def read_probes(path, probes, active, width, height, ffmpeg=FFMPEG, depth=10, ti
         by_frame.setdefault(int(p["frame"]), []).append(p)
 
     for n, frame in enumerate(sorted(by_frame), 1):
+        if cancel.stopped(abort):
+            return out
         group = by_frame[frame]
         vals = _read_frame(ffmpeg, path, group, active, width, height, depth, timeout)
         for p, v in zip(group, vals or []):
@@ -1148,8 +1151,10 @@ def _read_frame(ffmpeg, path, group, active, width, height, depth, timeout):
 
 
 def check(path, sm, tracks=None, per_moment=DEFAULT_PER_MOMENT, limit=DEFAULT_MAX_MOMENTS,
-          ffmpeg=FFMPEG, depth=10, tolerance=TOLERANCE, source=None, on_progress=None):
-    """(ok, report) for a rendered file against the map it was rendered from.
+          ffmpeg=FFMPEG, depth=10, tolerance=TOLERANCE, source=None, on_progress=None,
+          abort=None):
+    """(ok, report) for a rendered file against the map it was rendered from. A stop (`abort`)
+    is not a pass: (False, a report with "cancelled").
 
     Reads the geometry out of the map rather than taking it as arguments, because the active area is
     the one number that must match what the render used: `pass2.decisions_digest` records an incident
@@ -1216,20 +1221,24 @@ def check(path, sm, tracks=None, per_moment=DEFAULT_PER_MOMENT, limit=DEFAULT_MA
                 p["seconds"] = timing.seek_seconds(
                     cutlist.cut_offset(int(p["frame"]), kept), rate)
     readings = read_probes(path, probes, active, width, height, ffmpeg, depth,
-                           on_frame=on_progress)
+                           on_frame=on_progress, abort=abort)
     # `source` is the film this edition was made from, same frames, same size. Not in cut mode:
     # there the seconds above are on the cut timeline and the source is not.
     if source and not removed:
         ask = wants_source(probes, readings, tolerance, depth)
         if ask:
             probes = with_source(probes, readings,
-                                 read_probes(source, ask, active, width, height, ffmpeg, depth),
+                                 read_probes(source, ask, active, width, height, ffmpeg, depth,
+                                             abort=abort),
                                  tolerance, depth)
             report["source_asked"] = len(ask)
             unsettled = wants_picture(probes)
             if unsettled:
                 probes = with_picture(probes, read_pictures(path, source, unsettled, rate, ffmpeg))
                 report["picture_asked"] = len(unsettled)
+    if cancel.stopped(abort):
+        report.update(ok=False, error=cancel.REASON, cancelled=True)
+        return False, report
     verdict = judge(probes, readings, tolerance, depth)
     report["judge"] = verdict
     report["ok"] = bool(bok and verdict["ok"])

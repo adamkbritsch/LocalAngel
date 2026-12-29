@@ -9,6 +9,7 @@ import os
 import subprocess
 from fractions import Fraction
 
+import procs
 import timing
 import versions
 
@@ -380,15 +381,16 @@ def parse_keyframes(text, rate, time_base, start_time=0):
     return sorted(out)
 
 
-def keyframes(path, rate, time_base, start_time=0, ffprobe=FFPROBE, timeout=1800):
-    """Keyframe frame numbers for `path`, or [] on any failure.
+def keyframes(path, rate, time_base, start_time=0, ffprobe=FFPROBE, timeout=1800, abort=None):
+    """Keyframe frame numbers for `path`, or [] on any failure or a stop (`abort`).
 
     [] must be read as "no copyable structure known", never as "no keyframes exist" — the caller
     falls back to re-encoding everything, which is always correct and merely slower."""
     try:
-        r = subprocess.run(build_keyframe_command(ffprobe, path),
-                           capture_output=True, text=True, timeout=timeout)
+        r = procs.run_capture(build_keyframe_command(ffprobe, path), timeout=timeout, abort=abort)
     except (subprocess.SubprocessError, OSError):
+        return []
+    if r.aborted:
         return []
     return parse_keyframes(r.stdout, rate, time_base, start_time)
 
@@ -418,12 +420,13 @@ def first_int_field(text):
     return 0
 
 
-def packet_frame_count(path, ffprobe=FFPROBE, timeout=1800):
-    """Exact video frame count. 0 when unreadable."""
+def packet_frame_count(path, ffprobe=FFPROBE, timeout=1800, abort=None):
+    """Exact video frame count. 0 when unreadable, and when stopped (`abort`): it reads the file
+    from end to end, a minute or more of a film, and Deactivate used to wait for it."""
     try:
-        r = subprocess.run(build_packet_count_command(ffprobe, path),
-                           capture_output=True, text=True, timeout=timeout)
-        return first_int_field(r.stdout)
+        r = procs.run_capture(build_packet_count_command(ffprobe, path), timeout=timeout,
+                              abort=abort)
+        return 0 if r.aborted else first_int_field(r.stdout)
     except (subprocess.SubprocessError, OSError):
         return 0
 

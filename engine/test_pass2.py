@@ -18,6 +18,14 @@ import spoken
 import timing
 
 
+def _whole_run():
+    """run()'s source with finish() (every check, the reclaiming, the sending) standing where a
+    fresh render hands over to it: the order things happen in, as one text."""
+    import inspect
+    before, after = inspect.getsource(pass2.run).rsplit("    return finish(", 1)
+    return before + inspect.getsource(pass2.finish) + after
+
+
 def _m(mid, category, label, a, b, decision="pending", **kw):
     d = {"id": mid, "category": category, "label": label, "start_frame": a, "end_frame": b,
          "shot_id": 0, "severity": 3, "confidence": 0.8, "bucket": "review",
@@ -792,7 +800,7 @@ class SummarySwitchTests(unittest.TestCase):
                           "listening to 406 muted words",
                           "listening to 15 muted scenes",
                           "listening to 1 muted word"])
-        src = inspect.getsource(pass2.run)
+        src = _whole_run()
         gates = src[src.index('progress.step("qc")'):src.index("mark_verified(out_path")]
         self.assertIn('on_progress=checking("checking the black screens")', gates)
         self.assertIn('beside = checking("checking the frame either side of each black '
@@ -805,7 +813,7 @@ class SummarySwitchTests(unittest.TestCase):
         nothing else, where an edition REUSED from an earlier run shows the whole verdict. The
         step was only ever closed by the upload beginning, which keeps no line."""
         import inspect
-        src = inspect.getsource(pass2.run)
+        src = _whole_run()
         after = src[src.index("mark_verified(out_path"):]
         self.assertIn('progress.done("qc", why)', after[:600])
 
@@ -816,7 +824,7 @@ class SummarySwitchTests(unittest.TestCase):
         says how far it is" (CLAUDE.md): the count is completed and each stage after it is
         named."""
         import inspect
-        src = inspect.getsource(pass2.run)
+        src = _whole_run()
         tail = src[src.index('report["stages"]["encode"]'):src.index('progress.step("qc")')]
         self.assertIn('progress.progress("render", len(plan), len(plan), "segments")', tail)
         join = tail.index("concat_segments(")
@@ -847,7 +855,9 @@ class SummarySwitchTests(unittest.TestCase):
         src = inspect.getsource(pass2.run)
         self.assertIn("summaries_for(sm, track_list, rate, proxy, out_dir, summaries, abort,", src)
         self.assertIn("described = describing(summaries)", src)
-        self.assertEqual(src.count("render_digest(sm, described, filled_by)"), 3)
+        # Asked of the gated edition, of one put together and not yet proven, for the mux's seed
+        # and for the note the edition carries from there on.
+        self.assertEqual(src.count("render_digest(sm, described, filled_by)"), 4)
         self.assertIs(inspect.signature(pass2.run).parameters["summaries"].default, True)
 
     def test_the_render_hands_the_fill_switch_to_the_sound_and_to_the_editions_identity(self):
@@ -1190,7 +1200,7 @@ class CleanupOrderTests(unittest.TestCase):
         source's size afterwards. Deleting them before the gate would mean a failed verify had
         nothing to resume from; keeping them after would fill the disk on film three of five."""
         import inspect
-        src = inspect.getsource(pass2.run)
+        src = _whole_run()
         gate = src.index("render.verify_output")
         wipe = src.index("shutil.rmtree(segdir")
         self.assertLess(gate, wipe, "cleanup must come after the ship gate")
@@ -1388,7 +1398,7 @@ class AudioGateTests(unittest.TestCase):
         """Left at fps=None, mkvmerge stamped a spliced stream from its stretches' own headers
         and no gate measured the result (found 2026-12-27)."""
         import inspect
-        src = inspect.getsource(pass2.run)
+        src = _whole_run()
         self.assertNotIn("fps=None", src)
         self.assertIn("fps=rate", src[src.index("build_mux_command"):][:200])
         self.assertIn("rate=rate", src[src.index("render.verify_output"):][:250])
@@ -1426,28 +1436,31 @@ class AudioGateTests(unittest.TestCase):
 
     def test_the_output_audio_gate_runs_and_can_reject(self):
         import inspect
-        src = inspect.getsource(pass2.run)
+        src = _whole_run()
         self.assertIn("render.verify_audio", src)
 
     def test_every_output_gate_deletes_the_file_rather_than_leaving_a_bad_one(self):
-        """Counted rather than named because the guarantee is about ALL of them: there is no
-        uncapped fallback here, so each gate must ship nothing. A gate added without the unlink
-        would leave a rejected film on disk looking exactly like an accepted one."""
+        """There is no uncapped fallback here, so each gate must ship nothing. A gate added
+        without the unlink would leave a rejected film on disk looking exactly like an accepted
+        one: so there is ONE way to refuse (finish's `refuse`), and every gate takes it.
+        test_carryon.py refuses at each of them for real."""
         import inspect
-        src = inspect.getsource(pass2.run)
-        # Scoped to "output rejected", not to every "shipped nothing": the RPU frame-count check
-        # also ships nothing, but it fires BEFORE the output file exists, so there is correctly
-        # nothing for it to delete.
-        rejections = src.count('"output rejected: %s (shipped nothing)"')
-        self.assertEqual(src.count("os.unlink(out_path)"), rejections)
-        self.assertGreaterEqual(rejections, 3)
+        src = inspect.getsource(pass2.finish)
+        self.assertEqual(src.count('"output rejected: %s (shipped nothing)"'), 1)
+        self.assertEqual(src.count("os.unlink(out_path)"), 1)
+        for gate in ("render.verify_output", "render.verify_audio", "maskqc.check",
+                     "edgeqc.check", "muteqc.check"):
+            after = src[src.index(gate + "("):]
+            self.assertLess(after.index("return refuse("), after.index("passes("), gate)
+        # And nothing is told it passed anywhere else.
+        self.assertNotIn("output rejected", inspect.getsource(pass2.run))
 
     def test_the_mask_gate_is_the_only_one_that_looks_at_pixels(self):
         """Frames, RPUs and audio seconds all pass perfectly on a file where the black rectangles
         landed in the wrong place, or where the filter chain was dropped and the render is just the
         source re-encoded — the counts do not change when the picture does."""
         import inspect
-        src = inspect.getsource(pass2.run)
+        src = _whole_run()
         self.assertIn("maskqc.check", src)
         self.assertLess(src.index("maskqc.check"), src.index("reclaim the intermediates"))
 
@@ -1458,15 +1471,14 @@ class AudioGateTests(unittest.TestCase):
         (edgeqc). After the mask gate (which proves where the black is), before anything is
         called verified or reclaimed, and it ships nothing on a refusal like the others."""
         import inspect
-        src = inspect.getsource(pass2.run)
+        src = _whole_run()
         self.assertIn("edgeqc.check(out_path, source, mask_spans(track_list), rate, total_frames",
                       src)
         self.assertLess(src.index("maskqc.check"), src.index("edgeqc.check"))
         self.assertLess(src.index("edgeqc.check"), src.index("mark_verified(out_path"))
         self.assertLess(src.index("edgeqc.check"), src.index("reclaim the intermediates"))
         gate = src[src.index("edgeqc.check"):src.index("THE MUTE GATE")]
-        self.assertIn("os.unlink(out_path)", gate)
-        self.assertIn("shipped nothing", gate)
+        self.assertIn("return refuse(", gate)
         self.assertIn('report["edge_qc"]', gate)
 
 
@@ -1679,7 +1691,7 @@ class FullMuteTests(unittest.TestCase):
         self.assertNotIn("paired_mute_spans", src)
         # sound_track hands them to the encode, and to the fill, which keeps clear of them
         made = inspect.getsource(pass2.sound_track)
-        self.assertIn("full_mutes=full", made)
+        self.assertIn("full_mutes=full", inspect.getsource(pass2.plain_sound))
         self.assertIn("soundfill.track(\n            source, aidx, astream, spans, full,", made)
 
     def test_a_full_mute_takes_every_speaker_after_the_word_mutes_took_one(self):
@@ -1727,7 +1739,7 @@ class EverySpeakerMuteTests(unittest.TestCase):
         # is named there either
         made = inspect.getsource(pass2.sound_track)
         self.assertNotIn("dialogue_channels(", made)
-        self.assertIn("channel_mutes=None", made)
+        self.assertIn("channel_mutes=None", inspect.getsource(pass2.plain_sound))
 
     def test_a_word_span_silences_the_whole_mix(self):
         """With no speaker named, the audio command gates the track itself: one volume gate

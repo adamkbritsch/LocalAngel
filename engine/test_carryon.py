@@ -1,0 +1,351 @@
+"""A render that is stopped late carries on from there (pass2.keep_made, made, prove).
+
+User-dictated 2026-10-07: "it should continue where it left off when re-activated, not at the
+beginning of the step". The segments always were kept. Everything after them was not (found by
+reading, 2026-12-28): Deactivate during the checks deleted the finished edition, and one during
+the sound, the mux or a check had the picture joined, the sound made (about five seconds a
+muted word with the fill, and Pulp Fiction has 421 mutes) and the file put together again."""
+
+import os
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+import edgeqc
+import maskqc
+import muteqc
+import pass2
+import probe
+import render
+import segmap
+import settings
+import soundfill
+import versions
+
+W, H, RATE = 320, 180, "24000/1001"
+X265 = ("keyint=24:min-keyint=24:open-gop=0:log-level=error:colorprim=bt2020:transfer=smpte2084:"
+        "colormatrix=bt2020nc")
+STAGES = ("encode_segment", "copy_segment", "concat_segments", "sound_track")
+
+
+def have(*tools):
+    return all(shutil.which(t) or os.path.exists(t) for t in tools)
+
+
+@unittest.skipUnless(have(versions.FFMPEG, versions.FFPROBE, versions.X265, versions.MKVMERGE),
+                     "needs the real tools")
+class StoppedLateTests(unittest.TestCase):
+    """A film a few seconds long through pass2.run, stopped, and run again."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.made = tempfile.mkdtemp()
+        cls.addClassCleanup(shutil.rmtree, cls.made, True)
+        cls.film = os.path.join(cls.made, "Hdr (2020) [2160p HEVC 10bit AC3 2.0].mkv")
+        subprocess.run([versions.FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
+                        "testsrc2=s=%dx%d:r=%s:d=14" % (W, H, RATE), "-f", "lavfi", "-i",
+                        "sine=f=440:r=48000:d=14", "-shortest", "-c:v", "libx265", "-preset",
+                        "ultrafast", "-pix_fmt", "yuv420p10le", "-x265-params", X265, "-c:a", "ac3",
+                        "-metadata:s:a:0", "language=eng", cls.film], check=True)
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.addCleanup(setattr, settings, "STATE_DIR", settings.STATE_DIR)
+        settings.STATE_DIR = os.path.join(self.d, "state")
+        n = probe.packet_frame_count(self.film)
+        sm = segmap.new_map(probe.fingerprint(self.film), os.path.basename(self.film),
+                            n * 1001 / 24000.0, RATE, W, H)
+        sm["media"].update(total_frames=n, active_area=[W, H, 0, 0], time_base="1/1000")
+        sm.update(tier="PG", state="approved", cuts=[])
+        base = {"bucket": "review", "coarse_boxes": [], "confidence": .93, "note": "",
+                "shot_id": None, "sources": ["vidangel"], "tracks": None}
+        sm["moments"] = [
+            dict(base, id="m0000", category="violence", label="Graphic Violence", severity=1,
+                 decision="blackout+mute", start_frame=100, end_frame=150, peak_frame=100,
+                 vidangel={"heading": "Graphic Violence", "tags": [1]}),
+            dict(base, id="m0001", category="language", label="profanity", severity=4,
+                 decision="mute", start_frame=200, end_frame=212, peak_frame=200, text="damn")]
+        self.map = os.path.join(self.d, "map.json")
+        segmap.save(sm, self.map, "2026-12-28T00:00:00Z")
+        self.out = os.path.join(self.d, "out")
+
+    def go(self, abort=None, **patched):
+        """One render: (out, report, how often each stage ran). `patched` replaces a stage, or a
+        gate as `maskqc`, `edgeqc`, `muteqc`."""
+        gates = {"maskqc": maskqc, "edgeqc": edgeqc, "muteqc": muteqc}
+        seen, watching = {}, []
+        for name in STAGES:
+            seen[name] = mock.patch.object(pass2, name,
+                                           side_effect=patched.get(name) or getattr(pass2, name))
+        for name, mod in gates.items():
+            seen[name] = mock.patch.object(mod, "check", side_effect=patched.get(name) or mod.check)
+        seen["mux"] = mock.patch.object(render, "build_mux_command",
+                                        side_effect=patched.get("mux") or render.build_mux_command)
+        calls = {}
+        for name, p in seen.items():
+            calls[name] = p.start()
+            watching.append(p)
+        try:
+            out, report = pass2.run(self.map, self.film, out_dir=self.out, summaries=False,
+                                    sound_fill=False, abort=abort)
+        finally:
+            for p in watching:
+                p.stop()
+        return out, report, dict((k, v.call_count) for k, v in calls.items())
+
+    def stopped(self, **patched):
+        out, report, ran = self.go(abort=self.abort, **patched)
+        self.assertIsNone(out)
+        self.assertTrue(report.get("cancelled"), report)
+        return ran
+
+    def stop_in(self, stage):
+        """`stage`, with the pipeline switched off in the middle of it. The film is so short that
+        a real check or a real mux can be over before it has looked at the flag, so those are
+        stood in for: a check that says it was stopped, a mux that never ends."""
+        self.abort = threading.Event()
+
+        def stopped(*a, **kw):
+            self.abort.set()
+            if stage in ("maskqc", "edgeqc", "muteqc"):
+                return False, {"error": "cancelled", "cancelled": True}
+            if stage == "sound_track":
+                return {"error": "cancelled", "cancelled": True}, None, {}
+            if stage == "mux":
+                return ["/bin/sleep", "20"]
+            return self.real_concat(*a, **kw)
+        self.real_concat = pass2.concat_segments
+        return {stage: stopped}
+
+    def finished(self, ran, *again):
+        """The second run made an edition, and only `again` was done again."""
+        self.assertEqual(sorted(k for k, n in ran.items() if n), sorted(again))
+
+    def test_a_stop_in_the_last_check_leaves_only_that_check(self):
+        self.stopped(**self.stop_in("muteqc"))
+        out, report, ran = self.go()
+        self.assertIsNotNone(out, report.get("error"))
+        self.finished(ran, "muteqc")
+        # And it says as much as an edition that was never stopped.
+        shutil.rmtree(self.out)
+        _out, whole, _ran = self.go()
+        self.assertEqual(report["verify"], whole["verify"])
+
+    def test_a_stop_in_the_first_check_leaves_the_checks(self):
+        ran = self.stopped(**self.stop_in("maskqc"))
+        self.assertEqual(ran["edgeqc"] + ran["muteqc"], 0)
+        out, report, ran = self.go()
+        self.assertIsNotNone(out, report.get("error"))
+        self.finished(ran, "maskqc", "edgeqc", "muteqc")
+
+    def test_a_stop_as_the_file_is_put_together_keeps_the_picture_and_the_sound(self):
+        self.stopped(**self.stop_in("mux"))
+        out, report, ran = self.go()
+        self.assertIsNotNone(out, report.get("error"))
+        self.finished(ran, "mux", "maskqc", "edgeqc", "muteqc")
+
+    def test_a_stop_while_the_sound_is_made_keeps_the_picture(self):
+        self.stopped(**self.stop_in("sound_track"))
+        out, report, ran = self.go()
+        self.assertIsNotNone(out, report.get("error"))
+        self.finished(ran, "sound_track", "mux", "maskqc", "edgeqc", "muteqc")
+
+    def test_a_stop_while_the_picture_is_joined_keeps_its_pieces(self):
+        self.stopped(**self.stop_in("concat_segments"))
+        self.assertFalse(os.path.exists(os.path.join(self.out, "masked.hevc")))
+        out, report, ran = self.go()
+        self.assertIsNotNone(out, report.get("error"))
+        self.finished(ran, "concat_segments", "sound_track", "mux", "maskqc", "edgeqc", "muteqc")
+
+    def test_a_stop_while_finished_pieces_are_counted_throws_none_away(self):
+        self.stopped(**self.stop_in("concat_segments"))
+        segs = os.path.join(self.out, "segments")
+        before = dict((n, os.stat(os.path.join(segs, n)).st_mtime_ns) for n in os.listdir(segs))
+        self.abort = threading.Event()
+
+        def count(*_a, **_k):
+            self.abort.set()
+            return 0
+        with mock.patch.object(render, "hevc_frame_count", side_effect=count):
+            ran = self.stopped()
+        self.assertEqual(ran["encode_segment"] + ran["copy_segment"], 0)
+        self.assertEqual(before, dict((n, os.stat(os.path.join(segs, n)).st_mtime_ns)
+                                      for n in os.listdir(segs)))
+
+    def test_a_refusal_keeps_nothing_it_was_made_of_but_the_pieces(self):
+        """A check that says no is not a stop: the edition is gone, and Retry (after a fix,
+        usually) joins, makes the sound and puts the file together again, every check from the
+        first. Only the encoded pieces stay, as they always did."""
+        def no(*_a, **_k):
+            return False, {"error": "a word can be heard"}
+        for gate in ("maskqc", "edgeqc", "muteqc"):
+            with self.subTest(gate=gate):
+                out, report, _ran = self.go(**{gate: no})
+                self.assertIsNone(out)
+                self.assertFalse(report.get("cancelled"))
+                self.assertIn("a word can be heard (shipped nothing)", report["error"])
+                left = os.listdir(self.out)
+                self.assertEqual([n for n in left if n.endswith(".mkv") or
+                                  n.endswith(pass2.MADE_SUFFIX)], [], left)
+        out, report, ran = self.go()
+        self.assertIsNotNone(out, report.get("error"))
+        self.finished(ran, "concat_segments", "sound_track", "mux", "maskqc", "edgeqc", "muteqc")
+
+    def test_an_edition_from_other_choices_is_not_the_one_carried_on(self):
+        self.stopped(**self.stop_in("muteqc"))
+        sm, _why = segmap.load(self.map)
+        sm["moments"][1]["end_frame"] = 220
+        segmap.save(sm, self.map, "2026-12-28T00:00:01Z")
+        out, report, ran = self.go()
+        self.assertIsNotNone(out, report.get("error"))
+        self.assertEqual((ran["sound_track"], ran["mux"], ran["maskqc"]), (1, 1, 1))
+
+    def test_a_finished_edition_leaves_no_note_behind(self):
+        out, report, _ran = self.go()
+        self.assertIsNotNone(out, report.get("error"))
+        self.assertEqual([n for n in os.listdir(self.out) if n.endswith(pass2.MADE_SUFFIX)], [])
+
+    def test_a_stop_as_the_file_is_put_together_leaves_no_half_a_file(self):
+        self.stopped(**self.stop_in("mux"))
+        self.assertEqual([n for n in os.listdir(self.out) if ".mkv" in n], [])
+
+    def test_an_unproven_edition_for_another_level_goes(self):
+        """Stopped in its checks at one level, started again at another: nothing would ever have
+        proven or removed the first, and it is as big as the film."""
+        self.stopped(**self.stop_in("muteqc"))
+        sm, _why = segmap.load(self.map)
+        sm["tier"] = "G"
+        segmap.save(sm, self.map, "2026-12-28T00:00:01Z")
+        out, report, _ran = self.go()
+        self.assertIsNotNone(out, report.get("error"))
+        self.assertEqual([n for n in os.listdir(self.out) if n.endswith(".mkv")],
+                         [os.path.basename(out)])
+
+
+class MadeNoteTests(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.path = os.path.join(self.d, "masked.hevc")
+        with open(self.path, "wb") as f:
+            f.write(b"x" * 100)
+
+    def test_only_the_same_file_of_the_same_making_is_kept(self):
+        self.assertIsNone(pass2.made(self.path, "a"))
+        pass2.keep_made(self.path, "a", frames=7)
+        self.assertEqual(pass2.made(self.path, "a")["frames"], 7)
+        self.assertIsNone(pass2.made(self.path, "b"))
+        with open(self.path, "ab") as f:
+            f.write(b"y")
+        self.assertIsNone(pass2.made(self.path, "a"), "it was written to since")
+
+    def test_a_note_without_its_file_is_nothing(self):
+        pass2.keep_made(self.path, "a")
+        os.unlink(self.path)
+        self.assertIsNone(pass2.made(self.path, "a"))
+
+    def test_a_forgotten_note_is_gone_and_forgetting_twice_is_harmless(self):
+        pass2.keep_made(self.path, "a")
+        pass2.forget_made(self.path)
+        pass2.forget_made(self.path)
+        self.assertIsNone(pass2.made(self.path, "a"))
+        self.assertEqual(os.listdir(self.d), ["masked.hevc"])
+
+    def test_filled_sound_is_kept_only_with_what_the_mute_gate_needs(self):
+        """The gate holds a filled word to its fill and to the film's own sound from that time.
+        Without those files the sound cannot be proven, so it is made again."""
+        self.assertEqual(pass2.kept_fills(None), (None, True))
+        rec = {"rev": soundfill.FILL_REV, "gaps": []}
+        for k in ("fills", "taken"):
+            rec[k] = os.path.join(self.d, k)
+            open(rec[k], "w").close()
+        path = os.path.join(self.d, "fill.json")
+        import json
+        with open(path, "w") as f:
+            json.dump(rec, f)
+        self.assertEqual(pass2.kept_fills(path), (rec, True))
+        os.unlink(rec["taken"])
+        self.assertFalse(pass2.kept_fills(path)[1])
+        self.assertFalse(pass2.kept_fills(os.path.join(self.d, "gone.json"))[1])
+
+
+class HeardWhileReadingTests(unittest.TestCase):
+    """Reading a 46 GB film from end to end takes minutes, and Deactivate waited for it."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.slow = os.path.join(self.d, "ffprobe")
+        with open(self.slow, "w") as f:
+            f.write("#!/bin/sh\nexec sleep 20\n")
+        os.chmod(self.slow, 0o755)
+        self.abort = threading.Event()
+
+    def soon(self, what):
+        t = threading.Timer(0.2, self.abort.set)
+        t.start()
+        self.addCleanup(t.cancel)
+        t0 = time.monotonic()
+        got = what()
+        self.assertLess(time.monotonic() - t0, 10)
+        return got
+
+    def test_a_check_that_could_not_read_because_of_a_stop_is_no_refusal(self):
+        """verify_output reads the whole edition, and a read that was stopped counts no frames."""
+        self.abort.set()
+        out = os.path.join(self.d, "a.mkv")
+        open(out, "w").close()
+        note = {"identity": "a", "has_dv": False, "mastering": False, "audio": 1}
+        with mock.patch.object(render, "verify_output", return_value=(False, "0 frames")):
+            got, report = pass2.finish(out, "/film.mkv", {"fingerprint": "f"}, note, {}, RATE, 9,
+                                       9, {}, [], (W, H, 0, 0), abort=self.abort)
+        self.assertIsNone(got)
+        self.assertTrue(report["cancelled"])
+        self.assertTrue(os.path.exists(out), "the edition is still there to be checked")
+
+    def test_the_films_frames(self):
+        self.assertEqual(self.soon(lambda: probe.packet_frame_count(
+            "/film.mkv", ffprobe=self.slow, abort=self.abort)), 0)
+
+    def test_the_films_keyframes(self):
+        self.assertEqual(self.soon(lambda: probe.keyframes(
+            "/film.mkv", RATE, "1/1000", ffprobe=self.slow, abort=self.abort)), [])
+
+    def test_a_streams_pictures(self):
+        path = os.path.join(self.d, "a.hevc")
+        with open(path, "wb") as f:
+            f.write(b"\0\0\1\x02\x01\x80" * 50)
+        self.assertGreater(render.hevc_frame_count(path), 0)
+        self.abort.set()
+        self.assertEqual(render.hevc_frame_count(path, abort=self.abort), 0)
+
+    def test_a_join_that_is_stopped_leaves_nothing(self):
+        part = os.path.join(self.d, "seg.hevc")
+        with open(part, "wb") as f:
+            f.write(b"x" * 1000)
+        out = os.path.join(self.d, "masked.hevc")
+        self.abort.set()
+        self.assertIsNone(pass2.concat_segments([part], out, abort=self.abort))
+        self.assertEqual(sorted(os.listdir(self.d)), ["ffprobe", "seg.hevc"])
+
+    def test_the_mask_gate(self):
+        read = []
+
+        def frame(*_a, **_k):
+            read.append(1)
+            self.abort.set()
+            return None
+        probes = [{"id": "m", "frame": f, "seconds": f / 24.0, "point": (0.5, 0.5), "role": "interior"}
+                  for f in range(10, 20)]
+        with mock.patch.object(maskqc, "_read_frame", side_effect=frame):
+            maskqc.read_probes(self.slow, probes, (W, H, 0, 0), W, H, abort=self.abort)
+        self.assertEqual(len(read), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
