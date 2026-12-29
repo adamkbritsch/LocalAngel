@@ -122,6 +122,10 @@ class BedTests(unittest.TestCase):
     def test_knocks_that_go_on_are_taken_out_with_the_people(self):
         self.assertEqual(scenebed.bed_spans(self.matrix(3, 9), SR, 20 * SR), [])
         self.assertEqual(scenebed.bed_spans(self.matrix(3, 4, 6, 7), SR, 20 * SR), [(3 * SR, 9 * SR)])
+        last = len(self.matrix(3)) - 1                        # and what comes after the last window with it
+        n = (last + 2) * SR + SR // 2
+        self.assertEqual(scenebed.bed_spans(self.matrix(last - 4, last - 3, last - 1, last), SR, n),
+                         [((last - 4) * SR, n)])
 
 
 class MakeTests(unittest.TestCase):

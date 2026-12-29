@@ -173,15 +173,15 @@ def body_spans(matrix, rate, n, heard=HEARD, body=BODY, hop=HOP_S):
 
 
 def bed_spans(matrix, rate, n):
-    """PURE. Where knocking goes on: samples of the `n` the listener's `matrix` covers."""
+    """PURE. Where knocking goes on, in `n` samples; the last window speaks for what comes after it."""
     m = np.asarray(matrix, dtype=np.float64)
     hit = np.flatnonzero(m[:, list(BED)].max(axis=1) >= BED_HEARD) if len(m) else []
     some = set()
     for i in range(len(hit) - BED_TIMES + 1):
         if hit[i + BED_TIMES - 1] - hit[i] < BED_WITHIN:
             some.update(int(k) for k in hit[i:i + BED_TIMES])
-    return merged([(int(k * HOP_S * rate),
-                             min(n, int((k * HOP_S + WINDOW_S) * rate))) for k in some])
+    return merged([(int(k * HOP_S * rate), n if k == len(m) - 1 else
+                    min(n, int((k * HOP_S + WINDOW_S) * rate))) for k in some])
 
 
 def split_long(x, rate, pairs, split):
