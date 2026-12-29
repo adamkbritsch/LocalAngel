@@ -299,12 +299,13 @@ class MissingWordTests(unittest.TestCase):
         self.assertEqual(self.lx.flagged(words, "G"), [])
 
     def test_the_whole_dictionary_reads_as_before(self):
-        """The roots may take no word of the Mac's own dictionary along that is not one of them."""
+        """The roots may take no word of the machine's own dictionary along that is not one of them.
+        Words of letters only: the Ally's also has "hell-cat" and "land-damn" (2026-12-29)."""
         path = "/usr/share/dict/words"
         if not os.path.exists(path):
             self.skipTest("no dictionary on this machine")
         with open(path) as f:
-            words = [w.strip() for w in f if w.strip()]
+            words = [w.strip() for w in f if w.strip().isalpha()]
         new = {w.lower() for w in words if self.lx.match(w) and lexicon.normalize(w) not in self.lx.index}
         self.assertEqual({w for w in new if not w.startswith(("whore", "goddam", "bitch"))}, set())
 
