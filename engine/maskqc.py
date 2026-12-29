@@ -80,6 +80,7 @@ import cancel
 import cutlist
 import edgeqc
 import masks
+import probe
 import shots as shots_mod
 import timing
 import versions
@@ -1124,11 +1125,12 @@ def read_probes(path, probes, active, width, height, ffmpeg=FFMPEG, depth=10, ti
             continue
         by_frame.setdefault(int(p["frame"]), []).append(p)
 
+    late = probe.late_of(path)
     for n, frame in enumerate(sorted(by_frame), 1):
         if cancel.stopped(abort):
             return out
         group = by_frame[frame]
-        vals = _read_frame(ffmpeg, path, group, active, width, height, depth, timeout)
+        vals = _read_frame(ffmpeg, path, group, active, width, height, depth, timeout, late)
         for p, v in zip(group, vals or []):
             out[probe_key(p)] = v
         if on_frame:
@@ -1136,9 +1138,11 @@ def read_probes(path, probes, active, width, height, ffmpeg=FFMPEG, depth=10, ti
     return out
 
 
-def _read_frame(ffmpeg, path, group, active, width, height, depth, timeout):
-    """One frame's readings, in the group's order, or None when it could not be read."""
-    cmd = build_frame_read_command(ffmpeg, path, group[0].get("seconds"), depth)
+def _read_frame(ffmpeg, path, group, active, width, height, depth, timeout, late=0):
+    """One frame's readings, in the group's order, or None when it could not be read. `late` is
+    how long after its file the picture starts: a row's seconds count from the first picture."""
+    at = group[0].get("seconds")
+    cmd = build_frame_read_command(ffmpeg, path, None if at is None else at + float(late), depth)
     try:
         r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                            timeout=timeout)

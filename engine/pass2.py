@@ -466,11 +466,14 @@ def plan_render(spans, keyframes, cut_frames, total_frames, rate,
 
     Falls back to re-encoding the whole film when there is no usable keyframe structure (empty
     list, or a first keyframe that is not frame 0). That is always correct and merely slower, which
-    is the right direction for a fallback to fail in."""
+    is the right direction for a fallback to fail in. In pieces like any other encode: as one it
+    could not be resumed, and that is every film that is not 10-bit HEVC with closed keyframes
+    (found 2026-12-29; his rule is "it should continue where it left off")."""
     if total_frames <= 0:
         return []
     if not allow_copy or not keyframes or keyframes[0] != 0:
-        return [("encode", 0, total_frames)]
+        return [("encode", a, b)
+                for a, b in _split_encode(0, total_frames, cut_frames, rate, seg_seconds)]
     if not spans:
         return [("copy", 0, total_frames)]
 
@@ -496,8 +499,9 @@ def plan_render(spans, keyframes, cut_frames, total_frames, rate,
 
 
 def _split_encode(lo, hi, cut_frames, rate, seg_seconds):
-    """PURE. One encode region -> resumable sub-segments, cut at shot boundaries where possible."""
-    inner = [c for c in (cut_frames or []) if lo < c < hi]
+    """PURE. One encode region -> resumable sub-segments, cut at shot boundaries where possible.
+    The splitter counts from the region's start, so the film's cuts are handed to it that way."""
+    inner = [c - lo for c in (cut_frames or []) if lo < c < hi]
     subs = plan_segments(inner, hi - lo, rate, seg_seconds)
     return [(lo + a, lo + b) for a, b in subs]
 
@@ -609,8 +613,27 @@ def pipe_blame(dec_rc, dec_err, enc_rc, enc_err, pump_err):
     return None
 
 
-def encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
-                   master_display, max_cll, cap_mbps=VIDEO_CAP_MBPS, abort=None, colours=None):
+# AN ENCODER CAN FALL ASLEEP FOR GOOD (live-caught 2026-12-29 on the Mac, x265 4.4, load 43). Its
+# reader thread says "no more frames" once, and a main thread that was not listening yet waits for
+# ever: no processor, no end, and the render with it. Three minutes without any work at all is
+# not a slow encode. Its piece is made again, this many times at most.
+STUCK_SECONDS = 180.0
+STUCK_TRIES = 3
+STUCK = "the encoder stopped working in the middle of a stretch"
+
+
+def encode_segment(*args, **kw):
+    """_encode_segment, asked again when its encoder fell asleep (STUCK_SECONDS). (ok, reason)."""
+    for n in range(1, STUCK_TRIES + 1):
+        ok, why = _encode_segment(*args, **kw)
+        if ok or why != STUCK:
+            return ok, why
+        _say("  %s and was ended; this stretch is made again" % STUCK)
+    return False, "%s, %d times in a row" % (STUCK, STUCK_TRIES)
+
+
+def _encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
+                    master_display, max_cll, cap_mbps=VIDEO_CAP_MBPS, abort=None, colours=None):
     """Decode [a, b), swap its covered frames, straight into x265. (ok, reason).
 
     `cover` is framepipe's [(lo, hi, frame)] for this segment and `size` the picture's (w, h).
@@ -620,8 +643,8 @@ def encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
 
     The pipe is still the whole point: ffmpeg's libx265 wrapper is never invoked, so
     `-dolbyvision 1`'s 23-frame RPU misalignment cannot happen here by construction."""
-    dec = render.build_seg_decode_command(versions.FFMPEG, source, timing.seek_seconds(a, rate),
-                                          b - a)
+    dec = render.build_seg_decode_command(
+        versions.FFMPEG, source, timing.seek_seconds(a, rate, late=probe.late_of(source)), b - a)
     enc = render.build_x265_command(versions.X265, seg_rpu, out_hevc, cap_mbps,
                                     master_display, max_cll, colours=colours)
     part = out_hevc + ".part"
@@ -643,7 +666,7 @@ def encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
         # mid-segment at all only because the encode writes `.part` and resume keys on the FINAL
         # name with a frame-count verify — so a half-written segment is invisible to the next
         # attempt.
-        stop = procs.watchdog([p2, p1], abort)
+        stop = procs.watchdog([p2, p1], abort, stuck=STUCK_SECONDS)
         try:
             try:
                 frames, swapped = framepipe.switch(p1.stdout, p2.stdin, size, cover)
@@ -671,6 +694,12 @@ def encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
         except OSError:
             pass
         return False, cancel.REASON
+    if procs.was_stuck(p2) or procs.was_stuck(p1):
+        try:
+            os.unlink(part)
+        except OSError:
+            pass
+        return False, STUCK
     dec_err, repeated, dropped = render.read_decode_log(logs[0])
     why = pipe_blame(p1.returncode, dec_err, p2.returncode, logs[1], pump_err) \
         or render.decode_frames_verdict(repeated, dropped)
@@ -815,8 +844,9 @@ def copy_segment(source, a, b, out_hevc, rate, abort=None):
         except OSError:
             pass
 
-    seeks = [None] if a <= 0 else [timing.copy_seek_seconds(a, rate),
-                                   timing.copy_seek_seconds(a, rate, backoff=False)]
+    late = probe.late_of(source)
+    seeks = [None] if a <= 0 else [timing.copy_seek_seconds(a, rate, late=late),
+                                   timing.copy_seek_seconds(a, rate, backoff=False, late=late)]
     want = None
     why = "copy failed"
     for seek in seeks:
@@ -834,7 +864,7 @@ def copy_segment(source, a, b, out_hevc, rate, abort=None):
         if a <= 0:
             break                                # no seek: it begins where the file does
         if want is None:
-            want = picture_at(source, timing.seek_seconds(a, rate), abort=abort)
+            want = picture_at(source, timing.seek_seconds(a, rate, late=late), abort=abort)
             if want is None:
                 discard()
                 return False, ("could not read frame %d of the source to check the copied "
@@ -955,7 +985,7 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
              % (len(cut_removed), total_frames - out_frames, total_frames, out_frames))
 
     dv = probe.dv_info(vs)
-    ok, why, colours = probe.picture_verdict(vs)
+    ok, why, colours = probe.picture_verdict(vs, j.get("format"))
     if not ok:
         return None, {"error": why}
     source_dv = probe.dv_profile_string(dv[0], dv[1]) if dv else None

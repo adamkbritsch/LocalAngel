@@ -232,7 +232,7 @@ def run(source, out_dir=None, tier="PG", size=None, skip_asr=False, skip_detect=
     # Pass 2's own question, asked before half an hour of scanning for an edition that cannot be
     # made. Until 2026-12-28 it was asked of Dolby Vision films only, and a film of any other
     # kind learned the answer after its scan.
-    ok, why, _colours = probe.picture_verdict(vs)
+    ok, why, _colours = probe.picture_verdict(vs, j.get("format"))
     if not ok:
         return None, {"error": why}
 

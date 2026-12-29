@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 import cancel
 import pass1
@@ -260,6 +261,42 @@ class ProcsTests(unittest.TestCase):
                 t.join(10)
         self.assertEqual((got[0].returncode, got[0].stdout.strip(), got[0].gave_way),
                          (0, "whole", False))
+
+    def _watched(self, code, seconds, stuck=1.0):
+        """Is a child running `code` ended as stuck within `seconds`?"""
+        p = subprocess.Popen([sys.executable, "-c", code])
+        self.addCleanup(lambda: p.poll() is None and p.kill())
+        stop = procs.watchdog(p, None, stuck=stuck)
+        try:
+            p.wait(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            pass
+        stop()
+        return procs.was_stuck(p)
+
+    def test_a_child_that_does_nothing_at_all_is_ended(self):
+        """Live-caught 2026-12-29: x265 slept for good after its last frame and the render with it."""
+        self.assertTrue(self._watched("import time; time.sleep(60)", 15))
+
+    def test_a_child_at_work_is_not(self):
+        self.assertFalse(self._watched("while True: pass", 4))
+
+    def test_nor_is_one_that_an_ai_session_holds(self):
+        self.addCleanup(procs.unfreeze)
+        procs.freeze()
+        self.assertFalse(self._watched("import time; time.sleep(60)", 4))
+
+    def test_nor_is_one_whose_work_cannot_be_read(self):
+        with mock.patch.object(procs, "cpu_seconds", return_value=None):
+            self.assertFalse(self._watched("import time; time.sleep(60)", 4))
+
+    def test_the_processor_time_of_a_child_is_read(self):
+        used = procs.cpu_seconds(os.getpid())
+        until = time.time() + 1.2
+        while time.time() < until:
+            pass
+        self.assertGreater(procs.cpu_seconds(os.getpid()) - used, 0.3)
+        self.assertIsNone(procs.cpu_seconds(2 ** 22 + 12345))
 
     def test_the_watchdog_is_free_when_there_is_nothing_to_watch(self):
         p = subprocess.Popen(["/bin/sh", "-c", "exit 0"])

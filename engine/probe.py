@@ -164,7 +164,12 @@ def colours_of(video_stream):
             "matrix": named("color_space")}
 
 
-def picture_verdict(video_stream):
+# No seek in these is exact: the first has no index, the second no times. Every stretch, and every
+# gate, finds its frames by seeking.
+NO_EXACT_SEEK = {"mpegts": "a transport stream", "avi": "an AVI"}
+
+
+def picture_verdict(video_stream, container=None):
     """PURE. (ok, reason, colours). Can an edition of this picture be made, and what colours is
     the encoder to name? Asked by BOTH passes: a film Pass 2 will refuse is declined before it
     is scanned.
@@ -177,7 +182,12 @@ def picture_verdict(video_stream):
     nothing is guessed here.
 
     Still refused: what the pipe cannot carry honestly. It moves 10-bit 4:2:0 limited-range
-    whole frames, and its black is limited-range black."""
+    whole frames, and its black is limited-range black. And a file its frames cannot be found in
+    (`container`, ffprobe's format): none of Adam's 1,021 was one on 2026-12-28."""
+    kind = NO_EXACT_SEEK.get((container or {}).get("format_name"))
+    if kind:
+        return False, ("the file is %s, where a frame cannot be found exactly: put it in an .mkv "
+                       "first (nothing has to be encoded again)" % kind), None
     vs = video_stream or {}
     dv, colours = dv_info(vs), colours_of(vs)
     tx = colours["transfer"]
@@ -252,6 +262,17 @@ def start_of(stream):
     from fractions import Fraction
     try:
         return Fraction(str((stream or {}).get("start_time")))
+    except (ValueError, ZeroDivisionError):
+        return Fraction(0)
+
+
+def picture_late(probe_json):
+    """PURE. How long after its file a film's picture starts, exactly: what a seek to one of its
+    frames has to add (timing.seek_seconds). 0 where either start is not written down."""
+    j = probe_json or {}
+    vs, begins = video_stream(j) or {}, (j.get("format") or {}).get("start_time")
+    try:
+        return Fraction(str(vs.get("start_time"))) - Fraction(str(begins))
     except (ValueError, ZeroDivisionError):
         return Fraction(0)
 
@@ -428,6 +449,26 @@ def probe(path, ffprobe=FFPROBE, timeout=120):
         return json.loads(out or "{}")
     except (subprocess.SubprocessError, json.JSONDecodeError, OSError):
         return {}
+
+
+_LATE = {}
+
+
+def late_of(path):
+    """picture_late of a file on disk, asked once while the file is the same one. 0 for a file
+    that cannot be read: whoever seeks in it next says so better."""
+    try:
+        st = os.stat(path)
+    except (OSError, TypeError):
+        return Fraction(0)
+    ident = (st.st_ino, st.st_size, st.st_mtime_ns)
+    known = _LATE.get(path)
+    if known is None or known[0] != ident:
+        j = probe(path)
+        if not j:
+            return Fraction(0)               # nobody answered: not remembered as an answer
+        known = _LATE[path] = (ident, picture_late(j))
+    return known[1]
 
 
 def first_int_field(text):

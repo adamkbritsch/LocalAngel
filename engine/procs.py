@@ -272,10 +272,62 @@ def run_capture(cmd, timeout=None, abort=None, poll=POLL_SECONDS, grace=GRACE_SE
         _unregister(p)
 
 
-def watchdog(p, abort, poll=POLL_SECONDS, grace=GRACE_SECONDS, card=False):
+def cpu_seconds(pid):
+    """Processor time a process has used, in seconds, or None when nobody can say."""
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            # The name in brackets may hold spaces and brackets of its own.
+            fields = f.read().rpartition(")")[2].split()
+        return (int(fields[11]) + int(fields[12])) / float(os.sysconf("SC_CLK_TCK"))
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        out = subprocess.run(["ps", "-o", "time=", "-p", str(int(pid))], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, universal_newlines=True, timeout=10).stdout
+        parts = [float(x) for x in out.strip().replace("-", ":").split(":")]
+        return sum(x * m for x, m in zip(reversed(parts), (1, 60, 3600, 86400))) if parts else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def was_stuck(p):
+    """True when a watchdog ended this child because it had stopped working (watchdog(stuck=))."""
+    return bool(getattr(p, "was_stuck", False))
+
+
+class _Idle(object):
+    """How long a set of children has used no processor at all. One that cannot be read counts
+    as at work, and so does every second they are held for an AI session."""
+
+    WORK = 0.05                      # seconds of processor between two looks that count as work
+
+    def __init__(self, kids, limit, now=time.monotonic):
+        self.kids, self.limit, self.now = kids, float(limit), now
+        self.every, self.used, self.since = min(5.0, max(0.25, self.limit / 6)), None, now()
+        self.looked = now()
+
+    def over(self):
+        """True once they have stood still for `limit` seconds."""
+        t = self.now()
+        if t - self.looked < self.every:
+            return False
+        self.looked = t
+        each = [cpu_seconds(k.pid) for k in self.kids if k.poll() is None]
+        used = None if _FROZEN[0] or not each or None in each else sum(each)
+        if used is None or self.used is None or abs(used - self.used) > self.WORK:
+            self.used, self.since = used, t
+            return False
+        return t - self.since >= self.limit
+
+
+def watchdog(p, abort, poll=POLL_SECONDS, grace=GRACE_SECONDS, card=False, stuck=None):
     """Kill `p` when `abort` sets. Returns stop() — call it once the process is done.
 
     `card`: it uses the graphics card, so a pause ends it instead of stopping it (GAVE_WAY).
+
+    `stuck`: end them all once none has used any processor for that many seconds (was_stuck).
+    For children that only compute. Live-caught 2026-12-29: x265 missed the signal that its input
+    was over and slept, and the render waited for it for good.
 
     `p` may be one process or several. Pass 2's encode is a pipe pair — ffmpeg decoding into x265 —
     and killing only one end leaves the other blocked on a pipe that will never move again. They are
@@ -288,10 +340,14 @@ def watchdog(p, abort, poll=POLL_SECONDS, grace=GRACE_SECONDS, card=False):
     frames of inference, and a worker stalled before its first line would never notice at all."""
     done = threading.Event()
     kids = list(p) if isinstance(p, (list, tuple)) else [p]
+    idle = _Idle(kids, stuck) if stuck else None
 
     def _watch():
         while not done.is_set():
-            if abort is not None and abort.is_set():
+            asleep = idle is not None and idle.over()
+            if asleep or (abort is not None and abort.is_set()):
+                for k in kids:
+                    k.was_stuck = asleep and k.poll() is None
                 for k in kids:
                     terminate(k, grace)
                 return
@@ -304,7 +360,7 @@ def watchdog(p, abort, poll=POLL_SECONDS, grace=GRACE_SECONDS, card=False):
         k.on_card = bool(card)
         _register(k)
     t = None
-    if abort is not None:
+    if abort is not None or idle is not None:
         t = threading.Thread(target=_watch, name="procs-watchdog", daemon=True)
         t.start()
 

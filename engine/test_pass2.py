@@ -575,7 +575,7 @@ class EncodeCommandTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("-pix_fmt") + 1], "yuv420p10le")
         self.assertEqual(list(inspect.signature(render.build_seg_decode_command).parameters),
                          ["ffmpeg", "src", "seek_seconds", "frames"])
-        src = inspect.getsource(pass2.encode_segment)
+        src = inspect.getsource(pass2._encode_segment)
         self.assertIn("framepipe.switch", src)
         for gone in ("drawbox", "drawtext", "sendcmd", "mask_filter"):
             self.assertNotIn(gone, src)
@@ -693,6 +693,33 @@ class CopyPlanTests(unittest.TestCase):
 
     def test_allow_copy_false_encodes_everything(self):
         self.assertEqual(self._plan([(100, 200)], allow_copy=False), [("encode", 0, 1460)])
+
+    def test_a_film_that_is_never_copied_is_encoded_in_pieces_too(self):
+        """A stopped render goes on at the piece it was in. Until 2026-12-29 every film that
+        cannot be copied (H.264, 8-bit, open keyframes: some 400 of 1,021) was ONE piece, so a
+        Deactivate, a restart or a crash threw away hours."""
+        for kw in ({"allow_copy": False}, {"kf": []}, {"kf": [12, 36, 60]}):
+            plan = self._plan([(100, 200)], seg=10, **kw)
+            self.assertEqual([k for k, _a, _b in plan], ["encode"] * len(plan))
+            self.assertGreater(len(plan), 3)
+            self.assertEqual((plan[0][1], plan[-1][2]), (0, 1460))
+            for (_k, _a, b), (_k2, c, _d) in zip(plan, plan[1:]):
+                self.assertEqual(b, c)
+                self.assertIn(b, self.CUTS)
+
+    def test_pieces_inside_a_black_stretch_are_joined_at_shot_cuts(self):
+        """The cuts are places in the film and the splitter counts from the piece's start: it was
+        handed the film's own numbers, so no join but the first region's was at a cut."""
+        plan = self._plan([(700, 1300)], seg=5)
+        inner = [b for k, _a, b in plan if k == "encode"][:-1]
+        self.assertGreater(len(inner), 2)
+        for b in inner:
+            self.assertIn(b, self.CUTS)
+
+    def test_a_stop_costs_minutes_not_the_better_part_of_an_hour(self):
+        """MEASURED on the Ally, Pulp Fiction in 4K: 3 s a piece and 25 frames a second of nearly
+        black picture. A real picture is slower."""
+        self.assertLessEqual(pass2.shots_mod.SEG_SECONDS, 60)
 
     def test_a_long_encode_region_is_split_for_resume(self):
         plan = pass2.plan_render([(0, 1460)], self.KF, self.CUTS, 1460, "24000/1001", 10)

@@ -17,7 +17,10 @@ import unittest
 from fractions import Fraction
 from unittest import mock
 
+import editioncheck
 import frames
+import maskqc
+import pass1
 import pass2
 import probe
 import render
@@ -26,6 +29,7 @@ import settings
 import shots
 import soundfill
 import subtitles
+import timing
 import versions
 import voices
 
@@ -98,6 +102,26 @@ class ChainTests(unittest.TestCase):
             self.assertIn('clock=(stream or {}).get("clock")', open(module.__file__).read())
 
 
+class SeekTests(unittest.TestCase):
+    def test_a_seek_counts_from_the_file_and_a_frame_from_the_picture(self):
+        late = Fraction(19, 10)
+        for f in (timing.seek_seconds, timing.copy_seek_seconds):
+            self.assertAlmostEqual(f(48, RATE, late=late) - f(48, RATE), 1.9, places=9)
+        self.assertIsNone(timing.seek_seconds(0, RATE, late=late))   # no seek: the first picture there is
+
+    def test_how_late_a_picture_is(self):
+        def of(picture, begins):
+            return probe.picture_late({"streams": [{"codec_type": "audio", "start_time": begins},
+                                                   {"codec_type": "video", "start_time": picture}],
+                                       "format": {"start_time": begins}})
+        self.assertEqual(of("1.900000", "0.000000"), Fraction(19, 10))
+        self.assertEqual(of("0.084000", "0.084000"), 0)
+        self.assertEqual(of("0.000000", "-0.044000"), Fraction(44, 1000))
+        self.assertEqual(of("N/A", None), 0)
+        self.assertEqual(probe.picture_late({}), 0)
+        self.assertEqual(probe.picture_late(None), 0)
+
+
 class LengthTests(unittest.TestCase):
     """A track may end before the picture only where the film's own does."""
 
@@ -128,6 +152,10 @@ class ClockTests(unittest.TestCase):
         cls.picture = os.path.join(cls.made, "v.mkv")
         ffmpeg("-f", "lavfi", "-i", "testsrc2=s=%dx%d:r=%s:d=10" % (W, H, RATE), "-c:v", "libx264",
                "-preset", "ultrafast", "-bf", "2", "-pix_fmt", "yuv420p", cls.picture)
+        cls.copied = os.path.join(cls.made, "h.mkv")           # the only kind copied in stretches
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=s=%dx%d:r=%s:d=10" % (W, H, RATE), "-c:v", "libx265",
+               "-preset", "ultrafast", "-pix_fmt", "yuv420p10le", "-x265-params",
+               "log-level=error:keyint=24:min-keyint=24:scenecut=0:open-gop=0:bframes=3", cls.copied)
 
     def setUp(self):
         self.d = tempfile.mkdtemp()
@@ -135,7 +163,8 @@ class ClockTests(unittest.TestCase):
         self.addCleanup(setattr, settings, "STATE_DIR", settings.STATE_DIR)
         settings.STATE_DIR = os.path.join(self.d, "state")
 
-    def film(self, picture=0.0, sound=0.0, until=SECONDS, codec=("flac",), ext="mkv", bsf=None):
+    def film(self, picture=0.0, sound=0.0, until=SECONDS, codec=("flac",), ext="mkv", bsf=None,
+             of=None, picture_codec=("copy",)):
         """A film whose picture and sound start at those container times, the sound ending at
         `until` on the picture's clock."""
         wav, path = os.path.join(self.d, "a.wav"), os.path.join(self.d, "Film (2020)." + ext)
@@ -143,13 +172,13 @@ class ClockTests(unittest.TestCase):
         ffmpeg("-f", "lavfi", "-i", "aevalsrc='if(%s,0.8,0)+0.01*sin(2*PI*300*t)':s=%d:d=%f" % (
             "+".join("between(t,%f,%f)" % (t, t + 0.05) for t in at), SR, picture + until - sound),
             wav)
-        ffmpeg(*(["-itsoffset", picture, "-i", self.picture, "-itsoffset", sound, "-i", wav,
-                  "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a"] + list(codec)
+        ffmpeg(*(["-itsoffset", picture, "-i", of or self.picture, "-itsoffset", sound, "-i", wav,
+                  "-map", "0:v", "-map", "1:a", "-c:v"] + list(picture_codec) + ["-c:a"] + list(codec)
                  + (["-bsf:a", bsf] if bsf else [])
                  + ["-metadata:s:a:0", "language=eng", "-avoid_negative_ts", "disabled", path]))
         return path
 
-    def render(self, src, tail_mute=False, **patched):
+    def render(self, src, tail_mute=False, black=None, seg_seconds=300, **patched):
         vs = probe.video_stream(probe.probe(src))
         n = probe.packet_frame_count(src)
         sm = segmap.new_map(probe.fingerprint(src), os.path.basename(src), n * 1001 / 24000.0,
@@ -163,11 +192,15 @@ class ClockTests(unittest.TestCase):
              "label": "profanity", "severity": 4, "decision": "mute", "text": "damn",
              "start_frame": int(a * 24000 / 1001), "end_frame": int(b * 24000 / 1001) + 1,
              "peak_frame": int(a * 24000 / 1001)} for i, (a, b) in enumerate(spans)]
+        if black:
+            sm["moments"].append(dict(sm["moments"][0], id="m0099", category="violence", label="violence",
+                                      decision="blackout", text="", start_frame=black[0],
+                                      end_frame=black[1], peak_frame=black[0]))
         path = os.path.join(self.d, "map.json")
         segmap.save(sm, path, "2026-12-28T00:00:00Z")
         with mock.patch.multiple(pass2, **patched) if patched else mock.MagicMock():
             return pass2.run(path, src, out_dir=os.path.join(self.d, "out"), summaries=False,
-                             sound_fill=False)
+                             sound_fill=False, seg_seconds=seg_seconds)
 
     def held(self, src, ends=SECONDS, **kw):
         """The edition has the click that stays where the picture has it, and not the other."""
@@ -195,8 +228,18 @@ class ClockTests(unittest.TestCase):
     def test_an_mp4(self):
         self.held(self.film(picture=0.083, codec=("aac",), ext="mp4"))
 
-    def test_a_transport_stream(self):
-        self.held(self.film(sound=0.4, codec=("ac3",), ext="ts"))
+    def test_a_file_no_seek_is_exact_in_is_declined_before_it_is_scanned(self):
+        """A transport stream has no index and an AVI no times. In the first a copied stretch had
+        48 frames for 72 and the edge gate could not find the source's own frame; the second was
+        one frame off. Either was learned after the whole encode."""
+        for ext, picture in (("ts", ("copy",)), ("avi", ("mpeg4", "-q:v", "3"))):
+            src = self.film(codec=("ac3",), ext=ext, picture_codec=picture)
+            # Asked one at a time: a scan that isn't declined would load the real models.
+            for ask in (lambda: self.render(src),
+                        lambda: pass1.run(src, out_dir=os.path.join(self.d, "scan"))):
+                out, report = ask()
+                self.assertIsNone(out)
+                self.assertIn("put it in an .mkv", report["error"])
 
     def test_a_hole_in_the_sound_moves_nothing_after_it(self):
         self.held(self.film(codec=("ac3",), bsf="noise=drop='between(pts*tb,1,3)'"))
@@ -243,6 +286,50 @@ class ClockTests(unittest.TestCase):
             self.assertEqual(len(found), 2, (kw, found))
             self.assertAlmostEqual(found[0], SWORN, delta=0.012, msg=str(kw))
             self.assertAlmostEqual(found[1], HEARD, delta=0.012, msg=str(kw))
+
+    def every_picture(self, path):
+        """Each frame of a film, small and grey, decoded from its beginning: nothing is sought."""
+        raw = subprocess.run([versions.FFMPEG, "-v", "error", "-i", path, "-map", "0:v:0", "-fps_mode",
+                              "passthrough", "-vf", "scale=32:18:flags=area,format=gray", "-f", "rawvideo",
+                              "-"], stdout=subprocess.PIPE).stdout
+        return [raw[i:i + 576] for i in range(0, len(raw), 576)]
+
+    def same_pictures(self, src, black, **kw):
+        out, report = self.render(src, black=black, **kw)
+        self.assertIsNotNone(out, report.get("error"))
+        theirs, ours = self.every_picture(src), self.every_picture(out)
+        self.assertEqual(len(ours), len(theirs))
+        for n, (a, b) in enumerate(zip(theirs, ours)):
+            apart = sum(abs(x - y) for x, y in zip(a, b)) / 576.0
+            if not black[0] <= n < black[1]:
+                self.assertLess(apart, 1.5, "frame %d is another picture" % n)
+        return report
+
+    def test_a_picture_that_starts_late_keeps_every_frame_in_its_place(self):
+        """A seek is counted from the FILE's start. 1.9 s late, every stretch but the first was
+        45 frames early."""
+        for late, sound in ((1.9, 0.0), (0.084, 0.0), (0.084, 0.084)):
+            self.same_pictures(self.film(picture=late, sound=sound), (100, 130), seg_seconds=2)
+            shutil.rmtree(os.path.join(self.d, "out"))
+
+    def test_and_so_does_one_whose_stretches_are_copied(self):
+        for late, sound in ((1.9, 0.0), (0.084, 0.0), (0.084, 0.084)):
+            report = self.same_pictures(self.film(picture=late, sound=sound, of=self.copied), (100, 130))
+            self.assertGreater(report["stages"]["plan"]["copy_frames"], 0)
+            shutil.rmtree(os.path.join(self.d, "out"))
+
+    def test_the_whole_film_check_reads_a_late_picture_right(self):
+        src = self.film(picture=1.9)
+        self.assertEqual(editioncheck._read(src, 150, RATE, versions.FFMPEG),
+                         editioncheck._read(self.picture, 150, RATE, versions.FFMPEG))
+
+    def test_the_mask_gate_reads_a_late_source_right(self):
+        """It asks the source whether a point that reads black is dark there too."""
+        rows = [{"moment": "m", "frame": 150, "role": "r%d" % i, "point": (x, 0.5),
+                 "seconds": timing.seek_seconds(150, RATE)} for i, x in enumerate((.1, .3, .5, .7, .9))]
+        got = [maskqc.read_probes(f, rows, (W, H, 0, 0), W, H) for f in (self.film(picture=1.9), self.picture)]
+        self.assertEqual(len(got[1]), 5)
+        self.assertEqual(got[0], got[1])
 
     STARTS = ((0.0, 0.0), (1.9, 0.0), (0.084, 0.084), (0.0, 0.4), (0.0, -0.044))
 

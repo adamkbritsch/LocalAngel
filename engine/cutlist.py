@@ -159,8 +159,7 @@ def cut_plan(kept, cut_frames, rate, seg_seconds=shots.SEG_SECONDS):
 
     The cut frames are RELATIVE-ized per range before calling shots.segment_boundaries:
     that function filters to 0 < cut < total, so absolute original positions past the
-    range end would silently vanish (pass2._split_encode has this quirk; not inheriting
-    it)."""
+    range end would silently vanish."""
     plan = []
     for a, b in kept or []:
         if b <= a:

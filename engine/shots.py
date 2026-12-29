@@ -52,7 +52,10 @@ MIN_CUT_FRACTION = 0.001
 MIN_CUTS_ABSOLUTE = 3
 MIN_SHOT_FRAMES = 4           # two "cuts" closer than this are one cut plus a flash
 
-SEG_SECONDS = 300             # ~5-minute resumable encode segments, as dvcap.SEG_SECONDS
+# A minute of film a resumable piece. Five (dvcap's) until 2026-12-29: MEASURED on the Ally, 4K
+# encodes at 25 frames a second even where it is nearly all black, so a stop threw away five
+# minutes of work and more. A piece costs 3 s of its own, 6 minutes over a two-hour film.
+SEG_SECONDS = 60
 
 _PTS_RE = re.compile(r"\bpts:(\d+)")
 _SCORE_RE = re.compile(r"lavfi\.(?:scd\.score|scene_score)=([0-9.]+)")

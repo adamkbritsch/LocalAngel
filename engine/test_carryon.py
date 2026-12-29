@@ -126,6 +126,32 @@ class StoppedLateTests(unittest.TestCase):
         """The second run made an edition, and only `again` was done again."""
         self.assertEqual(sorted(k for k, n in ran.items() if n), sorted(again))
 
+    def sleepy(self, times):
+        """An x265 that takes every frame and then sleeps for good, `times` times, and is x265
+        after that: what the real one did on a busy machine (2026-12-29)."""
+        path, count = os.path.join(self.d, "x265"), os.path.join(self.d, "naps")
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\nn=$(cat '%s' 2>/dev/null || echo 0)\nif [ $n -lt %d ]; then echo $((n+1)) > '%s'\n"
+                    "cat > /dev/null; exec sleep 600; fi\nexec '%s' \"$@\"\n" % (count, times, count, versions.X265))
+        os.chmod(path, 0o755)
+        for patch in (mock.patch.object(versions, "X265", path),
+                      mock.patch.object(pass2, "STUCK_SECONDS", 1.5)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return count
+
+    def test_an_encoder_that_falls_asleep_is_ended_and_its_piece_made_again(self):
+        count = self.sleepy(1)
+        out, report, ran = self.go()
+        self.assertIsNotNone(out, report.get("error"))
+        self.assertEqual((open(count).read().strip(), ran["encode_segment"]), ("1", 1))
+
+    def test_one_that_always_does_fails_the_film_and_says_so(self):
+        self.sleepy(99)
+        out, report, _ran = self.go()
+        self.assertIsNone(out)
+        self.assertIn("stopped working", report["error"])
+
     def test_a_stop_in_the_last_check_leaves_only_that_check(self):
         self.stopped(**self.stop_in("muteqc"))
         out, report, ran = self.go()

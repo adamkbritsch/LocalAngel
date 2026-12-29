@@ -110,15 +110,22 @@ def frame_midpoint_seconds(frame, rate):
     return float((Fraction(int(frame)) - Fraction(1, 2)) / r)
 
 
-def seek_seconds(frame, rate):
+def seek_seconds(frame, rate, late=0):
     """PURE. ffmpeg input-seek timestamp for `frame`, or None for frame 0 (no -ss at all).
 
     NO container start_time term: ffmpeg's input -ss is ALREADY relative to file start. Visionary
     review-caught the double-count — a start_time=2.0 render shifted every non-first segment by
-    ~48 frames."""
+    ~48 frames.
+
+    `late` is how long after the FILE its picture starts (probe.late_of), which is not the same
+    thing: frame 0 is the first picture and a seek counts from the first stream. MEASURED
+    2026-12-28, the picture of 36 of 790 films starts after 0, of two by 1.9 s: every stretch of
+    those two but the first would be decoded 45 frames early, and the edge gate refuse the
+    edition."""
     if frame <= 0:
         return None
-    return frame_midpoint_seconds(frame, rate)
+    at = frame_midpoint_seconds(frame, rate)
+    return None if at is None else float(Fraction(at) + Fraction(late))
 
 
 # FFMPEG SEEKS EARLIER THAN IT IS ASKED (live-caught 2026-12-27, user: "it shows blood for a split
@@ -138,7 +145,7 @@ def seek_seconds(frame, rate):
 FFMPEG_SEEK_BACKOFF = Fraction(3, 23)
 
 
-def copy_seek_seconds(frame, rate, backoff=True):
+def copy_seek_seconds(frame, rate, backoff=True, late=0):
     """PURE. Input-seek timestamp for a STREAM COPY that must begin at keyframe `frame`.
 
     (frame + 0.5) / rate, plus the 3/23 s ffmpeg takes off (FFMPEG_SEEK_BACKOFF) — the midpoint
@@ -160,7 +167,7 @@ def copy_seek_seconds(frame, rate, backoff=True):
     if r is None or frame < 0:
         return None
     at = (Fraction(int(frame)) + Fraction(1, 2)) / r
-    return float(at + FFMPEG_SEEK_BACKOFF if backoff else at)
+    return float((at + FFMPEG_SEEK_BACKOFF if backoff else at) + Fraction(late))
 
 
 def sendcmd_seconds(frame, rate, segment_start_frame=0):

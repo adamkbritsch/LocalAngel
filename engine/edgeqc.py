@@ -73,6 +73,7 @@ refused here over where a seek lands.
 import subprocess
 
 import cancel
+import probe
 import timing
 import versions
 
@@ -242,7 +243,8 @@ def inside(edge, edition, source, rate=None):
 
 def _read(path, frame, count, rate, ffmpeg, timeout):
     """Frames `frame` .. `frame+count-1` of `path`, as many as came. Tried twice."""
-    cmd = build_read_command(ffmpeg, path, timing.seek_seconds(int(frame), rate), count)
+    cmd = build_read_command(ffmpeg, path,
+                             timing.seek_seconds(int(frame), rate, late=probe.late_of(path)), count)
     for _try in (1, 2):
         try:
             r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
