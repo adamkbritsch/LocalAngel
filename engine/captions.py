@@ -202,11 +202,79 @@ def subject_of(moment, tier=None):
     labels = [moment.get("label")] + list(moment.get("also") or [])
     words = VIDANGEL_WORDS.get(moment.get("label")) or CONCEPT_WORDS.get(moment.get("label")) \
         or label_phrase(labels) or CATEGORY_WORDS.get(category, category or "content")
+    return _at_level(words, tier)
+
+
+def _at_level(words, tier):
+    """PURE. A reason as an edition at `tier` says it."""
     if (tier or "") in SOFT_TIERS:
-        words = SOFT_SUBJECTS.get(words, words)
-    elif (tier or "") in PLAIN_TIERS:
-        words = PLAIN_SUBJECTS.get(words, words)
-    return words
+        return SOFT_SUBJECTS.get(words, words)
+    return PLAIN_SUBJECTS.get(words, words) if (tier or "") in PLAIN_TIERS else words
+
+
+# ONE REASON LINE ON A BLACK SCREEN (2026-12-29), however many scenes it is made of. Each scene had its own, one
+# above the other: "A sex scene — picture blacked out, sound muted" over "Nudity — picture blacked out". Now the
+# reasons are joined, the graver first, and what happens to the picture is said once.
+GRAVER_FIRST = ("a sexual assault", "graphic violence", "gore", "a sex scene", "nudity", "violence", "drug or alcohol use",
+                "sexual content", "a medical or bodily scene", "kissing", "a crude gesture", "immodesty")
+# What says no more than another reason beside it.
+COVERS = {"a sexual assault": ("a sex scene", "sexual content", "kissing", "violence"), "graphic violence": ("gore", "violence"),
+          "gore": ("violence",), "a sex scene": ("sexual content", "kissing", "immodesty"), "nudity": ("immodesty",)}
+MOST_REASONS = 3
+
+
+def reasons_of(moments, tier=None):
+    """PURE. What one black screen is black for, the graver first, each thing once and MOST_REASONS at most."""
+    plain = []
+    for m in moments:
+        words = subject_of(m)
+        if words not in plain:
+            plain.append(words)
+    beside = [w for w in plain if w != UNNAMED_WORDS]           # "a disturbing scene" adds nothing to any of them
+    plain = [w for w in beside or plain if not any(w in COVERS.get(o, ()) for o in plain)]
+    plain.sort(key=lambda w: GRAVER_FIRST.index(w) if w in GRAVER_FIRST else len(GRAVER_FIRST))
+    out = []
+    for w in plain:
+        w = _at_level(w, tier)
+        if w not in out:
+            out.append(w)
+    return out[:MOST_REASONS]
+
+
+def joined(moments, seconds=None, tier=None, muted=False):
+    """PURE. The one reason line of a black screen made of several scenes, in the longest form that can be read in
+    `seconds`: whole, without the picture, without the sound, then with fewer reasons."""
+    reasons = reasons_of(moments, tier)
+    every = ", ".join(reasons)
+    forms = ["%s \u2014 picture blacked out%s" % (every, MUTED_TAIL if muted else "")] + ([every + MUTED_TAIL] if muted else []) \
+        + [", ".join(reasons[:n]) for n in range(len(reasons), 0, -1)]
+    line = next((f for f in forms if seconds is None or read_seconds(f) <= float(seconds)), forms[-1])
+    return line[0].upper() + line[1:]
+
+
+def _screens(tracks, by_id):
+    """PURE. [(moments, seconds in frames or None)]: the tracks of each black screen together, by touch. A moment in
+    two black screens makes one of them, since a moment has one line; the length is that of the longest."""
+    known = [t for t in tracks or [] if by_id.get(t.get("id") or t.get("moment"))]
+    timed = sorted((t for t in known if t.get("start_frame") is not None and t.get("end_frame") is not None),
+                   key=lambda t: int(t["start_frame"]))
+    runs = []
+    for t in timed:
+        a, b, i = int(t["start_frame"]), int(t["end_frame"]), t.get("id") or t.get("moment")
+        if runs and a <= runs[-1][1]:
+            runs[-1][1] = max(runs[-1][1], b)
+            runs[-1][2].append(i)
+        else:
+            runs.append([a, b, [i]])
+    screens = []
+    for a, b, ids in runs + [[None, None, [t.get("id") or t.get("moment")]] for t in known if t not in timed]:
+        long = None if a is None else b - a
+        for old in [s for s in screens if set(s[0]) & set(ids)]:
+            screens.remove(old)
+            ids = old[0] + ids
+            long = max((n for n in (long, old[1]) if n is not None), default=None)
+        screens.append((list(dict.fromkeys(ids)), long))
+    return [([by_id[i] for i in ids], long) for ids, long in screens]
 
 
 def describe(moment, muted_seconds=0.0, muted_events=None, peers_in_shot=1, character=None,
@@ -429,7 +497,8 @@ def _mostly(lo, hi, spans):
 
 
 def lines_for(tracks, moments, rate=None, tier=None, remade=None, voiced=None):
-    """PURE. {moment id: caption text} for every black screen that has something to say.
+    """PURE. {moment id: caption text} for every black screen that has something to say. Every
+    scene of one black screen has the same line (joined), so it is there once and never changes.
     With `rate`, a black screen too short to read its whole line in carries the brief one
     (caption_for). `tier` is the edition's: at G a reason says less (SOFT_SUBJECTS).
     `remade`: [(lo, hi)] frames this edition may give another sound (pass2.remade_frames); a
@@ -440,24 +509,27 @@ def lines_for(tracks, moments, rate=None, tier=None, remade=None, voiced=None):
     any of them in it is not silent either."""
     by_id = dict((m.get("id"), m) for m in moments or [] if m.get("id"))
     fps = _fps(rate) if rate else 0.0
-    out, held = {}, {}
-    for t in tracks or []:
-        mom = by_id.get(t.get("id") or t.get("moment"))
-        if not mom:
-            continue
-        seconds = None
-        if fps > 0 and t.get("start_frame") is not None and t.get("end_frame") is not None:
-            seconds = (int(t["end_frame"]) - int(t["start_frame"])) / fps
-            # A moment in two stretches is one line: the form its longest stretch can show.
-            seconds = held[mom["id"]] = max(seconds, held.get(mom["id"], 0.0))
-        lo = int(mom.get("start_frame", t.get("start_frame", 0)))
-        hi = int(mom.get("end_frame", t.get("end_frame", 0)))
-        text, _src = caption_for(mom, 0.0, None, peers_in_shot(mom, moments or []),
-                                 mom.get("character"), seconds=seconds, tier=tier,
-                                 remade=_mostly(lo, hi, remade)
-                                 or any(int(v[0]) < hi and int(v[1]) > lo for v in voiced or []))
-        if text and text.strip():
-            out[mom["id"]] = text.strip()
+    out = {}
+
+    def heard(mom, track):
+        """May this scene be given a sound, or a voice?"""
+        lo = int(mom.get("start_frame", track.get("start_frame", 0)))
+        hi = int(mom.get("end_frame", track.get("end_frame", 0)))
+        return _mostly(lo, hi, remade) or any(int(v[0]) < hi and int(v[1]) > lo for v in voiced or [])
+    where = dict((t.get("id") or t.get("moment"), t) for t in tracks or [])
+    for scenes, frames in _screens(tracks, by_id):
+        seconds = frames / fps if fps > 0 and frames is not None else None
+        several = [m for m in scenes if not (m.get("caption") or "").strip()]
+        for mom in scenes:
+            if len(several) > 1 and mom in several:
+                text = joined(several, seconds, tier, all(
+                    (m.get("decision") or m.get("suggested_decision")) == "blackout+mute" and not heard(m, where[m["id"]])
+                    for m in several))
+            else:
+                text, _src = caption_for(mom, 0.0, None, peers_in_shot(mom, moments or []), mom.get("character"),
+                                         seconds=seconds, tier=tier, remade=heard(mom, where[mom["id"]]))
+            if text and text.strip():
+                out[mom["id"]] = text.strip()
     return out
 
 

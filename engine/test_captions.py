@@ -247,7 +247,7 @@ class VidAngelWordingTests(unittest.TestCase):
               "decision": "blackout+mute"},
              {"id": "c", "category": "nudity", "label": "Kissing", "decision": "blackout"}]
         t = [{"id": "a", "start_frame": 0, "end_frame": 480},
-             {"id": "b", "start_frame": 480, "end_frame": 960},
+             {"id": "b", "start_frame": 490, "end_frame": 950},
              {"id": "c", "start_frame": 960, "end_frame": 1440}]
         got = captions.lines_for(t, m, "24/1", remade=[(0, 480), (960, 1440)])
         self.assertEqual(got, {"a": "A sex scene \u2014 picture blacked out",
@@ -269,7 +269,7 @@ class VidAngelWordingTests(unittest.TestCase):
         m = [{"id": "a", "category": "nudity", "label": "Sex", "decision": "blackout+mute"},
              {"id": "b", "category": "violence", "label": "Graphic Violence",
               "decision": "blackout+mute"}]
-        t = [{"id": "a", "start_frame": 0, "end_frame": 4800},
+        t = [{"id": "a", "start_frame": 0, "end_frame": 4790},
              {"id": "b", "start_frame": 4800, "end_frame": 9600}]
         self.assertEqual(captions.lines_for(t, m, "24/1", voiced=[(96, 140)]),
                          {"a": "A sex scene \u2014 picture blacked out",
@@ -342,6 +342,56 @@ class VidAngelWordingTests(unittest.TestCase):
                    {"id": "b", "category": "nudity", "label": "Sex", "decision": "blackout",
                     "shot_id": None}]
         self.assertEqual(captions.peers_in_shot(moments[0], moments), 1)
+
+
+class OneReasonLine(unittest.TestCase):
+    """A black screen made of several scenes says once why it is black."""
+
+    def lines(self, *scenes, **k):
+        """scenes: (label, first second, last second, muted)."""
+        ms = [{"id": "m%d" % i, "category": "violence", "label": s[0], "decision": "blackout+mute" if s[3:] and s[3] else "blackout"}
+              for i, s in enumerate(scenes)]
+        t = [{"id": "m%d" % i, "start_frame": s[1] * 24, "end_frame": s[2] * 24} for i, s in enumerate(scenes)]
+        got = captions.lines_for(t, ms, "24/1", **k)
+        self.assertEqual(sorted(got), [m["id"] for m in ms])
+        return [got[m["id"]] for m in ms]
+
+    def test_the_reasons_are_joined_the_graver_first(self):
+        want = "Graphic violence, nudity \u2014 picture blacked out"
+        self.assertEqual(self.lines(("Nudity & Immodesty", 0, 20), ("Graphic Violence", 10, 30)), [want, want])
+        self.assertEqual(self.lines(("Nudity & Immodesty", 0, 20), ("Graphic Violence", 20, 30)), [want, want])     # they touch
+        self.assertEqual(self.lines(("Nudity & Immodesty", 0, 20), ("Graphic Violence", 21, 41)),
+                         ["Nudity \u2014 picture blacked out", "Graphic violence \u2014 picture blacked out"])
+
+    def test_near_doubles_are_one(self):
+        for a, b, tier, want in (("Kissing", "Sex", "G", "A kissing scene"), ("Kissing", "Sex", "PG", "A sex scene"),
+                                 ("Non-graphic Violence", "Graphic Violence", "PG", "Graphic violence"),
+                                 ("Immodesty", "Nudity & Immodesty", "G", "Nudity"), ("Sexual content", "Sex", "PG-13", "A sex scene"),
+                                 ("Marked scene", "Drugs & Alcohol", "PG", "Drug or alcohol use"), ("Marked scene", "Marked scene", "PG", "A disturbing scene"),
+                                 ("Sex", "Sexual assault", "G", "An attack")):
+            for x, y in ((a, b), (b, a)):
+                self.assertEqual(self.lines((x, 0, 20), (y, 10, 30), tier=tier), [want + " \u2014 picture blacked out"] * 2, (x, y, tier))
+
+    def test_three_at_most(self):
+        self.assertEqual(self.lines(("Kissing", 0, 20), ("Drugs & Alcohol", 5, 30), ("Nudity & Immodesty", 6, 30), ("Graphic Violence", 7, 30))[0],
+                         "Graphic violence, nudity, drug or alcohol use \u2014 picture blacked out")
+
+    def test_the_sound_is_off_only_where_all_of_it_is(self):
+        self.assertTrue(self.lines(("Nudity & Immodesty", 0, 20, True), ("Graphic Violence", 10, 30, True))[0].endswith(", sound muted"))
+        self.assertNotIn("sound", self.lines(("Nudity & Immodesty", 0, 20, True), ("Graphic Violence", 10, 30))[0])
+        self.assertNotIn("sound", self.lines(("Nudity & Immodesty", 0, 20, True), ("Graphic Violence", 10, 30, True), voiced=[(500, 510)])[0])
+
+    def test_it_can_be_read_while_it_is_up(self):
+        for seconds in (2, 3, 4, 6):
+            line = self.lines(("Nudity & Immodesty", 0, seconds, True), ("Graphic Violence", 0, seconds, True))[0]
+            self.assertTrue(line.startswith("Graphic violence") and captions.read_seconds(line) <= seconds, (seconds, line))
+
+    def test_a_scene_in_two_black_screens_has_one_line_for_both(self):
+        ms = [{"id": "a", "category": "violence", "label": "Graphic Violence", "decision": "blackout"},
+              {"id": "b", "category": "nudity", "label": "Nudity & Immodesty", "decision": "blackout"}]
+        t = [{"id": "a", "start_frame": 0, "end_frame": 240}, {"id": "a", "start_frame": 480, "end_frame": 720},
+             {"id": "b", "start_frame": 600, "end_frame": 900}]
+        self.assertEqual(set(captions.lines_for(t, ms, 24).values()), {"Graphic violence, nudity \u2014 picture blacked out"})
 
 
 class LinesTests(unittest.TestCase):

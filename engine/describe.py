@@ -111,7 +111,10 @@ MANIFEST_SCHEMA = 1
 # 19: a sentence of VidAngel's is read word by word (whodoes.py): "dead" and "bloody" are of the one
 #     they stand beside, and what is threatened or joked about is not told as done; at G what is done
 #     to somebody is who hurts whom; below PG-13 a word nobody has read is not said (levelwords.py).
-WORDING = 20
+# 20: a death is said at every level (whodoes.death).
+# 21: what a cut leaves that is no sentence is asked in general (told._NO_SENTENCE and its neighbours); whose the head,
+#     the stomach or the nose is; a picture, a birth and an injection are told as what they are.
+WORDING = 21
 
 # A SENTENCE IS UP FOR AT LEAST AS LONG AS IT TAKES TO READ (user-dictated 2026-12-27: "the
 # writing on black screens needs to be reformatted, they need to be able to read it within the

@@ -606,7 +606,8 @@ def slice_rpu(rpu, a, b, total, out_path, dovi_tool=versions.DOVI_TOOL, cfg_path
 #    2026-12-29), the same one every time. The Ally ran 8 from that evening.
 # 10: a line under a mute that is there for what is SAID shows what of it is harmless (cleartalk.py,
 #    2026-12-29). Until then none of it was shown.
-PICTURE_REV = 10
+# 11: the scenes of one black screen have one reason line together (captions.joined, 2026-12-29).
+PICTURE_REV = 11
 
 
 def x265_error(text):

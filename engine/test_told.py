@@ -182,7 +182,7 @@ class FilmsNobodyReadTests(unittest.TestCase):
             self.assertEqual([told.line(raw, self.V, t)[0] for t in ("PG-13", "PG", "G")], [pg13, pg13, g], raw)
 
     def test_whoever_carries_it_is_not_the_one_who_was_hurt(self):
-        self.assertEqual(told.line("A man carries another man's severed head.", self.V, "PG")[0], "Someone has been killed.")
+        self.assertEqual(told.line("A man carries a woman's severed head.", self.V, "PG")[0], "A woman has been killed.")
         self.assertEqual(told.line("A man's intestines spill onto the deck of a boat.", self.V, "PG-13")[0], "A man is badly hurt.")
 
     def test_what_was_done_to_somebody_is_not_lost_with_how_it_is_shown(self):
@@ -234,6 +234,58 @@ class FilmsNobodyReadTests(unittest.TestCase):
                     "They are not shown.", "Three nude men are fully shown.", "A nude woman is briefly seen from the left."):
             for tier in ("PG-13", "PG", "G"):
                 self.assertIsNone(told.line(raw, ["nudity"], tier)[0], raw)
+
+    def told(self, sentence, reason="graphic violence"):
+        return [told.line(sentence, [reason], t, None)[0] for t in ("PG-13", "PG", "G")]
+
+    def test_what_a_cut_leaves_is_a_sentence_or_nothing(self):
+        for s, want in (
+                ("A woman tells a crowd of men and women that she will neuter them.", "A woman talks to a crowd of men and women."),
+                ("A boy eats a cookie laced with fentanyl.", "A boy eats a cookie."),
+                ("A man hits a woman in a boat, and then hits her with an oar.", None)):
+            for got in self.told(s)[1:]:
+                self.assertFalse(got and (got.endswith((" laced.", ",.", " who.")) or told._TOLD_WHAT.search(got.rstrip("."))), got)
+                if want and got:
+                    self.assertEqual(got, want)
+        for half in ("A man's leg is as he holds a rope.", "A woman slides the tip of a sword.", "A man runs the blade of a knife and smiles."):
+            self.assertTrue(told._NO_SENTENCE.search(half.rstrip(".")), half)
+        for whole in ("A man is with a woman", "A man is as tall as a tree", "A woman runs a hand along the wall", "A man slides the knife under a door",
+                      "A man asks a woman how old she was when she met him"):
+            self.assertIsNone(told._NO_SENTENCE.search(whole), whole)
+
+    def test_the_same_blow_is_said_once(self):
+        for s, want in (("A woman hurts a man, then hurts him", "A woman hurts a man"), ("A man hurts a woman and then hurts her", "A man hurts a woman"),
+                        ("A man hurts another man while boxing and hurts him", "A man hurts another man while boxing"),
+                        ("A woman hurts a man, who then hurts her", None), ("A man hurts a woman, pulls her hair, and hurts her", None)):
+            self.assertEqual(told._hurt_once(s), want or s)
+
+    def test_a_drug_is_taken_by_whoever_has_it_on_the_nose(self):
+        self.assertEqual(self.told("A woman wipes cocaine off a man's upper lip.", "drug or alcohol use"),
+                         ["A man has taken cocaine.", "A man has taken drugs.", None])
+        self.assertEqual(self.told("A woman wipes cocaine off a shelf.", "drug or alcohol use"), [None] * 3)
+        self.assertEqual(self.told("A man wipes soup off a woman's chin.")[0], "A man wipes soup off a woman's chin.")
+
+    def test_a_birth_is_no_wound(self):
+        self.assertEqual(self.told("A woman's hands are bloody after giving birth."), ["A woman has had a baby."] * 3)
+
+    def test_a_needle_that_helps_is_no_wound(self):
+        self.assertEqual(self.told("A girl gives two men an injection into the shoulder."),
+                         ["A girl gives two men an injection into the shoulder.", "A girl gives two men a shot.", "A girl gives two men medicine."])
+        self.assertIn("shot of whiskey", self.told("A woman gives a man a shot of whiskey.")[0])
+
+    def test_love_is_not_sex(self):
+        self.assertEqual(self.told("A woman tells a man that she loves him."), ["A woman tells a man that she loves him."] * 3)
+        self.assertEqual(self.told("A woman tells a man about making love.")[0], "A woman talks about sex.")
+
+    def test_only_a_picture_of_it(self):
+        for what in ("An illustration", "A sketch", "A mural"):
+            self.assertEqual(self.told("%s shows a man having sex with a woman." % what, "a sex scene"), [None] * 3)
+
+    def test_the_window_is_the_point(self):
+        self.assertEqual(self.told("A woman pushes a man out of a third-floor window.")[1], "A woman pushes a man out of a third-floor window.")
+
+    def test_how_much_of_somebody_is_seen_is_not_said(self):
+        self.assertEqual(self.told("A woman is seen bathing from the stomach up.", "nudity")[0], "A woman is bathing.")
 
     def test_who_it_is_done_to_is_the_one_who_was_named(self):
         self.assertEqual(told.line("A guard touches another man in a sensual manner against his will.",

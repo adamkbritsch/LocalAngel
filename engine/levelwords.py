@@ -158,7 +158,7 @@ ledges leers left leg lego legs lemon length lens leotard lets letter letters le
 licking licks lid lidocaine lie lies life life-size lifeforce lift lifted lifts light lighting lightly lightning
 lights like limb limbs lime limp line lined lining lip lips lipstick liquid liquor list listen listens lit little
 live livers lives living load loaded loaf lobby lock locked locker lockers lodged loft log logo loincloth loincloths
-loins long long-range look looking looks loop loose lose loses lost lotion loud loudly lounge love loving low
+loins long long-range look looking looks loop loose lose loses lost lotion loud loudly lounge love loves loving low
 low-cut low-hanging lower lowered lowering luggage lumber lump lunch lunges lute lying lyrics lysol mace machete
 machette machine machines made magazine magazines magic magical magnet magnetic magnetized maid mail mailbox
 mailboxes make makeout maker makes makeshift makeup making male malfunctioning mallet malnourished man man-like
@@ -358,7 +358,7 @@ insert inserted inserting inserts intimacy intoxicat intoxicated intoxication ja
 kidnap kidney kidneys killer killers kink klan klux knee kneed knees knifepoint knifes knuckle knuckles ku labor
 laced lance lances lap laps lash lashes laudanum leers leg legs leotard lick licking licks lidocaine limb limbs
 lingerie lip lips loincloth loincloths lotion loving low-cut mace machete maimed makeout making-out mangled massacre
-massag massage massages maul mauling medication medications medicine melting melts minigun miscarr miscarriage
+massag massage massages maul mauling medication medications melting melts minigun miscarr miscarriage
 miscarriages miscarried miscarries missing moan mooning moons morgue mounting mouth mouth-to-mouth mouths mucus
 murderer muscles mushroom mushrooms nail nailed napalm narcot nasal navel nazi neck necks neuter neutered nibbl
 nibbles nicotine nightclub nose nosebleed noses nostril nunch nunchuck nunchucks nurs nuzzl nuzzle nuzzles offensive

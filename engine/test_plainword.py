@@ -174,6 +174,34 @@ class ThePlainList(unittest.TestCase):
             self.assertEqual(slot("Don't call me [retard].", table), "Don't call me dummy.")
 
 
+class BesideTheWord(unittest.TestCase):
+    """What stands beside a muted word is the film's own, and is heard."""
+    # Never after "a" or "an": several, or no name for one.
+    NEVER = frozenset("apeshit arsed arses assed asses asskickers asskickin bimbos eggplants horny injuns intercourse laid nipples orgasms "
+                      "orgies panties rapes raping rapists virginity".split())
+
+    def test_the_person_stays_where_the_next_word_is_no_name_for_them(self):
+        for line in ("What's a %s doing in a bakery?", "The %s sitting here", "a %s named Otto", "Did the %s pay?", "Is that %s leaving?",
+                     "I met a %s yesterday", "the %s next door"):
+            for word in ("jew", "spic", "gook", "queer"):
+                for table in (sillyword.SILLY, plainword.TABLE):
+                    got = sillyword.put(line % (sillyword.OPEN + word + sillyword.CLOSE), None, table)
+                    self.assertIn("fella", got)
+        for line in ("that %s lawyer", "the %s guy", "a %s king"):
+            got = sillyword.put(line % (sillyword.OPEN + "spic" + sillyword.CLOSE), None, plainword.TABLE)
+            self.assertEqual(got, (line % "").replace("  ", " "))
+
+    def test_every_clean_word_fits_the_article_the_film_says(self):
+        for table in (sillyword.SILLY, plainword.TABLE):
+            for word in sorted((set(table.words) | set(sillyword.PLAIN)) - self.NEVER):
+                article = "an" if word[0] in "aeio" else "a"
+                for line in ("He is %s %s.", "What's %s %s doing here?", "He is %s %s lawyer."):
+                    got = sillyword.slots(line % (article, sillyword.OPEN + word + sillyword.CLOSE), None, table)
+                    new = sillyword._PIECE.search(got)
+                    if new:
+                        self.assertEqual(new.group(1)[0].lower() in "aeiou", article == "an", (line, word, new.group(1)))
+
+
 class BothLists(unittest.TestCase):
     def setUp(self):
         self.lx = lexicon.Lexicon()

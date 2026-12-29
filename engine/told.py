@@ -52,6 +52,8 @@ _SEEN = (r"(?:(?:is|are|can be|could be) (?:(?:briefly|partially|clearly|only|al
 # How much of somebody the camera has: never news to a viewer who sees nothing.
 _FRAMED = re.compile(
     r",? (?:from (?:the )?(?:waist|chest|shoulders?|neck|knees|behind)(?: (?:up|down))?(?=[ .,]|$)"
+    r"|from (?:the |his |her |their )?(?:\w+ )?(?:waist|chest|shoulders?|neck|knees?|stomach|torso|hips?|navel|thighs?|back) (?:up|down)(?:wards?)?"
+    r"(?: and (?:from )?(?:the |his |her )?\w+ (?:up|down))?(?=[ .,]|$)"
     r"|up close|in the background|off[- ]screen|on[- ]screen|in the distance|at a distance"
     r"|from a distance)", re.I)
 _PARTS = (r"(?:breasts?|chests?|cleavage|midriffs?|buttocks|behinds?|bottoms?|butts?|genitals?|"
@@ -142,6 +144,10 @@ def _blood(s, g):
             or re.search(r"\b(?:surgery|staples|pours|hospital|treat|cleans|wipes|pulls|sword|dies|crash|"
                          r"gauze|holds|shoots?|stabs|punches|hits|kicks|slashes)\b", s, re.I):
         return None
+    if re.search(r"\b(?:giv(?:es|ing|en)|gave) birth\b|\bchildbirth\b", s, re.I):
+        # Not hurt: she has had a baby.
+        whose = [n["who"] for n in whodoes.named(whodoes.words(s)) if re.search(r"wom[ae]n|girl|mother", n["who"], re.I)]
+        return "%s %s had a baby" % (whose[0], _verb(whose[0], "has", "have")) if whose else ""
     cut = re.match(r"^(.*?)\bblood from a (?:cut|wound|gash) on (?:his|her|their)\b", s, re.I)
     if cut and _ONES.search(cut.group(1)):
         return "%s %s hurt" % (_person(cut.group(1)), _are(_person(cut.group(1))))
@@ -212,6 +218,13 @@ def _drugs(s, g):
             said, _verb(said, "talks", "talk"), drug[0] if g == LITERAL and drug[0] in _DRUG_NAMES[:3] else "drugs")
     if drug and who == "Someone":
         return ""
+    if drug and re.search(r"\b(?:wip|brush|clean|wash|rub|dust)(?:e?s|ing)\b.*\b(?:from|off)\b", low):
+        # Off somebody's nose: it is they who have taken it.
+        whose = next((n["who"] for n in whodoes.named(whodoes.words(s)) if n["own"]), None) or (
+            who if re.search(r"\b(?:his|her|their) (?:\w+ )?(?:nose|nostrils?|lips?|face|mouth)\b", low) else None)
+        if g == SOFT or not whose or not re.search(r"\b(?:nose|nostrils?|lips?|face|mouth)\b", low):
+            return ""
+        return "%s %s taken %s" % (whose, _verb(whose, "has", "have"), drug[0] if g == LITERAL and drug and drug[0] in _DRUG_NAMES[:3] else "drugs")
     if ("needle" in low or "syringe" in low) and len(whodoes.named(whodoes.words(s))) > 1 and "protrud" not in low:
         return None if g != SOFT else ""
     if ("needle" in low or "syringe" in low) and (" out of " in low or " removes " in low or " from " in low):
@@ -303,7 +316,7 @@ def _sex(s, g):
         who = _person(s)
         return "%s %s a rude gesture" % (who, _verb(who, "makes", "make"))
     talk = re.search(r"\b%s\b" % _SAYS, low)
-    if talk and re.search(r"\b(?:sex\w*|lov\w+|prostitut\w+|strippers?|breasts?|genital\w*)\b", low) \
+    if talk and re.search(r"\b(?:sex\w*|(?:mak(?:e|es|ing)|made) love|love-?making|lovers?|to love (?:her|him|them)|condoms?|prostitut\w+|strippers?|breasts?|genital\w*)\b", low) \
             and "after sex" not in low:
         before = s[:talk.start()]
         who = _person(before[max(before.rfind(" as ") + 1, 0):])
@@ -518,6 +531,8 @@ _FIRST = _rules((
     (r"^(?=.*\b(?:surger\w+|operations?|implants?|augmentation|reassignment|transplants?)\b).*?\b(?:sings?|talks?|speaks?|discuss(?:es)?|mentions?|"
      r"describes?|asks?|tells?|jokes?|refers?|comments?|singing|talking)\b.*$",
      lambda m: "%s %s about an operation" % (_person(m.group(0)), _verb(_person(m.group(0)), "talks", "talk")) if _person(m.group(0)) != "Someone" else ""),
+    # What somebody is hit with is a thing.
+    (r"\b(hits?|strikes?|beats?|slaps?|smacks?|clubs?|hitting|beating|striking) (.+?) with (?:the|an?|another)(?: \w+'s)? (?:severed|decapitated) \w+\b", r"\1 \2"),
     # A bitten lip is nobody hurt.
     (r"^.*\b(?:her|his) (?:form|outline)\b.*$", ""),
     (r"^.*\bsigns?\b.*\b(?:nude|exotic|topless) dancers?\b.*$", ""),
@@ -535,7 +550,8 @@ _FIRST = _rules((
      r"\1 lies dead"),
     # Whoever carries it is not the one who was hurt.
     (r"^.*?\b(?:carr\w+|h[eo]ld\w*|throw\w*|lift\w*|picks? up|puts?|kick\w*)\b.*\b(?:severed|decapitated|cut off) (heads?|\w+)\b.*$",
-     lambda m: "Someone has been killed" if m.group(1).startswith("head") else "Someone is badly hurt"),
+     lambda m: ("" if " its " in m.group(0) else "%s %s been killed" % (lambda who: (who, _verb(who, "has", "have")))(
+         whodoes.beheaded(m.group(0)) or "Someone")) if m.group(1).startswith("head") else "Someone is badly hurt"),
     (r"\band exposes (?:him|her|the|them)\b.*$", ""),
     (r"\bbegins? to kiss and make out(?: on \w+ \w+)?\b", "kiss"),
     (r"\b(?:performs?|does) an? (?:pelvic exam|pelvic procedure|ultrasound|pelvic exam and ultrasound)\b(?: and ultrasound)? on\b"
@@ -799,6 +815,26 @@ _HALF = re.compile(
     % (_WHO, _FOLK, r"(?:seen|shown|visible|heard)", _WHO, _FOLK), re.I)
 
 
+# WHAT A CUT LEFT THAT IS NO SENTENCE, asked in general (2026-12-29): somebody "tells" another and nobody hears what, something
+# "is as", a thing is moved along nothing, a word that wants "with" stands at the end.
+_TOLD_WHAT = re.compile(r"\b(tells?|telling) ((?:%s )?(?:\w+[- ]){0,2}?%s(?: of (?:\w+[- ]){0,2}?%s)?(?: and (?:\w+[- ]){0,2}?%s)?|him|her|them)(?=$|,| (?:while|as|then)\b| and (?!(?:\w+[- ]){0,2}?%s\b))" % (_WHO, _FOLK, _FOLK, _FOLK, _FOLK), re.I)
+_NO_SENTENCE = re.compile(
+    r"\b(?:is|are) (?:while|when|because|as (?:he|she|it|they|an?|the|another|two|his|her|their))\b|"
+    r"\b(?:runs?|slides?|moves?|draws?|drags?|traces?|glides?) (?:the|an?|his|her|their) (?:(?!into|onto|over|across|along|down|up|through|"
+    r"against|under|toward|towards|to|from|on|in|off|out|back|away|around|at|by|behind)\w+ ?)*(?:blade|tip|edge|point|knife|razor|sword|finger|fingers|hand|hands)"
+    r"(?: of (?:the|an?|his|her|their) (?:\w+ )?\w+)?(?=$|,| (?:and|as|while)\b)", re.I)
+_WANTS_WITH = re.compile(r"\b(an? (?:\w+ )?\w+) (?:laced|spiked|filled|covered|mixed|soaked|coated|smeared|stuffed|loaded|lined|topped|poisoned)$", re.I)
+def _hurt_once(text):
+    """PURE. "A cook hurts a guard, then hurts him" is "A cook hurts a guard". Not where it is the guard who does it back
+    ("who then hurts him"), and not at the end of a list."""
+    for join in (", and then ", " and then ", ", then ", ", and ", " then ", " and "):
+        head, found, tail = text.rpartition(join)
+        if found and tail in ("hurts him", "hurts her", "hurts them", "hurts it", "hurt him", "hurt her", "hurt them", "hurt it"):
+            plain = "," not in head and " and " not in head and " who" not in head
+            return head if plain and (" hurts " in head or " hurt " in head) else text
+    return text
+
+
 # "A man is tied up and a bag is put", of "over his head".
 _LEFT_HANGING = re.compile(r"(?:,|,? and|,? as|,? while) (?:an?|the|his|her|their) \w+ (?:is|are) (?:placed|put|set|laid|pressed|shoved)$", re.I)
 
@@ -908,8 +944,8 @@ def _end_of(fate, g, plain):
     whom = whodoes.another(by, who) if by else ""
     if g == SOFT:
         up = "%s not get up again" % ("do" if many else "does")
-        if who == "Someone" and how != "dies" and not by:
-            return "Someone was hurt and did not get up again"
+        if (who == "Someone" and how != "dies" or how == "been") and not by:
+            return "%s %s hurt and did not get up again" % (who, "were" if many else "was")
         if who in ("him", "her", "them"):
             return "%s %s %s, and %s not get up again" % (
                 by, _verb(by, "hurts", "hurt"), who, {"him": "he does", "her": "she does", "them": "they do"}[who])
@@ -927,6 +963,8 @@ def _end_of(fate, g, plain):
         return "%s %s %s" % (by, _verb(by, "shoots and kills", "shoot and kill") if how == "shot" else _verb(by, "kills", "kill"), whom)
     if how == "dies":
         return "%s %s" % (who, _verb(who, "dies", "die"))
+    if how == "been":
+        return "%s %s been killed" % (who, _verb(who, "has", "have"))
     if how == "hanged":
         return "%s %s been hanged" % (who, _verb(who, "has", "have"))
     return "%s %s %skilled" % (who, _are(who), "shot and " if how == "shot" else "")
@@ -1012,7 +1050,7 @@ def _too_much(text, g, reasons):
     never = levelwords.NOT_AT_PG if g == PLAIN else levelwords.NOT_AT_PG | levelwords.NOT_AT_G
 
     def ask(w):
-        if w.isdigit() or w == "'s":
+        if w.isdigit() or w == "'s" or w.endswith(("-floor", "-story", "-storey")):
             return False
         return w in never or w not in levelwords.READ or body and (w in _OF_A_BODY or w == "top" and g == SOFT)
     return ask
@@ -1058,13 +1096,16 @@ def _finished(text, g, reasons=None):
     cut = whodoes.shorter(text, _too_much(text, g, reasons), not body)
     text = cut if cut is None or cut == text else whodoes.mend(cut)
     text = _LEFT_HANGING.sub("", text) if text else text
+    if text:
+        text = _TOLD_WHAT.sub(lambda m: "%s to %s" % ({"tells": "talks", "tell": "talk", "telling": "talking"}[m.group(1).lower()], m.group(2)), text)
+        text = _hurt_once(_WANTS_WITH.sub(r"\1", text))
     if text and text.endswith((" to put", " to put on", " puts on")):
         return None
     if text and (" kills " in text or "suicide" in text):        # how is what the level took out
         text = re.sub(r" by hurting (?:him|her|it)self$", "", text)
     if text and re.search(r"\bhas (?:his|her) arms,", text):
         return None
-    if not text or _HALF.search(text) or _NEVER_SAID[g].search(text):
+    if not text or _HALF.search(text) or _NO_SENTENCE.search(text) or _NEVER_SAID[g].search(text):
         return None
     return text[:1].upper() + text[1:] + "."
 
@@ -1100,6 +1141,7 @@ def _worded(sentence, reasons, tier, banned):
         if s and _NOTHING.search(s) and not describe._ACT.search(s):
             s = ""
     if s and g != LITERAL:
+        s = whodoes.injected(s, "a shot" if g == PLAIN else "medicine")
         blade = whodoes.runs_into(s)
         if blade is not None:
             s = blade

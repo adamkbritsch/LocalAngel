@@ -247,11 +247,12 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(describe.words_for(1.0), describe.MIN_ASK_WORDS)
         self.assertEqual(describe.words_for(5.5, 51), describe.MIN_ASK_WORDS)
 
-    def test_two_filters_at_once_are_both_read_first(self):
+    def test_two_filters_at_once_are_one_line_and_it_is_read_first(self):
         t = [track("m1", 0, 480), track("m2", 0, 480)]
         ms = [moment("m1", "Graphic Violence"), moment("m2", "Sex", "sexual")]
         lines = describe.captions.lines_for(t, ms, RATE)
-        self.assertEqual(describe.lead_chars(0, t, lines), sum(len(v) for v in lines.values()))
+        self.assertEqual(len(set(lines.values())), 1)
+        self.assertEqual(describe.lead_chars(0, t, lines), len(lines["m1"]))
         self.assertEqual(describe.lead_chars(480, t, lines), 0)
 
     def test_each_span_carries_its_frames_and_reason(self):

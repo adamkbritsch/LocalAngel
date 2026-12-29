@@ -118,6 +118,25 @@ class WhoDiesTests(unittest.TestCase):
         self.assertIn("creature", rows[1].lower())
 
 
+class WhoseItIsTests(unittest.TestCase):
+    def test_what_goes_into_its_neck_hurts_the_beast(self):
+        self.assertEqual(whodoes.runs_into("A man hits a goat with a fork and sticks the fork in its neck"), "A man hurts a goat")
+        self.assertEqual(whodoes.runs_into("A woman trips a man and sticks a fork in his leg"), "A woman hurts a man")
+        self.assertEqual(whodoes.runs_into("A woman looks after a man with a fork in his leg"), "A man is hurt")
+
+    def test_both_who_are_dead_are_named(self):
+        self.assertEqual(whodoes.lying("A dead woman and a dead boy are on a boat"), ("A woman and a boy", "dead"))
+        self.assertEqual(whodoes.lying("Dead goats and a man are on a boat")[1], "dead")
+        self.assertNotIn("man", whodoes.lying("Dead goats and a man are on a boat")[0])
+
+    def test_nobody_lives_without_a_head(self):
+        for s, want in (("A woman's severed foot and severed head are on a shelf", "A woman"), ("A man finds a woman's severed head", "A woman"),
+                        ("A severed head is in a basket", "Someone"), ("A creature carries its severed head", None),
+                        ("A man hits a woman with a severed head", None), ("A man finds a fake severed head", None),
+                        ("A woman's severed foot is on a shelf", None)):
+            self.assertEqual(whodoes.beheaded(s), want, s)
+
+
 class StillASentenceTests(unittest.TestCase):
     """The last look: what a word taken out of a line leaves has to be a sentence."""
 

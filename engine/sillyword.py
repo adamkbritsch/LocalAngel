@@ -286,7 +286,7 @@ WORDS = {
     "sexy": ("snazzy",), "sex": ("romance",), "sexual": ("romantic",), "sexually": ("romantically",),
     "sexier": ("snazzier",), "sexiest": ("snazziest",),
     "screw": lambda b, a: screw("", b, a, "kiss"), "screwed": lambda b, a: screw("ed", b, a, "kissed"),
-    "screwing": lambda b, a: screw("ing", b, a, "kissing"), "queer": ("different",),
+    "screwing": lambda b, a: screw("ing", b, a, "kissing"), "queer": lambda b, a: ("fella",) if PLAIN["queer"](b, a) == "fella" else ("different",),
     "ho": ("hooligan",), "hoe": ("hooligan",), "hos": ("hooligans",), "hoes": ("hooligans",),
     "scumbag": ("scallywag",), "scumbags": ("scallywags",), "douche": ("noodle",),
     "douchebag": ("noodlehead",), "douchebags": ("noodleheads",), "boobs": ("turnips",),
@@ -463,10 +463,50 @@ _NOT_A_NOUN = frozenset(
     "can't gonna wanted started tried called told because when while like then".split())
 
 
+# WHAT A WORD CAN COLOUR ("that ... lawyer") is asked by name since 2026-12-29. Nearly every next word was taken for one,
+# so the person went and "What's a ... doing here?" was said as "What's a old doing here?". In doubt somebody is meant:
+# "that fella barber" is odd, "the standing there" is no sentence.
+_NOUNS = frozenset(
+    "accent accountant actor agent army artist baby band bar barber bartender bastard bastards beggar boss bosses boy boys "
+    "boyfriend brother brothers buddy bum bums business butcher cab captain car cat chick church clothes clown club coach community "
+    "cook cooks cop cops country cousin cousins cowboy crew crook crooks crowd culture dad daughter dentist devil diner doctor doctors dog dogs dress "
+    "driver drivers dude dudes face family farmer father feet fellow fellows fighter film finger fingers food fool fools friend friends gang "
+    "gangster gangsters gentleman ghetto girl girls girlfriend god grandma grandpa guard guards guy guys hair hand hands hat head "
+    "holiday home house husband idiot joint judge kid kids king kingpin lady ladies language lawyer lawyers leader lives lover "
+    "maid man men market mayor mob money mom moron mother mouth movie music name names nanny neighbor neighborhood neighbors "
+    "neighbour neighbours nose nurse owner pal part party pastor people person pig pigs pimp place player players police "
+    "politician poet preacher president priest prince princess prisoner prisoners professor punk queen rapper rat restaurant "
+    "sailor school section shirt shoes shop side singer sister sisters skin slave slaves soldier soldiers son song songs store street stuff teacher "
+    "team teeth temple thief thieves thing things thug thugs tongue town trash village voice waiter waitress wife "
+    "wives witch woman women word words worker workers world writer king ring string wedding building painting clothing bed shed "
+    "belly coward cowards liar liars loser losers traitor traitors asshole assholes bitch bitches cocksucker cocksuckers cunt cunts "
+    "dick fucker fuckers motherfucker motherfuckers prick pricks pussy whore whores".split())
+_NOUN_END = re.compile(r"(?:[a-z](?:man|men|woman|women|people|folks?)|[a-z]{3}(?:ists?|ians?|ments?|tions?|ness|ship|hood))$")
+_ASKED = re.compile(r"\b(?:did|does|do|can|could|will|would|should|has|have|had|is|are|was|were|let|make|made|see|saw|watch|hear|heard|"
+                    r"help)(?:n['\u2019]t)? (?:the|that|this|these|those|an?|some|your|my|his|her|our|their|any|no) (?:\w+ )?$", re.I)
+
+
 def _names(before, after):
     """PURE. Does the next word name what this one colours ("... doctor")?"""
     word = re.match(r" ([\w'\u2019-]+)", after)
-    return bool(word) and word.group(1).lower().replace("\u2019", "'") not in _NOT_A_NOUN
+    word = word and re.sub(r"'s$", "", word.group(1).lower().replace("\u2019", "'"))
+    return bool(word) and word not in _NOT_A_NOUN and (word in _NOUNS or not _ASKED.search(before) and bool(_NOUN_END.search(word)))
+
+
+# THE ARTICLE BEFORE A MUTED WORD IS THE FILM'S OWN, and is heard. Where the word alone is said, one that does not fit it
+# gives way to one that does.
+_AFTER = {"a": {"old": "local", "airhead": "dingbat", "attacker": "criminal", "undressed": "barefoot", "elbow": "knuckle",
+                "attack": "crime", "attacked": "hurt"},
+          "an": {"fella": "old fella", "private": "intimate", "backside": "armpit", "crush": "infatuation", "butt": "idiot",
+                 "jerk": "idiot", "pancake-face": "acorn-face", "tough guy": "expert", "rump-thumper": "acrobat",
+                 "beating": "earful", "rump-thumping": "earful", "doggone": "awful", "good time": "adventure",
+                 "wild party": "evening party"}}
+
+
+def _fits(new, head):
+    """PURE. `new`, or what stands for it behind the "a" or "an" that `head` ends on."""
+    m = _ARTICLE.search(head)
+    return _AFTER[(m.group(1) + m.group(2)).lower()].get(new, new) if m else new
 
 
 # What a film about segregation is about: the word goes and what the line says stays.
@@ -633,8 +673,7 @@ def slots(text, uses=None, table=None, whole=False):
         word = re.sub(r"[^a-z'-]", "", m.group(1).lower().replace("\u2019", "'")).strip("'-")
         before, behind = bare(text[:m.start()]), bare(text[m.end():])
         after = _WORDS_IN.match(behind.lstrip())
-        if word in _COLOURS and behind[:1] == " " and after \
-                and after.group(0).lower() not in _NOT_A_NOUN:
+        if word in _COLOURS and _names(before, behind):
             if not whole:
                 head, tail = _swap(text, m.start(), m.end(), "local", 1, whole)
                 text, at = head + tail, len(head)
@@ -671,7 +710,7 @@ def slots(text, uses=None, table=None, whole=False):
         if new is None:
             at = m.end()
             continue
-        head, tail = _swap(text, m.start(), m.end(), new, 1, whole)
+        head, tail = _swap(text, m.start(), m.end(), new if whole else _fits(new, before), 1, whole)
         text, at = head + tail, len(head)
 
 

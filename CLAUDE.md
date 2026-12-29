@@ -588,7 +588,7 @@ span that says nothing new shows nothing (`describe.notes`, below). MEASURED on
 Drive: 127 spans, 111 to 114 shown a tier, the longest up 4.96 s. **Never a gate:** no model, no proxy or a
 dropped sentence leaves the reason alone and a line in the report.
 
-- **What a person at VidAngel wrote of the scene comes first** (`engine/told.py`, `WORDING` 20,
+- **What a person at VidAngel wrote of the scene comes first** (`engine/told.py`, `WORDING` 21,
   2026-12-29). Their sentence says WHAT happens ("A man holds another man under in a lake", where the model
   had seen somebody swim out to sea); the model adds only what it leaves out (who, where, how it ends), and where the
   two disagree VidAngel is right (`describe.notes(told=)`). No model is needed for theirs.
@@ -601,11 +601,15 @@ dropped sentence leaves the reason alone and a line in the report.
   - **Read word by word** (`engine/whodoes.py`): "dead" and "bloody" are of the one they stand beside, a
     threat or a joke is not told as done, and where a sentence does not say who, nobody is named. At G
     what is done to somebody is always who hurts whom. `whodoes.mend` looks last: is it a sentence?
+    What a cut leaves is asked in general (`told._NO_SENTENCE`, "A man's hand is as he holds a rope"), not
+    word by word. "A dead man and a dead woman" are both dead, a drawing of something is not the thing, and
+    an injection or a birth is no wound.
   - **A death is plot, and every level says it** (`whodoes.death`, decided 2026-12-29): PG "A man shoots and
     kills another man.", G "A man hurts another man, who does not get up again." What is said outright counts
     (to death, drowns, beheads), and what can mean nothing else (shot in the head, a throat cut, blown up). A
     wound in the chest or belly does not, nor a threat, a toy, a trick, an operation or somebody dead already.
-    Who dies is the one it is told of, never whoever stands nearest or carries what is left.
+    Who dies is the one it is told of, never whoever stands nearest or carries what is left. A head that is
+    off is a death too (`whodoes.beheaded`), its owner's where the sentence says whose.
   - **Below PG-13 a word nobody has read is not said** (`engine/levelwords.py`). A list of what may not
     be said always missed the next word. A new one costs the end of a line, or the line. MEASURED on
     300 unread lines a level: too much 3 at G and 3 at PG, false 1 and 2, no sentence 2 and 0; the
@@ -855,6 +859,10 @@ top of the picture at 2.5% of its height, and nothing tied a line's length to it
   - a black screen too short for its whole reason carries a shorter one (`caption_for`):
     "Graphic violence — picture blacked out, sound muted", then "Graphic violence, sound
     muted", then "Graphic violence";
+  - several scenes that touch or overlap are ONE black screen and have one reason (`captions.joined`,
+    2026-12-29): "Graphic violence, nudity — picture blacked out", the graver first, three at most, what
+    says the same twice said once (`COVERS`), and "sound muted" only where every one of them is. Until then
+    each put up its own and they followed each other too fast to be read;
   - the model is asked for only as many words as the span has time for (`describe.words_for`),
     less the time the reason above takes where a stretch begins (a span's `lead`);
   - a sentence that still runs over is cut at a clause (never inside a phrase, never on the
@@ -956,6 +964,10 @@ keeps its sound carries none, because the line is heard. They are burned into th
     another filter is switched. Never a counter that runs through the film.
   - "God" spoken of in earnest ("God came down from heaven", which Pulp Fiction's plot turns on)
     is "the Lord" at G and PG: neither a joke nor "gosh".
+  - **What stands beside a muted word is the film's own, and is heard.** So a word for a person goes only
+    where the next word surely names somebody or something ("that ... lawyer", `sillyword._NOUNS`); in doubt
+    it is "fella" ("What's a ... doing here?" came out as "What's a old doing here?"). And behind the film's
+    "a" or "an" stands a word that fits it (`_AFTER`). `test_plainword.BesideTheWord` asks it of every word in both lists.
   - They are put in LAST, after the rules above, so none stands in for a sexual word or dresses up
     an assault's shout.
   - MEASURED on Pulp Fiction's 77 silent lines: 64 stay at PG-13, 63 at PG, 62 at G, 7 of them

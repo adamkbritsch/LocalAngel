@@ -557,8 +557,9 @@ def lying(s):
             n = dict(of, how=n["how"]) if of else n
         if out:
             joined = together(ws, ns, n["start"], True)
-            # "a dead man and woman" are both dead; "dead cows and a farmer" are not.
-            both = joined and joined[0] != n["who"] and " and a" not in joined[0]
+            # "a dead man and woman" and "a dead man and a dead woman" are both dead; "dead cows and a farmer" are not.
+            both = joined and joined[0] != n["who"] and (" and a" not in joined[0] or all(
+                m["how"] & out for m in ns if n["start"] <= m["start"] and m["end"] <= joined[1]))
             return joined[0] if both else n["who"], "unconscious" if "unconscious" in out else "dead"
     for k, x in enumerate(ws):
         how = "dead" if x.w == "dead" else "unconscious" if x.w == "unconscious" or x.w == "passed" and [
@@ -1154,7 +1155,8 @@ def shorter(text, too_much, parts_go=False):
     lead = together(ws, named(ws), 0, True)
     first = lead[1] if lead else 1
     # "and" may stand inside what is not said: "his head and his leg".
-    cut = next((i for i in range(bad, first, -1) if ws[i].w in _BREAKS_OFF), None)
+    cut = next((i for i in range(bad, first, -1) if ws[i].w in _BREAKS_OFF or ws[i].w == "that" and any(
+        x.w in ("tells", "tell", "telling") for x in ws[first:i])), None)
     while cut and ws[cut - 1].w in _BREAKS_OFF:
         cut -= 1
     if cut and cut < bad and ws[cut].w in ("out", "off") and ws[cut + 1].w in _BREAKS_OFF:
@@ -1303,7 +1305,7 @@ _NOT_A_WOUND = frozenset("mouth mouths hand hands hair ear ears lip lips finger 
 _PICTURES = ("photo", "photos", "photograph", "photographs", "picture", "pictures", "poster", "posters", "painting", "paintings",
              "drawing", "drawings", "cover", "depicts", "depict", "depicted", "depicting", "statue", "statues", "mannequin",
              "mannequins", "doll", "dolls", "dummy", "image", "images", "artwork", "sculpture", "figurine", "figurines", "tattoo",
-             "tattoos", "cartoon", "comic", "decoy", "puppet", "puppets", "sign", "signs", "carving", "carvings", "effigy", "toy", "toys", "simulated", "replica", "costume")
+             "tattoos", "illustration", "illustrations", "sketch", "sketches", "portrait", "portraits", "mural", "murals", "cartoon", "comic", "decoy", "puppet", "puppets", "sign", "signs", "carving", "carvings", "effigy", "toy", "toys", "simulated", "replica", "costume")
 
 
 def only_a_picture(written, told):
@@ -1312,7 +1314,7 @@ def only_a_picture(written, told):
         return False
     # Hit by a statue, or with one: it is as good as a stone.
     ws = [x.w for x in words(written)]
-    ws = [w for i, w in enumerate(ws) if not (w in ("statue", "statues", "carving", "mannequin") and any(p in ("by", "with", "into", "onto", "against", "falling") for p in ws[max(0, i - 3):i]))]
+    ws = [w for i, w in enumerate(ws) if not (w in ("statue", "statues", "carving", "mannequin", "portrait", "portraits") and any(p in ("by", "with", "into", "onto", "against", "falling") for p in ws[max(0, i - 3):i]))]
     return any(w in _PICTURES for w in ws) and not any(w in told for w in _PICTURES)
 
 
@@ -1421,6 +1423,11 @@ falls fall falling jumps jump jumping leans leaps climbs moves crawls pours pour
 splashes vomits food liquid crawl inject injects injecting cake pie cream snow sand sauce powder kisses kiss""".split())
 
 
+# Who "his", "her", "its" and "their" can be.
+_WHOSE = {"his": lambda n: n["kind"] in ("man", "boy", "gentleman"), "her": lambda n: n["kind"] in ("woman", "girl"),
+          "its": lambda n: n["kind"] in BEASTS, "their": lambda n: are(n["who"]) == "are"}
+
+
 def runs_into(s):
     """PURE. "A man hurts another man" for a blade that goes into somebody ("throws a fork into the cook's ear",
     "has a needle in her chest"); "" where it is not said whose head that is, None where no blade does."""
@@ -1438,12 +1445,38 @@ def runs_into(s):
                     continue
                 lead = together(ws, ns, 0, True)
                 whom = next((n for n in ns if n["start"] >= j and n["own"]), None)
+                if not whom and lead and not lying(s):
+                    # "hits a goat with a fork and sticks it in its neck": the goat's, not the cook's.
+                    its = next((y.w for y in ws[j + 1:j + 4] if y.w in _WHOSE), None)
+                    near = [n for n in ns if lead[1] <= n["start"] and n["end"] <= i and _WHOSE.get(its, lambda n: False)(n)]
+                    if near and ws[near[-1]["end"]].w in ("has", "have", "with", "who") and not any(y.w == "and" for y in ws[near[-1]["end"]:i]):
+                        return _is_hurt(near[-1]["who"])
+                    if near and not not_done(ws):
+                        return "%s %s %s" % (lead[0], verb(lead[0], "hurts", "hurt"), another(lead[0], near[-1]["who"]))
                 if whom and lead and lead[1] <= i and not lying(s):
                     return "%s %s %s" % (lead[0], verb(lead[0], "hurts", "hurt"), another(lead[0], whom["who"]))
                 if whom or lead and not lying(s):
                     return _is_hurt(whom["who"] if whom else lead[0])
                 return None if lying(s) else ""
     return None
+
+
+def injected(s, what):
+    """PURE. A needle that helps is no wound: "gives a cook an injection in his neck" is "gives a cook a shot". `what`: how
+    the level calls it. A shot of whiskey is a drink and stays."""
+    ts, ws = s.split(), words(s)
+    if len(ts) != len(ws):
+        return s
+    for n in named(ws):
+        k = n["end"]
+        if n["start"] and ws[n["start"] - 1].w in ("gives", "give", "giving") and not n["own"]:
+            rest = [x.w for x in ws[k:]]
+            if rest[:2] == ["an", "injection"] or rest[:2] == ["a", "shot"] and (
+                    rest[2:4] and rest[2] in ("in", "into", "to") and rest[3] in ("his", "her", "their") or rest[2:3] == ["of"] and rest[3:4]
+                    and rest[3] in ("adrenaline", "epinephrine", "medicine", "insulin", "morphine", "penicillin")):
+                more = next((i for i in range(k + 2, len(ws)) if ws[i].w in ("and", "as", "while", "then", "before", "after")), len(ws))
+                return " ".join(ts[:k] + [what] + ts[more:])
+    return s
 
 
 def stuck_in(s):
@@ -1625,6 +1658,31 @@ def whom_he_is(before, s):
     return " ".join([who] + rest)
 
 
+_NO_LONGER_ON = re.compile(r"\b(?:severed|decapitated|cut[- ]off|chopped[- ]off) heads?\b", re.I)
+
+
+def beheaded(s):
+    """PURE. Whose severed head it is ("a cook's severed hand and severed head"), "Someone" where it is not said, or
+    None: nobody lives without one."""
+    m = _NO_LONGER_ON.search(s)
+    ws = words(s)
+    if not m or any(x.w in _NOT_FOR_GOOD for x in ws) or not_done(ws):
+        return None
+    ns = named(ws)
+    at = len(words(s[:m.start()]))
+    if ws[at - 1:at] and ws[at - 1].w == "its" or "with" in [x.w for x in ws[max(0, at - 4):at]]:
+        return None             # a beast that lives on, or what somebody is hit with
+    own = [n for n in ns if n["own"] and n["end"] <= at and not any(x.w in DOES or x.w in _BE for x in ws[n["end"]:at])]
+    if own:
+        who = own[-1]
+    else:
+        end = len(words(s[:m.end()]))
+        who = next((n for n in ns if n["start"] == end + 1 and ws[end].w == "of"), None)
+    if not who or who["kind"] in ("body", "bodies"):
+        return "Someone"
+    return None if who["who"].split()[-1] in _NEEDS_MORE or who["who"].split()[-1] in _SMALL_BEASTS else who["who"]
+
+
 def death(s):
     """PURE. (who does it or None, who dies, how) of a sentence somebody dies in, or None. Who dies is plot, and
     is said at every level. `how` is "shot", "killed", "blown", "dies" or "himself"."""
@@ -1633,6 +1691,8 @@ def death(s):
     if any(x.w in _NOT_FOR_GOOD for x in ws):
         return None
     if not ns:
+        if beheaded(s):
+            return None, "Someone", "been"
         k = next((k for k in range(len(ws) - 1) if ws[k].w in ("he", "she") and ws[k + 1].w == "dies"), None)
         return None if k is None or not_done(ws, k) else (None, "A man" if ws[k].w == "he" else "A woman", "dies")
     if any("dead" in n["how"] for n in ns):
@@ -1700,4 +1760,4 @@ def death(s):
         if not who or who.split()[-1] in _SMALL_BEASTS or not outright and how != "blown" and who.split()[-1] in _NEEDS_MORE:
             continue
         return by, who[:1].upper() + who[1:] if not by else low(who), how
-    return None
+    return (None, beheaded(s), "been") if beheaded(s) else None
