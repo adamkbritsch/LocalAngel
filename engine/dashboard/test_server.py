@@ -514,6 +514,9 @@ class ShortNameTests(unittest.TestCase):
             "Drive (2011) {edition-Theatrical} [2160p UHD BluRay HEVC 10bit TrueHD 7.1 Atmos].mkv"),
             "Drive (2011), Theatrical")
         self.assertEqual(server.short_name("a.mkv"), "a")
+        self.assertEqual(server.short_name("Les Mis\xc3\xa9rables (2012) [2160p].mkv"), "Les Mis\u00e9rables (2012)", "as it is written, not as the NAS sends it")
+        row = server._film_row({"source_name": "Les Mis\xc3\xa9rables (2012).mkv"})
+        self.assertEqual((row["title"], row["source_name"]), ("Les Mis\u00e9rables (2012).mkv", "Les Mis\xc3\xa9rables (2012).mkv"), "it is found by the other")
         self.assertEqual(server.short_name("S.W.A.T [2160p].mkv"), "S.W.A.T", "its extension went with the tags")
 
 

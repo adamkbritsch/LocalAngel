@@ -147,6 +147,15 @@ def rating_of(work):
     return None
 
 
+def spelled(name):
+    """PURE. A name off the NAS as it is written: its bytes come one letter each, so "Les Mis\u00e9rables" arrives with two
+    letters for the one, and was no title VidAngel has. A name that is right already stays."""
+    try:
+        return str(name or "").encode("latin-1").decode("utf-8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return str(name or "")
+
+
 def normalize_title(title):
     """PURE. Lowercase, drop a leading "the", a year in brackets, accents and all punctuation.
     'The Drive (2011)' and 'drive' are the same film as far as matching is concerned.
@@ -154,7 +163,7 @@ def normalize_title(title):
     A YEAR IN THE TITLE STAYS (2026-12-28). Every four-digit year used to be cut: "1917" and
     "2012" had no title left ("no title", so no filters), and "Blade Runner 2049" was looked up
     and matched as "Blade Runner". The year a film came out is written in brackets."""
-    t = unicodedata.normalize("NFKD", str(title or "")).lower()
+    t = unicodedata.normalize("NFKD", spelled(title)).lower()
     t = "".join(c for c in t if not unicodedata.combining(c))
     t = re.sub(r"[(\[]\s*(19|20)\d{2}\s*[)\]]", " ", t).strip()
     t = re.sub(r"['\u2018\u2019`]", "", t)             # Ocean's = Oceans, as VidAngel's slugs have it

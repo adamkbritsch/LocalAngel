@@ -246,8 +246,8 @@ def event_text(kind, detail):
         text = EVENT_WORDS[kind] % {
             "film": film or "a film", "with": " with " + film if film else "",
             "freed": "%.0f GB" % (freed / 1e9) if freed >= 1e9 else "%.0f MB" % (freed / 1e6),
-            "output": os.path.basename(detail.get("output") or "") or "the edition",
-            "now": os.path.basename(detail.get("now") or "") or "its new place is not known",
+            "output": vidangel.spelled(os.path.basename(detail.get("output") or "")) or "the edition",
+            "now": vidangel.spelled(os.path.basename(detail.get("now") or "")) or "its new place is not known",
             "why": ": " + why if why else ""}
         return text[:239] + "."
     bits = []
@@ -323,7 +323,7 @@ def _film_row(sm):
     return {
         "fingerprint": sm.get("fingerprint"),
         "source_name": sm.get("source_name"),
-        "title": sm.get("source_name"),
+        "title": vidangel.spelled(sm.get("source_name")) or None,
         "state": sm.get("state"),
         "state_detail": sm.get("state_detail"),
         "tier": sm.get("tier"),
@@ -957,7 +957,7 @@ def _pipeline_view(remote_path, sm, transcript_pending, sup, plan=None, decide=N
 def short_name(name):
     """PURE. A film's name without its release tags or extension, as the page's list shows it
     (words.js shortTitle): 'Drive (2011) {edition-Theatrical} [2160p ...].mkv' -> 'Drive (2011), Theatrical'."""
-    name = name or ""
+    name = vidangel.spelled(name)
     if " [" in name:
         name = name[:name.index(" [")]          # and the extension with it
     else:
@@ -1201,7 +1201,7 @@ def build_state():
             row = _film_row(sm)
         else:
             row = {"fingerprint": fp, "source_name": os.path.basename(item.get("remote_path") or ""),
-                   "title": os.path.basename(item.get("remote_path") or ""),
+                   "title": vidangel.spelled(os.path.basename(item.get("remote_path") or "")),
                    "state": "unscanned", "state_detail": "", "tier": item.get("tier") or "PG",
                    "counts": {}}
         row["remote_path"] = item.get("remote_path")

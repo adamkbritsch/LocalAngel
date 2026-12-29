@@ -694,6 +694,17 @@ class SameTitleTests(unittest.TestCase):
         self.assertEqual(vidangel.normalize_title("Blade Runner 2049 (2017)"), "blade runner 2049")
         self.assertEqual(vidangel.normalize_title("Drive [2011]"), "drive")
 
+    def test_a_name_off_the_nas_is_the_title_it_is(self):
+        """Its bytes come one letter each: Les Miserables with its accent was two letters longer than the title
+        VidAngel has, so the film was refused for having no filters. It has 140."""
+        wire = "Les Mis\xc3\xa9rables"
+        self.assertEqual(vidangel.spelled(wire), "Les Mis\u00e9rables")
+        self.assertEqual(vidangel.match_key(wire), vidangel.match_key("Les Mis\u00e9rables"))
+        self.assertEqual(vidangel.slugify(wire), "les-miserables")
+        for right in ("Les Mis\u00e9rables", "Am\u00e9lie", "Ocean\u2019s Eleven", "Drive", ""):
+            self.assertEqual(vidangel.spelled(right), right)
+        self.assertEqual(vidangel.spelled(None), "")
+
     def test_accents_and_apostrophes_are_spelling(self):
         self.assertEqual(vidangel.normalize_title("Am\u00e9lie"), "amelie")
         self.assertEqual(vidangel.normalize_title("Ocean\u2019s Eleven"), "oceans eleven")

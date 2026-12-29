@@ -71,6 +71,9 @@ class TitleYearTests(unittest.TestCase):
         self.assertEqual(vidalign.title_year_from_path("/media/Dark Knight (2008).mkv"),
                          ("Dark Knight", 2008))
 
+    def test_a_name_off_the_nas_is_read_as_it_is_written(self):
+        self.assertEqual(vidalign.title_year_from_path("/M/Movies/Les Mis\xc3\xa9rables (2012)/a.mkv"), ("Les Mis\u00e9rables", 2012))
+
     def test_junk_and_empty(self):
         for junk in (None, "", "/media/movie.mkv", "/a/b/Some Film.mkv", 42):
             self.assertEqual(vidalign.title_year_from_path(junk), (None, None))

@@ -104,7 +104,7 @@ def title_year_from_path(path):
     for comp in parts[1:-1] + parts[-1:]:
         m = re.search(r"^(.+?)\s*\((\d{4})\)", comp)
         if m and m.group(1).strip():
-            return m.group(1).strip(), int(m.group(2))
+            return vidangel.spelled(m.group(1).strip()), int(m.group(2))
     return None, None
 
 
