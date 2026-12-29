@@ -73,8 +73,11 @@ def same_site(headers):
     origin = headers.get("Origin")
     if not origin:
         return True
+    came = urlsplit(origin.strip().lower())
+    if relayed(headers) and came.scheme != "https":
+        return False            # the relay serves https alone: the same name without it is not us
     here = {(headers.get(h) or "").strip().lower() for h in ("Host", "X-Forwarded-Host")} - {""}
-    return urlsplit(origin.strip().lower()).netloc in here
+    return came.netloc in here
 
 
 def as_owner(client_ip, headers, me):

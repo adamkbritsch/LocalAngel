@@ -53,6 +53,8 @@ class WhoTests(unittest.TestCase):
         self.assertTrue(webfront.same_site({"Host": "x", "Sec-Fetch-Site": "none"}))     # typed in
         self.assertFalse(webfront.same_site(dict(RELAY, Origin="https://evil.example")))
         self.assertFalse(webfront.same_site(dict(RELAY, Origin="null")))
+        # The relay serves https alone: the same name over plain http is not our page.
+        self.assertFalse(webfront.same_site(dict(RELAY, Origin="http://" + RELAY["Host"])))
         self.assertFalse(webfront.same_site(dict(RELAY, **{"Sec-Fetch-Site": "cross-site"})))
         self.assertFalse(webfront.same_site(dict(RELAY, **{"Sec-Fetch-Site": "same-site"})))
         # Same name, another port, is another site.
