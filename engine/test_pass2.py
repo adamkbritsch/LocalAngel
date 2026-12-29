@@ -337,44 +337,46 @@ class SegdirTests(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def test_matching_identity_is_reused(self):
-        ident = {"fingerprint": "abc", "decisions": "1111"}
-        d = os.path.join(self.tmp, "segments")
-        pass2.ensure_segdir(d, ident)
-        with open(os.path.join(d, "seg0000.hevc"), "w") as f:
-            f.write("x")
-        _p, reused = pass2.ensure_segdir(d, ident)
-        self.assertTrue(reused)
-        self.assertTrue(os.path.exists(os.path.join(d, "seg0000.hevc")))
+    PLAN = [("copy", 0, 96), ("encode", 96, 168), ("copy", 168, 336)]
+    FROM = {"film": "abc", "rate": "24000/1001", "size": [16, 9], "metadata": [None, 0, None]}
 
-    def test_changed_identity_wipes_rather_than_mixes(self):
-        d = os.path.join(self.tmp, "segments")
-        pass2.ensure_segdir(d, {"fingerprint": "abc", "decisions": "1111"})
-        with open(os.path.join(d, "seg0000.hevc"), "w") as f:
-            f.write("x")
-        _p, reused = pass2.ensure_segdir(d, {"fingerprint": "abc", "decisions": "2222"})
-        self.assertFalse(reused)
-        self.assertFalse(os.path.exists(os.path.join(d, "seg0000.hevc")))
+    def name(self, kind="encode", a=96, b=168, commands=(("ffmpeg", "-i", "/x/in.mkv", "-t", 3),), cover=(), **more):
+        return pass2.piece_name(kind, a, b, pass2.piece_from("/x/in.mkv", commands, cover, **dict(self.FROM, **more)))
 
-    def test_corrupt_manifest_wipes(self):
+    def folder(self, *names):
         d = os.path.join(self.tmp, "segments")
-        pass2.ensure_segdir(d, {"a": 1})
-        with open(os.path.join(d, "manifest.json"), "w") as f:
-            f.write("{not json")
-        _p, reused = pass2.ensure_segdir(d, {"a": 1})
-        self.assertFalse(reused)
+        os.makedirs(d, exist_ok=True)
+        for n in names:
+            with open(os.path.join(d, n), "w") as f:
+                f.write("x")
+        return d
 
-    def test_pieces_nobody_can_name_are_not_taken_for_this_render_s(self):
-        """An engine ended while it threw a film's old pieces away can leave some of them without
-        their manifest, and a piece is known by its number and its count of frames alone."""
-        d = os.path.join(self.tmp, "segments")
-        pass2.ensure_segdir(d, {"decisions": "1111"})
-        with open(os.path.join(d, "seg0000.hevc"), "w") as f:
-            f.write("x")
-        os.unlink(os.path.join(d, "manifest.json"))
-        _p, reused = pass2.ensure_segdir(d, {"decisions": "2222"})
-        self.assertFalse(reused)
-        self.assertEqual(os.listdir(d), ["manifest.json"])
+    def test_a_piece_is_known_by_everything_it_is_made_from(self):
+        black, other = [(4, 9, lambda: b"black")], [(4, 9, lambda: b"black, and a word")]
+        self.assertEqual(self.name(cover=black), self.name(cover=[(4, 9, b"black")]))
+        names = [self.name(cover=black), self.name(cover=other), self.name(cover=[(4, 10, b"black")]), self.name(),
+                 self.name(commands=[("ffmpeg", "-i", "/x/in.mkv", "-t", 4)]), self.name(film="abd"),
+                 self.name(metadata=[2, 0, None]), self.name(b=169), self.name(kind="copy")]
+        with mock.patch.object(pass2, "PICTURE_REV", pass2.PICTURE_REV + 1):
+            names.append(self.name())
+        self.assertEqual(len(set(names)), len(names))
+
+    def test_and_not_by_where_the_film_lies(self):
+        moved = pass2.piece_from("/y/in.mkv", [("ffmpeg", "-i", "/y/in.mkv", "-t", 3)], **self.FROM)
+        self.assertEqual(pass2.piece_name("encode", 96, 168, moved), self.name())
+
+    def test_only_pieces_of_a_stretch_that_is_still_wanted_stay(self):
+        mine, copy = self.name(), self.name("copy", 0, 96)
+        d = self.folder(mine, copy, mine + ".rpu", self.name("copy", 96, 168), self.name(b=200), "seg0000.hevc",
+                        "manifest.json")
+        self.assertEqual(pass2.keep_pieces(d, self.PLAN), 2)
+        self.assertEqual(sorted(os.listdir(d)), sorted([mine, copy, mine + ".rpu"]))
+
+    def test_and_of_one_stretch_only_the_piece_it_is_to_be(self):
+        old, new, copy = self.name(), self.name(cover=[(4, 9, b"black")]), self.name("copy", 0, 96)
+        d = self.folder(old, old + ".rpu", new, copy)
+        pass2.drop_other_pieces(d, ("encode", 96, 168), new)
+        self.assertEqual(sorted(os.listdir(d)), sorted([new, copy]))
 
 
 class MasteringTests(unittest.TestCase):

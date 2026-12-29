@@ -20,10 +20,10 @@ Three things do the load-bearing work:
   3. Frame numbers, not seconds, everywhere. Seeks and mute spans all come off the same rational rate
      through the same midpoint helper.
 
-Resume is identity-checked: the manifest records the fingerprint, the tier and a digest of every
-decision, and any mismatch WIPES the segment directory rather than mixing two renders. A segment
-directory half-built from a previous set of decisions is the kind of bug that produces a file that
-is correct for 90 minutes and wrong for ten.
+Resume goes by the piece (piece_name): each finished one is named by a checksum of everything it is
+made from, the frames put into it included, so a render takes over the very pieces it would make and
+no others. A picture joined from pieces of another set of decisions is the kind of bug that produces
+a file that is correct for 90 minutes and wrong for ten.
 """
 
 from __future__ import print_function
@@ -385,12 +385,11 @@ def decisions_digest(sm):
 
 
 def manifest_identity(sm, source_frames, rpu_frames, plan=None, picture=None):
-    """PURE. What a segment directory is allowed to be reused for. Any difference wipes it.
+    """PURE. What the JOINED picture is allowed to be taken over for (keep_made). Its pieces each have
+    their own (piece_from).
 
-    The PLAN is part of the identity. seg0007 under one copy/encode split is a different range of
-    frames than seg0007 under another, so reusing files across a plan change would silently splice
-    two renders together — and every frame-count gate would still pass, because the totals would
-    still add up."""
+    The PLAN is part of the identity: every frame-count gate would pass a picture joined from another
+    copy/encode split, because the totals would still add up."""
     media = sm.get("media") or {}
     return {"schema": segmap.SCHEMA_VERSION,
             "fingerprint": sm.get("fingerprint"),
@@ -537,27 +536,53 @@ def piece_work(kind, a, b):
     return (b - a) * (COPIED_SHARE if kind == "copy" else 1.0)
 
 
-def ensure_segdir(path, identity):
-    """(dir, reused). Identity-checked resume: a manifest mismatch WIPES rather than mixes, and so
-    does none at all: a wipe that was cut off leaves pieces nobody can name.
+def piece_name(kind, a, b, made_from=None):
+    """PURE. A finished piece's file: its frames, and a checksum of EVERYTHING it is made from (piece_from).
 
-    Visionary learnt this the expensive way — a stale segment directory produces a file that is
-    correct for most of its runtime and wrong for the rest, which is far worse than starting over."""
-    manifest = os.path.join(path, "manifest.json")
-    if os.path.isdir(path):
-        try:
-            with open(manifest) as f:
-                if json.load(f) == identity:
-                    return path, True
-        except (ValueError, OSError):
-            pass
-        shutil.rmtree(path, ignore_errors=True)
+    So a piece is taken over by a render that wants that very piece and by no other: one black screen a
+    second longer made the whole picture again until 2026-12-29 (55 minutes for Pulp Fiction). Visionary
+    learnt the other way the hard way: pieces known by a number gave a film right for most of its runtime
+    and wrong for the rest. Without `made_from`, what every piece of these frames begins with."""
+    name = "%s-%07d-%07d-" % (kind, a, b)
+    return name if made_from is None else "%s%s.hevc" % (name, made_of(made_from)[:20])
+
+
+def piece_from(source, commands, cover=(), **more):
+    """What a piece is made from: the very commands (the film's path aside, which is no part of it), each
+    replacement frame by its own bytes, writing and all, and `more`: the film, its metadata. With the code's
+    own revision, for what no command says (framepipe)."""
+    return dict(more, rev=PICTURE_REV, commands=[["<film>" if x == source else str(x) for x in c] for c in commands],
+                cover=[[lo, hi, hashlib.sha1(f() if callable(f) else f).hexdigest()] for lo, hi, f in cover])
+
+
+def keep_pieces(path, plan):
+    """The pieces' folder, with nothing in it but pieces of a stretch of this `plan`: how many. The rest is no
+    use to it, and as big as the film."""
     os.makedirs(path, exist_ok=True)
-    tmp = manifest + ".part"
-    with open(tmp, "w") as f:
-        json.dump(identity, f, indent=1, sort_keys=True)
-    os.replace(tmp, manifest)
-    return path, False
+    heads, names = tuple(piece_name(*p) for p in plan), os.listdir(path)
+    for name in names:
+        if not name.startswith(heads):
+            os.unlink(os.path.join(path, name))
+    return len([n for n in names if n.startswith(heads) and n.endswith(".hevc")])
+
+
+def drop_other_pieces(path, piece, wanted):
+    """This stretch, (kind, a, b), is to be the piece `wanted`: what else there is of it goes, before its room is
+    needed."""
+    for name in os.listdir(path):
+        if name.startswith(piece_name(*piece)) and name != wanted:
+            os.unlink(os.path.join(path, name))
+
+
+def checksum_of(path):
+    """What is in a file, or None with no file."""
+    if not path:
+        return None
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
 
 
 def slice_rpu(rpu, a, b, total, out_path, dovi_tool=versions.DOVI_TOOL, cfg_path=None,
@@ -664,6 +689,19 @@ def encode_segment(*args, **kw):
     return False, "%s, %d times in a row" % (STUCK, STUCK_TRIES)
 
 
+def encode_commands(source, a, b, seg_rpu, out_hevc, rate, master_display, max_cll, cap_mbps=VIDEO_CAP_MBPS,
+                    colours=None):
+    """(decode, encode, the metadata put in after). What makes the piece [a, b)."""
+    dec = render.build_seg_decode_command(
+        versions.FFMPEG, source, timing.seek_seconds(a, rate, late=probe.late_of(source)), b - a)
+    # x265 WILL NOT OPEN for Dolby Vision without a mastering display, and one is never made up
+    # (MEASURED 2026-12-29: 6 of the library's 619 such films carry none). Then the pictures are
+    # encoded without the metadata and it is put into them after, frame by frame.
+    after = seg_rpu if seg_rpu and not master_display else None
+    return dec, render.build_x265_command(versions.X265, None if after else seg_rpu, out_hevc, cap_mbps,
+                                          master_display, max_cll, colours=colours), after
+
+
 def _encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
                     master_display, max_cll, cap_mbps=VIDEO_CAP_MBPS, abort=None, colours=None):
     """Decode [a, b), swap its covered frames, straight into x265. (ok, reason).
@@ -675,14 +713,8 @@ def _encode_segment(source, a, b, seg_rpu, out_hevc, rate, cover, size,
 
     The pipe is still the whole point: ffmpeg's libx265 wrapper is never invoked, so
     `-dolbyvision 1`'s 23-frame RPU misalignment cannot happen here by construction."""
-    dec = render.build_seg_decode_command(
-        versions.FFMPEG, source, timing.seek_seconds(a, rate, late=probe.late_of(source)), b - a)
-    # x265 WILL NOT OPEN for Dolby Vision without a mastering display, and one is never made up
-    # (MEASURED 2026-12-29: 6 of the library's 619 such films carry none). Then the pictures are
-    # encoded without the metadata and it is put into them after, frame by frame.
-    after = seg_rpu if seg_rpu and not master_display else None
-    enc = render.build_x265_command(versions.X265, None if after else seg_rpu, out_hevc, cap_mbps,
-                                    master_display, max_cll, colours=colours)
+    dec, enc, after = encode_commands(source, a, b, seg_rpu, out_hevc, rate, master_display, max_cll,
+                                      cap_mbps, colours)
     part = out_hevc + ".part"
     enc = [x if x != out_hevc else part for x in enc]
     # Both logs go to files, not pipes: this process is busy moving frames, and a process whose
@@ -1456,7 +1488,8 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     if rpu_mode:
         picture["one_layer"] = True               # copied stretches too (copy_segment)
     manifest = manifest_identity(sm, total_frames, rpu_frames, plan, picture)
-    segdir, reused = ensure_segdir(os.path.join(out_dir, "segments"), manifest)
+    segdir = os.path.join(out_dir, "segments")
+    reused = keep_pieces(segdir, plan)
     # A PROBE FAILURE IS A STAGE FAILURE, not a fallback. It used to substitute a fabricated 1000-nit
     # BT.2020 mastering display, so a film graded at 4000 nits whose probe timed out shipped telling
     # every display to tone-map a grade it had never been given — a degraded success, which this
@@ -1494,12 +1527,21 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
     # The time left, by the work left and not by the number of pieces: a copied one takes seconds and an
     # encoded one minutes, and Pulp Fiction's row said 43% of the truth, at the median (2026-12-29).
     done_work, spent, left = 0.0, 0.0, sum(piece_work(*piece) for piece in plan)
+    metadata = [rpu_mode, rpu_frames, None if joined else checksum_of(rpu)]
     for i, (kind, a, b) in enumerate([] if joined else plan):
         if cancel.stopped(abort):
             return None, {"error": cancel.REASON, "cancelled": True}
         progress.progress("render", i, len(plan), "segments", work=(done_work, spent, left))
         left -= piece_work(kind, a, b)
-        seg_hevc = os.path.join(segdir, "seg%04d.hevc" % i)
+        cover = black.cover(a, b, track_list) if kind != "copy" else []
+        # What encode_segment is told of the picture, and by that what the piece is known by: both, by one name.
+        how = dict(rate=rate, size=size, master_display=master_display, max_cll=max_cll, colours=colours)
+        made_from = piece_from(source, [render.build_seg_copy_command(versions.FFMPEG, source, a, b - a, "", False)]
+                               if kind == "copy" else encode_commands(
+                                   source, a, b, "<rpu>" if rpu else None, "", rate, master_display, max_cll,
+                                   colours=colours)[:2], cover, film=sm.get("fingerprint"), metadata=metadata, **how)
+        seg_hevc = os.path.join(segdir, piece_name(kind, a, b, made_from))
+        drop_other_pieces(segdir, (kind, a, b), os.path.basename(seg_hevc))
         seg_paths.append(seg_hevc)
         if os.path.exists(seg_hevc):
             n = render.hevc_frame_count(seg_hevc, abort=abort)
@@ -1526,15 +1568,13 @@ def run(map_path, source, out_dir=None, seg_seconds=shots_mod.SEG_SECONDS,
         # Dolby Vision at all. seg_rpu stays None and build_x265_command omits both flags.
         seg_rpu = None
         if rpu:
-            seg_rpu = os.path.join(segdir, "seg%04d.rpu" % i)
+            seg_rpu = seg_hevc + ".rpu"
             ok, why = slice_rpu(rpu, a, b, rpu_frames, seg_rpu, abort=abort)
             if not ok:
                 if cancel.stopped(abort):
                     return None, {"error": cancel.REASON, "cancelled": True}
                 return None, {"error": "segment %d RPU: %s" % (i, why)}
-        cover = black.cover(a, b, track_list)
-        ok, why = encode_segment(source, a, b, seg_rpu, seg_hevc, rate, cover, size,
-                                 master_display, max_cll, abort=abort, colours=colours)
+        ok, why = encode_segment(source, a, b, seg_rpu, seg_hevc, cover=cover, abort=abort, **how)
         if not ok:
             if cancel.stopped(abort):
                 return None, {"error": cancel.REASON, "cancelled": True}

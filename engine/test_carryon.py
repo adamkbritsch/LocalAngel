@@ -333,6 +333,67 @@ class StoppedLateTests(unittest.TestCase):
         self.assertEqual(before, dict((n, os.stat(os.path.join(segs, n)).st_mtime_ns)
                                       for n in os.listdir(segs)))
 
+    def two_screens(self, out=None, end=290, label="Violence", folder="out"):
+        """The film with a second black screen, 250 to `end`, saying `label`; rendered into `folder`."""
+        sm, _why = segmap.load(self.map)
+        one = [m for m in sm["moments"] if m["id"] != "m0002"]
+        sm["moments"] = one + [dict(one[0], id="m0002", start_frame=250, end_frame=end, peak_frame=250, label=label,
+                                    vidangel={"heading": label, "tags": [2]})]
+        segmap.save(sm, self.map, "2026-12-29T00:00:00Z")
+        self.out = os.path.join(self.d, folder)
+
+    def pictures(self, path):
+        """The checksum of every decoded frame of a film."""
+        r = subprocess.run([versions.FFMPEG, "-v", "error", "-i", path, "-map", "0:v:0", "-f", "framemd5", "-"],
+                           stdout=subprocess.PIPE, check=True)
+        return [ln.split(b",")[-1].strip() for ln in r.stdout.splitlines() if not ln.startswith(b"#")]
+
+    def made_after(self, **changed):
+        """How many pieces the changed film made again, its edition held to one made whole."""
+        self.two_screens()
+        first = self.stopped(**self.stop_in("concat_segments"))
+        self.assertEqual(first["encode_segment"], 2)
+        self.two_screens(**changed)
+        out, report, ran = self.go()
+        self.assertIsNotNone(out, report.get("error"))
+        self.two_screens(folder="whole", **changed)
+        whole, report, all_of_it = self.go()
+        self.assertIsNotNone(whole, report.get("error"))
+        self.assertEqual(self.pictures(out), self.pictures(whole))
+        self.assertGreater(all_of_it["encode_segment"] + all_of_it["copy_segment"], 3)
+        return ran["encode_segment"], ran["copy_segment"]
+
+    def test_a_longer_black_screen_makes_only_its_own_piece_again(self):
+        """The whole picture was made again for one second: 55 minutes for Pulp Fiction."""
+        self.assertEqual(self.made_after(end=300), (1, 0))
+
+    def test_and_so_do_other_words_on_one(self):
+        self.assertEqual(self.made_after(label="Gore"), (1, 0))
+
+    def test_a_piece_that_reaches_further_takes_its_neighbour_with_it(self):
+        self.assertEqual(self.made_after(end=320), (1, 0))
+
+    def test_a_piece_made_by_other_code_is_made_again(self):
+        self.two_screens()
+        first = self.stopped(**self.stop_in("concat_segments"))
+        with mock.patch.object(pass2, "PICTURE_REV", pass2.PICTURE_REV + 1):
+            again = self.stopped(**self.stop_in("concat_segments"))
+        self.assertEqual((again["encode_segment"], again["copy_segment"]),
+                         (first["encode_segment"], first["copy_segment"]))
+
+    def test_pieces_that_are_no_longer_wanted_go(self):
+        """They are as big as the film, and nothing else would ever throw them away."""
+        self.two_screens()
+        self.stopped(**self.stop_in("concat_segments"))
+        segs = os.path.join(self.out, "segments")
+        with open(os.path.join(segs, "seg0003.hevc"), "w") as f:
+            f.write("a piece nobody can name")
+        before = set(n for n in os.listdir(segs) if n.endswith(".hevc"))
+        self.two_screens(end=300)
+        self.stopped(**self.stop_in("concat_segments"))
+        after = set(n for n in os.listdir(segs) if n.endswith(".hevc"))
+        self.assertEqual((len(after), len(before - after), len(after - before)), (len(before) - 1, 2, 1))
+
     def test_a_refusal_keeps_nothing_it_was_made_of_but_the_pieces(self):
         """A check that says no is not a stop: the edition is gone, and Retry (after a fix,
         usually) joins, makes the sound and puts the file together again, every check from the
