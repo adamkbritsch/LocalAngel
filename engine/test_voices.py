@@ -1,0 +1,456 @@
+"""The generated voices, engine side (user, 2026-12-28: "everywhere subtitles appear without
+voices should now just be generated voices for those characters")."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from fractions import Fraction
+from unittest import mock
+
+import deps  # noqa: F401 — the engine's own site-packages, as the app runs it
+import numpy as np
+
+import cancel
+import lexicon
+import versions
+import voices
+
+RATE = Fraction(24, 1)                    # a frame is 2000 samples: sums a reader can do
+
+
+def row(i, a, b, text):
+    return {"id": "say%04d" % i, "start_frame": a, "end_frame": b, "text": text}
+
+
+QUIET = [{"start_frame": 0, "end_frame": 2400}]
+
+
+def said(rows, quiet=QUIET):
+    return voices.utterances(rows, quiet, RATE)
+
+
+class UtteranceTests(unittest.TestCase):
+    def test_a_caption_is_one_line_on_one_breath(self):
+        got = said([row(1, 24, 72, "I have a bit of a tummy,\nlike somebody else.")])
+        self.assertEqual([u["text"] for u in got], ["I have a bit of a tummy, like somebody else."])
+        self.assertEqual((got[0]["lo"], got[0]["captions"]), (48000, ["say0001"]))
+
+    def test_two_people_in_one_caption_are_two_lines_one_after_the_other(self):
+        a, b = said([row(1, 0, 48, "- You'd do that to me?\n- I would.")])
+        self.assertEqual((a["text"], b["text"]), ("You'd do that to me?", "I would."))
+        self.assertEqual(a["captions"], b["captions"])
+        self.assertEqual(a["lo"], 0)
+        self.assertTrue(0 < b["lo"] < 96000)
+        self.assertLessEqual(a["hi"], b["lo"])
+
+    def test_a_sentence_over_two_captions_is_said_once_through(self):
+        got = said([row(1, 0, 48, "It's unfortunate what we find pleasing\nto the touch"),
+                    row(2, 50, 96, "and pleasing to the eye\nis seldom the same."),
+                    row(3, 100, 120, "Is it?")])
+        self.assertEqual([u["captions"] for u in got], [["say0001", "say0002"], ["say0003"]])
+        self.assertEqual(got[0]["text"], "It's unfortunate what we find pleasing to the touch "
+                                         "and pleasing to the eye is seldom the same.")
+
+    def test_a_pause_or_a_finished_sentence_is_the_end_of_a_line(self):
+        self.assertEqual(len(said([row(1, 0, 24, "Fabienne,"), row(2, 60, 96, "come with me.")])), 2)
+        self.assertEqual(len(said([row(1, 0, 24, "No."), row(2, 25, 48, "never mind.")])), 2)
+
+    def test_a_line_may_run_on_until_the_next_one_or_until_the_film_is_heard_again(self):
+        a, b = said([row(1, 0, 24, "Yes."), row(2, 240, 264, "No.")],
+                    [{"start_frame": 0, "end_frame": 288}])
+        self.assertLess(a["hi"], b["lo"])
+        self.assertGreater(a["hi"], 48000)              # longer than its caption if it needs to be
+        self.assertEqual(b["hi"], 288 * 2000)           # and never past the silence
+
+    def test_a_line_is_not_given_the_time_of_another_silence(self):
+        a, _b = said([row(1, 0, 24, "Yes."), row(2, 240, 264, "No.")],
+                     [{"start_frame": 0, "end_frame": 48}, {"start_frame": 200, "end_frame": 288}])
+        self.assertEqual(a["hi"], 48 * 2000)
+
+
+class WordingTests(unittest.TestCase):
+    def test_a_muted_words_dash_is_a_break_in_the_line_and_never_a_word(self):
+        self.assertEqual(voices.speakable("On a woman it is very \u2014."), "On a woman it is very...")
+        self.assertEqual(voices.speakable("I don't \u2014 know."), "I don't... know.")
+
+    def test_a_line_that_breaks_off_breaks_off(self):
+        self.assertEqual(voices.speakable("You didn't listen to the--"), "You didn't listen to the...")
+
+    def test_a_small_l_the_reader_took_for_a_capital_i_is_put_right(self):
+        self.assertEqual(voices.speakable("lf they find us, they'll go."), "If they find us, they'll go.")
+        self.assertEqual(voices.speakable("ls it far?"), "Is it far?")
+
+    def test_a_line_of_nothing_but_the_dash_is_nothing(self):
+        self.assertEqual(voices.speakable("\u2014"), "")
+
+
+class TalkTests(unittest.TestCase):
+    """What of the film may be a sample of somebody's voice."""
+    CUES = [{"track": "s3", "start_cs": 100, "end_cs": 300, "text": "I will be home by six."},
+            {"track": "s3", "start_cs": 1000, "end_cs": 1200, "text": "Take the car."},
+            {"track": "s4", "start_cs": 100, "end_cs": 300, "text": "Je rentre."},
+            {"track": "s3", "start_cs": 2000, "end_cs": 2300, "text": "[door slams]"},
+            {"track": "s3", "start_cs": 4000, "end_cs": 4200, "text": "- Now?\n- Yes, now."}]
+
+    def test_the_lines_of_one_track_in_order(self):
+        got = voices.talk(self.CUES, [], "s3", [])
+        self.assertEqual([t["text"] for t in got],
+                         ["I will be home by six.", "Take the car.", "Now?", "Yes, now."])
+        self.assertAlmostEqual(got[0]["a"], 1.0)
+
+    def test_nothing_from_the_time_of_a_swear_word_is_ever_a_sample(self):
+        # User, 2026-12-27: "don't use any audio that happens at the same time as the swear word".
+        got = voices.talk(self.CUES, [], "s3", [(11.9, 12.4)])
+        self.assertNotIn("Take the car.", [t["text"] for t in got])
+        # Nor the breath either side of it: a mute ends a little before a word's last sound can.
+        got = voices.talk(self.CUES, [], "s3", [(12.1, 12.4)])
+        self.assertNotIn("Take the car.", [t["text"] for t in got])
+
+    def test_a_film_with_no_subtitles_goes_by_its_transcript(self):
+        words = [{"text": w, "start_cs": 100 + 30 * i, "end_cs": 125 + 30 * i, "prob": .9}
+                 for i, w in enumerate("I will be home by six".split())]
+        got = voices.talk([], words, "transcript", [])
+        self.assertEqual([t["text"] for t in got], ["I will be home by six"])
+
+
+class DecodeTests(unittest.TestCase):
+    def test_the_dialogue_speaker_alone_through_the_mutes(self):
+        cmd = voices.build_decode_command("ffmpeg", "film.mkv", 1, "5.1(side)", 6, [(2.0, 3.0)], "o.s16")
+        chain = cmd[cmd.index("-af") + 1]
+        self.assertIn("0:a:1", cmd)
+        self.assertLess(chain.index("asetnsamples"), chain.index("volume="))     # before the gate
+        self.assertLess(chain.index("volume="), chain.index("aresample"))        # and exact silence
+        self.assertIn("pan=mono|c0=FC", chain)
+
+    def test_a_track_with_no_dialogue_speaker_is_folded(self):
+        chain = voices.build_decode_command("ffmpeg", "f", 0, "stereo", 2, [], "o")
+        self.assertIn("channel_layouts=mono", chain[chain.index("-af") + 1])
+
+    @unittest.skipUnless(os.path.exists(versions.FFMPEG), "needs ffmpeg")
+    def test_a_swear_word_is_not_in_what_the_worker_can_hear(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        src, out = os.path.join(d, "s.wav"), os.path.join(d, "o.s16")
+        subprocess.run([versions.FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
+                        "sine=f=300:r=48000:d=4,aformat=channel_layouts=mono,pan=5.1|FC=c0", src], check=True)
+        subprocess.run(voices.build_decode_command(versions.FFMPEG, src, 0, "5.1", 6, [(1.0, 2.0)], out),
+                       check=True)
+        x = np.fromfile(out, "<i2").astype(float)
+        r = voices.SAMPLE_RATE
+        self.assertAlmostEqual(len(x) / r, 4.0, places=2)
+        self.assertGreater(np.abs(x[int(.5 * r):int(.9 * r)]).max(), 1000)
+        self.assertEqual(np.abs(x[int(1.02 * r):int(1.98 * r)]).max(), 0)
+
+
+def answer(us, bad=(), offset=0):
+    """A worker's answer: every line said for half a second, but those in `bad`."""
+    out = []
+    for u in us:
+        ok = u["id"] not in bad
+        out.append({"id": u["id"], "ok": ok, "why": "" if ok else "the words are not the line's",
+                    "who": "voice 1", "lo": u["lo"], "hi": u["lo"] + 24000,
+                    "offset": offset if ok else None,
+                    "info": {"heard": u["text"], "like": .7, "seed": 0, "sample": [60.0, 65.0]}})
+        offset += 24000 if ok else 0
+    return {"lines": out}
+
+
+class RecordTests(unittest.TestCase):
+    def setUp(self):
+        self.rows = [row(1, 0, 48, "- You'd do that?\n- I would."), row(2, 96, 144, "Good."),
+                     row(3, 200, 240, "It is not what we find"), row(4, 241, 280, "but what we keep.")]
+        self.us = said(self.rows)
+
+    def test_a_caption_is_not_printed_once_it_is_spoken(self):
+        # User, 2026-12-28: "everywhere subtitles appear without voices should now just be
+        # generated voices".
+        lines = voices.settle(self.us, answer(self.us), 10 ** 6)
+        self.assertTrue(all(l["ok"] for l in lines))
+        self.assertEqual(voices.printed(self.rows, lines), [])
+
+    def test_a_line_that_could_not_be_made_well_enough_keeps_its_caption(self):
+        us = self.us
+        lines = voices.settle(us, answer(us, bad=(us[2]["id"],)), 10 ** 6)
+        self.assertEqual([r["id"] for r in voices.printed(self.rows, lines)], ["say0002"])
+        self.assertEqual([l["why"] for l in lines if not l["ok"]], ["the words are not the line's"])
+
+    def test_two_people_in_one_caption_are_both_heard_or_both_read(self):
+        us = self.us
+        lines = voices.settle(us, answer(us, bad=(us[1]["id"],)), 10 ** 6)
+        self.assertEqual([l["ok"] for l in lines[:2]], [False, False])
+        self.assertIn("say0001", [r["id"] for r in voices.printed(self.rows, lines)])
+
+    def test_a_sentence_over_two_captions_takes_both_with_it(self):
+        us = self.us
+        self.assertEqual(us[3]["captions"], ["say0003", "say0004"])
+        lines = voices.settle(us, answer(us, bad=(us[3]["id"],)), 10 ** 6)
+        self.assertEqual([r["id"] for r in voices.printed(self.rows, lines)], ["say0003", "say0004"])
+
+    def test_a_line_that_is_not_all_there_is_not_spoken(self):
+        lines = voices.settle(self.us, answer(self.us), 24000 * 4 - 1)       # the file is cut short
+        self.assertFalse(lines[-1]["ok"])
+        self.assertTrue(lines[0]["ok"])
+
+    def test_a_line_that_leaves_its_time_is_not_spoken(self):
+        got = answer(self.us)
+        got["lines"][2]["hi"] = self.us[2]["hi"] + 1
+        self.assertFalse(voices.settle(self.us, got, 10 ** 6)[2]["ok"])
+        got = answer(self.us)
+        got["lines"][2]["lo"] = self.us[2]["lo"] - 1
+        self.assertFalse(voices.settle(self.us, got, 10 ** 6)[2]["ok"])
+
+    def test_a_line_that_could_be_heard_as_a_word_the_film_mutes_is_not_spoken(self):
+        # The worker hears every line back; a listener's slip may still be a swear word's shape.
+        got = answer(self.us)
+        got["lines"][2]["info"] = {"heard": "Goddamn."}
+        lx = lexicon.Lexicon()
+        self.assertFalse(voices.settle(self.us, got, 10 ** 6, lx)[2]["ok"])
+        got["lines"][2]["info"] = {"heard": "Good."}
+        self.assertTrue(voices.settle(self.us, got, 10 ** 6, lx)[2]["ok"])
+        # A word the edition leaves in the line is no slip.
+        us = [dict(u, text="Oh, hell.") if i == 2 else u for i, u in enumerate(self.us)]
+        got["lines"][2]["info"] = {"heard": "Oh, hell."}
+        self.assertTrue(voices.settle(us, got, 10 ** 6, lx)[2]["ok"])
+
+    def test_a_line_nobody_answered_for_keeps_its_caption(self):
+        got = answer(self.us)
+        del got["lines"][2]
+        lines = voices.settle(self.us, got, 10 ** 6)
+        self.assertEqual((lines[2]["ok"], bool(lines[2]["why"])), (False, True))
+
+
+class EnsureTests(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+        self.rows = [row(1, 24, 72, "Good evening."), row(2, 96, 144, "Is it?")]
+        self.asked = []
+        ok = mock.patch.object(voices, "model_ready", return_value=(True, ""))
+        ok.start()
+        self.addCleanup(ok.stop)
+        hold = mock.patch.object(voices.card, "take", return_value=(voices.card.Hold(), ""))
+        hold.start()
+        self.addCleanup(hold.stop)
+
+        def decode(cmd, abort=None, **_k):
+            with open(cmd[-1], "wb") as f:
+                f.write(b"\1\0" * 1000)
+            return voices.procs.Result(0, "", "")
+
+        def work(spec_path, out, **_k):
+            with open(spec_path) as f:
+                spec = json.load(f)
+            self.asked.append(spec)
+            self.assertTrue(os.path.exists(spec["film"]))
+            # What the worker does (run_voice._begin): it goes on from an answer to this very
+            # question, and adds its sound after what is there.
+            doc = {"schema": 1, "key": spec["key"], "lines": []}
+            if os.path.exists(out):
+                with open(out) as f:
+                    doc = json.load(f)
+                self.assertEqual(doc["key"], spec["key"])
+            had = dict((l["id"], l) for l in doc["lines"])
+            self.began.append([u["text"] for u in spec["lines"] if u["id"] in had])
+            at = sum(l["hi"] - l["lo"] for l in had.values() if l["ok"])
+            with open(spec["sound"], "ab") as f:
+                f.truncate(4 * at)
+                for l in answer([u for u in spec["lines"] if u["id"] not in had], self.bad, at)["lines"]:
+                    doc["lines"].append(l)
+                    if l["ok"]:
+                        self.made[0] += 1
+                        f.write(np.full(24000, self.made[0], dtype="<f4").tobytes())
+            with open(out, "w") as f:
+                json.dump(doc, f)
+            return True, out
+        self.bad, self.began, self.made = (), [], [0]
+        for name, fn in (("run_capture", decode),):
+            p = mock.patch.object(voices.procs, name, side_effect=fn)
+            p.start()
+            self.addCleanup(p.stop)
+        self.worker = mock.patch.object(voices.worker, "run_voice", side_effect=work)
+        self.work = self.worker.start()
+        self.addCleanup(self.worker.stop)
+
+    def ensure(self, rows=None, spans=((5.0, 6.0),), **k):
+        return voices.ensure(self.rows if rows is None else rows, QUIET, RATE, "film.mkv", 0,
+                             {"channel_layout": "5.1", "channels": 6, "sample_rate": "48000"},
+                             list(spans), [], [], None, self.d, **k)
+
+    def test_the_lines_are_made_and_written_where_the_sound_step_looks(self):
+        rec, info = self.ensure()
+        self.assertEqual((info["spoken"], info["of"]), (2, 2))
+        with open(os.path.join(self.d, "voice", "voices.json")) as f:
+            kept = json.load(f)
+        self.assertEqual([l["ok"] for l in kept["lines"]], [True, True])
+        self.assertEqual((kept["rate"], kept["rev"]), (48000, voices.VOICE_REV))
+        for key in ("id", "start_frame", "end_frame", "lo", "hi", "offset", "text", "who", "ok", "why"):
+            self.assertIn(key, kept["lines"][0])
+        self.assertTrue(os.path.exists(rec["sound"]))
+
+    def test_the_films_own_sound_is_not_left_behind(self):
+        self.ensure()
+        self.assertEqual(sorted(f for f in os.listdir(os.path.join(self.d, "voice"))
+                                if f.endswith(".s16")), [])
+
+    def test_the_worker_is_told_the_time_of_every_swear_word_and_not_where_the_film_is(self):
+        self.ensure()
+        self.assertEqual(self.asked[0]["never"], [[5.0, 6.0]])
+        self.assertNotIn("film.mkv", json.dumps(self.asked[0]))
+
+    def test_the_model_that_lifts_a_voice_from_the_music_is_used_where_it_is(self):
+        for ready, want in (((True, ""), voices.soundfill.MODEL_DIR), ((False, "none"), None)):
+            with mock.patch.object(voices.soundfill, "model_ready", return_value=ready):
+                self.ensure(rows=[row(1, 24, 72, "Good %s." % want)])
+            self.assertEqual(self.asked[-1]["separator"], want)
+
+    def test_each_level_keeps_its_own(self):
+        """G, PG and PG-13 say different words (docs/NEW-AUDIO.md)."""
+        for level in ("G", "PG"):
+            rec, _info = self.ensure(level=level)
+            self.assertEqual(rec["sound"], os.path.join(self.d, "voice", level, "voices.f32"))
+        self.assertEqual(self.ensure(level="G")[1]["kept"], True)
+
+    def _sounds(self, rec):
+        y = np.fromfile(rec["sound"], dtype="<f4")
+        return dict((l["text"], y[l["offset"]:l["offset"] + l["hi"] - l["lo"]].tolist())
+                    for l in rec["lines"] if l["ok"])
+
+    def test_a_take_that_passed_is_kept_when_another_line_changes(self):
+        """docs/NEW-AUDIO.md: a new render uses it again, sample for sample."""
+        first = self._sounds(self.ensure()[0])
+        rec, _info = self.ensure(rows=[row(1, 10, 20, "Hush."), row(2, 24, 72, "Good evening."),
+                                       row(3, 96, 144, "Was it?")])
+        self.assertEqual(self.began[-1], ["Good evening."])
+        self.assertEqual(self._sounds(rec)["Good evening."], first["Good evening."])
+
+    def test_a_take_is_not_kept_for_another_text_time_or_model(self):
+        self.ensure()
+        self.ensure(rows=[row(1, 25, 72, "Good evening."), row(2, 96, 144, "Is it so?")])
+        self.assertEqual(self.began[-1], [])
+        with mock.patch.object(voices, "identity", return_value="another/r1"):
+            self.ensure(rows=self.rows[:1])
+        self.assertEqual(self.began[-1], [])
+
+    def test_a_take_whose_sample_touches_a_word_muted_since_is_made_again(self):
+        """Nothing from the time of a swear word is ever used."""
+        self.ensure()
+        self.ensure(spans=((5.0, 6.0), (60.0, 60.4)))          # the sample is 60 to 65 s
+        self.assertEqual(self.began[-1], [])
+        self.ensure(spans=((5.0, 6.0), (60.0, 60.4), (90.0, 91.0)))
+        self.assertEqual(self.began[-1], [])
+
+    def test_a_stop_in_the_middle_goes_on_from_there(self):
+        real = self.work.side_effect
+
+        def stopped(spec_path, out, **k):
+            real(spec_path, out, **k)
+            with open(out) as f:
+                doc = json.load(f)
+            with open(out, "w") as f:
+                json.dump(dict(doc, lines=doc["lines"][:1]), f)
+            return False, cancel.REASON
+        self.work.side_effect = stopped
+        self.assertEqual(self.ensure()[1]["why"], cancel.REASON)
+        self.work.side_effect = real
+        self.assertEqual(self.ensure()[1]["spoken"], 2)
+        self.assertEqual(self.began[-1], ["Good evening."])
+
+    def test_what_a_later_picture_needs_of_a_line_is_written_down(self):
+        rec, _info = self.ensure()
+        l = rec["lines"][0]
+        self.assertEqual(l["frames"], [24, 24 + 12])                       # half a second
+        self.assertEqual((l["take"]["seed"], l["take"]["sample"]), (0, [60.0, 65.0]))
+        self.assertEqual(rec["level"], None)
+
+    def test_the_same_lines_of_the_same_film_are_not_made_again(self):
+        self.ensure()
+        rec, info = self.ensure()
+        self.assertEqual((len(self.asked), info["spoken"], info["kept"]), (1, 2, True))
+        self.ensure(rows=[row(1, 24, 72, "Good night.")])
+        self.assertEqual(len(self.asked), 2)
+
+    def test_another_mute_is_another_question(self):
+        self.ensure()
+        self.ensure(spans=((5.0, 6.5),))
+        self.assertEqual(len(self.asked), 2)
+
+    def test_without_the_model_everything_is_as_it_was(self):
+        with mock.patch.object(voices, "model_ready", return_value=(False, "no model")):
+            rec, info = self.ensure()
+        self.assertEqual((rec, info["why"], self.asked), (None, "no model", []))
+
+    def test_a_worker_that_fails_costs_nothing_but_the_voices(self):
+        self.work.side_effect = lambda *_a, **_k: (False, "it broke")
+        rec, info = self.ensure()
+        self.assertEqual((rec, info["why"]), (None, "it broke"))
+        self.assertEqual([f for f in os.listdir(os.path.join(self.d, "voice")) if f.endswith(".s16")], [])
+
+    def test_a_cancel_is_a_cancel(self):
+        self.work.side_effect = lambda *_a, **_k: (False, cancel.REASON)
+        self.assertEqual(self.ensure()[1]["why"], cancel.REASON)
+
+    def test_a_film_with_nothing_to_say_asks_nobody(self):
+        rec, info = self.ensure(rows=[])
+        self.assertEqual((rec, info["of"], self.asked), (None, 0, []))
+
+    def test_a_session_that_takes_the_card_has_the_lines_asked_for_again(self):
+        real, turns = self.work.side_effect, [0]
+
+        def once(*a, **k):
+            turns[0] += 1
+            return (False, voices.procs.GAVE_WAY) if turns[0] == 1 else real(*a, **k)
+        self.work.side_effect = once
+        self.assertEqual(self.ensure()[1]["spoken"], 2)
+
+
+class WorkerSeamTests(unittest.TestCase):
+    """The worker as a child process: what it prints is what the engine reads."""
+
+    def run_script(self, body):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        path = os.path.join(d, "w.py")
+        with open(path, "w") as f:
+            f.write(body)
+        real = voices.worker.build_voice_command
+        with mock.patch.object(voices.worker, "build_voice_command",
+                               side_effect=lambda a, b: real(a, b, python=sys.executable, script=path)):
+            seen = []
+            return voices.worker.run_voice("s.json", "o.json", on_progress=lambda *a: seen.append(a)), seen
+
+    def test_an_answer_and_how_far_it_has_got(self):
+        got, seen = self.run_script("import sys\nprint('PROGRESS 3/9', flush=True)\n"
+                                    "print('VOICES ' + sys.argv[sys.argv.index('--out') + 1])\n")
+        self.assertEqual((got, seen), ((True, "o.json"), [(3, 9)]))
+
+    def test_the_reason_it_gives_is_the_reason(self):
+        got, _seen = self.run_script("print('ERR no voice in it')\nraise SystemExit(1)\n")
+        self.assertEqual(got, (False, "no voice in it"))
+
+
+class ModelTests(unittest.TestCase):
+    def test_a_folder_without_its_weights_is_not_ready_and_says_how_to_get_them(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        ok, why = voices.model_ready(d)
+        self.assertFalse(ok)
+        self.assertIn("fetch_voice.py", why)
+        with open(os.path.join(d, "MODEL.json"), "w") as f:
+            json.dump({"schema": 1, "name": "v", "revision": "r", "files": [{"name": "w.bin", "bytes": 5}]}, f)
+        self.assertFalse(voices.model_ready(d)[0])
+        with open(os.path.join(d, "w.bin"), "w") as f:
+            f.write("12345")
+        self.assertTrue(voices.model_ready(d)[0])
+
+    def test_the_line_in_the_report(self):
+        self.assertEqual(voices.line({"of": 3, "spoken": 2, "left": {"it is too long": 1}, "voices": 2}),
+                         "2 of 3 line(s) behind silent black screens are said in 2 generated voice(s); "
+                         "1 kept as a caption (1 it is too long)")
+        self.assertIn("no model", voices.line({"of": 3, "spoken": 0, "why": "no model"}))
+
+
+if __name__ == "__main__":
+    unittest.main()

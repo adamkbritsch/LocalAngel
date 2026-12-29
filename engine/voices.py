@@ -1,0 +1,492 @@
+#!/usr/bin/python3
+"""What is said behind a silent black screen, SAID there, in the voice of who says it.
+
+User-dictated 2026-12-28: "everywhere subtitles appear without voices should now just be
+generated voices for those characters". Before it, of a sex scene: "if a character says something
+during a sex scene that the ai deems important, re-say it in that character's voice at that time,
+but without the sexual undertones (hard breathing, etc)", and "this should only happen if the
+screen is black".
+
+So the captions of a black screen whose sound is off (pass2.spoken_for: spoken.lines on
+spoken.where_silent, worded for the level by lineword.fit) are what is spoken, word for word, and
+nothing else is: this module chooses no words. A caption that is spoken is no longer printed. A
+line that could not be made well enough keeps its caption.
+
+HOW. This side turns captions into lines (`utterances`: two people in one caption are two lines, a
+sentence over two captions is one), decodes the film's dialogue speaker THROUGH the word mutes and
+hands both to worker/lib/run_voice.py, which hears who says each line, takes a few calm seconds of
+that voice from elsewhere in the film, says the line with it (worker/lib/f5.py) and hears it back:
+the right words, the same person, calm, in its time. What fails is not used.
+
+NOTHING FROM THE TIME OF A SWEAR WORD (user, 2026-12-27: "don't use any audio that happens at the
+same time as the swear word"). The worker's copy of the film is silent there, and it is told the
+times as well (`never`), so no sample touches one.
+
+NEVER A GATE. No model, no card, a worker that fails: (None, why), and the edition has its captions
+as before.
+
+WHAT IT LEAVES, for the sound step: <edition>/voice/<level>/voices.f32, mono 48 kHz 32-bit float, the
+lines one after another at the level of the dialogue speaker, and voices.json:
+    {"rev", "identity", "key", "level", "rate": 48000, "lines": [{"id", "captions", "start_frame",
+     "end_frame", "lo", "hi", "frames", "offset", "text", "who", "ok", "why", "take"}]}
+`lo`/`hi` are samples of the film at 48 kHz and `frames` the frames they touch, `offset` the first
+sample in voices.f32 (hi - lo of them), `take` how it was made (sample, seed, what is heard in it).
+Only lines with "ok" are heard.
+
+IT IS KEPT (docs/NEW-AUDIO.md; user, 2026-12-28: "plan the audio out with the assumption that later
+on we will create video to sync to it"). One folder a level, and a take that passed is used again as
+it is, sample for sample, until its words, its time, the model or a word muted since says otherwise
+(`keepable`)."""
+import hashlib
+import json
+import os
+import re
+import subprocess
+from fractions import Fraction
+
+import cancel
+import captions
+import card
+import channels
+import describe
+import lexicon
+import models
+import procs
+import soundfill
+import spoken
+import timing
+import versions
+import worker
+
+# Bumped when the same lines would be said differently: a kept answer of another revision is not
+# used.
+VOICE_REV = 1
+
+MODEL_DIR = os.path.expanduser("~/discretion/worker/voice")
+FETCH_HINT = "cd ~/discretion/worker/lib && ../.venv/bin/python fetch_voice.py"
+LEXICON = os.path.expanduser("~/.expurgate/lexicon.json")
+DIR_NAME, FILE_NAME, SOUND_NAME = "voice", "voices.json", "voices.f32"
+FILM_NAME = "film.s16"
+
+SCHEMA = 1                      # of the worker's answer (run_voice.SCHEMA)
+RATE = 48000                    # of the lines and of every sample number here
+SAMPLE_RATE = 24000             # of the film as the worker hears it: what the voice model speaks at
+
+# A sentence that goes on in the next caption is said once through: the caption does not end it
+# and the next is up within this long.
+GOES_ON_S = 0.6
+# But no longer than a breath or two: the model says a long line worse than two short ones.
+JOINED_CHARS = 160
+# Between one line's room and the next one's start.
+BETWEEN_S = 0.08
+# A sample keeps this far from a muted word: a mute ends a little before a word's last sound can.
+KEEP_OFF_S = 0.25
+
+# What the voice model wants free on the graphics card.
+CARD_MIB = 5000
+TRIES = 3
+
+_ENDS = re.compile(r"[.!?\u2026\u2014-][\"'\u201d\u2019)]*\s*$")
+_TWO = re.compile(r"(?m)^\s*-\s+")
+_BREAK = re.compile(r"\s*(?:\u2014|--+|\u2026|\.{2,})+\s*")
+_SMALL_L = re.compile(r"\bl(?=[fnst]\b)")
+
+
+# --- captions into lines ----------------------------------------------------------------
+
+def speakable(text):
+    """PURE. A caption's words as they are said: one line, a muted word's dash (spoken.MASK) and a
+    sentence that breaks off as a break in it, and the subtitle reader's small l for a capital I
+    ("lf they find us") put right where no English word has one. "" with no word in it."""
+    text = " ".join(_TWO.sub("", str(text or "")).split())
+    text = _SMALL_L.sub("I", text)
+    text = _BREAK.sub("... ", text)
+    text = re.sub(r"\.\.\. ([,.;:!?])",
+                  lambda m: "..." if m.group(1) in ",.;:" else m.group(1), text)
+    text = text.strip()
+    return text if re.search(r"[A-Za-z0-9]", text) else ""
+
+
+def _people(text):
+    """PURE. The lines of one caption by who says them: two for a caption of two people."""
+    rows = str(text or "").splitlines()
+    if len(rows) == 2 and all(_TWO.match(r) for r in rows):
+        return rows
+    return [" ".join(rows)]
+
+
+def _shares(a, b, parts):
+    """PURE. [(a, b, part)]: a caption's time shared out by how much each person says in it."""
+    size = [max(1, len(p)) for p in parts]
+    out, t = [], a
+    for n, part in zip(size, parts):
+        end = t + (b - a) * n / float(sum(size))
+        out.append((t, end, part))
+        t = end
+    return out
+
+
+def utterances(rows, quiet, rate):
+    """PURE. [{"id", "captions", "start_frame", "end_frame", "lo", "hi", "said", "text"}]: the
+    lines to say. `rows` are the captions (spoken.lines, worded by lineword.fit), `quiet` the
+    stretches that are black with the sound off ([{"start_frame", "end_frame"}]).
+
+    `lo`..`hi` is the room a line has, in samples: from when its caption comes up to the next line
+    or to the end of the silence, whichever is first. A line may well take longer than its caption
+    was up, and never sounds where the film is heard. `said` is [a, b] seconds where the film says
+    it, which is where its voice is heard."""
+    def seconds(frame):
+        return float(Fraction(int(frame)) / Fraction(rate))
+
+    spans = sorted((int(q["start_frame"]), int(q["end_frame"])) for q in quiet or [])
+
+    def silence(frame):
+        return next(((lo, hi) for lo, hi in spans if lo <= frame < hi), None)
+
+    out = []
+    for r in sorted(rows or [], key=lambda r: (r["start_frame"], r["end_frame"])):
+        where = silence(r["start_frame"])
+        parts = _people(r.get("text"))
+        if where is None or not any(speakable(p) for p in parts):
+            continue
+        a, b = seconds(r["start_frame"]), seconds(r["end_frame"])
+        last = out[-1] if out else None
+        if (len(parts) == 1 and last and last["alone"] and last["where"] == where
+                and not _ENDS.search(last["raw"]) and a - last["said"][1] <= GOES_ON_S
+                and len(last["raw"]) + len(parts[0]) < JOINED_CHARS):
+            last["raw"] += " " + parts[0]
+            last["said"][1], last["end_frame"] = b, r["end_frame"]
+            last["captions"].append(r["id"])
+            continue
+        for x, y, part in _shares(a, b, parts):
+            if speakable(part):
+                out.append({"captions": [r["id"]], "raw": part, "said": [x, y], "where": where,
+                            "alone": len(parts) == 1, "start_frame": r["start_frame"],
+                            "end_frame": r["end_frame"]})
+    lines = []
+    for i, u in enumerate(out):
+        end = seconds(u["where"][1])
+        if i + 1 < len(out) and out[i + 1]["where"] == u["where"]:
+            end = min(end, out[i + 1]["said"][0] - BETWEEN_S)
+        lines.append({"id": "v%04d" % (i + 1), "captions": u["captions"],
+                      "start_frame": u["start_frame"], "end_frame": u["end_frame"],
+                      "lo": int(round(u["said"][0] * RATE)), "hi": int(round(end * RATE)),
+                      "said": [round(u["said"][0], 3), round(u["said"][1], 3)],
+                      "text": speakable(u["raw"])})
+    return lines
+
+
+def _near_a_mute(a, b, never):
+    return any(a < q + KEEP_OFF_S and b > p - KEEP_OFF_S for p, q in never or [])
+
+
+def talk(cues, words, track, never):
+    """PURE. [{"a", "b", "text"}] in seconds: everything the film says, by who can be a sample of
+    whose voice. The captions of the track the lines came from (spoken.lines' info), or the
+    transcript as captions for a film without subtitles. NOTHING within KEEP_OFF_S of a time in
+    `never` (the muted words) is in it."""
+    if track in (None, "transcript"):
+        rows = spoken.from_words(words)
+    else:
+        rows = [c for c in cues or [] if isinstance(c, dict) and c.get("track") == track]
+    out = []
+    for c in rows:
+        try:
+            a, b = float(c["start_cs"]) / 100.0, float(c["end_cs"]) / 100.0
+        except (KeyError, TypeError, ValueError):
+            continue
+        said = spoken.said(c.get("text"))
+        if b <= a or not said:
+            continue
+        for x, y, part in _shares(a, b, _people("\n".join(said))):
+            if speakable(part) and not _near_a_mute(x, y, never):
+                out.append({"a": round(x, 3), "b": round(y, 3), "text": speakable(part)})
+    return sorted(out, key=lambda t: (t["a"], t["b"]))
+
+
+# --- the film's dialogue, for the worker --------------------------------------------------
+
+def build_decode_command(ffmpeg, src, audio_index, layout, n_channels, word_spans, out_path):
+    """PURE. The track's dialogue speaker (all of it folded to one where it has none), through the
+    word mutes, as 16-bit mono at SAMPLE_RATE. The mutes come BEFORE the change of rate and on the
+    edition's own regrouped frames (channels.gate), so what is silent in the edition is silent
+    here."""
+    names = channels.channel_names(layout, n_channels)
+    chain = [channels.REGROUP, channels.gate(word_spans)]
+    if channels.CENTRE in (names or ()) and len(names) > 1:
+        chain.append("pan=mono|c0=%s" % channels.CENTRE)
+    else:
+        chain.append("aformat=channel_layouts=mono")
+    chain.append("aresample=%d" % SAMPLE_RATE)
+    return [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", src,
+            "-map", "0:a:%d" % int(audio_index or 0), "-vn", "-sn", "-dn",
+            "-af", ",".join(c for c in chain if c), "-c:a", "pcm_s16le", "-f", "s16le", out_path]
+
+
+# --- the model on this machine ------------------------------------------------------------
+
+def model_ready(model_dir=None):
+    """(ok, why). Is the voice folder whole, each file at its manifest's size? Sizes only: the
+    checksums are fetch_voice's to prove."""
+    model_dir = model_dir or MODEL_DIR
+    doc = describe.manifest(model_dir)
+    if doc is None:
+        return False, "the voice model is not in %s (no %s): %s" % (
+            model_dir, describe.MANIFEST, FETCH_HINT)
+    missing = []
+    for f in doc["files"]:
+        try:
+            whole = os.path.getsize(os.path.join(model_dir, f["name"])) == int(f["bytes"])
+        except (OSError, KeyError, TypeError, ValueError):
+            whole = False
+        if not whole:
+            missing.append(str(f.get("name") if isinstance(f, dict) else f))
+    if missing:
+        return False, "the voice model in %s is not whole (%s): %s" % (
+            model_dir, ", ".join(missing[:4]), FETCH_HINT)
+    return True, ""
+
+
+def identity(model_dir=None):
+    """What a line depends on besides the film: which model, and this module's revision."""
+    return "%s/r%d" % (describe.model_name(describe.manifest(model_dir or MODEL_DIR)), VOICE_REV)
+
+
+def listener():
+    """The model that names sounds (CED), which hears whether a line came out calm; None without
+    it."""
+    ok, _why = models.verify("ced-base", deep=False)
+    return models.model_path("ced-base") if ok else None
+
+
+# --- what came back -----------------------------------------------------------------------
+
+def _slip(text, heard, lx):
+    """PURE. Is a word of the list heard in the line that is not in its text?"""
+    if lx is None:
+        return False
+    mine = set(lexicon.normalize(w) for w in str(text).split())
+    return any(lx.match_any(w) for w in (lexicon.normalize(w) for w in str(heard or "").split())
+               if w and w not in mine)
+
+
+def settle(lines, answer, size, lx=None):
+    """PURE. The rows of voices.json: each line with what the worker made of it. `size` is how
+    many samples voices.f32 holds. A line is spoken only when it is all there and inside its room,
+    and when nothing in it was heard as a word of the list `lx` that is not in its text.
+    A caption is heard whole or read whole: where one of its lines cannot be said, the others that
+    share it are not said either."""
+    got = dict((g.get("id"), g) for g in (answer or {}).get("lines") or [] if isinstance(g, dict))
+    out = []
+    for u in lines:
+        g = got.get(u["id"]) or {}
+        row = dict((k, u[k]) for k in ("id", "captions", "start_frame", "end_frame", "text"))
+        ok, why = bool(g.get("ok")), str(g.get("why") or "")
+        lo, hi, at = u["lo"], u["hi"], None
+        if ok:
+            try:
+                lo, hi, at = int(g["lo"]), int(g["hi"]), int(g["offset"])
+            except (KeyError, TypeError, ValueError):
+                ok, why = False, "it came back without its place"
+        if ok and not (u["lo"] <= lo < hi <= u["hi"]):
+            ok, why = False, "it does not fit its time"
+        if ok and not (0 <= at and at + hi - lo <= size):
+            ok, why = False, "its sound is not all there"
+        if ok and _slip(u["text"], (g.get("info") or {}).get("heard"), lx):
+            ok, why = False, "it could be heard as a word this edition mutes"
+        if not ok:
+            lo, hi, at, why = u["lo"], u["hi"], None, why or "nothing came back for it"
+        out.append(dict(row, lo=lo, hi=hi, offset=at, who=g.get("who"), ok=ok,
+                        why="" if ok else why, take=(g.get("info") or {}) if ok else {}))
+    while True:
+        unsaid = set(c for r in out if not r["ok"] for c in r["captions"])
+        more = [r for r in out if r["ok"] and unsaid & set(r["captions"])]
+        if not more:
+            return out
+        for r in more:
+            r.update(ok=False, offset=None, why="the other line of its caption could not be said")
+
+
+def keepable(lines, old, ident, never):
+    """PURE. [(line, its row in `old`)]: the takes of an earlier voices.json that are still the answer.
+    The same words from the same moment by the same model, no longer than the room there is now; and
+    a sample that touches no word muted since."""
+    if (old or {}).get("identity") != ident:
+        return []
+    had = dict(((r.get("text"), r.get("lo")), r) for r in old.get("lines") or [] if r.get("ok"))
+    out = []
+    for u in lines:
+        r = had.get((u["text"], u["lo"]))
+        at = ((r or {}).get("take") or {}).get("sample")
+        if at and r["hi"] <= u["hi"] and not _near_a_mute(at[0], at[1], never):
+            out.append((u, r))
+    return out
+
+
+def printed(rows, lines):
+    """PURE. The captions still to be drawn: those no line says."""
+    said = set(c for r in lines or [] if r.get("ok") for c in r["captions"])
+    return [r for r in rows or [] if r["id"] not in said]
+
+
+def summary(lines):
+    """PURE. {"of", "spoken", "left": {why: count}, "voices"}."""
+    left = {}
+    for r in lines:
+        if not r["ok"]:
+            left[r["why"]] = left.get(r["why"], 0) + 1
+    return {"of": len(lines), "spoken": sum(1 for r in lines if r["ok"]), "left": left,
+            "voices": len(set(r["who"] for r in lines if r["ok"]))}
+
+
+def line(info):
+    """PURE. The report's line."""
+    if info.get("why"):
+        return "%d line(s) behind silent black screens are captions: %s" % (info["of"], info["why"])
+    left = info["of"] - info["spoken"]
+    return "%d of %d line(s) behind silent black screens are said in %d generated voice(s)%s" % (
+        info["spoken"], info["of"], info["voices"],
+        "; %d kept as a caption (%s)" % (left, "; ".join(
+            "%d %s" % (n, w) for w, n in sorted(info["left"].items()))) if left else "")
+
+
+# --- making them --------------------------------------------------------------------------
+
+def _load(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _save(path, doc):
+    with open(path + ".part", "w") as f:
+        json.dump(doc, f)
+    os.replace(path + ".part", path)
+
+
+def _drop(*paths):
+    for p in paths:
+        try:
+            os.unlink(p)
+        except OSError:
+            pass
+
+
+def _samples(path):
+    try:
+        return os.path.getsize(path) // 4
+    except OSError:
+        return 0
+
+
+def _start_with(takes, was, key, sound, said):
+    """Leave an answer that holds the kept `takes` (keepable's) and their sound, for the worker to go
+    on from (run_voice._begin). `was` is the sound file they are in."""
+    rows, at = [], 0
+    with open(sound + ".part", "wb") as f:
+        for u, r in takes:
+            with open(was, "rb") as g:
+                g.seek(4 * r["offset"])
+                y = g.read(4 * (r["hi"] - r["lo"]))
+            if len(y) != 4 * (r["hi"] - r["lo"]):
+                continue
+            f.write(y)
+            rows.append({"id": u["id"], "ok": True, "why": "", "who": r.get("who"), "lo": r["lo"],
+                         "hi": r["hi"], "offset": at, "info": r["take"]})
+            at += len(y) // 4
+    os.replace(sound + ".part", sound)
+    _save(said, {"schema": SCHEMA, "key": key, "lines": rows})
+
+
+def ensure(rows, quiet, rate, source, audio_index, stream, word_spans, cues, words, track, out_dir,
+           avoid=None, level=None, abort=None, on_progress=None, model_dir=None, ffmpeg=None):
+    """(rec, info). Have the captions `rows` said, and leave voices.f32 and voices.json in
+    <out_dir>/voice/<level>. `rec` is voices.json with "sound" and "path" (the two files), or None when the
+    captions stay as they are; `info` is `summary`'s with "why" (what stood in the way, "") and
+    "kept" (an earlier run of this edition had made them). `word_spans` are the seconds muted for a
+    word, `avoid` the seconds of the scenes that are filtered: no sample is taken there while there
+    is another. Never raises; a cancel is info["why"] == cancel.REASON."""
+    model_dir = model_dir or MODEL_DIR
+    lines = utterances(rows, quiet, rate)
+    info = {"of": len(lines), "spoken": 0, "left": {}, "voices": 0, "why": "", "kept": False}
+    if not lines:
+        return None, info
+    ok, why = model_ready(model_dir)
+    if not ok:
+        return None, dict(info, why=why)
+    work = os.path.join(out_dir, DIR_NAME, level or "")
+    never = [[round(float(a), 3), round(float(b), 3)] for a, b in word_spans or [] if b > a]
+    asked = {"lines": lines, "talk": talk(cues, words, track, never), "never": never,
+             "avoid": [[round(float(a), 3), round(float(b), 3)] for a, b in avoid or [] if b > a]}
+    ident = identity(model_dir)
+    key = hashlib.sha256(json.dumps([ident, listener(), asked], sort_keys=True).encode("utf-8")
+                         ).hexdigest()[:24]
+    path, sound = os.path.join(work, FILE_NAME), os.path.join(work, SOUND_NAME)
+
+    def ready(doc, kept):
+        rec = dict(doc, path=path, sound=sound)
+        info.update(summary(doc["lines"]), kept=kept)
+        return rec, info
+
+    kept = _load(path)
+    if isinstance(kept, dict) and kept.get("key") == key and _samples(sound) == kept.get("samples"):
+        return ready(kept, True)
+    film, spec_path, said = (os.path.join(work, n) for n in (FILM_NAME, "spec.json", "said.json"))
+    try:
+        os.makedirs(work, exist_ok=True)
+        if (_load(said) or {}).get("key") != key:            # else a run of this very question stopped
+            _start_with(keepable(lines, kept, ident, never) if os.path.exists(sound) else [],
+                        sound, key, sound, said)
+        _drop(path)
+        r = procs.run_capture(build_decode_command(
+            ffmpeg or versions.FFMPEG, source, audio_index, (stream or {}).get("channel_layout"),
+            (stream or {}).get("channels"), never, film), abort=abort)
+        if r.aborted:
+            return None, dict(info, why=cancel.REASON)
+        if r.returncode != 0:
+            return None, dict(info, why="the sound could not be decoded for the voices: %s" % (
+                (r.stderr or "").strip()[-200:] or "ffmpeg failed"))
+        _save(spec_path, dict(asked, schema=SCHEMA, key=key, film=film, film_rate=SAMPLE_RATE, rate=RATE,
+                              model=model_dir, listener=listener(),
+                              separator=soundfill.MODEL_DIR if soundfill.model_ready()[0] else None,
+                              whisper=versions.WHISPER_CLI,
+                              whisper_model=models.model_path("whisper-large-v3-turbo"),
+                              sound=sound, work=work))
+        why = _ask(spec_path, said, abort, on_progress)
+        if why:
+            return None, dict(info, why=why)
+        size = _samples(sound)
+        doc = {"rev": VOICE_REV, "identity": ident, "key": key, "level": level, "rate": RATE,
+               "samples": size, "lines": settle(lines, _load(said), size, lexicon.load(LEXICON)[0])}
+        for r in doc["lines"]:
+            r["frames"] = [int(r["lo"] * Fraction(rate) // RATE), -int(-r["hi"] * Fraction(rate) // RATE)]
+        _save(path, doc)
+        _drop(said)
+        return ready(doc, False)
+    except (subprocess.SubprocessError, OSError, KeyError, TypeError, ValueError) as e:
+        return None, dict(info, why="the voices could not be made: %s" % e)
+    finally:
+        _drop(film, spec_path)
+
+
+def _ask(spec_path, said, abort, on_progress):
+    """"" once the worker has answered, or why not. A local AI session takes the graphics card
+    from it: it is asked again after the session, and has kept the lines it had made."""
+    tries = 0
+    while True:
+        hold, why = card.take(CARD_MIB, abort=abort)
+        if hold is None:
+            return why
+        try:
+            ok, got = worker.run_voice(spec_path, said, on_progress=on_progress, abort=abort)
+        finally:
+            hold.release()
+        if ok:
+            return ""
+        if got == procs.GAVE_WAY:
+            continue                           # the session is waited out by card.take
+        tries += 1
+        if got == cancel.REASON or tries >= TRIES or not os.path.exists(said):
+            return str(got)

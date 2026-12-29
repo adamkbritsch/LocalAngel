@@ -59,7 +59,7 @@ class CastTests(unittest.TestCase):
     def test_a_voice_the_film_has_nowhere_near_is_not_the_answer(self):
         # The third voice only ever speaks at 420 to 482 s.
         far = self.cast.whose(person(3, 9)[8], 10.0, 12.0, reach=60.0)
-        self.assertNotIn(43, self.cast.members[far[0]])
+        self.assertTrue(far is None or 43 not in self.cast.members[far[0]])
         self.assertIn(43, self.cast.members[self.cast.whose(person(3, 9)[8], 425.0, 427.0, reach=60.0)[0]])
 
     def test_an_unclear_line_goes_to_somebody_in_the_scene_and_not_in_the_one_before(self):
@@ -71,6 +71,34 @@ class CastTests(unittest.TestCase):
         self.assertGreater(float(C @ v), float(A @ v))
         self.assertEqual(self.cast.whose(v, 200.0, 202.0)[0], self.cast.of[0])      # A's scene
         self.assertEqual(self.cast.whose(v, 445.0, 447.0)[0], self.cast.of[43])     # C's
+
+    def test_somebody_who_is_not_in_the_scene_has_to_sound_like_it(self):
+        """MEASURED on Pulp Fiction's motel room: a "No." of the woman's was .26 a catch-all voice's of
+        no scene, .21 hers and .18 the man's."""
+        voices = np.array([self.cast.centre[self.cast.of[i]] for i in (0, 35, 43)])
+        for much, who in ((.36, 0), (.6, 43)):       # .1 off for being away: under LIKE, and over it
+            v = np.linalg.lstsq(voices, np.array([.2, 0.0, much]), rcond=None)[0]     # so alike to each
+            v = v + np.linalg.svd(voices)[2][-1] * np.sqrt(1.0 - float(v @ v))        # and to nobody else
+            self.assertEqual(self.cast.whose(v, 200.0, 202.0)[0], self.cast.of[who], much)
+
+    def test_a_way_of_speaking_is_nobody(self):
+        """MEASURED on Pulp Fiction: one group of 141 s was in 40 stretches of the film with 3.5 s in
+        each, the whispers and the shouts of everybody. Its people say 5.6 s or more where they talk."""
+        talk, rows = [], []
+        A, B, W = person(1, 60), person(2, 60), person(4, 12)
+        for scene in range(12):
+            for i in range(10):                                # A and B turn about, 2 s each
+                talk.append({"a": 200.0 * scene + 4 * i, "b": 200.0 * scene + 4 * i + 2, "text": "x"})
+                rows.append((A if i % 2 else B)[5 * scene + i // 2])
+            talk.append({"a": 200.0 * scene + 50, "b": 200.0 * scene + 52, "text": "hush"})
+            rows.append(W[scene])                              # and one of them whispers
+        cast = voiceprint.Cast(talk, np.array(rows))
+        self.assertEqual(sorted(len(m) for m in cast.members.values() if len(m) > 20), [60, 60])
+        self.assertEqual(len(cast.centre), 2)
+
+    def test_a_line_that_sounds_like_nobody_there_is_nobodys(self):
+        v = np.linalg.svd(np.array(list(self.cast.centre.values())))[2][-1]
+        self.assertIsNone(self.cast.whose(v, 200.0, 201.0))
 
     def test_a_line_does_not_answer_for_itself(self):
         # Its own sound is in the film's talk too: it is not held against itself.

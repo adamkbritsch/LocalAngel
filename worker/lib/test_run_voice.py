@@ -1,0 +1,307 @@
+"""The voice worker (run_voice.py) with stand-ins for its models: a "voice" here is a tone, and a
+line said in it is that tone with the line's words written beside it."""
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+
+import numpy as np
+
+import run_voice as rv
+
+FILM, OUT = rv.FILM_RATE, rv.RATE
+
+
+class WordTests(unittest.TestCase):
+    RIGHT = (("Fabienne?", "Fabian?"), ("a pot belly", "a potbelly."), ("Is it?", "Is it?"),
+             ("It is very...", "It is very."), ("I'd wear it.", "I\u2019d wear it"),
+             ("You came at 6?", "You came at six?"), ("Okay.", "OK."))
+    WRONG = (("Is it?", "Had some. Is it?"), ("I would punch you in it.", "I would punch."),
+             ("I can go.", "I can't go."), ("We are in danger.", "We are in danger. Wait."),
+             ("Pot bellies.", "Put bills."), ("Go on.", "Gone in."),
+             ("Yes, I did.", ""), ("No.", "Thank you."), ("Yes.", "Yeah, yes."))
+
+    def test_the_same_words_however_they_are_spelled(self):
+        for line, heard in self.RIGHT:
+            self.assertEqual(rv.misheard(line, heard), "", (line, heard))
+
+    def test_other_words_more_words_or_fewer(self):
+        for line, heard in self.WRONG:
+            self.assertTrue(rv.misheard(line, heard), (line, heard))
+
+
+def talking(rows):
+    return [{"a": a, "b": b, "text": t} for a, b, t in rows]
+
+
+class SampleTests(unittest.TestCase):
+    TALK = talking([(0, 3, "I was at home."), (3.2, 6, "It was a quiet evening."),   # 0: 6 s of voice 0
+                    (6.1, 8, "Was it?"),                                             # voice 1
+                    (20, 24.5, "Get out of here!"), (30, 35, "We drove for an hour."),
+                    (100, 106, "Then we came home and slept.")])
+    OF = [0, 0, 1, 0, 0, 0]
+
+    def spans(self, near=0.0, avoid=(), never=()):
+        return [(s["a"], s["b"]) for s in rv.samples(self.TALK, self.OF, 0, near, avoid, never)]
+
+    def test_a_few_seconds_of_one_person_talking_calmly(self):
+        got = self.spans()
+        self.assertEqual(got[0], (0, 6))                 # two lines running, and nobody else in them
+        self.assertNotIn((20, 24.5), got)                # shouted
+        self.assertTrue(all(b - a <= rv.SAMPLE_S[1] for a, b in got))
+
+    def test_near_the_line_comes_first(self):
+        self.assertEqual(self.spans(near=95.0)[0], (100, 106))
+
+    def test_a_filtered_scene_is_the_last_place_to_look(self):
+        self.assertEqual(self.spans(avoid=[(0, 40)])[0], (100, 106))
+        self.assertIn((0, 6), self.spans(avoid=[(0, 40)]))
+
+    def test_nothing_from_the_time_of_a_swear_word_is_in_one(self):
+        # User, 2026-12-27: "don't use any audio that happens at the same time as the swear word".
+        got = self.spans(never=[(3.05, 3.15)])
+        self.assertTrue(got)
+        self.assertFalse([s for s in got if s[0] < 3.15 and s[1] > 3.05])
+
+
+class PaceTests(unittest.TestCase):
+    def test_a_line_takes_as_long_as_that_person_would(self):
+        slow = rv.seconds_for("It was a quiet evening.", 9.0, 60.0)
+        fast = rv.seconds_for("It was a quiet evening.", 18.0, 60.0)
+        self.assertAlmostEqual(slow, 2 * fast, places=2)
+
+    def test_a_line_with_a_little_too_little_room_is_said_faster_and_no_more_than_that(self):
+        want = rv.seconds_for("It was a quiet evening.", 15.0, 60.0)
+        self.assertAlmostEqual(rv.seconds_for("It was a quiet evening.", 15.0, want * .9), want * .9)
+        self.assertIsNone(rv.seconds_for("It was a quiet evening.", 15.0, want * .5))
+
+    def test_a_line_can_be_said_in_the_time_the_film_says_it_in(self):
+        """Live-caught 2026-12-29 on Pulp Fiction: 29 letters in 1.96 s, the time the actor takes,
+        were refused because the sample was of him talking slowly."""
+        text = "Would you like it if I had a pot belly?"
+        self.assertAlmostEqual(rv.seconds_for(text, 8.0, 1.96), 1.96)
+        self.assertIsNone(rv.seconds_for(text, 8.0, 1.2))                 # 24 letters a second
+
+    def test_one_word_still_has_time_to_be_said(self):
+        self.assertGreaterEqual(rv.seconds_for("No.", 18.0, 60.0), rv.LEAST_S)
+
+
+class FinishTests(unittest.TestCase):
+    def test_the_quiet_round_a_line_goes_and_its_level_is_the_films(self):
+        x = np.zeros(FILM * 2, np.float32)
+        t = np.arange(FILM) / FILM
+        x[FILM // 2:FILM * 3 // 2] = .5 * np.sin(2 * np.pi * 200 * t)
+        y = rv.finish(x, .05)
+        self.assertEqual(y.dtype, np.float32)
+        self.assertLess(abs(len(y) / OUT - 1.0), .2)               # at 48 kHz, one second of it
+        mid = y[len(y) // 4:len(y) * 3 // 4]
+        self.assertAlmostEqual(float(np.sqrt((mid ** 2).mean())), .05, places=2)
+        self.assertLess(abs(float(y[0])), 1e-3)
+        self.assertLess(abs(float(y[-1])), 1e-3)
+
+    def test_no_line_is_louder_than_a_film_can_be(self):
+        x = np.zeros(FILM, np.float32)
+        x[5000:15000] = .01
+        x[9000] = 1.0
+        self.assertLessEqual(np.abs(rv.finish(x, .4)).max(), rv.PEAK + 1e-6)
+
+    def test_a_take_of_nothing_is_nothing(self):
+        self.assertIsNone(rv.finish(np.zeros(FILM, np.float32), .1))
+
+
+LETTERS = "abcdefghijklmnopqrstuvwxyz"
+GOOD, NIGHT = "Good evening to you.", "And a good night."
+
+
+class Kit(object):
+    """The models, made up. Every sentence is a pitch of its own, low for Ann and high for Bob, so
+    what is "heard" in a sound and whose "voice" it is are read off the sound and nothing else."""
+
+    def __init__(self, texts):
+        self.pitch = dict((t, f) for f, t in texts.items())
+        self.texts = texts
+        self.asked, self.samples = [], []
+        self.garbled, self.strained, self.other = {}, set(), {}
+
+    @staticmethod
+    def pitch_of(x, rate):
+        if not len(x) or np.abs(x).max() < 1e-4:
+            return None
+        return int(round(float(np.abs(np.fft.rfft(x, 4 * rate)).argmax()) / 4.0))
+
+    def prints(self, sounds):
+        f = [self.pitch_of(x, 16000) for x in sounds]
+        return [None if k is None else np.eye(4)[int(k > 280)] for k in f]
+
+    def hear(self, sounds):
+        heard = [self.texts.get(self.pitch_of(x, 16000), "") for x in sounds]
+        return [self.garbled.get(t, t) for t in heard]
+
+    def tag(self, x):
+        p = np.zeros(527)
+        p[0] = .9
+        if self.texts.get(self.pitch_of(x, 16000)) in self.strained:
+            p[rv.STRAINED[0]] = .9
+        return p
+
+    def lift(self, x):
+        return x
+
+    def say(self, sample, sample_text, text, seconds, seeds):
+        self.asked.append(("ann" if self.pitch_of(sample, FILM) < 280 else "bob", text, seconds,
+                           tuple(seeds)))
+        self.samples.append((sample.copy(), sample_text))
+        n = int(seconds * FILM)
+        x = .2 * np.sin(2 * np.pi * self.other.get(text, self.pitch[text]) * np.arange(n) / FILM)
+        x[:n // 10] = x[-(n // 10):] = 0
+        return np.stack([x] * len(seeds)).astype(np.float32)
+
+
+class RunTests(unittest.TestCase):
+    """A film of two tones talking, two lines of it behind a silent black screen."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+        rows = []
+        for i in range(24):                                 # two minutes, turn about, 4.5 s each
+            rows.append((5.0 * i, 5.0 * i + 4.5, "Line number %s of the evening."
+                         % LETTERS[i]))
+        self.talk = talking(rows)
+        self.texts = dict(((200 if i % 2 == 0 else 320) + i, r[2]) for i, r in enumerate(rows))
+        self.texts.update({230: GOOD, 351: NIGHT})
+        film = np.zeros(125 * FILM, np.float32)
+        t = np.arange(int(4.5 * FILM)) / FILM
+        for i, r in enumerate(rows):
+            a = int(r[0] * FILM)
+            film[a:a + len(t)] = .1 * np.sin(2 * np.pi * ((200 if i % 2 == 0 else 320) + i) * t)
+        self.never = [[41.0, 42.0]]                        # a swear word in line 8 (ann's)
+        film[41 * FILM:42 * FILM] = 0
+        path = os.path.join(self.d, "film.s16")
+        (film * 32767).astype("<i2").tofile(path)
+        self.lines = [{"id": "v0001", "captions": ["say0001"], "text": GOOD,
+                       "said": [60.0, 64.5], "lo": 60 * OUT, "hi": 65 * OUT},
+                      {"id": "v0002", "captions": ["say0002"], "text": NIGHT,
+                       "said": [65.0, 69.5], "lo": 65 * OUT, "hi": 70 * OUT}]
+        self.spec = {"schema": 1, "key": "k", "film": path, "film_rate": FILM, "rate": OUT,
+                     "lines": self.lines, "never": self.never, "avoid": [[60.0, 70.0]],
+                     "talk": [t for i, t in enumerate(self.talk) if i != 8],
+                     "sound": os.path.join(self.d, "voices.f32"), "out": os.path.join(self.d, "said.json")}
+        self.kit = Kit(self.texts)
+
+    def run_it(self, **k):
+        return rv.run(self.spec, self.kit, **k)
+
+    def test_each_line_in_the_voice_of_who_says_it(self):
+        got = self.run_it()
+        self.assertEqual([l["ok"] for l in got["lines"]], [True, True])
+        self.assertEqual([(who, text) for who, text, _s, _x in self.kit.asked],
+                         [("ann", GOOD), ("bob", NIGHT)])
+        self.assertNotEqual(got["lines"][0]["who"], got["lines"][1]["who"])
+
+    def test_the_sound_is_where_the_answer_says_and_in_its_time(self):
+        got = self.run_it()
+        x = np.fromfile(self.spec["sound"], "<f4")
+        self.assertEqual(len(x), sum(l["hi"] - l["lo"] for l in got["lines"]))
+        for l, u, tone in zip(got["lines"], self.lines, (230, 351)):
+            self.assertTrue(u["lo"] <= l["lo"] < l["hi"] <= u["hi"])
+            part = x[l["offset"]:l["offset"] + l["hi"] - l["lo"]]
+            spec = np.abs(np.fft.rfft(part, OUT))
+            self.assertLess(abs(int(spec.argmax()) - tone), 5)
+            # As loud as that voice is in the film (.1 of a sine is .07 rms).
+            mid = part[len(part) // 4:len(part) * 3 // 4]
+            self.assertAlmostEqual(float(np.sqrt((mid ** 2).mean())), .0707, places=2)
+
+    def test_a_take_that_fills_its_time_is_not_a_hair_too_long(self):
+        """The model makes sound in steps of 256 samples, to the nearest: a line asked for in all
+        the time it has came back up to 5 ms over it, and was refused (2026-12-29)."""
+        self.lines[0]["hi"] = self.lines[0]["lo"] + int(1.303 * OUT)
+
+        def full(sample, sample_text, text, seconds, seeds):
+            n = int(np.ceil(seconds * FILM / 256.0)) * 256
+            x = .2 * np.sin(2 * np.pi * self.kit.pitch[text] * np.arange(n) / FILM)
+            return np.stack([x] * len(seeds)).astype(np.float32)
+        with mock.patch.object(self.kit, "say", side_effect=full):
+            got = self.run_it()["lines"][0]
+        self.assertEqual((got["ok"], got["why"]), (True, ""))
+
+    def test_who_says_a_line_is_heard_in_what_is_left_of_it(self):
+        """Live-caught 2026-12-29: a swear word took 2.6 s of a 2.8 s line, and the silence in its
+        place was held against the voices of the film: it was given to nobody's."""
+        self.spec["never"] = self.never + [[61.0, 64.0]]
+        with mock.patch.object(self.kit, "prints", side_effect=self.kit.prints) as prints:
+            self.run_it()
+        lengths = [len(x) / 16000.0 for x in prints.call_args_list[1][0][0]]
+        self.assertAlmostEqual(lengths[0], 1.5, places=2)
+        self.assertAlmostEqual(lengths[1], 4.5, places=2)
+
+    def test_no_sample_touches_a_swear_word_or_the_filtered_scene(self):
+        self.run_it()
+        for (x, text) in self.kit.samples:
+            self.assertTrue(np.abs(x).max() > 0)
+            self.assertNotIn(self.talk[8]["text"], text)
+            self.assertNotIn(self.talk[12]["text"], text)
+            self.assertNotIn(self.talk[13]["text"], text)
+
+    def test_the_wrong_words_every_time_is_no_line(self):
+        self.kit.garbled[GOOD] = "Had some pie. " + GOOD
+        got = self.run_it()
+        self.assertEqual([l["ok"] for l in got["lines"]], [False, True])
+        self.assertIn("words", got["lines"][0]["why"])
+        self.assertGreater(len([a for a in self.kit.asked if a[1] == GOOD]), 1)
+        self.assertEqual(got["lines"][1]["offset"], 0)
+
+    def test_somebody_elses_voice_is_no_line(self):
+        self.kit.other[GOOD], self.kit.texts[345] = 345, GOOD       # the right words, by Bob
+        got = self.run_it()
+        self.assertFalse(got["lines"][0]["ok"])
+        self.assertIn("voice", got["lines"][0]["why"])
+
+    def test_a_strained_line_is_no_line(self):
+        # User, 2026-12-28: "without the sexual undertones (hard breathing, etc)".
+        self.kit.strained.add(GOOD)
+        got = self.run_it()
+        self.assertFalse(got["lines"][0]["ok"])
+        self.assertIn("calm", got["lines"][0]["why"])
+
+    def test_a_line_said_by_nobody_known_keeps_its_caption(self):
+        self.lines[0]["said"] = [121.0, 124.0]             # silence: no telling who
+        got = dict((l["id"], l) for l in self.run_it()["lines"])
+        self.assertEqual((got["v0001"]["ok"], got["v0002"]["ok"]), (False, True))
+        self.assertIn("who", got["v0001"]["why"])
+
+    def test_a_run_that_was_stopped_goes_on_from_there(self):
+        whole = self.run_it()
+        with open(self.spec["sound"], "rb") as f:
+            sound = f.read()
+        first = dict(whole, lines=whole["lines"][:1])
+        n = 4 * (first["lines"][0]["hi"] - first["lines"][0]["lo"])
+        with open(self.spec["out"], "w") as f:
+            json.dump(first, f)
+        with open(self.spec["sound"], "wb") as f:
+            f.write(sound[:n] + b"\0" * 400)               # cut off in the middle of the second
+        self.kit = Kit(self.texts)
+        again = self.run_it()
+        self.assertEqual([a[1] for a in self.kit.asked], [NIGHT])
+        self.assertEqual(again, whole)
+        with open(self.spec["sound"], "rb") as f:
+            self.assertEqual(f.read(), sound)
+
+    def test_an_answer_to_another_question_is_not_gone_on_from(self):
+        whole = self.run_it()
+        with open(self.spec["out"], "w") as f:
+            json.dump(dict(whole, key="another"), f)
+        self.kit = Kit(self.texts)
+        self.assertEqual(self.run_it(), whole)
+        self.assertEqual(len(self.kit.asked), 2)
+
+    def test_it_says_how_far_it_has_got(self):
+        seen = []
+        self.run_it(on_progress=lambda n, t: seen.append((n, t)))
+        self.assertEqual(seen[-1], (2, 2))
+
+
+if __name__ == "__main__":
+    unittest.main()

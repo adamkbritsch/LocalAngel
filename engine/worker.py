@@ -20,6 +20,7 @@ RUN_OCR = os.path.expanduser("~/discretion/worker/lib/run_ocr.py")
 RUN_CAPTION = os.path.expanduser("~/discretion/worker/lib/run_caption.py")
 RUN_DESCRIBE = os.path.expanduser("~/discretion/worker/lib/run_describe.py")
 RUN_FILL = os.path.expanduser("~/discretion/worker/lib/run_fill.py")
+RUN_VOICE = os.path.expanduser("~/discretion/worker/lib/run_voice.py")
 
 _PROGRESS = re.compile(r"^PROGRESS (\d+)/(\d+)")
 _DETECTIONS = re.compile(r"^DETECTIONS (.+)$")
@@ -30,6 +31,7 @@ _OCR = re.compile(r"^OCR (.+)$")
 _CAPTIONS = re.compile(r"^CAPTIONS (.+)$")
 _DESCRIPTIONS = re.compile(r"^DESCRIPTIONS (.+)$")
 _FILLS = re.compile(r"^FILLS (.+)$")
+_VOICES = re.compile(r"^VOICES (.+)$")
 _ERR = re.compile(r"^ERR (.+)$")
 
 
@@ -89,6 +91,9 @@ def parse_marker(line):
     m = _FILLS.match(line)
     if m:
         return ("fills", m.group(1))
+    m = _VOICES.match(line)
+    if m:
+        return ("voices", m.group(1))
     m = _ERR.match(line)
     if m:
         return ("error", m.group(1))
@@ -458,4 +463,53 @@ def run_fill(spec_json, out_json, on_progress=None, timeout=FILL_TIMEOUT, abort=
         if procs.gave_way(p):
             return False, procs.GAVE_WAY
         return False, last_err or tail[:200] or "fill worker exited %s" % p.returncode
+    return True, produced
+
+
+def build_voice_command(spec_json, out_json, python=WORKER_PY, script=RUN_VOICE):
+    """PURE. The voice worker (worker/lib/run_voice.py): the lines of a silent black screen, each
+    in the voice of who says it (engine/voices.py)."""
+    return [python, script, "--spec", spec_json, "--out", out_json]
+
+
+# Some seconds a line on a graphics chip, and a film has under a hundred. Past this it is stuck.
+VOICE_TIMEOUT = 7200
+
+
+def run_voice(spec_json, out_json, on_progress=None, timeout=VOICE_TIMEOUT, abort=None):
+    """(ok, path or reason). Same seam as run_describe, procs.GAVE_WAY included: the lines it had
+    made are in `out_json`, and it goes on from there when it is asked again."""
+    cmd = build_voice_command(spec_json, out_json)
+    try:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             bufsize=1)
+    except OSError as e:
+        return False, "could not start the voice worker: %s" % e
+    stop = procs.watchdog(p, abort, card=True)
+    last_err, produced, tail = None, None, ""
+    try:
+        for line in p.stdout:
+            kind, payload = parse_marker(line)
+            if kind == "progress" and on_progress:
+                on_progress(*payload)
+            elif kind == "voices":
+                produced = payload
+            elif kind == "error":
+                last_err = payload
+            elif line.strip():
+                tail = line.strip()
+        try:
+            p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            return False, "the voice worker did not finish in %ds" % timeout
+    finally:
+        stop()
+        p.stdout.close()
+    if cancel.stopped(abort):
+        return False, cancel.REASON
+    if p.returncode != 0 or not produced:
+        if procs.gave_way(p):
+            return False, procs.GAVE_WAY
+        return False, last_err or tail[:200] or "voice worker exited %s" % p.returncode
     return True, produced

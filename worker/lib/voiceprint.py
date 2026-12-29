@@ -36,6 +36,11 @@ LIKE = 0.30
 # one that does not is that much less likely. MEASURED on the 42 labelled lines: 39 right by the
 # film alone, 42 with the scene, the closest call won by .09; at 120 s for the 60, 41.
 HERE_S, HERE_SAYS_S, ELSEWHERE = 60.0, 6.0, 0.10
+HERE_LIKE = 0.15                # and this will do for somebody who talks in this very scene
+# The whispers and the shouts of everybody make a group too. It is in this many stretches of
+# PLACE_S with less than HERE_SAYS_S in each. MEASURED there: one, 141 s in 40 stretches, 3.5 s in each;
+# the next least is 5.6 s in 3.
+PLACES, PLACE_S = 10, 120.0
 ROUNDS = 2
 
 
@@ -158,6 +163,13 @@ class Cast(object):
                     self.members[-k].append(int(i))
 
         self.mid = np.array([(t["a"] + t["b"]) / 2.0 for t in talk], dtype=np.float64)
+        # A way of speaking and not a person: in many places, and in none of them for long.
+        for k in [k for k in self.centre if len(self.centre) > 1]:
+            places = len(set(self.mid[self.members[k]] // PLACE_S))
+            if places >= PLACES and long[self.members[k]].sum() < HERE_SAYS_S * places:
+                for i in self.members.pop(k):
+                    self.of[i] = None
+                del self.centre[k]
         self.a = np.array([t["a"] for t in talk], dtype=np.float64)
         self.b = np.array([t["b"] for t in talk], dtype=np.float64)
         self.prints, self.long, self.heard = prints, long, heard
@@ -171,7 +183,8 @@ class Cast(object):
         """(voice, how alike, by how much it beats the next) for a line heard from `a` to `b` whose
         print is `v`: of the voices that speak within `reach` seconds of it, the one it is most like
         both over the whole film and in this scene (what is said within HERE_S of it, the line
-        itself left out). None where nobody speaks."""
+        itself left out). Somebody who does not talk in the scene has to sound LIKE it to be the
+        answer. None where nobody does."""
         near = np.abs(self.mid - (a + b) / 2.0)
         there = set(self.of[i] for i in np.flatnonzero(near <= reach)) - {None}
         if v is None or not there:
@@ -185,9 +198,11 @@ class Cast(object):
             mine = here.get(k) or []
             if self.long[mine].sum() >= HERE_SAYS_S:
                 c = (self.prints[mine] * self.long[mine][:, None]).sum(axis=0)
-                alike = (alike + float(c @ v) / float(np.linalg.norm(c))) / 2.0
+                alike, least = (alike + float(c @ v) / float(np.linalg.norm(c))) / 2.0, HERE_LIKE
             else:
-                alike -= ELSEWHERE
-            score.append((alike, k))
-        score.sort(key=lambda s: (-s[0], s[1]))
-        return score[0][1], score[0][0], score[0][0] - (score[1][0] if len(score) > 1 else 0.0)
+                alike, least = alike - ELSEWHERE, LIKE
+            score.append((alike, alike >= least, k))
+        best = max((s for s in score if s[1]), key=lambda s: (s[0], -s[2]), default=None)
+        if best is None:
+            return None
+        return best[2], best[0], best[0] - max([s[0] for s in score if s is not best] or [0.0])
