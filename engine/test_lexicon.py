@@ -105,6 +105,15 @@ class TestTiers(unittest.TestCase):
         for t in ("G", "PG", "PG-13"):
             self.assertEqual(lexicon.TIERS[t]["slur"], 1)
 
+    def test_g_mutes_every_listed_word(self):
+        """"Crap" was its one exception until 2026-12-29: VidAngel marks it, and G takes whatever
+        VidAngel marks. PG and PG-13 keep it."""
+        lx = lexicon.Lexicon()
+        for form, (cat, sev, _base) in lx.index.items():
+            self.assertGreaterEqual(sev, lexicon.TIERS["G"][cat], form)
+        for t, muted in (("G", 2), ("PG", 0), ("PG-13", 0)):
+            self.assertEqual(len(lx.flagged([{"text": "Crap,"}, {"text": "crappy"}], t)), muted, t)
+
     def test_deity_exclamation_survives_pg13_but_not_pg(self):
         """MEASURED tier behaviour: 'god' is deity severity 1."""
         lx = lexicon.Lexicon()

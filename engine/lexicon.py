@@ -23,7 +23,7 @@ CATEGORIES = ("slur", "deity", "sexual", "profanity", "crude")
 # Tier presets. These approximate the rating tiers as a CONTENT FILTER; they are not an MPAA
 # mapping and nothing here is certified by anyone. A category mapped to None is never muted.
 TIERS = {
-    "G":     {"slur": 1, "deity": 1, "sexual": 1, "profanity": 1, "crude": 2},
+    "G":     {"slur": 1, "deity": 1, "sexual": 1, "profanity": 1, "crude": 1},
     "PG":    {"slur": 1, "deity": 1, "sexual": 2, "profanity": 2, "crude": 3},
     "PG-13": {"slur": 1, "deity": 2, "sexual": 3, "profanity": 3, "crude": 4},
 }

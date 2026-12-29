@@ -97,8 +97,8 @@ goes.
 A film is made "starting from" G, PG or PG-13 (user, 2026-12-28: "keep censorship levels on g,
 pg, and pg-13 levels"). The level is only where the switches START; the page shows every one.
 
-- **Words:** `lexicon.TIERS`, a severity floor per kind of word. G mutes every listed word
-  but "crap"; PG keeps hell, ass and piss; PG-13 also keeps shit and bitch.
+- **Words:** `lexicon.TIERS`, a severity floor per kind of word. G mutes every listed word;
+  PG keeps hell, ass, piss and crap; PG-13 also keeps shit and bitch.
 - **Damn, goddamn and God are ONE switch, on at every level** (MEASURED 2026-12-28: Drive's
   PG-13 page started "damn, goddamn, god" on for two "Oh my God"s; Pulp Fiction's PG edition
   mutes 7 plain "damn"s). The word table alone would keep damn at PG and God and damn at
